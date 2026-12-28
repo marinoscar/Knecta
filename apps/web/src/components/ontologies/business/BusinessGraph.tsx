@@ -2,7 +2,8 @@
  * The business graph (BO.9): the neighbourhood of a concept drawn as concept
  * cards, relationships as sentences, KPIs and a data status on every card,
  * in the Business or the Mapping view. A view over the view-agnostic
- * `GraphCanvas` (BO.16) with the business stylesheet, the layered layout,
+ * `GraphCanvas` (BO.16) with the business stylesheet, the layout around the
+ * centre that keeps lines and names readable (`businessGraphLayout`),
  * an HTML text layer for the cards and a hover card for relationships.
  *
  * Lazy-loaded by the ontology page (the graph library is its own chunk).
@@ -20,7 +21,6 @@ import type { Core, EventObject } from 'cytoscape';
 import type { ConceptListRow, MappingStatus, Neighbourhood } from '../../../services/businessOntology';
 import { EmptyState } from '../../../ui';
 import { GraphCanvas } from '../graph/GraphCanvas';
-import { runSchemaLayout } from '../graph/graphLayout';
 import { graphFontFamily } from '../graph/graphStyle';
 import { fitGraph, zoomBy, ZOOM_STEP } from '../graph/graphCamera';
 import {
@@ -35,6 +35,7 @@ import {
 } from './businessGraphModel';
 import type { BusinessView, KpiSource } from './businessGraphModel';
 import { CARD, FAR_ZOOM, buildBusinessLegend, buildBusinessStylesheet, toBusinessCardElements } from './businessGraphStyle';
+import { layoutBusinessGraph, placeRelationshipNames } from './businessGraphLayout';
 import { useGraphPng } from '../graph/useGraphPng';
 import { CardLabelLayer } from './CardLabelLayer';
 import { conceptCardPainter } from './conceptCardPaint';
@@ -305,6 +306,8 @@ export function BusinessGraph({
     instance.on('mouseover', 'edge.link, edge.loop, edge.role, node.relationshipNode, node.concept', show);
     instance.on('mouseout', 'edge, node', hide);
     instance.on('viewport', hide);
+    // A moved card moves its lines: names that are now in the way take another place, the others stay.
+    instance.on('dragfree', 'node', () => placeRelationshipNames(instance, true));
     instance.on('zoom', () => applyLevelOfDetail(instance));
   }, []);
 
@@ -340,11 +343,15 @@ export function BusinessGraph({
     [onRecentre],
   );
 
+  const centreId = conceptId(neighbourhood.center);
+  const layout = useCallback((instance: Core, aspect: number) => layoutBusinessGraph(instance, aspect, centreId), [centreId]);
+
   const relayout = useCallback(() => {
     if (!cy) return;
-    runSchemaLayout(cy, cy.width() / Math.max(cy.height(), 1));
+    layout(cy, cy.width() / Math.max(cy.height(), 1));
+    applyLevelOfDetail(cy);
     fitGraph(cy);
-  }, [cy]);
+  }, [cy, layout]);
 
   // Full screen below md (#467): the shelf would sit under the drawing and take half the screen;
   // the concepts stay in Browse ("Not connected") and search.
@@ -364,7 +371,7 @@ export function BusinessGraph({
         <GraphCanvas
           elements={elements}
           stylesheet={stylesheet}
-          layout={runSchemaLayout}
+          layout={layout}
           legend={legend}
           onNodeTap={handleNodeTap}
           onNodeDoubleTap={handleDoubleTap}

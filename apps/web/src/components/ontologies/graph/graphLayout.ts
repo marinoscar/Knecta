@@ -150,27 +150,45 @@ export interface PackJoin {
   from: number;
   to: number;
   spread?: number;
+  /** Width kept free between the two boxes side by side, for a name longer than usual. */
+  room?: number;
 }
 
 /** Whether the line between two points crosses a box (by its centre) grown by `pad` on every side. */
 export function lineCrossesBox(a: PackPlacement, b: PackPlacement, centre: PackPlacement, box: PackBox, pad = 0): boolean {
+  return shareInBox(a, b, centre, box.width / 2 + pad, box.height / 2 + pad) > 0;
+}
+
+/**
+ * The share of the line between two points that lies in a box, by its centre
+ * and half its size. Called for every line and card: it makes no objects.
+ */
+export function shareInBox(a: PackPlacement, b: PackPlacement, centre: PackPlacement, halfWidth: number, halfHeight: number): number {
   let start = 0;
   let end = 1;
-  for (const [from, delta, half] of [
-    [a.x - centre.x, b.x - a.x, box.width / 2 + pad],
-    [a.y - centre.y, b.y - a.y, box.height / 2 + pad],
-  ]) {
-    if (Math.abs(delta) < 1e-9) {
-      if (Math.abs(from) >= half) return false;
-      continue;
-    }
-    const one = (-half - from) / delta;
-    const other = (half - from) / delta;
+  const dx = b.x - a.x;
+  const fromX = a.x - centre.x;
+  if (Math.abs(dx) < 1e-9) {
+    if (Math.abs(fromX) >= halfWidth) return 0;
+  } else {
+    const one = (-halfWidth - fromX) / dx;
+    const other = (halfWidth - fromX) / dx;
     start = Math.max(start, Math.min(one, other));
     end = Math.min(end, Math.max(one, other));
-    if (start >= end) return false;
+    if (start >= end) return 0;
   }
-  return true;
+  const dy = b.y - a.y;
+  const fromY = a.y - centre.y;
+  if (Math.abs(dy) < 1e-9) {
+    if (Math.abs(fromY) >= halfHeight) return 0;
+  } else {
+    const one = (-halfHeight - fromY) / dy;
+    const other = (halfHeight - fromY) / dy;
+    start = Math.max(start, Math.min(one, other));
+    end = Math.min(end, Math.max(one, other));
+    if (start >= end) return 0;
+  }
+  return end - start;
 }
 
 /** How many times a join passes behind a card that is not one of its ends. */
@@ -303,7 +321,8 @@ function placeAround(
     const own = joins.filter((j) => j.from !== j.to && Math.max(j.from, j.to) === i);
     const ends = own.map((j) => Math.min(j.from, j.to));
     const order = orderFrom(ends.length > 0 ? Math.min(...ends) : 0);
-    const free = (place: Place) => centres.every((_c, k) => !tooClose(place, box, k, ends.includes(k) ? Math.max(gap.x, LABEL_ROOM) : gap.x));
+    const rooms = new Map(own.map((j) => [Math.min(j.from, j.to), Math.max(gap.x, LABEL_ROOM, j.room ?? 0)]));
+    const free = (place: Place) => centres.every((_c, k) => !tooClose(place, box, k, rooms.get(k) ?? gap.x));
     /** Joins hidden with the box there; counting stops at `limit`. */
     const hides = (place: Place, limit: number) => {
       let count = 0;
@@ -369,13 +388,20 @@ export function arrangeAround(boxes: PackBox[], aspect: number, joins: PackJoin[
   return best?.centres ?? [];
 }
 
+export interface ScopedLayoutOptions {
+  /** Keep the layers whenever they hide no join, however wide they are. */
+  keepClearLayers?: boolean;
+  /** Width a join needs between two cards side by side, from its data (its name). */
+  room?: (data: Record<string, unknown>) => number;
+}
+
 /**
  * The layout of the part around one node (#698): layers as in
  * `runSchemaLayout`, or places around the centre when the layers would be so
  * wide that the cards could not be read, or would hide more joins behind
  * cards. The nearest nodes come first.
  */
-export function runScopedLayout(cy: Core, aspect: number, centreId: string): void {
+export function runScopedLayout(cy: Core, aspect: number, centreId: string, options: ScopedLayoutOptions = {}): void {
   runSchemaLayout(cy, aspect);
   const centre = cy.getElementById(centreId);
   if (centre.empty()) return;
@@ -398,11 +424,14 @@ export function runScopedLayout(cy: Core, aspect: number, centreId: string): voi
     const ends = [index.get(String(edge.data().source)) ?? 0, index.get(String(edge.data().target)) ?? 0].sort((a, b) => a - b);
     const [from, to] = ends;
     if (from === to) return;
-    const count = (joins.get(ends.join())?.count ?? 0) + 1;
-    joins.set(ends.join(), { from, to, count, spread: (count - 1) * BUNDLE_STEP });
+    const same = joins.get(ends.join());
+    const count = (same?.count ?? 0) + 1;
+    const room = Math.max(same?.room ?? 0, options.room?.(edge.data() as Record<string, unknown>) ?? 0);
+    joins.set(ends.join(), { from, to, count, spread: (count - 1) * BUNDLE_STEP, room });
   });
   const lines = [...joins.values()];
   const layers = nodes.map((node) => ({ ...node.position() }));
+  if (options.keepClearLayers && hiddenJoins(boxes, layers, lines) === 0) return;
   const around = arrangeAround(boxes, aspect, lines);
   const scale = (centres: PackPlacement[]) => fitScale(boundsOf(boxes, centres), aspect);
   const gain = scale(around) / scale(layers);
