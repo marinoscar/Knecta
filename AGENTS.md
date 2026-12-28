@@ -1069,6 +1069,9 @@ Read `docs/specs/ONTOLOGY.md` ("Business layer") before changing anything under 
 - **The business ontology is always part of the Data Agent's grounding; it is not a setting** (#538). An ontology with no business concepts, or a failed business read (a warning), gives a context pack and prompts with no "Business terms" block (`apps/api/src/data-agent/agent/__tests__/business-terms-absent.spec.ts`).
 - **Projection writes use `USING INDEX SEEK` on the composite index and no `MERGE`** (`MERGE` takes no hint; nodes are created by `MATCH` then `CREATE`). Every Cypher query filters by `ontologyId`.
 - **No screen reads the whole layer.** The web app uses the slice endpoints (`summary`, `overview`, `concepts`, `neighbourhood`, `hierarchy`, `attributes`, `search`), capped at 150 concepts and 300 KB. Run `node scripts/ontology-scale-check.mjs` (see `docs/TESTING.md`) after a change to the projection or a slice.
+- **The domains of an ontology are those listed in `knecta:domains` plus those a concept names** (names compared trimmed, without case).
+- **A write never loses a domain unless it removes, renames, replaces or restores it.** Only `keepDomains` in `BusinessOntologyService.write` does this.
+- **A domain description is never logged, audited or put into a prompt.**
 - **Never log or audit a description, an expression or search text.** Audit meta holds ids, names and counts.
 - A web screen for the layer works on a phone (below `sm`), keeps touch targets at 44 px, and is added to `scripts/ux-screens/web.mjs`.
 

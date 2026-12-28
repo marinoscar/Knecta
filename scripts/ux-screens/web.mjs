@@ -4064,7 +4064,7 @@ const SHOTS = [
     },
   },
   {
-    name: 'domains-list', path: '/ontologies/o-areas', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, dialog: true, settle: 2500,
+    name: 'domains-list', path: '/ontologies/o-areas', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, settle: 2500,
     action: async (p, vp) => {
       await graphAction(p, vp, 'New concept');
       await p.getByRole('combobox', { name: 'Domain' }).click();

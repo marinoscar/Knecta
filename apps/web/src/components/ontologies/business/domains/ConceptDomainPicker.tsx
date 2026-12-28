@@ -74,6 +74,8 @@ export function ConceptDomainPicker({ domains, value, onChange, label, fieldLabe
     <Autocomplete<Option, false, boolean, true>
       size="small"
       freeSolo
+      // freeSolo hides the arrow; the field reads as a list to choose from (#1296, mocks 09 and 14).
+      forcePopupIcon
       selectOnFocus
       clearOnBlur
       handleHomeEndKeys
