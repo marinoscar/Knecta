@@ -175,6 +175,20 @@ describe('Restore of a business layer (Integration, #1169)', () => {
   });
 
   /** CH.19 (#1214): only what the deletion cost, linked to data as it was. */
+  it('brings back the listed domains exactly, also the removal of one (#1291)', async () => {
+    const domain = (path: string, body: object, match: number) => send('post', `${base}/domains${path}`, body, match);
+    await domain('', { name: 'Finance', description: 'money' }, 0).expect(201);
+    await domain('', { name: 'Sales' }, 1).expect(201);
+    const listed = () => store.models[0].annotations?.['knecta:domains'];
+    const then = structuredClone(listed());
+    await domain('/remove', { domain: 'Finance' }, 2).expect(200);
+    await domain('', { name: 'Later' }, 3).expect(201);
+    await send('post', `${base}/history/2/restore`, {}, 4).expect((r) => expect([200, 201]).toContain(r.status));
+    expect(listed()).toEqual(then);
+    await send('post', `${base}/history/1/restore`, {}, 5).expect((r) => expect([200, 201]).toContain(r.status));
+    expect(listed()).toEqual([{ name: 'Finance', description: 'money' }]);
+  });
+
   describe('what the deletion of a concept cost', () => {
     const subject = { expression: 'orders.order_id' };
     const link = (name: string, concept = 'Client', column = 'customer_id') => ({ relationship: name, object_mapping: { concept, expression: `orders.${column}` } });

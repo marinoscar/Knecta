@@ -279,6 +279,16 @@ export async function wasJustConnected(db: Pick<PrismaService, 'changeVersion'>,
   return last?.action === ('data_connected' satisfies ChangeAction);
 }
 
+/** The writes that leave a layer without concepts as one that was never seeded (#1291). */
+const UNSEEDED_ACTIONS: ChangeAction[] = ['domain_added', 'domain_described', 'domain_renamed', 'domain_removed', 'data_connected'];
+
+/** Whether the layer has history and it holds domain and connection versions only. */
+export async function hasOnlyDomainVersions(db: Pick<PrismaService, 'changeVersion'>, ontologyId: string): Promise<boolean> {
+  const select = { id: true } as const;
+  if (!(await db.changeVersion.findFirst({ where: { ontologyId }, select }))) return false;
+  return !(await db.changeVersion.findFirst({ where: { ontologyId, action: { notIn: UNSEEDED_ACTIONS } }, select }));
+}
+
 /** Whether a semantic model was connected after a version: a restore to it does not undo that. */
 export async function connectedAfter(db: Pick<PrismaService, 'changeVersion'>, ontologyId: string, version: number): Promise<boolean> {
   const connected = await db.changeVersion.findFirst({

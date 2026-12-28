@@ -84,7 +84,7 @@ function table(rows: any[], defaults: () => Record<string, any>) {
 function installHistory(prismaMock: any, store: BusinessStore): void {
   const fits = (value: any, cond: any) =>
     cond && typeof cond === 'object' && !Array.isArray(cond)
-      ? (cond.in ? cond.in.includes(value) : true) && (cond.lte === undefined || value <= cond.lte) && (cond.gt === undefined || value > cond.gt) && (cond.gte === undefined || value >= cond.gte) && (!('not' in cond) || value !== cond.not) && (!('isNot' in cond) || value !== cond.isNot)
+      ? (cond.in ? cond.in.includes(value) : true) && (!cond.notIn || !cond.notIn.includes(value)) && (cond.lte === undefined || value <= cond.lte) && (cond.gt === undefined || value > cond.gt) && (cond.gte === undefined || value >= cond.gte) && (!('not' in cond) || value !== cond.not) && (!('isNot' in cond) || value !== cond.isNot)
       : value === cond;
   const find = ({ ontologyId, ...where }: any) => store.versions.filter((v) => v.ontologyId === ontologyId && Object.entries(where).every(([k, cond]) => fits(v[k] ?? null, cond)));
   const versionOf = (id: string) => store.versions.find((v) => v.id === id);

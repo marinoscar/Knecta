@@ -149,6 +149,8 @@ export interface MappingDocument {
 
 export const KNECTA_ANNOTATION = {
   domain: 'knecta:domain',
+  /** The listed domains, in the annotations of the ontology document only (#1291). */
+  domains: 'knecta:domains',
   displayName: 'knecta:display_name',
   synonyms: 'knecta:synonyms',
   preferredSource: 'knecta:preferred_source',

@@ -10,7 +10,7 @@
  * cannot show is named by `notShown` and kept.
  */
 import { capitalize } from './business-seed';
-import { cleanDomainName, conceptDomain, withDomain } from './business-domains';
+import { cleanDomainName, conceptDomain, listedDomains, withDomain } from './business-domains';
 import { conceptReferences, renameConcept, type BusinessProblem } from './business-edit';
 import { usesRelationship } from './business-links';
 import { closestName, knectaAnnotations } from './business-validator';
@@ -464,6 +464,8 @@ export class LayerDraft {
   private readonly displayed = new Map<string, Set<number>>();
   /** Domain in lower case -> each spelling and how many concepts write it so. */
   private readonly domains = new Map<string, Map<string, number>>();
+  /** Listed domain in lower case -> its spelling. */
+  private readonly listed: Map<string, string>;
   private readonly mappingPositions = new Map<string, number>();
   /** `findKey` -> the places of the mappings that find a concept that way; built on the first question. */
   private finds: Map<string, Set<number>> | null = null;
@@ -471,6 +473,7 @@ export class LayerDraft {
   constructor(private readonly layer: { ontology: OntologyDocument; mappings: ConceptMapping[] }) {
     this.concepts = [...layer.ontology.concepts];
     this.mappings = [...layer.mappings];
+    this.listed = new Map(listedDomains(layer.ontology).map((d) => [lc(d.name), d.name]));
     this.concepts.forEach((c, i) => this.index(c, i, 1));
     this.mappings.forEach((m, i) => {
       if (!this.mappingPositions.has(m.concept)) this.mappingPositions.set(m.concept, i);
@@ -511,6 +514,8 @@ export class LayerDraft {
 
   /** As `existingSpelling` over the whole layer. */
   domainSpelling(name: string): string {
+    const listed = this.listed.get(lc(name));
+    if (listed !== undefined) return listed;
     const spellings = this.domains.get(lc(name));
     return !spellings || spellings.has(name) ? name : [...spellings.keys()].sort()[0];
   }

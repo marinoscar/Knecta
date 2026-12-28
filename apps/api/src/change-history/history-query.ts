@@ -28,6 +28,8 @@ export const ACTIONS_OF_TYPE = {
     'concept_deleted',
     'mapping_edited',
     'domain_assigned',
+    'domain_added',
+    'domain_described',
     'domain_renamed',
     'domain_removed',
     'domains_filled',

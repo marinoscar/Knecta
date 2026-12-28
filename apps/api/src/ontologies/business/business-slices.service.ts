@@ -11,6 +11,7 @@ import {
   SliceIndex,
   buildOverview,
   buildSummary,
+  withListedSummaryDomains,
   conceptAttributes,
   hierarchy,
   listConcepts,
@@ -28,6 +29,7 @@ import {
   type SliceConceptRow,
   type SliceRelationshipRow,
 } from './business-slices';
+import { listedDomains } from './business-domains';
 
 /**
  * Safety limit of one ontology's index (#699), above the size the product
@@ -100,6 +102,8 @@ interface CacheEntry {
   /** Layer version the index was read at (0 before the first write). */
   version: number;
   index: SliceIndex;
+  /** Names of the listed domains at that version. */
+  listed: string[];
   /** `identify_by` of the concepts that have one, read from Postgres on first use (#512). */
   identifiers?: Promise<Map<string, string[]>>;
   summary?: BusinessSummary;
@@ -222,7 +226,7 @@ export class BusinessSlicesService {
 
   async summary(ontologyId: string): Promise<BusinessSummary> {
     const entry = await this.entry(ontologyId);
-    entry.summary ??= buildSummary(entry.index);
+    entry.summary ??= withListedSummaryDomains(buildSummary(entry.index), entry.listed);
     return entry.summary;
   }
 
@@ -294,7 +298,7 @@ export class BusinessSlicesService {
       this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { id: true } }),
       this.prisma.ontologyBusinessModel.findUnique({
         where: { ontologyId },
-        select: { version: true, projectionStale: true },
+        select: { version: true, projectionStale: true, annotations: true },
       }),
     ]);
     if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
@@ -305,6 +309,8 @@ export class BusinessSlicesService {
 
     const generation = this.projection.generation(ontologyId);
     const version = model?.version ?? 0;
+    // Read with the version, so the listed domains belong to it
+    const listed = listedDomains({ annotations: (model?.annotations ?? undefined) as Record<string, unknown> | undefined }).map((d) => d.name);
     const key = `${version}:${generation}`;
     const cached = this.cache.get(ontologyId);
     if (cached && cached.key === key && !stale) {
@@ -318,7 +324,7 @@ export class BusinessSlicesService {
     if (underWay?.key === key) return underWay.entry;
 
     const keep = !stale && !this.projection.isRefreshing(ontologyId);
-    const load = { key, entry: this.load(ontologyId).then((index): CacheEntry => ({ key, version, index })) };
+    const load = { key, entry: this.load(ontologyId).then((index): CacheEntry => ({ key, version, index, listed })) };
     this.loading.set(ontologyId, load);
     try {
       const entry = await load.entry;

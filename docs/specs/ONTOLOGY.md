@@ -1665,19 +1665,19 @@ A domain groups concepts by area of the business (Sales, Purchasing, Production)
 |---|---|---|
 | The seed | Deterministic code, at ontology creation and `add_missing` | Copies the dataset's domain from the semantic model to the entity concept ([Seed](#seed-bo5)) |
 | The fill | `POST /business/seed` with `mode: "fill_domains"`, or the CLI `--fill-domains` | Gives each entity concept without a domain the domain of its one mapped dataset. Never changes a domain that is set |
-| A person | Signed-in user with `ontologies:write`, through `domains/assign`, `domains/rename` and `domains/remove` | Sets, clears, renames, merges or removes domains |
+| A person | Signed-in user with `ontologies:write`, through `domains`, `domains/describe`, `domains/assign`, `domains/rename` and `domains/remove` | Adds, describes, sets, clears, renames, merges or removes domains |
 
-A domain is a name, not a record: it exists while at least one concept has it, and it disappears when the last one loses it. Only entity concepts count in the domain lists. A value type can carry the annotation (a person can assign one), but the seed, the fill and the suggestion never give one to a value type.
+An ontology's domains are those it lists and those its concepts name ([Domains of their own](#domains-of-their-own)), so a domain can have a description and can exist without any concept. Only entity concepts count in the domain lists. A value type can carry the annotation (a person can assign one), but the seed, the fill and the suggestion never give one to a value type.
 
-**Name rules.** A name is trimmed, runs of white space become one space, and it has 1 to 60 characters. `Unassigned` (any letter case) is reserved: it is how the screens show a concept with no domain, and it is never stored. Anything else answers 422 `DOMAIN_NAME_INVALID`. A name that differs from a domain already in the layer only by letter case takes the layer's spelling, so `sales` does not create a second domain next to `Sales`. A rename matches the old name (`from`) and a remove matches the name exactly.
+**Name rules.** A name is trimmed, runs of white space become one space, and it has 1 to 60 characters. `Unassigned` (any letter case) is reserved: it is how the screens show a concept with no domain, and it is never stored. Anything else answers 422 `DOMAIN_NAME_INVALID`. A name that differs from a domain already in the layer only by letter case takes the layer's spelling, so `sales` does not create a second domain next to `Sales`. A rename matches the old name (`from`) and a remove matches the name as `GET /business/domains` shows it.
 
 **The fill.** `planDomainFill` (`business-seed.ts`, pure) reads the semantic model's dataset domains (`datasetDomains`) and, for each entity concept without a domain, the datasets its object mapping reads (`mappedDatasetDomain`). Only a concept that reads exactly one dataset takes that dataset's domain. A concept with no mapping, with several datasets, or whose dataset has no domain is counted in `noDatasetDomain` and left alone. A concept that already has a domain is counted in `alreadyAssigned`. `BusinessSeedService.fillDomains` calls the write path through `BusinessOntologyService.seedDomains`, which gives a domain only to a concept that still has none at write time, so a domain a person sets in between is never overwritten. A filled concept keeps its `origin` and `review_status`; only the annotation changes.
 
-**The writes.** `assignDomain`, `renameDomain` and `removeDomain` use the same write path as every write: the whole model is validated once, each changed concept gets a new `version`, the layer `version` goes up once, and the projection is refreshed once for the changed concepts. Concepts keep their `origin` and `review_status`. All three need the layer version in `If-Match` (from `GET /business` or `GET /business/domains`): 428 without it, 409 `details.reason: "stale"` with `currentVersion` when it is old. Each answers `{ layerVersion, changed, domains }`, where `changed` counts the concepts whose domain changed and `domains` is the list after the write.
+**The writes.** `addDomain`, `describeDomain`, `assignDomain`, `renameDomain` and `removeDomain` use the same write path as every write: the whole model is validated once, each changed concept gets a new `version`, the layer `version` goes up once, and the projection is refreshed once for the changed concepts. Concepts keep their `origin` and `review_status`. All of them need the layer version in `If-Match` (from `GET /business` or `GET /business/domains`): 428 without it, 409 `details.reason: "stale"` with `currentVersion` when it is old. Each answers `{ layerVersion, changed, domains }`, where `changed` counts the concepts whose domain changed and `domains` is the list after the write.
 
 | Route | Permission | Body | Notes |
 |---|---|---|---|
-| `GET /business/domains` | `ontologies:read` | none | `{ layerVersion, domains: [{ name, concepts }], unassigned }`. Read from PostgreSQL, so it never lags a write; `concepts` counts entity concepts |
+| `GET /business/domains` | `ontologies:read` | none | `{ layerVersion, domains: [{ name, concepts, description }], unassigned }`. Read from PostgreSQL, so it never lags a write; `concepts` counts entity concepts |
 | `POST /business/domains/assign` | `ontologies:write` | `{ concepts: string[], domain: string \| null }` | 1 to 500 concept names. `domain: null` clears. All or nothing: an unknown name is 422 `CONCEPTS_NOT_FOUND` with `details.unknown` |
 | `POST /business/domains/rename` | `ontologies:write` | `{ from, to }` | Moves every concept of `from` to `to`. When `to` is already a domain the two merge. 404 `DOMAIN_NOT_FOUND`; 400 `DOMAIN_UNCHANGED` when `from` equals `to` |
 | `POST /business/domains/remove` | `ontologies:write` | `{ domain }` | Clears the domain on every concept that has it. No concept is deleted. 404 `DOMAIN_NOT_FOUND` |
@@ -1699,7 +1699,7 @@ A domain name is a label an administrator chose, so it may appear in audit meta.
 
 #### Domains of their own
 
-**Not built yet (#1291).** Today a domain exists only while a concept has it, as said above. #1291 changes that and replaces that sentence. Epic #1288; approved screens in [Ontology Experience, "Editing domains"](../ONTOLOGY-EXPERIENCE.md#48b-editing-domains).
+Built in #1291 (epic #1288); approved screens in [Ontology Experience, "Editing domains"](../ONTOLOGY-EXPERIENCE.md#48b-editing-domains).
 
 **Storage.** A new annotation `knecta:domains` on the root record of the business layer (`ontology_business_models.annotations`), never on a concept. No migration and no new table. A concept still names its domain with `knecta:domain`.
 
@@ -1722,7 +1722,7 @@ Each entry is `{ name, description? }`; unknown keys are kept.
 **When the list is written.** Only when something needs it: a description, or a domain that no concept names. A write that loses no domain adds no key, so existing exports and history stay as they are. The list is in name order; an empty list removes the key, and `annotations` when nothing is left.
 
 - The one private `write` method keeps domains: after the change and before validation and the diff, every domain of the layer before that the layer after lacks goes into the list, with the description it had.
-- Left out: `renameDomain` and `removeDomain` (they change the list themselves), an import in `replace` mode (the file is the whole layer), a restore (it brings back what the version had), and the workbook import once #1293 lays the Domains sheet.
+- Left out: `renameDomain` and `removeDomain` (they change the list themselves), an import in `replace` mode (the file is the whole layer), a restore (it brings back what the version had), and, once #1293 lays the Domains sheet, the workbook import (until then it keeps domains like any write).
 - A merge import merges `knecta:domains` by name: the imported entry wins for its name, the others stay.
 - A seed, `replace` mode included, keeps the domains.
 - A layer without concepts whose history holds only domain changes (`domain_added`, `domain_described`, `domain_renamed`, `domain_removed`) or `data_connected` counts as unseeded, so the seed still runs.

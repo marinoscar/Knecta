@@ -1321,6 +1321,21 @@ describe('Real responses match the API reference', () => {
     });
   });
 
+  it('business domains: add, describe, list, the model record and an import (#1291)', async () => {
+    const store = installBusinessStore(db);
+    store.ontologies.set(ID, { id: ID, name: 'Ventas', status: 'ready', build: null, semanticModel: null });
+    const at = '/api/ontologies/{id}/business';
+    const params = { id: ID };
+    const headers = (version: number) => ({ ...authHeader(admin.accessToken), 'If-Match': `"${version}"` });
+    await matches('post', `${at}/domains`, 201, { params, credential: headers(0), body: { name: 'Finance', description: 'Money' } });
+    await matches('post', `${at}/domains/describe`, 200, { params, credential: headers(1), body: { domain: 'Finance', description: null } });
+    const listed = (await matches('get', `${at}/domains`, 200, { params })).data;
+    expect(listed.domains).toEqual([{ name: 'Finance', concepts: 0, description: null }]);
+    expect((await matches('get', at, 200, { params })).data.counts.domains).toBe(1);
+    const body = { mode: 'merge', dryRun: true, ontology: { version: '0.3.0.dev0', name: 'ventas', concepts: [] } };
+    expect((await matches('post', `${at}/import`, 200, { params, body })).data.domains).toEqual({ added: [], changed: [], removed: [] });
+  });
+
   it('data gaps, with and without counts, and the file', async () => {
     const store = installBusinessStore(db);
     store.ontologies.set(ID, { id: ID, name: 'Ventas', status: 'ready', build: null, semanticModel: { name: 'ventas', model: { semantic_model: [{ datasets: [] }] } } });

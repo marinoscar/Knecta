@@ -57,6 +57,9 @@ const WRITE_METHODS = [
   'assignDomain',
   'renameDomain',
   'removeDomain',
+  // OSD.3 (#1291): domains of their own
+  'addDomain',
+  'describeDomain',
   // CH.8 (#1169): restores of change history
   'restoreElement',
   'restoreLayer',

@@ -25,7 +25,7 @@ import { classifyRelationship } from './business-validator';
 import { composedConcept, ComposeInvalid, rolesOf, type ComposedConcept } from './business-compose';
 import { conceptReferences } from './business-edit';
 import { attributeWords, conceptTerms, mappedDatasets, type ConceptAttributes } from './business-attribute-terms';
-import { listDomains, type DomainList } from './business-domains';
+import { listDomains, listedDomains, type DomainList, type ListedDomain } from './business-domains';
 import type { SemanticModelIndex } from './business-expressions';
 import {
   LAYER_ORDER,
@@ -99,6 +99,11 @@ export interface BusinessLayer {
   mappings: ConceptMapping[];
 }
 
+/** The listed domains in the stored root annotations. */
+function listedOf(annotations: unknown): ListedDomain[] {
+  return listedDomains({ annotations: (annotations ?? undefined) as Record<string, unknown> | undefined });
+}
+
 export interface BusinessModelSummary {
   ontologyId: string;
   /** False until the first write (or seed, BO.5) creates the record. */
@@ -118,6 +123,8 @@ export interface BusinessModelSummary {
     valueTypes: number;
     relationships: number;
     mappings: number;
+    /** Listed domains and those a concept names. */
+    domains: number;
   };
   /** True while the Neo4j projection is behind Postgres (a refresh failed; reads retry it). */
   projectionStale: boolean;
@@ -429,14 +436,16 @@ export class BusinessOntologyReadService {
       select: { id: true, name: true, description: true },
     });
     if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
-    const [row, entityTypes, valueTypes, relationships, mappings] = await Promise.all([
+    const [row, entityTypes, valueTypes, relationships, mappings, groups] = await Promise.all([
       this.prisma.ontologyBusinessModel.findUnique({ where: { ontologyId } }),
       this.prisma.ontologyConcept.count({ where: { ontologyId, type: 'entity' } }),
       this.prisma.ontologyConcept.count({ where: { ontologyId, type: 'value' } }),
       this.prisma.ontologyConceptRelationship.count({ where: { ontologyId } }),
       this.prisma.ontologyConceptMapping.count({ where: { ontologyId } }),
+      this.domainGroups(ontologyId),
     ]);
-    const counts = { concepts: entityTypes + valueTypes, entityTypes, valueTypes, relationships, mappings };
+    const domains = listDomains(groups, listedOf(row?.annotations)).domains.length;
+    const counts = { concepts: entityTypes + valueTypes, entityTypes, valueTypes, relationships, mappings, domains };
     const projectionStale = row?.projectionStale === true && !(await this.retryProjection(ontologyId, true));
     if (!row) {
       return {
@@ -473,21 +482,25 @@ export class BusinessOntologyReadService {
   }
 
   /**
-   * `GET /domains` (SMQ.20): the domains concepts name, with their entity
-   * concept counts, and the entity concepts without one. Reads the `domain`
-   * column, never the documents.
+   * `GET /domains` (SMQ.20, #1291): the listed domains and those concepts
+   * name, with their entity concept counts, and the entity concepts without
+   * one. Reads the `domain` column and the root annotations, never a concept
+   * document.
    */
   async getDomains(ontologyId: string): Promise<{ layerVersion: number } & DomainList> {
     const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { id: true } });
     if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
     const [model, groups] = await Promise.all([
-      this.prisma.ontologyBusinessModel.findUnique({ where: { ontologyId }, select: { version: true } }),
-      this.prisma.ontologyConcept.groupBy({ by: ['type', 'domain'], where: { ontologyId }, _count: { _all: true } }),
+      this.prisma.ontologyBusinessModel.findUnique({ where: { ontologyId }, select: { version: true, annotations: true } }),
+      this.domainGroups(ontologyId),
     ]);
-    const list = listDomains(
-      groups.map((g) => ({ type: g.type === 'value' ? ('value' as const) : ('entity' as const), domain: g.domain, count: g._count._all })),
-    );
-    return { layerVersion: model?.version ?? 0, ...list };
+    return { layerVersion: model?.version ?? 0, ...listDomains(groups, listedOf(model?.annotations)) };
+  }
+
+  /** Concepts counted by type and domain column. */
+  private async domainGroups(ontologyId: string): Promise<Array<{ type: 'entity' | 'value'; domain: string | null; count: number }>> {
+    const groups = await this.prisma.ontologyConcept.groupBy({ by: ['type', 'domain'], where: { ontologyId }, _count: { _all: true } });
+    return groups.map((g) => ({ type: g.type === 'value' ? ('value' as const) : ('entity' as const), domain: g.domain, count: g._count._all }));
   }
 
   /**
