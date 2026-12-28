@@ -3,7 +3,7 @@
  * look at every change, import. The check and the import are background jobs
  * held by the page, so closing this window stops nothing.
  */
-import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   Alert,
   Box,
@@ -51,8 +51,10 @@ import { AddedByDomain, ConceptReport, ConnectedWarnings, isAllNew, splitConnect
 import { OutdatedNotice, ProblemList, ReportChanges, ReportFile, ReportTotals, problemsTitle } from './ExcelReport';
 import type { ExcelSubject } from './excelSubject';
 import type { ExcelJobHandle } from './useExcelJob';
+import { FileDropArea } from '../common/FileDropArea';
+import { MAX_WORKBOOK_BYTES } from '../ontologies/fileRules';
 
-export const MAX_WORKBOOK_BYTES = 10 * 1024 * 1024;
+export { MAX_WORKBOOK_BYTES };
 
 /** What a new model adds: its name, and which connection each source is. */
 export interface NewSubjectForm {
@@ -104,8 +106,6 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
   const [accepted, setAccepted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [dragging, setDragging] = useState(false);
-  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -217,17 +217,6 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
   const title = subject.isNew ? 'New semantic model from a file' : `Import into ${subject.name}`;
   const saveStarted = !!importing?.progress.steps.some((s) => s.key === 'save' && s.state !== 'waiting');
 
-  const fileInput = (e: ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    e.target.value = '';
-    choose(f);
-  };
-  const drop = (e: DragEvent<HTMLElement>) => {
-    e.preventDefault();
-    setDragging(false);
-    choose(e.dataTransfer.files?.[0]);
-  };
-
   return (
     <Dialog open={open} onClose={onClose} fullScreen={fullScreen} maxWidth="md" fullWidth aria-labelledby="excel-import-title">
       <DialogTitle id="excel-import-title" sx={{ overflowWrap: 'anywhere' }}>
@@ -243,27 +232,16 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
               </ToggleButtonGroup>
             )}
             {newSubject?.fields}
-            <Box
-              data-testid="excel-drop-zone"
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDragging(true);
-              }}
-              onDragLeave={() => setDragging(false)}
-              onDrop={drop}
-              sx={{ border: 1, borderStyle: 'dashed', borderColor: dragging ? 'primary.main' : 'divider', bgcolor: dragging ? 'action.hover' : 'transparent', borderRadius: 2, p: 3, textAlign: 'center' }}
-            >
-              <TableChartIcon color="success" aria-hidden sx={{ fontSize: 36 }} />
-              <Typography sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>{file ? file.name : 'Drop your workbook here'}</Typography>
-              <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-                An .xlsx file of at most 10 MB
-              </Typography>
-              {/* A real button: a label around a hidden input does not answer Enter or Space */}
-              <Button variant="outlined" onClick={() => inputRef.current?.click()} sx={{ minHeight: 44 }}>
-                Choose a file
-              </Button>
-              <input ref={inputRef} hidden type="file" accept=".xlsx" aria-label="Excel workbook file" onChange={fileInput} />
-            </Box>
+            <FileDropArea
+              layout="centered"
+              testId="excel-drop-zone"
+              icon={<TableChartIcon color="success" aria-hidden sx={{ fontSize: 36 }} />}
+              title={file ? file.name : 'Drop your workbook here'}
+              hint="An .xlsx file of at most 10 MB"
+              accept=".xlsx"
+              inputLabel="Excel workbook file"
+              onFile={choose}
+            />
             {!subject.isNew && (
               <Box>
                 <Typography id="excel-mode-label" component="h3" variant="subtitle2" sx={{ mb: 1 }}>

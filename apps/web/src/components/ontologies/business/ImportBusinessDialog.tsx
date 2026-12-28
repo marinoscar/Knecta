@@ -6,7 +6,7 @@
  * anything is written. "Import" is enabled only after a dry run without
  * errors for the same files and mode.
  */
-import { useState, type ChangeEvent } from 'react';
+import { useEffect, useState, type ChangeEvent } from 'react';
 import {
   Alert,
   AlertTitle,
@@ -28,12 +28,15 @@ import {
 import { UploadFileOutlined as FileIcon } from '@mui/icons-material';
 import { ApiError } from '../../../services/api';
 import { importBusiness, type BusinessProblem, type ImportResult } from '../../../services/businessOntology';
+import { MAX_IMPORT_BYTES, tooLargeText } from '../fileRules';
 
 export interface ImportBusinessDialogProps {
   open: boolean;
   ontologyId: string;
   onClose: () => void;
   onImported: (result: ImportResult) => void;
+  /** A file chosen elsewhere ("New ontology"): read, then checked in Merge by itself. */
+  initialFile?: File | null;
 }
 
 interface PickedFile {
@@ -42,7 +45,7 @@ interface PickedFile {
 }
 
 /** Biggest document accepted (the API's body limit is larger; this keeps the page responsive). */
-export const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
+export { MAX_IMPORT_BYTES };
 
 /** A file's text (FileReader: works where `Blob.text` does not). */
 function readText(file: File): Promise<string> {
@@ -81,7 +84,7 @@ function FilePicker({ label, file, onPick, accept }: { label: string; file: Pick
     e.target.value = '';
     if (!f) return;
     if (f.size > MAX_IMPORT_BYTES) {
-      onPick(null, `${f.name} is larger than 10 MB.`);
+      onPick(null, tooLargeText(f.name));
       return;
     }
     try {
@@ -108,7 +111,7 @@ function FilePicker({ label, file, onPick, accept }: { label: string; file: Pick
   );
 }
 
-export function ImportBusinessDialog({ open, ontologyId, onClose, onImported }: ImportBusinessDialogProps) {
+export function ImportBusinessDialog({ open, ontologyId, onClose, onImported, initialFile }: ImportBusinessDialogProps) {
   const theme = useTheme();
   const fullScreen = useMediaQuery(theme.breakpoints.down('sm'));
   const [ontologyFile, setOntologyFile] = useState<PickedFile | null>(null);
@@ -134,12 +137,12 @@ export function ImportBusinessDialog({ open, ontologyId, onClose, onImported }: 
     onClose();
   };
 
-  const run = async (dryRun: boolean) => {
-    if (!ontologyFile) return;
+  const run = async (dryRun: boolean, picked = ontologyFile, usedMode = mode) => {
+    if (!picked) return;
     setBusy(dryRun ? 'check' : 'import');
     setError(null);
     try {
-      const result = await importBusiness(ontologyId, { mode, dryRun, ontology: ontologyFile.text, mapping: mappingFile?.text ?? null });
+      const result = await importBusiness(ontologyId, { mode: usedMode, dryRun, ontology: picked.text, mapping: mappingFile?.text ?? null });
       setProblems(result.problems);
       if (dryRun) setPreview(result);
       else {
@@ -157,6 +160,28 @@ export function ImportBusinessDialog({ open, ontologyId, onClose, onImported }: 
       setBusy(null);
     }
   };
+
+  useEffect(() => {
+    if (!open || !initialFile) return;
+    let cancelled = false;
+    void readText(initialFile).then(
+      (text) => {
+        if (cancelled) return;
+        const picked = { name: initialFile.name, text };
+        setMode('merge');
+        setOntologyFile(picked);
+        void run(true, picked, 'merge');
+      },
+      (err: unknown) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : `Could not read ${initialFile.name}`);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+    // Only another file starts another check
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialFile]);
 
   const handleCloseAfterImport = () => {
     setOntologyFile(null);
@@ -226,6 +251,13 @@ export function ImportBusinessDialog({ open, ontologyId, onClose, onImported }: 
             <NameList title="Added" names={preview.added} color="success" />
             <NameList title="Changed" names={preview.changed} color="info" />
             <NameList title="Removed" names={preview.removed} color="error" />
+            {preview.domains && preview.domains.added.length + preview.domains.changed.length + preview.domains.removed.length > 0 && (
+              <>
+                <NameList title="Domains added" names={preview.domains.added} color="success" />
+                <NameList title="Domains changed" names={preview.domains.changed} color="info" />
+                <NameList title="Domains removed" names={preview.domains.removed} color="error" />
+              </>
+            )}
           </Box>
         )}
         {problems.length > 0 && (

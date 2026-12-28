@@ -6,6 +6,7 @@
 // Shapes: BO.4 (#206) `GET /business`, `GET /business/concepts/:name`;
 // BO.5 (#207) `POST /business/seed`; BO.6 (#208) status on concepts and
 // relationships; BO.7 (#209) the slice endpoints; BO.8 (#210) search.
+import { saveBlob } from '../utils/saveBlob';
 import { api, ApiError } from './api';
 import { isTooManyRequests } from './errorCodes';
 import { readBody } from './http';
@@ -795,6 +796,8 @@ export interface ImportResult {
   added: string[];
   changed: string[];
   removed: string[];
+  /** What the import changes of the domains, by name (#1291). */
+  domains?: { added: string[]; changed: string[]; removed: string[] };
   problems: BusinessProblem[];
   valid: boolean;
   layerVersion: number;
@@ -919,6 +922,13 @@ export function putConceptMapping(ontologyId: string, name: string, mapping: Rec
 /** Import an Ossie ontology (and mapping) document; `dryRun` returns the diff and writes nothing. */
 export function importBusiness(ontologyId: string, request: ImportRequest): Promise<ImportResult> {
   return api.post<ImportResult>(`${base(ontologyId)}/import`, request);
+}
+
+/** The starter ontology file (#1294): the examples of the Excel template, to edit and import. */
+export async function downloadStarterOntology(format: 'yaml' | 'json'): Promise<void> {
+  const response = await api.getRaw(`/ontologies/business/template?format=${format}`);
+  const name = attachmentName(response.headers.get('Content-Disposition'), `knecta-ontology-starter.${format}`);
+  saveBlob(await readBody(() => response.blob()), name);
 }
 
 /** The file name of a Content-Disposition header, or the fallback. */

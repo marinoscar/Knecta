@@ -4020,6 +4020,19 @@ const SHOTS = [
     await p.getByLabel('Description').fill('How we choose, contract and pay the companies we buy from');
     await p.waitForTimeout(400);
   } },
+  // #1295: a new ontology from a file, an Excel workbook chosen and the YAML or JSON side.
+  { name: 'ontology-new-file', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, action: async (p) => {
+    await openNewOntology(p);
+    await p.getByRole('radio', { name: /From a file/ }).click();
+    await p.locator('input[type="file"]').setInputFiles({ name: 'workplace-safety.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', buffer: Buffer.alloc(31 * 1024) });
+    await p.waitForTimeout(400);
+  } },
+  { name: 'ontology-new-yaml', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, action: async (p) => {
+    await openNewOntology(p);
+    await p.getByRole('radio', { name: /From a file/ }).click();
+    await p.getByRole('button', { name: 'YAML or JSON' }).click();
+    await p.waitForTimeout(400);
+  } },
   { name: 'ontology-business-only', path: '/ontologies/o-supply', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, tall: 'phone', settle: 2500 },
   {
     name: 'ontology-business-only-graph', phoneScroll: true, path: '/ontologies/o-supply?entry=explore', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: BUSINESS_FIRST.respond,

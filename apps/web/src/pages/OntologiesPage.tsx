@@ -159,10 +159,10 @@ export default function OntologiesPage() {
     navigate(`/ontologies/${id}`);
   };
 
-  const handleCreateSuccess = async (created: Ontology) => {
+  const handleCreateSuccess = async (created: Ontology, to?: string) => {
     // Nothing is built: it is ready, and its page is where the concepts are added.
     if (isBusinessOnly(created)) {
-      navigate(`/ontologies/${created.id}`);
+      navigate(to ?? `/ontologies/${created.id}`);
       return;
     }
     // The API answers as soon as the build has started, not when it ends.
