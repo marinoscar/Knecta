@@ -4157,6 +4157,21 @@ Concepts, their relationships and mappings, in the [Apache Ossie](https://github
 - 422 Unprocessable Entity - The resulting model has errors (`details.problems`), or a document is not valid YAML/JSON
 - 428 Precondition Required - `PUT /concepts/:name` without `If-Match`; a domain write without the layer version
 
+#### Excel workbook of an ontology (#1264)
+
+The business concepts as a formatted `.xlsx` with the sheets Concepts, Attributes and Relationships, in the words of [the concept form](#a-concept-as-a-form-bf3), written in the background. Columns and rules: [`EXCEL-WORKBOOKS.md`](specs/EXCEL-WORKBOOKS.md#23-ontology-workbook). It works with and without a semantic model. Importing one is not built yet.
+
+| Method | Path | Answer |
+|--------|------|--------|
+| GET | `/ontologies/excel/template` | 200 attachment `knecta-ontology-template.xlsx`: the same sheets with a small example, no ids and no version. No job |
+| POST | `/ontologies/:id/business/excel/export` | 202 `{ jobId, progress }`. No body. 404 unknown ontology; 409 `BUSINESS_MODEL_EMPTY` (no concept), `ONTOLOGY_DELETING`, `EXCEL_JOB_RUNNING` (`details.jobId`); 429 `RATE_LIMITED` over 10 exports per user per minute |
+| GET | `/ontologies/:id/business/excel/jobs/latest?kind=export\|check\|import` | The caller's latest job on the ontology, as by its id; 404 `EXCEL_JOB_NOT_FOUND` |
+| GET | `/ontologies/:id/business/excel/jobs/:jobId` | 200 `{ jobId, kind, progress, report, file }`, as for [a semantic model](#excel-workbook-of-a-semantic-model-1261); 404 `EXCEL_JOB_NOT_FOUND` |
+| POST | `/ontologies/:id/business/excel/jobs/:jobId/cancel` | 202 `{ jobId, progress }`; 404; 409 `EXCEL_JOB_NOT_RUNNING` |
+| GET | `/ontologies/:id/business/excel/jobs/:jobId/file` | 200 the workbook, attachment `<ontology name>.xlsx`, `Cache-Control: no-store`; 404; 409 `EXCEL_FILE_NOT_READY` |
+
+All need `ontologies:read` (a personal access token is accepted). Only the person who started a job sees it; any other caller gets 404. A job and its file are deleted 24 hours after it ended. The job's `kind` is `excel_export` and its steps `read_content`, `write_workbook`, `store_file`. An export reads the layer as it stood at one moment and changes nothing. A completed export is audited `ontology.business_exported` with `{ ontologyId, format: "xlsx", concepts, attributes, relationships }` (counts of rows; never content).
+
 #### A concept as a form (BF.3)
 
 Three routes read and write a concept the way a person describes it, without the Ossie shape: `POST /ontologies/:id/business/concepts/compose`, and `GET` and `PUT /ontologies/:id/business/concepts/:name/compose`. One request is one write and one version of the [change history](#business-layer-change-history).
