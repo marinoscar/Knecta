@@ -669,7 +669,7 @@ Built by SCE.9 (`W/components/semantic-models/wizard/ChooseTablesStep.tsx`; desc
 - Search first (from 2 characters; table, schema and database names), with scope controls: connection, database, schema, type, "In your documents". "Queried in 90 days" comes with SCE.15.
 - 25 results a page. "Select all N" of a search, N only when the total is exact, else "Select all"; above 2,000 the action says to narrow the search, and the server's resolve refuses.
 - Browse one level at a time: databases and schemas of one connection, each with a filter, 50 a page; a schema offers "Add the whole schema" and "Open the n tables".
-- A selection tray shows the total against 2,000 tables and one chip per way the selection was built (each whole schema, each search text, the documents, "n picked one by one"), each removable; a removal can be undone. On a phone the tray is a bar that opens the list as a sheet.
+- A selection tray shows the total against 2,000 tables and one chip per way the selection was built (each whole schema, each search text, the documents, "n picked one by one"), each removable; a removal can be undone. A table ticked by itself, also in search or document results, counts as picked one by one (no `via`), as do those of "Select all" of a schema listed with a Type filter. On a phone the tray is a bar that opens the list as a sheet.
 - "Add the whole schema" is a snapshot: its tables are resolved when the schema is added and stored as a list, not as a standing rule. New tables of the schema appear later under "Schema changes" on the model page ([decided](#15-open-points)).
 
 **How a table was added** is stored with it in the draft (`via`, `q`; no new column) and is not part of a run. The chips are derived from it: schema by connection, database and schema; search by its text without case. A table has one way, the first that added it.
@@ -1028,6 +1028,8 @@ The new screens are added to `scripts/ux-screens/web.mjs` (headful, never headle
 - "Queried in 90 days", use counts and "most queried first" (mock 04) come with SCE.15.
 - The top line counts databases only once every chosen connection has listed them.
 - A common word that happens to be a table name is not found in the documents without its schema.
+- "In your documents" and the database filter are always shown; an empty result explains itself. Table rows show no row counts.
+- The screenshots of the step are regenerated in SCE.17.
 
 **Settled by SCE.6:** a draft keeps no query history choice (SCE.15 adds it); draft uploads take no `staged`; there is no name check route.
 
