@@ -1,8 +1,8 @@
 /**
  * Prompt of `propose_metrics` (SMQ.8, #316): one call per model (or per
  * connected group of datasets for a large model). The model sees labels,
- * data types and profile flags, never sample values, and the relationships
- * of the model. Zero metrics is a valid answer.
+ * data types, profile flags and the values of columns that hold few (#1345),
+ * so that it filters on values that exist, and the relationships of the model. Zero metrics is a valid answer.
  */
 
 import { contextBlock } from '../../context/context-block';
@@ -13,6 +13,8 @@ export interface MetricPromptField {
   dataType?: string;
   /** Flags from the profile and the keys: `primary key`, `foreign key`, `unique`, `empty`, `time`. */
   flags: string[];
+  /** Values the profile saw in a text column with few of them; there may be others. */
+  values?: string[];
 }
 
 export interface MetricPromptDataset {
@@ -50,7 +52,7 @@ function formatDataset(d: MetricPromptDataset): string {
   const fields = d.fields
     .map((f) => {
       const parts = [f.dataType || 'unknown type', ...f.flags];
-      return `- ${d.name}.${f.name}${f.label && f.label !== f.name ? ` "${f.label}"` : ''}: ${parts.join(', ')}`;
+      return `- ${d.name}.${f.name}${f.label && f.label !== f.name ? ` "${f.label}"` : ''}: ${parts.join(', ')}${f.values?.length ? `; values include ${f.values.map((v) => `'${v.replace(/'/g, "''")}'`).join(', ')}` : ''}`;
     })
     .join('\n');
   const connection = d.connection ? `\nConnection: ${d.connection}` : '';
@@ -84,7 +86,8 @@ ${p.instructions ? `\n## Business context from the user\n${p.instructions}\n` : 
 5. A ratio states its numerator and denominator in the description and guards the denominator with NULLIF(..., 0).
 6. \`question\` is the business question the metric answers, in plain words. A metric without a real question is not a metric.
 7. Never propose two metrics with the same formula.
-8. Never use \`FILTER (WHERE ...)\`. Put a condition inside the aggregate: \`SUM(CASE WHEN <condition> THEN <value> END)\`.${several ? '\n9. The datasets are in several connections. Prefer metrics over datasets of one connection. A metric over two connections cannot be tested: propose one only when it is a measure the business clearly asks for (rule 2 does not hold for it).' : ''}
+8. Never use \`FILTER (WHERE ...)\`. Put a condition inside the aggregate: \`SUM(CASE WHEN <condition> THEN <value> END)\`.
+9. When a condition compares a column with a text, take the text from the values listed for that column, spelled exactly the same. The list may not be complete, but never guess a value: use one that is not listed only when the business context names it.${several ? '\n10. The datasets are in several connections. Prefer metrics over datasets of one connection. A metric over two connections cannot be tested: propose one only when it is a measure the business clearly asks for (rule 2 does not hold for it).' : ''}
 
 ## Examples
 Good:

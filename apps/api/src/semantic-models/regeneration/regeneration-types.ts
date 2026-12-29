@@ -32,6 +32,8 @@ export interface RegenerationPlan {
   includeMetrics: boolean;
   /** Model version the run was created against. */
   baseModelVersion: number;
+  /** Set when the run was given a context in place of the saved one of the model (`RunContextService.partsOf`). */
+  contextMode?: 'override';
 }
 
 /** The review state of one element row the merge needs. */

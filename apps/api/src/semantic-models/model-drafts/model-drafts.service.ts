@@ -9,6 +9,7 @@ import { contextFileReading, PART_SELECT } from '../context/context-part-rows';
 import type { ContextPartContent } from '../context/context-parts';
 import { changedAfter, draftNotFound, isBeingRead, isLost, lockDraft } from '../context/draft-context.service';
 import { NO_FILE, RUN_CONTEXT_SELECT, RunContextService } from '../context/run-context.service';
+import { ContextSectionsService } from '../context/sections/context-sections.service';
 import type { CreateModelDraftBody, ModelDraftFields } from '../dto/model-draft.dto';
 import { plannedDescription } from '../sources/generation-plan';
 import { assertSelectionSize, normalizeSelection, selectionOfRun, type TableReference } from '../sources/run-selection';
@@ -81,12 +82,16 @@ export class ModelDraftsService {
    * pool, and with the pool full the one that has the lock cannot go on.
    */
   private readonly creating = new ProcessTurns(2);
+  private readonly sections: ContextSectionsService;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly runContext: RunContextService,
     @Optional() private readonly jobs?: JobRunner,
-  ) {}
+    @Optional() sections?: ContextSectionsService,
+  ) {
+    this.sections = sections ?? new ContextSectionsService(prisma);
+  }
 
   async list(userId: string): Promise<{ items: ModelDraftSummary[]; max: number }> {
     const rows = await this.prisma.semanticModelDraft.findMany({
@@ -141,6 +146,7 @@ export class ModelDraftsService {
             addedById: userId,
           })),
         });
+        await this.sections.splitPending(tx, { draftId: created.id });
       }
       return created;
     }));

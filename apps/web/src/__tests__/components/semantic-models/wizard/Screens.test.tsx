@@ -253,6 +253,15 @@ describe('the databases', () => {
     expect(await screen.findByLabelText('Select orders, Warehouse, sales / public')).toBeInTheDocument();
   });
 
+  it('says that the others need a running warehouse', async () => {
+    serveCatalog({ connections: [only('no_warehouse')] });
+    renderWizard();
+    fireEvent.click(await findCard('Warehouse'));
+    expect(
+      await screen.findByText('Only the saved database could be listed: the SQL warehouse is not running or did not answer, so start it or wait a few minutes, then try again.'),
+    ).toBeInTheDocument();
+  });
+
   it('goes to the tables when Knecta reads only one on this type', async () => {
     serveCatalog({ connections: [only('not_supported')] });
     renderWizard();

@@ -44,6 +44,14 @@ describe('Context files (architecture)', () => {
     expect(reached).toEqual([]);
   });
 
+  it('MCP, OAuth and the Data Agent reach no section of a context (#1338)', () => {
+    const outside = files.filter((f) => /^(mcp|oauth|data-agent)\//.test(f.path));
+    const reached = outside.filter(
+      (f) => importsOf(f.text).some((target) => /context\/sections|context-sections/.test(target)) || /semanticModelContextSection|semantic_model_context_sections/.test(f.text),
+    );
+    expect(reached.map((f) => f.path)).toEqual([]);
+  });
+
   it('only the module, the controller and the daily tasks reach the service', () => {
     expect(naming(/\bContextFilesService\b/)).toEqual([
       'semantic-models/context/context-file-retention.task.ts',
@@ -55,7 +63,7 @@ describe('Context files (architecture)', () => {
   });
 
   it('the logs of the file code hold no file name and no text', () => {
-    const code = files.filter((f) => /^common\/documents\/|^semantic-models\/context\/context-file/.test(f.path));
+    const code = files.filter((f) => /^common\/documents\/|^semantic-models\/context\/(context-file|sections\/)/.test(f.path));
     const calls = code.flatMap((f) => [...f.text.matchAll(/logger\.(?:log|warn|error|debug|verbose)\(([\s\S]*?)\);/g)].map((m) => m[1]));
     expect(calls.length).toBeGreaterThan(5);
     const values = calls.flatMap((call) => [...call.matchAll(/\$\{([^}]*)\}/g)].map((m) => m[1]));

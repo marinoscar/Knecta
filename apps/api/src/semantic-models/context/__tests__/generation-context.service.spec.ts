@@ -11,6 +11,7 @@ import { GenerationContextService } from '../generation-context.service';
 import { storedRuns } from '../../runs/__tests__/helpers/stored-runs';
 import { SemanticModelRegenerationService } from '../../regeneration/regeneration.service';
 import { createPersistNode } from '../../agent/nodes/persist-model';
+import { RunContextService } from '../run-context.service';
 
 const MODEL_ID = '123e4567-e89b-12d3-a456-4266141740aa';
 const USER = '11111111-1111-4111-8111-111111111111';
@@ -356,9 +357,10 @@ describe('the wizard stores the run instructions as the model context', () => {
     const { run, create, createParts } = persist('ignored here', { contextParts }, 'run-1');
     await run();
     expect(create.mock.calls[0][0].data.generationContext).toBe('### File: a.md\n first \n\nsecond');
-    expect(createParts.mock.calls[0][0].data).toEqual(
-      contextParts.map((p, position) => ({ ...p, position, semanticModelId: 'model-1', addedById: USER })),
-    );
+    // With the ids the run read them by, which the evidence of a file names
+    const read = await new RunContextService({ semanticModelContextPart: { findMany: async () => [] } } as never)
+      .partsOf({ id: 'run-1', semanticModelId: null, plan: null, contextParts, instructions: null });
+    expect(createParts.mock.calls[0][0].data).toEqual(contextParts.map((p, position) => ({ ...p, position, semanticModelId: 'model-1', addedById: USER, id: read[position].id })));
   });
 
   it('moves the part rows of the run to the model, and keeps a file that could not be read', async () => {

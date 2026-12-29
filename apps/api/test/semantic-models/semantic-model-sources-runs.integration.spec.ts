@@ -85,6 +85,8 @@ describe('Semantic model runs over sources (#638)', () => {
       return { count: data.length };
     });
     prisma.semanticModelContextPart.findMany.mockImplementation(async ({ where }: any) => parts.filter((p) => p.runId === where.runId));
+    // The sections of the parts (#1338) are no matter of this spec
+    prisma.semanticModelContextPart.updateMany.mockResolvedValue({ count: 0 });
     prisma.semanticModelRun.create.mockImplementation(async ({ data }: any) => {
       const run = { id: randomUUID(), semanticModelId: null, createdAt: new Date(), updatedAt: new Date(), ...data };
       runs.set(run.id, run);
@@ -401,8 +403,9 @@ describe('Semantic model runs over sources (#638)', () => {
       expect(context.prismaMock.semanticModelRun.create).not.toHaveBeenCalled();
     });
 
-    it('answers 422 no_discovery for an engine whose tables cannot be listed', async () => {
-      const id = connection({ dbType: 'mysql' });
+    // Databricks has a driver that is switched off (SCE.10)
+    it.each(['mysql', 'databricks'])('answers 422 no_discovery for %s, whose tables cannot be listed', async (dbType) => {
+      const id = connection({ dbType });
       const response = await post(legacy(id)).expect(422);
       expect(response.body.code).toBe('SOURCE_NOT_DISCOVERABLE');
       expect(response.body.details).toEqual({ connectionId: id, reason: 'no_discovery' });

@@ -76,7 +76,8 @@ export type PartOwnerColumns = { semanticModelId: string } | { draftId: string }
 /**
  * Makes the saved parts of the owner this list. Rows that stay are changed in
  * place: a file keeps its id, and its text is not written again. `staged`: the
- * uploaded files of a model that this write saves.
+ * uploaded files of a model that this write saves. The sections of what changed
+ * are made by the `splitPending` that the caller runs next.
  */
 export async function replaceContextParts(
   tx: Prisma.TransactionClient,
@@ -95,6 +96,8 @@ export async function replaceContextParts(
       added.push({ ...owner, position, kind, title, text, ...toFileColumns(file), addedById: userId, addedAt: now });
       continue;
     }
+    const sameFacts = sameFile(file, factsOf(stored));
+    const splitAgain = text !== stored.text || title !== stored.title || kind !== stored.kind || !sameFacts;
     const { count } = await tx.semanticModelContextPart.updateMany({
       where: { id: stored.id, ...owner, ...(staged?.has(stored.id) ? { stagedAt: { not: null } } : {}) },
       data: {
@@ -103,7 +106,8 @@ export async function replaceContextParts(
         ...(kind === stored.kind ? {} : { kind }),
         ...(title === stored.title ? {} : { title }),
         ...(text === stored.text ? {} : { text }),
-        ...(sameFile(file, factsOf(stored)) ? {} : toFileColumns(file)),
+        ...(sameFacts ? {} : toFileColumns(file)),
+        ...(splitAgain ? { sectionsSplitterVersion: null } : {}),
       },
     });
     // A staged file that was taken back, or saved by another request, since it was read

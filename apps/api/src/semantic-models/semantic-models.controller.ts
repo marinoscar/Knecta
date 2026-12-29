@@ -118,6 +118,7 @@ export class SemanticModelsController {
       'SELECTION_TOO_LARGE (details: { limit: tables|connections, max })',
   })
   @ApiResponse({ status: 429, description: TOKEN_BUDGET_429 })
+  @ApiResponse({ status: 503, description: 'BULK_TIMEOUT: storing the run with its context took too long; no run is created' })
   async createRun(
     @Body() dto: CreateRunDto,
     @CurrentUser('id') userId: string,

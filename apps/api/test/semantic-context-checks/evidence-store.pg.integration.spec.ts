@@ -15,7 +15,7 @@ import { removeConnection } from '../../src/connections/connection-removal';
 import type { PrismaService } from '../../src/prisma/prisma.service';
 import { SemanticModelDeletionService } from '../../src/semantic-models/deletion/semantic-model-deletion.service';
 import { aggregateClaims } from '../../src/semantic-models/evidence/aggregate';
-import { EVIDENCE_PARSER_VERSION, type EvidenceSourceKind } from '../../src/semantic-models/evidence/claims';
+import { EVIDENCE_PARSER_VERSION, tableId, type EvidenceSourceKind } from '../../src/semantic-models/evidence/claims';
 import { EvidenceStore, type EvidenceReadRecord } from '../../src/semantic-models/evidence/evidence-store';
 import { SemanticModelsService } from '../../src/semantic-models/semantic-models.service';
 import { shopVocabulary, statement } from '../../src/semantic-models/evidence/__tests__/fixtures';
@@ -232,5 +232,144 @@ describeIfDb('EvidenceStore (PostgreSQL, #1346)', () => {
     expect(await db.semanticModel.count({ where: { id: semanticModelId } })).toBe(0);
     expect(await rows({ runId })).toBe(0);
     expect(await db.semanticModelEvidenceClaim.count({ where: { semanticModelId } })).toBe(0);
+  });
+
+  /** What a regeneration learns and puts in the place of what its model knew (#1347). */
+  describe('mergeRunIntoModel', () => {
+    const view = { sourceKind: 'view' as const };
+    const sales = (table: string) => tableId({ sourceKey: 'shop', database: 'shopdb', schema: 'sales', table });
+    const BOTH = new Set([sales('orders'), sales('customers')]);
+    const ORDERS = new Set([sales('orders')]);
+
+    /** A model with one SQL file in its context. */
+    const withFile = async () => {
+      const semanticModelId = await model();
+      return { semanticModelId, fileId: await file(semanticModelId, 0) };
+    };
+    const file = async (semanticModelId: string, position: number) =>
+      (await db.semanticModelContextPart.create({ data: { semanticModelId, position, kind: 'sql', title: `m${position}.sql`, text: 'SELECT 1' }, select: { id: true } })).id;
+
+    /** Store what one source said, for a model or a run that has not merged yet. */
+    async function read(
+      owner: { semanticModelId: string } | { runId: string },
+      sourceKind: 'view' | 'sql_file',
+      sourceRef: string,
+      texts: string[],
+      status: EvidenceReadRecord['status'] = 'read',
+    ) {
+      const { claims, summary } = found(texts, sourceKind, { sourceRef });
+      const scope = sourceKind === 'view' ? { sourceKind, sourceKeys: ['shop'] } : { sourceKind, sourceRefs: [sourceRef] };
+      await store.replaceClaims(owner, scope, claims, record(summary, { sourceKind, status, ...(sourceKind === 'sql_file' ? { sourceKey: null, sourceRef } : {}) }));
+    }
+
+    const merge = (runId: string, semanticModelId: string, tables: ReadonlySet<string>, listed: string[] = []) =>
+      db.$transaction((tx) => store.mergeRunIntoModel(tx, runId, semanticModelId, tables, listed));
+
+    /** `view|file ref: kind of the tables` of every claim of a model. */
+    const held = async (semanticModelId: string) =>
+      (await store.readClaims({ semanticModelId })).map((c) => `${c.sourceRef} ${c.kind} ${c.subject.tables.map((t) => t.table).join('+')}`).sort();
+
+    it('replaces, of a source read whole, what names a table of the run, and keeps the rest', async () => {
+      const { semanticModelId } = await withFile();
+      await read({ semanticModelId }, 'view', 'v_a', [JOIN]);
+      const runId = await run(semanticModelId, 'completed');
+      await read({ runId }, 'view', 'v_b', ['SELECT order_id FROM orders']);
+
+      await merge(runId, semanticModelId, ORDERS);
+
+      // v_a is gone from the warehouse: its claims that name orders go, the one about customers only stays
+      expect(await held(semanticModelId)).toEqual(['v_a table_use customers', 'v_b table_use orders']);
+      expect(await rows({ runId, semanticModelId: null })).toBe(0);
+    });
+
+    it('replaces, of a source read in part (limit_reached), only what is claimed again', async () => {
+      const semanticModelId = await model();
+      await read({ semanticModelId }, 'view', 'v_a', ['SELECT order_id FROM orders']);
+      const { claims, summary } = found([JOIN], 'view', { sourceRef: 'v_b' });
+      await store.addClaims({ semanticModelId }, view, claims, record(summary, view));
+      const runId = await run(semanticModelId, 'completed');
+      await read({ runId }, 'view', 'v_b', ['SELECT order_id FROM orders'], 'partial');
+
+      await merge(runId, semanticModelId, BOTH);
+
+      expect(await held(semanticModelId)).toEqual(['v_a table_use orders', 'v_b table_use orders']);
+    });
+
+    it('takes a connection whose views were all listed as read, though some are closed to the login', async () => {
+      const semanticModelId = await model();
+      await read({ semanticModelId }, 'view', 'v_a', ['SELECT order_id FROM orders']);
+      const runId = await run(semanticModelId, 'completed');
+      await read({ runId }, 'view', 'v_b', ['SELECT order_id FROM orders'], 'partial');
+
+      await merge(runId, semanticModelId, BOTH, ['shop']);
+
+      expect(await held(semanticModelId)).toEqual(['v_b table_use orders']);
+    });
+
+    it('leaves the claims of a source that failed or was not read', async () => {
+      const { semanticModelId, fileId } = await withFile();
+      await read({ semanticModelId }, 'view', 'v_a', ['SELECT order_id FROM orders']);
+      await read({ semanticModelId }, 'sql_file', fileId, ['SELECT order_id FROM orders']);
+      const before = await held(semanticModelId);
+      const runId = await run(semanticModelId, 'completed');
+      await store.recordRead({ runId }, record(undefined, { sourceKind: 'view', status: 'failed', code: 'no_warehouse' }));
+
+      await merge(runId, semanticModelId, BOTH);
+
+      expect(await held(semanticModelId)).toEqual(before);
+    });
+
+    it('keeps the claims of the files of the model when the run read a text in place of the context', async () => {
+      const { semanticModelId, fileId } = await withFile();
+      await read({ semanticModelId }, 'sql_file', fileId, [JOIN]);
+      const before = await held(semanticModelId);
+      const runId = await run(semanticModelId, 'completed');
+      await read({ runId }, 'view', 'v_a', ['SELECT order_id FROM orders']);
+
+      await merge(runId, semanticModelId, BOTH);
+
+      expect(await held(semanticModelId)).toEqual([...before, 'v_a table_use orders'].sort());
+    });
+
+    it('deletes the claims of a SQL file the context no longer has, whatever tables they name', async () => {
+      const { semanticModelId, fileId } = await withFile();
+      const kept = await file(semanticModelId, 1);
+      await read({ semanticModelId }, 'sql_file', fileId, [JOIN]);
+      await read({ semanticModelId }, 'sql_file', kept, ['SELECT region FROM customers']);
+      await db.semanticModelContextPart.delete({ where: { id: fileId } });
+      const runId = await run(semanticModelId, 'completed');
+
+      await merge(runId, semanticModelId, ORDERS);
+
+      expect((await store.readClaims({ semanticModelId })).map((c) => c.sourceRef)).not.toContain(fileId);
+      expect((await store.readClaims({ semanticModelId })).some((c) => c.sourceRef === kept)).toBe(true);
+    });
+
+    it('leaves the model alone for a run that fails or is cancelled, and clears what it left at the next merge', async () => {
+      const semanticModelId = await model();
+      await read({ semanticModelId }, 'view', 'v_a', ['SELECT order_id FROM orders']);
+      const [failed, cancelled, other] = [await run(semanticModelId, 'failed'), await run(semanticModelId, 'cancelled'), await run(await model(), 'failed')];
+      for (const runId of [failed, cancelled, other]) await read({ runId }, 'view', 'v_b', [JOIN]);
+      expect(await held(semanticModelId)).toEqual(['v_a table_use orders']);
+      const runId = await run(semanticModelId, 'completed');
+
+      await merge(runId, semanticModelId, BOTH);
+
+      expect(await rows({ runId: failed })).toBe(0);
+      expect(await rows({ runId: cancelled })).toBe(0);
+      expect(await rows({ runId: other })).toBeGreaterThan(0);
+      expect(await held(semanticModelId)).toEqual(['v_a table_use orders']);
+    });
+
+    it('binds everything to a model that had none', async () => {
+      const { semanticModelId, fileId } = await withFile();
+      const runId = await run(semanticModelId, 'completed');
+      await read({ runId }, 'sql_file', fileId, [JOIN]);
+
+      await merge(runId, semanticModelId, BOTH);
+
+      expect((await held(semanticModelId)).length).toBe(3);
+      expect(await rows({ runId, semanticModelId: null })).toBe(0);
+    });
   });
 });

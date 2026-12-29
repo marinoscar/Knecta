@@ -9,6 +9,7 @@ import { LAST_JOB, LOST, toProgress } from './context-file-job';
 import { contextLimits } from './context-limits';
 import { contextFileLimit, contextUsers, PART_SELECT, replaceContextParts, resolveContextParts, type StoredPart } from './context-part-rows';
 import { joinContextParts, type ContextPartWrite } from './context-parts';
+import { ContextSectionsService } from './sections/context-sections.service';
 import { contextPartView, type ContextPartView, type GenerationContextView } from './generation-context.service';
 
 /** `GET`/`PUT /api/semantic-models/drafts/:id/context`: that of a model, without a version. */
@@ -56,10 +57,15 @@ export const isLost = (part: Pick<StoredPart, 'fileName' | 'readStatus'> & { fil
  */
 @Injectable()
 export class DraftContextService {
+  private readonly sections: ContextSectionsService;
+
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly settings?: SystemSettingsService,
-  ) {}
+    @Optional() sections?: ContextSectionsService,
+  ) {
+    this.sections = sections ?? new ContextSectionsService(prisma);
+  }
 
   async get(draftId: string, userId: string): Promise<DraftContextView> {
     const draft = await this.prisma.semanticModelDraft.findFirst({
@@ -68,7 +74,11 @@ export class DraftContextService {
     });
     if (!draft) throw draftNotFound();
     const parts = draft.contextParts;
-    const [user, limits] = await Promise.all([contextUsers(this.prisma, [userId, ...parts.map((p) => p.addedById)]), contextLimits(this.settings)]);
+    const [user, limits, sections] = await Promise.all([
+      contextUsers(this.prisma, [userId, ...parts.map((p) => p.addedById)]),
+      contextLimits(this.settings),
+      this.sections.countsOf(parts.map((p) => p.id)),
+    ]);
     const context = joinContextParts(parts);
     const owner = parts.length > 0 ? user(userId) : null;
     return {
@@ -76,7 +86,7 @@ export class DraftContextService {
       draftId,
       context,
       parts: parts.map((part) => ({
-        ...contextPartView(part, user),
+        ...contextPartView(part, user, sections),
         ...(isLost(part) ? LOST : {}),
         progress: part.fileJobs[0] ? toProgress(part.fileJobs[0]) : null,
       })),
@@ -110,6 +120,7 @@ export class DraftContextService {
       const files = (list: readonly { kind: string }[]) => list.filter((p) => p.kind !== 'text').length;
       if (files(next) > Math.max(MAX_CONTEXT_FILES, files(current))) throw contextFileLimit();
       await replaceContextParts(tx, { draftId }, current, next, { userId, now: new Date() });
+      await this.sections.splitPending(tx, { draftId });
     });
     return this.get(draftId, userId);
   }

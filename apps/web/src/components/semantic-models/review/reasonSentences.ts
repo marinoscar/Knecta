@@ -8,6 +8,7 @@
  * Add a code here, never a sentence in a screen. An unknown code is never
  * hidden: it reads "Reason: <code in words>".
  */
+import { NO_WAREHOUSE_SENTENCE, UNITY_CATALOG_SENTENCE } from '../../../services/catalogFailure';
 import type { CheckStatus, ReviewStatus } from '../../../services/semanticModelElements';
 
 /** Values a sentence can name (names and counts only, never a warehouse value). */
@@ -24,6 +25,12 @@ export interface ReasonParams {
   columns?: string[];
   /** Datasets no relationship joins to the others. */
   datasets?: string[];
+  /** The dataset a metric measures, its rows, and those of the join (#1345). */
+  dataset?: string;
+  measuredRows?: number;
+  joinedRows?: number;
+  /** Columns that do not hold a value the metric filters on. */
+  filterFields?: string[];
   /** A short parser reason. */
   detail?: string;
 }
@@ -93,6 +100,17 @@ export const REASON_SENTENCES: Record<string, Sentence> = {
   duplicate: (p) => (p.other ? `Same expression as ${p.other}.` : 'Same expression as another metric.'),
   dry_run_failed: 'The dry run on the warehouse failed.',
   returns_null: 'The dry run returned no value.',
+  // Checks that count rows after the dry run (#1345)
+  fan_out: (p) =>
+    p.dataset && p.measuredRows !== undefined && p.joinedRows !== undefined
+      ? `Its joins repeat rows of ${p.dataset}: ${p.measuredRows.toLocaleString('en-US')} rows become ${p.joinedRows.toLocaleString('en-US')}, so the result is too high or skewed.`
+      : 'Its joins repeat rows, so the result is too high or skewed.',
+  filter_value_unknown: (p) =>
+    p.filterFields && p.filterFields.length > 0
+      ? `It filters on a value that is not in the data (${list(p.filterFields)}). Check the spelling before you accept it.`
+      : 'It filters on a value that is not in the data. Check the spelling before you accept it.',
+  fan_out_not_checked: 'It runs, but Knecta could not count whether its joins repeat rows.',
+  filter_values_not_checked: 'It runs, but Knecta could not look up whether the values it filters on are in the data.',
   dry_run_disabled: 'The dry run is switched off, so the result was not checked.',
   dry_run_unavailable: 'No warehouse connection was available for the dry run, so the result was not checked.',
   dry_run_not_built: 'The dry-run query could not be built from the model, so the result was not checked.',
@@ -122,6 +140,9 @@ export const REASON_SENTENCES: Record<string, Sentence> = {
   // Failed tables and the metrics answer of a run report (SMQ.2, SMQ.8; shown by SMQ.14)
   // Also the schema drift code for a schema or table the catalog did not list (SMQ.16)
   discovery_failed: 'Reading from the warehouse failed, so it could not be checked.',
+  // The two failures of a catalog read with a remedy of their own (#1344)
+  no_warehouse: NO_WAREHOUSE_SENTENCE,
+  unity_catalog_required: UNITY_CATALOG_SENTENCE,
   llm_error: 'The model call failed (a provider error or a timeout).',
   invalid_response: 'The model did not answer in the expected shape, even after one retry.',
   // Fields (SMQ.6, SMQ.12)

@@ -10,6 +10,7 @@ import type { SourceScope, TableRef } from '../../sources/dataset-source';
 export type CandidateSource =
   | 'database_constraint'    // explicit FK from database catalog
   | 'naming_pattern'         // column name matches table+PK naming pattern
+  | 'proven_unique_column'   // names a column proven unique in a table without a declared key (#1345)
   | 'value_overlap'          // type-compatible with PK + confirmed by value overlap
   | 'context_link';          // stated by a person in the generation context (across sources, #645)
 

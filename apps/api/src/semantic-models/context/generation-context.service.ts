@@ -24,6 +24,7 @@ import {
 import { ContextPartContent, countWords, joinContextParts, sameParts, textAsParts, type ContextPartWrite } from './context-parts';
 import { assertModelNotDeleting } from '../deletion/model-deletion-guard';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
+import { ContextSectionsService, type SectionCounts } from './sections/context-sections.service';
 
 export type { ContextPartInput, ContextUser } from './context-part-rows';
 
@@ -34,6 +35,8 @@ export interface ContextPartView extends ContextPartContent, ContextFileView {
   addedAt: Date;
   /** Of a file; null for a typed text and for a file without text. */
   words: number | null;
+  /** Pieces of its text (SCE.4, #1338); all 0 for a file that could not be read. */
+  sections: SectionCounts;
 }
 
 /** What replaces a context: the list of parts, or one text. */
@@ -45,9 +48,14 @@ export interface ReadContextFile {
   file: ContextFileFacts;
 }
 
-export function contextPartView(part: StoredPart, user: (id: string | null) => ContextUser | null): ContextPartView {
+/** `sections`: the counts of `ContextSectionsService.countsOf`. */
+export function contextPartView(part: StoredPart, user: (id: string | null) => ContextUser | null, sections: ReadonlyMap<string, SectionCounts>): ContextPartView {
   const { id, kind, title, text, addedById, addedAt } = part;
-  return { id, kind, title, text, addedBy: user(addedById), addedAt, ...fileView(part), words: kind === 'text' ? null : countWords(text) };
+  return {
+    id, kind, title, text, addedBy: user(addedById), addedAt, ...fileView(part),
+    words: kind === 'text' ? null : countWords(text),
+    sections: sections.get(id) ?? { total: 0, general: 0, targeted: 0 },
+  };
 }
 
 /** `GET`/`PUT /api/semantic-models/:id/context`. */
@@ -109,11 +117,16 @@ type ContextRow = {
 export class GenerationContextService {
   private readonly logger = new Logger(GenerationContextService.name);
 
+  private readonly sections: ContextSectionsService;
+
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly events?: EventEmitter2,
     @Optional() private readonly settings?: SystemSettingsService,
-  ) {}
+    @Optional() sections?: ContextSectionsService,
+  ) {
+    this.sections = sections ?? new ContextSectionsService(prisma);
+  }
 
   async get(modelId: string): Promise<GenerationContextView> {
     const row = await this.load(modelId);
@@ -180,7 +193,7 @@ export class GenerationContextService {
       const position = (parts.at(-1)?.position ?? -1) + 1;
       const { count } = await tx.semanticModelContextPart.updateMany({
         where: { id: partId, stagedAt: { not: null } },
-        data: { position, stagedAt: null, text, ...toFileColumns(file) },
+        data: { position, stagedAt: null, text, ...toFileColumns(file), sectionsSplitterVersion: null },
       });
       if (count === 0) return false;
       await this.storeJoined(tx, modelId, [...parts, { ...waiting, text }], userId, 'context_file_added', {
@@ -281,6 +294,7 @@ export class GenerationContextService {
       });
       if (updated.count === 0) this.stale();
       await replaceContextParts(tx, { semanticModelId: row.id }, row.contextParts, parts, { userId, now, staged: new Set(staged.keys()) });
+      await this.sections.splitPending(tx, { semanticModelId: row.id, stagedAt: null });
       await tx.auditEvent.create({
         data: {
           actorUserId: userId,
@@ -334,10 +348,12 @@ export class GenerationContextService {
       contextLimits(this.settings),
     ]);
     const context = row.generationContext ?? null;
+    await this.sections.refresh(row.id);
+    const sections = await this.sections.countsOf(row.contextParts.map((p) => p.id));
     return {
       semanticModelId: row.id,
       context,
-      parts: row.contextParts.map((part) => contextPartView(part, user)),
+      parts: row.contextParts.map((part) => contextPartView(part, user, sections)),
       length: context?.length ?? 0,
       createdBy: user(row.generationContextCreatedById),
       updatedBy: user(row.generationContextUpdatedById),

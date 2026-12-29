@@ -12,6 +12,7 @@ import type { VerifyFinding } from './verify/verify-findings';
 import type { RegenerationContext } from '../regeneration/regeneration-types';
 import type { RunSource, RunTable } from '../sources/run-sources';
 import type { SourceScope } from '../sources/dataset-source';
+import type { RunEvidenceReport } from '../evidence/collect-run-evidence';
 import type { DomainProposal } from './nodes/suggest-domains';
 
 export const AgentState = Annotation.Root({
@@ -214,6 +215,12 @@ export const AgentState = Annotation.Root({
       return sum;
     },
     default: () => ({}),
+  }),
+
+  // SCE.13: what the run read from views and SQL files, in counts; null when the step was skipped
+  evidence: Annotation<RunEvidenceReport | null>({
+    reducer: (_, next) => next,
+    default: () => null,
   }),
 
   // SMQ.2: one entry per finished phase (appended by the phase wrapper in graph.ts)

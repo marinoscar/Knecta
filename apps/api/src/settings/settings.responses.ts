@@ -248,6 +248,7 @@ export const SystemSettingsSchema = component(
       profiling: z.object({
         sampleRows: z.number(),
         maxSampleValues: z.number(),
+        randomSample: z.boolean(),
       }),
       describe: z.object({
         columnsPerCall: z.number(),
@@ -294,6 +295,12 @@ export const SystemSettingsSchema = component(
         files: z.object({
           maxPdfMb: z.number().describe('Largest PDF that can be added as context, in MB.'),
           maxPages: z.number().describe('Most pages of such a PDF.'),
+        }),
+      }),
+      evidence: z.object({
+        enabled: z.boolean().describe('A run also learns from the SQL people wrote: views and SQL files.'),
+        views: z.object({
+          enabled: z.boolean().describe('Read the definitions of the views in the schemas of the tables.'),
         }),
       }),
     }),

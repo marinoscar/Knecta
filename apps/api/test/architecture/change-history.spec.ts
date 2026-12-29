@@ -80,6 +80,7 @@ const EXCEPTIONS: Record<string, string> = {
   'semantic-models/context/draft-context.service.ts': 'the context of a draft',
   'semantic-models/model-drafts/model-drafts.service.ts': 'the context of a draft, and its move to the run that starts from it',
   'semantic-models/context/run-context.service.ts': 'the context of a new run, which has no model yet',
+  'semantic-models/context/sections/context-sections.service.ts': 'the sections of a part, made from its text: only the version of the rules that made them, which is not in a version (#1338)',
   // Helpers that write with the client of their caller, whose transaction is recorded (HELPERS above)
   'semantic-models/context/context-part-rows.ts': 'helper',
   'semantic-models/elements/element-sync.ts': 'helper',

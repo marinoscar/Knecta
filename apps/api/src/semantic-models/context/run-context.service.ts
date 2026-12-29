@@ -31,7 +31,7 @@ export const NO_FILE: ContextFileColumns = {
   fileName: null, mime: null, bytes: null, sha256: null, readStatus: null, readCode: null, pages: null, pagesWithoutText: null, chars: null, pageStarts: null,
 };
 
-/** The id of a part that is stored without one: the same at every read. */
+/** The id of a part that is stored without one: the same at every read, so the evidence of a file can name it. */
 function partId(runId: string, position: number): string {
   const hex = createHash('sha256').update(`semantic-model-run-part:${runId}:${position}`).digest('hex');
   // The shape of a UUID, version 8 (made by its own rule)
@@ -47,7 +47,7 @@ export async function addRunParts(tx: Prisma.TransactionClient, runId: string, p
 }
 
 /**
- * The one reader of the context of a run, part by part and in order (#1340).
+ * The one reader of the context of a run, part by part and in order (#1340, #1347).
  * A run that makes a model owns its parts until the model is saved, which then
  * owns them; one from before #1340 has them in its own row.
  */
@@ -57,13 +57,18 @@ export class RunContextService {
 
   /**
    * What the run reads: parts without a text are left out. A regeneration reads
-   * the saved context of its model, or the text it was given in its place; the
-   * instructions of the run come after it.
+   * the saved context of its model, or the text it was given in its place
+   * (`plan.contextMode`); the instructions of the run come after it.
    */
   async partsOf(run: RunContextRow): Promise<RunContextPart[]> {
     const parts: (ContextPartContent & { id?: string | null; fileName?: string | null })[] =
       (isRegenerationPlan(run.plan) ? await this.partsOfRegeneration(run) : await this.storedPartsOf(run)) ?? textAsParts(run.instructions);
     return readableParts(parts.map(({ id, kind, title, text, fileName }, position) => ({ id: id ?? partId(run.id, position), kind, title, text, fileName: fileName ?? null })));
+  }
+
+  /** The parts that are rows of the run: until its model is saved. */
+  ownPartsOf(runId: string): Promise<(StoredRunPart & { id: string })[]> {
+    return this.prisma.semanticModelContextPart.findMany({ where: { runId }, select: PART, orderBy: { position: 'asc' } });
   }
 
   /** `partsOf` for a caller that has only the id; none for a run that is gone. */
@@ -79,7 +84,7 @@ export class RunContextService {
    */
   async storedPartsOf(run: RunContextRow): Promise<StoredRunPart[] | null> {
     if (isRegenerationPlan(run.plan)) return null;
-    const own = await this.prisma.semanticModelContextPart.findMany({ where: { runId: run.id }, select: PART, orderBy: { position: 'asc' } });
+    const own = await this.ownPartsOf(run.id);
     if (own.length > 0) return own;
     const older = storedRunParts(run.contextParts);
     if (older) return older.map((part) => ({ ...NO_FILE, ...part, id: null }));
@@ -90,17 +95,18 @@ export class RunContextService {
   }
 
   private async partsOfRegeneration(run: RunContextRow): Promise<ContextPartContent[] | null> {
-    if (!run.semanticModelId || !run.instructions) return null;
+    // A text given in the place of the context is one text with the instructions
+    if (!run.semanticModelId || (isRegenerationPlan(run.plan) && run.plan.contextMode === 'override')) return null;
     const saved = await this.savedPartsOf(run.semanticModelId);
-    const context = normalizeGenerationContext(joinContextParts(saved));
-    // Another text was given for this run, or the context changed since
-    if (!context || !run.instructions.startsWith(context)) return null;
-    const rest = run.instructions.slice(context.length);
-    if (rest !== '' && !rest.startsWith('\n\n')) return null;
+    const context = normalizeGenerationContext(joinContextParts(saved)) ?? '';
+    const read = run.instructions ?? '';
+    const rest = read.startsWith(context) ? read.slice(context.length) : null;
+    // The context changed since the run started: its files are read as they are now
+    if (rest === null || (context !== '' && rest !== '' && !rest.startsWith('\n\n'))) return saved;
     return [...saved, ...textAsParts(rest.trim())];
   }
 
-  private savedPartsOf(semanticModelId: string): Promise<StoredRunPart[]> {
+  private savedPartsOf(semanticModelId: string): Promise<(StoredRunPart & { id: string })[]> {
     return this.prisma.semanticModelContextPart.findMany({ where: { semanticModelId, stagedAt: null }, select: PART, orderBy: { position: 'asc' } });
   }
 }

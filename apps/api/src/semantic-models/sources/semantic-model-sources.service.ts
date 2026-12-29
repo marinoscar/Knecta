@@ -1,9 +1,17 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { definitionOf } from '../elements/element-document';
-import { sourceRequired } from './source-choice';
 import { databaseOfSource, sourceOfDataset as resolveSource } from './dataset-source';
 import { MODEL_SOURCES_INCLUDE, ModelSource, toModelSources } from './source-rows';
+
+/** 422 `SOURCE_REQUIRED`: which connection the dataset is in cannot be told. */
+export function sourceRequired(dataset: string): UnprocessableEntityException {
+  return new UnprocessableEntityException({
+    code: 'SOURCE_REQUIRED',
+    message: `The model does not tell which of its connections the dataset ${dataset} belongs to`,
+    details: { dataset },
+  });
+}
 
 /** A model with its document. */
 export interface ModelDocument {

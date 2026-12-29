@@ -68,6 +68,7 @@ const EXCEPTIONS: Record<string, string> = {
   'semantic-models/suggestions/synonym-jobs.service.ts': 'adds a job under the lock (below); its other writes end, stop or delete one',
   // Parts that no model owns: of a draft, or of a run that has not made its model (#1340)
   'semantic-models/model-drafts/model-drafts.service.ts': 'parts of a draft; a run that starts takes them in the transaction that creates it',
+  'semantic-models/context/sections/context-sections.service.ts': 'the sections of a part, made from its text under the lock of the part: nothing is added to one that is gone (#1338)',
   // Helpers that take the client of their caller's transaction
   'semantic-models/context/context-part-rows.ts': 'helper',
   'semantic-models/context/run-context.service.ts': 'helper: the parts of a new run',

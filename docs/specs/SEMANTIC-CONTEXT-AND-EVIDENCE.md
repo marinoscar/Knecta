@@ -6,7 +6,7 @@ Make context and evidence the core of how Knecta builds a semantic model, and ma
 
 | Point | State |
 |---|---|
-| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. SCE.12 ([sections 5.2 to 5.4](#52-one-parse-separate-extractors)): SQL statements read into claims. SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. SCE.3 ([section 3](#3-context-files), upload, read and storage). SCE.6 ([section 4](#4-wizard-and-draft)): the five-step wizard, the draft on the server and its context files. Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
+| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. SCE.3 ([section 3](#3-context-files), upload, read and storage). SCE.4 ([sections 3.3 to 3.5](#33-storage)): context split into sections and matched to tables; not used in a prompt until SCE.5. SCE.6 ([section 4](#4-wizard-and-draft)): the five-step wizard, the draft on the server and its context files. SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. SCE.10 ([section 6.1](#61-driver-methods)): the Databricks driver for discovery, search and queries, switched off and not verified on a workspace. SCE.11 ([section 8](#8-pipeline-repairs)): the five pipeline repairs and `semanticModel.profiling.randomSample`. SCE.12 ([sections 5.2 to 5.4](#52-one-parse-separate-extractors)): SQL statements read into claims. SCE.13 ([sections 5.1, 5.4 and 5.5](#55-the-run)): a run reads view definitions and SQL files, stores their claims in the step `collect_evidence`, and the evidence summary route; **the claims are only collected, nothing uses them until SCE.14**; the Snowflake view reading is not verified on an account. Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
 | Limits | Values marked **(proposed)** are not measured. The issue that builds them measures or confirms them |
 | Names | Proposed names are the design's. An implementing issue may adjust one, and must then update this spec in the same PR |
 | Screens | The 14 mocks in [`docs/ux/mocks/semantic-model-context-and-evidence/`](../ux/mocks/semantic-model-context-and-evidence/README.md) are approved and frozen (2026-12-29). Sample data only |
@@ -93,7 +93,7 @@ Several ideas below are patterns seen in open-source systems that build semantic
 
 ## 3. Context files
 
-Context is optional. The new-model wizard, and a change used for one request, still read a context file in the browser and send it as text (`W/components/semantic-models/context/contextFiles.ts`: `.md .txt .csv .yaml .yml .json`, 20 MB) until SCE.6. A stored model takes uploaded files, PDF included (3.2). The context is one joined string, placed first in every prompt of a run (`contextBlock` in `S/context/context-block.ts`).
+Context is optional. A change used for one request still reads a context file in the browser and sends it as text (`W/components/semantic-models/context/contextFiles.ts`: `.md .txt .csv .yaml .yml .json`, 20 MB). A stored model and a draft of the wizard take uploaded files, PDF included (3.2). The context is one joined string, placed first in every prompt of a run (`contextBlock` in `S/context/context-block.ts`).
 
 ![Step 2: notes and files, with one file that cannot be read](../ux/mocks/semantic-model-context-and-evidence/02-context.png)
 
@@ -169,7 +169,7 @@ As built in SCE.3 ([#1337](https://github.com/marinoscar/knecta/issues/1337)). D
 | `UNSUPPORTED_TYPE` | A type that is not accepted |
 | `NOT_TEXT` | A text type whose content is not text |
 
-**The job.** `context_file`, through `JobRunner.start`, table `semantic_model_context_file_jobs`, steps `read_file` and `save_text`, registered with `mine` so that it shows in "Work in progress". Job rows hold ids, codes, counts and times; never a file name or text.
+**The job.** `context_file`, through `JobRunner.start`, table `semantic_model_context_file_jobs`, steps `read_file`, `save_text` and `split_sections` (SCE.4), registered with `mine` so that it shows in "Work in progress". Job rows hold ids, codes, counts and times; never a file name or text.
 
 A `.sql` file is both a context source (its comments are text) and an evidence source ([section 5](#5-evidence-from-sql)); in SCE.3 it is stored as a part of kind `sql`.
 
@@ -179,56 +179,65 @@ A context change of a model is a write of the model: it follows the change histo
 
 As built in SCE.3. `semantic_model_context_parts` gained `file_name`, `mime`, `bytes`, `pages`, `page_starts`, `pages_without_text`, `chars`, `sha256`, `read_status`, `read_code` and `staged_at`; `kind` gained `sql`. The position is unique among saved parts only, by a partial index written by hand in the migration. The job table is above. **The original file bytes are not kept**: the text is what is used.
 
-**Owners (SCE.6).** A part has exactly one of three owners: a model (`semantic_model_id`), a draft (`draft_id`) or a run that makes a new model and has not saved it yet (`run_id`), by a check constraint written by hand; positions are unique among the saved parts of each owner, and all three cascade. A run started from a draft takes its parts in the transaction that creates the run; saving the model moves them to the model, with their ids and file facts. A run started with the old body makes parts owned by the run too. `semantic_model_runs.context_parts` is no longer written and is read for older runs only. One reader serves them all: `RunContextService.partsOf` (`S/context/run-context.service.ts`). A file job belongs to a model or to a draft.
+**Owners (SCE.6).** A part has exactly one of three owners: a model (`semantic_model_id`), a draft (`draft_id`) or a run that makes a new model and has not saved it yet (`run_id`), by a check constraint written by hand; positions are unique among the saved parts of each owner, and all three cascade. A run started from a draft takes its parts in the transaction that creates the run; saving the model moves them to the model, with their ids, file facts and sections. A run started with the old body makes parts owned by the run too. `semantic_model_runs.context_parts` is no longer written and is read for older runs only. One reader serves them all: `RunContextService.partsOf` (`S/context/run-context.service.ts`). A file job belongs to a model or to a draft.
 
-Not built yet: the sections table (SCE.4).
-
-New table `semantic_model_context_sections` (SCE.4, **new**):
+`semantic_model_context_sections`, built in SCE.4 ([#1338](https://github.com/marinoscar/knecta/issues/1338)). A section belongs to its part only, and its owner is the part's: there is no model or draft column.
 
 | Column | Notes |
 |---|---|
 | `id` | |
-| `part_id` | Cascade with the part. A section has no owner of its own: it is its part's |
-| `position` | Order within the part |
+| `part_id` | Cascade with the part, and so with its owner |
+| `position` | Order within the part, unique per part |
 | `heading` | Nullable |
 | `page_from`, `page_to` | PDF only |
-| `text`, `chars` | The section's text |
-| `content_hash` | Tells a changed section |
-| `scope` | `general` or `targeted` |
-| `targets` | JSONB `[{ sourceKey, schema, table, column? }]` |
-| `matched_at_model_version` | Version the match was made at |
+| `text`, `chars` | The section's text. The sections of a part, one after the other, are its text character for character |
+| `content_hash` | SHA-256 of the text; tells a changed section |
+| `scope` | `general` (default) or `targeted` |
+| `targets` | JSONB `[{ sourceKey, schema, table, column?, matches }]`, `matches` being how often the section names it; empty when general |
+| `matched_at_model_version` | Model version the stored match was made at; null when not matched |
+
+The part gained `sections_splitter_version`: the version of the split rules that made its sections, null until it is split.
+
+**When they are written.** The reading of a file has a third step, `split_sections`, after `save_text`. A save of the context of a model or a draft splits in the same transaction, and so does the start of a run with a context of its own. Parts that move from a draft to a run and to the model keep their sections and are not split again. A split that fails after a read leaves the file usable (the step is skipped), and the next read splits it, as it does for a part stored before SCE.4 or split by older rules.
+
+**When they are matched.** Matches are stored for models only: in a draft and a run every section is `general`. A stored match older than the model's version is made again on the next read of the sections (`GET .../context`), so no writer of a model has to tell.
 
 `semantic_models.generation_context` (the joined text) stays for one more release, for readers that still use it.
 
-A context change is a version of the model, as today (`GenerationContextService.restore` restores one). Section and part texts are stored through `change_blobs`, as part texts are now.
+A context change is a version of the model, as today (`GenerationContextService.restore` restores one). Part texts are stored through `change_blobs`. Sections are not part of the change history: they are made again from the text of a restored part.
 
 ### 3.4 Sections
 
-Code only; no model call.
+As built in SCE.4 (`S/context/sections/`). Code only; no model call. **Sections are not used in a prompt yet**: that is SCE.5. Until then every AI step reads the whole context, as before.
 
-| Source | How it is split |
-|---|---|
-| Markdown, text | At headings, then paragraphs packed to 2,000–6,000 characters (proposed), never across a heading |
-| PDF | Per page, paragraphs packed the same way; a section keeps `page_from` and `page_to` |
-| CSV, YAML, JSON | By top-level block or 200 rows |
-| Typed notes | One source, never split for selection: always sent whole (rule 3) |
+| Source | How it is split | Heading |
+|---|---|---|
+| Markdown, `.txt` | At headings, then paragraphs packed together, never across a heading | The path of headings, without the title of the document |
+| PDF | Paragraphs packed the same way, across pages; a section keeps `page_from` and `page_to` | None |
+| SQL | Paragraphs packed the same way; a long one is cut after statements | None |
+| CSV | Rows, at most 200 and 6,000 characters in a section | None |
+| JSON, YAML | Top-level entries packed; an entry over 6,000 characters is cut into its own entries | Names of the entries that were cut into |
+| Typed notes | One section, never split, always general (rule 3) | None |
+
+- A section is closed at 2,000 characters or more, and a paragraph joins one only up to 6,000. A small last piece under a heading joins the section before it when the two fit.
+- A section is never cut inside a paragraph, so a long one stays whole above 6,000 characters. A table or list over 6,000 characters is cut at its rows or entries.
+- Text without blank lines over 24,000 characters is cut at line ends.
 
 ### 3.5 Matching sections to tables
 
-Code only.
+As built in SCE.4. Code only: `matchSections(sections, vocabulary)` is pure.
 
-**Vocabulary** of a run or a model: for each selected table its database, schema, table name and column names; after a model exists, also dataset and field names and labels.
+**Vocabulary** of a run or a model: for each table its database, schema, table name and column names; after a model exists, also dataset and field names and labels. A query dataset stands under the schema `(query)` with the dataset's name.
 
-**A section targets a table** when it contains, as a whole word and without case, one of:
+**A section targets a table** when its text or heading holds, as a whole word and without case, one of:
 
-- `schema.table`
-- `database.schema.table`
-- the table name, when it has at least 4 characters and is not a common word (a stop list in code)
-- `table.column`
+- `schema.table` or `database.schema.table`
+- the table name (or a dataset's name or label), when it has at least 4 characters and is not a common word (a stop list in code, `common-words.ts`)
+- `table.column` (also by a field's name or label), recorded as a match of that column
 
-A bare column name never targets.
+A bare column name never targets. A shorter or common name counts with a schema or a column beside it. A name that several schemas have targets each of them, unless the schema before it says which. The heading only adds tables that the text does not name.
 
-A section that targets more than 40% of the selected tables is general (proposed). A section with no match is general. Matching runs again when the selection or the model's datasets change; it is cheap and deterministic.
+A section that names more than 40% of the tables is general. **A section that names only one table is never made general by this rule.** A section with no match is general, and so are typed notes. Each target carries its count of matches. Matching runs again when the model's datasets or sources change. For a draft or a run nothing is stored: SCE.5 matches in memory with the vocabulary of the selection.
 
 | Text of a section | Selected tables `ORDERS`, `RETURNS`, `REF` | Result |
 |---|---|---|
@@ -381,15 +390,24 @@ Evidence is what people already do with the data, written in SQL. It adds and ra
 
 | Connection type | `view` | `sql_file` | `query_history` |
 |---|---|---|---|
-| PostgreSQL | `pg_views`, `pg_matviews` | Yes | No |
+| PostgreSQL | Views and materialized views | Yes | No |
 | Snowflake | `INFORMATION_SCHEMA.VIEWS` per database | Yes | Yes (SCE.15) |
-| Databricks (after SCE.10) | `information_schema.views` per catalog | Yes | `system.query.history`, behind its own switch |
+| Databricks | Not read yet: `not_supported` (planned after SCE.10, `information_schema.views` per catalog) | Yes | `system.query.history`, behind its own switch |
 | S3, Azure Blob (files) | No | Yes | No: files keep none |
 | SQL Server, MySQL (no discovery) | No | No run today | No |
 
-**Views.** New optional driver method `listViewDefinitions(params, database, schemas[])` → `{ schema, name, definition }[]`, on `DiscoveryDriver` (`A/connections/drivers/driver.interface.ts`). Only views in the schemas of the selected tables. On Snowflake the read needs a running warehouse; `GET_DDL` is not used.
+**Views (built, SCE.13).** Optional driver method `listViewDefinitions(params, database, schemas, limit)` on `DiscoveryDriver` (`A/connections/drivers/driver.interface.ts`), called through `DiscoveryService.listViewDefinitions`. It answers `{ views: [{ schema, name, definition }], unreadable, leftOut }`, or `{ views: null, reason: 'no_warehouse' }`. Only views in the schemas of the run's tables are read, at most 2,000 per run over all connections; the rest is `limit_reached`. Statements and privileges: [DATABASE-CONNECTIONS.md](DATABASE-CONNECTIONS.md#view-definitions-1347). **The Snowflake reading is not verified on an account.**
 
-**SQL files.** Any `.sql` context file. Statements are split with the token scanner (`tokenizeSqlSpans`, `A/connections/drivers/read-only-sql.ts`).
+**SQL files (built, SCE.13).** Every context part of kind `sql` of the run, read through `RunContextService.partsOf` (`S/context/run-context.service.ts`): the parts of the run, or for a regeneration the saved ones of its model. A regeneration given its context as an override has one text and no SQL file. Statements are split a piece at a time, in the first dialect of the run's connections that reads the file.
+
+**How a statement goes to a connection.** A part has no connection. `S/evidence/statement-reader.ts` reads each statement in the dialect of each connection, against that connection's tables:
+
+- It belongs to the connection whose tables it names most.
+- One that names tables of more connections than one is read against all of them, for claims across sources.
+- When two connections match equally, it is read against all, and a table name that both have then counts as no table.
+- One that names no table of the run counts as `no_known_table`.
+
+When no connection of the run has a SQL dialect, a file is recorded `skipped` with `not_supported`.
 
 **Query history.** New optional driver method `readQueryHistory(params, { since, until, databases[], excludeLogins[], limit, after })` → pages of `{ endedAt, database, schema, loginHash, text }`. The text is held in memory for the parse and dropped (rule 4).
 
@@ -408,7 +426,7 @@ The connection's own login is always excluded. Snowflake sessions that Knecta op
 
 ### 5.2 One parse, separate extractors
 
-**Built (SCE.12).** The code is in `S/evidence/`; no source reads into it yet (SCE.13, SCE.15) and nothing uses the claims yet (SCE.14).
+**Built (SCE.12).** The code is in `S/evidence/`. Views and SQL files are read into it (SCE.13); query history is not yet (SCE.15). **Claims are only collected: nothing uses them yet** (SCE.14).
 
 The parser is `node-sql-parser`. The shared parsing is in `A/common/sql/` (`sql-analysis.ts`: `parseSelect`, `analyzeSql`, `readStatement`; `sql-text.ts`: splitting, the query inside a statement, fingerprints, literals), so `semantic-models/` does not import `data-agent/`. `sql-lineage.ts` stays with the Data Agent. The dialect comes from the connection type (`SQL_PARSER_GRAMMARS`). Each statement is read once. `CREATE VIEW ... AS SELECT`, `CREATE TABLE ... AS SELECT` and `INSERT ... SELECT` are read as their query.
 
@@ -481,6 +499,8 @@ Numbers and dates are always replaced, and so are long strings (over 64 characte
 | `order_date >= '2026-01-01'` | `order_date >= ?` | A date |
 | `CONCAT(a, ' - ', b)` | `CONCAT(a, ?, b)` | Not a filter value |
 
+As built, a column's distinct count is known only when the profile sample tells it: it held the whole table, or the count is at most a tenth of the rows sampled. Otherwise every value is replaced. In a regeneration, the model's other tables are not profiled, so no value of theirs is kept. **The kept values are the only warehouse values a claim stores**, in the `expression` of a filter claim and the `filters` of an expression claim.
+
 The fingerprint is made with every literal replaced, so two statements that differ only in values count as one.
 
 ### 5.4 Storage
@@ -508,24 +528,50 @@ The hash prefixes let counts merge across incremental reads (a watermark reads o
 
 New table `semantic_model_evidence_reads`: one row per read of a source: model and run, source kind, source key and ref, connection id, status (`read`, `partial`, `failed`, `skipped`), code, counts (statements read, parsed, failed by reason, claims by kind), watermark, window and duration. No text.
 
-**Knecta stores no copy of a warehouse catalog.** Only `S/evidence/` writes the two tables. No statement text and no login is stored or logged. Evidence claims are not a catalog: they hold only tables of the model's selection. View definitions and query history text are parsed and dropped. SQL files are kept as context parts, because a person gave them.
+**Knecta stores no copy of a warehouse catalog.** Only `S/evidence/` writes the two tables. No statement text and no login is stored or logged. Evidence claims are not a catalog: they hold only tables of the model's selection. View definitions and query history text are parsed and dropped. SQL files are kept as context parts, because a person gave them. The `source_ref` of a view claim is its `schema.view` name (`database.schema.view` when the source covers several databases); of a SQL file, the part id.
 
 ### 5.5 The run
 
 `RUN_STEPS` (`S/runs/run-steps.ts`) gains two steps:
 
-| Key (new) | Label | Where |
+| Key | Label | Where |
 |---|---|---|
-| `read_context` | "Read your context" | Before `profile_tables` or right after it; the mock shows after |
-| `collect_evidence` | "Learn from how the data is used" | After the profile, before describe |
+| `read_context` (**new**, SCE.5) | "Read your context" | Before `profile_tables` or right after it; the mock shows after |
+| `collect_evidence` (built, SCE.13) | "Learn from how the data is used" | After the profile, before describe |
 
-The weights are rebalanced. It stays one background run. An evidence source that fails is recorded and the run goes on.
+The weights are rebalanced. It stays one background run.
+
+**`collect_evidence` as built** (`S/agent/nodes/collect-evidence.ts`, `S/evidence/collect-run-evidence.ts`). No model call. It reads the views (`semanticModel.evidence.views.enabled`) and the SQL files, keeps the claims that name a table of the run, and stores them with one read record per connection (views) and per file. `done` and `total` count statements. The step is `skipped` with `switched_off` when `semanticModel.evidence.enabled` is off, and with `nothing_to_do` when there is no view and no SQL file. A source that fails is recorded with a code and the run goes on; its outcome is not lowered.
+
+| Code of a source | Meaning |
+|---|---|
+| `permission_denied` | The login may not read some views, or any |
+| `no_warehouse` | Snowflake: no warehouse runs for this login |
+| `not_supported` | The connection type tells no view definitions, or no connection has a SQL dialect |
+| `limit_reached` | More views than one run reads |
+| `timeout`, `connection_failed`, `query_failed` | The read failed |
+
+A source is `read`, `partial`, `failed` or `skipped`. The run report has `evidence: { statementsRead, statementsParsed, claims, sources }`; each source has its kind, `sourceKey` or `partId`, status, code, statements read and parsed, failures by reason, claims by kind, `unreadable`, `leftOut`, `databasesFailed` and duration. Ids, codes and counts only. `GET /api/semantic-models/:id/evidence/summary` answers the last read of each source of a model ([API.md](../API.md#semantic-models)).
+
+**What happens to claims.** A run that makes a model stores its claims under the run; `persist_model` gives them to the model (`bindRunToModel`) in the transaction that creates it. The SQL parts keep their ids, which the claims name. A regeneration replaces evidence when it merges (`mergeRunIntoModel`); a claim is "about" a table when the table is in its subject.
+
+| Claims of the model | On a regeneration merge |
+|---|---|
+| Of a source read whole, about a table of the run | Replaced by what this run found, also when that is nothing |
+| Of a source read in part | Replaced only where the same view or file claims again |
+| About other tables only | Kept |
+| Of a source that failed, was skipped or was switched off | Kept |
+| Of a SQL file that the saved context no longer has | Deleted |
+
+A connection whose views were all listed counts as read whole even if some are closed to the login. Until the next merge, the summary leaves out a removed file. Claims of a run that made no model are deleted before the run is, and a merge deletes what failed or cancelled runs of the model left.
 
 ![The background run with its steps](../ux/mocks/semantic-model-context-and-evidence/06-run.png)
 
 ### 5.6 How claims are used
 
 Rule 1: evidence proposes, checks decide.
+
+**Not built (SCE.14).** Claims are stored and counted; no candidate, prompt or metric reads them.
 
 **Relationships.** `CandidateSource` (`S/agent/types/relationship-candidate.ts`) gains `query_join` (**new**). A join claim with at least `semanticModel.evidence.minFingerprints` fingerprints (default 3), or from a view or a SQL file, becomes a candidate even without a declared key. Candidates are ordered by evidence. Every candidate still goes through `proveRelationship`.
 
@@ -566,10 +612,12 @@ Two optional methods; a driver without them keeps the schema-by-schema listing:
 |---|---|---|
 | PostgreSQL | One statement per database on `pg_class` and `pg_namespace`, with the privilege rules of `information_schema.tables` written out (33 ms against 1,252 ms over 20,000 tables with the view joined). `ILIKE` on table and schema name with `%` and `_` escaped. Order `lower(name)`, name, schema in the C collation; keyset paging | One grouped statement |
 | Snowflake | `SHOW TABLES` and `SHOW TERSE VIEWS` with `LIKE`, `IN ACCOUNT`, `IN DATABASE` or `IN SCHEMA`. No running warehouse. All matches are read at once, at most 10,000 rows per statement, then `too_many_matches`. No paging with `LIMIT ... FROM`: a table name repeats across schemas, so a page could skip rows. View results have no comment | `SHOW TERSE` per database; a database with 10,000 tables or views or more is counted in `INFORMATION_SCHEMA.TABLES`, or `no_warehouse` |
-| Databricks (SCE.10) | `system.information_schema.tables` with `ILIKE` | To be confirmed in SCE.10 |
+| Databricks (SCE.10, switched off) | `system.information_schema.tables`, or one catalog's, in one statement with `ILIKE` on table, schema and catalog name; keyset paging | One grouped statement per catalog, or `no_warehouse` |
 | S3, Azure Blob | Unchanged listing | Unchanged |
 
 **The Snowflake statements are not verified on an account.** No account was available: only the statements the driver generates have been checked.
+
+**Databricks is switched off and not verified on a workspace.** What it does, its limits and what switching it on needs: [`DATABASE-CONNECTIONS.md`, "Databricks discovery"](DATABASE-CONNECTIONS.md#databricks-discovery-switched-off).
 
 A refused statement (not a timeout or a lost connection) falls back to the schema-by-schema listing.
 
@@ -668,17 +716,36 @@ Rule 12: accepted and edited elements are never overwritten. A differing version
 
 ## 8. Pipeline repairs
 
-SCE.11.
+SCE.11. Built.
 
-| # | Today | After |
+| # | Before | Now |
 |---|---|---|
-| 1 | Candidates come from declared keys and name heuristics | A column proven unique by the profile (`buildUniqueColumnsSql`, `A/discovery/table-profile-sql.ts`) is a join target even without a declared key |
-| 2 | The profile sample is the first rows (`SELECT ... LIMIT n`) | A random sample where the engine can (`TABLESAMPLE` or `SAMPLE`), with the first-rows read as the fallback; the report says which |
-| 3 | The metric prompt sees labels and descriptions, no values | It sees safe sample values of the filter columns. A literal in a metric's filter that is not among the known values of its column is a finding, `filter_value_unknown` (**new**) |
-| 4 | A dry run proves a metric runs | A metric over a join is also checked for fan-out: the row count of the join against the row count of the measured dataset |
-| 5 | Within one connection, an inconclusive relationship is in the model as `needs_review` and the Data Agent may join on it | See below |
+| 1 | Candidates come from declared keys and name heuristics | A column proven unique over its whole table is also a target in a table without a declared key (`proven_unique_column`, at most 20 per table; [rules](SEMANTIC-MODELS.md#candidates-onto-proven-unique-columns-1345)) |
+| 2 | The profile sample is the first rows | Random rows where the engine can, behind `semanticModel.profiling.randomSample`, with the first rows as the fallback; `sampleKind` in the run report ([rules](SEMANTIC-MODELS.md#random-profile-sample-1345)) |
+| 3 | The metric prompt sees labels and descriptions, no values | It sees the profile's sample values of low-cardinality text columns. A text a metric filters on that its column does not hold is `filter_value_unknown`, counted over the whole table |
+| 4 | A dry run proves a metric runs | A metric whose join repeats measured rows is not kept (`fan_out`) ([both checks and their limits](SEMANTIC-MODELS.md#metric-checks-that-count-rows-1345)) |
+| 5 | Within one connection, an inconclusive relationship may be joined on | It is held back from answers until a person accepts it |
 
-**Behaviour change (repair 5).** An inconclusive relationship is still kept as `needs_review` (`outcomeOf`, `S/agent/relationships/relationship-outcome.ts`), but it is **no longer given to the Data Agent's join resolver until a person accepts it**. This changes grounding or the ontology build; an ontology built before needs a rebuild to follow it (to be confirmed in SCE.11). SCE.11 states it in [`DATA_AGENT.md`](DATA_AGENT.md) too. As a change to grounding, its PR follows the Data Agent rule on measurement: component checks run, and a paid benchmark that was not run is reported as not run.
+**Behaviour change (repair 5).** An inconclusive relationship is still kept as `needs_review`, but the join path resolver no longer has it until a person accepts it or a later proof passes. An existing ontology follows after a rebuild, and the build report counts the relationships held back. Accepting one needs no rebuild. Rules: [`DATA_AGENT.md`](DATA_AGENT.md#relationships-held-back-from-answers-1345), [`ONTOLOGY.md`](ONTOLOGY.md#held-back-relationships-1345).
+
+**Effect on the hard schema** (component checks, no chat-model call; the model step replaced by "keep every candidate"; 14 gold relationships). Before is [section 9](#before):
+
+| Stage | Relationships before → after | In gold | Recall | Precision |
+|---|---|---|---|---|
+| Candidates | 6 → 15 | 3 → 12 | 21% → 86% | 50% → 80% |
+| Kept after the proof | 4 → 13 | 3 → 12 | 21% → 86% | 75% → 92% |
+
+- Still missing: `shipments.bill_to` to `CustomerAccounts.AccountNo` and `shipments.booked_by` to `employees.badge`. The names say nothing alike, so they need evidence from SQL ([section 5](#5-evidence-from-sql)).
+- The one kept relationship outside gold is `shipments_2024.carrier_code` to `carriers`, as before.
+- Profile of `shipments` (limit 1,000): 1,000 → 1,049 rows; `shipment_id` 1 to 1000 → 4 to 5993 (of 1 to 6000); `booking_channel` 1 → 3 of 3 values; `status_code` 1 → 5 of 5.
+
+**Cost on the hard schema** (15 tables, median of 7). Profiling went from 1,013 to 1,053 ms. The checks of 5 metrics went from 88 to 154 ms, with three more counting statements.
+
+**Not measured or not verified**
+
+- The paid answer benchmark was not run (no model key). So the effect of the changed metric prompt, and of held-back relationships, on real answers is unmeasured.
+- The Snowflake `SAMPLE BERNOULLI (...) SEED (...)` statement is not verified on a Snowflake account.
+- The Ontology Doctor does the metric dry run only: it makes neither row count.
 
 ## 9. Measurement without a model key
 
@@ -710,7 +777,27 @@ The script `scripts/semantic-context-scale-check.mjs` checks the search target (
 - **Component checks:** `apps/api/test/semantic-context-checks/`: relationship candidates and proofs, and the rows a profile read. They call no chat model. Their figures are pinned in `baseline.ts`. How to run and add one: [`TESTING.md`](../TESTING.md#semantic-context-checks-epic-1334).
 - **Scale script:** `scripts/semantic-context-scale-check.mjs` builds a generated catalog and times the catalog search. It checks that the first page counts every match, in under 3 s.
 
-The check of the catalog search (SCE.8) is the scale script. The checks for section matching (SCE.4), context selection (SCE.5) and SQL claims (SCE.12) come with those issues, as do PDF reading (SCE.3) and its target.
+The check of the catalog search (SCE.8) is the scale script. The check for SQL claims came with SCE.12 and the check for section matching with SCE.4; the check for context selection comes with SCE.5, and PDF reading (SCE.3) has its target above.
+
+### Section matching (SCE.4)
+
+`section-matching.spec.ts`: fixed documents (Markdown, CSV, SQL and a PDF) against the sections, pages and tables a person expects. No database or model. Precision and recall count pairs of a section and a table; the figures are pinned in `baseline.ts`.
+
+| Figure | Value |
+|---|---|
+| Sections right | 20 of 24 |
+| Precision | 87.0% (20 of 23) |
+| Recall | 95.2% (20 of 21) |
+
+The four sections that are wrong are all in `dictionary.md`:
+
+| Miss | Why |
+|---|---|
+| Two sections ("Test rows", "Old orders") get one table too many | A bare `ORDERS` (in `ORDERS.STATUS`, or in the heading "Old orders") also names the other `ORDERS`: the current table and its archive copy share the name |
+| "The returns desk" targets `RETURNS` | The word "returns" is the table's name |
+| "Purchases without a buyer" is general | "purchase" does not reach `ORDERS`: matching knows names, not meaning |
+
+**Size.** 1.8 million characters on 500 pages: 900 sections, split and stored in 0.23 s, and matched against 2,000 tables in 1.1 s.
 
 ### Before
 
@@ -772,8 +859,8 @@ Block `semanticModel`, all editable at Administration > Semantic models. Each ke
 | `context.callShare` | 0.40 | 0.1–0.7 | Most share of the window a call's context takes in selected mode |
 | `context.files.maxPdfMb` | 50 | 1–50 | Largest PDF (built, SCE.3) |
 | `context.files.maxPages` | 1000 | 10–5000 | Most pages of a PDF (built, SCE.3) |
-| `evidence.enabled` | true | on, off | Evidence from SQL as a whole |
-| `evidence.views.enabled` | true | on, off | Read view definitions |
+| `evidence.enabled` | true | on, off | Evidence from SQL as a whole; off: a run skips the step (built, SCE.13) |
+| `evidence.views.enabled` | true | on, off | Read view definitions; SQL files are still read (built, SCE.13) |
 | `evidence.queryHistory.enabled` | true | on, off | The query history feature; each connection still has its own switch |
 | `evidence.queryHistory.defaultDays` | 90 | 7–365 | Window a connection starts with |
 | `evidence.queryHistory.maxStatements` | 50000 | To be confirmed in SCE.15 | Most statements read per connection in a run |
@@ -787,9 +874,11 @@ Block `semanticModel`, all editable at Administration > Semantic models. Each ke
 | Subject | Rule |
 |---|---|
 | Query text | Never stored, logged, audited or prompted (rule 4). Own login, listed logins and Knecta's tagged statements are left out |
+| Views | Definitions are read, parsed and dropped: never stored, logged, audited or returned. Claims keep table and column names, view names, literal-safe expressions and the allowed filter values of [5.3](#53-the-literal-rule) |
 | Files | Parsed only in the forked process (rule 9). Original bytes are not kept |
 | Prompt injection | Text from documents, views and queries is quoted as material (rule 5). SCE.5 and SCE.14 test it |
 | Logs and audit | Never context, file names, query text or evidence expressions (rule 10). Ids, codes and counts only |
+| Sections | A section's text, heading and targets are content, never logged or audited. No route returns them: `GET .../context` gives counts per part. They are deleted with their part |
 | Catalog | No copy in the database (rule 6) |
 | Warehouse | Every evidence read is read-only (rule 7) |
 | Who acts | Only a person (rule 11). No MCP tool or Data Agent code |
@@ -805,6 +894,7 @@ Block `semanticModel`, all editable at Administration > Semantic models. Each ke
 | Create and edit a draft, upload to it | `semantic_models:generate`, own drafts only (`fromRunId` also needs `semantic_models:read`) |
 | Read context and provenance | `semantic_models:read` |
 | Catalog search, tree, resolve, usage | `connections:read` |
+| Read the evidence summary of a model (counts) | `semantic_models:read`; not audited |
 | Read the query history capability | `connections:read` (proposed) |
 | Switch query history | `connections:write`, web session |
 | Start a run | `semantic_models:generate` and `connections:read`, as today |
@@ -828,7 +918,8 @@ Error codes marked (new) are proposed. Every route also answers 401 and 403 as u
 | `GET .../context/files/:fileId` (draft and model) | Built | As the upload, or `semantic_models:read` for a model | 200; 404 `CONTEXT_FILE_NOT_FOUND` (new) |
 | `DELETE .../context/files/:fileId` (draft and model) | Built | As the upload | 204; 404; 409 `SEMANTIC_MODEL_DELETING` |
 | `POST /api/semantic-models/:id/context/impact` | New | `semantic_models:write` | 200; 404; 409 `SEMANTIC_MODEL_DELETING` |
-| `GET /api/semantic-models/:id/context` | Changed: parts carry file data and read status; `limits` (SCE.6) | `semantic_models:read` | 200; 404 |
+| `GET /api/semantic-models/:id/evidence/summary` | Built (SCE.13) | `semantic_models:read` | 200; 404 |
+| `GET /api/semantic-models/:id/context` | Changed: parts carry file data and read status (SCE.3) and `sections: { total, general, targeted }` (SCE.4); `limits` (SCE.6) | `semantic_models:read` | 200; 404 |
 | `PUT /api/semantic-models/:id/context` | Changed (SCE.3): a part by `id` alone | `semantic_models:write` | 200; 404 (`CONTEXT_FILE_NOT_FOUND`); 409 `MODEL_VERSION_STALE`, `CONTEXT_FILE_READING`, `CONTEXT_FILE_LIMIT`, `SEMANTIC_MODEL_DELETING`; 428 |
 | `POST /api/semantic-models/runs` | Changed (SCE.6): `draftId` | `semantic_models:generate`, `connections:read` | 201; 400 `DRAFT_INCOMPLETE`; 404 (also `DRAFT_NOT_FOUND`); 409 as today, `CONTEXT_FILE_READING`, `DRAFT_CHANGED`; 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`, `SELECTION_TOO_LARGE`, `SOURCE_NOT_DISCOVERABLE`; 429 `TOKEN_BUDGET_EXCEEDED` |
 | `POST /api/semantic-models/:id/runs` | Changed: scope `context_change` | `semantic_models:generate` | 201; 409 `RUN_IN_PROGRESS`, `MODEL_VERSION_STALE`; 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`; 429 |
@@ -850,9 +941,9 @@ Migrations only add.
 | Table | New or changed | Columns |
 |---|---|---|
 | `semantic_model_drafts` | New, built (SCE.6) | id, owner, name, description, step, connection ids, `selection` JSONB, timestamps; the query history choice comes with SCE.15 |
-| `semantic_model_context_parts` | Changed | Built (SCE.3): `file_name`, `mime`, `bytes`, `pages`, `page_starts`, `sha256`, `read_status`, `read_code`, `pages_without_text`, `chars`, `staged_at`; `kind` gains `sql`. SCE.6: `draft_id`, `run_id`, `semantic_model_id` nullable; exactly one of the three |
-| `semantic_model_context_file_jobs` | Built (SCE.3) | The reading of a file: status, steps, counts, error code, claim token, heartbeat; ids, codes, counts and times only. SCE.6: `draft_id`, exactly one of model and draft |
-| `semantic_model_context_sections` | New | See [3.3](#33-storage) |
+| `semantic_model_context_parts` | Changed | Built (SCE.3): `file_name`, `mime`, `bytes`, `pages`, `page_starts`, `sha256`, `read_status`, `read_code`, `pages_without_text`, `chars`, `staged_at`; `kind` gains `sql`. Built (SCE.4): `sections_splitter_version`. Built (SCE.6): `draft_id`, `run_id`, `semantic_model_id` nullable; exactly one of the three |
+| `semantic_model_context_file_jobs` | Built (SCE.3) | The reading of a file: status, steps, counts, error code, claim token, heartbeat; ids, codes, counts and times only. Built (SCE.6): `draft_id`, exactly one of model and draft |
+| `semantic_model_context_sections` | New, built (SCE.4) | See [3.3](#33-storage) |
 | `semantic_model_evidence_claims` | New, built (SCE.12) | See [5.4](#54-storage) |
 | `semantic_model_evidence_reads` | New, built (SCE.12) | See [5.4](#54-storage) |
 | `semantic_model_elements` | Changed | `provenance` JSONB |
@@ -878,6 +969,7 @@ No table holds a warehouse catalog.
 - Impact and each of the three choices; accepted elements are unchanged.
 - Query history switch: permissions, web session, audit without values.
 - Catalog search against PostgreSQL.
+- A run with a SQL file and views stores the expected claims with no model call; an unreadable view does not fail it; no view definition is stored or logged; with `evidence.enabled` off the step is skipped.
 - Responses, audit rows and logs hold no text of a file or a statement.
 
 ### 14.3 Architecture
@@ -909,13 +1001,13 @@ The new screens are added to `scripts/ux-screens/web.mjs` (headful, never headle
 
 | Point | Why it is open | Issue |
 |---|---|---|
-| A SQL file added under a connection (mocks 03, 05, 13) | A context part has no connection; statements are to be assigned by the tables they name, so the screens must not place a file under a connection | SCE.13 |
 | One history version for "context changed and 7 items updated" (mock 12) | Saving the context and merging the run are two writes | SCE.7 |
-| Seven rows in the run (mock 06) | The stored steps are seven today (six with one connection); two more are added, so the view must group some | SCE.13 |
+| Seven rows in the run (mock 06) | The stored steps are eight with `collect_evidence` (seven with one connection) and `read_context` is still to come, so the view must group some; the stored keys stay | SCE.5 |
 | Counts of statements, people and databases on the Connections step (mock 03) | The capability answer has `window` only; counts must be computed (rule 8) | SCE.15 |
-| A draft's query history choice and the connection's switch | The switch is per connection and needs `connections:write`; a wizard user may lack it | SCE.6, SCE.15 |
+| Databricks discovery is written and switched off | No workspace was available: [the checklist](DATABASE-CONNECTIONS.md#databricks-discovery-switched-off) has to be followed first | SCE.10 |
+| A draft's query history choice and the connection's switch | The switch is per connection and needs `connections:write`; a wizard user may lack it | SCE.15 |
 
-**Settled by SCE.6:** a draft keeps no query history choice (SCE.15 adds it); a context part holds no connection, so a SQL file is not tied to one (SCE.13 assigns its statements by the tables they name); draft uploads take no `staged`; there is no name check route.
+**Settled by SCE.6:** a draft keeps no query history choice (SCE.15 adds it); draft uploads take no `staged`; there is no name check route.
 
 **Settled by SCE.3:** the library is `pdfjs-dist` 6.5.438; a 50 MB PDF has a limit of its own (52 MB, `CONTEXT_FILE_BODY_LIMIT` and one nginx location); Cancel after an upload is solved by `staged=true`, which adds nothing to the context until Save; original bytes are not kept.
 
@@ -924,6 +1016,7 @@ The new screens are added to `scripts/ux-screens/web.mjs` (headful, never headle
 | Point | As built | Issue |
 |---|---|---|
 | `totalPages` when a search total is unknown | `totalPages` and `total` are null, `totalIsExact` is false and `hasMore` drives paging (`searchPageOf`, only for a search a data source runs) | SCE.8 |
+| A SQL file under a connection (mocks 03, 05, 13) | A context part has no connection. Each statement goes to the connection whose tables it names ([5.1](#51-sources)) | SCE.13 |
 | Page numbers over keyset paging | The route reads the driver's chunks from the start up to the page asked for; the chunks stay in the memory cache | SCE.8 |
 
 **Out of scope:** OCR; query history on PostgreSQL, SQL Server and MySQL; discovery for SQL Server and MySQL; a stored catalog or an index of one; reading definitions from BI tools or transformation projects; a paid answer benchmark; any change to the Data Agent beyond repair 5.

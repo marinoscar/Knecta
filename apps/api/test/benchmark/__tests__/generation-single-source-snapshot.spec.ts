@@ -5,7 +5,14 @@
  * spec running against the code of commit 4343eac0 (the last commit before
  * generation took several sources): the harness files it imports exist there
  * with the same signatures. They are never rewritten from newer code to make
- * a difference pass.
+ * a difference pass. A later issue that changes this output on purpose writes
+ * them again, after its whole difference was read, and says so here:
+ * - #1345: the metric prompt lists the values of columns with few of them and
+ *   has a rule about them; a metric has the checks `fan_out` and
+ *   `filter_values` and their evidence; `check_metrics` sends their statements
+ *   (10 to 22 warehouse calls); each profiled table says which rows were read.
+ * - #1347: the run report has the phase `collect_evidence` (`skipped` here,
+ *   the replay has no evidence store). Nothing else differs.
  *
  * Covers a full run on the fixture suite (recorded answers, DuckDB), a
  * regeneration of one dataset, a retry of a failed table and a small run on a

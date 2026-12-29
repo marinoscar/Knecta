@@ -184,6 +184,7 @@ describe('a run that cannot be created', () => {
 
   it.each([
     ['a connection without discovery', 422, 'SOURCE_NOT_DISCOVERABLE', { connectionId: 'wh', reason: 'no_discovery' }, 'Knecta cannot list the tables of Warehouse yet. Choose tables from other connections.', 'Change connections', 'Connections'],
+    ['tables outside Unity Catalog', 422, 'SOURCE_NOT_DISCOVERABLE', { connectionId: 'wh', reason: 'unity_catalog_required' }, 'Knecta reads Databricks tables only from Unity Catalog, and those chosen from Warehouse are not in it. Choose tables that are, or another connection.', 'Change tables', 'Tables'],
     ['too many tables', 422, 'SELECTION_TOO_LARGE', { max: 2000, limit: 'tables' }, 'A model takes at most 2,000 tables. Remove some to go on.', 'Change tables', 'Tables'],
     ['too many connections', 422, 'SELECTION_TOO_LARGE', { max: 20, limit: 'connections' }, 'A model takes at most 20 connections. Remove some to go on.', 'Change connections', 'Connections'],
     ['a deleted connection', 404, undefined, undefined, 'A connection of the selection no longer exists. Take it out, then start again.', 'Change connections', 'Connections'],

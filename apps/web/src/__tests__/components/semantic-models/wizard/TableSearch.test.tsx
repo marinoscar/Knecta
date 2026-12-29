@@ -273,6 +273,8 @@ describe('when the catalog cannot list', () => {
     ['429 without one', 429, undefined, undefined, 'Too many requests. Try again in a minute.'],
     ['503 timeout', 503, 'CATALOG_UNAVAILABLE', { reason: 'timeout' }, 'The data source could not be read in time or at all. Check the connection, then try again.'],
     ['503 denied', 503, 'CATALOG_UNAVAILABLE', { reason: 'permission_denied' }, "The connection's user may not read this. Ask for access in the data source, then try again."],
+    ['503 no warehouse', 503, 'CATALOG_UNAVAILABLE', { reason: 'no_warehouse' }, 'The SQL warehouse of the connection is not running or did not answer. Start it, or wait a few minutes if it is starting, then try again.'],
+    ['422 no Unity Catalog', 422, 'SOURCE_NOT_DISCOVERABLE', { reason: 'unity_catalog_required' }, 'Knecta reads Databricks tables only from Unity Catalog, and these are not in it. Choose tables that are in Unity Catalog, or another connection.'],
     ['403', 403, undefined, undefined, 'You do not have permission to read connections.'],
   ])('says it in words for %s, and can try again', async (_label, status, code, details, words) => {
     await failing(status, code, details);
@@ -280,6 +282,18 @@ describe('when the catalog cannot list', () => {
     expect(alert).toHaveTextContent(words);
     fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }));
     expect(await screen.findByLabelText('Select orders, Warehouse, sales / public')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['no_warehouse', 'Not all of this schema is shown: its SQL warehouse is not running or did not answer, so start it or wait a few minutes, then try again.'],
+    ['unity_catalog_required', 'Not all of this schema is shown: Knecta reads Databricks tables only from Unity Catalog, and these are not in it, so choose tables that are.'],
+  ])('says why a schema is not complete: %s', async (reason, words) => {
+    serveCatalog();
+    server.use(http.get('*/api/catalog/tables', () => ok({ items: [item('orders')], total: 1, page: 1, pageSize: 50, partial: [{ connectionId: 'wh', reason }] })));
+    renderWizard();
+    await openWarehouse();
+    expect(group('public')).toHaveTextContent(words);
+    expect(group('public')).not.toHaveTextContent(/counted/);
   });
 
   it('says a schema is not complete when its answer is partial, and reads past the API memory on Try again', async () => {

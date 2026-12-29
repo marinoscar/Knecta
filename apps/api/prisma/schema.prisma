@@ -812,18 +812,53 @@ model SemanticModelContextPart {
   // PDF only: the character offset in `text` where each page starts, in page order
   pageStarts       Json?                      @map("page_starts") @db.JsonB
   stagedAt         DateTime?                  @map("staged_at") @db.Timestamptz
+  // SCE.4: the splitter version that made the sections of this text; null until
+  // it is split. Tells a part not yet split from one whose text gives no section.
+  sectionsSplitterVersion Int? @map("sections_splitter_version")
 
   semanticModel SemanticModel?      @relation(fields: [semanticModelId], references: [id], onDelete: Cascade)
   draft         SemanticModelDraft? @relation(fields: [draftId], references: [id], onDelete: Cascade)
   run           SemanticModelRun?   @relation(fields: [runId], references: [id], onDelete: Cascade)
   addedBy       User?         @relation("UserSemanticModelContextParts", fields: [addedById], references: [id], onDelete: SetNull)
   fileJobs      SemanticModelContextFileJob[]
+  sections      SemanticModelContextSection[]
 
   @@index([semanticModelId, stagedAt])
   @@index([draftId, stagedAt])
   @@index([runId, stagedAt])
   @@index([addedById])
   @@map("semantic_model_context_parts")
+}
+
+enum SemanticContextSectionScope {
+  general
+  targeted
+}
+
+// SCE.4 (#1338): a part's text split into sections, and the tables each one is
+// about. A section belongs to its part only; its owner is the part's. The
+// heading and text are content: never logged or audited.
+model SemanticModelContextSection {
+  id          String                      @id @default(uuid()) @db.Uuid
+  partId      String                      @map("part_id") @db.Uuid
+  position    Int // order within the part
+  heading     String?                     @db.Text
+  pageFrom    Int?                        @map("page_from") // PDF only
+  pageTo      Int?                        @map("page_to")
+  text        String                      @db.Text
+  chars       Int
+  contentHash String                      @map("content_hash") @db.VarChar(64)
+  scope       SemanticContextSectionScope @default(general)
+  // [{ sourceKey, schema, table, column? }]
+  targets     Json                        @default("[]") @db.JsonB
+  // Model version the stored match was made at; null when nothing was matched
+  matchedAtModelVersion Int? @map("matched_at_model_version")
+
+  part SemanticModelContextPart @relation(fields: [partId], references: [id], onDelete: Cascade)
+
+  @@unique([partId, position])
+  @@index([partId, scope])
+  @@map("semantic_model_context_sections")
 }
 
 // #827: synonym suggestions for many fields, asked for by a person and made in

@@ -37,6 +37,7 @@ import { contextFileLimit, contextFileNotFound } from './context-part-rows';
 import { contextLimits } from './context-limits';
 import { GenerationContextService, type ReadContextFile } from './generation-context.service';
 import { DraftContextService, isDraftNotFound } from './draft-context.service';
+import { ContextSectionsService } from './sections/context-sections.service';
 
 /** Uploads per person per minute: a context can have 50 files, which are added together. */
 export const CONTEXT_UPLOADS_PER_MINUTE = 60;
@@ -45,7 +46,7 @@ const asJson = (value: unknown) => value as Prisma.InputJsonValue;
 
 /** The columns of a job's row; each write is a sign of life too. */
 const toRow = ({ status, steps, counts, finishedAt, errorCode }: ContextFileJobState) => ({
-  // Never `partial` or `stopped`: a job that completes has finished both steps
+  // Never `partial` or `stopped`: a job that completes has read and stored its file
   status: status as 'running' | 'completed' | 'failed' | 'cancelled',
   steps: asJson(steps),
   counts: asJson(counts),
@@ -109,12 +110,13 @@ export class ContextFilesService {
     private readonly prisma: PrismaService,
     private readonly context: GenerationContextService,
     private readonly documents: DocumentProcess,
+    private readonly sections: ContextSectionsService,
     private readonly settings: SystemSettingsService,
     @Optional() jobs?: JobRunner,
     @Optional() drafts?: DraftContextService,
   ) {
     this.jobs = jobs ?? new JobRunner();
-    this.drafts = drafts ?? new DraftContextService(prisma, settings);
+    this.drafts = drafts ?? new DraftContextService(prisma, settings, sections);
     this.jobs.register({
       name: CONTEXT_FILE_JOB,
       noun: 'context file jobs',
@@ -314,7 +316,10 @@ export class ContextFilesService {
       if (!(error instanceof JobCancelledError) && !isSemanticModelDeleting(error) && !isDraftNotFound(error)) throw error;
       return job.end('cancelled');
     }
-    if (!errorCode) await job.stepEnded('save_text', 'done');
+    if (!errorCode) {
+      await job.stepEnded('save_text', 'done');
+      await this.split(job, fileId);
+    }
     await job.end(errorCode ? 'failed' : 'completed', { errorCode });
     this.logger.log(
       `Context file ${fileId} of ${owner.kind} ${owner.id} ${read.file.readStatus}${readCode ? ` (${readCode})` : ''}: ${upload.bytes} bytes, ` +
@@ -358,7 +363,8 @@ export class ContextFilesService {
     staged: boolean,
     prove: (tx: Prisma.TransactionClient) => Promise<void>,
   ): Promise<void> {
-    const data = { text: read.text, ...toFileColumns(read.file) };
+    // A draft that was saved meanwhile has split the empty text
+    const data = { text: read.text, ...toFileColumns(read.file), sectionsSplitterVersion: null };
     if (owner.kind === 'model' && !staged) {
       if (!(await this.context.addReadFile(owner.id, fileId, read, userId, prove))) throw new JobCancelledError();
       return;
@@ -370,6 +376,18 @@ export class ContextFilesService {
       return tx.semanticModelContextPart.updateMany({ where: { id: fileId, ...ownerColumns(owner), ...waiting }, data });
     });
     if (count === 0) throw new JobCancelledError();
+  }
+
+  /** The file is stored and stays so whatever happens here. */
+  private async split(job: ContextFileJob, fileId: string): Promise<void> {
+    await job.stepStarted('split_sections');
+    try {
+      await this.sections.splitPart(fileId);
+    } catch (error) {
+      this.logger.warn(`Sections of context file ${fileId} not made yet (${errorKind(error)})`);
+      return job.skip('split_sections', 'internal');
+    }
+    await job.stepEnded('split_sections', 'done');
   }
 
   /** The file of a job whose process stopped is unreadable, unless it was stored before. False when another process was faster, or the job gave a sign of life. */

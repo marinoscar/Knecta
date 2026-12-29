@@ -697,7 +697,7 @@ export default function OntologyDetailPage() {
 
       {connectedData.result && connectedData.id === ontology.id && <ConnectedBanner ontologyId={ontology.id} result={connectedData.result} onClose={closeConnected} />}
 
-      {showReport && <BuildReportAlert build={build} onClose={() => setClosedReport(build.finishedAt)} />}
+      {showReport && <BuildReportAlert build={build} semanticModelId={ontology.semanticModelId} onClose={() => setClosedReport(build.finishedAt)} />}
 
       {skippedSearch && (
         <Alert severity="info" sx={{ mb: 2 }}>

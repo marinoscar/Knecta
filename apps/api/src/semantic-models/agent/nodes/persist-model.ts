@@ -12,17 +12,23 @@ import { modelSourcesOf } from '../../sources/source-rows';
 import { fallbackModelName } from '../../sources/run-sources';
 import { plannedDescription } from '../../sources/generation-plan';
 import { withReviewFindings } from '../../elements/review-elements';
-import { joinContextParts, readableParts, textAsParts } from '../../context/context-parts';
+import { joinContextParts, textAsParts, type ContextPartContent } from '../../context/context-parts';
 import { RUN_CONTEXT_SELECT, RunContextService } from '../../context/run-context.service';
+import type { EvidenceStore } from '../../evidence/evidence-store';
+import { ContextSectionsService } from '../../context/sections/context-sections.service';
 
 const logger = new Logger('PersistModel');
 
-/** The context the run was started with, as parts; a run stored before the parts existed holds one text. */
-async function runContextParts(prisma: PrismaService, runId: string | null | undefined, instructions: string | null) {
+/** The context the run was started with, as parts; `rows` when the run owns them. A run stored before the parts existed holds one text. */
+async function runContextParts(prisma: PrismaService, runId: string | null | undefined, instructions: string | null): Promise<{ rows: boolean; parts: (ContextPartContent & { id?: string })[] }> {
   const run = runId ? await prisma.semanticModelRun.findUnique({ where: { id: runId }, select: RUN_CONTEXT_SELECT }) : null;
-  const parts = run && (await new RunContextService(prisma).storedPartsOf({ ...run, id: runId! }));
-  // A file that could not be read is a row with its reason; without rows, a part without text is nothing
-  return parts?.some((p) => p.id !== null) ? { rows: true, parts } : { rows: false, parts: readableParts(parts ?? textAsParts(instructions)) };
+  if (!run) return { rows: false, parts: textAsParts(instructions) };
+  const context = new RunContextService(prisma);
+  const row = { ...run, id: runId!, instructions };
+  // A file that could not be read is a row with its reason
+  const owned = await context.ownPartsOf(runId!);
+  // Without rows, a part without text is nothing; the ids are those the evidence of a file names
+  return owned.length > 0 ? { rows: true, parts: owned } : { rows: false, parts: await context.partsOf(row) };
 }
 
 /**
@@ -34,7 +40,8 @@ export async function readStoredReport(prisma: PrismaService, runId: string): Pr
   return existing?.report ?? null;
 }
 
-export function createPersistNode(prisma: PrismaService) {
+/** `evidence`: gives the model what the run learned from SQL. */
+export function createPersistNode(prisma: PrismaService, evidence?: Pick<EvidenceStore, 'bindRunToModel'>) {
   return async (state: AgentStateType) => {
     if (!state.semanticModel) {
       return {
@@ -115,14 +122,17 @@ export function createPersistNode(prisma: PrismaService) {
           },
         });
         if (rows) {
-          // #1340: the parts of the run are the model's from now on, with their ids and what is known of their files
+          // #1340: the parts of the run are the model's from now on, with their ids, which the evidence of a file names, their sections and what is known of their files
           await tx.semanticModelContextPart.updateMany({ where: { runId: state.runId }, data: { runId: null, semanticModelId: created.id } });
         } else if (contextParts.length > 0) {
           await tx.semanticModelContextPart.createMany({
-            data: contextParts.map(({ kind, title, text }, position) => ({ kind, title, text, semanticModelId: created.id, position, addedById: state.userId || null })),
+            data: contextParts.map(({ id, kind, title, text }, position) => ({ ...(id ? { id } : {}), kind, title, text, semanticModelId: created.id, position, addedById: state.userId || null })),
           });
         }
+        // Parts that were moved keep their sections
+        if (contextParts.length > 0) await new ContextSectionsService(prisma).splitPending(tx, { semanticModelId: created.id });
         const written = await writeGenerationRows(tx, created.id, state.runId ?? null, elementRows);
+        if (state.runId) await evidence?.bindRunToModel(tx, state.runId, created.id);
         await recordModelCreated(tx, created.id, { action: 'created', actorUserId: state.userId || null, runId: state.runId });
 
         if (state.runId && report) {

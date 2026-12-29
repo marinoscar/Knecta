@@ -47,6 +47,14 @@ describe('evidence from SQL', () => {
     expect(readers.filter((f) => f.text.includes('EvidenceStore')).map((f) => f.path)).toEqual([]);
   });
 
+  it('has view definitions read by a generation run alone, and by no MCP, OAuth or Data Agent code (#1347)', () => {
+    const callers = files.filter((f) => f.text.includes('listViewDefinitions')).map((f) => f.path);
+
+    expect(callers.filter((path) => !/^(connections\/drivers\/|discovery\/discovery\.service\.ts$|semantic-models\/evidence\/|semantic-models\/agent\/nodes\/collect-evidence\.ts$)/.test(path))).toEqual([]);
+    expect(importing(under('mcp/', 'oauth/', 'data-agent/'), 'semantic-models/agent/nodes/collect-evidence/')).toEqual([]);
+    expect(importing(under('mcp/', 'oauth/', 'data-agent/'), 'semantic-models/context/run-context.service/')).toEqual([]);
+  });
+
   it('reaches no Data Agent code, and neither does the shared SQL parsing', () => {
     const neutral = under(EVIDENCE, 'common/sql/');
     expect(neutral.length).toBeGreaterThan(0);

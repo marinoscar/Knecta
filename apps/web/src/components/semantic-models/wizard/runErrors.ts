@@ -33,6 +33,9 @@ export function runErrorMessage(err: unknown, nameOf: (connectionId: string) => 
     }
     if (err.code === 'SOURCE_NOT_DISCOVERABLE') {
       const name = details.connectionId ? nameOf(details.connectionId) : 'A connection';
+      if (details.reason === 'unity_catalog_required') {
+        return { message: `Knecta reads Databricks tables only from Unity Catalog, and those chosen from ${name} are not in it. Choose tables that are, or another connection.`, fix: TABLES };
+      }
       return details.reason === 'not_tested'
         ? { message: `${name} was never tested successfully. Test it, then start again.`, fix: CONNECTIONS, testConnectionId: details.connectionId }
         : { message: `Knecta cannot list the tables of ${name} yet. Choose tables from other connections.`, fix: CONNECTIONS };

@@ -46,6 +46,7 @@ import { outstandingFailedTables } from './regeneration/regeneration-types';
 import { joinContextParts, readableParts, textAsParts } from './context/context-parts';
 import { fileView } from './context/context-file-facts';
 import { addRunParts, RunContextService } from './context/run-context.service';
+import { ContextSectionsService } from './context/sections/context-sections.service';
 import { DraftChangedError, ModelDraftsService, type DraftForRun } from './model-drafts/model-drafts.service';
 import { countParts, countRunParts, runContextSummary } from './context/run-context-summary';
 import { sourceNotDiscoverable, assertCanListTables } from '../connections/source-discoverable';
@@ -127,6 +128,7 @@ export class SemanticModelsService {
   private readonly logger = new Logger(SemanticModelsService.name);
   private readonly deletions: SemanticModelDeletionService;
   private readonly runContext: RunContextService;
+  private readonly sections: ContextSectionsService;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -137,7 +139,9 @@ export class SemanticModelsService {
     @Optional() deletions?: SemanticModelDeletionService,
     @Optional() private readonly drafts?: ModelDraftsService,
     @Optional() runContext?: RunContextService,
+    @Optional() sections?: ContextSectionsService,
   ) {
+    this.sections = sections ?? new ContextSectionsService(prisma);
     this.runContext = runContext ?? new RunContextService(prisma);
     this.deletions = deletions ?? new SemanticModelDeletionService(prisma);
   }
@@ -679,6 +683,9 @@ export class SemanticModelsService {
       importConnectionId = dataImport.connectionId;
     }
 
+    // A draft holds connections only: the import is told from the one it made
+    const dataImportId = dto.dataImportId ?? (options.draft ? await this.importOf(connectionIds) : null);
+
     await this.assertDiscoverable(connections, (id) => !!options.trustedConnections || id === importConnectionId);
 
     if (!options.allowTakenName) await this.assertNameFree(name);
@@ -704,13 +711,17 @@ export class SemanticModelsService {
         ...(plan ? { plan } : {}),
       },
       // A file that could not be read goes with the others: the run shows it
-      attach: (tx, runId) => (draft ? draft.handOver(tx, runId) : addRunParts(tx, runId, contextParts, userId)),
+      attach: async (tx, runId) => {
+        await (draft ? draft.handOver(tx, runId) : addRunParts(tx, runId, contextParts, userId));
+        // The parts of a draft keep their sections
+        await this.sections.splitPending(tx, { runId });
+      },
       auditMeta: {
         ...sources[0],
         ...(sources.length > 1 ? { sources: sources.map((source) => ({ ...source })) } : {}),
         contextParts: contextParts.length,
         contextLength: instructions?.length ?? 0,
-        ...(dto.dataImportId ? { dataImportId: dto.dataImportId } : {}),
+        ...(dataImportId ? { dataImportId } : {}),
       },
     });
 
@@ -772,6 +783,12 @@ export class SemanticModelsService {
         message: 'A semantic model already has this name; choose another one',
       });
     }
+  }
+
+  /** The data import that made one of the connections; null when there is none or more than one. */
+  private async importOf(connectionIds: string[]): Promise<string | null> {
+    const imports = await this.prisma.dataImport.findMany({ where: { connectionId: { in: connectionIds } }, select: { id: true }, take: 2 });
+    return imports.length === 1 ? imports[0].id : null;
   }
 
   /** Whether a data import made the connection. */

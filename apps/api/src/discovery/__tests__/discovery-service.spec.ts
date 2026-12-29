@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import { NotFoundException } from '@nestjs/common';
 import { DiscoveryService } from '../discovery.service';
@@ -6,6 +7,7 @@ import { createMockPrismaService } from '../../../test/mocks/prisma.mock';
 import { getDiscoveryDriver } from '../../connections/drivers';
 import { WarehouseConnectionPool } from '../../connections/pool/warehouse-connection-pool.service';
 import type { DiscoveryDriver, QueryResult } from '../../connections/drivers';
+import { RandomSampleFailedError } from '../table-profile-sql';
 import { ReadOnlyViolationError } from '../../connections/drivers/read-only-sql';
 
 // Mock the drivers module
@@ -589,6 +591,46 @@ describe('DiscoveryService', () => {
         }
       });
 
+      describe('the random sample (#1345)', () => {
+        const row = (n: number) => ({ columns: ['n', 'd0', 'e0', 'lo0', 'hi0'], rows: [[n, 2, 0, null, null]], rowCount: 1, truncated: false });
+        const stats = async (rows: number, estimate: number | null, sampleRows = 100) => {
+          session.query.mockResolvedValueOnce(row(rows));
+          const { data } = await pooledService.profileColumnStats(...at, specs, sampleRows, { rowCountEstimate: estimate });
+          return { data, sql: session.query.mock.calls.at(-1)![0] as string };
+        };
+
+        it('samples a table with more rows than the sample and says so', async () => {
+          const { data, sql } = await stats(98, 10_000);
+          expect(sql).toContain('TABLESAMPLE BERNOULLI');
+          expect(data).toMatchObject({ sampledRows: 98, sampleKind: 'random' });
+          expect(data).not.toHaveProperty('tooFewRows');
+        });
+
+        it('says when the sample gave under half of what was asked', async () => {
+          expect((await stats(3, 10_000)).data).toMatchObject({ sampleKind: 'random', tooFewRows: true });
+        });
+
+        it('reads the first rows of a view, which has no row estimate', async () => {
+          const { data, sql } = await stats(100, null);
+          expect(sql).not.toContain('TABLESAMPLE');
+          expect(data.sampleKind).toBe('first_rows');
+        });
+
+        it('marks a failed sampled statement, and only that one', async () => {
+          session.query.mockRejectedValueOnce(new Error('TABLESAMPLE clause can only be applied to tables'));
+          await expect(pooledService.profileColumnStats(...at, specs, 100, { rowCountEstimate: 10_000 })).rejects.toBeInstanceOf(RandomSampleFailedError);
+          session.query.mockRejectedValueOnce(new Error('permission denied'));
+          await expect(pooledService.profileColumnStats(...at, specs, 100)).rejects.not.toBeInstanceOf(RandomSampleFailedError);
+        });
+
+        it('samples the values statements the same way', async () => {
+          session.query.mockResolvedValue({ columns: ['c', 'v'], rows: [], rowCount: 0, truncated: false });
+          await pooledService.getTopColumnValues(...at, 'status', 100, 5, { rowCountEstimate: 10_000 });
+          await pooledService.getTopValuesOfColumns(...at, ['status'], 100, 5, { rowCountEstimate: 10_000 });
+          for (const [sql] of session.query.mock.calls) expect(sql).toContain('REPEATABLE (1345)');
+        });
+      });
+
       it('has as many sessions as a run profiles tables at a time', async () => {
         process.env.SEMANTIC_MODEL_CONCURRENCY = '9';
         try {
@@ -687,6 +729,25 @@ describe('DiscoveryService', () => {
       for (const [target] of lanes.mock.calls) {
         expect(target.lane).toMatchObject({ name: 'catalog', maxSessions: 4, idleMs: 60_000, session: { statementTimeoutMs: 30_000 } });
       }
+    });
+
+    it('reads view definitions there too, and logs how many, never a name or a text (#1347)', async () => {
+      const text = 'SELECT zq_secret_column FROM zq_secret_table';
+      const listViewDefinitions = jest.fn().mockResolvedValue({ views: [{ schema: 'public', name: 'zq_secret_view', definition: text }], unreadable: 0, leftOut: 0 });
+      Object.assign(mockDriver, { listViewDefinitions });
+      const log = jest.spyOn(Logger.prototype, 'log');
+
+      const { data } = await catalog.listViewDefinitions('conn-1', 'sales', ['public'], 5);
+
+      expect(data).toMatchObject({ views: [{ name: 'zq_secret_view' }] });
+      expect(listViewDefinitions.mock.calls[0].slice(1, 4)).toEqual(['sales', ['public'], 5]);
+      expect(listViewDefinitions.mock.calls[0][4]).toBeDefined();
+      for (const [target] of lanes.mock.calls) expect(target.lane).toMatchObject({ name: 'catalog' });
+      expect(JSON.stringify(log.mock.calls)).not.toMatch(/zq_secret/);
+      log.mockRestore();
+      delete (mockDriver as unknown as Record<string, unknown>).listViewDefinitions;
+
+      await expect(catalog.listViewDefinitions('conn-1', 'sales', ['public'], 5)).resolves.toEqual({ data: null });
     });
 
     it('opens the session on the saved database where one session reads every database', async () => {

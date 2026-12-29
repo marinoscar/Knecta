@@ -76,6 +76,11 @@ describeIfDb('Drafts of the wizard (PostgreSQL, #1340)', () => {
   const hold = () => (documents.workerFile = join(folder, 'held.js'));
   const orphans = async () =>
     (await db.$queryRaw<{ n: number }[]>`SELECT count(*)::int AS n FROM semantic_model_context_parts WHERE num_nonnulls(semantic_model_id, draft_id, run_id) <> 1`)[0].n;
+  /** The sections of the parts of an owner, as rows: the same ids mean that they were not made again. */
+  const sectionsOf = async (part: object) =>
+    (await db.semanticModelContextSection.findMany({ where: { part }, orderBy: [{ partId: 'asc' }, { position: 'asc' }] })).map((s) => [s.id, s.partId, s.text]);
+  const auditOf = async (runId: string) =>
+    (await db.auditEvent.findFirstOrThrow({ where: { targetId: runId, action: 'semantic_models:run:create' } })).meta as Record<string, unknown>;
   const partsOf = (where: object) => db.semanticModelContextPart.findMany({ where, orderBy: { position: 'asc' } });
 
   async function userWith(role: string, email: string) {
@@ -258,6 +263,24 @@ describeIfDb('Drafts of the wizard (PostgreSQL, #1340)', () => {
       await api(ana, 'delete', `${DRAFTS}/${draft.id}/context/files/${file.fileId}`).expect(404);
     });
 
+    it('splits a file whose draft was saved while it was read', async () => {
+      const draft = await ready();
+      let release = () => undefined as void;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const reading = jest.spyOn(documents, 'read').mockImplementationOnce(async () => {
+        await gate;
+        return { text: 'Un pedido anulado no cuenta.', pages: null, pageStarts: null, pagesWithoutText: null };
+      });
+      const { fileId } = (await upload(ana, draft.id, 'reglas.md', 'x').expect(202)).body.data;
+      await putContext(ana, draft.id, [{ kind: 'text', title: '', text: 'nota' }, { id: fileId }]).expect(200);
+
+      release();
+      await read(ana, draft.id, fileId);
+
+      expect((await sectionsOf({ id: fileId })).map(([, , text]) => text)).toEqual(['Un pedido anulado no cuenta.']);
+      reading.mockRestore();
+    });
+
     it('lists a file of a draft among the work in progress, without a model id', async () => {
       const draft = await ready();
       hold();
@@ -319,7 +342,13 @@ describeIfDb('Drafts of the wizard (PostgreSQL, #1340)', () => {
       await putContext(ana, draft.id, [{ kind: 'text', title: '', text: `${MARK} nota` }]).expect(200);
       const pdf = await added(ana, draft.id, `${MARK}.pdf`, pdfOf([['Las devoluciones restan'], null, ['Fin']]));
       const scan = await added(ana, draft.id, 'escaneo.pdf', pdfOf([null]));
+      const sql = await added(ana, draft.id, 'ventas.sql', 'select count(*) from pedidos;');
       const before = await partsOf({ draftId: draft.id });
+      const sections = await sectionsOf({ draftId: draft.id });
+      expect(new Set(sections.map(([, partId]) => partId))).toEqual(new Set([before[0].id, pdf.fileId, sql.fileId]));
+      expect((await contextOf(ana, draft.id)).parts.map((p: any) => p.sections)).toEqual([
+        { total: 1, general: 1, targeted: 0 }, { total: 1, general: 1, targeted: 0 }, { total: 0, general: 0, targeted: 0 }, { total: 1, general: 1, targeted: 0 },
+      ]);
 
       const run = (await start(ana, draft.id).expect(201)).body.data;
 
@@ -336,12 +365,23 @@ describeIfDb('Drafts of the wizard (PostgreSQL, #1340)', () => {
         [before[0].id, null, null, null],
         [pdf.fileId, `${MARK}.pdf`, 'partial', null],
         [scan.fileId, 'escaneo.pdf', 'unreadable', 'NO_TEXT'],
+        [sql.fileId, 'ventas.sql', 'read', null],
       ]);
-      expect(read.contextSummary).toMatchObject({ parts: 2, files: 1 });
+      expect(read.contextSummary).toMatchObject({ parts: 3, files: 2 });
+      expect(await sectionsOf({ runId: run.id })).toEqual(sections);
+      // What the evidence of a run reads: the ids of the parts, without the file nobody could read
+      const { RunContextService } = require('../src/semantic-models/context/run-context.service');
+      const reader = real.module.get(RunContextService, { strict: false });
+      const readable = [before[0].id, pdf.fileId, sql.fileId];
+      expect((await reader.partsOfRun(run.id)).map((p: any) => p.id)).toEqual(readable);
 
       const { createPersistNode } = require('../src/semantic-models/agent/nodes/persist-model');
       const { PrismaService } = require('../src/prisma/prisma.service');
-      const out = await createPersistNode(real.module.get(PrismaService, { strict: false }))({
+      const { EvidenceStore } = require('../src/semantic-models/evidence/evidence-store');
+      const claim = await db.semanticModelEvidenceClaim.create({
+        data: { runId: run.id, kind: 'table_use', subject: {}, sourceKind: 'sql_file', sourceRef: sql.fileId, subjectHash: 'h', parserVersion: 1 },
+      });
+      const out = await createPersistNode(real.module.get(PrismaService, { strict: false }), real.module.get(EvidenceStore, { strict: false }))({
         runId: run.id,
         userId: ana.id,
         instructions: run.instructions,
@@ -361,9 +401,14 @@ describeIfDb('Drafts of the wizard (PostgreSQL, #1340)', () => {
       );
       const model = (await api(ana, 'get', `/semantic-models/${out.semanticModelId}/context`).expect(200)).body.data;
       expect(model.parts.map((p: any) => p.id)).toEqual(before.map((p) => p.id));
+      // Matched with the tables of the model, not made again
+      expect(model.parts.at(-1).sections).toEqual({ total: 1, general: 0, targeted: 1 });
+      expect(await sectionsOf({ semanticModelId: out.semanticModelId })).toEqual(sections);
+      expect(await db.semanticModelEvidenceClaim.findUniqueOrThrow({ where: { id: claim.id } })).toMatchObject({ semanticModelId: out.semanticModelId, sourceRef: sql.fileId });
+      expect((await reader.partsOfRun(run.id)).map((p: any) => p.id)).toEqual(readable);
       expect(await orphans()).toBe(0);
       // Read again after the model exists
-      expect((await api(ana, 'get', `/semantic-models/runs/${run.id}`).expect(200)).body.data.contextSummary).toMatchObject({ parts: 2, files: 1 });
+      expect((await api(ana, 'get', `/semantic-models/runs/${run.id}`).expect(200)).body.data.contextSummary).toMatchObject({ parts: 3, files: 2 });
     });
 
     it('starts without a context ("Skip for now")', async () => {
@@ -517,11 +562,13 @@ describeIfDb('Drafts of the wizard (PostgreSQL, #1340)', () => {
   });
 
   describe('data imports (the connection of an import is never tested)', () => {
+    const imports = new Map<string, string>();
     async function importConnection(status: 'ready' | 'partial' | 'importing' | 'failed' | 'pending', connected = true) {
       const id = await makeConnection(null);
-      await db.dataImport.create({
+      const made = await db.dataImport.create({
         data: { name: 'ventas csv', sourceFileName: 'v.csv', sourceFileType: 'csv', sourceFileSizeBytes: 1, sourceStoragePath: 'x/v.csv', status, connectionId: connected ? id : null },
       });
+      imports.set(id, made.id);
       return id;
     }
     const over = (ids: string[]) => ready(ana, { connectionIds: ids, selection: ids.map((id) => ref(id)) });
@@ -530,8 +577,10 @@ describeIfDb('Drafts of the wizard (PostgreSQL, #1340)', () => {
       const first = await importConnection('ready');
       const second = await importConnection('ready');
 
-      for (const ids of [[first], [first, second], [second, connectionId]]) {
-        await start(ana, (await over(ids)).id).expect(201);
+      // The audit row names the import when there is exactly one
+      for (const [ids, named] of [[[first], imports.get(first)], [[first, second], undefined], [[second, connectionId], imports.get(second)], [[connectionId], undefined]] as const) {
+        const run = (await start(ana, (await over([...ids])).id).expect(201)).body.data;
+        expect((await auditOf(run.id)).dataImportId).toBe(named);
       }
     });
 

@@ -71,6 +71,12 @@ export interface BuildReport {
    * not counted). The rebuild changes none of them.
    */
   concepts?: { checked: number; gaps: string[]; descriptionsBehind?: number };
+  /**
+   * Relationships in the graph that no answer joins on, because their check was
+   * inconclusive and no person accepted them (#1345). Absent when there are
+   * none. The first build of an ontology reports it too.
+   */
+  relationships?: { heldBack: number };
 }
 
 /** The columns of an `ontology_builds` row the view reads. */

@@ -47,6 +47,45 @@ describe('SemanticModelSettingsForm', () => {
     expect(screen.getByLabelText('Most domains per model')).toHaveValue(12);
   });
 
+  it('has the random-row switch on unless it was turned off, and saves only it (#1345)', async () => {
+    const user = userEvent.setup();
+    renderForm();
+    const random = screen.getByLabelText('Profile random rows');
+    expect(random).toBeChecked();
+    await user.click(random);
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ profiling: { randomSample: false } }));
+  });
+
+  it('shows the random-row switch off when it is stored off (#1345)', () => {
+    renderForm({ profiling: { randomSample: false } } as never);
+    expect(screen.getByLabelText('Profile random rows')).not.toBeChecked();
+  });
+
+  it('has both evidence switches on by default, and saves only what changed (#1347)', async () => {
+    const user = userEvent.setup();
+    renderForm();
+    const learn = screen.getByLabelText('Learn from existing SQL');
+    const views = screen.getByLabelText('Read view definitions');
+    expect(learn).toBeChecked();
+    expect(views).toBeChecked();
+    await user.click(views);
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(onSave).toHaveBeenLastCalledWith({ evidence: { views: { enabled: false } } }));
+    await user.click(views);
+    await user.click(learn);
+    expect(views).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(onSave).toHaveBeenLastCalledWith({ evidence: { enabled: false } }));
+  });
+
+  it('shows the stored evidence switches (#1347)', () => {
+    renderForm({ evidence: { enabled: true, views: { enabled: false } } });
+    expect(screen.getByLabelText('Learn from existing SQL')).toBeChecked();
+    expect(screen.getByLabelText('Read view definitions')).not.toBeChecked();
+    expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
+  });
+
   it('saves the switch and the number', async () => {
     const user = userEvent.setup();
     renderForm();

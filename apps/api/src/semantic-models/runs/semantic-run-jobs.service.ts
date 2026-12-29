@@ -17,6 +17,7 @@ import { AgentService } from '../agent/agent.service';
 import { buildErrorRunReport, mergeRunReport } from '../agent/report/run-report';
 import { LIVE_RUN_STATUSES } from '../agent/run-cancellation';
 import { ContextExceedsModelWindowError } from '../context/context-window';
+import { runBulkTransaction } from '../elements/element-batch';
 import { holdModelUnlessDeleting } from '../deletion/model-deletion-guard';
 import { loadRegenerationContext, RegeneratedModelGoneError } from '../regeneration/load-context';
 import { selectionOfRun } from '../sources/run-selection';
@@ -140,7 +141,8 @@ export class SemanticRunJobs {
     const now = new Date();
     const claimToken = randomUUID();
     const steps = newRunSteps(data.selectedTables.length, severalConnections);
-    const run = await this.prisma.$transaction(async (tx) => {
+    // The sections of a long context are made in `attach` (#1338)
+    const run = await runBulkTransaction(this.prisma, async (tx) => {
       if (data.semanticModelId) await holdModelUnlessDeleting(tx, data.semanticModelId);
       if (!allowSecond) await this.assertNoneLive(tx, userId, data);
       const created = await tx.semanticModelRun.create({

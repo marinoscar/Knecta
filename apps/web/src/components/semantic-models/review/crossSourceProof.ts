@@ -54,6 +54,14 @@ const REASONS: Record<string, { short: string; sentence: string }> = {
   no_rows: { short: 'one side has no keys', sentence: 'One of the two sides has no keys to sample.' },
   timeout: { short: 'a connection did not answer in time', sentence: 'One of the connections did not answer in time.' },
   permission_denied: { short: 'Knecta may not read a table', sentence: 'The user of one of the connections may not read its table.' },
+  no_warehouse: {
+    short: 'the SQL warehouse of a connection is not running; start it, then check again',
+    sentence: 'The SQL warehouse of one of the connections is not running or did not answer. Start it, then check again.',
+  },
+  unity_catalog_required: {
+    short: 'a table is not in Unity Catalog, where Knecta reads Databricks tables',
+    sentence: 'Knecta reads Databricks tables only from Unity Catalog, and one of the tables is not in it.',
+  },
   unsupported_engine: { short: 'keys of this type of connection cannot be sampled', sentence: 'Keys of this type of connection cannot be sampled yet.' },
   query_failed: { short: 'the keys could not be read', sentence: 'The keys of one of the connections could not be read.' },
   column_missing: { short: 'a column it links does not exist', sentence: 'A column it links does not exist.' },

@@ -422,6 +422,27 @@ export function declaredUnique(profile: TableProfile | undefined, columns: strin
   return Array.isArray(pk) && pk.length > 0 && same(pk);
 }
 
+/** Engines that record a primary key and never enforce it: with no profile to say so, the key of the document is no proof there. */
+const KEYS_NOT_ENFORCED: ReadonlySet<string> = new Set(['databricks']);
+
+/**
+ * Whether the declaration alone proves the `to` columns unique. A key the
+ * engine records without enforcing it is a candidate only: its rows are counted.
+ */
+export function provenByDeclaration(
+  profile: TableProfile | undefined,
+  columns: string[],
+  dataset: OSIDataset | undefined,
+  /** The engine of the dataset, for a key only the document declares; not known: the declaration counts. */
+  engine: string | null,
+): boolean {
+  if (!declaredUnique(profile, columns, dataset)) return false;
+  if (!profile) return !KEYS_NOT_ENFORCED.has(engine ?? '');
+  const want = new Set(columns.map(norm));
+  if (profile.declaredUniqueKeys.some((key) => key.length === want.size && key.every((c) => want.has(norm(c))))) return true;
+  return !profile.columns.some((c) => want.has(norm(c.name)) && c.isKeyEnforced === false);
+}
+
 /** The data type of a column: the profile's, else the one the document records. */
 export function columnTypeOf(profile: TableProfile | undefined, dataset: OSIDataset | undefined, column: string): string | null {
   const p = profile?.columns.find((c) => norm(c.name) === norm(column));
@@ -518,7 +539,7 @@ export async function proveRelationship(r: ProposedRelationship, ctx: ProveConte
   try {
     // 1. Target uniqueness
     let targetUnique: boolean;
-    if (declaredUnique(toProfile, r.toColumns, toDs)) {
+    if (provenByDeclaration(toProfile, r.toColumns, toDs, toDs && ctx.sources ? engineOfDataset(toDs, ctx.sources) : null)) {
       evidence.uniqueness = { status: 'declared' };
       targetUnique = true;
     } else {

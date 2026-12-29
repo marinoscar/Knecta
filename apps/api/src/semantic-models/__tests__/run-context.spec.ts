@@ -17,7 +17,7 @@ function setup() {
     dataConnection: { findUnique: jest.fn(async () => ({ id: CONNECTION, dbType: 'postgresql', lastTestResult: true })) },
     semanticModel: { findMany: jest.fn(async () => []) },
     semanticModelRun: { create },
-    semanticModelContextPart: { createMany: createParts },
+    semanticModelContextPart: { createMany: createParts, findMany: jest.fn(async () => []) },
     auditEvent: { create: audit },
   };
   return {

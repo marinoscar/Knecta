@@ -8,6 +8,8 @@ import {
   DatabaseInfo,
   SchemaInfo,
   SchemaTableCounts,
+  ViewDefinition,
+  ViewDefinitionsResult,
   TableAccess,
   TableColumn,
   TableInfo,
@@ -344,6 +346,45 @@ export class PostgreSQLDriver implements DiscoveryDriver {
          ORDER BY n.nspname`,
       );
       return { schemas: rows };
+    });
+  }
+
+  /**
+   * The views and materialized views of some schemas (#1347): what `pg_views`
+   * and `pg_matviews` hold, with a query only for a view the login may select
+   * from. The search path is emptied for the statement, because PostgreSQL
+   * leaves out the schema of a name that the path finds.
+   */
+  async listViewDefinitions(
+    params: ConnectionParams,
+    database: string,
+    schemas: readonly string[],
+    limit: number,
+    session?: WarehouseSession,
+  ): Promise<ViewDefinitionsResult> {
+    const listed = `SELECT c.oid, n.nspname::text COLLATE "C" AS "schema", c.relname::text COLLATE "C" AS name,
+                           has_schema_privilege(n.oid, 'USAGE') AND has_table_privilege(c.oid, 'SELECT') AS readable
+                    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                    WHERE c.relkind IN ('v', 'm') AND c.relpersistence <> 't' AND n.nspname = ANY($1::text[])`;
+    return this.onClient(session, () => this.createClient(params, database), async (client) => {
+      await client.query('BEGIN READ ONLY');
+      try {
+        await client.query(`SET LOCAL search_path = pg_catalog`);
+        const { rows: counts } = await client.query<{ readable: number; unreadable: number }>(
+          `SELECT count(*) FILTER (WHERE readable)::int AS readable, count(*) FILTER (WHERE NOT readable)::int AS unreadable FROM (${listed}) v`,
+          [schemas],
+        );
+        const { rows } = await client.query<ViewDefinition>(
+          `SELECT p."schema", p.name, pg_get_viewdef(p.oid) AS definition
+           FROM (SELECT * FROM (${listed}) v WHERE readable ORDER BY "schema", name LIMIT $2) p
+           ORDER BY p."schema", p.name`,
+          [schemas, limit],
+        );
+        return { views: rows, unreadable: counts[0].unreadable, leftOut: Math.max(0, counts[0].readable - rows.length) };
+      } finally {
+        // A connection that broke has nothing to end, and the error of the read is the one to see
+        await client.query('ROLLBACK').catch(() => undefined);
+      }
     });
   }
 

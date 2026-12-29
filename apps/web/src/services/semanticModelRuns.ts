@@ -8,6 +8,7 @@ import { api } from './api';
 import type { LlmTraceRecord, SemanticModelRun } from '../types';
 import type { CheckedRelationship } from './semanticModelRunProgress';
 import type { DomainsReport } from './semanticModelDomains';
+import type { RunEvidenceReport } from './semanticModelEvidence';
 
 /** `interrupted`: Knecta stopped while the run worked; `abandoned`: the run never started. */
 export type RunReportOutcome = 'completed' | 'completed_with_warnings' | 'failed' | 'interrupted' | 'abandoned';
@@ -106,8 +107,12 @@ export interface SemanticModelRunReport {
   sources?: { sourceKey: string; tables: number; failedTables: number; durationMs: number }[];
   /** Only on a regeneration run (SMQ.16). */
   regeneration?: RegenerationReport;
+  /** SMQ.6: the profile of each table; `sampleKind` (#1345) is absent on older runs, which read the first rows. */
+  profile?: { sampleRows: number; tables: { sampledRows: number | null; sampleKind?: 'random' | 'first_rows' }[] };
   /** SMQ.19: how the domain suggestion of the run went; absent on runs before it. */
   domains?: DomainsReport;
+  /** #1347: what the run learned from views and SQL files; absent when the step was skipped or had nothing to read. */
+  evidence?: RunEvidenceReport | null;
 }
 
 /** A run as `GET /semantic-models/runs/:runId` and `GET /semantic-models/:id/runs` return it. */

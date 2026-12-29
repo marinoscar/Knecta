@@ -1574,7 +1574,7 @@ Rejections return `read-only: statement type not allowed (<reason>)` to the agen
 
 #### What the validator also refuses (#676)
 
-These rules hold for every statement `read-only-sql.ts` checks, not only dataset queries.
+These rules hold for every statement `read-only-sql.ts` checks, not only dataset queries. Databricks has further rules, a deny list that does not stop a user-defined function: see [Databricks discovery (switched off)](specs/DATABASE-CONNECTIONS.md#databricks-discovery-switched-off).
 
 - **Uncertain quoting.** Where a quoting rule is uncertain, the statement is read both ways. A disagreement is refused.
 - **Backslash in a double-quoted name.** On Snowflake, DuckDB and SQL Server a backslash never ends or escapes a `"…"` name. PostgreSQL is deliberately read both ways, because the names Knecta builds there are also read by other engines' rules. MySQL, Databricks and unknown dialects are read both ways too.
@@ -1813,6 +1813,16 @@ The value index (DA2.14, `apps/api/src/ontologies/value-index/`) copies the dist
 - **Access.** Values are read only through the ontology: the Data Agent's context pack for a question on that ontology. `GET /api/ontologies/:id/values` (`ontologies:read`) returns counts and per-field outcomes, never values; for a time field only whether its dates are stored. `POST /api/ontologies/:id/values/refresh` needs `ontologies:write`. No MCP tool returns them.
 - **Never logged or audited.** Build and matching logs carry ontology ids, field names, counts and timings only; no audit entry holds a value or a date of a range; the `discovery_complete` event carries no values. **LLM traces store the prompts sent to the model, and those prompts contain the values the context pack listed** (the Column Values section); traces are readable by whoever can read the chat's traces. Traces of Data Agent answers are deleted after the retention period (see "Trace retention").
 - **Deletion.** Deleting an ontology deletes its values (foreign key cascade). Turning `dataAgent.valueIndex.enabled` off (PUT or PATCH `/api/system-settings`, or the **Value index** admin card) deletes every stored value, date range and field statistic at once, and matching stops.
+
+### Evidence from views and SQL files
+
+A generation run reads view definitions and the `.sql` files of the context into claims (`apps/api/src/semantic-models/evidence/`, [spec](specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md#5-evidence-from-sql)). The claims are only collected: no prompt reads them yet.
+
+- **Stored of a warehouse.** Table and column names, view names, expressions with literals replaced, counts, and some filter values: only on a text column that no `dataAgent.valueIndex.denyPatterns` names, with at most `maxValuesPerField` distinct values known from the profile, for `=`, `<>` and `IN` ([the literal rule](specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md#53-the-literal-rule)). Those values are warehouse data and are not removed when the value index is turned off.
+- **Not stored.** View definitions and statements are held in memory for the parse. A SQL file is kept as context, because a person added it.
+- **Never logged or audited.** Logs hold counts and codes. The summary route (`semantic_models:read`) returns counts and codes, and the title of a SQL file; never an expression or a view name.
+- **Read-only.** The view reads are statements built in code.
+- **Deletion.** Claims go with their model; those of a run that made no model are deleted with the run.
 
 ---
 

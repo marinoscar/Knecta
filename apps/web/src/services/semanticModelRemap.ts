@@ -5,6 +5,7 @@
  * `If-Match`, so a preview of an older model is refused too.
  */
 import { api, ApiError } from './api';
+import { NO_WAREHOUSE_SENTENCE, UNITY_CATALOG_SENTENCE } from './catalogFailure';
 import { STALE_VERSION_MESSAGE, isStaleVersion } from './semanticModelElements';
 
 /** A dependent element; `elementId` is null when it has no review row yet. */
@@ -57,6 +58,8 @@ export const applyFieldRemap = (modelId: string, elementId: string, toColumn: st
 
 const CATALOG_REASON: Record<string, string> = {
   permission_denied: 'The connection may not read the columns of this table, so nothing was changed. Ask the owner of the connection for access, then try again.',
+  no_warehouse: `The columns could not be read, so nothing was changed. ${NO_WAREHOUSE_SENTENCE}`,
+  unity_catalog_required: `The columns could not be read, so nothing was changed. ${UNITY_CATALOG_SENTENCE}`,
   unsupported_engine: 'Knecta cannot list the columns of this kind of data source, so the field cannot be remapped here. Edit its expression instead.',
   table_not_listed: 'The table of this field was not found in the data source, so nothing was changed. It may have been removed, renamed or hidden from the connection.',
   source_unknown:
