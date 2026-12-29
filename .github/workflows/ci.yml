@@ -878,6 +878,18 @@ jobs:
           AUTH_E2E_PG_USER: postgres
           AUTH_E2E_PG_PASSWORD: postgres
 
+      # The context files of a semantic model (#1337): uploads read in their own processes.
+      - name: Run the context file specs
+        if: matrix.part == 2
+        run: npx jest --config ./test/jest.config.js -w 1 'semantic-model-context-files\.pg'
+        working-directory: apps/api
+        env:
+          CONTEXT_FILES_IT_DATABASE: context_files
+          AUTH_E2E_PG_HOST: 127.0.0.1
+          AUTH_E2E_PG_PORT: '5432'
+          AUTH_E2E_PG_USER: postgres
+          AUTH_E2E_PG_PASSWORD: postgres
+
       # The work in progress of one person (#830): the query of each job type.
       # `migrate deploy` creates the database.
       - name: Run the work in progress spec
