@@ -1347,7 +1347,7 @@ function tableReference(table: { database: string | null; schema: string; table:
   const q = (name: string) => quoteName(name, dialect);
   // Data lake files are registered as views with simple names
   if (dialect === 'duckdb') return q(table.table);
-  if (dialect === 'snowflake' && table.database) return `${q(table.database)}.${q(table.schema)}.${q(table.table)}`;
+  if ((dialect === 'snowflake' || dialect === 'databricks') && table.database) return `${q(table.database)}.${q(table.schema)}.${q(table.table)}`;
   return `${q(table.schema)}.${q(table.table)}`;
 }
 

@@ -29,28 +29,40 @@ export function getDriver(dbType: string): DatabaseDriver {
   }
 }
 
-/** The engines with schema discovery (a catalog Knecta can read). */
+/**
+ * Engines whose discovery driver is complete and not offered: it was never run
+ * on a real account. For everyone else they have a connection test only. To
+ * offer one, take it out of this set: this is the only switch, and the web
+ * reads it as `capabilities.discovery`.
+ */
+const NOT_OFFERED: ReadonlySet<string> = new Set(['databricks']);
+
+/** The engines with a discovery driver (a catalog Knecta can read). */
 const DISCOVERY_DRIVERS: ReadonlyMap<string, () => DiscoveryDriver> = new Map<string, () => DiscoveryDriver>([
   ['postgresql', () => new PostgreSQLDriver()],
   ['snowflake', () => new SnowflakeDriver()],
+  ['databricks', () => new DatabricksDriver()],
   ['s3', () => new S3Driver()],
   ['azure_blob', () => new AzureBlobDriver()],
 ]);
 
+const discoveryDriver = (dbType: string): (() => DiscoveryDriver) | undefined =>
+  NOT_OFFERED.has(dbType) ? undefined : DISCOVERY_DRIVERS.get(dbType);
+
 /** Whether `getDiscoveryDriver` has a driver for this type, without an error to tell apart. */
 export function supportsDiscovery(dbType: string): boolean {
-  return DISCOVERY_DRIVERS.has(dbType);
+  return discoveryDriver(dbType) !== undefined;
 }
 
 export function getDiscoveryDriver(dbType: string): DiscoveryDriver {
-  const create = DISCOVERY_DRIVERS.get(dbType);
+  const create = discoveryDriver(dbType);
   if (!create) throw new BadRequestException(`Schema discovery not yet implemented for ${dbType}`);
   return create();
 }
 
 /** How far one catalog search of the engine reaches; undefined when it has none and its tables are listed schema by schema. */
 export function tableSearchReach(dbType: string): DiscoveryDriver['catalogReach'] {
-  const driver = DISCOVERY_DRIVERS.get(dbType)?.();
+  const driver = discoveryDriver(dbType)?.();
   return driver?.searchTables && driver.catalogReach;
 }
 

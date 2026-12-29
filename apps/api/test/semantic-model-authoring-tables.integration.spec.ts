@@ -11,6 +11,7 @@ import { TestContext, createTestApp, closeTestApp } from './helpers/test-app.hel
 import { resetPrismaMock } from './mocks/prisma.mock';
 import { setupBaseMocks } from './fixtures/mock-setup.helper';
 import { createMockContributorUser, createMockViewerUser, authHeader } from './helpers/auth-mock.helper';
+import { NoWarehouseError, UnityCatalogRequiredError } from '../src/connections/drivers/warehouse-error';
 import { DiscoveryService } from '../src/discovery/discovery.service';
 import { LlmService } from '../src/llm/llm.service';
 import { checkOssieDocument } from '../src/semantic-models/agent/osi/ossie-document';
@@ -176,6 +177,20 @@ describe('Tables of a semantic model (Integration, SMA.3)', () => {
       await list('', viewer).expect(403);
       await fromTable('public.returns', viewer).expect(403);
       expect(catalog.listSchemas).not.toHaveBeenCalled();
+    });
+  });
+
+  // SCE.10: not verified on a real workspace
+  describe('a warehouse that does not run, a workspace without Unity Catalog', () => {
+    it.each([
+      [new NoWarehouseError(), 503, 'CATALOG_UNAVAILABLE', 'no_warehouse'],
+      [new UnityCatalogRequiredError(), 422, 'SOURCE_NOT_DISCOVERABLE', 'unity_catalog_required'],
+    ])('%s: both routes answer %d', async (error, status, code, reason) => {
+      catalog.listSchemas.mockRejectedValue(error);
+      for (const res of [await list(), await fromTable('public.returns')]) {
+        expect(codeOf(res)).toEqual([status, code]);
+        expect(JSON.stringify(res.body)).toContain(reason);
+      }
     });
   });
 

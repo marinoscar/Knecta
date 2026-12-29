@@ -72,6 +72,7 @@ import {
   type MetricSql,
   type MetricSqlOptions,
 } from '../../../benchmarks/generated/semantic-model-score';
+import { sqlDialectOf } from '../../../common/sql/sql-analysis';
 import { runValidatedQuery } from '../../../data-agent/agent/utils/validated-query';
 import {
   QUERY_DATASET_NOT_SUPPORTED_YET,
@@ -97,7 +98,7 @@ import { INPUT_TOO_LARGE, INPUT_TYPE_NOT_SUPPORTED } from '../../sources/dataset
 import type { CrossSourceDiscovery } from '../../sources/cross-source-relation';
 import { QUERY_DATASET_INPUT_TOO_LARGE, QUERY_DATASET_INPUT_TYPE_NOT_SUPPORTED, QueryDatasets, datasetRelationName, isDatasetStatementRefused } from '../../sources/dataset-statement';
 import { rememberingFailure, withQueryDatasets, type CrossSourceStatementOptions } from '../../sources/dataset-statement-discovery';
-import { engineOfDataset, type RunSource } from '../../sources/run-sources';
+import { engineOfDataset, formulaEngineOfDataset, type RunSource } from '../../sources/run-sources';
 import { queryDatasetObstacle } from '../relationships/prove-relationship';
 import type { DiscoveryService } from '../../../discovery/discovery.service';
 import {
@@ -799,7 +800,9 @@ export async function checkMetrics(
 function metricStatement(
   ctx: MetricCheckContext,
   opts: CheckMetricsOptions,
-  build: (model: unknown, relationOf: NonNullable<MetricSqlOptions['relationOf']>) => MetricSql,
+  /** The datasets the metric uses. */
+  used: readonly string[],
+  build: (model: unknown, relationOf: NonNullable<MetricSqlOptions['relationOf']>, dialect: string | undefined) => MetricSql,
 ): { sql: string; run: MetricDryRunner; readsQuery: boolean } | { reason: DryRunInconclusiveReason } {
   const model = {
     semantic_model: [{ name: 'check', datasets: ctx.datasets, relationships: ctx.relationships ?? [], metrics: [] }],
@@ -837,9 +840,12 @@ function metricStatement(
     }
     return checkedDatasetRef({ dataset, sources: sources! }, dialect);
   };
+  // The first dataset tells the engine: a statement reads one connection, or DuckDB
+  const first = ctx.datasets.find((d) => d.name === used[0]) ?? ctx.datasets[0];
+  const dialect = sources && first ? (sqlDialectOf(formulaEngineOfDataset(first, sources)) ?? undefined) : undefined;
   let built: MetricSql;
   try {
-    built = build(model, relationOf);
+    built = build(model, relationOf, dialect);
   } catch {
     return { reason: QUERY_NOT_READ_ONLY };
   }
@@ -896,7 +902,7 @@ async function checkFilterValues(ast: MetricAst, ctx: MetricCheckContext, opts: 
   const notChecked = skipped.size > 0 ? { notChecked: skipped.size } : {};
   const values = [...wanted.values()];
   if (values.length === 0) return { outcome: 'not_run', checked: 0, unknown: 0, ...notChecked };
-  const read = await readCounts(metricStatement(ctx, opts, (model) => buildFilterValuesSql(model, values)), used, values.length);
+  const read = await readCounts(metricStatement(ctx, opts, used, (model, _relationOf, dialect) => buildFilterValuesSql(model, values, dialect)), used, values.length);
   if ('reason' in read) return { outcome: 'inconclusive', reason: read.reason, checked: 0, unknown: 0, notChecked: values.length + skipped.size };
   const unknown = values.filter((_, i) => read.counts[i] === 0);
   return {
@@ -922,7 +928,7 @@ async function checkFanOut(ast: MetricAst, metric: OSIMetric, ctx: MetricCheckCo
   const groups = measuredDatasets(ast, (parts) => index.resolve(parts)?.dataset.name ?? null, used);
   if (groups.length === 0) return { outcome: 'passed' };
   const measured = [...new Set(groups.flat())];
-  const read = await readCounts(metricStatement(ctx, opts, (model, relationOf) => buildFanOutSql(model, metric, measured, { relationOf })), used, measured.length * 2);
+  const read = await readCounts(metricStatement(ctx, opts, used, (model, relationOf, dialect) => buildFanOutSql(model, metric, measured, { relationOf }, dialect)), used, measured.length * 2);
   if ('reason' in read) return { outcome: 'inconclusive', reason: read.reason };
   const counted = (dataset: string) => {
     const at = measured.indexOf(dataset) * 2;
@@ -947,7 +953,7 @@ export async function dryRunMetric(
 ): Promise<NonNullable<MetricEvidence['dryRun']>> {
   if (!opts.dryRunEnabled) return { outcome: 'inconclusive', reason: 'dry_run_disabled' };
   if (!opts.dryRun) return { outcome: 'inconclusive', reason: 'dry_run_unavailable' };
-  const built = metricStatement(ctx, opts, (model, relationOf) => buildMetricSql(model, metric, { relationOf }, opts.byGroup));
+  const built = metricStatement(ctx, opts, datasetsUsed, (model, relationOf, dialect) => buildMetricSql(model, metric, { relationOf }, opts.byGroup, dialect));
   if ('reason' in built) return { outcome: 'inconclusive', reason: built.reason, stage: 'build' };
   const { readsQuery } = built;
   let res: MetricDryRunResult;
