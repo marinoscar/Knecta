@@ -2,7 +2,7 @@
 
 Who may see, use, change and share a connection, a semantic model and an ontology. Epic [#1372](https://github.com/marinoscar/knecta/issues/1372). This is the design of record. Approved screens: [`docs/ux/mocks/access-control/`](../ux/mocks/access-control/README.md) (sample data, dark theme).
 
-**Status: not in force yet.** Only the tables and the owner columns exist ([ACC.1](https://github.com/marinoscar/knecta/issues/1375)). Nothing is enforced: every signed-in person with the role permission still sees and uses every connection, semantic model and ontology. Everything below that is not marked built in [Status](#18-status) is the design to build, not what Knecta does today.
+**Status: not in force yet.** The tables and the owner columns ([ACC.1](https://github.com/marinoscar/knecta/issues/1375)) and the groups API ([ACC.2](https://github.com/marinoscar/knecta/issues/1376)) exist. Nothing is enforced: every signed-in person with the role permission still sees and uses every connection, semantic model and ontology. Everything below that is not marked built in [Status](#18-status) is the design to build, not what Knecta does today.
 
 ## Contents
 
@@ -287,19 +287,23 @@ The same routes for `/api/connections/:id/access`, `/api/semantic-models/:id/acc
 
 ## 12. Groups API
 
-Module `apps/api/src/groups/`. Reads need `users:read`, writes `users:write`; no new permission.
+Built (ACC.2). Module `apps/api/src/groups/`, and `apps/api/src/access/subjects/` for the search. Reads need `users:read`, writes `users:write`; no new permission. Reference: [`docs/API.md`](../API.md#groups).
 
 | Route | Notes |
 |---|---|
-| `GET /api/groups?q=&page=&pageSize=` | Paged: `{ id, name, description, memberCount, members (first 5 { id, displayName }), grantCount }` |
-| `GET /api/groups/:id` | All members `{ id, displayName, email, role, isActive }` |
-| `POST /api/groups` `{ name, description?, memberIds? }` | 201; 409 `GROUP_NAME_TAKEN`; at most 500 members a request |
-| `PATCH /api/groups/:id` `{ name?, description? }` | |
+| `GET /api/groups?q=&page=&pageSize=` | Paged (25, at most 100), by name without case: `{ id, name, description, memberCount, members (first 5 { id, displayName }), grantCount }` |
+| `GET /api/groups/:id` | The same without the limit of 5: all members `{ id, displayName, email, role, isActive }` |
+| `POST /api/groups` `{ name, description?, memberIds? }` | 201; 409 `GROUP_NAME_TAKEN`; 422 `USERS_NOT_FOUND`; at most 500 members a request |
+| `PATCH /api/groups/:id` `{ name?, description? }` | 409 `GROUP_NAME_TAKEN` |
 | `PUT /api/groups/:id/members` `{ memberIds }` | The whole list; 422 `USERS_NOT_FOUND` |
 | `DELETE /api/groups/:id` | 204; its grants go with it. The web asks first and names the count |
 
-- Changing members or deleting a group needs a web session.
-- **Names to share with:** `GET /api/access/subjects?q=&limit=` answers active users and groups as `{ kind: 'user' | 'group', id, name, detail }` (`detail`: the email of a user, the member count of a group). `q` at least 2 characters, at most 20 results, 60 per user per minute, `q` redacted in request logs. Needs one of `connections:write`, `semantic_models:write`, `ontologies:write`, so a Viewer cannot list people. Disabled users and pending invitations are left out.
+- Creating a group, changing its members and deleting it need a web session (403 `WEB_SESSION_REQUIRED` for a personal access token). `PATCH` and the reads do not.
+- An unknown id is 404 `GROUP_NOT_FOUND`. `POST`, `PATCH` and `PUT` answer the list row. A body with an unknown key is 400.
+- A name has 1 to 80 characters after trimming and is unique without regard to letter case (the unique index decides); a description has at most 300.
+- Disabled people can be members and are listed with `isActive: false`. For a person without a name `displayName` is the email.
+- A change of members or a delete holds a lock on the group, so two changes of one group do not mix.
+- **Names to share with:** `GET /api/access/subjects?q=&limit=` answers active users and groups as `{ kind: 'user' | 'group', id, name, detail }`. `detail` is the email of a user (a string) and the member count of a group (a number); `name` is the email for a person without a name. `q` at least 2 characters, matched in names and emails, names that start with it first; at most 20 results; 60 per user per minute (429 `RATE_LIMITED`, counted in each API process); `q` redacted in request logs. Needs one of `connections:write`, `semantic_models:write`, `ontologies:write`, so a Viewer cannot list people. Disabled users and pending invitations are left out.
 
 ## 13. Access review API
 
@@ -340,11 +344,11 @@ The screens and their texts are those of the [approved mocks](../ux/mocks/access
 | Action | Meta |
 |---|---|
 | `access.granted`, `access.changed`, `access.revoked`, `access.owner_changed` | Item type and id, subject kind and id, levels before and after |
-| `group.created`, `group.updated`, `group.members_changed`, `group.deleted` | Group id; ids added and removed; on delete also the name and counts |
+| `group.created`, `group.updated`, `group.members_changed`, `group.deleted` | Target: the group. `group.created`: `memberIds`; `group.updated`: `changed` (field names, never values); `group.members_changed`: `added`, `removed` (ids); `group.deleted`: `name`, `memberCount`, `grantCount`. A request that changes nothing records nothing |
 | `access.review_exported` | Counts only |
 | A switch change (system settings) | Setting, from and to |
 
-Ids and levels only: no email, no content.
+Ids and levels only, plus the name of a deleted group: no email, no content.
 
 ### Limits, by design
 
@@ -392,7 +396,7 @@ And one thing is added: Viewers can ask questions, which can raise model use (se
 | Issue | What | Built |
 |---|---|---|
 | [ACC.1 #1375](https://github.com/marinoscar/knecta/issues/1375) | This spec, tables, owner columns, upgrade | Tables and owner columns. Nothing is enforced |
-| [ACC.2 #1376](https://github.com/marinoscar/knecta/issues/1376) | Groups API | No |
+| [ACC.2 #1376](https://github.com/marinoscar/knecta/issues/1376) | Groups API | Built: the groups routes and `GET /api/access/subjects` |
 | [ACC.3 #1377](https://github.com/marinoscar/knecta/issues/1377) | `AccessService`, Share API, route declaration | No |
 | [ACC.4 #1378](https://github.com/marinoscar/knecta/issues/1378) | Connections, catalog, data imports | No |
 | [ACC.5 #1379](https://github.com/marinoscar/knecta/issues/1379) | Semantic models | No |

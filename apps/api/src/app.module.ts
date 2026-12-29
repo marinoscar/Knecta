@@ -14,6 +14,8 @@ import { ExcelJobsModule } from './excel-jobs/excel-jobs.module';
 import { AuthModule } from './auth/auth.module';
 import { AccessModule } from './access/access.module';
 import { UsersModule } from './users/users.module';
+import { GroupsModule } from './groups/groups.module';
+import { AccessSubjectsModule } from './access/subjects/access-subjects.module';
 import { SettingsModule } from './settings/settings.module';
 import { HealthModule } from './health/health.module';
 import { AboutModule } from './about/about.module';
@@ -78,6 +80,8 @@ import configuration from './config/configuration';
     AuthModule,
     AccessModule,
     UsersModule,
+    GroupsModule,
+    AccessSubjectsModule,
     SettingsModule,
     HealthModule,
     AboutModule,
