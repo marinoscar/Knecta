@@ -246,6 +246,17 @@ describe('searchTables', () => {
     expect(last().options.ordinalParameters).toEqual(['core', "%100/%/_a//b\\c'd%"]);
     expect(last().sql).not.toContain('100');
   });
+
+  it('binds all names as one parameter, in lower case, and never in the statement (#1343)', async () => {
+    fake.answer = () => ({ rows: [found('pedidos')] });
+    const names = ['Pedidos', "o'brien", 'a|b.*', 'x/y'];
+    await driver.searchTables(params, { names, database: 'sales', limit: 10 });
+
+    expect(squash(last().sql)).toContain("array_contains(split(?, '/'), t.table_name)");
+    // A name with the separator can be no name of a table: it must not become two
+    expect(last().options.ordinalParameters).toEqual(["pedidos/o'brien/a|b.*"]);
+    expect(last().sql).not.toContain('brien');
+  });
 });
 
 describe('hostile names', () => {
