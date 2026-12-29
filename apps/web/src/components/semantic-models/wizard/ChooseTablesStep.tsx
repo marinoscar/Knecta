@@ -79,7 +79,12 @@ export function ChooseTablesStep({ picker, session, onBack, onNext }: ChooseTabl
         <ErrorBanner error={tree.error} onRetry={() => void tree.reload()} retryLabel="Try again" />
         {tree.status === 'loading' && <ListSkeleton rows={4} />}
         {tree.status === 'ready' && sources.length === 0 && (
-          <EmptyState title="No connection is chosen" body="Choose one to see its tables." action={{ key: 'connections', label: 'Choose connections', onClick: onBack }} />
+          <EmptyState
+            // One that is chosen may be deleted, or of a type Knecta cannot list
+            title={picker.lost.length > 0 ? 'No chosen connection can be listed' : 'No connection is chosen'}
+            body={picker.lost.length > 0 ? 'Choose another one to see its tables.' : 'Choose one to see its tables.'}
+            action={{ key: 'connections', label: 'Choose connections', onClick: onBack }}
+          />
         )}
         {sources.length > 0 && (
           <>
