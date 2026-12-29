@@ -92,11 +92,11 @@ The query step holds an editor. Write one `SELECT`, or `WITH` followed by a `SEL
 
 ### Choose the connection
 
-Before the editor, Knecta asks **Which connection does the query read?** when the model uses several connections or when you can view connections. Choose a connection the model already uses, or **Another connection** and its database. You see **Another connection** only if you have permission to view connections. The connection must have passed its test. Without that permission, on a model with one connection, the editor opens at once.
+Before the editor, Knecta asks **Which connection does the query read?** when the model uses several connections or when you can view connections. Choose a connection the model already uses, or **Another connection** and its database. You see **Another connection** only if you have permission to view connections. The connection must have passed its test. A connection whose every database the model already reads is not listed there: choose it among the model's own, and write the database in the query's table names. Without that permission, on a model with one connection, the editor opens at once.
 
 - **A connection of the model.** You can add more connections of the model in the query step ([below](#read-several-connections-in-one-query)).
 - **Another connection.** The query reads only that one. To join its data with data of the model in one query, first add it to the model (save one dataset from it).
-- **Change your mind.** Press **Back** and choose again. Your SQL stays. The test result and the AI conversation are cleared, so test the query again before you continue.
+- **Change your mind.** Press **Back** and choose again. With a different connection your SQL stays, but the test result and the AI conversation are cleared, so test the query again before you continue. Choosing the same connection again keeps everything.
 - **Nothing joins the model yet.** Testing, asking AI and checking store nothing. The connection joins the model when you save the dataset. If you press **Cancel**, the model is unchanged.
 
 Design pictures: [choosing the connection](../ux/mocks/semantic-model-query-connection/README.md).

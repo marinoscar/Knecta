@@ -6,6 +6,11 @@ Source HTML and the capture script are in `source/`. The screens reuse `mocks.cs
 
 Build the layout and content the mocks show; the kit and the theme decide the components. The wording of the built screens may differ. Behaviour: [spec](../../../specs/SEMANTIC-MODELS.md#a-query-on-another-connection-1322).
 
+Where the built screens differ:
+
+- The query step's status chip before a test reads **Not checked** (the mocks say "Not tested").
+- The source step of a model with several connections adds "To read more than one connection of this model, add the others in the next step."
+
 ## 01-source-step
 
 "From a query" asks which connection the query reads. "Another connection" is offered to a person who may read connections.
