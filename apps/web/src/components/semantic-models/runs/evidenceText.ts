@@ -106,13 +106,22 @@ const STEP_DOES: Record<string, string> = {
   verify_and_save: 'reviews the model',
 };
 
+/** Why the other tables of the schemas could not be listed, after "because". */
+const NOT_LISTED: Record<string, string> = {
+  permission_denied: 'the login may not see them',
+  discovery_failed: 'the data source did not answer as expected',
+  no_warehouse: 'no warehouse was running',
+  unity_catalog_required: 'they are not in Unity Catalog',
+  timed_out: 'the data source did not answer in time',
+};
+
 const own = <T,>(table: Record<string, T>, key: string): T | undefined => (Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined);
 
 /** The rows about the context: what it held, and how the steps read it. */
 export function contextRows({ mode, notes, files, sections }: RunContextReport): [string, string][] {
   return [
     ...(notes.parts > 0 ? ([['Your notes', 'read by every step']] as [string, string][]) : []),
-    ...(files.total > 0 ? ([['Your files', false ? `${n(files.read)} of ${n(files.total)}` : n(files.total)]] as [string, string][]) : []),
+    ...(files.total > 0 ? ([['Your files', files.read < files.total ? `${n(files.read)} of ${n(files.total)}` : n(files.total)]] as [string, string][]) : []),
     ...(mode === 'selected' && sections
       ? ([['Parts of your files', n(sections.total)], ['General parts', `${n(sections.general)}, read by every step`], ['Parts about tables', n(sections.targeted)]] as [string, string][])
       : []),
@@ -138,6 +147,10 @@ export function contextNotUsed({ files, steps, notInRun }: RunContextReport, nam
     const [only, ...others] = notInRun.partIds;
     const file = others.length === 0 && only ? names.get(only) : undefined;
     notes.push({ text: `${plural(notInRun.sections, 'part', 'parts')} of ${file ?? 'your files'} ${notInRun.sections === 1 ? 'is' : 'are'} about tables that are not in this run.`, warning: false });
+  }
+  if (notInRun.namesCode) {
+    const because = own(NOT_LISTED, notInRun.namesCode);
+    notes.push({ text: `Every step may have read parts about tables that are not in this run: Knecta could not list those tables${because ? `, because ${because}` : ''}.`, warning: false });
   }
   return notes;
 }
