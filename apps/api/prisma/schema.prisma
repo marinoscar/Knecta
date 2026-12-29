@@ -60,6 +60,8 @@ model User {
   dataImportRuns            DataImportRun[]          @relation("UserDataImportRuns")
   llmProvidersCreated       LlmProvider[]            @relation("UserLlmProvidersCreated")
   llmProvidersUpdated       LlmProvider[]            @relation("UserLlmProvidersUpdated")
+  llmModelsCreated          LlmModel[]               @relation("UserLlmModelsCreated")
+  llmModelsUpdated          LlmModel[]               @relation("UserLlmModelsUpdated")
   oauthClientsCreated   OAuthClient[]            @relation("UserOAuthClientsCreated")
   oauthGrants           OAuthGrant[]             @relation("UserOAuthGrants")
   mcpSessions           McpSession[]             @relation("UserMcpSessions")
@@ -2052,9 +2054,12 @@ model DataImportRun {
 // LLM Providers
 // =============================================================================
 
+// Several providers may share a type (#1387). A name is unique without case:
+// the migration adds, by hand (Prisma cannot declare an expression index), the
+// unique index llm_providers_name_lower_key on (lower(name)).
 model LlmProvider {
   id              String    @id @default(uuid()) @db.Uuid
-  type            String    @unique @db.VarChar(50)
+  type            String    @db.VarChar(50)
   name            String    @db.VarChar(100)
   enabled         Boolean   @default(true)
   isDefault       Boolean   @default(false) @map("is_default")
@@ -2064,17 +2069,56 @@ model LlmProvider {
   lastTestMessage String?   @map("last_test_message")
   /// The three checks of the last test (#849): `{ connection, structuredOutput, toolCalling }`, each `{ status, message? }`
   lastTestChecks  Json?     @map("last_test_checks")
+  /// Set by the migration on the providers that existed then; cleared by the start-up step that makes their model
+  modelsUpgradePending Boolean @default(false) @map("models_upgrade_pending")
   createdByUserId String?   @map("created_by_user_id") @db.Uuid
   updatedByUserId String?   @map("updated_by_user_id") @db.Uuid
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 
   // Relations
+  models        LlmModel[]
   createdByUser User? @relation("UserLlmProvidersCreated", fields: [createdByUserId], references: [id], onDelete: SetNull)
   updatedByUser User? @relation("UserLlmProvidersUpdated", fields: [updatedByUserId], references: [id], onDelete: SetNull)
 
   @@index([enabled])
+  @@index([type])
   @@map("llm_providers")
+}
+
+// #1387 (epic #1373): a model of a provider. Added by hand in the migration
+// (Prisma cannot declare them): the partial unique index llm_models_one_default
+// on (is_default) WHERE is_default, so at most one row is the default; CHECK
+// llm_models_default_enabled (the default is enabled); CHECKs that model and
+// name are not empty.
+model LlmModel {
+  id              String    @id @default(uuid()) @db.Uuid
+  providerId      String    @map("provider_id") @db.Uuid
+  /// The exact name at the provider: the deployment for Azure OpenAI, the endpoint for Databricks
+  model           String    @db.VarChar(200)
+  /// Shown to people
+  name            String    @db.VarChar(80)
+  description     String?   @db.VarChar(160)
+  enabled         Boolean   @default(false)
+  isDefault       Boolean   @default(false) @map("is_default")
+  /// `{ <phase>: { model?, reasoningLevel?, temperature? } }`, the phases of `agentPhasesSchema`
+  steps           Json?     @db.JsonB
+  lastTestedAt    DateTime? @map("last_tested_at") @db.Timestamptz
+  lastTestResult  Boolean?  @map("last_test_result")
+  lastTestMessage String?   @map("last_test_message")
+  lastTestChecks  Json?     @map("last_test_checks") @db.JsonB
+  position        Int       @default(0)
+  createdByUserId String?   @map("created_by_user_id") @db.Uuid
+  updatedByUserId String?   @map("updated_by_user_id") @db.Uuid
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  provider      LlmProvider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  createdByUser User?       @relation("UserLlmModelsCreated", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  updatedByUser User?       @relation("UserLlmModelsUpdated", fields: [updatedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([providerId, model])
+  @@map("llm_models")
 }
 
 // =============================================================================
