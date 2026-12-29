@@ -12,15 +12,15 @@ const logger = new Logger('FailRun');
 const MAX_ERROR_MESSAGE = 1000;
 
 /**
- * End state for a run whose model has a fatal issue (SMQ.2), or whose tables
- * the AI model could not describe (#1370). The run becomes
+ * End state for a run whose model has a fatal issue (SMQ.2), or that has no
+ * dataset (#1370). The run becomes
  * `failed` with a short summary and its report; no model row is created, so
  * nothing becomes `ready`.
  */
 export function createFailRunNode(prisma: PrismaService) {
   return async (state: AgentStateType) => {
-    const notDescribed = describeFailure(state);
-    const error = state.error || (notDescribed && DESCRIBE_FAILURE_MESSAGE[notDescribed]);
+    const noDataset = describeFailure(state);
+    const error = state.error || (noDataset && DESCRIBE_FAILURE_MESSAGE[noDataset]);
     const report = buildRunReport({ ...state, error }, { failed: true });
     const fatalCount = report.validation.fatal.length;
     const summary = (

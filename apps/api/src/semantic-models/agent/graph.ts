@@ -175,7 +175,7 @@ export function routeAfterValidation(state: AgentStateType): 'persist_model' | '
   return 'persist_model';
 }
 
-/** Route after describing: without a described table there is nothing to go on with (#1370). */
+/** Route after describing: without a dataset there is nothing to go on with (#1370). */
 export function routeAfterDescribe(state: AgentStateType): 'discover_relationships' | 'fail_run' {
   return describeFailure(state) ? 'fail_run' : 'discover_relationships';
 }

@@ -42,7 +42,7 @@ import {
 } from './agent/osi/ossie-03';
 import type { OssieSchemaProblem } from './agent/osi/ossie-schema-validator';
 import type { ExportModelQuery } from './dto/export-model-query.dto';
-import { outstandingFailedTables } from './regeneration/regeneration-types';
+import { outstandingFailedTables, runsWithFailedTables } from './regeneration/regeneration-types';
 import { joinContextParts, readableParts, textAsParts } from './context/context-parts';
 import { fileView } from './context/context-file-facts';
 import { addRunParts, RunContextService } from './context/run-context.service';
@@ -273,14 +273,14 @@ export class SemanticModelsService {
       ? { id: latestRun.id, ...summarizeStoredReport(latestRun.report) }
       : null;
 
-    // SMQ.16: tables that failed in any completed run and are still not in the model
-    const completedRuns = await this.prisma.semanticModelRun.findMany({
-      where: { semanticModelId: id, status: 'completed' },
+    // SMQ.16: tables that failed in any run and are still not in the model
+    const runs = await this.prisma.semanticModelRun.findMany({
+      where: runsWithFailedTables(id),
       orderBy: { createdAt: 'desc' },
       select: { id: true, report: true },
       take: 50,
     });
-    const failedTables = outstandingFailedTables(model.model, completedRuns, toModelSources(model.sources));
+    const failedTables = outstandingFailedTables(model.model, runs, toModelSources(model.sources));
 
     return { ...this.mapModel(model), lastRun, failedTables };
   }

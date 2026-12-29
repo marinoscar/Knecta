@@ -5,7 +5,8 @@ import { z } from 'zod';
 import type { ToolCallingModel } from './llm.service';
 import { isOutputLimitError, outputLimitReached } from './output-limit';
 import { isToolCallShapeError } from './tool-calling-errors';
-import { ProviderType, SENSITIVE_FIELDS } from './types/provider-config.types';
+import { credentialsOf, hideSecrets } from './credential-redaction';
+import { ProviderType } from './types/provider-config.types';
 
 /**
  * The provider test (#849): can the provider be reached, does it give a
@@ -169,12 +170,6 @@ function failureMessage(error: unknown, redact: (text: string) => string): strin
  * providers quote back (`sk-ab***wxyz`).
  */
 export function credentialRedactor(type: ProviderType, config: Record<string, unknown>): (text: string) => string {
-  const secrets = (SENSITIVE_FIELDS[type] ?? [])
-    .map((field) => config[field])
-    .filter((value): value is string => typeof value === 'string' && value.trim() !== '')
-    .flatMap((value) => [value, value.trim(), encodeURIComponent(value.trim())])
-    // Longest first, so that no part of a longer form is left
-    .sort((a, b) => b.length - a.length);
-  return (text) =>
-    secrets.reduce((redacted, secret) => redacted.split(secret).join('[hidden]'), text).replace(/[\w-]*\*{3,}[\w-]*/g, '[hidden]');
+  const secrets = credentialsOf(type, config);
+  return (text) => hideSecrets(text, secrets);
 }
