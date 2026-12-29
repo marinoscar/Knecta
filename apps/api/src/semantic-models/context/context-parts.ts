@@ -25,8 +25,8 @@ export const MAX_CONTEXT_PART_TITLE = 500;
  * Text PostgreSQL can store: no NUL character and no half of a surrogate
  * pair. The messages never repeat the text.
  */
-export const storable = (max?: number) =>
-  (max === undefined ? z.string() : z.string().max(max)).refine((s) => !s.includes('\u0000') && !/\p{Surrogate}/u.test(s), {
+export const storable = (max?: number, text = z.string()) =>
+  (max === undefined ? text : text.max(max)).refine((s) => !s.includes('\u0000') && !/\p{Surrogate}/u.test(s), {
     message: 'The text holds a character that cannot be stored (NUL or half of a character pair); is it a text file?',
   });
 

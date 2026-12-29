@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { PrismaModule } from '../prisma/prisma.module';
+import { CatalogModule } from '../catalog/catalog.module';
 import { DiscoveryModule } from '../discovery/discovery.module';
 import { LlmModule } from '../llm/llm.module';
 import { SettingsModule } from '../settings/settings.module';
@@ -37,6 +38,7 @@ import { ContextFilesService } from './context/context-files.service';
 import { DraftContextService } from './context/draft-context.service';
 import { RunContextService } from './context/run-context.service';
 import { ModelDraftsController } from './model-drafts/model-drafts.controller';
+import { DraftDocumentTablesService } from './model-drafts/draft-document-tables.service';
 import { ModelDraftsService } from './model-drafts/model-drafts.service';
 import { ModelDraftRetentionTask } from './model-drafts/model-draft-retention.task';
 import { ContextSectionsService } from './context/sections/context-sections.service';
@@ -78,7 +80,7 @@ import { SemanticModelExcelImportService } from './excel/semantic-model-excel-im
 import { SemanticModelExcelNewModelService } from './excel/semantic-model-excel-new-model.service';
 
 @Module({
-  imports: [PrismaModule, DiscoveryModule, LlmModule, SettingsModule, LargeBodyModule, ExcelJobsModule],
+  imports: [PrismaModule, CatalogModule, DiscoveryModule, LlmModule, SettingsModule, LargeBodyModule, ExcelJobsModule],
   controllers: [
     // Before the routes of one model, whose id `drafts` is not
     ModelDraftsController,
@@ -129,6 +131,7 @@ import { SemanticModelExcelNewModelService } from './excel/semantic-model-excel-
     DraftContextService,
     RunContextService,
     ModelDraftsService,
+    DraftDocumentTablesService,
     ModelDraftRetentionTask,
     ContextSectionsService,
     ContextMeasureService,
