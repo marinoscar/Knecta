@@ -6,7 +6,7 @@ Make context and evidence the core of how Knecta builds a semantic model, and ma
 
 | Point | State |
 |---|---|
-| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
+| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
 | Limits | Values marked **(proposed)** are not measured. The issue that builds them measures or confirms them |
 | Names | Proposed names are the design's. An implementing issue may adjust one, and must then update this spec in the same PR |
 | Screens | The 14 mocks in [`docs/ux/mocks/semantic-model-context-and-evidence/`](../ux/mocks/semantic-model-context-and-evidence/README.md) are approved and frozen (2026-12-29). Sample data only |
@@ -528,38 +528,40 @@ Built for a warehouse with hundreds of databases and many thousands of tables. T
 
 ![Step 4: search, scope, bulk selection, browse and the selection tray](../ux/mocks/semantic-model-context-and-evidence/04-tables.png)
 
-Today `findInConnection` (`A/catalog/catalog.service.ts`) lists every schema of a database and filters in memory, with an 8 second limit per connection. Each Snowflake listing opens and closes its own connection, and a listing stops at 10,000 rows without saying so.
+**Before SCE.8**, a search listed every schema of a database and filtered in memory, with an 8 second limit per connection. Each Snowflake listing opened and closed its own connection, and a listing stopped at 10,000 rows without saying so. SCE.8 built 6.1 and 6.2 as below; 6.4 and 6.5 are not built by it. Details: [`DATABASE-CONNECTIONS.md`, "Catalog"](DATABASE-CONNECTIONS.md#catalog).
 
 ### 6.1 Driver methods
 
-Two new optional methods:
+Two optional methods; a driver without them keeps the schema-by-schema listing:
 
-- `searchTables(params, { q, database?, schema?, types[], limit, after })` → `{ items, next }`
-- `countTables(params, database)` → counts per schema
+- `searchTables(params, { q?, database?, schema?, types?, limit, after? })` → `{ items, next, total?, truncated? }`
+- `countTables(params, database)` → counts per schema, or the reason `no_warehouse`
 
 | Engine | `searchTables` | `countTables` |
 |---|---|---|
-| PostgreSQL | One statement on `information_schema.tables` and `pg_class`, `ILIKE` on table and schema name, keyset paging; one database per statement | The same catalog, grouped by schema |
-| Snowflake | `SHOW TERSE TABLES LIKE '%q%' IN ACCOUNT` or `IN DATABASE x LIMIT n FROM '<last>'`, the same for views. Metadata only, no running warehouse. The 10,000-row stop is handled by paging and reported when reached | `INFORMATION_SCHEMA.TABLES` grouped by schema, or `null` with a reason when no warehouse runs |
+| PostgreSQL | One statement per database on `pg_class` and `pg_namespace`, with the privilege rules of `information_schema.tables` written out (33 ms against 1,252 ms over 20,000 tables with the view joined). `ILIKE` on table and schema name with `%` and `_` escaped. Order `lower(name)`, name, schema in the C collation; keyset paging | One grouped statement |
+| Snowflake | `SHOW TABLES` and `SHOW TERSE VIEWS` with `LIKE`, `IN ACCOUNT`, `IN DATABASE` or `IN SCHEMA`. No running warehouse. All matches are read at once, at most 10,000 rows per statement, then `too_many_matches`. No paging with `LIMIT ... FROM`: a table name repeats across schemas, so a page could skip rows. View results have no comment | `SHOW TERSE` per database; a database with 10,000 tables or views or more is counted in `INFORMATION_SCHEMA.TABLES`, or `no_warehouse` |
 | Databricks (SCE.10) | `system.information_schema.tables` with `ILIKE` | To be confirmed in SCE.10 |
 | S3, Azure Blob | Unchanged listing | Unchanged |
 
-SCE.8 verifies the exact Snowflake statements on a real account before they are fixed.
+**The Snowflake statements are not verified on an account.** No account was available: only the statements the driver generates have been checked.
 
-Listings and searches run on pooled sessions (`WarehouseConnectionPool`, `A/connections/pool/`, in a **new** `catalog` lane), not on a new connection per call.
+A refused statement (not a timeout or a lost connection) falls back to the schema-by-schema listing.
+
+Listings and searches run on pooled sessions (`WarehouseConnectionPool`, `A/connections/pool/`, in the `catalog` lane), not on a new connection per call.
 
 ### 6.2 Routes
 
 | Route | Change |
 |---|---|
-| `GET /api/catalog/tables` | Uses `searchTables` when the driver has it. `q` matches table, schema and database names. Answers `items`, `page`, `pageSize`, `hasMore` (**new**), `total` (number or null) and `totalIsExact` (**new**); `partial` as today |
-| `POST /api/catalog/tables/resolve` | Runs the search to its end, at most 2,001 rows; 422 `SELECTION_TOO_LARGE` as today. "Add the whole schema" is a resolve with a schema and no `q` |
-| `GET /api/catalog/connections/:id/tree` | Databases paged and filterable (`q`, `page`); schema counts from `countTables` |
-| `GET /api/catalog/usage?connectionId=&days=` | **new.** See 6.4 |
+| `GET /api/catalog/tables` | Uses `searchTables` when the driver has it. `q` matches table, schema and database names. A Snowflake search without `database` covers the account. Answers `items`, `page`, `pageSize`, `hasMore`, `total` and `totalPages` (number or null), `totalIsExact`, `partial` (also `too_many_matches`) and `scope` |
+| `POST /api/catalog/tables/resolve` | Reads at most 2,001 matches; 422 `SELECTION_TOO_LARGE` as before (`details.total` may be null). "Add the whole schema" is a resolve with a schema and no `q` |
+| `GET /api/catalog/connections/:id/tree` | Databases and schemas paged and filterable (`q`, `page`, `pageSize`); schema counts from `countTables`. `databases` and `schemas` are deprecated for `items` |
+| `GET /api/catalog/usage?connectionId=&days=` | **new**, not built by SCE.8. See 6.4 |
 
-`totalPages`, which the route answers today, can only be given when the total is known ([open points](#15-open-points)).
+The route pages by number over the driver's cursor: it reads 500 matches, then twice as many each time (at most 4,000), up to the page asked for, and merges the databases and connections by name. `sort=rows` sorts at most 10,000 matches of a database.
 
-**Time limit:** 15 s per search statement (proposed); a connection that is slower is reported in `partial` with `timeout`. Every route that reaches a warehouse inside its request keeps `@RequestBudget()`.
+**Time limit:** 15 s for the search, the connections side by side; a connection that is slower is reported in `partial` with `timeout`. One catalog statement is limited to 30 s in the warehouse. Every route that reaches a warehouse inside its request keeps `@RequestBudget()`.
 
 ### 6.3 What is and is not kept
 
@@ -792,7 +794,7 @@ Error codes marked (new) are proposed. Every route also answers 401 and 403 as u
 | `GET /api/semantic-models/runs/:runId` | Changed: two steps, `context` in the report | `semantic_models:read` | 200; 404 |
 | `GET /api/connections/:id/query-history` | New | `connections:read` (proposed) | 200; 404; 503 `CATALOG_UNAVAILABLE` |
 | `PUT /api/connections/:id/query-history` | New | `connections:write`, web session | 200; 400; 403 `WEB_SESSION_REQUIRED`; 404; 422 `QUERY_HISTORY_NOT_SUPPORTED` (new) |
-| `GET /api/catalog/tables` | Changed: search, `hasMore`, `totalIsExact`, nullable `total` | `connections:read` | 200; 404 `DATABASE_NOT_FOUND`; 422 `SOURCE_NOT_DISCOVERABLE`; 429 |
+| `GET /api/catalog/tables` | Changed: search, `hasMore`, `totalIsExact`, `scope`, nullable `total` and `totalPages` | `connections:read` | 200; 404 `DATABASE_NOT_FOUND`; 422 `SOURCE_NOT_DISCOVERABLE`; 429 |
 | `POST /api/catalog/tables/resolve` | Changed: uses the search | `connections:read` | 200; 404 `DATABASE_NOT_FOUND`; 422 `SELECTION_TOO_LARGE` |
 | `GET /api/catalog/connections/:id/tree` | Changed: `q`, `page`, counts | `connections:read` | 200; 404 `DATABASE_NOT_FOUND`; 503 `CATALOG_UNAVAILABLE` |
 | `GET /api/catalog/usage` | New | `connections:read` | 200; 404; 422 `QUERY_HISTORY_NOT_SUPPORTED` (new); 503 |
@@ -872,9 +874,14 @@ The new screens are added to `scripts/ux-screens/web.mjs` (headful, never headle
 | Seven rows in the run (mock 06) | The stored steps are seven today (six with one connection); two more are added, so the view must group some | SCE.13 |
 | Counts of statements, people and databases on the Connections step (mock 03) | The capability answer has `window` only; counts must be computed (rule 8) | SCE.15 |
 | Distinct counts across incremental reads | A watermark reads only new statements; stored counts alone cannot merge distinct fingerprints or logins | SCE.15 |
-| `totalPages` when a search total is unknown | `AGENTS.md` asks every paged list for `totalPages` | SCE.8 |
-| Page numbers over keyset paging | The driver pages by cursor, the route by number | SCE.8 |
 | A draft's query history choice and the connection's switch | The switch is per connection and needs `connections:write`; a wizard user may lack it | SCE.6, SCE.15 |
+
+**Settled while building**
+
+| Point | As built | Issue |
+|---|---|---|
+| `totalPages` when a search total is unknown | `totalPages` and `total` are null, `totalIsExact` is false and `hasMore` drives paging (`searchPageOf`, only for a search a data source runs) | SCE.8 |
+| Page numbers over keyset paging | The route reads the driver's chunks from the start up to the page asked for; the chunks stay in the memory cache | SCE.8 |
 
 **Out of scope:** OCR; query history on PostgreSQL, SQL Server and MySQL; discovery for SQL Server and MySQL; a stored catalog or an index of one; reading definitions from BI tools or transformation projects; a paid answer benchmark; any change to the Data Agent beyond repair 5.
 

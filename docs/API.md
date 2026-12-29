@@ -2013,8 +2013,9 @@ Common to all five routes:
 
 - **Requires** `connections:read` (403 without it). Not audited.
 - **Rate limit:** 120 requests per user per minute, over all catalog routes. Over it: 429 `TOO_MANY_REQUESTS` with `details.retryAfterSeconds`.
-- **Logs** hold ids, counts, reason codes and timings. The `q` of `/catalog/connections` and `/catalog/tables` is redacted from logged URLs.
-- Database, schema and table listings are kept in memory for 5 minutes ([cache](specs/DATABASE-CONNECTIONS.md#catalog)).
+- **Logs** hold ids, counts, reason codes and timings. The `q` of `/catalog/connections`, `/catalog/connections/:id/tree` and `/catalog/tables` is redacted from logged URLs.
+- PostgreSQL and Snowflake search and count on their own catalog ([how](specs/DATABASE-CONNECTIONS.md#how-a-search-is-run)). The Snowflake statements are not verified on a real account.
+- Listings, search results and counts are kept in memory for 5 minutes ([cache](specs/DATABASE-CONNECTIONS.md#catalog)). Nothing of a catalog is written to Knecta's database.
 - A query or body that does not pass validation is a 400. The routes that read a data source answer 504 `REQUEST_TIMED_OUT` after 50 seconds ([details](#requests-that-take-too-long)).
 
 | Status and code | When |
@@ -2052,30 +2053,40 @@ The connections tables can be picked from, by name. Reads no data source.
 }
 ```
 
-`tableCountEstimate` is present only when every listing of the connection (its databases when none is set, their schemas and tables) is in memory. It counts tables, views and file datasets, of the saved database only when the connection has one.
+`tableCountEstimate` is present only when all the tables of the connection were counted or listed and that is in memory (with no saved database, the list of databases too). It counts tables, views and file datasets, of the saved database only when the connection has one.
 
 #### GET /catalog/connections/:id/tree
 
-One level of a connection.
+One page of one level of a connection, in name order.
 
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `database` | string | - | List the schemas of this database |
-| `refresh` | `true` \| `false` | `false` | Read again what is in memory |
+| Parameter | Type | Default | Max | Description |
+|-----------|------|---------|-----|-------------|
+| `database` | string | - | 500 chars | List the schemas of this database |
+| `q` | string | - | 200 chars | Text in the name of the database, or with `database` of the schema, ignoring case |
+| `page` | number | 1 | - | 1-indexed |
+| `pageSize` | number | 50 | 100 | |
+| `refresh` | `true` \| `false` | `false` | - | Read again what is in memory |
 
-**Without `database`:** every database the login can read, in name order. The database saved on the connection (`databaseName`) is a default, not a limit: it has `default: true` and the others are listed too.
+Both levels answer `items`, `total`, `page`, `pageSize` and `totalPages`. `total` counts the names that match `q`. The data source gives all names of a level; Knecta filters and pages them.
+
+**Without `database`:** every database the login can read. The database saved on the connection (`databaseName`) is a default, not a limit: it has `default: true` and the others are listed too.
 
 ```json
 {
   "data": {
-    "databases": [{ "name": "inventario" }, { "name": "produccion", "default": true }, { "name": "ventas" }],
-    "listing": { "status": "complete" }
+    "items": [{ "name": "inventario" }, { "name": "produccion", "default": true }, { "name": "ventas" }],
+    "total": 3,
+    "page": 1,
+    "pageSize": 50,
+    "totalPages": 1,
+    "listing": { "status": "complete" },
+    "databases": [{ "name": "inventario" }, { "name": "produccion", "default": true }, { "name": "ventas" }]
   }
 }
 ```
 
 - `default` is present, and `true`, only on the saved database. A connection with none has no `default`.
-- `listing.status` is `complete`, or `saved_only` when the databases could not be listed. `databases` then holds the saved one alone, and `listing.reason` is `permission_denied`, `discovery_failed` or `timeout`. A connection with no saved database answers 503 `CATALOG_UNAVAILABLE` instead.
+- `listing.status` is `complete`, or `saved_only` when the databases could not be listed. `items` then holds the saved one alone, and `listing.reason` is `permission_denied`, `discovery_failed` or `timeout`. A connection with no saved database answers 503 `CATALOG_UNAVAILABLE` instead.
 - The saved database is in the answer also when the listing does not hold it.
 
 **With `database`:** any database the login can read, saved on the connection or not. The name matches exactly, or else ignoring case. The response has the stored letter case.
@@ -2084,6 +2095,14 @@ One level of a connection.
 {
   "data": {
     "database": "sales",
+    "items": [
+      { "name": "public", "tableCount": 42 },
+      { "name": "archive", "tableCount": null, "reason": "timeout" }
+    ],
+    "total": 2,
+    "page": 1,
+    "pageSize": 50,
+    "totalPages": 1,
     "schemas": [
       { "name": "public", "tableCount": 42 },
       { "name": "archive", "tableCount": null, "reason": "timeout" }
@@ -2092,7 +2111,9 @@ One level of a connection.
 }
 ```
 
-`tableCount` is the number of tables and views. It is `null`, with `reason` (`timeout`, `permission_denied` or `discovery_failed`), for a schema that could not be listed. The counts have 8 seconds together. Listing the databases and schemas has 30 seconds.
+**Deprecated:** `databases` and `schemas` hold the same page as `items`. Use `items`. A client that read every name from them now gets one page.
+
+`tableCount` is the number of tables and views. It is `null`, with `reason`, when the tables could not be counted: `timeout`, `permission_denied`, `discovery_failed`, or `no_warehouse` (Snowflake: a database too large to count without a running warehouse). The counts have 15 seconds together. Listing the databases and schemas has 30 seconds.
 
 **Errors:** the common ones. The saved database is read also when the databases cannot be listed. Any other one is then 503 `CATALOG_UNAVAILABLE`, because it cannot be told whether it exists.
 
@@ -2105,19 +2126,26 @@ One sorted, paged list of the tables of one or more connections.
 | `connectionIds` | UUID, repeated | required | 20 | `?connectionIds=a&connectionIds=b`. Repeats of an id count once |
 | `database` | string | - | 500 chars | Only this database (exact, or else ignoring case) |
 | `schema` | string | - | 500 chars | Only this schema (same matching) |
-| `q` | string | - | 200 chars | Text in the table name, ignoring case |
+| `q` | string | - | 200 chars | Text in the name of the table, its schema or its database, ignoring case. `%` and `_` are plain characters |
 | `type` | enum | - | - | `table`, `view` or `files` |
-| `sort` | enum | `name` | - | `name` ascending; `rows` descending, unknown last, then by name |
+| `sort` | enum | `name` | - | `name`: ascending, ignoring case. `rows`: most first, unknown last, then by name |
 | `page` | number | 1 | - | 1-indexed |
 | `pageSize` | number | 50 | 100 | |
 | `refresh` | `true` \| `false` | `false` | - | Read again what is in memory |
 
 At least one of `q`, `database` and `schema` is required (400). There is no unbounded listing. A schema that a connection does not have gives no tables from it, and is no error.
 
-Which databases are read:
+A name the search is limited to is not searched by `q`: with `database` the database name is not, with `schema` the schema name is not. PostgreSQL, S3 and Azure Blob match the database name only when they search several databases (no saved one).
 
-- **Without `database`**, a connection with a saved database is searched in that one only. A connection with none is searched in every database its login can read.
-- **With `database`**, a connection is searched in that database, saved or not. A connection that does not have it gives no tables. When no connection has it, the answer is 404 `DATABASE_NOT_FOUND`. A connection whose databases could not be listed is in `partial`, and the answer is then 200.
+Which databases are searched (`scope` in the answer says it per connection):
+
+| Request | Snowflake | Other types | `searched` |
+|---|---|---|---|
+| Without `database`, a saved database | Every database the login can read | The saved one | `account`, or `saved_database` |
+| Without `database`, none saved | Every database the login can read | Every database the login can read | `account` |
+| With `database`, saved or not | That one | That one | `database` |
+
+A connection that does not have the named database gives no tables. When no connection has it, the answer is 404 `DATABASE_NOT_FOUND`. A connection whose databases could not be listed is in `partial`, and the answer is then 200.
 
 **Response:**
 
@@ -2139,17 +2167,24 @@ Which databases are read:
       }
     ],
     "total": 1,
+    "totalIsExact": true,
     "page": 1,
     "pageSize": 50,
     "totalPages": 1,
-    "partial": [{ "connectionId": "uuid", "reason": "timeout" }]
+    "hasMore": false,
+    "partial": [],
+    "scope": [{ "connectionId": "uuid", "searched": "saved_database" }]
   }
 }
 ```
 
-- `rowCountEstimate`, `columnCount` and `comment` are left out when the engine's table listing does not give them ([by engine](specs/DATABASE-CONNECTIONS.md#catalog)). A comment is cut at 300 characters.
+- `total` and `totalPages` are `null` while the number of matches is not known. Page with `hasMore`, which says whether there is another page.
+- `totalIsExact` is `false` when `total` is `null`, or when `partial` is not empty: `total` then counts only what could be read.
+- `rowCountEstimate`, `columnCount` and `comment` are left out when the engine does not give them ([by engine](specs/DATABASE-CONNECTIONS.md#catalog)). A comment is cut at 300 characters.
 - `type` is `files` for every table of an `s3` or `azure_blob` connection.
-- Each connection has 8 seconds. One that fails or runs out of time is in `partial`, and `items` and `total` hold what was read of it. The request still answers 200. Each connection has one reason: `timeout` first, then `permission_denied`, then `discovery_failed`.
+- The search has 15 seconds; the connections are read side by side. One that fails or runs out of time is in `partial`, and `items` holds what was read of it. The request still answers 200.
+- `partial` reasons, one per connection, the first that applies: `timeout`, `permission_denied`, `discovery_failed`, `too_many_matches`.
+- `too_many_matches`: Snowflake gave only some of the matches (at most 10,000 rows per statement), or `sort=rows` found more than 10,000 matches in one database. Narrow the search.
 
 #### POST /catalog/tables/resolve
 
@@ -2161,9 +2196,9 @@ Every table a filter matches, for "Select all". Writes nothing and answers 200.
 { "filter": { "connectionIds": ["uuid"], "database": "sales", "schema": "public", "q": "order", "type": "table" } }
 ```
 
-`connectionIds` is required (1-20), and at least one of `q`, `database` and `schema`.
+`connectionIds` is required (1-20), and at least one of `q`, `database` and `schema`. A `schema` without `q` is the whole schema.
 
-**Response:** the matches by name, at most 2,000. The time limit and `partial` are those of `GET /catalog/tables`, so check `partial` before treating the list as complete.
+**Response:** the matches by name, at most 2,000. The time limit, the matching and `partial` are those of `GET /catalog/tables`, so check `partial` before treating the list as complete.
 
 ```json
 {
@@ -2185,7 +2220,7 @@ Every table a filter matches, for "Select all". Writes nothing and answers 200.
 }
 ```
 
-**Errors:** the common ones, and 422 `SELECTION_TOO_LARGE` when more than 2,000 tables match (`details`: `total`, `max`).
+**Errors:** the common ones, and 422 `SELECTION_TOO_LARGE` when more than 2,000 tables match (`details`: `total`, which may be `null` when the number is not known, and `max`). When the data source cut the matches (`too_many_matches`), `total` counts only those it gave.
 
 #### GET /catalog/tables/columns
 
