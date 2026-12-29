@@ -148,6 +148,42 @@ describe('"What it could not use"', () => {
   });
 });
 
+describe('the tables that could not be listed', () => {
+  const lead = 'Every step may have read parts about tables that are not in this run: Knecta could not list those tables';
+  const withCode = (namesCode: string | null, sections = 0): RunContextReport => ({ ...WHOLE, notInRun: { sections, partIds: sections ? ['a'] : [], namesCode } });
+
+  it.each([
+    ['permission_denied', `${lead}, because the login may not see them.`],
+    ['discovery_failed', `${lead}, because the data source did not answer as expected.`],
+    ['no_warehouse', `${lead}, because no warehouse was running.`],
+    ['unity_catalog_required', `${lead}, because they are not in Unity Catalog.`],
+    ['timed_out', `${lead}, because the data source did not answer in time.`],
+    ['something_new', `${lead}.`],
+    ['constructor', `${lead}.`],
+  ])('says why for %s, also when no part was left out', (code, text) => {
+    expect(contextNotUsed(withCode(code), new Map())).toEqual([{ text, warning: false }]);
+  });
+
+  it('shows the section for it alone, and asks for no file name', async () => {
+    const asked = serveNames();
+    show(withCode('no_warehouse'));
+    expect(lines()).toEqual([`${lead}, because no warehouse was running.`]);
+    await settle();
+    expect(asked).toEqual([]);
+  });
+
+  it('comes after what is about tables not in the run', () => {
+    const texts = contextNotUsed(withCode('timed_out', 2), new Map([['a', 'a.md']])).map((n) => n.text);
+    expect(texts).toEqual(['2 parts of a.md are about tables that are not in this run.', `${lead}, because the data source did not answer in time.`]);
+  });
+
+  it('says nothing when they were listed, or for a run from before the field', () => {
+    expect(contextNotUsed(withCode(null), new Map())).toEqual([]);
+    expect(contextNotUsed(WHOLE, new Map())).toEqual([]);
+    expect(WHOLE.notInRun).not.toHaveProperty('namesCode');
+  });
+});
+
 describe('the step "Read your context"', () => {
   const step = (over: Partial<JobProgressStep> = {}): JobProgressStep => ({ key: 'read_context', state: 'done', done: 3, total: 3, errorCode: null, ...over });
   const at = progressAt();

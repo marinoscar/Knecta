@@ -32,7 +32,7 @@ function useFileNames(modelId: string | null, wanted: boolean): Map<string, stri
 /** The names of the files of the context, by part; asked for only when the report names one. */
 export function useContextFileNames(modelId: string | null, context: RunContextReport | null): Map<string, string> {
   const [names, setNames] = useState<Map<string, string>>(new Map());
-  const wanted = context !== null;
+  const wanted = context !== null && namedParts(context).length > 0;
   useEffect(() => {
     if (!modelId || !wanted) return;
     let live = true;
