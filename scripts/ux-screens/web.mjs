@@ -4055,7 +4055,14 @@ const SHOTS = [
       await p.waitForTimeout(500);
     },
   },
-  { name: 'domains-without-concepts', path: '/ontologies/o-areas', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, settle: 2500 },
+  // The bubbles (the list on a phone) are below the fold, under the header and the data notice: a desktop
+  // scrolls down to them (its graph grows with the window, so a taller window never shows all), a phone takes the whole page.
+  { name: 'domains-without-concepts', path: '/ontologies/o-areas', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, settle: 2500, tall: 'phone',
+    action: async (p) => {
+      if (p.viewportSize().width < 600) return;
+      await p.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+      await p.waitForTimeout(400);
+    } },
   {
     name: 'domains-edit', path: '/ontologies/o-areas', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, dialog: true, settle: 2500,
     action: async (p, vp) => {
