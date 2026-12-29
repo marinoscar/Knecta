@@ -255,7 +255,7 @@ async function runGraph(opts: { badModel?: boolean; failOrders?: boolean; proveR
 }
 
 const PHASES = [
-  'profile_tables', 'describe_datasets', 'discover_relationships', 'generate_relationships',
+  'profile_tables', 'collect_evidence', 'describe_datasets', 'discover_relationships', 'generate_relationships',
   'prove_relationships', 'suggest_domains', 'propose_metrics', 'check_metrics', 'assemble_model', 'verify_model',
 ];
 
@@ -334,8 +334,9 @@ describe('semantic model agent graph (SMQ.2, SMQ.6)', () => {
     expect(report.datasets.failed).toEqual([]);
     expect(report.relationships.kept).toBe(1);
     expect(report.phases.map((p) => p.name)).toEqual(PHASES);
-    // SMQ.8: no metric was proposed, so there was nothing to check
-    expect(report.phases.filter((p) => p.name !== 'check_metrics').every((p) => p.status === 'done')).toBe(true);
+    // SMQ.8: no metric was proposed, so there was nothing to check. SCE.13: this graph has nowhere to put claims
+    expect(report.phases.filter((p) => !['check_metrics', 'collect_evidence'].includes(p.name)).every((p) => p.status === 'done')).toBe(true);
+    expect(report.phases.find((p) => p.name === 'collect_evidence')?.status).toBe('skipped');
     expect(report.phases.find((p) => p.name === 'check_metrics')?.status).toBe('skipped');
     expect(report.metrics).toMatchObject({ kept: 0, rejected: 0, answer: 'empty', proposed: 0 });
     // SMQ.7: the declared key was proven

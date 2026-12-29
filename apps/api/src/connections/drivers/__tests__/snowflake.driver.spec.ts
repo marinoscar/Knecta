@@ -691,3 +691,61 @@ describe('SnowflakeDriver.countTables (#1342)', () => {
     await expect(new SnowflakeDriver().countTables(params, 'DB')).rejects.toThrow('boom');
   });
 });
+
+describe('SnowflakeDriver.listViewDefinitions (#1347)', () => {
+  const driver = new SnowflakeDriver();
+  const view = (schema: string, name: string) => ({ schema, name, definition: `CREATE VIEW ${name} AS SELECT 1` });
+  const holding = (total: number, unreadable: number, rows: object[]) => {
+    answer = (sql) => (sql.startsWith('SELECT COUNT(*)') ? [{ total: String(total), unreadable: String(unreadable) }] : (rows as Record<string, unknown>[]));
+  };
+  const sent = () => executed.filter((e) => e.sqlText.includes('INFORMATION_SCHEMA.VIEWS')).map((e) => e.sqlText);
+
+  it('counts, then reads at most the limit, and says what was left out and what the role may not read', async () => {
+    holding(7, 2, [view('PUBLIC', 'V_A'), view('PUBLIC', 'V_B')]);
+
+    await expect(driver.listViewDefinitions(params, 'DB', ['PUBLIC', 'SALES'], 2)).resolves.toEqual({
+      views: [view('PUBLIC', 'V_A'), view('PUBLIC', 'V_B')],
+      unreadable: 2,
+      leftOut: 3,
+    });
+    expect(sent()).toHaveLength(2);
+    expect(sent().every((sql) => sql.startsWith('SELECT') && sql.includes('FROM "DB".INFORMATION_SCHEMA.VIEWS'))).toBe(true);
+    expect(sent()[1]).toContain('LIMIT 2');
+  });
+
+  it('asks for no text when the role may read none, or the limit is used up', async () => {
+    holding(3, 3, []);
+    await expect(driver.listViewDefinitions(params, 'DB', ['PUBLIC'], 2000)).resolves.toEqual({ views: [], unreadable: 3, leftOut: 0 });
+    expect(sent()).toHaveLength(1);
+
+    executed.length = 0;
+    holding(3, 0, []);
+    await expect(driver.listViewDefinitions(params, 'DB', ['PUBLIC'], 0)).resolves.toEqual({ views: [], unreadable: 0, leftOut: 3 });
+    expect(sent()).toHaveLength(1);
+  });
+
+  it('is no_warehouse when there is none to run on, and fails for any other reason', async () => {
+    failWith = (sql) => (sql.includes('INFORMATION_SCHEMA.VIEWS') ? Object.assign(new Error('No active warehouse selected'), { code: 606 }) : null);
+    await expect(driver.listViewDefinitions(params, 'DB', ['PUBLIC'], 10)).resolves.toEqual({ views: null, reason: 'no_warehouse' });
+
+    failWith = (sql) => (sql.includes('INFORMATION_SCHEMA.VIEWS') ? new Error('boom') : null);
+    await expect(driver.listViewDefinitions(params, 'DB', ['PUBLIC'], 10)).rejects.toThrow('boom');
+  });
+
+  it('keeps hostile names out of the text: the database is quoted and the schemas are bound', async () => {
+    holding(0, 0, []);
+    const database = 'x".INFORMATION_SCHEMA.VIEWS; DROP TABLE t; --';
+    const schema = "s'); DROP SCHEMA public; --";
+
+    await driver.listViewDefinitions(params, database, [schema], 10);
+
+    expect(sent()).toEqual([expect.stringContaining('FROM "x"".INFORMATION_SCHEMA.VIEWS; DROP TABLE t; --".INFORMATION_SCHEMA.VIEWS v WHERE v.TABLE_SCHEMA IN (?)')]);
+    expect(sent()[0]).not.toContain(schema);
+  });
+
+  it('reads nothing without a schema, and refuses a name it cannot quote before it connects', async () => {
+    await expect(driver.listViewDefinitions(params, 'DB', [], 10)).resolves.toEqual({ views: [], unreadable: 0, leftOut: 0 });
+    await expect(driver.listViewDefinitions(params, 'a\0b', ['S'], 10)).rejects.toThrow(/^Cannot read database /);
+    expect(mockCreateConnection).not.toHaveBeenCalled();
+  });
+});

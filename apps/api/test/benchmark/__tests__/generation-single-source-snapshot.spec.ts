@@ -11,6 +11,8 @@
  *   has a rule about them; a metric has the checks `fan_out` and
  *   `filter_values` and their evidence; `check_metrics` sends their statements
  *   (10 to 22 warehouse calls); each profiled table says which rows were read.
+ * - #1347: the run report has the phase `collect_evidence` (`skipped` here,
+ *   the replay has no evidence store). Nothing else differs.
  *
  * Covers a full run on the fixture suite (recorded answers, DuckDB), a
  * regeneration of one dataset, a retry of a failed table and a small run on a
