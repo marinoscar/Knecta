@@ -805,6 +805,16 @@ The diagram covers the core tables only (columns are a selection). The other tab
 
 Optional blocks: `agentConfigs`, `notifications`, `mcp`, `dataAgent`, `benchmarks`, `auth`, `semanticModel`, `ontologyDoctor`. Keys and defaults are in [SETTINGS](specs/SETTINGS.md).
 
+### Access control tables
+
+Who may use which connection, semantic model or ontology. The tables exist; nothing is enforced yet (epic #1372). Design: [ACCESS-CONTROL](specs/ACCESS-CONTROL.md).
+
+| Table | Holds |
+|---|---|
+| `user_groups`, `user_group_members` | Groups of users |
+| `access_grants` | `use` or `edit` for everyone, a user or a group, on one connection, semantic model or ontology |
+| `owner_user_id` on `data_connections`, `semantic_models`, `ontologies` | The owner of the item |
+
 ### 6.3 Database Design Principles
 
 | Principle | Implementation |

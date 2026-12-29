@@ -868,6 +868,9 @@ At the daily cap every route that calls a model, or starts a job that does, answ
 - `user_identities` - OAuth provider identities (provider + subject)
 - `user_credentials` - Password credential of a user (Argon2id encoded hash, change time, `must_change`, `set_by_id` administrator, failed attempts, lockout; cascade with the user; never returned, logged or audited)
 - `roles` / `permissions` / `role_permissions` - RBAC
+- `user_groups` - Groups of users that items are shared with (name unique without case; `docs/specs/ACCESS-CONTROL.md`)
+- `user_group_members` - Members of a group (cascade with the group and the user)
+- `access_grants` - A grant of `use` or `edit` to everyone, a user or a group on exactly one connection, semantic model or ontology (a connection takes `use` only; cascade with the item, user and group). Not enforced yet (epic #1372)
 - `user_roles` - User-to-role assignments
 - `system_settings` - Global app settings (JSONB)
 - `user_settings` - Per-user settings (JSONB)
@@ -878,8 +881,8 @@ At the daily cap every route that calls a model, or starts a job that does, answ
 - `personal_access_tokens` - Personal access tokens (SHA-256 hash, prefix, expiry, last used, revoked; cascade with the user)
 - `storage_objects` - File metadata, status, storage references
 - `storage_object_chunks` - Multipart upload chunk tracking
-- `data_connections` - Database connection configurations (system-level, encrypted credentials)
-- `semantic_models` - AI-generated semantic models (OSI spec, JSON model, system-level; `spec_version`, `spec_valid`, `spec_problems`, `spec_validated_at`: result of the Ossie 0.1.1 schema check, SMQ.4; `generation_context` with its author, editor and time: text every AI run on the model reads, SMS.1, never logged)
+- `data_connections` - Database connection configurations (system-level, encrypted credentials); `owner_user_id`: the owner, set null when the user is deleted
+- `semantic_models` - AI-generated semantic models (OSI spec, JSON model, system-level; `spec_version`, `spec_valid`, `spec_problems`, `spec_validated_at`: result of the Ossie 0.1.1 schema check, SMQ.4; `generation_context` with its author, editor and time: text every AI run on the model reads, SMS.1, never logged); `owner_user_id`: the owner, set null when the user is deleted
 - `semantic_model_sources` - The connections and databases a semantic model reads (stable `key`, `position`; cascade with the model, restrict on the connection)
 - `semantic_model_runs` - Agent execution tracking (status, plan, progress with the steps of the background job, claim and heartbeat; a run without a sign of life ends `interrupted`; `selection` JSONB: the tables of the run with their connection and database; prompt and completion tokens, LLM calls, provider and model of the run; `cached_tokens`; `context_parts` of a run whose model does not exist yet; `report` JSONB: outcome, failed tables with reason codes, validation, review, phases; `heartbeat_at` and `claim_token` of the process running it, #819)
 - `semantic_model_context_parts` - Generation context of a semantic model as ordered parts (kind `text|file`, title, text with no limit, who added it and when; cascade with the model; `semantic_models.generation_context` keeps the joined text; never logged or audited)
@@ -892,7 +895,7 @@ At the daily cap every route that calls a model, or starts a job that does, answ
 - `change_items` - One element a version changed (kind, `lineage_id` that follows it through renames, key, changed field names, whole state `before` and `after`: descriptions, expressions and query text, never logged or audited; cascade with the version)
 - `change_snapshots` - The whole state at some versions, gzip JSON (sensitive like the items; cascade with the version)
 - `change_blobs` - Texts of generation context parts, once per content and model (never logged or audited; cascade with the model)
-- `ontologies` - Graph ontology metadata (status `creating|ready|failed|deleting`, counts, link to semantic model, `data_agent_enabled`, `source_model_hash` of the model the graph was last built from, `source_model_version` its version number, read when the build started, null for a graph built before it was recorded; the semantic model key is Restrict and null for an ontology with business concepts only)
+- `ontologies` - Graph ontology metadata (status `creating|ready|failed|deleting`, counts, link to semantic model, `data_agent_enabled`, `source_model_hash` of the model the graph was last built from, `source_model_version` its version number, read when the build started, null for a graph built before it was recorded; the semantic model key is Restrict and null for an ontology with business concepts only); `owner_user_id`: the owner, set null when the user is deleted
 - `ontology_field_values` - Value index: distinct values of low-cardinality text columns per ontology (warehouse data: never logged; cascade with the ontology; all deleted when `dataAgent.valueIndex.enabled` is turned off)
 - `ontology_field_value_stats` - Value index: per field, distinct count, indexed or reason skipped, refresh time; for a time field the earliest and latest date in the warehouse (`range_min`, `range_max`, `range_refreshed_at`; warehouse data like the values: never logged, never returned by a route, deleted with them)
 - `ontology_value_refreshes` - Last value index refresh per ontology (status `running|completed|failed|cancelled`, one step with counts, error code, claim token and heartbeat, who started it; never a value or field name; cascade with the ontology)
@@ -1055,6 +1058,21 @@ Read `docs/SECURITY-ARCHITECTURE.md` ("Password sign-in") before changing anythi
 - **`INITIAL_ADMIN_PASSWORD` never overwrites a password.** It is read from the environment only, never logged, applied while that user has no password, and must be changed at first sign-in. Operators remove it afterwards.
 - **No hex colours and no new navigation outside the tables** on the authentication screens: they follow `docs/UX-DESIGN-SYSTEM.md`, work on a phone and are in `scripts/ux-screens/web.mjs`.
 - Update `docs/SECURITY-ARCHITECTURE.md`, `docs/API.md` and `docs/guides/PASSWORD-SIGN-IN.md` when you change a route, variable, setting or rule here.
+
+## Access control rules
+
+Read `docs/specs/ACCESS-CONTROL.md` before changing `apps/api/src/access/` or `groups/`, or adding a route, list or tool that reaches a connection, semantic model or ontology. Epic #1372 rests on these rules. Do not break them. Only the tables and owner columns exist so far: enforcement arrives with ACC.3-ACC.7 of the epic, and until then nothing is checked per item.
+
+- **Two locks, both needed.** The role permission says what a person may do, the grant (or ownership, or the role Admin) on which items. Neither replaces the other. The highest level wins; no deny rules.
+- **Only `AccessService` decides**, and only `access/` queries `access_grants`. No cache across requests.
+- **Every route of a protected area declares `access`** (`apps/api/test/architecture/access-control.spec.ts`, from ACC.3). When the test fails, the design is wrong, not the test.
+- **No access is 404 with the body of an unknown id**; a level too low is 403 `ACCESS_LEVEL_REQUIRED`. A refusal names only items the caller may see.
+- **Lists, counts, pickers, home and MCP take `AccessService.where`**: nothing about an unreachable item is returned.
+- **"Can edit" on a semantic model never opens its connection**: without it a person changes texts and review decisions only.
+- **Every path that creates a connection, semantic model or ontology sets `ownerUserId`** next to `createdByUserId`.
+- **`systemActor()` only for work without a person**, in the files the test lists.
+- **Every change of access, group or switch is audited**, ids and levels only.
+- Knecta has no row-level security: everyone who can use an ontology sees all the data it reaches. Never write or imply otherwise.
 
 ## Business ontology rules
 
