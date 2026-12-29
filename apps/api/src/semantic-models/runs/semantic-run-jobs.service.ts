@@ -26,6 +26,7 @@ import { selectionOfRun } from '../sources/run-selection';
 import { RunUsageCounter } from '../utils/run-usage';
 import { RunRecorder, type RunState } from './run-recorder';
 import { interruptedProgress, newRunSteps, NO_EXTRAS, runProgressView, storedProgress, type RunCode } from './run-steps';
+import { traceErrorText } from '../../llm/credential-redaction';
 
 export const SEMANTIC_MODEL_RUN = 'semantic_model_run';
 
@@ -259,7 +260,7 @@ export class SemanticRunJobs {
     }
 
     const { errorCode, errorDetails } = thrown ? failureOf(thrown) : { errorCode: refusalCode(final), errorDetails: undefined };
-    const errorMessage = ((thrown as Error | null)?.message || agentError || 'Agent execution failed').slice(0, MAX_ERROR_MESSAGE);
+    const errorMessage = ((thrown instanceof Error && traceErrorText(thrown)) || agentError || 'Agent execution failed').slice(0, MAX_ERROR_MESSAGE);
     this.logger.error(`Agent execution failed for run ${run.id} (${thrown ? errorKind(thrown) : errorCode})`);
     // SMQ.2: every ended run has a report; one that no node ended gets a minimal one
     const report = row?.report ?? mergeRunReport(null, buildErrorRunReport({ selectedTables: run.selectedTables.length, errorMessage }));

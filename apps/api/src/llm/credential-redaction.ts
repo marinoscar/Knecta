@@ -1,6 +1,6 @@
 /**
  * Takes credentials out of the error text of a provider before it is kept in
- * a trace (#1370). Providers quote the key they refused, or part of it. The
+ * a trace, a message or a run, logged or sent (#1370). Providers quote the key they refused, or part of it. The
  * status, the error name and the words of the message stay: people need them.
  */
 import type { ProviderType } from './types/provider-config.types';

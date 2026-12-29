@@ -21,6 +21,7 @@ import { isSourceRefusal, metricRefusal, routeSteps, stateSource, type AnswerRou
 import { needOf, planAcross } from '../combine/split-plan';
 import { classifyFanOut, FanOutResolver, pureFanOutResolver, worseFanOut } from '../utils/fan-out';
 import { queryDatasetFields } from '../utils/dataset-queries';
+import { traceErrorText } from '../../../llm/credential-redaction';
 
 /**
  * Grounding phase (DA2.7, epic #108 sections 6.3 and 6.4). Replaces the
@@ -514,7 +515,7 @@ export function createGroundingNode(
       };
     } catch (error) {
       // No silent fallback: without a resolved join tree nothing is queried.
-      const msg = error instanceof Error ? error.message : String(error);
+      const msg = traceErrorText(error);
       const cannotAnswer: CannotAnswerArtifact = {
         reason: `The datasets and join paths for this question could not be resolved from the ontology (${msg}). No data was queried.`,
         detail: msg,
