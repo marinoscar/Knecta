@@ -14,7 +14,10 @@ import { commitWithinBudget } from '../common/request-budget';
 import { encrypt, decrypt, getEncryptionKey } from '../common/utils/encryption.util';
 import { CreateLlmProviderDto, CONFIG_SCHEMAS } from './dto/create-llm-provider.dto';
 import { UpdateLlmProviderDto } from './dto/update-llm-provider.dto';
-import { SENSITIVE_FIELDS, DEFAULT_MODELS, ProviderType, TYPE_ALIASES } from './types/provider-config.types';
+import type { TestLlmProviderDto } from './dto/test-llm-provider.dto';
+import { configWithModel } from './provider-model-name';
+import { maskSecrets, withStoredSecrets } from './provider-secrets';
+import { DEFAULT_MODELS, ProviderType, TYPE_ALIASES } from './types/provider-config.types';
 import { environmentFacts } from './environment-providers';
 import { createProviderModel, followProviderEdit, lockProviders, settleDefault } from './provider-models';
 import type { ModelSteps } from './phase-request';
@@ -22,8 +25,21 @@ import { isProviderId, ProviderNotAvailableException, type ProviderRef } from '.
 import { credentialRedactor, ProviderTestModels, ProviderTestResult, runProviderChecks } from './provider-test';
 
 /** Refuses a config that does not fit its provider type, naming the fields as in the request (`config.apiKey`). */
-function validateConfig(config: unknown, schema: z.ZodType): void {
-  validate({ config }, z.object({ config: schema }));
+function validateConfig(config: unknown, schema: z.ZodType): Record<string, unknown> {
+  return (validate({ config }, z.object({ config: schema })) as { config: Record<string, unknown> }).config;
+}
+
+/**
+ * The config to store or to test: secrets the request masks or leaves out are
+ * the stored ones, and the whole fits its type.
+ */
+function readSentConfig(type: string, sent: Record<string, unknown>, stored: Record<string, unknown> | null): Record<string, unknown> {
+  const schema = CONFIG_SCHEMAS[type];
+  if (!schema) throw new BadRequestException(`Unknown provider type: ${type}`);
+  const config = withStoredSecrets(type as ProviderType, sent, stored);
+  const valid = validateConfig(config, schema);
+  // The older types are stored as sent; the newer one as its schema reads it (address, no unknown field)
+  return type === 'openai_compatible' ? valid : config;
 }
 
 /** The enabled provider a reference names. */
@@ -139,14 +155,8 @@ export class LlmProviderService {
    */
   async create(dto: CreateLlmProviderDto, userId: string) {
     // Validate config against the type-specific schema
-    const schema = CONFIG_SCHEMAS[dto.type];
-    if (!schema) {
-      throw new BadRequestException(`Unknown provider type: ${dto.type}`);
-    }
-
-    validateConfig(dto.config, schema);
-
-    const encryptedConfig = encrypt(JSON.stringify(dto.config), this.encryptionKey);
+    const sentConfig = readSentConfig(dto.type, dto.config, null);
+    const encryptedConfig = encrypt(JSON.stringify(sentConfig), this.encryptionKey);
 
     const record = await this.prisma.$transaction(async (tx) => {
       await lockProviders(tx);
@@ -166,7 +176,7 @@ export class LlmProviderService {
           },
         }),
       );
-      await createProviderModel(tx, created, dto.config, userId);
+      await createProviderModel(tx, created, sentConfig, userId);
       return this.withSettledDefault(tx, created);
     });
 
@@ -191,15 +201,9 @@ export class LlmProviderService {
       }
 
       // If new config provided, validate it against the existing provider's type
-      let encryptedConfig: string | undefined;
-      if (dto.config !== undefined) {
-        const schema = CONFIG_SCHEMAS[existing.type];
-        if (!schema) {
-          throw new BadRequestException(`Unknown provider type: ${existing.type}`);
-        }
-        validateConfig(dto.config, schema);
-        encryptedConfig = encrypt(JSON.stringify(dto.config), this.encryptionKey);
-      }
+      const before = this.readConfig(existing.encryptedConfig);
+      const sentConfig = dto.config === undefined ? undefined : readSentConfig(existing.type, dto.config, before);
+      const encryptedConfig = sentConfig && encrypt(JSON.stringify(sentConfig), this.encryptionKey);
 
       if (dto.isDefault === true) {
         await tx.llmProvider.updateMany({
@@ -220,8 +224,7 @@ export class LlmProviderService {
         }),
       );
 
-      const before = this.readConfig(existing.encryptedConfig);
-      const after = dto.config ?? before;
+      const after = sentConfig ?? before;
       if (existing.modelsUpgradePending) {
         // The start-up step could not read its config: a saved one gives it its model
         if (after && (await createProviderModel(tx, updated, after, userId))) {
@@ -288,7 +291,7 @@ export class LlmProviderService {
     }
 
     const type = existing.type as ProviderType;
-    const config = this.decryptConfig(existing.encryptedConfig);
+    const config = await this.withOwnServerModel(existing, this.decryptConfig(existing.encryptedConfig));
     const result = await runProviderChecks(buildModels(type, config), credentialRedactor(type, config));
 
     await commitWithinBudget(() =>
@@ -307,6 +310,30 @@ export class LlmProviderService {
       `LLM provider ${id} tested: connection=${connection.status} structuredOutput=${structuredOutput.status} toolCalling=${toolCalling.status}`,
     );
 
+    return result;
+  }
+
+  /**
+   * Tests settings that are not saved (#1389). Nothing is stored. The stored
+   * provider that is being edited gives the secrets the request does not hold,
+   * to its own address only.
+   */
+  async testSettings(
+    dto: TestLlmProviderDto,
+    buildModels: (type: ProviderType, config: Record<string, unknown>) => ProviderTestModels,
+  ): Promise<ProviderTestResult> {
+    const stored = dto.providerId ? await this.prisma.llmProvider.findUnique({ where: { id: dto.providerId } }) : null;
+    if (dto.providerId && !stored) throw new NotFoundException(`LLM provider with ID ${dto.providerId} not found`);
+    if (stored && stored.type !== dto.type) throw new BadRequestException('The provider with this id has another type.');
+
+    const sent = dto.model ? configWithModel(dto.type, dto.config, dto.model) : dto.config;
+    const config = readSentConfig(dto.type, sent, stored && this.readConfig(stored.encryptedConfig));
+    const tested = dto.model ? configWithModel(dto.type, config, dto.model) : config;
+    const result = await runProviderChecks(buildModels(dto.type, tested), credentialRedactor(dto.type, tested));
+    const { connection, structuredOutput, toolCalling } = result.checks;
+    this.logger.log(
+      `LLM provider settings (type: ${dto.type}) tested: connection=${connection.status} structuredOutput=${structuredOutput.status} toolCalling=${toolCalling.status}`,
+    );
     return result;
   }
 
@@ -339,7 +366,8 @@ export class LlmProviderService {
       return null;
     }
 
-    const provider = { id: record.id, type: record.type, name: record.name, config: this.decryptConfig(record.encryptedConfig) };
+    const config = await this.withOwnServerModel(record, this.decryptConfig(record.encryptedConfig));
+    const provider = { id: record.id, type: record.type, name: record.name, config };
     const expiry = now + this.CACHE_TTL_MS;
     this.providerCache.set(record.id, { provider, expiry });
     if (!byId) this.idByType.set(key, { id: record.id, expiry });
@@ -396,10 +424,10 @@ export class LlmProviderService {
       orderBy: { createdAt: 'asc' },
     });
 
-    const data = records.map((record) => {
-      const config = this.decryptConfig(record.encryptedConfig);
+    const configs = await Promise.all(records.map((record) => this.withOwnServerModel(record, this.decryptConfig(record.encryptedConfig))));
+    const data = records.map((record, i) => {
       const model =
-        (config as any).model ||
+        (configs[i] as any).model ||
         DEFAULT_MODELS[record.type as ProviderType] ||
         record.type;
 
@@ -454,6 +482,22 @@ export class LlmProviderService {
   // ---------------------------------------------------------------------------
 
   /**
+   * The config of an `openai_compatible` provider names no model: it gets the
+   * default model of the provider, else its first enabled one, as `model`.
+   * Never stored or returned.
+   */
+  private async withOwnServerModel(record: { id: string; type: string }, config: Record<string, unknown>): Promise<Record<string, unknown>> {
+    if (record.type !== 'openai_compatible') return config;
+    const [first] = await this.prisma.llmModel.findMany({
+      where: { providerId: record.id, enabled: true },
+      orderBy: [{ isDefault: 'desc' }, { position: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+      take: 1,
+      select: { model: true },
+    });
+    return first ? { ...config, model: first.model } : config;
+  }
+
+  /**
    * Decrypt an encrypted config string to a plain object.
    */
   private decryptConfig(encryptedConfig: string): Record<string, unknown> {
@@ -477,16 +521,7 @@ export class LlmProviderService {
     type: ProviderType,
     config: Record<string, unknown>,
   ): Record<string, unknown> {
-    const sensitiveFields = SENSITIVE_FIELDS[type] ?? [];
-    const masked = { ...config };
-
-    for (const field of sensitiveFields) {
-      if (field in masked) {
-        masked[field] = '********';
-      }
-    }
-
-    return masked;
+    return maskSecrets(type, config);
   }
 
   /** Settles the default after a write and returns the written row as it is then. */

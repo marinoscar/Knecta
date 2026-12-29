@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { STRUCTURED_OUTPUT_WAYS } from './own-server/config';
 import { component, dateTime, openObject } from '../openapi/response-schema';
 
 const CheckSchema = z.object({
@@ -54,5 +55,9 @@ export const LlmProviderTestResultSchema = component(
     success: z.boolean().describe('The result of the connection check alone.'),
     message: z.string(),
     checks: LlmProviderTestChecksSchema,
+    structuredOutputProposal: z
+      .enum(STRUCTURED_OUTPUT_WAYS)
+      .optional()
+      .describe('Only for `openai_compatible`: the `structuredOutput` setting that works, when the configured one does not.'),
   }),
 );

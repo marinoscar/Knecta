@@ -675,11 +675,12 @@ Browse and search the tables of all connections (`connections:read`; read-only, 
 
 ### LLM Providers
 - `GET /api/llm/providers` - List enabled LLM providers (each with its last test, `lastTest*`, only for `llm_providers:write`)
-- `POST /api/llm/providers` - Create provider (Admin)
+- `POST /api/llm/providers` - Create provider (Admin; types `openai`, `anthropic`, `azure_openai`, `snowflake_cortex`, `databricks` and `openai_compatible`, a server of your own: `{ baseUrl, apiKey?, headers?, structuredOutput?, sendsReasoningEffort?, maxTokensField? }`, link-local addresses refused; `docs/guides/PRIVATE-MODELS.md`)
 - `GET /api/llm/providers/:id` - Get provider details (Admin)
-- `PATCH /api/llm/providers/:id` - Update provider (Admin)
+- `PATCH /api/llm/providers/:id` - Update provider (Admin; a secret in `config` sent as `********` or left out stays as stored; with another address it must be sent again, else 400)
 - `DELETE /api/llm/providers/:id` - Delete provider (Admin)
-- `POST /api/llm/providers/:id/test` - Test a provider (Admin): `{ success, message, checks: { connection, structuredOutput, toolCalling } }`, each check `{ status: passed|failed|skipped, message? }`, three checks in order, at most 30 s each and 45 s in all, a check cut short by the shared limit is `skipped`; `success` is the connection alone, the other two use the Data Agent's `router` and `research_scope` models; a message never holds a credential
+- `POST /api/llm/providers/:id/test` - Test a provider (Admin): `{ success, message, checks: { connection, structuredOutput, toolCalling } }`, each check `{ status: passed|failed|skipped, message? }`, three checks in order, at most 30 s each and 45 s in all, a check cut short by the shared limit is `skipped`; `success` is the connection alone, the other two use the Data Agent's `router` and `research_scope` models; a message never holds a credential; `structuredOutputProposal` for `openai_compatible` when another way to ask for a structured reply works
+- `POST /api/llm/providers/test` - The same on settings that are not saved (Admin): `{ type, config, model?, providerId? }`; stores nothing; `openai_compatible` without `model` only reads the server's list of models; `providerId` gives masked or left-out secrets, to its stored address only (else 400)
 
 ### Data Agent
 - `GET /api/data-agent/chats` - List chats (paginated; `?mode=deep_research` keeps the chats whose last answer is Deep research)
@@ -1295,7 +1296,9 @@ Both OAuth variables are passed to the API container by `infra/compose/base.comp
 - `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` - Anthropic configuration (env var fallback)
 - `AZURE_OPENAI_API_KEY` / `AZURE_OPENAI_ENDPOINT` / `AZURE_OPENAI_DEPLOYMENT` / `AZURE_OPENAI_API_VERSION` - Azure OpenAI configuration (env var fallback)
 
-Note: Snowflake Cortex and Databricks providers are DB-only (no env var fallback).
+- `NODE_EXTRA_CA_CERTS` - Certificate file of a private authority, as a path inside the API container, for a model server of your own (`docs/guides/PRIVATE-MODELS.md`; passed by `base.compose.yml`)
+
+Note: Snowflake Cortex, Databricks and OpenAI-compatible providers are DB-only (no env var fallback). An OpenAI-compatible server is called only through `apps/api/src/llm/own-server/`, which checks the address of each connection and follows no redirect.
 
 **Warehouse connection pool (Data Agent queries):**
 - `WAREHOUSE_POOL_MAX_PER_KEY` - Sessions per connection (default: 4)

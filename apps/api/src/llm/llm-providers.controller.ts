@@ -17,9 +17,12 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 import { LlmProviderService } from './llm-provider.service';
-import { LlmService } from './llm.service';
+import { LlmService, type LlmModelConfig } from './llm.service';
 import { CreateLlmProviderDto } from './dto/create-llm-provider.dto';
+import { TestLlmProviderDto } from './dto/test-llm-provider.dto';
 import { UpdateLlmProviderDto } from './dto/update-llm-provider.dto';
+import { registeredModelConfig } from './phase-request';
+import type { ProviderType } from './types/provider-config.types';
 import { ApiTag } from '../openapi/api-tags';
 import { RequestUser } from '../auth/interfaces/authenticated-user.interface';
 import { resolveDataAgentSettings } from '../common/schemas/settings.schema';
@@ -64,6 +67,33 @@ export class LlmProvidersController {
   ) {
     const provider = await this.llmProviderService.create(dto, userId);
     return { data: provider };
+  }
+
+  @Post('test')
+  @RequestBudget()
+  @Auth({ permissions: [PERMISSIONS.LLM_PROVIDERS_WRITE] })
+  @ApiOperation({
+    summary: 'Test LLM provider settings before saving them',
+    description:
+      'The checks of a stored provider, on the settings in the body. Nothing is stored. ' +
+      'For `openai_compatible` without `model`, only the list of models of the server is read (`GET <baseUrl>/models`): the other two checks are `skipped`. ' +
+      'With `providerId`, a secret sent as `********` or left out is the stored one, as long as the address is the stored one.',
+  })
+  @ApiBareData(LlmProviderTestResultSchema, { status: 201, description: 'Test result' })
+  @ApiResponse({ status: 400, description: 'Invalid settings, a masked secret with no stored value, or another address than the stored one without the secrets' })
+  @ApiResponse({ status: 404, description: 'No provider with this `providerId`' })
+  @ApiResponse({ status: 429, description: TOKEN_BUDGET_429 })
+  async testSettings(@Body() dto: TestLlmProviderDto, @CurrentUser('id') userId: string) {
+    const settings = await this.systemSettingsService.getSettings();
+    const run = () =>
+      this.llmProviderService.testSettings(dto, (type, config) => {
+        const agentConfig = settings.agentConfigs?.dataAgent?.[type];
+        // The effort and temperature of the Data Agent, but the model under test, not one its settings name
+        return this.testModels(type, config, dto.model ? registeredModelConfig(null, agentConfig) : agentConfig, settings);
+      });
+    // Reading the list of models calls no model
+    if (dto.type === 'openai_compatible' && !dto.model) return { data: await run() };
+    return { data: await startAiUsage({ userId, feature: 'provider_test', sourceType: 'llm_provider', sourceId: dto.providerId }, run) };
   }
 
   @Get(':id')
@@ -126,13 +156,22 @@ export class LlmProvidersController {
     const settings = await this.systemSettingsService.getSettings();
     const result = await startAiUsage({ userId, feature: 'provider_test', sourceType: 'llm_provider', sourceId: id }, () =>
       this.llmProviderService.testProvider(id, (type, config) =>
-        this.llmService.getProviderTestModels(type, config, settings.agentConfigs?.dataAgent?.[type], {
-          timeoutMs: PROVIDER_CHECK_TIMEOUT_MS,
-          maxOutputTokens: PROVIDER_CHECK_MAX_OUTPUT_TOKENS,
-          reasoningSummary: resolveDataAgentSettings(settings.dataAgent).activity.reasoningSummary.enabled,
-        }),
+        this.testModels(type, config, settings.agentConfigs?.dataAgent?.[type], settings),
       ),
     );
     return { data: result };
+  }
+
+  private testModels(
+    type: ProviderType,
+    config: Record<string, unknown>,
+    agentConfig: LlmModelConfig | undefined,
+    settings: Awaited<ReturnType<SystemSettingsService['getSettings']>>,
+  ) {
+    return this.llmService.getProviderTestModels(type, config, agentConfig, {
+      timeoutMs: PROVIDER_CHECK_TIMEOUT_MS,
+      maxOutputTokens: PROVIDER_CHECK_MAX_OUTPUT_TOKENS,
+      reasoningSummary: resolveDataAgentSettings(settings.dataAgent).activity.reasoningSummary.enabled,
+    });
   }
 }

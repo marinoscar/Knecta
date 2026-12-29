@@ -198,6 +198,27 @@ const PROVIDER_CONFIGS: Record<LLMProviderType, ProviderConfig> = {
     ],
     defaultModel: '',
   },
+  openai_compatible: {
+    displayName: 'OpenAI-compatible (your own server)',
+    defaultName: 'Own model server',
+    fields: [
+      {
+        key: 'baseUrl',
+        label: 'Address',
+        type: 'url',
+        required: true,
+        placeholder: 'https://models.example.internal/v1',
+      },
+      {
+        key: 'apiKey',
+        label: 'API Key',
+        type: 'password',
+        required: false,
+        helperText: 'Leave blank when the server needs none',
+      },
+    ],
+    defaultModel: '',
+  },
 };
 
 const PROVIDER_TYPE_OPTIONS: Array<{ value: LLMProviderType; label: string }> = [

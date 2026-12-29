@@ -32,6 +32,9 @@ import {
   SEMANTIC_MODEL_PHASE_RULES,
   type PhaseRules,
 } from './phase-request';
+import { createOwnServerChatModel } from './own-server/chat-model';
+import { STRUCTURED_OUTPUT_WAYS, type OpenAICompatibleProviderConfig } from './own-server/config';
+import { listServerModels } from './own-server/request';
 import { isProviderId, type ProviderRef } from './provider-ref';
 import {
   ModelStepConfig,
@@ -256,13 +259,42 @@ export class LlmService {
       { getDecryptedConfig: async () => config } as unknown as LlmProviderService,
       this.usageRecorder,
     );
+    const own = type === 'openai_compatible' ? (config as OpenAICompatibleProviderConfig & { model?: string }) : null;
     return {
+      ...(own ? this.ownServerTest(own, agentConfig, client) : {}),
       connection: async () => this.getChatModelFromConfig(type, config, { ...client, reasoningSummary: false }),
       structuredOutput: async () => {
         const { config: resolved } = await tested.resolvePhaseConfig(type, agentConfig, 'router');
         return tested.getChatModel(type, resolved, client);
       },
       toolCalling: () => tested.getToolCallingModel(type, agentConfig, 'research_scope', client),
+    };
+  }
+
+  /** What the provider test does more for `openai_compatible` (#1389). */
+  private ownServerTest(
+    config: OpenAICompatibleProviderConfig & { model?: string },
+    agentConfig: LlmModelConfig | undefined,
+    client: ChatClientOptions,
+  ): Partial<ProviderTestModels> {
+    const configured = config.structuredOutput ?? 'json_schema';
+    return {
+      otherStructuredOutput: STRUCTURED_OUTPUT_WAYS.filter((way) => way !== configured).map((way) => ({
+        way,
+        model: () => this.getProviderTestModels('openai_compatible', { ...config, structuredOutput: way }, agentConfig, client).structuredOutput(),
+      })),
+      advice: {
+        structuredOutput: 'No other way to ask for a structured reply works either. The Data Agent needs one: choose another model, or look at the settings of the model server.',
+        toolCalling: 'The Data Agent needs function tools: choose a model that can call them, or turn tool calling on in the model server.',
+      },
+      ...(config.model
+        ? {}
+        : {
+            reachability: async (signal: AbortSignal) => {
+              const { length } = await listServerModels(config, signal);
+              return length === 0 ? 'The server answers, but it offers no models.' : `The server answers and offers ${length} ${length === 1 ? 'model' : 'models'}.`;
+            },
+          }),
     };
   }
 
@@ -384,7 +416,15 @@ export class LlmService {
   ): Promise<{ config: LlmModelConfig; info: PhaseModelInfo }> {
     const providerType = await this.resolveProviderType(provider);
     const modelName = await this.resolveModelName(provider, { model: phaseModelOverride(config, phase), deployment: phaseDeployment(config, phase) });
-    return resolvePhaseRequest(providerType, modelName, config, phase, rules, temperatureBoost);
+    const resolved = resolvePhaseRequest(providerType, modelName, config, phase, rules, temperatureBoost);
+    if (providerType !== 'openai_compatible' || !resolved.config.reasoningLevel) return resolved;
+    // Whether an effort is sent is a setting of the provider
+    const { ref } = await this.resolveTarget(provider);
+    const { sendsReasoningEffort } = ((await this.llmProviderService.getDecryptedConfig(ref)) ?? {}) as Partial<OpenAICompatibleProviderConfig>;
+    const { reasoningLevel, ...withoutEffort } = resolved.config;
+    return sendsReasoningEffort
+      ? { ...resolved, info: { ...resolved.info, reasoningEffort: reasoningLevel } }
+      : { ...resolved, config: withoutEffort };
   }
 
   /** A chat model configured for one Data Agent phase (DA2.9). */
@@ -686,6 +726,27 @@ export class LlmService {
             ...NO_OPENAI_ACCOUNT,
             baseURL: `https://${host}/serving-endpoints`,
           },
+        }));
+      }
+
+      case 'openai_compatible': {
+        const config = dbConfig as OpenAICompatibleProviderConfig & { model?: string };
+        if (isBlank(config.baseUrl)) throw new BadRequestException('The address of the model server is not configured');
+        const model = runtimeConfig?.model || config.model;
+        if (!model) throw new BadRequestException('The model server has no model yet. Add one in Administration, under LLM providers.');
+        const { baseUrl, apiKey, headers } = config;
+        return this.recordingUsage('openai_compatible', model, createOwnServerChatModel({
+          server: { baseUrl, apiKey, headers },
+          model,
+          structuredOutput: config.structuredOutput ?? 'json_schema',
+          sendsReasoningEffort: config.sendsReasoningEffort === true,
+          maxTokensField: config.maxTokensField ?? 'max_tokens',
+          temperature: runtimeConfig?.temperature ?? 0,
+          reasoningLevel: runtimeConfig?.reasoningLevel,
+          // No table of known models lowers it: a name on this server says nothing
+          maxTokens: client?.maxOutputTokens && client.maxOutputTokens > 0 ? client.maxOutputTokens : undefined,
+          timeout,
+          maxRetries,
         }));
       }
 

@@ -5,7 +5,9 @@ import { z } from 'zod';
 import type { ToolCallingModel } from './llm.service';
 import { isOutputLimitError, outputLimitReached } from './output-limit';
 import { isToolCallShapeError } from './tool-calling-errors';
-import { ProviderType, SENSITIVE_FIELDS } from './types/provider-config.types';
+import type { StructuredOutputWay } from './own-server/config';
+import { secretTexts } from './provider-secrets';
+import type { ProviderType } from './types/provider-config.types';
 
 /**
  * The provider test (#849): can the provider be reached, does it give a
@@ -37,6 +39,8 @@ export interface ProviderTestResult {
   success: boolean;
   message: string;
   checks: ProviderTestChecks;
+  /** `openai_compatible`: the way to ask for a structured reply that works, when the configured one does not. */
+  structuredOutputProposal?: StructuredOutputWay;
 }
 
 /** Builds the model of each check; a model that cannot be built fails its own check. */
@@ -46,12 +50,20 @@ export interface ProviderTestModels {
   structuredOutput(): Promise<BaseChatModel>;
   /** The Data Agent's `research_scope` model for function tools (#848). */
   toolCalling(): Promise<ToolCallingModel>;
+  /** `openai_compatible`: the same model with each other way to ask for a structured reply, in the order to try. */
+  otherStructuredOutput?: Array<{ way: StructuredOutputWay; model(): Promise<BaseChatModel> }>;
+  /** What an administrator can do about a failed check. */
+  advice?: Partial<Record<'structuredOutput' | 'toolCalling', string>>;
+  /** Set when there is no model to ask: only whether the provider answers is checked. Returns the message of a pass. */
+  reachability?(signal: AbortSignal): Promise<string>;
 }
 
 /** A reason of our own, shown as written. */
 class CheckFailure extends Error {}
 
 const CUT_MESSAGE = `The reply was cut at ${PROVIDER_CHECK_MAX_OUTPUT_TOKENS} output tokens before it was complete.`;
+
+const CONNECTED = 'Connection successful';
 
 const TEST_ENDED = `the whole test may take ${PROVIDER_TEST_TIMEOUT_MS / 1000} seconds`;
 
@@ -75,6 +87,7 @@ export async function runProviderChecks(
 ): Promise<ProviderTestResult> {
   const endsAt = Date.now() + PROVIDER_TEST_TIMEOUT_MS;
   const connection = await runCheck(redact, endsAt, async (signal) => {
+    if (models.reachability) return models.reachability(signal);
     const model = await models.connection();
     await model.invoke('Say "hello" in one word.', { signal });
   });
@@ -86,15 +99,15 @@ export async function runProviderChecks(
       checks: { connection, structuredOutput: skipped, toolCalling: { ...skipped } },
     };
   }
-  const structuredOutput = await runCheck(redact, endsAt, async (signal) => {
-    const model = await models.structuredOutput();
-    const reply = await model
-      .withStructuredOutput(structuredReplySchema, { name: 'provider_test', includeRaw: true })
-      .invoke('Reply with ok set to true.', { signal });
-    if (!reply.parsed) {
-      throw new CheckFailure(outputLimitReached(reply.raw) ? CUT_MESSAGE : 'The model did not reply in the requested structure.');
-    }
-  });
+  if (models.reachability) {
+    const skipped: ProviderCheck = { status: 'skipped', message: 'Not run: the provider has no model yet.' };
+    return {
+      success: true,
+      message: connection.message ?? CONNECTED,
+      checks: { connection, structuredOutput: skipped, toolCalling: { ...skipped } },
+    };
+  }
+  const structuredOutput = await runCheck(redact, endsAt, async (signal) => askForStructure(await models.structuredOutput(), signal));
   const toolCalling = await runCheck(redact, endsAt, async (signal) => {
     const { model, withoutReasoning } = await models.toolCalling();
     try {
@@ -107,7 +120,43 @@ export async function runProviderChecks(
       return 'Passed without reasoning: the model does not accept tools together with reasoning.';
     }
   });
-  return { success: true, message: 'Connection successful', checks: { connection, structuredOutput, toolCalling } };
+
+  let structuredOutputProposal: StructuredOutputWay | undefined;
+  if (structuredOutput.status === 'failed') {
+    let nothingWorks = true;
+    for (const { way, model } of models.otherStructuredOutput ?? []) {
+      const other = await runCheck(redact, endsAt, async (signal) => askForStructure(await model(), signal));
+      if (other.status === 'passed') {
+        structuredOutputProposal = way;
+        break;
+      }
+      // One that ran out of time says nothing
+      if (other.status === 'skipped') nothingWorks = false;
+    }
+    if (structuredOutputProposal) addAdvice(structuredOutput, `It works with "${structuredOutputProposal}": choose that for structured replies.`);
+    else if (nothingWorks) addAdvice(structuredOutput, models.advice?.structuredOutput);
+  }
+  if (toolCalling.status === 'failed') addAdvice(toolCalling, models.advice?.toolCalling);
+  return {
+    success: true,
+    message: CONNECTED,
+    checks: { connection, structuredOutput, toolCalling },
+    ...(structuredOutputProposal ? { structuredOutputProposal } : {}),
+  };
+}
+
+/** Our own sentence is never the part that is cut. */
+function addAdvice(check: ProviderCheck, advice: string | undefined): void {
+  if (advice) check.message = `${(check.message ?? '').slice(0, MAX_MESSAGE_LENGTH - advice.length - 1)} ${advice}`.trim();
+}
+
+async function askForStructure(model: BaseChatModel, signal: AbortSignal): Promise<void> {
+  const reply = await model
+    .withStructuredOutput(structuredReplySchema, { name: 'provider_test', includeRaw: true })
+    .invoke('Reply with ok set to true.', { signal });
+  if (!reply.parsed) {
+    throw new CheckFailure(outputLimitReached(reply.raw) ? CUT_MESSAGE : 'The model did not reply in the requested structure.');
+  }
 }
 
 async function callEcho(model: BaseChatModel, signal: AbortSignal): Promise<void> {
@@ -169,9 +218,7 @@ function failureMessage(error: unknown, redact: (text: string) => string): strin
  * providers quote back (`sk-ab***wxyz`).
  */
 export function credentialRedactor(type: ProviderType, config: Record<string, unknown>): (text: string) => string {
-  const secrets = (SENSITIVE_FIELDS[type] ?? [])
-    .map((field) => config[field])
-    .filter((value): value is string => typeof value === 'string' && value.trim() !== '')
+  const secrets = secretTexts(type, config)
     .flatMap((value) => [value, value.trim(), encodeURIComponent(value.trim())])
     // Longest first, so that no part of a longer form is left
     .sort((a, b) => b.length - a.length);

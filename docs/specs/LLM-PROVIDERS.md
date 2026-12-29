@@ -27,7 +27,7 @@ The LLM Providers feature replaces the env-var-only approach to LLM configuratio
 
 - **DB-backed provider records**: Each provider is a row in `llm_providers` with AES-256-GCM encrypted credentials. Several providers may share a type.
 - **Stored models**: `llm_models` holds the models of each provider. They are kept in step with the providers but are not yet used to answer.
-- **Five provider types**: OpenAI, Anthropic, Azure OpenAI, Snowflake Cortex, Databricks.
+- **Six provider types**: OpenAI, Anthropic, Azure OpenAI, Snowflake Cortex, Databricks, and a server of your own that follows the OpenAI API format ([OpenAI-compatible server](#openai-compatible-server)).
 - **Env var fallback**: When no DB provider is configured for a given type, `LlmService` falls back to legacy env vars (OpenAI, Anthropic, Azure only).
 - **Default provider**: One provider can be flagged as the system default; switching default is atomic (transaction clears existing default before setting new one).
 - **Test**: Admins can test a provider: the connection, a structured reply and a function tool call, the last two with the model and effort the Data Agent would use.
@@ -47,7 +47,7 @@ The LLM Providers feature replaces the env-var-only approach to LLM configuratio
 - The models in `llm_models` are stored only. Answering still uses the provider's config and `agentConfigs`, and no route reads or writes a model.
 - A request that names a type reaches one provider of it: the default one, else the oldest enabled one. A benchmark arm that gives a `providerId` is run by the provider's type, so it reaches that same one.
 - `GET /api/llm/providers` lists every enabled provider, so two entries can have the same `type`.
-- Snowflake Cortex and Databricks have no env var fallback; they require a DB record to function.
+- Snowflake Cortex, Databricks and OpenAI-compatible servers have no env var fallback; they require a DB record to function.
 - `GET /api/llm/providers` lists database providers only; providers configured through env vars are not in it (other callers of `LlmService.getEnabledProviders()` do see them, with the legacy type string `azure`).
 
 ---
@@ -237,6 +237,7 @@ The migration `add_llm_models` adds the table, drops the unique index on `type`,
 | `azure_openai` | Azure OpenAI |
 | `snowflake_cortex` | Snowflake Cortex |
 | `databricks` | Databricks |
+| `openai_compatible` | OpenAI-compatible (your own server) |
 
 ### Encrypted Config Structure Per Provider Type
 
@@ -249,6 +250,7 @@ The `encryptedConfig` field decrypts to a JSON object. The fields stored per pro
 | `azure_openai` | `apiKey` (required), `endpoint` (required URL), `deployment` (required), `apiVersion` (optional, default `2024-02-01`), `model` (optional display name) | `apiKey` |
 | `snowflake_cortex` | `account` (required, e.g. `xy12345.us-east-1`), `pat` (required, Personal Access Token), `model` (optional) | `pat` |
 | `databricks` | `host` (required, workspace hostname without `https://`), `token` (required, Personal Access Token), `endpoint` (required, serving endpoint name) | `token` |
+| `openai_compatible` | `baseUrl` (required), `apiKey`, `headers` (at most 10), `structuredOutput` (`json_schema`, `tool`, `json_object`), `sendsReasoningEffort`, `maxTokensField` (`max_tokens`, `max_completion_tokens`); no model | `apiKey`, each value of `headers` |
 
 ### Default Models Per Provider Type
 
@@ -261,6 +263,7 @@ When no `model` is specified in the stored config or at runtime, these defaults 
 | `azure_openai` | (uses deployment name) |
 | `snowflake_cortex` | `claude-3-7-sonnet` |
 | `databricks` | (uses endpoint name) |
+| `openai_compatible` | none: the model of the provider (`llm_models`) |
 
 ---
 
@@ -288,8 +291,17 @@ const SENSITIVE_FIELDS: Record<ProviderType, string[]> = {
   azure_openai:     ['apiKey'],
   snowflake_cortex: ['pat'],
   databricks:       ['token'],
+  openai_compatible: ['apiKey', 'headers'],
 };
 ```
+
+For `headers`, the names are returned and each value is masked.
+
+**Secrets in a request** (`provider-secrets.ts`, all types): `PATCH` and `POST /test` with a `providerId` take a secret sent as `********`, or left out, from the stored config.
+
+- With another address than the stored one (`baseUrl`, `endpoint`, `account`, `host`) this is a 400: a stored secret is sent only to the address it was given for.
+- A mask with no stored value behind it is a 400, so the mask is never stored.
+- `apiKey: null` or `""` removes the key of an `openai_compatible` provider; `headers: {}` or `null` removes its headers. With another address, what is not wanted any more has to be removed this way.
 
 Create, get and update return masked configs; list, delete and test return no config. The decrypted config is only ever passed internally from `LlmProviderService` to `LlmService` for model instantiation.
 
@@ -331,6 +343,7 @@ Once a provider is created, its `type` cannot be changed. The `PATCH` endpoint v
 | `PATCH /api/llm/providers/:id` | `llm_providers:write` |
 | `DELETE /api/llm/providers/:id` | `llm_providers:delete` |
 | `POST /api/llm/providers/:id/test` | `llm_providers:write` |
+| `POST /api/llm/providers/test` | `llm_providers:write` |
 
 Note: `GET /api/llm/providers` (list) uses `llm_providers:read`, which all roles have. `GET /api/llm/providers/:id` (detail) uses `llm_providers:write` because it is intended for admin management UIs and returns the full masked config.
 
@@ -401,7 +414,7 @@ Create a new LLM provider, and with it its [model](#llmmodel-model). Several pro
 ```
 
 **Field Validation**:
-- `type`: one of `openai`, `anthropic`, `azure_openai`, `snowflake_cortex`, `databricks`
+- `type`: one of `openai`, `anthropic`, `azure_openai`, `snowflake_cortex`, `databricks`, `openai_compatible`
 - `name`: string, 1–100 characters
 - `enabled`: boolean, default `true`
 - `isDefault`: boolean, default `false`
@@ -499,14 +512,14 @@ Update an existing provider. The `type` field cannot be changed. Config is valid
 }
 ```
 
-If `config` is omitted, the existing encrypted config is preserved. If `config` is provided, it is validated against the full per-type schema and replaces the stored blob (it is not merged), so it must carry the API key or token. The edit form leaves a blank password field out of the submitted config: changing another config field without re-entering the key is therefore rejected with 400.
+If `config` is omitted, the existing encrypted config is preserved. If `config` is provided, it is validated against the full per-type schema and replaces the stored blob (it is not merged), except for secrets: one sent as `********` or left out is the stored one ([Config Masking](#config-masking-in-api-responses)).
 
 When `isDefault: true`, the update is wrapped in a transaction that clears `isDefault` on all other providers.
 
 **Response 200**: Same shape as POST response.
 
 **Error Responses**:
-- `400 Bad Request` — invalid config
+- `400 Bad Request` — invalid config, a masked secret with no stored value, or another address without the secrets
 - `404 Not Found` — provider ID does not exist
 - `409 Conflict`, `PROVIDER_NAME_TAKEN` — another provider has this name
 
@@ -578,10 +591,32 @@ When the connection fails:
 }
 ```
 
+For `openai_compatible` the result can hold `structuredOutputProposal`: when the configured way to ask for a structured reply fails, the other two are tried in the order `json_schema`, `tool`, `json_object`, within the same 45 seconds, and the first that works is proposed. `structuredOutput` stays `failed` and nothing is changed. When the provider has no model, `connection` reads its list of models and the other two checks are `skipped`.
+
 `success` and `message` are those of `connection` alone; `status` is `passed`, `failed` or `skipped`. A message is cut at 500 characters, after the provider's credentials (`SENSITIVE_FIELDS`), and a shortened key the provider quotes back, are replaced with `[hidden]`. The endpoint returns HTTP 201 regardless of test outcome.
 
 **Error Responses**:
 - `404 Not Found` — provider ID does not exist
+
+---
+
+### POST /api/llm/providers/test
+
+The same checks on settings that are not saved, for the form. Nothing is stored or cached.
+
+**Permission**: `llm_providers:write`
+
+**Request Body**: `{ type, config, model?, providerId? }`
+
+- `model`: the exact name to test. Without it: the one of `config`, else the default of the type. The effort and temperature are those of the Data Agent's settings for the type.
+- `openai_compatible` without `model`: only `GET <baseUrl>/models` is read, no model is called, and the other two checks are `skipped`. A pass says how many models the server offers.
+- `providerId`: the stored provider that is being edited, of the same type. It gives the secrets the request masks or leaves out, to its own address only.
+
+**Response 201**: as `POST /api/llm/providers/:id/test`.
+
+**Error Responses**:
+- `400 Bad Request` — invalid config, a masked secret with no stored value, another address without the secrets, or another type than the stored provider's
+- `404 Not Found` — `providerId` does not exist
 
 ---
 
@@ -645,6 +680,7 @@ Every chat client is called with the credential and the address of its own provi
 | Azure OpenAI | `apiKey` | `AZURE_OPENAI_API_KEY` | the configured `endpoint` |
 | Snowflake Cortex | `pat` | none | `{account}.snowflakecomputing.com` |
 | Databricks | `token` | none | the configured `host` |
+| OpenAI-compatible server | `apiKey` and `headers`, both optional | none | the configured `baseUrl` |
 
 - **`ChatOpenAI` takes the credential as `apiKey`.** It ignores `openAIApiKey` and then reads `OPENAI_API_KEY`. The embeddings client reads `openAIApiKey`.
 - **A missing, empty or blank credential is refused** before a client is built ("… not configured", "… not fully configured"). A saved provider never falls back to the environment, not even to the variable of its own type.
@@ -734,6 +770,27 @@ Rules:
 - **No default model**: Endpoint name is required and serves as the model identifier
 - **Model override**: an agent-level or per-phase `model` names another serving endpoint. No effort control is sent; `reasoningLevel` is ignored.
 
+### OpenAI-compatible server
+
+A model server in the administrator's own network (#1389), `apps/api/src/llm/own-server/`. Guide: [Models in your own network](../guides/PRIVATE-MODELS.md).
+
+- **Client**: `OwnServerChatModel`, a `ChatOpenAI` that uses Chat Completions only, never the Responses API. The library decides several things by the name of a model (the API, the role `developer`, the output limit, structured replies); here each follows the provider's settings.
+- **Structured replies** (`structuredOutput`): `json_schema` sends `response_format` with the schema, `tool` a forced function call, `json_object` only asks for JSON, so the schema is added to the prompt.
+- **Effort**: `reasoning_effort` is sent only with `sendsReasoningEffort`; otherwise traces record none.
+- **Output limit**: in the field `maxTokensField`.
+- **Model**: the config names none. The provider's default model is used, else its first enabled one.
+- **Tokens** of a text are estimated as characters ÷ 4: the library would download a word list from a public address.
+
+**What is contacted** (`request.ts`): the host of `baseUrl` and nothing else. The requests do not use the global `fetch`; no environment variable (`OPENAI_BASE_URL`, `HTTPS_PROXY` and the like) changes them, and only `accept` and `content-type` of the library's own headers are passed on. A redirect is an error.
+
+**Address safety** (`address.ts`). Private addresses are allowed: they are the purpose. Link-local ones are refused (`169.254.0.0/16`, `fe80::/10`, the IPv6 forms that carry such an IPv4 address, and `fd00:ec2::254`, a cloud credentials address). The check runs when the config is saved, in the name lookup of each connection and once more on the address about to be connected to, for chat calls and tests alike. So a name that resolves to another address the second time is refused too.
+
+**Errors** (`errors.ts`): the HTTP status and a sentence of our own. The body of a failed answer never reaches a message, a log or a trace, since it can quote the key or the prompt. Rate limits, server errors and lost connections are tried again; a refused key, address or certificate is not.
+
+**Certificates** are always checked. `NODE_EXTRA_CA_CERTS` adds a private authority.
+
+**Facts of a model** that no table knows: `contextWindowOf` and `withModelPrices` (`registered-model-facts.ts`) put a stated context window and stated prices before the tables.
+
 ### Tool-calling calls (#848)
 
 Newer OpenAI models refuse function tools together with a reasoning effort in Chat Completions (HTTP 400). `LlmService.getToolCallingModel(provider, config, phase, client)` builds the clients for a phase that binds function tools and returns `{ model, withoutReasoning }`. It has three callers today: the scope stage of Deep research (`research_scope`), the investigation loop of a sub-question (`research_investigate`, with `dataAgent.research.investigation.mode` `tools`) and the tool-calling check of the provider test. Structured output is not a function tool on these models, so structured calls keep the clients of `getPhaseModels`.
@@ -745,6 +802,7 @@ Newer OpenAI models refuse function tools together with a reasoning effort in Ch
 | Azure OpenAI, an effort is sent, API version `2025-03-01-preview` or later | Responses API at `${endpoint}/openai/responses?api-version=...`, the deployment as `model` | Chat Completions of the deployment with `reasoning_effort: none` |
 | Azure OpenAI, an earlier API version (the default `2024-02-01` too) | Chat Completions with the effort | Chat Completions of the deployment with `reasoning_effort: none` |
 | Anthropic, Snowflake Cortex, Databricks | as `getPhaseModels` | none |
+| OpenAI-compatible server | Chat Completions, with the effort only when `sendsReasoningEffort` is on | Then: the same without the effort |
 
 - The caller tries `withoutReasoning` once, when the first call fails with an error `isToolCallShapeError` (`apps/api/src/llm/tool-calling-errors.ts`) recognises. `none` is sent whatever the capability table says: leaving the effort out means the model's own default effort.
 - **Nothing is stored at the provider.** The Responses API stores responses unless told otherwise; Chat Completions does not. These calls send `store: false` and `include: ['reasoning.encrypted_content']`. The next turn sends back the encrypted reasoning, the function calls and their results, without item ids, so it also works for an organisation without storage. Use `invoke`: a streamed reply does not carry the encrypted reasoning.
@@ -763,7 +821,7 @@ The Data Agent passes a third argument to `getChatModel` / `getPhaseModels`, `Ch
 | OpenAI | `reasoning: { effort, summary: 'auto' }` (Responses API), only when an effort is sent | Summaries stream as reasoning content; the organisation may need to be verified to receive them |
 | Anthropic | `thinking.display: 'summarized'`, only where thinking is already on | Structured-output phases keep thinking off as before (a forced tool call does not take thinking). Summarized thinking is billed as the full thinking tokens, as without it |
 | Azure OpenAI | not requested | Summaries are offered only through the Responses API; the client uses the deployments chat path |
-| Snowflake Cortex, Databricks | not requested | No reasoning summary parameter |
+| Snowflake Cortex, Databricks, OpenAI-compatible server | not requested | No reasoning summary parameter |
 
 The summary is shown as `llm_thinking` activity (throttled, latest 280 characters) and stored on the trace row (`llm_traces.reasoning_summary`). It is never logged or audited and never in a share. Its cost and latency effect has not been measured, which is why the switch defaults to off.
 
@@ -778,6 +836,7 @@ The summary is shown as `llm_thinking` activity (throttled, latest 280 character
 | Anthropic | `max_tokens`. With a fixed thinking budget: at least the budget plus 4,000. Without a limit the client sends its own default, which is lower for several models. A call without a time limit of its own states the client's default of 10 minutes, because the client refuses a large non-streamed `max_tokens` otherwise |
 | Snowflake Cortex | `max_completion_tokens` (its Chat Completions API refuses `max_tokens`) |
 | Databricks | `max_tokens` |
+| OpenAI-compatible server | `maxTokensField`: `max_tokens` (default) or `max_completion_tokens` |
 
 - **Model maximums.** A provider refuses a request above the model's own maximum, so the limit is lowered to it for the models listed in `apps/api/src/llm/output-limit.ts` (for example 4,096 for `gpt-4-turbo`, 16,384 for `gpt-4o`, 8,192 for `claude-3-5-*`). A model that is not listed gets the setting: lower the setting when a provider refuses it.
 - **A cut reply** is recognised by `outputLimitReached(message)`: `finish_reason: "length"`, `stop_reason: "max_tokens"` or `incomplete_details.reason: "max_output_tokens"`. `ExplicitReasoningResponses` passes on the last event of a cut streamed Responses reply, which the library drops together with the token usage.
@@ -808,7 +867,7 @@ const TYPE_ALIASES: Record<string, ProviderType> = {
 |---|---|---|
 | `anthropic` | https://platform.claude.com/docs/en/about-claude/pricing ("Cache hits and refreshes" is the cached price) | Claude Fable and Mythos 5 / 5.1 / 5.2, Opus 5.5 / 5 / 4.8 / 4.7 / 4.6 / 4.5 / 4.1 / 4, Sonnet 5.5 / 5 / 4.6 / 4.5 / 4, Haiku 5.5 / 4.5 (dated snapshots such as `claude-sonnet-4-5-20250929` through `*` patterns) |
 | `openai` | https://developers.openai.com/api/docs/pricing (Standard tier) | GPT-6.x (Astra, Sol, Terra, Luna), GPT-5.6 (Sol, Terra, Luna), GPT-5.5 / 5.4 (and `-pro`, `-mini`, `-nano`), GPT-5.3 Codex, GPT-5.2 (and `-pro`), GPT-5.1, GPT-4.1 (and `-mini`), GPT-4o (and `-mini`) |
-| `azure_openai`, `snowflake_cortex`, `databricks` | none | Not listed: deployment and endpoint names are the customer's own, and prices depend on region, deployment type or credit contract. Add them with `benchmarks.prices`. |
+| `azure_openai`, `snowflake_cortex`, `databricks`, `openai_compatible` | none | Not listed: deployment and endpoint names are the customer's own, and prices depend on region, deployment type or credit contract. Add them with `benchmarks.prices`. |
 
 Long-context tiers are part of the table: Claude Haiku 5.5 charges its higher rates for every token of a request whose prompt is over 100,000 tokens, and OpenAI's newer models (GPT-6.x, GPT-5.6, GPT-5.5, GPT-5.4) over 272,000 input tokens.
 
@@ -845,7 +904,7 @@ The system setting `benchmarks.prices` is an array of overrides; `priceOverrideS
 
 | Field | Rule |
 |---|---|
-| `provider` | One of `openai`, `anthropic`, `azure_openai`, `snowflake_cortex`, `databricks` |
+| `provider` | One of `openai`, `anthropic`, `azure_openai`, `snowflake_cortex`, `databricks`, `openai_compatible` |
 | `model` | Exact name or `*` pattern, as in the table (1-200 characters) |
 | `inputPerMTok`, `outputPerMTok` | USD per million tokens, `>= 0` |
 | `cachedInputPerMTok` | Optional; absent bills cached tokens at the input price |
@@ -980,7 +1039,7 @@ CRUD management table of the LLM providers page. Responsibilities:
 **File**: `apps/web/src/components/admin/LlmProviderDialog.tsx`
 
 MUI `Dialog` for creating and editing providers. Responsibilities:
-- In **create mode**: type selector (all five types, already-configured types disabled), name field, dynamic config fields, enabled/default toggles.
+- In **create mode**: type selector (all six types, already-configured types disabled), name field, dynamic config fields, enabled/default toggles.
 - In **edit mode**: type selector is disabled (type cannot change), non-sensitive config fields pre-filled, password fields start empty with placeholder `(unchanged)`.
 - `PROVIDER_CONFIGS` map drives dynamic field rendering. Each field specifies `key`, `label`, `type` (`text` | `password` | `url`), `required`, `placeholder`, and `helperText`.
 - Password fields have a visibility toggle (eye icon) using `InputAdornment`.
@@ -996,6 +1055,7 @@ MUI `Dialog` for creating and editing providers. Responsibilities:
 | `azure_openai` | API Key (password, required), Endpoint URL (url, required), Deployment Name (text, required), API Version (text, optional), Display Model Name (text, optional) |
 | `snowflake_cortex` | Account Identifier (text, required), Personal Access Token (password, required), Default Model (text, optional) |
 | `databricks` | Workspace Host (text, required), Personal Access Token (password, required), Serving Endpoint (text, required) |
+| `openai_compatible` | Address (url, required), API Key (password, optional) |
 
 ### AgentConfigSettings
 
@@ -1031,7 +1091,7 @@ Both are cards in `apps/web/src/config/adminSections.ts`; saving settings needs 
 Relevant types from `apps/web/src/types/index.ts` (or equivalent):
 
 ```typescript
-type LLMProviderType = 'openai' | 'anthropic' | 'azure_openai' | 'snowflake_cortex' | 'databricks';
+type LLMProviderType = 'openai' | 'anthropic' | 'azure_openai' | 'snowflake_cortex' | 'databricks' | 'openai_compatible';
 
 interface LLMProviderInfo {
   id?: string;
@@ -1123,6 +1183,9 @@ Cache invalidation is synchronous and in-process. In a multi-instance deployment
 | `apps/api/src/llm/phase-request.ts` | What the request of one agent phase carries |
 | `apps/api/src/llm/environment-providers.ts` | The providers the environment variables set up |
 | `apps/api/src/llm/provider-test.ts` | The three checks of the provider test, their limits and the credential redaction |
+| `apps/api/src/llm/provider-secrets.ts` | Masking, and the stored secrets behind a masked or left-out one |
+| `apps/api/src/llm/own-server/` | OpenAI-compatible server: address check, requests, client, errors, config |
+| `apps/api/src/llm/registered-model-facts.ts` | Stated context window and prices of a model |
 | `apps/api/src/llm/llm-providers.controller.ts` | REST endpoints for CRUD + test |
 | `apps/api/src/llm/model-capabilities.ts`, `openai-chat-factory.ts` | OpenAI capability table and client |
 | `apps/api/src/llm/phase-defaults.ts`, `model-windows.ts` | Per-phase effort defaults; context windows |
@@ -1166,6 +1229,8 @@ Unit tests should cover:
   - `invalidateCache()`: clears the caches after each mutation
   - `testProvider()`: all checks pass; connection fails and the others are skipped; tools refused while `success` stays true; the pass without reasoning; the time limit; no credential returned or stored
 
+- OpenAI-compatible server: `own-server/*.spec.ts` (addresses, a name that resolves differently the second time, redirects, certificates, requests, retries), `provider-secrets.spec.ts`, `test/llm-own-server.integration.spec.ts` (the routes, and secrets in responses, logs and audit) and `data-agent/agent/__tests__/own-server-run.spec.ts` (a Data Agent answer). They run against a local stub server (`test/helpers/model-server.stub.ts`) and record every host contacted.
+
 - `pricing.ts` (`pricing.spec.ts`): known and unknown models, wildcard and exact precedence, overrides, cached tokens, long-context tier, effective-date selection, mixed known and unknown calls in `costOfAnswer`, override schema
 
 - `LlmService`:
@@ -1200,7 +1265,7 @@ Component tests (Vitest + React Testing Library + MSW) should cover:
   - Delete confirmation dialog appears before deletion
 
 - `LlmProviderDialog`:
-  - Create mode: type selector shows all five types, already-configured types are disabled
+  - Create mode: type selector shows all six types, already-configured types are disabled
   - Create mode: changing type clears config and updates default name
   - Create mode: required field validation fires on save
   - Edit mode: type selector is disabled; non-sensitive fields pre-filled; password fields start empty
@@ -1267,7 +1332,9 @@ AZURE_OPENAI_DEPLOYMENT=
 AZURE_OPENAI_API_VERSION=2024-02-01
 ```
 
-Snowflake Cortex and Databricks have no env var fallback. They require a DB-backed `llm_providers` record.
+Snowflake Cortex, Databricks and OpenAI-compatible servers have no env var fallback. They require a DB-backed `llm_providers` record.
+
+`NODE_EXTRA_CA_CERTS` (path inside the API container) adds a private certificate authority for an OpenAI-compatible server ([guide](../guides/PRIVATE-MODELS.md#private-certificates)).
 
 ### Migration
 

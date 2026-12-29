@@ -70,6 +70,8 @@ services:
       - POSTGRES_SSL=${POSTGRES_SSL:-false}
       # LLM Settings
       - LLM_DEFAULT_PROVIDER=${LLM_DEFAULT_PROVIDER}
+      # Certificates of a private authority, as a path inside the container (docs/guides/PRIVATE-MODELS.md)
+      - NODE_EXTRA_CA_CERTS=${NODE_EXTRA_CA_CERTS:-}
       - OPENAI_API_KEY=${OPENAI_API_KEY}
       - OPENAI_MODEL=${OPENAI_MODEL}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}

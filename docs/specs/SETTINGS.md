@@ -272,7 +272,7 @@ Stored shape: `systemSettingsSchema` in `apps/api/src/common/schemas/settings.sc
 | `agentConfigs.dataAgent.<provider>.reasoningLevel` | String (max 50) | unset | Reasoning effort, see below |
 | `agentConfigs.dataAgent.<provider>.phases` | Object | unset | Per-phase overrides, see below |
 
-`<provider>` is the provider type, such as `openai`, `anthropic`, `azure_openai` or `snowflake_cortex`; providers of one type share the entry. `agentConfigs.semanticModel.<provider>` takes the same four fields with its own phase names.
+`<provider>` is the provider type, such as `openai`, `anthropic`, `azure_openai`, `snowflake_cortex` or `openai_compatible`; providers of one type share the entry. `agentConfigs.semanticModel.<provider>` takes the same four fields with its own phase names.
 
 **What `agentConfigs.dataAgent.<provider>.model` does (#1388).** An answer that runs on a registered model, which is every answer of a deployment with an enabled model in the database, does not read it, nor the `model` of a phase: the registered model and its settings per step name the model. The entry still gives the effort and the temperature that a step of the model leaves out. The two `model` fields apply to a provider configured by environment variables, and, through the benchmark's settings snapshot, to a benchmark arm, whose own model replaces them. See [LLM-PROVIDERS.md](LLM-PROVIDERS.md#what-a-data-agent-answer-runs-on-1388).
 

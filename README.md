@@ -420,7 +420,7 @@ The web app works on phone and desktop. The CLI is in [tools/app](tools/app/READ
 - Docker and Docker Compose
 - An external PostgreSQL server (the compose files do not include one)
 - A sign-in method: Google or Microsoft OAuth credentials, or email and password (on automatically without a provider; otherwise switched on in Administration → Authentication; see [docs/guides/PASSWORD-SIGN-IN.md](docs/guides/PASSWORD-SIGN-IN.md))
-- An LLM provider: OpenAI, Anthropic, Azure OpenAI, Snowflake Cortex or Databricks ([docs/specs/LLM-PROVIDERS.md](docs/specs/LLM-PROVIDERS.md))
+- An LLM provider: OpenAI, Anthropic, Azure OpenAI, Snowflake Cortex, Databricks, or [a model server in your own network](docs/guides/PRIVATE-MODELS.md) ([docs/specs/LLM-PROVIDERS.md](docs/specs/LLM-PROVIDERS.md))
 
 ### Quick Start
 
@@ -515,7 +515,7 @@ cd apps/web && npm test
 - [Development](docs/DEVELOPMENT.md), [Architecture](docs/ARCHITECTURE.md), [API](docs/API.md), [Testing](docs/TESTING.md)
 - [Security architecture](docs/SECURITY-ARCHITECTURE.md), [Password sign-in](docs/guides/PASSWORD-SIGN-IN.md), [Device authorization](docs/DEVICE-AUTH.md), [Service access](docs/SERVICE-ACCESS.md)
 - [AI clients (MCP)](docs/MCP-CLIENTS.md), [Ontology experience](docs/ONTOLOGY-EXPERIENCE.md), [Business-first ontology](docs/guides/BUSINESS-FIRST-ONTOLOGY.md), [Reviewing a semantic model](docs/guides/SEMANTIC-MODEL-REVIEW.md), [Adding to a semantic model by hand](docs/guides/SEMANTIC-MODEL-AUTHORING.md), [Semantic models across several connections](docs/guides/SEMANTIC-MODELS-ACROSS-CONNECTIONS.md), [Ontology Doctor](docs/guides/ONTOLOGY-DOCTOR.md), [AI usage and daily token caps](docs/guides/AI-USAGE.md), [Change history](docs/guides/CHANGE-HISTORY.md), [Excel workbooks](docs/guides/EXCEL-WORKBOOKS.md)
-- [Snowflake key pair setup](docs/guides/SNOWFLAKE-KEY-PAIR-SETUP.md), [Databricks OAuth setup](docs/guides/DATABRICKS-OAUTH-M2M-SETUP.md)
+- [Snowflake key pair setup](docs/guides/SNOWFLAKE-KEY-PAIR-SETUP.md), [Databricks OAuth setup](docs/guides/DATABRICKS-OAUTH-M2M-SETUP.md), [Models in your own network](docs/guides/PRIVATE-MODELS.md)
 
 **Research** (records of why, not of current behaviour)
 

@@ -2294,6 +2294,7 @@ The LLM providers API allows administrators to configure and manage AI model pro
 - `azure_openai` - Azure OpenAI Service
 - `snowflake_cortex` - Snowflake Cortex (no env var fallback)
 - `databricks` - Databricks Model Serving (no env var fallback)
+- `openai_compatible` - Your own server in the OpenAI API format (no env var fallback; [guide](guides/PRIVATE-MODELS.md))
 
 #### GET /llm/providers
 
@@ -2398,6 +2399,22 @@ The LLM providers API allows administrators to configure and manage AI model pro
 }
 ```
 
+**Request Body (OpenAI-compatible server):**
+```json
+{
+  "name": "Own model server",
+  "type": "openai_compatible",
+  "enabled": true,
+  "isDefault": false,
+  "config": {
+    "baseUrl": "https://models.example.internal/v1",
+    "apiKey": "your-server-key",
+    "headers": { "X-Gateway-Key": "your-gateway-key" },
+    "structuredOutput": "json_schema"
+  }
+}
+```
+
 **Config Fields by Provider Type:**
 | Provider | Field | Required | Description |
 |----------|-------|----------|-------------|
@@ -2416,6 +2433,12 @@ The LLM providers API allows administrators to configure and manage AI model pro
 | `databricks` | `host` | Yes | Databricks workspace URL |
 | `databricks` | `token` | Yes | Databricks personal access token |
 | `databricks` | `endpoint` | Yes | Model serving endpoint name |
+| `openai_compatible` | `baseUrl` | Yes | `http` or `https` address without a user name, password, `?` or `#`; a slash at the end is removed; link-local addresses are refused |
+| `openai_compatible` | `apiKey` | No | Sent as `Authorization: Bearer` |
+| `openai_compatible` | `headers` | No | At most 10 names and values; the values are masked like a key |
+| `openai_compatible` | `structuredOutput` | No | `json_schema` (default), `tool` or `json_object` |
+| `openai_compatible` | `sendsReasoningEffort` | No | Whether `reasoning_effort` is sent (default `false`) |
+| `openai_compatible` | `maxTokensField` | No | `max_tokens` (default) or `max_completion_tokens` |
 
 **Response:** `201 Created` — Returns the created provider object (credentials masked).
 
@@ -2490,10 +2513,12 @@ The LLM providers API allows administrators to configure and manage AI model pro
 }
 ```
 
+**Secrets in `config`**, for every type: `config` replaces the stored one, but a secret sent as `********` or left out stays as it is. When the address (`baseUrl`, `endpoint`, `account`, `host`) changes, enter the secrets again, else the answer is 400. For `openai_compatible`, `apiKey: null` removes the key and `headers: {}` the headers.
+
 **Response:** `200 OK` — Returns the updated provider object (credentials masked). After a create, update or delete the server settles the default, so `isDefault` can differ from what was sent (`docs/specs/LLM-PROVIDERS.md`, "Default provider and default model").
 
 **Error Cases:**
-- 400 Bad Request - Invalid update payload
+- 400 Bad Request - Invalid update payload, a masked secret with no stored value, or another address without the secrets
 - 404 Not Found - Provider not found
 - 409 Conflict `PROVIDER_NAME_TAKEN` - Another provider has this name
 - 403 Forbidden - Insufficient permissions
@@ -2548,6 +2573,8 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 `success` and `message` are the result of `connection` alone. Each check has a `status` (`passed`, `failed` or `skipped`) and, except for a plain pass, a `message` of at most 500 characters that never holds a credential. `toolCalling` also passes when the model takes tools only without reasoning; its `message` then says so.
 
+For `openai_compatible`, `structuredOutputProposal` (`json_schema`, `tool` or `json_object`) is there when the configured way to ask for a structured reply failed and another one works. A provider of this type without a model has only its list of models read; the other two checks are `skipped`.
+
 **Side Effects:**
 - Updates `lastTestedAt` timestamp
 - Updates `lastTestResult` (true/false) and `lastTestMessage`, the result of the connection
@@ -2558,6 +2585,53 @@ The LLM providers API allows administrators to configure and manage AI model pro
 - 403 Forbidden - Insufficient permissions
 
 **Use Case:** Verify that a stored provider configuration works after creation or after updating credentials, and that its model can do what the agents need. While `toolCalling` fails, Deep research cannot explore the business concepts with that model.
+
+---
+
+#### POST /llm/providers/test
+
+**Requires:** `llm_providers:write` permission (Admin) - Run the same three checks on settings that are not saved. Nothing is stored. Answers **201**, whether the test succeeds or fails.
+
+**Request Body:**
+```json
+{
+  "type": "openai_compatible",
+  "config": { "baseUrl": "https://models.example.internal/v1", "apiKey": "********" },
+  "model": "my-model",
+  "providerId": "uuid"
+}
+```
+
+| Field | Required | Description |
+|-------|----------|-------------|
+| `type` | Yes | Provider type |
+| `config` | Yes | As in a new provider |
+| `model` | No | Exact name of the model to test. Without it: the one of `config`, else the default of the type. For `openai_compatible` without it, only the server's list of models is read (no model is called) and the other two checks are `skipped` |
+| `providerId` | No | The stored provider that is being edited. A secret sent as `********` or left out is then the stored one, as long as the address is the stored one |
+
+**Response:** `201`, as `POST /llm/providers/:id/test`:
+```json
+{
+  "data": {
+    "success": true,
+    "message": "Connection successful",
+    "checks": {
+      "connection": { "status": "passed" },
+      "structuredOutput": {
+        "status": "failed",
+        "message": "HTTP 400. The server did not accept the request. It works with \"tool\": choose that for structured replies."
+      },
+      "toolCalling": { "status": "passed" }
+    },
+    "structuredOutputProposal": "tool"
+  }
+}
+```
+
+**Error Cases:**
+- 400 Bad Request - Invalid config, a masked secret with no stored value, another address without the secrets, or another type than the stored provider's
+- 403 Forbidden - Insufficient permissions
+- 404 Not Found - No provider with this `providerId`
 
 ---
 
@@ -6527,7 +6601,7 @@ Tokens people used and their daily caps. Tokens only, never an amount of money. 
 - `POST /semantic-models/:id/elements/:elementId/suggestions`, `POST /semantic-models/:id/elements/draft`, `POST /semantic-models/:id/dataset-queries/draft`, `POST /semantic-models/:id/domains/suggest`
 - `POST /ontologies`, `POST /ontologies/:id/rebuild`, `POST /ontologies/:id/build/retry`, `PUT /ontologies/:id/semantic-model`, `POST /ontologies/:id/business/domains/suggest`
 - `POST /sample-data/install`, when it has something to embed
-- `POST /llm/providers/:id/test`
+- `POST /llm/providers/:id/test`, and `POST /llm/providers/test` when it calls a model
 - `POST /data-agent/chats/:chatId/messages/:messageId/stream` (the message ends `failed`)
 
 The MCP tool `ask_question` fails with `budget_exceeded` ([MCP.md](specs/MCP.md)).

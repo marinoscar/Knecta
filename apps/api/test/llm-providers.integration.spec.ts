@@ -426,7 +426,7 @@ describe('LLM Providers (Integration)', () => {
       await request(context.app.getHttpServer())
         .patch(`/api/llm/providers/${existing.id}`)
         .set(authHeader(admin.accessToken))
-        .send({ config: { model: 'gpt-4o' } }) // missing apiKey
+        .send({ config: { model: 5 } })
         .expect(400);
     });
   });

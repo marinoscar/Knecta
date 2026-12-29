@@ -78,6 +78,8 @@ export interface ProviderEdit {
  */
 export async function followProviderEdit(tx: Tx, edit: ProviderEdit, userId: string): Promise<void> {
   const type = edit.type as ProviderType;
+  // Its config names no model, so none of its models follows it
+  if (type === 'openai_compatible') return;
   const oldName = edit.before.config ? registeredModelName(type, edit.before.config) : null;
   const newName = edit.after.config ? registeredModelName(type, edit.after.config) : null;
   if (oldName === newName && edit.before.enabled === edit.after.enabled) return;
