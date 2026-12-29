@@ -1,6 +1,6 @@
 # Review a semantic model: synonyms, descriptions and context
 
-This guide is for the person who reviews a semantic model. It covers six things: AI suggestions for one dataset or field, synonyms for many fields at once, the model's generation context, relationships between connections, models over several connections (datasets, schema changes and importing), and **Accept all**.
+This guide is for the person who reviews a semantic model. It covers seven things: AI suggestions for one dataset or field, synonyms for many fields at once, the model's generation context, where an element comes from, relationships between connections, models over several connections (datasets, schema changes and importing), and **Accept all**.
 
 To add or edit a dataset, relationship or metric yourself, see [Add and edit a semantic model by hand](SEMANTIC-MODEL-AUTHORING.md).
 
@@ -139,6 +139,23 @@ The **Regenerate** dialog names the context the run will read, for example who s
 While a regeneration runs, the model's page shows the step and the percentage, with **See progress**.
 
 <img src="../ux/screenshots/web-semantic-model-regeneration-status-desktop-dark.png" alt="Semantic model page with the status of a running regeneration: percentage, bar, current step and See progress" width="100%">
+
+## Where an element comes from
+
+Open a dataset, a field, a relationship or a metric. **Where this comes from** lists what was behind it when the model was generated:
+
+| Line | What it means |
+|---|---|
+| Your notes, or a document with its pages | The AI was given this part of the context, and it names the table or column. It does not prove the AI followed it |
+| A view, a SQL file or past queries | SQL that people wrote uses the column, join or formula this way |
+| Declared in the database | A comment or a key of the database |
+| The data itself | Knecta read sample rows, or proved the column unique |
+
+Select a line with a page or passage to read the text. A line can say that the note or document is no longer in the context.
+
+Nothing is shown when nothing is known, for example for an element you added yourself. The lines are removed when you add an element again, when an import sends it back to review, or when you apply a regenerated version. They are never part of the exported model.
+
+A relationship shown as **Seen in existing SQL** was suggested because a view or a SQL file joins those columns. It was still checked against the data, like any other. Read its proof before you accept it.
 
 ## Relationships between connections
 
