@@ -542,6 +542,7 @@ Work runs inside the API process; there is no job queue or worker container.
 | Ontology deletion (resumed after a restart) | After the request returns | `ontologies/deletion/` |
 | Semantic model deletion (resumed after a restart) | After the request returns | `semantic-models/deletion/` |
 | Bulk synonym suggestions (interrupted, not resumed, after a restart); their rows are deleted hourly, 24 hours after they ended | After the request returns | `semantic-models/suggestions/` |
+| Reading an uploaded context file, in a forked process of its own (`common/documents/`); a read lost to a restart ends as unreadable; unsaved files and ended jobs are deleted hourly after 24 hours | After the request returns | `semantic-models/context/`, `common/jobs/` |
 | Excel export, check and import of workbooks (interrupted after a restart); their rows, files and reports are deleted hourly, 24 hours after they ended. Exports, checks and imports of a semantic model and of an ontology start one, as do the check and the creation of a new semantic model from a workbook (`docs/specs/EXCEL-WORKBOOKS.md` §7) | After the request returns | `excel-jobs/` |
 | Ontology Doctor check-ups (a background job with named steps; one without a sign of life for 2 minutes is ended by any process) | On request, on a schedule (every 15 minutes), after a rebuild or model change | `ontologies/doctor/`, `common/jobs/` |
 | Semantic model generation and regeneration runs | After the request returns; ended as `interrupted` after a restart | `semantic-models/runs/`, `common/jobs/` |
@@ -556,6 +557,10 @@ Work runs inside the API process; there is no job queue or worker container.
 | Change history retention | Daily | `change-history/retention/` |
 | Question usage retention, and rebuilds that ended 30 days ago | Daily | `data-agent/usage/` |
 
+#### Readers in a process of their own
+
+Files from a person are parsed outside the API process: data import files (`data-imports/`), Excel workbooks (`common/excel/`, `WorkbookProcess`) and context documents (`common/documents/`, `DocumentProcess`). The last two share the turns (`common/utils/process-turns.ts`): two at a time per API process, one per person.
+
 #### The job module
 
 `common/jobs/` holds what long-running work shares (#820, epic #812). It stores nothing: each process keeps its own table and its own step keys.
@@ -569,7 +574,7 @@ Work runs inside the API process; there is no job queue or worker container.
 | `job-runner.ts` | `JobRunner`: starts the work outside the request, cancels it, gives its rows back on shutdown |
 | `my-jobs.ts` | What a type gives as `mine` in its registration, so that `GET /api/jobs/mine` (`src/jobs/`, #830) lists a person's own jobs of it |
 
-In the table above, everything runs on it except Data Agent answers, answer benchmarks, and the cleanup, expiry and retention timers. Ontology builds and deletions, semantic model runs and deletions, data imports, synonym suggestions, question usage rebuilds, value index refreshes, Excel jobs, Ontology Doctor check-ups, the suite, pack and check operations of the benchmarks and the sample data install and removal all start through `JobRunner.start`. A Data Agent answer is still written inside its stream request; answers and import runs register through `live-rows.ts` (#819) for the sign of life, the sweep and the shutdown. Answer benchmarks have their own runner.
+In the table above, everything runs on it except Data Agent answers, answer benchmarks, and the cleanup, expiry and retention timers. Ontology builds and deletions, semantic model runs and deletions, data imports, synonym suggestions, question usage rebuilds, value index refreshes, context file reads, Excel jobs, Ontology Doctor check-ups, the suite, pack and check operations of the benchmarks and the sample data install and removal all start through `JobRunner.start`. A Data Agent answer is still written inside its stream request; answers and import runs register through `live-rows.ts` (#819) for the sign of life, the sweep and the shutdown. Answer benchmarks have their own runner.
 
 `test/architecture/background-jobs.spec.ts` lets background work start only through `JobRunner.start`. It lists the few small promises that are no job, each with its reason. It reads code without types, so it misses a promise that is neither awaited, marked `void` nor followed by `.then`, `.catch` or `.finally`.
 

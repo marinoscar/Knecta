@@ -2571,10 +2571,13 @@ Every stored model is validated against the vendored official Ossie 0.1.1 JSON S
 | GET | `/semantic-models`, `/semantic-models/:id` | `semantic_models:read` | Each model carries `sources` (see "Sources and runs" below); list filter `?connectionId=` matches any source. Each model carries `specVersion`, `specValid`, `specProblems` (`[{ pointer, message }]`) and `specValidatedAt`; all `null` before the first validation. `GET /semantic-models/:id` also returns `lastRun: { id, outcome, failedTables } \| null` and `failedTables: [{ table, reasonCode, message, runId }]` (outstanding failed tables of all completed runs, SMQ.16). Both carry `hasGenerationContext` (SMS.1), never the context text |
 | DELETE | `/semantic-models/:id` | `semantic_models:delete` | **202** with the model in `status: "deleting"` and its [`deletion`](#deleting-a-semantic-model-826); it is deleted in the background, with its runs and their traces. 404 unknown model. Nothing is deleted on 409 `SEMANTIC_MODEL_IN_USE` (an ontology of any status uses the model; `details.ontologies: [{ id, name }]`; delete those first), `RUN_IN_PROGRESS` (a run is pending or running; `details.runId`) or `SEMANTIC_MODEL_DELETING` |
 | POST | `/semantic-models/:id/deletion/continue` | `semantic_models:delete` | Go on with a stopped deletion, at its first step that is not done. No body. **202** as for `DELETE`. 404 unknown model, or one that is not being deleted; 409 `DELETION_RUNNING` |
-| GET | `/semantic-models/:id/context` | `semantic_models:read` | 200 `{ semanticModelId, context (joined text, or null), parts: [{ id, kind: text\|file, title, text, addedBy: { id, name } \| null, addedAt }], length, createdBy: { id, name } \| null, updatedBy: { id, name } \| null, updatedAt, modelVersion }`; 404 unknown model. `context` is what every AI step on the model reads: the parts separated by a blank line, a file preceded by `### File: <title>` |
-| PUT | `/semantic-models/:id/context` | `semantic_models:write` | Body `{ parts: [{ id?, kind: text\|file, title (≤ 500), text }] }` (the whole list, in order) or `{ context }` (one text part), not both; `[]` or `""` clears. No length limit (20 MB [transport limit](#generation-context-size)); text is stored as sent and a part with only white space is left out. A part sent with its `id` keeps `addedBy` and `addedAt`. `If-Match` model version required: 428 absent, 409 `MODEL_VERSION_STALE`; 400 invalid body or text that cannot be stored; 413 `PAYLOAD_TOO_LARGE`. 200 the GET shape plus `changed`; a change raises `modelVersion`, the same context changes nothing. Audited `semantic_model.context_updated` (`semanticModelId`, `source`, `parts`, `length`, `previousLength`, `cleared`, `modelVersion`); the text is never logged or audited. 504 `REQUEST_TIMED_OUT` after 50 seconds ([details](#requests-that-take-too-long)); 503 `BULK_TIMEOUT` when the write takes too long; nothing is changed after either |
+| GET | `/semantic-models/:id/context` | `semantic_models:read` | 200 `{ semanticModelId, context (joined text, or null), parts: [{ id, kind: text\|file\|sql, title, text, addedBy: { id, name } \| null, addedAt, fileName, mime, bytes, pages, pagesWithoutText, chars, words, readStatus: read\|partial\|unreadable \| null, readCode }], length, createdBy: { id, name } \| null, updatedBy: { id, name } \| null, updatedAt, modelVersion }`; 404 unknown model. `context` is what every AI step on the model reads: the parts separated by a blank line, a file or SQL part preceded by `### File: <title>`, parts without text left out. For typed text the file fields and `words` are null; for a file read in the browser only `words` is set. Files [uploaded and not saved](#context-files) are not listed |
+| PUT | `/semantic-models/:id/context` | `semantic_models:write` | Body `{ parts: [{ id?, kind?: text\|file\|sql, title? (≤ 500), text? }] }` (the whole list, in order) or `{ context }` (one text part), not both; `[]` or `""` clears. Without `id`, `kind` and `text` are required. `{ id }` without `text` keeps that stored part exactly as it is (other fields ignored), or saves a file you uploaded with `staged=true`; a stored part left out is deleted, an unsaved upload left out is not touched. A part sent with its `id` keeps `addedBy` and `addedAt`; other text for a file part drops its file facts. No length limit (20 MB [transport limit](#generation-context-size)); text is stored as sent and a part with only white space is left out (an unreadable file sent with blank text is kept). `If-Match` model version required: 428 absent, 409 `MODEL_VERSION_STALE`; 400 invalid body or text that cannot be stored; 404 unknown model or `CONTEXT_FILE_NOT_FOUND` (an entry without text names no part and no upload of yours); 409 `CONTEXT_FILE_READING`, `CONTEXT_FILE_LIMIT`, `SEMANTIC_MODEL_DELETING`; 413 `PAYLOAD_TOO_LARGE`. 200 the GET shape plus `changed`; a change raises `modelVersion`, the same context changes nothing. Audited `semantic_model.context_updated` (`semanticModelId`, `source`, `parts`, `length`, `previousLength`, `cleared`, `modelVersion`, `filesAdded` when uploads were saved); the text is never logged or audited. 504 `REQUEST_TIMED_OUT` after 50 seconds ([details](#requests-that-take-too-long)); 503 `BULK_TIMEOUT` when the write takes too long; nothing is changed after either |
+| POST | `/semantic-models/:id/context/files` | `semantic_models:write` | [Upload a context file](#context-files). Query `staged=true\|false` (default `false`); `multipart/form-data` field `file`. **202** `{ fileId, jobId, progress }`. 400, 404, 409 `CONTEXT_FILE_LIMIT`, `SEMANTIC_MODEL_DELETING`, 413 `PAYLOAD_TOO_LARGE`, 422 `UNSUPPORTED_TYPE`, 429 `RATE_LIMITED` |
+| GET | `/semantic-models/:id/context/files/:fileId` | `semantic_models:read` | [Status of a file](#context-files). 200; 404 `CONTEXT_FILE_NOT_FOUND` |
+| DELETE | `/semantic-models/:id/context/files/:fileId` | `semantic_models:write` | Remove it. **204**; 404 unknown model or `CONTEXT_FILE_NOT_FOUND`; 409 `SEMANTIC_MODEL_DELETING`; 503 `BULK_TIMEOUT`; 504 `REQUEST_TIMED_OUT` |
 | POST | `/semantic-models/context/measure` | `semantic_models:read` | Size of a context. Body `{ parts }` or `{ text }`, `provider?`, `tables?`, `columns?`. 200 `{ characters, tokensEstimate, estimateMethod: "characters_per_4", modelWindowTokens, share, fitsOneCall, perRunCalls, perRunTokensEstimate }`; the window fields are null when unknown, the per-run fields without `tables` and `columns`. Stores nothing, calls no model, not audited. 400, 413. See [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#measure) |
-| POST | `/semantic-models/runs` | `semantic_models:generate` and `connections:read` | Create **and start** a generation run, 201 with its `progress` (see "Sources and runs" below and [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#api-endpoints)). The context is at most one of `contextParts: [{ kind: text\|file, title, text }]`, `context` and `instructions` (older name); no length limit (20 MB transport limit). 400 invalid body, more than one of the three, or text that cannot be stored; 409 `SEMANTIC_MODEL_NAME_TAKEN` or `RUN_IN_PROGRESS` (`details.runId`); 413 `PAYLOAD_TOO_LARGE`. It becomes the context of the new model |
+| POST | `/semantic-models/runs` | `semantic_models:generate` and `connections:read` | Create **and start** a generation run, 201 with its `progress` (see "Sources and runs" below and [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#api-endpoints)). The context is at most one of `contextParts: [{ kind: text\|file\|sql, title, text }]`, `context` and `instructions` (older name); no length limit (20 MB transport limit). 400 invalid body, more than one of the three, or text that cannot be stored; 409 `SEMANTIC_MODEL_NAME_TAKEN` or `RUN_IN_PROGRESS` (`details.runId`); 413 `PAYLOAD_TOO_LARGE`. It becomes the context of the new model |
 | PATCH | `/semantic-models/:id` | `semantic_models:write` | A `model` body runs the structural checks first: 422 `{ message: "Semantic model validation failed", details: { fatalIssues, warnings } }`. Then it is normalized and validated: 422 `OSSIE_SCHEMA_INVALID` with `details: { specVersion, problems: [{ pointer, message }], truncated }`. Nothing is saved on either. With a `model`, 503 `BULK_TIMEOUT` when the write takes too long: nothing is changed. A success response adds `validation.normalization` and, only with a `model`, `ontologiesOutOfDate`: `[{ id, name, builtFromVersion }]`, the ontologies of the model whose graph does not match the stored document (told by the stored hash, not the version), by name; `[]` when there are none. It is absent when the list could not be read, which means unknown: the model is saved all the same. A new or changed query dataset in `model` is checked as in an import (422 `QUERY_NOT_READ_ONLY`, `QUERY_TABLE_NOT_FOUND`, `QUERY_TOO_LONG`, `PRIMARY_KEY_REQUIRED`, `QUERY_DATASETS_DISABLED`, also `SOURCE_REQUIRED`, `SOURCE_NOT_DISCOVERABLE`; `details { problems, truncated }`) |
 | POST | `/semantic-models/validate` | `semantic_models:write` | 200 `{ isValid, fatalIssues, fixedIssues, warnings, specVersion, specValid, problems, truncated, normalization }`; saves nothing |
 | GET | `/semantic-models/:id/yaml` | `semantic_models:read` | 200 `{ yaml, name, specVersion, specValid, problems }`; the YAML editor's read. Delegates to the export code (stored 0.1.1 shape) and is not refused when the document does not conform. Not audited |
@@ -2679,7 +2682,7 @@ Deprecated, kept for one release and derived from the steps: `progress.currentSt
 
 The name check is made here only, against existing models. There is no database constraint: renames and existing duplicates are not affected, and two runs at the same time can still end with one name.
 
-`GET /semantic-models/runs/:runId` also returns `contextParts` (`[{ kind: text|file, title, text }]`, or `null` when the run stored none). The creation answer and the run lists do not.
+`GET /semantic-models/runs/:runId` also returns `contextParts` (`[{ kind: text|file|sql, title, text }]`, or `null` when the run stored none). The creation answer and the run lists do not.
 
 `GET /semantic-models/runs` (`semantic_models:read`) lists the runs of every model, newest first. Query: `page` (default 1), `pageSize` (default 20, no maximum) and `status` (`pending`, `planning`, `executing`, `completed`, `failed`, `cancelled`); another value is 400. It answers `{ items, total, page, pageSize, totalPages, runs }`; `runs` is deprecated and holds the same list as `items`. Each run also has its `semanticModel` (`id`, `name`, or `null`). `GET /semantic-models/:id/runs` is not paged: `data` is the array of the runs.
 
@@ -3396,11 +3399,53 @@ A restore answers 200 `{ version, counts, impact }`, the same counts and impact.
 
 These are errors on a dry run too: 404 for an unknown model or `HISTORY_VERSION_NOT_FOUND`, 409 `MODEL_VERSION_STALE` or `SEMANTIC_MODEL_DELETING`, and 429. A write that takes too long is 503 `BULK_TIMEOUT` and changes nothing. Audited `semantic_model.restored`: `{ semanticModelId, fromVersion, modelVersion, counts }`.
 
+#### Context files
+
+A file added to a model's context is read by the API, in a process of its own, and **only its text is kept** (#1337). Behaviour: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#context-files).
+
+**`POST /semantic-models/:id/context/files`** (`semantic_models:write`; `multipart/form-data`, one field `file`).
+
+- `?staged=false` (default): when the file is read it joins the context, at the end, and the model version goes up (audited `semantic_model.context_file_added`: ids, kind, counts and codes, never the name or text). This also happens for a file that cannot be read: it is listed with its reason and adds no text.
+- `?staged=true`: it joins only when a `PUT .../context` names its `fileId` (the screen's Save). `DELETE` takes it back. Not saved, it is deleted after 24 hours.
+
+| Accepted | Limit |
+|---|---|
+| PDF (told by its content, whatever the name) | `semanticModel.context.files.maxPdfMb` (1-50 MB, default 50), `maxPages` (10-5000, default 1,000) |
+| `.md`, `.txt`, `.csv`, `.yaml`, `.yml`, `.json` (kind `file`), `.sql` (kind `sql`), told by the name; UTF-8, or UTF-16 with a byte order mark | 20 MB |
+
+**202** `{ fileId, jobId, progress }`. `progress` is the usual job view with the steps `read_file` (`done`/`total` pages for a PDF) and `save_text`; the job type is `context_file` ([`GET /jobs/mine`](#work-in-progress)).
+
+| Status | Code | When |
+|---|---|---|
+| 400 | | No multipart body, no file in the field `file`, the file did not arrive whole, or a bad `staged` |
+| 404 | | Unknown model |
+| 409 | `CONTEXT_FILE_LIMIT` | The model already has 50 files, your unsaved uploads included (`details.maxFiles`) |
+| 409 | `SEMANTIC_MODEL_DELETING` | The model is being deleted |
+| 413 | `PAYLOAD_TOO_LARGE` | Over the limit of its type (`details.maxMb`) |
+| 422 | `UNSUPPORTED_TYPE` | Not an accepted type, or a `.pdf` file that is no PDF |
+| 429 | `RATE_LIMITED` | Over 60 files per user per minute, per API process (`details.retryAfterSeconds`) |
+
+**`GET .../context/files/:fileId`** (`semantic_models:read`): `{ fileId, jobId (null once the job is deleted), staged, kind: file|sql, fileName, mime, bytes, pages, pagesRead, pagesWithoutText, chars, words, readStatus: read|partial|unreadable|null, readCode, progress (null 24 hours after the job ended) }`. `readStatus` is null while the file is read. 404 `CONTEXT_FILE_NOT_FOUND`: unknown, another person's unsaved file, or a part that is no uploaded file.
+
+| `readCode` | Meaning |
+|---|---|
+| `NO_TEXT` | No text in the file, for example a scanned PDF. Knecta does no OCR |
+| `ENCRYPTED` | The PDF is protected |
+| `TOO_LARGE` | Over 20,971,520 characters of text |
+| `TOO_MANY_PAGES` | Over `maxPages` |
+| `READ_TOO_SLOW` | Over 120 seconds |
+| `READER_STOPPED` | The reader ended without a result: out of memory, damaged file, or a stopped API |
+| `UNSUPPORTED_TYPE`, `NOT_TEXT` | A content that is not the type, for example a text file with a NUL byte or another encoding |
+
+`readStatus: partial` means some pages of a PDF hold no text (`pagesWithoutText`); the rest is used.
+
+**`DELETE .../context/files/:fileId`** (`semantic_models:write`): **204**. An unsaved file is deleted and a running read is cancelled. A file of the context is removed with one new model version (audited `semantic_model.context_file_removed`).
+
 #### Generation context size
 
 The generation context of a semantic model has no length limit and is never cut.
 
-**Transport limit.** `POST /semantic-models/runs`, `PUT /semantic-models/:id/context`, `POST /semantic-models/context/measure`, `POST /semantic-models/:id/runs`, `POST .../:id/elements/draft`, `POST .../:id/elements/:elementId/suggestions` and `POST .../:id/suggestions/synonyms` accept a body of up to 20 MB; other JSON routes keep 1 MB. A larger body is 413 `PAYLOAD_TOO_LARGE`. This limits the request, not the context.
+**Transport limit.** `POST /semantic-models/runs`, `PUT /semantic-models/:id/context`, `POST /semantic-models/context/measure`, `POST /semantic-models/:id/runs`, `POST .../:id/elements/draft`, `POST .../:id/elements/:elementId/suggestions` and `POST .../:id/suggestions/synonyms` accept a body of up to 20 MB; other JSON routes keep 1 MB. A larger body is 413 `PAYLOAD_TOO_LARGE`. This limits the request, not the context. The context file upload, `POST /semantic-models/:id/context/files`, accepts up to 52 MB (a 50 MB PDF and its multipart framing) and has its own [limits per type](#context-files).
 
 **Text that cannot be stored.** A context, instructions or part with a NUL character or half of a surrogate pair is 400 (not checked on the `text` field of `measure`).
 
@@ -6501,6 +6546,7 @@ The background jobs the caller started: those that run, and those that ended in 
 | `benchmark_generated` | Generation or removal of a suite's generated semantics | `benchmarks:read` | `benchmark_suite` |
 | `benchmark_public_pack` | Install or uninstall of a public pack | `benchmarks:read` | `benchmark_suite` |
 | `benchmark_checks` | Component checks of a suite | `benchmarks:read` | `benchmark_suite` |
+| `context_file` | Reading a file added to a model's [context](#context-files) | `semantic_models:read` | `semantic_model` |
 | `usage_rebuild` | Rebuild of the [question usage](#usage-rebuild-qu4) of an ontology | `data_agent:diagnostics` | `ontology` |
 | `sample_data` | Install or removal of the sample data | `system_settings:read` | `sample_data` |
 | `excel_export`, `excel_check`, `excel_import` | Excel workbook job; `href` carries `?excel=<jobId>` | `semantic_models:read` or `ontologies:read`, by subject | `semantic_model` or `ontology` |
@@ -6931,6 +6977,10 @@ The common codes; routes with their own codes list them in their sections.
 | `FILE_TYPE_NOT_ALLOWED` | 415 | A storage upload of an unknown or not allowed type |
 | `FILE_SIZE_MISMATCH` | 400 | A completed resumable upload does not have the declared size |
 | `CONTEXT_EXCEEDS_MODEL_WINDOW` | 422 | A semantic model's generation context does not fit the model |
+| `CONTEXT_FILE_NOT_FOUND` | 404 | No such [context file](#context-files), or another person's unsaved one |
+| `CONTEXT_FILE_LIMIT` | 409 | A model takes at most 50 context files |
+| `CONTEXT_FILE_READING` | 409 | `PUT .../context` names a file that is still being read |
+| `UNSUPPORTED_TYPE` | 422 | A file type Knecta does not read as context |
 | `REQUEST_TIMED_OUT` | 504 | The request waited more than 50 seconds for a data source or a model and was stopped; see [Requests that take too long](#requests-that-take-too-long) |
 | `CONFLICT` | 409 | Resource already exists or version mismatch (also a failed `If-Match` on settings) |
 | `BENCHMARK_RUNNING` | 409 | A benchmark on the suite is queued or running |
