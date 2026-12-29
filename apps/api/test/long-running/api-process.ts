@@ -290,6 +290,10 @@ process.on('message', async (message: { id: number; cmd: string; gate?: string }
       .get(name)
       ?.splice(0)
       .forEach((open) => open());
+  if (cmd === 'busy') {
+    const until = Date.now() + Number(name);
+    while (Date.now() < until);
+  }
   if (cmd === 'sweep') {
     // Twice, a moment apart: the first can find the round of the start-up still running
     const types = [...(runner as any).types.keys()] as string[];

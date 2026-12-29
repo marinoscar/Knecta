@@ -30,6 +30,7 @@ export interface Response {
   body: any;
   /** `body.data`, when the answer is wrapped in it. */
   data: any;
+  headers: http.IncomingHttpHeaders;
 }
 
 export class ApiProcess {
@@ -131,6 +132,23 @@ export class ApiProcess {
     this.seen.set(gate, this.held.get(gate)!);
   }
 
+  /** Tells the process to stop; its exit code and how long it took. */
+  stop(signal: 'SIGTERM' | 'SIGINT' = 'SIGTERM'): Promise<{ code: number | null; afterMs: number }> {
+    const started = Date.now();
+    const gone = new Promise<{ code: number | null; afterMs: number }>((resolve) =>
+      this.child.once('exit', (code) => resolve({ code, afterMs: Date.now() - started }))
+    );
+    this.child.kill(signal);
+    return gone;
+  }
+
+  /** Blocks the event loop of the process: it is alive and does nothing else. Resolves when it goes on. */
+  busy = (ms: number) => this.command('busy', String(ms));
+
+  get running(): boolean {
+    return !this.exited;
+  }
+
   /** The hard way: no signal handler runs, so nothing is released or ended. */
   async kill(): Promise<void> {
     if (this.exited) return;
@@ -182,7 +200,7 @@ export class ApiProcess {
             }
             const data =
               parsed && typeof parsed === 'object' && 'data' in parsed ? parsed.data : parsed;
-            resolve({ status: response.statusCode!, body: parsed, data });
+            resolve({ status: response.statusCode!, body: parsed, data, headers: response.headers });
           });
         }
       );
