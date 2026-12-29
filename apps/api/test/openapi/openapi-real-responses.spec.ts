@@ -1909,6 +1909,39 @@ describe('Real responses match the API reference', () => {
     });
   });
 
+  it('groups: list, get, create, update, members, delete and the search for people and groups (#1376)', async () => {
+    const params = { id: ID };
+    const group = prismaRow('UserGroup', { id: ID, name: 'Finance', description: 'Numbers' });
+    const person = { ...prismaRow('User', { id: OTHER }), userRoles: [{ role: { name: 'viewer' } }] };
+    db.$queryRaw.mockImplementation(async (strings: TemplateStringsArray) => {
+      const sql = strings.join('');
+      if (sql.includes('AS total')) return [{ total: 1 }];
+      if (sql.includes('row_number')) return [{ groupId: ID, id: OTHER, displayName: 'Lucía Herrera' }];
+      if (sql.includes('subjects')) return [{ kind: 'user', id: OTHER, name: 'Lucía Herrera', email: 'lucia@example.com', members: null }, { kind: 'group', id: ID, name: 'Finance', email: null, members: 1 }];
+      return [{ id: ID }];
+    });
+    db.$executeRaw.mockResolvedValue(1);
+    const row = { ...group, _count: { members: 1 } };
+    db.userGroup.findMany.mockResolvedValue([row]);
+    db.userGroup.findUnique.mockResolvedValue({ ...row, members: [{ user: person }] });
+    db.userGroup.findUniqueOrThrow.mockResolvedValue(group);
+    db.userGroup.create.mockResolvedValue(group);
+    db.userGroup.delete.mockResolvedValue(group);
+    db.userGroupMember.findMany.mockResolvedValue([]);
+    db.userGroupMember.count.mockResolvedValue(1);
+    db.accessGrant.groupBy.mockResolvedValue([{ groupId: ID, _count: { _all: 2 } }]);
+    db.user.findMany.mockResolvedValue([{ id: OTHER }]);
+
+    await matches('get', '/api/groups', 200);
+    await matches('get', '/api/groups/{id}', 200, { params });
+    await matches('post', '/api/groups', 201, { body: { name: 'Finance' } });
+    await matches('patch', '/api/groups/{id}', 200, { params, body: { name: 'Sales' } });
+    await matches('put', '/api/groups/{id}/members', 200, { params, body: { memberIds: [OTHER] } });
+    await matches('put', '/api/groups/{id}/members', 422, { params, body: { memberIds: [ID] } });
+    await matches('delete', '/api/groups/{id}', 204, { params });
+    await matches('get', '/api/access/subjects', 200, { query: '?q=fi' });
+  });
+
   describe('errors', () => {
     it('no credential', () => matches('get', '/api/connections', 401, { credential: {} }));
     it('a body that does not validate', () => matches('post', '/api/connections', 400, { body: {} }));

@@ -979,6 +979,100 @@ Unknown user: 404. Contributor and Viewer: 403. Audit (`actorUserId` = the admin
 
 ---
 
+### Groups
+
+Groups of people, to share items with. Made and filled by administrators: reads need `users:read`, writes `users:write`, so a Contributor or a Viewer gets 403 on every `/groups` route. Creating a group, changing its members and deleting it also need the signed-in user's **web session** (a personal access token gets 403 `WEB_SESSION_REQUIRED`); reading and `PATCH` accept a token. Groups cannot hold groups. Sharing itself is not built yet (see [Access control](specs/ACCESS-CONTROL.md)). The search for people and groups is [`GET /access/subjects`](#get-accesssubjects).
+
+A **group row** (the list, and the answer of `POST`, `PATCH` and `PUT .../members`):
+
+```json
+{
+  "id": "uuid",
+  "name": "Finance",
+  "description": "Month-end reporting",
+  "memberCount": 12,
+  "grantCount": 3,
+  "members": [{ "id": "uuid", "displayName": "Ana Torres" }]
+}
+```
+
+- `members` holds the first 5 by name, `memberCount` counts all. For a person without a name `displayName` is the email.
+- `grantCount` is the number of items shared with the group.
+
+Unknown keys in a body answer 400 `BAD_REQUEST`, as every other body that does not fit.
+
+#### GET /groups
+List groups by name, without regard to letter case. Requires `users:read`.
+
+**Query Parameters:**
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `q` | string | - | Text in the group name, without regard to letter case (at most 200 characters; empty is the same as none; redacted in request logs) |
+| `page` | number | 1 | Page number |
+| `pageSize` | number | 25 | Items per page (max 100) |
+
+**Response:** `{ data: { items: [<group row>], total, page, pageSize, totalPages } }`
+
+#### GET /groups/:id
+One group with all its members, by name. Requires `users:read`.
+
+**Response:** `{ data: { id, name, description, memberCount, grantCount, members: [{ id, displayName, email, role, isActive }] } }`. `role` is the person's role with the most rights, or `null` without one. A disabled person stays a member, with `isActive: false`.
+
+**Error Cases:** 404 `GROUP_NOT_FOUND`
+
+#### POST /groups
+Create a group. Requires `users:write` and a web session. Answers 201 with the group row.
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `name` | string | Yes | 1 to 80 characters after trimming; unique without regard to letter case |
+| `description` | string or null | No | At most 300 characters; empty or `null` is none |
+| `memberIds` | UUID[] | No | At most 500 entries; a repeated id counts once. Disabled people can be members |
+
+**Error Cases:** 400 invalid body; 409 `GROUP_NAME_TAKEN`; 422 `USERS_NOT_FOUND` (`details.userIds`; nothing is created)
+
+#### PATCH /groups/:id
+Change the name or description: `{ name?, description? }`, with the rules of `POST`. A field left out is not changed; `description: null` (or an empty text) removes it. A change that changes nothing writes nothing. Requires `users:write`.
+
+**Error Cases:** 400; 404 `GROUP_NOT_FOUND`; 409 `GROUP_NAME_TAKEN`
+
+#### PUT /groups/:id/members
+Replace the whole member list: `{ memberIds }` (required, at most 500 entries). Who is not in it is removed, and `[]` empties the group. The same list writes nothing. Requires `users:write` and a web session. Answers the group row.
+
+**Error Cases:** 400; 404 `GROUP_NOT_FOUND`; 422 `USERS_NOT_FOUND` (`details.userIds`; nothing is changed)
+
+#### DELETE /groups/:id
+Delete a group (204). Its memberships and grants go with it; the people stay. Requires `users:write` and a web session.
+
+**Error Cases:** 404 `GROUP_NOT_FOUND`
+
+**Audit** (`targetType` `group`, `targetId` the group, in the same transaction as the change; a request that changes nothing records nothing): `group.created` (`memberIds`), `group.updated` (`changed`: the names of the changed fields, never their values), `group.members_changed` (`added`, `removed`: ids), `group.deleted` (`name`, `memberCount`, `grantCount`).
+
+#### GET /access/subjects
+Search the active people and the groups an item can be shared with. Needs **one of** `connections:write`, `semantic_models:write` and `ontologies:write` (403 otherwise, so a Viewer cannot list people). A personal access token is accepted.
+
+**Query Parameters:**
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `q` | string | required | 2 to 200 characters. Part of the name of a person or a group, or of a person's email, without regard to letter case. Redacted in request logs |
+| `limit` | number | 20 | 1 to 20 |
+
+**Response:**
+```json
+{
+  "data": [
+    { "kind": "group", "id": "uuid", "name": "Finance", "detail": 12 },
+    { "kind": "user", "id": "uuid", "name": "Ana Torres", "detail": "ana@example.com" }
+  ]
+}
+```
+
+`detail` is the email (a string) of a user and the member count (a number) of a group. `name` is the email for a person without a name. Names that start with the text come first, then the others, each by name. Disabled users and pending invitations are left out.
+
+**Error Cases:** 400 invalid query; 403; 429 `RATE_LIMITED` over 60 searches per user per minute (`details.retryAfterSeconds`)
+
+---
+
 ### Allowlist
 
 **All allowlist endpoints require Admin role (`allowlist:read` or `allowlist:write` permissions)**
@@ -6971,6 +7065,9 @@ The common codes; routes with their own codes list them in their sections.
 | `NO_OTHER_SIGN_IN_METHOD` | 409 | Password sign-in cannot be turned off: no single sign-on provider |
 | `WOULD_LOCK_OUT_SUPER_ADMIN` | 409 | Password sign-in cannot be turned off: the super administrator has no single sign-on identity |
 | `USE_SIGN_IN_METHOD_ROUTE` | 400 | A system-settings write tried to change `auth.password.enabled` |
+| `GROUP_NOT_FOUND` | 404 | No group with this id |
+| `GROUP_NAME_TAKEN` | 409 | Another group has the name, without regard to letter case |
+| `USERS_NOT_FOUND` | 422 | A member list of a group names users that do not exist; `details.userIds` |
 | `INVALID_ROLE` | 400 | Unknown role in `POST /users` or `POST /users/invitations` |
 | `USER_EXISTS` | 409 | A user (or invitation) with this email exists |
 | `NO_PASSWORD` | 409 | Unlock or require-password-change on a user without a password |
@@ -6987,7 +7084,7 @@ The common codes; routes with their own codes list them in their sections.
 | `DOMAIN_DESCRIPTION_TOO_LONG` | 422 | A domain description is over 1,000 characters |
 | `DOMAIN_UNCHANGED` | 400 | `domains/rename` with the same name twice |
 | `LLM_NOT_CONFIGURED` | 409 | `domains/suggest` needs a model call and no LLM provider is configured |
-| `RATE_LIMITED` | 429 | More than 10 domain suggestions, 20 dataset query tests (`from-query`, and a replace that changes a dataset's query, count as tests) or 20 dataset query drafts a minute by one user; `details.retryAfterSeconds` |
+| `RATE_LIMITED` | 429 | More than 10 domain suggestions, 20 dataset query tests (`from-query`, and a replace that changes a dataset's query, count as tests) or 20 dataset query drafts a minute by one user, or more than 60 searches of `GET /access/subjects`; `details.retryAfterSeconds` |
 | `DOCTOR_DISABLED` | 403 | `ontologyDoctor.enabled` is off in the system settings |
 | `ONTOLOGY_BUILDING` | 409 | The ontology is being built (check-up start, ontology delete) |
 | `ONTOLOGY_DELETING` | 409 | The ontology is being deleted: a second delete, or a write, build or check-up of it (see [A `deleting` ontology](#a-deleting-ontology)) |
@@ -7019,7 +7116,7 @@ A route that waits for a data source or a model has 50 seconds. After that it an
 
 > **Note:** There is no global rate limiter in the application; only the routes below (and those whose sections state a limit) are limited. Consider adding `@nestjs/throttler` or Nginx rate limiting before production deployment.
 
-Routes limited in the API process today include `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour), `GET /api/benchmarks/:id/export` (20 per user per minute) the two owner diagnostics downloads (20 per user per minute, shared), the administrator diagnostics export and the two Answers downloads (10 per user per minute, one shared count), the administrator single-answer download (20 per user per minute), the Answers list and summary (120 per user per minute each) and one answer on the Answers routes (20 per user per minute); these answer 429 with `Retry-After`. The catalog and the [change history](#change-history-ch5) routes (120 per user per minute, a comparison 60, a restore of one element 30, of a whole model or layer 10), the Ontology Doctor export (20), business search (60) and several semantic model AI, test, check, drift and catalog routes are limited too; see their sections. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
+Routes limited in the API process today include `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour), `GET /api/benchmarks/:id/export` (20 per user per minute) the two owner diagnostics downloads (20 per user per minute, shared), the administrator diagnostics export and the two Answers downloads (10 per user per minute, one shared count), the administrator single-answer download (20 per user per minute), the Answers list and summary (120 per user per minute each) and one answer on the Answers routes (20 per user per minute); these answer 429 with `Retry-After`. The catalog and the [change history](#change-history-ch5) routes (120 per user per minute, a comparison 60, a restore of one element 30, of a whole model or layer 10), the Ontology Doctor export (20), business search (60), the search for people and groups (`GET /api/access/subjects`, 60 per user per minute) and several semantic model AI, test, check, drift and catalog routes are limited too; see their sections. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
 
 **Recommended limits:**
 
