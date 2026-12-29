@@ -322,7 +322,8 @@ export class LlmProviderService {
     }
 
     const type = existing.type as ProviderType;
-    const config = await this.withOwnServerModel(existing, this.decryptConfig(existing.encryptedConfig));
+    // A model that is off still tells whether the server works: a provider is tested before its models are switched on
+    const config = await this.withOwnServerModel(existing, this.decryptConfig(existing.encryptedConfig), true);
     const result = await runProviderChecks(buildModels(type, config), credentialRedactor(type, config));
 
     await commitWithinBudget(() =>
@@ -554,13 +555,14 @@ export class LlmProviderService {
   /**
    * The config of an `openai_compatible` provider names no model: it gets the
    * default model of the provider, else its first enabled one, as `model`.
-   * Never stored or returned.
+   * Never stored or returned. A test also takes one that is off (`alsoOff`),
+   * when none is on.
    */
-  private async withOwnServerModel(record: { id: string; type: string }, config: Record<string, unknown>): Promise<Record<string, unknown>> {
+  private async withOwnServerModel(record: { id: string; type: string }, config: Record<string, unknown>, alsoOff = false): Promise<Record<string, unknown>> {
     if (record.type !== 'openai_compatible') return config;
     const [first] = await this.prisma.llmModel.findMany({
-      where: { providerId: record.id, enabled: true },
-      orderBy: [{ isDefault: 'desc' }, ...MODEL_ORDER],
+      where: { providerId: record.id, ...(alsoOff ? {} : { enabled: true }) },
+      orderBy: [{ isDefault: 'desc' }, { enabled: 'desc' }, ...MODEL_ORDER],
       take: 1,
       select: { model: true },
     });
