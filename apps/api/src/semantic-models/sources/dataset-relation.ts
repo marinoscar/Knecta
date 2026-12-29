@@ -12,7 +12,7 @@
  *
  * Nothing here holds or returns the query text but the SQL to run.
  */
-import type { SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
+import type { SqlDialect } from '../../common/sql/sql-analysis';
 import { checkDatasetQuery, datasetCteSql, datasetRelationRef, DatasetRelationError } from './dataset-query';
 import { QUERY_DATASET_NOT_SUPPORTED_YET, parseDatasetSource, sourceOfDataset, type SourceRef } from './dataset-source';
 

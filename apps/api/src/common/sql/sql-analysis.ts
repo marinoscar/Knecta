@@ -1,6 +1,6 @@
-import { isQueryDataset, sourceNames } from '../../../semantic-models/sources/dataset-source';
-import { readRelationTokens, type RelationToken, type TokenReading } from '../../../semantic-models/sources/relation-tokens';
-import { LexicalDisagreementError, statementTokens, type StatementToken } from '../../../semantic-models/sources/statement-tokens';
+import { isQueryDataset, sourceNames } from '../../semantic-models/sources/dataset-source';
+import { readRelationTokens, type RelationToken, type TokenReading } from '../../semantic-models/sources/relation-tokens';
+import { LexicalDisagreementError, statementTokens, type StatementToken } from '../../semantic-models/sources/statement-tokens';
 import { Parser } from 'node-sql-parser';
 
 /**
@@ -324,10 +324,10 @@ function grammarRelations(root: any): Array<{ name: string | null; qualified: bo
 }
 
 /** The FROM items inside brackets that are no subquery (`FROM (a JOIN b ON …)`, `FROM (a)`); null for another item. */
-const bracketedItems = (item: any): any[] | null => (item?.expr?.type === 'tables' && Array.isArray(item.expr.expr) ? item.expr.expr : null);
+export const bracketedItems = (item: any): any[] | null => (item?.expr?.type === 'tables' && Array.isArray(item.expr.expr) ? item.expr.expr : null);
 
 /** What the grammar makes of `SELECT … UNION (SELECT …)`: a FROM item that is the other query, and no join. */
-const isSetOperand = (item: any): boolean => typeof item?.join === 'string' && /^(union|intersect|except|minus)\b/i.test(item.join);
+export const isSetOperand = (item: any): boolean => typeof item?.join === 'string' && /^(union|intersect|except|minus)\b/i.test(item.join);
 
 /**
  * Analyse one SQL statement. Returns `{ parsed: false, reason }` for one that
@@ -446,7 +446,7 @@ export function subqueryAst(n: any): any | null {
   return null;
 }
 
-const LITERAL_TYPES = new Set([
+export const LITERAL_TYPES: ReadonlySet<string> = new Set([
   'number', 'bool', 'boolean', 'null', 'string', 'single_quote_string', 'double_quote_string',
   'natural_string', 'hex_string', 'full_hex_string', 'bit_string', 'regex_string',
   'date', 'time', 'timestamp', 'datetime',

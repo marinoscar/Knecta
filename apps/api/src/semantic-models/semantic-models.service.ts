@@ -63,6 +63,7 @@ import {
   sourcesOfSelection,
   StoredRun,
 } from './sources/run-selection';
+import { runEvidenceDeletes } from './evidence/evidence-rows';
 import { commitWithinBudget } from '../common/request-budget';
 import { totalPagesOf } from '../common/utils/paging';
 
@@ -885,6 +886,8 @@ export class SemanticModelsService {
     if (!['failed', 'cancelled'].includes(run.status)) {
       throw new BadRequestException('Only failed or cancelled runs can be deleted');
     }
+    // The evidence of a run that made no model would stay with no owner
+    await Promise.all(runEvidenceDeletes(this.prisma, { id: runId }));
     await this.prisma.semanticModelRun.delete({ where: { id: runId } });
 
     // Create audit event

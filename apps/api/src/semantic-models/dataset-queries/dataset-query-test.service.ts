@@ -13,7 +13,7 @@ import { supportsDiscovery } from '../../connections/drivers';
 import type { QueryColumn, QueryResult, WarehouseSession } from '../../connections/drivers/driver.interface';
 import { classifyThrownDryRunError, classifyWarehouseError, type WarehouseFailure } from '../../connections/drivers/warehouse-error';
 import { sourceNotDiscoverable } from '../../connections/source-discoverable';
-import type { SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
+import type { SqlDialect } from '../../common/sql/sql-analysis';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
 import { compileDenyPatterns } from '../../ontologies/value-index/deny-patterns';

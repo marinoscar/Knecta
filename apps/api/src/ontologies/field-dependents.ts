@@ -9,7 +9,7 @@
  * Verified-query SQL is read here and never returned.
  */
 import type { PrismaService } from '../prisma/prisma.service';
-import { sqlDialectOf } from '../data-agent/agent/sql/sql-analysis';
+import { sqlDialectOf } from '../common/sql/sql-analysis';
 import type { OSISemanticModel } from '../semantic-models/agent/osi/types';
 import { extractElements, type DocElement } from '../semantic-models/elements/element-document';
 import { mentions } from '../semantic-models/elements/field-remap';

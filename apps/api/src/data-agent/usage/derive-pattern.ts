@@ -1,5 +1,5 @@
 import { normalizeSql } from '../../ontologies/verified-queries/verified-query-match';
-import { datasetsIn, sqlDialectOf, tableKey, type DatasetTableRef, type SqlDialect } from '../agent/sql/sql-analysis';
+import { datasetsIn, sqlDialectOf, tableKey, type DatasetTableRef, type SqlDialect } from '../../common/sql/sql-analysis';
 import { columnPlaces, datasetOfKey } from './column-places';
 import { formulaUses, hasExtraCalculation, type Source } from './extra-calculation';
 import { readGrouping, type Grain, type GroupKey, type StatementGrouping } from './read-grouping';

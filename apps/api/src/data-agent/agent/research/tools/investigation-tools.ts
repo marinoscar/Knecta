@@ -11,7 +11,7 @@ import { statementGuardOf } from '../../../../semantic-models/sources/dataset-st
 import { questionTerms } from '../../../../ontologies/grounding/lexical';
 import type { QueryResult } from '../../../../connections/drivers';
 import type { GuardSettings } from '../../../../common/schemas/settings.schema';
-import { sqlDialectOf } from '../../sql/sql-analysis';
+import { sqlDialectOf } from '../../../../common/sql/sql-analysis';
 import type { CannotAnswerArtifact, EmptyResultProbeInfo, PeriodCoverage } from '../../types';
 import { GENERIC_WORDS } from '../../utils/concept-coverage';
 import type { QueryExecutionRecord, RunValidatedQueryOptions } from '../../utils/validated-query';

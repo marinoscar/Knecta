@@ -33,7 +33,7 @@ import { DuckDBSession, mapDuckDBType } from '../../connections/drivers/duckdb.u
 import { validateReadOnly } from '../../connections/drivers/read-only-sql';
 import { classifyThrownDryRunError, classifyWarehouseError } from '../../connections/drivers/warehouse-error';
 import { dryRunErrorKind } from '../agent/metrics/dry-run-error-kind';
-import type { SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
+import type { SqlDialect } from '../../common/sql/sql-analysis';
 import { analyzeDatasetQuery, datasetRelationSql, prefixedCrossSourcePlan, type CrossSourceInput, type CrossSourcePlan, type DatasetQueryRead } from './dataset-query';
 import { DatasetQueryNotSupportedError, DatasetQueryRefusedError, datasetQueryDialect, type DatasetRelation } from './dataset-relation';
 import { formatDatasetSource, parseDatasetSource, setSourceKey, type SourceRef } from './dataset-source';

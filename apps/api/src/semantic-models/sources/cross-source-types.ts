@@ -21,7 +21,7 @@
  */
 import { RawSqlCell, type TypedTable } from '../../connections/drivers/duckdb-tables';
 import { inferColumnType } from '../../data-agent/agent/combine/locked-combine';
-import type { SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
+import type { SqlDialect } from '../../common/sql/sql-analysis';
 
 /** What the catalog says about a column, as far as its type goes. */
 export interface CatalogColumnType {

@@ -42,7 +42,7 @@ import {
   isReadOnlyViolation,
   type SqlTokenSpan,
 } from '../../connections/drivers/read-only-sql';
-import { ident, parseSelect, subqueryAst, type SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
+import { ident, parseSelect, subqueryAst, type SqlDialect } from '../../common/sql/sql-analysis';
 import { namesInExpression, type DenyMatcher } from '../../ontologies/value-index/deny-patterns';
 import { datasetTable, formatDatasetSource, parseDatasetSource, sourceCovering, type SourceRef } from './dataset-source';
 import { readRelationTokens, type TokenReading } from './relation-tokens';
