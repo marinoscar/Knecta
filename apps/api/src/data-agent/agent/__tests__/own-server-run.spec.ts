@@ -113,14 +113,15 @@ async function run(route: 'simple' | 'analytical', structuredOutput: string) {
     const name = asksFor(asked);
     return name ? structuredReply(asked, name === 'route_question' ? routed(route) : (REPLIES[name] ?? null)) : { text: 'The North leads revenue.' };
   });
-  // The present path: a stored provider with its encrypted config and one registered model
+  // A stored provider with its encrypted config and one registered model, the default (#1388)
   const config = { baseUrl: stub.baseUrl, apiKey: KEY, headers: { 'X-Team': HEADER }, structuredOutput };
-  const row = { id: 'p1', type: 'openai_compatible', name: 'Own server', enabled: true, isDefault: true, encryptedConfig: encrypt(JSON.stringify(config), getEncryptionKey()) };
+  const row = { id: '7d0c3c0e-3f0f-4f0b-9d53-0a3f5f1b7c21', type: 'openai_compatible', name: 'Own server', enabled: true, isDefault: true, encryptedConfig: encrypt(JSON.stringify(config), getEncryptionKey()) };
+  const registered = { id: 'm1', model: 'local-model', name: 'Local model', steps: null, provider: { id: row.id, type: row.type, name: row.name } };
   const environment: any = { get: (key: string) => (key === 'llm.openai.apiKey' ? 'sk-env-public-key' : undefined) };
   const providers = new LlmProviderService(
     {
       llmProvider: { findMany: async () => [row], findFirst: async () => row, findUnique: async () => row },
-      llmModel: { findMany: async () => [{ model: 'local-model' }] },
+      llmModel: { findMany: async () => [{ model: 'local-model' }], findFirst: async () => registered },
     } as any,
     environment,
   );
@@ -170,7 +171,7 @@ async function run(route: 'simple' | 'analytical', structuredOutput: string) {
   const connections = recordConnections();
   const restore = useEnvironment(PUBLIC_ENVIRONMENT);
   try {
-    await service.executeAgent('chat-1', 'msg-1', 'Revenue by region', 'user-1', (e) => void events.push(e), 'openai_compatible', undefined, false, {});
+    await service.executeAgent('chat-1', 'msg-1', 'Revenue by region', 'user-1', (e) => void events.push(e), await service.resolveAnswerModel(null, {}), false, {});
   } finally {
     restore();
     connections.stop();
@@ -197,6 +198,7 @@ describe.each(['json_schema', 'tool', 'json_object'])('an answer with structured
     expect(events.find((e) => e.type === 'message_complete')).toBeDefined();
     expect(stored).toHaveLength(1);
     expect(stored[0]).toMatchObject({ status: 'complete', content: expect.stringContaining('The North leads revenue.') });
+    expect(stored[0].metadata.answerModel).toEqual({ id: 'm1', name: 'Local model', provider: 'Own server' });
     expect(stored[0].metadata.cannotAnswer ?? null).toBeNull();
 
     expect(hosts).toEqual([`127.0.0.1:${stub.port}`]);
