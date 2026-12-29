@@ -1,7 +1,7 @@
 import type { VerificationCheck } from '../types';
 import type { FanOutClass } from '../utils/fan-out';
 import { isFillError } from '../sql/step-values';
-import type { SqlDialect } from '../sql/sql-analysis';
+import type { SqlDialect } from '../../../common/sql/sql-analysis';
 import { findSubtotalRows } from './subtotal-rows';
 
 /**

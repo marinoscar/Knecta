@@ -22,8 +22,8 @@ import { buildMetricSql } from '../../../benchmarks/generated/semantic-model-sco
 
 /** While true, the SQL analysis reports the first table of a statement only. */
 let mockMissedTables = false;
-jest.mock('../../../data-agent/agent/sql/sql-analysis', () => {
-  const actual = jest.requireActual('../../../data-agent/agent/sql/sql-analysis');
+jest.mock('../../../common/sql/sql-analysis', () => {
+  const actual = jest.requireActual('../../../common/sql/sql-analysis');
   return {
     ...actual,
     analyzeSql: (sql: string, dialect: string) => {

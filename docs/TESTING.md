@@ -1764,6 +1764,13 @@ SEMANTIC_CHECKS_IT_DATABASE=sce_checks POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=543
 
 CI runs them in the job **Dataset Query Integration** (`dataset-query-integration`), on pull requests to `main` or labelled `full-ci`.
 
+Two of the specs cover evidence from SQL ([spec section 5](specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md#5-evidence-from-sql)):
+
+| Spec | What it checks |
+|---|---|
+| `evidence-claims.spec.ts` | The exact claims of 45 fixed statements in three dialects (`evidence-claims/*.json`). Code only: it needs no database and also runs without the variable |
+| `evidence-store.pg.integration.spec.ts` | Storing, merging and deleting claims and reads. It creates, migrates and drops a database of its own on the server of the `AUTH_E2E_PG_*` variables (default `postgres`/`postgres` on 127.0.0.1:5432); the user needs `CREATEDB` |
+
 To add a check:
 
 1. Write one spec file in the folder, named `*.pg.integration.spec.ts`. `hard-schema.harness.ts` gives the opt-in `describeIfDb` and the loaded schema (`openHardSchema`, with a schema name of its own).
@@ -1788,11 +1795,30 @@ POSTGRES_HOST=127.0.0.1 POSTGRES_PASSWORD=postgres POSTGRES_DB=knecta_scale \
 | `--schemas N` | Schemas per database (default 10) |
 | `--tables N` | Tables per schema (default 20) |
 | `--workers N` | Sessions that build and remove the catalog (default 4) |
-| `--max-seconds N` | Longest the complete search may take (default 900) |
+| `--max-seconds N` | Longest a search may take before it is given up (default 900) |
 | `--keep` | Leave the catalog in the database; a later run of the same size uses it |
 | `--yes-throwaway-database` | Required. Without it the script does nothing |
 
-The one check today: the search with no time limit finds every matching table. No time target is judged yet.
+It times the first page of a search for "invoice" from an empty cache, the same page again, page 100, and a search of one schema.
+
+The checks, both on that first page (#1342):
+
+| Check | Target |
+|---|---|
+| Time | Under 3 s on 200 databases × 50 schemas × 20 tables |
+| Count | The total is every matching table, and no connection is left unread |
+
+Figures for "invoice" over 200,000 tables, on a local PostgreSQL 16 shared with other work, the service call without HTTP:
+
+| Search | Before (SCE.2) | After (SCE.8) |
+|---|---|---|
+| First page, empty cache | 8.15 s, 1,244 of 20,000 found, timeout | 0.20 s, 20,000 of 20,000 |
+| The same page again | 8.10 s | under 0.01 s |
+| Page 100 | not measured | 0.68 s |
+| Every match | 82.54 s, with no time limit | counted by the first page |
+| One schema | 0.04 s | 0.10 s |
+
+The one-schema search asks the database and no longer reads a listing of the schema.
 
 Exit codes: 0 every check met, 1 a check missed, 2 not run or not cleaned up, 130 interrupted.
 

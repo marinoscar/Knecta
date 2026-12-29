@@ -11,7 +11,7 @@
  * With one source nothing is read: every statement runs on it.
  */
 import { UnprocessableEntityException } from '@nestjs/common';
-import { analyzeSql, ident, parseSelect, sqlDialectOf, type SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
+import { analyzeSql, ident, parseSelect, sqlDialectOf, type SqlDialect } from '../../common/sql/sql-analysis';
 import { definitionOf } from '../../semantic-models/elements/element-document';
 import { datasetTable, parseDatasetSource } from '../../semantic-models/sources/dataset-source';
 import type { RunSource } from '../../semantic-models/sources/run-sources';

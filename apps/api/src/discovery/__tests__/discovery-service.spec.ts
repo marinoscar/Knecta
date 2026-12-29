@@ -680,4 +680,95 @@ describe('DiscoveryService', () => {
       await expect(service.validateQuery('conn-1', 'SELECT 1')).resolves.toMatchObject({ data: { ok: true } });
     });
   });
+
+  describe('the catalog lane (#1342)', () => {
+    let opened: Array<{ databaseName?: string | null }>;
+    let sessions: Array<{ alive: boolean; closed: boolean }>;
+    let pool: WarehouseConnectionPool;
+    let catalog: DiscoveryService;
+    let lanes: jest.SpyInstance;
+
+    beforeEach(() => {
+      opened = [];
+      sessions = [];
+      pool = new WarehouseConnectionPool();
+      lanes = jest.spyOn(pool, 'withSession');
+      Object.assign(mockDriver, {
+        catalogReach: 'database',
+        openSession: jest.fn(async (params: { databaseName?: string | null }) => {
+          const session = { alive: true, closed: false };
+          opened.push(params);
+          sessions.push(session);
+          return {
+            query: jest.fn(),
+            validate: jest.fn(),
+            isAlive: async () => session.alive,
+            close: async () => void (session.closed = true),
+          };
+        }),
+      });
+      mockDriver.listSchemas.mockResolvedValue([]);
+      mockDriver.listTables.mockResolvedValue([]);
+      catalog = new DiscoveryService(mockPrisma as unknown as PrismaService, pool);
+    });
+
+    afterEach(() => pool.onModuleDestroy());
+
+    const lost = () => Object.assign(new Error('Connection terminated unexpectedly'), { code: 'ECONNRESET' });
+
+    it('reads the listings of a database on one session of its own lane, one session per database', async () => {
+      await catalog.listSchemas('conn-1', 'sales');
+      await catalog.listSchemas('conn-1', 'sales');
+      await catalog.listTables('conn-1', 'sales', 'public');
+      await catalog.listSchemas('conn-1', 'stock');
+
+      expect(opened.map((p) => p.databaseName)).toEqual(['sales', 'stock']);
+      expect(mockDriver.listSchemas.mock.calls[0][2]).toBeDefined();
+      for (const [target] of lanes.mock.calls) {
+        expect(target.lane).toMatchObject({ name: 'catalog', maxSessions: 4, idleMs: 60_000, session: { statementTimeoutMs: 30_000 } });
+      }
+    });
+
+    it('opens the session on the saved database where one session reads every database', async () => {
+      Object.assign(mockDriver, { catalogReach: 'account' });
+
+      await catalog.listSchemas('conn-1', 'sales');
+      await catalog.listSchemas('conn-1', 'stock');
+
+      expect(opened.map((p) => p.databaseName)).toEqual(['default_db']);
+      expect(mockDriver.listSchemas.mock.calls.map(([, database]) => database)).toEqual(['sales', 'stock']);
+    });
+
+    it('replaces a session that lost its connection, once', async () => {
+      await catalog.listSchemas('conn-1', 'sales');
+      mockDriver.listSchemas.mockImplementationOnce(async () => {
+        sessions[0].alive = false;
+        throw lost();
+      });
+
+      await expect(catalog.listSchemas('conn-1', 'sales')).resolves.toEqual({ data: [] });
+
+      expect(sessions).toHaveLength(2);
+      expect(sessions[0].closed).toBe(true);
+    });
+
+    it('gives up when the new session loses its connection too', async () => {
+      mockDriver.listSchemas.mockImplementation(async () => {
+        sessions.forEach((s) => (s.alive = false));
+        throw lost();
+      });
+
+      await expect(catalog.listSchemas('conn-1', 'sales')).rejects.toThrow('terminated');
+
+      expect(mockDriver.listSchemas).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not run a refused statement again', async () => {
+      mockDriver.listSchemas.mockRejectedValue(Object.assign(new Error('permission denied'), { code: '42501' }));
+
+      await expect(catalog.listSchemas('conn-1', 'sales')).rejects.toThrow('permission denied');
+
+      expect(mockDriver.listSchemas).toHaveBeenCalledTimes(1);
+    });
+  });
 });

@@ -14,6 +14,12 @@ export const TABLE_NAMES = Object.freeze([
   'warehouses', 'stock_levels', 'employees', 'departments', 'accounts', 'contracts', 'tickets', 'campaigns', 'leads', 'budgets',
 ]);
 
+/** Most time the first page of a search may take on the generated catalog (#1342). */
+export const FIRST_PAGE_TARGET_MS = 3_000;
+
+/** A page well down the results, timed beside the first: it takes several statements. */
+export const FAR_PAGE = 100;
+
 /** Most tables created by one statement: each takes locks until its transaction ends. */
 export const TABLES_PER_STATEMENT = 50;
 
@@ -22,7 +28,7 @@ export const USAGE = `Usage: node scripts/semantic-context-scale-check.mjs --yes
   --schemas N              schemas per database (default 10)
   --tables N               tables per schema (default 20)
   --workers N              sessions that build and remove the catalog (default 4)
-  --max-seconds N          longest the complete search may take (default 900)
+  --max-seconds N          longest a search may take before it is given up (default 900)
   --keep                   leave the catalog in the database; a later run of the same size uses it
   --yes-throwaway-database required: POSTGRES_DB is written to and may be thrown away
 
@@ -91,13 +97,16 @@ export function expectedMatches({ databases, schemas, tables }, term = SEARCH_TE
 }
 
 /**
- * The checks that are judged. Today one: a search that was given time must find
- * every match. SCE.8 adds the time of the first page (under 3 s).
+ * The checks that are judged, both on the first request of an empty cache: it
+ * counts every matching table, and it answers within the target.
  */
 export function judge(result) {
-  const complete = result.searches.find((s) => s.key === 'complete');
-  const met = Boolean(complete) && complete.partial === null && complete.found === complete.expected;
-  return met ? [] : ['the complete search did not find every matching table'];
+  const first = result.searches.find((s) => s.key === 'first');
+  if (!first) return ['the first page was not measured'];
+  const misses = [];
+  if (first.partial !== null || first.found !== first.expected) misses.push('the first page did not count every matching table');
+  if (first.ms >= FIRST_PAGE_TARGET_MS) misses.push(`the first page took ${seconds(first.ms)}, not under ${seconds(FIRST_PAGE_TARGET_MS)}`);
+  return misses;
 }
 
 const seconds = (ms) => `${(ms / 1000).toFixed(2)} s`;
@@ -115,13 +124,12 @@ export function formatReport(result) {
   const text = [
     `Catalog: ${number(databases)} databases x ${number(schemas)} schemas x ${number(tables)} tables = ${number(databases * schemas * tables)} tables` +
       ` (${result.build.reused ? 'already there' : `built in ${seconds(result.build.ms)}`})`,
-    `Search for "${SEARCH_TERM}" over one connection, with today's catalog service:`,
+    `Search for "${SEARCH_TERM}" over one connection, through the catalog service:`,
     line(rows[0]),
     `|${widths.map((w) => '-'.repeat(w + 2)).join('|')}|`,
     ...rows.slice(1).map(line),
-    // One listing per schema and one of the schemas; what was dropped is read again
-    `Listings kept in memory after the complete search: ${number(result.listingsKept)} (the catalog has ${number(databases * schemas)} schemas)`,
-    'No time target is judged yet (SCE.8 sets one for the first page).',
+    `Answers kept in memory after these searches: ${number(result.listingsKept)} (the catalog has ${number(databases * schemas)} schemas)`,
+    `Target: the first page in under ${seconds(FIRST_PAGE_TARGET_MS)}.`,
     misses.length === 0 ? 'Checks: all met.' : `Checks missed: ${misses.join('; ')}`,
   ].join('\n');
   return { text, misses };

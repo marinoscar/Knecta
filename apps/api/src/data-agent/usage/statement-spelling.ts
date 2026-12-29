@@ -1,6 +1,6 @@
 import { Parser } from 'node-sql-parser';
 import { STANDARD_RULES, tokenizeSql } from '../../connections/drivers/read-only-sql';
-import { ident, isColumnRef, isSelect, subqueryAst } from '../agent/sql/sql-analysis';
+import { ident, isColumnRef, isSelect, subqueryAst } from '../../common/sql/sql-analysis';
 import { aliasRefs, isWordIn } from './read-grouping';
 import { fromItems, isWritten, nodesOf } from './sql-nodes';
 

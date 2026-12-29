@@ -47,20 +47,23 @@ test('expected matches follow the table names', () => {
   assert.equal(expectedMatches({ databases: 1, schemas: 1, tables: 3 }), 0);
 });
 
-const result = (complete) => ({
+const result = (first) => ({
   size: { databases: 2, schemas: 3, tables: 20 },
   build: { ms: 1500, reused: false },
   searches: [
-    { key: 'first', label: 'first page', ms: 8000, found: 4, expected: 12, partial: 'timeout' },
-    { key: 'complete', label: 'complete', ms: 9000, found: 12, expected: 12, partial: null, ...complete },
+    { key: 'first', label: 'first page', ms: 900, found: 12, expected: 12, partial: null, ...first },
+    { key: 'far', label: 'page 100', ms: 9000, found: 12, expected: 12, partial: null },
   ],
   listingsKept: 6,
 });
 
-test('only the complete search is judged', () => {
+test('the first page is judged: its count and its time', () => {
   assert.deepEqual(judge(result()), []);
   assert.equal(judge(result({ found: 11 })).length, 1);
   assert.equal(judge(result({ partial: 'timeout' })).length, 1);
+  assert.match(judge(result({ ms: 3000 }))[0], /took 3\.00 s, not under 3\.00 s/);
+  assert.equal(judge(result({ ms: 4000, partial: 'timeout' })).length, 2);
+  assert.equal(judge({ searches: [] }).length, 1);
   assert.match(formatReport(result()).text, /2 databases x 3 schemas x 20 tables = 120 tables \(built in 1\.50 s\)/);
   assert.match(formatReport(result({ found: 0 })).text, /Checks missed/);
 });

@@ -6,7 +6,7 @@
  *
  * These functions only read; `filtersOnlyWhatIsKnown` decides.
  */
-import { ident } from '../sql/sql-analysis';
+import { ident } from '../../../common/sql/sql-analysis';
 import { ARITHMETIC, basisOf, children, functionName, isNode, type Node, NOW, outputOf, type Relations, walkStatement } from './statement-nodes';
 
 /** A calculation: the columns it uses, and the numbers it adds or takes away. */

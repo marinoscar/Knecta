@@ -1,4 +1,4 @@
-import type { DatasetTableRef } from '../agent/sql/sql-analysis';
+import type { DatasetTableRef } from '../../common/sql/sql-analysis';
 import type { DiagnosticMode, DiagnosticOutcome } from '../diagnostics/outcome';
 import type { ElementKind, ElementRole, EvidenceSource, MISSING_ROLE, MissingKind, PatternStatus, PeriodKind, UsageGap } from './usage-codes';
 

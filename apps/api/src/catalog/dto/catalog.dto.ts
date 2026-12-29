@@ -22,6 +22,11 @@ const refresh = z
   .default('false')
   .transform((v) => v === 'true');
 
+const paging = {
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(CATALOG_MAX_PAGE_SIZE).default(CATALOG_PAGE_SIZE),
+};
+
 /** The parameter repeated: one value arrives as a string, several as an array. Repeats of one id count once. */
 const connectionIds = z.preprocess(
   (v) => (v === undefined ? [] : [...new Set((Array.isArray(v) ? v : [v]).map((x) => (typeof x === 'string' ? x.toLowerCase() : x)))]),
@@ -35,7 +40,7 @@ const filterFields = {
   connectionIds,
   database: optionalName,
   schema: optionalName,
-  /** Text in the table name, without letter case. */
+  /** Text in the name of the table, its schema or its database, without letter case. */
   q: searchText,
   type: z.enum(CATALOG_TABLE_TYPES).optional(),
 };
@@ -48,15 +53,14 @@ export const catalogConnectionsQuerySchema = z.object({
   kind: z.enum(['warehouse', 'files']).optional(),
 });
 
-export const catalogTreeQuerySchema = z.object({ database: optionalName, refresh });
+export const catalogTreeQuerySchema = z.object({ database: optionalName, q: searchText, ...paging, refresh });
 
 export const catalogTablesQuerySchema = z
   .object({
     ...filterFields,
     /** `name` ascending; `rows` descending, unknown last, then by name. */
     sort: z.enum(['name', 'rows']).default('name'),
-    page: z.coerce.number().int().min(1).default(1),
-    pageSize: z.coerce.number().int().min(1).max(CATALOG_MAX_PAGE_SIZE).default(CATALOG_PAGE_SIZE),
+    ...paging,
     refresh,
   })
   .refine(isBounded, UNBOUNDED);

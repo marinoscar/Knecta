@@ -2,7 +2,7 @@ import { Logger } from '@nestjs/common';
 import { errorKind } from '../../../common/utils/error-kind';
 import type { DataAgentStateType } from '../state';
 import { databaseTypeOfStep } from '../utils/step-engine';
-import { sqlDialectOf } from '../sql/sql-analysis';
+import { sqlDialectOf } from '../../../common/sql/sql-analysis';
 import { conditionsOf, filtersOnlyWhatIsKnown, measuresOf, namedExpressions, namesOf, shownFields } from './left-out-filter';
 import {
   askedText,

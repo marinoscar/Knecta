@@ -11,7 +11,17 @@
  * `ontologies` share them without a module cycle.
  */
 import { ServiceUnavailableException } from '@nestjs/common';
-import type { ColumnInfo, DatabaseInfo, SchemaInfo, TableAccess, TableColumn, TableInfo } from '../../connections/drivers/driver.interface';
+import type {
+  ColumnInfo,
+  DatabaseInfo,
+  SchemaInfo,
+  SchemaTableCounts,
+  TableAccess,
+  TableColumn,
+  TableInfo,
+  TableSearch,
+  TableSearchResult,
+} from '../../connections/drivers/driver.interface';
 import { definitionOf } from '../elements/element-document';
 import { datasetTable, tableKey } from '../sources/dataset-source';
 import type { CatalogRead, LiveColumn } from '../regeneration/schema-drift';
@@ -33,6 +43,10 @@ export type CatalogReadReason = 'permission_denied' | 'discovery_failed';
 export interface CatalogBrowser extends CatalogDiscovery {
   listDatabases(connectionId: string): Promise<{ data: DatabaseInfo[] }>;
   listSchemas(connectionId: string, database: string): Promise<{ data: SchemaInfo[] }>;
+  /** Only for an engine that searches its own catalog (`tableSearchReach`). */
+  searchTables?(connectionId: string, search: TableSearch): Promise<{ data: TableSearchResult }>;
+  /** Null: the engine counts nothing at once, and the tables are listed schema by schema. */
+  countTables?(connectionId: string, database: string): Promise<{ data: SchemaTableCounts | null }>;
 }
 
 /** The discovery calls the listing of a model needs (`DiscoveryService`). */

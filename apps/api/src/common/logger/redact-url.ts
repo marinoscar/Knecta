@@ -17,6 +17,8 @@ const SENSITIVE_QUERY_PARAMS: ReadonlyArray<{ path: RegExp; params: readonly str
   { path: /\/data-agent\/chats\/?$/, params: ['search'] },
   // #640: the text typed to find a connection or a table.
   { path: /\/catalog\/(?:connections|tables)\/?$/, params: ['q'] },
+  // #1342: the text typed to find a database or a schema.
+  { path: /\/catalog\/connections\/[^/]+\/tree\/?$/, params: ['q'] },
   // #877: what Google or Microsoft sends back: the authorization code, the state and its error text.
   {
     path: /\/auth\/(?:google|microsoft)\/callback\/?$/,

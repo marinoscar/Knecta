@@ -46,6 +46,43 @@ export interface TableInfo {
   comment?: string;
 }
 
+/** A search for tables that the engine runs on its own catalog (#1342). */
+export interface TableSearch {
+  /**
+   * Text the table, schema or database name contains, without letter case;
+   * `%` and `_` are plain characters. A name the search is limited to already
+   * (`database`, `schema`, the one database of a PostgreSQL session) is not
+   * searched: every table in it would match. Absent: every table.
+   */
+  q?: string;
+  /** In the letter case of the catalog. Absent only where one search reaches the whole account (`catalogReach`). */
+  database?: string;
+  /** This one, or the one equal to it without letter case when there is none. */
+  schema?: string;
+  /** Absent: tables and views. */
+  types?: readonly TableInfo['type'][];
+  /** How many tables the caller needs. A driver that reads all matches at once answers more of them. */
+  limit: number;
+  /** `next` of the answer before this one. */
+  after?: string;
+}
+
+export interface TableSearchResult {
+  /** By name without letter case, then by name, database and schema. */
+  items: TableInfo[];
+  /** Where to go on; null when there is nothing more to read. */
+  next: string | null;
+  /** All tables the search matches, when the statement counted them. */
+  total?: number;
+  /** The engine stopped before the last match: the tables that are missing cannot be told. */
+  truncated?: 'too_many_matches';
+}
+
+/** The number of tables and views per schema that has one, or why the engine could not count them. */
+export type SchemaTableCounts =
+  | { schemas: { schema: string; tables: number }[]; reason?: undefined }
+  | { schemas: null; reason: 'no_warehouse' };
+
 export interface ColumnInfo {
   name: string;
   dataType: string;
@@ -146,6 +183,12 @@ export interface SessionOptions {
    * driver's default for agent SQL (30 s; 120 s in DuckDB).
    */
   statementTimeoutMs?: number;
+  /**
+   * The work is on the server as a whole (listing its databases): with no
+   * database set, another one the login may open does as well. Never for agent
+   * SQL, which must not run on a database nobody chose.
+   */
+  serverWide?: boolean;
 }
 
 /** Limits of one statement of a session (#847). */
@@ -201,11 +244,23 @@ export interface TableAccess {
 }
 
 export interface DiscoveryDriver extends DatabaseDriver {
-  listDatabases(params: ConnectionParams): Promise<DatabaseInfo[]>;
-  listSchemas(params: ConnectionParams, database: string): Promise<SchemaInfo[]>;
-  listTables(params: ConnectionParams, database: string, schema: string): Promise<TableInfo[]>;
-  listColumns(params: ConnectionParams, database: string, schema: string, table: string): Promise<ColumnInfo[]>;
-  listForeignKeys(params: ConnectionParams, database: string, schema: string): Promise<ForeignKeyInfo[]>;
+  /**
+   * What one session of the connection pool can list (#1342): the whole
+   * `account`, or one `database`. A driver that has it runs the catalog
+   * statements of its `list…` methods, `searchTables` and `countTables` on the
+   * session given as their last argument, and opens one only when there is
+   * none. Absent (data lakes): each listing opens its own session.
+   */
+  readonly catalogReach?: 'account' | 'database';
+  listDatabases(params: ConnectionParams, session?: WarehouseSession): Promise<DatabaseInfo[]>;
+  listSchemas(params: ConnectionParams, database: string, session?: WarehouseSession): Promise<SchemaInfo[]>;
+  listTables(params: ConnectionParams, database: string, schema: string, session?: WarehouseSession): Promise<TableInfo[]>;
+  listColumns(params: ConnectionParams, database: string, schema: string, table: string, session?: WarehouseSession): Promise<ColumnInfo[]>;
+  listForeignKeys(params: ConnectionParams, database: string, schema: string, session?: WarehouseSession): Promise<ForeignKeyInfo[]>;
+  /** Finds tables with the engine's own catalog (#1342). Absent: the caller lists schema by schema. */
+  searchTables?(params: ConnectionParams, search: TableSearch, session?: WarehouseSession): Promise<TableSearchResult>;
+  /** Counts the tables and views of every schema of a database at once (#1342). */
+  countTables?(params: ConnectionParams, database: string, session?: WarehouseSession): Promise<SchemaTableCounts>;
   getSampleData(params: ConnectionParams, database: string, schema: string, table: string, limit?: number): Promise<SampleDataResult>;
   getColumnStats(params: ConnectionParams, database: string, schema: string, table: string, column: string): Promise<ColumnStatsResult>;
   getColumnValueOverlap(
@@ -244,7 +299,13 @@ export interface DiscoveryDriver extends DatabaseDriver {
    * nothing about its columns, and the caller asks `listColumns`. Implemented
    * only by an engine whose catalog answers for many tables at once.
    */
-  listColumnsOfTables?(params: ConnectionParams, database: string, schema: string, tables: readonly string[]): Promise<TableColumn[]>;
+  listColumnsOfTables?(
+    params: ConnectionParams,
+    database: string,
+    schema: string,
+    tables: readonly string[],
+    session?: WarehouseSession,
+  ): Promise<TableColumn[]>;
   /**
    * Whether the login may change any of the tables (insert, update, delete or
    * truncate), for the "read-only login" layer of a dataset query (#669). Only

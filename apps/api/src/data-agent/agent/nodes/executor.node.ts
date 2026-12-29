@@ -17,7 +17,7 @@ import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
 import { runValidatedQuery } from '../utils/validated-query';
-import { datasetsIn, sqlDialectOf, tableRef } from '../sql/sql-analysis';
+import { datasetsIn, sqlDialectOf, tableRef } from '../../../common/sql/sql-analysis';
 import { fillStepRefs, findStepRefs, StepValueUse } from '../sql/step-values';
 import type { SqlErrorContext, SqlErrorLog, SqlFailure } from '../../diagnostics/sql-error-log';
 import { dialectOf, ExecutedQueryRecorder } from '../executed-queries/recorder';

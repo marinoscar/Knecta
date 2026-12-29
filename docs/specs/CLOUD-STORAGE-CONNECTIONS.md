@@ -1166,7 +1166,7 @@ The flow is the same as for any connection ([DATA_AGENT.md](DATA_AGENT.md)): gro
 
 ### SQL Builder Dialect Mapping
 
-The SQL dialect is derived from the connection's `dbType` by `sqlDialectOf` (`apps/api/src/data-agent/agent/sql/sql-analysis.ts`): `s3` and `azure_blob` are `duckdb`; `postgresql`, `snowflake`, `mysql`, `sqlserver` and `databricks` keep their own name.
+The SQL dialect is derived from the connection's `dbType` by `sqlDialectOf` (`apps/api/src/common/sql/sql-analysis.ts`): `s3` and `azure_blob` are `duckdb`; `postgresql`, `snowflake`, `mysql`, `sqlserver` and `databricks` keep their own name.
 
 ### DuckDB Dialect Hints for SQL Builder
 
