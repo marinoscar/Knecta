@@ -1,6 +1,6 @@
 // Semantic model generation settings an administrator changes on a screen
 // (SMQ.21, #484): `semanticModel.profiling.randomSample` (#1345),
-// `semanticModel.evidence` (#1347, #1348),
+// `semanticModel.evidence` (#1347, #1348, #1349),
 // `semanticModel.domains`, `semanticModel.crossSource`
 // (SMC.10, #645), `semanticModel.traces` (#741), `semanticModel.llm` (the
 // time limit, #828, and the output token limit, #845) and
@@ -11,7 +11,7 @@
 // apps/api/src/common/schemas/settings.schema.ts, which checks them on save.
 import { Box, Button, FormControlLabel, FormHelperText, Switch, TextField, Typography } from '@mui/material';
 import { useEffect, useState } from 'react';
-import type { SemanticModelContextFilesSettings, SemanticModelCrossSourceSettings, SemanticModelDomainsSettings, SemanticModelLlmSettings, SemanticModelQueryDatasetsSettings, SemanticModelSystemSettings, SemanticModelTracesSettings } from '../../types';
+import type { QueryHistorySystemSettings, SemanticModelContextFilesSettings, SemanticModelCrossSourceSettings, SemanticModelDomainsSettings, SemanticModelLlmSettings, SemanticModelQueryDatasetsSettings, SemanticModelSystemSettings, SemanticModelTracesSettings } from '../../types';
 import { retentionDaysError } from './retentionDays';
 import { callTimeoutError, maxOutputTokensError } from './LiveActivitySettingsForm';
 
@@ -24,6 +24,10 @@ export const MAX_CANDIDATES_RANGE = { min: 0, max: 200 } as const;
 
 export const MIN_FINGERPRINTS_DEFAULT = 3;
 export const MIN_FINGERPRINTS_RANGE = { min: 1, max: 100 } as const;
+
+export const QUERY_HISTORY_DEFAULTS: QueryHistorySystemSettings = { enabled: false, defaultDays: 90, maxStatements: 50000 };
+export const HISTORY_DEFAULT_DAYS_RANGE = { min: 7, max: 365 } as const;
+export const MAX_STATEMENTS_RANGE = { min: 1000, max: 500000 } as const;
 
 export const TRACES_DEFAULTS: SemanticModelTracesSettings = { retentionDays: 90 };
 export const SEMANTIC_LLM_DEFAULTS: SemanticModelLlmSettings = { callTimeoutSeconds: 120, maxOutputTokens: 16000 };
@@ -46,14 +50,14 @@ export const sampleKeysError = (text: string) => wholeNumberError(text, SAMPLE_K
 /** The error for the "Most pairs checked per run" text, or null when it is in range. */
 export const maxCandidatesError = (text: string) => wholeNumberError(text, MAX_CANDIDATES_RANGE);
 
-/** What a save sends: only the blocks that changed, and of `crossSource`, `llm` and `context.files` only the keys that changed. */
+/** What a save sends: only the blocks that changed, and of `evidence`, `crossSource`, `llm` and `context.files` only the keys that changed. */
 export interface SemanticModelSettingsChanges {
   domains?: SemanticModelDomainsSettings;
   crossSource?: Partial<SemanticModelCrossSourceSettings>;
   traces?: SemanticModelTracesSettings;
   llm?: Partial<SemanticModelLlmSettings>;
   profiling?: { randomSample: boolean };
-  evidence?: { enabled?: boolean; views?: { enabled: boolean }; minFingerprints?: number };
+  evidence?: { enabled?: boolean; views?: { enabled: boolean }; minFingerprints?: number; queryHistory?: Partial<QueryHistorySystemSettings> };
   context?: { files: Partial<SemanticModelContextFilesSettings> };
 }
 
@@ -89,6 +93,10 @@ export function SemanticModelSettingsForm({ profiling, evidence, domains, crossS
   const [viewsOn, setViewsOn] = useState(currentViews);
   const currentFingerprints = evidence?.minFingerprints ?? MIN_FINGERPRINTS_DEFAULT;
   const [minFingerprints, setMinFingerprints] = useState(String(currentFingerprints));
+  const currentHistory = { ...QUERY_HISTORY_DEFAULTS, ...evidence?.queryHistory };
+  const [historyOn, setHistoryOn] = useState(currentHistory.enabled);
+  const [historyDays, setHistoryDays] = useState(String(currentHistory.defaultDays));
+  const [maxStatements, setMaxStatements] = useState(String(currentHistory.maxStatements));
   const current = { ...DOMAINS_DEFAULTS, ...domains };
   const [enabled, setEnabled] = useState(current.enabled);
   const [max, setMax] = useState(String(current.max));
@@ -111,6 +119,9 @@ export function SemanticModelSettingsForm({ profiling, evidence, domains, crossS
     setEvidenceOn(currentEvidence);
     setViewsOn(currentViews);
     setMinFingerprints(String(currentFingerprints));
+    setHistoryOn(currentHistory.enabled);
+    setHistoryDays(String(currentHistory.defaultDays));
+    setMaxStatements(String(currentHistory.maxStatements));
     setEnabled(current.enabled);
     setMax(String(current.max));
     setCrossEnabled(currentCross.enabled);
@@ -133,7 +144,9 @@ export function SemanticModelSettingsForm({ profiling, evidence, domains, crossS
   const pdfMbError = wholeNumberError(maxPdfMb, MAX_PDF_MB_RANGE);
   const pagesError = wholeNumberError(maxPages, MAX_PAGES_RANGE);
   const fingerprintsError = wholeNumberError(minFingerprints, MIN_FINGERPRINTS_RANGE);
-  const invalid = [fingerprintsError, maxError, sampleError, candidatesError, traceDaysError, timeoutError, maxTokensError, pdfMbError, pagesError].some((e) => e !== null);
+  const historyDaysError = wholeNumberError(historyDays, HISTORY_DEFAULT_DAYS_RANGE);
+  const statementsError = wholeNumberError(maxStatements, MAX_STATEMENTS_RANGE);
+  const invalid = [fingerprintsError, historyDaysError, statementsError, maxError, sampleError, candidatesError, traceDaysError, timeoutError, maxTokensError, pdfMbError, pagesError].some((e) => e !== null);
 
   const domainsChanged = enabled !== current.enabled || Number(max) !== current.max;
   const crossChanges: Partial<SemanticModelCrossSourceSettings> = {
@@ -150,10 +163,16 @@ export function SemanticModelSettingsForm({ profiling, evidence, domains, crossS
   const llmChanged = Object.keys(llmChanges).length > 0;
 
   const profilingChanged = randomSample !== currentRandom;
+  const historyChanges: Partial<QueryHistorySystemSettings> = {
+    ...(historyOn !== currentHistory.enabled && { enabled: historyOn }),
+    ...(Number(historyDays) !== currentHistory.defaultDays && { defaultDays: Number(historyDays) }),
+    ...(Number(maxStatements) !== currentHistory.maxStatements && { maxStatements: Number(maxStatements) }),
+  };
   const evidenceChanges: NonNullable<SemanticModelSettingsChanges['evidence']> = {
     ...(evidenceOn !== currentEvidence && { enabled: evidenceOn }),
     ...(viewsOn !== currentViews && { views: { enabled: viewsOn } }),
     ...(Number(minFingerprints) !== currentFingerprints && { minFingerprints: Number(minFingerprints) }),
+    ...(Object.keys(historyChanges).length > 0 && { queryHistory: historyChanges }),
   };
   const evidenceChanged = Object.keys(evidenceChanges).length > 0;
   const filesChanges: Partial<SemanticModelContextFilesSettings> = {
@@ -162,8 +181,19 @@ export function SemanticModelSettingsForm({ profiling, evidence, domains, crossS
   };
   const filesChanged = Object.keys(filesChanges).length > 0;
 
+  /** The fields that go off with a switch: a value out of range there could not be corrected. */
+  const resetHistoryErrors = () => {
+    if (historyDaysError !== null) setHistoryDays(String(currentHistory.defaultDays));
+    if (statementsError !== null) setMaxStatements(String(currentHistory.maxStatements));
+  };
+  const switchHistory = (on: boolean) => {
+    setHistoryOn(on);
+    if (!on) resetHistoryErrors();
+  };
+
   const switchEvidence = (on: boolean) => {
     setEvidenceOn(on);
+    if (!on) resetHistoryErrors();
     // As in switchCross: the disabled field must not block the save
     if (!on && fingerprintsError !== null) setMinFingerprints(String(currentFingerprints));
   };
@@ -249,6 +279,45 @@ export function SemanticModelSettingsForm({ profiling, evidence, domains, crossS
           inputProps={{ ...MIN_FINGERPRINTS_RANGE, step: 1 }}
           sx={{ width: { xs: '100%', sm: 360 } }}
         />
+
+        <Typography variant="subtitle1" component="h3" sx={{ mt: 3, fontWeight: 600 }}>
+          Query history
+        </Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+          The queries that people ran on a data source, which it keeps itself. For Snowflake only. It is off until it has been checked on a real warehouse, which has not been done yet. If you switch it on, try it on one connection first.
+        </Typography>
+        <FormControlLabel
+          control={<Switch checked={historyOn} onChange={(e) => switchHistory(e.target.checked)} disabled={disabled || !evidenceOn} inputProps={{ 'aria-describedby': 'semantic-model-evidence-history-help' }} />}
+          label="Allow query history"
+          sx={{ minHeight: 44 }}
+        />
+        <FormHelperText id="semantic-model-evidence-history-help" sx={{ mt: 0, ml: 0 }}>
+          On: people who may edit connections can switch it on for each connection. Knecta keeps neither the text of a query nor who ran it. Off: no history is read.
+        </FormHelperText>
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3, mt: 3 }}>
+          <TextField
+            label="Days a connection starts with"
+            type="number"
+            value={historyDays}
+            onChange={(e) => setHistoryDays(e.target.value)}
+            disabled={disabled || !evidenceOn || !historyOn}
+            error={historyDaysError !== null}
+            helperText={historyDaysError ?? 'How far back Knecta reads (7 to 365). Each connection can have its own number.'}
+            inputProps={{ ...HISTORY_DEFAULT_DAYS_RANGE, step: 1 }}
+            sx={{ width: { xs: '100%', sm: 360 } }}
+          />
+          <TextField
+            label="Most queries read per connection"
+            type="number"
+            value={maxStatements}
+            onChange={(e) => setMaxStatements(e.target.value)}
+            disabled={disabled || !evidenceOn || !historyOn}
+            error={statementsError !== null}
+            helperText={statementsError ?? 'In one run, the newest first (1000 to 500000)'}
+            inputProps={{ ...MAX_STATEMENTS_RANGE, step: 1 }}
+            sx={{ width: { xs: '100%', sm: 360 } }}
+          />
+        </Box>
       </Box>
 
       <Box component="section" aria-labelledby="semantic-model-domains-heading">

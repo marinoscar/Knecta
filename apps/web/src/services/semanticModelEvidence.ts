@@ -1,6 +1,6 @@
 /**
  * What a run learned from SQL that people wrote (#1347): the definitions of
- * views and the SQL files of its context. Counts and codes only: never a
+ * views, the SQL files of its context and the query history (#1349). Counts and codes only: never a
  * statement, an expression or the name of a view.
  */
 import { api } from './api';
@@ -11,10 +11,10 @@ export type EvidenceClaimCounts = Partial<Record<EvidenceClaimKind, number>>;
 export type EvidenceFailure = 'parse_failed' | 'not_a_query' | 'too_long' | 'no_known_table';
 export type EvidenceReadStatus = 'read' | 'partial' | 'failed' | 'skipped';
 
-/** One source of a run: the views of a connection, or one SQL file. */
+/** One source of a run: the views or the query history of a connection, or one SQL file. */
 export interface EvidenceSourceReport {
-  sourceKind: 'view' | 'sql_file';
-  /** Of views: the source of the run. */
+  sourceKind: 'view' | 'sql_file' | 'query_history';
+  /** Of views and query history: the source of the run. */
   sourceKey: string | null;
   /** Of a SQL file: the part of the context. */
   partId: string | null;
@@ -30,10 +30,14 @@ export interface EvidenceSourceReport {
   claimsLeftOut: number;
   /** Views the login may not read. */
   unreadable: number;
-  /** Views over the limit of a run. */
+  /** Views or past queries over the limit of a run. */
   leftOut: number;
   databasesFailed: number;
   durationMs: number;
+  /** Of query history: how many people ran what was read, and the time it covers (ISO). */
+  people?: number | null;
+  since?: string | null;
+  until?: string | null;
 }
 
 /** `report.evidence`; absent when the step was skipped or found nothing to read. */

@@ -1167,6 +1167,24 @@ const CAT_CONNECTIONS = [
   catConnection('w-5', 'Lakehouse', 'databricks', null, { capabilities: { discovery: false } }),
   catConnection('w-6', 'Servidor Central', 'postgresql', 'produccion'),
 ];
+// #1349: the query history of a connection. By default as a new deployment has it: switched off for everyone.
+const queryHistory = (over = {}) => ({ supported: true, access: 'yes', windowDays: 365, available: true, enabled: false, days: 90, excludeLogins: [], grantSql: null, summary: null, ...over });
+const QUERY_HISTORY_OFF = queryHistory({ available: false, access: 'not_supported', windowDays: null });
+const QUERY_HISTORY_NONE = queryHistory({ supported: false, access: 'not_supported', windowDays: null });
+const QUERY_HISTORY_GRANT = 'GRANT IMPORTED PRIVILEGES ON DATABASE SNOWFLAKE TO ROLE KNECTA_READER;';
+const QUERY_HISTORY_ON = queryHistory({ enabled: true, summary: { queries: 48_200, people: 37, days: 90 } });
+const QUERY_HISTORY_ASK = queryHistory({ access: 'needs_permission', windowDays: null, grantSql: QUERY_HISTORY_GRANT });
+/** The cards of mock 03: w-1 can be read, w-2 and w-6 are of a type without it, w-3 holds files, w-7 lacks the permission. */
+const wizardHistories = (over = {}) => {
+  const histories = { 'w-1': QUERY_HISTORY_ON, 'w-7': QUERY_HISTORY_ASK, ...over };
+  return (method, path) => {
+    if (/\/catalog\/connections$/.test(path)) return ['w-1', 'w-2', 'w-3'].map((id) => CAT_CONNECTIONS.find((c) => c.id === id)).concat(catConnection('w-7', 'Tesorería', 'snowflake', 'FINANZAS'));
+    if (method === 'POST' && /\/context\/files$/.test(path)) return { fileId: 'cf-20', jobId: 'cj-20', progress: null };
+    if (/\/context\/files\/cf-20$/.test(path)) return { fileId: 'cf-20', jobId: 'cj-20', staged: false, kind: 'sql', fileName: 'reporte_de_compras.sql', mime: 'application/sql', bytes: 6200, pages: null, pagesRead: null, pagesWithoutText: null, chars: 6100, words: 740, readStatus: 'read', readCode: null, progress: null };
+    const [, id] = /\/connections\/([^/]+)\/query-history$/.exec(path) ?? [];
+    return id && method === 'GET' ? (histories[id] ?? QUERY_HISTORY_NONE) : undefined;
+  };
+};
 const CAT_TREE = {
   'w-1': { ANALYTICS: { FINANCE: 61, MARKETING: 313, SALES: 38 }, RAW: { LANDING: 655 } },
   'w-2': { crm: { public: 88 }, erp: { audit: 52, public: 143 }, reporting: { public: 41 } },
@@ -1279,6 +1297,15 @@ const SM1347_EVIDENCE = {
   ],
 };
 const SM1347_SUMMARY = { semanticModelId: 'm-1', claims: SM1347_EVIDENCE.claims, sources: [{ sourceKind: 'sql_file', partId: 'part-sql', title: 'consultas_de_compras.sql' }] };
+// #1349: the same run with query history: read on one connection, not on the other
+const SM1349_EVIDENCE = {
+  statementsRead: 48_248, statementsParsed: 41_953, claims: { table_use: 11, join: 14, filter: 22, grouping: 17, expression: 19 },
+  sources: [
+    sm1347Source({ sourceKind: 'query_history', sourceKey: 'ventas', read: 48_200, parsed: 41_910, failed: { no_known_table: 6_112, parse_failed: 178 }, claimsLeftOut: 40, people: 37, since: ago(60 * 24 * 90), until: ago(95) }),
+    sm1347Source({ sourceKind: 'query_history', sourceKey: 'operaciones', status: 'skipped', code: 'not_supported' }),
+    ...SM1347_EVIDENCE.sources,
+  ],
+};
 const SM646_REPORT = {
   ...SM_REPORT,
   datasets: { selected: 11, generated: 10, failed: [{ table: 'public.order_status_history', sourceKey: 'operaciones', reasonCode: 'timeout', message: 'Timed out' }] },
@@ -1334,6 +1361,11 @@ const sm646Respond = (method, path) => {
     ...SM646_LIVE, promptTokens: null, completionTokens: null, llmCalls: null,
   });
   return undefined;
+};
+
+const sm1349Respond = (method, path, data) => {
+  if (method === 'GET' && /\/semantic-models\/m-1\/runs(\?|$)/.test(path)) return [sm646Run({ report: { ...SM646_REPORT, evidence: SM1349_EVIDENCE }, startedAt: ago(95), createdAt: ago(95), completedAt: ago(89), updatedAt: ago(89) })];
+  return sm646Respond(method, path, data);
 };
 
 // #1223: the edit form, and a save answered with the next version and one ontology to rebuild
@@ -2130,7 +2162,7 @@ const systemSettings = {
   agents: {},
   // Semantic models card (SMQ.21, #484; SMC.10, #645; QDS.6, #672): domains, relationships between connections and datasets from a query, as the API defaults them.
   semanticModel: {
-    domains: { enabled: true, max: 12 }, describe: { columnsPerCall: 40 }, evidence: { enabled: true, views: { enabled: true }, minFingerprints: 3 }, crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 },
+    domains: { enabled: true, max: 12 }, describe: { columnsPerCall: 40 }, evidence: { enabled: true, views: { enabled: true }, minFingerprints: 3, queryHistory: { enabled: false, defaultDays: 90, maxStatements: 50000 } }, crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 },
     queryDatasets: { enabled: true, maxQueryLength: 20000, testRowLimit: 50, testTimeoutSeconds: 30, ai: { enabled: true } },
     // #741 and DA6.1 (#845): how long suggestion traces are kept, and the output-token limit of a model call.
     traces: { retentionDays: 90 }, llm: { callTimeoutSeconds: 120, maxOutputTokens: 16000 },
@@ -2882,6 +2914,7 @@ const WIZARD_DRAFTS = {
   'd-context-empty': wizardDraft('d-context-empty', 'context'),
   'd-context': wizardDraft('d-context', 'context', {}, [WIZARD_NOTES, ...WIZARD_FILES, WIZARD_READING]),
   'd-connections': wizardDraft('d-connections', 'connections', { connectionIds: ['w-1', 'w-2', 'w-6'] }, [WIZARD_NOTES]),
+  'd-history': wizardDraft('d-history', 'connections', { connectionIds: ['w-1', 'w-2'], queryHistory: {} }, [WIZARD_NOTES]),
   'd-tables': wizardDraft('d-tables', 'tables', { connectionIds: ['w-1', 'w-2', 'w-3', 'w-4', 'w-6'] }, [WIZARD_NOTES]),
   'd-generate': wizardDraft('d-generate', 'generate', { connectionIds: ['w-1', 'w-2', 'w-6'], selection: WIZARD_TABLES }, [WIZARD_NOTES, ...WIZARD_FILES, WIZARD_SQL]),
   'd-reading': wizardDraft('d-reading', 'generate', { connectionIds: ['w-1', 'w-2', 'w-6'], selection: WIZARD_TABLES }, [WIZARD_NOTES, WIZARD_READING]),
@@ -2897,6 +2930,13 @@ function resolveTables({ filter }) {
 async function wizardWholeNotes(p) {
   await p.getByRole('textbox', { name: 'Your notes' }).evaluate((box) => { box.style.maxHeight = 'none'; });
   await p.waitForTimeout(1500);
+}
+
+/** The edit dialog of the first connection. */
+async function openConnectionToEdit(p) {
+  await p.getByRole('button', { name: /^edit connection/i }).first().click();
+  await p.getByRole('dialog').waitFor();
+  await p.getByRole('heading', { name: 'Query history' }).waitFor();
 }
 
 /** Start a run from the wizard, as far as its card. */
@@ -3273,6 +3313,7 @@ function respond(method, path) {
     [/^\/users$/, () => page(users)],
     [/^\/allowlist$/, () => page(allowlist)],
     [/^\/connections$/, () => page(connections)],
+    [/^\/connections\/[^/]+\/query-history$/, () => QUERY_HISTORY_OFF],
     [/^\/connections\/([^/]+)$/, (m) => connections.find((c) => c.id === m[1]) ?? connections[0]],
     [/^\/semantic-models$/, () => page(models)],
     [/^\/semantic-models\/runs$/, () => smRunList(SM_ALL_RUNS, q)],
@@ -3662,6 +3703,18 @@ const SHOTS = [
   // #998: the daily AI budget is used up
   { name: 'home-budget-reached', path: '/', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: budgetRespond('reached') },
   { name: 'connections', path: '/connections', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  // #1349: the query history settings at the end of the edit dialog
+  {
+    name: 'connection-query-history', path: '/connections', viewports: ['desktop', 'phone'], modes: ['dark'], sizes: { desktop: { width: 1440, height: 1000 } },
+    respond: (method, path) => (method === 'GET' && /\/query-history$/.test(path) ? { ...QUERY_HISTORY_ASK, enabled: true, excludeLogins: ['SVC_CARGA_NOCTURNA', 'SVC_TABLEROS'] } : undefined),
+    action: async (p) => {
+      await openConnectionToEdit(p);
+      await p.getByRole('button', { name: /^Show what to ask for/ }).click();
+      await p.waitForTimeout(400);
+      await p.getByLabel('Logins to leave out').evaluate((el) => el.scrollIntoView({ block: 'end' }));
+      await p.waitForTimeout(400);
+    },
+  },
   { name: 'connections-linked', path: '/connections?connection=c-3', viewports: ['desktop', 'phone'], modes: ['dark'] },
   { name: 'semantic-models', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // #650: the models list with models over two and over four connections
@@ -3805,6 +3858,18 @@ const SHOTS = [
   wizardShot('semantic-model-wizard-context', { path: '/semantic-models/new?draft=d-context', tall: true, action: wizardWholeNotes }),
   wizardShot('semantic-model-wizard-context-over', { path: '/semantic-models/new?draft=d-context', viewports: ['desktop', 'phone'], tall: true, contextWindow: 200, action: wizardWholeNotes }),
   wizardShot('semantic-model-wizard-connections', { path: '/semantic-models/new?draft=d-connections', tall: true }),
+  // #1349: query history on the cards (mock 03): each state, what to ask for, and SQL files instead
+  wizardShot('semantic-model-wizard-query-history', { tall: true, path: '/semantic-models/new?draft=d-history', modes: ['dark'], respond: wizardHistories() }),
+  wizardShot('semantic-model-wizard-query-history-ask', {
+    tall: true, path: '/semantic-models/new?draft=d-history', viewports: ['desktop', 'phone'], modes: ['dark'], respond: wizardHistories({ 'w-1': queryHistory({ access: 'unknown', windowDays: null }) }),
+    action: async (p) => {
+      await p.getByRole('button', { name: 'Show what to ask for: Tesorería' }).click();
+      await p.getByLabel('SQL files to add: Operaciones').setInputFiles({ name: 'reporte_de_compras.sql', mimeType: 'application/sql', buffer: Buffer.from('SELECT 1;') });
+      await p.getByText(/ · Read$/).waitFor();
+      await p.waitForTimeout(500);
+    },
+  }),
+  wizardShot('semantic-model-wizard-query-history-off', { tall: true, path: '/semantic-models/new?draft=d-history', viewports: ['desktop', 'phone'], modes: ['dark'], respond: wizardHistories({ 'w-1': queryHistory({ windowDays: 7 }) }) }),
   wizardShot('semantic-model-wizard-generate', { path: '/semantic-models/new?draft=d-generate', tall: true, settle: 2000 }),
   wizardShot('semantic-model-wizard-generate-reading', { path: '/semantic-models/new?draft=d-reading', viewports: ['desktop', 'phone'], tall: true, settle: 2000 }),
   wizardShot('semantic-model-wizard-resume', {
@@ -3858,6 +3923,7 @@ const SHOTS = [
   // #646: a run over two connections: the end of the wizard, the runs list, its report, and the review of what it found
   { name: 'semantic-model-run-connections', path: '/semantic-models/new?draft=d-generate', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, respond: sm646Respond, action: startWizardRun },
   { name: 'semantic-model-runs-connections', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1000, respond: sm646Respond, action: async (p) => { await p.getByRole('tab', { name: 'Runs' }).click(); await p.waitForTimeout(800); } },
+  { name: 'semantic-model-run-report-query-history', path: '/semantic-models/m-1/run-report', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1500, respond: sm1349Respond },
   { name: 'semantic-model-run-report-connections', path: '/semantic-models/m-1/run-report', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500, respond: sm646Respond },
   { name: 'semantic-model-overview-connections', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: sm646Respond },
   // #1223: "Instructions for AI" in edit mode, and after a save that leaves an ontology out of date (reading is the shot above)

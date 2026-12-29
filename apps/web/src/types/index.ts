@@ -323,6 +323,15 @@ export interface SemanticModelContextFilesSettings {
   maxPages: number;
 }
 
+/** `semanticModel.evidence.queryHistory` (#1349): query history for all connections; each has its own switch besides. */
+export interface QueryHistorySystemSettings {
+  enabled: boolean;
+  /** 7-365: what a connection starts with. */
+  defaultDays: number;
+  /** 1,000-500,000: read per connection in a run. */
+  maxStatements: number;
+}
+
 export interface SemanticModelSystemSettings {
   domains?: SemanticModelDomainsSettings;
   queryDatasets?: Partial<Omit<SemanticModelQueryDatasetsSettings, 'ai'>> & { ai?: { enabled?: boolean } };
@@ -335,7 +344,7 @@ export interface SemanticModelSystemSettings {
   llm?: Partial<SemanticModelLlmSettings>;
   context?: { files?: Partial<SemanticModelContextFilesSettings> };
   /** #1347, #1348: learning from view definitions and SQL files; an older API does not know it, or not every key. */
-  evidence?: { enabled?: boolean; views?: { enabled?: boolean }; minFingerprints?: number };
+  evidence?: { enabled?: boolean; views?: { enabled?: boolean }; minFingerprints?: number; queryHistory?: Partial<QueryHistorySystemSettings> };
   [key: string]: unknown;
 }
 

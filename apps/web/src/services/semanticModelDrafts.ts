@@ -21,9 +21,13 @@ export interface ModelDraftFields {
   connectionIds: string[];
   /** Only tables of `connectionIds`: the API refuses any other. */
   selection: TableReference[];
+  /** Per chosen connection, whether the run reads its query history (#1349). One left out follows its own setting. */
+  queryHistory: Record<string, boolean>;
 }
 
-export interface ModelDraft extends ModelDraftFields {
+export interface ModelDraft extends Omit<ModelDraftFields, 'queryHistory'> {
+  /** An API before #1349 does not know it. */
+  queryHistory?: Record<string, boolean>;
   id: string;
   createdAt: string;
   updatedAt: string;
@@ -31,7 +35,7 @@ export interface ModelDraft extends ModelDraftFields {
 }
 
 /** A draft in the list: counts in place of its tables and its context. */
-export interface ModelDraftSummary extends Omit<ModelDraft, 'selection'> {
+export interface ModelDraftSummary extends Omit<ModelDraft, 'selection' | 'queryHistory'> {
   tables: number;
   contextParts: number;
   files: number;

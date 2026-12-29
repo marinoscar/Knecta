@@ -1,4 +1,4 @@
-/** What a finished run learned from views and SQL files (#1347): how much of each was read, why the rest was not, and what was found. */
+/** What a finished run learned from views, SQL files (#1347) and query history (#1349): how much of each was read, why the rest was not, and what was found. */
 import { useEffect, useState } from 'react';
 import { Box, Typography } from '@mui/material';
 import { getEvidenceSummary, type EvidenceSourceReport, type RunEvidenceReport } from '../../../services/semanticModelEvidence';
@@ -30,14 +30,14 @@ function useFileNames(modelId: string | null, wanted: boolean): Map<string, stri
 export function EvidenceReport({ evidence, modelId, sources }: { evidence: RunEvidenceReport; modelId: string | null; sources: readonly SemanticModelSource[] }) {
   const views = evidence.sources.filter((s) => s.sourceKind === 'view');
   const files = evidence.sources.filter((s) => s.sourceKind === 'sql_file');
+  const histories = evidence.sources.filter((s) => s.sourceKind === 'query_history');
   const names = useFileNames(modelId, files.length > 0);
 
   const row = (source: EvidenceSourceReport, label: string, connection = '') => ({ id: `${source.sourceKind}:${source.sourceKey ?? source.partId}`, label, count: evidenceCount(source), notes: evidenceNotes(source, connection) });
+  const connectionOf = (s: EvidenceSourceReport) => (s.sourceKey ? keyLabel(s.sourceKey, sources) : 'the connection');
   const rows = [
-    ...views.map((s) => {
-      const connection = s.sourceKey ? keyLabel(s.sourceKey, sources) : 'the connection';
-      return row(s, views.length > 1 ? `Views of ${connection}` : 'Views', connection);
-    }),
+    ...histories.map((s) => row(s, histories.length > 1 ? `Query history of ${connectionOf(s)}` : 'Query history', connectionOf(s))),
+    ...views.map((s) => row(s, views.length > 1 ? `Views of ${connectionOf(s)}` : 'Views', connectionOf(s))),
     ...files.map((s, i) => {
       const name = s.partId ? names.get(s.partId) : undefined;
       return row(s, name ? `SQL file ${name}` : files.length > 1 ? `SQL file ${n(i + 1)}` : 'SQL file');
@@ -49,7 +49,7 @@ export function EvidenceReport({ evidence, modelId, sources }: { evidence: RunEv
 
   return (
     <>
-      <Box component="ul" aria-label="Views and SQL files" sx={{ m: 0, p: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+      <Box component="ul" aria-label={histories.length > 0 ? 'Query history, views and SQL files' : 'Views and SQL files'} sx={{ m: 0, p: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 1.5 }}>
         {listed.map((r) => (
           <Box component="li" key={r.id}>
             <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 2 }}>
