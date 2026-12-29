@@ -414,7 +414,7 @@ Every feature that opens the warehouse uses the connection and database of the d
 | [Verified queries](ONTOLOGY.md#verified-queries-and-connections) and the SQL of an answer review | The source of the SQL's tables; over several sources refused | Verified query: 422; review: no dry run |
 | [Ontology Doctor](ONTOLOGY-DOCTOR.md) | Each source, on its own | `table_unreadable`, `source_unresolved` |
 
-**Adding a table of a connection the model does not have.** `tables/available` and `elements/from-table` take `connectionId` and `database`, and `POST elements` and `elements/check` take them as `datasetSource` (needs `connections:read`; on `check` for a new dataset or a relationship's `datasetFragment`, and nothing is stored). The connection must have been tested successfully and be able to list its tables (`SOURCE_NOT_DISCOVERABLE`). The source row is stored in the same transaction as the dataset, with a key made as above; when it is the model's second source, `source_key` is written on every dataset. A request that states no source for a dataset which names none, in a model with several, is 422 `SOURCE_REQUIRED`.
+**Adding a table of a connection the model does not have.** `tables/available` and `elements/from-table` take `connectionId` and `database`, and `POST elements` and `elements/check` take them as `datasetSource` (needs `connections:read`; on `check` for a new dataset or a relationship's `datasetFragment`, and nothing is stored). A dataset from a query takes them on other routes ([A query on another connection](#a-query-on-another-connection-1322)). The connection must have been tested successfully and be able to list its tables (`SOURCE_NOT_DISCOVERABLE`). The source row is stored in the same transaction as the dataset, with a key made as above; when it is the model's second source, `source_key` is written on every dataset. A request that states no source for a dataset which names none, in a model with several, is 422 `SOURCE_REQUIRED`.
 
 **Limits per source.** Drift runs at most `SEMANTIC_MODEL_CONCURRENCY` catalog reads at a time on each connection, connections in parallel; a [batch of columns](#schema-drift) is one read. The source check lists at most 20 database and schema pairs for each source.
 
@@ -578,13 +578,13 @@ Ossie allows a dataset `source` to be a query. The design is in [datasets-from-a
 
 ### Testing a dataset query (#669)
 
-`POST /api/semantic-models/:id/dataset-queries/test` with `{ sql, sourceKeys? }` (`semantic_models:write`; request, response and errors in [API.md](../API.md#test-a-dataset-query-qds3)). It tells whether the query works, which columns it gives and its first rows. It stores nothing and calls no model. Code: `apps/api/src/semantic-models/dataset-queries/` (`dataset-query-test.ts` pure parts, `dataset-query-test.service.ts`, `dataset-query-test.controller.ts`).
+`POST /api/semantic-models/:id/dataset-queries/test` with `{ sql, sourceKeys?, datasetSource? }` (`semantic_models:write`; request, response and errors in [API.md](../API.md#test-a-dataset-query-qds3)). It tells whether the query works, which columns it gives and its first rows. It stores nothing and calls no model. Code: `apps/api/src/semantic-models/dataset-queries/` (`dataset-query-test.ts` pure parts, `dataset-query-test.service.ts`, `dataset-query-test.controller.ts`).
 
 ![Query step of a new dataset with a passed test, the tables read and the first rows, the email column hidden](../ux/screenshots/web-semantic-model-query-dataset-tested-desktop-dark.png)
 
 *The web query step after a test passed (sample data).*
 
-`sourceKeys` names the sources the query reads. It may be left out when the model has exactly one. Two or more keys make a [query over several connections](#several-connections-676).
+`sourceKeys` names the sources the query reads. It may be left out when the model has exactly one. Two or more keys make a [query over several connections](#several-connections-676). `datasetSource` names one source instead, which may be a [connection the model does not have](#a-query-on-another-connection-1322).
 
 **Check order.** A later check is `not_run` when an earlier one stops the test.
 
@@ -661,7 +661,7 @@ Not verified on a real engine: Snowflake's column types, time limit and error po
 
 `POST /api/semantic-models/:id/dataset-queries/draft` (`semantic_models:write`; request, response and errors in [API.md](../API.md#draft-a-dataset-query-with-ai-qds5)). A person describes a dataset in plain language, and may send the query in the editor to refine it. The answer is a proposed query. No element is created or changed, and no query runs on a warehouse. Code: `apps/api/src/semantic-models/dataset-queries/dataset-query-draft.*.ts` (`catalog` and `prompt` are pure).
 
-It needs `semanticModel.queryDatasets.enabled` and `ai.enabled`. `sourceKeys` may be left out when the model has exactly one source. Two or more keys ask for [DuckDB SQL over several connections](#several-connections-676).
+It needs `semanticModel.queryDatasets.enabled` and `ai.enabled`. `sourceKeys` may be left out when the model has exactly one source. Two or more keys ask for [DuckDB SQL over several connections](#several-connections-676). `datasetSource` names one source instead, which may be a [connection the model does not have](#a-query-on-another-connection-1322); the catalog in the prompt is then that connection's.
 
 **What the model sees.**
 
@@ -715,7 +715,7 @@ A table whose columns were not read, or whose read failed, is left out and count
 
 Routes and error codes: [API.md](../API.md#add-a-dataset-from-a-query-qds4). Code: `dataset-queries/dataset-query-check.ts` (pure) and `dataset-query-check.service.ts`, and the authoring files in `elements/`. All need `semantic_models:write`. `semanticModel.queryDatasets.enabled` gates them: off, a write or check of a query dataset, and a remap or field check on one, answer 403 `QUERY_DATASETS_DISABLED`. Stored datasets keep working.
 
-**Flow of `POST elements/from-query`**, in this order:
+**Flow of `POST elements/from-query`** (`{ sql, name, primaryKey, sourceKeys?, datasetSource? }`), in this order:
 
 1. The rate limit of the query test (20 per user per minute).
 2. `If-Match`, the model, a given primary key, the name and same-source conflicts. Nothing has run yet.
@@ -723,7 +723,7 @@ Routes and error codes: [API.md](../API.md#add-a-dataset-from-a-query-qds4). Cod
 4. The primary key names are matched to the result columns, without letter case when no name matches as written.
 5. The fragment is built: a field per result column, the query as `source`, `source_kind` and `source_keys`.
 6. The check below runs.
-7. The dataset and its fields are stored: origin `user`, `needs_review`. The dataset row holds the check outcome. A key that is not unique or holds a null, or an inconclusive check, does not stop the create; it is returned in `check` and `warnings`.
+7. The dataset and its fields are stored, with the new source when `datasetSource` names one the model does not have ([below](#a-query-on-another-connection-1322)): origin `user`, `needs_review`. The dataset row holds the check outcome. A key that is not unique or holds a null, or an inconclusive check, does not stop the create; it is returned in `check` and `warnings`.
 
 **Check steps**, for `from-query` and `elements/check`. Every statement runs in the read-only session of the query test, each under `testTimeoutSeconds`. The first step that does not pass ends the check.
 
@@ -750,7 +750,7 @@ SELECT 1 AS n FROM <relation> GROUP BY "k1", "k2" HAVING COUNT(*) > 1 LIMIT 1
 
 A row from the first is `KEY_HAS_NULLS`, a row from the second `KEY_NOT_UNIQUE`.
 
-**Same source.** Two query datasets are the same when their normalised text is equal: without comments, white space folded, no trailing semicolon; literals, names and letter case as written (`normalizedDatasetQuery`). A query dataset and a table dataset may read the same table.
+**Same source.** Two query datasets are the same when they read the same source(s) and their normalised text is equal. The same query on two connections is two datasets. When the sources of one cannot be told, the text decides. The text is compared without comments, white space folded, no trailing semicolon; literals, names and letter case as written (`normalizedDatasetQuery`). A query dataset and a table dataset may read the same table.
 
 **Primary key.** A query declares none, so every write of a query dataset needs one (422 `PRIMARY_KEY_REQUIRED`).
 
@@ -758,7 +758,7 @@ A row from the first is `KEY_HAS_NULLS`, a row from the second `KEY_NOT_UNIQUE`.
 
 **`PUT elements/:elementId`** follows the same rules. When the normalised query changes, the columns of the new result are read first (zero-row run, on a dry run too). A field of the fragment whose column is gone is 409 `QUERY_DROPS_FIELDS` with `details.fields` and `details.dependents`: the relationships that join on such a field and the metrics whose formula names its column. Nothing is rewritten. A field the fragment leaves out may go when its column is gone; one whose column is still there is 422 `FIELDS_REMOVED` as usual. A query that fails is 422; one that cannot be run is 503 and nothing is written. That zero-row run, on a dry run too, counts toward the 20 query tests per user per minute (429 `RATE_LIMITED`); a replace that keeps the query runs nothing and is not counted. A changed query or primary key resets the stored check (see **Review** below).
 
-**`POST elements/check`** answers 200 `valid: false` for a refused query (problem at `/source`, code `query`, no connection opened) and for a missing primary key (`/primary_key`). `run: false` skips the check; a changed query that leaves a stored field out still runs a zero-row run. A field of a query dataset is checked against the query result.
+**`POST elements/check`** answers 200 `valid: false` for a refused query (problem at `/source`, code `query`, no connection opened) and for a missing primary key (`/primary_key`). `run: false` skips the check; a changed query that leaves a stored field out still runs a zero-row run. A field of a query dataset is checked against the query result. For a new dataset, or a relationship's `datasetFragment`, `datasetSource` may also name a [connection the model does not have](#a-query-on-another-connection-1322).
 
 **Remap.** `toColumn` is a column of the query result (409 `COLUMN_NOT_FOUND`; 503 `CATALOG_UNAVAILABLE` when the columns cannot be read).
 
@@ -773,6 +773,42 @@ A row from the first is `KEY_HAS_NULLS`, a row from the second `KEY_NOT_UNIQUE`.
 **A source that is neither a name nor a query (#676).** `POST elements`, `PUT` and `elements/check` refuse it for a dataset that is not a query dataset: a source starting with a statement word, or holding SQL characters (`; ( ) , ' = < > * --`, `/*`) outside quotes. It is 422 `MODEL_INVALID` at `/source`, and `check` answers `valid: false`. A stored source sent back unchanged is accepted. Import and `PATCH` use their own narrower rule: a source with a space outside quotes that the model does not already store is refused (`QUERY_NOT_READ_ONLY`, inside `IMPORT_INVALID` on import).
 
 **`PATCH /api/semantic-models/:id` (#676).** A query dataset that a `model` body adds or changes (its `source`, sources or `primary_key`) is checked as in an import: rules, `primary_key`, sources and tables by catalog listing, no query run. The feature switch applies. A failure is 422 with the first problem's code (`QUERY_NOT_READ_ONLY`, `QUERY_TABLE_NOT_FOUND`, `QUERY_TOO_LONG`, `PRIMARY_KEY_REQUIRED`, `QUERY_DATASETS_DISABLED`, `SOURCE_REQUIRED`, `SOURCE_NOT_DISCOVERABLE`) and `details { problems, truncated }`. Nothing is saved. A stored dataset sent back unchanged is not judged again. A table listing that fails does not block the write.
+
+### A query on another connection (#1322)
+
+A dataset from a query may read a connection the model does not use yet. The routes take `datasetSource` beside `sourceKeys`: `{ sourceKey }` or `{ connectionId, database }`, as for a table.
+
+| Route | Body |
+|---|---|
+| `POST dataset-queries/test` | `{ sql, sourceKeys?, datasetSource? }` |
+| `POST dataset-queries/draft` | `{ request, currentSql?, history?, sourceKeys?, datasetSource? }` |
+| `POST elements/from-query` | `{ sql, name, primaryKey, sourceKeys?, datasetSource? }` |
+| `POST elements/check` | `datasetSource`, for a new dataset or a relationship's `datasetFragment` |
+
+**Rules.**
+
+- A non-empty `sourceKeys` and `datasetSource` together are 400.
+- `{ connectionId, database }` needs `connections:read` (403), checked before anything is read or run.
+- The server resolves it as for a table: 404 for an unknown connection; 422 `SOURCE_NOT_DISCOVERABLE` for one that was never tested successfully or cannot list its tables. A connection and database the model already reads resolve to that source, and nothing is added.
+- It is exactly one source. A connection the model does not have is always the query's only one. A query over [several connections](#several-connections-676) names sources of the model in `sourceKeys`.
+- Test, draft and check store nothing: no source row, no change of the model version. `reads[].sourceKey` is the key the source would get.
+- `from-query` tests the query again on the server. It then stores the dataset, its `source_keys`, the new source row, the source keys of the other datasets (as for a table dataset) and the history version in one transaction. A test that does not pass, or a stale `If-Match`, stores nothing. The audit row `semantic_model.element_created` lists `sourcesAdded`.
+- `POST elements` still refuses a connection for a query dataset (422 `QUERY_DATASET_SOURCE_NOT_ALLOWED`): it runs no test. Use `from-query`.
+
+**When the model reads every database of the chosen connection.** The source then names no database, so the query must. Every table is written `database.schema.table`, with the database that `datasetSource` asks for.
+
+| The query | Test and `elements/check` | `from-query` |
+|---|---|---|
+| Names no database in front of a table | `inconclusive`, `database_unknown` | 503 `CONNECTION_UNAVAILABLE` |
+| Names another database | `unknown_table` | 422 `QUERY_TABLE_NOT_FOUND` |
+
+An AI draft that does not name the database is asked for once more, then refused (`sql: null`, with `unknown_table` problems).
+
+**Datasets the model already has.** When a second source joins, a query dataset without `source_keys` gets the key of the model's first source. In a model with one source, a key that names no source of it is corrected to that source.
+
+**In the Ossie document** the dataset holds the query as `source` and the key in `source_keys`. It never holds a connection id, a connection name or a credential. A key is made from the connection's name, as for any source ([Sources of a model](#sources-of-a-model-638)).
+
+In a body with only `sourceKeys`, or with neither, nothing differs.
 
 ### Reading a query dataset (#673)
 
@@ -812,6 +848,8 @@ The measures and reason codes are those of a table. The rules are checked twice:
 **Not exercised:** Snowflake, file connections on a real driver, and a model call.
 
 ### Several connections (#676)
+
+These are sources the model already has, named in `sourceKeys`. A connection the model does not have is never combined with others: it is chosen with `datasetSource` and is the query's only one ([A query on another connection](#a-query-on-another-connection-1322)).
 
 A query dataset with two or more `source_keys` reads tables of several connections. Knecta runs it itself, in DuckDB. Code: `sources/dataset-query.ts` (rules), `sources/cross-source-relation.ts` (reading and running), `sources/dataset-relation.ts`.
 
@@ -2911,7 +2949,8 @@ A dialog for a new or a stored metric, built on the relationship editor's **Shar
 Code: `apps/web/src/components/semantic-models/authoring/dataset/`, on the shared element editor of `authoring/`. Everything here needs `semantic_models:write`.
 
 - **Where it starts.** **Add dataset** above the dataset list, **Edit** on a dataset, **Add field** above the fields table, and **Add without AI** on a new table of the schema changes dialog. `?addDataset=1` on the datasets tab opens the flow.
-- **Connection** (`SourceStep`, #647). After the choice and before the tables or the empty editor, "Which connection is the table on?" is asked when the model has several sources, or for "From a table" when the person has `connections:read`. It lists the model's sources; with `connections:read` it also offers **Another connection** (any connection whose tables can be listed, then its database). A source that covers every database of its connection asks for the database (only with `connections:read`). The choice is sent with the table list, the table draft (`sourceKey`, or `connectionId` and `database`), and `datasetSource` on the check and save of the new dataset and its relationships. A new connection joins the model when the dataset is saved ([rules](#which-connection-a-read-or-check-uses-647)); one that was never tested is refused then, or when its tables are listed (`SOURCE_NOT_DISCOVERABLE`). **Add without AI** from the schema changes takes the entry's source and skips this step.
+- **Connection** (`SourceStep`, #647). After the choice and before the tables, the empty editor or the query step, the connection is asked when the model has several sources, or, for "From a table" and "From a query", when the person has `connections:read`. The title is "Which connection is the table on?", or "Which connection does the query read?" for a query (#1322). It lists the model's sources; with `connections:read` it also offers **Another connection** (any connection whose tables can be listed, then its database). A source that covers every database of its connection asks for the database (only with `connections:read`). The choice is sent with the table list, the table draft (`sourceKey`, or `connectionId` and `database`), and `datasetSource` on the check and save of the new dataset and its relationships. A new connection joins the model when the dataset is saved ([rules](#which-connection-a-read-or-check-uses-647)); one that was never tested is refused then, or when its tables are listed (`SOURCE_NOT_DISCOVERABLE`). **Add without AI** from the schema changes takes the entry's source and skips this step.
+- **Connection of a query** (#1322). A source of the model leads to the query step as before, where further sources of the model can be added (#676). **Another connection** leads to a query step that reads only that one: it shows the connection, says that it joins the model when the dataset is saved, and offers no "+ Connection". Insert a table, Ask AI, Test query, the editor's Check, relationships and save all send `datasetSource: { connectionId, database }`. **Back** returns to the source step. Another source keeps the SQL text and drops the test result, the AI conversation, the drafted marks and answers still on the way, so a new test is needed before Continue. The same source keeps everything. Cancel stores nothing. A person without `connections:read`, on a model with one source, goes straight to the query step. Mocks: [`semantic-model-query-connection`](../ux/mocks/semantic-model-query-connection/README.md).
 - **Choice and tables** (`AddDatasetFlow`, `TablePicker`). "From a table" lists the tables that are not in the model (`GET .../tables/available`, by schema, with search, 50 per page) and fills the draft from the catalog with `POST .../elements/from-table`: no AI call. "By hand" starts from an empty dataset. The third choice, "From a query", builds the dataset from the result of a read-only query and is hidden when query datasets are turned off.
 - **Editor** (`DatasetEditor`). Form and YAML are two views of one draft. The form holds the name, display name, source, description, primary key, unique keys, synonyms, instructions for AI and the fields; a field opens in `FieldEditor`, and **Add from columns** adds columns the draft lacks. A field of a new dataset is part of the draft (**Apply**).
 - **AI is optional.** **Draft descriptions with AI** and, for a new dataset, **Discover with AI** change the draft only. Discovered relationships are listed unticked.

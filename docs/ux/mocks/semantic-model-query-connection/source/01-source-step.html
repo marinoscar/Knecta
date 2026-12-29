@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Query connection: source step</title>
+<link rel="stylesheet" href="../../semantic-model-query-datasets/source/mocks.css">
+<link rel="stylesheet" href="theme.css">
+</head>
+<body>
+<div id="root"></div>
+<script src="../../semantic-model-query-datasets/source/shared.js"></script>
+<script src="../../semantic-model-query-datasets/source/query.js"></script>
+<script src="parts.js"></script>
+<script>
+// Static design mock with invented people and data. Not application code.
+const dlg = `<div class="dlg" style="width:600px">
+  <div class="edhead" style="padding-top:8px;border-bottom:1px solid var(--line)"><div>${backLink}<div class="ttl">${sourceTitle}</div></div><span class="iconbtn" style="margin-top:8px">${ic('close')}</span></div>
+  <div class="dc" style="gap:12px;padding-top:16px">${sourceOptions()}</div>
+  <div class="da" style="border-top:1px solid var(--line);margin-top:12px;padding-bottom:14px"><span class="btn lg ghost">Cancel</span><span class="btn p lg">Continue</span></div>
+</div>`;
+render(frame('01', '“From a query” first asks which connection; “Another connection” adds one the model does not use',
+  datasetsPage(`<div class="scrim main-c" style="padding-top:70px">${dlg}</div>`, true), '', 'min-height:900px'));
+</script>
+</body>
+</html>

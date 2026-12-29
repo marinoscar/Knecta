@@ -102,6 +102,7 @@ An administrator can switch this off or change the sample size and the number of
 - **Review** works as described in [reviewing a semantic model](SEMANTIC-MODEL-REVIEW.md). The model's header lists its **Sources**, the **Overview** lists its **Connections**, and each dataset shows its connection.
 - **Metrics** that use tables of two connections are saved but never run. Their check says why. You can accept one, but the Data Agent refuses a question that needs it.
 - **Regenerate** reads the saved context. What you accepted or edited is kept, and a new version is offered as a proposal. Choosing tables of a connection the model does not have yet adds that connection.
+- **Adding one dataset by hand** can add a connection too, from a table or [from a query](SEMANTIC-MODEL-AUTHORING.md#datasets-from-a-query). It needs permission to view connections, and the connection joins the model when the dataset is saved.
 - **Schema changes** are listed per connection. A connection that could not be read says so; it is not reported as unchanged.
 - **Export** gives the Apache Ossie document without connection ids or credentials.
 - **Import** asks **Which connection is each source?** when the file names a database Knecta does not know. Through the API, send `sourceMap`; unmapped names give `IMPORT_SOURCE_UNMAPPED`. A dataset whose source names no database must be written as `database.schema.table`.

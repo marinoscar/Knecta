@@ -1315,6 +1315,13 @@ Without `NEO4J_HOST` the two ontology steps are reported as skipped and the rest
 
 The epic's other real-database specs: `ELEMENT_AUTHORING_IT=1` for `semantic-model-element-authoring.pg`, and `SMA_TABLES_IT_DATABASE=<throwaway database>` with `POSTGRES_*` for `semantic-model-authoring-tables.pg`. CI runs all three in part 1 of the job **Semantic Model and Ontology Integration**.
 
+**A connection for a dataset query (#1325).** `semantic-model-sources-query-connection.pg.integration.spec.ts` proves on real PostgreSQL what `from-query` stores when the connection is new to the model. It runs only with `ELEMENT_AUTHORING_IT=1`, against the server of the `AUTH_E2E_PG_*` variables, with a user that may create databases. CI runs it in part 1 of the same job (the pattern `semantic-model-sources.*\.pg`). `dataset-query-other-connection.integration.spec.ts` checks `datasetSource` on the four routes over HTTP, with a mocked database, and runs in the normal suite.
+
+```bash
+cd apps/api
+ELEMENT_AUTHORING_IT=1 npx jest --config ./test/jest.config.js semantic-model-sources-query-connection.pg -w 1
+```
+
 ## Query Dataset Readers Tests (#673)
 
 `apps/api/test/dataset-query-readers.pg.integration.spec.ts` runs drift, the value index, import, export and the tables that are not in the model over datasets from a query, on a real PostgreSQL through the real driver. It checks the result columns after a table changes and that the read-only session stops a function that writes. No LLM key is needed. It runs only when `QUERY_READERS_IT_DATABASE` names a throwaway database; the login in `POSTGRES_*` must be allowed to create roles. The test creates and drops its own schema and role.

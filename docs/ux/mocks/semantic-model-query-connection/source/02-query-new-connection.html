@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Query connection: tested on another connection</title>
+<link rel="stylesheet" href="../../semantic-model-query-datasets/source/mocks.css">
+<link rel="stylesheet" href="theme.css">
+</head>
+<body>
+<div id="root"></div>
+<script src="../../semantic-model-query-datasets/source/shared.js"></script>
+<script src="../../semantic-model-query-datasets/source/query.js"></script>
+<script src="parts.js"></script>
+<script>
+// Static design mock with invented people and data. Not application code.
+const head = [['shipment_id','integer'],['order_number','varchar'],['carrier_name','varchar'],['status','varchar'],['dispatcher','varchar'],['shipped_at','timestamp']];
+const rows = [[5012,'SO-10482','Ruta Norte','delivered','Jorge Castillo','2026-12-18 09:12'],[5013,'SO-10483','Ruta Sur','in transit','Lucía Herrera','2026-12-18 11:40'],[5014,'SO-10487','Ruta Norte','delivered','Lucía Herrera','2026-12-19 08:05'],[5015,'SO-10490','Envíos Valle','preparing','Diego Vargas','<span class="nodesc">null</span>']];
+const dlg = `<div class="dlg w2">
+  ${queryHead(stChip('ok', 'Test passed'))}
+  <div class="edbody" style="border-top:1px solid var(--line)">
+    <div class="row sp">${twoSteps}${readsFrom('Shipping')}</div>
+    ${joinNote('Shipping')}
+    <div>${editorHead}${sqlBox(SHIP)}${reads}</div>
+    <div>
+      <div class="row sp" style="border-bottom:1px solid var(--line)"><div class="ptabs" style="border:0"><div class="on">Result · first 50 rows</div><div>Checks · 4 of 4</div><div>Columns · 6</div></div>
+        <span class="row small muted" style="gap:14px"><span><b style="color:var(--text)">3,214</b> rows</span><span><b style="color:var(--text)">6</b> columns</span><span><b style="color:var(--text)">0.3 s</b></span>${roChip}</span></div>
+      <div class="ft" style="margin-top:12px"><table>
+        <tr>${head.map(([c, t]) => `<th><span class="mono" style="color:var(--text);font-size:12.5px">${c}</span><div class="xs" style="font-weight:400">${t}</div></th>`).join('')}</tr>
+        ${rows.map((r) => `<tr>${r.map((v) => `<td style="height:40px;font-size:13px">${v}</td>`).join('')}</tr>`).join('')}
+      </table></div>
+    </div>
+  </div>
+  ${qFoot(`${ic('ok','s')}<span>The query runs and only reads. Each column becomes a field in the next step.</span>`, 'ok')}
+</div>`;
+render(frame('02', 'The query step reads only the chosen connection; it joins the model when the dataset is saved',
+  datasetsPage(`<div class="scrim" style="padding-top:30px">${dlg}</div>`), '', 'min-height:1180px'));
+</script>
+</body>
+</html>

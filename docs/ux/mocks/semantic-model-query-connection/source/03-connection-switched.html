@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Query connection: after switching</title>
+<link rel="stylesheet" href="../../semantic-model-query-datasets/source/mocks.css">
+<link rel="stylesheet" href="theme.css">
+</head>
+<body>
+<div id="root"></div>
+<script src="../../semantic-model-query-datasets/source/shared.js"></script>
+<script src="../../semantic-model-query-datasets/source/query.js"></script>
+<script src="parts.js"></script>
+<script>
+// Static design mock with invented people and data. Not application code.
+const dlg = `<div class="dlg w2">
+  ${queryHead(stChip('ne', 'Not tested'))}
+  <div class="edbody" style="border-top:1px solid var(--line)">
+    <div class="row sp">${twoSteps}${readsFrom('Shipping archive')}</div>
+    ${joinNote('Shipping archive')}
+    <div>${editorHead}${sqlBox(SHIP)}<div class="help" style="margin-left:0;margin-top:8px;justify-content:flex-end"><span>PostgreSQL SQL · one SELECT</span></div></div>
+    <div class="inote">${ic('info')}<span><b>You changed the connection.</b> Your query is kept. The last test result and the AI conversation were cleared. Test the query again before you continue.</span></div>
+  </div>
+  ${qFoot(`${ic('info','s')}<span>Test the query on Shipping archive to continue.</span>`, 'test')}
+</div>`;
+render(frame('03', 'Back, then another connection: the query is kept and must be tested again',
+  datasetsPage(`<div class="scrim" style="padding-top:36px">${dlg}</div>`), '', 'min-height:900px'));
+</script>
+</body>
+</html>
