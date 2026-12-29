@@ -36,7 +36,7 @@ Paths are under `apps/api/src/` unless noted. Read from `main` before #639 of [e
 
 - A dataset `source` is the string `database.schema.table` (`semantic-models/agent/describe/describe-output.ts`).
 - The 0.1.1 schema describes `source` as "table/view (database.schema.table) or query". The editor (`apps/web/src/components/semantic-models/authoring/dataset/DatasetForm.tsx`, `datasetDraft.ts`) only requires a non-empty Source, so a query can be saved today and is then misread.
-- Code that reads `source` as a table: `splitSource` (`semantic-models/regeneration/regeneration-types.ts`), `catalogTable` (`semantic-models/elements/element-check.service.ts`), `sameSource` (`semantic-models/elements/candidate-fragment.ts`), `ontologies/value-index/field-selection.ts`, `semantic-models/interchange/import-document.ts`, `datasetOfTable` (`data-agent/agent/sql/sql-analysis.ts`) and its callers, the prompts that print `Source:`, the graph builders in `ontologies/utils/`, and the Doctor's `checks/warehouse-checks.ts`, `checks/model-checks.ts` and `dependency-index.ts`. #639 replaces the parsing copies with one module, `semantic-models/sources/dataset-source.ts`.
+- Code that reads `source` as a table: `splitSource` (`semantic-models/regeneration/regeneration-types.ts`), `catalogTable` (`semantic-models/elements/element-check.service.ts`), `sameSource` (`semantic-models/elements/candidate-fragment.ts`), `ontologies/value-index/field-selection.ts`, `semantic-models/interchange/import-document.ts`, `datasetOfTable` (`common/sql/sql-analysis.ts`) and its callers, the prompts that print `Source:`, the graph builders in `ontologies/utils/`, and the Doctor's `checks/warehouse-checks.ts`, `checks/model-checks.ts` and `dependency-index.ts`. #639 replaces the parsing copies with one module, `semantic-models/sources/dataset-source.ts`.
 - Read-only machinery: `validateReadOnly` (`connections/drivers/read-only-sql.ts`), an engine layer in each driver, `DiscoveryService.executeQuery` and `validateQuery` (`discovery/discovery.service.ts`), and `runValidatedQuery` (`data-agent/agent/utils/validated-query.ts`) for agent SQL.
 - The Doctor checks tables and columns against the catalog in its quick check-up and runs SQL only in its full examination.
 - Workaround today: a database view added with "From a table". It needs someone who can create views, and cannot span two systems.
@@ -357,7 +357,7 @@ One function decides: `checkDatasetQuery(sql, dialect, options?) → { ok, probl
 1. The statement starts with `SELECT` or `WITH`, after parentheses, in every dialect. Discovery words and `FROM` are `not_a_select`.
 2. Locking forms the validator lacks: `LOCK IN SHARE MODE`, SQL Server lock hints.
 3. All violations with `line` and `column`, found on `tokenizeSqlSpans`, not only the first. `validateReadOnly` stays the final gate on every dialect.
-4. The statement must parse: `parseSelect` (`data-agent/agent/sql/sql-analysis.ts`, library `node-sql-parser`). Otherwise `not_parsed`. The order is token rules first, so a locking clause is `locks_rows` and not `not_parsed`.
+4. The statement must parse: `parseSelect` (`common/sql/sql-analysis.ts`, library `node-sql-parser`). Otherwise `not_parsed`. The order is token rules first, so a locking clause is `locks_rows` and not `not_parsed`.
 5. The length limit.
 6. The table rules of section 10.
 
