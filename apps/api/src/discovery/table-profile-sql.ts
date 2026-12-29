@@ -6,11 +6,12 @@
  * cost is bounded whatever the table size. The exception is
  * `buildUniqueColumnsSql` (#775), which counts over the whole table: only the
  * time limit bounds it. Identifiers are double-quoted with
- * embedded quotes doubled, which PostgreSQL, Snowflake and DuckDB (the
- * discovery engines) all accept. The statements still go through the shared
- * read-only validator before they reach the warehouse.
+ * embedded quotes doubled, which PostgreSQL, Snowflake and DuckDB all accept;
+ * what Databricks writes differently is in `profileSyntax`. The statements
+ * still go through the shared read-only validator before they reach the
+ * warehouse.
  */
-import { PG_MAX_IDENTIFIER_BYTES, quoteAddress, quoteIdentifier } from '../connections/drivers/query-helpers';
+import { PG_MAX_IDENTIFIER_BYTES, quoteAddress, quoteBacktickAddress, quoteBacktickIdentifier, quoteIdentifier } from '../connections/drivers/query-helpers';
 
 /**
  * Time limit of one profiling statement on a database (#756). Longer than a
@@ -27,8 +28,8 @@ export interface ProfileColumnSpec {
   kind: ProfileColumnKind;
 }
 
-/** Engines with a profiling dialect. Others are not discovery engines today. */
-export type ProfileDialect = 'postgresql' | 'snowflake' | 'duckdb';
+/** Engines with a profiling dialect. Whether a connection of one is offered is `supportsDiscovery` alone. */
+export type ProfileDialect = 'postgresql' | 'snowflake' | 'duckdb' | 'databricks';
 
 const TEXT_TYPE = /^(character varying|varchar|nvarchar|text|ntext|citext|character|char|nchar|bpchar|string|user-defined|enum|tinytext|mediumtext|longtext|varchar2|nvarchar2|name)\b/i;
 const NUMERIC_TYPE = /^(tinyint|smallint|mediumint|int|integer|bigint|int2|int4|int8|hugeint|ubigint|uinteger|usmallint|utinyint|numeric|decimal|number|float|float4|float8|double|double precision|real|money|smallmoney|serial|bigserial|smallserial|fixed)\b/i;
@@ -50,6 +51,8 @@ export function profileDialectFor(dbType: string): ProfileDialect | null {
       return 'postgresql';
     case 'snowflake':
       return 'snowflake';
+    case 'databricks':
+      return 'databricks';
     case 's3':
     case 'azure_blob':
       return 'duckdb';
@@ -73,12 +76,39 @@ export function quoteIdent(id: string): string {
   return quoteIdentifier(id, {});
 }
 
+/** What the statements built in code write differently on one engine. */
+export interface ProfileSyntax {
+  /** A name, quoted. */
+  name: (id: string) => string;
+  /** An expression as text. */
+  text: (expr: string) => string;
+  /** The type of a double-precision number. */
+  double: string;
+}
+
+const COMMON_SYNTAX: ProfileSyntax = { name: quoteIdent, text: (expr) => `CAST(${expr} AS VARCHAR)`, double: 'DOUBLE PRECISION' };
+
+/** Databricks SQL reads double quotes as a text, wants a length for VARCHAR and has no DOUBLE PRECISION. */
+const DATABRICKS_SYNTAX: ProfileSyntax = {
+  name: (id) => quoteBacktickIdentifier(id, {}),
+  text: (expr) => `CAST(${expr} AS STRING)`,
+  double: 'DOUBLE',
+};
+
+/** The syntax of an engine; without one, that of PostgreSQL, Snowflake and DuckDB. Takes the names of `SqlDialect` too. */
+export function profileSyntax(dialect?: string | null): ProfileSyntax {
+  return dialect === 'databricks' ? DATABRICKS_SYNTAX : COMMON_SYNTAX;
+}
+
 export function profileTableRef(dialect: ProfileDialect, database: string, schema: string, table: string): string {
   switch (dialect) {
     case 'snowflake':
     // Data lakes: bucket or container, folder and file; the driver reads the table at this address
     case 'duckdb':
       return quoteAddress({ database, schema, table });
+    // Catalog, schema, table
+    case 'databricks':
+      return quoteBacktickAddress({ database, schema, table });
     default:
       return quoteAddress({ schema, table }, maxIdentifierBytes(dialect));
   }
@@ -87,8 +117,6 @@ export function profileTableRef(dialect: ProfileDialect, database: string, schem
 function sampleRowsClause(sampleRows: number): number {
   return Math.max(1, Math.floor(sampleRows));
 }
-
-const asText = (expr: string) => `CAST(${expr} AS VARCHAR)`;
 
 /**
  * One statement with, per column `i`: `d<i>` distinct count, `e<i>` empty
@@ -101,38 +129,41 @@ export function buildColumnStatsSql(
   tableRef: string,
   columns: ProfileColumnSpec[],
   sampleRows: number,
+  dialect?: string,
 ): string {
-  const parts: string[] = ['COUNT(*) AS "n"'];
+  const { name, text: asText } = profileSyntax(dialect);
+  const parts: string[] = [`COUNT(*) AS ${name('n')}`];
   columns.forEach((col, i) => {
-    const q = quoteIdent(col.name);
+    const q = name(col.name);
     // Distinct over the text form for types without equality (json, arrays, ...)
     const distinctExpr = col.kind === 'other' ? asText(q) : q;
-    parts.push(`COUNT(DISTINCT ${distinctExpr}) AS "d${i}"`);
+    parts.push(`COUNT(DISTINCT ${distinctExpr}) AS ${name(`d${i}`)}`);
     const empty = col.kind === 'text'
       ? `${q} IS NULL OR TRIM(${asText(q)}) = ''`
       : `${q} IS NULL`;
-    parts.push(`SUM(CASE WHEN ${empty} THEN 1 ELSE 0 END) AS "e${i}"`);
+    parts.push(`SUM(CASE WHEN ${empty} THEN 1 ELSE 0 END) AS ${name(`e${i}`)}`);
     if (col.kind === 'numeric' || col.kind === 'temporal') {
-      parts.push(`${asText(`MIN(${q})`)} AS "lo${i}"`);
-      parts.push(`${asText(`MAX(${q})`)} AS "hi${i}"`);
+      parts.push(`${asText(`MIN(${q})`)} AS ${name(`lo${i}`)}`);
+      parts.push(`${asText(`MAX(${q})`)} AS ${name(`hi${i}`)}`);
     } else {
-      parts.push(`NULL AS "lo${i}"`);
-      parts.push(`NULL AS "hi${i}"`);
+      parts.push(`NULL AS ${name(`lo${i}`)}`);
+      parts.push(`NULL AS ${name(`hi${i}`)}`);
     }
   });
-  return `SELECT ${parts.join(', ')} FROM (SELECT * FROM ${tableRef} LIMIT ${sampleRowsClause(sampleRows)}) "knecta_sample"`;
+  return `SELECT ${parts.join(', ')} FROM (SELECT * FROM ${tableRef} LIMIT ${sampleRowsClause(sampleRows)}) ${name('knecta_sample')}`;
 }
 
 /**
  * The most frequent non-blank values of one column in the sample, as text,
  * most frequent first (ties alphabetical): output columns `v`, `c`.
  */
-export function buildTopValuesSql(tableRef: string, column: string, sampleRows: number, limit: number): string {
-  const q = quoteIdent(column);
+export function buildTopValuesSql(tableRef: string, column: string, sampleRows: number, limit: number, dialect?: string): string {
+  const { name, text: asText } = profileSyntax(dialect);
+  const q = name(column);
   const v = asText(q);
   return (
-    `SELECT ${v} AS "v", COUNT(*) AS "c" ` +
-    `FROM (SELECT ${q} FROM ${tableRef} WHERE ${q} IS NOT NULL LIMIT ${sampleRowsClause(sampleRows)}) "knecta_sample" ` +
+    `SELECT ${v} AS ${name('v')}, COUNT(*) AS ${name('c')} ` +
+    `FROM (SELECT ${q} FROM ${tableRef} WHERE ${q} IS NOT NULL LIMIT ${sampleRowsClause(sampleRows)}) ${name('knecta_sample')} ` +
     `WHERE TRIM(${v}) <> '' ` +
     `GROUP BY ${v} ORDER BY COUNT(*) DESC, ${v} LIMIT ${Math.max(1, Math.floor(limit))}`
   );
@@ -175,22 +206,24 @@ export const PROFILE_COLUMNS_PER_STATEMENT = 50;
  *
  * No CTE, so that a caller can put a `WITH` clause in front.
  */
-export function buildTopValuesOfColumnsSql(tableRef: string, columns: readonly string[], sampleRows: number, limit: number): string {
+export function buildTopValuesOfColumnsSql(tableRef: string, columns: readonly string[], sampleRows: number, limit: number, dialect?: string): string {
   if (columns.length === 0 || columns.length > PROFILE_COLUMNS_PER_STATEMENT) {
     throw new Error(`A top-values statement takes 1 to ${PROFILE_COLUMNS_PER_STATEMENT} columns, not ${columns.length}`);
   }
-  const quoted = columns.map(quoteIdent);
+  const { name, text: asText } = profileSyntax(dialect);
+  const [c, v, r, sampled, listed] = ['c', 'v', 'r', 'knecta_sample', 'knecta_columns'].map(name);
+  const quoted = columns.map(name);
   const sample = `SELECT ${quoted.join(', ')} FROM ${tableRef} LIMIT ${sampleRowsClause(sampleRows)}`;
   // Not VALUES: the SQL analysis, which tells the DuckDB driver the tables of a statement, does not read it here
-  const positions = columns.map((_, i) => (i === 0 ? 'SELECT 0 AS "c"' : `SELECT ${i}`)).join(' UNION ALL ');
-  const value = quoted.map((q, i) => `WHEN ${i} THEN ${asText(`"knecta_sample".${q}`)}`).join(' ');
+  const positions = columns.map((_, i) => (i === 0 ? `SELECT 0 AS ${c}` : `SELECT ${i}`)).join(' UNION ALL ');
+  const value = quoted.map((q, i) => `WHEN ${i} THEN ${asText(`${sampled}.${q}`)}`).join(' ');
   const cells =
-    `SELECT "knecta_columns"."c" AS "c", CASE "knecta_columns"."c" ${value} END AS "v" ` +
-    `FROM (${sample}) "knecta_sample" CROSS JOIN (${positions}) "knecta_columns"`;
+    `SELECT ${listed}.${c} AS ${c}, CASE ${listed}.${c} ${value} END AS ${v} ` +
+    `FROM (${sample}) ${sampled} CROSS JOIN (${positions}) ${listed}`;
   const ranked =
-    `SELECT "c", "v", ROW_NUMBER() OVER (PARTITION BY "c" ORDER BY COUNT(*) DESC, "v") AS "r" ` +
-    `FROM (${cells}) "knecta_cells" WHERE TRIM("v") <> '' GROUP BY "c", "v"`;
-  return `SELECT "c", "v" FROM (${ranked}) "knecta_ranked" WHERE "r" <= ${Math.max(1, Math.floor(limit))} ORDER BY "c", "r"`;
+    `SELECT ${c}, ${v}, ROW_NUMBER() OVER (PARTITION BY ${c} ORDER BY COUNT(*) DESC, ${v}) AS ${r} ` +
+    `FROM (${cells}) ${name('knecta_cells')} WHERE TRIM(${v}) <> '' GROUP BY ${c}, ${v}`;
+  return `SELECT ${c}, ${v} FROM (${ranked}) ${name('knecta_ranked')} WHERE ${r} <= ${Math.max(1, Math.floor(limit))} ORDER BY ${c}, ${r}`;
 }
 
 /**
@@ -216,12 +249,13 @@ export function parseTopValuesOfColumns(rows: readonly unknown[][], columnCount:
  * relation is named once, so a view is computed once. No CTE, so that a caller
  * can put a `WITH` clause in front.
  */
-export function buildUniqueColumnsSql(tableRef: string, columns: readonly string[]): string {
+export function buildUniqueColumnsSql(tableRef: string, columns: readonly string[], dialect?: string): string {
   if (columns.length === 0 || columns.length > PROFILE_COLUMNS_PER_STATEMENT) {
     throw new Error(`A uniqueness statement takes 1 to ${PROFILE_COLUMNS_PER_STATEMENT} columns, not ${columns.length}`);
   }
-  const counts = columns.map(quoteIdent).map((q, i) => `COUNT(DISTINCT ${q}) AS "d${i}", COUNT(${q}) AS "k${i}"`);
-  return `SELECT COUNT(*) AS "n", ${counts.join(', ')} FROM ${tableRef}`;
+  const { name } = profileSyntax(dialect);
+  const counts = columns.map((column, i) => `COUNT(DISTINCT ${name(column)}) AS ${name(`d${i}`)}, COUNT(${name(column)}) AS ${name(`k${i}`)}`);
+  return `SELECT COUNT(*) AS ${name('n')}, ${counts.join(', ')} FROM ${tableRef}`;
 }
 
 export interface UniqueColumnCounts {

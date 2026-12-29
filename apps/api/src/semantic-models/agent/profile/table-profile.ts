@@ -84,6 +84,8 @@ export interface ColumnProfile {
   dataType: string;
   kind: ProfileColumnKind;
   isPrimaryKey: boolean;
+  /** False: the engine records the key and does not enforce it, so it is no proof that the values are unique. */
+  isKeyEnforced?: false;
   isNullable: boolean;
   comment: string | null;
   status: ColumnEvidenceStatus;
@@ -354,6 +356,7 @@ function emptyColumnProfile(col: ColumnInfo): ColumnProfile {
     dataType: col.dataType,
     kind: columnKind(col.dataType),
     isPrimaryKey: !!col.isPrimaryKey,
+    ...(col.isPrimaryKey && col.isKeyEnforced === false ? { isKeyEnforced: false as const } : {}),
     isNullable: !!col.isNullable,
     comment: typeof col.comment === 'string' && col.comment.trim() !== '' ? col.comment : null,
     status: 'inconclusive',

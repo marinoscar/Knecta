@@ -22,8 +22,8 @@ import { RequestBudget } from '../common/decorators/request-budget.decorator';
 const COMMON = 'Requires `connections:read`; 120 catalog requests per user per minute; not audited.';
 const TOO_MANY = { status: 429, description: 'TOO_MANY_REQUESTS (details.retryAfterSeconds)' };
 const UNKNOWN = { status: 404, description: 'Connection not found, or DATABASE_NOT_FOUND' };
-const NOT_DISCOVERABLE = { status: 422, description: 'SOURCE_NOT_DISCOVERABLE (details.connectionId, details.reason)' };
-const UNAVAILABLE = { status: 503, description: 'CATALOG_UNAVAILABLE (details.reason: permission_denied, discovery_failed or timeout)' };
+const NOT_DISCOVERABLE = { status: 422, description: 'SOURCE_NOT_DISCOVERABLE (details.connectionId, details.reason: no_discovery or unity_catalog_required)' };
+const UNAVAILABLE = { status: 503, description: 'CATALOG_UNAVAILABLE (details.reason: permission_denied, discovery_failed, timeout or no_warehouse)' };
 
 /** #640: browse and search the tables of every connection. Read-only; never a data value. */
 @ApiTag('CATALOG')

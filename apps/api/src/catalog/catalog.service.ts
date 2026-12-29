@@ -9,14 +9,14 @@ import {
 import { CatalogListingCache } from '../connections/catalog-cache/catalog-listing-cache.service';
 import { supportsDiscovery, tableSearchReach } from '../connections/drivers';
 import type { ColumnInfo, TableInfo } from '../connections/drivers/driver.interface';
-import { classifyWarehouseError, isWarehouseTimeout } from '../connections/drivers/warehouse-error';
+import { classifyWarehouseError, isWarehouseTimeout, NoWarehouseError, UnityCatalogRequiredError } from '../connections/drivers/warehouse-error';
 import { assertCanListTables } from '../connections/source-discoverable';
 import { DiscoveryService } from '../discovery/discovery.service';
 import { InMemoryRateLimiter } from '../oauth/rate-limiter';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   CatalogReadReason,
-  catalogUnavailable,
+  catalogReadFailed,
   matchName,
   readDatabases,
   readSchemas,
@@ -25,7 +25,7 @@ import {
   rowEstimateOf,
 } from '../semantic-models/catalog/catalog-listing';
 import type { CatalogRead } from '../semantic-models/regeneration/schema-drift';
-import { CachedDiscovery, CatalogConnection, databasesToBrowse, databasesToRead, savedDatabase } from './cached-discovery';
+import { CachedDiscovery, CatalogConnection, databasesToBrowse, databasesToRead, savedDatabase, storesNamesInOneCase } from './cached-discovery';
 import { comparatorFor } from './sort-tables';
 import { mergeStreams, TableStream, totalOf, type TableChunk } from './table-stream';
 import {
@@ -97,7 +97,7 @@ export interface CatalogDatabaseEntry {
 export interface CatalogSchemaEntry {
   name: string;
   tableCount: number | null;
-  reason?: CatalogPartialReason | 'no_warehouse';
+  reason?: CatalogPartialReason;
 }
 
 export interface CatalogDatabases extends CatalogLevel<CatalogDatabaseEntry> {
@@ -166,7 +166,14 @@ export interface ResolvedTables {
 }
 
 /** Reported first when the reads of a connection failed for several reasons. */
-const REASON_ORDER: readonly CatalogPartial['reason'][] = ['timeout', 'permission_denied', 'discovery_failed', 'too_many_matches'];
+const REASON_ORDER: readonly CatalogPartial['reason'][] = [
+  'timeout',
+  'permission_denied',
+  'no_warehouse',
+  'unity_catalog_required',
+  'discovery_failed',
+  'too_many_matches',
+];
 
 /** How much a search reads at a time. */
 interface SearchReads {
@@ -262,7 +269,7 @@ export class CatalogService {
       const name = await this.requireDatabase(connection, discovery, asked, signal);
       const target = { connectionId, databaseName: name };
       const read = await orTimedOut(signal, () => readSchemas(discovery, target, { signal }));
-      return { database: name, schemas: itemsOf(read).map((s) => s.name) };
+      return { database: name, schemas: itemsOf(connection, read).map((s) => s.name) };
     });
 
     const { items: names, ...page } = levelOf(schemas, (name) => name, query);
@@ -344,7 +351,7 @@ export class CatalogService {
         ),
       );
     });
-    const columns = itemsOf(read);
+    const columns = itemsOf(connection, read);
     this.logger.log(`Catalog columns of connection ${connection.id}: ${columns.length} column(s) in ${Date.now() - started} ms`);
     return columns;
   }
@@ -380,7 +387,7 @@ export class CatalogService {
       this.listedDatabases(connection, this.discoveryOf(connection, { signal, refresh: query.refresh }), signal),
     );
     const saved = savedDatabase(connection, read.status === 'checked' ? read.items : []);
-    const names = read.status !== 'checked' && saved !== undefined ? [saved] : databasesToBrowse(connection, itemsOf(read));
+    const names = read.status !== 'checked' && saved !== undefined && read.reasonCode !== 'unity_catalog_required' ? [saved] : databasesToBrowse(connection, itemsOf(connection, read));
     const listing: CatalogListingStatus =
       read.status === 'checked' ? { status: 'complete' } : { status: 'saved_only', reason: read.reasonCode as CatalogPartialReason };
     this.logger.log(
@@ -432,12 +439,12 @@ export class CatalogService {
 
   /**
    * What a search that names no database reads when one search does not reach
-   * the whole account. Only Snowflake is asked for the listing when the
+   * the whole account. Only an engine with one letter case is asked for the listing when the
    * connection has one saved (`databasesToRead`).
    */
   private async databasesToSearch(connection: CatalogConnection, discovery: CachedDiscovery, signal: AbortSignal): Promise<CatalogRead<string>> {
     const read: CatalogRead<string> =
-      !connection.databaseName || connection.dbType === 'snowflake'
+      !connection.databaseName || storesNamesInOneCase(connection.dbType)
         ? await this.listedDatabases(connection, discovery, signal)
         : { status: 'checked', items: [] };
     const databases = databasesToRead(connection, read.status === 'checked' ? read.items : undefined);
@@ -456,7 +463,7 @@ export class CatalogService {
     asked: string,
     signal: AbortSignal,
   ): Promise<CatalogRead<string>> {
-    if (connection.dbType !== 'snowflake' && connection.databaseName === asked) return { status: 'checked', items: [asked] };
+    if (!storesNamesInOneCase(connection.dbType) && connection.databaseName === asked) return { status: 'checked', items: [asked] };
     const read = await this.listedDatabases(connection, discovery, signal);
     const saved = savedDatabase(connection);
     const known = read.status === 'checked' ? databasesToBrowse(connection, read.items) : saved === undefined ? [] : [saved];
@@ -467,7 +474,7 @@ export class CatalogService {
 
   /** `databaseNamed`, or 404 `DATABASE_NOT_FOUND`; 503 when the databases could not be listed. */
   private async requireDatabase(connection: CatalogConnection, discovery: CachedDiscovery, asked: string, signal: AbortSignal): Promise<string> {
-    const [name] = itemsOf(await this.databaseNamed(connection, discovery, asked, signal));
+    const [name] = itemsOf(connection, await this.databaseNamed(connection, discovery, asked, signal));
     if (name === undefined) throw databaseNotFound();
     return name;
   }
@@ -677,11 +684,14 @@ function levelOf<T>(entries: T[], nameOf: (entry: T) => string, { q, page = 1, p
 /** Why a catalog statement failed; its text is not kept. */
 function failureReason(error: unknown): CatalogPartialReason {
   if (isWarehouseTimeout(error)) return 'timeout';
+  if (error instanceof NoWarehouseError) return 'no_warehouse';
+  if (error instanceof UnityCatalogRequiredError) return 'unity_catalog_required';
   return classifyWarehouseError(error).class === 'permission' ? 'permission_denied' : 'discovery_failed';
 }
 
-/** Whether the engine would not run the statement, as opposed to not being reached or not answering in time. */
+/** Whether the engine would not run the statement, as opposed to not being reached or not answering in time. No other statement runs without a warehouse or a catalog. */
 function isRefusal(error: unknown): boolean {
+  if (error instanceof NoWarehouseError || error instanceof UnityCatalogRequiredError) return false;
   return !isWarehouseTimeout(error) && classifyWarehouseError(error).class !== 'connection';
 }
 
@@ -723,9 +733,9 @@ function databaseNotFound(): NotFoundException {
   });
 }
 
-/** The items of a read; 503 `CATALOG_UNAVAILABLE` when it failed. */
-function itemsOf<T>(read: CatalogRead<T>): T[] {
-  if (read.status !== 'checked') throw catalogUnavailable(read.reasonCode);
+/** The items of a read; 503 `CATALOG_UNAVAILABLE` when it failed, 422 `SOURCE_NOT_DISCOVERABLE` without a catalog Knecta reads. */
+function itemsOf<T>(connection: CatalogConnection, read: CatalogRead<T>): T[] {
+  if (read.status !== 'checked') throw catalogReadFailed(connection.id, read.reasonCode);
   return read.items;
 }
 

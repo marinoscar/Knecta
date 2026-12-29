@@ -14,8 +14,8 @@
  * composite key joined with `CHR(31)`. Nothing else is changed.
  */
 import type { DatasetRelation } from '../semantic-models/sources/dataset-relation';
-import { quoteIdentifier } from '../connections/drivers/query-helpers';
-import { ProfileDialect, maxIdentifierBytes } from './table-profile-sql';
+import { quoteBacktickIdentifier, quoteIdentifier } from '../connections/drivers/query-helpers';
+import { ProfileDialect, maxIdentifierBytes, profileSyntax } from './table-profile-sql';
 
 /** How a key column is written as text. */
 export type KeyColumnKind = 'integer' | 'decimal' | 'float' | 'text';
@@ -49,26 +49,29 @@ export const MAX_HASHES_PER_READ = 10_000;
 const MD5_TEXT = /^[0-9a-f]{32}$/;
 const WHITE_SPACE = 'CHR(32) || CHR(9) || CHR(10) || CHR(11) || CHR(12) || CHR(13)';
 
-const text = (expr: string) => `CAST(${expr} AS VARCHAR)`;
-
 /** A number as text, without the zeros of an empty fraction. */
 function numberText(dialect: ProfileDialect, column: string, kind: 'decimal' | 'float'): string {
+  const { text } = profileSyntax(dialect);
   if (dialect === 'postgresql') {
     // A `real` cast to numeric directly keeps six digits only
     const n = kind === 'float' ? `CAST(CAST(${column} AS DOUBLE PRECISION) AS NUMERIC)` : `CAST(${column} AS NUMERIC)`;
     return `CASE WHEN ${n} = TRUNC(${n}) THEN ${text(`TRUNC(${n})`)} ELSE ${text(n)} END`;
   }
-  return `CASE WHEN ${column} = TRUNC(${column}) THEN ${text(`CAST(${column} AS DECIMAL(38, 0))`)} ELSE ${text(column)} END`;
+  // Databricks SQL has TRUNC for dates only
+  const whole = dialect === 'databricks' ? `FLOOR(${column})` : `TRUNC(${column})`;
+  return `CASE WHEN ${column} = ${whole} THEN ${text(`CAST(${column} AS DECIMAL(38, 0))`)} ELSE ${text(column)} END`;
 }
 
 /** A column of the table alias `t`; a name the engine would cut is refused (#740). */
-const keyColumnRef = (dialect: ProfileDialect, name: string) => `t.${quoteIdentifier(name, {}, maxIdentifierBytes(dialect))}`;
+const keyColumnRef = (dialect: ProfileDialect, name: string) =>
+  `t.${dialect === 'databricks' ? quoteBacktickIdentifier(name, {}) : quoteIdentifier(name, {}, maxIdentifierBytes(dialect))}`;
 
 function keyColumnText(dialect: ProfileDialect, { name, kind }: KeyColumn): string {
+  const { text } = profileSyntax(dialect);
   const column = keyColumnRef(dialect, name);
   if (kind === 'integer') return text(column);
   if (kind !== 'text') return numberText(dialect, column, kind);
-  const trim = dialect === 'postgresql' ? 'BTRIM' : 'TRIM';
+  const trim = dialect === 'postgresql' || dialect === 'databricks' ? 'BTRIM' : 'TRIM';
   return `LOWER(${trim}(${text(column)}, ${WHITE_SPACE}))`;
 }
 
@@ -111,7 +114,9 @@ export function buildKeyReadSql(dialect: ProfileDialect, tableRef: string, reque
   if (request.kind === 'lookup') {
     return `SELECT DISTINCT d.k FROM (${rows}) d WHERE MD5(d.k) IN (${hashList(request.hashes)}) ${limit}`;
   }
-  const key = request.stripZeros ? "LTRIM(d.k, '0')" : 'd.k';
+  // The two arguments of LTRIM stand the other way round in Databricks SQL
+  const stripped = dialect === 'databricks' ? "TRIM(LEADING '0' FROM d.k)" : "LTRIM(d.k, '0')";
+  const key = request.stripZeros ? stripped : 'd.k';
   return `SELECT COUNT(DISTINCT ${key}) AS matched FROM (${rows}) d WHERE MD5(${key}) IN (${hashList(request.hashes)}) ${limit}`;
 }
 

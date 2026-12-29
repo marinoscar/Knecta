@@ -49,6 +49,7 @@ import { knectaValue, readKnectaExtension, setKnectaValues } from '../osi/knecta
 import type { TableProfile, ColumnProfile } from '../profile/table-profile';
 import type { ForeignKeyInfo } from '../../../connections/drivers/driver.interface';
 import { buildMetricSql, type MetricByGroup } from '../../../benchmarks/generated/semantic-model-score';
+import { sqlDialectOf } from '../../../common/sql/sql-analysis';
 import { runValidatedQuery } from '../../../data-agent/agent/utils/validated-query';
 import {
   QUERY_DATASET_NOT_SUPPORTED_YET,
@@ -74,7 +75,7 @@ import { INPUT_TOO_LARGE, INPUT_TYPE_NOT_SUPPORTED } from '../../sources/dataset
 import type { CrossSourceDiscovery } from '../../sources/cross-source-relation';
 import { QUERY_DATASET_INPUT_TOO_LARGE, QUERY_DATASET_INPUT_TYPE_NOT_SUPPORTED, QueryDatasets, datasetRelationName, isDatasetStatementRefused } from '../../sources/dataset-statement';
 import { rememberingFailure, withQueryDatasets, type CrossSourceStatementOptions } from '../../sources/dataset-statement-discovery';
-import { engineOfDataset, type RunSource } from '../../sources/run-sources';
+import { engineOfDataset, formulaEngineOfDataset, type RunSource } from '../../sources/run-sources';
 import { queryDatasetObstacle } from '../relationships/prove-relationship';
 import type { DiscoveryService } from '../../../discovery/discovery.service';
 import {
@@ -753,9 +754,12 @@ export async function dryRunMetric(
     }
     return checkedDatasetRef({ dataset, sources: sources! }, dialect);
   };
+  // The first dataset tells the engine: a statement reads one connection, or DuckDB
+  const first = ctx.datasets.find((d) => d.name === datasetsUsed[0]) ?? ctx.datasets[0];
+  const engine = sources && first ? (sqlDialectOf(formulaEngineOfDataset(first, sources)) ?? undefined) : undefined;
   let built: ReturnType<typeof buildMetricSql>;
   try {
-    built = buildMetricSql(model, metric, { relationOf }, opts.byGroup);
+    built = buildMetricSql(model, metric, { relationOf }, opts.byGroup, engine);
   } catch {
     return { outcome: 'inconclusive', reason: QUERY_NOT_READ_ONLY, stage: 'build' };
   }

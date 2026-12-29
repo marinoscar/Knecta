@@ -522,6 +522,36 @@ export function deniedDuckDbNameAt(stmt: readonly SqlToken[], idx: number): stri
   return before?.type === 'comma' || (before?.type === 'word' && (before.value === 'FROM' || before.value === 'JOIN' || before.value === 'TABLE')) ? name : null;
 }
 
+/**
+ * Databricks: functions of a SELECT that leave the data of the catalog. They
+ * run code of the cluster (`reflect`), show a secret, call a model or an
+ * address, or read files and other databases by a text. `IDENTIFIER('...')`
+ * makes a table name out of a text, which no check here can read. Databricks
+ * has no read-only session, so this scan and the privileges of the login are
+ * what refuses them.
+ */
+export const DATABRICKS_DENIED_CALLS: RegExp[] = [
+  /^(TRY_)?REFLECT$/, /^JAVA_METHOD$/, /^(TRY_)?SECRET$/, /^LIST_SECRETS$/,
+  /^AI_/, /^HTTP_REQUEST$/, /^REMOTE_QUERY$/, /^READ_(FILES|KAFKA|KINESIS|PUBSUB|PULSAR|STATESTORE|STATE_METADATA)$/, /^IDENTIFIER$/,
+];
+
+/** The denied Databricks function called at `idx`, or null; quoted or not. */
+export function deniedDatabricksCallAt(stmt: readonly SqlToken[], idx: number): string | null {
+  const t = stmt[idx];
+  if (!t || stmt[idx + 1]?.type !== 'open_paren' || (t.type !== 'word' && t.type !== 'quoted_identifier')) return null;
+  const name = t.type === 'word' ? t.value : quotedName(t.value);
+  return DATABRICKS_DENIED_CALLS.some((re) => re.test(name)) ? name : null;
+}
+
+/**
+ * Databricks: in a raw text (`r'...'`) a backslash is a character, in any
+ * other it escapes the quote after it. The tokenizer knows no raw texts, so a
+ * statement with both could hide code from it.
+ */
+function hasAmbiguousRawText(sql: string): boolean {
+  return /(?<![\w$`'"])r['"]/i.test(sql) && /\\['"]/.test(sql);
+}
+
 /** NEXTVAL or CURRVAL after a dot (`seq.NEXTVAL`, Snowflake and Oracle): it advances or reads a sequence with no call. */
 export function sequenceWordAt(stmt: readonly SqlToken[], idx: number): string | null {
   const t = stmt[idx];
@@ -600,6 +630,10 @@ function checkStatement(tokens: SqlToken[], dialect: SqlDialect): void {
     if (dialect === 'duckdb') {
       const name = deniedDuckDbNameAt(stmt, idx);
       if (name) throw new ReadOnlyViolationError(`${stmt[idx + 1]?.type === 'open_paren' ? 'function' : 'catalog'} ${name}`);
+    }
+    if (dialect === 'databricks') {
+      const name = deniedDatabricksCallAt(stmt, idx);
+      if (name) throw new ReadOnlyViolationError(`function ${name}`);
     }
     if (t.type !== 'word') continue;
     const nextTok = stmt[idx + 1];
@@ -773,6 +807,9 @@ export function validateReadOnly(sql: string, options: ValidateReadOnlyOptions =
   const dialect = options.dialect ?? 'generic';
   if (typeof sql !== 'string' || sql.trim().length === 0) {
     throw new ReadOnlyViolationError('empty statement');
+  }
+  if (dialect === 'databricks' && hasAmbiguousRawText(sql)) {
+    throw new ReadOnlyViolationError('a raw text and a backslash before a quote');
   }
   for (const rules of ruleVariants(sql, dialect)) {
     let tokens: SqlToken[];

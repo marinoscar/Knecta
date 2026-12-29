@@ -225,6 +225,8 @@ const REASONS: Readonly<Record<ReasonCode, true>> = {
   unreachable: true,
   connection_failed: true,
   discovery_failed: true,
+  no_warehouse: true,
+  unity_catalog_required: true,
   target_not_unique: true,
   join_empty: true,
   low_containment: true,
