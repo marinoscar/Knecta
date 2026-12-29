@@ -22,7 +22,8 @@
  * it starts a new concept in it; for a reader there is nothing to open.
  *
  * A reader has no "Edit domains", so the descriptions are shown as plain text
- * (#1319): below the drawing, or in the rows of the phone list.
+ * (#1319): beside the drawing (below it under `md`), or in the rows of the phone
+ * list.
  */
 import { useCallback, useId, useMemo, useState } from 'react';
 import { Box, Button, List, ListItem, ListItemButton, ListItemText, Typography, useTheme } from '@mui/material';
@@ -40,6 +41,7 @@ import { fitGraph, zoomBy, ZOOM_STEP } from '../graph/graphCamera';
 import { graphFontFamily } from '../graph/graphStyle';
 import { useGraphPng } from '../graph/useGraphPng';
 import { GraphToolbar } from './GraphToolbar';
+import { useGraphFullscreenContext } from './graphFullscreen';
 import type { GraphToolbarProps } from './GraphToolbar';
 import { NO_CONCEPTS_TEXT, attentionText, buildDomainElements, bubbleTextWidth, domainsCountText, needsAttention } from './domainsModel';
 import { DomainMenuButton } from './domains/ManageDomainsDialog';
@@ -304,9 +306,10 @@ export function DomainsView({ summary, onOpenDomain, toolbarProps, ontologyId, c
   );
 }
 
-/** What the domains are, as text below the drawing: nothing when no domain has a description. */
+/** What the domains are, as text beside the drawing, below it on a narrow window: nothing when no domain has a description. */
 function DomainDescriptions({ summary, descriptions }: Pick<DomainsBodyProps, 'summary' | 'descriptions'>) {
   const titleId = useId();
+  const fullscreen = !!useGraphFullscreenContext()?.active;
   const described = summary.domains.filter((d) => descriptions.has(d.name));
   if (described.length === 0) return null;
   return (
@@ -317,13 +320,17 @@ function DomainDescriptions({ summary, descriptions }: Pick<DomainsBodyProps, 's
       tabIndex={0}
       sx={{
         flex: 'none',
-        maxHeight: 'min(30%, 160px)',
+        width: { xs: 'auto', md: 300 },
+        maxHeight: { xs: 'min(30%, 160px)', md: 'none' },
         overflowY: 'auto',
         colorScheme: (theme) => theme.palette.mode,
         px: 2,
         py: 1,
-        borderTop: 1,
-        borderColor: 'divider',
+        // In full screen the zoom buttons float over the bottom right corner: no text ends under them.
+        ...(fullscreen ? { pr: { xs: 9, md: 2 }, pb: { xs: 1, md: 20 } } : {}),
+        borderTop: { xs: 1, md: 0 },
+        borderLeft: { md: 1 },
+        borderColor: { xs: 'divider', md: 'divider' },
         bgcolor: 'background.paper',
         '&:focus-visible': { outline: 2, outlineColor: 'primary.main', outlineOffset: -2 },
       }}
@@ -408,42 +415,43 @@ function DomainsBubbles({ summary, onOpenDomain, toolbarProps, editing, onNewCon
 
   return (
     <Box sx={{ position: 'relative', width: '100%', height: '100%', display: 'flex', flexDirection: 'column' }}>
-      {/* The canvas takes what the descriptions leave, and fits itself again when they arrive. */}
-      <Box sx={{ flex: '1 1 0', minHeight: 0 }}>
-        <GraphCanvas
-          elements={elements}
-          stylesheet={stylesheet}
-          layout={presetLayout}
-          legend={legend}
-          legendPlacement="bottom-left"
-          onNodeTap={handleTap}
-          onCy={setCy}
-          ariaLabel={`Domains of the ontology: ${domainsCountText(summary)}`}
-          toolbar={
-            <GraphToolbar
-              {...toolbarProps}
-              actions={[...(toolbarProps.actions ?? []), ...editing.actions, png.action]}
-              onFit={() => fitGraph(cy)}
-              onZoomIn={() => zoomBy(cy, ZOOM_STEP)}
-              onZoomOut={() => zoomBy(cy, 1 / ZOOM_STEP)}
-              countText={domainsCountText(summary)}
-            />
-          }
-          emptyState={<NoDomains editing={editing} onBrowse={() => onOpenDomain(UNASSIGNED_DOMAIN)} />}
-        />
+      {/* Above both the drawing and the descriptions, so it keeps the full width. */}
+      <GraphToolbar
+        {...toolbarProps}
+        actions={[...(toolbarProps.actions ?? []), ...editing.actions, png.action]}
+        onFit={() => fitGraph(cy)}
+        onZoomIn={() => zoomBy(cy, ZOOM_STEP)}
+        onZoomOut={() => zoomBy(cy, 1 / ZOOM_STEP)}
+        countText={domainsCountText(summary)}
+      />
+      <Box sx={{ flex: '1 1 0', minHeight: 0, display: 'flex', flexDirection: { xs: 'column', md: 'row' } }}>
+        {/* The canvas takes what the descriptions leave, and fits itself again when they arrive. */}
+        <Box sx={{ position: 'relative', flex: '1 1 0', minWidth: 0, minHeight: 0 }}>
+          <GraphCanvas
+            elements={elements}
+            stylesheet={stylesheet}
+            layout={presetLayout}
+            legend={legend}
+            legendPlacement="bottom-left"
+            onNodeTap={handleTap}
+            onCy={setCy}
+            ariaLabel={`Domains of the ontology: ${domainsCountText(summary)}`}
+            emptyState={<NoDomains editing={editing} onBrowse={() => onOpenDomain(UNASSIGNED_DOMAIN)} />}
+          />
+          {/* The same domains for the keyboard and screen readers. */}
+          <Box component="nav" aria-label="Domains" sx={visuallyHidden}>
+            <Typography component="h3">Domains</Typography>
+            <ul>
+              {summary.domains.map((d) => {
+                const open = opener(d, onOpenDomain, onNewConcept);
+                return <li key={d.name}>{open ? <Button onClick={open}>{openDomainLabel(d)}</Button> : `${d.name}, no concepts yet`}</li>;
+              })}
+            </ul>
+          </Box>
+        </Box>
+        <DomainDescriptions summary={summary} descriptions={descriptions} />
       </Box>
       {png.dialog}
-      {/* The same domains for the keyboard and screen readers. */}
-      <Box component="nav" aria-label="Domains" sx={visuallyHidden}>
-        <Typography component="h3">Domains</Typography>
-        <ul>
-          {summary.domains.map((d) => {
-            const open = opener(d, onOpenDomain, onNewConcept);
-            return <li key={d.name}>{open ? <Button onClick={open}>{openDomainLabel(d)}</Button> : `${d.name}, no concepts yet`}</li>;
-          })}
-        </ul>
-      </Box>
-      <DomainDescriptions summary={summary} descriptions={descriptions} />
     </Box>
   );
 }

@@ -284,7 +284,7 @@ In the app (BO.12, #214), each way in keeps its state in the address, so a view 
 - **Domains view:** **Suggest domains**, **Use the semantic model's domains** and **Add domain** and **Edit domains**, a list where each domain has **Rename…**, **Describe…**, **Merge into…** and **Remove domain**.
 - **Suggest domains:** choose the scope, then review. Each proposed move has a checkbox, a reason and its source; concepts without a domain are ticked, concepts that have one are not. Nothing is saved until **Apply selected**. A note says when the list was cut at 400 concepts.
 - **Unassigned** in the Domains view opens Browse on the concepts without a domain.
-- A person who cannot edit reads the domain descriptions in the Domains view: below the drawing, or in each row on a phone.
+- A person who cannot edit reads the domain descriptions in the Domains view: beside the drawing (below it on a narrow window), or in each row on a phone.
 
 <table>
 <tr><td align="center"><b>Edit domains</b><br><img src="ux/screenshots/web-ontology-domains-menu-desktop-dark.png" width="420" alt="Edit domains list with a domain menu, desktop, dark"></td><td align="center"><b>Review the suggestion</b><br><img src="ux/screenshots/web-ontology-domains-suggest-desktop-dark.png" width="420" alt="Review the suggested domains, desktop, dark"></td></tr>

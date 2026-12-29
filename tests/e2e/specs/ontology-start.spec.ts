@@ -648,7 +648,7 @@ test('A reader sees the domains without concepts and their descriptions, and not
   const map = page.getByRole('navigation', { name: 'Domains' });
   await expect(map.getByRole('listitem')).toHaveText(['Sites, no concepts yet', 'Training, no concepts yet']);
   await expect(map.getByRole('button')).toHaveCount(0);
-  // Only the domain that has a description is listed below the drawing.
+  // Only the domain that has a description is listed beside the drawing.
   const about = page.getByRole('region', { name: 'What belongs in each domain' });
   await expect(about.getByRole('term')).toHaveText(['Training']);
   await expect(about.getByRole('definition')).toHaveText([DESCRIPTION]);

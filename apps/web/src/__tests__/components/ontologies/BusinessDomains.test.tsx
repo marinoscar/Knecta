@@ -238,7 +238,7 @@ describe('the descriptions of the domains (#1319)', () => {
     version = 3;
   });
 
-  it('shows them to a reader below the drawing, as text that the keyboard can scroll', async () => {
+  it('shows them to a reader beside the drawing, as text that the keyboard can scroll', async () => {
     const restore = mockViewportWidth(1400);
     show({ canWrite: false, route: '/ontologies/o1?entry=domains' });
     const region = await screen.findByRole('region', REGION);
