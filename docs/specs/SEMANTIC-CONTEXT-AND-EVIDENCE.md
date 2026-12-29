@@ -6,7 +6,7 @@ Make context and evidence the core of how Knecta builds a semantic model, and ma
 
 | Point | State |
 |---|---|
-| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
+| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. SCE.12 ([sections 5.2 to 5.4](#52-one-parse-separate-extractors)): SQL statements read into claims. SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
 | Limits | Values marked **(proposed)** are not measured. The issue that builds them measures or confirms them |
 | Names | Proposed names are the design's. An implementing issue may adjust one, and must then update this spec in the same PR |
 | Screens | The 14 mocks in [`docs/ux/mocks/semantic-model-context-and-evidence/`](../ux/mocks/semantic-model-context-and-evidence/README.md) are approved and frozen (2026-12-29). Sample data only |
@@ -396,29 +396,37 @@ The connection's own login is always excluded. Snowflake sessions that Knecta op
 
 ### 5.2 One parse, separate extractors
 
-The parser is `node-sql-parser`, as used by `A/data-agent/agent/sql/sql-analysis.ts` (`parseSelect`, `analyzeSql`) and `sql-lineage.ts`. The dialect comes from the connection type (`SQL_PARSER_GRAMMARS`). The shared parsing moves to a neutral folder (proposed `A/common/sql/`, **new**), so that `semantic-models/` does not import `data-agent/`.
+**Built (SCE.12).** The code is in `S/evidence/`; no source reads into it yet (SCE.13, SCE.15) and nothing uses the claims yet (SCE.14).
+
+The parser is `node-sql-parser`. The shared parsing is in `A/common/sql/` (`sql-analysis.ts`: `parseSelect`, `analyzeSql`, `readStatement`; `sql-text.ts`: splitting, the query inside a statement, fingerprints, literals), so `semantic-models/` does not import `data-agent/`. `sql-lineage.ts` stays with the Data Agent. The dialect comes from the connection type (`SQL_PARSER_GRAMMARS`). Each statement is read once. `CREATE VIEW ... AS SELECT`, `CREATE TABLE ... AS SELECT` and `INSERT ... SELECT` are read as their query.
 
 A statement that does not parse is counted per source with a reason code and is never stored as text:
 
 | Code (new) | Meaning |
 |---|---|
 | `parse_failed` | The parser cannot read it |
-| `not_a_select` | Not a query |
-| `too_long` | Over the length limit |
+| `not_a_query` | Not a query |
+| `too_long` | Over 50,000 characters |
 | `no_known_table` | Reads no table of the selection |
+
+A statement that nests too deep is not given to the parser and counts as `parse_failed`, because a parse cannot be interrupted. The limit is 8 levels of expression brackets; the depth carries on through `IN`, `EXISTS` and scalar subqueries, and a query of a `FROM`, `WITH` or set operation adds none. Nested `CAST`s and nested scalar subqueries stop at 3, and brackets of any kind at about 60.
+
+Valid SQL that the parser cannot read also counts as `parse_failed`: for example, Databricks `INTERVAL` arithmetic, `FILTER (WHERE …)` and `$$` strings, very long `OR` or `+` chains, a `NATURAL JOIN` after an aliased table, and a backslash-escaped quote in PostgreSQL. Such a statement gives no claim: evidence is lost, never invented. Snowflake and Databricks were tested against the parser only, not against a warehouse.
 
 Each extractor is a pure function over the parsed statement and the run's table vocabulary. None knows another.
 
 | Extractor | What it takes |
 |---|---|
 | `table_use` | Physical tables read, through CTEs and derived tables |
-| `join` | Top-level AND equalities in ON and in WHERE between two columns. Both sides must resolve to exactly one physical table of the selection. OR branches, inequalities and self-joins are skipped. Counted once per statement. Key: the unordered pair of (table, columns) |
-| `filter` and `grouping` | `column = literal`, `IN (literals)`, `IS [NOT] NULL` and comparisons; `GROUP BY` columns. Per `table.column` |
+| `join` | Top-level AND equalities in ON and in WHERE between two columns. Both sides must resolve to exactly one physical table of the selection. OR branches, inequalities, function-wrapped columns and self-joins are skipped. `USING` columns and a correlated subquery count. Counted once per statement. Key: the unordered pair of (table, columns) |
+| `filter` and `grouping` | `column = literal`, `IN (literals)`, `IS [NOT] NULL` and comparisons; `GROUP BY` columns. Per `table.column`. A comparison in an OR branch counts as a filter |
 | `expression` | An aliased projection that holds a non-window aggregate, stored with literals replaced, with its alias, its tables and its filters |
 
-Table families (the same name with a date or shard suffix) fold into one logical table before counting.
+`HAVING`, `QUALIFY`, window functions and self-joins give no claim of their own. Beside an expression, only filters that all hold at once are listed: never an OR branch, never a condition in the `ON` of an outer join. An expression with a part the renderer does not know gives no claim. An alias written only as a text (`AS 'Net sales'`) gives no expression claim, because it is a literal.
 
-Counts are per distinct fingerprint, plus total statements, distinct logins (count of hashes), and first and last seen.
+Table families (the same name with a date or shard suffix, `S/evidence/table-families.ts`) fold into one logical table before counting. A family the selection lists as separate tables stays apart.
+
+Counts are per distinct fingerprint, plus total statements, distinct logins (count of hashes), and first and last seen. One read keeps at most 5,000 claims of each kind, those of most distinct statements first, and 20 filters per expression. Measured: 5,000 statements in 2.4 to 4.1 s.
 
 **Example.** One statement, with `ORDERS`, `ORDER_LINES` and `CUSTOMERS` selected:
 
@@ -444,12 +452,12 @@ GROUP BY c.region
 
 ### 5.3 The literal rule
 
-Every literal becomes `?`, with one exception: a filter value is kept when **all** of these hold:
+Every literal of a filter claim becomes `?`, with one exception. An expression keeps no literal at all. The exception: a filter value is kept when **all** of these hold:
 
 - it is on a text column that the value index may hold (the same deny patterns, `dataAgent.valueIndex.denyPatterns`);
 - the column has at most `dataAgent.valueIndex.maxValuesPerField` distinct values in the profile.
 
-Numbers, dates and long strings are always replaced. SCE.12 fixes what "long" means.
+Numbers and dates are always replaced, and so are long strings (over 64 characters). A value on an allowed column is still replaced when it holds an `@`, a quote, a backslash or a control character, or when it is a number-like or date-like text. Values are kept only for `=`, `<>` and `IN`. An `IN` list shows all its values (at most 20) or none (`IN (?)`).
 
 | In the statement | Stored | Why |
 |---|---|---|
@@ -469,21 +477,26 @@ New table `semantic_model_evidence_claims`:
 
 | Column | Notes |
 |---|---|
-| `id`, `model_id` (cascade), `run_id` | |
+| `id`, `semantic_model_id` (cascade), `run_id` | The model id is null while the run builds a model that does not exist yet. Such rows are deleted before their run is |
 | `kind` | The five claim kinds |
-| `subject` | JSONB: `sourceKey`, schema, table, columns |
-| `expression` | Literal-safe text, nullable |
+| `subject`, `subject_hash` | JSONB: the tables, each with `sourceKey`, database, schema, table and columns |
+| `expression`, `expression_hash` | Literal-safe text, nullable |
+| `alias`, `filters` | Of an expression |
+| `source_key` | Of the first table of the subject |
 | `source_kind` | `view`, `sql_file`, `query_history` |
-| `source_ref` | Context part id or view name; null for query history |
+| `source_ref` | Context part id or view name; empty for query history |
 | `statements`, `fingerprints`, `logins` | Counts |
-| `first_seen`, `last_seen` | |
+| `fingerprint_hashes`, `login_hashes` | 16-character hash prefixes, at most 500 and 200 |
+| `first_seen`, `last_seen`, `created_at` | |
 | `parser_version` | |
 
-Unique per model, kind, subject hash, expression hash and source kind.
+Unique per model, kind, subject hash, expression hash, source kind and source ref; per run while there is no model.
 
-New table `semantic_model_evidence_reads`: per model, run and source: status, counts (statements read, parsed, failed by reason), watermark, window and duration. No text.
+The hash prefixes let counts merge across incremental reads (a watermark reads only new statements). Above 500 fingerprints or 200 logins, a merged distinct count is a lower bound. A higher `parser_version` asks for a full read of the source.
 
-**Knecta stores no copy of a warehouse catalog.** Evidence claims are not a catalog: they hold only tables of the model's selection. View definitions and query history text are parsed and dropped. SQL files are kept as context parts, because a person gave them.
+New table `semantic_model_evidence_reads`: one row per read of a source: model and run, source kind, source key and ref, connection id, status (`read`, `partial`, `failed`, `skipped`), code, counts (statements read, parsed, failed by reason, claims by kind), watermark, window and duration. No text.
+
+**Knecta stores no copy of a warehouse catalog.** Only `S/evidence/` writes the two tables. No statement text and no login is stored or logged. Evidence claims are not a catalog: they hold only tables of the model's selection. View definitions and query history text are parsed and dropped. SQL files are kept as context parts, because a person gave them.
 
 ### 5.5 The run
 
@@ -824,8 +837,8 @@ Migrations only add.
 | `semantic_model_drafts` | New | id, owner, name, description, step, connections with query history choice, `selection` JSONB, timestamps |
 | `semantic_model_context_parts` | Changed | `file_name`, `mime`, `bytes`, `pages`, `sha256`, `read_status`, `read_code`, `pages_without_text`, `chars`, `draft_id`; `semantic_model_id` nullable; `kind` gains `sql` |
 | `semantic_model_context_sections` | New | See [3.3](#33-storage) |
-| `semantic_model_evidence_claims` | New | See [5.4](#54-storage) |
-| `semantic_model_evidence_reads` | New | See [5.4](#54-storage) |
+| `semantic_model_evidence_claims` | New, built (SCE.12) | See [5.4](#54-storage) |
+| `semantic_model_evidence_reads` | New, built (SCE.12) | See [5.4](#54-storage) |
 | `semantic_model_elements` | Changed | `provenance` JSONB |
 | `data_connections` | Changed (proposed) | The query history switch: `enabled`, `days`, `excludeLogins` |
 
@@ -886,7 +899,6 @@ The new screens are added to `scripts/ux-screens/web.mjs` (headful, never headle
 | One history version for "context changed and 7 items updated" (mock 12) | Saving the context and merging the run are two writes | SCE.7 |
 | Seven rows in the run (mock 06) | The stored steps are seven today (six with one connection); two more are added, so the view must group some | SCE.13 |
 | Counts of statements, people and databases on the Connections step (mock 03) | The capability answer has `window` only; counts must be computed (rule 8) | SCE.15 |
-| Distinct counts across incremental reads | A watermark reads only new statements; stored counts alone cannot merge distinct fingerprints or logins | SCE.15 |
 | A draft's query history choice and the connection's switch | The switch is per connection and needs `connections:write`; a wizard user may lack it | SCE.6, SCE.15 |
 
 **Settled while building**

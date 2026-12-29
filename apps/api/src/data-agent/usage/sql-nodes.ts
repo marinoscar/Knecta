@@ -1,4 +1,4 @@
-import { ident, isColumnRef, isSelect, subqueryAst } from '../agent/sql/sql-analysis';
+import { ident, isColumnRef, isSelect, subqueryAst } from '../../common/sql/sql-analysis';
 
 /** Reading the nodes of a parsed statement (#1079). Pure; shared by the readers of a usage record. */
 

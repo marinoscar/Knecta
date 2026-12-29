@@ -15,7 +15,7 @@ import { applyUsedJoins, joinCheckReport, QueryJoinCheck } from '../utils/join-c
 import { checkPart, sidesOf } from '../combine/check-part';
 import { databaseTypeOfStep, dialectOfStep, sharesConnection } from '../utils/step-engine';
 import { combineRefusal } from '../utils/source-routing';
-import { datasetsIn, sqlDialectOf, tableRef } from '../sql/sql-analysis';
+import { datasetsIn, sqlDialectOf, tableRef } from '../../../common/sql/sql-analysis';
 import { PLACEHOLDER_FEEDBACK, stepValueProblems } from '../sql/step-values';
 import { buildVerifiedExamplesSection } from '../prompts/verified-examples.prompt';
 import {

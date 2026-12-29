@@ -666,6 +666,7 @@ describe('Semantic Models (Integration)', () => {
       const tables = [
         prisma.semanticModelElement, prisma.changeItem, prisma.changeSnapshot, prisma.changeVersion, prisma.changeBlob,
         prisma.semanticModelRun, prisma.llmTrace, prisma.semanticModelContextPart, prisma.excelJob,
+        prisma.semanticModelEvidenceClaim, prisma.semanticModelEvidenceRead,
       ];
       for (const table of tables as any[]) {
         table.count.mockResolvedValue(0);

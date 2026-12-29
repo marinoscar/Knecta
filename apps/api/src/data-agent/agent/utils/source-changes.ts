@@ -4,7 +4,7 @@ import type { BreakingSubject, OpenBreakingSubjects } from '../../../ontologies/
 import type { ContextPack } from '../../../ontologies/grounding/grounding.types';
 import { metricUsage } from '../evidence/build-evidence';
 import type { SourceChangesOutcome } from '../evidence/types';
-import { analyzeSql, datasetOfTable, sqlDialectOf, tableKey } from '../sql/sql-analysis';
+import { analyzeSql, datasetOfTable, sqlDialectOf, tableKey } from '../../../common/sql/sql-analysis';
 import type { DataAgentStateType } from '../state';
 import type { CannotAnswerArtifact, GroundedStep, JoinPlanArtifact, QuerySpec, RequiredConcept } from '../types';
 import { checkConceptCoverage } from './concept-coverage';
