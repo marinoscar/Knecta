@@ -2,7 +2,7 @@ import { useId, useState } from 'react';
 import { Accordion, AccordionDetails, AccordionSummary, Box, FormControlLabel, MenuItem, Switch, TextField, Typography } from '@mui/material';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 
-import type { AdminLlmModel, AgentPhaseConfig, DataAgentModelPhase, LlmModelSteps } from '../../types';
+import type { AdminLlmModel, DataAgentModelPhase, LlmModelStep, LlmModelSteps } from '../../types';
 import { DATA_AGENT_PHASES, effortOptions, PHONE_TOUCH_TARGET } from './DataAgentPhaseSettings';
 
 export interface LlmModelStepSettingsProps {
@@ -34,8 +34,10 @@ export function LlmModelStepSettings({ providerType, sendsEffort, models, steps,
   const efforts = sendsEffort ? effortOptions(providerType === 'openai_compatible' ? 'openai' : providerType) : null;
   const changed = Object.keys(steps).length;
 
-  const update = (phase: DataAgentModelPhase, change: AgentPhaseConfig) => {
-    const entry: AgentPhaseConfig = { ...steps[phase], ...change };
+  const update = (phase: DataAgentModelPhase, change: LlmModelStep) => {
+    const entry: LlmModelStep = { ...steps[phase], ...change };
+    // It describes the deployment the step had before.
+    if ('model' in change) delete entry.lookupModel;
     if (!entry.model) delete entry.model;
     if (!entry.reasoningLevel) delete entry.reasoningLevel;
     if (entry.temperature === undefined) delete entry.temperature;

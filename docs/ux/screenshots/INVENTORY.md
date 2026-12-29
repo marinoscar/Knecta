@@ -1146,7 +1146,9 @@ A shot still writes them.
 | `web-shared-missing-data` | desktop dark, phone dark | no | added |
 | `web-admin-agents-models` | desktop dark, desktop light, phone dark, phone light | no | added |
 | `web-admin-llm-model-add` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-admin-llm-model-advanced` | desktop dark, phone dark | no | added |
 | `web-admin-llm-model-default` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-admin-llm-model-proposal` | desktop dark, phone dark | no | added |
 | `web-admin-llm-model-refused` | desktop dark, desktop light, phone dark, phone light | no | added |
 | `web-admin-llm-model-steps` | desktop dark, desktop light, phone dark, phone light | no | added |
 | `web-admin-llm-model-steps-fine` | desktop dark, desktop light, phone dark, phone light | no | added |

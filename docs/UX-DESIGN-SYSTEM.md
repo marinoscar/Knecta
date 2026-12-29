@@ -2176,10 +2176,10 @@ One component, `components/answers/AnswerDetail.tsx`, on `/admin/settings/answer
 - **List:** `ResponsiveList`: a table from `md`, divided entries inside the same card below it, never cards in a card.
 - **Default:** a filled star is a mark, not a button; an outlined star is the action and asks first, naming the new and the former one.
 - **What is off and why:** an action that can never work (deleting the default) is disabled with a tooltip. One that the server decides stays usable, and its refusal is a sentence in the same card.
-- **Test before saving:** the dialog's main button is disabled until the test of exactly these values passed; every change clears the result. The three checks are listed with what to do about a failure.
+- **Test before saving:** the dialog's main button is disabled until the test of exactly these values passed; every change clears the result. The three checks are listed with what to do about a failure. When Knecta knows the remedy, the result has a button for it ("Use Tool call and test again"), and a result below the fold is scrolled into view.
 - **Rare settings** ("Step settings", "Advanced settings") are outlined accordions that are closed at first and say in the summary how many settings are changed.
 - **Stored secrets:** an empty field with `********` as placeholder and "Leave this empty to keep it".
-- Shots (`scripts/ux-screens/web.mjs`, light and dark, desktop and phone): `admin-llm-providers`, `admin-llm-provider-checks`, `-provider-add`, `-provider-advanced`, `admin-llm-model-add`, `-model-steps`, `-model-steps-fine`, `-model-default`, `-model-refused`.
+- Shots (`scripts/ux-screens/web.mjs`, light and dark, desktop and phone): `admin-llm-providers`, `admin-llm-provider-checks`, `-provider-add`, `-provider-advanced`, `admin-llm-model-add`, `-model-steps`, `-model-steps-fine`, `-model-default`, `-model-refused`; dark only: `-model-advanced`, `-model-proposal`.
 
 ![A model with the model of one step changed, dark](ux/screenshots/web-admin-llm-model-steps-desktop-dark.png)
 *Step settings of a model (sample data).*
@@ -2846,6 +2846,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `admin-llm-provider-checks` | `/admin/settings/llm-providers` (the checks of a last test open) | desktop, phone | light, dark |
 | `admin-llm-provider-add`, `admin-llm-provider-advanced` | `/admin/settings/llm-providers` (adding a server of one's own) | desktop, phone | light, dark |
 | `admin-llm-model-add`, `admin-llm-model-steps`, `admin-llm-model-steps-fine` | `/admin/settings/llm-providers` (the model dialog) | desktop, phone | light, dark |
+| `admin-llm-model-advanced`, `admin-llm-model-proposal` | `/admin/settings/llm-providers` (context window and prices; another way of structured output proposed) | desktop, phone | dark |
 | `admin-llm-model-default`, `admin-llm-model-refused` | `/admin/settings/llm-providers` (the default question; a refused switch) | desktop, phone | light, dark |
 | `admin-agents-models` | `/admin/settings/agents` (where the Data Agent's models are chosen) | desktop, phone | light, dark |
 | `admin-deep-research` | `/admin/settings/deep-research` | desktop, phone | light, dark |

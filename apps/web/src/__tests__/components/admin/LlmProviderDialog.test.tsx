@@ -21,7 +21,7 @@ const ownServer = {
   config: { baseUrl: 'https://models.example.internal/v1', apiKey: '********', headers: { 'X-Team': '********' }, structuredOutput: 'tool' },
   createdAt: '',
   updatedAt: '',
-  models: [{ id: 'm1' }],
+  models: [{ id: 'm1', model: 'm1-name', enabled: true }],
 } as unknown as AdminLlmProvider;
 
 const onSave = vi.fn();
@@ -127,11 +127,58 @@ describe('LlmProviderDialog (#1391)', () => {
     expect(await screen.findByText('Test failed. The server refused the key.')).toBeInTheDocument();
     expect(testConfig.mock.calls[0][0]).toMatchObject({ providerId: 'p1', config: { apiKey: '********', headers: { 'X-Team': '********' }, structuredOutput: 'tool' } });
 
+    // The same address with a slash at its end is not another one.
+    await user.type(screen.getByLabelText(/^Server address/), '/');
+    expect(screen.queryByText(/^The address changed/)).not.toBeInTheDocument();
+
     await user.type(screen.getByLabelText(/^Server address/), '2');
-    expect(screen.getByText('The address changed. Enter the key again.')).toBeInTheDocument();
+    expect(screen.getByText('The address changed. Enter the key again, or leave this empty if the server needs none.')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Save' }));
     expect(screen.getByText('Look at the headers in the advanced settings.')).toBeInTheDocument();
     expect(onSave).not.toHaveBeenCalled();
+  });
+
+  it('removes the stored key and the last header', async () => {
+    const user = open(ownServer);
+    await user.click(screen.getByRole('button', { name: 'Remove the stored key' }));
+    expect(screen.getByText('The stored key is deleted when you save.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Advanced settings/ }));
+    await user.click(screen.getByRole('button', { name: /^Remove header/ }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(onSave.mock.calls[0][0].config).toMatchObject({ apiKey: null, headers: {} });
+  });
+
+  it('never sends the stored key to another address', async () => {
+    const user = open({ ...ownServer, config: { ...ownServer.config, headers: undefined } } as AdminLlmProvider);
+    await user.type(screen.getByLabelText(/^Server address/), '2');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(onSave.mock.calls[0][0].config).toMatchObject({ baseUrl: 'https://models.example.internal/v12', apiKey: null });
+  });
+
+  it('takes over the way of structured output that a test proposes', async () => {
+    testConfig.mockResolvedValue({
+      success: true,
+      message: 'Connection successful',
+      checks: { connection: { status: 'passed' }, structuredOutput: { status: 'failed', message: 'Refused.' }, toolCalling: { status: 'passed' } },
+      structuredOutputProposal: 'json_object',
+    });
+    const user = open(ownServer);
+    await user.click(screen.getByRole('button', { name: 'Test' }));
+    expect(await screen.findByText('The connection works, but not every check passed.')).toBeInTheDocument();
+    expect(testConfig.mock.calls[0][0]).toMatchObject({ model: 'm1-name' });
+    await user.click(screen.getByRole('button', { name: 'Use JSON object' }));
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalled());
+    expect(onSave.mock.calls[0][0].config).toMatchObject({ structuredOutput: 'json_object', apiKey: '********' });
+  });
+
+  it('shows the sentence of a refused setting without its path', async () => {
+    testConfig.mockRejectedValue(new ApiError('Validation failed: config.headers: Knecta sets this header itself: connection', 400, 'BAD_REQUEST', { fields: [{ path: 'config.headers', message: 'Knecta sets this header itself: connection' }] }));
+    const user = open(ownServer);
+    await user.click(screen.getByRole('button', { name: 'Test' }));
+    expect(await screen.findByText('Knecta sets this header itself: connection')).toBeInTheDocument();
   });
 
   it('explains a name that is taken on the server', async () => {

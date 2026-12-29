@@ -7,12 +7,14 @@ import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import StarIcon from '@mui/icons-material/Star';
 import StarBorderIcon from '@mui/icons-material/StarBorder';
 
-import type { AdminLlmModel, AdminLlmProvider, LlmProviderTestChecks as TestChecks } from '../../types';
+import type { AdminLlmModel, AdminLlmProvider, LlmProviderTestResult, LlmProviderTestChecks as TestChecks, LlmStructuredOutputWay } from '../../types';
 import { ErrorBanner, ResponsiveList, useBreakpoint, type Column } from '../../ui';
 import { providerTypeLabel } from './llmProviderTypes';
-import { LlmProviderLastTest, LlmProviderTestChecks, modelTestOutcome } from './LlmProviderTestChecks';
+import { LlmProviderLastTest, LlmProviderTestChecks, modelTestOutcome, StructuredOutputProposal } from './LlmProviderTestChecks';
 
 const TARGET = { width: 44, height: 44 } as const;
+/** The close button of an alert is a full touch target on a phone. */
+const closeOnTouch = { '& .MuiAlert-action .MuiIconButton-root': { width: { xs: 44, md: 'auto' }, height: { xs: 44, md: 'auto' } } };
 
 interface IconActionProps {
   label: string;
@@ -44,29 +46,42 @@ interface TestNotice {
   title: string;
   message?: string;
   checks?: TestChecks | null;
-  forModel: boolean;
+  /** The model tested; none for the provider itself. */
+  model?: AdminLlmModel;
+  proposal?: LlmStructuredOutputWay;
 }
 
 export interface LlmProviderCardActions {
   /** Each rejects with the sentence to show. */
   switchProvider: (enabled: boolean) => Promise<void>;
-  testProvider: () => Promise<{ success: boolean; message: string; checks?: TestChecks | null }>;
+  testProvider: () => Promise<LlmProviderTestResult>;
   editProvider: () => void;
   deleteProvider: () => Promise<void>;
   addModel: () => void;
   switchModel: (model: AdminLlmModel, enabled: boolean) => Promise<void>;
-  testModel: (model: AdminLlmModel) => Promise<{ success: boolean; message: string; checks?: TestChecks | null }>;
+  testModel: (model: AdminLlmModel) => Promise<LlmProviderTestResult>;
+  /** Saves another way of structured output for the provider. */
+  acceptStructuredOutput: (way: LlmStructuredOutputWay) => Promise<void>;
   editModel: (model: AdminLlmModel) => void;
   deleteModel: (model: AdminLlmModel) => Promise<void>;
   makeDefault: (model: AdminLlmModel) => Promise<void>;
 }
 
 /** One provider: its switch, test and actions, and its models. A refused change is explained inside the card it belongs to. */
-export function LlmProviderCard({ provider, actions, testingModelId }: { provider: AdminLlmProvider; actions: LlmProviderCardActions; testingModelId?: string | null }) {
+export function LlmProviderCard({ provider, actions }: { provider: AdminLlmProvider; actions: LlmProviderCardActions }) {
   const { isDesktop } = useBreakpoint();
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<TestNotice | null>(null);
+
+  const ownServer = provider.type === 'openai_compatible';
+
+  /** Opens a dialog: what an earlier test or refusal said may be old after it. */
+  const opening = (open: () => void) => () => {
+    setError(null);
+    setNotice(null);
+    open();
+  };
 
   const run = async (key: string, work: () => Promise<void>) => {
     setBusy(key);
@@ -81,23 +96,31 @@ export function LlmProviderCard({ provider, actions, testingModelId }: { provide
     }
   };
 
-  const testProvider = () =>
+  const testProvider = (before?: () => Promise<void>) =>
     run('test', async () => {
+      await before?.();
       const result = await actions.testProvider();
       const outcome = modelTestOutcome(result);
       const title = outcome === 'failed' ? 'Connection test failed' : outcome === 'partial' ? 'The connection works, but not every check passed' : 'Connection test passed';
-      setNotice({ outcome, title, message: result.message, checks: result.checks, forModel: false });
+      setNotice({ outcome, title, message: result.message, checks: result.checks, proposal: result.structuredOutputProposal });
     });
 
-  const testModel = (model: AdminLlmModel) =>
+  const testModel = (model: AdminLlmModel, before?: () => Promise<void>) =>
     run(`test-${model.id}`, async () => {
+      await before?.();
       const result = await actions.testModel(model);
       const outcome = modelTestOutcome(result) === 'passed' ? 'passed' : 'failed';
-      setNotice({ outcome, title: outcome === 'passed' ? `${model.name} passed its test` : `${model.name} did not pass its test`, message: result.checks ? undefined : result.message, checks: result.checks, forModel: true });
+      setNotice({
+        outcome,
+        title: outcome === 'passed' ? `${model.name} passed its test` : `${model.name} did not pass its test`,
+        checks: result.checks,
+        model,
+        proposal: result.structuredOutputProposal,
+      });
     });
 
   const about = (model: AdminLlmModel) => {
-    const testing = busy === `test-${model.id}` || testingModelId === model.id;
+    const testing = busy === `test-${model.id}`;
     return (
       <Box sx={{ minWidth: 0, py: 0.5 }}>
         <Typography variant="body2" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>
@@ -110,7 +133,7 @@ export function LlmProviderCard({ provider, actions, testingModelId }: { provide
         )}
         {(model.needsTest || testing) && (
           <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1, mt: 0.5 }}>
-            {model.lastTestedAt !== null && model.lastTestResult === false && !testing && <LlmProviderLastTest provider={model} forModel />}
+            {model.lastTestedAt !== null && model.lastTestResult === false && !testing && <LlmProviderLastTest provider={model} forModel advised={ownServer} />}
             <Button
               size="small"
               color="warning"
@@ -167,7 +190,7 @@ export function LlmProviderCard({ provider, actions, testingModelId }: { provide
   const rowActions = (model: AdminLlmModel) => (
     <>
       {/* MDL.6 (#1392) puts "Who can use it" here, before Edit. */}
-      <IconAction label={`Edit ${model.name}`} hint="Edit" onClick={() => actions.editModel(model)} disabled={busy !== null}>
+      <IconAction label={`Edit ${model.name}`} hint="Edit" onClick={opening(() => actions.editModel(model))} disabled={busy !== null}>
         <EditIcon />
       </IconAction>
       <IconAction
@@ -190,9 +213,9 @@ export function LlmProviderCard({ provider, actions, testingModelId }: { provide
     { key: 'actions', header: 'Actions', render: rowActions, align: 'right' },
   ];
 
-  const address = provider.type === 'openai_compatible' && typeof provider.config?.baseUrl === 'string' ? provider.config.baseUrl : null;
+  const address = ownServer && typeof provider.config?.baseUrl === 'string' ? provider.config.baseUrl : null;
   const addModel = (
-    <Button variant="outlined" startIcon={<AddIcon />} onClick={actions.addModel} fullWidth={!isDesktop} aria-label={`Add model to ${provider.name}`} sx={{ minHeight: 44, flexShrink: 0 }}>
+    <Button variant="outlined" startIcon={<AddIcon />} onClick={opening(actions.addModel)} fullWidth={!isDesktop} aria-label={`Add model to ${provider.name}`} sx={{ minHeight: 44, flexShrink: 0 }}>
       Add model
     </Button>
   );
@@ -236,10 +259,10 @@ export function LlmProviderCard({ provider, actions, testingModelId }: { provide
               inputProps={{ 'aria-label': `${provider.name} enabled` }}
             />
           </Tooltip>
-          <IconAction label={`Test ${provider.name}`} hint="Test the connection" busy={busy === 'test'} disabled={busy !== null} onClick={testProvider}>
+          <IconAction label={`Test ${provider.name}`} hint="Test the connection" busy={busy === 'test'} disabled={busy !== null} onClick={() => testProvider()}>
             <PlayArrowIcon />
           </IconAction>
-          <IconAction label={`Edit ${provider.name}`} hint="Edit" disabled={busy !== null} onClick={actions.editProvider}>
+          <IconAction label={`Edit ${provider.name}`} hint="Edit" disabled={busy !== null} onClick={opening(actions.editProvider)}>
             <EditIcon />
           </IconAction>
           <IconAction label={`Delete ${provider.name}`} hint="Delete" color="error" disabled={busy !== null} onClick={() => run('delete', actions.deleteProvider)}>
@@ -250,7 +273,7 @@ export function LlmProviderCard({ provider, actions, testingModelId }: { provide
       </Box>
 
       {error && (
-        <Box sx={{ mt: 1 }}>
+        <Box sx={{ mt: 1, ...closeOnTouch }}>
           <ErrorBanner error={error} onClose={() => setError(null)} />
         </Box>
       )}
@@ -259,11 +282,22 @@ export function LlmProviderCard({ provider, actions, testingModelId }: { provide
           severity={notice.outcome === 'passed' ? 'success' : notice.outcome === 'partial' ? 'warning' : 'error'}
           role="status"
           onClose={() => setNotice(null)}
-          sx={{ mt: 1, mb: 2, overflowWrap: 'anywhere', '& .MuiAlert-message': { minWidth: 0, flexGrow: 1 } }}
+          sx={{ mt: 1, mb: 2, overflowWrap: 'anywhere', '& .MuiAlert-message': { minWidth: 0, flexGrow: 1 }, ...closeOnTouch }}
         >
           <AlertTitle>{notice.title}</AlertTitle>
           {notice.message}
-          <LlmProviderTestChecks checks={notice.checks} forModel={notice.forModel} />
+          <LlmProviderTestChecks checks={notice.checks} forModel={notice.model !== undefined} advised={ownServer} />
+          {notice.proposal && (
+            <StructuredOutputProposal
+              way={notice.proposal}
+              othersAffected={provider.models.some((m) => m.id !== notice.model?.id)}
+              disabled={busy !== null}
+              onUse={() => {
+                const accept = () => actions.acceptStructuredOutput(notice.proposal!);
+                void (notice.model ? testModel(notice.model, accept) : testProvider(accept));
+              }}
+            />
+          )}
         </Alert>
       )}
 

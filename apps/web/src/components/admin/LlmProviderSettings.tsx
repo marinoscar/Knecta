@@ -3,7 +3,7 @@ import { Stack } from '@mui/material';
 import MemoryOutlinedIcon from '@mui/icons-material/MemoryOutlined';
 
 import { useLlmProvidersCrud } from '../../hooks/useLlmProvidersCrud';
-import type { AdminLlmModel, AdminLlmProvider, CreateLlmProviderRequest, UpdateLlmProviderRequest } from '../../types';
+import type { AdminLlmModel, AdminLlmProvider, LlmStructuredOutputWay, CreateLlmProviderRequest, UpdateLlmProviderRequest } from '../../types';
 import { CardSkeleton, EmptyState, ErrorBanner, useConfirm } from '../../ui';
 import { useSaveFeedback } from '../settings/useSaveFeedback';
 import { LlmModelDialog } from './LlmModelDialog';
@@ -32,11 +32,17 @@ export function LlmProviderSettings({ adding = false, onAddingChange }: LlmProvi
   const { providers, isLoading, error, refresh } = crud;
   const confirm = useConfirm();
   const [editing, setEditing] = useState<AdminLlmProvider | null>(null);
-  const [modelDialog, setModelDialog] = useState<{ provider: AdminLlmProvider; model: AdminLlmModel | null } | null>(null);
-  const [testingModelId, setTestingModelId] = useState<string | null>(null);
+  const [dialogOf, setModelDialog] = useState<{ provider: AdminLlmProvider; model: AdminLlmModel | null } | null>(null);
   const { succeed, feedback } = useSaveFeedback();
 
   const currentDefault = providers.flatMap((p) => p.models).find((m) => m.isDefault) ?? null;
+
+  // The provider can change while the dialog is open: a test may lead to another way of structured output.
+  const modelDialog = dialogOf && { ...dialogOf, provider: providers.find((p) => p.id === dialogOf.provider.id) ?? dialogOf.provider };
+
+  const acceptStructuredOutput = async (provider: AdminLlmProvider, way: LlmStructuredOutputWay) => {
+    await explained(crud.editProvider(provider.id, { config: { ...provider.config, structuredOutput: way } }), { provider: provider.name });
+  };
 
   const actionsOf = (provider: AdminLlmProvider): LlmProviderCardActions => {
     const ofProvider = { provider: provider.name };
@@ -59,6 +65,7 @@ export function LlmProviderSettings({ adding = false, onAddingChange }: LlmProvi
         await explained(crud.removeProvider(provider.id), ofProvider);
         succeed(`${provider.name} was deleted`);
       },
+      acceptStructuredOutput: (way) => acceptStructuredOutput(provider, way),
       addModel: () => setModelDialog({ provider, model: null }),
       switchModel: async (model, enabled) => {
         await explained(crud.editModel(provider.id, model.id, { enabled }), { ...ofProvider, model: model.name });
@@ -74,8 +81,7 @@ export function LlmProviderSettings({ adding = false, onAddingChange }: LlmProvi
           destructive: true,
         });
         if (!yes) return;
-        const usedBy = provider.models.filter((m) => m.id !== model.id && Object.values(m.steps ?? {}).some((s) => s?.model === model.model)).map((m) => m.name);
-        await explained(crud.removeModel(provider.id, model.id), { ...ofProvider, model: model.name, usedBy });
+        await explained(crud.removeModel(provider.id, model.id), { ...ofProvider, model: model.name });
         succeed(`${model.name} was deleted`);
       },
       makeDefault: async (model) => {
@@ -103,18 +109,6 @@ export function LlmProviderSettings({ adding = false, onAddingChange }: LlmProvi
     }
   };
 
-  /** A step change needs a new stored test. The form's own test has passed, but only a new model can hand its result over. */
-  const testAfterEdit = async (provider: AdminLlmProvider, model: AdminLlmModel) => {
-    setTestingModelId(model.id);
-    try {
-      await crud.testModel(provider.id, model.id);
-    } catch {
-      // The model keeps its "Test again"
-    } finally {
-      setTestingModelId(null);
-    }
-  };
-
   const loadingFirst = isLoading && providers.length === 0;
   return (
     <>
@@ -131,7 +125,7 @@ export function LlmProviderSettings({ adding = false, onAddingChange }: LlmProvi
       ) : (
         <Stack spacing={3}>
           {providers.map((provider) => (
-            <LlmProviderCard key={provider.id} provider={provider} actions={actionsOf(provider)} testingModelId={testingModelId} />
+            <LlmProviderCard key={provider.id} provider={provider} actions={actionsOf(provider)} />
           ))}
         </Stack>
       )}
@@ -157,12 +151,11 @@ export function LlmProviderSettings({ adding = false, onAddingChange }: LlmProvi
             const model = await crud.addModel(modelDialog.provider.id, data);
             succeed(model.isDefault ? `${model.name} was added. It is on and is the default model.` : model.enabled ? `${model.name} was added` : `${model.name} was added. Switch it on when people may use it.`);
           }}
-          onEdit={async (data, stepsChanged) => {
-            const { provider, model } = modelDialog;
-            const saved = await crud.editModel(provider.id, model!.id, data);
+          onEdit={async (data) => {
+            const saved = await crud.editModel(modelDialog.provider.id, modelDialog.model!.id, data);
             succeed(`${saved.name} was saved`);
-            if (stepsChanged && saved.needsTest) void testAfterEdit(provider, saved);
           }}
+          onUseStructuredOutput={(way) => acceptStructuredOutput(modelDialog.provider, way)}
           onTestSaved={() => crud.testModel(modelDialog.provider.id, modelDialog.model!.id)}
         />
       )}

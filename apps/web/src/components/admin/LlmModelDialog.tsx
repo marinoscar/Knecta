@@ -2,19 +2,20 @@ import { useId, useRef, useState, type FormEvent } from 'react';
 import { Alert, AlertTitle, Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField } from '@mui/material';
 
 import { testUnsavedLlmModel } from '../../services/api';
-import type { AdminLlmModel, AdminLlmProvider, CreateLlmModelRequest, LlmModelSteps, LlmModelTestResult, LLMProviderType, UpdateLlmModelRequest } from '../../types';
+import type { AdminLlmModel, AdminLlmProvider, CreateLlmModelRequest, LlmModelSteps, LlmModelTestResult, LLMProviderType, LlmStructuredOutputWay, UpdateLlmModelRequest } from '../../types';
 import { ErrorBanner, useBreakpoint } from '../../ui';
+import { LlmModelFacts, modelFactsForm, modelFactsOf, modelFactsProblems } from './LlmModelFacts';
 import { LlmModelStepSettings } from './LlmModelStepSettings';
 import { llmErrorText } from './llmErrors';
 import { PROVIDER_TYPES } from './llmProviderTypes';
-import { LlmProviderTestChecks, modelTestOutcome } from './LlmProviderTestChecks';
+import { LlmProviderTestChecks, modelTestOutcome, StructuredOutputProposal, useShowResult } from './LlmProviderTestChecks';
 
 /** Steps in one order, so that two equal settings compare as equal. */
 function stepsKey(steps: LlmModelSteps): string {
   return JSON.stringify(
     Object.entries(steps)
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([phase, s]) => [phase, s?.model ?? null, s?.reasoningLevel ?? null, s?.temperature ?? null]),
+      .map(([phase, s]) => [phase, s?.model ?? null, s?.reasoningLevel ?? null, s?.temperature ?? null, s?.lookupModel ?? null]),
   );
 }
 
@@ -24,9 +25,11 @@ export interface LlmModelDialogProps {
   model?: AdminLlmModel | null;
   onClose: () => void;
   onAdd: (data: CreateLlmModelRequest) => Promise<void>;
-  onEdit: (data: UpdateLlmModelRequest, stepsChanged: boolean) => Promise<void>;
+  onEdit: (data: UpdateLlmModelRequest) => Promise<void>;
   /** Tests the saved model; the result is stored. */
   onTestSaved: () => Promise<LlmModelTestResult>;
+  /** Saves another way of structured output for the provider. */
+  onUseStructuredOutput: (way: LlmStructuredOutputWay) => Promise<void>;
 }
 
 /**
@@ -35,16 +38,18 @@ export interface LlmModelDialogProps {
  * the form says: every change of the model or a step clears the result.
  * Mounted while open, so it always starts from the stored values.
  */
-export function LlmModelDialog({ provider, model, onClose, onAdd, onEdit, onTestSaved }: LlmModelDialogProps) {
+export function LlmModelDialog({ provider, model, onClose, onAdd, onEdit, onTestSaved, onUseStructuredOutput }: LlmModelDialogProps) {
   const { isPhone } = useBreakpoint();
   const titleId = useId();
   const [modelId, setModelId] = useState(model?.model ?? '');
   const [name, setName] = useState(model?.name ?? '');
   const [description, setDescription] = useState(model?.description ?? '');
   const [steps, setSteps] = useState<LlmModelSteps>(model?.steps ?? {});
+  const [facts, setFacts] = useState(() => modelFactsForm(model));
   const [result, setResult] = useState<LlmModelTestResult | null>(null);
   const [busy, setBusy] = useState<'test' | 'save' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const outcomeRef = useShowResult<HTMLDivElement>(result ?? error);
   // An answer to a test of an earlier model or step must not count for this one.
   const testRun = useRef(0);
 
@@ -52,7 +57,7 @@ export function LlmModelDialog({ provider, model, onClose, onAdd, onEdit, onTest
   const stepsChanged = stepsKey(steps) !== stepsKey(model?.steps ?? {});
   const outcome = result ? modelTestOutcome(result) : null;
   const needsPass = !model || stepsChanged;
-  const canSave = name.trim() !== '' && modelId.trim() !== '' && (!needsPass || outcome === 'passed') && busy === null;
+  const canSave = name.trim() !== '' && modelId.trim() !== '' && (!needsPass || outcome === 'passed') && Object.keys(modelFactsProblems(facts)).length === 0 && busy === null;
   const subject = { provider: provider.name, modelId: modelId.trim(), model: name.trim() || undefined };
 
   const clearResult = () => {
@@ -62,12 +67,13 @@ export function LlmModelDialog({ provider, model, onClose, onAdd, onEdit, onTest
     setBusy((b) => (b === 'test' ? null : b));
   };
 
-  const test = async () => {
+  const test = async (before?: () => Promise<void>) => {
     const run = ++testRun.current;
     setBusy('test');
     setResult(null);
     setError(null);
     try {
+      await before?.();
       const answer = needsPass
         ? await testUnsavedLlmModel(provider.id, { model: modelId.trim(), ...(Object.keys(steps).length > 0 && { steps }) })
         : await onTestSaved();
@@ -84,16 +90,31 @@ export function LlmModelDialog({ provider, model, onClose, onAdd, onEdit, onTest
     if (!canSave) return;
     setBusy('save');
     setError(null);
+    const { contextWindow, prices } = modelFactsOf(facts);
+    const before = modelFactsForm(model);
+    const factsChange = {
+      ...(facts.contextWindow !== before.contextWindow && { contextWindow }),
+      ...((['inputPerMTok', 'outputPerMTok', 'cachedInputPerMTok'] as const).some((key) => facts[key] !== before[key]) && { prices }),
+    };
+    // The proof of the test: the API stores its result and does not test again.
+    const proof = needsPass && result?.testToken ? { testToken: result.testToken } : {};
     try {
       if (model) {
-        await onEdit({ name: name.trim(), description: description.trim() || null, ...(stepsChanged && { steps: Object.keys(steps).length > 0 ? steps : null }) }, stepsChanged);
+        await onEdit({
+          name: name.trim(),
+          description: description.trim() || null,
+          ...(stepsChanged && { steps: Object.keys(steps).length > 0 ? steps : null }),
+          ...factsChange,
+          ...proof,
+        });
       } else {
         await onAdd({
           model: modelId.trim(),
           name: name.trim(),
           ...(description.trim() && { description: description.trim() }),
           ...(Object.keys(steps).length > 0 && { steps }),
-          ...(result?.testToken && { testToken: result.testToken }),
+          ...factsChange,
+          ...proof,
         });
       }
       onClose();
@@ -148,6 +169,7 @@ export function LlmModelDialog({ provider, model, onClose, onAdd, onEdit, onTest
               }}
               disabled={busy === 'save'}
             />
+            <LlmModelFacts form={facts} onChange={setFacts} disabled={busy === 'save'} />
             {needsPass && model && outcome === null && busy !== 'test' && <Alert severity="info">The steps changed. Test the model again before you save.</Alert>}
             {busy === 'test' && (
               <Alert severity="info" icon={<CircularProgress size={20} />} role="status">
@@ -155,20 +177,32 @@ export function LlmModelDialog({ provider, model, onClose, onAdd, onEdit, onTest
               </Alert>
             )}
             {result && outcome && (
-              <Alert severity={outcome === 'passed' ? 'success' : 'error'} role="status" sx={{ '& .MuiAlert-message': { minWidth: 0, flexGrow: 1 } }}>
+              <Alert ref={outcomeRef} severity={outcome === 'passed' ? 'success' : 'error'} role="status" sx={{ '& .MuiAlert-message': { minWidth: 0, flexGrow: 1 } }}>
                 <AlertTitle>{outcome === 'passed' ? 'Test passed' : 'Test failed'}</AlertTitle>
                 {!result.checks && result.message}
-                <LlmProviderTestChecks checks={result.checks} forModel />
+                <LlmProviderTestChecks checks={result.checks} forModel advised={provider.type === 'openai_compatible'} />
+                {result.structuredOutputProposal && (
+                  <StructuredOutputProposal
+                    way={result.structuredOutputProposal}
+                    othersAffected={provider.models.some((m) => m.id !== model?.id)}
+                    disabled={busy !== null}
+                    onUse={() => void test(() => onUseStructuredOutput(result.structuredOutputProposal!))}
+                  />
+                )}
               </Alert>
             )}
-            {error && <ErrorBanner error={error} />}
+            {error && (
+              <Box ref={outcomeRef}>
+                <ErrorBanner error={error} />
+              </Box>
+            )}
           </Stack>
         </DialogContent>
         <DialogActions sx={{ px: 3, py: 2, flexDirection: { xs: 'column-reverse', sm: 'row' }, gap: 1, '& > :not(style) ~ :not(style)': { ml: 0 } }}>
           <Button onClick={close} disabled={busy === 'save'} fullWidth={isPhone} sx={{ minHeight: 44 }}>
             Cancel
           </Button>
-          <Button variant="outlined" onClick={test} disabled={modelId.trim() === '' || busy !== null} fullWidth={isPhone} sx={{ minHeight: 44 }}>
+          <Button variant="outlined" onClick={() => void test()} disabled={modelId.trim() === '' || busy !== null} fullWidth={isPhone} sx={{ minHeight: 44 }}>
             {busy === 'test' ? 'Testing…' : 'Test'}
           </Button>
           <Button type="submit" variant="contained" disabled={!canSave} fullWidth={isPhone} sx={{ minHeight: 44 }}>

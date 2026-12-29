@@ -491,8 +491,8 @@ export async function getAdminLlmProviders(): Promise<{ providers: AdminLlmProvi
   return api.get<{ providers: AdminLlmProvider[] }>('/llm/providers?scope=all');
 }
 
-export async function testLlmProviderConfig(data: TestLlmProviderConfigRequest): Promise<{ success: boolean; message: string }> {
-  return api.post<{ success: boolean; message: string }>('/llm/providers/test', data);
+export async function testLlmProviderConfig(data: TestLlmProviderConfigRequest): Promise<LlmProviderTestResult> {
+  return api.post<LlmProviderTestResult>('/llm/providers/test', data);
 }
 
 export async function createLlmModel(providerId: string, data: CreateLlmModelRequest): Promise<AdminLlmModel> {

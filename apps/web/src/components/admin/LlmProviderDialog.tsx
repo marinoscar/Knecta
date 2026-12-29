@@ -27,10 +27,11 @@ import Visibility from '@mui/icons-material/Visibility';
 import VisibilityOff from '@mui/icons-material/VisibilityOff';
 
 import { testLlmProviderConfig } from '../../services/api';
-import type { AdminLlmProvider, CreateLlmProviderRequest, LLMProviderType, UpdateLlmProviderRequest } from '../../types';
+import type { AdminLlmProvider, CreateLlmProviderRequest, LlmProviderTestResult, LLMProviderType, UpdateLlmProviderRequest } from '../../types';
 import { ErrorBanner, useBreakpoint } from '../../ui';
 import { llmErrorText } from './llmErrors';
-import { MASKED, PROVIDER_TYPES, PROVIDER_TYPE_LIST, serverAddressProblem, STRUCTURED_OUTPUT_WAYS, type ProviderField } from './llmProviderTypes';
+import { LlmProviderTestChecks, modelTestOutcome, useShowResult } from './LlmProviderTestChecks';
+import { MASKED, PROVIDER_TYPES, PROVIDER_TYPE_LIST, sameAddress, serverAddressProblem, STRUCTURED_OUTPUT_WAYS, structuredOutputLabel, type ProviderField } from './llmProviderTypes';
 
 const MAX_HEADERS = 10;
 const HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/;
@@ -89,14 +90,15 @@ export function LlmProviderDialog({ provider, existingNames = [], onClose, onSav
     maxTokensField: text(stored.maxTokensField) || 'max_tokens',
   });
   const [busy, setBusy] = useState<'test' | 'save' | null>(null);
-  const [result, setResult] = useState<{ success: boolean; message: string } | null>(null);
+  const [result, setResult] = useState<LlmProviderTestResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const outcomeRef = useShowResult<HTMLDivElement>(result ?? error);
   const [checked, setChecked] = useState(false);
   const testRun = useRef(0);
 
   const def = PROVIDER_TYPES[type];
   const ownServer = type === 'openai_compatible';
-  const addressChanged = provider != null && def.fields.some((f) => ADDRESS_FIELDS.includes(f.key) && (values[f.key] ?? '').trim() !== text(stored[f.key]));
+  const addressChanged = provider != null && def.fields.some((f) => ADDRESS_FIELDS.includes(f.key) && !sameAddress(values[f.key] ?? '', text(stored[f.key])));
   const isStored = (field: ProviderField) => provider != null && field.type === 'password' && Boolean(stored[field.key]) && !addressChanged && !removedSecrets.includes(field.key);
 
   /** Every change makes the last test result old. */
@@ -128,9 +130,12 @@ export function LlmProviderDialog({ provider, existingNames = [], onClose, onSav
       const value = (values[field.key] ?? '').trim();
       if (value !== '') config[field.key] = value;
       else if (isStored(field)) config[field.key] = MASKED;
+      // Left out, the API would keep the stored one, or refuse it for another address.
+      else if (provider && field.type === 'password' && stored[field.key]) config[field.key] = null;
     }
     if (ownServer) {
-      if (headers.length > 0) config.headers = Object.fromEntries(headers.map((h) => [h.name.trim(), h.value === '' ? MASKED : h.value]));
+      // On an edit an empty list says that there are none any more.
+      if (headers.length > 0 || provider) config.headers = Object.fromEntries(headers.map((h) => [h.name.trim(), h.value === '' ? MASKED : h.value]));
       Object.assign(config, differences);
     }
     return config;
@@ -158,7 +163,9 @@ export function LlmProviderDialog({ provider, existingNames = [], onClose, onSav
     setResult(null);
     setError(null);
     try {
-      const answer = await testLlmProviderConfig({ type, config: buildConfig(), ...(provider && { providerId: provider.id }) });
+      // The settings of an own server name no model: one of its list lets all three checks run.
+      const model = ownServer ? (provider?.models.find((m) => m.enabled) ?? provider?.models[0])?.model : undefined;
+      const answer = await testLlmProviderConfig({ type, config: buildConfig(), ...(model && { model }), ...(provider && { providerId: provider.id }) });
       if (run === testRun.current) setResult(answer);
     } catch (err) {
       if (run === testRun.current) setError(llmErrorText(err, { provider: name.trim() }));
@@ -196,6 +203,12 @@ export function LlmProviderDialog({ provider, existingNames = [], onClose, onSav
     touch();
   };
 
+  const acceptProposal = (structuredOutput: string) => {
+    setDifferences((d) => ({ ...d, structuredOutput }));
+    touch();
+  };
+
+  const outcome = result && modelTestOutcome(result);
   const saving = busy === 'save';
   const close = saving ? undefined : onClose;
 
@@ -207,7 +220,9 @@ export function LlmProviderDialog({ provider, existingNames = [], onClose, onSav
     const help = keep
       ? 'A key is stored. Leave this empty to keep it.'
       : secret && addressChanged && stored[field.key]
-        ? 'The address changed. Enter the key again.'
+        ? `The address changed. Enter the key again${field.required ? '.' : ', or leave this empty if the server needs none.'}`
+        : removedSecrets.includes(field.key) && (values[field.key] ?? '') === ''
+          ? 'The stored key is deleted when you save.'
         : secret
           ? 'Stored encrypted and never shown again'
           : field.helperText;
@@ -428,11 +443,24 @@ export function LlmProviderDialog({ provider, existingNames = [], onClose, onSav
               </Alert>
             )}
             {result && (
-              <Alert severity={result.success ? 'success' : 'error'} role="status" sx={{ overflowWrap: 'anywhere' }}>
-                {result.success ? 'Test passed.' : 'Test failed.'} {result.message}
+              <Alert ref={outcomeRef} severity={outcome === 'passed' ? 'success' : outcome === 'partial' ? 'warning' : 'error'} role="status" sx={{ overflowWrap: 'anywhere', '& .MuiAlert-message': { minWidth: 0, flexGrow: 1 } }}>
+                {outcome === 'passed' ? 'Test passed.' : outcome === 'partial' ? 'The connection works, but not every check passed.' : 'Test failed.'} {outcome !== 'partial' && result.message}
+                {outcome === 'partial' && <LlmProviderTestChecks checks={result.checks} />}
+                {result.structuredOutputProposal && (
+                  <Box sx={{ mt: 1.5 }}>
+                    <Typography variant="body2">This server gives structured replies in another way: {structuredOutputLabel(result.structuredOutputProposal)}.</Typography>
+                    <Button color="inherit" variant="outlined" size="small" sx={{ minHeight: 44, mt: 1 }} onClick={() => acceptProposal(result.structuredOutputProposal!)}>
+                      Use {structuredOutputLabel(result.structuredOutputProposal)}
+                    </Button>
+                  </Box>
+                )}
               </Alert>
             )}
-            {error && <ErrorBanner error={error} />}
+            {error && (
+              <Box ref={outcomeRef}>
+                <ErrorBanner error={error} />
+              </Box>
+            )}
           </Stack>
         </DialogContent>
         <DialogActions sx={{ px: 3, py: 2, flexDirection: { xs: 'column-reverse', sm: 'row' }, gap: 1, '& > :not(style) ~ :not(style)': { ml: 0 } }}>

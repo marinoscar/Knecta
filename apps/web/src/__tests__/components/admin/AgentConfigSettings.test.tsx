@@ -181,6 +181,12 @@ describe('AgentConfigSettings', () => {
       });
     });
 
+    it('shows one card for two providers of one type, which share the settings', async () => {
+      vi.mocked(api.getLlmProviders).mockResolvedValue({ providers: [mockProviders[0], { ...mockProviders[0], id: 'second', name: 'Second' }] });
+      render(<AgentConfigSettings agentKey="dataAgent" agentDisplayName="Data Agent" settings={baseSettings} onSave={mockOnSave} />, { wrapperOptions: { user: mockAdminUser } });
+      expect(await screen.findAllByRole('heading', { name: 'OpenAI' })).toHaveLength(1);
+    });
+
     it('only shows enabled providers (filters out disabled)', async () => {
       vi.mocked(api.getLlmProviders).mockResolvedValue({
         providers: [

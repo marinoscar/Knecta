@@ -58,7 +58,9 @@ export function AgentConfigSettings({
     try {
       setLoading(true);
       const response = await getLlmProviders();
-      setProviders(response.providers.filter((p) => p.enabled));
+      // The settings are those of a type: two providers of one type share a card
+      const enabled = response.providers.filter((p) => p.enabled);
+      setProviders(enabled.filter((p, i) => enabled.findIndex((other) => other.type === p.type) === i));
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load providers');

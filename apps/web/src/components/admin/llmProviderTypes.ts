@@ -107,6 +107,17 @@ export const STRUCTURED_OUTPUT_WAYS = [
   { value: 'json_object', label: 'JSON object' },
 ] as const;
 
+/** A way of structured output in words, without the hint of the list. */
+export function structuredOutputLabel(way: string): string {
+  return STRUCTURED_OUTPUT_WAYS.find(({ value }) => value === way)?.label.replace(' (recommended)', '') ?? way;
+}
+
+/** An address as the API compares it: a slash at the end makes no difference. */
+export function sameAddress(a: string, b: string): boolean {
+  const plain = (value: string) => value.trim().replace(/\/+$/, '');
+  return plain(a) === plain(b);
+}
+
 /** Why an address cannot be used, or null. */
 export function serverAddressProblem(value: string): string | null {
   let url: URL;

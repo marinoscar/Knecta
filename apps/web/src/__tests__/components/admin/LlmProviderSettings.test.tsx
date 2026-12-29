@@ -119,7 +119,7 @@ describe('LlmProviderSettings (#1391)', () => {
     expect(await screen.findByText('"gpt-x" is already in the list of OpenAI.')).toBeInTheDocument();
   });
 
-  it('changed steps need a passed test before they are saved, and then a new stored one', async () => {
+  it('changed steps need a passed test before they are saved, and are not tested twice', async () => {
     const user = await show([provider([everyday, strong])]);
     await user.click(screen.getByRole('button', { name: 'Edit Everyday' }));
     expect(screen.getByLabelText(/^Model ID/)).toBeDisabled();
@@ -130,16 +130,73 @@ describe('LlmProviderSettings (#1391)', () => {
     await user.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'Strong' }));
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
 
-    mocked.testUnsavedLlmModel.mockResolvedValue({ success: true, message: '', checks: PASSED });
+    mocked.testUnsavedLlmModel.mockResolvedValue({ success: true, message: '', checks: PASSED, testToken: 'proof' });
     await user.click(screen.getByRole('button', { name: 'Test' }));
     const steps = { router: { model: 'm2-name' } };
     await waitFor(() => expect(mocked.testUnsavedLlmModel).toHaveBeenCalledWith('p1', { model: 'm1-name', steps }));
     await screen.findByText('Test passed');
-    mocked.updateLlmModel.mockResolvedValue({ ...everyday, needsTest: true });
-    mocked.testLlmModel.mockResolvedValue({ success: true, message: '', checks: PASSED });
+    mocked.updateLlmModel.mockResolvedValue(everyday);
     await user.click(screen.getByRole('button', { name: 'Save' }));
-    await waitFor(() => expect(mocked.updateLlmModel).toHaveBeenCalledWith('p1', 'm1', { name: 'Everyday', description: 'For most questions', steps }));
-    await waitFor(() => expect(mocked.testLlmModel).toHaveBeenCalledWith('p1', 'm1'));
+    await waitFor(() => expect(mocked.updateLlmModel).toHaveBeenCalledWith('p1', 'm1', { name: 'Everyday', description: 'For most questions', steps, testToken: 'proof' }));
+    expect(await screen.findByText('Everyday was saved')).toBeInTheDocument();
+    expect(mocked.testLlmModel).not.toHaveBeenCalled();
+  });
+
+  it('sends back the stored lookup model of a step, and drops it with the model of the step', async () => {
+    const steps = { router: { model: 'm2-name', lookupModel: 'known-name' }, sql: { model: 'm2-name', lookupModel: 'known-name' } };
+    const user = await show([provider([{ ...everyday, steps }, strong], { type: 'azure_openai' })]);
+    mocked.testUnsavedLlmModel.mockResolvedValue({ success: true, message: '', checks: PASSED, testToken: 'proof' });
+    await user.click(screen.getByRole('button', { name: 'Edit Everyday' }));
+    await user.click(screen.getByRole('button', { name: /Step settings/ }));
+    await user.click(screen.getByRole('combobox', { name: 'Router model' }));
+    await user.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'Same model' }));
+    await user.click(screen.getByRole('button', { name: 'Test' }));
+    await waitFor(() => expect(mocked.testUnsavedLlmModel).toHaveBeenCalledWith('p1', { model: 'm1-name', steps: { sql: steps.sql } }));
+  });
+
+  it('saves the context window and the prices without a new test', async () => {
+    const user = await show([provider([everyday])]);
+    await user.click(screen.getByRole('button', { name: 'Edit Everyday' }));
+    await user.click(screen.getByRole('button', { name: /Advanced settings/ }));
+    await user.type(screen.getByLabelText('Context window'), '128000');
+    await user.type(screen.getByLabelText('Input price'), '0.2');
+    expect(screen.getByText('Enter the input and the output price')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await user.type(screen.getByLabelText('Output price'), '0.6');
+    mocked.updateLlmModel.mockResolvedValue(everyday);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(mocked.updateLlmModel).toHaveBeenCalledWith('p1', 'm1', {
+        name: 'Everyday', description: 'For most questions', contextWindow: 128000, prices: { inputPerMTok: 0.2, outputPerMTok: 0.6 },
+      }),
+    );
+  });
+
+  it('leads from a proposed way of structured output to a passed test', async () => {
+    const own = provider([everyday], { type: 'openai_compatible', name: 'In-house models', config: { baseUrl: 'https://models.example.internal/v1', apiKey: '********', structuredOutput: 'json_schema' } });
+    const user = await show([own]);
+    await user.click(screen.getByRole('button', { name: 'Add model to In-house models' }));
+    const dialog = within(screen.getByRole('dialog'));
+    await user.type(dialog.getByLabelText(/^Model ID/), 'house-large');
+    await user.type(dialog.getByLabelText(/^Display name/), 'House large');
+    mocked.testUnsavedLlmModel.mockResolvedValueOnce({
+      success: true, message: '', checks: { ...PASSED, structuredOutput: { status: 'failed', message: 'Refused.' } }, structuredOutputProposal: 'tool',
+    });
+    await user.click(dialog.getByRole('button', { name: 'Test' }));
+    const accept = await dialog.findByRole('button', { name: 'Use Tool call and test again' });
+    mocked.updateLlmProvider.mockResolvedValue(own);
+    mocked.testUnsavedLlmModel.mockResolvedValue({ success: true, message: '', checks: PASSED, testToken: 'proof' });
+    await user.click(accept);
+    expect(await dialog.findByText('Test passed')).toBeInTheDocument();
+    expect(mocked.updateLlmProvider).toHaveBeenCalledWith('p1', { config: { ...own.config, structuredOutput: 'tool' } });
+    expect(dialog.getByRole('button', { name: 'Add model' })).toBeEnabled();
+  });
+
+  it('says when to test again after too many tests', async () => {
+    const user = await show([provider([{ ...everyday, needsTest: true }])]);
+    mocked.testLlmModel.mockRejectedValue(new ApiError('Too many', 429, 'RATE_LIMITED', { retryAfterSeconds: 42 }));
+    await user.click(screen.getByRole('button', { name: 'Test again: Everyday' }));
+    expect(await screen.findByText('Too many model tests in a short time. Try again in 42 seconds.')).toBeInTheDocument();
   });
 
   it('explains why an untested model cannot be switched on', async () => {
@@ -163,7 +220,7 @@ describe('LlmProviderSettings (#1391)', () => {
 
   it('names the model whose steps stop a delete', async () => {
     const user = await show([provider([{ ...everyday, steps: { router: { model: 'm2-name' } } }, strong])]);
-    mocked.deleteLlmModel.mockRejectedValue(new ApiError('Conflict', 409, 'MODEL_USED_BY_STEPS'));
+    mocked.deleteLlmModel.mockRejectedValue(new ApiError('Conflict', 409, 'MODEL_USED_BY_STEPS', { models: [{ id: 'm1', name: 'Everyday' }] }));
     await user.click(screen.getByRole('button', { name: 'Delete Strong' }));
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
     expect(await screen.findByText('The step settings of "Everyday" use "Strong". Change them first.')).toBeInTheDocument();

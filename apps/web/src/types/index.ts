@@ -821,7 +821,11 @@ export interface LlmProviderTestResult {
   success: boolean;
   message: string;
   checks: LlmProviderTestChecks;
+  /** `openai_compatible`: another way of structured output that works, when the configured one does not. */
+  structuredOutputProposal?: LlmStructuredOutputWay;
 }
+
+export type LlmStructuredOutputWay = 'json_schema' | 'tool' | 'json_object';
 
 export interface LLMProviderDetail extends LLMProviderInfo {
   config: Record<string, any>;
@@ -845,7 +849,19 @@ export interface UpdateLlmProviderRequest {
 }
 
 /** Model, effort and temperature of single steps of an answer; a step left out runs like the model itself. */
-export type LlmModelSteps = Partial<Record<DataAgentModelPhase, AgentPhaseConfig>>;
+export type LlmModelSteps = Partial<Record<DataAgentModelPhase, LlmModelStep>>;
+
+export interface LlmModelStep extends AgentPhaseConfig {
+  /** Azure OpenAI: the model behind the deployment of the step. No screen shows it; a change sends it back. */
+  lookupModel?: string;
+}
+
+/** US dollars for one million tokens. */
+export interface LlmModelPrices {
+  inputPerMTok: number;
+  outputPerMTok: number;
+  cachedInputPerMTok?: number;
+}
 
 /** One registered model of a provider, as administrators see it (#1373). */
 export interface AdminLlmModel {
@@ -860,7 +876,7 @@ export interface AdminLlmModel {
   steps: LlmModelSteps | null;
   position: number;
   contextWindow: number | null;
-  prices: { inputPerMTok: number; outputPerMTok: number; cachedInputPerMTok?: number } | null;
+  prices: LlmModelPrices | null;
   lastTestedAt: string | null;
   lastTestResult: boolean | null;
   lastTestMessage: string | null;
@@ -881,15 +897,25 @@ export interface CreateLlmModelRequest {
   name: string;
   description?: string;
   steps?: LlmModelSteps;
+  contextWindow?: number | null;
+  prices?: LlmModelPrices | null;
   /** From a passed test of the same model and steps. */
   testToken?: string;
+  /** Tests the model once it is saved. */
+  test?: boolean;
 }
 
 export interface UpdateLlmModelRequest {
   name?: string;
   description?: string | null;
+  /** All steps: the stored ones are replaced. */
   steps?: LlmModelSteps | null;
+  contextWindow?: number | null;
+  prices?: LlmModelPrices | null;
   enabled?: boolean;
+  /** From a passed test of the model with these steps: the result is stored, without another test. */
+  testToken?: string;
+  test?: boolean;
 }
 
 /** `testToken` comes only with a passed test of a model that is not saved yet. */
@@ -901,6 +927,8 @@ export interface LlmModelTestResult extends LlmProviderTestResult {
 export interface TestLlmProviderConfigRequest {
   type: LLMProviderType;
   config: Record<string, unknown>;
+  /** A model to run all three checks with, when the config names none. */
+  model?: string;
   /** On an edit: a masked value in `config` is the stored one of this provider. */
   providerId?: string;
 }
