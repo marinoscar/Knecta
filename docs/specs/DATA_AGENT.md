@@ -306,11 +306,15 @@ Grounding turns a question into a **context pack**: the small, complete set of o
 
 `DataAgentAgentService.executeAgent` calls `GroundingService.buildContextPack(ontologyId, question, previousMessages, preferences, options)` before the graph is built. For a reply to a clarification, `question` is the original question plus the reply (section 10). If the ontology has no datasets at all (`ontologyDatasetCount === 0`) the run ends with `error: 'no_datasets'`.
 
+### Graph version
+
+Each API process keeps the name catalog and the join topology of an ontology in memory. `ontologies.graph_version` says whether they are still current (#1404): it is raised whenever the graph in Neo4j may have changed, on any server. A cached copy is used only when the version it was loaded under equals the stored one. The version is read once at the start of a context pack, before anything is loaded, so a pack never mixes two versions, and a load that overlaps a rebuild is not kept under the new number. The check is one read by primary key; an unchanged ontology is not read from Neo4j again. `invalidate` only frees memory at once on the server that did the work ([ARCHITECTURE](../ARCHITECTURE.md#58-copies-in-memory-and-several-servers)).
+
 ### Retrieval
 
 1. The question is embedded once. A failed embedding is not fatal: the pack falls back to lexical retrieval and carries the warning `question_embedding_failed`.
 2. Fields, metrics and datasets of this ontology are scored by exact cosine similarity (`NeoVectorService.searchScoped`, Cypher `vector.similarity.cosine`, scoped by `ontologyId`; no vector index). Top K: datasets 20, fields 50, metrics 10.
-3. A lexical match runs over names, labels and synonyms (top 50). It uses a name catalog cached per ontology (50 ontologies, dropped on rebuild and delete).
+3. A lexical match runs over names, labels and synonyms (top 50). It uses a name catalog cached per ontology and graph version (50 ontologies; [Graph version](#graph-version)).
 4. The two rankings are fused with reciprocal rank fusion (`k = 60`). Field and metric hits are rolled up to their datasets.
 
 The `retrievalMode` says what was available:
@@ -537,7 +541,7 @@ A null is unknown, never "unchanged". The versions do not say what changed, and 
 
 `JoinPathResolverService` (`apps/api/src/ontologies/join-paths/`) answers one question without an LLM: which declared relationships connect these datasets? The algorithm, its statuses, the topology cache and the direction labels are specified in [ONTOLOGY.md](ONTOLOGY.md#join-path-resolution). In short:
 
-1. The topology (dataset names and `RELATES_TO` edges, no YAML) is loaded from Neo4j in one query and cached per ontology (50 ontologies, dropped on rebuild and delete).
+1. The topology (dataset names and `RELATES_TO` edges, no YAML) is loaded from Neo4j in one query and cached per ontology and graph version (50 ontologies; [Graph version](#graph-version)).
 2. Edges are treated as undirected. Shortest paths of at most 6 hops are found between every pair of required datasets; a minimum spanning tree over them is expanded back into edges and pruned to the smallest tree.
 3. Intermediate datasets on the tree are **bridge datasets**. They get their schema in the pack and appear in the SQL's `datasetsUsed`.
 4. Several equally small trees (parallel relationships between the same pair, or two different routes) are returned as `ambiguous` alternatives, at most 5, ordered by relationship names.

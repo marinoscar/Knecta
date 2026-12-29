@@ -1496,6 +1496,19 @@ The PostgreSQL user must be able to create databases and roles. It takes about 3
 
 A new long-running process gets a row in `processes.ts`: how it is started and read, the gate that holds it, and how it ends after a restart.
 
+### Two servers: the graph in memory (#1404)
+
+`graph-version.pg.integration.spec.ts` uses the same harness with two API processes, A and B, on one PostgreSQL and one Neo4j. A rebuilds (also a failed build and a retry), connects a semantic model and deletes; B's next context pack and join path must be the new ones. It holds a load on B across a rebuild, and a write of the business projection on A across a newer one on B. It takes about 1 minute, and runs in the same CI job.
+
+```bash
+# A database of its own: the test EMPTIES it. migrate deploy creates it.
+cd apps/api
+POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=graph_version_it npm run prisma:migrate
+GRAPH_VERSION_IT_DATABASE=graph_version_it POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
+  NEO4J_PASSWORD=... BENCHMARK_DB_NAME=knecta_benchmark_graph_version \
+  npx jest --config ./test/jest.config.js -w 1 'graph-version\.pg'
+```
+
 ### In the browser: a dropped network and a reload (#832, epic #812)
 
 A real browser drives the web app against a throwaway stack and, in the middle of a background process, loses the network or reloads the page. Five processes: semantic model generation, a data import, an ontology build, an Ontology Doctor check-up and a Deep research answer.
