@@ -18,6 +18,9 @@
 // nginx with the repository's infra/nginx/nginx.conf (nginx must be installed).
 // `--suite ontology-start` runs tests/e2e/specs/ontology-start.spec.ts (#1296):
 // new ontologies from a file and domains, through nginx too, with no data.
+// `--suite query-connection` runs tests/e2e/specs/query-connection.spec.ts
+// (#1324): a dataset from a query on a connection the model does not read, with
+// three databases of its own, through nginx too.
 //
 // Arguments after `--` go to Playwright (`-- -g "data import"`). `--serve` runs
 // no test: it keeps the stack up for a person to look at, until Ctrl+C.
@@ -33,6 +36,8 @@
 // _USER, _PASSWORD; default 127.0.0.1:5432 postgres/postgres), Neo4j
 // (NEO4J_HOST, _PORT, _PASSWORD; default 127.0.0.1:7687 neo4j/knecta-neo4j) and
 // a Playwright runner with Chromium (E2E_PLAYWRIGHT_BIN overrides).
+// E2E_NEO4J_STUB=1, for a machine without Neo4j (never set in CI), preloads
+// stub-neo4j.cjs into the API: only for a suite that reads and writes no graph.
 import { execFileSync, spawn } from 'node:child_process';
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
@@ -86,7 +91,7 @@ const apiLogFile = join(work, 'api.log');
 const refusedFile = join(work, 'refused-hosts.log');
 
 const log = (message) => console.log(`[e2e-long] ${message}`);
-const research = { subQuestions: [], answers: scripted };
+const research = { subQuestions: [], answers: scripted, queryDraft: setup?.queryDraft };
 let apiProcess = null;
 let webServer = null;
 let nginxProcess = null;
@@ -184,7 +189,8 @@ async function startApi() {
   for (const key of ['DATABASE_URL', 'ANTHROPIC_API_KEY', 'AZURE_OPENAI_API_KEY', 'MICROSOFT_CLIENT_ID', 'HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy']) delete apiEnv[key];
   rmSync(refusedFile, { force: true });
   const guard = join(root, 'scripts/e2e/api-outbound-guard.cjs');
-  apiProcess = spawn(process.execPath, ['--require', guard, 'dist/main.js'], { cwd: apiDir, env: apiEnv, stdio: ['ignore', 'pipe', 'pipe'] });
+  const graph = env.E2E_NEO4J_STUB === '1' ? ['--require', join(root, 'scripts/e2e/stub-neo4j.cjs')] : [];
+  apiProcess = spawn(process.execPath, ['--require', guard, ...graph, 'dist/main.js'], { cwd: apiDir, env: apiEnv, stdio: ['ignore', 'pipe', 'pipe'] });
   // Appended: a test may restart the API, and the log of both runs is wanted
   const out = createWriteStream(apiLogFile, { flags: 'a' });
   apiProcess.stdout.pipe(out, { end: false });

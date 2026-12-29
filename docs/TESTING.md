@@ -626,6 +626,7 @@ Jobs marked `*` are the database and browser end-to-end jobs: on a pull request 
 | Business-first Ontology in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | The business-first journey, from a described business to answers with data, headful under a virtual display, on PostgreSQL and Neo4j (see "In the browser: business-first journey") |
 | Ontology Start in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | New ontologies from a file and domains, headful under a virtual display, through nginx, on PostgreSQL and Neo4j (see "In the browser: ontology start and domains") |
 | Excel Workbooks in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | The Excel workbook journey through nginx, headful under a virtual display, on PostgreSQL and Neo4j (see "In the browser: Excel workbooks") |
+| Query Connection in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A dataset from a query on a connection the model does not read, headful under a virtual display, through nginx, on PostgreSQL and Neo4j (see "In the browser: a dataset from a query on another connection") |
 | Web Tests (1/4 to 4/4) | `apps/web/**` and the same root files | Vitest in 4 shards |
 | Docker Build (API) | `apps/api/**` | Builds the API image (`nest build`) |
 | Docker Build (Web) | `apps/web/**` | Builds the web image (`tsc && vite build`) |
@@ -633,7 +634,7 @@ Jobs marked `*` are the database and browser end-to-end jobs: on a pull request 
 
 - A change to `.github/workflows/ci.yml` or `.github/actions/**` runs every job. A docs-only change runs only "Detect Changes" and "CI Result".
 - The `*` jobs need `full`. It is true on a push to `main`, on a pull request that targets `main`, on a pull request that changes the CI files, and on a pull request with the label `full-ci`. The path filters still apply: `full` alone does not start a job whose paths did not change.
-- So a child pull request into an epic branch (`epic/**`) runs the other jobs and skips the nine `*` jobs. The epic's pull request to `main` runs them.
+- So a child pull request into an epic branch (`epic/**`) runs the other jobs and skips the twelve `*` jobs. The epic's pull request to `main` runs them.
 - Labels are read when a run starts, so adding `full-ci` takes effect at the next push.
 - Why: 64 of the last 99 merged pull requests targeted an epic branch, and the `*` jobs are about half the runner time of a run. The accepted cost: a break only they catch is found at the epic's pull request to `main`.
 - There is no separate lint or build job. The Docker image builds are the build check.
@@ -1599,6 +1600,18 @@ xvfb-run -a node scripts/e2e/long-running.mjs --suite ontology-start
 It needs `nginx` on the path (`E2E_NGINX_BIN` overrides; `E2E_NO_NGINX=1` runs without it, which CI never does). It reaches no outside host and calls no model.
 
 **CI:** the `ontology-start-e2e` job, under the same condition as `excel-workbooks-e2e`.
+
+### In the browser: a dataset from a query on another connection (#1324)
+
+`tests/e2e/specs/query-connection.spec.ts` covers "From a query" on a connection the model does not read ([SEMANTIC-MODELS.md](specs/SEMANTIC-MODELS.md), "A query on another connection"): the connection is asked first, the test returns that database's rows and Cancel stores nothing; Save stores the dataset, its source keys and the new source of the model, and the export holds no connection; a change of connection keeps the query and drops the test result and the AI conversation; a person without `connections:read`; a table of another connection and a query across two connections, as before; and the phone. It runs on the same kind of throwaway stack, ports and `E2E_*` variables as "Long-running Work", served through nginx:
+
+```bash
+xvfb-run -a node scripts/e2e/long-running.mjs --suite query-connection
+```
+
+`scripts/e2e/query-connection-setup.mjs` makes two databases beside the data database, three tested connections and, per test, a model imported from a document. No built-in role has `semantic_models:write` without `connections:read`, so the setup takes `connections:read` from the Contributor role of the throwaway database; the product has no way to do that. The stand-in model gives one scripted dataset query draft. It needs `nginx` on the path (`E2E_NGINX_BIN` overrides). It reaches no outside host and calls no provider. On a machine without Neo4j, `E2E_NEO4J_STUB=1` preloads a stand-in into the API, which CI never does.
+
+**CI:** the `query-connection-e2e` job, under the same condition as `excel-workbooks-e2e`.
 
 ### In the browser: business-first journey (#1237)
 
