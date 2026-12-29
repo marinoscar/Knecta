@@ -12,6 +12,7 @@ import { NO_FILE, RUN_CONTEXT_SELECT, RunContextService } from '../context/run-c
 import type { CreateModelDraftBody, ModelDraftFields } from '../dto/model-draft.dto';
 import { plannedDescription } from '../sources/generation-plan';
 import { assertSelectionSize, normalizeSelection, selectionOfRun, type TableReference } from '../sources/run-selection';
+import { ProcessTurns } from '../../common/utils/process-turns';
 
 /** Drafts one person can have. */
 export const MAX_DRAFTS = 10;
@@ -74,6 +75,12 @@ export interface DraftForRun {
 @Injectable()
 export class ModelDraftsService {
   private readonly logger = new Logger(ModelDraftsService.name);
+  /**
+   * One creation of a person at a time, and two in all, in this process: a
+   * transaction that waits for the person's lock holds a connection of the
+   * pool, and with the pool full the one that has the lock cannot go on.
+   */
+  private readonly creating = new ProcessTurns(2);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -108,7 +115,7 @@ export class ModelDraftsService {
   async create({ fromRunId, ...sent }: CreateModelDraftBody, userId: string): Promise<ModelDraftView> {
     const copied = fromRunId ? await this.copyOfRun(fromRunId) : null;
     const { name = '', description = '', step = 'name', connectionIds = [], selection = [] } = checked({ ...copied?.fields, ...given(sent) });
-    const row = await runBulkTransaction(this.prisma, async (tx) => {
+    const row = await this.creating.run(userId, () => runBulkTransaction(this.prisma, async (tx) => {
       // The second of two requests at the same time counts the draft of the first
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`semantic_model_drafts:${userId}`}::text, 0))`;
       const own = await tx.semanticModelDraft.findMany({ where: { ownerId: userId }, orderBy: { updatedAt: 'asc' }, select: { id: true, name: true, updatedAt: true } });
@@ -136,7 +143,7 @@ export class ModelDraftsService {
         });
       }
       return created;
-    });
+    }));
     this.logger.log(`Semantic model draft ${row.id} created by user ${userId}${fromRunId ? ` from run ${fromRunId}` : ''}`);
     return toView(row);
   }
