@@ -12,6 +12,7 @@ import { modelSourcesOf } from '../../sources/source-rows';
 import { fallbackModelName } from '../../sources/run-sources';
 import { plannedDescription } from '../../sources/generation-plan';
 import { withReviewFindings } from '../../elements/review-elements';
+import { ContextSectionsService } from '../../context/sections/context-sections.service';
 import { joinContextParts, readableParts, storedRunParts, textAsParts } from '../../context/context-parts';
 
 const logger = new Logger('PersistModel');
@@ -115,6 +116,7 @@ export function createPersistNode(prisma: PrismaService) {
           await tx.semanticModelContextPart.createMany({
             data: contextParts.map((p, position) => ({ ...p, semanticModelId: created.id, position, addedById: state.userId || null })),
           });
+          await new ContextSectionsService(prisma).splitPending(tx, { semanticModelId: created.id });
         }
         const written = await writeGenerationRows(tx, created.id, state.runId ?? null, elementRows);
         await recordModelCreated(tx, created.id, { action: 'created', actorUserId: state.userId || null, runId: state.runId });

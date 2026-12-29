@@ -6,7 +6,7 @@ Make context and evidence the core of how Knecta builds a semantic model, and ma
 
 | Point | State |
 |---|---|
-| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. SCE.3 ([section 3](#3-context-files), upload, read and storage, for stored models; drafts come with SCE.6). SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. SCE.10 ([section 6.1](#61-driver-methods)): the Databricks driver for discovery, search and queries, switched off and not verified on a workspace. SCE.11 ([section 8](#8-pipeline-repairs)): the five pipeline repairs and `semanticModel.profiling.randomSample`. SCE.12 ([sections 5.2 to 5.4](#52-one-parse-separate-extractors)): SQL statements read into claims. Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
+| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. SCE.3 ([section 3](#3-context-files), upload, read and storage, for stored models; drafts come with SCE.6). SCE.4 ([sections 3.3 to 3.5](#33-storage)): context split into sections and matched to tables; not used in a prompt until SCE.5. SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. SCE.10 ([section 6.1](#61-driver-methods)): the Databricks driver for discovery, search and queries, switched off and not verified on a workspace. SCE.11 ([section 8](#8-pipeline-repairs)): the five pipeline repairs and `semanticModel.profiling.randomSample`. SCE.12 ([sections 5.2 to 5.4](#52-one-parse-separate-extractors)): SQL statements read into claims. SCE.13 ([sections 5.1, 5.4 and 5.5](#55-the-run)): a run reads view definitions and SQL files, stores their claims in the step `collect_evidence`, and the evidence summary route; **the claims are only collected, nothing uses them until SCE.14**; the Snowflake view reading is not verified on an account. Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
 | Limits | Values marked **(proposed)** are not measured. The issue that builds them measures or confirms them |
 | Names | Proposed names are the design's. An implementing issue may adjust one, and must then update this spec in the same PR |
 | Screens | The 14 mocks in [`docs/ux/mocks/semantic-model-context-and-evidence/`](../ux/mocks/semantic-model-context-and-evidence/README.md) are approved and frozen (2026-12-29). Sample data only |
@@ -179,55 +179,65 @@ A context change of a model is a write of the model: it follows the change histo
 
 As built in SCE.3. `semantic_model_context_parts` gained `file_name`, `mime`, `bytes`, `pages`, `page_starts`, `pages_without_text`, `chars`, `sha256`, `read_status`, `read_code` and `staged_at`; `kind` gained `sql`. The position is unique among saved parts only, by a partial index written by hand in the migration. The job table is above. **The original file bytes are not kept**: the text is what is used.
 
-Not built yet: the draft owner of a part (`draft_id`, with `semantic_model_id` nullable and exactly one of the two set; SCE.6) and the sections table (SCE.4).
+Not built yet: the draft owner of a part (`draft_id`, with `semantic_model_id` nullable and exactly one of the two set; SCE.6).
 
-New table `semantic_model_context_sections` (SCE.4, **new**):
+`semantic_model_context_sections`, built in SCE.4 ([#1338](https://github.com/marinoscar/knecta/issues/1338)). A section belongs to its part only, and its owner is the part's: there is no model or draft column.
 
 | Column | Notes |
 |---|---|
 | `id` | |
-| `model_id` or `draft_id` | Cascade with the model or draft |
-| `part_id` | Cascade with the part |
-| `position` | Order within the part |
+| `part_id` | Cascade with the part, and so with the model |
+| `position` | Order within the part, unique per part |
 | `heading` | Nullable |
 | `page_from`, `page_to` | PDF only |
-| `text`, `chars` | The section's text |
-| `content_hash` | Tells a changed section |
-| `scope` | `general` or `targeted` |
-| `targets` | JSONB `[{ sourceKey, schema, table, column? }]` |
-| `matched_at_model_version` | Version the match was made at |
+| `text`, `chars` | The section's text. The sections of a part, one after the other, are its text character for character |
+| `content_hash` | SHA-256 of the text; tells a changed section |
+| `scope` | `general` (default) or `targeted` |
+| `targets` | JSONB `[{ sourceKey, schema, table, column?, matches }]`, `matches` being how often the section names it; empty when general |
+| `matched_at_model_version` | Model version the stored match was made at; null when not matched |
+
+The part gained `sections_splitter_version`: the version of the split rules that made its sections, null until it is split.
+
+**When they are written.** The reading of a file has a third step, `split_sections`, after `save_text`. A save of the context, and a run that stores the parts of a new model, split in the same transaction. A split that fails after a read leaves the file usable (the step is skipped), and the next read splits it, as it does for a part stored before SCE.4 or split by older rules.
+
+**When they are matched.** Matches are stored for models only. A stored match older than the model's version is made again on the next read of the sections (`GET .../context`), so no writer of a model has to tell.
 
 `semantic_models.generation_context` (the joined text) stays for one more release, for readers that still use it.
 
-A context change is a version of the model, as today (`GenerationContextService.restore` restores one). Section and part texts are stored through `change_blobs`, as part texts are now.
+A context change is a version of the model, as today (`GenerationContextService.restore` restores one). Part texts are stored through `change_blobs`. Sections are not part of the change history: they are made again from the text of a restored part.
 
 ### 3.4 Sections
 
-Code only; no model call.
+As built in SCE.4 (`S/context/sections/`). Code only; no model call. **Sections are not used in a prompt yet**: that is SCE.5. Until then every AI step reads the whole context, as before.
 
-| Source | How it is split |
-|---|---|
-| Markdown, text | At headings, then paragraphs packed to 2,000–6,000 characters (proposed), never across a heading |
-| PDF | Per page, paragraphs packed the same way; a section keeps `page_from` and `page_to` |
-| CSV, YAML, JSON | By top-level block or 200 rows |
-| Typed notes | One source, never split for selection: always sent whole (rule 3) |
+| Source | How it is split | Heading |
+|---|---|---|
+| Markdown, `.txt` | At headings, then paragraphs packed together, never across a heading | The path of headings, without the title of the document |
+| PDF | Paragraphs packed the same way, across pages; a section keeps `page_from` and `page_to` | None |
+| SQL | Paragraphs packed the same way; a long one is cut after statements | None |
+| CSV | Rows, at most 200 and 6,000 characters in a section | None |
+| JSON, YAML | Top-level entries packed; an entry over 6,000 characters is cut into its own entries | Names of the entries that were cut into |
+| Typed notes | One section, never split, always general (rule 3) | None |
+
+- A section is closed at 2,000 characters or more, and a paragraph joins one only up to 6,000. A small last piece under a heading joins the section before it when the two fit.
+- A section is never cut inside a paragraph, so a long one stays whole above 6,000 characters. A table or list over 6,000 characters is cut at its rows or entries.
+- Text without blank lines over 24,000 characters is cut at line ends.
 
 ### 3.5 Matching sections to tables
 
-Code only.
+As built in SCE.4. Code only: `matchSections(sections, vocabulary)` is pure.
 
-**Vocabulary** of a run or a model: for each selected table its database, schema, table name and column names; after a model exists, also dataset and field names and labels.
+**Vocabulary** of a run or a model: for each table its database, schema, table name and column names; after a model exists, also dataset and field names and labels. A query dataset stands under the schema `(query)` with the dataset's name.
 
-**A section targets a table** when it contains, as a whole word and without case, one of:
+**A section targets a table** when its text or heading holds, as a whole word and without case, one of:
 
-- `schema.table`
-- `database.schema.table`
-- the table name, when it has at least 4 characters and is not a common word (a stop list in code)
-- `table.column`
+- `schema.table` or `database.schema.table`
+- the table name (or a dataset's name or label), when it has at least 4 characters and is not a common word (a stop list in code, `common-words.ts`)
+- `table.column` (also by a field's name or label), recorded as a match of that column
 
-A bare column name never targets.
+A bare column name never targets. A shorter or common name counts with a schema or a column beside it. A name that several schemas have targets each of them, unless the schema before it says which. The heading only adds tables that the text does not name.
 
-A section that targets more than 40% of the selected tables is general (proposed). A section with no match is general. Matching runs again when the selection or the model's datasets change; it is cheap and deterministic.
+A section that names more than 40% of the tables is general. **A section that names only one table is never made general by this rule.** A section with no match is general, and so are typed notes. Each target carries its count of matches. Matching runs again when the model's datasets or sources change. For a draft or a run nothing is stored: SCE.5 matches in memory with the vocabulary of the selection.
 
 | Text of a section | Selected tables `ORDERS`, `RETURNS`, `REF` | Result |
 |---|---|---|
@@ -720,7 +730,27 @@ The script `scripts/semantic-context-scale-check.mjs` checks the search target (
 - **Component checks:** `apps/api/test/semantic-context-checks/`: relationship candidates and proofs, and the rows a profile read. They call no chat model. Their figures are pinned in `baseline.ts`. How to run and add one: [`TESTING.md`](../TESTING.md#semantic-context-checks-epic-1334).
 - **Scale script:** `scripts/semantic-context-scale-check.mjs` builds a generated catalog and times the catalog search. It checks that the first page counts every match, in under 3 s.
 
-The check of the catalog search (SCE.8) is the scale script. The checks for section matching (SCE.4), context selection (SCE.5) and SQL claims (SCE.12) come with those issues, as do PDF reading (SCE.3) and its target.
+The check of the catalog search (SCE.8) is the scale script. The check for SQL claims came with SCE.12 and the check for section matching with SCE.4; the check for context selection comes with SCE.5, and PDF reading (SCE.3) has its target above.
+
+### Section matching (SCE.4)
+
+`section-matching.spec.ts`: fixed documents (Markdown, CSV, SQL and a PDF) against the sections, pages and tables a person expects. No database or model. Precision and recall count pairs of a section and a table; the figures are pinned in `baseline.ts`.
+
+| Figure | Value |
+|---|---|
+| Sections right | 20 of 24 |
+| Precision | 87.0% (20 of 23) |
+| Recall | 95.2% (20 of 21) |
+
+The four sections that are wrong are all in `dictionary.md`:
+
+| Miss | Why |
+|---|---|
+| Two sections ("Test rows", "Old orders") get one table too many | A bare `ORDERS` (in `ORDERS.STATUS`, or in the heading "Old orders") also names the other `ORDERS`: the current table and its archive copy share the name |
+| "The returns desk" targets `RETURNS` | The word "returns" is the table's name |
+| "Purchases without a buyer" is general | "purchase" does not reach `ORDERS`: matching knows names, not meaning |
+
+**Size.** 1.8 million characters on 500 pages: 900 sections, split and stored in 0.23 s, and matched against 2,000 tables in 1.1 s.
 
 ### Before
 
@@ -800,6 +830,7 @@ Block `semanticModel`, all editable at Administration > Semantic models. Each ke
 | Files | Parsed only in the forked process (rule 9). Original bytes are not kept |
 | Prompt injection | Text from documents, views and queries is quoted as material (rule 5). SCE.5 and SCE.14 test it |
 | Logs and audit | Never context, file names, query text or evidence expressions (rule 10). Ids, codes and counts only |
+| Sections | A section's text, heading and targets are content, never logged or audited. No route returns them: `GET .../context` gives counts per part. They are deleted with their part |
 | Catalog | No copy in the database (rule 6) |
 | Warehouse | Every evidence read is read-only (rule 7) |
 | Who acts | Only a person (rule 11). No MCP tool or Data Agent code |
@@ -835,7 +866,7 @@ Error codes marked (new) are proposed. Every route also answers 401 and 403 as u
 | `GET .../context/files/:fileId` (draft and model) | New | As the upload, or `semantic_models:read` for a model | 200; 404 `CONTEXT_FILE_NOT_FOUND` (new) |
 | `DELETE .../context/files/:fileId` (draft and model) | New | As the upload | 204; 404; 409 `SEMANTIC_MODEL_DELETING` |
 | `POST /api/semantic-models/:id/context/impact` | New | `semantic_models:write` | 200; 404; 409 `SEMANTIC_MODEL_DELETING` |
-| `GET /api/semantic-models/:id/context` | Changed: parts carry file data and read status | `semantic_models:read` | 200; 404 |
+| `GET /api/semantic-models/:id/context` | Changed: parts carry file data and read status (SCE.3) and `sections: { total, general, targeted }` (SCE.4) | `semantic_models:read` | 200; 404 |
 | `PUT /api/semantic-models/:id/context` | Changed (SCE.3): a part by `id` alone | `semantic_models:write` | 200; 404 (`CONTEXT_FILE_NOT_FOUND`); 409 `MODEL_VERSION_STALE`, `CONTEXT_FILE_READING`, `CONTEXT_FILE_LIMIT`, `SEMANTIC_MODEL_DELETING`; 428 |
 | `POST /api/semantic-models/runs` | Changed: `draftId` | `semantic_models:generate`, `connections:read` | 201; 404; 409 as today; 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`, `SELECTION_TOO_LARGE`, `SOURCE_NOT_DISCOVERABLE`; 429 `TOKEN_BUDGET_EXCEEDED` |
 | `POST /api/semantic-models/:id/runs` | Changed: scope `context_change` | `semantic_models:generate` | 201; 409 `RUN_IN_PROGRESS`, `MODEL_VERSION_STALE`; 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`; 429 |
@@ -857,9 +888,9 @@ Migrations only add.
 | Table | New or changed | Columns |
 |---|---|---|
 | `semantic_model_drafts` | New | id, owner, name, description, step, connections with query history choice, `selection` JSONB, timestamps |
-| `semantic_model_context_parts` | Changed | Built (SCE.3): `file_name`, `mime`, `bytes`, `pages`, `page_starts`, `sha256`, `read_status`, `read_code`, `pages_without_text`, `chars`, `staged_at`; `kind` gains `sql`. SCE.6: `draft_id`, `semantic_model_id` nullable |
+| `semantic_model_context_parts` | Changed | Built (SCE.3): `file_name`, `mime`, `bytes`, `pages`, `page_starts`, `sha256`, `read_status`, `read_code`, `pages_without_text`, `chars`, `staged_at`; `kind` gains `sql`. Built (SCE.4): `sections_splitter_version`. SCE.6: `draft_id`, `semantic_model_id` nullable |
 | `semantic_model_context_file_jobs` | Built (SCE.3) | The reading of a file: status, steps, counts, error code, claim token, heartbeat; ids, codes, counts and times only |
-| `semantic_model_context_sections` | New | See [3.3](#33-storage) |
+| `semantic_model_context_sections` | New, built (SCE.4) | See [3.3](#33-storage) |
 | `semantic_model_evidence_claims` | New, built (SCE.12) | See [5.4](#54-storage) |
 | `semantic_model_evidence_reads` | New, built (SCE.12) | See [5.4](#54-storage) |
 | `semantic_model_elements` | Changed | `provenance` JSONB |

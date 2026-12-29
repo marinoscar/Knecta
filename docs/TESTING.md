@@ -1753,7 +1753,7 @@ Checks that show whether a change made generation better, with no model key ([`S
 
 `apps/api/test/semantic-context-checks/` runs the code of a generation run on the hard test schema (`apps/api/test/fixtures/semantic-hard/`). No chat model is called. Each check prints a table of expected against found.
 
-They run only when `SEMANTIC_CHECKS_IT_DATABASE` names a throwaway database on the server of the `POSTGRES_*` variables. Each spec creates and drops a schema of its own.
+The specs named `*.pg.integration.spec.ts` run only when `SEMANTIC_CHECKS_IT_DATABASE` names a throwaway database on the server of the `POSTGRES_*` variables. Each spec creates and drops a schema of its own.
 
 ```bash
 cd apps/api
@@ -1763,6 +1763,12 @@ SEMANTIC_CHECKS_IT_DATABASE=sce_checks POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=543
 ```
 
 CI runs them in the job **Dataset Query Integration** (`dataset-query-integration`), on pull requests to `main` or labelled `full-ci`.
+
+`section-matching.spec.ts` (#1338) needs no database and always runs. It splits the fixed documents of `section-matching/` (the PDF is built from `manual.pdf.json`) and matches them to the tables of `tables.json`, against the sections, pages and tables of `expected.json`. It prints precision and recall, pinned in `baseline.ts` (20 of 24 sections right, precision 87.0%, recall 95.2%; [spec section 9](specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md#section-matching-sce4)).
+
+```bash
+cd apps/api && npx jest --config ./test/jest.config.js section-matching
+```
 
 Two of the specs cover evidence from SQL ([spec section 5](specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md#5-evidence-from-sql)):
 

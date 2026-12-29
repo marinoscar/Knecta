@@ -458,6 +458,23 @@ describeIfDb('Restoring one element of a semantic model (PostgreSQL integration,
     for (const text of ['Amounts are net', 'October', 'Sales of the shop']) expect(texts).not.toContain(text);
   });
 
+  it('a restored context has its sections made again, matched with the datasets of now (#1338)', async () => {
+    const id = await newModel();
+    const text = '## Who\n\nOne row of customers per buyer.\n\n## Year\n\nIt starts in October.\n';
+    await send(id, 'put', 'context', { parts: [{ kind: 'file', title: 'Manual.md', text }] });
+    const from = await version(id);
+    await send(id, 'put', 'context', { parts: [{ kind: 'text', title: 'Later', text: 'Changed.' }] });
+
+    await restore(id, from, await lineage(id, from, 'context', 'Manual.md'));
+
+    const view = (await http.send('get', `/api/semantic-models/${id}/context`, { token })).body.data;
+    expect(view.parts.map((p: any) => p.sections)).toEqual([{ total: 2, general: 1, targeted: 1 }]);
+    const rows = await db.semanticModelContextSection.findMany({ where: { part: { semanticModelId: id } }, orderBy: { position: 'asc' } });
+    expect(rows.map((r) => r.text).join('')).toBe(text);
+    expect(rows.map((r) => r.matchedAtModelVersion)).toEqual([view.modelVersion, view.modelVersion]);
+    expect(rows[0].targets).toEqual([expect.objectContaining({ schema: 'ventas', table: 'customers' })]);
+  });
+
   // ─── The check of the older version ─────────────────────────────────────
 
   it('a relationship or metric whose check fails today comes back for review, never accepted', async () => {

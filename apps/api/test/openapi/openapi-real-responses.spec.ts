@@ -399,7 +399,7 @@ describe('Real responses match the API reference', () => {
       const fileJob = (values = {}) =>
         heldRow('SemanticModelContextFileJob', {
           id: ID, semanticModelId: ID, partId: OTHER, userId: admin.id, staged: true, status: 'completed',
-          steps: [step('read_file', 'done', 3, 3), step('save_text', 'done')], counts: { pages: 3 }, finishedAt: new Date(), cancelRequestedAt: null, ...values,
+          steps: [step('read_file', 'done', 3, 3), step('save_text', 'done'), step('split_sections', 'done')], counts: { pages: 3 }, finishedAt: new Date(), cancelRequestedAt: null, ...values,
         });
       const part = (values = {}) => prismaRow('SemanticModelContextPart', { id: OTHER, semanticModelId: ID, kind: 'file', title: 'manual.pdf', text: 'Hola mundo.', stagedAt: new Date(), ...facts, fileJobs: [fileJob()], ...values });
       const params = { id: ID, fileId: OTHER };
@@ -416,8 +416,13 @@ describe('Real responses match the API reference', () => {
         generationContextUpdatedBy: null, generationContextUpdatedAt: new Date(),
         contextParts: [part({ stagedAt: null, addedBy: null }), part({ id: ID, title: 'scan.pdf', stagedAt: null, addedBy: null, ...unread, text: '' })],
       });
+      db.semanticModelContextSection.groupBy.mockResolvedValue([
+        { partId: OTHER, scope: 'general', _count: { _all: 1 } },
+        { partId: OTHER, scope: 'targeted', _count: { _all: 2 } },
+      ]);
       const listed = (await matches('get', '/api/semantic-models/{id}/context', 200, { params: { id: ID } })).data.parts;
       expect(listed.map((p: any) => [p.words, p.pages])).toEqual([[2, 3], [null, 96]]);
+      expect(listed.map((p: any) => p.sections)).toEqual([{ total: 3, general: 1, targeted: 2 }, { total: 0, general: 0, targeted: 0 }]);
 
       mockPrismaTransaction();
       db.$queryRaw.mockResolvedValue([{ status: 'ready' }]);
@@ -432,7 +437,7 @@ describe('Real responses match the API reference', () => {
       db.semanticModelContextPart.findFirst.mockResolvedValue(null);
       db.semanticModelContextPart.create.mockResolvedValue({ id: OTHER });
       db.semanticModelContextPart.updateMany.mockResolvedValue({ count: 1 });
-      db.semanticModelContextFileJob.create.mockResolvedValue(fileJob({ status: 'running', steps: [step('read_file', 'running'), step('save_text', 'pending')], finishedAt: null }));
+      db.semanticModelContextFileJob.create.mockResolvedValue(fileJob({ status: 'running', steps: [step('read_file', 'running'), step('save_text', 'pending'), step('split_sections', 'pending')], finishedAt: null }));
       db.semanticModelContextFileJob.updateMany.mockResolvedValue({ count: 1 });
       const response = await request(context.app.getHttpServer())
         .post(`/api/semantic-models/${ID}/context/files?staged=true`)
