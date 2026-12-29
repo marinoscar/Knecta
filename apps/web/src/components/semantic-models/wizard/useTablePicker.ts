@@ -242,7 +242,7 @@ export function useTablePicker(start: PickerStart) {
     tree, selection, typeLabelOf, connectionOf, nameOf,
     needsTest, tests, test, canTest, canAddConnection: hasPermission('connections:write'),
     connectionIds, sources, lost, chooseConnection, dropConnection, saved,
-    place, opening, openSource, openDatabase, backToSources, backToDatabases, cancelOpening, dismissSaved: () => setSaved(null), hasOneDatabase,
+    place, opening, openSource, openDatabase, backToSources, backToDatabases, cancelOpening, hasOneDatabase,
     typed, setTyped, q, settling,
     notice, setNotice, toggle, schemas, clear, undoClear,
     unusable, canContinue,

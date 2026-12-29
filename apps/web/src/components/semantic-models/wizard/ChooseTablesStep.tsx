@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert, Box, Button, Drawer, Paper, useMediaQuery, useTheme } from '@mui/material';
 import { APP_BAR_HEIGHT } from '../../../ui';
 import { DatabasesScreen } from './DatabasesScreen';
+import { useColumnCounts } from './runSize';
 import { SelectedPanel } from './SelectedPanel';
 import { SelectionBar } from './SelectionBar';
 import { SelectionNotice } from './SelectionNotice';
@@ -23,6 +24,8 @@ export interface ChooseTablesStepProps {
 
 export function ChooseTablesStep({ picker, onBack, onNext }: ChooseTablesStepProps) {
   const { place, cancelOpening } = picker;
+  // A resumed draft holds no column counts, which the panel of the selection shows
+  useColumnCounts(picker.selection);
   const beside = useMediaQuery(useTheme().breakpoints.up('lg'));
   const [reviewing, setReviewing] = useState(false);
   const review = beside ? undefined : () => setReviewing(true);

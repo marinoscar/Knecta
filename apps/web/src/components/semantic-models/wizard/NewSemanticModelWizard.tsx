@@ -215,9 +215,10 @@ function StartedRun({ runId, opened, onStartAgain }: { runId: string; opened: Ru
   const navigate = useNavigate();
   const [run, setRun] = useState(opened);
   const nameOf = useConnectionNames(run !== null && needsNames(run));
+  const across = new Set(run?.selection?.map((t) => t.connectionId)).size > 1;
   return (
     <>
-      <WizardHeader step="generate" subtitle="The agent is building the model." />
+      <WizardHeader step="generate" subtitle={across ? 'The agent is building the model across its connections.' : 'The agent is building the model.'} />
       <RunProgressView
         runId={runId}
         run={opened}
