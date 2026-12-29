@@ -900,6 +900,11 @@ export const ContextPartSchema = component(
     text: z.string().describe('Empty for a file that could not be read.'),
     ...contextFileFields,
     readStatus: z.enum(['read', 'partial', 'unreadable']).nullable().describe('How Knecta read the file. `partial`: some pages have no text.'),
+    sections: z.object({
+      total: z.number(),
+      general: z.number().describe('About no table in particular. A typed text is one general section.'),
+      targeted: z.number().describe('Name at least one table of the model.'),
+    }).describe('The pieces the text is split into; all 0 for a file that could not be read.'),
   }).describe('One part of a context as the response shows it. The fields of a file are null for a typed text and, but for `words`, for a file whose text was sent.'),
 );
 

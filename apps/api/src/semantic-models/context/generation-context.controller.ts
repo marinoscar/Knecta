@@ -14,7 +14,7 @@ import { GenerationContextSchema, GenerationContextUpdatedSchema } from '../sema
 import { RequestBudget } from '../../common/decorators/request-budget.decorator';
 
 const VIEW_DESCRIPTION =
-  '{ semanticModelId, context (the joined text of the parts, or null), parts: [{ id, kind: text|file|sql, title, text, addedBy: { id, name } | null, addedAt, fileName, mime, bytes, pages, pagesWithoutText, chars, words, readStatus, readCode }], length, createdBy: { id, name } | null, updatedBy: { id, name } | null, updatedAt, modelVersion }';
+  '{ semanticModelId, context (the joined text of the parts, or null), parts: [{ id, kind: text|file|sql, title, text, addedBy: { id, name } | null, addedAt, fileName, mime, bytes, pages, pagesWithoutText, chars, words, readStatus, readCode, sections: { total, general, targeted } }], length, createdBy: { id, name } | null, updatedBy: { id, name } | null, updatedAt, modelVersion }';
 
 /** SMS.1 (#460): the generation context every AI run on a semantic model reads. */
 @ApiTag('MODEL_CONTEXT')
@@ -29,7 +29,8 @@ export class GenerationContextController {
     description:
       'What every AI step on the model reads, whole and first in its prompt: an ordered list of parts, each a text or the text of a file. ' +
       '`context` is the text the AI gets: the parts separated by a blank line, a file preceded by a line with its name. Null when the model has none. ' +
-      'A file that could not be read is in `parts` with its `readCode` and an empty text, and not in `context`. A file that is still read or not saved is not here.',
+      'A file that could not be read is in `parts` with its `readCode` and an empty text, and not in `context`. A file that is still read or not saved is not here. ' +
+      '`sections` counts the pieces of a text, and those that name a table of the model.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(GenerationContextSchema, { description: VIEW_DESCRIPTION })

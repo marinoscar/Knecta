@@ -9,6 +9,7 @@ import type { PreparedWrite } from '../elements/prepared-write';
 import { CONTEXT_FILE_SELECT, factsOf, fileView, MAX_CONTEXT_FILES, sameFile, toFileColumns, type ContextFileColumns, type ContextFileFacts, type ContextFileView } from './context-file-facts';
 import { ContextPartContent, countWords, isBlank, joinContextParts, sameParts, textAsParts, type ContextPartWrite } from './context-parts';
 import { assertModelNotDeleting } from '../deletion/model-deletion-guard';
+import { ContextSectionsService, type SectionCounts } from './sections/context-sections.service';
 
 /** A user as the context response shows them. */
 export interface ContextUser {
@@ -23,6 +24,8 @@ export interface ContextPartView extends ContextPartContent, ContextFileView {
   addedAt: Date;
   /** Of a file; null for a typed text and for a file without text. */
   words: number | null;
+  /** Pieces of its text (SCE.4, #1338); all 0 for a file that could not be read. */
+  sections: SectionCounts;
 }
 
 /** A whole part; the id of a stored part keeps who added it and when. `file`: what a restore brings back of a file. */
@@ -113,10 +116,15 @@ export const contextFileLimit = () =>
 export class GenerationContextService {
   private readonly logger = new Logger(GenerationContextService.name);
 
+  private readonly sections: ContextSectionsService;
+
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly events?: EventEmitter2,
-  ) {}
+    @Optional() sections?: ContextSectionsService,
+  ) {
+    this.sections = sections ?? new ContextSectionsService(prisma);
+  }
 
   async get(modelId: string): Promise<GenerationContextView> {
     const row = await this.load(modelId);
@@ -294,6 +302,8 @@ export class GenerationContextService {
           added.push({ semanticModelId: row.id, position, kind, title, text, ...toFileColumns(file), addedById: userId, addedAt: now });
           continue;
         }
+        const facts = factsOf(stored);
+        const splitAgain = text !== stored.text || title !== stored.title || kind !== stored.kind || !sameFile(file, facts);
         const { count } = await tx.semanticModelContextPart.updateMany({
           where: { id: stored.id, semanticModelId: row.id, ...(staged.has(stored.id) ? { stagedAt: { not: null } } : {}) },
           data: {
@@ -302,13 +312,15 @@ export class GenerationContextService {
             ...(kind === stored.kind ? {} : { kind }),
             ...(title === stored.title ? {} : { title }),
             ...(text === stored.text ? {} : { text }),
-            ...(sameFile(file, factsOf(stored)) ? {} : toFileColumns(file)),
+            ...(sameFile(file, facts) ? {} : toFileColumns(file)),
+            ...(splitAgain ? { sectionsSplitterVersion: null } : {}),
           },
         });
         // A staged file that was taken back, or saved by another request, since it was read
         if (count === 0) throw contextFileNotFound();
       }
       if (added.length > 0) await tx.semanticModelContextPart.createMany({ data: added });
+      await this.sections.splitPending(tx, { semanticModelId: row.id, stagedAt: null });
       await tx.auditEvent.create({
         data: {
           actorUserId: userId,
@@ -393,12 +405,18 @@ export class GenerationContextService {
       return { id, name: u ? u.displayName || u.providerDisplayName || u.email || null : null };
     };
     const context = row.generationContext ?? null;
+    await this.sections.refresh(row.id);
+    const sections = await this.sections.countsOf(row.contextParts.map((p) => p.id));
     return {
       semanticModelId: row.id,
       context,
       parts: row.contextParts.map((part) => {
         const { id, kind, title, text, addedById, addedAt } = part;
-        return { id, kind, title, text, addedBy: user(addedById), addedAt, ...fileView(part), words: kind === 'text' ? null : countWords(text) };
+        return {
+          id, kind, title, text, addedBy: user(addedById), addedAt, ...fileView(part),
+          words: kind === 'text' ? null : countWords(text),
+          sections: sections.get(id) ?? { total: 0, general: 0, targeted: 0 },
+        };
       }),
       length: context?.length ?? 0,
       createdBy: user(row.generationContextCreatedById),

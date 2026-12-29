@@ -76,6 +76,7 @@ const EXCEPTIONS: Record<string, string> = {
   'semantic-models/deletion/model-deletion-rows.ts': 'the deletion: the history goes with the model',
   'semantic-models/deletion/semantic-model-deletion.store.ts': 'the deletion: status `deleting`, then the model itself',
   'semantic-models/context/context-files.service.ts': 'uploaded files that are not in the context yet: `GenerationContextService` records the version when one joins it (#1337)',
+  'semantic-models/context/sections/context-sections.service.ts': 'the sections of a part, made from its text: only the version of the rules that made them, which is not in a version (#1338)',
   // Helpers that write with the client of their caller, whose transaction is recorded (HELPERS above)
   'semantic-models/elements/element-sync.ts': 'helper',
   'semantic-models/elements/rejected-rows.ts': 'helper: rejected elements and waiting versions follow a rename',

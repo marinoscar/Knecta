@@ -15,6 +15,7 @@ import { withReviewFindings } from '../../elements/review-elements';
 import { joinContextParts } from '../../context/context-parts';
 import { partsOfRunRow, type RunContextPart } from '../../context/run-context.service';
 import type { EvidenceStore } from '../../evidence/evidence-store';
+import { ContextSectionsService } from '../../context/sections/context-sections.service';
 
 const logger = new Logger('PersistModel');
 
@@ -119,6 +120,7 @@ export function createPersistNode(prisma: PrismaService, evidence?: Pick<Evidenc
             // With the ids of the run: the evidence of a file names its part
             data: contextParts.map(({ fileName: _fileName, ...p }, position) => ({ ...p, ...(state.runId ? {} : { id: undefined }), semanticModelId: created.id, position, addedById: state.userId || null })),
           });
+          await new ContextSectionsService(prisma).splitPending(tx, { semanticModelId: created.id });
         }
         const written = await writeGenerationRows(tx, created.id, state.runId ?? null, elementRows);
         if (state.runId) await evidence?.bindRunToModel(tx, state.runId, created.id);

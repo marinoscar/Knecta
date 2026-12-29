@@ -3067,7 +3067,7 @@ A context given as one text (`{ context }`) is one untitled `text` part. Text wi
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
-| GET | `/api/semantic-models/:id/context` | `semantic_models:read` | 200 `{ semanticModelId, context (the joined text, or null), parts: [{ id, kind, title, text, addedBy: { id, name } \| null, addedAt, fileName, mime, bytes, pages, pagesWithoutText, chars, words, readStatus, readCode }], length, createdBy: { id, name } \| null, updatedBy: { id, name } \| null, updatedAt, modelVersion }`; 404 unknown model |
+| GET | `/api/semantic-models/:id/context` | `semantic_models:read` | 200 `{ semanticModelId, context (the joined text, or null), parts: [{ id, kind, title, text, addedBy: { id, name } \| null, addedAt, fileName, mime, bytes, pages, pagesWithoutText, chars, words, readStatus, readCode, sections: { total, general, targeted } }], length, createdBy: { id, name } \| null, updatedBy: { id, name } \| null, updatedAt, modelVersion }`; 404 unknown model |
 | PUT | `/api/semantic-models/:id/context` | `semantic_models:write` | Body `{ parts: [{ id?, kind?, title?, text? }] }` (the whole list, in order) or `{ context }`, not both; `[]` or `""` clears. Without `id`, `kind` and `text` are required; `{ id }` alone keeps the stored part, or saves a file uploaded with `staged=true` (409 `CONTEXT_FILE_READING`, `CONTEXT_FILE_LIMIT`, `SEMANTIC_MODEL_DELETING`; 404 `CONTEXT_FILE_NOT_FOUND`). `If-Match: <modelVersion>` required: 428 absent, 409 `MODEL_VERSION_STALE`. 200 the same shape plus `changed` |
 
 - **Model version.** A change of the context raises `modelVersion`, like every other `If-Match` guarded write of the model, so two people editing the context cannot overwrite each other. Nothing changes (`changed: false`, same version, no audit) when the parts sent leave every stored row as it is, or when `{ context }` equals the joined text already stored. Any other `{ context }` replaces all parts with one.
@@ -3084,11 +3084,17 @@ A context given as one text (`{ context }`) is one untitled `text` part. Text wi
 
 **The reader.** `DocumentProcess` forks one process per file, two at a time per API process and one per person, with a heap limit, a kill when memory passes the heap limit plus 512 MB (at most 1,536 MB; checked on Linux), a minimal environment, no network, no writes, child processes or native code, and a kill after 120 seconds. PDFs are read by `pdfjs-dist` (6.5.438, exact), text layer only, no OCR; pages are joined by a blank line and `page_starts` records where each begins. Spike figures (Node 24 image, no canvas, no network): 500 text pages (1.76 million characters) 1.9 s and 221 MB; a 48 MB PDF of 500 pages with images 2.2 s and 282 MB; 51 MB of pure text in 1,000 pages 8.3 s and 842 MB.
 
-**The job** (`context_file`, table `semantic_model_context_file_jobs`): steps `read_file` (pages done of total) and `save_text`, shown in Work in progress; while it waits for a reader all steps wait. A file that cannot be read ends the job `failed` with the lower-cased read code, and the part is `unreadable` with its `readCode`. A read lost to a restart ends `unreadable` `READER_STOPPED`, job code `interrupted`. An hourly task removes unsaved files and ended jobs older than 24 hours and leftover temporary files.
+**The job** (`context_file`, table `semantic_model_context_file_jobs`): steps `read_file` (pages done of total), `save_text` and `split_sections` (see [Sections](#sections)), shown in Work in progress; while it waits for a reader all steps wait. A file that cannot be read ends the job `failed` with the lower-cased read code, and the part is `unreadable` with its `readCode`. A read lost to a restart ends `unreadable` `READER_STOPPED`, job code `interrupted`. An hourly task removes unsaved files and ended jobs older than 24 hours and leftover temporary files.
 
 **Privacy.** File names and text are never logged or audited; jobs hold ids, codes, counts and times. The temporary file (mode 0600) is removed once read.
 
 **Change history.** A file the API read is a context item with its facts (`fileName`, `mime`, `bytes`, `sha256`, `readStatus`, `readCode`, `pages`, `pagesWithoutText`, `chars`, `pageStarts`), so a restore brings them back. Unsaved files are not in history.
+
+### Sections
+
+#1338 (SCE.4). The text of each saved part is split into sections (table `semantic_model_context_sections`), and code decides which tables of the model each section names. `GET .../context` gives the counts per part, `sections: { total, general, targeted }`; no route returns their text. A typed text is one general section. **Sections are not used in a prompt yet** (SCE.5): every AI step still reads the whole context.
+
+Sections are made when a file is read (job step `split_sections`), when the context is saved and when a run stores the context of a new model. A split that fails leaves the file usable, and the next read of the context splits it, as it does for parts stored earlier. The match with the model's tables is made again on the first read after the model version has risen. Sections are not in change history: they are made again from the text. Split and match rules: [`SEMANTIC-CONTEXT-AND-EVIDENCE.md`](SEMANTIC-CONTEXT-AND-EVIDENCE.md#34-sections).
 
 ### Transport limit
 

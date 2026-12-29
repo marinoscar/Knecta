@@ -299,7 +299,7 @@ describeIfDb('Context files of a semantic model (PostgreSQL, #1337)', () => {
       const waiting = (await api(ana, 'get', `${files(id)}/${second.fileId}`).expect(200)).body.data;
       // Taken back first: a held read of one test must not hold the next
       for (const { fileId } of [second, first]) await api(ana, 'delete', `${files(id)}/${fileId}`).expect(204);
-      expect(waiting.progress.steps.map((s: any) => s.state)).toEqual(['waiting', 'waiting']);
+      expect(waiting.progress.steps.map((s: any) => s.state)).toEqual(['waiting', 'waiting', 'waiting']);
     });
   });
 
@@ -498,7 +498,109 @@ describeIfDb('Context files of a semantic model (PostgreSQL, #1337)', () => {
     });
   });
 
-  it('no file name or text is in a log, an audit row or a job row', async () => {
+  describe('sections (#1338)', () => {
+    const FILE = `## Pedidos\n\nUna fila de pedidos por venta. ${TEXT_MARK}\n\n## Calendario\n\nEl año empieza en julio.\n`;
+    const rowsOf = (semanticModelId: string) =>
+      db.semanticModelContextSection.findMany({ where: { part: { semanticModelId } }, orderBy: [{ partId: 'asc' }, { position: 'asc' }] });
+    const countsOf = async (modelId: string) => (await context(modelId)).parts.map((p: any) => p.sections);
+    /** The part as it was stored before sections existed. */
+    const unsplit = async (partId: string) => {
+      await db.semanticModelContextSection.deleteMany({ where: { partId } });
+      await db.semanticModelContextPart.update({ where: { id: partId }, data: { sectionsSplitterVersion: null } });
+    };
+
+    it('are made by the reading job, matched by the next read and counted in the context', async () => {
+      const id = await makeModel();
+
+      const file = await added(ana, id, 'manual.md', FILE);
+
+      expect(file.progress.steps.map((s: any) => [s.key, s.state])).toEqual([['read_file', 'done'], ['save_text', 'done'], ['split_sections', 'done']]);
+      const before = await rowsOf(id);
+      expect(before.map((s) => [s.heading, s.matchedAtModelVersion])).toEqual([['Pedidos', null], ['Calendario', null]]);
+      expect(before.map((s) => s.text).join('')).toBe(FILE);
+      expect(await countsOf(id)).toEqual([{ total: 2, general: 1, targeted: 1 }]);
+      const after = await rowsOf(id);
+      expect(after.map((s) => s.matchedAtModelVersion)).toEqual([2, 2]);
+      expect(after[0].targets).toEqual([{ sourceKey: 'ventas', schema: 'public', table: 'pedidos', matches: 2 }]);
+    });
+
+    it('leave the file read when the split fails: the step is skipped and the next read makes them', async () => {
+      const id = await makeModel();
+      const { ContextSectionsService } = require('../src/semantic-models/context/sections/context-sections.service');
+      const failing = jest.spyOn(real.module.get(ContextSectionsService, { strict: false }) as any, 'splitPart').mockRejectedValueOnce(new Error('boom'));
+
+      const file = await added(ana, id, 'manual.md', FILE);
+      failing.mockRestore();
+
+      expect(file).toMatchObject({ readStatus: 'read', progress: { errorCode: null } });
+      expect(file.progress.steps.find((s: any) => s.key === 'split_sections')).toMatchObject({ state: 'skipped' });
+      expect(await rowsOf(id)).toEqual([]);
+      expect(await countsOf(id)).toEqual([{ total: 2, general: 1, targeted: 1 }]);
+    });
+
+    it('are made once when three readers find a part without them', async () => {
+      const id = await makeModel();
+      const long = Array.from({ length: 400 }, (_, i) => `## Parte ${i}\n\npedidos ${'x'.repeat(200)}\n`).join('\n');
+      const file = await added(ana, id, 'largo.md', long);
+      await unsplit(file.fileId);
+
+      const answers = await Promise.all([countsOf(id), countsOf(id), countsOf(id)]);
+
+      for (const counts of answers) expect(counts).toEqual([{ total: 400, general: 0, targeted: 400 }]);
+      const rows = await rowsOf(id);
+      expect(rows.map((r) => r.position)).toEqual(Array.from({ length: 400 }, (_, i) => i));
+      expect(rows.map((r) => r.text).join('')).toBe(long);
+    });
+
+    it('are matched again after a dataset is renamed, and again after it is removed', async () => {
+      const id = await makeModel();
+      await added(ana, id, 'manual.md', FILE);
+      expect(await countsOf(id)).toEqual([{ total: 2, general: 1, targeted: 1 }]);
+      const texts = (await rowsOf(id)).map((r) => [r.id, r.text]);
+      const datasets = async (list: object[]) =>
+        db.semanticModel.update({ where: { id }, data: { model: { version: '0.1.1', semantic_model: [{ name: 'ventas', datasets: list as any }] }, modelVersion: { increment: 1 } } });
+
+      // Another table under another name
+      await datasets([{ name: 'ordenes', source: 'ventas.public.ordenes' }]);
+      expect(await countsOf(id)).toEqual([{ total: 2, general: 2, targeted: 0 }]);
+      await datasets([]);
+      expect(await countsOf(id)).toEqual([{ total: 2, general: 2, targeted: 0 }]);
+      await datasets([{ name: 'calendario', source: 'ventas.public.calendario' }]);
+      expect(await countsOf(id)).toEqual([{ total: 2, general: 1, targeted: 1 }]);
+
+      expect((await rowsOf(id)).map((r) => [r.id, r.text])).toEqual(texts);
+      expect((await rowsOf(id)).map((r) => r.scope)).toEqual(['general', 'targeted']);
+    });
+
+    it('keep a typed note as one general section, and are made again when a text is replaced', async () => {
+      const id = await makeModel();
+      const file = await added(ana, id, 'manual.md', FILE);
+      expect((await put(ana, id, [{ id: file.fileId }, { kind: 'text', text: `pedidos\n\n## Más\n\n${'y '.repeat(5_000)}` }])).status).toBe(200);
+      expect(await countsOf(id)).toEqual([{ total: 2, general: 1, targeted: 1 }, { total: 1, general: 1, targeted: 0 }]);
+      const before = (await rowsOf(id)).filter((r) => r.partId === file.fileId).map((r) => r.id);
+
+      expect((await put(ana, id, [{ id: file.fileId, kind: 'file', title: 'manual.md', text: 'Solo pedidos.' }])).status).toBe(200);
+
+      const rows = await rowsOf(id);
+      expect(rows.map((r) => [r.partId, r.text])).toEqual([[file.fileId, 'Solo pedidos.']]);
+      expect(before).not.toContain(rows[0].id);
+    });
+
+    it('go with their part, and with the model', async () => {
+      const id = await makeModel();
+      const first = await added(ana, id, 'uno.md', FILE);
+      const second = await added(ana, id, 'dos.md', FILE);
+      const ids = [first.fileId, second.fileId];
+      const count = () => db.semanticModelContextSection.count({ where: { partId: { in: ids } } });
+
+      await api(ana, 'delete', `${files(id)}/${first.fileId}`).expect(204);
+      expect(await count()).toBe(2);
+      await db.semanticModel.delete({ where: { id } });
+      expect(await count()).toBe(0);
+    });
+  });
+
+  it('no file name, text, heading or table name is in a log, an audit row or a job row', async () => {
     // The testing module writes no application log of its own: the calls are what it would have written
     const { Logger } = require('@nestjs/common') as typeof import('@nestjs/common');
     const logged: unknown[] = [];
@@ -506,7 +608,10 @@ describeIfDb('Context files of a semantic model (PostgreSQL, #1337)', () => {
       jest.spyOn(Logger.prototype, level).mockImplementation((...args: unknown[]) => void logged.push(args)),
     );
     const id = await makeModel();
-    const file = await added(ana, id, `${NAME_MARK}.md`, TEXT_MARK);
+    const HEADING_MARK = 'zzTituloSecreto';
+    const file = await added(ana, id, `${NAME_MARK}.md`, `## ${HEADING_MARK}\n\n${TEXT_MARK} zz_tabla_secreta`);
+    await db.semanticModel.update({ where: { id }, data: { model: { version: '0.1.1', semantic_model: [{ name: 'v', datasets: [{ name: 'zz_tabla_secreta', source: 'ventas.public.zz_tabla_secreta' }] }] }, modelVersion: { increment: 1 } } });
+    expect((await context(id)).parts[0].sections).toEqual({ total: 1, general: 0, targeted: 1 });
     await added(ana, id, `${NAME_MARK}-roto.pdf`, `%PDF-1.7 ${TEXT_MARK}`);
     await upload(ana, id, `${NAME_MARK}.docx`, TEXT_MARK).expect(422);
     await api(ana, 'delete', `${files(id)}/${file.fileId}`).expect(204);
@@ -518,7 +623,7 @@ describeIfDb('Context files of a semantic model (PostgreSQL, #1337)', () => {
     const logs = JSON.stringify(logged) + real.output.text;
     expect(logs).toContain(`Context file ${file.fileId}`);
     expect(logs).toContain('/context/files');
-    for (const mark of [NAME_MARK, TEXT_MARK]) {
+    for (const mark of [NAME_MARK, TEXT_MARK, HEADING_MARK, 'zz_tabla_secreta']) {
       expect(rows).not.toContain(mark);
       expect(logs).not.toContain(mark);
     }
