@@ -583,7 +583,7 @@ Listings and searches run on pooled sessions (`WarehouseConnectionPool`, `A/conn
 - "Select all N" of a search, when N is at most 2,000; above that the action says to narrow the search.
 - Browse one level at a time, with a filter per level; lists of 50.
 - A selection tray shows how the selection was built, against the limit of 2,000 tables per model.
-- The selection stays a list of tables at Generate: a "whole schema" is a snapshot (not decided, see [open points](#15-open-points)).
+- "Add the whole schema" is a snapshot: its tables are resolved when the schema is added and stored as a list, not as a standing rule. New tables of the schema appear later under "Schema changes" on the model page ([decided](#15-open-points)).
 
 ## 7. Model page
 
@@ -601,7 +601,7 @@ Without context: "No context yet", with "Add context" and "Add files".
 
 ![The same page when no context was given](../ux/mocks/semantic-model-context-and-evidence/08-model-without-context.png)
 
-The "Where context would help most" list in this mock is **not built** (not decided). SCE.7 leaves the slot.
+The empty card ships plain: "No context yet", "Add context", "Add files". The "Where context would help most" questions in this mock are **not part of this epic**. They are follow-up [#1354](https://github.com/marinoscar/knecta/issues/1354), built after SCE.16 ([#1350](https://github.com/marinoscar/knecta/issues/1350)) from stored provenance and review rank, in code with no model call.
 
 ### 7.2 Edit and impact
 
@@ -811,10 +811,10 @@ The new screens are added to `scripts/ux-screens/web.mjs` (headful, never headle
 
 ## 15. Open points
 
-**Not decided by the owner**
+**Decided by the owner (2026-12-29)**
 
-1. "Add the whole schema": a snapshot taken at Generate (this design's choice) or a standing rule.
-2. Whether the "Where context would help most" questions stay on the empty Context card. SCE.7 builds the card without them and leaves room.
+1. "Add the whole schema" is a snapshot, not a standing rule. Its tables are resolved when the schema is added and stored as a list, so a person reviews what they chose and the 2,000-table limit stays predictable. New tables of the schema appear later under "Schema changes" on the model page.
+2. The "Where context would help most" questions are not part of epic [#1334](https://github.com/marinoscar/knecta/issues/1334). The empty Context card ships plain ("No context yet", "Add context", "Add files"). The questions are follow-up [#1354](https://github.com/marinoscar/knecta/issues/1354), built after SCE.16 ([#1350](https://github.com/marinoscar/knecta/issues/1350)) from stored provenance and review rank, in code with no model call.
 
 **To settle while building**
 
