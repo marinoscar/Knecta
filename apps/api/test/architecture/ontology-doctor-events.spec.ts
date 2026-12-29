@@ -146,8 +146,8 @@ describe('a change of a semantic model is announced (architecture)', () => {
     expect(table).toEqual({
       // The gold model restored, and installed again over an existing one (#1164)
       'benchmarks/suites/suite-install.service.ts': [2, 2],
-      // The route and a restore, over one write
-      'context/generation-context.service.ts': [1, 2],
+      // The route, a restore, and a file that joins or leaves (#1337): the context as it is sent, and the one part
+      'context/generation-context.service.ts': [2, 4],
       'domains/semantic-model-domains.service.ts': [1, 1],
       'elements/field-remap.service.ts': [1, 1],
       'elements/metric-recheck.service.ts': [1, 1],

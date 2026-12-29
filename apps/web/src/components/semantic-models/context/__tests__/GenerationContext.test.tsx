@@ -145,13 +145,14 @@ describe('model Context button (mock 04)', () => {
     expect(puts[0].body).toEqual({ parts: [{ id: 'p-1', kind: 'text', title: '', text: LONG }] });
   });
 
-  const sent = (id: string, over: { title?: string; text?: string; kind?: string } = {}) => ({ id, kind: 'text', title: '', text: CONTEXT.context, ...over });
+  // A typed text is sent with its words; a stored file by its id alone
+  const sent = (id: string, over: { title?: string; text?: string } = {}) => ({ id, kind: 'text', title: '', text: CONTEXT.context, ...over });
 
   it.each([
-    ['several parts', [part({}), part({ id: 'p-2', text: 'Second part.' })], CONTEXT.context, ['Another text'], [sent('p-1'), sent('p-2', { text: 'Second part.' })]],
-    ['one file part', [part({ kind: 'file', title: 'glossary.md' })], '', ['glossary.md'], [sent('p-1', { kind: 'file', title: 'glossary.md' })]],
-    ['one titled text part', [part({ title: 'Glossary' })], '', ['Glossary'], [sent('p-1', { title: 'Glossary' })]],
-  ])('edits a context of %s and saves every part with its id', async (_name, parts, main, listed, saved) => {
+    ['several parts', [part({}), part({ id: 'p-2', text: 'Second part.' })], CONTEXT.context, ['Another text'], [], [sent('p-1'), sent('p-2', { text: 'Second part.' })]],
+    ['one file part', [part({ kind: 'file', title: 'glossary.md' })], '', [], ['glossary.md'], [{ id: 'p-1' }]],
+    ['one titled text part', [part({ title: 'Glossary' })], '', ['Glossary'], [], [sent('p-1', { title: 'Glossary' })]],
+  ])('edits a context of %s and saves every part with its id', async (_name, parts, main, texts, files, saved) => {
     serve(undefined, { ...CONTEXT, context: 'Joined text of the parts.', length: 25, parts });
     const user = userEvent.setup();
     const dialog = await openModelDialog(user);
@@ -159,10 +160,19 @@ describe('model Context button (mock 04)', () => {
     expect(within(dialog).getByText('25 characters')).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Edit' }));
     expect(within(dialog).getByRole('textbox', { name: 'Context' })).toHaveValue(main);
-    const rows = within(within(dialog).getByRole('list', { name: 'Added to the context' })).getAllByRole('listitem');
-    expect(rows).toHaveLength(listed.length);
-    listed.forEach((name, i) => expect(rows[i]).toHaveTextContent(`${name} · `));
-    expect(rows[0]).toHaveTextContent('added by María López');
+    // Other typed texts are boxes among the notes, files are rows of their own list; both say who added them
+    const notes = within(dialog).getByRole('region', { name: 'Your notes' });
+    texts.forEach((name) => {
+      expect(within(notes).getByRole('textbox', { name })).toBeInTheDocument();
+      expect(notes).toHaveTextContent(`${name} · added by María López`);
+    });
+    const list = within(dialog).queryByRole('list', { name: 'Added to the context' });
+    const rows = list ? within(list).getAllByRole('listitem') : [];
+    expect(rows).toHaveLength(files.length);
+    files.forEach((name, i) => {
+      expect(rows[i]).toHaveTextContent(`${name} · `);
+      expect(rows[i]).toHaveTextContent('added by María López');
+    });
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0]).toEqual({ body: { parts: saved }, ifMatch: `"${VERSION}"` });
@@ -201,6 +211,18 @@ describe('model Context button (mock 04)', () => {
   });
 });
 
+/** One file uploaded to the model and read at once. */
+function serveUpload(fileId: string, fileName: string) {
+  server.use(
+    http.post('*/api/semantic-models/:id/context/files', () => HttpResponse.json({ data: { fileId, jobId: 'job-1', progress: null } }, { status: 202 })),
+    http.get('*/api/semantic-models/:id/context/files/:fileId', () =>
+      HttpResponse.json({
+        data: { fileId, jobId: 'job-1', staged: true, kind: 'file', fileName, mime: 'text/plain', bytes: 6, pages: null, pagesRead: null, pagesWithoutText: null, chars: 6, words: 1, readStatus: 'read', readCode: null, progress: null },
+      }),
+    ),
+  );
+}
+
 describe('model Context dialog with files (#643)', () => {
   beforeEach(() => serve());
   const glossary = part({ id: 'p-2', kind: 'file', title: 'glossary.md', text: '# Glossary' });
@@ -214,21 +236,48 @@ describe('model Context dialog with files (#643)', () => {
     return dialog;
   }
 
-  it('saves the parts it keeps with their ids and an added file without one', async () => {
-    serve(undefined, { ...CONTEXT, parts: [part({}), glossary] });
+  it('saves the parts it keeps and an uploaded file, each file by its id alone', async () => {
+    serve(undefined, { ...CONTEXT, parts: [part({}), glossary, part({ id: 'p-3', kind: 'file', title: 'codes.csv', text: 'a,b' })] });
+    serveUpload('p-9', 'rules.txt');
     const user = userEvent.setup();
     const dialog = await edit(user);
-    await user.upload(within(dialog).getByLabelText('Text files to add') as HTMLInputElement, new File(['Cents.'], 'rules.txt'));
-    await within(dialog).findByRole('button', { name: 'Remove rules.txt' });
+    await user.upload(within(dialog).getByLabelText('Files to add') as HTMLInputElement, new File(['Cents.'], 'rules.txt'));
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Save' })).toBeEnabled(), { timeout: 4000 });
     await user.click(within(dialog).getByRole('button', { name: 'Remove glossary.md' }));
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
-    expect(puts[0].body).toEqual({
-      parts: [
-        { id: 'p-1', kind: 'text', title: '', text: CONTEXT.context },
-        { kind: 'file', title: 'rules.txt', text: 'Cents.' },
-      ],
-    });
+    expect(puts[0].body).toEqual({ parts: [{ id: 'p-1', kind: 'text', title: '', text: CONTEXT.context }, { id: 'p-3' }, { id: 'p-9' }] });
+  });
+
+  it('cannot be saved while a file is read, and Cancel takes the uploaded file back', async () => {
+    const removed: string[] = [];
+    serveUpload('p-9', 'manual.pdf');
+    let done = false;
+    server.use(
+      http.get('*/api/semantic-models/:id/context/files/:fileId', () =>
+        HttpResponse.json({
+          data: { fileId: 'p-9', jobId: 'job-1', staged: true, kind: 'file', fileName: 'manual.pdf', mime: 'application/pdf', bytes: 6, pages: 3, pagesRead: 1, pagesWithoutText: null, chars: null, words: null, readStatus: done ? 'read' : null, readCode: null, progress: null },
+        }),
+      ),
+      http.delete('*/api/semantic-models/:id/context/files/:fileId', ({ params }) => {
+        removed.push(String(params.fileId));
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const user = userEvent.setup();
+    const dialog = await edit(user);
+    await user.upload(within(dialog).getByLabelText('Files to add') as HTMLInputElement, new File(['%PDF'], 'manual.pdf'));
+    const save = within(dialog).getByRole('button', { name: 'Save' });
+    expect(save).toBeDisabled();
+    expect(save).toHaveAccessibleDescription('You can save when the file is read.');
+    await within(dialog).findByText('Reading page 1 of 3', {}, { timeout: 4000 });
+    expect(save).toBeDisabled();
+    done = true;
+    await waitFor(() => expect(save).toBeEnabled(), { timeout: 4000 });
+    expect(within(dialog).queryByText(/You can save when/)).not.toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(removed).toEqual(['p-9']));
+    expect(puts).toHaveLength(0);
   });
 
   it('over the window it says so, and the model context can still be saved', async () => {

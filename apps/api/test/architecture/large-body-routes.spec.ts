@@ -25,7 +25,8 @@ function controllerFiles(dir: string): string[] {
 interface Route {
   method: RequestMethod;
   path: string;
-  large: boolean;
+  /** `largeBody` of the route: true for the 20 MB limit, a number for one of its own. */
+  large: true | number | undefined;
 }
 
 function routes(): Route[] {
@@ -38,7 +39,9 @@ function routes(): Route[] {
         const handler = Object.getOwnPropertyDescriptor(exported.prototype, name)?.value;
         if (typeof handler !== 'function' || !Reflect.hasMetadata(METHOD_METADATA, handler)) continue;
         const path = `/api/${base}/${Reflect.getMetadata(PATH_METADATA, handler)}`.replace(/\/+/g, '/').replace(/\/$/, '');
-        const large = Reflect.getMetadataKeys(handler).some((key) => Reflect.getMetadata(key, handler)?.largeBody === true);
+        const large = Reflect.getMetadataKeys(handler)
+          .map((key) => Reflect.getMetadata(key, handler)?.largeBody)
+          .find((value) => value !== undefined);
         found.push({ method: Reflect.getMetadata(METHOD_METADATA, handler), path: path.replace(/:\w+/g, 'some-id'), large });
       }
     }
@@ -56,12 +59,27 @@ describe('routes that take a large body', () => {
     expect(nginx.match(/client_max_body_size 20m;/g)).toHaveLength(1);
   });
 
+  const writes = all.filter((r) => WRITES.includes(r.method));
+  const name = (r: Route) => `${RequestMethod[r.method]} ${r.path}`;
+
   it('are the same ten in nginx and in the API', () => {
     const listed = new RegExp(location![1]);
-    const writes = all.filter((r) => WRITES.includes(r.method));
-    const name = (r: Route) => `${RequestMethod[r.method]} ${r.path}`;
-    expect(writes.filter((r) => r.large).map(name).sort()).toEqual(writes.filter((r) => listed.test(r.path)).map(name).sort());
-    expect(writes.filter((r) => r.large)).toHaveLength(10);
+    const marked = writes.filter((r) => r.large === true);
+    expect(marked.map(name).sort()).toEqual(writes.filter((r) => listed.test(r.path)).map(name).sort());
+    expect(marked).toHaveLength(10);
     expect(all.filter((r) => r.large && !WRITES.includes(r.method))).toEqual([]);
+  });
+
+  it('the context file upload has a location of its own with the size the API takes (#1337)', () => {
+    const own = [...nginx.matchAll(/location ~ (\S+) \{\s*client_max_body_size (\d+)m;/g)].filter((m) => m[2] !== '20');
+    expect(own.map((m) => m[2])).toEqual(['52']);
+    const listed = new RegExp(own[0][1]);
+    const sized = writes.filter((r) => typeof r.large === 'number');
+
+    expect(sized.map(name)).toEqual(['POST /api/semantic-models/some-id/context/files']);
+    expect(writes.filter((r) => listed.test(r.path)).map(name)).toEqual(sized.map(name));
+    expect(sized[0].large).toBe(Number(own[0][2]) * 1024 * 1024);
+    // Not also in the 20 MB location, of which nginx would take only one
+    expect(new RegExp(location![1]).test(sized[0].path)).toBe(false);
   });
 });

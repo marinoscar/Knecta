@@ -29,6 +29,7 @@ import { SemanticModelDeletionService } from '../src/semantic-models/deletion/se
 import { SemanticModelDeletionStore } from '../src/semantic-models/deletion/semantic-model-deletion.store';
 import { SemanticRunJobs } from '../src/semantic-models/runs/semantic-run-jobs.service';
 import { SynonymJobsService } from '../src/semantic-models/suggestions/synonym-jobs.service';
+import { ContextFilesService } from '../src/semantic-models/context/context-files.service';
 
 const database = process.env.MY_JOBS_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -94,6 +95,7 @@ describeIfDb('My jobs (PostgreSQL integration, #830)', () => {
     new GeneratedSemanticsService(prisma, registry, suites, none, none, none, none, none, jobs);
     new PublicPackService(prisma, none, registry, suites, none, undefined, undefined, jobs);
     new ComponentChecksService(prisma, registry, none, none, none, none, undefined, jobs);
+    new ContextFilesService(prisma, none, none, none, jobs);
     service = new MyJobsService(jobs);
   });
 
@@ -128,6 +130,9 @@ describeIfDb('My jobs (PostgreSQL integration, #830)', () => {
     const synonyms = await db.semanticModelSuggestionJob.create({
       data: { semanticModelId: model.id, userId: lucia, steps: [], counts: { note: SECRET }, result: { items: [SECRET] }, startedAt: hoursAgo(6) },
     });
+    const contextFile = await db.semanticModelContextFileJob.create({
+      data: { semanticModelId: model.id, userId: lucia, steps: [], counts: { note: SECRET }, startedAt: hoursAgo(6.5) },
+    });
     const usage = await db.dataAgentUsageRebuild.create({ data: { ontologyId: checked, startedById: lucia, steps: [], startedAt: hoursAgo(7) } });
     await db.dataAgentUsageRebuild.create({ data: { ontologyId: building, startedById: lucia, status: 'completed', steps: [], startedAt: hoursAgo(30), finishedAt: hoursAgo(25) } });
 
@@ -140,6 +145,7 @@ describeIfDb('My jobs (PostgreSQL integration, #830)', () => {
       ['doctor_check_up', run.id, 'ontology', checked, 'Envíos', `/ontologies/${checked}?section=doctor`, 'check_up_full'],
       ['semantic_model_run', generation.id, 'semantic_model', null, 'Nuevo', `/semantic-models/runs/${generation.id}`, 'generate'],
       ['synonym_suggestions', synonyms.id, 'semantic_model', model.id, 'Clientes', `/semantic-models/${model.id}/datasets`, 'suggest_synonyms'],
+      ['context_file', contextFile.id, 'semantic_model', model.id, 'Clientes', `/semantic-models/${model.id}/datasets`, 'context_file'],
       ['usage_rebuild', usage.id, 'ontology', checked, 'Envíos', `/admin/settings/answers?tab=settings&ontology=${checked}`, 'usage_rebuild'],
     ]);
     for (const { progress } of items) {
@@ -147,7 +153,7 @@ describeIfDb('My jobs (PostgreSQL integration, #830)', () => {
     }
     expect(JSON.stringify(items)).not.toContain(SECRET);
     expect(await names(mateo)).toEqual([]);
-    expect((await list(lucia, [PERMISSIONS.SEMANTIC_MODELS_READ])).items.map(({ type }) => type)).toEqual(['semantic_model_run', 'synonym_suggestions']);
+    expect((await list(lucia, [PERMISSIONS.SEMANTIC_MODELS_READ])).items.map(({ type }) => type)).toEqual(['semantic_model_run', 'synonym_suggestions', 'context_file']);
   });
 
   it('lists imports, deletions of models and work on benchmark suites, each type its own rows', async () => {

@@ -1388,7 +1388,7 @@ POST /api/semantic-models/runs
 - `name`: Required, at most 255 characters. No semantic model may already have it, compared trimmed and without case (409 `SEMANTIC_MODEL_NAME_TAKEN`). Checked at run creation only, with no database constraint: renames and existing duplicates are not affected, and two runs started at the same time can still end with one name. The benchmark's generated variant is exempt, since it is built next to the one of the same name it replaces
 - `selection`: The tables, see [Sources of a model](#sources-of-a-model-638)
 - `description`: Optional, at most 1,000 characters. It becomes the model's description; without one the generated description is stored
-- The generation context: optional, at most one of `contextParts` (`[{ kind: text|file, title, text }]`), `context` and `instructions` (the older name). No length limit (see [Generation context](#generation-context-sms1))
+- The generation context: optional, at most one of `contextParts` (`[{ kind: text|file|sql, title, text }]`), `context` and `instructions` (the older name). No length limit (see [Generation context](#generation-context-sms1))
 - `dataImportId`: Optional. The import must be `ready` and its connection must be one of the selected ones (400)
 
 The older body (`connectionId`, `databaseName`, `selectedSchemas`, `selectedTables` as `schema.table`, all four required) is deprecated, still accepted and converted to a `selection`. Each table name splits at its first dot. A body with `selection` and any of the four is 400.
@@ -1448,7 +1448,7 @@ Every run response carries `selection` (derived for runs that stored none) and `
 - `contextSummary` (`context/run-context-summary.ts`): counts, never the text. Zeros without a context. `parts` and `files` are `null` for a run that recorded one text only (a regeneration, or a run from before #642). The lists count the parts in the database and do not read them.
 - A list reads the connections of all its runs with one query, and the sources of their models with one more.
 
-This route also returns the context, as one text in `instructions` and as `contextParts` (`[{ kind: text|file, title, text }]`, `null` when the run stored none). The run lists and the creation answer leave `contextParts` out.
+This route also returns the context, as one text in `instructions` and as `contextParts` (`[{ kind: text|file|sql, title, text }]`, `null` when the run stored none). The run lists and the creation answer leave `contextParts` out.
 
 Once the run has ended it also carries `report` (the run report, `null` on runs recorded before SMQ.2). The same field is returned by the run list of a model (`GET /semantic-models/:id/runs`).
 
@@ -3043,18 +3043,18 @@ Each semantic model can hold a **generation context**: text written by a person 
 
 ### Parts
 
-The context is an ordered list of parts in `semantic_model_context_parts` (cascade with the model; positions are unique per model).
+The context is an ordered list of parts in `semantic_model_context_parts` (cascade with the model; positions are unique among saved parts).
 
 | Field | Notes |
 |---|---|
-| `kind` | `text` or `file` |
+| `kind` | `text`, `file`, or `sql` (an uploaded `.sql` file) |
 | `title` | The file name, or empty; at most 500 characters |
 | `text` | No length limit; stored as sent, not trimmed and never cut. A part with only white space is left out |
 | `addedBy`, `addedAt` | Set by the server. A part sent again with its `id` keeps both |
 
-A `file` part holds the text of a file; no file is stored.
+A `file` or `sql` part holds the text of a file; no file is stored. A file the API read also holds its name, type, size, SHA-256, page count, where each PDF page starts in the text, the pages without text, the character count and how the reading went (see [Context files](#context-files)). A part with `staged_at` set was uploaded and not yet saved: it is not part of the context, no AI step reads it and only its uploader sees it.
 
-**Joined text** (`context/context-parts.ts`, `joinContextParts`): the parts in order, separated by a blank line. A `file` part is preceded by the line `### File: <title>`. One text part joins to exactly its own text. `semantic_models.generation_context` keeps the joined text for one release.
+**Joined text** (`context/context-parts.ts`, `joinContextParts`): the parts in order, separated by a blank line. A `file` or `sql` part is preceded by the line `### File: <title>`, and a part without text (an unreadable file) is left out. One text part joins to exactly its own text. `semantic_models.generation_context` keeps the joined text for one release.
 
 A context given as one text (`{ context }`) is one untitled `text` part. Text with a NUL character or half of a surrogate pair cannot be stored and is refused with 400.
 
@@ -3063,12 +3063,28 @@ A context given as one text (`{ context }`) is one untitled `text` part. Text wi
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
-| GET | `/api/semantic-models/:id/context` | `semantic_models:read` | 200 `{ semanticModelId, context (the joined text, or null), parts: [{ id, kind, title, text, addedBy: { id, name } \| null, addedAt }], length, createdBy: { id, name } \| null, updatedBy: { id, name } \| null, updatedAt, modelVersion }`; 404 unknown model |
-| PUT | `/api/semantic-models/:id/context` | `semantic_models:write` | Body `{ parts: [{ id?, kind, title, text }] }` (the whole list, in order) or `{ context }`, not both; `[]` or `""` clears. `If-Match: <modelVersion>` required: 428 absent, 409 `MODEL_VERSION_STALE`. 200 the same shape plus `changed` |
+| GET | `/api/semantic-models/:id/context` | `semantic_models:read` | 200 `{ semanticModelId, context (the joined text, or null), parts: [{ id, kind, title, text, addedBy: { id, name } \| null, addedAt, fileName, mime, bytes, pages, pagesWithoutText, chars, words, readStatus, readCode }], length, createdBy: { id, name } \| null, updatedBy: { id, name } \| null, updatedAt, modelVersion }`; 404 unknown model |
+| PUT | `/api/semantic-models/:id/context` | `semantic_models:write` | Body `{ parts: [{ id?, kind?, title?, text? }] }` (the whole list, in order) or `{ context }`, not both; `[]` or `""` clears. Without `id`, `kind` and `text` are required; `{ id }` alone keeps the stored part, or saves a file uploaded with `staged=true` (409 `CONTEXT_FILE_READING`, `CONTEXT_FILE_LIMIT`, `SEMANTIC_MODEL_DELETING`; 404 `CONTEXT_FILE_NOT_FOUND`). `If-Match: <modelVersion>` required: 428 absent, 409 `MODEL_VERSION_STALE`. 200 the same shape plus `changed` |
 
-- **Model version.** A change of the context raises `modelVersion`, like every other `If-Match` guarded write of the model, so two people editing the context cannot overwrite each other. Nothing changes (`changed: false`, same version, no audit) when the parts sent have the same kinds, titles and texts in the same order, or when `{ context }` equals the joined text already stored. Any other `{ context }` replaces all parts with one.
+- **Model version.** A change of the context raises `modelVersion`, like every other `If-Match` guarded write of the model, so two people editing the context cannot overwrite each other. Nothing changes (`changed: false`, same version, no audit) when the parts sent leave every stored row as it is, or when `{ context }` equals the joined text already stored. Any other `{ context }` replaces all parts with one.
 - **Audit and logs.** Audited `semantic_model.context_updated` with `{ semanticModelId, source: context_route | regeneration_run, parts, length, previousLength, cleared, modelVersion, runId? }`. The run create audit holds the number of parts and the length. The text is never logged or audited. `GET /api/semantic-models` and `GET /api/semantic-models/:id` carry only `hasGenerationContext`.
 - **Regeneration** reads the saved context unless the request overrides it; see `contextMode` under [Starting a run](#starting-a-run).
+
+### Context files
+
+#1337 (SCE.3). A person adds a file to the context of a stored model; the API reads it and keeps the text, not the file. The routes are `POST /api/semantic-models/:id/context/files` (`?staged=true|false`), `GET` and `DELETE .../files/:fileId`; statuses and codes are in [`docs/API.md`](../API.md#context-files). The new-model wizard and a context edited for one request still read text files in the browser (SCE.6 moves the wizard to drafts).
+
+**Two ways in.** `staged=false` (default): the file joins the context when it has been read, as a change of the model (`withModelHistory`, action `context_updated`, one new model version, audit `semantic_model.context_file_added`). `staged=true`: the part waits, and a `PUT .../context` naming its id saves it; the screen uses this so that Cancel takes a file back. An unsaved file is deleted after 24 hours. `DELETE` cancels a running read; on a file of the context it writes one new version (`semantic_model.context_file_removed`).
+
+**Types and limits** (`common/documents/`): a PDF is told by its content (`%PDF-` in the first 1,024 bytes); `.md .txt .csv .yaml .yml .json` (kind `file`) and `.sql` (kind `sql`) by name, UTF-8 or UTF-16 with a byte order mark. PDF at most `semanticModel.context.files.maxPdfMb` (default 50 MB) and `maxPages` (default 1,000); text files at most 20 MB; at most 20,971,520 characters of text; 120 seconds; 50 files per model; 60 uploads per user per minute.
+
+**The reader.** `DocumentProcess` forks one process per file, two at a time per API process and one per person, with a heap limit, a kill when memory passes the heap limit plus 512 MB (at most 1,536 MB; checked on Linux), a minimal environment, no network, no writes, child processes or native code, and a kill after 120 seconds. PDFs are read by `pdfjs-dist` (6.5.438, exact), text layer only, no OCR; pages are joined by a blank line and `page_starts` records where each begins. Spike figures (Node 24 image, no canvas, no network): 500 text pages (1.76 million characters) 1.9 s and 221 MB; a 48 MB PDF of 500 pages with images 2.2 s and 282 MB; 51 MB of pure text in 1,000 pages 8.3 s and 842 MB.
+
+**The job** (`context_file`, table `semantic_model_context_file_jobs`): steps `read_file` (pages done of total) and `save_text`, shown in Work in progress; while it waits for a reader all steps wait. A file that cannot be read ends the job `failed` with the lower-cased read code, and the part is `unreadable` with its `readCode`. A read lost to a restart ends `unreadable` `READER_STOPPED`, job code `interrupted`. An hourly task removes unsaved files and ended jobs older than 24 hours and leftover temporary files.
+
+**Privacy.** File names and text are never logged or audited; jobs hold ids, codes, counts and times. The temporary file (mode 0600) is removed once read.
+
+**Change history.** A file the API read is a context item with its facts (`fileName`, `mime`, `bytes`, `sha256`, `readStatus`, `readCode`, `pages`, `pagesWithoutText`, `chars`, `pageStarts`), so a restore brings them back. Unsaved files are not in history.
 
 ### Transport limit
 
@@ -3081,6 +3097,8 @@ The context has no length limit. The request body of the routes that carry one i
 - `/api/semantic-models/:id/elements/draft`
 - `/api/semantic-models/:id/elements/:elementId/suggestions`
 - `/api/semantic-models/:id/suggestions/synonyms`
+
+The file upload, `/api/semantic-models/:id/context/files`, takes up to 52 MB (`CONTEXT_FILE_BODY_LIMIT`, its own nginx location).
 
 Each is marked `@AcceptsLargeBody()` (`common/body-limit/`) and listed in `infra/nginx/nginx.conf`. A proxy in front of the stack must allow the same size.
 
@@ -3633,9 +3651,9 @@ Components in `apps/web/src/components/semantic-models/regeneration/`; API calls
 How a reviewer uses these is in [docs/guides/SEMANTIC-MODEL-REVIEW.md](../guides/SEMANTIC-MODEL-REVIEW.md). Design mocks: [docs/ux/mocks/semantic-model-suggestions/](../ux/mocks/semantic-model-suggestions/README.md). Components are in `apps/web/src/components/semantic-models/` (`suggestions/`, `context/`, `review/`); API calls in `services/semanticModelSuggestions.ts`, `semanticModelBulkSynonyms.ts` and `semanticModelElements.ts`.
 
 - **Suggest** (`SuggestButton`, `SuggestionPanel`): next to Description and Synonyms in the field panel (hidden when read-only), in the dataset editor for a stored dataset and in the metric editor for a stored metric. It asks at once, and again on **Again** or a change of Grounded/Creative or context. Synonyms: one checkbox each, none ticked at first; a conflict or a synonym already in the form is disabled. Descriptions: three cards, the chosen one editable (2,000 characters). The result only fills the form; the form's Save writes the model (`PATCH`, or `PUT elements/:elementId` from the dataset and metric editors; the element is marked edited, its review status unchanged). Bottom sheet on a phone.
-- **Context editor** (`GenerationContextEditor`, `contextDraft.ts`): one editor for the wizard's step 2 and the Context dialog. A plain text area with **Write** and **Preview** (Markdown; raw HTML stays text and images are not loaded; a long text is shown in pieces). **Insert outline** adds the headings Business, How the connections relate, Rules and Ignore that the text lacks. **Add text file** takes several `.md`, `.txt`, `.csv`, `.yaml`, `.yml` or `.json` files, read in the browser as `file` parts, each listed with its word count and who added it, with **Remove**. A file that is not UTF-8 text, is empty or is over 20 MB is refused with a message; a second file of the same name is renamed, and the same content is not added twice. There is no character counter or limit while editing.
+- **Context editor** (`GenerationContextEditor`, `contextDraft.ts`): one editor for the wizard's step 2 and the Context dialog, in two sections. **Your notes**: a plain text area with **Write** and **Preview** (Markdown; raw HTML stays text and images are not loaded; a long text is shown in pieces) and **Insert outline**, which adds the headings Business, How the connections relate, Rules and Ignore that the text lacks; other typed parts are listed under it with **Remove**. **Your files**: a drop area with **Add files** and one row per file (name, pages for a PDF or words, who added it, state, **Remove**). On a stored model the files are [uploaded](#context-files) with `staged=true` (at most 3 at a time), each row shows upload percent, "Reading page n of m", and **Read**, **Read in part** or **Cannot be read** with a sentence per code; the file types are PDF, Markdown, text, CSV, YAML, JSON and SQL. In the wizard and for a request-only edit, Markdown, text, CSV, YAML and JSON files (20 MB) are read in the browser. There is no character counter or limit while editing.
 - **Size meter** (`ContextSizeMeter`, `useContextMeasure`): calls `POST /semantic-models/context/measure` when typing rests, and shows the estimated tokens, the share of the model's window as a bar and, when the tables are known (the wizard), the calls and context tokens of a run. Over the window it shows an error banner with the numbers. An unknown window or a failed check blocks nothing.
-- **Context dialog** (`ContextButton`, `GenerationContextDialog`): in the model header (`ModelContextButton`), the suggestion panel, the regenerate dialog and the bulk dialog. It opens read-only with the text (parts joined), its authors and the character count; **Edit** shows the editor and meter. In the header, **Save** sends `PUT .../context` with `{ parts }` and `If-Match`; a context over the window can still be saved. In a request it offers **Use for this request only** (the parts, files included, are joined into one text) or **Save as the model's context**. Suggestions (single and bulk) save at once with `{ parts }`. A regeneration sends `contextMode: override`, `context` and `saveContext` with the run, which carries one text, so it offers the save only when neither the saved context nor the edit has files or several parts. A copper dot marks an override. A context write raises the model version without reloading the document, so unsaved form edits are kept (`modelContextInfo.tsx`).
+- **Context dialog** (`ContextButton`, `GenerationContextDialog`): in the model header (`ModelContextButton`), the suggestion panel, the regenerate dialog and the bulk dialog. It opens read-only with the text (parts joined), its authors and the character count; **Edit** shows the editor and meter. In the header, **Save** sends `PUT .../context` with `{ parts }` and `If-Match` (files by `id` alone) and waits until every file is read; **Cancel**, closing or leaving takes the unsaved uploads back. A context over the window can still be saved. The read view warns when a file of the context cannot be read. In a request it offers **Use for this request only** (the parts, files included, are joined into one text) or **Save as the model's context**. Suggestions (single and bulk) save at once with `{ parts }`. A regeneration sends `contextMode: override`, `context` and `saveContext` with the run, which carries one text, so it offers the save only when neither the saved context nor the edit has files or several parts. A copper dot marks an override. A context write raises the model version without reloading the document, so unsaved form edits are kept (`modelContextInfo.tsx`).
 - **Regenerate dialog**: one line names the context the run reads (`contextSummary`), next to the Context button.
 - **Bulk synonyms** (`SynonymBanner`, `BulkSynonymsDialog`, `SynonymJobCard`; the job is held by `DatasetsReviewTab` through `review/useSynonymJob.ts`; words and rules in `review/synonymJob.ts`), with write access:
   - **Banner** on the Datasets tab, from the person's latest job (`latest`, read when the tab opens). While a job runs: its step and percentage, with **See progress**. Suggestions waiting: "Synonyms for N fields are waiting for your review", with **Review suggestions**; N counts the fields with a usable suggestion that are in the model document and still have no synonym. A job that failed with nothing: the reason, with **Open**. Otherwise the number of fields with no synonym (`review/synonymCoverage.ts`), with **Suggest synonyms**. **Hide for now** (not offered while a job runs) lasts for the visit; for a job, this browser also remembers its id, so its banner stays away while the suggestions stay available.

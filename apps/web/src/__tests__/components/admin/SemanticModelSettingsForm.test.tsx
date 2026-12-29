@@ -422,3 +422,46 @@ describe('SemanticModelSettingsForm: datasets from a query (#672)', () => {
     expect(screen.queryByText('Datasets from a query')).not.toBeInTheDocument();
   });
 });
+
+describe('SemanticModelSettingsForm, context files (#1337)', () => {
+  const onSave = vi.fn();
+  beforeEach(() => {
+    vi.clearAllMocks();
+    onSave.mockResolvedValue(undefined);
+  });
+  const renderForm = (contextFiles?: React.ComponentProps<typeof SemanticModelSettingsForm>['contextFiles']) =>
+    render(<SemanticModelSettingsForm domains={{ enabled: true, max: 12 }} contextFiles={contextFiles} onSave={onSave} />, { wrapperOptions: { user: mockAdminUser } });
+  const pdfMb = () => screen.getByLabelText('Largest PDF (MB)');
+  const pages = () => screen.getByLabelText('Most pages of a PDF');
+  const save = () => screen.getByRole('button', { name: 'Save Changes' });
+
+  it('shows the defaults when the API returns none', () => {
+    renderForm();
+    expect(pdfMb()).toHaveValue(50);
+    expect(pages()).toHaveValue(1000);
+  });
+
+  it.each([
+    ['maxPdfMb', pdfMb, '20', { maxPdfMb: 20 }],
+    ['maxPages', pages, '300', { maxPages: 300 }],
+  ])('saves only %s when only it changed', async (_key, field, value, files) => {
+    const user = userEvent.setup();
+    renderForm({ maxPdfMb: 30, maxPages: 500 });
+    await user.clear(field());
+    await user.type(field(), value);
+    await user.click(save());
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ context: { files } }));
+  });
+
+  it.each([
+    ['maxPdfMb', pdfMb, '51', 'A whole number from 1 to 50'],
+    ['maxPages', pages, '9', 'A whole number from 10 to 5000'],
+  ])('refuses %s out of range', async (_key, field, value, message) => {
+    const user = userEvent.setup();
+    renderForm();
+    await user.clear(field());
+    await user.type(field(), value);
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(save()).toBeDisabled();
+  });
+});

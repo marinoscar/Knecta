@@ -445,7 +445,7 @@ export class ElementRestoreService {
   private async restoreContext(r: Restoring, out: Outcome): Promise<void> {
     const then = contextFromState(r.target);
     const now = contextFromState(r.current);
-    const contentOf = (parts: typeof then) => JSON.stringify(parts.map((p) => [p.kind, p.title, p.blob]));
+    const contentOf = (parts: typeof then) => JSON.stringify(parts.map((p) => [p.kind, p.title, p.blob, p.file?.fileName, p.file?.sha256, p.file?.readStatus, p.file?.readCode]));
     if (contentOf(then) === contentOf(now)) return refuse(out, nothingToChange());
     for (const { lineageId } of then) {
       const [item, own] = [r.target.items.get(lineageId)!, r.current.items.get(lineageId)];
@@ -458,7 +458,7 @@ export class ElementRestoreService {
     const texts = await getBlobs(this.prisma, r.id, then.map((p) => p.blob));
     if (then.some((p) => !texts.has(p.blob))) return refuse(out, refusal('HISTORY_UNREADABLE', 'A text of the context is no longer stored'));
     if (r.dryRun) return;
-    const parts = then.map((p) => ({ ...(p.elementId ? { id: p.elementId } : {}), kind: p.kind, title: p.title, text: texts.get(p.blob)! })) as ContextPartInput[];
+    const parts = then.map((p) => ({ ...(p.elementId ? { id: p.elementId } : {}), kind: p.kind, title: p.title, text: texts.get(p.blob)!, file: p.file ?? null })) as ContextPartInput[];
     const lineages = new Map(then.flatMap(({ lineageId }) => (r.current.items.has(lineageId) ? [] : [[lineageKey({ kind: 'context', key: r.target.items.get(lineageId)!.key }), lineageId] as const])));
     out.written = await this.context.restore(r.id, parts, r.version, r.userId, { history: { ...this.metaOf(r), lineages }, audit: this.auditOf(r, 'context', null) });
   }

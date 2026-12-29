@@ -317,6 +317,12 @@ export interface SemanticModelLlmSettings {
   maxOutputTokens: number;
 }
 
+/** `semanticModel.context.files` (#1337): the largest PDF (1-50 MB) and the most pages (10-5000) that are read. */
+export interface SemanticModelContextFilesSettings {
+  maxPdfMb: number;
+  maxPages: number;
+}
+
 export interface SemanticModelSystemSettings {
   domains?: SemanticModelDomainsSettings;
   queryDatasets?: Partial<Omit<SemanticModelQueryDatasetsSettings, 'ai'>> & { ai?: { enabled?: boolean } };
@@ -327,6 +333,7 @@ export interface SemanticModelSystemSettings {
   profiling?: { randomSample?: boolean };
   /** A limit an older API does not know is absent. */
   llm?: Partial<SemanticModelLlmSettings>;
+  context?: { files?: Partial<SemanticModelContextFilesSettings> };
   [key: string]: unknown;
 }
 

@@ -6,7 +6,7 @@ Make context and evidence the core of how Knecta builds a semantic model, and ma
 
 | Point | State |
 |---|---|
-| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. SCE.12 ([sections 5.2 to 5.4](#52-one-parse-separate-extractors)): SQL statements read into claims. SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. SCE.11 ([section 8](#8-pipeline-repairs)): the five pipeline repairs and `semanticModel.profiling.randomSample`. Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
+| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. SCE.12 ([sections 5.2 to 5.4](#52-one-parse-separate-extractors)): SQL statements read into claims. SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. SCE.3 ([section 3](#3-context-files), upload, read and storage, for stored models; drafts come with SCE.6). SCE.12 ([sections 5.2 to 5.4](#52-one-parse-separate-extractors)): SQL statements read into claims. SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. SCE.11 ([section 8](#8-pipeline-repairs)): the five pipeline repairs and `semanticModel.profiling.randomSample`. Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
 | Limits | Values marked **(proposed)** are not measured. The issue that builds them measures or confirms them |
 | Names | Proposed names are the design's. An implementing issue may adjust one, and must then update this spec in the same PR |
 | Screens | The 14 mocks in [`docs/ux/mocks/semantic-model-context-and-evidence/`](../ux/mocks/semantic-model-context-and-evidence/README.md) are approved and frozen (2026-12-29). Sample data only |
@@ -93,7 +93,7 @@ Several ideas below are patterns seen in open-source systems that build semantic
 
 ## 3. Context files
 
-Context is optional. Today a context file is read in the browser and sent as text (`W/components/semantic-models/context/contextFiles.ts`: `.md .txt .csv .yaml .yml .json`, 20 MB). The API never sees a file, and there is no PDF support. The context is one joined string, placed first in every prompt of a run (`contextBlock` in `S/context/context-block.ts`).
+Context is optional. The new-model wizard, and a change used for one request, still read a context file in the browser and send it as text (`W/components/semantic-models/context/contextFiles.ts`: `.md .txt .csv .yaml .yml .json`, 20 MB) until SCE.6. A stored model takes uploaded files, PDF included (3.2). The context is one joined string, placed first in every prompt of a run (`contextBlock` in `S/context/context-block.ts`).
 
 ![Step 2: notes and files, with one file that cannot be read](../ux/mocks/semantic-model-context-and-evidence/02-context.png)
 
@@ -123,29 +123,32 @@ flowchart LR
 
 ### 3.2 Upload and read
 
-A new route family takes a file as multipart, for a draft or for a model:
+As built in SCE.3 ([#1337](https://github.com/marinoscar/knecta/issues/1337)). Details: [`SEMANTIC-MODELS.md`](SEMANTIC-MODELS.md#context-files), routes and codes: [`docs/API.md`](../API.md#context-files).
 
-- `POST /api/semantic-models/drafts/:draftId/context/files` and `POST /api/semantic-models/:id/context/files` answer 202 `{ fileId, jobId, progress }`.
-- `GET .../context/files/:fileId` answers the status. `DELETE .../context/files/:fileId` removes the file.
+- `POST /api/semantic-models/:id/context/files?staged=true|false` answers 202 `{ fileId, jobId, progress }`; `GET` and `DELETE .../context/files/:fileId`. **Built for stored models only**; the draft routes (`/drafts/:draftId/context/files`) come with SCE.6.
+- `staged=true` keeps the file out of the context until a `PUT .../context` names it, so the editor's Cancel takes it back.
 
-**Body size.** A route that takes a large body is marked and listed in `infra/nginx/nginx.conf`, and `apps/api/test/architecture/large-body-routes.spec.ts` checks that both lists are the same (ten routes, one 20 MB location today). The upload routes follow the same pattern and raise the spec's route count. `LARGE_BODY_LIMIT` is 20 MB, so a 50 MB PDF needs a larger limit of its own (**new**: a second location in nginx, a multipart limit in the API, and a change of that architecture spec). SCE.3 writes both.
+**Body size.** The upload has its own limit, `CONTEXT_FILE_BODY_LIMIT` (52 MB), and its own location in `infra/nginx/nginx.conf`; `large-body-routes.spec.ts` covers it. Other large routes keep 20 MB.
 
-**Types:** `.pdf .md .txt .csv .yaml .yml .json .sql`. The type is decided from the content, not from the extension alone.
+**Types:** `.pdf .md .txt .csv .yaml .yml .json .sql`. A PDF is told by its content; the text types by name and an encoding check.
 
-**Limits (proposed)**
+**Limits**
 
 | Limit | Value |
 |---|---|
-| PDF size | 50 MB |
-| PDF pages | 1,000 |
-| PDF reading time | 120 s |
+| PDF size | 50 MB (`context.files.maxPdfMb`, 1-50) |
+| PDF pages | 1,000 (`context.files.maxPages`, 10-5000) |
+| Reading time | 120 s |
+| Memory | kill above the heap limit plus 512 MB, at most 1,536 MB |
 | Text types | 20 MB |
+| Text of one file | 20,971,520 characters |
 | Files per model | 50 |
+| Uploads | 60 per user per minute |
 | Reader processes | 2 per API process, 1 per person |
 
-**The process.** New folder `A/common/documents/` with `DocumentProcess` and `document.worker.ts`. It copies the shape of `WorkbookProcess` (`A/common/excel/workbook-process.ts`) and uses `A/common/utils/child-process.ts`: fork, minimal environment, heap limit, `SIGKILL` when the work settles, one IPC result, codes only. Only this folder imports the PDF library.
+**The process.** `A/common/documents/`, `DocumentProcess` and `document.worker.ts`: forked, minimal environment, no network, no writes, heap limit, memory and time kill, codes only. Only this folder imports the PDF library.
 
-**Library:** `pdfjs-dist`, text layer only (proposed). SCE.3 confirms it with a spike on a 500-page file: memory, time and page numbers. There is no OCR.
+**Library:** `pdfjs-dist` 6.5.438, exact, text layer only; no OCR, and the optional native canvas is removed from the image. Spike (Node 24 image, no canvas, no network): 500 text pages (1.76 million characters) 1.9 s, 221 MB; a 48 MB PDF of 500 pages with images 2.2 s, 282 MB; 51 MB of pure text, 1,000 pages, 8.3 s, 842 MB. Page numbers are kept (`page_starts`).
 
 **Outcome per file**
 
@@ -153,9 +156,9 @@ A new route family takes a file as multipart, for a draft or for a model:
 |---|---|
 | `read` | All of the text was read |
 | `partial` | Some pages have no text (`pagesWithoutText > 0`) |
-| `unreadable` | Nothing is used; `read_code` says why |
+| `unreadable` | Nothing is used; `read_code` says why. A PDF keeps its page count when it was counted (`NO_TEXT`, `TOO_MANY_PAGES`) |
 
-| `read_code` (new) | Meaning |
+| `read_code` | Meaning |
 |---|---|
 | `NO_TEXT` | No text in the file, for example a scanned PDF |
 | `ENCRYPTED` | The file is protected |
@@ -166,19 +169,19 @@ A new route family takes a file as multipart, for a draft or for a model:
 | `UNSUPPORTED_TYPE` | A type that is not accepted |
 | `NOT_TEXT` | A text type whose content is not text |
 
-**The job.** Reading is a background job through `JobRunner.start`, with the shape of `SynonymJobsService` (`S/suggestions/synonym-jobs.service.ts`), registered with `mine` so that it shows in "Work in progress". Job rows hold ids, codes, counts and times; never a file name or text.
+**The job.** `context_file`, through `JobRunner.start`, table `semantic_model_context_file_jobs`, steps `read_file` and `save_text`, registered with `mine` so that it shows in "Work in progress". Job rows hold ids, codes, counts and times; never a file name or text.
 
-A `.sql` file is both a context source (its comments are text) and an evidence source ([section 5](#5-evidence-from-sql)).
+A `.sql` file is both a context source (its comments are text) and an evidence source ([section 5](#5-evidence-from-sql)); in SCE.3 it is stored as a part of kind `sql`.
 
-A context change of a model is a write of the model: it follows the change history rules (`withModelHistory`) and raises `modelVersion`, as every context change does today.
+A context change of a model is a write of the model: it follows the change history rules (`withModelHistory`) and raises `modelVersion`.
 
 ### 3.3 Storage
 
-Today a part holds `kind` (`text|file`), `title` and `text` (`SemanticModelContextPart`).
+As built in SCE.3. `semantic_model_context_parts` gained `file_name`, `mime`, `bytes`, `pages`, `page_starts`, `pages_without_text`, `chars`, `sha256`, `read_status`, `read_code` and `staged_at`; `kind` gained `sql`. The position is unique among saved parts only, by a partial index written by hand in the migration. The job table is above. **The original file bytes are not kept**: the text is what is used.
 
-`semantic_model_context_parts` gains (**new** columns): `file_name`, `mime`, `bytes`, `pages`, `sha256`, `read_status`, `read_code`, `pages_without_text`, `chars`. The enum of `kind` gains `sql`. A part of a draft needs an owner other than a model: a nullable `draft_id`, with `semantic_model_id` nullable and exactly one of the two set. Partial indexes are written by hand in the migration.
+Not built yet: the draft owner of a part (`draft_id`, with `semantic_model_id` nullable and exactly one of the two set; SCE.6) and the sections table (SCE.4).
 
-New table `semantic_model_context_sections`:
+New table `semantic_model_context_sections` (SCE.4, **new**):
 
 | Column | Notes |
 |---|---|
@@ -193,8 +196,6 @@ New table `semantic_model_context_sections`:
 | `scope` | `general` or `targeted` |
 | `targets` | JSONB `[{ sourceKey, schema, table, column? }]` |
 | `matched_at_model_version` | Version the match was made at |
-
-The original file bytes are **not** kept after extraction (proposed): the text is what is used. The screen says so.
 
 `semantic_models.generation_context` (the joined text) stays for one more release, for readers that still use it.
 
@@ -777,8 +778,8 @@ Block `semanticModel`, all editable at Administration > Semantic models. Each ke
 |---|---|---|---|
 | `context.wholeShare` | 0.25 | 0.05–0.6 | Share of the window up to which every call gets the whole context |
 | `context.callShare` | 0.40 | 0.1–0.7 | Most share of the window a call's context takes in selected mode |
-| `context.files.maxPdfMb` | 50 | To be confirmed in SCE.3 | Largest PDF |
-| `context.files.maxPages` | 1000 | To be confirmed in SCE.3 | Most pages of a PDF |
+| `context.files.maxPdfMb` | 50 | 1–50 | Largest PDF (built, SCE.3) |
+| `context.files.maxPages` | 1000 | 10–5000 | Most pages of a PDF (built, SCE.3) |
 | `evidence.enabled` | true | on, off | Evidence from SQL as a whole |
 | `evidence.views.enabled` | true | on, off | Read view definitions |
 | `evidence.queryHistory.enabled` | true | on, off | The query history feature; each connection still has its own switch |
@@ -794,7 +795,7 @@ Block `semanticModel`, all editable at Administration > Semantic models. Each ke
 | Subject | Rule |
 |---|---|
 | Query text | Never stored, logged, audited or prompted (rule 4). Own login, listed logins and Knecta's tagged statements are left out |
-| Files | Parsed only in the forked process (rule 9). Original bytes are not kept (proposed) |
+| Files | Parsed only in the forked process (rule 9). Original bytes are not kept |
 | Prompt injection | Text from documents, views and queries is quoted as material (rule 5). SCE.5 and SCE.14 test it |
 | Logs and audit | Never context, file names, query text or evidence expressions (rule 10). Ids, codes and counts only |
 | Catalog | No copy in the database (rule 6) |
@@ -828,12 +829,12 @@ Error codes marked (new) are proposed. Every route also answers 401 and 403 as u
 | `PATCH /api/semantic-models/drafts/:id` | New | `semantic_models:generate` | 200; 404; 422 `SELECTION_TOO_LARGE` |
 | `DELETE /api/semantic-models/drafts/:id` | New | `semantic_models:generate` | 204; 404 |
 | `POST /api/semantic-models/drafts/:draftId/context/files` | New | `semantic_models:generate` | 202; 404; 409 `CONTEXT_FILE_LIMIT` (new); 413 |
-| `POST /api/semantic-models/:id/context/files` | New | `semantic_models:write` | 202; 404; 409 `SEMANTIC_MODEL_DELETING`, `CONTEXT_FILE_LIMIT` (new); 413 |
+| `POST /api/semantic-models/:id/context/files` | Built (SCE.3) | `semantic_models:write` | 202; 400; 404; 409 `SEMANTIC_MODEL_DELETING`, `CONTEXT_FILE_LIMIT`; 413; 422 `UNSUPPORTED_TYPE`; 429 |
 | `GET .../context/files/:fileId` (draft and model) | New | As the upload, or `semantic_models:read` for a model | 200; 404 `CONTEXT_FILE_NOT_FOUND` (new) |
 | `DELETE .../context/files/:fileId` (draft and model) | New | As the upload | 204; 404; 409 `SEMANTIC_MODEL_DELETING` |
 | `POST /api/semantic-models/:id/context/impact` | New | `semantic_models:write` | 200; 404; 409 `SEMANTIC_MODEL_DELETING` |
 | `GET /api/semantic-models/:id/context` | Changed: parts carry file data and read status | `semantic_models:read` | 200; 404 |
-| `PUT /api/semantic-models/:id/context` | Unchanged contract | `semantic_models:write` | 200; 404; 409 `MODEL_VERSION_STALE`; 428 |
+| `PUT /api/semantic-models/:id/context` | Changed (SCE.3): a part by `id` alone | `semantic_models:write` | 200; 404 (`CONTEXT_FILE_NOT_FOUND`); 409 `MODEL_VERSION_STALE`, `CONTEXT_FILE_READING`, `CONTEXT_FILE_LIMIT`, `SEMANTIC_MODEL_DELETING`; 428 |
 | `POST /api/semantic-models/runs` | Changed: `draftId` | `semantic_models:generate`, `connections:read` | 201; 404; 409 as today; 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`, `SELECTION_TOO_LARGE`, `SOURCE_NOT_DISCOVERABLE`; 429 `TOKEN_BUDGET_EXCEEDED` |
 | `POST /api/semantic-models/:id/runs` | Changed: scope `context_change` | `semantic_models:generate` | 201; 409 `RUN_IN_PROGRESS`, `MODEL_VERSION_STALE`; 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`; 429 |
 | `GET /api/semantic-models/runs/:runId` | Changed: two steps, `context` in the report | `semantic_models:read` | 200; 404 |
@@ -854,14 +855,15 @@ Migrations only add.
 | Table | New or changed | Columns |
 |---|---|---|
 | `semantic_model_drafts` | New | id, owner, name, description, step, connections with query history choice, `selection` JSONB, timestamps |
-| `semantic_model_context_parts` | Changed | `file_name`, `mime`, `bytes`, `pages`, `sha256`, `read_status`, `read_code`, `pages_without_text`, `chars`, `draft_id`; `semantic_model_id` nullable; `kind` gains `sql` |
+| `semantic_model_context_parts` | Changed | Built (SCE.3): `file_name`, `mime`, `bytes`, `pages`, `page_starts`, `sha256`, `read_status`, `read_code`, `pages_without_text`, `chars`, `staged_at`; `kind` gains `sql`. SCE.6: `draft_id`, `semantic_model_id` nullable |
+| `semantic_model_context_file_jobs` | Built (SCE.3) | The reading of a file: status, steps, counts, error code, claim token, heartbeat; ids, codes, counts and times only |
 | `semantic_model_context_sections` | New | See [3.3](#33-storage) |
 | `semantic_model_evidence_claims` | New, built (SCE.12) | See [5.4](#54-storage) |
 | `semantic_model_evidence_reads` | New, built (SCE.12) | See [5.4](#54-storage) |
 | `semantic_model_elements` | Changed | `provenance` JSONB |
 | `data_connections` | Changed (proposed) | The query history switch: `enabled`, `days`, `excludeLogins` |
 
-The job that reads a file needs a row with status, code, counts, claim token and heartbeat; SCE.3 names the table. No table holds a warehouse catalog.
+No table holds a warehouse catalog.
 
 ## 14. Tests
 
@@ -913,12 +915,12 @@ The new screens are added to `scripts/ux-screens/web.mjs` (headful, never headle
 | Point | Why it is open | Issue |
 |---|---|---|
 | A SQL file added under a connection (mocks 03, 05, 13) | A context part has no connection today. The file needs one to tell its dialect: proposed, a source or connection id on the part | SCE.6, SCE.13 |
-| Upload limit for a 50 MB PDF | The large body limit is 20 MB | SCE.3 |
-| "Cancel" in the editor after a file was uploaded to a model | An upload writes to the model; the editor shows Save and Cancel | SCE.7 |
 | One history version for "context changed and 7 items updated" (mock 12) | Saving the context and merging the run are two writes | SCE.7 |
 | Seven rows in the run (mock 06) | The stored steps are seven today (six with one connection); two more are added, so the view must group some | SCE.13 |
 | Counts of statements, people and databases on the Connections step (mock 03) | The capability answer has `window` only; counts must be computed (rule 8) | SCE.15 |
 | A draft's query history choice and the connection's switch | The switch is per connection and needs `connections:write`; a wizard user may lack it | SCE.6, SCE.15 |
+
+**Settled by SCE.3:** the library is `pdfjs-dist` 6.5.438; a 50 MB PDF has a limit of its own (52 MB, `CONTEXT_FILE_BODY_LIMIT` and one nginx location); Cancel after an upload is solved by `staged=true`, which adds nothing to the context until Save; original bytes are not kept.
 
 **Settled while building**
 

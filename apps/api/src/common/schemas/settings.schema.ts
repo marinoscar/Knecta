@@ -392,6 +392,16 @@ export const semanticModelLlmSettingsSchema = z.object({
   maxOutputTokens: maxOutputTokensSchema.default(MAX_OUTPUT_TOKENS_DEFAULT),
 });
 
+/** SCE.3 (#1337): the files a person adds as context of a semantic model. A PDF can never be over 50 MB: the transport takes no more. */
+export const semanticModelContextFilesSettingsSchema = z.object({
+  maxPdfMb: z.number().int().min(1).max(50).default(50),
+  maxPages: z.number().int().min(10).max(5000).default(1000),
+});
+
+export const semanticModelContextSettingsSchema = z.object({
+  files: semanticModelContextFilesSettingsSchema.default({}),
+});
+
 export const semanticModelSettingsSchema = z.object({
   profiling: semanticModelProfilingSettingsSchema.default({}),
   describe: semanticModelDescribeSettingsSchema.default({}),
@@ -403,6 +413,7 @@ export const semanticModelSettingsSchema = z.object({
   crossSource: semanticModelCrossSourceSettingsSchema.default({}),
   traces: semanticModelTracesSettingsSchema.default({}),
   llm: semanticModelLlmSettingsSchema.default({}),
+  context: semanticModelContextSettingsSchema.default({}),
 });
 
 export type SemanticModelSettings = z.infer<typeof semanticModelSettingsSchema>;
@@ -450,6 +461,16 @@ export const semanticModelSettingsPatchSchema = z.object({
   llm: z
     .object({ callTimeoutSeconds: llmCallTimeoutSecondsSchema.optional(), maxOutputTokens: maxOutputTokensSchema.optional() })
     .optional(),
+  context: z
+    .object({
+      files: z
+        .object({
+          maxPdfMb: semanticModelContextFilesSettingsSchema.shape.maxPdfMb.removeDefault().optional(),
+          maxPages: semanticModelContextFilesSettingsSchema.shape.maxPages.removeDefault().optional(),
+        })
+        .optional(),
+    })
+    .optional(),
 });
 
 export type SemanticModelSettingsPatch = z.infer<typeof semanticModelSettingsPatchSchema>;
@@ -470,6 +491,8 @@ export function mergeSemanticModelSettings(
     if (value === undefined) continue;
     merged[key] = { ...(current as Record<string, object>)[key], ...value };
   }
+  // The one block with two keys below a key: a patch of one keeps the other
+  if (patch?.context?.files) merged.context = { files: { ...current.context?.files, ...patch.context.files } };
   return merged as SemanticModelSettings;
 }
 

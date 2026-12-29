@@ -32,6 +32,10 @@ import { ContextMeasureService } from './context/context-measure.service';
 import { LargeBodyModule } from '../common/body-limit/large-body.module';
 import { GenerationContextController } from './context/generation-context.controller';
 import { GenerationContextService } from './context/generation-context.service';
+import { ContextFilesController } from './context/context-files.controller';
+import { ContextFilesService } from './context/context-files.service';
+import { ContextFileRetentionTask } from './context/context-file-retention.task';
+import { DocumentProcess } from '../common/documents/document-process';
 import { SuggestionsController } from './suggestions/suggestions.controller';
 import { SuggestionsService } from './suggestions/suggestions.service';
 import { SynonymJobsService } from './suggestions/synonym-jobs.service';
@@ -78,6 +82,7 @@ import { SemanticModelExcelNewModelService } from './excel/semantic-model-excel-
     SemanticModelDomainsController,
     ContextMeasureController,
     GenerationContextController,
+    ContextFilesController,
     SuggestionsController,
     DraftsController,
     AuthoringTablesController,
@@ -106,6 +111,9 @@ import { SemanticModelExcelNewModelService } from './excel/semantic-model-excel-
     SemanticModelRegenerationService,
     SemanticModelDomainsService,
     GenerationContextService,
+    DocumentProcess,
+    ContextFilesService,
+    ContextFileRetentionTask,
     ContextMeasureService,
     SuggestionsService,
     SynonymJobsService,

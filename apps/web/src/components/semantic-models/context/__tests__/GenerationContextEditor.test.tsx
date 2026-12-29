@@ -68,8 +68,10 @@ describe('generation context editor', () => {
     const u = user();
     await u.upload(picker(), [file('glossary.md', 'net sales means after discounts'), file('rules.csv', 'a,b')]);
     await waitFor(() => expect(rows()).toHaveLength(2));
-    expect(rows()[0]).toHaveTextContent('glossary.md · 5 words · added by you');
-    expect(rows()[1]).toHaveTextContent('rules.csv · 1 word · added by you');
+    expect(rows()[0]).toHaveTextContent('glossary.md · 5 words');
+    expect(rows()[1]).toHaveTextContent('rules.csv · 1 word');
+    // Who added it is said of saved files only
+    expect(screen.queryByText(/added by/)).not.toBeInTheDocument();
     expect(draft.parts().map((p) => [p.kind, p.title, p.text])).toEqual([
       ['file', 'glossary.md', 'net sales means after discounts'],
       ['file', 'rules.csv', 'a,b'],
