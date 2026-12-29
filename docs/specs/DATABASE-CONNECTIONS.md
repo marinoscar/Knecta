@@ -1166,7 +1166,7 @@ File: `apps/web/src/pages/NewConnectionPage.tsx`, route `/connections/new`
 
 The only way to create a connection. It needs `connections:write`. Without it the page says so.
 
-1. Press **New connection** on the Connections page. In the New semantic model wizard it is the last card of the sources.
+1. Press **New connection** on the Connections page. In the New semantic model wizard it is under the cards of step **Connections**.
 2. Fill the form. The fields depend on **Database Type**.
 3. Press **Test connection** (with `connections:test`). Nothing is stored.
 4. Press **Save**.
@@ -1176,9 +1176,9 @@ After **Save**, where you land depends on where you came from:
 | Came from | Back link and **Cancel** go to | Primary button | After saving |
 |---|---|---|---|
 | The Connections page, or the address | Connections | **Save** | `/connections?connection=<id>`, with the new connection marked |
-| The New semantic model wizard | The wizard | **Save and choose tables** | The wizard, on the new connection's databases, or on its tables when it has one |
+| The New semantic model wizard | The draft of the wizard | **Save and go back** | Step **Connections** of the draft, with the new connection picked |
 
-From the wizard, the page says that the selection is kept, with its number of tables and sources. The wizard's draft stays in memory, never in browser storage, so a full page reload loses it. A saved connection is tested before the wizard opens it. A failed test, or a type that cannot list tables, lands on the sources, where its card says why.
+From the wizard, the page says that the selection is kept, with its number of tables and sources; it is in the [draft](SEMANTIC-MODELS.md#drafts-of-the-wizard) on the server. A saved connection is tested before the wizard returns.
 
 ### 3. ConnectionForm
 
