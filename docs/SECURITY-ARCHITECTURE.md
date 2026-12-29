@@ -1814,6 +1814,16 @@ The value index (DA2.14, `apps/api/src/ontologies/value-index/`) copies the dist
 - **Never logged or audited.** Build and matching logs carry ontology ids, field names, counts and timings only; no audit entry holds a value or a date of a range; the `discovery_complete` event carries no values. **LLM traces store the prompts sent to the model, and those prompts contain the values the context pack listed** (the Column Values section); traces are readable by whoever can read the chat's traces. Traces of Data Agent answers are deleted after the retention period (see "Trace retention").
 - **Deletion.** Deleting an ontology deletes its values (foreign key cascade). Turning `dataAgent.valueIndex.enabled` off (PUT or PATCH `/api/system-settings`, or the **Value index** admin card) deletes every stored value, date range and field statistic at once, and matching stops.
 
+### Evidence from views and SQL files
+
+A generation run reads view definitions and the `.sql` files of the context into claims (`apps/api/src/semantic-models/evidence/`, [spec](specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md#5-evidence-from-sql)). The claims are only collected: no prompt reads them yet.
+
+- **Stored of a warehouse.** Table and column names, view names, expressions with literals replaced, counts, and some filter values: only on a text column that no `dataAgent.valueIndex.denyPatterns` names, with at most `maxValuesPerField` distinct values known from the profile, for `=`, `<>` and `IN` ([the literal rule](specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md#53-the-literal-rule)). Those values are warehouse data and are not removed when the value index is turned off.
+- **Not stored.** View definitions and statements are held in memory for the parse. A SQL file is kept as context, because a person added it.
+- **Never logged or audited.** Logs hold counts and codes. The summary route (`semantic_models:read`) returns counts and codes, and the title of a SQL file; never an expression or a view name.
+- **Read-only.** The view reads are statements built in code.
+- **Deletion.** Claims go with their model; those of a run that made no model are deleted with the run.
+
 ---
 
 ## 9. Attack Mitigation Matrix
