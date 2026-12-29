@@ -413,6 +413,17 @@ describe('SuiteInstallService', () => {
       expect(w.calls.slice(-3)).toEqual(['prove el-tickets_to_customers', 'prove el-tickets_to_products', 'ontology']);
     });
 
+    it('builds the ontology as the person who asked, so that their access to the model is checked (#1380)', async () => {
+      const w = world();
+      (w.service as any).ensureOntology.mockRestore();
+      const ontologies = { create: jest.fn(async () => ({ id: 'onto', status: 'ready' })) };
+      Object.assign(w.service, { ontologies });
+      Object.assign(w.prisma, { ontology: { ...w.prisma.ontology, update: jest.fn() } });
+      await w.service.install(KEY, admin);
+      await w.service.waitForIdle(KEY);
+      expect(ontologies.create).toHaveBeenCalledWith(expect.objectContaining({ semanticModelId: 'model' }), admin);
+    });
+
     it('fails when a crossing relationship is not confirmed, and a retry uses the same connections', async () => {
       const w = world({ proof: 'failed' });
       await w.service.install(KEY, admin);

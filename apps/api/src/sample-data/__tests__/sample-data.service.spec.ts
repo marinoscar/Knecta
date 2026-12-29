@@ -125,6 +125,13 @@ describe('install', () => {
     expect(t.started).toHaveBeenCalledTimes(1);
   });
 
+  it('builds the ontology as the person who asked, so that their access to the model is checked (#1380)', async () => {
+    const t = setup();
+    await t.service.install(PERSON);
+    await t.finished();
+    expect(t.ontologyService.create).toHaveBeenCalledWith(expect.objectContaining({ semanticModelId: 'm1' }), PERSON);
+  });
+
   it('is refused, with nothing written, when it is not possible', async () => {
     const t = setup();
     t.found.database = 'foreign';
