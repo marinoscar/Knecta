@@ -8,7 +8,7 @@
  * database (every table of it is emptied), with Neo4j:
  *
  *   GRAPH_VERSION_IT_DATABASE=graph_version POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
- *   NEO4J_HOST=127.0.0.1 NEO4J_PASSWORD=neo4j \
+ *   NEO4J_HOST=127.0.0.1 NEO4J_PASSWORD=... \
  *   npx jest --config ./test/jest.config.js -w 1 'graph-version\.pg'
  */
 import neo4j, { type Driver } from 'neo4j-driver';
@@ -100,7 +100,7 @@ describeIf('The graph in memory is current on every server (#1404)', () => {
     await built(a);
     driver = neo4j.driver(
       `bolt://${process.env.NEO4J_HOST || '127.0.0.1'}:${process.env.NEO4J_PORT || '7687'}`,
-      neo4j.auth.basic(process.env.NEO4J_USER || 'neo4j', process.env.NEO4J_PASSWORD || 'neo4j')
+      neo4j.auth.basic(world.env.NEO4J_USER!, world.env.NEO4J_PASSWORD!)
     );
   });
 

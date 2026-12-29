@@ -27,7 +27,7 @@ export class World {
   };
   readonly dir = fs.mkdtempSync(path.join(os.tmpdir(), 'knecta-long-running-'));
   readonly db: PrismaClient;
-  private env!: NodeJS.ProcessEnv;
+  env!: NodeJS.ProcessEnv;
 
   constructor(database = process.env.LONG_RUNNING_IT_DATABASE!) {
     this.database = database;
