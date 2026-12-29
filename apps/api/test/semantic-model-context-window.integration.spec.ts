@@ -70,8 +70,8 @@ describe('Generation context and the model window (Integration, SMC.7)', () => {
     resetPrismaMock();
     setupBaseMocks();
     jest.restoreAllMocks();
-    context.app.get(DraftsService).limiter.reset();
-    context.app.get(SuggestionsService).limiter.reset();
+    await context.app.get(DraftsService).limiter.reset();
+    await context.app.get(SuggestionsService).limiter.reset();
     store = createFakePrisma();
     traces = [];
     modelName = 'gpt-4o';

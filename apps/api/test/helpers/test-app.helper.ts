@@ -13,6 +13,8 @@ import { NeoVectorService } from '../../src/neo-graph/neo-vector.service';
 import { NeoOntologyService } from '../../src/ontologies/neo-ontology.service';
 import { prismaMock } from '../mocks/prisma.mock';
 import { fakeGraphFence } from './graph-fence';
+import { SharedLimitStore } from '../../src/common/shared-limits/shared-limit-store';
+import { MemorySharedLimitStore } from './memory-limit-store';
 
 export interface TestContext {
   app: NestFastifyApplication;
@@ -111,6 +113,8 @@ export async function createTestApp(
     })
       .overrideProvider(PrismaService)
       .useValue(prismaMock)
+      .overrideProvider(SharedLimitStore)
+      .useClass(MemorySharedLimitStore)
       .overrideProvider(NeoGraphService)
       .useValue(neoGraphMock)
       .overrideProvider(NeoVectorService)

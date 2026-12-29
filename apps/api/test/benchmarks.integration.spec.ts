@@ -209,7 +209,7 @@ describe('Benchmarks API (Integration)', () => {
     await closeTestApp(context);
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
     resetPrismaMock();
     setupBaseMocks();
     benchmarks = [];
@@ -219,7 +219,7 @@ describe('Benchmarks API (Integration)', () => {
     wireTable(context.prismaMock.benchmarkTrial, trials);
     wireTable(context.prismaMock.dataChat, chats);
     context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
-    context.app.get(BenchmarksController).exportLimiter.reset();
+    await context.app.get(BenchmarksController).exportLimiter.reset();
   });
 
   afterEach(() => jest.restoreAllMocks());

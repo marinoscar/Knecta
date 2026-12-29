@@ -206,9 +206,9 @@ describeIfDb('Questions API on PostgreSQL (integration, #1056)', () => {
     await settings({ diagnostics: { enabled: true, retentionDays: 90 }, usage: { enabled: true } });
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
     const limited = controller();
-    for (const name of ['summaryLimiter', 'patternsLimiter', 'elementsLimiter', 'exportLimiter']) limited[name].reset();
+    for (const name of ['summaryLimiter', 'patternsLimiter', 'elementsLimiter', 'exportLimiter']) await limited[name].reset();
   });
 
   afterAll(async () => {
@@ -490,7 +490,7 @@ describeIfDb('Questions API on PostgreSQL (integration, #1056)', () => {
           expect(res.headers['x-usage-truncated']).toBe('false');
           expect(got[0]).toBe(messages[5]);
           expect(got.slice(6).sort()).toEqual(messages.slice(6).sort());
-          controller().exportLimiter.reset();
+          await controller().exportLimiter.reset();
         }
         service.exportLimits = { maxRows: 3, batchRows: 2 };
         for (const format of ['jsonl', 'csv']) {

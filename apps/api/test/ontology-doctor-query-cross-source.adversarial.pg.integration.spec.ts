@@ -212,7 +212,7 @@ describeDoctorPg('#676 adversarial: the Ontology Doctor over two connections', (
     await createModel(document());
     await prisma.auditEvent.deleteMany();
     responses.length = 0;
-    provider('../src/ontologies/doctor/doctor.controller', 'DoctorController').exportLimiter.reset();
+    await provider('../src/ontologies/doctor/doctor.controller', 'DoctorController').exportLimiter.reset();
   });
 
   afterEach(async () => {

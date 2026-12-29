@@ -211,8 +211,8 @@ describe('Users: administrator account and password actions (HTTP)', () => {
     resetPrismaMock();
     setupBaseMocks();
     installStores();
-    context.module.get(LoginRateLimiter).reset();
-    context.module.get(UnknownLoginAttempts).clear();
+    await context.module.get(LoginRateLimiter).reset();
+    await context.module.get(UnknownLoginAttempts).clear();
 
     admin = await createMockAdminUser(context, 'valentina.rios@example.com');
     contributor = await createMockContributorUser(context, 'mateo.salazar@example.com');
