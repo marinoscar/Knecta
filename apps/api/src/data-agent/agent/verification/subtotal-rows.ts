@@ -1,5 +1,5 @@
-import { groupByNodes, ident, isColumnRef, isSelect, parseSelect, subqueryAst } from '../sql/sql-analysis';
-import type { SqlDialect } from '../sql/sql-analysis';
+import { groupByNodes, ident, isColumnRef, isSelect, parseSelect, subqueryAst } from '../../../common/sql/sql-analysis';
+import type { SqlDialect } from '../../../common/sql/sql-analysis';
 
 /**
  * Subtotal rows a statement writes itself (#616): a `UNION` branch with a NULL

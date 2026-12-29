@@ -7,7 +7,7 @@ import { keyText, type KeyColumn } from '../../../discovery/key-read-sql';
 import type { SqlErrorLog, SqlFailure } from '../../diagnostics/sql-error-log';
 import type { EmitFn } from '../graph';
 import type { ResearchCombineQuery, ResearchStop } from '../research/types';
-import { analyzeSql } from '../sql/sql-analysis';
+import { analyzeSql } from '../../../common/sql/sql-analysis';
 import type { StepResultData } from '../types';
 
 /**

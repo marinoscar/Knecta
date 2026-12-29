@@ -1764,6 +1764,13 @@ SEMANTIC_CHECKS_IT_DATABASE=sce_checks POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=543
 
 CI runs them in the job **Dataset Query Integration** (`dataset-query-integration`), on pull requests to `main` or labelled `full-ci`.
 
+Two of the specs cover evidence from SQL ([spec section 5](specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md#5-evidence-from-sql)):
+
+| Spec | What it checks |
+|---|---|
+| `evidence-claims.spec.ts` | The exact claims of 45 fixed statements in three dialects (`evidence-claims/*.json`). Code only: it needs no database and also runs without the variable |
+| `evidence-store.pg.integration.spec.ts` | Storing, merging and deleting claims and reads. It creates, migrates and drops a database of its own on the server of the `AUTH_E2E_PG_*` variables (default `postgres`/`postgres` on 127.0.0.1:5432); the user needs `CREATEDB` |
+
 To add a check:
 
 1. Write one spec file in the folder, named `*.pg.integration.spec.ts`. `hard-schema.harness.ts` gives the opt-in `describeIfDb` and the loaded schema (`openHardSchema`, with a schema name of its own).

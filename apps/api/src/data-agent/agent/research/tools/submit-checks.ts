@@ -3,7 +3,7 @@ import type { QueryResult } from '../../../../connections/drivers';
 import type { GuardSettings } from '../../../../common/schemas/settings.schema';
 import type { ContextPack, ContextPackDataset } from '../../../../ontologies/grounding/grounding.types';
 import { adaptedMetrics, metricUsage } from '../../evidence/build-evidence';
-import { analyzeSql, sqlDialectOf } from '../../sql/sql-analysis';
+import { analyzeSql, sqlDialectOf } from '../../../../common/sql/sql-analysis';
 import type { EmptyResultProbeInfo, PeriodCoverage } from '../../types';
 import { queryDatasetFields } from '../../utils/dataset-queries';
 import { runEmptyResultProbe } from '../../utils/empty-result-probe';

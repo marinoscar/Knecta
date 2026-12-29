@@ -13,7 +13,7 @@ import { answeringPlan, answeringSteps, databaseTypeOfStep } from '../utils/step
 import { isSourceRefusal } from '../utils/source-routing';
 import { SOURCE_CHANGED, sourceChangedText, type SourceChangeGuard } from '../utils/source-changes';
 import { buildDataLineage } from '../sql/sql-lineage';
-import { tableRef } from '../sql/sql-analysis';
+import { tableRef } from '../../../common/sql/sql-analysis';
 import { buildEvidence, conformanceEvidenceCheck, executedStatements, metricConformanceOutcome, metricsInReach, metricUsage } from '../evidence/build-evidence';
 import { METRIC_CONFORMANCE_CHECK } from '../verification/metric-conformance-check';
 import type { MetricConformanceOutcome } from '../evidence/types';

@@ -1,6 +1,6 @@
 /** #668: the read-only rules of a dataset query, the tables it reads and its relation (design record, sections 9 to 11). */
 import { validateReadOnly } from '../../../connections/drivers/read-only-sql';
-import type { SqlDialect } from '../../../data-agent/agent/sql/sql-analysis';
+import type { SqlDialect } from '../../../common/sql/sql-analysis';
 import {
   DEFAULT_MAX_QUERY_LENGTH,
   DatasetRelationError,

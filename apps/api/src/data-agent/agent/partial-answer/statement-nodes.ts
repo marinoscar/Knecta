@@ -3,7 +3,7 @@
  * nodes, the tables, CTEs and subqueries with what their columns are, and the
  * expressions of the semantic model. Pure.
  */
-import { datasetOfTable, type DatasetTableRef, ident, parseSelect, type SqlDialect, subqueryAst } from '../sql/sql-analysis';
+import { datasetOfTable, type DatasetTableRef, ident, parseSelect, type SqlDialect, subqueryAst } from '../../../common/sql/sql-analysis';
 
 /** Nodes with a `value` that is no literal of the statement. */
 export const NOT_LITERAL = new Set(['null', 'default', 'origin', 'star']);

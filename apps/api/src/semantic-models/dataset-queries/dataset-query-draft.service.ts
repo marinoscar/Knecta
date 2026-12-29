@@ -13,7 +13,7 @@ import type { BaseChatModel } from '@langchain/core/language_models/chat_models'
 import type { Prisma } from '@prisma/client';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import type { ForeignKeyInfo, TableInfo } from '../../connections/drivers/driver.interface';
-import { sqlDialectOf, type SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
+import { sqlDialectOf, type SqlDialect } from '../../common/sql/sql-analysis';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { LlmService, type PhaseModelInfo } from '../../llm/llm.service';
 import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
