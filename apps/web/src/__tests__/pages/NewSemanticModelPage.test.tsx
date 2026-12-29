@@ -8,8 +8,8 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { delay, http } from 'msw';
 import { server } from '../mocks/server';
 import {
-  ALL_PERMISSIONS, DRAFT_ID, LAKE, WAREHOUSE, bar, card, click, closeReview, draftOf, fail, findDatabase, findStep, goToGenerate, ok, openWarehouse,
-  ref, renderRoutes, renderWizard, review, serveCatalog, stepGroup, summary, tableBox, type FakeConnection,
+  ALL_PERMISSIONS, DRAFT_ID, LAKE, SEARCH, WAREHOUSE, click, closeReview, draftOf, fail, findLevelItem, findStep, goToGenerate, ok, openSchema, openWarehouse,
+  ref, renderRoutes, renderWizard, review, selectedCount, serveCatalog, stepGroup, summary, tableBox, type FakeConnection,
 } from '../components/semantic-models/wizard/fixtures';
 
 const mockNavigate = vi.fn();
@@ -108,11 +108,12 @@ describe('starting a run', () => {
     renderWizard({ draft: { name: 'Both' } });
     await openWarehouse();
     fireEvent.click(tableBox('orders'));
-    click('Add from another source');
-    fireEvent.click(card('Lake'));
-    fireEvent.click(await findDatabase('raw'));
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: /Connection to browse/ }));
+    fireEvent.click(await screen.findByRole('option', { name: 'Lake' }));
+    fireEvent.click(await findLevelItem('buckets', 'raw'));
+    await openSchema('Top folder', 'folder');
     fireEvent.click(await screen.findByLabelText('Select orders, Lake, raw / Top folder'));
-    expect(bar()).toHaveTextContent('2 tables from 2 sources');
+    expect(selectedCount()).toBe('2 tables');
     await goToGenerate();
     expect(summary('Connections')).toBe('2');
     await start();
@@ -285,7 +286,9 @@ describe('a run that is tried again (#1340)', () => {
     const log = serveCatalog({ connections });
     renderWizard({ draft: draftOf([ref('orders'), ref('order.items')]) });
     expect(await screen.findByText('Some tables come from a connection Knecta cannot read. Remove them to go on.')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Where are the tables?' })).toBeInTheDocument();
+    // The connection is chosen, so the step does not say that none is
+    expect(screen.getByText('No chosen connection can be listed')).toBeInTheDocument();
+    expect(screen.queryByRole('searchbox', { name: SEARCH })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Next: generate' })).toBeDisabled();
     expect(log.tree).toEqual([]);
     await review();
