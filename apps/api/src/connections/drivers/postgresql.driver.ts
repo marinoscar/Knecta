@@ -971,10 +971,23 @@ export class PostgreSQLSession implements WarehouseSession {
     }
   }
 
-  async isAlive(): Promise<boolean> {
+  isAlive(): Promise<boolean> {
+    return this.answers('SELECT 1');
+  }
+
+  /**
+   * A login that was dropped, also when one of the same name was created since,
+   * is `invalid role OID` (42704) here. Nothing else tells: `SELECT 1` works,
+   * the `information_schema` views are empty and `has_*_privilege` is false.
+   */
+  loginExists(): Promise<boolean> {
+    return this.answers('SELECT session_user');
+  }
+
+  private async answers(statement: string): Promise<boolean> {
     if (this.broken) return false;
     try {
-      await this.client.query('SELECT 1');
+      await this.client.query(statement);
       return true;
     } catch {
       this.broken = true;
