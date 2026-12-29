@@ -17,6 +17,7 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { openSseStream } from '../common/sse/sse-stream';
 import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
+import { countAnswerResponse } from './answer-responses';
 import { CHAT_DELETED, ChatDeletedError } from './chat-deleted';
 import { NoUserMessageError } from './answer-end';
 import { DataAgentService } from './data-agent.service';
@@ -80,6 +81,9 @@ export class AgentStreamController {
   ) {
     // Chat ownership: 404 for a chat of another user, before the stream opens
     const chat = await this.dataAgentService.findChatById(chatId, userId);
+
+    // A stopping process waits until this response is sent (#1405)
+    countAnswerResponse(res.raw);
 
     // Availability guard: a switched-off ontology is refused with a plain
     // 409 ONTOLOGY_NOT_AVAILABLE response, before any SSE header is sent.

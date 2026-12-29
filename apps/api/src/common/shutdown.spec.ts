@@ -77,3 +77,100 @@ describe('beforeExit', () => {
     expect(exit.mock.calls).toEqual([[130]]);
   });
 });
+
+/** #1405: with a drain, the process first waits for what it is doing. */
+describe('drainBeforeExit', () => {
+  let handlers: Record<string, () => void>;
+  let exit: jest.SpyInstance;
+  let shutdown: typeof import('./shutdown');
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.resetModules();
+    handlers = {};
+    shutdown = require('./shutdown');
+    jest.spyOn(process, 'on').mockImplementation(((signal: string, handler: () => void) => {
+      if (handlers[signal]) throw new Error('installed twice');
+      handlers[signal] = handler;
+      return process;
+    }) as any);
+    exit = jest.spyOn(process, 'exit').mockImplementation((() => undefined) as any);
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  function setUp(limitMs: number, pending: () => number) {
+    const atSignal = jest.fn().mockResolvedValue(undefined);
+    const final = jest.fn().mockResolvedValue(undefined);
+    shutdown.beforeExit(final);
+    shutdown.drainBeforeExit({ limitMs, atSignal, pending: async () => pending() });
+    return { atSignal, final };
+  }
+  const at = (ms: number) => jest.advanceTimersByTimeAsync(ms);
+
+  it.each([
+    [undefined, 0],
+    ['', 0],
+    ['0', 0],
+    ['-5', 0],
+    ['2.5', 0],
+    ['abc', 0],
+    ['60', 60_000],
+    [' 360 ', 360_000],
+    ['999999999', 86_400_000],
+  ])('SHUTDOWN_DRAIN_SECONDS=%s is %i ms', (value, ms) => {
+    expect(shutdown.drainLimitMs(value)).toBe(ms);
+  });
+
+  it('gives back at the signal, waits for the answers, then runs the other tasks and exits', async () => {
+    let pending = 1;
+    const { atSignal, final } = setUp(60_000, () => pending);
+    expect([shutdown.isStopping(), shutdown.isDraining()]).toEqual([false, false]);
+    handlers.SIGTERM();
+    expect([shutdown.isStopping(), shutdown.isDraining()]).toEqual([true, true]);
+    await at(20_000);
+    expect(atSignal).toHaveBeenCalledTimes(1);
+    expect(final).not.toHaveBeenCalled();
+    pending = 0;
+    await at(1_000);
+    expect(final).toHaveBeenCalledTimes(1);
+    expect(exit.mock.calls).toEqual([[143]]);
+  });
+
+  it('waits 10 seconds also with nothing to wait for, and with a limit below that', async () => {
+    setUp(2_000, () => 0);
+    handlers.SIGTERM();
+    await at(shutdown.MIN_DRAIN_MS - 1);
+    expect(exit).not.toHaveBeenCalled();
+    await at(1_000);
+    expect(exit).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops waiting at the limit, also when the count never answers', async () => {
+    const atSignal = () => new Promise<void>(() => undefined);
+    const final = jest.fn().mockResolvedValue(undefined);
+    shutdown.beforeExit(final);
+    shutdown.drainBeforeExit({ limitMs: 30_000, atSignal, pending: () => new Promise<number>(() => undefined) });
+    handlers.SIGTERM();
+    await at(29_999);
+    expect(final).not.toHaveBeenCalled();
+    await at(1);
+    expect(final).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledTimes(1);
+  });
+
+  it('a second signal changes nothing', async () => {
+    const { atSignal } = setUp(30_000, () => 1);
+    handlers.SIGTERM();
+    await at(5_000);
+    handlers.SIGTERM();
+    handlers.SIGINT();
+    await at(24_999);
+    expect(exit).not.toHaveBeenCalled();
+    await at(1);
+    expect(atSignal).toHaveBeenCalledTimes(1);
+    expect(exit.mock.calls).toEqual([[143]]);
+  });
+});

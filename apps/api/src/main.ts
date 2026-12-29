@@ -12,8 +12,10 @@ import multipart from '@fastify/multipart';
 import { AppModule } from './app.module';
 import { buildCorsOptions } from './oauth/oauth-cors';
 import { FASTIFY_LOGGER_OPTIONS } from './common/logger/redact-url';
-import { beforeExit } from './common/shutdown';
+import { beforeExit, drainBeforeExit, drainLimitMs } from './common/shutdown';
 import { JobRunner } from './common/jobs/job-runner';
+import { openAnswerResponses } from './data-agent/answer-responses';
+import { LiveAnswersService } from './data-agent/live-answers.service';
 import { legacyPasswordVariableWarning } from './auth/sign-in-methods';
 import { setupApiDocs } from './openapi/setup-api-docs';
 
@@ -69,6 +71,17 @@ async function bootstrap() {
   // Gives back or ends every background job of this process at once (#748, #772, #819)
   const jobs = app.get(JobRunner, { strict: false });
   beforeExit(() => jobs.shutdown());
+  // With SHUTDOWN_DRAIN_SECONDS, the answers being written are finished first (#1405)
+  const drainMs = drainLimitMs();
+  if (drainMs > 0) {
+    const answers = app.get(LiveAnswersService, { strict: false });
+    drainBeforeExit({
+      limitMs: drainMs,
+      atSignal: () => jobs.beginDrain(),
+      pending: async () => openAnswerResponses() + (await answers.countBeingWritten()),
+      log: (message) => logger.log(message),
+    });
+  }
 
   const port = process.env.PORT || 3000;
   await app.listen(port, '0.0.0.0');
