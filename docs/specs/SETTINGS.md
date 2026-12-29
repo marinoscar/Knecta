@@ -272,7 +272,7 @@ Stored shape: `systemSettingsSchema` in `apps/api/src/common/schemas/settings.sc
 | `agentConfigs.dataAgent.<provider>.reasoningLevel` | String (max 50) | unset | Reasoning effort, see below |
 | `agentConfigs.dataAgent.<provider>.phases` | Object | unset | Per-phase overrides, see below |
 
-`<provider>` is the provider type, such as `openai`, `anthropic`, `azure_openai` or `snowflake_cortex`. `agentConfigs.semanticModel.<provider>` takes the same four fields with its own phase names.
+`<provider>` is the provider type, such as `openai`, `anthropic`, `azure_openai` or `snowflake_cortex`; providers of one type share the entry. `agentConfigs.semanticModel.<provider>` takes the same four fields with its own phase names.
 
 ### Default Values
 

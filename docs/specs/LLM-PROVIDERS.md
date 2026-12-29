@@ -25,7 +25,8 @@ The LLM Providers feature replaces the env-var-only approach to LLM configuratio
 
 ### Core Capabilities
 
-- **DB-backed provider records**: Each provider type is stored as a single row in `llm_providers` with AES-256-GCM encrypted credentials.
+- **DB-backed provider records**: Each provider is a row in `llm_providers` with AES-256-GCM encrypted credentials. Several providers may share a type.
+- **Stored models**: `llm_models` holds the models of each provider. They are kept in step with the providers but are not yet used to answer.
 - **Five provider types**: OpenAI, Anthropic, Azure OpenAI, Snowflake Cortex, Databricks.
 - **Env var fallback**: When no DB provider is configured for a given type, `LlmService` falls back to legacy env vars (OpenAI, Anthropic, Azure only).
 - **Default provider**: One provider can be flagged as the system default; switching default is atomic (transaction clears existing default before setting new one).
@@ -43,7 +44,9 @@ The LLM Providers feature replaces the env-var-only approach to LLM configuratio
 
 ### Current Limitations
 
-- One record per provider type (`@@unique([type])`). To reconfigure a provider of the same type, update the existing record.
+- The models in `llm_models` are stored only. Answering still uses the provider's config and `agentConfigs`, and no route reads or writes a model.
+- A request that names a type reaches one provider of it: the default one, else the oldest enabled one. A benchmark arm that gives a `providerId` is run by the provider's type, so it reaches that same one.
+- `GET /api/llm/providers` lists every enabled provider, so two entries can have the same `type`.
 - Snowflake Cortex and Databricks have no env var fallback; they require a DB record to function.
 - `GET /api/llm/providers` lists database providers only; providers configured through env vars are not in it (other callers of `LlmService.getEnabledProviders()` do see them, with the legacy type string `azure`).
 
@@ -60,10 +63,10 @@ The LLM Providers feature replaces the env-var-only approach to LLM configuratio
 │       ▼                                                         │
 │  LlmService.getChatModel(provider?, runtimeConfig?)             │
 │       │                                                         │
-│       ├── Resolve type alias  (e.g., 'azure' → 'azure_openai') │
+│       ├── Resolve the reference (id, type or alias; or default)│
 │       │                                                         │
 │       ├── Layer 1: DB lookup (LlmProviderService)               │
-│       │     LlmProvider.getDecryptedConfig(type)                │
+│       │     LlmProviderService.getDecryptedConfig(ref)          │
 │       │     Hit: decrypt + cache (60s TTL)                      │
 │       │     Miss: fall through to Layer 2                       │
 │       │                                                         │
@@ -85,7 +88,7 @@ The LLM Providers feature replaces the env-var-only approach to LLM configuratio
 │                                                                 │
 │  Layer 1 — llm_providers table                                  │
 │  ┌───────────────────────────────────────────────────────────┐  │
-│  │  type (unique) │ name │ enabled │ isDefault │ encryptedConfig │
+│  │  type │ name (unique) │ enabled │ isDefault │ encryptedConfig │
 │  │  openai        │ ...  │ true    │ false     │ AES-256-GCM...  │
 │  │  anthropic     │ ...  │ true    │ true      │ AES-256-GCM...  │
 │  └───────────────────────────────────────────────────────────┘  │
@@ -105,7 +108,9 @@ The LLM Providers feature replaces the env-var-only approach to LLM configuratio
 
 ### Key Design Decisions
 
-**One record per provider type**: Enforced by `@@unique([type])` in Prisma. Prevents accidental duplicate configurations for the same underlying service. Admins update the existing record to change credentials.
+**A provider is named by its id**: several providers may share a type (two accounts or two addresses), so the type is no longer a name. What names a provider in a request (`ProviderRef`, `provider-ref.ts`) is its id or, as before, a type or its alias (`azure`). `LlmProviderService.resolveProvider` is the only place that turns one into a provider; see [Provider references](#provider-references). Provider names are unique without case.
+
+**One default, held twice**: the provider of the default model is the provider with `isDefault`. Every create, update and delete of a provider settles both in the same transaction; see [Default provider and default model](#default-provider-and-default-model).
 
 **Encryption in service, not controller**: `LlmProviderService` holds the encryption key (`getEncryptionKey()`) and encrypts/decrypts in private methods. The controller never sees plaintext credentials.
 
@@ -124,7 +129,7 @@ The LLM Providers feature replaces the env-var-only approach to LLM configuratio
 ```prisma
 model LlmProvider {
   id              String    @id @default(uuid()) @db.Uuid
-  type            String    @unique @db.VarChar(50)
+  type            String    @db.VarChar(50)
   name            String    @db.VarChar(100)
   enabled         Boolean   @default(true)
   isDefault       Boolean   @default(false) @map("is_default")
@@ -133,15 +138,18 @@ model LlmProvider {
   lastTestResult  Boolean?  @map("last_test_result")
   lastTestMessage String?   @map("last_test_message")
   lastTestChecks  Json?     @map("last_test_checks")
+  modelsUpgradePending Boolean @default(false) @map("models_upgrade_pending")
   createdByUserId String?   @map("created_by_user_id") @db.Uuid
   updatedByUserId String?   @map("updated_by_user_id") @db.Uuid
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz
 
+  models        LlmModel[]
   createdByUser User? @relation("UserLlmProvidersCreated", ...)
   updatedByUser User? @relation("UserLlmProvidersUpdated", ...)
 
   @@index([enabled])
+  @@index([type])
   @@map("llm_providers")
 }
 ```
@@ -151,8 +159,8 @@ model LlmProvider {
 | Field | Type | Description |
 |---|---|---|
 | `id` | UUID | Primary key |
-| `type` | VARCHAR(50) UNIQUE | Provider type identifier (see valid values below) |
-| `name` | VARCHAR(100) | Human-readable display name |
+| `type` | VARCHAR(50) | Provider type identifier (see valid values below); several providers may share it |
+| `name` | VARCHAR(100) | Human-readable display name, unique without case (`llm_providers_name_lower_key`) |
 | `enabled` | BOOLEAN | Whether this provider is available for use |
 | `isDefault` | BOOLEAN | Whether this is the system default provider |
 | `encryptedConfig` | TEXT | AES-256-GCM encrypted JSON config blob |
@@ -160,10 +168,64 @@ model LlmProvider {
 | `lastTestResult` | BOOLEAN | Result of the last test's `connection` check: `true` = passed, `false` = failed, `null` = never tested |
 | `lastTestMessage` | TEXT | Message from the last test (success string or error excerpt, max 500 chars) |
 | `lastTestChecks` | JSONB | The three checks of the last test (see [the test endpoint](#post-apillmprovidersidtest)); `null` = never tested, or last tested before the checks existed |
+| `modelsUpgradePending` | BOOLEAN | Set by the migration on the providers that existed then; cleared when their model is made |
 | `createdByUserId` | UUID | User who created this record (nullable, SetNull on user delete) |
 | `updatedByUserId` | UUID | User who last updated this record |
 | `createdAt` | TIMESTAMPTZ | Record creation timestamp |
 | `updatedAt` | TIMESTAMPTZ | Last update timestamp (auto-updated) |
+
+### LlmModel Model
+
+A model of a provider (`llm_models`). Deleting the provider deletes its models.
+
+| Field | Type | Description |
+|---|---|---|
+| `id` | UUID | Primary key |
+| `providerId` | UUID | The provider (cascade) |
+| `model` | VARCHAR(200) | The exact name at the provider: the deployment for Azure OpenAI, the endpoint for Databricks. Unique per provider |
+| `name` | VARCHAR(80) | Shown to people |
+| `description` | VARCHAR(160) | Optional |
+| `enabled` | BOOLEAN | Default `false` |
+| `isDefault` | BOOLEAN | At most one row (`llm_models_one_default`), and it is enabled (check `llm_models_default_enabled`) |
+| `steps` | JSONB | Optional settings per Data Agent phase: `{ <phase>: { model?, reasoningLevel?, temperature?, lookupModel? } }`; `lookupModel` is for Azure OpenAI only (see [the upgrade](#upgrade-of-existing-providers)) |
+| `lastTestedAt`, `lastTestResult`, `lastTestMessage`, `lastTestChecks` | | The last test, as on the provider |
+| `position` | INTEGER | Order among the models of a provider |
+| `createdByUserId`, `updatedByUserId` | UUID | Nullable, SetNull on user delete |
+| `createdAt`, `updatedAt` | TIMESTAMPTZ | |
+
+A provider gets one model when it is created: the one its config names, else the default model of its type (for Azure OpenAI the `deployment`, for Databricks the `endpoint`). The name is the display name of the type and the model, and `enabled` follows the provider. An update of the provider carries a changed model name and `enabled` over to that model; a name an administrator changed is kept.
+
+### Default provider and default model
+
+After every create, update and delete of a provider the default is chosen in this order (`chooseDefaultProvider`):
+
+1. The enabled provider with `isDefault`.
+2. The oldest enabled provider of the type `LLM_DEFAULT_PROVIDER` names (else `openai`).
+3. When the environment variables can answer for that type: none, and the environment goes on answering.
+4. Else the oldest enabled provider.
+
+The chosen provider gets `isDefault`, and its default model (else its first enabled model) becomes the default model. So a provider can become the default without `isDefault: true` in the request.
+
+### Upgrade of existing providers
+
+The migration `add_llm_models` adds the table, drops the unique index on `type`, makes names unique without case (of equal names the oldest keeps it, the others get " (2)", " (3)") and marks every existing provider `models_upgrade_pending`. The model name is in the encrypted config, which SQL cannot read, so a start-up step of the API (`ModelUpgradeService`) makes the models:
+
+- Each marked provider gets one model, as above, with the provider's last test. Its `steps` are what `agentConfigs.dataAgent.<type>` (provider level and phases) makes of each phase, only where that differs from what applies without them, so each phase keeps its model, effort and temperature.
+- For Azure OpenAI a step never names a `model`, because a configured model name never changed the deployment that was called. It did change the name used for the capability, window and price lookup and for records, so the step holds that name in `lookupModel` and the address keeps the deployment. Each phase so keeps its request exactly.
+- Each provider is upgraded under a table lock, and the marker is cleared in the same transaction. So it happens once, also with two API processes, and a model deleted later does not come back.
+- A provider whose config cannot be read, or names no model, stays marked and is tried again at the next start or when it is saved. The start never fails.
+- A deployment configured by the environment variables only has no provider row and gets no model.
+
+`agentConfigs` is left as it is, `semanticModel` and `dataAgent` alike.
+
+### Provider references
+
+`LlmProviderService.resolveProvider(ref)`:
+
+- **A type** (or alias): the default provider when it is of that type, else the oldest enabled one of that type, else none, and `LlmService` falls back to the environment variables.
+- **An id**: that provider. When it is switched off or deleted, `409 PROVIDER_NOT_AVAILABLE`; it never falls back to another provider or to the environment.
+
+`agentConfigs.<agent>.<type>` is looked up by the type of the resolved provider, so providers of one type share those settings. Traces (`llm_traces.provider`) record the type, never an id.
 
 ### Valid Provider Type Values
 
@@ -319,7 +381,7 @@ Note: This endpoint returns the `LLMProviderInfo` shape (no `config` field). Sen
 
 ### POST /api/llm/providers
 
-Create a new LLM provider. Only one provider per type is allowed.
+Create a new LLM provider, and with it its [model](#llmmodel-model). Several providers may have the same type.
 
 **Permission**: `llm_providers:write`
 
@@ -370,9 +432,9 @@ Create a new LLM provider. Only one provider per type is allowed.
 
 **Error Responses**:
 - `400 Bad Request` — invalid config fields for the selected type
-- `409 Conflict` — a provider of this type already exists
+- `409 Conflict`, `PROVIDER_NAME_TAKEN` — another provider has this name (upper and lower case are the same)
 
-When `isDefault: true`, the service wraps the creation in a transaction that first clears `isDefault` on all existing providers.
+When `isDefault: true`, the same transaction first clears `isDefault` on all other providers. The [default is then settled](#default-provider-and-default-model).
 
 ---
 
@@ -445,12 +507,13 @@ When `isDefault: true`, the update is wrapped in a transaction that clears `isDe
 **Error Responses**:
 - `400 Bad Request` — invalid config
 - `404 Not Found` — provider ID does not exist
+- `409 Conflict`, `PROVIDER_NAME_TAKEN` — another provider has this name
 
 ---
 
 ### DELETE /api/llm/providers/:id
 
-Delete a provider record. There is no cascade effect on other tables. Agents previously configured to use this provider will fall back to the default provider.
+Delete a provider record and its models. When it was the default, [another one is chosen](#default-provider-and-default-model). A request that names a deleted provider by its type reaches the next one of that type, else the environment; by its id it is `409 PROVIDER_NOT_AVAILABLE`.
 
 **Permission**: `llm_providers:delete`
 
@@ -979,14 +1042,13 @@ interface UpdateLlmProviderRequest {
 
 ## Caching
 
-`LlmProviderService` maintains two in-memory caches with a 60-second TTL:
+`LlmProviderService` maintains in-memory caches with a 60-second TTL:
 
-### configCache
+### providerCache and idByType
 
-- **Type**: `Map<string, { config: any; expiry: number }>`
-- **Key**: provider type string (resolved through `TYPE_ALIASES`)
-- **Value**: decrypted config object
-- **Populated by**: `getDecryptedConfig(type)` on cache miss
+- **providerCache**: `Map<providerId, { provider: { id, type, config }, expiry }>`, the decrypted config of an enabled provider
+- **idByType**: `Map<type, { id, expiry }>`, which provider a type stands for
+- **Populated by**: `resolveProvider(ref)` on a cache miss
 - **Used by**: `LlmService.getChatModel()` on every agent invocation
 
 ### providerListCache
@@ -997,7 +1059,7 @@ interface UpdateLlmProviderRequest {
 
 ### Cache Invalidation
 
-`invalidateCache()` clears both caches and is called synchronously at the end of every mutating operation:
+`invalidateCache()` clears all caches and is called synchronously at the end of every mutating operation:
 
 | Operation | Invalidates Cache |
 |---|---|
@@ -1018,7 +1080,12 @@ Cache invalidation is synchronous and in-process. In a multi-instance deployment
 |---|---|
 | `apps/api/src/llm/llm.module.ts` | NestJS module wiring `LlmService`, `LlmProviderService`, `LlmProvidersController` |
 | `apps/api/src/llm/llm.service.ts` | DB-first model creation, env var fallback, provider list |
-| `apps/api/src/llm/llm-provider.service.ts` | CRUD, encryption/decryption, caching, config masking |
+| `apps/api/src/llm/llm-provider.service.ts` | CRUD, encryption/decryption, caching, config masking, `resolveProvider` |
+| `apps/api/src/llm/provider-ref.ts` | `ProviderRef`, `PROVIDER_NOT_AVAILABLE` |
+| `apps/api/src/llm/provider-models.ts` | Keeps `llm_models` and the default in step with provider writes |
+| `apps/api/src/llm/model-upgrade.planner.ts`, `model-upgrade.service.ts` | The model of a provider; the start-up upgrade step |
+| `apps/api/src/llm/phase-request.ts` | What the request of one agent phase carries |
+| `apps/api/src/llm/environment-providers.ts` | The providers the environment variables set up |
 | `apps/api/src/llm/provider-test.ts` | The three checks of the provider test, their limits and the credential redaction |
 | `apps/api/src/llm/llm-providers.controller.ts` | REST endpoints for CRUD + test |
 | `apps/api/src/llm/model-capabilities.ts`, `openai-chat-factory.ts` | OpenAI capability table and client |
@@ -1030,7 +1097,7 @@ Cache invalidation is synchronous and in-process. In a multi-instance deployment
 | `apps/api/src/common/schemas/settings.schema.ts` | `agentProviderConfigSchema`, `agentConfigSchema`, `systemSettingsSchema` |
 | `apps/api/src/common/types/settings.types.ts` | `AgentProviderConfig`, `AgentConfigs`, `SystemSettingsValue` |
 | `apps/api/src/common/utils/encryption.util.ts` | Shared AES-256-GCM `encrypt`/`decrypt` utility |
-| `apps/api/prisma/schema.prisma` | `LlmProvider` model definition |
+| `apps/api/prisma/schema.prisma` | `LlmProvider` and `LlmModel` definitions |
 | `apps/api/prisma/seed.ts` | Seeds `llm_providers:read/write/delete` permissions and role assignments |
 
 ### Frontend Files
@@ -1054,13 +1121,13 @@ Cache invalidation is synchronous and in-process. In a multi-instance deployment
 Unit tests should cover:
 
 - `LlmProviderService`:
-  - `create()`: validates config against per-type schema, enforces one-per-type constraint, encrypts config, handles `isDefault` transaction
+  - `create()`: validates config against per-type schema, refuses a taken name, makes the provider's model, encrypts config, handles `isDefault` transaction
   - `update()`: validates new config against existing type, preserves existing config when `config` is undefined, handles `isDefault` transaction
   - `delete()`: throws `NotFoundException` for unknown IDs
   - `getDecryptedConfig()`: cache hit path, cache miss path, returns `null` for disabled/missing provider
   - `getEnabledProviders()`: cache hit path, returns `LLMProviderInfo` shape with resolved model
   - `maskConfig()`: replaces sensitive fields with `'********'`, passes through non-sensitive fields
-  - `invalidateCache()`: clears both caches after each mutation
+  - `invalidateCache()`: clears the caches after each mutation
   - `testProvider()`: all checks pass; connection fails and the others are skipped; tools refused while `success` stays true; the pass without reasoning; the time limit; no credential returned or stored
 
 - `pricing.ts` (`pricing.spec.ts`): known and unknown models, wildcard and exact precedence, overrides, cached tokens, long-context tier, effective-date selection, mixed known and unknown calls in `costOfAnswer`, override schema
@@ -1080,7 +1147,7 @@ Unit tests should cover:
 Integration tests (against test DB) should cover:
 
 - Full CRUD lifecycle: create → list → get by ID → update → delete
-- Conflict error when creating a second provider of the same type
+- A second provider of the same type is stored; a taken name is a conflict
 - `isDefault` exclusivity: setting a new default clears the previous default atomically
 - Test endpoint: records `lastTestResult`, `lastTestMessage` and `lastTestChecks` on the provider row; the list returns them only with `llm_providers:write`
 - Permission enforcement: contributor and viewer cannot POST/PATCH/DELETE; all roles can GET list
@@ -1114,7 +1181,7 @@ Component tests (Vitest + React Testing Library + MSW) should cover:
 ### Manual Testing Scenarios
 
 1. Create an OpenAI provider, verify the API key is masked in the list and detail responses.
-2. Attempt to create a second OpenAI provider — expect HTTP 409.
+2. Create a second OpenAI provider with the same name — expect HTTP 409; with another name it is stored.
 3. Set a provider as default, then set a different provider as default — verify only one `isDefault = true` remains.
 4. Test a provider with an invalid API key — verify `lastTestResult = false` and an error message is stored.
 5. Delete a provider — verify agents fall back to the default or env var provider.

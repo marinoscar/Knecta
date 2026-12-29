@@ -2321,7 +2321,7 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 #### POST /llm/providers
 
-**Requires:** `llm_providers:write` permission (Admin) - Create a new LLM provider configuration. There is at most one provider of each `type`.
+**Requires:** `llm_providers:write` permission (Admin) - Create a new LLM provider configuration. Several providers may have the same `type`; their names are unique (upper and lower case are the same). The provider also gets one stored model (`docs/specs/LLM-PROVIDERS.md`), which no route returns or uses yet.
 
 **Request Body (OpenAI):**
 ```json
@@ -2422,7 +2422,7 @@ The LLM providers API allows administrators to configure and manage AI model pro
 **Error Cases:**
 - 400 Bad Request - Invalid config for the selected provider type (`details.fields`, such as `config.apiKey`)
 - 403 Forbidden - Insufficient permissions
-- 409 Conflict - A provider of this `type` already exists
+- 409 Conflict `PROVIDER_NAME_TAKEN` - Another provider has this name
 
 ---
 
@@ -2490,11 +2490,12 @@ The LLM providers API allows administrators to configure and manage AI model pro
 }
 ```
 
-**Response:** `200 OK` — Returns the updated provider object (credentials masked).
+**Response:** `200 OK` — Returns the updated provider object (credentials masked). After a create, update or delete the server settles the default, so `isDefault` can differ from what was sent (`docs/specs/LLM-PROVIDERS.md`, "Default provider and default model").
 
 **Error Cases:**
 - 400 Bad Request - Invalid update payload
 - 404 Not Found - Provider not found
+- 409 Conflict `PROVIDER_NAME_TAKEN` - Another provider has this name
 - 403 Forbidden - Insufficient permissions
 
 ---
@@ -2514,7 +2515,7 @@ The LLM providers API allows administrators to configure and manage AI model pro
 - 404 Not Found - Provider not found
 - 403 Forbidden - Insufficient permissions
 
-**Note:** Deleting the default provider does not affect active chat sessions that already selected it; new sessions will fall back to the next available provider or environment variable defaults.
+**Note:** The provider's stored models are deleted with it. When it was the default, another enabled provider is chosen, or the environment variables answer. A request that names a provider by its type reaches the default provider of that type, else the oldest enabled one, else the environment; one that names a switched-off or deleted provider by its id fails with `PROVIDER_NOT_AVAILABLE` (409).
 
 ---
 
@@ -6986,6 +6987,8 @@ The common codes; routes with their own codes list them in their sections.
 | `DOMAIN_EXISTS` | 409 | `POST domains` with the name of a domain; `details.domain` |
 | `DOMAIN_DESCRIPTION_TOO_LONG` | 422 | A domain description is over 1,000 characters |
 | `DOMAIN_UNCHANGED` | 400 | `domains/rename` with the same name twice |
+| `PROVIDER_NAME_TAKEN` | 409 | Another LLM provider has this name (create, update) |
+| `PROVIDER_NOT_AVAILABLE` | 409 | The LLM provider named by its id is switched off or was deleted |
 | `LLM_NOT_CONFIGURED` | 409 | `domains/suggest` needs a model call and no LLM provider is configured |
 | `RATE_LIMITED` | 429 | More than 10 domain suggestions, 20 dataset query tests (`from-query`, and a replace that changes a dataset's query, count as tests) or 20 dataset query drafts a minute by one user; `details.retryAfterSeconds` |
 | `DOCTOR_DISABLED` | 403 | `ontologyDoctor.enabled` is off in the system settings |
