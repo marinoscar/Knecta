@@ -6,9 +6,11 @@
 **Research commissioned and scoped by:** Oscar Marin, Knecta project  
 **Research, analysis and authorship:** OpenAI GPT-6.2 Sol (ChatGPT)  
 **Date:** December 29, 2026  
-**Version:** 1.1 · Research and architectural assessment
+**Version:** 1.2 · Research and architectural assessment, with corrections and addendum
 
 *Attribution: Oscar Marin initiated the research, provided the scope, and directed the comparative questions. GPT-6.2 Sol conducted the source review, synthesized the findings, and authored this white paper.*
+
+*Version 1.2 keeps sections 1 to 18 as published in version 1.1 and adds section 19, written by a different reviewer (Claude Code, Anthropic) at Oscar Marin's request. Where section 19 and an earlier section disagree, section 19 is the later finding.*
 
 > **Central thesis:** Knecta should preserve its existing Data Agent and deterministic semantic verification capabilities, while evolving its Semantic Model Generation Agent and Business Ontology Builder into a unified, evidence-grounded semantic intelligence capability.
 
@@ -36,6 +38,8 @@ Five complementary directions emerge:
 
 No head-to-head benchmark was executed for this paper. All maturity labels, opportunity rankings, implementation priorities, and roadmap sequencing are architectural judgments to be validated through controlled experiments.
 
+> **Version 1.2 note:** a later review of the cited sources and of Knecta's generation code corrects several statements in sections 3 to 9 and revises the priority order. See [section 19](#19-corrections-and-addendum-version-12).
+
 ---
 
 ## Contents
@@ -58,6 +62,7 @@ No head-to-head benchmark was executed for this paper. All maturity labels, oppo
 16. [Risks, decisions and limitations](#16-risks-decisions-and-limitations)
 17. [Conclusion](#17-conclusion)
 18. [References](#18-references)
+19. [Corrections and addendum (version 1.2)](#19-corrections-and-addendum-version-12)
 
 ---
 
@@ -980,6 +985,137 @@ References are organized by project. The links lead to primary papers, public re
 [B2]: https://arxiv.org/abs/2505.11031
 [B3]: https://arxiv.org/abs/2606.03363
 [B4]: https://oeg-upm.github.io/cq4oe-benchmark/
+
+---
+
+## 19. Corrections and addendum (version 1.2)
+
+This section was written by Claude Code (Anthropic) at Oscar Marin's request. Sections 1 to 18 are unchanged. Where this section and an earlier section disagree, this section is the later finding.
+
+### 19.1 Scope and method of this review
+
+The review is dated 2026-12-29. It had three parts:
+
+1. The NVIDIA Auto Ontology [N1], QwenPaw-Data [Q2] and EvoOntology [E2] repositories were cloned and read. So were the QwenPaw-Data technical report shipped in its repository and the EvoOntology paper [E1].
+2. A web search looked for independent evidence.
+3. Knecta's generation code was read at main revision [`958b45d`][X1].
+
+This was a static review. Nothing was run against a warehouse and no model was called.
+
+### 19.2 Corrections: reference systems
+
+| Section | v1.1 statement | Finding |
+|---|---|---|
+| §5 NVIDIA Auto Ontology | Mines query history; "the most valuable feature is historical SQL mining" | The repository HEAD equalled the cited commit `08f8d8f`. Apache-2.0. A product-grade stack, not a prototype. Query history is read for the last 24 hours, at most 10,000 rows, on Snowflake and BigQuery (Fabric opt-in). On PostgreSQL it reads `pg_stat_activity`, which is running sessions, not history [N1]. |
+| §5 | SQL-derived attributes reflect common usage | The usage score in `auto_ontology/semantic/sql_attribute_suggester.py` returns 0, with a comment calling it a known bug. The architecture document says the expressions are "the first 10 found, not the most used". The model judges the first 10 expressions per term [N4], [N2]. |
+| §5 | Verifies candidate matches and uniqueness | SQL attributes (its metrics) are parsed against the catalog and never executed (`server/sql_utils.py`: "The SQL is never executed."). Inferred foreign keys are checked for a matching row and a duplicate-free target. Sampled uniqueness (at least 95% distinct in up to 1,000 rows) only nominates [N1]. |
+| §5 | Optionally augments models with notes and classified sensitive fields | Literals in query text are kept; no redaction was found. Certifying an element does not change retrieval, per its own documentation. The repository has no evaluation numbers or ablations. Leaderboard badges in the README were not checked [N1]. |
+| §5.2 | Historical SQL mining is the most valuable feature | It holds as an idea. It is not a description of a mature implementation. |
+| §6 QwenPaw-Data | Business concept and data links, reviewed learning | Apache-2.0. A real monorepo product. It has the strongest query-log parsers of the three (`packages/qwenpaw-data-context/src/profiling/algo/parser/`): joins, query templates with literals replaced, dimension usage and metric expressions. They are deterministic, with frequency thresholds (a template needs at least 10 occurrences). Review is staged and human, row by row. Approved definitions are never overwritten implicitly. A metric binding is per dataset and time window, with additivity [Q2]. |
+| §6 | Parses SQL workloads; separates proposed, verified and approved knowledge | No dry run or data check of a mined join or metric was found. In the open-source code, log reading works against one warehouse's log table or supplied SQL files. The report's results (its Table 2) are end to end, with no ablation of the construction step. Its §6.6 says component attribution needs controlled comparisons that were not yet run [Q2]. The arXiv full text was not read; the repository's copy of the technical report was. |
+| §8 EvoOntology | Workload-based construction; verified, evaluation-gated changes | MIT. A research prototype, about 4.8k lines of Python plus agent plugins. Its "workload" is natural-language questions, not SQL query history; the repository has no SQL log parsing. "Verified" means a model-issued probe query that passes declared checks, not a uniqueness or containment proof. Only SQLite has built-in read-only replay. No per-element human review state was found [E2]. |
+| §8.3 | Reports improvements across benchmarks and model backbones | Four-backbone means, self-reported on small academic benchmarks (baseline, initial, evolved): DDR-Bench 69.5, 81.8, 89.5; BIRD EX with oracle knowledge 63.6, 68.7, 72.4; InsightBench 53.2, 54.0, 54.2. Ablations: masking mappings −13.4, evidence −8.7, constraints −3.5, relations −2.1; removing the evaluation gate −11.2. The same semantic layer injected whole into the prompt did worse than the baseline on one benchmark (−11.9 for one model). The ontology is tuned to the question distribution it is tested on [E1]. |
+| §9.1 RIGOR | Ontology construction from relational databases with retrieval | It uses schema and documentation only, no data values. It was evaluated on 3 small databases (11 to 31 tables) plus one 9-table benchmark: class F1 0.73, relation F1 0.67, attribute F1 0.52 [R1]. |
+| §9.4 AutoSchemaKG | Extracts concepts, relations and events | It induces schemas from text corpora, not relational databases. It is weak support for a claim about semantic models [AS1]. |
+
+Across the three main systems: none executes a proposed metric against the warehouse, and none publishes an ablation that isolates query history, documents or profiling.
+
+### 19.3 Corrections: Knecta assessment
+
+Paths are relative to `apps/api/src/semantic-models/agent/` unless given in full.
+
+| Section | v1.1 statement | Finding | Where |
+|---|---|---|---|
+| §3.2 Primary key proof | Candidate undeclared keys can be checked for uniqueness | Inferred keys are single-column, go to `unique_keys`, and never become `primary_key`. `primary_key` comes only from the catalog. The name heuristic needs a single-column catalog-declared primary key on the target. The exception is a `_code` or `_key` column whose target table has a column named `code` or `key`. An inferred key does not by itself make a target. Without declared keys, discovery rests mostly on one model call that sees dataset and column names (with any code-built candidates and the user's context), not types, descriptions or values. | `describe/describe-output.ts`; `utils/naming-heuristics.ts` (`determineTargetColumn`); `nodes/generate-relationships.ts` |
+| §3.2 Deterministic profiling | "Sampled distributions" | The sample is the first rows (`SELECT * … LIMIT 1000` by default), not a random sample. Whether a candidate key is unique is counted over the whole table. | `apps/api/src/discovery/table-profile-sql.ts`; `profile/table-profile.ts` |
+| §3.2, §14.1 Benchmarking | "A ready starting point for evaluation" | The only recorded generation baseline uses hand-written stub answers on a fixture of about 12 tables. The [quality notes](./semantic-model-quality.md) state that a recording from a real model was not run, and that the figures say nothing about how a real model performs. | `docs/research/semantic-model-quality.md`; `apps/api/test/benchmark/` |
+| Figure 2 | "Inconclusive → retain for human review" | An inconclusive relationship is already in the model as `needs_review`. Within one connection, no filter on check or review status was found in `apps/api/src/ontologies/grounding`, `ontologies/build`, `ontologies/join-paths` or `data-agent/agent`. Between two connections there is a filter: the link is used only if its check passed or a person accepted it. This was a search, not an end-to-end trace. | `relationships/relationship-outcome.ts` (`inModel` is true unless the proof failed); `apps/api/src/ontologies/sources/answer-sources.ts` |
+| Figure 2 | "Review and publish → seeding" | There is no publish gate. The business seed runs at ontology creation. | `apps/api/src/ontologies/ontologies.service.ts` |
+| §3.4 Metrics | Constrained aggregate with validation | A metric is one SQL aggregate expression (ratios, `CASE` filters, cross-dataset along relationships). Where the dry run can run, it proves the metric executes and returns a non-null row. The metric prompt sees labels, types and short dataset descriptions, but no sample values, so a filter literal is a guess. A `COUNT` over a wrong literal returns 0 and passes. No fan-out check exists. Grain, additivity, time grain, units and currency are not structure. The cap (15 by default) is first come in model order. | `metrics/metric-checks.ts`; `prompts/propose-metrics-prompt.ts`; `nodes/propose-metrics.ts` |
+| §3.4 Business context | "Can consume supplied business context" | The context is placed whole at the top of every prompt. The only structured use is context links and exclusions in the cross-source step. Not credited in v1.1: column comments from the catalog are read. Table comments are not returned for Snowflake and data lake connections. | `prompts/`; `nodes/cross-source-relationships.ts`; `apps/api/src/connections/drivers/` |
+
+**Not in v1.1:**
+
+- Field semantics (code meanings, soft delete, effective dating, snapshot or event) exist only as free text.
+- Sample values are at most 5 by default, and only for text columns with 50 or fewer distinct values. Integer status codes therefore get none (`profile/table-profile.ts`).
+- Describe is one call per table (more for a wide table) and reads no other table's evidence (`prompts/describe-dataset-prompt.ts`).
+- The review list is ordered by kind and key, not by risk or use (`apps/api/src/semantic-models/elements/semantic-model-elements.service.ts`).
+- Nothing feeds Data Agent usage, data gaps or feedback back into the model.
+- The business seed makes one concept per dataset, so the same entity in two sources becomes two concepts (`apps/api/src/ontologies/business/business-seed.ts`). This confirms §3.3.
+- Only PostgreSQL, Snowflake, S3 and Azure Blob connections have schema discovery, so only these can be used to generate a semantic model (`apps/api/src/connections/drivers/index.ts`).
+
+Knecta's verification remains ahead of all three reference systems (proved joins with decoys, executed metrics, per-element review state). The corrections are about discovery and meaning, not about the proofs.
+
+### 19.4 Independent evidence on what improves answers
+
+| Finding | Evidence | Source |
+|---|---|---|
+| Table and column descriptions and table grouping matter most; example queries come second; generic jargon notes did not help | A LinkedIn production system, 133 expert questions (self-reported). 48% correct or close. Without table clusters 9%, without table and column attributes 11%, without example queries 24%, without query-log signals 42%, without domain notes 49% | [X2] |
+| Real warehouses defeat raw-schema approaches | BEAVER: 0.0% for a frontier model, 4.2% with gold tables and column mappings. Errors: wrong column mapping 59%, missing implicit assumptions 50%, wrong value mapping 23% | [X3] |
+| A knowledge-graph layer helps | Accuracy rose from 16.7% to 54.2% on one insurance schema (authors from a vendor) | [X4] |
+| Generated column descriptions are often good, with errors | Best model: 75% rated perfect, 3.9% incorrect. Other models: up to 22% incorrect. Hardest are domain-dependent and ambiguous columns | [X5] |
+| Models find foreign keys well only when names carry meaning | F1 0.93 to 1.00 on five databases; 0.28 to 0.67 when names are anonymised | [X6] |
+| Join inference breaks on messy schemas | 96% precision and 71% recall on BIRD; 54% and 8% on BEAVER; 100% and 19% on TPC-DS. Primary-key accuracy 29% on TPC-DS. Composite keys not detected | [X7] |
+| Cross-source schema matching is uneven | F1 0.36 to 0.80 by dataset | [X8] |
+| Fan-out is a common agent error | 18.4% of agent runs on BIRD, about 13% with grain-aware functional dependencies (single-author preprint, abstract only) | [X9] |
+| Enterprise documents are still hard | Best system: 15.9% on EntSQL's long-document English set | [B3] |
+| People stay in the loop | Every production system found keeps people for table descriptions, metric definitions and verified example queries. No source quantified the effort (hours, or share of elements edited). This is an evidence gap | This review |
+
+The dbt, Snowflake and Databricks documentation could not be opened in this review, so no claim about them is added.
+
+### 19.5 Query history by connection type
+
+Query history is an evidence source Knecta does not read. It is not available everywhere.
+
+**The table below comes from knowledge of the engines' documentation. It was not tested in this review.**
+
+| Connection | Source | Limits |
+|---|---|---|
+| Snowflake | Account usage query history, up to a year | Needs a grant on the shared `SNOWFLAKE` database. The per-database view covers 7 days |
+| Databricks | Query history system table or API | Needs Unity Catalog with system tables enabled. Covers SQL warehouses, not every cluster workload |
+| SQL Server | Query Store | On by default only in recent versions and Azure SQL; otherwise an administrator enables it per database |
+| PostgreSQL | `pg_stat_statements` | An extension that must be installed. Normalised text with counts, no timestamps |
+| MySQL | Performance schema statement digests | Normalised and truncated text, cleared on restart |
+| S3 | None | The history lives in whichever engine reads the files |
+| Azure Blob | None | The same |
+
+Today Knecta generates semantic models from only four of these types (see §19.3): Databricks, SQL Server and MySQL would need schema discovery first.
+
+The read-only login Knecta uses will usually need an extra grant. Query text can hold sensitive literals. On PostgreSQL, MySQL and SQL Server the history is often application traffic, not analysis.
+
+Two other sources work on more connection types: view definitions (readable from the catalog on the five database types) and SQL files a person uploads (every type).
+
+### 19.6 Revised priority order
+
+This replaces the ordering of §4.3 and §15.1 as a recommendation. It is still an architectural judgement, not a measured result.
+
+1. **Measure.** Record one real-model generation run on the fixture and on the Adventure Works example. Add a messy fixture: no declared keys, role-playing joins, an effective-dated dimension, integer status codes, archive copies.
+2. **Fix the pipeline in code.** Proven unique keys as join targets, plus value-overlap candidates. Random sampling. Real values in the metric step, and a check that a filter literal exists. A fan-out check in the metric dry run. Keep an inconclusive relationship out of answers until a person accepts it. Order review by risk and use.
+3. **Add evidence that needs no new privilege.** View definitions and uploaded SQL, attached to specific elements with a link to the source.
+4. **Read live query history on Snowflake and Databricks first.** Use parsers of the QwenPaw-Data kind (joins, templates, dimension usage, metric expressions). Knecta still proves or dry-runs every mined candidate. Databricks needs schema discovery first.
+5. **Add metric grain, additivity and a primary time field,** before a full typed contract.
+6. **Feed data gaps, usage and feedback back** as suggested model changes for a person to accept.
+
+Defer until steps 1 to 3 are measured: the evidence catalog as a platform, canonical concept induction across sources, the evolution loop and industry ontology alignment. No reviewed source shows that these pay off before the earlier steps. EvoOntology's own ablation puts grounded mappings and evidence ahead of relations [E1].
+
+### 19.7 Limits of this review
+
+- The reading was static: no generation run, no warehouse, no model call.
+- Not read: `apache/ossie-converters`, the NVIDIA evaluation repository, leaderboards and the QwenPaw-Data arXiv full text.
+- Some independent sources were read as abstracts only: the fan-out preprint [X9], AgentOnto [A1] and OGDA [O1].
+- GitHub star and commit counts are omitted because they are unstable.
+- The query-history table was not tested.
+- The finding that inconclusive relationships within one connection reach answers is a search result, not a trace.
+
+[X1]: https://github.com/marinoscar/Knecta/tree/958b45d
+[X2]: https://arxiv.org/abs/2507.14372
+[X3]: https://arxiv.org/abs/2409.02038
+[X4]: https://arxiv.org/abs/2311.07509
+[X5]: https://arxiv.org/abs/2408.04691
+[X6]: https://arxiv.org/abs/2603.07278
+[X7]: https://arxiv.org/abs/2603.04176
+[X8]: https://arxiv.org/abs/2407.11852
+[X9]: https://arxiv.org/abs/2611.29009
 
 ---
 
