@@ -1,4 +1,5 @@
 import { knectaValue } from '../agent/osi/knecta-extensions';
+import { statedSourceKeys } from '../sources/dataset-source';
 import { DocElement, ElementKind, elementId, extractElements, stableJson } from './element-document';
 
 /**
@@ -15,7 +16,9 @@ import { DocElement, ElementKind, elementId, extractElements, stableJson } from 
  *   identity (source, expression or columns; see `DocElement.signature`); the
  *   row keeps its id, state and evidence and only its key changes (`rename`).
  *   Without a previous document no rename can be told apart from a delete and
- *   an add.
+ *   an add. Datasets with the same query over other sources are two datasets,
+ *   and so are the elements on them (#1325): the state of one says nothing
+ *   about the other.
  * - A rename the caller knows about (`renames`, #620) needs no such pairing:
  *   the row is kept even when the source, expression or join changed in the
  *   same write, and it is marked as a change under the same key would be. An
@@ -58,6 +61,16 @@ function joinOf(e: DocElement): string {
 
 /** The formula of a metric in every dialect. */
 const formulaOf = (e: DocElement): string => stableJson(e.fragment.expression ?? null);
+
+/** The sources that the query datasets of a document name, by dataset. */
+function querySourcesOf(elements: readonly DocElement[]): Map<string, string> {
+  return new Map(elements.flatMap((e) => {
+    const keys = e.kind === 'dataset' ? statedSourceKeys(e.fragment) : [];
+    return keys.length > 0 ? [[e.key, [...keys].sort().join('\u0000')] as const] : [];
+  }));
+}
+
+const datasetsOfElement = (e: DocElement): unknown[] => (e.kind === 'relationship' ? [e.fragment.from, e.fragment.to] : [e.dataset]);
 
 /** #620: this row's element has a new key in the next document. */
 export interface RenameHint {
@@ -122,20 +135,32 @@ export function planReconcile({ previous, next, rows, markEdits = false, renames
     const addedBySig = bySig(added);
     const goneEls = gone.map((r) => prevById.get(elementId(r.kind, r.key))).filter((e): e is DocElement => !!e);
     const goneBySig = bySig(goneEls);
+    const [sourcesBefore, sourcesNow] = [querySourcesOf(prevEls), querySourcesOf(nextEls)];
+    /** Not when both name the sources of their query and those differ. */
+    const maySame = (old: DocElement, now: DocElement) => {
+      const datasets = datasetsOfElement(now);
+      return datasetsOfElement(old).every((name, i) => {
+        const [before, after] = [sourcesBefore.get(name as string), sourcesNow.get(datasets[i] as string)];
+        return !before || !after || before === after;
+      });
+    };
     // Datasets first, so that a field under a renamed dataset pairs by the same source.
     const order: ElementKind[] = ['dataset', 'field', 'relationship', 'metric'];
     for (const kind of order) {
       for (const [sig, olds] of goneBySig) {
         if (!sig.startsWith(`${kind}|`)) continue;
-        const news = addedBySig.get(sig) ?? [];
-        if (olds.length !== 1 || news.length !== 1) continue;
-        const row = rowById.get(elementId(olds[0].kind, olds[0].key))!;
-        plan.rename.push({ id: row.id, from: olds[0].key, to: news[0].key });
-        renamedRows.add(row.id);
-        renamedTo.add(elementId(news[0].kind, news[0].key));
-        if (markEdits) plan.edited.push(row.id);
-        // A rename pairs on the formula in lower case: a literal can still differ
-        if (markEdits && kind === 'metric' && formulaOf(olds[0]) !== formulaOf(news[0])) plan.formulaEdited.push(row.id);
+        const candidates = addedBySig.get(sig) ?? [];
+        for (const old of olds) {
+          const news = candidates.filter((e) => maySame(old, e));
+          if (news.length !== 1 || olds.filter((o) => maySame(o, news[0])).length !== 1) continue;
+          const row = rowById.get(elementId(old.kind, old.key))!;
+          plan.rename.push({ id: row.id, from: old.key, to: news[0].key });
+          renamedRows.add(row.id);
+          renamedTo.add(elementId(news[0].kind, news[0].key));
+          if (markEdits) plan.edited.push(row.id);
+          // A rename pairs on the formula in lower case: a literal can still differ
+          if (markEdits && kind === 'metric' && formulaOf(old) !== formulaOf(news[0])) plan.formulaEdited.push(row.id);
+        }
       }
     }
   }

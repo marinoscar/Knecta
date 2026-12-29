@@ -2,6 +2,7 @@ import { extractElements, referencesTo, removeElement, insertElement, summarizeF
 import { checkOssieDocument } from '../../agent/osi/ossie-document';
 import { planReconcile, ReconcileRow } from '../reconcile-elements';
 import { field, expr, shopModel } from './fixtures';
+import { setQuerySources } from '../../sources/dataset-source';
 
 /** Rows exactly matching a document, with ids `id:<kind>:<key>`. */
 function rowsFor(doc: unknown, overrides: Partial<ReconcileRow>[] = []): ReconcileRow[] {
@@ -298,5 +299,37 @@ describe('planReconcile with rename hints (#620)', () => {
     expect(plan.remove).toEqual(['old']);
     expect(plan.reinstate).toEqual([]);
     expect(plan.rename).toEqual([{ id, from: 'total_revenue', to: 'gone' }]);
+  });
+});
+
+describe('datasets with the same query over other sources (#1325)', () => {
+  const dataset = (name: string, keys: string[] | null) => {
+    const d: any = { name, source: 'SELECT c.id FROM public.customers c', primary_key: ['id'], fields: [field('id')] };
+    if (keys) setQuerySources(d, keys);
+    return d;
+  };
+  const doc = (...datasets: any[]): any => ({
+    version: '0.1.1',
+    semantic_model: [{ name: 'm', datasets: [{ name: 'orders', source: 'db.public.orders', fields: [field('customer_id')] }, ...datasets], relationships: datasets.map((d) => ({ name: `to_${d.name}`, from: 'orders', to: d.name, from_columns: ['customer_id'], to_columns: ['id'] })) }],
+  });
+  const renamesOf = (previous: any, next: any) =>
+    planReconcile({ previous, next, rows: rowsFor(previous) })
+      .rename.map((r) => `${r.from}>${r.to}`)
+      .sort();
+
+  it('one that takes the place of the other gets rows of its own, and so do its field and relationship', () => {
+    const plan = planReconcile({ previous: doc(dataset('own', ['shop'])), next: doc(dataset('other', ['crm'])), rows: rowsFor(doc(dataset('own', ['shop']))) });
+    expect(plan.rename).toEqual([]);
+    expect([...plan.remove].sort()).toEqual(['id:dataset:own', 'id:field:own.id', 'id:relationship:to_own']);
+    expect(plan.create.map((c) => c.key).sort()).toEqual(['other', 'other.id', 'to_other']);
+  });
+
+  it('a rename keeps its row: beside the other one, both at once, and when the source was not named before', () => {
+    const renamed = ['own.id>mine.id', 'own>mine', 'to_own>to_mine'];
+    expect(renamesOf(doc(dataset('own', ['shop'])), doc(dataset('mine', ['shop']), dataset('other', ['crm'])))).toEqual(renamed);
+    expect(renamesOf(doc(dataset('own', null)), doc(dataset('mine', ['shop'])))).toEqual(renamed);
+    expect(renamesOf(doc(dataset('own', ['shop']), dataset('other', ['crm'])), doc(dataset('theirs', ['crm']), dataset('mine', ['shop'])))).toEqual(
+      ['other.id>theirs.id', 'other>theirs', 'to_other>to_theirs', ...renamed].sort(),
+    );
   });
 });

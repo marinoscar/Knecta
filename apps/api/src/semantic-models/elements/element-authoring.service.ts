@@ -38,10 +38,10 @@ import { syncElements } from './element-sync';
 import type { PreparedWrite, PrepareWrite } from './prepared-write';
 import { recheckedElement } from './recheck-response';
 import { SemanticModelElementsService, requireModelVersion, throwStaleModelVersion } from './semantic-model-elements.service';
-import { addModelSources } from '../sources/source-rows';
+import { addModelSources, requireSources } from '../sources/source-rows';
 import { RunSource, formulaEngineOfDataset, keyRejectedDatasets } from '../sources/run-sources';
 import { SemanticModelSourcesService } from '../sources/semantic-model-sources.service';
-import { takeSourceChoiceOfQuery, ChosenSource, SourceChoiceService, assertKnownSource, placeDataset } from '../sources/source-choice';
+import { takeSourceChoiceOfQuery, ChosenSource, SourceChoice, SourceChoiceService, assertKnownSource, placeDataset } from '../sources/source-choice';
 import { assertModelNotDeleting } from '../deletion/model-deletion-guard';
 
 type Obj = Record<string, any>;
@@ -72,6 +72,12 @@ export interface ReplacedElement {
   modelVersion: number;
   element: AuthoredElement;
   dependents: ReplaceDependent[];
+}
+
+/** #1325: the sources of a model and the one a new query reads. */
+interface QueryPlace {
+  modelSources: RunSource[];
+  choice: ChosenSource;
 }
 
 /** The row of an element nobody has looked at: what a create leaves, also over a rejected element with the same key. */
@@ -135,6 +141,11 @@ export class ElementAuthoringService {
    * a result the client holds is never taken. Then the dataset is made of the
    * result's columns and checked (fields, primary key), and stored with the
    * outcome of that check: a key that is not unique does not stop the create.
+   *
+   * #1325: the query may read a connection the model does not have yet
+   * (`datasetSource`). It is resolved once, here: the test, the check and the
+   * write use the same source, key and database, and the source is stored with
+   * the dataset in one write.
    */
   async createFromQuery(
     semanticModelId: string,
@@ -147,11 +158,17 @@ export class ElementAuthoringService {
     const document = await this.currentDocument(semanticModelId, version);
     const primaryKey = [...new Set(body.primaryKey ?? [])];
     if (primaryKey.length === 0) throw primaryKeyRequired();
+    const place = body.datasetSource ? await this.placeOfQuery(semanticModelId, document, body.datasetSource) : undefined;
+    const choice = place?.choice ?? null;
     const draft: Obj = { name: body.name, source: body.sql };
-    setQuerySources(draft, body.sourceKeys ?? []);
-    assertNoConflict(document, { kind: 'dataset', fragment: draft });
+    setQuerySources(draft, choice ? [choice.source.key] : (body.sourceKeys ?? []));
+    // Judged where the query would go: the same text on another connection is another dataset
+    const at = choice
+      ? placeDataset(document, draft, place!.modelSources, choice)
+      : { document, fragment: draft, sources: await this.sources.sourcesOf(semanticModelId) };
+    assertNoConflict(at.document, { kind: 'dataset', fragment: at.fragment, sources: at.sources });
 
-    const tested = await queryChecks.test(semanticModelId, { sql: body.sql, ...(body.sourceKeys ? { sourceKeys: body.sourceKeys } : {}) }, userId);
+    const tested = await queryChecks.test(semanticModelId, { sql: body.sql, ...(body.sourceKeys && !choice ? { sourceKeys: body.sourceKeys } : {}) }, userId, choice);
     if (tested.status !== 'passed') throw testRefused(tested);
     const keyColumns = primaryKey.map((name) => resultColumn(tested.columns, name)?.name);
     const unknown = primaryKey.filter((_, i) => keyColumns[i] === undefined);
@@ -163,15 +180,16 @@ export class ElementAuthoringService {
       columns: tested.columns,
       primaryKey: keyColumns as string[],
       // The source the test ran on, or every source a query over several names (#676)
-      sourceKeys:
-        new Set(body.sourceKeys ?? []).size > 1
+      sourceKeys: choice
+        ? [choice.source.key]
+        : new Set(body.sourceKeys ?? []).size > 1
           ? [...new Set(body.sourceKeys)]
           : [tested.reads[0]?.sourceKey ?? (await queryChecks.rules(semanticModelId, draft)).sourceKeys[0]],
     }) as unknown as Obj;
     // A key that is not unique, or could not be proven in time, does not stop the create: the row says so
-    const check = await queryChecks.check(semanticModelId, fragment);
+    const check = await queryChecks.check(semanticModelId, fragment, choice);
 
-    const created = (await this.createElement(semanticModelId, { kind: 'dataset', fragment }, version, userId, check)) as CreatedElement;
+    const created = (await this.createElement(semanticModelId, { kind: 'dataset', fragment }, version, userId, check, undefined, place)) as CreatedElement;
     return {
       ...created,
       fragment: created.element.fragment,
@@ -188,6 +206,16 @@ export class ElementAuthoringService {
     };
   }
 
+  /** Where a query goes: the sources of the model, and the chosen one among them. Nothing connects. */
+  private async placeOfQuery(semanticModelId: string, document: Obj, datasetSource: SourceChoice): Promise<QueryPlace> {
+    await this.queries().assertEnabled();
+    const modelSources = await this.sources.sourcesOf(semanticModelId);
+    const choice = await this.sourceChoice.choose(modelSources, datasetSource);
+    // The datasets of a model that lost its source would all be read in the new one
+    if (modelSources.length === 0 && extractElements(document).some((e) => e.kind === 'dataset')) requireSources([]);
+    return { modelSources, choice };
+  }
+
   private async createElement(
     semanticModelId: string,
     body: CreateElementBody,
@@ -196,13 +224,15 @@ export class ElementAuthoringService {
     /** The check a dataset from a query was given before it is stored. */
     datasetCheck?: QueryDatasetCheck,
     prepare?: PrepareWrite,
+    /** #1325: where the query of the dataset was run; it is stored there and nowhere else. */
+    place?: QueryPlace,
   ): Promise<CreatedElement | null> {
     const version = requireModelVersion(expectedVersion);
     if (body.kind === 'metric' && body.dataset && !prepare) {
       throw new BadRequestException({ code: 'METRIC_SCOPE_NOT_SUPPORTED', message: 'A metric belongs to the model, not to a dataset' });
     }
     const document = await this.currentDocument(semanticModelId, version);
-    const modelSources = await this.sources.sourcesOf(semanticModelId);
+    const modelSources = place?.modelSources ?? (await this.sources.sourcesOf(semanticModelId));
     const candidate: Candidate = {
       sources: modelSources,
       kind: body.kind,
@@ -214,12 +244,12 @@ export class ElementAuthoringService {
     // The key of one of them is the query's source (`source_keys`), which the rules below read and check
     const ofQuery = candidate.kind === 'dataset' && takeSourceChoiceOfQuery(candidate.fragment, body.datasetSource, modelSources);
     // #670: the rules of a query dataset first; they fill in the sources its query reads, which place it below
-    const sourceKind = await this.queryRules(semanticModelId, candidate);
+    const sourceKind = await this.queryRules(semanticModelId, candidate, place?.choice);
     // The document with the sources the model has after this write; the stored one stays what the rows are compared with
     let base = document;
     let added: RunSource[] = [];
     if (candidate.kind === 'dataset') {
-      const choice: ChosenSource | null = body.datasetSource && !ofQuery ? await this.sourceChoice.choose(modelSources, body.datasetSource) : null;
+      const choice: ChosenSource | null = place ? place.choice : body.datasetSource && !ofQuery ? await this.sourceChoice.choose(modelSources, body.datasetSource) : null;
       const placed = placeDataset(document, candidate.fragment, modelSources, choice);
       base = placed.document;
       Object.assign(candidate, { fragment: placed.fragment, sources: placed.sources });
@@ -443,9 +473,9 @@ export class ElementAuthoringService {
    * rules pass and it has a primary key. Nothing connects here. Fills in the
    * source the query reads, and returns what the audit row says about it.
    */
-  private async queryRules(semanticModelId: string, candidate: Candidate): Promise<{ sourceKind?: 'query' }> {
+  private async queryRules(semanticModelId: string, candidate: Candidate, scope?: ChosenSource): Promise<{ sourceKind?: 'query' }> {
     if (candidate.kind !== 'dataset' || !isQueryDataset(candidate.fragment)) return {};
-    const rules = await this.queries().rules(semanticModelId, candidate.fragment);
+    const rules = await this.queries().rules(semanticModelId, candidate.fragment, scope);
     if (!rules.ok) throw queryRefused(rules.code ?? QUERY_REASON.notReadOnly, rules.problems);
     const key = candidate.fragment.primary_key;
     if (!Array.isArray(key) || key.filter((k: unknown) => typeof k === 'string' && k.trim() !== '').length === 0) throw primaryKeyRequired();
@@ -573,7 +603,7 @@ function assertNoConflict(document: unknown, c: Candidate): void {
   if (conflict.sourceDataset !== null) {
     throw new ConflictException({
       code: 'ELEMENT_EXISTS',
-      message: `The dataset ${conflict.sourceDataset} already uses this ${isQueryDataset(c.fragment) ? 'query' : 'table'}`,
+      message: `The dataset ${conflict.sourceDataset} already uses this ${isQueryDataset(c.fragment) ? 'query on the same source' : 'table'}`,
       details: { kind: 'dataset', key: conflict.sourceDataset, pointer: '/source' },
     });
   }

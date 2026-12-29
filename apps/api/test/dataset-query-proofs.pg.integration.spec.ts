@@ -16,6 +16,7 @@
  *     npx jest --config ./test/jest.config.js dataset-query-proofs.pg
  */
 import { randomBytes, randomUUID } from 'crypto';
+import { SourceChoiceService } from '../src/semantic-models/sources/source-choice';
 import { Logger } from '@nestjs/common';
 import { Client } from 'pg';
 import { encrypt, getEncryptionKey } from '../src/common/utils/encryption.util';
@@ -135,7 +136,7 @@ describeIfDb('Proofs, metric dry runs and columns of query datasets (PostgreSQL 
     const sources: any = {
       sourcesOf: async () => [{ key: 'shop', connectionId: connection.id, connectionName: 'it', dbType: 'postgresql', databaseName: database! }],
     };
-    const queryChecks = new DatasetQueryCheckService(new DatasetQueryTestService(prisma, discovery, sources, settings));
+    const queryChecks = new DatasetQueryCheckService(new DatasetQueryTestService(prisma, discovery, sources, settings, new SourceChoiceService(prisma as any, {} as never)));
     const id = model.id as string;
     const stored = () => prisma.models.find((m: any) => m.id === id);
     const row = (kind: string, name: string) => prisma.elements.find((e: any) => e.kind === kind && (e.key === name || e.key.endsWith(`:${name}`)));

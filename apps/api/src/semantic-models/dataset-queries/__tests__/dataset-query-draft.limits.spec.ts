@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { SourceChoiceService } from '../../sources/source-choice';
 import { ContextExceedsModelWindowError } from '../../context/context-window';
 import { createFakePrisma } from '../../elements/__tests__/fake-prisma';
 import { fakeSuggestLlm, type FakeSuggestLlm } from '../../suggestions/__tests__/fake-suggest-llm';
@@ -62,7 +63,7 @@ describe('DatasetQueryDraftService at its limits (QDS.5)', () => {
     const agentService: any = { resolveAgentConfig: jest.fn(async () => ({ provider: 'openai', agentConfig: undefined })) };
     const settings: any = { getSettings: jest.fn(async () => ({})) };
     const sources: any = { sourcesOf: jest.fn(async () => [source]) };
-    service = new DatasetQueryDraftService(store, llmService, agentService, settings, discovery, sources);
+    service = new DatasetQueryDraftService(store, llmService, agentService, settings, discovery, sources, new SourceChoiceService(store, { assertNewSources: async () => undefined } as never));
     answers(reply('SELECT c.id FROM public.customers c'));
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);

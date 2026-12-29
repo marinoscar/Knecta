@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { SourceChoiceService } from '../../sources/source-choice';
 import { createFakePrisma } from '../../elements/__tests__/fake-prisma';
 import { analyzeDatasetQuery } from '../../sources/dataset-query';
 import { fakeSuggestLlm, type FakeSuggestLlm } from '../../suggestions/__tests__/fake-suggest-llm';
@@ -137,7 +138,7 @@ describe('DatasetQueryDraftService, adversarial (QDS.5)', () => {
     agentService = { resolveAgentConfig: jest.fn(async () => ({ provider: 'openai', agentConfig: undefined })) };
     const settings: any = { getSettings: jest.fn(async () => ({})) };
     const sources: any = { sourcesOf: jest.fn(async () => [SOURCE]) };
-    service = new DatasetQueryDraftService(store, llmService, agentService, settings, discovery, sources);
+    service = new DatasetQueryDraftService(store, llmService, agentService, settings, discovery, sources, new SourceChoiceService(store, { assertNewSources: async () => undefined } as never));
     answers(reply(GOOD));
   });
 

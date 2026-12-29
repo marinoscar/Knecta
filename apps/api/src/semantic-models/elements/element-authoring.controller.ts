@@ -7,7 +7,7 @@ import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
 import { DatasetQueryCheckService } from '../dataset-queries/dataset-query-check.service';
 import { CheckElementDto, CreateElementDto, DatasetFromQueryDto, ReplaceElementDto } from '../dto/elements.dto';
-import { SourceChoice, assertMayNameConnection } from '../sources/source-choice';
+import { assertMayNameConnection, namesConnection } from '../sources/source-choice';
 import { ElementAuthoringService } from './element-authoring.service';
 import { ElementCheckService } from './element-check.service';
 import { parseModelVersion } from './semantic-model-elements.service';
@@ -15,8 +15,6 @@ import { ApiTag } from '../../openapi/api-tags';
 import { ApiData } from '../../openapi/response-schema';
 import { CreatedElementSchema, CreatedQueryDatasetSchema, ElementCheckResultSchema, ReplacedElementSchema } from '../semantic-models.responses';
 import { RequestBudget } from '../../common/decorators/request-budget.decorator';
-
-const namesConnection = (body: { datasetSource?: SourceChoice }) => !!body.datasetSource && 'connectionId' in body.datasetSource;
 
 const IF_MATCH = {
   name: 'If-Match',
@@ -47,7 +45,8 @@ export class ElementAuthoringController {
       'The new rows have origin `user`, `needs_review` and `not_checked`, also when a rejected element had the same key. No statement runs on the data source: check again after the save. ' +
       '422 carries `details.problems` with pointers inside the fragment (`/relationships/<i>` for a relationship of the dataset) and `details.documentProblems` with pointers into the model. ' +
       'A dataset whose `source` is a query is taken when the read-only rules pass and it has a `primary_key` (no connection is opened): 422 QUERY_NOT_READ_ONLY or QUERY_TABLE_NOT_FOUND with `details.problems`, PRIMARY_KEY_REQUIRED; 403 QUERY_DATASETS_DISABLED. ' +
-      'For such a dataset `datasetSource` may be `{ sourceKey }` of a source the model has, which is the one source its query reads (as `source_keys: [key]` in the fragment); a connection, or a fragment that states another source, is 422 QUERY_DATASET_SOURCE_NOT_ALLOWED. ' +
+      'For such a dataset `datasetSource` may be `{ sourceKey }` of a source the model has, which is the one source its query reads (as `source_keys: [key]` in the fragment); a connection, or a fragment that states another source, is 422 QUERY_DATASET_SOURCE_NOT_ALLOWED: ' +
+      '`POST elements/from-query` takes a connection, since it runs the query there before it stores the dataset. ' +
       'Requires `semantic_models:write`; audited `semantic_model.element_created` (ids, kind, key and counts; `sourceKind: "query"` for a query dataset, never the query).',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
@@ -56,7 +55,7 @@ export class ElementAuthoringController {
   @ApiResponse({ status: 400, description: 'Invalid body, METRIC_SCOPE_NOT_SUPPORTED or UNKNOWN_SOURCE (details.keys)' })
   @ApiResponse({ status: 403, description: 'Missing semantic_models:write, or connections:read when datasetSource names a connection' })
   @ApiResponse({ status: 404, description: 'Model not found, DATASET_NOT_FOUND, or a new connection that does not exist' })
-  @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE, MODEL_EMPTY, or ELEMENT_EXISTS: the name is taken, or a dataset already uses the table' })
+  @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE, MODEL_EMPTY, or ELEMENT_EXISTS: the name is taken, or a dataset already uses the table, or the same query on the same source' })
   @ApiResponse({
     status: 422,
     description:
@@ -81,21 +80,24 @@ export class ElementAuthoringController {
   @ApiOperation({
     summary: 'Add a dataset whose source is a query',
     description:
-      'Body { sql, name, sourceKeys?, primaryKey }. The query test (`POST dataset-queries/test`) runs here, on the server: a result the client holds is never taken. ' +
+      'Body { sql, name, sourceKeys?, datasetSource?, primaryKey }. ' +
+      '`datasetSource` instead of `sourceKeys` names the one source of the query: `{ sourceKey }`, or `{ connectionId, database }`, which also needs `connections:read` and may be a connection the model does not have yet: it is then stored as a source in the same write as the dataset, with the keys of the other datasets, or nothing is. A pair the model already reads is that source. ' +
+      'Where the model reads every database of that connection, the query names the database asked for in front of every table (`database.schema.table`): one that names none is 503 CONNECTION_UNAVAILABLE (`database_unknown`), one of another database 422 QUERY_TABLE_NOT_FOUND. ' +
+      'The dataset holds the query and `source_keys`, never a connection. The query test (`POST dataset-queries/test`) runs here, on the server: a result the client holds is never taken. ' +
       'When it passes, one dataset is stored: a field per result column (name, data type, the column as its expression), the query as its `source`, the Knecta extension values `source_kind: "query"` and `source_keys`, ' +
       'origin `user` and `needs_review`. A query declares no key, so `primaryKey` (result columns) is required. ' +
       'The new dataset is then checked (every column, the key unique and not null, one row read each, read-only) and the row is stored with that outcome: ' +
       'a key that is not unique does not stop the create (`check.reasonCode` KEY_NOT_UNIQUE or KEY_HAS_NULLS, also in `warnings`), and the row keeps and shows that result. Nothing here stops a person from accepting the dataset on its own; ' +
       'a filtered bulk accept leaves out a dataset whose check failed unless `includeFailedChecks` is set. ' +
-      'Requires `semantic_models:write`; counts toward the 20 query tests per user per minute; audited `semantic_model.dataset_query_tested` and `semantic_model.element_created` with `sourceKind: "query"`, never the query.',
+      'Requires `semantic_models:write`; counts toward the 20 query tests per user per minute; audited `semantic_model.dataset_query_tested` and `semantic_model.element_created` with `sourceKind: "query"` (and `sourcesAdded` with a new source), never the query.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiHeader(IF_MATCH)
   @ApiData(CreatedQueryDatasetSchema, { status: 201, description: '{ modelVersion, element, fields, relationships: [], fragment, warnings: [{ code, message }], check: { status, reasonCode, evidence } }' })
-  @ApiResponse({ status: 400, description: 'Invalid body' })
-  @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED, or no `semantic_models:write`' })
-  @ApiResponse({ status: 404, description: 'Model not found' })
-  @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE, MODEL_EMPTY, or ELEMENT_EXISTS: the name is taken, or a query dataset has the same query (comments and white space aside)' })
+  @ApiResponse({ status: 400, description: 'Invalid body (also `sourceKeys` and `datasetSource` together), or UNKNOWN_SOURCE (details.keys): `datasetSource` names a key the model does not have' })
+  @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED, no `semantic_models:write`, or no `connections:read` when `datasetSource` names a connection' })
+  @ApiResponse({ status: 404, description: 'Model not found, or a new connection that does not exist' })
+  @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE, MODEL_EMPTY, MODEL_SOURCE_MISSING (the model has datasets and no source), or ELEMENT_EXISTS: the name is taken, or a query dataset has the same query on the same source (comments and white space aside; the same query on another connection is another dataset)' })
   @ApiResponse({
     status: 422,
     description:
@@ -109,10 +111,11 @@ export class ElementAuthoringController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: DatasetFromQueryDto,
     @Headers('if-match') ifMatch: string | undefined,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    this.queryChecks.checkRateLimit(userId);
-    return this.authoring.createFromQuery(id, body, parseModelVersion(ifMatch), userId);
+    assertMayNameConnection(user, namesConnection(body));
+    this.queryChecks.checkRateLimit(user.id);
+    return this.authoring.createFromQuery(id, body, parseModelVersion(ifMatch), user.id);
   }
 
   @Post('check')
@@ -126,7 +129,8 @@ export class ElementAuthoringController {
       'When it is valid and `run` is not false, the read-only check of its kind runs: the table and columns of a dataset or field in the live catalog, the proof of a relationship ' +
       '(`datasetFragment` gives a side that is not saved yet), or the checks and dry run of a metric. A check that cannot run is `inconclusive`. ' +
       'It runs on the connection of the dataset; `datasetSource` names it for a dataset that is not stored yet (the `fragment` of a new dataset, or the `datasetFragment` of a relationship), as in the create body, and stores nothing. ' +
-      'For a query dataset `datasetSource` is `{ sourceKey }` of a source the model has (the source its query reads); a connection is 422 QUERY_DATASET_SOURCE_NOT_ALLOWED. ' +
+      'For a query dataset it is the one source its query reads, also a connection the model does not have yet; a fragment that states another in `source_keys` is 422 QUERY_DATASET_SOURCE_NOT_ALLOWED. ' +
+      'Where the model reads every database of that connection, the query names the database asked for in front of every table (`database.schema.table`): otherwise the check, or the proof of the relationship, is not run on it (`database_unknown`, QUERY_TABLE_NOT_FOUND). ' +
       'A relationship between two connections is proven on a sample of keys. A metric over two connections is `not_checked`. ' +
       '`warnings` (`plain_aggregate`, `rows_without_match`) never change the status. Nothing is stored. ' +
       'A dataset whose `source` is a query is checked against the query instead of the catalog: the read-only rules (a refused query is `valid: false` with `check.reasonCode` QUERY_NOT_READ_ONLY, and no connection is opened), ' +
@@ -140,9 +144,9 @@ export class ElementAuthoringController {
   @ApiHeader({ name: 'If-Match', required: false, description: 'The model version; 409 MODEL_VERSION_STALE when it is no longer current.' })
   @ApiData(ElementCheckResultSchema, { description: '{ valid, problems, documentProblems, warnings, check: { status, reasonCode, evidence } | null }' })
   @ApiResponse({ status: 400, description: 'Invalid body (also datasetSource without an unsaved dataset) or UNKNOWN_SOURCE (details.keys)' })
-  @ApiResponse({ status: 403, description: 'Missing semantic_models:write, or connections:read when datasetSource names a connection' })
+  @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED for a query dataset, missing semantic_models:write, or connections:read when datasetSource names a connection' })
   @ApiResponse({ status: 404, description: 'Model not found, ELEMENT_NOT_FOUND, DATASET_NOT_FOUND, or a new connection that does not exist' })
-  @ApiResponse({ status: 422, description: 'SOURCE_REQUIRED (details.dataset): the unsaved dataset names a source the model does not have, or none can be told, and there is no datasetSource; or SOURCE_NOT_DISCOVERABLE (details: { connectionId, reason })' })
+  @ApiResponse({ status: 422, description: 'SOURCE_REQUIRED (details.dataset): the unsaved dataset names a source the model does not have, or none can be told, and there is no datasetSource; SOURCE_NOT_DISCOVERABLE (details: { connectionId, reason }); or QUERY_DATASET_SOURCE_NOT_ALLOWED' })
   @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE, MODEL_EMPTY or ELEMENT_NOT_IN_MODEL' })
   @ApiResponse({ status: 429, description: 'TOO_MANY_REQUESTS' })
   async check(

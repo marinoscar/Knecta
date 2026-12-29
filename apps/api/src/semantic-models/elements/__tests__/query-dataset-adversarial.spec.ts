@@ -19,7 +19,7 @@ import { authoringDocument, typed } from './authoring-fixtures';
 import { createFakePrisma } from './fake-prisma';
 import { expr } from './fixtures';
 import { SourceChoiceService } from '../../sources/source-choice';
-import { setQuerySources, statedSourceKey, statedSourceKeys } from '../../sources/dataset-source';
+import { setDatasetQuery, setQuerySources, statedSourceKey, statedSourceKeys } from '../../sources/dataset-source';
 
 const USER = '00000000-0000-4000-8000-000000000001';
 /** A literal of the query: it may never reach a log line or an audit row. */
@@ -104,17 +104,17 @@ async function setup(options: Options = {}) {
   const settings: any = {
     getSettings: async () => ({ semanticModel: { queryDatasets: { enabled: switches.enabled } }, dataAgent: {} }),
   };
-  const tester = new DatasetQueryTestService(prisma, discovery as any, sources as any, settings);
+  // The sources of the model are those of the stub above; no request here names another connection
+  const sourceChoice = new SourceChoiceService(prisma, { assertNewSources: async () => undefined } as never);
+  const tester = new DatasetQueryTestService(prisma, discovery as any, sources as any, settings, sourceChoice);
   const queryChecks = new DatasetQueryCheckService(tester);
   const events: any = { emit: jest.fn() };
-  // The sources of the model are those of the stub above; no request here names another connection
-  const sourceChoice = new SourceChoiceService(prisma, {} as never);
   const authoring = new ElementAuthoringService(prisma, elements, sources as any, sourceChoice, events, queryChecks);
   // One reader of columns for the check and the remap, as in the module (#673)
   const columns = new DatasetColumnsService(prisma, discovery as any, queryChecks);
   const checks = new ElementCheckService(prisma, discovery as any, settings, sourceChoice, queryChecks, columns);
   const remaps = new FieldRemapService(prisma, discovery as any, elements, events, queryChecks, columns);
-  prisma.dataConnection = { findUnique: async () => ({ dbType: 'postgresql' }) };
+  prisma.dataConnection = { findUnique: async () => ({ dbType: 'postgresql' }), findMany: async ({ where }: any) => [{ id: where.id, name: 'Other', dbType: 'postgresql' }] };
   const proofs = new RelationshipRecheckService(prisma, discovery as any, settings, events);
   const metricChecks = new MetricRecheckService(prisma, discovery as any, settings, events);
 
@@ -889,7 +889,7 @@ describe('datasets from a query, adversarially (#670)', () => {
     });
   });
 
-  describe('the datasetSource of a query dataset is the key of a source the model has, never a connection (#673)', () => {
+  describe('the datasetSource of a query dataset: a key of the model, and a connection only where the query is run (#673, #1325)', () => {
     const ELSEWHERE = { connectionId: '00000000-0000-4000-8000-0000000000c2', database: 'other' };
     /** The connection and database the model already reads, named as a connection. */
     const SAME_AS_CONNECTION = { connectionId: '00000000-0000-4000-8000-0000000000c1', database: 'db' };
@@ -975,12 +975,33 @@ describe('datasets from a query, adversarially (#670)', () => {
       expect(statedSourceKeys(t.dataset(CO))).toEqual(['shop']);
     });
 
-    it('the check of an unsaved query dataset with a connection as datasetSource is refused before any statement', async () => {
+    // #1325: the check runs the query, so it may name a connection; POST elements, which runs nothing, still refuses one
+    it('the check of an unsaved query dataset with a connection runs there, and stores nothing', async () => {
       const t = await setup();
-      expect(await refusal(t.check({ kind: 'dataset', fragment: queryFragment(), datasetSource: ELSEWHERE }))).toMatchObject({ status: 422, code: 'QUERY_DATASET_SOURCE_NOT_ALLOWED' });
-      const relationship = { kind: 'relationship', fragment: { name: 'orders_to_co', from: 'orders', to: CO, from_columns: ['customer_id'], to_columns: ['customer_id'] }, datasetFragment: queryFragment(), datasetSource: ELSEWHERE };
-      expect(await refusal(t.check(relationship))).toMatchObject({ status: 422, code: 'QUERY_DATASET_SOURCE_NOT_ALLOWED' });
+      const before = t.snapshot();
+      expect(await t.check({ kind: 'dataset', fragment: queryFragment(), datasetSource: ELSEWHERE })).toMatchObject({ valid: true, check: { status: 'passed' } });
+      expect(t.discovery.openReadOnlySession.mock.calls.map((c: any[]) => c.slice(0, 2))).toEqual([[ELSEWHERE.connectionId, ELSEWHERE.database]]);
+      expect(t.snapshot()).toBe(before);
+      expect(JSON.stringify(t.prisma.audits)).not.toContain(MARKER);
+    });
+
+    it('a check with a connection and a fragment that states another source is refused before any statement', async () => {
+      const t = await setup();
+      const fragment = queryFragment();
+      setQuerySources(fragment, ['shop']);
+      expect(await refusal(t.check({ kind: 'dataset', fragment, datasetSource: ELSEWHERE }))).toMatchObject({ status: 422, code: 'QUERY_DATASET_SOURCE_NOT_ALLOWED' });
       expect(t.driverCalls()).toBe(0);
+    });
+
+    it('a relationship with a query dataset that breaks a rule on a new connection is inconclusive, and nothing is sent', async () => {
+      const t = await setup();
+      const datasetFragment = queryFragment({ source: `DELETE FROM public.customers WHERE region = '${MARKER}'` });
+      setDatasetQuery(datasetFragment, datasetFragment.source, []);
+      const relationship = { kind: 'relationship', fragment: { name: 'orders_to_co', from: 'orders', to: CO, from_columns: ['customer_id'], to_columns: ['customer_id'] }, datasetFragment, datasetSource: ELSEWHERE };
+      const r = await t.check(relationship);
+      expect(r.check).toMatchObject({ status: 'inconclusive', reasonCode: 'QUERY_NOT_READ_ONLY', evidence: { dataset: CO } });
+      expect(t.driverCalls()).toBe(0);
+      expect(JSON.stringify([r.check, t.prisma.audits])).not.toContain(MARKER);
     });
 
     it('without a datasetSource the query dataset is created in the source its query reads', async () => {

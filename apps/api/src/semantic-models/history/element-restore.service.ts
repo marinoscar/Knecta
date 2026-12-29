@@ -29,6 +29,7 @@ import { isQueryDataset, setSourceKey, statedSourceKey } from '../sources/datase
 import { MODEL_SOURCES_INCLUDE, sourcesToRead, type ModelSource } from '../sources/source-rows';
 import { ontologiesOutOfDate, type OutOfDateOntology } from '../utils/ontologies-out-of-date';
 import { missingParts, missingSource, refusal, refusalException, refusalOf, refusalOfCheck, refuseTakenName, type RestoreRefusal } from './restore-refusals';
+import { onlySourceThen, withQuerySource } from './source-then';
 
 type Obj = Record<string, any>;
 
@@ -207,7 +208,9 @@ export class ElementRestoreService {
 
   /** The decision table of the spec. */
   private async decide(r: Restoring, out: Outcome): Promise<void> {
-    const then = r.target.items.get(r.lineageId);
+    const stored = r.target.items.get(r.lineageId);
+    // #1325: a dataset from a query that named no source reads the one the model had then
+    const then = stored?.kind === 'dataset' ? { ...stored, side: withQuerySource(stored.side, r.sources, onlySourceThen(r.target, r.sources)) } : stored;
     const now = r.current.items.get(r.lineageId);
     if (!then) return this.contextWithoutPart(r, out, now);
     if (then.kind === 'context') return this.restoreContext(r, out);

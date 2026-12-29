@@ -28,11 +28,12 @@ import {
   type CrossSourceError,
   type PreparedCrossSource,
 } from '../sources/cross-source-relation';
-import { analyzeDatasetQuery, crossSourceTableName, datasetQueryBody, sensitiveColumnsOfQuery, sourceAlias, type DatasetQueryRead } from '../sources/dataset-query';
+import { analyzeDatasetQuery, crossSourceTableName, datasetQueryBody, datasetQueryNameMatch, sensitiveColumnsOfQuery, sourceAlias, type DatasetQueryRead } from '../sources/dataset-query';
 import { datasetQueryDialect } from '../sources/dataset-relation';
 import { formatDatasetSource } from '../sources/dataset-source';
 import { SemanticModelSourcesService } from '../sources/semantic-model-sources.service';
-import type { ModelSource } from '../sources/source-rows';
+import type { RunSource } from '../sources/run-sources';
+import { ChosenSource, SourceChoiceService, databaseToName } from '../sources/source-choice';
 import type { DatasetQueryInspection } from './dataset-query-check';
 import {
   columnNameProblems,
@@ -67,7 +68,7 @@ const RELATION_SUFFIX = '\n) AS q';
 type Checks = Record<DatasetQueryCheckName, DatasetQueryTestCheck>;
 
 /** A table the query reads, with the database it is in and the source it is read on. */
-type CatalogTable = DatasetQueryRead & { database: string; source: ModelSource };
+type CatalogTable = DatasetQueryRead & { database: string; source: RunSource };
 
 /** The answer while it is put together. */
 interface Draft {
@@ -91,7 +92,7 @@ const sameTable = (a: { schema: string; table: string }, b: { schema: string; ta
   lower(a.schema) === lower(b.schema) && lower(a.table) === lower(b.table);
 
 /** The SQL dialect of an engine with a catalog (the only engines a dataset query runs on); file connections are read by DuckDB. */
-function dialectOf(dbType: string): SqlDialect {
+function dialectOf(dbType: string | null): SqlDialect {
   if (dbType === 's3' || dbType === 'azure_blob') return 'duckdb';
   return dbType === 'snowflake' ? 'snowflake' : 'postgresql';
 }
@@ -101,12 +102,14 @@ export type InspectionStatement = (sql: string, maxRows: number) => Promise<Quer
 
 export interface InspectionContext {
   dialect: SqlDialect;
-  sources: readonly ModelSource[];
+  sources: readonly RunSource[];
 }
 
 export interface InspectOptions {
   /** Stop after the read-only rules: nothing connects. */
   rulesOnly?: boolean;
+  /** #1325: the source the request chose, resolved by code; see `test`. */
+  scope?: ChosenSource | null;
   /**
    * Called inside the read-only session when every step passed, to run further
    * statements over the query (the proof of a key). It handles its own errors.
@@ -120,8 +123,8 @@ interface Prepared {
   limits: { maxQueryLength: number; testRowLimit: number; testTimeoutSeconds: number };
   denyPatterns: string[];
   datasets: unknown[];
-  sources: ModelSource[];
-  source: ModelSource;
+  sources: RunSource[];
+  source: RunSource;
   dialect: SqlDialect;
   /**
    * #676: the sources of a query over several, in the order asked for. Such a
@@ -129,7 +132,9 @@ interface Prepared {
    * front, and runs in DuckDB over the rows of its tables; `source` is then
    * the first of them and no statement of the query runs on it.
    */
-  cross: ModelSource[] | null;
+  cross: RunSource[] | null;
+  /** #1325: the database every table has to name (`databaseToName`), or null. */
+  database: string | null;
   /** Rows a table of a query over several sources may have (`dataAgent.research.intermediateRowCap`). */
   inputRowCap: number;
 }
@@ -158,6 +163,7 @@ export class DatasetQueryTestService {
     private readonly discovery: DiscoveryService,
     private readonly sources: SemanticModelSourcesService,
     private readonly systemSettingsService: SystemSettingsService,
+    private readonly sourceChoice: SourceChoiceService,
   ) {}
 
   /** Counts one test for the user; 429 `RATE_LIMITED` over 20 per minute. */
@@ -175,10 +181,18 @@ export class DatasetQueryTestService {
     }
   }
 
-  /** `POST /api/semantic-models/:id/dataset-queries/test`. */
-  async test(modelId: string, body: DatasetQueryTestBody, userId: string): Promise<DatasetQueryTestResponse> {
+  /**
+   * `POST /api/semantic-models/:id/dataset-queries/test`.
+   *
+   * #1325: the query may read a connection the model does not have yet
+   * (`body.datasetSource`); it is then tested against the sources the model
+   * would have, and none is stored. `scope` is that choice already resolved,
+   * for a create that has to run, check and store in the very same source:
+   * only code gives it.
+   */
+  async test(modelId: string, body: DatasetQueryTestBody, userId: string, scope?: ChosenSource | null): Promise<DatasetQueryTestResponse> {
     const started = Date.now();
-    const prepared = await this.prepare(modelId, body);
+    const prepared = await this.prepare(modelId, body, scope);
     const { source } = prepared;
     const draft = this.newDraft();
 
@@ -209,7 +223,7 @@ export class DatasetQueryTestService {
    */
   async inspect(modelId: string, body: DatasetQueryTestBody, options: InspectOptions = {}): Promise<DatasetQueryInspection> {
     const started = Date.now();
-    const prepared = await this.prepare(modelId, body);
+    const prepared = await this.prepare(modelId, body, options.scope);
     const { source } = prepared;
     const draft = this.newDraft();
     const reads = this.rules(draft, prepared, body.sql);
@@ -267,7 +281,7 @@ export class DatasetQueryTestService {
   }
 
   /** The switch, the length limit, the model and the one source: whatever refuses a request before it is looked at. */
-  private async prepare(modelId: string, body: DatasetQueryTestBody): Promise<Prepared> {
+  private async prepare(modelId: string, body: DatasetQueryTestBody, scope?: ChosenSource | null): Promise<Prepared> {
     const settings = await this.systemSettingsService.getSettings();
     const limits = resolveSemanticModelSettings(settings.semanticModel).queryDatasets;
     if (!limits.enabled) throw queryDatasetsDisabled();
@@ -283,11 +297,14 @@ export class DatasetQueryTestService {
     const model = await this.prisma.semanticModel.findUnique({ where: { id: modelId }, select: { id: true, status: true, model: true } });
     if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
     assertModelNotDeleting(model);
-    const sources = await this.sources.sourcesOf(model.id);
-    const cross = this.sourcesOfCrossQuery(sources, body.sourceKeys);
-    const source = cross ? cross[0] : this.sourceOf(sources, body.sourceKeys);
+    const modelSources: RunSource[] = scope ? [] : await this.sources.sourcesOf(model.id);
+    const chosen = scope ?? (body.datasetSource ? await this.sourceChoice.choose(modelSources, body.datasetSource) : null);
+    const sources = chosen?.sources ?? modelSources;
+    // A chosen source is the only one the query reads: it is never combined with others
+    const cross = chosen ? null : this.sourcesOfCrossQuery(sources, body.sourceKeys);
+    const source = chosen ? chosen.source : cross ? cross[0] : this.sourceOf(sources, body.sourceKeys);
     for (const s of cross ?? [source]) {
-      if (!supportsDiscovery(s.dbType) || (cross && !datasetQueryDialect(s.dbType))) throw sourceNotDiscoverable(s.connectionId, 'no_discovery');
+      if (!s.dbType || !supportsDiscovery(s.dbType) || (cross && !datasetQueryDialect(s.dbType))) throw sourceNotDiscoverable(s.connectionId, 'no_discovery');
     }
     const datasets = definitionOf(model.model)?.datasets;
     return {
@@ -299,6 +316,7 @@ export class DatasetQueryTestService {
       source,
       dialect: cross ? 'duckdb' : dialectOf(source.dbType),
       cross,
+      database: databaseToName(chosen),
       inputRowCap: resolveDataAgentSettings(settings.dataAgent).research.intermediateRowCap,
     };
   }
@@ -346,13 +364,34 @@ export class DatasetQueryTestService {
       return null;
     }
     draft.checks.read_only.outcome = 'passed';
-    return analysis.reads;
+    return this.readsAskedDatabase(draft, prepared, sql, analysis.reads) ? analysis.reads : null;
+  }
+
+  /**
+   * #1325: whether every table is in the database the request asked for, when
+   * the source covers all of its connection. A table of another database is
+   * `unknown_table`; one that names none leaves the check open, since the
+   * stored dataset could be read in any database. Neither connects.
+   */
+  private readsAskedDatabase(draft: Draft, prepared: Prepared, sql: string, reads: readonly DatasetQueryRead[]): boolean {
+    const { database } = prepared;
+    if (database === null) return true;
+    const same = datasetQueryNameMatch(sql, prepared.dialect);
+    const elsewhere = reads.filter((read) => read.database && !same(read.database, database));
+    if (elsewhere.length > 0) {
+      draft.problems.push(...elsewhere.map((read) => ({ code: TEST_PROBLEM_CODES.unknownTable, table: formatDatasetSource(read) })));
+      this.fail(draft, 'tables_exist', TEST_PROBLEM_CODES.unknownTable);
+      return false;
+    }
+    if (reads.every((read) => read.database)) return true;
+    this.inconclusive(draft, 'tables_exist', 'database_unknown');
+    return false;
   }
 
   // ─── The source ────────────────────────────────────────────────────────────
 
   /** #676: the sources of a query that names two or more; null for a query over one. 422 `SOURCE_NOT_FOUND` for a key the model lacks. */
-  private sourcesOfCrossQuery(sources: readonly ModelSource[], sourceKeys: readonly string[] | undefined): ModelSource[] | null {
+  private sourcesOfCrossQuery(sources: readonly RunSource[], sourceKeys: readonly string[] | undefined): RunSource[] | null {
     const keys = [...new Set(sourceKeys ?? [])];
     if (keys.length < 2) return null;
     return keys.map((key) => {
@@ -369,7 +408,7 @@ export class DatasetQueryTestService {
   }
 
   /** The one source a query over one source reads. */
-  private sourceOf(sources: readonly ModelSource[], sourceKeys: readonly string[] | undefined): ModelSource {
+  private sourceOf(sources: readonly RunSource[], sourceKeys: readonly string[] | undefined): RunSource {
     const keys = [...new Set(sourceKeys ?? [])];
     if (keys.length === 1) {
       const source = sources.find((s) => s.key === keys[0]);
@@ -483,7 +522,7 @@ export class DatasetQueryTestService {
     input: {
       sql: string;
       dialect: SqlDialect;
-      source: ModelSource;
+      source: RunSource;
       tables: readonly CatalogTable[];
       limits: { testRowLimit: number; testTimeoutSeconds: number };
       denyPatterns: string[];

@@ -4,6 +4,7 @@
  * DuckDB (the real engine here; the connections are stubs).
  */
 import { Logger } from '@nestjs/common';
+import { SourceChoiceService } from '../../sources/source-choice';
 import { DatasetQueryTestService } from '../dataset-query-test.service';
 
 const MODEL = '7b0e9a34-3f5f-4f7e-9d4e-3a2f7d0c1a11';
@@ -69,7 +70,7 @@ function harness(options: { rowCap?: number; tables?: Record<string, string[]>; 
       dataAgent: options.rowCap ? { research: { intermediateRowCap: options.rowCap } } : {},
     })),
   };
-  const service = new DatasetQueryTestService(prisma as any, discovery as any, sources as any, settings as any);
+  const service = new DatasetQueryTestService(prisma as any, discovery as any, sources as any, settings as any, new SourceChoiceService(prisma as any, {} as never));
   return { service, discovery, auditRows, sent };
 }
 

@@ -8,6 +8,12 @@ const database = z.string().min(1).max(255);
 /** Where a table is, as one object of a body. */
 export const sourceChoiceSchema = z.union([z.object({ sourceKey }).strict(), z.object({ connectionId, database }).strict()]);
 
+/** #1325: a query states its sources by `sourceKeys`, or its one source by `datasetSource`: 400 with both. */
+export function oneOfSourceKeysAndSource(body: { sourceKeys?: string[] | null; datasetSource?: unknown }, ctx: z.RefinementCtx): void {
+  if (!body.datasetSource || !body.sourceKeys?.length) return;
+  ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['datasetSource'], message: 'Send sourceKeys or datasetSource, not both' });
+}
+
 /** The same as properties beside others; none of them means the first source of the model. */
 export const sourceChoiceShape = {
   sourceKey: sourceKey.optional(),

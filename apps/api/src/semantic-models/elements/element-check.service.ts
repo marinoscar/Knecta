@@ -15,7 +15,7 @@ import { DatasetQueryCheckService } from '../dataset-queries/dataset-query-check
 import type { CheckElementBody } from '../dto/elements.dto';
 import { datasetTable, isQueryDataset, setQuerySources } from '../sources/dataset-source';
 import { RunSource, connectionOfDataset, formulaEngineOfDataset } from '../sources/run-sources';
-import { takeSourceChoiceOfQuery, SourceChoiceService, assertKnownSource, placeDataset } from '../sources/source-choice';
+import { ChosenSource, SourceChoice, takeSourceChoiceOfQuery, SourceChoiceService, assertKnownSource, namesConnection, placeDataset, readQueryIn } from '../sources/source-choice';
 import { MODEL_SOURCES_INCLUDE, sourcesToRead } from '../sources/source-rows';
 import { Candidate, ElementProblem, candidateKey, checkCandidate, normalizeFragment, sameDatasetQuery } from './candidate-fragment';
 import { assertDatasetExists } from './element-authoring.service';
@@ -115,16 +115,21 @@ export class ElementCheckService {
     if (stored && candidate.kind === 'dataset') assertKnownSource(candidate.fragment, sources, stored.element.fragment);
     const started = Date.now();
     const isQuery = candidate.kind === 'dataset' && isQueryDataset(candidate.fragment, modelSources);
-    // #673: as on a create, the `datasetSource` of a query dataset is the key of a source the model has (its `source_keys`), never a connection
-    const queryChoice = takeSourceChoiceOfQuery(candidate.kind === 'dataset' ? candidate.fragment : candidate.datasetFragment, body.datasetSource, modelSources);
+    // The dataset that is not stored yet: the candidate, or one side of a relationship
+    const unstored = candidate.kind === 'dataset' ? candidate.fragment : candidate.datasetFragment;
+    // #1325: a query may be checked on a connection the model does not have yet, with the sources it would then have
+    const queryScope = namesConnection(body) && isQueryDataset(unstored, modelSources) ? await this.queryScope(unstored!, modelSources, body.datasetSource!) : null;
+    // #673: the key of a source the model has is the query's `source_keys`
+    const queryChoice = queryScope !== null || takeSourceChoiceOfQuery(unstored, body.datasetSource, modelSources);
     // #670: the rules of a query come first, and a query they refuse opens no connection. They
     // also say which source the query reads, so they come before the dataset is placed in one
-    const refused = isQuery ? await this.queryRules(semanticModelId, candidate, stored?.element.fragment) : null;
-    // The dataset that is not stored yet: the candidate, or one side of a relationship
+    const refused = isQuery ? await this.queryRules(semanticModelId, candidate, stored?.element.fragment, queryScope) : null;
+    // The query of one side of a relationship: one that breaks a rule, or does not tell its database, is not proven
+    const notProven = !isQuery && queryScope ? await this.queries().rules(semanticModelId, unstored!, queryScope) : null;
     const unsaved = candidate.kind === 'dataset' ? (stored ? undefined : candidate.fragment) : candidate.datasetFragment;
     // A refused query is answered with its problems and runs nothing: it needs no place
     if (unsaved && !refused) {
-      const choice = body.datasetSource && !queryChoice ? await this.sourceChoice.choose(modelSources, body.datasetSource) : null;
+      const choice = body.datasetSource && !queryChoice ? await this.sourceChoice.choose(modelSources, body.datasetSource) : queryScope;
       const placed = placeDataset(base, unsaved, modelSources, choice);
       ({ document: base, sources } = placed);
       candidate[candidate.kind === 'dataset' ? 'fragment' : 'datasetFragment'] = placed.fragment;
@@ -145,7 +150,10 @@ export class ElementCheckService {
       const document = result.checked.document;
       const key = candidateKey(candidate, base);
       const element = extractElements(document).find((e) => e.kind === body.kind && e.key === key)!;
-      check = await this.run(target, document, element, candidate, stored?.origin ?? 'user', warnings);
+      const unproven = notProven ? (notProven.code ?? notProven.open) : null;
+      check = unproven
+        ? { status: 'inconclusive', reasonCode: unproven, evidence: { dataset: unstored!.name } }
+        : await this.run(target, document, element, candidate, stored?.origin ?? 'user', warnings, queryScope);
     }
     await this.prisma.auditEvent.create({
       data: {
@@ -210,6 +218,14 @@ export class ElementCheckService {
     return { element, origin: row.origin };
   }
 
+  /** The source a query that is not stored is checked in; 403 `QUERY_DATASETS_DISABLED` before a connection is looked up. */
+  private async queryScope(dataset: Obj, modelSources: readonly RunSource[], choice: SourceChoice): Promise<ChosenSource> {
+    await this.queries().assertEnabled();
+    const scope = await this.sourceChoice.choose(modelSources, choice);
+    readQueryIn(dataset, scope);
+    return scope;
+  }
+
   private queries(): DatasetQueryCheckService {
     if (!this.queryChecks) throw new Error('DatasetQueryCheckService is not provided');
     return this.queryChecks;
@@ -224,8 +240,9 @@ export class ElementCheckService {
     semanticModelId: string,
     candidate: Candidate,
     stored: Obj | undefined,
+    scope: ChosenSource | null,
   ): Promise<{ problems: ElementProblem[]; check: CandidateCheck } | null> {
-    const rules = await this.queries().rules(semanticModelId, candidate.fragment);
+    const rules = await this.queries().rules(semanticModelId, candidate.fragment, scope);
     if (!rules.ok) {
       const code = rules.code ?? QUERY_REASON.notReadOnly;
       const { problems } = rules;
@@ -265,10 +282,11 @@ export class ElementCheckService {
     candidate: Candidate,
     origin: string,
     warnings: CandidateWarning[],
+    queryScope: ChosenSource | null = null,
   ): Promise<CandidateCheck> {
     switch (element.kind) {
       case 'dataset':
-        return this.checkDataset(target, element.fragment);
+        return this.checkDataset(target, element.fragment, queryScope);
       case 'field':
         return this.checkField(target, document, element);
       case 'relationship':
@@ -280,9 +298,9 @@ export class ElementCheckService {
 
   // ------------------------------------------------------ dataset and field
 
-  private async checkDataset(target: CheckTarget, dataset: Obj): Promise<CandidateCheck> {
+  private async checkDataset(target: CheckTarget, dataset: Obj, queryScope: ChosenSource | null): Promise<CandidateCheck> {
     // #670: a query dataset is checked against its query, never looked up in the catalog
-    if (isQueryDataset(dataset, target.sources)) return this.queries().check(target.id, dataset);
+    if (isQueryDataset(dataset, target.sources)) return this.queries().check(target.id, dataset, queryScope);
     const table = await this.catalogTable(target, dataset);
     if (table.status !== 'found') return tableProblem(table);
     const live = new Set(table.columns.map((c) => c.name.toLowerCase()));
