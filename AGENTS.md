@@ -24,7 +24,7 @@ Web Application Foundation with React UI + Node API + PostgreSQL. Production-gra
   AGENTS.md                 # Shared agent rules (this file)
   CLAUDE.md                 # Imports AGENTS.md; Claude Code specifics only
   .claude/                  # Claude Code subagents and commands
-  scripts/                  # Repo scripts (validate.mjs, run-migrations.mjs, check-agent-sync.mjs, check-doc-links.mjs, ontology-scale-check.mjs, ontology-build-scale-check.mjs, change-history-scale-check.mjs, fix-time-flags.mjs, clean-orphan-graphs.mjs, ossie-conformance.mjs, field-test.mjs, lib/, e2e/, ux-screens/, brand/)
+  scripts/                  # Repo scripts (validate.mjs, run-migrations.mjs, check-agent-sync.mjs, check-doc-links.mjs, ontology-scale-check.mjs, ontology-build-scale-check.mjs, change-history-scale-check.mjs, semantic-context-scale-check.mjs, fix-time-flags.mjs, clean-orphan-graphs.mjs, ossie-conformance.mjs, field-test.mjs, lib/, e2e/, ux-screens/, brand/)
   apps/
     api/                    # Backend API
       src/
@@ -320,6 +320,9 @@ node scripts/ontology-build-scale-check.mjs --tables 500 --yes-throwaway-databas
 
 # Measure change history on a large semantic model against the limits of its spec (needs apps/api built and a throwaway PostgreSQL database; exit 1 on a miss; not run in CI; `docs/TESTING.md`, "Change history scale check")
 node scripts/change-history-scale-check.mjs --yes-throwaway-database   # --datasets, --fields, --versions, --repeats
+
+# Build a generated catalog (schemas of one PostgreSQL database stand in for databases) and time the catalog search (epic #1334; needs apps/api built and POSTGRES_HOST and POSTGRES_DB naming a throwaway database, no migrations, Neo4j or model; exit 0 met, 1 missed, 2 not run or not cleaned up, 130 interrupted; not run in CI; `docs/TESTING.md`, "Semantic context scale check")
+node scripts/semantic-context-scale-check.mjs --yes-throwaway-database   # --databases 20, --schemas 10, --tables 20 (the defaults), --workers, --max-seconds, --keep
 
 # Ask a set of questions to a running Knecta and record how each was answered; a person grades them (spends model tokens; needs a PAT with data_agent:read, write and delete; without --yes nothing runs; exit 0 all answered, 1 not all, 2 nothing run; `docs/TESTING.md`, "Data Agent Field Test")
 KNECTA_URL=https://... KNECTA_PAT=pat_... node scripts/field-test.mjs --ontology <id> --yes   # --group F, --question C3, --parallel 3, --out <dir>, --keep-answers

@@ -6,7 +6,7 @@ Make context and evidence the core of how Knecta builds a semantic model, and ma
 
 | Point | State |
 |---|---|
-| Built | **Nothing of this is built yet.** Every table, route, method, setting and code marked **new** does not exist |
+| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
 | Limits | Values marked **(proposed)** are not measured. The issue that builds them measures or confirms them |
 | Names | Proposed names are the design's. An implementing issue may adjust one, and must then update this spec in the same PR |
 | Screens | The 14 mocks in [`docs/ux/mocks/semantic-model-context-and-evidence/`](../ux/mocks/semantic-model-context-and-evidence/README.md) are approved and frozen (2026-12-29). Sample data only |
@@ -670,12 +670,57 @@ SCE.2. No model key is available for a paid run, so quality is measured with che
 | Catalog search | A generated catalog of 200 databases × 50 schemas × 20 tables (PostgreSQL schemas stand in) |
 | PDF reading | The limits of 3.2 |
 
-A new script, `scripts/semantic-context-scale-check.mjs`, checks these targets (proposed):
+The script `scripts/semantic-context-scale-check.mjs` is to check these targets (proposed). No time target is judged yet:
 
 | Target | Value |
 |---|---|
 | First page of a search on the generated catalog | Under 3 s |
 | Reading a 500-page PDF | Under 60 s and 1 GB |
+
+### What is built (SCE.2)
+
+- **Hard test schema:** `apps/api/test/fixtures/semantic-hard/`: `schema.sql`, `data.sql`, `gold.json` (true keys, relationships with role names, five metrics) and the loader `load.ts`. 15 tables, 14 gold relationships. A check holds `gold.json` against the data.
+- **Component checks:** `apps/api/test/semantic-context-checks/`: relationship candidates and proofs, and the rows a profile read. They call no chat model. Their figures are pinned in `baseline.ts`. How to run and add one: [`TESTING.md`](../TESTING.md#semantic-context-checks-epic-1334).
+- **Scale script:** `scripts/semantic-context-scale-check.mjs` builds a generated catalog and times today's catalog search. Its only check: a search given time finds every match.
+
+The checks for section matching (SCE.4), context selection (SCE.5), catalog search (SCE.8) and SQL claims (SCE.12) come with those issues, as do PDF reading (SCE.3) and the targets above.
+
+### Before
+
+What generation and catalog search did on 2026-12-29, at commit `2f1d773`.
+
+**Relationships on the hard schema** (15 tables, 14 gold relationships). The code of a run, with the model step replaced by "keep every candidate":
+
+| Stage | Relationships | In gold | Recall | Precision |
+|---|---|---|---|---|
+| Candidates | 6 | 3 | 21% | 50% |
+| Kept after the proof | 4 | 3 | 21% | 75% |
+| Passed the proof | 4 | 3 | 21% | 75% |
+
+- 11 gold joins are never candidates: with no declared key, only a `_code` column onto a `code` column matches.
+- The one relationship outside gold that passed: `shipments_2024.carrier_code` to `carriers`.
+- `industry_code` of `CustomerAccounts` and of its `_old` copy to `industries`: `join_empty`.
+
+**Profile sample of `shipments`** (sample limit 1,000):
+
+| Evidence | Whole table | Profile |
+|---|---|---|
+| Rows read | 6,000 | 1,000 |
+| `shipment_id` range | 1 to 6000 | 1 to 1000 |
+| `booking_channel` values | `counter`, `phone`, `web` | `counter` |
+| `status_code` distinct values | 5 | 1 |
+
+**Catalog search** for "invoice" over 200 × 50 × 20 = 200,000 tables. Local PostgreSQL 16, the service call without HTTP, on a machine shared with other work:
+
+| Search | Time | Found | Of | Not read |
+|---|---|---|---|---|
+| First request (8 s limit per connection) | 8.15 s | 1,244 | 20,000 | timeout |
+| The same request again | 8.10 s | 2,106 | 20,000 | timeout |
+| Complete search, no time limit, empty cache | 82.54 s | 20,000 | 20,000 | - |
+| Complete search again | 24.35 s | 20,000 | 20,000 | - |
+| One schema | 0.04 s | 2 | 2 | - |
+
+The second complete search is still slow because the listing cache keeps 6,666 listings and the catalog has 10,000 schemas.
 
 ## 10. Settings
 
