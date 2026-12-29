@@ -544,6 +544,83 @@ export interface MetricByGroup {
  * or connected.
  */
 export function buildMetricSql(model: unknown, metric: OSIMetric, options: MetricSqlOptions = {}, byGroup?: MetricByGroup): MetricSql {
+  const parts = metricFrom(model, metric, options, byGroup);
+  if ('error' in parts) return parts;
+  const { from, datasets, expression } = parts;
+  if (byGroup) {
+    const column = `${ident(byGroup.dataset)}.${ident(byGroup.column)}`;
+    const values = byGroup.expressions.map((e, i) => `(${rewriteReferences(e, datasets).expression}) AS v${i + 1}`);
+    return { sql: `SELECT ${byGroup.select} FROM (SELECT ${values.join(', ')} FROM ${from} WHERE ${column} IS NOT NULL GROUP BY ${column}) AS metric_groups` };
+  }
+  return { sql: `SELECT (${expression}) AS metric_value FROM ${from}` };
+}
+
+/**
+ * The SELECT of one row that tells whether the joins of `metric` repeat rows
+ * (#1345): for each of `measured` (names of its datasets), the rows of that
+ * dataset once the others are joined to it along the joins the metric is
+ * evaluated on, and then its own rows. The joins of this count are left joins
+ * from the measured dataset, so a row without a match stays: the first number
+ * is larger than the second exactly when a row is repeated, however many rows
+ * the inner joins of the metric drop.
+ */
+export function buildFanOutSql(model: unknown, metric: OSIMetric, measured: readonly string[], options: MetricSqlOptions = {}): MetricSql {
+  const parts = metricFrom(model, metric, options);
+  if ('error' in parts) return parts;
+  if (measured.some((d) => !parts.relations.has(d))) return { error: 'measured_dataset_not_joined' };
+  const relation = (name: string) => `${parts.relations.get(name)} AS ${ident(name)}`;
+  const counts = measured.flatMap((start, i) => {
+    let from = relation(start);
+    const joined = new Set([start]);
+    const left = [...parts.joins];
+    // The joins form a tree, so from any of its datasets one of them always reaches a new one
+    while (left.length > 0) {
+      const at = left.findIndex((j) => joined.has(j.rel.from) !== joined.has(j.rel.to));
+      if (at < 0) break;
+      const [{ rel, on }] = left.splice(at, 1);
+      const next = joined.has(rel.from) ? rel.to : rel.from;
+      joined.add(next);
+      from += ` LEFT JOIN ${relation(next)} ON ${on}`;
+    }
+    return [`(SELECT COUNT(*) FROM ${from}) AS joined_${i + 1}`, `(SELECT COUNT(*) FROM ${relation(start)}) AS measured_${i + 1}`];
+  });
+  return { sql: `SELECT ${counts.join(', ')}` };
+}
+
+/** A text value a metric compares a column with; `wrappers` are functions around the column, outermost first. */
+export interface ColumnValue {
+  dataset: string;
+  column: string;
+  wrappers: readonly string[];
+  value: string;
+}
+
+/** The SELECT of one row that counts, for each value, the rows of its dataset that hold it (#1345). */
+export function buildFilterValuesSql(model: unknown, values: readonly ColumnValue[]): MetricSql {
+  const byName = new Map(datasetsOf(model).map((d) => [d.name, d]));
+  const counts: string[] = [];
+  for (const [i, v] of values.entries()) {
+    const dataset = byName.get(v.dataset);
+    if (!dataset || isQueryDataset(dataset)) return { error: `not_a_table: ${v.dataset}` };
+    const column = v.wrappers.reduceRight((inner, fn) => `${fn.toUpperCase()}(${inner})`, ident(v.column));
+    counts.push(`(SELECT COUNT(*) FROM ${sourceRef(dataset)} WHERE ${column} = '${v.value.replace(/'/g, "''")}') AS value_${i + 1}`);
+  }
+  return counts.length > 0 ? { sql: `SELECT ${counts.join(', ')}` } : { error: 'no_values' };
+}
+
+interface MetricFrom {
+  /** What stands after FROM: the datasets of the metric, joined. */
+  from: string;
+  /** What each of them is read from, by its name. */
+  relations: Map<string, string>;
+  /** The joins of `from`: a tree over its datasets. */
+  joins: Array<{ rel: OSIRelationship; on: string }>;
+  datasets: OSIDataset[];
+  /** The formula with the names of the datasets as aliases. */
+  expression: string;
+}
+
+function metricFrom(model: unknown, metric: OSIMetric, options: MetricSqlOptions, byGroup?: MetricByGroup): MetricFrom | { error: string } {
   const original = metricExpression(metric);
   if (!original) return { error: 'no_expression' };
   if (original.includes(';')) return { error: 'not_a_single_expression' };
@@ -604,19 +681,16 @@ export function buildMetricSql(model: unknown, metric: OSIMetric, options: Metri
     relations.set(d.name, relation ?? sourceRef(d));
   }
   let from = `${relations.get(root)} AS ${ident(root)}`;
+  const conditions: MetricFrom['joins'] = [];
   for (const j of joins) {
     const on = j.rel.from_columns
       .map((c, i) => `${ident(j.rel.from)}.${ident(stripQuotes(c))} = ${ident(j.rel.to)}.${ident(stripQuotes(j.rel.to_columns[i] ?? ''))}`)
       .join(' AND ');
     if (!on) return { error: `relationship_without_columns: ${j.rel.name}` };
     from += ` JOIN ${relations.get(j.name)} AS ${ident(j.name)} ON ${on}`;
+    conditions.push({ rel: j.rel, on });
   }
-  if (byGroup) {
-    const column = `${ident(byGroup.dataset)}.${ident(byGroup.column)}`;
-    const values = byGroup.expressions.map((e, i) => `(${rewriteReferences(e, datasets).expression}) AS v${i + 1}`);
-    return { sql: `SELECT ${byGroup.select} FROM (SELECT ${values.join(', ')} FROM ${from} WHERE ${column} IS NOT NULL GROUP BY ${column}) AS metric_groups` };
-  }
-  return { sql: `SELECT (${expression}) AS metric_value FROM ${from}` };
+  return { from, relations, joins: conditions, datasets, expression };
 }
 
 /**

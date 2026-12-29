@@ -329,6 +329,8 @@ export interface SemanticModelSystemSettings {
   describe?: { columnsPerCall: number };
   crossSource?: SemanticModelCrossSourceSettings;
   traces?: SemanticModelTracesSettings;
+  /** `randomSample` (#1345): random rows are profiled where the data source can give them; an older API does not know it. */
+  profiling?: { randomSample?: boolean };
   /** A limit an older API does not know is absent. */
   llm?: Partial<SemanticModelLlmSettings>;
   context?: { files?: Partial<SemanticModelContextFilesSettings> };
@@ -895,6 +897,8 @@ export interface OntologyBuildReport {
   verifiedQueries?: { checked?: number; disabled?: string[]; notChecked?: string[] };
   /** `gaps`: names of the concepts mapped to a table or field the semantic model no longer has. */
   concepts?: { checked?: number; gaps?: string[] };
+  /** `heldBack`: relationships left out of answers because their check could not tell (#1345). Absent when there is none. */
+  relationships?: { heldBack?: number };
 }
 
 /** The five steps of a deletion, in order (#744). */

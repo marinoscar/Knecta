@@ -102,6 +102,7 @@ export class AgentService {
     const generationSettings = {
       sampleRows: semanticModelSettings.profiling.sampleRows,
       maxSampleValues: semanticModelSettings.profiling.maxSampleValues,
+      randomSample: semanticModelSettings.profiling.randomSample,
       columnsPerCall: semanticModelSettings.describe.columnsPerCall,
       denyPatterns,
       queryTimeoutSeconds: semanticModelSettings.queryDatasets.testTimeoutSeconds,

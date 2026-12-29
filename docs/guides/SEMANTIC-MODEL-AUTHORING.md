@@ -289,11 +289,11 @@ A ratio returns nothing, not 0, for a group with no row in its numerator. If 0 i
 
 The [Ontology Doctor](ONTOLOGY-DOCTOR.md)'s full examination reports a metric with a conditional sum in its numerator, such as `SUM(CASE WHEN ... THEN ... END)`, when it finds a group that is empty this way. It tries only a few fields, so no finding does not prove that every group has a value.
 
-**Check** runs eight checks, including a read-only dry run that never shows a value. A plain total of one column is a warning and still passes. If an administrator turned dry runs off, the check cannot pass, so save the metric and accept it from the list.
+**Check** runs ten checks, including a read-only dry run that never shows a value, a count of whether the joins repeat rows and a look-up of the values the formula filters on. A plain total of one column is a warning and still passes. If an administrator turned dry runs off, the check cannot pass, so save the metric and accept it from the list.
 
 **Draft with AI** (new metrics): say in one sentence what the metric should measure. It asks before it replaces text you wrote.
 
-<img src="../ux/screenshots/web-semantic-model-metric-editor-desktop-dark.png" alt="Metric editor with an AI draft and a passed check listing each of the eight checks" width="100%">
+<img src="../ux/screenshots/web-semantic-model-metric-editor-desktop-dark.png" alt="Metric editor with an AI draft and a passed check listing each check" width="100%">
 
 ## Draft with AI
 

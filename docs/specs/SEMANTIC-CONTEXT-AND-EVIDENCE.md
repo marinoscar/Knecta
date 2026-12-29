@@ -6,7 +6,7 @@ Make context and evidence the core of how Knecta builds a semantic model, and ma
 
 | Point | State |
 |---|---|
-| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. SCE.12 ([sections 5.2 to 5.4](#52-one-parse-separate-extractors)): SQL statements read into claims. SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. SCE.3 ([section 3](#3-context-files), upload, read and storage, for stored models; drafts come with SCE.6). Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
+| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. SCE.12 ([sections 5.2 to 5.4](#52-one-parse-separate-extractors)): SQL statements read into claims. SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. SCE.3 ([section 3](#3-context-files), upload, read and storage, for stored models; drafts come with SCE.6). SCE.12 ([sections 5.2 to 5.4](#52-one-parse-separate-extractors)): SQL statements read into claims. SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. SCE.11 ([section 8](#8-pipeline-repairs)): the five pipeline repairs and `semanticModel.profiling.randomSample`. Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
 | Limits | Values marked **(proposed)** are not measured. The issue that builds them measures or confirms them |
 | Names | Proposed names are the design's. An implementing issue may adjust one, and must then update this spec in the same PR |
 | Screens | The 14 mocks in [`docs/ux/mocks/semantic-model-context-and-evidence/`](../ux/mocks/semantic-model-context-and-evidence/README.md) are approved and frozen (2026-12-29). Sample data only |
@@ -657,17 +657,36 @@ Rule 12: accepted and edited elements are never overwritten. A differing version
 
 ## 8. Pipeline repairs
 
-SCE.11.
+SCE.11. Built.
 
-| # | Today | After |
+| # | Before | Now |
 |---|---|---|
-| 1 | Candidates come from declared keys and name heuristics | A column proven unique by the profile (`buildUniqueColumnsSql`, `A/discovery/table-profile-sql.ts`) is a join target even without a declared key |
-| 2 | The profile sample is the first rows (`SELECT ... LIMIT n`) | A random sample where the engine can (`TABLESAMPLE` or `SAMPLE`), with the first-rows read as the fallback; the report says which |
-| 3 | The metric prompt sees labels and descriptions, no values | It sees safe sample values of the filter columns. A literal in a metric's filter that is not among the known values of its column is a finding, `filter_value_unknown` (**new**) |
-| 4 | A dry run proves a metric runs | A metric over a join is also checked for fan-out: the row count of the join against the row count of the measured dataset |
-| 5 | Within one connection, an inconclusive relationship is in the model as `needs_review` and the Data Agent may join on it | See below |
+| 1 | Candidates come from declared keys and name heuristics | A column proven unique over its whole table is also a target in a table without a declared key (`proven_unique_column`, at most 20 per table; [rules](SEMANTIC-MODELS.md#candidates-onto-proven-unique-columns-1345)) |
+| 2 | The profile sample is the first rows | Random rows where the engine can, behind `semanticModel.profiling.randomSample`, with the first rows as the fallback; `sampleKind` in the run report ([rules](SEMANTIC-MODELS.md#random-profile-sample-1345)) |
+| 3 | The metric prompt sees labels and descriptions, no values | It sees the profile's sample values of low-cardinality text columns. A text a metric filters on that its column does not hold is `filter_value_unknown`, counted over the whole table |
+| 4 | A dry run proves a metric runs | A metric whose join repeats measured rows is not kept (`fan_out`) ([both checks and their limits](SEMANTIC-MODELS.md#metric-checks-that-count-rows-1345)) |
+| 5 | Within one connection, an inconclusive relationship may be joined on | It is held back from answers until a person accepts it |
 
-**Behaviour change (repair 5).** An inconclusive relationship is still kept as `needs_review` (`outcomeOf`, `S/agent/relationships/relationship-outcome.ts`), but it is **no longer given to the Data Agent's join resolver until a person accepts it**. This changes grounding or the ontology build; an ontology built before needs a rebuild to follow it (to be confirmed in SCE.11). SCE.11 states it in [`DATA_AGENT.md`](DATA_AGENT.md) too. As a change to grounding, its PR follows the Data Agent rule on measurement: component checks run, and a paid benchmark that was not run is reported as not run.
+**Behaviour change (repair 5).** An inconclusive relationship is still kept as `needs_review`, but the join path resolver no longer has it until a person accepts it or a later proof passes. An existing ontology follows after a rebuild, and the build report counts the relationships held back. Accepting one needs no rebuild. Rules: [`DATA_AGENT.md`](DATA_AGENT.md#relationships-held-back-from-answers-1345), [`ONTOLOGY.md`](ONTOLOGY.md#held-back-relationships-1345).
+
+**Effect on the hard schema** (component checks, no chat-model call; the model step replaced by "keep every candidate"; 14 gold relationships). Before is [section 9](#before):
+
+| Stage | Relationships before → after | In gold | Recall | Precision |
+|---|---|---|---|---|
+| Candidates | 6 → 15 | 3 → 12 | 21% → 86% | 50% → 80% |
+| Kept after the proof | 4 → 13 | 3 → 12 | 21% → 86% | 75% → 92% |
+
+- Still missing: `shipments.bill_to` to `CustomerAccounts.AccountNo` and `shipments.booked_by` to `employees.badge`. The names say nothing alike, so they need evidence from SQL ([section 5](#5-evidence-from-sql)).
+- The one kept relationship outside gold is `shipments_2024.carrier_code` to `carriers`, as before.
+- Profile of `shipments` (limit 1,000): 1,000 → 1,049 rows; `shipment_id` 1 to 1000 → 4 to 5993 (of 1 to 6000); `booking_channel` 1 → 3 of 3 values; `status_code` 1 → 5 of 5.
+
+**Cost on the hard schema** (15 tables, median of 7). Profiling went from 1,013 to 1,053 ms. The checks of 5 metrics went from 88 to 154 ms, with three more counting statements.
+
+**Not measured or not verified**
+
+- The paid answer benchmark was not run (no model key). So the effect of the changed metric prompt, and of held-back relationships, on real answers is unmeasured.
+- The Snowflake `SAMPLE BERNOULLI (...) SEED (...)` statement is not verified on a Snowflake account.
+- The Ontology Doctor does the metric dry run only: it makes neither row count.
 
 ## 9. Measurement without a model key
 

@@ -11,7 +11,7 @@ const QUERY_DATASETS_DEFAULTS = { enabled: true, maxQueryLength: 20000, testRowL
 describe('semanticModel settings block (SMQ.6)', () => {
   it('defaults profiling and describe settings', () => {
     expect(resolveSemanticModelSettings(undefined)).toEqual({
-      profiling: { sampleRows: 1000, maxSampleValues: 5 },
+      profiling: { sampleRows: 1000, maxSampleValues: 5, randomSample: true },
       describe: { columnsPerCall: 40 },
       proveRelationships: { enabled: true },
       metrics: { maxPerModel: 15, dryRun: { enabled: true } },
@@ -23,7 +23,7 @@ describe('semanticModel settings block (SMQ.6)', () => {
       llm: { callTimeoutSeconds: 120, maxOutputTokens: 16000 },
       context: { files: { maxPdfMb: 50, maxPages: 1000 } },
     });
-    expect(resolveSemanticModelSettings({ profiling: { sampleRows: 200 } }).profiling).toEqual({ sampleRows: 200, maxSampleValues: 5 });
+    expect(resolveSemanticModelSettings({ profiling: { sampleRows: 200 } }).profiling).toEqual({ sampleRows: 200, maxSampleValues: 5, randomSample: true });
   });
 
   it('falls back to the defaults for an invalid stored block', () => {
@@ -41,7 +41,7 @@ describe('semanticModel settings block (SMQ.6)', () => {
     const current = resolveSemanticModelSettings({ profiling: { sampleRows: 500, maxSampleValues: 3 } });
     const patch = semanticModelSettingsPatchSchema.parse({ profiling: { maxSampleValues: 0 } });
     expect(mergeSemanticModelSettings(current, patch)).toEqual({
-      profiling: { sampleRows: 500, maxSampleValues: 0 },
+      profiling: { sampleRows: 500, maxSampleValues: 0, randomSample: true },
       describe: { columnsPerCall: 40 },
       proveRelationships: { enabled: true },
       metrics: { maxPerModel: 15, dryRun: { enabled: true } },
@@ -53,6 +53,13 @@ describe('semanticModel settings block (SMQ.6)', () => {
       llm: { callTimeoutSeconds: 120, maxOutputTokens: 16000 },
       context: { files: { maxPdfMb: 50, maxPages: 1000 } },
     });
+  });
+
+  it('turns the random sample off and keeps that through other patches (#1345)', () => {
+    const off = mergeSemanticModelSettings(resolveSemanticModelSettings(undefined), semanticModelSettingsPatchSchema.parse({ profiling: { randomSample: false } }));
+    expect(off.profiling).toEqual({ sampleRows: 1000, maxSampleValues: 5, randomSample: false });
+    expect(mergeSemanticModelSettings(off, semanticModelSettingsPatchSchema.parse({ profiling: { sampleRows: 200 } })).profiling.randomSample).toBe(false);
+    expect(semanticModelSettingsPatchSchema.safeParse({ profiling: { randomSample: 'no' } }).success).toBe(false);
   });
 
   it('bounds the context file limits and merges one without losing the other (#1337)', () => {
@@ -74,7 +81,7 @@ describe('semanticModel settings block (SMQ.6)', () => {
     expect(systemSettingsSchema.safeParse(base).success).toBe(true);
     const parsed = systemSettingsSchema.parse({ ...base, semanticModel: { describe: { columnsPerCall: 20 } } });
     expect(parsed.semanticModel).toEqual({
-      profiling: { sampleRows: 1000, maxSampleValues: 5 },
+      profiling: { sampleRows: 1000, maxSampleValues: 5, randomSample: true },
       describe: { columnsPerCall: 20 },
       proveRelationships: { enabled: true },
       metrics: { maxPerModel: 15, dryRun: { enabled: true } },

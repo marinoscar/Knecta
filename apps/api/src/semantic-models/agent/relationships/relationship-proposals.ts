@@ -111,7 +111,8 @@ export function numberCandidates(candidates: RelationshipCandidate[], datasets: 
 /**
  * The column names support the join: a declared key, or a `from` column whose
  * name, without its key suffix, names the target table (`customer_id` →
- * `customers`), or a naming candidate with a table-name match.
+ * `customers`), or a naming candidate with a table-name match, or one onto a
+ * proven unique column of the same name.
  */
 export function hasNameEvidence(input: {
   origin: RelationshipOrigin;
@@ -122,6 +123,8 @@ export function hasNameEvidence(input: {
   toTable: string;
 }): boolean {
   if (input.origin === 'declared' || input.candidateSource === 'database_constraint') return true;
+  // Found by its name: the words of both columns, and of the table, are the same
+  if (input.candidateSource === 'proven_unique_column') return true;
   if (input.candidateSource === 'naming_pattern' && (input.namingScore ?? 0) >= 0.5) return true;
   return input.fromColumns.some((col, i) => {
     if (norm(col) === norm(input.toColumns[i]) && norm(col) !== 'id') return true;
