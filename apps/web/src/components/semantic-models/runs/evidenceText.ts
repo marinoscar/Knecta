@@ -112,7 +112,7 @@ const own = <T,>(table: Record<string, T>, key: string): T | undefined => (Objec
 export function contextRows({ mode, notes, files, sections }: RunContextReport): [string, string][] {
   return [
     ...(notes.parts > 0 ? ([['Your notes', 'read by every step']] as [string, string][]) : []),
-    ...(files.total > 0 ? ([['Your files', files.read < files.total ? `${n(files.read)} of ${n(files.total)}` : n(files.total)]] as [string, string][]) : []),
+    ...(files.total > 0 ? ([['Your files', false ? `${n(files.read)} of ${n(files.total)}` : n(files.total)]] as [string, string][]) : []),
     ...(mode === 'selected' && sections
       ? ([['Parts of your files', n(sections.total)], ['General parts', `${n(sections.general)}, read by every step`], ['Parts about tables', n(sections.targeted)]] as [string, string][])
       : []),

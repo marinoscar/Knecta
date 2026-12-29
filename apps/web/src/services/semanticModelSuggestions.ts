@@ -80,6 +80,13 @@ export interface ContextPartInput {
  */
 export type ContextPartWrite = ContextPartInput | { id: string };
 
+/** What the API takes as files of a context; an administrator can change it. */
+export interface ContextLimits {
+  maxPdfMb: number;
+  maxPages: number;
+  maxFiles: number;
+}
+
 /** `GET`/`PUT /semantic-models/:id/context`. */
 export interface GenerationContext {
   semanticModelId: string;
@@ -92,6 +99,8 @@ export interface GenerationContext {
   updatedBy: ContextUser | null;
   updatedAt: string | null;
   modelVersion: number;
+  /** An older API leaves it out. */
+  limits?: ContextLimits;
   /** PUT only: false when the text was already stored. */
   changed?: boolean;
 }

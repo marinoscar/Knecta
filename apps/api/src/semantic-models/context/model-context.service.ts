@@ -1,5 +1,6 @@
 import { Injectable, Optional } from '@nestjs/common';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
+import { requestBudgetSignal } from '../../common/request-budget';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import type { SourceRef } from '../sources/dataset-source';
@@ -11,6 +12,7 @@ import {
   assertGeneralFits,
   chooseSections,
   contextPlan,
+  generalFits,
   selectedPrefix,
   targetedBlock,
   wholeContext,
@@ -20,9 +22,10 @@ import {
 import { estimateContextTokens } from './context-window';
 import type { RequestContextSource } from './generation-context';
 import { RunContextService } from './run-context.service';
-import { ContextSectionsService } from './sections/context-sections.service';
-import type { SectionMatch } from './sections/match-sections';
-import { tablesOfDatasets } from './sections/section-vocabulary';
+import { NAMES_WAIT_IN_REQUEST_MS, SchemaTablesService } from './schema-tables.service';
+import { ContextSectionsService, pacer } from './sections/context-sections.service';
+import { sectionMatcher, type SectionMatch } from './sections/match-sections';
+import { modelVocabulary, placesOf, tablesOfDatasets } from './sections/section-vocabulary';
 
 export interface ContextRequest {
   semanticModelId: string;
@@ -40,6 +43,9 @@ export interface OpenedContext {
   /** `sources`: of the model, for a caller that has them. */
   forDatasets(datasets: readonly unknown[], sources?: readonly SourceRef[]): Promise<PromptContext>;
 }
+
+/** Sections whose text is read at once to match them again. */
+const TEXTS_READ_AT_ONCE = 250;
 
 const always = (context: PromptContext): OpenedContext => ({
   forTables: async () => context,
@@ -69,6 +75,7 @@ export class ModelContextService {
     @Optional() sections?: ContextSectionsService,
     @Optional() sources?: SemanticModelSourcesService,
     @Optional() parts?: RunContextService,
+    @Optional() private readonly schemaTables?: SchemaTablesService,
   ) {
     this.sections = sections ?? new ContextSectionsService(prisma);
     this.sources = sources ?? new SemanticModelSourcesService(prisma);
@@ -99,7 +106,8 @@ export class ModelContextService {
     });
     const { notes } = contextContent(typed);
     const all = await this.sectionsOf(files);
-    const general = all.filter((section) => section.scope === 'general');
+    let general = all.filter((section) => section.scope === 'general');
+    if (!generalFits(plan, notes.length, general)) general = await this.withoutOtherTables(semanticModelId, general);
     assertGeneralFits(plan, notes.length, general);
     const texts = await this.textsOf(general);
     const prefix = selectedPrefix(notes, general, ({ id }) => texts.get(id) ?? '');
@@ -114,6 +122,35 @@ export class ModelContextService {
       forTables,
       forDatasets: async (datasets, sources) => forTables(tablesOfDatasets(datasets, sources ?? (await this.sources.sourcesOf(semanticModelId)))),
     };
+  }
+
+  /**
+   * Without the sections that name only tables beside those of the model, in
+   * the same schemas. Asked only when the general ones do not fit a call: the
+   * stored sections know the tables of the model alone, and a data dictionary
+   * of a whole schema would else refuse every call.
+   */
+  private async withoutOtherTables(semanticModelId: string, general: ContextSection[]): Promise<ContextSection[]> {
+    const model = await this.prisma.semanticModel.findUnique({ where: { id: semanticModelId }, select: { model: true } });
+    if (!model || !this.schemaTables) return general;
+    const sources = await this.sources.sourcesOf(semanticModelId);
+    const vocabulary = modelVocabulary(model.model, sources);
+    const signal = requestBudgetSignal();
+    const { tables } = await this.schemaTables.othersThan(placesOf(vocabulary, sources), { waitMs: NAMES_WAIT_IN_REQUEST_MS, signal });
+    if (tables.length === 0) return general;
+    const match = sectionMatcher([...vocabulary, ...tables]);
+    const pause = pacer();
+    const kept: ContextSection[] = [];
+    for (let at = 0; at < general.length; at += TEXTS_READ_AT_ONCE) {
+      const batch = general.slice(at, at + TEXTS_READ_AT_ONCE);
+      const texts = await this.textsOf(batch);
+      for (const section of batch) {
+        if (!match({ heading: section.heading, text: texts.get(section.id) ?? '' }).notInRun) kept.push(section);
+        await pause();
+      }
+      signal?.throwIfAborted();
+    }
+    return kept;
   }
 
   /** In document order, without their texts. */

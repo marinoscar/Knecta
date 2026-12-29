@@ -7,6 +7,7 @@ import { definitionOf } from '../../elements/element-document';
 import { sourceColumnOf } from '../../elements/source-columns';
 import { parseDatasetSource, type SourceRef, type TableRef } from '../../sources/dataset-source';
 import { QUERY_TABLE_SCHEMA } from '../../sources/run-sources';
+import type { TableReference } from '../../sources/run-selection';
 import type { SectionVocabulary, VocabularyColumn, VocabularyTable } from './match-sections';
 
 /** A selected table (`RunTable` fits) with its columns, as far as they are known. */
@@ -65,6 +66,14 @@ export function modelVocabulary(document: unknown, sources: readonly SourceRef[]
   }
   return [...tables.values()];
 }
+
+/** Where the tables of a vocabulary are; one whose source cannot be told is left out, and so is a query dataset. */
+export const placesOf = (vocabulary: SectionVocabulary, sources: readonly SourceRef[]): TableReference[] =>
+  vocabulary.flatMap(({ sourceKey, database, schema, table }) => {
+    const source = sourceKey === null && sources.length === 1 ? sources[0] : sources.find(({ key }) => key === sourceKey);
+    if (!source || schema === QUERY_TABLE_SCHEMA) return [];
+    return [{ connectionId: source.connectionId, database: database ?? source.databaseName ?? '', schema, table }];
+  });
 
 /** What the sections of a run can name: its tables and, for a regeneration, the other tables of its model, by the names they have there. */
 export function runVocabulary(tables: readonly SelectedTable[], base: unknown, sources: readonly SourceRef[]): SectionVocabulary {

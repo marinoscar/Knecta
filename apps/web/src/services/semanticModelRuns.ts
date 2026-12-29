@@ -5,11 +5,10 @@
  * shapes as the web reads them.
  */
 import { api } from './api';
-import type { LlmTraceRecord, SemanticModelRun, TableReference } from '../types';
+import type { LlmTraceRecord, SemanticModelRun } from '../types';
 import type { CheckedRelationship } from './semanticModelRunProgress';
 import type { DomainsReport } from './semanticModelDomains';
 import type { RunEvidenceReport } from './semanticModelEvidence';
-import type { ContextPartInput } from './semanticModelSuggestions';
 
 /** `interrupted`: Knecta stopped while the run worked; `abandoned`: the run never started. */
 export type RunReportOutcome = 'completed' | 'completed_with_warnings' | 'failed' | 'interrupted' | 'abandoned';
@@ -177,45 +176,8 @@ export async function getRunTraces(runId: string): Promise<LlmTraceRecord[]> {
   return res.data;
 }
 
-/** What the wizard needs to start a run again: the same tables, name, description and context. */
-export interface RetryRun {
-  /** Null on a run from before #638: its tables are then `selectedTables` of the one connection and database. */
-  selection?: TableReference[] | null;
-  connectionId: string;
-  databaseName: string;
-  selectedSchemas: string[];
-  selectedTables: string[];
-  name: string | null;
-  description?: string | null;
-  /** The context as one text. */
-  instructions: string | null;
-  /** The context as it was given, when the run answers it. */
-  contextParts?: ContextPartInput[] | null;
+/** Router state of `/semantic-models/new` that starts a run again: a draft with its name, tables and context. */
+export interface FromRunState {
+  fromRunId: string;
 }
-
-/** Router state for `/semantic-models/new` that retries a run (read by NewSemanticModelPage). */
-export function retryRunState(run: Pick<SemanticModelRun, 'selection' | 'connectionId' | 'databaseName' | 'selectedSchemas' | 'selectedTables' | 'name' | 'description' | 'instructions' | 'contextParts'>): { retryRun: RetryRun } {
-  return {
-    retryRun: {
-      selection: run.selection ?? null,
-      connectionId: run.connectionId,
-      databaseName: run.databaseName,
-      selectedSchemas: run.selectedSchemas,
-      selectedTables: run.selectedTables,
-      name: run.name ?? null,
-      description: run.description ?? null,
-      instructions: run.instructions ?? null,
-      ...(run.contextParts?.length ? { contextParts: run.contextParts } : {}),
-    },
-  };
-}
-
-/** The tables of a retried run. An old one names them `schema.table`: the first dot ends the schema, a table name may hold more. */
-export function selectionOfRetry(run: RetryRun): TableReference[] {
-  if (run.selection?.length) return run.selection;
-  if (!run.connectionId) return [];
-  return (run.selectedTables ?? []).map((name) => {
-    const dot = name.indexOf('.');
-    return { connectionId: run.connectionId, database: run.databaseName, schema: name.slice(0, Math.max(dot, 0)), table: name.slice(dot + 1) };
-  });
-}
+export const fromRunState = (runId: string): FromRunState => ({ fromRunId: runId });

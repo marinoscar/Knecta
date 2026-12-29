@@ -26,10 +26,13 @@ const legacySelectionShape = {
 const LEGACY_FIELDS = Object.keys(legacySelectionShape) as (keyof typeof legacySelectionShape)[];
 
 const createRunShape = z.object({
+  /** #1340: a draft of the wizard, alone: name, description, tables and context are its own. */
+  draftId: z.string().uuid().optional(),
   /** Limits (tables, connections) are checked by the service: 422 `SELECTION_TOO_LARGE`. */
   selection: z.array(tableReferenceSchema).min(1).optional(),
   ...z.object(legacySelectionShape).partial().shape,
-  name: newModelNameSchema,
+  /** Required without `draftId`. */
+  name: newModelNameSchema.optional(),
   /** The description of the model; without one the generated one is stored. */
   description: z.string().max(1000).optional(),
   /**
@@ -44,6 +47,13 @@ const createRunShape = z.object({
 });
 
 export const createRunSchema = createRunShape.superRefine((body, ctx) => {
+  if (body.draftId !== undefined) {
+    for (const field of Object.keys(createRunShape.shape).filter((f) => f !== 'draftId' && body[f as keyof typeof body] !== undefined)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: [field], message: `${field} is not read with draftId; change the draft instead` });
+    }
+    return;
+  }
+  if (body.name === undefined) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['name'], message: 'Required' });
   if ([body.contextParts, body.context, body.instructions].filter((v) => v !== undefined).length > 1) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['contextParts'], message: 'Send only one of contextParts, context and instructions' });
   }

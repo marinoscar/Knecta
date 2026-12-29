@@ -68,16 +68,21 @@ export interface CallTable {
   table: string;
 }
 
+/** Whether what goes to every call is within what a call gives to the context. */
+export function generalFits(plan: ContextPlan, notesCharacters: number, general: readonly ContextSection[]): boolean {
+  if (plan.mode === 'whole' || !plan.windowKnown) return true;
+  return estimateContextTokens(general.reduce((sum, section) => sum + section.chars, notesCharacters)) <= plan.budgetTokens;
+}
+
 /**
  * 422 when what goes to every call is over what a call gives to the context.
  * With an unknown window nothing is refused: the assumed one only says how
  * much of the rest is sent.
  */
 export function assertGeneralFits(plan: ContextPlan, notesCharacters: number, general: readonly ContextSection[]): void {
-  if (plan.mode === 'whole' || !plan.windowKnown) return;
+  if (generalFits(plan, notesCharacters, general)) return;
   const files = general.reduce((sum, section) => sum + section.chars, 0);
   const generalTokens = estimateContextTokens(notesCharacters + files);
-  if (generalTokens <= plan.budgetTokens) return;
   throw new ContextExceedsModelWindowError(
     { generalTokens, budgetTokens: plan.budgetTokens, window: plan.window },
     notesCharacters >= files ? 'notes' : 'files',

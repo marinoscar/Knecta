@@ -1,7 +1,7 @@
 /** How much of the model's window a context takes (#643). An estimate, so it says "about"; there is no limit to count against. */
 import { Alert, Box, Button, LinearProgress, Typography } from '@mui/material';
 import { ErrorBanner } from '../../../ui';
-import { areNotesOver, type ContextMeter, type SizedContext } from './useContextMeasure';
+import { areNotesOver, mayNotesBeOver, type ContextMeter, type SizedContext } from './useContextMeasure';
 
 const n = (v: number) => v.toLocaleString('en-US');
 /** Three digits that mean something: 81,934 is 81,900. */
@@ -25,7 +25,7 @@ function readingText(mode: 'whole' | 'selected' | null | undefined): string {
 function notesOverText({ notesTokens, modelWindowTokens: window, limits }: SizedContext): string {
   const most = !limits
     ? `the model reads at most ${n(window ?? 0)} in one call`
-    : `the context may take at most ${n(limits.callTokens)}${limits.windowKnown ? ` of the ${n(limits.windowTokens)} the model reads` : ''} in one call`;
+    : `the context may take at most ${n(limits.callTokens)} of the ${n(limits.windowTokens)} the model reads in one call`;
   return `The text you wrote is too large for the AI model: about ${n(notesTokens)} tokens, and ${most}. Every step reads all of what you write. Shorten it, or put reference text in a file. Until then, AI runs and suggestions are refused.`;
 }
 
@@ -57,6 +57,11 @@ export function ContextSizeMeter({ meter, overConsequence, perRunUnknown, banner
             }
           />
         </Box>
+      )}
+      {measure && mayNotesBeOver(measure) && (
+        <Alert severity="warning" sx={{ mb: 1 }}>
+          The text you wrote is long: about {n(measure.notesTokens)} tokens, and every step reads all of it. How much the AI model reads in one call is not known, so it may not fit. You can go on, or put reference text in a file.
+        </Alert>
       )}
       <Box role="status" sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', columnGap: 2 }}>
         <Typography variant="body2">

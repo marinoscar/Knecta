@@ -16,7 +16,7 @@ import { effectiveRunInstructions, normalizeGenerationContext } from '../context
 import { textAsParts } from '../context/context-parts';
 import { RunContextCheckService } from '../context/run-context-check.service';
 import { RunContextService } from '../context/run-context.service';
-import { runVocabulary } from '../context/sections/section-vocabulary';
+import { modelVocabulary, placesOf, runVocabulary } from '../context/sections/section-vocabulary';
 import { GenerationContextService } from '../context/generation-context.service';
 import {
   OutstandingFailedTable,
@@ -156,6 +156,7 @@ export class SemanticModelRegenerationService {
       context: (contextMode === 'model' && (await this.runContext?.sourcesOfModel(modelId))) || textAsParts(runContext).map((part) => ({ ...part, id: contextMode })),
       own: body.instructions,
       vocabulary: () => runVocabulary(selection, model.model, sources),
+      places: () => [...placesOf(modelVocabulary(model.model, sources), sources), ...selection],
       shape: { tables: selection.length + queryDatasets.length, includeMetrics: body.includeMetrics ?? false, isRegeneration: true },
     });
     let baseModelVersion = model.modelVersion;
@@ -174,6 +175,9 @@ export class SemanticModelRegenerationService {
       includeMetrics: body.includeMetrics ?? false,
       baseModelVersion,
       ...(contextMode === 'override' ? { contextMode } : {}),
+      ...(contextMode === 'model' && instructions && body.instructions?.trim()
+        ? { instructionsFrom: normalizeGenerationContext(runContext) ? instructions.length - body.instructions.trim().length : 0 }
+        : {}),
     };
     // A run of query datasets only reads no table: it is on the connection of the first of them
     const first = definitionOf(model.model)!.datasets?.find((d: unknown) => isObj(d) && d.name === queryDatasets[0]);
@@ -185,8 +189,6 @@ export class SemanticModelRegenerationService {
     // No run starts once the request was answered with the 504
     const { run } = await commitWithinBudget(() => this.runs.start({
       userId,
-      // What was given for this run alone is one text with it: only the saved context is read part by part
-      ...(contextMode === 'model' ? { ownInstructions: body.instructions } : {}),
       severalConnections: sources.length + added.length > 1,
       data: {
         semanticModelId: modelId,

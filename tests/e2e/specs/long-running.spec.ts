@@ -152,14 +152,17 @@ const generation: Process = {
   gate: 'llm:describe_dataset',
   start: async (page) => {
     await page.goto('/semantic-models/new');
+    await page.getByRole('textbox', { name: 'Model name' }).fill(unique('Ventas y operaciones'));
+    await page.getByRole('button', { name: 'Next: context' }).click();
+    await page.getByRole('button', { name: 'Skip for now' }).click();
+    await page.getByRole('checkbox', { name: /^Benchmark: Knecta fixture/ }).check();
+    await page.getByRole('button', { name: 'Next: tables' }).click();
     // The sample's source, then its database: the one saved on the connection is marked "default"
     await page.getByRole('button', { name: /^Benchmark: Knecta fixture, / }).click();
     await page.getByRole('list', { name: 'Databases' }).getByRole('button', { name: /, default$/ }).click();
     for (const table of ['customers', 'orders']) await page.getByRole('checkbox', { name: new RegExp(`^Select ${table},`) }).check();
-    await page.getByRole('button', { name: 'Next: name and context' }).click();
-    await page.getByRole('textbox', { name: 'Model name' }).fill(unique('Ventas y operaciones'));
     await page.getByRole('button', { name: 'Next: generate' }).click();
-    await page.getByRole('button', { name: 'Start Agent' }).click();
+    await page.getByRole('button', { name: 'Generate', exact: true }).click();
   },
   progress: (page) => page.getByRole('region', { name: 'Generation run' }),
   finished: async (page) => {

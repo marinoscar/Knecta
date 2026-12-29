@@ -87,6 +87,9 @@ export class SemanticModelsController {
     summary: 'Start a run that generates a semantic model',
     description:
       'The run works in the background from this request on; follow it with GET /runs/{runId}. ' +
+      'Send `{ draftId }` alone to start from a draft of yours: its name, description, tables and context become those of the run, and the draft ' +
+      'is deleted with the start; a refused run leaves it as it was. A file that could not be read is left out of what the run reads and stays in its `contextParts`. ' +
+      'Without a draft, name the model in `name`. ' +
       'Name the tables in `selection`: 1 to 2,000 references from at most 20 connections. The older fields connectionId, ' +
       'databaseName, selectedSchemas and selectedTables (`schema.table`) are deprecated and converted; send one form only. ' +
       'Every connection must have been tested successfully (one made by a data import need not) and be able to list its tables. ' +
@@ -97,14 +100,15 @@ export class SemanticModelsController {
       'The name must be one no semantic model has, compared trimmed and without case.',
   })
   @ApiData(SemanticModelRunSchema, { status: 201, description: 'The run, which has started, with its `selection` and `progress`; `contextParts` is answered by GET /runs/{runId} only' })
-  @ApiResponse({ status: 400, description: 'Invalid request data, both `selection` and the older fields, or more than one of contextParts, context and instructions' })
+  @ApiResponse({ status: 400, description: 'Invalid request data, both `selection` and the older fields, more than one of contextParts, context and instructions, another field with draftId, or DRAFT_INCOMPLETE: the draft has no name or no tables (details.missing)' })
   @ApiResponse({ status: 403, description: 'Missing semantic_models:generate or connections:read' })
-  @ApiResponse({ status: 404, description: 'A connection or the data import does not exist' })
+  @ApiResponse({ status: 404, description: 'A connection or the data import does not exist, or DRAFT_NOT_FOUND: the draft is gone, or another person\'s' })
   @ApiResponse({
     status: 409,
     description:
       'SEMANTIC_MODEL_NAME_TAKEN: a semantic model already has the name; or RUN_IN_PROGRESS (details: { runId }): you already started a run ' +
-      'with this name and it is still running. No run is created',
+      'with this name and it is still running; CONTEXT_FILE_READING: a file of the draft is still being read; DRAFT_CHANGED: the draft changed ' +
+      'while its run was checked, try again. No run is created',
   })
   @ApiResponse({ status: 413, description: LARGE_BODY_413 })
   @ApiResponse({
@@ -116,6 +120,7 @@ export class SemanticModelsController {
       'table are too large for a call of a model whose window is known. No run is created',
   })
   @ApiResponse({ status: 429, description: TOKEN_BUDGET_429 })
+  @ApiResponse({ status: 503, description: 'BULK_TIMEOUT: storing the run with its context took too long; no run is created' })
   async createRun(
     @Body() dto: CreateRunDto,
     @CurrentUser('id') userId: string,
@@ -129,8 +134,8 @@ export class SemanticModelsController {
   @ApiOperation({
     summary: 'Get a run',
     description:
-      'The run with its generation context, as one text in `instructions` and as `contextParts` ([{ kind: text|file|sql, title, text }], ' +
-      'null when the run stored none). The lists of runs leave `contextParts` out. ' +
+      'The run with its generation context, as one text in `instructions` and as `contextParts` ([{ id, kind: text|file|sql, title, text, fileName, readStatus, readCode, … }], ' +
+      'null when the run stored none; a file that could not be read is listed with its `readCode`). The lists of runs leave `contextParts` out. ' +
       RUN_SUMMARY_DESCRIPTION,
   })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })

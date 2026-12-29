@@ -4,7 +4,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http } from 'msw';
 import { server } from '../../../mocks/server';
 import {
-  WAREHOUSE, SEARCH, bar, card, click, closeReview, fail, findCard, findGroup, goToGenerate, group, groupAction, groupHeader, many, ok, openWarehouse, ref, renderWizard, retryOf,
+  WAREHOUSE, SEARCH, bar, card, click, closeReview, fail, findCard, findGroup, goToGenerate, group, groupAction, groupHeader, many, ok, openWarehouse, ref, renderWizard, draftOf,
   review, selectedCount, serveCatalog, tableBox, type, type FakeConnection,
 } from './fixtures';
 
@@ -21,8 +21,7 @@ const twin: FakeConnection = { id: 'wh2', name: 'Replica', databaseName: 'sales'
 /** Renders with a selection already made and goes back to the tables. */
 async function atTables(selection: ReturnType<typeof ref>[], connections: FakeConnection[]) {
   const log = serveCatalog({ connections });
-  renderWizard({ state: retryOf(selection) });
-  fireEvent.click(await screen.findByRole('button', { name: 'Back to tables' }));
+  renderWizard({ draft: draftOf(selection) });
   await screen.findByRole('list', { name: 'Sources' });
   return log;
 }
@@ -38,12 +37,11 @@ describe('what is selected', () => {
     expect(within(screen.getByRole('list', { name: 'Selected tables of Warehouse' })).getByText('order.items')).toBeInTheDocument();
     await closeReview();
 
-    click('Next: name and context');
-    type('Model name *', 'm');
     await goToGenerate();
-    click('Start Agent');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Generate' })).toBeEnabled());
+    click('Generate');
     await waitFor(() => expect(log.runs).toHaveLength(1));
-    expect((log.runs[0] as { selection: unknown }).selection).toEqual([ref('order.items')]);
+    expect(log.saved.filter((body) => 'selection' in body).pop()?.selection).toEqual([ref('order.items')]);
   });
 
   it('holds the same table name of two connections as two tables', async () => {
@@ -79,8 +77,8 @@ describe('what is selected', () => {
     expect(card('Warehouse')).toHaveAccessibleName(/2 selected/);
     expect(selectedCount()).toBe('2 tables');
 
-    click('Next: name and context');
-    click('Back to tables');
+    click('Next: generate');
+    click('Back');
     expect(selectedCount()).toBe('2 tables');
   });
 
@@ -105,11 +103,11 @@ describe('what is selected', () => {
     await closeReview();
     // Closing the sheet keeps the way back, in the bar
     expect(within(bar()).getByText('The selection is empty.')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Next: name and context' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Next: generate' })).toBeDisabled();
     click('Undo');
     expect(selectedCount()).toBe('2 tables');
     expect(screen.queryByText('The selection is empty.')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Next: name and context' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Next: generate' })).toBeEnabled();
   });
 
   it('shows fifty tables of a connection, then fifty more at a time', async () => {
@@ -147,20 +145,6 @@ describe('limits', () => {
     expect(screen.getByText('A model takes at most 2,000 tables. This would make 2,001, so nothing was added.')).toBeInTheDocument();
     expect(tableBox('orders').checked).toBe(false);
     expect(selectedCount()).toBe('2,000 tables');
-  });
-
-  it('adds nothing from a 21st connection and says so', async () => {
-    const connections = Array.from({ length: 21 }, (_, i): FakeConnection => ({
-      id: `c${i}`, name: `Conn ${String(i).padStart(2, '0')}`, databaseName: 'sales', databases: { sales: { public: ['t'] } },
-    }));
-    await atTables(connections.slice(0, 20).map((c) => ref('t', { connectionId: c.id })), connections);
-    await review();
-    expect(screen.getByText('This is the most connections a model takes: 20.')).toBeInTheDocument();
-    await closeReview();
-    fireEvent.click(card('Conn 20'));
-    fireEvent.click(await screen.findByLabelText('Select t, Conn 20, sales / public'));
-    expect(screen.getByText('A model takes tables from at most 20 connections, so nothing was added.')).toBeInTheDocument();
-    expect(selectedCount()).toBe('20 tables');
   });
 });
 

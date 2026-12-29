@@ -148,7 +148,7 @@ export function SemanticModelSettingsForm({ profiling, evidence, domains, crossS
   const callChanged = Number(call) !== currentCall;
   // A stored share need not be a whole percentage: only a new one must be
   const wholeError = wholeChanged || whole.trim() === '' ? wholeNumberError(whole, WHOLE_SHARE_RANGE) : null;
-  const callError = (callChanged || call.trim() === '' ? wholeNumberError(call, CALL_SHARE_RANGE) : null) ?? (wholeError === null && Number(call) < Number(whole) ? 'Not less than the share above' : null);
+  const callError = (callChanged || call.trim() === '' ? wholeNumberError(call, CALL_SHARE_RANGE) : null) ?? (wholeError === null && Number(call) <= Number(whole) ? 'Not less than the share above' : null);
   const invalid = [maxError, sampleError, candidatesError, traceDaysError, timeoutError, maxTokensError, pdfMbError, pagesError, wholeError, callError].some((e) => e !== null);
 
   const domainsChanged = enabled !== current.enabled || Number(max) !== current.max;

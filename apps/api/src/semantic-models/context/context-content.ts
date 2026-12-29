@@ -8,6 +8,7 @@ import type { ContextPlan, ContextSection, ContextShares, TextOf } from './conte
 import { assertGeneralFits, contextPlan } from './context-selection';
 import { isBlank, joinContextParts, type ContextPartContent } from './context-parts';
 import { estimateContextTokens, type PhaseWindow } from './context-window';
+import type { OtherTables, SchemaNamesCode } from './schema-tables.service';
 import { pacer } from './sections/context-sections.service';
 import { sectionMatcher, type SectionVocabulary } from './sections/match-sections';
 import { splitSections } from './sections/split-sections';
@@ -54,23 +55,32 @@ export function contextContent(sources: readonly ContextSource[], own?: string |
 export interface MatchedSections {
   general: ContextSection[];
   targeted: ContextSection[];
+  /** Those that name only tables of the schemas of the run that are not in it: no call gets one. */
+  notInRun: ContextSection[];
+  /** Why the names of those tables are not all known: a section about another one is then in `general`. */
+  namesCode: SchemaNamesCode | null;
   textOf: TextOf;
 }
 
-/** Splits and matches documents; other requests run in between. */
-export async function matchedSections(documents: readonly ContextSource[], vocabulary: SectionVocabulary, signal?: AbortSignal): Promise<MatchedSections> {
-  const match = sectionMatcher(vocabulary);
+/** Splits and matches documents; other requests run in between. `others`: the tables of the same schemas that are not in the vocabulary. */
+export async function matchedSections(
+  documents: readonly ContextSource[],
+  vocabulary: SectionVocabulary,
+  { others, signal }: { others?: OtherTables; signal?: AbortSignal } = {},
+): Promise<MatchedSections> {
+  const match = sectionMatcher([...vocabulary, ...(others?.tables ?? [])]);
   const texts = new Map<string, string>();
   const general: ContextSection[] = [];
   const targeted: ContextSection[] = [];
+  const notInRun: ContextSection[] = [];
   const pause = pacer();
   for (const [part, { id: partId, kind, title, text, pageStarts }] of documents.entries()) {
     let position = 0;
     for (const section of splitSections({ kind, title, text, pageStarts: pageStarts ?? null })) {
       const id = `${partId}:${position}`;
-      const matched = match(section);
+      const { notInRun: elsewhere, ...matched } = match(section);
       texts.set(id, section.text);
-      (matched.scope === 'general' ? general : targeted).push({
+      (elsewhere ? notInRun : matched.scope === 'general' ? general : targeted).push({
         id,
         partId,
         title,
@@ -83,7 +93,7 @@ export async function matchedSections(documents: readonly ContextSource[], vocab
       signal?.throwIfAborted();
     }
   }
-  return { general, targeted, textOf: ({ id }) => texts.get(id) ?? '' };
+  return { general, targeted, notInRun, namesCode: others?.code ?? null, textOf: ({ id }) => texts.get(id) ?? '' };
 }
 
 export type PhasePlans = Partial<Record<string, ContextPlan>>;

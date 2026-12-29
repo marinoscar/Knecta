@@ -18,8 +18,7 @@ const LABEL_ID = 'wizard-find-table';
 const counted = (v: number, one: string) => `${v.toLocaleString('en-US')} ${one}${v === 1 ? '' : 's'}`;
 
 export function FindTable({ picker }: { picker: TablePicker }) {
-  const { tree, selection } = picker;
-  const listable = tree.connections.filter((c) => c.capabilities.discovery);
+  const { tree, selection, sources: listable } = picker;
   const searched = listable.slice(0, MAX_SEARCH_CONNECTIONS);
   const leftOut = listable.length - searched.length;
   const [typed, setTyped] = useState('');

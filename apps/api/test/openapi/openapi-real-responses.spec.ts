@@ -549,6 +549,111 @@ describe('Real responses match the API reference', () => {
     });
   });
 
+  describe('drafts of new semantic models (#1340)', () => {
+    const DRAFTS = '/api/semantic-models/drafts';
+    const at = new Date('2026-12-01T10:00:00Z');
+    const table = { connectionId: ID, database: 'sales', schema: 'public', table: 'orders' };
+    const facts = {
+      fileName: 'manual.pdf', mime: 'application/pdf', bytes: 2048, sha256: 'a'.repeat(64),
+      readStatus: 'partial', readCode: null, pages: 3, pagesWithoutText: 1, chars: 11, pageStarts: [0, 6, 6],
+    };
+    const unread = { ...facts, readStatus: 'unreadable', readCode: 'NO_TEXT', pagesWithoutText: null, chars: 0, pageStarts: null };
+    const rows = () => [
+      prismaRow('SemanticModelContextPart', { id: ID, draftId: ID, semanticModelId: null, position: 0, kind: 'file', title: 'manual.pdf', text: 'Hola mundo.', stagedAt: null, addedById: null, ...facts, fileJobs: [] }),
+      prismaRow('SemanticModelContextPart', { id: OTHER, draftId: ID, semanticModelId: null, position: 1, kind: 'file', title: 'scan.pdf', text: '', stagedAt: null, addedById: null, ...unread, fileJobs: [] }),
+    ];
+    // Without the owner: the service asks the database for the columns it sends
+    const draft = (values = {}) => {
+      const { ownerId: _owner, ...row } = prismaRow('SemanticModelDraft', { id: ID, name: 'Sales', description: '', step: 'tables', connectionIds: [ID], selection: [table], createdAt: at, updatedAt: at, ...values }) as Record<string, unknown>;
+      return row;
+    };
+
+    beforeEach(() => {
+      mockPrismaTransaction();
+      db.$queryRaw.mockResolvedValue([{ updatedAt: at }]);
+    });
+
+    it('list, create, read, change and delete', async () => {
+      db.semanticModelDraft.findMany.mockResolvedValue([draft({ contextParts: [{ kind: 'text' }, { kind: 'file' }] })]);
+      expect((await matches('get', DRAFTS, 200)).data.items).toEqual([expect.objectContaining({ tables: 1, contextParts: 2, files: 1 })]);
+      db.semanticModelDraft.findMany.mockResolvedValue([]);
+      db.semanticModelDraft.create.mockResolvedValue(draft());
+      await matches('post', DRAFTS, 201, { body: { name: 'Sales' } });
+      db.semanticModelDraft.findFirst.mockResolvedValue(draft());
+      await matches('get', `${DRAFTS}/{id}`, 200, { params: { id: ID } });
+      db.semanticModelDraft.findUniqueOrThrow.mockResolvedValue(draft());
+      db.semanticModelDraft.update.mockResolvedValue(draft({ name: 'Orders' }));
+      await matches('patch', `${DRAFTS}/{id}`, 200, { params: { id: ID }, body: { name: 'Orders' } });
+      db.semanticModelContextFileJob.findMany.mockResolvedValue([]);
+      await matches('delete', `${DRAFTS}/{id}`, 204, { params: { id: ID } });
+    });
+
+    it('its context, with a file that was read and one that could not be', async () => {
+      db.semanticModelDraft.findFirst.mockResolvedValue(draft({ contextParts: rows() }));
+      db.semanticModelContextSection.groupBy.mockResolvedValue([{ partId: ID, scope: 'general', _count: { _all: 2 } }]);
+      const body = await matches('get', `${DRAFTS}/{id}/context`, 200, { params: { id: ID } });
+      expect(body.data.parts.map((p: any) => [p.readStatus, p.readCode])).toEqual([['partial', null], ['unreadable', 'NO_TEXT']]);
+      expect(body.data.parts.map((p: any) => p.sections)).toEqual([{ total: 2, general: 2, targeted: 0 }, { total: 0, general: 0, targeted: 0 }]);
+      db.semanticModelContextPart.findMany.mockResolvedValue(rows());
+      db.semanticModelContextPart.updateMany.mockResolvedValue({ count: 1 });
+      db.semanticModelContextPart.deleteMany.mockResolvedValue({ count: 0 });
+      db.semanticModelDraft.update.mockResolvedValue(draft());
+      await matches('put', `${DRAFTS}/{id}/context`, 200, { params: { id: ID }, body: { parts: [{ id: ID }, { id: OTHER }] } });
+    });
+
+    it('its files: upload, how the reading went, and removal', async () => {
+      const job = (values = {}) =>
+        heldRow('SemanticModelContextFileJob', {
+          id: ID, semanticModelId: null, draftId: ID, partId: OTHER, userId: admin.id, staged: false, status: 'completed',
+          steps: [step('read_file', 'done', 3, 3), step('save_text', 'done'), step('split_sections', 'done')], counts: { pages: 3 }, finishedAt: new Date(), cancelRequestedAt: null, ...values,
+        });
+      const part = () => ({ ...rows()[0], id: OTHER, fileJobs: [job()] });
+      const path = `${DRAFTS}/{id}/context/files`;
+      const params = { id: ID, fileId: OTHER };
+      db.semanticModelDraft.findFirst.mockResolvedValue(draft());
+      db.semanticModelContextPart.findFirst.mockResolvedValue(part());
+      db.semanticModelContextPart.findUnique.mockResolvedValue(part());
+      expect((await matches('get', `${path}/{fileId}`, 200, { params })).data).toMatchObject({ pages: 3, staged: false });
+      db.semanticModelContextPart.deleteMany.mockResolvedValue({ count: 1 });
+      db.semanticModelDraft.update.mockResolvedValue(draft());
+      await matches('delete', `${path}/{fileId}`, 204, { params });
+
+      const documents = context.module.get(DocumentProcess, { strict: false });
+      const reading = jest.spyOn(documents, 'read').mockResolvedValue({ text: 'x', pages: null, pageStarts: null, pagesWithoutText: null });
+      db.semanticModelContextPart.count.mockResolvedValue(0);
+      db.semanticModelContextPart.findFirst.mockResolvedValue(null);
+      db.semanticModelContextPart.aggregate.mockResolvedValue({ _max: { position: 1 } });
+      db.semanticModelContextPart.create.mockResolvedValue({ id: OTHER });
+      db.semanticModelContextPart.updateMany.mockResolvedValue({ count: 1 });
+      db.semanticModelContextFileJob.create.mockResolvedValue(job({ status: 'running', steps: [step('read_file', 'running'), step('save_text', 'pending'), step('split_sections', 'pending')], finishedAt: null }));
+      db.semanticModelContextFileJob.updateMany.mockResolvedValue({ count: 1 });
+      const response = await request(context.app.getHttpServer())
+        .post(`/api/semantic-models/drafts/${ID}/context/files`)
+        .set(authHeader(admin.accessToken))
+        .attach('file', Buffer.from('x'), 'notes.md');
+      expect(response.status).toBe(202);
+      expect(schemas.problems('post', path, 202, response.body)).toEqual([]);
+      await new Promise((resolve) => setImmediate(resolve));
+      reading.mockRestore();
+    });
+
+    it('a run with its parts as rows, and an older one with them in its column', async () => {
+      db.semanticModelSource.findMany.mockResolvedValue([source()]);
+      db.dataConnection.findMany.mockResolvedValue([connection()]);
+      db.semanticModelRun.findUnique.mockResolvedValue(semanticRun({ semanticModelId: null, plan: null, contextParts: null }));
+      db.semanticModelContextPart.findMany.mockResolvedValue(rows());
+      const read = (await matches('get', '/api/semantic-models/runs/{runId}', 200, { params: { runId: ID } })).data;
+      expect(read.contextParts.map((p: any) => [p.id, p.readStatus])).toEqual([[ID, 'partial'], [OTHER, 'unreadable']]);
+
+      db.semanticModelContextPart.findMany.mockResolvedValue([]);
+      db.semanticModelRun.findUnique.mockResolvedValue(
+        semanticRun({ semanticModelId: null, plan: null, contextParts: [{ kind: 'text', title: '', text: 'older' }] }),
+      );
+      const older = (await matches('get', '/api/semantic-models/runs/{runId}', 200, { params: { runId: ID } })).data;
+      expect(older.contextParts).toEqual([expect.objectContaining({ id: null, text: 'older' })]);
+    });
+  });
+
   describe('change history', () => {
     const person = { id: OTHER, displayName: 'Lucía Herrera', providerDisplayName: null, email: 'lucia.herrera@example.test' };
     const pin = { pinName: 'Before the audit', pinnedAt: new Date(), pinnedByUser: person };

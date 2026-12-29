@@ -7,6 +7,7 @@ import { RUN_STEPS, type RunStepKey } from '../runs/run-steps';
 import type { CallContext, PromptContext } from './context-block';
 import type { ContextContent, MatchedSections, PhasePlans } from './context-content';
 import { isSelected } from './context-content';
+import type { SchemaNamesCode } from './schema-tables.service';
 import { SectionIndex, chooseSections, selectedPrefix, targetedBlock, wholeContext, type CallTable, type ChosenSections, type ContextMode, type ContextSection } from './context-selection';
 import { estimateContextTokens } from './context-window';
 
@@ -24,8 +25,12 @@ export interface RunContextReport {
   sections: { total: number; general: number; targeted: number } | null;
   /** Per step with selected calls, the targeted sections: sent to a call of the step, or held back from one and sent to none. */
   steps: { step: RunStepKey; calls: number; sent: number; heldBack: number }[];
-  /** Sections about tables that are not in the run. */
-  notInRun: { sections: number; partIds: string[] };
+  /**
+   * Of the targeted sections, those about tables that are not in the run.
+   * `namesCode`: why the other tables of its schemas are not all known; a
+   * section about one of them was then sent as a general one.
+   */
+  notInRun: { sections: number; partIds: string[]; namesCode: SchemaNamesCode | null };
 }
 
 export interface RunCall {
@@ -104,7 +109,11 @@ export class RunCallContext {
       notes: { parts: content.noteParts },
       files: { total: content.documents.length + content.notRead.length, read: content.documents.length, notRead: content.notRead },
       sections: selected
-        ? { total: sections.general.length + sections.targeted.length, general: sections.general.length, targeted: sections.targeted.length }
+        ? {
+            total: sections.general.length + sections.targeted.length + sections.notInRun.length,
+            general: sections.general.length,
+            targeted: sections.targeted.length + sections.notInRun.length,
+          }
         : null,
       steps: selected
         ? RUN_STEPS.definitions.flatMap(({ key: step }) => {
@@ -114,16 +123,16 @@ export class RunCallContext {
             return [{ step, calls, sent: sent.size, heldBack: [...heldBack].filter((id) => !sent.has(id)).length }];
           })
         : [],
-      notInRun: selected ? this.notInRun(sections.targeted) : { sections: 0, partIds: [] },
+      notInRun: selected ? this.notInRun(sections) : { sections: 0, partIds: [], namesCode: null },
     };
   }
 
   /** A regeneration knows the other tables of its model, and a join can bring one of them into a call. */
-  private notInRun(targeted: readonly ContextSection[]): RunContextReport['notInRun'] {
+  private notInRun({ targeted, notInRun, namesCode }: MatchedSections): RunContextReport['notInRun'] {
     const about = new Set(this.index.about(this.runTables).map(({ id }) => id));
     for (const { sent, heldBack } of this.steps.values()) for (const id of [...sent, ...heldBack]) about.add(id);
-    const others = targeted.filter(({ id }) => !about.has(id));
-    return { sections: others.length, partIds: [...new Set(others.map(({ partId }) => partId))] };
+    const others = [...targeted.filter(({ id }) => !about.has(id)), ...notInRun];
+    return { sections: others.length, partIds: [...new Set(others.map(({ partId }) => partId))], namesCode };
   }
 }
 

@@ -46,7 +46,7 @@ describe('SemanticModelRunPage (SMQ.14)', () => {
     await vi.waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/semantic-models/model-1/run-report', { replace: true }));
   });
 
-  it('shows the report of a run that saved no model, and Start again keeps name and instructions', async () => {
+  it('shows the report of a run that saved no model, and Start again hands the run to the wizard', async () => {
     const user = userEvent.setup();
     serveRun(stoppedRun('failed', { at: 'verify_and_save', percent: 90, errorCode: 'model_invalid' }, { report: FAILED_REPORT }));
     render(<SemanticModelRunPage />, { wrapperOptions: { user: generator } });
@@ -55,11 +55,7 @@ describe('SemanticModelRunPage (SMQ.14)', () => {
     expect(screen.getByText('Run stopped')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Back to Semantic models' })).toHaveAttribute('href', '/semantic-models');
     await user.click(screen.getByRole('button', { name: 'Start again' }));
-    expect(mockNavigate).toHaveBeenCalledWith('/semantic-models/new', {
-      state: {
-        retryRun: expect.objectContaining({ name: 'retail_sales', instructions: 'Amounts are in cents.', databaseName: 'retail', connectionId: 'conn-1' }),
-      },
-    });
+    expect(mockNavigate).toHaveBeenCalledWith('/semantic-models/new', { state: { fromRunId: expect.any(String) } });
   });
 
   it('names the connections of a run over several (#646)', async () => {

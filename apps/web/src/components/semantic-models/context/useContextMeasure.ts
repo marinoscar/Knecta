@@ -100,14 +100,18 @@ export function withReadFiles(measure: ContextMeasure, readCharacters: number): 
     tokensEstimate,
     share: window === null ? null : tokensEstimate / window,
     fitsOneCall: window !== null && tokensEstimate > window ? false : measure.fitsOneCall,
-    perRunTokensEstimate: perRunCalls === null ? null : perRunCalls * tokensEstimate,
+    // Of a large context a call reads no more than its room for it
+    perRunTokensEstimate: perRunCalls === null ? null : perRunCalls * Math.min(tokensEstimate, limits?.callTokens ?? tokensEstimate),
     ...(mode === 'whole' && { mode: wholeTokens === null ? null : tokensEstimate > wholeTokens ? ('selected' as const) : mode }),
   };
 }
 
-/** A large context is read in parts, but the notes go whole into every call: the API refuses them over `callTokens`. */
+/** A large context is read in parts, but the notes go whole into every call: the API refuses them over `callTokens` of a window it knows. */
 export const areNotesOver = ({ mode, modelWindowTokens: window, notesTokens, limits }: SizedContext) =>
   limits ? notesTokens > limits.callTokens : mode === 'selected' && window !== null && notesTokens > window;
+
+/** Over the room of an assumed window: they may not fit, and nothing is refused before the model is asked. */
+export const mayNotesBeOver = ({ notesTokens, limits }: SizedContext) => limits?.windowKnown === false && notesTokens > limits.callTokens;
 
 export const isOver = ({ measure }: ContextSize) => measure !== null && (measure.limits || measure.mode === 'selected' ? areNotesOver(measure) : measure.fitsOneCall === false);
 
