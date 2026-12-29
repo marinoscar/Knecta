@@ -34,12 +34,14 @@ export function DomainDialog({ open, describe, domains, busy, onClose, onSave }:
   const [tried, setTried] = useState(false);
   const nameField = useRef<HTMLInputElement>(null);
   const adding = describe === null;
-  // Kept while the dialog fades out, so its title and fields do not change.
-  const [shown, setShown] = useState<string | null>(describe);
+  // Kept while the dialog fades out, so its title and fields do not change. Right from the first
+  // render of an open dialog: the field to focus depends on it.
+  const [kept, setKept] = useState<string | null>(describe);
+  if (open && kept !== describe) setKept(describe);
+  const shown = open ? describe : kept;
 
   useEffect(() => {
     if (!open) return;
-    setShown(describe);
     setName('');
     setDescription(domains.find((d) => d.name === describe)?.description ?? '');
     setError(null);
