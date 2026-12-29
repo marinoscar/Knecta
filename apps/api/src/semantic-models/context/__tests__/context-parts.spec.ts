@@ -9,8 +9,10 @@ import { measureContextSchema, updateGenerationContextSchema } from '../../dto/g
 import { bulkSynonymSuggestionsSchema, suggestionsRequestSchema } from '../../dto/suggestions.dto';
 import {
   MAX_CONTEXT_PART_TITLE,
+  contextPartWriteSchema,
   contextPartsSchema,
   contextTextSchema,
+  countWords,
   joinContextParts,
   readableParts,
   sameParts,
@@ -150,5 +152,35 @@ describe('request bodies', () => {
     expect(measureContextSchema.safeParse({ parts: [], text: '' }).success).toBe(false);
     expect(measureContextSchema.safeParse({}).success).toBe(false);
     expect(measureContextSchema.safeParse({ text: 'a', tables: -1 }).success).toBe(false);
+  });
+});
+
+describe('files in a context (SCE.3, #1337)', () => {
+  it('counts words as runs of anything but white space, and none as null', () => {
+    expect(countWords('  El año\tfiscal,\nempieza en   julio. ')).toBe(6);
+    // Also the white space outside ASCII
+    expect(countWords('uno\u00a0dos\u2003tres\u3000cuatro\ufeffcinco')).toBe(5);
+    expect(countWords('')).toBeNull();
+    expect(countWords(' \n\t ')).toBeNull();
+  });
+
+  it('a file of SQL is shown to the AI under its name; one without text is not', () => {
+    expect(joinContextParts([{ kind: 'sql', title: 'vistas.sql', text: 'select 1' }, file('escaneo.pdf', '')])).toBe('### File: vistas.sql\nselect 1');
+  });
+
+  it('a written part takes a text with its kind, or the id of a stored one', () => {
+    const id = '123e4567-e89b-42d3-a456-426614174000';
+    const paths = (part: object) => {
+      const result = contextPartWriteSchema.safeParse(part);
+      return result.success ? 'ok' : result.error.issues.map((issue) => issue.path.join('.'));
+    };
+
+    expect(paths({ id })).toBe('ok');
+    expect(paths({ kind: 'sql', text: 'x' })).toBe('ok');
+    expect(paths({})).toEqual(['text']);
+    expect(paths({ kind: 'text' })).toEqual(['text']);
+    expect(paths({ id, text: 'x' })).toEqual(['kind']);
+    // A file name is not taken from the body
+    expect(paths({ id, fileName: 'x.md' })).not.toBe('ok');
   });
 });

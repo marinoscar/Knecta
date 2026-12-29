@@ -290,6 +290,12 @@ export const SystemSettingsSchema = component(
       traces: z.object({
         retentionDays: z.number(),
       }),
+      context: z.object({
+        files: z.object({
+          maxPdfMb: z.number().describe('Largest PDF that can be added as context, in MB.'),
+          maxPages: z.number().describe('Most pages of such a PDF.'),
+        }),
+      }),
     }),
     ontologyDoctor: z.object({
       enabled: z.boolean(),

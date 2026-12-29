@@ -14,7 +14,7 @@ import { GenerationContextSchema, GenerationContextUpdatedSchema } from '../sema
 import { RequestBudget } from '../../common/decorators/request-budget.decorator';
 
 const VIEW_DESCRIPTION =
-  '{ semanticModelId, context (the joined text of the parts, or null), parts: [{ id, kind: text|file, title, text, addedBy: { id, name } | null, addedAt }], length, createdBy: { id, name } | null, updatedBy: { id, name } | null, updatedAt, modelVersion }';
+  '{ semanticModelId, context (the joined text of the parts, or null), parts: [{ id, kind: text|file|sql, title, text, addedBy: { id, name } | null, addedAt, fileName, mime, bytes, pages, pagesWithoutText, chars, words, readStatus, readCode }], length, createdBy: { id, name } | null, updatedBy: { id, name } | null, updatedAt, modelVersion }';
 
 /** SMS.1 (#460): the generation context every AI run on a semantic model reads. */
 @ApiTag('MODEL_CONTEXT')
@@ -28,7 +28,8 @@ export class GenerationContextController {
     summary: 'Get the generation context',
     description:
       'What every AI step on the model reads, whole and first in its prompt: an ordered list of parts, each a text or the text of a file. ' +
-      '`context` is the text the AI gets: the parts separated by a blank line, a file preceded by a line with its name. Null when the model has none.',
+      '`context` is the text the AI gets: the parts separated by a blank line, a file preceded by a line with its name. Null when the model has none. ' +
+      'A file that could not be read is in `parts` with its `readCode` and an empty text, and not in `context`. A file that is still read or not saved is not here.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(GenerationContextSchema, { description: VIEW_DESCRIPTION })
@@ -44,8 +45,9 @@ export class GenerationContextController {
   @ApiOperation({
     summary: 'Replace the generation context',
     description:
-      'Body { parts: [{ id?, kind: text|file, title, text }] } (the whole list, in order), or { context } (one text). An empty list or text ' +
-      'clears the context. A part with the id of a stored part keeps who added it and when. A text is stored as it is sent; a part with ' +
+      'Body { parts: [{ id?, kind: text|file|sql, title, text }] } (the whole list, in order), or { context } (one text). An empty list or text ' +
+      'clears the context. A part with the id of a stored part keeps who added it and when; without a `text` it stays exactly as it is stored, ' +
+      'its other fields ignored. The id of a file you uploaded with `staged=true` saves that file. A text is stored as it is sent; a part with ' +
       `only white space is left out. ${LARGE_BODY_DESCRIPTION} ` +
       'A change raises the model version; saving the same context changes nothing. ' +
       'Audited semantic_model.context_updated with ids and lengths only, never the text.',
@@ -58,8 +60,8 @@ export class GenerationContextController {
   })
   @ApiData(GenerationContextUpdatedSchema, { description: `${VIEW_DESCRIPTION} plus changed (false when the context was already stored)` })
   @ApiResponse({ status: 400, description: 'Invalid body (neither or both of parts and context, or a text that cannot be stored), or an If-Match that is not a version' })
-  @ApiResponse({ status: 404, description: 'Model not found' })
-  @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE' })
+  @ApiResponse({ status: 404, description: 'Model not found, or CONTEXT_FILE_NOT_FOUND: an entry without a text names no part of the model and no file you uploaded' })
+  @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE; CONTEXT_FILE_READING: a file of the list is still being read; CONTEXT_FILE_LIMIT: over 50 files; SEMANTIC_MODEL_DELETING' })
   @ApiResponse({ status: 413, description: LARGE_BODY_413 })
   @ApiResponse({ status: 428, description: 'If-Match missing' })
   @ApiResponse({ status: 503, description: 'BULK_TIMEOUT: the write took too long and nothing was changed' })

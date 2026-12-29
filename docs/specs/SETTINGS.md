@@ -397,10 +397,10 @@ Every LLM call of a generation run is stored in `llm_traces` (see `docs/specs/SE
 
 ### Semantic model generation (`semanticModel`, SMQ.6, #314)
 
-The optional `semanticModel` block of system settings (`semanticModelSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) tunes the profile, describe and metric steps of generation, and datasets from a query. Every key has a default, so stored settings without the block keep working; PATCH merges per sub-block. A run reads the block when it starts. Administration > Semantic models edits `domains`, `crossSource`, `traces`, `llm` and `queryDatasets`. Not to be confused with `agentConfigs.semanticModel` (models per phase, above).
+The optional `semanticModel` block of system settings (`semanticModelSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) tunes the profile, describe and metric steps of generation, and datasets from a query. Every key has a default, so stored settings without the block keep working; PATCH merges per sub-block. A run reads the block when it starts. Administration > Semantic models edits `domains`, `crossSource`, `traces`, `llm`, `queryDatasets` and `context.files`. Not to be confused with `agentConfigs.semanticModel` (models per phase, above).
 
 ![Administration, Semantic models settings](../ux/screenshots/web-admin-semantic-models-desktop-dark.png)
-*Domains, relationships between connections, trace retention, the output token limit and datasets from a query. Sample data.*
+*Domains, relationships between connections, trace retention, the output token limit, context files and datasets from a query. Sample data.*
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -425,6 +425,8 @@ The optional `semanticModel` block of system settings (`semanticModelSettingsSch
 | `semanticModel.traces.retentionDays` | Integer: `0`, or 7-3650 | `90` | #741: days the LLM traces of AI suggestions and drafts are kept; `0` keeps everything. See below. Editable at Administration > Semantic models |
 | `semanticModel.llm.callTimeoutSeconds` | Integer: `0`, or 10-1800 | `120` | #828: time limit of one model call of a suggestion or a draft, passed to the provider client; `0` means none. The request as a whole ends after 50 seconds (504 `REQUEST_TIMED_OUT`), so only a value under 50 ends a call sooner. Generation runs do not use it. Editable at Administration > Semantic models |
 | `semanticModel.llm.maxOutputTokens` | Integer: `0`, or 1000-128000 | `16000` | DA6.1 (#845): most output tokens of one model call of generation, suggestions, drafts and domain suggestions (those of a business ontology included), reasoning tokens included; `0` means none is set. A run whose replies are cut (wide tables, many columns per call) needs a higher limit or a smaller `describe.columnsPerCall`. Editable at Administration > Semantic models |
+| `semanticModel.context.files.maxPdfMb` | Integer 1-50 | `50` | #1337: largest PDF, in MB, that can be added to the context of a semantic model (413 `PAYLOAD_TOO_LARGE`). It only lowers the PDF limit: text files are always 20 MB. Applies to the next upload. Editable at Administration > Semantic models |
+| `semanticModel.context.files.maxPages` | Integer 10-5000 | `1000` | #1337: most pages of a PDF read as context; more is the file outcome `TOO_MANY_PAGES`. Applies to the next upload. Editable at Administration > Semantic models |
 
 ```json
 { "semanticModel": { "profiling": { "sampleRows": 2000, "maxSampleValues": 5 }, "describe": { "columnsPerCall": 40 } } }

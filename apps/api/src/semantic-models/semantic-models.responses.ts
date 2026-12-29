@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { OutOfDateOntologySchema } from '../change-history/history.responses';
+import { DOCUMENT_READ_CODES } from '../common/documents/document.types';
 import { JobProgressSchema } from '../common/jobs/job-progress.responses';
 import { component, dateTime, deprecated, jsonColumn, openObject, pageOf } from '../openapi/response-schema';
 
@@ -228,7 +229,7 @@ export const SemanticModelRunSummarySchema = component(
 export const ContextPartContentSchema = component(
   'ContextPartContent',
   z.object({
-    kind: z.enum(['text', 'file']),
+    kind: z.enum(['text', 'file', 'sql']).describe('`sql`: a file of SQL.'),
     title: z.string().describe('The file name, or empty.'),
     text: z.string(),
   }),
@@ -854,16 +855,52 @@ export const ContextUserSchema = component(
   }).describe('A user as the context response shows them.'),
 );
 
+const contextFileFields = {
+  fileName: z.string().nullable(),
+  mime: z.string().nullable(),
+  bytes: z.number().nullable(),
+  pages: z.number().nullable().describe('Of a PDF; kept for an unreadable one when the pages were counted.'),
+  pagesWithoutText: z.number().nullable().describe('Of a PDF.'),
+  chars: z.number().nullable().describe('Characters of the text that was read.'),
+  words: z.number().nullable().describe('Words of the text of a file. Null while it is read and when it could not be read.'),
+  readCode: z.enum(DOCUMENT_READ_CODES).nullable().describe('Why nothing of the file could be read.'),
+};
+
+export const ContextFileStartedSchema = component(
+  'ContextFileStarted',
+  z.object({
+    fileId: z.string().describe('The id of the context part the file becomes.'),
+    jobId: z.string(),
+    progress: JobProgressSchema,
+  }),
+);
+
+export const ContextFileSchema = component(
+  'ContextFile',
+  z.object({
+    fileId: z.string(),
+    jobId: z.string().nullable().describe('Null once the job was deleted, 24 hours after it ended.'),
+    staged: z.boolean().describe('True until the file is in the context.'),
+    kind: z.enum(['file', 'sql']),
+    ...contextFileFields,
+    pagesRead: z.number().nullable().describe('Pages of a PDF read so far.'),
+    readStatus: z.enum(['read', 'partial', 'unreadable']).nullable().describe('Null while the file waits or is read. `partial`: some pages have no text.'),
+    progress: JobProgressSchema.nullable(),
+  }).describe('One uploaded file of a generation context, without its text.'),
+);
+
 export const ContextPartSchema = component(
   'ContextPart',
   z.object({
     id: z.string(),
     addedBy: ContextUserSchema.nullable(),
     addedAt: dateTime(),
-    kind: z.enum(['text', 'file']),
+    kind: z.enum(['text', 'file', 'sql']).describe('`sql`: a file of SQL.'),
     title: z.string().describe('The file name, or empty.'),
-    text: z.string(),
-  }).describe('One part of a context as the response shows it.'),
+    text: z.string().describe('Empty for a file that could not be read.'),
+    ...contextFileFields,
+    readStatus: z.enum(['read', 'partial', 'unreadable']).nullable().describe('How Knecta read the file. `partial`: some pages have no text.'),
+  }).describe('One part of a context as the response shows it. The fields of a file are null for a typed text and, but for `words`, for a file whose text was sent.'),
 );
 
 export const GenerationContextUpdatedSchema = component(

@@ -1,17 +1,19 @@
 /**
  * The place to give a file: drop it, or press the button. Used by the Excel
- * import and by "New ontology" from a file (#1295). `row` is the compact look
+ * import, by "New ontology" from a file (#1295) and, for several files at
+ * once (`onFiles`), by the generation context (#1337). `row` is the compact look
  * of "New ontology"; on a phone there is no dropping and the whole area is the
- * button.
+ * button. `list` is a section with the button on its heading line and the files
+ * below it (`children`): files are dropped anywhere on it.
  */
 import { useId, useRef, useState, type ChangeEvent, type DragEvent, type ReactNode } from 'react';
 import { Box, Button, ButtonBase, Typography } from '@mui/material';
-import { UploadOutlined as UploadIcon } from '@mui/icons-material';
+import { Add as AddIcon, UploadOutlined as UploadIcon } from '@mui/icons-material';
 import { formatBytes } from '../../utils/formatBytes';
 
 interface FileDropAreaProps {
-  /** `centered` is the Excel import; `row` the line with an icon and the button at the right. */
-  layout?: 'centered' | 'row';
+  /** `centered` is the Excel import; `row` the line with an icon and the button at the right; `list` a section around the files. */
+  layout?: 'centered' | 'row' | 'list';
   /** On a phone: the whole area opens the file chooser. */
   tapOnly?: boolean;
   icon?: ReactNode;
@@ -22,31 +24,45 @@ interface FileDropAreaProps {
   inputLabel: string;
   disabled?: boolean;
   testId?: string;
-  onFile: (file: File) => void;
+  onFile?: (file: File) => void;
+  /** In place of `onFile`: takes several files at once. */
+  onFiles?: (files: File[]) => void;
+  /** Under the heading (`list` only). */
+  children?: ReactNode;
+  /** Words of the button (`list` only). */
+  buttonLabel?: string;
   /** The chosen file, shown with its size and "Change" (`row` only). */
   chosen?: File | null;
   chosenIcon?: ReactNode;
 }
 
-export function FileDropArea({ layout = 'row', tapOnly, icon, title, hint, accept, inputLabel, disabled, testId, onFile, chosen, chosenIcon }: FileDropAreaProps) {
+export function FileDropArea({ layout = 'row', tapOnly, icon, title, hint, accept, inputLabel, disabled, testId, onFile, onFiles, buttonLabel, children, chosen, chosenIcon }: FileDropAreaProps) {
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const titleId = useId();
   const hintId = useId();
 
   const open = () => inputRef.current?.click();
+  const take = (list: ArrayLike<File> | undefined) => {
+    const files = Array.from(list ?? []);
+    if (files.length === 0) return;
+    if (onFiles) onFiles(files);
+    else onFile?.(files[0]);
+  };
   const input = (
     <input
       ref={inputRef}
       hidden
       type="file"
+      multiple={onFiles !== undefined}
       accept={accept}
       aria-label={inputLabel}
       disabled={disabled}
       onChange={(e: ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
+        const files = [...(e.target.files ?? [])];
+        // The same file can be picked again
         e.target.value = '';
-        if (file) onFile(file);
+        take(files);
       }}
     />
   );
@@ -57,12 +73,14 @@ export function FileDropArea({ layout = 'row', tapOnly, icon, title, hint, accep
           e.preventDefault();
           if (!disabled) setDragging(true);
         },
-        onDragLeave: () => setDragging(false),
+        onDragLeave: (e: DragEvent<HTMLElement>) => {
+          // Going over a row inside is not leaving
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+        },
         onDrop: (e: DragEvent<HTMLElement>) => {
           e.preventDefault();
           setDragging(false);
-          const file = e.dataTransfer.files?.[0];
-          if (file && !disabled) onFile(file);
+          if (!disabled) take(e.dataTransfer.files);
         },
       };
   const border = { border: 1, borderColor: dragging ? 'primary.main' : 'divider', bgcolor: dragging ? 'action.hover' : 'transparent', borderRadius: 2 };
@@ -79,6 +97,42 @@ export function FileDropArea({ layout = 'row', tapOnly, icon, title, hint, accep
         <Button variant="outlined" onClick={open} disabled={disabled} sx={{ minHeight: 44 }}>
           Choose a file
         </Button>
+        {input}
+      </Box>
+    );
+  }
+
+  if (layout === 'list') {
+    return (
+      <Box
+        component="section"
+        aria-labelledby={titleId}
+        data-testid={testId}
+        {...drop}
+        sx={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 1,
+          minWidth: 0,
+          borderRadius: 1,
+          outline: dragging ? '2px dashed' : 'none',
+          outlineColor: (t) => t.palette.primary.main,
+          outlineOffset: 4,
+          bgcolor: dragging ? 'action.hover' : 'transparent',
+        }}
+      >
+        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
+          <Typography id={titleId} component="h3" variant="overline" color="text.secondary">
+            {title}
+          </Typography>
+          <Button variant="outlined" startIcon={<AddIcon aria-hidden />} onClick={open} disabled={disabled} aria-describedby={hintId} sx={{ minHeight: 44, flex: 'none' }}>
+            {buttonLabel}
+          </Button>
+        </Box>
+        <Typography id={hintId} variant="body2" color="text.secondary">
+          {hint}
+        </Typography>
+        {children}
         {input}
       </Box>
     );

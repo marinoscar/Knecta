@@ -209,7 +209,7 @@ describe('going back and forth', () => {
       expect(nameField()).toHaveValue('Sales');
       expect(descriptionField()).toHaveValue('Short.');
       expect(contextField()).toHaveValue('Amounts are in cents.');
-      expect(screen.getByRole('list', { name: 'Added to the context' })).toHaveTextContent('glossary.md · 1 word · added by you');
+      expect(screen.getByRole('list', { name: 'Added to the context' })).toHaveTextContent('glossary.md · 1 word');
     };
     click('Change tables');
     fireEvent.click(await screen.findByRole('button', { name: 'Next: name and context' }));
@@ -331,7 +331,7 @@ describe('phone layout of step 2', () => {
       expect(summary).toHaveAttribute('aria-expanded', 'false');
       expect(contextField().compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
-    for (const name of ['Add text file', 'Insert outline', 'Back to tables', 'Next: generate']) {
+    for (const name of ['Add files', 'Insert outline', 'Back to tables', 'Next: generate']) {
       expect(screen.getByRole('button', { name })).toHaveStyle({ minHeight: '44px' });
     }
     for (const name of ['Write', 'Preview']) expect(screen.getByRole('button', { name })).toHaveStyle({ height: '44px' });

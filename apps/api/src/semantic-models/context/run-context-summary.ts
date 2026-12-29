@@ -23,7 +23,7 @@ export interface RunContextSummary {
 }
 
 export function countParts(parts: readonly ContextPartContent[]): RunPartCounts {
-  return { parts: parts.length, files: parts.filter((p) => p.kind === 'file').length };
+  return { parts: parts.length, files: parts.filter((p) => p.kind !== 'text').length };
 }
 
 /** `text`: the joined context of the run. A run without one read nothing, whatever was recorded. */
@@ -45,7 +45,7 @@ export async function countRunParts(
   const rows = await db.$queryRaw<({ id: string } & RunPartCounts)[]>(Prisma.sql`
     SELECT id,
            jsonb_array_length(context_parts) AS parts,
-           jsonb_array_length(jsonb_path_query_array(context_parts, '$[*] ? (@.kind == "file")')) AS files
+           jsonb_array_length(jsonb_path_query_array(context_parts, '$[*] ? (@.kind != "text")')) AS files
     FROM semantic_model_runs
     WHERE id = ANY(${ids}::uuid[]) AND jsonb_typeof(context_parts) = 'array'`);
   return new Map(rows.map(({ id, parts, files }) => [id, { parts, files }]));

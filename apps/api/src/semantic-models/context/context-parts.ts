@@ -1,13 +1,15 @@
 /**
  * SMC.7 (#642): the generation context as an ordered list of parts, each a
- * text or the text of a file. There is no length limit: nothing here cuts a
+ * text or the text of a file. A file that could not be read has an empty text:
+ * it is in the list with its reason, and not in what the AI reads. There is no length limit: nothing here cuts a
  * text, and the only bound is the transport limit of the routes.
  *
  * The text is never logged or audited: only ids and lengths are.
  */
 import { z } from 'zod';
 
-export const CONTEXT_PART_KINDS = ['text', 'file'] as const;
+/** `sql`: a file of SQL. */
+export const CONTEXT_PART_KINDS = ['text', 'file', 'sql'] as const;
 export type ContextPartKind = (typeof CONTEXT_PART_KINDS)[number];
 
 export interface ContextPartContent {
@@ -41,7 +43,43 @@ export const contextPartSchema = z
 
 export const contextPartsSchema = z.array(contextPartSchema);
 
-const isBlank = (text: string) => text.trim().length === 0;
+/**
+ * A part as `PUT …/context` takes it (SCE.3, #1337). With the `id` of a stored
+ * part and no `text`, that part stays as it is stored: so a file travels, whose
+ * text is not sent back, and so a file that was uploaded is saved.
+ */
+export const contextPartWriteSchema = contextPartSchema
+  .extend({
+    id: z.string().uuid().optional(),
+    kind: z.enum(CONTEXT_PART_KINDS).optional(),
+    text: contextTextSchema.optional(),
+  })
+  .strict()
+  .superRefine((part, ctx) => {
+    const required = part.text === undefined ? (part.id ? [] : ['text']) : part.kind ? [] : ['kind'];
+    for (const key of required) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [key], message: 'Required' });
+  });
+export type ContextPartWrite = z.infer<typeof contextPartWriteSchema>;
+
+/** White space as `\s` has it, by character code: a text can have millions of words. */
+const isSpace = (code: number) =>
+  code <= 32
+    ? code === 32 || (code >= 9 && code <= 13)
+    : code === 0xa0 || code === 0x1680 || (code >= 0x2000 && code <= 0x200a) || code === 0x2028 || code === 0x2029 || code === 0x202f || code === 0x205f || code === 0x3000 || code === 0xfeff;
+
+/** The words of a file, shown beside its name: runs of anything but white space. Null for one without text. */
+export function countWords(text: string): number | null {
+  let words = 0;
+  let inWord = false;
+  for (let i = 0; i < text.length; i++) {
+    const space = isSpace(text.charCodeAt(i));
+    if (!space && !inWord) words++;
+    inWord = !space;
+  }
+  return words || null;
+}
+
+export const isBlank = (text: string) => text.trim().length === 0;
 
 /** Parts that hold something to read; every other part is kept exactly as it was sent. */
 export function readableParts<T extends ContextPartContent>(parts: readonly T[]): T[] {
@@ -60,7 +98,7 @@ export function textAsParts(text: string | null | undefined): ContextPartContent
  */
 export function joinContextParts(parts: readonly ContextPartContent[]): string | null {
   const texts = readableParts(parts).map((p) =>
-    p.kind === 'file' ? `### File: ${p.title.replace(/\s+/g, ' ').trim()}\n${p.text}` : p.text,
+    p.kind !== 'text' ? `### File: ${p.title.replace(/\s+/g, ' ').trim()}\n${p.text}` : p.text,
   );
   return texts.length > 0 ? texts.join('\n\n') : null;
 }
