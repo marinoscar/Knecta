@@ -61,7 +61,7 @@ import { findRelationship } from './relationshipDocument';
 import { AcrossConnectionsChip } from '../AcrossConnectionsChip';
 import { acrossConnectionsOf } from './acrossConnections';
 import { listElementsWhere } from './filterElements';
-import { cardinalityLabel, joinText, originLabel, proofSentence } from './relationshipEvidence';
+import { cardinalityLabel, foundLabel, joinText, proofSentence } from './relationshipEvidence';
 import { useElementLink } from './useElementLink';
 
 export type RelationshipFilter = 'all' | 'declared' | 'inferred' | 'across' | 'not_proven';
@@ -293,7 +293,7 @@ export function RelationshipsReviewTab({ modelId, document, sources, modelVersio
           How it was found
         </Box>
       ),
-      render: (r) => <Typography variant="body2" sx={{ whiteSpace: 'normal', minWidth: 84 }}>{originLabel(r.origin)}</Typography>,
+      render: (r) => <Typography variant="body2" sx={{ whiteSpace: 'normal', minWidth: 84 }}>{foundLabel(r)}</Typography>,
     },
     {
       key: 'proof',
@@ -337,7 +337,7 @@ export function RelationshipsReviewTab({ modelId, document, sources, modelVersio
             </Box>
           )}
           <Typography variant="body2" color="text.secondary">
-            {`${cardinalityLabel(r)} · ${originLabel(r.origin)}`}
+            {`${cardinalityLabel(r)} · ${foundLabel(r)}`}
           </Typography>
           <Typography variant="body2" sx={{ color: proofColor(r) }}>
             {proofSentence(r)}
@@ -349,6 +349,7 @@ export function RelationshipsReviewTab({ modelId, document, sources, modelVersio
 
   const panel = selected ? (
     <RelationshipPanel
+      modelId={modelId}
       relationship={selected}
       acrossConnections={isAcross(selected)}
       canWrite={canWrite}

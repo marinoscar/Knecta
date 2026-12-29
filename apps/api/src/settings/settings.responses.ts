@@ -302,6 +302,7 @@ export const SystemSettingsSchema = component(
         views: z.object({
           enabled: z.boolean().describe('Read the definitions of the views in the schemas of the tables.'),
         }),
+        minFingerprints: z.number().describe('Distinct queries that must join two columns before the join is tried as a relationship. One join in a view or a SQL file is enough.'),
       }),
     }),
     ontologyDoctor: z.object({

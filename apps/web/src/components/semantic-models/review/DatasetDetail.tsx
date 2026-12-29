@@ -16,6 +16,7 @@ import { ElementHistoryLink } from '../../history/ElementHistoryLink';
 import type { ModelElement } from '../../../services/semanticModelElements';
 import { CodeText, PanelField, ReopenButton, ReviewStatusChip } from './ReviewParts';
 import { queryReasonSentence, reasonSentence } from './reasonSentences';
+import { WhereFrom } from './WhereFrom';
 import { datasetView, domainsTabPath, findDataset, uniqueKeyBasis } from './datasetDocument';
 import { QueryChip, ReadsChips } from '../authoring/dataset/query/QueryParts';
 import { isQueryDataset, tablesNamedIn, uncheckedSince } from '../authoring/dataset/query/queryDataset';
@@ -122,7 +123,13 @@ export function DatasetDetail({
   const reads = ofQuery ? tablesNamedIn(view.source) : [];
   const reopen = canWrite && element && onReopen ? <ReopenButton reviewStatus={element.reviewStatus} onClick={onReopen} disabled={reopening} /> : null;
   // A failed table can have the row of another dataset selected
-  const history = modelId && element?.key === datasetKey ? <ElementHistoryLink modelId={modelId} element={element} /> : null;
+  const own = modelId && element?.key === datasetKey ? { modelId, element } : null;
+  const history = own && <ElementHistoryLink {...own} />;
+  const whereFrom = own?.element.provenance?.length ? (
+    <Box sx={{ mt: 2 }}>
+      <WhereFrom {...own} />
+    </Box>
+  ) : null;
   const edit = (
     <Button variant="outlined" startIcon={<EditIcon aria-hidden />} onClick={onEdit} sx={{ minHeight: 44 }}>
       Edit
@@ -161,6 +168,7 @@ export function DatasetDetail({
             <Connection name={connection} />
           </Box>
         )}
+        {whereFrom}
       </Paper>
     );
   }
@@ -301,6 +309,7 @@ export function DatasetDetail({
           </Typography>
         </PanelField>
       </Box>
+      {whereFrom}
     </Paper>
   );
 }

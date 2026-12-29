@@ -4,6 +4,7 @@ import { TableKeys, byDataset } from '../sources/dataset-source';
 import { DocElement, ElementKind, ElementProposal, definitionOf, elementId, extractElements } from './element-document';
 import { ElementDb, ElementOrigin } from './element-sync';
 import { CREATE_CHUNK_SIZE, chunked, groupByData } from './element-batch';
+import type { ProvenanceEntry } from './provenance';
 import type { RelationshipOutcome } from '../agent/relationships/relationship-outcome';
 import { type TableProfile, uniqueKeysOfProfile } from '../agent/profile/table-profile';
 
@@ -41,6 +42,8 @@ export interface GenerationElementRow {
   reviewStatus?: 'needs_review' | 'accepted' | 'rejected';
   inModel?: boolean;
   proposal?: ElementProposal | null;
+  /** #1348: where it comes from (`withProvenance`). */
+  provenance?: ProvenanceEntry[];
 }
 
 const norm = (s: unknown) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
@@ -178,7 +181,7 @@ export function buildGenerationRows(
 
 /**
  * Write the generation rows. A row a person accepted or edited is never
- * overwritten: its origin, evidence and status stay. Other existing rows take
+ * overwritten: its origin, evidence, provenance and status stay. Other existing rows take
  * the new origin, evidence and run; missing rows are created.
  */
 export async function writeGenerationRows(
@@ -215,6 +218,8 @@ export async function writeGenerationRows(
         reasonCode: row.reasonCode ?? null,
         ...(row.reviewStatus ? { reviewStatus: row.reviewStatus } : {}),
         inModel: row.inModel ?? true,
+        // Of the version this run wrote; nothing of an earlier one stays
+        provenance: row.provenance?.length ? (row.provenance as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
         proposal: row.proposal ? (row.proposal as unknown as Prisma.InputJsonValue) : Prisma.DbNull,
         runId,
       },
@@ -239,6 +244,7 @@ export async function writeGenerationRows(
         reasonCode: r.reasonCode ?? null,
         evidence: r.evidence as Prisma.InputJsonValue,
         inModel: r.inModel ?? true,
+        ...(r.provenance?.length ? { provenance: r.provenance as unknown as Prisma.InputJsonValue } : {}),
         ...(r.proposal ? { proposal: r.proposal as unknown as Prisma.InputJsonValue } : {}),
         runId,
       })),

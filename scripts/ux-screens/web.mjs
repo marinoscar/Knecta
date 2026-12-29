@@ -2130,7 +2130,7 @@ const systemSettings = {
   agents: {},
   // Semantic models card (SMQ.21, #484; SMC.10, #645; QDS.6, #672): domains, relationships between connections and datasets from a query, as the API defaults them.
   semanticModel: {
-    domains: { enabled: true, max: 12 }, describe: { columnsPerCall: 40 }, evidence: { enabled: true, views: { enabled: true } }, crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 },
+    domains: { enabled: true, max: 12 }, describe: { columnsPerCall: 40 }, evidence: { enabled: true, views: { enabled: true }, minFingerprints: 3 }, crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 },
     queryDatasets: { enabled: true, maxQueryLength: 20000, testRowLimit: 50, testTimeoutSeconds: 30, ai: { enabled: true } },
     // #741 and DA6.1 (#845): how long suggestion traces are kept, and the output-token limit of a model call.
     traces: { retentionDays: 90 }, llm: { callTimeoutSeconds: 120, maxOutputTokens: 16000 },
@@ -2801,6 +2801,43 @@ const contextFilesRespond = (method, path) => {
       contextFile('cp-5', 'Manual escaneado 2019.pdf', { pages: 96, pagesWithoutText: 96, text: '', chars: 0, readStatus: 'unreadable', readCode: 'NO_TEXT' }),
     ],
   };
+};
+/** #1348: "Where this comes from" of some elements of m-1, by element id, in the shape of the elements API. */
+const PROVENANCE = {
+  'ds-1': [{ kind: 'catalog' }, { kind: 'document', partId: 'cp-3', sectionId: 'cs-12', pageFrom: 12, pageTo: 14 }],
+  'fd-1': [{ kind: 'document', partId: 'cp-3', sectionId: 'cs-12', pageFrom: 12, pageTo: 14 }, { kind: 'note', partId: 'cp-1', sectionId: 'cs-1' }, { kind: 'profile' }],
+  'sr-4': [
+    { kind: 'sql_file', partId: 'cp-6', statements: 9, fingerprints: 4 }, { kind: 'view', viewName: 'ventas.v_ingresos' },
+    { kind: 'document', partId: 'cp-3', sectionId: 'cs-14', pageFrom: 14, pageTo: 14 }, { kind: 'profile' },
+  ],
+  'sr-6': [{ kind: 'sql_file', partId: 'cp-6', statements: 1, fingerprints: 1 }, { kind: 'document', partId: 'cp-3', sectionId: 'cs-14', pageFrom: 14, pageTo: 14 }],
+  'sm-1': [{ kind: 'view', viewName: 'ventas.v_ingresos' }, { kind: 'note', partId: 'cp-1', sectionId: 'cs-1' }, { kind: 'document', partId: 'cp-0', sectionId: 'cs-90', pageFrom: 3, pageTo: 3 }],
+};
+const provenanceRespond = (method, path) => {
+  if (/\/semantic-models\/m-1\/context\/sections\/cs-12$/.test(path)) {
+    return {
+      id: 'cs-12', partId: 'cp-3', title: 'Diccionario de datos ERP.pdf', fileName: 'Diccionario de datos ERP.pdf', kind: 'file', heading: '3.2 Pedidos de venta', pageFrom: 12, pageTo: 14,
+      text: [
+        'Tabla ORDERS. Una fila por pedido confirmado por el cliente.',
+        'ORDER_DATE: día en que el cliente hizo el pedido. No es la fecha de entrega (SHIP_DATE).\nSTATUS: etapa del pedido. Valores: placed, shipped, delivered, returned.\nTAX_AMOUNT: impuesto cobrado, en la moneda del pedido.',
+        'Los pedidos con STATUS = \'TEST\' son de prueba y no cuentan en ningún informe. En la pantalla del ERP aparecen con la marca <b>PRUEBA</b>.',
+        'Un pedido pertenece a una sola tienda. STORE_CODE usa los mismos códigos que CODE en la tabla STORES; el campo STORE_ID es de un sistema anterior.',
+      ].join('\n\n'),
+    };
+  }
+  if (/\/semantic-models\/m-1\/context$/.test(path)) {
+    const context = contextFilesRespond(method, path);
+    return context && { ...context, parts: [...context.parts, contextFile('cp-6', 'consultas.sql', { kind: 'sql', mime: 'application/sql', bytes: 48_000 })] };
+  }
+  if (method !== 'GET' || !/\/semantic-models\/m-1\/elements(\/[^/?]+)?(\?|$)/.test(path)) return undefined;
+  const body = respond(method, path);
+  const withSource = (row) => (PROVENANCE[row.id] ? { ...row, provenance: PROVENANCE[row.id], ...(row.id === 'sr-4' ? { evidence: { ...row.evidence, candidateSource: 'query_join' } } : {}) } : row);
+  return body?.items ? { ...body, items: body.items.map(withSource) } : body && withSource(body);
+};
+/** #1348: brings the block into the picture. */
+const toWhereFrom = async (p) => {
+  await p.getByRole('list', { name: 'Where this comes from' }).last().evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await p.waitForTimeout(300);
 };
 /** #643: what `context/measure` answers for a request, against a window of `window` tokens (null: not known). */
 function measureAnswer({ parts = [], tables, columns }, window = 1_000_000) {
@@ -4141,6 +4178,21 @@ const SHOTS = [
   { name: 'ontology-delete-stopped', path: '/ontologies/o-d1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: deletionRespond({ status: 'deleting', deletion: DELETIONS.stopped }) },
   { name: 'ontologies-deleted', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], ...DELETED },
   // Deleting a semantic model (#826): the progress and the end
+  // #1348: where an element comes from, in the panels, in the run report, and the passage a line opens
+  { name: 'semantic-model-relationship-source', path: '/semantic-models/m-1/relationships', sizes: { desktop: { width: 1440, height: 1300 }, phone: { width: 390, height: 844 } }, viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: provenanceRespond, action: async (p) => { await p.getByText('orders.store_code → stores.code', { exact: true }).first().click(); await toWhereFrom(p); } },
+  { name: 'semantic-model-metric-source', path: '/semantic-models/m-1/metrics', sizes: { desktop: { width: 1440, height: 1300 }, phone: { width: 390, height: 844 } }, viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: provenanceRespond, action: async (p) => { await p.getByText('total_revenue', { exact: true }).first().click(); await toWhereFrom(p); } },
+  { name: 'semantic-model-field-source', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', sizes: { desktop: { width: 1440, height: 1300 }, phone: { width: 390, height: 844 } }, viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: provenanceRespond, action: toWhereFrom },
+  { name: 'semantic-model-dataset-source', path: '/semantic-models/m-1/datasets?dataset=orders', sizes: { desktop: { width: 1440, height: 1300 }, phone: { width: 390, height: 844 } }, viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: provenanceRespond, action: toWhereFrom },
+  { name: 'semantic-model-run-report-source', path: '/semantic-models/m-1/run-report', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: provenanceRespond, action: async (p) => { await p.getByRole('region', { name: 'Review these first' }).evaluate((el) => el.scrollIntoView({ block: 'center' })); await p.waitForTimeout(300); } },
+  {
+    name: 'semantic-model-context-section', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: provenanceRespond, dialog: true,
+    action: async (p) => {
+      await toWhereFrom(p);
+      await p.getByRole('button', { name: 'Diccionario de datos ERP.pdf, pages 12 to 14' }).last().click();
+      await p.getByText('3.2 Pedidos de venta').waitFor();
+      await p.waitForTimeout(400);
+    },
+  },
   { name: 'semantic-models-deleting', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: modelDeletionRespond(MODEL_DELETIONS.running) },
   { name: 'semantic-model-delete-running', path: '/semantic-models/m-d1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: modelDeletionRespond(MODEL_DELETIONS.running) },
   { name: 'semantic-model-delete-connection-lost', path: '/semantic-models/m-d1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, ...connectionLost(/\/semantic-models\/m-d1$/, { respond: modelDeletionRespond(MODEL_DELETIONS.running) }) },

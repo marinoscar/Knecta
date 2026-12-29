@@ -20,8 +20,10 @@ import type { SemanticModelSource } from '../../../types';
 import { leftBehindText } from '../../../utils/leftBehind';
 import { keyLabel, scopeLabel, tableId, type TableScope } from '../modelSources';
 import { EntryName, failedCountWords, queryDatasetOf } from '../queryEntries';
+import { provenanceInShort } from '../review/provenanceText';
 import { queryReasonSentence, reasonSentence } from '../review/reasonSentences';
 import { CodeText } from '../review/ReviewParts';
+import { useContextPartNames } from '../review/useContextPartNames';
 import { AcrossConnectionsReport } from './AcrossConnectionsReport';
 import { EvidenceReport } from './EvidenceReport';
 import { RejectedByChecks } from './RejectedByChecks';
@@ -208,6 +210,7 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
   const report = run.report ?? null;
   const unproven = (report && relationshipChecks(report)?.inconclusive) ?? 0;
   const unprovenItems = useUnprovenRelationships(modelId, isLatest && unproven > 0);
+  const partNames = useContextPartNames(modelId, unprovenItems.flatMap((e) => e.provenance ?? []));
 
   if (run.status === 'cancelled') {
     return (
@@ -291,12 +294,20 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
         body={
           unprovenItems.length > 0 ? (
             <Box component="ul" sx={{ m: 0, pl: 0, listStyle: 'none' }}>
-              {unprovenItems.map((e) => (
-                <li key={e.id}>
-                  <CodeText>{relName(e)}</CodeText>
-                  {`: ${(reasonSentence(e.reasonCode) ?? 'The proof could not run.').replace(/^./, (c) => c.toLowerCase())}`}
-                </li>
-              ))}
+              {unprovenItems.map((e) => {
+                const from = partNames === undefined ? null : provenanceInShort(e.provenance, partNames);
+                return (
+                  <li key={e.id}>
+                    <CodeText>{relName(e)}</CodeText>
+                    {`: ${(reasonSentence(e.reasonCode) ?? 'The proof could not run.').replace(/^./, (c) => c.toLowerCase())}`}
+                    {from && (
+                      <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+                        {from}
+                      </Typography>
+                    )}
+                  </li>
+                );
+              })}
             </Box>
           ) : (
             'They are in the model and wait for your decision.'

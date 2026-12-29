@@ -1,8 +1,8 @@
 /**
  * What a run learns from the SQL people wrote (#1347, SCE.13): the views of
  * the schemas of its tables and the SQL files of its context. The claims are
- * stored for the run; nothing uses them yet. View definitions and statements
- * are read and dropped: they are never stored, logged or returned.
+ * stored for the run, and its later steps read them (`observed-usage.ts`).
+ * View definitions and statements are read and dropped: they are never stored, logged or returned.
  *
  * A source that cannot be read is recorded with a code and the others go on.
  * An abort is no failure of a source: it ends the step.

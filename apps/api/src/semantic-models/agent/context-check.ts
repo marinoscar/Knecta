@@ -17,7 +17,11 @@ import { batchColumns, buildDescribeDatasetPrompt } from './prompts/describe-dat
 import { buildGenerateRelationshipsPrompt } from './prompts/generate-relationships-prompt';
 import { buildProposeMetricsPrompt } from './prompts/propose-metrics-prompt';
 import { buildSuggestDomainsPrompt } from '../domains/suggest-domains-prompt';
-import { databaseOfProfile, databasesLabel, fallbackModelName, promptConnection } from '../sources/run-sources';
+import { tableId } from '../evidence/claims';
+import { usageByTable, type TableUsage } from '../evidence/observed-usage';
+import { evidenceTableId, profiledTables } from '../evidence/run-tables';
+import { describeUsageBlock, metricUsageBlock } from './prompts/observed-usage-block';
+import { databaseOfProfile, databasesLabel, fallbackModelName, promptConnection, tableOfProfile } from '../sources/run-sources';
 import { METRICS_PROMPT_TOKEN_BUDGET } from './nodes/propose-metrics';
 
 export type PhaseWindows = Partial<Record<SemanticModelPhaseKey, PhaseWindow>>;
@@ -50,8 +54,10 @@ export function checkContextAlone(context: string | null | undefined, s: Context
   for (const phase of phasesOn(s, run)) assertContextFits({ phase, ...s.windows[phase] }, context, 0);
 }
 
-function describeCharacters(profile: TableProfile, state: AgentStateType, columnsPerCall: number): number {
+function describeCharacters(profile: TableProfile, state: AgentStateType, columnsPerCall: number, used: Map<string, TableUsage>): number {
   const modelName = state.modelName || fallbackModelName(state.sources);
+  const table = profile.queryDataset ? undefined : state.tables[tableOfProfile(profile, state.tables)];
+  const usage = table && used.get(tableId(table));
   return Math.max(
     ...batchColumns(profile.columns, columnsPerCall).map(
       (batch) =>
@@ -61,6 +67,7 @@ function describeCharacters(profile: TableProfile, state: AgentStateType, column
           connection: promptConnection(profile.sourceKey, state.sources),
           modelName,
           batch,
+          usage: describeUsageBlock(usage, batch.columns.map((c) => c.name)),
         }).length,
     ),
   );
@@ -83,6 +90,7 @@ export function checkRunPrompts(state: AgentStateType, s: ContextCheckSettings):
     datasets: profiles.map((p) => ({ name: p.name, fields: p.columns.map((c) => ({ name: c.name, dataType: c.dataType, flags: [] })) })),
     relationships: [],
     maxMetrics: s.metricsMaxPerModel,
+    usage: metricUsageBlock(state.usage ?? [], new Set(profiledTables(state).map(evidenceTableId))),
   }).length;
   const domains = buildSuggestDomainsPrompt({
     modelName,
@@ -90,8 +98,9 @@ export function checkRunPrompts(state: AgentStateType, s: ContextCheckSettings):
     relationships: [],
     max: 2,
   }).length;
+  const used = usageByTable(state.usage ?? []);
   const characters: Partial<Record<SemanticModelPhaseKey, number>> = {
-    describe: Math.max(...profiles.map((p) => describeCharacters(p, state, s.columnsPerCall))),
+    describe: Math.max(...profiles.map((p) => describeCharacters(p, state, s.columnsPerCall, used))),
     relationships,
     domains,
     // Above their budgets these two are sent in groups
