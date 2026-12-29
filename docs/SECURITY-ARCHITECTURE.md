@@ -1560,6 +1560,18 @@ cp .env.example .env
 
 ---
 
+### Model servers in your own network (#1389)
+
+An administrator can give Knecta the address of a model server (`openai_compatible`, `apps/api/src/llm/own-server/`). The API then calls an address a person typed in, so:
+
+- **Who:** only `llm_providers:write` (Admin) sets or tests an address.
+- **Private addresses are allowed**, because they are the purpose. An administrator can therefore learn from the test whether a host and port in the network of the API answer. The test tells a status and a sentence of our own, never what the host wrote.
+- **Link-local addresses are refused**: `169.254.0.0/16`, `fe80::/10`, the IPv6 forms that carry such an IPv4 address (mapped, compatible, NAT64, 6to4) and `fd00:ec2::254`. Clouds serve credentials there. The check is part of each connection, chat calls included: the lookup that is checked is the one that is connected to, so a name that changes its address between two lookups gets nowhere. Numeric forms such as `0xa9fea9fe` are normalised first.
+- **Redirects are not followed**, and no other host is contacted: `OPENAI_BASE_URL`, proxy variables and library defaults have no effect.
+- **Certificates are always checked.** `NODE_EXTRA_CA_CERTS` adds an authority; no switch turns the check off.
+- **The API key and header values** are encrypted at rest and masked in responses. The client object of the library does not hold them: they are added to the request itself. They are in no log, audit row, trace or test message.
+- **A stored secret is bound to its address**, for every provider type. A masked or left-out secret is taken from the store only while the address is the stored one. Otherwise someone who may edit a provider, but does not know its key, could read the key on a server of their own.
+
 ### Warehouse access from the agents
 
 The Data Agent and the semantic model agent send LLM-written SQL to customer warehouses. The LLM reads user questions and, with web search on, web content, so that SQL is untrusted input. Warehouse access is read-only by construction, not by a keyword list alone:
@@ -1820,6 +1832,7 @@ The value index (DA2.14, `apps/api/src/ontologies/value-index/`) copies the dist
 |--------------|---------------------|----------------|
 | **SQL Injection** | Parameterized queries | Prisma ORM (prepared statements by default) |
 | **LLM-written warehouse SQL that writes** | Read-only by construction: shared validator, then an engine layer per driver, then a read-only role | `validateReadOnly` (one statement, `SELECT`/`WITH` only, tokenizer-based keyword checks, no data-modifying CTE) before connecting; PostgreSQL read-only transaction and single-statement protocol; Snowflake `MULTI_STATEMENT_COUNT = 1`; DuckDB local file system off and configuration locked; 30 s statement timeouts. See `docs/specs/DATABASE-CONNECTIONS.md`, "Read-only by construction" |
+| **Server-side request forgery through a model server address** | Administrators only, link-local refused on the connected address, no redirects, no body in errors | "Model servers in your own network" (`apps/api/src/llm/own-server/`) |
 | **XSS (Cross-Site Scripting)** | Output encoding, CSP headers | React automatic escaping, `X-XSS-Protection` header |
 | **CSRF (Cross-Site Request Forgery)** | SameSite cookies, same-origin, state on sign-in callbacks | `SameSite=lax` on refresh token cookie; a single sign-on callback needs the state cookie of the browser that started it (see "Single sign-on callbacks") |
 | **Token Theft (XSS)** | HttpOnly cookies for refresh tokens | Access token in memory only, refresh in HttpOnly cookie |
@@ -1899,6 +1912,8 @@ NODE_ENV=development              # development | production
 PORT=3000                         # API server port
 APP_URL=http://localhost:8319     # Base URL (for OAuth redirects)
 ```
+
+**Private certificate authority:** `NODE_EXTRA_CA_CERTS`, a path inside the API container, adds an authority for a model server of your own ([guide](guides/PRIVATE-MODELS.md#private-certificates)).
 
 ### Recommended Security Settings
 

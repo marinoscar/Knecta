@@ -1,4 +1,5 @@
 import { randomBytes } from 'crypto';
+import { startModelServer, structuredReply } from '../helpers/model-server.stub';
 import request from 'supertest';
 import { systemSettingsSchema } from '../../src/common/schemas/settings.schema';
 import { usageDayOf } from '../../src/ai-usage/usage-day';
@@ -1435,6 +1436,21 @@ describe('Real responses match the API reference', () => {
       db.llmProvider.findUnique.mockResolvedValue(provider());
       const one = await matches('get', '/api/llm/providers/{id}', 200, { params: { id: ID } });
       expect(JSON.stringify([body, one])).not.toContain('SECRET');
+    });
+
+    it('a test of LLM provider settings, with the proposal', async () => {
+      const server = await startModelServer((asked) => {
+        if (asked.body.response_format) return { status: 400 };
+        return asked.body.tool_choice ? structuredReply(asked, { ok: true }) : { text: 'hello' };
+      });
+      try {
+        const body = { type: 'openai_compatible', config: { baseUrl: server.baseUrl } };
+        expect((await matches('post', '/api/llm/providers/test', 201, { body })).data.checks.toolCalling.status).toBe('skipped');
+        const tested = await matches('post', '/api/llm/providers/test', 201, { body: { ...body, model: 'local-model' } });
+        expect(tested.data.structuredOutputProposal).toBe('tool');
+      } finally {
+        await server.close();
+      }
     });
 
     it('data imports', async () => {

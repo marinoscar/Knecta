@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PROVIDER_TYPES } from '../llm/types/provider-config.types';
 import { component, dateTime } from '../openapi/response-schema';
 
 export const UserSettingsSchema = component(
@@ -227,7 +228,7 @@ export const SystemSettingsSchema = component(
       healthMaxErrorRate: z.number().describe('Share of errored trials above which a run is reported unhealthy (0 to 1).'),
       maxArms: z.number(),
       prices: z.array(z.object({
-        provider: z.enum(['openai', 'anthropic', 'azure_openai', 'snowflake_cortex', 'databricks']),
+        provider: z.enum(PROVIDER_TYPES),
         model: z.string(),
         inputPerMTok: z.number(),
         outputPerMTok: z.number(),

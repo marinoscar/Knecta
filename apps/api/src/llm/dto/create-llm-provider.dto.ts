@@ -1,5 +1,7 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
+import { openaiCompatibleConfigSchema } from '../own-server/config';
+import { PROVIDER_TYPES } from '../types/provider-config.types';
 
 // Per-type config schemas
 const openaiConfigSchema = z.object({
@@ -39,6 +41,7 @@ export {
   azureOpenaiConfigSchema,
   snowflakeCortexConfigSchema,
   databricksConfigSchema,
+  openaiCompatibleConfigSchema,
 };
 
 // Map type to its config schema (for runtime validation)
@@ -48,10 +51,11 @@ export const CONFIG_SCHEMAS: Record<string, z.ZodType> = {
   azure_openai: azureOpenaiConfigSchema,
   snowflake_cortex: snowflakeCortexConfigSchema,
   databricks: databricksConfigSchema,
+  openai_compatible: openaiCompatibleConfigSchema,
 };
 
 export const createLlmProviderSchema = z.object({
-  type: z.enum(['openai', 'anthropic', 'azure_openai', 'snowflake_cortex', 'databricks']),
+  type: z.enum(PROVIDER_TYPES),
   name: z.string().min(1).max(100),
   enabled: z.boolean().default(true),
   isDefault: z.boolean().default(false),

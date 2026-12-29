@@ -403,7 +403,7 @@ describe('LlmProviderService', () => {
       await expect(
         service.update(
           existing.id,
-          { config: { model: 'gpt-4o' } }, // missing apiKey
+          { config: { model: 5 } },
           userId,
         ),
       ).rejects.toThrow(BadRequestException);
