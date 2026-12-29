@@ -287,6 +287,8 @@ export interface GraphFullscreenContextValue extends GraphFullscreenControls {
   /** Where the full-screen toolbar and zoom group are drawn. */
   toolbarSlot: HTMLElement | null;
   zoomSlot: HTMLElement | null;
+  /** Pixels of the right edge the open drawer covers: the floating tools stand left of them. */
+  rightInset: number;
 }
 
 export const GraphFullscreenContext = createContext<GraphFullscreenContextValue | null>(null);

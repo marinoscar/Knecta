@@ -33,7 +33,10 @@ describe('how the history is shown (#1166)', () => {
       builtOntology: true,
     } as unknown as VersionRow;
     expect(versionViewOf(row, 4)).toMatchObject({
-      actor: { id: 'u1', displayName: 'Javier Castillo' }, elementCount: 1, labels: [{ key: 'a' }], current: false, pin: null, marks: ['before_import', 'ontology_build'],
+      actor: { id: 'u1', displayName: 'Javier Castillo' }, elementCount: 1, labels: [{ key: 'a' }], current: false, pin: null, marks: ['before_import', 'ontology_build'], renamedDomains: null,
     });
+
+    const renamedDomains = { total: 1, domains: [{ from: 'Sales', to: 'Selling' }] };
+    expect(versionViewOf({ ...row, summary: { ...(row.summary as object), renamedDomains } } as VersionRow, 4)).toMatchObject({ renamedDomains });
   });
 });

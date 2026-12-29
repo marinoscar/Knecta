@@ -17,6 +17,7 @@ import type { RowChange, RowProblem } from '../../../common/excel/row-types';
 import type { CellText, ReadWorkbook, SheetRow } from '../../../common/excel/workbook.types';
 import { nameSuggester } from '../../../common/utils/closest-name';
 import { yieldToEventLoop } from '../../../common/utils/yield-to-event-loop';
+import { MAX_NAMED_RENAMES, type RenamedDomains } from '../../../change-history/change-types';
 import {
   ComposeInvalid,
   LayerDraft,
@@ -203,6 +204,14 @@ const KIND_BY_LABEL = new Map<string, ValueKind>(VALUE_KINDS.map((k) => [VALUE_K
 const SPECS = ontologySheetSpecs();
 const sheetName = (sheet: OntologySheetKey) => SPECS[sheet].name;
 const header = (sheet: OntologySheetKey, key: string) => SPECS[sheet].columns.find((c) => c.key === key)!.header;
+
+/** The domains the file renames, as change history names them; undefined when it renames none (#1319). */
+export function renamedDomainsOf(changes: readonly OntologyRowChange[]): RenamedDomains | undefined {
+  const domains = changes.flatMap((c) =>
+    c.kind === 'domain' && c.change === 'renamed' && c.previousTitle !== undefined ? [{ from: c.previousTitle, to: c.title }] : [],
+  );
+  return domains.length > 0 ? { total: domains.length, domains: domains.slice(0, MAX_NAMED_RENAMES) } : undefined;
+}
 
 export async function overlayOntology(input: OntologyOverlayInput): Promise<OntologyOverlayResult> {
   const { layer, workbook, mode } = input;

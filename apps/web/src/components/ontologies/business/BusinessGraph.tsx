@@ -366,7 +366,6 @@ export function BusinessGraph({
           stylesheet={stylesheet}
           layout={runSchemaLayout}
           legend={legend}
-          legendPlacement="bottom-left"
           onNodeTap={handleNodeTap}
           onNodeDoubleTap={handleDoubleTap}
           onBackgroundTap={handleBackgroundTap}

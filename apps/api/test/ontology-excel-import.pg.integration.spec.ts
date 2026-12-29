@@ -278,6 +278,11 @@ describeIfDb('Ontology workbook import (PostgreSQL, #1265)', () => {
     expect(after.concepts.filter((c) => c.domain === 'Sales')).toEqual([]);
     expect(await domainsOf(id)).toContainEqual(['Selling', 'What we sell.', inSales]);
     const version = await db.changeVersion.findFirstOrThrow({ where: { ontologyId: id }, orderBy: { version: 'desc' } });
+    const renamedDomains = { total: 1, domains: [{ from: 'Sales', to: 'Selling' }] };
+    expect(version.summary).toMatchObject({ renamedDomains });
+    const history = (await send('get', `/${id}/business/history`).expect(200)).body.data.items;
+    expect(history[0]).toMatchObject({ version: version.version, action: 'imported', renamedDomains });
+    expect(history[1].renamedDomains).toBeNull();
     const items = await db.changeItem.findMany({ where: { versionId: version.id } });
     expect(items.length).toBeGreaterThan(inSales - 1);
     // A change of the concepts and of the root record, never a removal and an addition
@@ -319,6 +324,10 @@ describeIfDb('Ontology workbook import (PostgreSQL, #1265)', () => {
     expect(stable(after.relationships)).toEqual(stable(before.relationships));
     expect(after.versions).toBe(before.versions + 1);
     expect(job.report).toMatchObject({ modelVersion: before.model!.version + 1, needsReview: 0 });
+    // No domain was renamed: the version does not speak of one
+    const version = await db.changeVersion.findFirstOrThrow({ where: { ontologyId: id }, orderBy: { version: 'desc' } });
+    expect(version.action).toBe('imported');
+    expect(version.summary).not.toHaveProperty('renamedDomains');
   });
 
   it('keeps the row, history, mapping and every reference of a renamed concept', async () => {

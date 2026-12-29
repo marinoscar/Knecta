@@ -56,13 +56,13 @@ export function GraphFullscreenFrame({ ontologyName, drawerOpen, onActiveChange,
     onActiveChangeRef.current?.(active);
   }, [active]);
 
-  const value = useMemo<GraphFullscreenContextValue>(
-    () => ({ ...controls, ontologyName, autoHide, setAutoHide, drawerOpen, folded, wake, setHold, toolbarSlot, zoomSlot }),
-    [controls, ontologyName, autoHide, setAutoHide, drawerOpen, folded, wake, setHold, toolbarSlot, zoomSlot],
-  );
   // The drawer covers the right edge from `sm` up; on a phone it is a bottom sheet.
   const shift = active && drawerOpen && !isPhone ? CONCEPT_DRAWER_WIDTH : 0;
 
+  const value = useMemo<GraphFullscreenContextValue>(
+    () => ({ ...controls, ontologyName, autoHide, setAutoHide, drawerOpen, folded, wake, setHold, toolbarSlot, zoomSlot, rightInset: shift }),
+    [controls, ontologyName, autoHide, setAutoHide, drawerOpen, folded, wake, setHold, toolbarSlot, zoomSlot, shift],
+  );
   return (
     <GraphFullscreenContext.Provider value={value}>
       <Box

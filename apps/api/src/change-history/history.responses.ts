@@ -30,6 +30,13 @@ const version = {
     .object({ id: z.string(), name: z.string() })
     .nullable()
     .describe('Of `data_connected`: the semantic model that was connected, with the name it had then. Else null.'),
+  renamedDomains: z
+    .object({
+      total: z.number().describe('All the domains it renamed.'),
+      domains: z.array(z.object({ from: z.string(), to: z.string() })).describe('The first ones, at most 3.'),
+    })
+    .nullable()
+    .describe('Of an `imported` version of a business layer: the domains that its Excel workbook renamed. Null when it renamed none, and for every other version.'),
   current: z.boolean(),
   pin: PinSchema.nullable(),
   marks: z.array(z.enum(HISTORY_MARKS)),

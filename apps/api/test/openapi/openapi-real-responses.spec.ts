@@ -568,7 +568,11 @@ describe('Real responses match the API reference', () => {
       ]);
 
       await tables.record(state('Who buys a lot'), state('Who buys a lot'), { action: 'data_connected', semanticModel: { id: ID, name: 'Procurement' } }, { actorUser: person });
-      expect((await matches('get', '/api/ontologies/{id}/business/history/{version}', 200, { params: { id: ID, version: '3' } })).data).toMatchObject({ action: 'data_connected', semanticModel: { id: ID, name: 'Procurement' }, items: [] });
+      expect((await matches('get', '/api/ontologies/{id}/business/history/{version}', 200, { params: { id: ID, version: '3' } })).data).toMatchObject({ action: 'data_connected', semanticModel: { id: ID, name: 'Procurement' }, renamedDomains: null, items: [] });
+
+      const renamedDomains = { total: 4, domains: [{ from: 'Sales', to: 'Selling' }, { from: 'Stock', to: 'Inventory' }, { from: 'People', to: 'Staff' }] };
+      await tables.record(state('Who buys'), state('Who buys a lot'), { action: 'imported', renamedDomains }, { actorUser: person });
+      expect((await matches('get', '/api/ontologies/{id}/business/history/{version}', 200, { params: { id: ID, version: '4' } })).data).toMatchObject({ action: 'imported', renamedDomains });
     });
 
     it('a concept as a form: created, read and edited', async () => {

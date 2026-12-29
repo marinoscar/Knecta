@@ -323,6 +323,10 @@ A write of only the model's `name` or `description` is not a version.
 - Retention never deletes it: it happens once, and a restore looks for it.
 - A restore never connects or disconnects a semantic model. One to a version before it has the warning `CONNECTION_NOT_CHANGED`, in the dry run too. A restore to before `mappings_connected` takes those mappings away, so the concepts are without data again.
 
+### Renamed domains
+
+An `imported` version of a business layer whose Excel workbook renamed domains (#1319) holds their old and new names in the summary (names only, never a description): at most 3 pairs, and the `total` of all. Domains merged through the Domains sheet count as renamed. The API gives this as `renamedDomains`. It is `null` for every other version, also for those stored before.
+
 ## How a version is rebuilt
 
 1. Take the nearest full copy at or below version N.
@@ -362,12 +366,12 @@ Answer: the paged fields (`items`, `total`, `page`, `pageSize`, `totalPages`), `
   "actor": { "id": "…", "displayName": "Javier Castillo" },
   "counts": { "metric": { "added": 0, "changed": 1, "removed": 0, "affected": 1 } },
   "labels": [{ "kind": "metric", "key": "net_revenue", "fields": ["expression", "description"] }],
-  "elementCount": 1, "reason": null, "fileName": null, "restoredFromVersion": null, "semanticModel": null,
+  "elementCount": 1, "reason": null, "fileName": null, "restoredFromVersion": null, "semanticModel": null, "renamedDomains": null,
   "current": true, "pin": null, "marks": [], "untrackedBefore": false, "detailOmitted": false
 }
 ```
 
-`marks`: `before_import`, `before_restore`, `ontology_build`. `semanticModel` is `{ id, name }` for `data_connected`, else `null`. `actor` is `null` when no person did it. Never an email. The first read of a subject with no history creates its baseline. `elementCount` leaves out the affected elements. `currentVersion` is the live number, `historyStartsAt` the time of the oldest version after which none is missing (`null` without one; [retention](#retention) keeps single older ones), `retentionDays` the setting. `q` ignores letter case and also finds an old name; it does not find a baseline or a version with `detailOmitted`, which list no element. `labels` holds at most 3 elements. Errors: 404, 400. 120 per user per minute (429 `TOO_MANY_REQUESTS`). Not audited.
+`marks`: `before_import`, `before_restore`, `ontology_build`. `semanticModel` is `{ id, name }` for `data_connected`, else `null`. `renamedDomains` is `{ total, domains: [{ from, to }] }` for [renamed domains](#renamed-domains), else `null`. `actor` is `null` when no person did it. Never an email. The first read of a subject with no history creates its baseline. `elementCount` leaves out the affected elements. `currentVersion` is the live number, `historyStartsAt` the time of the oldest version after which none is missing (`null` without one; [retention](#retention) keeps single older ones), `retentionDays` the setting. `q` ignores letter case and also finds an old name; it does not find a baseline or a version with `detailOmitted`, which list no element. `labels` holds at most 3 elements. Errors: 404, 400. 120 per user per minute (429 `TOO_MANY_REQUESTS`). Not audited.
 
 A `deleting` subject gets no baseline: it shows the versions it has. An ontology without a business layer has an empty list and `currentVersion` 0. Every read route has `@RequestBudget()`, because the first read can have to store a large baseline; one that takes too long is 503 `BULK_TIMEOUT` and stores nothing.
 

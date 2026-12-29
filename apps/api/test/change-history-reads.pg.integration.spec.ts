@@ -170,7 +170,7 @@ describeIfDb('Change history reads (PostgreSQL integration, #1166)', () => {
         version: 8, action: 'element_edited', createdAt: new Date('2026-12-02T10:00:00Z'), actor: { id: lucia, displayName: 'Lucía Herrera' },
         counts: { metric: { added: 0, changed: 1, removed: 0, affected: 0 }, relationship: { added: 0, changed: 0, removed: 0, affected: 1 } },
         labels: [{ kind: 'metric', key: 'net_revenue', fields: ['expression'] }],
-        elementCount: 1, reason: 'Refunds', fileName: null, restoredFromVersion: null, semanticModel: null, current: false,
+        elementCount: 1, reason: 'Refunds', fileName: null, restoredFromVersion: null, semanticModel: null, renamedDomains: null, current: false,
         pin: null, marks: [], untrackedBefore: false, detailOmitted: false,
       });
       const [beforeImport] = (await models.list(id, lucia, listed({ type: 'pinned' }))).items;

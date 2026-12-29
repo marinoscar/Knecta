@@ -49,6 +49,8 @@ export interface HistoryVersion {
   restoredFromVersion: number | null;
   /** What `data_connected` connected, with the name it had then. */
   semanticModel?: { id: string; name: string } | null;
+  /** The domains that the workbook of an `imported` version renamed, at most 3 of them; absent in an older API. */
+  renamedDomains?: { total: number; domains: Array<{ from: string; to: string }> } | null;
   current: boolean;
   pin: { name: string } | null;
   marks: string[];
@@ -212,10 +214,19 @@ function markText(version: HistoryVersion): string {
   return parts.join(', ');
 }
 
+/** "; renamed the domain Sales to Selling", or nothing. */
+function renamedText(renamed: HistoryVersion['renamedDomains']): string {
+  if (!renamed || renamed.domains.length === 0) return '';
+  const { total, domains } = renamed;
+  const more = Math.max(0, total - domains.length);
+  const names = domains.map(({ from, to }) => `${plain(from)} to ${plain(to)}`).join(', ');
+  return `; renamed the domain${total === 1 ? '' : 's'} ${names}${more > 0 ? ` and ${count(more)} more` : ''}`;
+}
+
 function actionText(version: HistoryVersion): string {
   if (version.semanticModel) return `${words(version.action)}: ${plain(version.semanticModel.name)}`;
   const from = version.restoredFromVersion;
-  return from === null ? words(version.action) : `${words(version.action)} from version ${from}`;
+  return from === null ? `${words(version.action)}${renamedText(version.renamedDomains)}` : `${words(version.action)} from version ${from}`;
 }
 
 /** The named elements and how many more there are. A version that changed none names those it affected, and says so. */

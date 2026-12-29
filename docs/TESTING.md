@@ -1583,7 +1583,7 @@ To hold a job, the stack locks `semantic_model_elements` (`POST /__e2e/lock`, `/
 
 ### In the browser: ontology start and domains (#1296)
 
-`tests/e2e/specs/ontology-start.spec.ts` covers a new ontology from a file (Excel, YAML, JSON), "Not now", a file with a problem, an upload that fails once, domains by hand, the Excel round trip, an ontology without `knecta:domains` and the phone, on the same kind of throwaway stack, ports and `E2E_*` variables as "Long-running Work", served through nginx:
+`tests/e2e/specs/ontology-start.spec.ts` covers a new ontology from a file (Excel, YAML, JSON), "Not now", a file with a problem, an upload that fails once, domains by hand and with the keyboard only, a reader (domains and descriptions, no button that writes), the Excel round trip, a domain renamed in a workbook, an ontology without `knecta:domains`, small windows and the phone, on the same kind of throwaway stack, ports and `E2E_*` variables as "Long-running Work", served through nginx:
 
 ```bash
 xvfb-run -a node scripts/e2e/long-running.mjs --suite ontology-start

@@ -1,8 +1,8 @@
 /**
  * The "What changed" sentence of a version (#1173), built from its codes, names
  * and counts. Shared by the history of a semantic model and of a business
- * layer. The list does not say more than these: not an old name, nor whether a
- * review accepted or rejected.
+ * layer. The list does not say more than these: an old name only of a domain
+ * that an import renamed, and not whether a review accepted or rejected.
  */
 import type { ChangeAction, ChangeCounts, ChangedField, HistoryKind, HistoryLabel, HistoryLayer, HistoryVersion } from '../../services/changeHistory';
 
@@ -98,6 +98,15 @@ const withTally = (v: HistoryVersion, ...before: SentencePart[]): SentencePart[]
   return counts ? [...before, `: ${counts}`] : before;
 };
 
+/** ". Renamed the domains A to B, C to D and 2 more"; empty when the import renamed none. */
+function domainRenames({ renamedDomains }: HistoryVersion): SentencePart[] {
+  if (!renamedDomains?.domains.length) return [];
+  const { domains } = renamedDomains;
+  const total = Math.max(renamedDomains.total, domains.length);
+  const pairs = domains.map(({ from, to }): SentencePart[] => [{ name: from }, ' to ', { name: to }]);
+  return [`. Renamed the ${total === 1 ? 'domain' : 'domains'} `, ...joined(total > pairs.length ? [...pairs, [`${num(total - pairs.length)} more`]] : pairs).flat()];
+}
+
 /** "with 18 datasets and 22 relationships": the size of a new model. */
 function size(v: HistoryVersion): string {
   const parts = (['dataset', 'relationship', 'metric', 'concept'] as const)
@@ -180,7 +189,7 @@ const SENTENCE: Record<ChangeAction, (v: HistoryVersion, layer: HistoryLayer) =>
   proposal_applied: (v) => about(v, 'Applied the regenerated version of', 'Applied a regenerated version'),
   proposal_dismissed: (v) => about(v, 'Dismissed the regenerated version of', 'Dismissed a regenerated version'),
   model_edited: (v) => withTally(v, 'Edited the whole document'),
-  imported: (v) => (v.fileName ? withTally(v, 'Imported ', { name: v.fileName }) : withTally(v, 'Imported a document')),
+  imported: (v) => [...(v.fileName ? withTally(v, 'Imported ', { name: v.fileName }) : withTally(v, 'Imported a document')), ...domainRenames(v)],
   domains_changed: () => ['Changed the business domains'],
   context_updated: () => ['Changed the generation context'],
   field_remapped: (v) => {

@@ -619,6 +619,13 @@ function GraphPanelBody({
       </Box>
     </Box>
   );
+  // Without a semantic model every concept is without data: that is no reason to mark a domain (#1229).
+  // Memoized: the Domains view reads the domains again when its summary changes.
+  const domainsSummary = useMemo(
+    () => (businessOnly && summary ? { ...summary, domains: summary.domains.map((d) => ({ ...d, attention: { ...d.attention, none: 0 } })) } : summary),
+    [businessOnly, summary],
+  );
+
   if (businessOnly && view !== 'business') return waiting(<WaitsForData area={view} />);
 
   if (view === 'physical') {
@@ -732,8 +739,6 @@ function GraphPanelBody({
 
   // Concepts without a mapping (#508): the notice sits above the view, which keeps the rest of the height.
   // The frame is the same with and without a notice, so the view below never remounts.
-  // Without a semantic model every concept is without data: that is no reason to mark a domain (#1229).
-  const domainsSummary = businessOnly && summary ? { ...summary, domains: summary.domains.map((d) => ({ ...d, attention: { ...d.attention, none: 0 } })) } : summary;
   const unmapped = canWrite && !businessOnly && !fullscreen ? (summary?.status.none ?? 0) : 0;
   // Every slice says whether the layer was cut (#699): the one on screen, or another until it is here.
   const slice = (entry === 'explore' ? hood : entry === 'overview' ? overview : null) ?? summary ?? hood ?? overview;

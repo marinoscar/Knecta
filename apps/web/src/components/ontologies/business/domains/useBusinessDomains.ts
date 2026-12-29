@@ -2,7 +2,7 @@
  * The domains of a business layer and the layer version the domain writes
  * send as If-Match (SMQ.21). Read from `GET /business/domains`, which comes
  * from PostgreSQL and so never lags a write. Reads nothing while `enabled` is
- * false (a reader without `ontologies:write` needs neither).
+ * false. A reader needs it for the descriptions only (#1319).
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getBusinessDomains } from '../../../../services/businessOntology';

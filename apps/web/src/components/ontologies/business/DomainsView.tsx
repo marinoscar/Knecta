@@ -20,8 +20,11 @@
  *
  * A domain without concepts (#1292) is a dashed bubble with no fill. Opening
  * it starts a new concept in it; for a reader there is nothing to open.
+ *
+ * A reader has no "Edit domains", so the descriptions are shown as plain text
+ * (#1319): beside the drawing, or in the rows of the phone list.
  */
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useId, useMemo, useState } from 'react';
 import { Box, Button, List, ListItem, ListItemButton, ListItemText, Typography, useTheme } from '@mui/material';
 import type { Theme } from '@mui/material';
 import { visuallyHidden } from '@mui/utils';
@@ -37,9 +40,11 @@ import { fitGraph, zoomBy, ZOOM_STEP } from '../graph/graphCamera';
 import { graphFontFamily } from '../graph/graphStyle';
 import { useGraphPng } from '../graph/useGraphPng';
 import { GraphToolbar } from './GraphToolbar';
+import { useGraphFullscreenContext } from './graphFullscreen';
 import type { GraphToolbarProps } from './GraphToolbar';
 import { NO_CONCEPTS_TEXT, attentionText, buildDomainElements, bubbleTextWidth, domainsCountText, needsAttention } from './domainsModel';
 import { DomainMenuButton } from './domains/ManageDomainsDialog';
+import { useBusinessDomains } from './domains/useBusinessDomains';
 import { useDomainEditing } from './domains/useDomainEditing';
 import type { DomainEditing } from './domains/useDomainEditing';
 
@@ -65,6 +70,8 @@ interface DomainsBodyProps extends Pick<DomainsViewProps, 'summary' | 'onOpenDom
   editing: DomainEditing;
   /** Undefined for a reader. */
   onNewConcept?: (domain: string) => void;
+  /** Description by domain name, for a reader; empty for a writer and until read. */
+  descriptions: ReadonlyMap<string, string>;
 }
 
 /** True when the ontology has a domain: "Unassigned" alone is no domain. */
@@ -210,7 +217,8 @@ function domainsLegend(theme: Theme, hasEmpty: boolean): GraphLegendItem[] {
 }
 
 /** The phone form of Domains: a list of domains with counts (BO.15). */
-export function DomainsList({ summary, onOpenDomain, toolbarProps, editing, onNewConcept }: DomainsBodyProps) {
+export function DomainsList({ summary, onOpenDomain, toolbarProps, editing, onNewConcept, descriptions }: DomainsBodyProps) {
+  const listId = useId();
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       <GraphToolbar {...toolbarProps} actions={[...(toolbarProps.actions ?? []), ...editing.actions]} countText={domainsCountText(summary)} />
@@ -219,7 +227,9 @@ export function DomainsList({ summary, onOpenDomain, toolbarProps, editing, onNe
           <NoDomains editing={editing} onBrowse={() => onOpenDomain(UNASSIGNED_DOMAIN)} />
         ) : (
           <List disablePadding>
-            {summary.domains.map((d) => {
+            {summary.domains.map((d, index) => {
+              const description = descriptions.get(d.name);
+              const descriptionId = description ? `${listId}-${index}` : undefined;
               const attention = needsAttention(d.attention) ? attentionText(d.attention) : null;
               const menu = editing.canEdit && d.name !== UNASSIGNED_DOMAIN;
               const open = opener(d, onOpenDomain, onNewConcept);
@@ -228,7 +238,18 @@ export function DomainsList({ summary, onOpenDomain, toolbarProps, editing, onNe
                   <ListItemText
                     primary={d.name}
                     primaryTypographyProps={{ fontWeight: 600, sx: { overflowWrap: 'anywhere' } }}
-                    secondary={attention}
+                    secondary={
+                      description ? (
+                        <>
+                          <Box component="span" id={descriptionId} sx={{ display: 'block', color: 'text.secondary', fontWeight: 400, overflowWrap: 'anywhere' }}>
+                            {description}
+                          </Box>
+                          {attention}
+                        </>
+                      ) : (
+                        attention
+                      )
+                    }
                     secondaryTypographyProps={{ color: 'warning.main', fontWeight: 600 }}
                   />
                   <Typography variant="body2" color="text.secondary" sx={{ whiteSpace: 'nowrap' }}>
@@ -245,7 +266,7 @@ export function DomainsList({ summary, onOpenDomain, toolbarProps, editing, onNe
                   secondaryAction={menu ? <DomainMenuButton domain={d.name} disabled={editing.busy} onOpen={editing.openMenu} /> : undefined}
                 >
                   {open ? (
-                    <ListItemButton onClick={open} aria-label={openDomainLabel(d)} sx={{ minHeight: 56, gap: 1, pr: menu ? 8 : undefined }}>
+                    <ListItemButton onClick={open} aria-label={openDomainLabel(d)} aria-describedby={descriptionId} sx={{ minHeight: 56, gap: 1, pr: menu ? 8 : undefined }}>
                       {row}
                     </ListItemButton>
                   ) : (
@@ -261,14 +282,24 @@ export function DomainsList({ summary, onOpenDomain, toolbarProps, editing, onNe
   );
 }
 
+/** Tighter than the standard: nothing lies over this canvas, and the names must stay readable on a low window. */
+const FIT_PADDING = 16;
+
 /** Positions come with the elements (computed in code), so there is nothing to lay out. */
 const presetLayout = () => {};
 
 export function DomainsView({ summary, onOpenDomain, toolbarProps, ontologyId, canWrite, semanticModelId, onDomainsChanged, onNewConcept }: DomainsViewProps) {
   const { isPhone } = useBreakpoint();
-  // "Edit domains" on a phone too: it is where the descriptions are read and added (#1292).
+  // "Edit domains" on a phone too: it is where a writer reads and adds the descriptions (#1292).
   const editing = useDomainEditing({ ontologyId, canWrite, semanticModelId, summary, onChanged: onDomainsChanged, manageAction: true });
-  const body = { summary, onOpenDomain, toolbarProps, editing, onNewConcept: canWrite ? onNewConcept : undefined };
+  // The editing hook reads the domains for a writer only, so there is one request either way.
+  // A failed read leaves the view without descriptions.
+  const { list } = useBusinessDomains(ontologyId ?? '', !canWrite && !!ontologyId, summary);
+  const descriptions = useMemo(
+    () => new Map(canWrite ? [] : list.flatMap((d): Array<[string, string]> => (d.description ? [[d.name, d.description]] : []))),
+    [canWrite, list],
+  );
+  const body = { summary, onOpenDomain, toolbarProps, editing, onNewConcept: canWrite ? onNewConcept : undefined, descriptions };
   return (
     <>
       {isPhone ? <DomainsList {...body} /> : <DomainsBubbles {...body} />}
@@ -277,7 +308,53 @@ export function DomainsView({ summary, onOpenDomain, toolbarProps, ontologyId, c
   );
 }
 
-function DomainsBubbles({ summary, onOpenDomain, toolbarProps, editing, onNewConcept }: DomainsBodyProps) {
+/** What the domains are, as text beside the drawing: nothing when no domain has a description. */
+function DomainDescriptions({ summary, descriptions }: Pick<DomainsBodyProps, 'summary' | 'descriptions'>) {
+  const titleId = useId();
+  const fullscreen = !!useGraphFullscreenContext()?.active;
+  const described = summary.domains.filter((d) => descriptions.has(d.name));
+  if (described.length === 0) return null;
+  return (
+    <Box
+      role="region"
+      aria-labelledby={titleId}
+      // It scrolls, so the keyboard must reach it.
+      tabIndex={0}
+      sx={{
+        flex: 'none',
+        width: { xs: 220, md: 300 },
+        overflowY: 'auto',
+        colorScheme: (theme) => theme.palette.mode,
+        px: 2,
+        py: 1,
+        // In full screen the zoom buttons float over the bottom right corner: the region ends above them.
+        ...(fullscreen ? { mb: 20, borderBottom: 1 } : {}),
+        borderLeft: 1,
+        borderColor: 'divider',
+        bgcolor: 'background.paper',
+        '&:focus-visible': { outline: 2, outlineColor: 'primary.main', outlineOffset: -2 },
+      }}
+    >
+      <Typography id={titleId} component="h3" variant="subtitle2">
+        What belongs in each domain
+      </Typography>
+      <Box component="dl" sx={{ m: 0, overflowWrap: 'anywhere' }}>
+        {described.map((d) => (
+          <Box key={d.name} sx={{ mt: 0.5 }}>
+            <Typography component="dt" variant="body2" fontWeight={600}>
+              {d.name}
+            </Typography>
+            <Typography component="dd" variant="body2" color="text.secondary" sx={{ m: 0 }}>
+              {descriptions.get(d.name)}
+            </Typography>
+          </Box>
+        ))}
+      </Box>
+    </Box>
+  );
+}
+
+function DomainsBubbles({ summary, onOpenDomain, toolbarProps, editing, onNewConcept, descriptions }: DomainsBodyProps) {
   const theme = useTheme();
   const [cy, setCy] = useState<Core | null>(null);
   const mode = theme.palette.mode;
@@ -337,39 +414,44 @@ function DomainsBubbles({ summary, onOpenDomain, toolbarProps, editing, onNewCon
   );
 
   return (
-    <Box sx={{ position: 'relative', width: '100%', height: '100%' }}>
-      <GraphCanvas
-        elements={elements}
-        stylesheet={stylesheet}
-        layout={presetLayout}
-        legend={legend}
-        legendPlacement="bottom-left"
-        onNodeTap={handleTap}
-        onCy={setCy}
-        ariaLabel={`Domains of the ontology: ${domainsCountText(summary)}`}
-        toolbar={
-          <GraphToolbar
-            {...toolbarProps}
-            actions={[...(toolbarProps.actions ?? []), ...editing.actions, png.action]}
-            onFit={() => fitGraph(cy)}
-            onZoomIn={() => zoomBy(cy, ZOOM_STEP)}
-            onZoomOut={() => zoomBy(cy, 1 / ZOOM_STEP)}
-            countText={domainsCountText(summary)}
-          />
-        }
-        emptyState={<NoDomains editing={editing} onBrowse={() => onOpenDomain(UNASSIGNED_DOMAIN)} />}
+    <Box sx={{ position: 'relative', width: '100%', height: '100%', display: 'flex', flexDirection: 'column' }}>
+      {/* Above both the drawing and the descriptions, so it keeps the full width. */}
+      <GraphToolbar
+        {...toolbarProps}
+        actions={[...(toolbarProps.actions ?? []), ...editing.actions, png.action]}
+        onFit={() => fitGraph(cy, { padding: FIT_PADDING })}
+        onZoomIn={() => zoomBy(cy, ZOOM_STEP)}
+        onZoomOut={() => zoomBy(cy, 1 / ZOOM_STEP)}
+        countText={domainsCountText(summary)}
       />
-      {png.dialog}
-      {/* The same domains for the keyboard and screen readers. */}
-      <Box component="nav" aria-label="Domains" sx={visuallyHidden}>
-        <Typography component="h3">Domains</Typography>
-        <ul>
-          {summary.domains.map((d) => {
-            const open = opener(d, onOpenDomain, onNewConcept);
-            return <li key={d.name}>{open ? <Button onClick={open}>{openDomainLabel(d)}</Button> : `${d.name}, no concepts yet`}</li>;
-          })}
-        </ul>
+      <Box sx={{ flex: '1 1 0', minHeight: 0, display: 'flex' }}>
+        {/* The canvas takes what the descriptions leave, and fits itself again when they arrive. */}
+        <Box sx={{ position: 'relative', flex: '1 1 0', minWidth: 0 }}>
+          <GraphCanvas
+            elements={elements}
+            stylesheet={stylesheet}
+            layout={presetLayout}
+            legend={legend}
+            fitPadding={FIT_PADDING}
+            onNodeTap={handleTap}
+            onCy={setCy}
+            ariaLabel={`Domains of the ontology: ${domainsCountText(summary)}`}
+            emptyState={<NoDomains editing={editing} onBrowse={() => onOpenDomain(UNASSIGNED_DOMAIN)} />}
+          />
+          {/* The same domains for the keyboard and screen readers. */}
+          <Box component="nav" aria-label="Domains" sx={visuallyHidden}>
+            <Typography component="h3">Domains</Typography>
+            <ul>
+              {summary.domains.map((d) => {
+                const open = opener(d, onOpenDomain, onNewConcept);
+                return <li key={d.name}>{open ? <Button onClick={open}>{openDomainLabel(d)}</Button> : `${d.name}, no concepts yet`}</li>;
+              })}
+            </ul>
+          </Box>
+        </Box>
+        <DomainDescriptions summary={summary} descriptions={descriptions} />
       </Box>
+      {png.dialog}
     </Box>
   );
 }

@@ -58,7 +58,7 @@ import type {
 } from './business.types';
 import { KNECTA_ANNOTATION } from './business.types';
 import { conceptMappingToRow, conceptToRow, ontologyToBusinessModelRow } from './business-rows';
-import { overlayOntology, type OntologyOverlayResult } from './excel/ontology-overlay';
+import { overlayOntology, renamedDomainsOf, type OntologyOverlayResult } from './excel/ontology-overlay';
 import type { OntologyWorkbookWrite, OntologyWorkbookWritten } from './excel/ontology-workbook-write';
 import { seedDescriptionHash, seededDescriptionState } from './business-seed';
 import { isValid, validateBusinessModel } from './business-validator';
@@ -137,6 +137,8 @@ interface Mutation {
    * status it had, and the concepts to write. `renames` is not used then.
    */
   restored?: { rows: Map<string, RestoredRow>; diff: LayerDiff };
+  /** What only the mutation can tell change history: the domains a workbook renamed (#1319). */
+  history?: Pick<BusinessWriteHistory, 'renamedDomains'>;
 }
 
 interface WriteOptions {
@@ -799,7 +801,13 @@ export class BusinessOntologyService {
           }
           await request.onStep(request.dryRun ? 'check_document' : 'save');
           // The overlay returns the final list of domains: it kept what the file does not remove
-          return { ontology: overlay.ontology, mappings: overlay.mappings, dropsDomains: true, renames: overlay.renames };
+          return {
+            ontology: overlay.ontology,
+            mappings: overlay.mappings,
+            dropsDomains: true,
+            renames: overlay.renames,
+            history: { renamedDomains: renamedDomainsOf(overlay.changes) },
+          };
         },
       );
     } catch (error) {
@@ -1650,7 +1658,7 @@ export class BusinessOntologyService {
           );
           await yieldToEventLoop();
           const written = await this.apply(tx, ontologyId, layer, m, diff, options);
-          await recordBusinessWrite(tx, this.reader, { ontologyId, layer, ...written, meta: { ...options.history, actorUserId: options.userId } });
+          await recordBusinessWrite(tx, this.reader, { ontologyId, layer, ...written, meta: { ...options.history, ...m.history, actorUserId: options.userId } });
           // Last, so a long write does not hold up a build or a deletion: it commits before the deletion claims the ontology, or not at all
           await lockUnlessDeleting(tx, ontologyId);
           await options.confirm?.(tx);

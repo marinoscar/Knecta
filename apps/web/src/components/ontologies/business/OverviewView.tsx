@@ -22,7 +22,7 @@ import type { Core, ElementDefinition, EventObject, StylesheetJson } from 'cytos
 import type { BusinessOverview } from '../../../services/businessOntology';
 import { domainColour } from '../../../theme/brand';
 import { EmptyState } from '../../../ui';
-import { GRAPH_FIT_PADDING, GRAPH_MAX_ZOOM, GRAPH_MIN_ZOOM, GraphCanvas } from '../graph/GraphCanvas';
+import { GRAPH_FIT_PADDING, GRAPH_MAX_ZOOM, GRAPH_MIN_ZOOM, GraphCanvas, rememberFit } from '../graph/GraphCanvas';
 import type { GraphLegendItem } from '../graph/GraphCanvas';
 import { fitGraph, zoomBy, ZOOM_STEP } from '../graph/graphCamera';
 import { FADED_CLASS, FADED_OPACITY, HIGHLIGHTED_CLASS } from '../graph/graphHighlight';
@@ -437,7 +437,7 @@ export function OverviewView({ overview, onOpenConcept, toolbarProps, ontologyId
     // Centred where it fits; from its start (the top, the left) where it does not.
     const pan = (from: number, to: number, view: number) =>
       (to - from) * zoom <= view - 2 * GRAPH_FIT_PADDING + 1 ? view / 2 - ((from + to) / 2) * zoom : GRAPH_FIT_PADDING - from * zoom;
-    cy.animate({ zoom, pan: { x: pan(b.x1, b.x2, width), y: pan(b.y1, b.y2, height) } } as never, { duration: MOVE_MS, easing: 'ease-out' } as never);
+    cy.animate({ zoom, pan: { x: pan(b.x1, b.x2, width), y: pan(b.y1, b.y2, height) } } as never, { duration: MOVE_MS, easing: 'ease-out', complete: () => rememberFit(cy) } as never);
   }, [cy, layout, minFitZoom]);
 
   /** "Zoom in" of the attributes notice: toward the concept nearest the centre, until 60 or fewer are in view. */
@@ -534,7 +534,6 @@ export function OverviewView({ overview, onOpenConcept, toolbarProps, ontologyId
           stylesheet={stylesheet}
           layout={presetLayout}
           legend={legend}
-          legendPlacement="bottom-left"
           onNodeTap={handleTap}
           onCy={setCy}
           ariaLabel={overviewAriaLabel(countText, overview.domains.length, layout?.arrange ?? arrange, layout?.show ?? show)}

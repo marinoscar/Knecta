@@ -3,6 +3,7 @@ import { validateBusinessModel } from '../../business-validator';
 import { conceptDomain, listedDomains } from '../../business-domains';
 import type { ConceptDocument, OntologyDocument } from '../../business.types';
 import { ontologyReport } from '../ontology-report';
+import { renamedDomainsOf } from '../ontology-overlay';
 import { body, composed, layerOf, newRow, overlay, sheetsOf, type Sheets } from './fixtures';
 
 const LIST = [{ name: 'Empty', description: 'Nothing yet.' }, { name: 'Sale', description: 'What we sell.' }, { name: 'Stock' }];
@@ -44,6 +45,18 @@ describe('a file that changes nothing', () => {
 });
 
 describe('a rename', () => {
+  it('is named for change history: at most three, all counted, and nothing without one', () => {
+    const change = (kind: string, change: string, title: string, previousTitle?: string) => ({ kind, change, title, previousTitle }) as any;
+    const renames = ['a', 'b', 'c', 'd'].map((n) => change('domain', 'renamed', n.toUpperCase(), n));
+    const others = [change('concept', 'renamed', 'Y', 'x'), change('domain', 'added', 'Z')];
+
+    expect(renamedDomainsOf([...others, ...renames])).toEqual({
+      total: 4,
+      domains: [{ from: 'a', to: 'A' }, { from: 'b', to: 'B' }, { from: 'c', to: 'C' }],
+    });
+    expect(renamedDomainsOf(others)).toBeUndefined();
+  });
+
   it.each(['merge', 'replace'] as const)('in %s: the entry and every concept follow, as one rename', async (mode) => {
     const stored = layer();
     const sheets = sheetsOf(stored);
@@ -53,6 +66,7 @@ describe('a rename', () => {
 
     expect(result.problems).toEqual([]);
     expect(domainChanges(result.changes)).toEqual([['renamed', 'Selling', 'Sale', ['Domain']]]);
+    expect(renamedDomainsOf(result.changes)).toEqual({ total: 1, domains: [{ from: 'Sale', to: 'Selling' }] });
     expect(result.changes).toHaveLength(1);
     expect(listed(result.ontology)).toContainEqual(['Selling', 'What we sell.']);
     expect(listed(result.ontology).map(([n]) => n)).not.toContain('Sale');

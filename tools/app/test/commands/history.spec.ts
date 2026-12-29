@@ -41,6 +41,7 @@ const edited = {
   fileName: null,
   restoredFromVersion: null,
   semanticModel: null,
+  renamedDomains: null,
   current: true,
   pin: null,
   marks: [],
@@ -220,6 +221,22 @@ describe('app history', () => {
       logs = [];
       await run('show', '44', '--ontology', ONTOLOGY);
       expect(stdout()).toContain('Data connected: Procurement');
+    });
+
+    it('names the domains that an import renamed, on one line and without terminal codes', async () => {
+      const domains = [{ from: 'Sa\u001b[31mles', to: 'Selling\nmore' }];
+      const one = { ...imported, renamedDomains: { total: 1, domains } };
+      const many = { ...imported, version: 46, renamedDomains: { total: 3, domains: [...domains, { from: 'Stock', to: 'Inventory' }] } };
+      const none = { ...imported, version: 45, renamedDomains: null };
+      routes[ONTOLOGY_PATH] = () => ({ body: paged([one, many, none]) });
+      routes[`${ONTOLOGY_PATH}/47`] = () => ({ body: { ...detail([]), ...one } });
+      await run('list', '--ontology', ONTOLOGY);
+      expect(stdout()).toMatch(/47 .*Imported; renamed the domain Sales to Selling more {2}/);
+      expect(stdout()).toMatch(/46 .*Imported; renamed the domains Sales to Selling more, Stock to Inventory and 1 more {2}/);
+      expect(stdout()).toMatch(/45 .*Imported {2}/);
+      logs = [];
+      await run('show', '47', '--ontology', ONTOLOGY);
+      expect(stdout()).toContain('Imported; renamed the domain Sales to Selling more');
     });
 
     it('prints the versions of a semantic model with UTC times', async () => {

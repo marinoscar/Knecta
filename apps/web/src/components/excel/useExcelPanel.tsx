@@ -89,9 +89,72 @@ export function useExcelPanel(subject: ExcelSubject, { enabled, canImport, curre
     download(exportJob).catch((err: unknown) => setError(errorText(err, subject.codeWords)));
   }, [exportJob, download, subject.codeWords]);
 
+  /* ---------------------------------------------------- ?excel=<jobId> link */
+
+  const checkJob = check.job;
+  const importJob = importJobs.job;
+  /** The check shown was imported, or its import runs. */
+  const imported = !!importJob && !!checkJob && importJob.progress.startedAt >= checkJob.progress.startedAt;
+
+  const linked = searchParams.get('excel');
+  const dropLink = () =>
+    setSearchParams(
+      (params) => {
+        const next = new URLSearchParams(params);
+        next.delete('excel');
+        return next;
+      },
+      { replace: true },
+    );
+
+  /** The job whose link opened the dialog. Its link stays in the address while the dialog shows it, so a reload shows it again. */
+  const [opened, setOpened] = useState<{ jobId: string; kind: 'check' | 'import' } | null>(null);
+  const showsOpened =
+    !!opened &&
+    dialog.open &&
+    (opened.kind === 'check'
+      ? checkJob?.jobId === opened.jobId && checkJob.progress.status !== 'cancelled' && !imported
+      : importJob?.jobId === opened.jobId && isExcelLive(importJob));
+
+  // Before the effect of an ended import: the page may leave there, and the link must be gone by then
+  useEffect(() => {
+    if (!opened || showsOpened) return;
+    setOpened(null);
+    if (linked === opened.jobId) dropLink();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [opened, showsOpened]);
+
+  useEffect(() => {
+    if (!linked || !enabled || linked === opened?.jobId) return;
+    let cancelled = false;
+    (async () => {
+      const found = await getExcelJob(subject.routes, linked).catch(() => null);
+      if (cancelled) return;
+      if (!found || (found.kind !== 'export' && !canImport)) {
+        dropLink();
+        return;
+      }
+      reopen(found.jobId);
+      const handle = found.kind === 'export' ? exportJobs : found.kind === 'check' ? check : importJobs;
+      await handle.show(found.jobId).catch(() => null);
+      if (cancelled) return;
+      if (found.kind === 'export' || (found.kind === 'import' && found.progress.status === 'completed')) {
+        dropLink();
+        if (found.kind === 'import' && subject.isNew) onImported?.(found);
+      } else {
+        setOpened({ jobId: found.jobId, kind: found.kind });
+        setDialog({ open: true, fresh: false });
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // The handles are read at the time of the link: only another link runs this again
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linked, enabled, canImport, base]);
+
   /* ---------------------------------------------------------------- import */
 
-  const importJob = importJobs.job;
   /** The imports seen running here: only their end changes the page. */
   const watched = useRef(new Set<string>());
 
@@ -110,41 +173,6 @@ export function useExcelPanel(subject: ExcelSubject, { enabled, canImport, curre
     setDialog({ open: true, fresh: !(isExcelLive(check.job) || isExcelLive(importJobs.job)) });
   }, [check.job, importJobs.job]);
 
-  /* ---------------------------------------------------- ?excel=<jobId> link */
-
-  const linked = searchParams.get('excel');
-  useEffect(() => {
-    if (!linked || !enabled) return;
-    let cancelled = false;
-    (async () => {
-      const found = await getExcelJob(subject.routes, linked).catch(() => null);
-      if (cancelled) return;
-      if (found && (found.kind === 'export' || canImport)) {
-        reopen(found.jobId);
-        const handle = found.kind === 'export' ? exportJobs : found.kind === 'check' ? check : importJobs;
-        await handle.show(found.jobId).catch(() => null);
-        if (found.kind === 'import' && found.progress.status === 'completed' && subject.isNew) {
-          onImported?.(found);
-        } else if (found.kind === 'check' || (found.kind === 'import' && found.progress.status !== 'completed')) {
-          setDialog({ open: true, fresh: false });
-        }
-      }
-      setSearchParams(
-        (params) => {
-          const next = new URLSearchParams(params);
-          next.delete('excel');
-          return next;
-        },
-        { replace: true },
-      );
-    })();
-    return () => {
-      cancelled = true;
-    };
-    // The handles are read at the time of the link: only another link runs this again
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [linked, enabled, canImport, base]);
-
   /* ----------------------------------------------------------------- cards */
 
   const showExport =
@@ -152,8 +180,6 @@ export function useExcelPanel(subject: ExcelSubject, { enabled, canImport, curre
     !closed.includes(exportJob.jobId) &&
     !(exportJob.progress.status === 'completed' && (!exportJob.file || new Date(exportJob.file.availableUntil).getTime() < Date.now()));
 
-  const checkJob = check.job;
-  const imported = !!importJob && !!checkJob && importJob.progress.startedAt >= checkJob.progress.startedAt;
   const importShown = canImport && importJob && !closed.includes(importJob.jobId);
   const checkWaits =
     canImport && checkJob && !dialog.open && !imported && checkJob.progress.status === 'completed' && !closed.includes(checkJob.jobId);

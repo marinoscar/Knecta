@@ -43,7 +43,7 @@ import { emptyState, HistoryStateError, type ChangeAction, type ChangeMeta, type
 import { fullCopyEvery } from './history-settings';
 
 /** What the caller of a business write says about it; the person is the user of the write. */
-export type BusinessWriteHistory = Pick<ChangeMeta, 'action' | 'fileName' | 'restoredFromVersion' | 'reason' | 'semanticModel'>;
+export type BusinessWriteHistory = Pick<ChangeMeta, 'action' | 'fileName' | 'restoredFromVersion' | 'reason' | 'semanticModel' | 'renamedDomains'>;
 
 /** A concept as history holds it. */
 export interface HistoryConcept {

@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
-import { Route, Routes } from 'react-router-dom';
+import { Route, Routes, useLocation } from 'react-router-dom';
 import { render } from '../utils/test-utils';
 import { server } from '../mocks/server';
 import { apiJobCodes, apiOntologyRowCodes, apiRefusalCodes } from '../utils/apiCodes';
@@ -298,13 +298,18 @@ describe('the ontology page', () => {
 });
 
 describe('arriving from "New ontology" (#1295)', () => {
+  const Address = () => <output data-testid="search">{useLocation().search}</output>;
   const at = (route: string) =>
     render(
-      <Routes>
-        <Route path="/ontologies/:id" element={<OntologyDetailPage />} />
-      </Routes>,
+      <>
+        <Routes>
+          <Route path="/ontologies/:id" element={<OntologyDetailPage />} />
+        </Routes>
+        <Address />
+      </>,
       { wrapperOptions: { route } },
     );
+  const address = () => screen.getByTestId('search').textContent;
 
   it('shows the check of the workbook by itself; "Not now" leaves it empty and importable', async () => {
     serve({ checked: allNew() });
@@ -313,8 +318,28 @@ describe('arriving from "New ontology" (#1295)', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Import into Adventure Works' });
     await user.click(await within(dialog).findByRole('button', { name: 'Not now' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(address()).toBe('');
     await user.click(await screen.findByRole('button', { name: 'Start from Excel' }));
     expect(await screen.findByRole('dialog')).toHaveTextContent('Drop your workbook here');
+  });
+
+  it('shows the same check after a reload, while it runs and with its preview open', async () => {
+    serve({ checked: allNew() });
+    const running = job({ progress: { ...job({}).progress, status: 'running', percent: 20, finishedAt: null, canCancel: true } });
+    server.use(http.get('*/api/ontologies/o-x/business/excel/jobs/j1', () => data(running)));
+    const first = at('/ontologies/o-x?excel=j1');
+    expect(await screen.findByRole('dialog', { name: 'Import into Adventure Works' })).toHaveTextContent('Checking your workbook');
+    expect(address()).toBe('?excel=j1');
+    first.unmount();
+
+    server.use(http.get('*/api/ontologies/o-x/business/excel/jobs/j1', () => data(job({ report: allNew() }))));
+    for (let reload = 0; reload < 2; reload += 1) {
+      const view = at('/ontologies/o-x?excel=j1');
+      const dialog = await screen.findByRole('dialog', { name: 'Import into Adventure Works' });
+      expect(await within(dialog).findByRole('button', { name: 'Import everything' })).toBeEnabled();
+      expect(address()).toBe('?excel=j1');
+      view.unmount();
+    }
   });
 
   it('opens the import of a YAML file left by the dialog, and not again', async () => {

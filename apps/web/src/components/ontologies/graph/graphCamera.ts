@@ -12,8 +12,8 @@ export const ZOOM_STEP = 1.25;
 export const READABLE_ZOOM = 1;
 
 /** Fit the drawing to the view. With `maxZoom`, never zoom in past it (a small drawing keeps its real size). */
-export function fitGraph(cy: Core | null, options: { maxZoom?: number } = {}): void {
-  if (cy) fitView(cy, options.maxZoom);
+export function fitGraph(cy: Core | null, options: { maxZoom?: number; padding?: number } = {}): void {
+  if (cy) fitView(cy, options.maxZoom, undefined, options.padding);
 }
 
 export function clampZoom(level: number): number {
