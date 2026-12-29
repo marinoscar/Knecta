@@ -13,7 +13,9 @@ import { errorKind } from '../../common/utils/error-kind';
 import { assertAiBudget, startAiUsage, withAiUsageDefault, type AiUsageContext } from '../../ai-usage/ai-usage-context';
 import { TOKEN_BUDGET_EXCEEDED, TokenBudgetExceededException } from '../../ai-usage/token-budget.exception';
 import { PrismaService } from '../../prisma/prisma.service';
+import { LlmNotConfiguredException } from '../../llm/provider-failure';
 import { AgentService } from '../agent/agent.service';
+import { describeFailure } from '../agent/describe/describe-failure';
 import { buildErrorRunReport, mergeRunReport } from '../agent/report/run-report';
 import { LIVE_RUN_STATUSES } from '../agent/run-cancellation';
 import { ContextExceedsModelWindowError } from '../context/context-window';
@@ -134,10 +136,11 @@ export class SemanticRunJobs {
    * live already: of the same model, or, for a new model, of the same person
    * and name. So a request whose answer was lost can be sent again. 429
    * `TOKEN_BUDGET_EXCEEDED` at the daily cap of the person, unless the run is
-   * part of another job.
+   * part of another job. 409 `LLM_NOT_CONFIGURED` without an AI provider.
    */
   async start({ userId, data, severalConnections, auditMeta, allowSecond, partOfJob, attach }: NewRun) {
     if (!partOfJob) await assertAiBudget({ userId, feature: 'semantic_model_generation' });
+    await this.assertLlmConfigured();
     const now = new Date();
     const claimToken = randomUUID();
     const steps = newRunSteps(data.selectedTables.length, severalConnections);
@@ -180,6 +183,11 @@ export class SemanticRunJobs {
       return partOfJob ? withAiUsageDefault(usage, work) : startAiUsage(usage, work);
     });
     return { run, done };
+  }
+
+  /** `start` asks this first; a caller that saves something before it starts the run asks earlier. */
+  assertLlmConfigured(): Promise<void> {
+    return this.agent.assertLlmConfigured();
   }
 
   /** Under a lock, so that the second of two requests at the same time sees the run of the first. */
@@ -390,13 +398,14 @@ function toRow(state: RunState): Prisma.SemanticModelRunUpdateManyMutationInput 
 
 /** Why the graph ended without a model although nothing threw. */
 function refusalCode(final: any): Exclude<RunCode, 'interrupted'> {
-  if (Array.isArray(final?.datasets) && final.datasets.length === 0) return 'no_tables_read';
+  if (Array.isArray(final?.datasets) && final.datasets.length === 0) return describeFailure(final) ?? 'no_tables_read';
   if (final?.regeneration && final.validation?.fatal?.length === 0) return 'merge_failed';
   return 'model_invalid';
 }
 
 function failureOf(error: unknown): { errorCode: RunCode; errorDetails?: unknown } {
   if (error instanceof TokenBudgetExceededException) return { errorCode: TOKEN_BUDGET_EXCEEDED };
+  if (error instanceof LlmNotConfiguredException) return { errorCode: 'llm_not_configured' };
   // Phase, model name and token numbers
   if (error instanceof ContextExceedsModelWindowError) return { errorCode: 'context_exceeds_model_window', errorDetails: error.details };
   if (error instanceof RegeneratedModelGoneError) return { errorCode: 'model_not_found' };

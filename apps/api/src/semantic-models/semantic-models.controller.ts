@@ -107,7 +107,7 @@ export class SemanticModelsController {
     status: 409,
     description:
       'SEMANTIC_MODEL_NAME_TAKEN: a semantic model already has the name; or RUN_IN_PROGRESS (details: { runId }): you already started a run ' +
-      'with this name and it is still running; CONTEXT_FILE_READING: a file of the draft is still being read; DRAFT_CHANGED: the draft changed ' +
+      'with this name and it is still running; LLM_NOT_CONFIGURED: there is no AI provider; CONTEXT_FILE_READING: a file of the draft is still being read; DRAFT_CHANGED: the draft changed ' +
       'while its run was checked, try again. No run is created',
   })
   @ApiResponse({ status: 413, description: LARGE_BODY_413 })

@@ -10,6 +10,7 @@
  * are discarded and counted.
  */
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
+import { isRefusedKey } from '../../../llm/provider-failure';
 import { extractJson, extractTokenUsage } from '../utils';
 import { ContextCall, PhaseWindow, endsAllCalls, runWithContext } from '../../context/context-window';
 import type { OSIDataset } from '../osi/types';
@@ -50,7 +51,7 @@ export interface DescribeStats {
 
 export type DescribeTableResult =
   | ({ ok: true; dataset: OSIDataset; needsReview: NeedsReview[] } & DescribeStats)
-  | ({ ok: false; reasonCode: 'llm_error' | 'invalid_response'; message: string } & DescribeStats);
+  | ({ ok: false; reasonCode: 'llm_error' | 'llm_key_refused' | 'invalid_response'; message: string } & DescribeStats);
 
 function textOf(content: unknown): string {
   if (typeof content === 'string') return content;
@@ -141,6 +142,7 @@ export async function describeTable(
         // Another try cannot make the context fit: the run fails with the numbers
         if (endsAllCalls(err)) throw err;
         if (attempt === 2) {
+          if (isRefusedKey(err)) return { ok: false, reasonCode: 'llm_key_refused', message: 'The AI provider refused the key', ...stats };
           return { ok: false, reasonCode: 'llm_error', message: `The model call failed twice (${(err as Error)?.name ?? 'error'})`, ...stats };
         }
         previousError = undefined; // a transient error: ask the same again

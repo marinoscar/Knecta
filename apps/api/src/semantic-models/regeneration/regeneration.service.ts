@@ -148,6 +148,8 @@ export class SemanticModelRegenerationService {
     const runContext = contextMode === 'override' ? body.context ?? '' : model.generationContext;
     let baseModelVersion = model.modelVersion;
     if (contextMode === 'override' && body.saveContext) {
+      // `SemanticRunJobs.start` asks again; a refused run saves no context
+      await this.runs.assertLlmConfigured();
       baseModelVersion = await this.generationContext.saveFromRun(modelId, body.context ?? '', userId);
     }
     const instructions = effectiveRunInstructions(runContext, body.instructions);
