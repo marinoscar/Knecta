@@ -1,8 +1,10 @@
 /**
  * Starting an ontology from the business and its domains, in the browser
  * (#1296, epic #1288): from a file (Excel, YAML, JSON), "Not now", a file with
- * a problem, an upload that fails once, domains by hand, the round trip through
- * a workbook, an ontology without `knecta:domains`, and the phone.
+ * a problem, an upload that fails once, a reload during and after the check,
+ * domains by hand and with the keyboard, a reader, the round trip through a
+ * workbook, a domain renamed in it, an ontology without `knecta:domains`, the
+ * phone, and the New ontology window in small sizes.
  *
  * Run by `scripts/e2e/long-running.mjs --suite ontology-start`: the real API,
  * PostgreSQL, Neo4j and web app behind a real nginx. No model is called and no
@@ -20,8 +22,8 @@ const DESCRIPTION = 'Qué se enseña a quien llega a la planta.';
 let token = '';
 
 /** The test sign-in of a non-production API; the built web app has no page for it. */
-async function signIn(page: Page): Promise<void> {
-  const login = () => page.request.post('/api/auth/test/login', { data: { email: env('E2E_ADMIN_EMAIL'), role: 'admin' }, maxRedirects: 0 });
+async function signIn(page: Page, email = env('E2E_ADMIN_EMAIL'), role: 'admin' | 'viewer' = 'admin'): Promise<void> {
+  const login = () => page.request.post('/api/auth/test/login', { data: { email, role }, maxRedirects: 0 });
   // A token of its own for the requests of the test, so that it never rotates the page's cookie
   const own = (await login()).headers().location;
   token = new URLSearchParams(new URL(own, BASE_URL).hash.slice(1)).get('token') ?? '';
@@ -260,6 +262,38 @@ async function addConcept(request: APIRequestContext, ontology: string, displayN
 const noSideways = (page: Page) =>
   expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 
+/** An open window shows all of its width: it scrolls inside itself, so the page check does not see it. */
+const windowFits = (page: Page) =>
+  expect
+    .poll(() =>
+      page.evaluate(() =>
+        [...document.querySelectorAll('.MuiDialog-paper, .MuiDialogContent-root, .MuiDialogActions-root')]
+          .filter((el) => el.scrollWidth > el.clientWidth)
+          .map((el) => `${el.classList[0]} ${el.scrollWidth}>${el.clientWidth}`),
+      ),
+    )
+    .toEqual([]);
+
+/** A target a finger can hit: at least 44 px each way (rounded, as the browser lays out in fractions). */
+async function touchable(...targets: Locator[]): Promise<void> {
+  for (const target of targets) {
+    await expect(target).toBeVisible();
+    // Polled: a window that is still growing into place is measured smaller
+    await expect.poll(async () => Math.round((await target.boundingBox())!.height), { message: `height of ${target}` }).toBeGreaterThanOrEqual(44);
+    await expect.poll(async () => Math.round((await target.boundingBox())!.width), { message: `width of ${target}` }).toBeGreaterThanOrEqual(44);
+  }
+}
+
+/** Presses Tab until the target has the focus. */
+async function tabTo(page: Page, target: Locator): Promise<void> {
+  await expect(target).toBeAttached();
+  for (let i = 0; i < 80; i += 1) {
+    if (await target.evaluate((el) => el === document.activeElement)) return;
+    await page.keyboard.press('Tab');
+  }
+  throw new Error(`Tab never reached ${target}`);
+}
+
 test.use({ actionTimeout: 20_000 });
 
 test.beforeEach(async ({ page }) => {
@@ -391,7 +425,87 @@ test('An upload that fails once leaves one ontology', async ({ page }) => {
   expect(await ontologiesNamed(page.request, name)).toHaveLength(1);
 });
 
+// ─── A reload ────────────────────────────────────────────────────────────────
+
+test('A reload shows the check again, running or done, until "Not now"', async ({ page }) => {
+  const name = 'Ventas tras recargar';
+  const dialog = await openFromFile(page);
+  const workbook = await changedWorkbook(await downloadTemplate(page, dialog), 'reload.xlsx');
+  const id = await createFromWorkbook(page, dialog, workbook, name);
+
+  const preview = importDialog(page, name);
+  await expectPreview(preview, TEMPLATE_TOTALS, TEMPLATE_PREVIEW);
+  const jobId = new URL(page.url()).searchParams.get('excel');
+  expect(jobId).toBeTruthy();
+
+  await page.reload();
+  await expectPreview(preview, TEMPLATE_TOTALS, TEMPLATE_PREVIEW);
+  await expect(preview.getByText('reload.xlsx')).toBeVisible();
+  expect(new URL(page.url()).searchParams.get('excel')).toBe(jobId);
+
+  // The check is real and short: while it is held, its job answers as still running
+  let held = true;
+  await page.route(/\/api\/ontologies\/[^/]+\/business\/excel\/jobs\/[^/]+$/, async (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const response = await route.fetch();
+    const body = response.status() === 200 ? await response.json() : null;
+    if (held && body?.data?.kind === 'check') {
+      body.data.progress.status = 'running';
+      body.data.progress.endedAt = null;
+      body.data.report = null;
+    }
+    await route.fulfill(body ? { response, json: body } : { response });
+  });
+  for (let reload = 0; reload < 2; reload += 1) {
+    await page.reload();
+    await expect(preview.getByText('Checking your workbook')).toBeVisible();
+    await expect(preview.getByRole('button', { name: 'Import everything' })).toHaveCount(0);
+    expect(new URL(page.url()).searchParams.get('excel')).toBe(jobId);
+  }
+  held = false;
+  await expectPreview(preview, TEMPLATE_TOTALS, TEMPLATE_PREVIEW);
+  await page.unrouteAll({ behavior: 'wait' });
+
+  await preview.getByRole('button', { name: 'Not now' }).click();
+  await expect(preview).toBeHidden();
+  await expect.poll(() => new URL(page.url()).searchParams.get('excel')).toBeNull();
+  await page.reload();
+  await expect(page.getByText('No concepts yet', { exact: true })).toBeVisible();
+  await page.waitForLoadState('networkidle');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(await conceptNames(page.request, id)).toEqual([]);
+});
+
 // ─── Domains ─────────────────────────────────────────────────────────────────
+
+test('A domain renamed on the Domains sheet reads as renamed in the history', async ({ page }) => {
+  const name = 'Ventas con otro nombre';
+  const id = await emptyOntology(page.request, name);
+  await send(page.request, 'post', `/ontologies/${id}/business/domains`, { name: 'Sales', description: DESCRIPTION }, 0);
+  await addConcept(page.request, id, 'Order', 'Sales');
+  await addConcept(page.request, id, 'Customer', 'Sales');
+
+  await page.goto(`/ontologies/${id}`);
+  const exported = await exportWorkbook(page, 'rename.xlsx');
+  const book = await openWorkbook(exported);
+  const domains = sheetOf(book, 'Domains');
+  domains.set(domains.rows().find((r) => domains.get(r, 'Domain') === 'Sales')!, 'Domain', 'Selling');
+  const changed = test.info().outputPath('renamed.xlsx');
+  await book.xlsx.writeFile(changed);
+
+  await page.getByRole('button', { name: /^Import( business model)?$/ }).click();
+  const dialog = importDialog(page, name);
+  await dialog.getByLabel('Excel workbook file').setInputFiles(changed);
+  await dialog.getByRole('button', { name: 'Check the file' }).click();
+  await dialog.getByRole('button', { name: /^Import \d+ changes?$/ }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByLabel('Excel import', { exact: true }).getByText(/^Imported \d+ changes?$/)).toBeVisible();
+  expect(await domainCounts(page.request, id)).toEqual({ Selling: 2 });
+
+  await page.goto(`/ontologies/${id}?section=history`);
+  await expect(page.getByRole('main')).toContainText(/Imported renamed\.xlsx.*Renamed the domain Sales to Selling/);
+});
+
 
 test('Domains by hand: they stay without concepts, and after their concept is deleted', async ({ page }) => {
   const id = await emptyOntology(page.request, 'Dominios a mano');
@@ -482,10 +596,177 @@ test('Old ontology: without knecta:domains it shows the same domains, and lookin
   expect(await exportedYaml(page.request, id)).toBe(yaml);
 });
 
+test('Keyboard only: two domains are added, one described, and an empty one is opened', async ({ page }) => {
+  const id = await emptyOntology(page.request, 'Dominios con el teclado');
+  await page.goto(`/ontologies/${id}`);
+  await tabTo(page, page.getByRole('button', { name: 'Add domain' }));
+  await page.keyboard.press('Enter');
+  const add = page.getByRole('dialog', { name: 'Add domain' });
+  await expect(add.getByRole('textbox', { name: 'Name' })).toBeFocused();
+  await page.keyboard.type('Training');
+  await tabTo(page, add.getByRole('button', { name: 'Add and add another' }));
+  await page.keyboard.press('Enter');
+  await expect(add.getByRole('textbox', { name: 'Name' })).toHaveValue('');
+  await expect(add.getByRole('textbox', { name: 'Name' })).toBeFocused();
+  await page.keyboard.type('Sites');
+  await page.keyboard.press('Enter');
+  await expect(add).toBeHidden();
+  expect(await domainCounts(page.request, id)).toEqual({ Sites: 0, Training: 0 });
+
+  await tabTo(page, page.getByRole('button', { name: 'Edit domains' }));
+  await page.keyboard.press('Enter');
+  const edit = page.getByRole('dialog', { name: 'Edit domains' });
+  await tabTo(page, edit.getByRole('button', { name: 'Add a description to Training' }));
+  await page.keyboard.press('Enter');
+  const describe = page.getByRole('dialog', { name: 'Describe Training' });
+  await expect(describe.getByRole('textbox', { name: 'What belongs here?' })).toBeFocused();
+  await page.keyboard.type(DESCRIPTION);
+  await tabTo(page, describe.getByRole('button', { name: 'Save' }));
+  await page.keyboard.press('Enter');
+  await expect(describe).toBeHidden();
+  await expect(edit.getByText(DESCRIPTION)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(edit).toBeHidden();
+
+  // On a desktop the entry is visually hidden behind the drawn circle
+  await tabTo(page, page.getByRole('navigation', { name: 'Domains' }).getByRole('button', { name: 'New concept in Training, no concepts yet' }));
+  await page.keyboard.press('Enter');
+  const form = page.getByRole('dialog', { name: 'New concept' });
+  await expect(form.getByRole('combobox', { name: 'Domain' })).toHaveValue('Training');
+  await page.keyboard.press('Escape');
+  await expect(form).toBeHidden();
+});
+
+test('A reader sees the domains without concepts and their descriptions, and nothing to write with', async ({ page }) => {
+  const id = await emptyOntology(page.request, 'Dominios para leer');
+  await send(page.request, 'post', `/ontologies/${id}/business/domains`, { name: 'Training', description: DESCRIPTION }, 0);
+  await send(page.request, 'post', `/ontologies/${id}/business/domains`, { name: 'Sites', description: null }, 1);
+
+  await page.context().clearCookies();
+  await signIn(page, 'lucia.herrera@example.com', 'viewer');
+  await page.goto(`/ontologies/${id}`);
+  const map = page.getByRole('navigation', { name: 'Domains' });
+  await expect(map.getByRole('listitem')).toHaveText(['Sites, no concepts yet', 'Training, no concepts yet']);
+  await expect(map.getByRole('button')).toHaveCount(0);
+  // Only the domain that has a description is listed below the drawing.
+  const about = page.getByRole('region', { name: 'What belongs in each domain' });
+  await expect(about.getByRole('term')).toHaveText(['Training']);
+  await expect(about.getByRole('definition')).toHaveText([DESCRIPTION]);
+  await expect(about.getByRole('button')).toHaveCount(0);
+  for (const control of [/Add domain/, /Edit domains/, /New concept/, /^Import/, /Suggest domains/, /Start from Excel/])
+    await expect(page.getByRole('button', { name: control })).toHaveCount(0);
+
+  // On a phone the description is in the domain's row
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(map.getByRole('listitem').filter({ hasText: 'Training' })).toContainText(DESCRIPTION);
+  await expect(about).toHaveCount(0);
+});
+
+// ─── Small windows ───────────────────────────────────────────────────────────
+
+for (const size of [
+  { width: 390, height: 844, short: true },
+  { width: 600, height: 480, short: false },
+]) {
+  test(`New ontology from a file at ${size.width} x ${size.height}: it scrolls inside, and its buttons stay in view`, async ({ page }) => {
+    await page.setViewportSize({ width: size.width, height: size.height });
+    const dialog = await openFromFile(page);
+    await dialog.getByLabel('Excel workbook file').setInputFiles({ name: 'workplace-safety.xlsx', mimeType: 'application/octet-stream', buffer: Buffer.from('x') });
+    await expect(dialog.getByRole('textbox', { name: 'Name' })).toHaveValue('Workplace safety');
+    await noSideways(page);
+    await windowFits(page);
+    const buttons = [dialog.getByRole('button', { name: 'Cancel' }), dialog.getByRole('button', { name: size.short ? 'Create and check' : 'Create and check the file', exact: true })];
+    const inView = async () => {
+      for (const button of buttons) {
+        await expect(button).toBeInViewport({ ratio: 1 });
+        await touchable(button);
+      }
+    };
+    await inView();
+
+    const content = dialog.locator('.MuiDialogContent-root');
+    const hidden = await content.evaluate((el) => el.scrollHeight - el.clientHeight);
+    // The low window cannot hold the form: without scrolling, the last field would be out of reach
+    if (!size.short) expect(hidden).toBeGreaterThan(0);
+    const description = dialog.getByRole('textbox', { name: 'Description' });
+    await content.evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await expect(description).toBeInViewport({ ratio: 1 });
+    await inView();
+  });
+}
+
 // ─── Phone ───────────────────────────────────────────────────────────────────
 
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test('Phone: domains by hand, from the empty ontology to a new concept', async ({ page }) => {
+    const id = await emptyOntology(page.request, 'Dominios en el teléfono');
+    await page.goto(`/ontologies/${id}`);
+    const first = page.getByRole('button', { name: 'Add domain' });
+    await touchable(first, page.getByRole('button', { name: 'New concept' }), page.getByRole('button', { name: 'Start from Excel' }));
+    await noSideways(page);
+    await first.tap();
+    const add = page.getByRole('dialog', { name: 'Add domain' });
+    await add.getByRole('textbox', { name: 'Name' }).fill('Training');
+    await add.getByRole('textbox', { name: 'What belongs here?' }).fill(DESCRIPTION);
+    const addButton = add.getByRole('button', { name: 'Add domain', exact: true });
+    await touchable(addButton, add.getByRole('button', { name: 'Add and add another' }), add.getByRole('button', { name: 'Cancel' }), add.getByRole('button', { name: 'Close' }));
+    await noSideways(page);
+    await windowFits(page);
+    await addButton.tap();
+    await expect(add).toBeHidden();
+
+    // The domains view: a list on a phone
+    const map = page.getByRole('navigation', { name: 'Domains' });
+    const empty = map.getByRole('button', { name: 'New concept in Training, no concepts yet' });
+    await touchable(empty, map.getByRole('button', { name: 'Actions for Training' }));
+    await noSideways(page);
+
+    // "Edit domains" is in the toolbar, or behind its menu
+    const editButton = page.getByRole('button', { name: 'Edit domains' });
+    if (await editButton.isVisible()) {
+      await touchable(editButton);
+      await editButton.tap();
+    } else {
+      await touchable(page.getByRole('button', { name: 'More graph tools' }));
+      await page.getByRole('button', { name: 'More graph tools' }).tap();
+      await touchable(page.getByRole('menuitem', { name: 'Edit domains' }));
+      await page.getByRole('menuitem', { name: 'Edit domains' }).tap();
+    }
+    const edit = page.getByRole('dialog', { name: 'Edit domains' });
+    await expect(edit.getByText(DESCRIPTION)).toBeVisible();
+    await touchable(edit.getByRole('button', { name: 'Actions for Training' }), edit.getByRole('button', { name: 'Add domain' }));
+    await noSideways(page);
+    await windowFits(page);
+    await edit.getByRole('button', { name: 'Actions for Training' }).tap();
+    await touchable(page.getByRole('menuitem', { name: 'Describe…' }));
+    await page.getByRole('menuitem', { name: 'Describe…' }).tap();
+    const describe = page.getByRole('dialog', { name: 'Describe Training' });
+    await describe.getByRole('textbox', { name: 'What belongs here?' }).fill('Cursos y asistencia.');
+    await touchable(describe.getByRole('button', { name: 'Save' }), describe.getByRole('button', { name: 'Cancel' }));
+    await windowFits(page);
+    await describe.getByRole('button', { name: 'Save' }).tap();
+    await expect(describe).toBeHidden();
+    await expect(edit.getByText('Cursos y asistencia.')).toBeVisible();
+    expect((await domainsOf(page.request, id)).domains).toEqual([expect.objectContaining({ name: 'Training', description: 'Cursos y asistencia.' })]);
+    await touchable(edit.getByRole('button', { name: 'Close' }).last());
+    await edit.getByRole('button', { name: 'Close' }).last().tap();
+    await expect(edit).toBeHidden();
+    await noSideways(page);
+
+    await empty.tap();
+    const form = page.getByRole('dialog', { name: 'New concept' });
+    await expect(form.getByRole('combobox', { name: 'Domain' })).toHaveValue('Training');
+    await form.getByRole('textbox', { name: 'Name', exact: true }).fill('Course');
+    const save = form.getByRole('button', { name: 'Save concept' });
+    await touchable(save);
+    await noSideways(page);
+    await save.tap();
+    await expect(page.getByText('Course is saved')).toBeVisible();
+    expect(await domainCounts(page.request, id)).toEqual({ Training: 1 });
+    await noSideways(page);
+  });
 
   test('Phone: from a file, and the Domain field', async ({ page }) => {
     const name = 'Ventas en el teléfono';
