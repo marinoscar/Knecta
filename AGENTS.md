@@ -473,6 +473,15 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 - `POST /api/users/{id}/unlock`, `POST /api/users/{id}/require-password-change` - 204; 409 `NO_PASSWORD`
 - `POST /api/users/{id}/sessions/revoke` - Sign the user out of every device (204)
 
+### Groups (Admin-only)
+- `GET /api/groups?q=&page=&pageSize=` - List groups by name without case (paged, 25, at most 100; `users:read`): rows `{ id, name, description, memberCount, members (first 5 { id, displayName }), grantCount }`
+- `GET /api/groups/:id` - One group with all members `{ id, displayName, email, role, isActive }` (`users:read`; 404 `GROUP_NOT_FOUND`)
+- `POST /api/groups` - Create `{ name, description?, memberIds? }` (`users:write`, web session; 201 the list row; 409 `GROUP_NAME_TAKEN`; 422 `USERS_NOT_FOUND`; at most 500 members; disabled people can be members; audited `group.created`)
+- `PATCH /api/groups/:id` - `{ name?, description? }` (`users:write`; the list row; 409 `GROUP_NAME_TAKEN`; audited `group.updated`)
+- `PUT /api/groups/:id/members` - The whole list `{ memberIds }` (`users:write`, web session; the list row; 422 `USERS_NOT_FOUND`; audited `group.members_changed`, ids added and removed)
+- `DELETE /api/groups/:id` - 204, its grants with it (`users:write`, web session; audited `group.deleted`, id, name and counts)
+- `GET /api/access/subjects?q=&limit=` - Active users and groups to share with, `{ kind: user|group, id, name, detail }` (`detail`: a user's email, a group's member count; one of `connections:write`, `semantic_models:write`, `ontologies:write`; `q` at least 2 characters, redacted in request logs; at most 20; 60 per user per minute, 429 `RATE_LIMITED`; `docs/specs/ACCESS-CONTROL.md` §12)
+
 ### Settings
 - `GET /api/user-settings` - Get current user's settings
 - `PUT /api/user-settings` - Replace user settings (an optional key left out is removed)
