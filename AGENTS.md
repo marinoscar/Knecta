@@ -921,7 +921,8 @@ At the daily cap every route that calls a model, or starts a job that does, answ
 - `data_chat_shares` - Public chat share links (token, expiry, view count, revocation)
 - `data_imports` - Data import metadata (source file, config, output tables, status)
 - `data_import_runs` - Import execution tracking (status, progress with steps and counts; `heartbeat_at` and `claim_token` of the process running it, #819)
-- `llm_providers` - LLM provider configurations (type, encrypted credentials, test status, `last_test_checks`: the three checks of the last test, status and message)
+- `llm_providers` - LLM provider configurations (type, name unique without case, encrypted credentials, test status, `last_test_checks`: the three checks of the last test, status and message; several may share a type, and code resolves one only through `LlmProviderService.resolveProvider`)
+- `llm_models` - Models of an LLM provider (name at the provider, shown name, on or off, at most one default, settings per Data Agent phase, last test; stored but not yet used to answer; cascade with the provider)
 - `oauth_clients` - OAuth clients for AI apps (admin, dynamic or metadata document; secret hash for confidential clients)
 - `oauth_pending_authorizations` - Authorization requests waiting for consent (10 minutes)
 - `oauth_authorization_codes` - Single-use codes (60 seconds), linked to a grant

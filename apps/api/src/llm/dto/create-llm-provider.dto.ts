@@ -15,7 +15,7 @@ const anthropicConfigSchema = z.object({
 const azureOpenaiConfigSchema = z.object({
   apiKey: z.string().min(1, 'API key is required'),
   endpoint: z.string().url('Endpoint must be a valid URL'),
-  deployment: z.string().min(1, 'Deployment name is required'),
+  deployment: z.string().min(1, 'Deployment name is required').max(200),
   apiVersion: z.string().max(20).optional(),
   model: z.string().max(100).optional(),
 });
@@ -29,7 +29,7 @@ const snowflakeCortexConfigSchema = z.object({
 const databricksConfigSchema = z.object({
   host: z.string().min(1, 'Workspace host is required'),
   token: z.string().min(1, 'Personal Access Token is required'),
-  endpoint: z.string().min(1, 'Serving endpoint name is required'),
+  endpoint: z.string().min(1, 'Serving endpoint name is required').max(200),
 });
 
 // Export individual config schemas for reuse

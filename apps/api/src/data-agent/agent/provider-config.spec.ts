@@ -8,7 +8,10 @@ describe('resolveDataAgentProviderConfig (#1093)', () => {
   const anthropic = { model: 'claude-configured' };
   const azure = { model: 'azure-configured' };
 
-  const defaults = (type = 'openai') => ({ getDefaultProviderType: jest.fn().mockResolvedValue(type) });
+  const defaults = (type = 'openai') => ({
+    getDefaultProviderType: jest.fn().mockResolvedValue(type),
+    resolveProviderType: jest.fn().mockResolvedValue('anthropic'),
+  });
 
   it('returns the entry of the named provider and does not look up the default', async () => {
     const source = defaults('openai');
@@ -66,5 +69,19 @@ describe('resolveDataAgentProviderConfig (#1093)', () => {
     const source = defaults('');
     await expect(resolveDataAgentProviderConfig({ openai }, null, source)).resolves.toBeUndefined();
     expect(source.getDefaultProviderType).toHaveBeenCalledTimes(1);
+  });
+
+  const id = '6f1c2b1e-0d0f-4a55-9d43-0c8d8f3a1b2c';
+
+  it('reads the entry of the type of a provider named by its id (#1387)', async () => {
+    const source = defaults('openai');
+    await expect(resolveDataAgentProviderConfig({ openai, anthropic }, id, source)).resolves.toEqual(anthropic);
+    expect(source.resolveProviderType).toHaveBeenCalledWith(id);
+    expect(source.getDefaultProviderType).not.toHaveBeenCalled();
+  });
+
+  it('passes on the refusal of an id that names no enabled provider', async () => {
+    const source = { ...defaults('openai'), resolveProviderType: jest.fn().mockRejectedValue(new Error('not available')) };
+    await expect(resolveDataAgentProviderConfig({ openai }, id, source)).rejects.toThrow('not available');
   });
 });

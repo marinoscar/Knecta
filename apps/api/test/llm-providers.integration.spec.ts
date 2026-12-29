@@ -1,5 +1,6 @@
 import request from 'supertest';
 import { randomBytes, randomUUID } from 'crypto';
+import { Prisma } from '@prisma/client';
 import {
   TestContext,
   createTestApp,
@@ -51,6 +52,9 @@ jest.mock('../src/llm/llm.service', () => {
     })),
   };
 });
+
+/** What Prisma throws for the unique index on the name without case. */
+const nameTaken = () => new Prisma.PrismaClientKnownRequestError('Unique constraint failed', { code: 'P2002', clientVersion: 'test' });
 
 describe('LLM Providers (Integration)', () => {
   let context: TestContext;
@@ -281,24 +285,16 @@ describe('LLM Providers (Integration)', () => {
         .expect(400);
     });
 
-    it('returns 409 when a provider of the same type already exists', async () => {
+    it('returns 409 PROVIDER_NAME_TAKEN when another provider has the name (#1387)', async () => {
       const admin = await createMockAdminUser(context);
+      context.prismaMock.llmProvider.create.mockRejectedValue(nameTaken());
 
-      context.prismaMock.llmProvider.findFirst.mockResolvedValue(
-        createMockLlmProvider({ type: 'openai' }),
-      );
-
-      await request(context.app.getHttpServer())
+      const response = await request(context.app.getHttpServer())
         .post('/api/llm/providers')
         .set(authHeader(admin.accessToken))
-        .send({
-          type: 'openai',
-          name: 'Duplicate OpenAI',
-          enabled: true,
-          isDefault: false,
-          config: { apiKey: 'sk-other' },
-        })
+        .send({ type: 'openai', name: 'Taken', enabled: true, isDefault: false, config: { apiKey: 'sk-other' } })
         .expect(409);
+      expect(response.body.code).toBe('PROVIDER_NAME_TAKEN');
     });
   });
 
