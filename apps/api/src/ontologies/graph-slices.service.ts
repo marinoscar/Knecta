@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import neo4j, { ManagedTransaction, Record as NeoRecord } from 'neo4j-driver';
+import { itemNotFound } from '../access/access-items';
 import { PrismaService } from '../prisma/prisma.service';
 import { NeoGraphService } from '../neo-graph/neo-graph.service';
 import { GraphEdge, GraphNode, toGraphResponseProperties, withoutQueryText } from './neo-ontology.service';
@@ -341,7 +342,7 @@ export class GraphSlicesService {
   /** The same answers as GET /graph for an unknown or unfinished ontology. */
   private async assertReady(ontologyId: string): Promise<void> {
     const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { status: true } });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!ontology) throw itemNotFound('ontology', ontologyId);
     if (ontology.status !== 'ready') throw new BadRequestException('Ontology graph is not ready');
   }
 }

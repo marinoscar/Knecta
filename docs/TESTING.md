@@ -416,6 +416,10 @@ beforeEach(() => {
 
 The mock factory provides Jest mock functions for all Prisma operations (findUnique, findMany, create, update, delete, etc.).
 
+#### Access to items in mocked apps
+
+The test apps with a mocked database (`test/helpers/test-app.helper.ts`, `mcp-test-app.helper.ts`) replace `AccessService` with `OpenAccessService` (`test/helpers/open-access.ts`): every person owns every id, unknown ones too. So **such a spec never proves a refusal**. A spec that wants to see the answer to one sets `levelFor`; who has which level is decided in SQL and is tested on a real database (below).
+
 #### 2. OAuth Strategy Mocking
 
 Google OAuth is mocked using a custom Passport strategy:
@@ -1743,6 +1747,15 @@ The spec (`tests/e2e/specs/time-zones.spec.ts`) checks that:
 **Files:** `scripts/e2e/time-zones.mjs` (stack and run), `tests/e2e/playwright.time-zones.config.ts`, `tests/e2e/specs/time-zones.spec.ts`.
 
 **CI:** the `time-zones-e2e` job of `.github/workflows/ci.yml`, on the pushes and pull requests that get `full` (see [Continuous Integration](#continuous-integration)) and touch the API, the web app or these files.
+
+## Access Control Tests (epic #1372)
+
+- `apps/api/test/architecture/access-control.spec.ts` - Every route of the protected areas declares `access`; only `access/` reads grants ([ACCESS-CONTROL](specs/ACCESS-CONTROL.md#5-route-declaration-and-architecture-test)). No database.
+- `apps/api/test/access-*.pg.integration.spec.ts` - The decision, the groups, the upgrade and what the database refuses, on a real PostgreSQL. Skipped unless `ACCESS_CONTROL_IT=1`; each creates and drops a database of its own. CI runs them.
+
+```bash
+cd apps/api && ACCESS_CONTROL_IT=1 npx jest --config ./test/jest.config.js -w 1 'test/access-.*\.pg'
+```
 
 ## Business-First Safety Net (epic #1226)
 

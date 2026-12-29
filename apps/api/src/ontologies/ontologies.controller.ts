@@ -21,8 +21,10 @@ import {
 
 import { TOKEN_BUDGET_429 } from '../ai-usage/token-budget.exception';
 import { OntologiesService } from './ontologies.service';
+import { AccessService } from '../access/access.service';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import type { RequestUser } from '../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { RequestBudget } from '../common/decorators/request-budget.decorator';
 import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
@@ -41,6 +43,7 @@ export class OntologiesController {
   constructor(
     private readonly service: OntologiesService,
     private readonly valueIndexService: ValueIndexService,
+    private readonly access: AccessService,
   ) {}
 
   @Get()
@@ -59,8 +62,8 @@ export class OntologiesController {
   @ApiQuery({ name: 'sortBy', required: false, enum: ['name', 'status', 'createdAt', 'updatedAt'] })
   @ApiQuery({ name: 'sortOrder', required: false, enum: ['asc', 'desc'] })
   @ApiData(OntologyPageSchema, { description: 'Paginated list of ontologies, each with its latest build' })
-  async list(@Query() query: OntologyQueryDto) {
-    return this.service.list(query);
+  async list(@Query() query: OntologyQueryDto, @CurrentUser() user: RequestUser) {
+    return this.access.withAccessPage(user, 'ontology', await this.service.list(query));
   }
 
   @Get(':id')
@@ -69,8 +72,8 @@ export class OntologiesController {
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(OntologySchema, { description: 'Ontology found, with its latest build' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
-  async getById(@Param('id', ParseUUIDPipe) id: string) {
-    return this.service.getById(id);
+  async getById(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser) {
+    return this.access.withAccess(user, 'ontology', await this.service.getById(id));
   }
 
   @Post()
@@ -86,9 +89,9 @@ export class OntologiesController {
   @ApiResponse({ status: 429, description: TOKEN_BUDGET_429 })
   async create(
     @Body() dto: CreateOntologyDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.service.createInBackground(dto, userId);
+    return this.access.withAccess(user, 'ontology', await this.service.createInBackground(dto, user.id));
   }
 
   @Patch(':id')
@@ -115,9 +118,9 @@ export class OntologiesController {
   async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateOntologyDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.service.update(id, dto, userId);
+    return this.access.withAccess(user, 'ontology', await this.service.update(id, dto, user.id));
   }
 
   @Delete(':id')
@@ -138,9 +141,9 @@ export class OntologiesController {
   })
   async delete(
     @Param('id', ParseUUIDPipe) id: string,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.service.delete(id, userId);
+    return this.access.withAccess(user, 'ontology', await this.service.delete(id, user.id));
   }
 
   @Post(':id/deletion/continue')
@@ -158,9 +161,9 @@ export class OntologiesController {
   @ApiResponse({ status: 409, description: 'DELETION_RUNNING: the deletion is running' })
   async continueDeletion(
     @Param('id', ParseUUIDPipe) id: string,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.service.continueDeletion(id, userId);
+    return this.access.withAccess(user, 'ontology', await this.service.continueDeletion(id, user.id));
   }
 
   @Put(':id/semantic-model')
@@ -185,9 +188,9 @@ export class OntologiesController {
   async connectSemanticModel(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: ConnectSemanticModelDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.service.connectSemanticModel(id, dto.semanticModelId, userId);
+    return this.access.withAccess(user, 'ontology', await this.service.connectSemanticModel(id, dto.semanticModelId, user.id));
   }
 
   @Post(':id/rebuild')
@@ -207,9 +210,9 @@ export class OntologiesController {
   @ApiResponse({ status: 429, description: TOKEN_BUDGET_429 })
   async rebuild(
     @Param('id', ParseUUIDPipe) id: string,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.service.rebuildInBackground(id, userId);
+    return this.access.withAccess(user, 'ontology', await this.service.rebuildInBackground(id, user.id));
   }
 
   @Post(':id/build/retry')
@@ -232,9 +235,9 @@ export class OntologiesController {
   @ApiResponse({ status: 429, description: TOKEN_BUDGET_429 })
   async retryBuild(
     @Param('id', ParseUUIDPipe) id: string,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.service.retryBuild(id, userId);
+    return this.access.withAccess(user, 'ontology', await this.service.retryBuild(id, user.id));
   }
 
   @Get(':id/values')

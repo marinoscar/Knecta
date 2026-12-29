@@ -1,6 +1,7 @@
-import { HttpException, HttpStatus, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import neo4j, { type ManagedTransaction } from 'neo4j-driver';
+import { itemNotFound } from '../../access/access-items';
 import { assertAiBudget, startAiUsage, withAiUsageDefault, type AiUsageContext } from '../../ai-usage/ai-usage-context';
 import { TokenBudgetExceededException } from '../../ai-usage/token-budget.exception';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -231,7 +232,7 @@ export class BusinessSearchService {
       where: { id: ontologyId },
       select: { id: true },
     });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!ontology) throw itemNotFound('ontology', ontologyId);
 
     const model = await this.prisma.ontologyBusinessModel.findUnique({
       where: { ontologyId },

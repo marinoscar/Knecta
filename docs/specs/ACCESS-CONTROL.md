@@ -2,7 +2,7 @@
 
 Who may see, use, change and share a connection, a semantic model and an ontology. Epic [#1372](https://github.com/marinoscar/knecta/issues/1372). This is the design of record. Approved screens: [`docs/ux/mocks/access-control/`](../ux/mocks/access-control/README.md) (sample data, dark theme).
 
-**Status: not in force yet.** The tables and the owner columns ([ACC.1](https://github.com/marinoscar/knecta/issues/1375)) and the groups API ([ACC.2](https://github.com/marinoscar/knecta/issues/1376)) exist. Nothing is enforced: every signed-in person with the role permission still sees and uses every connection, semantic model and ontology. Everything below that is not marked built in [Status](#18-status) is the design to build, not what Knecta does today.
+**Status: in force on the Share API only.** The tables and owner columns ([ACC.1](https://github.com/marinoscar/knecta/issues/1375)), the groups API ([ACC.2](https://github.com/marinoscar/knecta/issues/1376)) and the access check, Share API and route declaration ([ACC.3](https://github.com/marinoscar/knecta/issues/1377)) exist. Every other route, list and tool is still open: a signed-in person with the role permission sees and uses every connection, semantic model and ontology, until [ACC.4](https://github.com/marinoscar/knecta/issues/1378) to [ACC.7](https://github.com/marinoscar/knecta/issues/1381). Everything below that is not marked built in [Status](#18-status) is the design to build, not what Knecta does today.
 
 ## Contents
 
@@ -125,16 +125,23 @@ type AccessItemType = 'connection' | 'semantic_model' | 'ontology'; // 'ai_model
 type AccessLevel = 'use' | 'edit' | 'owner';                        // in this order
 ```
 
+An `actor` is a person (`{ id, roles }`; `RequestUser` fits) or `systemActor()`.
+
 | Method | What it does |
 |---|---|
-| `levelOf(user, type, id)` | `Promise<AccessLevel \| null>`. `owner` for an administrator and for the owner; else the highest grant to everyone, to the person and to their groups; else `null`. One query |
-| `assert(user, type, id, level)` | `null`: `NotFoundException` with the same message and body the area uses for an unknown id. Too low: 403 `ACCESS_LEVEL_REQUIRED` with `details: { required, level }` |
-| `where(user, type)` | A Prisma `where` for lists; `{}` for an administrator |
-| `sqlWhere(user, type, alias)` | The same as `Prisma.sql`, for the few raw queries |
-| `levelsOf(user, type, ids)` | The levels of one page of a list, in one query |
-| `systemActor()` | An explicit value for work without a person (scheduled and triggered check-ups, retention, projections). It passes every check. Only files listed in the architecture test may use it |
+| `levelOf(actor, type, id, db?)` | `Promise<AccessLevel \| null>`. `owner` for an administrator and for the owner; else the highest grant to everyone, to the person and to their groups; else `null`. `null` for an unknown id too, also for an administrator. One query |
+| `assert(actor, type, id, level, db?)` | Answers the level held. `null`: throws `itemNotFound(type, id)`. Too low: 403 `ACCESS_LEVEL_REQUIRED` with `details: { required, level }`. Inside a transaction, pass its client as `db` |
+| `levelsOf(actor, type, ids)` | The levels of one page of a list by id, in one query. An item without access is left out |
+| `where(actor, type)` | A Prisma `where` for lists: `{}` for an administrator, else one `AND`, so that it never replaces the `OR` of a search. Combine it with `AND` |
+| `sqlWhere(actor, type, alias)` | The same as `Prisma.sql`, for the few raw queries (`TRUE` for an administrator). `alias` is a constant of the code; `ag` and `agm` are refused |
+| `describe(actor, type, ids, db?)` | The `access` of each item of a page by id: `{ level, owner: { id, displayName } \| null, shared? }`, `shared` only for level `owner`. One query |
+| `withAccess(actor, type, item)` | The item with its `access` |
+| `withAccessPage(actor, type, page)` | The page of a list with the `access` of each item. Adds one query to the list |
+| `systemActor()` | A function in `access-actor.ts`, not a method: the actor of work without a person (scheduled and triggered check-ups, retention, projections). It passes every check. Only files listed in the architecture test may use it; the list is empty so far |
 
+- `itemNotFound(type, id)` (`access-items.ts`) builds the 404 of an unknown id: `Connection`, `Semantic model` or `Ontology` `with ID <id> not found`. The services of the three areas use it for unknown ids too, so the two answers cannot differ.
 - "Administrator" is the role `admin` (`ROLES.ADMIN`), read from `RequestUser.roles`.
+- A person without an id is refused with an error, never matched against every item.
 - No cache between requests, so a removed grant works on the next request without a sign-out. Inside one request a result may be reused.
 - A personal access token and an MCP token have the rights of their user, read on each call.
 - Background jobs run with the rights checked when they start and do not check again.
@@ -147,11 +154,12 @@ type AccessLevel = 'use' | 'edit' | 'owner';                        // in this o
 Order, for a route on one item:
 
 1. 401: not signed in.
-2. 403: the role lacks the permission (also `WEB_SESSION_REQUIRED` where a web session is needed). The item is not looked at, so this says nothing about it.
-3. A malformed id is left to `ParseUUIDPipe` (400).
-4. 404: no access.
-5. 403 `ACCESS_LEVEL_REQUIRED`: the level is too low.
-6. The refusals of the area (403 `CONNECTION_ACCESS_REQUIRED`, 409 for the item's state, 429 and so on).
+2. 403 `WEB_SESSION_REQUIRED`: a personal access token on a route that needs a web session.
+3. 403: the role lacks the permission. The item is not looked at, so this says nothing about it.
+4. 400: a malformed id. `AccessGuard` runs `ParseUUIDPipe` itself, so the answer is the pipe's.
+5. 404: no access, or no such item.
+6. 403 `ACCESS_LEVEL_REQUIRED`: the level is too low.
+7. The body validation (400) and the refusals of the area (403 `CONNECTION_ACCESS_REQUIRED`, 409 for the item's state, 429 and so on).
 
 The Data Agent has its own order: 404, then 409 `ONTOLOGY_NOT_AVAILABLE`, then 429 `TOKEN_BUDGET_EXCEEDED`.
 
@@ -163,13 +171,29 @@ The Data Agent has its own order: 404, then 409 `ONTOLOGY_NOT_AVAILABLE`, then 4
 @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
 ```
 
-`AccessGuard` runs after `PermissionsGuard`, reads the path parameter and calls `assert`. A route whose item is not in the path takes `access: 'in-service'` and calls `AccessService` itself. The API reference states the 404 and the 403.
+`@Auth()` puts `AccessGuard` last, after `PermissionsGuard`. It reads the path parameter `param` and calls `assert`; a handler reads the level with `@ItemLevel()`. A route whose item is not in the path, or has many, takes `access: 'in-service'`: the guard is not added and the handler calls `AccessService` itself. A declaration that does not fit the path (a `param` the path does not have) answers 500 and never opens the route.
+
+`@Auth()` also documents the access: the API reference states the level and the 404, and the 403 `ACCESS_LEVEL_REQUIRED` for a level above `use`. A route does not write this itself.
 
 `apps/api/test/architecture/access-control.spec.ts`:
 
-- Every handler of a controller under `ontologies`, `semantic-models`, `connections`, `catalog`, `data-imports` and `data-agent` (every folder, discovery included) declares `access`. A route that concerns no item at all, or has a guard of its own (a blank template, the public shared chat, the MCP endpoint), is listed in the test with its reason.
-- Until ACC.4 to ACC.7 remove them, the areas still open are in a list `NOT_YET_ENFORCED`. ACC.7 ends with the list empty and removes it.
+- Every route whose path starts with `ontologies`, `semantic-models`, `connections`, `catalog`, `data-imports` or `data-agent`, whatever folder its controller is in, declares `access`.
+- A declared `param` is in the path, right after the word of its type (`/ontologies/:id`), so the id of something else, such as a run, cannot be used. `AccessGuard` runs last and `PermissionsGuard` is there.
+- An `in-service` route reaches `assert`, `levelOf`, `levelsOf`, `where` or `sqlWhere`.
+- The twelve Share routes always declare, with the levels of [section 11](#11-share-api).
+- Until ACC.4 to ACC.7 remove them, the areas still open are in a list `NOT_YET_ENFORCED`: all six, apart from the Share routes. ACC.7 ends with the list empty and removes it. Never add to it.
 - Only `access/` queries `access_grants`, and only the listed files use `systemActor()`.
+
+Routes that reach no item, or have a check of their own, are listed in the test as `NO_ITEM` and declare no `access`:
+
+| Routes | Why |
+|---|---|
+| `GET /semantic-models/excel/template`, `GET /ontologies/excel/template` | A blank workbook |
+| `GET /ontologies/business/template` | A starter file with made-up examples |
+| `POST /semantic-models/context/measure` | Measures the text of the request |
+| `GET /data-agent/features` | The switches of the chat |
+| `GET /data-agent/share/:shareToken` | The public shared chat: the token is the access |
+| `POST`, `GET`, `DELETE /data-agent/mcp` | `McpAuthGuard`; each tool checks the ontology it is asked for |
 
 When the test fails, the design is wrong, not the test.
 
@@ -258,30 +282,32 @@ A semantic model decides what the Data Agent can read. An editor who could add a
 
 ## 11. Share API
 
-The same routes for `/api/connections/:id/access`, `/api/semantic-models/:id/access` and `/api/ontologies/:id/access`: one controller each over one service.
+Built (ACC.3). The same routes for `/api/connections/:id/access`, `/api/semantic-models/:id/access` and `/api/ontologies/:id/access`: one controller each over one service (`apps/api/src/access/sharing/`). Reference: [`docs/API.md`](../API.md#sharing).
 
 | Route | Rule |
 |---|---|
-| `GET` | With `owner`: `{ owner, everyone, grants, myLevel, canShare }`. With `use` or `edit`: `owner`, `myLevel` and `canShare: false` only |
-| `PUT` `{ subject: { kind, id? }, level }` | Adds or changes one grant. Level `owner`. 422 `LEVEL_NOT_ALLOWED` (`edit` on a connection), `SUBJECT_NOT_FOUND` |
-| `DELETE /:grantId` | 204. Level `owner` |
-| `PUT /owner` `{ userId }` | Administrators only, web session only. The new owner is active and holds the write permission of the item, else 422 `OWNER_NOT_ALLOWED`. A grant the new owner had is removed; other grants stay |
+| `GET` | Level `use`. With `owner`: `{ owner, myLevel, canShare, everyone, everyoneGrantId, grants }`. With `use` or `edit`: `owner`, `myLevel` and `canShare: false` only |
+| `PUT` `{ subject: { kind, id? }, level }` | Level `owner`. Adds or changes one grant; the same level again changes nothing. 422 `LEVEL_NOT_ALLOWED` (`edit` on a connection), `SUBJECT_IS_OWNER`, `SUBJECT_NOT_FOUND` (no group, or no active user) |
+| `DELETE /:grantId` | Level `owner`. 204. 404 `GRANT_NOT_FOUND` when the item has no grant with this id |
+| `PUT /owner` `{ userId }` | Administrators only (403 for the owner too), web session only. The new owner is active and holds the write permission of the item (or has the role `admin`), else 422 `OWNER_NOT_ALLOWED`. A grant the new owner had is removed; other grants stay. The current owner changes nothing |
 
-- `owner` is `{ id, displayName }` or null; `everyone` is null, `use` or `edit`; a grant is `{ id, subject: { kind, id, name, detail }, level, grantedBy, createdAt }`.
-- Writes also need the write permission of the area. A personal access token may not change access (403 `WEB_SESSION_REQUIRED`).
-- An item in status `deleting` refuses writes with its usual 409.
-- Lists and details of the three items add `access: { level, owner: { id, displayName } | null, shared: 'private' | 'some' | 'everyone' }`; `shared` only for level `owner`.
+- `GET` needs the read permission of the area. Writes need its write permission and a web session: a personal access token may not change access (403 `WEB_SESSION_REQUIRED`).
+- `owner` is `{ id, displayName }` or null; `everyone` is null, `use` or `edit`; `everyoneGrantId` is the id to delete to stop sharing with everyone. `grants` holds people and groups only, oldest first: `{ id, subject: { kind, id, name, detail }, level, grantedBy, createdAt }`.
+- `canShare` is true for level `owner` with the write permission of the item.
+- A write holds a lock on the row of the item in one transaction and reads the right to share again under it. An item in status `deleting` refuses writes with its usual 409 (a connection has no such status).
+- Lists and details of the three items add `access: { level, owner: { id, displayName } | null, shared: 'private' | 'some' | 'everyone' }`; `shared` only for level `owner`. The answers of the writes that return the item carry it too. Until ACC.4 to ACC.7, an item can be returned to a person without access to it, and then has no `access`.
 
 ```json
 {
   "owner": { "id": "…", "displayName": "Sofía Ramírez" },
+  "myLevel": "owner",
+  "canShare": true,
   "everyone": null,
+  "everyoneGrantId": null,
   "grants": [
     { "id": "…", "subject": { "kind": "user", "id": "…", "name": "Javier Ortega", "detail": "javier@example.com" },
       "level": "use", "grantedBy": { "id": "…", "displayName": "Sofía Ramírez" }, "createdAt": "2027-01-12T15:04:00Z" }
-  ],
-  "myLevel": "owner",
-  "canShare": true
+  ]
 }
 ```
 
@@ -343,7 +369,8 @@ The screens and their texts are those of the [approved mocks](../ux/mocks/access
 
 | Action | Meta |
 |---|---|
-| `access.granted`, `access.changed`, `access.revoked`, `access.owner_changed` | Item type and id, subject kind and id, levels before and after |
+| `access.granted`, `access.changed`, `access.revoked` | Target: the item (`data_connection`, `semantic_model` or `ontology`). `subjectKind`, `subjectId` (null for everyone), `from`, `to` (levels; null for none). A request that changes nothing records nothing |
+| `access.owner_changed` | Target: the item. `fromUserId`, `toUserId`, `removedLevel` (the grant the new owner had, or null) |
 | `group.created`, `group.updated`, `group.members_changed`, `group.deleted` | Target: the group. `group.created`: `memberIds`; `group.updated`: `changed` (field names, never values); `group.members_changed`: `added`, `removed` (ids); `group.deleted`: `name`, `memberCount`, `grantCount`. A request that changes nothing records nothing |
 | `access.review_exported` | Counts only |
 | A switch change (system settings) | Setting, from and to |
@@ -397,7 +424,7 @@ And one thing is added: Viewers can ask questions, which can raise model use (se
 |---|---|---|
 | [ACC.1 #1375](https://github.com/marinoscar/knecta/issues/1375) | This spec, tables, owner columns, upgrade | Tables and owner columns. Nothing is enforced |
 | [ACC.2 #1376](https://github.com/marinoscar/knecta/issues/1376) | Groups API | Built: the groups routes and `GET /api/access/subjects` |
-| [ACC.3 #1377](https://github.com/marinoscar/knecta/issues/1377) | `AccessService`, Share API, route declaration | No |
+| [ACC.3 #1377](https://github.com/marinoscar/knecta/issues/1377) | `AccessService`, Share API, route declaration | Built. Only the Share API checks access so far |
 | [ACC.4 #1378](https://github.com/marinoscar/knecta/issues/1378) | Connections, catalog, data imports | No |
 | [ACC.5 #1379](https://github.com/marinoscar/knecta/issues/1379) | Semantic models | No |
 | [ACC.6 #1380](https://github.com/marinoscar/knecta/issues/1380) | Ontologies | No |

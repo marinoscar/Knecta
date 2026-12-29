@@ -6,8 +6,9 @@
  * model that has none yet: their ids are the Knecta ID of each row. Logs and the
  * audit hold ids and counts only.
  */
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { itemNotFound } from '../../access/access-items';
 import { WorkbookProcess } from '../../common/excel/workbook-process';
 import { ExcelJobError, type ExcelJobFile, type ExcelJobKind } from '../../excel-jobs/excel-job';
 import { excelExportWork, WorkbookTemplate, type ExcelExportContent } from '../../excel-jobs/excel-export';
@@ -44,7 +45,7 @@ export class SemanticModelExcelService {
   async export(semanticModelId: string, userId: string) {
     this.exports.assert(userId);
     const model = await this.prisma.semanticModel.findUnique({ where: { id: semanticModelId }, select: { status: true, model: true } });
-    if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
+    if (!model) throw itemNotFound('semantic_model', semanticModelId);
     assertModelNotDeleting(model);
     if (!model.model) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
 

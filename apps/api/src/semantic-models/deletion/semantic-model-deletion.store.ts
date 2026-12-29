@@ -1,6 +1,7 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
+import { itemNotFound } from '../../access/access-items';
 import { abandoned } from '../../common/jobs/job-claim';
 import { JobRecorder, rowHooks, type JobState } from '../../common/jobs/job-recorder';
 import { isFinished, resumeSteps } from '../../common/jobs/job-steps';
@@ -79,7 +80,7 @@ export class SemanticModelDeletionStore {
     await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT 1 FROM semantic_models WHERE id = ${semanticModelId}::uuid FOR UPDATE`;
       const model = await tx.semanticModel.findUnique({ where: { id: semanticModelId }, select: { status: true } });
-      if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
+      if (!model) throw itemNotFound('semantic_model', semanticModelId);
       assertModelNotDeleting(model);
       await assertSemanticModelNotInUse(tx, semanticModelId);
       await assertNoLiveRun(tx, semanticModelId);

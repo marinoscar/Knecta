@@ -1,5 +1,6 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { itemNotFound } from '../access/access-items';
 import { OntologiesService } from '../ontologies/ontologies.service';
 import { NeoOntologyService } from '../ontologies/neo-ontology.service';
 import { isOntologyAvailableForAgent } from '../data-agent/ontology-availability';
@@ -145,7 +146,7 @@ export class McpServerService {
         const ontology = await this.ontologiesService.getById(ontologyId);
         // A switched-off ontology reads exactly like an unknown one (BM.2)
         if (!isOntologyAvailableForAgent(ontology)) {
-          throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+          throw itemNotFound('ontology', ontologyId);
         }
         if (ontology.status !== 'ready') {
           throw new Error('Ontology is not ready');

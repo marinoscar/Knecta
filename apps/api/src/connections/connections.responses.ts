@@ -1,9 +1,11 @@
 import { z } from 'zod';
+import { ItemAccessSchema } from '../access/access.responses';
 import { component, dateTime, openObject, pageOf } from '../openapi/response-schema';
 
 export const ConnectionSchema = component(
   'Connection',
   z.object({
+    access: ItemAccessSchema,
     id: z.string(),
     name: z.string(),
     description: z.string().nullable(),

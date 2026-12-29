@@ -9,9 +9,17 @@ export const WEB_SESSION_SCHEME = 'web-session';
 /** Permissions an operation needs, for tools that read the document. */
 export const REQUIRED_PERMISSIONS = 'x-required-permissions';
 
+/** The level an operation needs on the item in its path, for tools that read the document. */
+export const REQUIRED_ACCESS = 'x-required-access';
+
+interface RequiredAccess {
+  type: 'connection' | 'semantic_model' | 'ontology';
+  level: 'use' | 'edit' | 'owner';
+}
+
 /*
  * These decorators document a route. They guard nothing: JwtAuthGuard,
- * WebSessionOnlyGuard and assertWebSession decide, and
+ * WebSessionOnlyGuard, assertWebSession and AccessGuard decide, and
  * test/openapi/openapi-credentials.spec.ts compares the document with them.
  */
 
@@ -27,6 +35,15 @@ export const ApiWebSession = () => SetMetadata(DECORATORS.API_SECURITY, [{ [WEB_
 /** The permissions of `@Auth({ permissions })`; nothing when there are none. */
 export const ApiRequiredPermissions = (permissions: readonly string[] = []) =>
   permissions.length > 0 ? ApiExtension(REQUIRED_PERMISSIONS, [...permissions]) : applyDecorators();
+
+/** The level of `@Auth({ access })`, with the 404 of a route that states none. */
+export const ApiRequiredAccess = ({ type, level }: RequiredAccess) =>
+  applyDecorators(ApiExtension(REQUIRED_ACCESS, { type, level }), ApiDefaultText(404, 'Not found, or no access to it'));
+
+/** One line for a person. With `use` there is no lower level to be refused with 403. */
+const accessLine = ({ type, level }: RequiredAccess): string =>
+  `**Required access:** level \`${level}\` on the ${type.replace('_', ' ')}. Without any access: 404, as for an unknown id.` +
+  (level === 'use' ? '' : ' With a lower level: 403 `ACCESS_LEVEL_REQUIRED` (`details.required`, `details.level`).');
 
 /** A general response text that never replaces the route's own text for that status. */
 export function ApiDefaultText(status: number, description: string): MethodDecorator & ClassDecorator {
@@ -49,15 +66,21 @@ function* operationsOf(document: OpenAPIObject): Generator<{ where: string; oper
   }
 }
 
-/** Adds the permissions to each operation's text, and the routes a token cannot call to the introduction. */
+/** Adds the permissions and the access to each operation's text, and the routes a token cannot call to the introduction. */
 export function describeCredentials(document: OpenAPIObject): void {
   const webSessionOnly: string[] = [];
   for (const { where, operation } of operationsOf(document)) {
-    const permissions = (operation as unknown as Record<string, string[] | undefined>)[REQUIRED_PERMISSIONS];
-    if (permissions) {
-      const line = `**Required permissions:** ${permissions.map((p) => `\`${p}\``).join(', ')}`;
-      operation.description = operation.description ? `${operation.description}\n\n${line}` : line;
-    }
+    const extensions = operation as { [REQUIRED_PERMISSIONS]?: string[]; [REQUIRED_ACCESS]?: RequiredAccess };
+    const permissions = extensions[REQUIRED_PERMISSIONS];
+    const access = extensions[REQUIRED_ACCESS];
+    operation.description =
+      [
+        operation.description,
+        permissions && `**Required permissions:** ${permissions.map((p) => `\`${p}\``).join(', ')}`,
+        access && accessLine(access),
+      ]
+        .filter(Boolean)
+        .join('\n\n') || undefined;
     const schemes = (operation.security ?? []).flatMap((requirement) => Object.keys(requirement));
     if (schemes.includes(WEB_SESSION_SCHEME) && !schemes.includes(PAT_SCHEME)) webSessionOnly.push(`- \`${where}\``);
   }

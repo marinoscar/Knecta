@@ -1,4 +1,5 @@
-import { BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, Logger, Optional } from '@nestjs/common';
+import { itemNotFound } from '../../access/access-items';
 import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
 import { Prisma } from '@prisma/client';
 import { assertAiBudget } from '../../ai-usage/ai-usage-context';
@@ -111,7 +112,7 @@ export class SemanticModelRegenerationService {
         sources: MODEL_SOURCES_INCLUDE,
       },
     });
-    if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
+    if (!model) throw itemNotFound('semantic_model', modelId);
     assertModelNotDeleting(model);
     if (!model.model || !definitionOf(model.model)) {
       throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document to regenerate' });
@@ -351,7 +352,7 @@ export class SemanticModelRegenerationService {
       where: { id: modelId },
       select: { id: true, model: true, modelVersion: true, sources: MODEL_SOURCES_INCLUDE },
     });
-    if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
+    if (!model) throw itemNotFound('semantic_model', modelId);
     if (!model.model || !definitionOf(model.model)) {
       throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
     }

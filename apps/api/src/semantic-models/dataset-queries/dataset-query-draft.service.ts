@@ -6,11 +6,11 @@ import {
   HttpStatus,
   Injectable,
   Logger,
-  NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import type { Prisma } from '@prisma/client';
+import { itemNotFound } from '../../access/access-items';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import type { ForeignKeyInfo, TableInfo } from '../../connections/drivers/driver.interface';
 import { sqlDialectOf, type SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
@@ -199,7 +199,7 @@ export class DatasetQueryDraftService {
       where: { id: modelId },
       select: { id: true, status: true, model: true, generationContext: true },
     });
-    if (!stored) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
+    if (!stored) throw itemNotFound('semantic_model', modelId);
     assertModelNotDeleting(stored);
 
     const progress: DraftProgress = { meta: { semanticModelId: modelId }, calls: 0, traceId: null, audited: false };

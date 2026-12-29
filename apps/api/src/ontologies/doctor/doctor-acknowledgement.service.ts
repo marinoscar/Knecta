@@ -8,6 +8,7 @@
  * older run is always read as it was recorded.
  */
 import { Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { itemNotFound } from '../../access/access-items';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DOCTOR_CLOCK, type DoctorClock } from './doctor-clock';
 
@@ -108,6 +109,6 @@ export class DoctorAcknowledgementService {
 
   private async requireOntology(ontologyId: string): Promise<void> {
     const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { id: true } });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!ontology) throw itemNotFound('ontology', ontologyId);
   }
 }

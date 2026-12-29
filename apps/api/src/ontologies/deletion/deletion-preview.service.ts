@@ -1,5 +1,6 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import neo4j, { type Integer, type Session } from 'neo4j-driver';
+import { itemNotFound } from '../../access/access-items';
 import { errorKind } from '../../common/utils/error-kind';
 import { NeoGraphService } from '../../neo-graph/neo-graph.service';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -66,7 +67,7 @@ export class DeletionPreviewService {
         semanticModel: { select: { id: true, name: true } },
       },
     });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!ontology) throw itemNotFound('ontology', ontologyId);
 
     const chatsOfPeople = { ontologyId, benchmarkId: null };
     const [owners, activeShares, concepts, byPeople, verifiedQueries, checkups, graph] = await Promise.all([

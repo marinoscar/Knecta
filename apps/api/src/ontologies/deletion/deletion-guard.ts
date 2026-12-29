@@ -3,8 +3,9 @@
  * Pure helpers without a Nest dependency on the deletion itself, so every
  * writer can import them.
  */
-import { ConflictException, HttpException, NotFoundException } from '@nestjs/common';
+import { ConflictException, HttpException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
+import { itemNotFound } from '../../access/access-items';
 
 /** Body code of the 409 of a write, a build or a second deletion of an ontology that is being deleted. */
 export const ONTOLOGY_DELETING = 'ONTOLOGY_DELETING';
@@ -28,6 +29,6 @@ export function assertNotDeleting(ontology: { status?: string | null }): void {
  */
 export async function lockUnlessDeleting(tx: Pick<Prisma.TransactionClient, '$queryRaw'>, ontologyId: string): Promise<void> {
   const rows = await tx.$queryRaw<{ status: string }[]>`SELECT status::text AS status FROM ontologies WHERE id = ${ontologyId}::uuid FOR SHARE`;
-  if (rows?.length === 0) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+  if (rows?.length === 0) throw itemNotFound('ontology', ontologyId);
   assertNotDeleting(rows?.[0] ?? {});
 }

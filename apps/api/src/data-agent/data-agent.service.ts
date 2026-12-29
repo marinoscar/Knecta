@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomBytes } from 'crypto';
+import { itemNotFound } from '../access/access-items';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateChatDto } from './dto/create-chat.dto';
 import { UpdateChatDto } from './dto/update-chat.dto';
@@ -127,7 +128,7 @@ export class DataAgentService {
     });
 
     if (!ontology) {
-      throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+      throw itemNotFound('ontology', ontologyId);
     }
 
     if (!isOntologyAvailableForAgent(ontology, options)) {

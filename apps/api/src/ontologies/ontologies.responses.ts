@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ItemAccessSchema } from '../access/access.responses';
 import { JobProgressSchema, JobStartedBySchema } from '../common/jobs/job-progress.responses';
 import { component, dateTime, pageOf } from '../openapi/response-schema';
 import { OntologyDeletionSchema } from './deletion/deletion.responses';
@@ -62,6 +63,7 @@ export const OntologySchema = component(
     createdAt: dateTime(),
     updatedAt: dateTime(),
     benchmarkSuiteKey: z.string().nullable().optional().describe('Benchmark suite that owns the ontology'),
+    access: ItemAccessSchema,
     id: z.string(),
     name: z.string(),
     description: z.string().nullable(),
