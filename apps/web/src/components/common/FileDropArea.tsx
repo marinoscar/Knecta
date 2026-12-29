@@ -3,16 +3,17 @@
  * import, by "New ontology" from a file (#1295) and, for several files at
  * once (`onFiles`), by the generation context (#1337). `row` is the compact look
  * of "New ontology"; on a phone there is no dropping and the whole area is the
- * button.
+ * button. `list` is a section with the button on its heading line and the files
+ * below it (`children`): files are dropped anywhere on it.
  */
 import { useId, useRef, useState, type ChangeEvent, type DragEvent, type ReactNode } from 'react';
 import { Box, Button, ButtonBase, Typography } from '@mui/material';
-import { UploadOutlined as UploadIcon } from '@mui/icons-material';
+import { Add as AddIcon, UploadOutlined as UploadIcon } from '@mui/icons-material';
 import { formatBytes } from '../../utils/formatBytes';
 
 interface FileDropAreaProps {
-  /** `centered` is the Excel import; `row` the line with an icon and the button at the right. */
-  layout?: 'centered' | 'row';
+  /** `centered` is the Excel import; `row` the line with an icon and the button at the right; `list` a section around the files. */
+  layout?: 'centered' | 'row' | 'list';
   /** On a phone: the whole area opens the file chooser. */
   tapOnly?: boolean;
   icon?: ReactNode;
@@ -26,14 +27,16 @@ interface FileDropAreaProps {
   onFile?: (file: File) => void;
   /** In place of `onFile`: takes several files at once. */
   onFiles?: (files: File[]) => void;
-  /** Words of the button (`row` only). */
+  /** Under the heading (`list` only). */
+  children?: ReactNode;
+  /** Words of the button (`list` only). */
   buttonLabel?: string;
   /** The chosen file, shown with its size and "Change" (`row` only). */
   chosen?: File | null;
   chosenIcon?: ReactNode;
 }
 
-export function FileDropArea({ layout = 'row', tapOnly, icon, title, hint, accept, inputLabel, disabled, testId, onFile, onFiles, buttonLabel = 'Choose a file', chosen, chosenIcon }: FileDropAreaProps) {
+export function FileDropArea({ layout = 'row', tapOnly, icon, title, hint, accept, inputLabel, disabled, testId, onFile, onFiles, buttonLabel, children, chosen, chosenIcon }: FileDropAreaProps) {
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const titleId = useId();
@@ -70,7 +73,10 @@ export function FileDropArea({ layout = 'row', tapOnly, icon, title, hint, accep
           e.preventDefault();
           if (!disabled) setDragging(true);
         },
-        onDragLeave: () => setDragging(false),
+        onDragLeave: (e: DragEvent<HTMLElement>) => {
+          // Going over a row inside is not leaving
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
+        },
         onDrop: (e: DragEvent<HTMLElement>) => {
           e.preventDefault();
           setDragging(false);
@@ -91,6 +97,42 @@ export function FileDropArea({ layout = 'row', tapOnly, icon, title, hint, accep
         <Button variant="outlined" onClick={open} disabled={disabled} sx={{ minHeight: 44 }}>
           Choose a file
         </Button>
+        {input}
+      </Box>
+    );
+  }
+
+  if (layout === 'list') {
+    return (
+      <Box
+        component="section"
+        aria-labelledby={titleId}
+        data-testid={testId}
+        {...drop}
+        sx={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 1,
+          minWidth: 0,
+          borderRadius: 1,
+          outline: dragging ? '2px dashed' : 'none',
+          outlineColor: (t) => t.palette.primary.main,
+          outlineOffset: 4,
+          bgcolor: dragging ? 'action.hover' : 'transparent',
+        }}
+      >
+        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
+          <Typography id={titleId} component="h3" variant="overline" color="text.secondary">
+            {title}
+          </Typography>
+          <Button variant="outlined" startIcon={<AddIcon aria-hidden />} onClick={open} disabled={disabled} aria-describedby={hintId} sx={{ minHeight: 44, flex: 'none' }}>
+            {buttonLabel}
+          </Button>
+        </Box>
+        <Typography id={hintId} variant="body2" color="text.secondary">
+          {hint}
+        </Typography>
+        {children}
         {input}
       </Box>
     );
@@ -148,7 +190,7 @@ export function FileDropArea({ layout = 'row', tapOnly, icon, title, hint, accep
       {lead}
       {words}
       <Button variant="outlined" color="inherit" onClick={open} disabled={disabled} aria-describedby={hintId} sx={{ minHeight: 44 }}>
-        {buttonLabel}
+        Choose a file
       </Button>
       {input}
     </Box>

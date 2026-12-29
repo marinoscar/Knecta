@@ -1,12 +1,13 @@
 /**
- * The files of a generation context (#1337, mock 02): the place to add them
- * and one row per file with its size, its state and Remove. With an `owner`
+ * The files of a generation context (#1337, mocks 02 and 09): the button that
+ * adds them, on the heading line, and one row per file with its size, its state
+ * and Remove; files can also be dropped on the section. With an `owner`
  * they are uploaded and read by the API; without one (the wizard until SCE.6,
  * and the text of one request) the browser reads them.
  */
 import { useState } from 'react';
-import { Alert, Box, Button, IconButton, Tooltip, Typography } from '@mui/material';
-import { Close as CloseIcon, InsertDriveFileOutlined as FileIcon } from '@mui/icons-material';
+import { Alert, Box, Button, Chip, Typography } from '@mui/material';
+import { InsertDriveFileOutlined as FileIcon } from '@mui/icons-material';
 import { usePolling } from '../../../hooks/usePolling';
 import type { ContextFileOwner } from '../../../services/semanticModelContextFiles';
 import { CATCHES_UP, ConnectionNotice, StatusChip, useBreakpoint } from '../../../ui';
@@ -15,6 +16,7 @@ import type { AddedPart, ContextDraft } from './contextDraft';
 import { CONTEXT_FILE_EXTENSIONS, readContextFile } from './contextFiles';
 import { BROWSER_HINT, UPLOAD_EXTENSIONS, UPLOAD_HINT, fileSize, fileState, partName, uploadRefusal } from './contextFileText';
 import { followReading, isBeingRead, removePart, retryUpload, uploadFiles } from './contextUploads';
+import { RemovePartButton } from './RemovePartButton';
 
 /** A text file is read in a moment, so this is quicker than most polls. */
 const FOLLOW_MS = 1500;
@@ -22,6 +24,8 @@ const FOLLOW_MS = 1500;
 export interface ContextFilesProps {
   draft: ContextDraft;
   owner?: ContextFileOwner;
+  /** The context is a saved one: a file added since then says "New" once it is read (mock 09). */
+  marksNew?: boolean;
   files: readonly AddedPart[];
   disabled?: boolean;
 }
@@ -31,7 +35,7 @@ interface Note {
   text: string;
 }
 
-export function ContextFiles({ draft, owner, files, disabled }: ContextFilesProps) {
+export function ContextFiles({ draft, owner, marksNew, files, disabled }: ContextFilesProps) {
   const { isPhone } = useBreakpoint();
   const [notes, setNotes] = useState<Note[]>([]);
   const [busy, setBusy] = useState(false);
@@ -70,21 +74,17 @@ export function ContextFiles({ draft, owner, files, disabled }: ContextFilesProp
   };
 
   return (
-    <Box component="section" aria-label="Files" sx={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
-      <Typography component="h3" variant="overline" color="text.secondary">
-        Files
-      </Typography>
-      <FileDropArea
-        tapOnly={isPhone}
-        title={isPhone ? 'Add files' : 'Drop files here'}
-        hint={owner ? UPLOAD_HINT : BROWSER_HINT}
-        accept={(owner ? UPLOAD_EXTENSIONS : CONTEXT_FILE_EXTENSIONS).join(',')}
-        inputLabel={owner ? 'Files to add' : 'Text files to add'}
-        buttonLabel={busy ? 'Reading...' : 'Add files'}
-        disabled={disabled || busy}
-        onFiles={(picked) => (owner ? upload(owner, picked) : void readHere(picked))}
-      />
-
+    <FileDropArea
+      layout="list"
+      tapOnly={isPhone}
+      title="Your files"
+      hint={`${isPhone ? '' : 'You can drop files here. '}${owner ? UPLOAD_HINT : BROWSER_HINT}`}
+      accept={(owner ? UPLOAD_EXTENSIONS : CONTEXT_FILE_EXTENSIONS).join(',')}
+      inputLabel={owner ? 'Files to add' : 'Text files to add'}
+      buttonLabel={busy ? 'Reading...' : 'Add files'}
+      disabled={disabled || busy}
+      onFiles={(picked) => (owner ? upload(owner, picked) : void readHere(picked))}
+    >
       {(['error', 'info'] as const).map((severity) => {
         const said = notes.filter((note) => note.severity === severity);
         if (said.length === 0) return null;
@@ -101,24 +101,27 @@ export function ContextFiles({ draft, owner, files, disabled }: ContextFilesProp
       {files.length > 0 && (
         <Box component="ul" aria-label="Added to the context" sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
           {files.map((part) => (
-            <FileRow key={part.key} part={part} disabled={disabled} onRetry={owner && (() => retryUpload(draft, owner, part))} onRemove={() => removePart(draft, owner, part)} />
+            <FileRow key={part.key} part={part} marksNew={marksNew} disabled={disabled} onRetry={owner && (() => retryUpload(draft, owner, part))} onRemove={() => removePart(draft, owner, part)} />
           ))}
         </Box>
       )}
-    </Box>
+    </FileDropArea>
   );
 }
 
 interface FileRowProps {
   part: AddedPart;
+  marksNew?: boolean;
   disabled?: boolean;
   onRetry?: () => void;
   onRemove: () => void;
 }
 
-function FileRow({ part, disabled, onRetry, onRemove }: FileRowProps) {
+function FileRow({ part, marksNew, disabled, onRetry, onRemove }: FileRowProps) {
+  const { isPhone } = useBreakpoint();
   const name = partName(part);
   const state = fileState(part);
+  const isNew = marksNew && part.isNew && !state.live && state.status === 'completed';
   const canRetry = part.upload?.phase === 'failed' && part.upload.canRetry && onRetry;
   return (
     <Box component="li" sx={{ display: 'flex', alignItems: 'flex-start', gap: 1.5, border: 1, borderColor: 'divider', borderRadius: 1, pl: 2, py: 0.5 }}>
@@ -131,13 +134,15 @@ function FileRow({ part, disabled, onRetry, onRemove }: FileRowProps) {
             </Box>
             <Box component="span" sx={{ color: 'text.secondary' }}>
               {` · ${fileSize(part)}`}
-              {part.addedBy ? ` · added by ${part.addedBy}` : ''}
+              {part.addedBy && !part.isNew && !isPhone ? ` · added by ${part.addedBy}` : ''}
             </Box>
           </Typography>
           {state.live ? (
             <Typography variant="body2" color="primary" sx={{ fontVariantNumeric: 'tabular-nums' }}>
               {state.text}
             </Typography>
+          ) : isNew ? (
+            <Chip size="small" color="secondary" label="New" />
           ) : (
             <StatusChip status={state.status} label={state.text} />
           )}
@@ -153,13 +158,7 @@ function FileRow({ part, disabled, onRetry, onRemove }: FileRowProps) {
           </Button>
         )}
       </Box>
-      <Tooltip title="Remove">
-        <span>
-          <IconButton aria-label={`Remove ${name}`} disabled={disabled} onClick={onRemove} sx={{ width: 44, height: 44 }}>
-            <CloseIcon fontSize="small" />
-          </IconButton>
-        </span>
-      </Tooltip>
+      <RemovePartButton name={name} disabled={disabled} onRemove={onRemove} />
     </Box>
   );
 }

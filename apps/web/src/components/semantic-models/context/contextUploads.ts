@@ -97,10 +97,10 @@ const isWaiting = ({ progress }: ContextFileStatus) =>
   progress !== null && isJobLive(progress) && (progress.status === 'queued' || (progress.steps.length > 0 && progress.steps.every((s) => s.state === 'waiting')));
 
 function apply(draft: ContextDraft, key: string, source: File, status: ContextFileStatus): void {
-  const { fileName, mime, bytes, pages, pagesWithoutText, chars, readStatus, readCode } = status;
+  const { fileName, mime, bytes, pages, pagesWithoutText, chars, words = null, readStatus, readCode } = status;
   draft.updateUpload(key, {
     kind: status.kind,
-    facts: { fileName: fileName ?? source.name, mime, bytes: bytes ?? source.size, pages, pagesWithoutText, chars, readStatus, readCode },
+    facts: { fileName: fileName ?? source.name, mime, bytes: bytes ?? source.size, pages, pagesWithoutText, chars, words, readStatus, readCode },
     upload: readStatus ? { phase: 'done' } : { phase: 'reading', source, queued: isWaiting(status), pagesRead: status.pagesRead },
   });
 }

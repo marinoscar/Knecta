@@ -12,7 +12,7 @@ const MB = 1024 * 1024;
 const MAX_PDF_MB = 50;
 const MAX_TEXT_MB = 20;
 
-export const UPLOAD_HINT = `PDF up to ${MAX_PDF_MB} MB. Markdown, text, CSV, YAML, JSON or SQL up to ${MAX_TEXT_MB} MB. Knecta keeps the text of a file, not the file.`;
+export const UPLOAD_HINT = `PDF up to ${MAX_PDF_MB} MB. Markdown, text, CSV, YAML, JSON or SQL up to ${MAX_TEXT_MB} MB.`;
 export const BROWSER_HINT = `Markdown, text, CSV, YAML or JSON, up to ${MAX_TEXT_MB} MB each.`;
 
 /** Why a file is not worth uploading, or null. */
@@ -26,8 +26,8 @@ export function uploadRefusal({ name, size }: File): string | null {
 
 /** One sentence per reason: what is wrong, then what to do. */
 const UNREADABLE: Record<ContextReadCode, string> = {
-  NO_TEXT: 'It holds no text; a scanned PDF is only pictures of pages. Add a version with selectable text, or go on without it.',
-  ENCRYPTED: 'It is protected with a password. Add a copy without protection, or go on without it.',
+  NO_TEXT: 'It holds pictures of pages, not text. Add a version with selectable text, or continue without it.',
+  ENCRYPTED: 'It is protected with a password. Add a copy without protection, or continue without it.',
   TOO_LARGE: 'It is larger than Knecta reads. Split it, then add the part that matters.',
   TOO_MANY_PAGES: 'It has more pages than Knecta reads. Split it, then add the part that matters.',
   READ_TOO_SLOW: 'Reading it took too long, so Knecta stopped. Split it, or add it as text.',
@@ -38,9 +38,10 @@ const UNREADABLE: Record<ContextReadCode, string> = {
 
 export const partName = (part: Pick<AddedPart, 'title' | 'facts' | 'kind'>): string => part.facts?.fileName || part.title || (part.kind === 'text' ? 'Another text' : 'File without a name');
 
-/** "214 pages", "38 KB", or the words of a text that was read in the browser. */
+/** "214 pages" of a PDF, "18,400 words" of a text file, or its size when nobody counted them. */
 export function fileSize({ facts, words }: AddedPart): string {
   if (facts?.pages) return count(facts.pages, 'page', 'pages');
+  if (facts?.words != null) return count(facts.words, 'word', 'words');
   if (facts?.bytes != null) return formatBytes(facts.bytes);
   return count(words, 'word', 'words');
 }
@@ -61,7 +62,7 @@ export function fileState({ facts, upload }: AddedPart): FileState {
   }
   if (facts?.readStatus === 'unreadable') {
     const known = Object.prototype.hasOwnProperty.call(UNREADABLE, facts.readCode ?? '');
-    return { live: false, status: 'failed', text: 'Cannot be read', reason: known ? UNREADABLE[facts.readCode as ContextReadCode] : 'Knecta could not read it. Add it in another form, or go on without it.' };
+    return { live: false, status: 'failed', text: 'Cannot be read', reason: known ? UNREADABLE[facts.readCode as ContextReadCode] : 'Knecta could not read it. Add it in another form, or continue without it.' };
   }
   if (facts?.readStatus === 'partial') {
     const without = facts.pagesWithoutText;

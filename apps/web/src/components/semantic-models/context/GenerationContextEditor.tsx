@@ -9,14 +9,14 @@
  */
 import { forwardRef, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { flushSync } from 'react-dom';
-import { Alert, Box, Button, Chip, IconButton, Tooltip, Typography } from '@mui/material';
+import { Alert, Box, Button, Chip, Typography } from '@mui/material';
 import { alpha } from '@mui/material/styles';
-import { Close as CloseIcon } from '@mui/icons-material';
 import type { ContextFileOwner } from '../../../services/semanticModelContextFiles';
 import { useAddedParts, type AddedPart, type ContextDraft } from './contextDraft';
 import { ContextFiles } from './ContextFiles';
 import { partName } from './contextFileText';
 import { ContextPreview } from './ContextPreview';
+import { RemovePartButton } from './RemovePartButton';
 
 export const CONTEXT_OUTLINE = ['Business', 'How the connections relate', 'Rules', 'Ignore'];
 
@@ -40,6 +40,8 @@ export interface GenerationContextEditorProps {
   draft: ContextDraft;
   /** Keeps and reads the files. Without one the browser reads them, text files only. */
   owner?: ContextFileOwner;
+  /** The context is a saved one that is edited: files added to it are marked as new. */
+  marksNew?: boolean;
   /** Accessible name of the text box. */
   label: string;
   autoFocus?: boolean;
@@ -48,7 +50,7 @@ export interface GenerationContextEditorProps {
   maxHeight?: string;
 }
 
-export function GenerationContextEditor({ draft, owner, label, autoFocus, disabled, maxHeight = '70vh' }: GenerationContextEditorProps) {
+export function GenerationContextEditor({ draft, owner, marksNew, label, autoFocus, disabled, maxHeight = '70vh' }: GenerationContextEditorProps) {
   const added = useAddedParts(draft);
   const box = useRef<HTMLTextAreaElement>(null);
   const [initialText] = useState(draft.text);
@@ -96,9 +98,9 @@ export function GenerationContextEditor({ draft, owner, label, autoFocus, disabl
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5, minWidth: 0 }}>
-      <Box component="section" aria-label="Notes for the agent" sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, minWidth: 0 }}>
+      <Box component="section" aria-label="Your notes" sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, minWidth: 0 }}>
         <Typography component="h3" variant="overline" color="text.secondary" sx={{ mb: -1 }}>
-          Notes for the agent
+          Your notes
         </Typography>
         <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 1 }}>
           <Box role="group" aria-label="Write or preview" sx={{ display: 'flex', gap: 1, mr: 'auto' }}>
@@ -143,7 +145,7 @@ export function GenerationContextEditor({ draft, owner, label, autoFocus, disabl
         ))}
       </Box>
 
-      <ContextFiles key={draft.id} draft={draft} owner={owner} files={files} disabled={disabled} />
+      <ContextFiles key={draft.id} draft={draft} owner={owner} marksNew={marksNew} files={files} disabled={disabled} />
     </Box>
   );
 }
@@ -214,13 +216,7 @@ function OtherText({ part, disabled, maxHeight, onText, onRemove }: { part: Adde
             </Box>
           )}
         </Typography>
-        <Tooltip title="Remove">
-          <span>
-            <IconButton aria-label={`Remove ${name}`} disabled={disabled} onClick={onRemove} sx={{ width: 44, height: 44 }}>
-              <CloseIcon fontSize="small" />
-            </IconButton>
-          </span>
-        </Tooltip>
+        <RemovePartButton name={name} disabled={disabled} onRemove={onRemove} />
       </Box>
       <NoteBox label={name} initial={part.text} onText={onText} disabled={disabled} minHeight={96} maxHeight={maxHeight} />
     </Box>

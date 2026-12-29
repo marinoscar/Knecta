@@ -380,7 +380,7 @@ function EditContext({ draft, owner, purpose, choice, onChoice, saveNow, savedPl
 
   return (
     <>
-      <GenerationContextEditor draft={draft} owner={owner} label="Context" autoFocus disabled={disabled} maxHeight="45vh" />
+      <GenerationContextEditor draft={draft} owner={owner} marksNew label="Context" autoFocus disabled={disabled} maxHeight="45vh" />
       {purpose === 'request' && (touched || overridden) && (
         <Link component="button" type="button" variant="body2" onClick={onReset} sx={{ display: 'inline-flex', alignItems: 'center', alignSelf: 'flex-start', gap: 0.5, minHeight: 44 }}>
           <ResetIcon sx={{ fontSize: 16 }} aria-hidden /> Reset to the saved context

@@ -31,6 +31,8 @@ export interface AddedPart extends ContextPartInput {
   facts: ContextFileFacts | null;
   /** Only of a file uploaded since the draft was made: no saved context has it. */
   upload: FileUpload | null;
+  /** Added since the draft was made. */
+  isNew: boolean;
   /** Who added it: a name, "you" for one added here, or null when it is not known. */
   addedBy: string | null;
 }
@@ -102,8 +104,8 @@ function freeName(name: string, taken: ReadonlySet<string>): string {
 /** Null for a typed text and for a file from before the API read files. */
 function factsOf(source: Partial<ContextFileFacts>): ContextFileFacts | null {
   if (!source.readStatus && !source.fileName) return null;
-  const { fileName = null, mime = null, bytes = null, pages = null, pagesWithoutText = null, chars = null, readStatus = null, readCode = null } = source;
-  return { fileName, mime, bytes, pages, pagesWithoutText, chars, readStatus, readCode };
+  const { fileName = null, mime = null, bytes = null, pages = null, pagesWithoutText = null, chars = null, words = null, readStatus = null, readCode = null } = source;
+  return { fileName, mime, bytes, pages, pagesWithoutText, chars, words, readStatus, readCode };
 }
 
 let nextId = 1;
@@ -134,6 +136,7 @@ export function createContextDraft(source: readonly DraftSource[] = []): Context
       addedBy: addedBy?.name ?? null,
       facts: factsOf(facts),
       upload: null,
+      isNew: false,
     }));
   const main = (): ContextPartInput => ({ ...(mainId ? { id: mainId } : {}), kind: 'text', title: '', text });
   /** The main text among the others, where it was. */
@@ -152,14 +155,14 @@ export function createContextDraft(source: readonly DraftSource[] = []): Context
     addFile: (name, fileText) => {
       if (added.some((p) => p.kind === 'file' && isNameOrNumbered(p.title, name) && p.text === fileText)) return null;
       const title = freeName(name, new Set(added.map((p) => p.title)));
-      added = [...added, { kind: 'file', title, text: fileText, key: `p${nextKey++}`, words: countWords(fileText), addedBy: 'you', facts: null, upload: null }];
+      added = [...added, { kind: 'file', title, text: fileText, key: `p${nextKey++}`, words: countWords(fileText), addedBy: 'you', facts: null, upload: null, isNew: true }];
       changed();
       return title;
     },
     addUpload: (file) => {
       const key = `p${nextKey++}`;
-      const facts: ContextFileFacts = { fileName: file.name, mime: null, bytes: file.size, pages: null, pagesWithoutText: null, chars: null, readStatus: null, readCode: null };
-      added = [...added, { kind: 'file', title: file.name, text: '', key, words: 0, addedBy: 'you', facts, upload: { phase: 'waiting', source: file } }];
+      const facts: ContextFileFacts = { fileName: file.name, mime: null, bytes: file.size, pages: null, pagesWithoutText: null, chars: null, words: null, readStatus: null, readCode: null };
+      added = [...added, { kind: 'file', title: file.name, text: '', key, words: 0, addedBy: 'you', facts, upload: { phase: 'waiting', source: file }, isNew: true }];
       changed();
       return key;
     },

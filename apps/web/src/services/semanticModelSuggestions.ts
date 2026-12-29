@@ -46,6 +46,8 @@ export interface ContextFileFacts {
   pagesWithoutText: number | null;
   /** Characters of its text. */
   chars: number | null;
+  /** Words of its text; null when they were not counted. */
+  words: number | null;
   /** Null while it is being read. */
   readStatus: ContextReadStatus | null;
   /** A code this version does not know may come from a newer API. */
