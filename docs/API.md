@@ -3534,7 +3534,7 @@ The generation context of a semantic model has no length limit. A small one goes
 
 **`CONTEXT_EXCEEDS_MODEL_WINDOW`** (422; on a run, `progress.errorCode` `context_exceeds_model_window` with `progress.errorDetails`, also in `run_error`). `details` has one of two shapes:
 
-- `{ generalTokens, budgetTokens, window }`: the typed notes and the sections of the files that name no table are over what one call may give to the context. `POST /semantic-models/runs` and `POST /semantic-models/:id/runs` answer it before a run row exists, when the window of the model is known.
+- `{ generalTokens, budgetTokens, window }`: the typed notes and the sections of the files that name no table are over what one call may give to the context. `POST /semantic-models/runs` and `POST /semantic-models/:id/runs` answer it before a run row exists, when the window of the model is known. With `draftId` nothing is written and the draft stays. Files do not cause the refusal at the start while the other tables of the schemas cannot be listed (the run decides).
 - `{ phase, model, contextTokens, promptTokens, modelWindowTokens (null when only the provider knows it), refusedByProvider }`: one call does not fit, or the provider refused it.
 
 See [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#context-size-and-the-model-window).

@@ -108,7 +108,7 @@ export function withReadFiles(measure: ContextMeasure, readCharacters: number): 
 
 /** A large context is read in parts, but the notes go whole into every call: the API refuses them over `callTokens` of a window it knows. */
 export const areNotesOver = ({ mode, modelWindowTokens: window, notesTokens, limits }: SizedContext) =>
-  limits ? notesTokens > limits.callTokens : mode === 'selected' && window !== null && notesTokens > window;
+  limits ? limits.windowKnown && notesTokens > limits.callTokens : mode === 'selected' && window !== null && notesTokens > window;
 
 /** Over the room of an assumed window: they may not fit, and nothing is refused before the model is asked. */
 export const mayNotesBeOver = ({ notesTokens, limits }: SizedContext) => limits?.windowKnown === false && notesTokens > limits.callTokens;

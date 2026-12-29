@@ -89,8 +89,12 @@ export interface RunContextReport {
   sections: { total: number; general: number; targeted: number } | null;
   /** Per step, the pieces about tables that were sent to a call, and those that fitted in none. Empty in `whole` mode. */
   steps: { step: string; calls: number; sent: number; heldBack: number }[];
-  /** Pieces about tables that are not in the run, and the files they are of. */
-  notInRun: { sections: number; partIds: string[] };
+  /**
+   * Pieces about tables that are not in the run, and the files they are of. `namesCode`: why the other tables of the
+   * schemas could not all be listed (`permission_denied|discovery_failed|no_warehouse|unity_catalog_required|timed_out`);
+   * a piece about one of them then went to every step as general text. Null when they were listed; absent on an older run.
+   */
+  notInRun: { sections: number; partIds: string[]; namesCode?: string | null };
 }
 
 /** `semantic_model_runs.report`, version 1 (docs/research/semantic-model-quality.md §5.4). Counts, names and reason codes; never a value. */
