@@ -20,21 +20,18 @@ import {
 } from './openai-chat-factory';
 import { anthropicLimitFields, outputTokenLimit } from './output-limit';
 import type { ProviderTestModels } from './provider-test';
+import { environmentProviders } from './environment-providers';
 import {
-  getOpenAiCapability,
-  lowestEffort,
-  resolveOpenAiRequest,
-} from './model-capabilities';
+  configuredModelName,
+  DATA_AGENT_PHASE_RULES,
+  phaseModelOverride,
+  resolvePhaseRequest,
+  SEMANTIC_MODEL_PHASE_RULES,
+  type PhaseRules,
+} from './phase-request';
+import { isProviderId, type ProviderRef } from './provider-ref';
 import {
-  PHASE_EFFORT_DEFAULTS,
-  DEFAULT_PROVIDER_EFFORT,
-  STRUCTURED_OUTPUT_PHASES,
-  SEMANTIC_MODEL_PHASE_EFFORT_DEFAULTS,
-  SEMANTIC_MODEL_STRUCTURED_OUTPUT_PHASES,
-  SemanticModelPhaseEffortDefault,
-} from './phase-defaults';
-import {
-  AgentPhaseConfig,
+  ModelStepConfig,
   DATA_AGENT_PHASES,
   DataAgentModelPhase,
   SEMANTIC_MODEL_PHASES,
@@ -53,6 +50,8 @@ export interface LLMProviderInfo {
 export interface LlmModelConfig {
   temperature?: number;
   model?: string;
+  /** Azure OpenAI only: the name for lookups and records, when a step has one (`ModelStepConfig.lookupModel`). */
+  lookupModel?: string;
   reasoningLevel?: string;
   /**
    * Set by the phase resolver when `reasoningLevel` came from the code
@@ -64,7 +63,7 @@ export interface LlmModelConfig {
    * Per-phase overrides (Data Agent DA2.9, semantic model SMQ.3). Read by the
    * phase methods only; each agent's settings schema limits the phase names.
    */
-  phases?: Partial<Record<string, AgentPhaseConfig>>;
+  phases?: Partial<Record<string, ModelStepConfig>>;
 }
 
 /**
@@ -135,22 +134,6 @@ export interface SemanticModelPhaseModels {
   info: Record<SemanticModelPhaseKey, PhaseModelInfo>;
 }
 
-/** How one agent's phases default their effort and which use structured output. */
-interface PhaseRules {
-  effortDefaults: Readonly<Record<string, SemanticModelPhaseEffortDefault>>;
-  structuredOutputPhases: ReadonlySet<string>;
-}
-
-const DATA_AGENT_PHASE_RULES: PhaseRules = {
-  effortDefaults: PHASE_EFFORT_DEFAULTS,
-  structuredOutputPhases: STRUCTURED_OUTPUT_PHASES,
-};
-
-const SEMANTIC_MODEL_PHASE_RULES: PhaseRules = {
-  effortDefaults: SEMANTIC_MODEL_PHASE_EFFORT_DEFAULTS,
-  structuredOutputPhases: SEMANTIC_MODEL_STRUCTURED_OUTPUT_PHASES,
-};
-
 /**
  * The installed clients read what a caller leaves out from environment
  * variables: the key, the address (`OPENAI_BASE_URL`, `ANTHROPIC_BASE_URL`),
@@ -183,30 +166,25 @@ export class LlmService {
       return dbProviders;
     }
     // Fall back to env vars
-    return this.getEnabledProvidersFromEnv();
+    return environmentProviders(this.configService);
   }
 
   async getChatModel(
-    provider?: string,
+    provider?: ProviderRef,
     config?: LlmModelConfig,
     client?: ChatClientOptions,
   ): Promise<BaseChatModel> {
-    // Resolve type alias (e.g., 'azure' → 'azure_openai')
-    const resolvedType = TYPE_ALIASES[provider ?? ''] || provider;
-    const targetProvider =
-      resolvedType || (await this.getDefaultProvider()) || 'openai';
+    const { ref, type } = await this.resolveTarget(provider);
     const maxRetries = client?.maxRetries ?? this.getMaxRetries();
 
-    // Try DB provider first
-    const dbConfig =
-      await this.llmProviderService.getDecryptedConfig(targetProvider);
+    // Try DB provider first. An id that names no usable provider ends here with an error
+    const dbConfig = await this.llmProviderService.getDecryptedConfig(ref);
     if (dbConfig) {
-      return this.createModelFromDbConfig(targetProvider, dbConfig, config, maxRetries, client);
+      return this.createModelFromDbConfig(type, dbConfig, config, maxRetries, client);
     }
 
     // Fall back to env vars — map 'azure_openai' back to 'azure' for the legacy env path
-    const envProvider =
-      targetProvider === 'azure_openai' ? 'azure' : targetProvider;
+    const envProvider = type === 'azure_openai' ? 'azure' : type;
     return this.createModelFromEnv(envProvider, config, maxRetries, client);
   }
 
@@ -276,67 +254,31 @@ export class LlmService {
    * returns when no system-settings override is configured.
    */
   async resolveModelName(
-    provider?: string,
+    provider?: ProviderRef,
     runtimeConfig?: LlmModelConfig,
   ): Promise<string> {
     // 1. Runtime override wins immediately — no DB lookup needed
     if (runtimeConfig?.model) return runtimeConfig.model;
 
-    // 2. Resolve provider type (alias + default)
-    const resolvedType = TYPE_ALIASES[provider ?? ''] || provider;
-    const targetProvider =
-      resolvedType || (await this.getDefaultProvider()) || 'openai';
+    // 2. Resolve the provider (id, or type with its alias, or the default)
+    const { ref, type } = await this.resolveTarget(provider);
 
     // 3. Try DB config
-    const dbConfig =
-      await this.llmProviderService.getDecryptedConfig(targetProvider);
-
-    if (dbConfig) {
-      const resolvedProviderType = (TYPE_ALIASES[targetProvider] ||
-        targetProvider) as ProviderType;
-
-      switch (resolvedProviderType) {
-        case 'databricks':
-          // Databricks uses the endpoint name as the model identifier
-          return (dbConfig as any).endpoint || DEFAULT_MODELS.databricks || '';
-
-        case 'azure_openai': {
-          // Azure uses deployment when no explicit model override exists
-          const azureConfig = dbConfig as any;
-          return (
-            azureConfig.model ||
-            azureConfig.deployment ||
-            DEFAULT_MODELS.azure_openai ||
-            ''
-          );
-        }
-
-        default:
-          // openai, anthropic, snowflake_cortex all use a 'model' field
-          return (
-            (dbConfig as any).model ||
-            DEFAULT_MODELS[resolvedProviderType] ||
-            ''
-          );
-      }
-    }
+    const dbConfig = await this.llmProviderService.getDecryptedConfig(ref);
+    if (dbConfig) return configuredModelName(type as ProviderType, dbConfig);
 
     // 4. No DB config — fall back to DEFAULT_MODELS if we know the type,
     //    otherwise return empty string (env-var path, model unknown statically)
     const envModelKey: Record<string, string> = {
       openai: 'llm.openai.model',
       anthropic: 'llm.anthropic.model',
-      azure: 'llm.azure.deployment',
       azure_openai: 'llm.azure.deployment',
     };
-    const envKey = envModelKey[targetProvider as string];
+    const envKey = envModelKey[type];
     const envModel = envKey ? this.configService.get<string>(envKey) : undefined;
     if (envModel) return envModel;
-    const resolvedProviderType = (TYPE_ALIASES[targetProvider] ||
-      targetProvider) as ProviderType;
-    return DEFAULT_MODELS[resolvedProviderType] || '';
+    return DEFAULT_MODELS[type as ProviderType] || '';
   }
-
 
   /**
    * Resolve the effective config for one Data Agent phase (DA2.9):
@@ -345,7 +287,7 @@ export class LlmService {
    * carry, for traces.
    */
   async resolvePhaseConfig(
-    provider: string | undefined,
+    provider: ProviderRef | undefined,
     config: LlmModelConfig | undefined,
     phase: PhaseModelKey,
   ): Promise<{ config: LlmModelConfig; info: PhaseModelInfo }> {
@@ -364,7 +306,7 @@ export class LlmService {
    * model that accepts none gets none.
    */
   async resolveSemanticModelPhaseConfig(
-    provider: string | undefined,
+    provider: ProviderRef | undefined,
     config: LlmModelConfig | undefined,
     phase: SemanticModelPhaseKey,
     opts: { temperatureBoost?: number } = {},
@@ -373,78 +315,20 @@ export class LlmService {
   }
 
   private async resolveAgentPhaseConfig(
-    provider: string | undefined,
+    provider: ProviderRef | undefined,
     config: LlmModelConfig | undefined,
     phase: string,
     rules: PhaseRules,
     temperatureBoost?: number,
   ): Promise<{ config: LlmModelConfig; info: PhaseModelInfo }> {
     const providerType = await this.resolveProviderType(provider);
-    const entry = phase === 'default' ? undefined : config?.phases?.[phase];
-
-    const model = entry?.model || config?.model;
-    const configured = entry?.temperature ?? config?.temperature;
-    const temperature =
-      temperatureBoost && temperatureBoost > 0
-        ? Math.min(1, Math.round(((configured ?? 0) + temperatureBoost) * 100) / 100)
-        : configured;
-    const modelName = await this.resolveModelName(provider, { model });
-    const openAiLike = providerType === 'openai' || providerType === 'azure_openai';
-
-    let reasoningLevel: string | undefined;
-    let effortIsDefault = false;
-    if (entry?.reasoningLevel) {
-      reasoningLevel = entry.reasoningLevel;
-    } else if (phase === 'default') {
-      reasoningLevel = config?.reasoningLevel;
-      effortIsDefault = !reasoningLevel;
-    } else {
-      switch (rules.effortDefaults[phase]) {
-        case 'inherit':
-          reasoningLevel = config?.reasoningLevel;
-          effortIsDefault = !reasoningLevel;
-          break;
-        case 'provider':
-          if (config?.reasoningLevel) {
-            reasoningLevel = config.reasoningLevel;
-          } else {
-            reasoningLevel = openAiLike ? DEFAULT_PROVIDER_EFFORT : undefined;
-            effortIsDefault = true;
-          }
-          break;
-        case 'lowest':
-          reasoningLevel = openAiLike ? lowestEffort(getOpenAiCapability(modelName)) : undefined;
-          effortIsDefault = true;
-          break;
-        case 'low':
-          reasoningLevel = openAiLike ? 'low' : undefined;
-          effortIsDefault = true;
-          break;
-      }
-    }
-
-    // Anthropic: forced tool calls (structured output) conflict with thinking.
-    if (
-      providerType === 'anthropic' &&
-      phase !== 'default' &&
-      rules.structuredOutputPhases.has(phase)
-    ) {
-      reasoningLevel = undefined;
-    }
-
-    const resolved: LlmModelConfig = {
-      ...(model ? { model } : {}),
-      ...(temperature !== undefined ? { temperature } : {}),
-      ...(reasoningLevel ? { reasoningLevel } : {}),
-      ...(effortIsDefault ? { effortIsDefault } : {}),
-    };
-
-    return { config: resolved, info: this.describeRequest(providerType, modelName, resolved) };
+    const modelName = await this.resolveModelName(provider, { model: phaseModelOverride(config, phase) });
+    return resolvePhaseRequest(providerType, modelName, config, phase, rules, temperatureBoost);
   }
 
   /** A chat model configured for one Data Agent phase (DA2.9). */
   async getChatModelForPhase(
-    provider: string | undefined,
+    provider: ProviderRef | undefined,
     config: LlmModelConfig | undefined,
     phase: PhaseModelKey,
   ): Promise<BaseChatModel> {
@@ -461,7 +345,7 @@ export class LlmService {
    * `getPhaseModels`.
    */
   async getToolCallingModel(
-    provider: string | undefined,
+    provider: ProviderRef | undefined,
     config: LlmModelConfig | undefined,
     phase: PhaseModelKey,
     client?: ChatClientOptions,
@@ -483,7 +367,7 @@ export class LlmService {
    * Phases that resolve to the same settings share one model instance.
    */
   async getPhaseModels(
-    provider: string | undefined,
+    provider: ProviderRef | undefined,
     config: LlmModelConfig | undefined,
     /** DA5.1: time limit, client retries and reasoning summaries of the Data Agent's clients. Absent: as before. */
     client?: ChatClientOptions,
@@ -498,7 +382,7 @@ export class LlmService {
    * one model instance.
    */
   async getSemanticModelPhaseModels(
-    provider: string | undefined,
+    provider: ProviderRef | undefined,
     config: LlmModelConfig | undefined,
     /** DA6.1: the output-token limit of `semanticModel.llm`. Absent: none. */
     client?: ChatClientOptions,
@@ -508,7 +392,7 @@ export class LlmService {
   }
 
   private async buildPhaseModels<K extends string>(
-    provider: string | undefined,
+    provider: ProviderRef | undefined,
     config: LlmModelConfig | undefined,
     keys: K[],
     rules: PhaseRules,
@@ -532,39 +416,19 @@ export class LlmService {
     return { models, info };
   }
 
-  private async resolveProviderType(provider?: string): Promise<string> {
-    const resolvedType = TYPE_ALIASES[provider ?? ''] || provider;
-    const target = resolvedType || (await this.getDefaultProvider()) || 'openai';
-    return TYPE_ALIASES[target] || target;
+  /** The type of the provider a reference names, or of the default provider without one. */
+  async resolveProviderType(provider?: ProviderRef): Promise<string> {
+    return (await this.resolveTarget(provider)).type;
   }
 
-  /** What a request built from `config` carries (mirrors createModelFromDbConfig). */
-  private describeRequest(
-    providerType: string,
-    modelName: string,
-    config: LlmModelConfig,
-  ): PhaseModelInfo {
-    if (providerType === 'openai' || providerType === 'azure_openai') {
-      const req = resolveOpenAiRequest(
-        modelName,
-        config.reasoningLevel,
-        config.temperature,
-        config.effortIsDefault,
-      );
-      return { model: modelName, reasoningEffort: req.effort ?? null, temperature: req.temperature };
+  /** What to ask `LlmProviderService` for, and its type. Throws for an id that names no enabled provider. */
+  private async resolveTarget(provider?: ProviderRef): Promise<{ ref: ProviderRef; type: string }> {
+    if (isProviderId(provider)) {
+      return { ref: provider, type: (await this.llmProviderService.resolveProvider(provider))!.type };
     }
-    if (providerType === 'anthropic') {
-      const level = config.reasoningLevel;
-      const budget = parseInt(level ?? '', 10);
-      const thinking = level === 'adaptive' || (!isNaN(budget) && budget >= 1024);
-      return {
-        model: modelName,
-        reasoningEffort: thinking ? (level as string) : null,
-        temperature: thinking ? undefined : (config.temperature ?? 0),
-      };
-    }
-    // Snowflake Cortex, Databricks: no effort control is sent.
-    return { model: modelName, reasoningEffort: null, temperature: config.temperature ?? 0 };
+    const name = provider || (await this.getDefaultProvider()) || 'openai';
+    const type = TYPE_ALIASES[name] || name;
+    return { ref: type, type };
   }
 
   // ---------------------------------------------------------------------------
@@ -669,7 +533,7 @@ export class LlmService {
             'Azure OpenAI not fully configured',
           );
         }
-        const model = runtimeConfig?.model || defaultModel || deployment;
+        const model = runtimeConfig?.lookupModel || runtimeConfig?.model || defaultModel || deployment;
         const version = apiVersion || '2024-02-01';
 
         const fields = {
@@ -893,59 +757,6 @@ export class LlmService {
           `Unsupported LLM provider: ${provider}`,
         );
     }
-  }
-
-  /**
-   * Legacy path: scan environment variables for enabled providers.
-   */
-  private getEnabledProvidersFromEnv(): LLMProviderInfo[] {
-    const providers: LLMProviderInfo[] = [];
-    const defaultProvider = this.configService.get<string>(
-      'llm.defaultProvider',
-    );
-
-    const openaiKey = this.configService.get<string>('llm.openai.apiKey');
-    if (openaiKey) {
-      providers.push({
-        name: 'openai',
-        enabled: true,
-        model:
-          this.configService.get<string>('llm.openai.model') || 'gpt-4o',
-        isDefault: defaultProvider === 'openai',
-      });
-    }
-
-    const anthropicKey = this.configService.get<string>(
-      'llm.anthropic.apiKey',
-    );
-    if (anthropicKey) {
-      providers.push({
-        name: 'anthropic',
-        enabled: true,
-        model:
-          this.configService.get<string>('llm.anthropic.model') ||
-          'claude-sonnet-4-5-20250929',
-        isDefault: defaultProvider === 'anthropic',
-      });
-    }
-
-    const azureKey = this.configService.get<string>('llm.azure.apiKey');
-    const azureEndpoint = this.configService.get<string>(
-      'llm.azure.endpoint',
-    );
-    const azureDeployment = this.configService.get<string>(
-      'llm.azure.deployment',
-    );
-    if (azureKey && azureEndpoint && azureDeployment) {
-      providers.push({
-        name: 'azure',
-        enabled: true,
-        model: azureDeployment,
-        isDefault: defaultProvider === 'azure',
-      });
-    }
-
-    return providers;
   }
 }
 

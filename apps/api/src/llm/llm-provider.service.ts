@@ -5,6 +5,7 @@ import {
   ConflictException,
   BadRequestException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { validate } from 'nestjs-zod';
 import { z } from 'zod';
@@ -14,6 +15,9 @@ import { encrypt, decrypt, getEncryptionKey } from '../common/utils/encryption.u
 import { CreateLlmProviderDto, CONFIG_SCHEMAS } from './dto/create-llm-provider.dto';
 import { UpdateLlmProviderDto } from './dto/update-llm-provider.dto';
 import { SENSITIVE_FIELDS, DEFAULT_MODELS, ProviderType, TYPE_ALIASES } from './types/provider-config.types';
+import { environmentFacts } from './environment-providers';
+import { createProviderModel, followProviderEdit, lockProviders, settleDefault } from './provider-models';
+import { isProviderId, ProviderNotAvailableException, type ProviderRef } from './provider-ref';
 import { credentialRedactor, ProviderTestModels, ProviderTestResult, runProviderChecks } from './provider-test';
 
 /** Refuses a config that does not fit its provider type, naming the fields as in the request (`config.apiKey`). */
@@ -21,17 +25,46 @@ function validateConfig(config: unknown, schema: z.ZodType): void {
   validate({ config }, z.object({ config: schema }));
 }
 
+/** The enabled provider a reference names. */
+export interface ResolvedProvider {
+  id: string;
+  type: string;
+  config: any;
+}
+
+/**
+ * Turns the refusal of the unique index on the name (without case,
+ * `llm_providers_name_lower_key`) into a 409. It is the only unique value of
+ * the table besides the id, and the index also decides between two writes at once.
+ */
+async function refuseTakenName<T>(write: Promise<T>): Promise<T> {
+  try {
+    return await write;
+  } catch (error) {
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2002') throw error;
+    throw new ConflictException({
+      code: 'PROVIDER_NAME_TAKEN',
+      message: 'Another LLM provider has this name. Choose another name.',
+    });
+  }
+}
+
 @Injectable()
 export class LlmProviderService {
   private readonly logger = new Logger(LlmProviderService.name);
   private encryptionKey: Buffer;
 
-  // Simple TTL cache for decrypted provider configs
-  private configCache: Map<string, { config: any; expiry: number }> = new Map();
+  // Simple TTL cache for enabled providers with their decrypted config, by id
+  private providerCache: Map<string, { provider: ResolvedProvider; expiry: number }> = new Map();
+  /** Which provider a type stands for; the provider itself is cached once, by its id. */
+  private idByType: Map<string, { id: string; expiry: number }> = new Map();
   private readonly CACHE_TTL_MS = 60_000; // 60 seconds
   private providerListCache: { data: any[]; expiry: number } | null = null;
 
-  constructor(private readonly prisma: PrismaService) {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly configService: ConfigService,
+  ) {
     this.encryptionKey = getEncryptionKey();
   }
 
@@ -75,53 +108,29 @@ export class LlmProviderService {
 
     validateConfig(dto.config, schema);
 
-    // Enforce one record per type
-    const existing = await this.prisma.llmProvider.findFirst({
-      where: { type: dto.type },
-    });
-    if (existing) {
-      throw new ConflictException(
-        `A provider of type "${dto.type}" already exists. Update the existing provider instead.`,
-      );
-    }
-
     const encryptedConfig = encrypt(JSON.stringify(dto.config), this.encryptionKey);
 
-    let record: any;
-
-    if (dto.isDefault) {
-      // Clear other defaults and create in a single transaction
-      record = await this.prisma.$transaction(async (tx) => {
-        await tx.llmProvider.updateMany({
-          where: { isDefault: true },
-          data: { isDefault: false },
-        });
-
-        return tx.llmProvider.create({
+    const record = await this.prisma.$transaction(async (tx) => {
+      await lockProviders(tx);
+      if (dto.isDefault) {
+        await tx.llmProvider.updateMany({ where: { isDefault: true }, data: { isDefault: false } });
+      }
+      const created = await refuseTakenName(
+        tx.llmProvider.create({
           data: {
             type: dto.type,
             name: dto.name,
             enabled: dto.enabled,
-            isDefault: true,
+            isDefault: dto.isDefault,
             encryptedConfig,
             createdByUserId: userId,
             updatedByUserId: userId,
           },
-        });
-      });
-    } else {
-      record = await this.prisma.llmProvider.create({
-        data: {
-          type: dto.type,
-          name: dto.name,
-          enabled: dto.enabled,
-          isDefault: false,
-          encryptedConfig,
-          createdByUserId: userId,
-          updatedByUserId: userId,
-        },
-      });
-    }
+        }),
+      );
+      await createProviderModel(tx, created, dto.config, userId);
+      return this.withSettledDefault(tx, created);
+    });
 
     this.invalidateCache();
     this.logger.log(
@@ -136,56 +145,64 @@ export class LlmProviderService {
    * Update an existing LLM provider.
    */
   async update(id: string, dto: UpdateLlmProviderDto, userId: string) {
-    const existing = await this.prisma.llmProvider.findUnique({ where: { id } });
-
-    if (!existing) {
-      throw new NotFoundException(`LLM provider with ID ${id} not found`);
-    }
-
-    // If new config provided, validate it against the existing provider's type
-    let encryptedConfig: string | undefined;
-    if (dto.config !== undefined) {
-      const schema = CONFIG_SCHEMAS[existing.type];
-      if (!schema) {
-        throw new BadRequestException(`Unknown provider type: ${existing.type}`);
+    const record = await this.prisma.$transaction(async (tx) => {
+      await lockProviders(tx);
+      const existing = await tx.llmProvider.findUnique({ where: { id } });
+      if (!existing) {
+        throw new NotFoundException(`LLM provider with ID ${id} not found`);
       }
 
-      validateConfig(dto.config, schema);
+      // If new config provided, validate it against the existing provider's type
+      let encryptedConfig: string | undefined;
+      if (dto.config !== undefined) {
+        const schema = CONFIG_SCHEMAS[existing.type];
+        if (!schema) {
+          throw new BadRequestException(`Unknown provider type: ${existing.type}`);
+        }
+        validateConfig(dto.config, schema);
+        encryptedConfig = encrypt(JSON.stringify(dto.config), this.encryptionKey);
+      }
 
-      encryptedConfig = encrypt(JSON.stringify(dto.config), this.encryptionKey);
-    }
-
-    const updateData: any = {
-      updatedByUserId: userId,
-    };
-
-    if (dto.name !== undefined) updateData.name = dto.name;
-    if (dto.enabled !== undefined) updateData.enabled = dto.enabled;
-    if (encryptedConfig !== undefined) updateData.encryptedConfig = encryptedConfig;
-
-    let record: any;
-
-    if (dto.isDefault === true) {
-      record = await this.prisma.$transaction(async (tx) => {
+      if (dto.isDefault === true) {
         await tx.llmProvider.updateMany({
           where: { isDefault: true, id: { not: id } },
           data: { isDefault: false },
         });
-
-        return tx.llmProvider.update({
-          where: { id },
-          data: { ...updateData, isDefault: true },
-        });
-      });
-    } else {
-      if (dto.isDefault === false) {
-        updateData.isDefault = false;
       }
-      record = await this.prisma.llmProvider.update({
-        where: { id },
-        data: updateData,
-      });
-    }
+      const updated = await refuseTakenName(
+        tx.llmProvider.update({
+          where: { id },
+          data: {
+            updatedByUserId: userId,
+            ...(dto.name !== undefined ? { name: dto.name } : {}),
+            ...(dto.enabled !== undefined ? { enabled: dto.enabled } : {}),
+            ...(dto.isDefault !== undefined ? { isDefault: dto.isDefault } : {}),
+            ...(encryptedConfig !== undefined ? { encryptedConfig } : {}),
+          },
+        }),
+      );
+
+      const before = this.readConfig(existing.encryptedConfig);
+      const after = dto.config ?? before;
+      if (existing.modelsUpgradePending) {
+        // The start-up step could not read its config: a saved one gives it its model
+        if (after && (await createProviderModel(tx, updated, after, userId))) {
+          await tx.llmProvider.update({ where: { id }, data: { modelsUpgradePending: false } });
+        }
+      } else {
+        await followProviderEdit(
+          tx,
+          {
+            id,
+            type: existing.type,
+            before: { enabled: existing.enabled, config: before },
+            after: { enabled: updated.enabled, config: after },
+          },
+          userId,
+        );
+      }
+      return this.withSettledDefault(tx, updated);
+    });
 
     this.invalidateCache();
     this.logger.log(
@@ -200,13 +217,16 @@ export class LlmProviderService {
    * Delete an LLM provider.
    */
   async delete(id: string, userId: string) {
-    const existing = await this.prisma.llmProvider.findUnique({ where: { id } });
-
-    if (!existing) {
-      throw new NotFoundException(`LLM provider with ID ${id} not found`);
-    }
-
-    await this.prisma.llmProvider.delete({ where: { id } });
+    const existing = await this.prisma.$transaction(async (tx) => {
+      await lockProviders(tx);
+      const record = await tx.llmProvider.findUnique({ where: { id } });
+      if (!record) {
+        throw new NotFoundException(`LLM provider with ID ${id} not found`);
+      }
+      await tx.llmProvider.delete({ where: { id } });
+      await settleDefault(tx, environmentFacts(this.configService));
+      return record;
+    });
 
     this.invalidateCache();
     this.logger.log(
@@ -253,37 +273,44 @@ export class LlmProviderService {
   }
 
   /**
-   * Get the decrypted config for a provider type.
-   * Returns null if no enabled provider of that type exists (caller falls back to env vars).
-   * Resolves type aliases (e.g., 'azure' → 'azure_openai').
+   * The one place that turns a reference into a provider.
+   *
+   * - A type (or its alias, `azure` is `azure_openai`): the default provider
+   *   when it is of that type, else the oldest enabled one. Null when there is
+   *   none: the caller falls back to the environment variables.
+   * - An id: that provider. `ProviderNotAvailableException` when it is
+   *   disabled or missing, never another one.
    */
-  async getDecryptedConfig(type: string): Promise<any | null> {
-    const resolvedType = TYPE_ALIASES[type] ?? type;
-    const cacheKey = resolvedType;
+  async resolveProvider(ref: ProviderRef): Promise<ResolvedProvider | null> {
     const now = Date.now();
+    const byId = isProviderId(ref);
+    const key = byId ? ref.toLowerCase() : (TYPE_ALIASES[ref] ?? ref);
 
-    // Check cache
-    const cached = this.configCache.get(cacheKey);
-    if (cached && cached.expiry > now) {
-      return cached.config;
-    }
+    const known = byId ? { id: key, expiry: Infinity } : this.idByType.get(key);
+    const cached = known && known.expiry > now ? this.providerCache.get(known.id) : undefined;
+    if (cached && cached.expiry > now) return cached.provider;
 
-    const record = await this.prisma.llmProvider.findFirst({
-      where: { type: resolvedType, enabled: true },
-    });
-
+    const record = byId
+      ? await this.prisma.llmProvider.findFirst({ where: { id: key, enabled: true } })
+      : await this.prisma.llmProvider.findFirst({
+          where: { type: key, enabled: true },
+          orderBy: [{ isDefault: 'desc' }, { createdAt: 'asc' }, { id: 'asc' }],
+        });
     if (!record) {
+      if (byId) throw new ProviderNotAvailableException();
       return null;
     }
 
-    const config = this.decryptConfig(record.encryptedConfig);
+    const provider = { id: record.id, type: record.type, config: this.decryptConfig(record.encryptedConfig) };
+    const expiry = now + this.CACHE_TTL_MS;
+    this.providerCache.set(record.id, { provider, expiry });
+    if (!byId) this.idByType.set(key, { id: record.id, expiry });
+    return provider;
+  }
 
-    this.configCache.set(cacheKey, {
-      config,
-      expiry: now + this.CACHE_TTL_MS,
-    });
-
-    return config;
+  /** The decrypted config of the provider a reference names, as `resolveProvider`. */
+  async getDecryptedConfig(ref: ProviderRef): Promise<any | null> {
+    return (await this.resolveProvider(ref))?.config ?? null;
   }
 
   /**
@@ -363,11 +390,16 @@ export class LlmProviderService {
    * Decrypt an encrypted config string to a plain object.
    */
   private decryptConfig(encryptedConfig: string): Record<string, unknown> {
+    return this.readConfig(encryptedConfig) ?? {};
+  }
+
+  /** The config, or null when it cannot be read (another encryption key). */
+  readConfig(encryptedConfig: string): Record<string, unknown> | null {
     try {
       return JSON.parse(decrypt(encryptedConfig, this.encryptionKey));
     } catch (err) {
       this.logger.error('Failed to decrypt LLM provider config', err);
-      return {};
+      return null;
     }
   }
 
@@ -390,11 +422,18 @@ export class LlmProviderService {
     return masked;
   }
 
+  /** Settles the default after a write and returns the written row as it is then. */
+  private async withSettledDefault<T extends { id: string; isDefault: boolean }>(tx: Prisma.TransactionClient, record: T): Promise<T> {
+    const defaultId = await settleDefault(tx, environmentFacts(this.configService));
+    return defaultId ? { ...record, isDefault: record.id === defaultId } : record;
+  }
+
   /**
-   * Invalidate both in-memory caches.
+   * Invalidate the in-memory caches.
    */
-  private invalidateCache(): void {
-    this.configCache.clear();
+  invalidateCache(): void {
+    this.providerCache.clear();
+    this.idByType.clear();
     this.providerListCache = null;
   }
 

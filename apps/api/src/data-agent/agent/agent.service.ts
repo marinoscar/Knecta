@@ -5,6 +5,7 @@ import { LiveAnswersService } from '../live-answers.service';
 import { ActivityProgress } from './utils/activity-progress';
 import { withAiUsageDefault } from '../../ai-usage/ai-usage-context';
 import { PrismaService } from '../../prisma/prisma.service';
+import type { ProviderRef } from '../../llm/provider-ref';
 import { LlmService, LlmModelConfig } from '../../llm/llm.service';
 import { NeoOntologyService } from '../../ontologies/neo-ontology.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
@@ -225,6 +226,11 @@ export class DataAgentAgentService {
    */
   getDefaultProviderType(): Promise<string> {
     return this.llmService.getDefaultProvider();
+  }
+
+  /** The type of the provider a run names by its id (#1387), for the same settings. */
+  resolveProviderType(provider: ProviderRef): Promise<string> {
+    return this.llmService.resolveProviderType(provider);
   }
 
   /**

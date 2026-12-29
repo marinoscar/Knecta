@@ -57,7 +57,7 @@ export class LlmProvidersController {
   @ApiOperation({ summary: 'Create an LLM provider' })
   @ApiBareData(LlmProviderSchema, { status: 201, description: 'Provider created' })
   @ApiResponse({ status: 400, description: 'Invalid configuration' })
-  @ApiResponse({ status: 409, description: 'Provider type already exists' })
+  @ApiResponse({ status: 409, description: '`PROVIDER_NAME_TAKEN`: another provider has this name (upper and lower case are the same)' })
   async create(
     @Body() dto: CreateLlmProviderDto,
     @CurrentUser('id') userId: string,
@@ -84,6 +84,7 @@ export class LlmProvidersController {
   @ApiBareData(LlmProviderSchema, { description: 'Provider updated' })
   @ApiResponse({ status: 404, description: 'Provider not found' })
   @ApiResponse({ status: 400, description: 'Invalid configuration' })
+  @ApiResponse({ status: 409, description: '`PROVIDER_NAME_TAKEN`: another provider has this name (upper and lower case are the same)' })
   async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateLlmProviderDto,

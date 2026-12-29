@@ -464,7 +464,9 @@ export class BenchmarksApiService {
 
     const arms: EstimateArm[] = body.arms.map((arm, i) => {
       const resolved = this.resolveProvider(arm, providers, false);
-      const info = providers.find((p) => p.type === resolved || p.name === resolved);
+      const matching = providers.filter((p) => p.type === resolved || p.name === resolved);
+      // Of several providers of a type, the default one runs, else the oldest (`LlmProviderService.resolveProvider`)
+      const info = matching.find((p) => p.isDefault) ?? matching[0];
       const configured = isObject(agentConfigs.dataAgent) && isObject(agentConfigs.dataAgent[resolved]) ? agentConfigs.dataAgent[resolved] : null;
       const model = arm.model ?? (typeof configured?.model === 'string' && configured.model ? configured.model : null) ?? info?.model ?? null;
       return {
