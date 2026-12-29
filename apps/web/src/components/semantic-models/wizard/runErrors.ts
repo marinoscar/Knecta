@@ -1,6 +1,7 @@
 import { ApiError } from '../../../services/api';
 import { CONTEXT_FILE_READING, DRAFT_CHANGED, DRAFT_INCOMPLETE, DRAFT_NOT_FOUND, SEMANTIC_MODEL_NAME_TAKEN } from '../../../services/errorCodes';
 import type { WizardStepKey } from '../../../services/semanticModelDrafts';
+import { providerFaultText } from '../../../utils/providerFault';
 import { contextSizeMessage } from '../../../services/semanticModelSuggestions';
 
 /** Said wherever a draft turns out to be gone. */
@@ -17,12 +18,14 @@ export interface RunError {
 const TABLES = { step: 'tables', label: 'Change tables' } as const;
 const CONNECTIONS = { step: 'connections', label: 'Change connections' } as const;
 
-/** Words for a run that could not be created. */
-export function runErrorMessage(err: unknown, nameOf: (connectionId: string) => string): RunError {
+/** Words for a run that could not be created. `canOpenProviders`: `useCanOpenLlmProviders()`. */
+export function runErrorMessage(err: unknown, nameOf: (connectionId: string) => string, canOpenProviders = false): RunError {
   const tooLarge = contextSizeMessage(err);
   if (tooLarge) return { message: tooLarge, fix: { step: 'context', label: 'Change the context' } };
   if (err instanceof ApiError) {
     const details = (err.details ?? {}) as { connectionId?: string; reason?: string; limit?: string; max?: number; missing?: string[] };
+    const provider = providerFaultText(err.code, canOpenProviders);
+    if (provider) return { message: provider };
     if (err.code === DRAFT_NOT_FOUND) return { message: DRAFT_GONE };
     if (err.code === CONTEXT_FILE_READING) return { message: 'A file is still being read. Start again when it is done, or remove it.', fix: { step: 'context', label: 'See the files' } };
     if (err.code === DRAFT_CHANGED) return { message: 'This draft is being changed in another tab. Reload the page to see the changes, then start again.' };
