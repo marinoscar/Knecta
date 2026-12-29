@@ -6782,6 +6782,7 @@ Readiness check of the database and Neo4j.
 
 **Error Cases:**
 - 503 Service Unavailable - As for `GET /health`
+- 503 Service Unavailable - The process was told to stop and is finishing its answers (`SHUTDOWN_DRAIN_SECONDS` above 0, #1405): `message` `The server is stopping`, `details` `{ "shutdown": { "status": "down" } }`. `GET /health/live` stays 200 and requests are still served
 
 ---
 

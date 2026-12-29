@@ -1496,6 +1496,8 @@ The PostgreSQL user must be able to create databases and roles. It takes about 3
 
 A new long-running process gets a row in `processes.ts`: how it is started and read, the gate that holds it, and how it ends after a restart.
 
+`long-running.pg.drain.integration.spec.ts` (#1405) uses the same processes with a stop signal: with `SHUTDOWN_DRAIN_SECONDS` an answer (Standard, Deep research, MCP `ask_question`) is finished before the process exits, one over the limit ends `interrupted`, background jobs are given back at the signal, without the variable the process exits within 3 s, the answer of a killed process is interrupted within 30 s, and a process whose event loop is blocked for 12 s loses none. The command above runs both files (about 3 more minutes).
+
 ### In the browser: a dropped network and a reload (#832, epic #812)
 
 A real browser drives the web app against a throwaway stack and, in the middle of a background process, loses the network or reloads the page. Five processes: semantic model generation, a data import, an ontology build, an Ontology Doctor check-up and a Deep research answer.
