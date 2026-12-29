@@ -437,20 +437,20 @@ describe('DatasetQueryTestService (#669)', () => {
   });
 
   describe('rate limit', () => {
-    it('answers 429 RATE_LIMITED over 20 tests per user and minute', () => {
+    it('answers 429 RATE_LIMITED over 20 tests per user and minute', async () => {
       const { service } = harness();
-      for (let i = 0; i < DATASET_QUERY_TEST_RATE_LIMIT; i += 1) service.checkRateLimit(USER);
+      for (let i = 0; i < DATASET_QUERY_TEST_RATE_LIMIT; i += 1) await service.checkRateLimit(USER);
 
       let error: any;
       try {
-        service.checkRateLimit(USER);
+        await service.checkRateLimit(USER);
       } catch (e) {
         error = e;
       }
       expect(DATASET_QUERY_TEST_RATE_LIMIT).toBe(20);
       expect(error.getStatus()).toBe(429);
       expect(error.getResponse()).toMatchObject({ code: 'RATE_LIMITED', details: { retryAfterSeconds: expect.any(Number) } });
-      expect(() => service.checkRateLimit('someone-else')).not.toThrow();
+      await expect(service.checkRateLimit('someone-else')).resolves.toBeUndefined();
     });
   });
 });

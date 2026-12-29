@@ -63,7 +63,7 @@ export class DatasetQueryDraftController {
   @ApiResponse({ status: 503, description: 'CATALOG_UNAVAILABLE: the catalog of the source cannot be read (details.reason)' })
   async draft(@Param('id', ParseUUIDPipe) id: string, @Body() body: DatasetQueryDraftDto, @CurrentUser() user: RequestUser) {
     assertMayNameConnection(user, namesConnection(body));
-    this.service.checkRateLimit(user.id);
+    await this.service.checkRateLimit(user.id);
     return this.service.draft(id, body, user.id);
   }
 }

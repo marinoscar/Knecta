@@ -101,7 +101,7 @@ export class SemanticModelDomainsController {
     @Body() body?: unknown,
   ) {
     const input = validate(body ?? {}, suggestDomainsSchema);
-    this.service.checkSuggestRateLimit(userId);
+    await this.service.checkSuggestRateLimit(userId);
     return this.service.suggest(id, input, userId);
   }
 }

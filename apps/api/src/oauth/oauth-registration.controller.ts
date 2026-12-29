@@ -4,7 +4,7 @@ import { FastifyReply, FastifyRequest } from 'fastify';
 import { REGISTRATION_BODY } from './oauth-openapi';
 import { OAuthService } from './oauth.service';
 import { OAuthRegistrationService, RegistrationError } from './oauth-registration.service';
-import { InMemoryRateLimiter, clientIpOf } from './rate-limiter';
+import { RateLimiter, clientIpOf } from './rate-limiter';
 import { ApiTag } from '../openapi/api-tags';
 import { ApiRawJson } from '../openapi/response-schema';
 import { RegisteredClientSchema } from './oauth.responses';
@@ -20,8 +20,8 @@ export const REGISTRATION_RATE_WINDOW_MS = 60 * 60 * 1000;
 @Controller('oauth')
 export class OAuthRegistrationController {
   private readonly logger = new Logger(OAuthRegistrationController.name);
-  /** 20 registrations per IP per hour (in memory, per process). */
-  readonly limiter = new InMemoryRateLimiter(REGISTRATION_RATE_LIMIT, REGISTRATION_RATE_WINDOW_MS);
+  /** 20 registrations per IP per hour, counted over all API processes. */
+  readonly limiter = new RateLimiter('oauth.registration', REGISTRATION_RATE_LIMIT, REGISTRATION_RATE_WINDOW_MS);
 
   constructor(
     private readonly oauthService: OAuthService,
@@ -51,7 +51,7 @@ export class OAuthRegistrationController {
       return res.status(404).send({ error: 'not_found', error_description: 'Dynamic registration is off' });
     }
 
-    const limit = this.limiter.hit(clientIpOf(req as any));
+    const limit = await this.limiter.hit(clientIpOf(req as any));
     if (!limit.allowed) {
       res.header('Retry-After', String(limit.retryAfterSeconds));
       return res
