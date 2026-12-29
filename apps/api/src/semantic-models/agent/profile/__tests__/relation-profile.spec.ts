@@ -69,3 +69,12 @@ describe('unique keys of a query dataset (#775)', () => {
     expect(statements).toHaveLength(1);
   });
 });
+
+describe('the sample of a query dataset (#1345)', () => {
+  it('is always the first rows of the query, whatever the setting says', async () => {
+    const { discovery, statements } = sessionWith([]);
+    const p = await profile(discovery, 101);
+    expect(statements.join(' ')).not.toMatch(/SAMPLE|reservoir/);
+    expect(p.sampleKind).toBe('first_rows');
+  });
+});
