@@ -126,6 +126,8 @@ export interface HistoryVersion {
   restoredFromVersion: number | null;
   /** The semantic model a `data_connected` version gave the ontology; the name is the one it had then. */
   semanticModel: { id: string; name: string } | null;
+  /** The domains an `imported` version renamed: the first 3, and how many in all. Absent from an older API. */
+  renamedDomains?: { total: number; domains: { from: string; to: string }[] } | null;
   current: boolean;
   pin: HistoryPin | null;
   marks: HistoryMark[];

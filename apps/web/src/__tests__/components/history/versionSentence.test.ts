@@ -86,6 +86,24 @@ describe('versionSentence', () => {
     expect(versionSentence(historyVersion({ action: 'imported', fileName: null, ...nothing }), 'model')).toEqual(['Imported a document']);
   });
 
+  it('names the domains an import renamed, old name first, and counts the others', () => {
+    const sales = { from: 'Sales', to: 'Selling' };
+    const stock = { from: 'Stock', to: 'Inventory' };
+    const people = { from: 'People', to: 'Staff' };
+    const changed = { action: 'imported' as const, fileName: 'safety.xlsx', labels: [], counts: { concept: counts({ changed: 5 }) }, elementCount: 5 };
+    const renamed = (renamedDomains: HistoryVersion['renamedDomains'], over: Partial<HistoryVersion> = changed) => say({ ...over, renamedDomains }, 'business');
+    expect(renamed({ total: 1, domains: [sales] })).toBe('Imported safety.xlsx: 5 elements changed. Renamed the domain Sales to Selling');
+    expect(renamed({ total: 2, domains: [sales, stock] })).toBe('Imported safety.xlsx: 5 elements changed. Renamed the domains Sales to Selling and Stock to Inventory');
+    expect(renamed({ total: 1204, domains: [sales, stock, people] })).toBe(
+      'Imported safety.xlsx: 5 elements changed. Renamed the domains Sales to Selling, Stock to Inventory, People to Staff and 1,201 more',
+    );
+    expect(versionSentence(historyVersion({ ...nothing, action: 'imported', renamedDomains: { total: 1, domains: [sales] } }), 'business')).toEqual([
+      'Imported a document', '. Renamed the domain ', { name: 'Sales' }, ' to ', { name: 'Selling' },
+    ]);
+    // None renamed, and an API that does not say
+    for (const none of [null, undefined, { total: 0, domains: [] }]) expect(renamed(none)).toBe('Imported safety.xlsx: 5 elements changed');
+  });
+
   it('leads with the renamed element, whatever else the rename changed', () => {
     expect(say(one('field', 'orders.total_amount', 'changed', ['name']))).toBe('Renamed a field to orders.total_amount');
     expect(
