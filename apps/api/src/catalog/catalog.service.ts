@@ -683,8 +683,9 @@ function levelOf<T>(entries: T[], nameOf: (entry: T) => string, { q, page = 1, p
 
 /** Why a catalog statement failed; its text is not kept. */
 function failureReason(error: unknown): CatalogPartialReason {
-  if (isWarehouseTimeout(error)) return 'timeout';
+  // Before the timeout: a warehouse that does not run is often found out by a connection that times out
   if (error instanceof NoWarehouseError) return 'no_warehouse';
+  if (isWarehouseTimeout(error)) return 'timeout';
   if (error instanceof UnityCatalogRequiredError) return 'unity_catalog_required';
   return classifyWarehouseError(error).class === 'permission' ? 'permission_denied' : 'discovery_failed';
 }
