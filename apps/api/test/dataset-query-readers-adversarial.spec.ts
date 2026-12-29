@@ -7,6 +7,7 @@
  * so what is asserted is the exact text handed to the driver.
  */
 import { randomBytes } from 'crypto';
+import { SourceChoiceService } from '../src/semantic-models/sources/source-choice';
 import { Logger } from '@nestjs/common';
 import { validateReadOnly } from '../src/connections/drivers/read-only-sql';
 import { DiscoveryService } from '../src/discovery/discovery.service';
@@ -151,7 +152,7 @@ async function setup(sql: string) {
   const settings: any = { getSettings: async () => ({ semanticModel: { queryDatasets: {} }, dataAgent: {} }) };
   const events: any = { emit: jest.fn() };
   const sources: any = { sourcesOf: async () => [{ ...SHOP, connectionName: 'Shop' }] };
-  const queryChecks = new DatasetQueryCheckService(new DatasetQueryTestService(prisma, discovery, sources, settings));
+  const queryChecks = new DatasetQueryCheckService(new DatasetQueryTestService(prisma, discovery, sources, settings, new SourceChoiceService(prisma as any, {} as never)));
   const columns = new DatasetColumnsService(prisma, discovery, queryChecks);
   const relationships = new RelationshipRecheckService(prisma, discovery, settings, events);
   const metrics = new MetricRecheckService(prisma, discovery, settings, events);

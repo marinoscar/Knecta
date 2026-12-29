@@ -3,6 +3,7 @@ import { classifyWarehouseError } from '../../connections/drivers/warehouse-erro
 import type { DatasetQueryTestBody } from '../dto/dataset-query-test.dto';
 import { datasetRelationSql } from '../sources/dataset-query';
 import { statedSourceKeys } from '../sources/dataset-source';
+import type { ChosenSource } from '../sources/source-choice';
 import {
   QUERY_REASON,
   checkOfInspection,
@@ -28,6 +29,8 @@ export interface QueryRules {
   problems: DatasetQueryTestProblem[];
   /** The source the query reads. */
   sourceKeys: string[];
+  /** #1325: why the tables cannot be told although no rule is broken (`database_unknown`), or null. */
+  open: string | null;
 }
 
 /** The columns of a query's result, or why they cannot be told. */
@@ -59,6 +62,9 @@ export type QueryFieldChanges =
  * is `inconclusive`, never a pass. Nothing is stored and nothing is audited
  * here. Logs hold ids, codes and counts: never the query or a value.
  *
+ * `scope` (#1325) is the source a request chose, with the sources the model
+ * would then have: code resolves it, and no body carries one.
+ *
  * Only a person's authoring request reaches this service: no MCP tool and no
  * Data Agent code (`test/architecture/semantic-model-authoring.spec.ts`).
  */
@@ -79,19 +85,20 @@ export class DatasetQueryCheckService {
   }
 
   /** The test of #669, run on the server for a create: its result is never taken from the client. */
-  test(modelId: string, body: DatasetQueryTestBody, userId: string): Promise<DatasetQueryTestResponse> {
-    return this.tester.test(modelId, body, userId);
+  test(modelId: string, body: DatasetQueryTestBody, userId: string, scope?: ChosenSource | null): Promise<DatasetQueryTestResponse> {
+    return this.tester.test(modelId, body, userId, scope);
   }
 
   /** The read-only rules alone: no connection is opened. 403 `QUERY_DATASETS_DISABLED` when switched off. */
-  async rules(modelId: string, dataset: Obj): Promise<QueryRules> {
-    const inspection = await this.tester.inspect(modelId, this.bodyOf(dataset), { rulesOnly: true });
+  async rules(modelId: string, dataset: Obj, scope?: ChosenSource | null): Promise<QueryRules> {
+    const inspection = await this.tester.inspect(modelId, this.bodyOf(dataset), { rulesOnly: true, scope });
     const refused = checkOfInspection({ ...inspection, status: 'passed' });
     return {
       ok: refused === null,
       code: refused?.reasonCode ?? null,
       problems: inspection.problems,
       sourceKeys: inspection.sourceKeys,
+      open: inspection.checks.find((c) => c.outcome === 'inconclusive')?.code ?? null,
     };
   }
 
@@ -116,9 +123,10 @@ export class DatasetQueryCheckService {
   }
 
   /** The whole check of a query dataset (section 8.4). */
-  async check(modelId: string, dataset: Obj): Promise<QueryDatasetCheck> {
+  async check(modelId: string, dataset: Obj, scope?: ChosenSource | null): Promise<QueryDatasetCheck> {
     let inSession: QueryDatasetCheck | null = null;
     const inspection: DatasetQueryInspection = await this.tester.inspect(modelId, this.bodyOf(dataset), {
+      scope,
       withSession: async (run, columns, context) => {
         inSession = await this.fieldsAndKey(dataset, columns, run, context);
       },

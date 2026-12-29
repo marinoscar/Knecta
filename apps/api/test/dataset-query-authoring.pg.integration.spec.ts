@@ -153,7 +153,7 @@ describeIfDb('A dataset from a query: create, check, replace (PostgreSQL integra
     const discovery = new DiscoveryService(prisma);
     const sources = { sourcesOf: async () => [{ key: 'shop', connectionId: connection.id, connectionName: 'it', dbType: 'postgresql', databaseName: database! }] };
     const settings: any = { getSettings: async () => ({ semanticModel: { queryDatasets: {} }, dataAgent: {} }) };
-    const tester = new DatasetQueryTestService(prisma, discovery, sources as any, settings);
+    const tester = new DatasetQueryTestService(prisma, discovery, sources as any, settings, new SourceChoiceService(prisma as any, {} as never));
     const queryChecks = new DatasetQueryCheckService(tester);
     const events: any = { emit: jest.fn() };
   // The sources of the model are those of the stub above; no request here names another connection

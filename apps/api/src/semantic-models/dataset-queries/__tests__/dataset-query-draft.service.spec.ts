@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { SourceChoiceService } from '../../sources/source-choice';
 import { createFakePrisma } from '../../elements/__tests__/fake-prisma';
 import { analyzeDatasetQuery } from '../../sources/dataset-query';
 import { setDatasetQuery } from '../../sources/dataset-source';
@@ -144,7 +145,7 @@ describe('DatasetQueryDraftService (QDS.5)', () => {
     };
     agentService = { resolveAgentConfig: jest.fn(async () => ({ provider: 'openai', agentConfig: { temperature: 0.2 } })) };
     const systemSettings: any = { getSettings: jest.fn(async () => settings) };
-    service = new DatasetQueryDraftService(store, llmService, agentService, systemSettings, discovery, sources);
+    service = new DatasetQueryDraftService(store, llmService, agentService, systemSettings, discovery, sources, new SourceChoiceService(store, { assertNewSources: async () => undefined } as never));
     answers(answer(GOOD_SQL));
   });
 
@@ -575,6 +576,49 @@ describe('DatasetQueryDraftService (QDS.5)', () => {
       expect(err.getResponse()).toMatchObject({ code: 'RATE_LIMITED', details: { retryAfterSeconds: expect.any(Number) } });
       // Another user is not affected
       expect(() => service.checkRateLimit('u-2')).not.toThrow();
+    });
+  });
+
+  describe('one source by datasetSource (#1325)', () => {
+    const NEW = { connectionId: '00000000-0000-4000-8000-0000000000c9', database: 'crm' };
+    beforeEach(() => {
+      store.dataConnection = { findMany: async () => [{ id: NEW.connectionId, name: 'CRM', dbType: 'postgresql' }] };
+    });
+
+    it('reads the catalog of a connection the model does not have, and stores no source', async () => {
+      const before = JSON.stringify(store.semanticModel.rows);
+      const res = await draft({ datasetSource: NEW });
+      expect(res.sql).toBe(GOOD_SQL);
+      expect(res.reads.every((r) => r.database === 'crm' && r.sourceKey !== SOURCE.key)).toBe(true);
+      for (const name of ['listSchemas', 'listTables', 'listColumns']) {
+        for (const call of discovery[name].mock.calls) expect(call.slice(0, 2)).toEqual([NEW.connectionId, 'crm']);
+      }
+      expect(JSON.stringify(store.semanticModel.rows)).toBe(before);
+    });
+
+    it('works on a model with no source yet, and with the key of a source among several', async () => {
+      sources.sourcesOf.mockResolvedValue([]);
+      expect((await draft({ datasetSource: NEW })).sql).toBe(GOOD_SQL);
+      expect(await rejection(draft())).toMatchObject({ status: 409, code: 'MODEL_SOURCE_MISSING' });
+      sources.sourcesOf.mockResolvedValue([SOURCE, OTHER_SOURCE]);
+      expect((await draft({ datasetSource: { sourceKey: 'crm' } })).reads[0].sourceKey).toBe('crm');
+      expect(await rejection(draft({ datasetSource: { sourceKey: 'nope' } }))).toMatchObject({ status: 400, code: 'UNKNOWN_SOURCE' });
+    });
+
+    it('a source for the whole connection: lists and wants the database asked for, and refuses a draft that names none or another', async () => {
+      const whole = { ...SOURCE, connectionId: NEW.connectionId, databaseName: null };
+      sources.sourcesOf.mockResolvedValue([whole]);
+      const sql = 'SELECT c.id FROM crm.public.customers c';
+      answers(answer('SELECT c.id FROM public.customers c'), answer(sql));
+      const res = await draft({ datasetSource: NEW });
+      expect(res).toMatchObject({ sql, reads: [{ sourceKey: SOURCE.key, database: 'crm' }], problems: [] });
+      expect(fake.prompts).toHaveLength(2);
+      expect(fake.prompts[0]).toContain('crm.public.customers');
+      expect(fake.prompts[0]).toContain('A table name without its database is refused');
+      expect(discovery.listTables.mock.calls[0].slice(0, 2)).toEqual([NEW.connectionId, 'crm']);
+
+      answers(answer('SELECT c.id FROM shop.public.customers c'));
+      expect(await draft({ datasetSource: NEW })).toMatchObject({ sql: null, problems: [{ code: 'unknown_table', table: 'shop.public.customers', suggestion: 'crm.public.customers' }] });
     });
   });
 });

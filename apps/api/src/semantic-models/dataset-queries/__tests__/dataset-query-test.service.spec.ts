@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { SourceChoiceService } from '../../sources/source-choice';
 import { DATASET_QUERY_TEST_RATE_LIMIT, DatasetQueryTestService } from '../dataset-query-test.service';
 
 const MODEL = '7b0e9a34-3f5f-4f7e-9d4e-3a2f7d0c1a11';
@@ -62,7 +63,7 @@ function harness(options: Options = {}) {
   const settings = {
     getSettings: jest.fn(async () => ({ semanticModel: { queryDatasets: options.queryDatasets ?? {} }, dataAgent: {} })),
   };
-  const service = new DatasetQueryTestService(prisma as any, discovery as any, sources as any, settings as any);
+  const service = new DatasetQueryTestService(prisma as any, discovery as any, sources as any, settings as any, new SourceChoiceService(prisma as any, {} as never));
   const driverCalls = () =>
     discovery.listTableAccess.mock.calls.length +
     discovery.listTables.mock.calls.length +

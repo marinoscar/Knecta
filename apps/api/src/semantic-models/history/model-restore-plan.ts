@@ -8,8 +8,9 @@ import { Prisma } from '@prisma/client';
 import type { ChangeItemData, ElementRowSide, ElementSide, HistoryItem, HistoryState, StateDiff } from '../../change-history/change-types';
 import { lineageKey } from '../../change-history/lineage';
 import { fieldsOrder, metricsOrder } from '../../change-history/model-state';
-import { ELEMENT_KINDS, stableJson, type ElementKind, type ElementProposal } from '../elements/element-document';
-import { sameSourceText, setSourceKey, sourceOfDataset, statedSourceKey, statedSourceKeys, type SourceRef } from '../sources/dataset-source';
+import { ELEMENT_KINDS, stableJson, type ElementKind } from '../elements/element-document';
+import { isQueryDataset, sameSourceText, setSourceKey, sourceOfDataset, statedSourceKey, statedSourceKeys, type SourceRef } from '../sources/dataset-source';
+import { datasetOf, onlySourceThen, withDataset, withQuerySource } from './source-then';
 
 type Obj = Record<string, any>;
 type RowData = Prisma.SemanticModelElementUncheckedUpdateManyInput;
@@ -59,25 +60,28 @@ const withPerson = (row: ElementRowSide | null, people: ReadonlySet<string>): El
  * A model with one source names it nowhere. When it got a second one, each
  * dataset took the key of the one it had (`withSourceKeys`), so an older
  * dataset gets its key here: the one that the same dataset has now, else that
- * of the first source, when nothing else tells which it is.
+ * of the first source, when nothing else tells which it is. A dataset from a
+ * query gets it as `source_keys` (#1325).
  */
 function sourceKeysOf(target: HistoryState, current: HistoryState, sources: readonly SourceRef[], lineageOf: (lineageId: string) => string) {
-  const datasetOf = (side: ElementSide | undefined): Obj | null => side?.fragment ?? (side?.row?.proposal as Partial<ElementProposal> | null | undefined)?.fragment ?? null;
-  const datasets = [...target.items.values()].flatMap((i) => (i.kind === 'dataset' ? (datasetOf(i.side) ?? []) : []));
   const several = sources.length > 1;
-  const oneSource = datasets.every((d) => statedSourceKey(d) === null && statedSourceKeys(d).length === 0);
+  const only = onlySourceThen(target, sources);
 
   return (lineageId: string, item: HistoryItem, side: ElementSide): ElementSide => {
     const dataset = item.kind === 'dataset' && several ? datasetOf(side) : null;
     if (!dataset || statedSourceKey(dataset) !== null) return side;
+    const ofQuery = isQueryDataset(dataset, sources);
     const now = datasetOf(current.items.get(lineageOf(lineageId))?.side);
+    if (ofQuery) {
+      // The source of then first: the dataset may since have been made again, with the same query, on another connection
+      return withQuerySource(side, sources, only ?? (now?.source === dataset.source && statedSourceKeys(now).length === 1 ? statedSourceKeys(now)[0] : null));
+    }
     const own = now && sameSourceText(now.source, dataset.source) ? statedSourceKey(now) : null;
-    const key = own ?? (oneSource && sourceOfDataset(dataset, sources) === null ? sources[0].key : null);
+    const key = own ?? (sourceOfDataset(dataset, sources) === null ? only : null);
     if (key === null) return side;
     const copy = structuredClone(dataset);
     setSourceKey(copy, key);
-    if (side.fragment) return { ...side, fragment: copy };
-    return { ...side, row: { ...side.row!, proposal: { ...(side.row!.proposal as Obj), fragment: copy } } };
+    return withDataset(side, copy);
   };
 }
 

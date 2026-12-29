@@ -12,7 +12,19 @@ import { definitionOf } from '../elements/element-document';
 import { warehouseEngineName } from '../agent/metrics/warehouse-engine';
 import { datasetQueryReads } from './dataset-query';
 import { CROSS_SOURCE_ENGINE_TYPE, datasetQueryDialect, isCrossSourceQueryDataset } from './dataset-relation';
-import { SourceRef, SourceScope, TableRef, datasetTable, parseDatasetSource, setSourceKey, sourceOfDataset, statedSourceKey } from './dataset-source';
+import {
+  SourceRef,
+  SourceScope,
+  TableRef,
+  datasetTable,
+  isQueryDataset,
+  parseDatasetSource,
+  setQuerySources,
+  setSourceKey,
+  sourceOfDataset,
+  statedSourceKey,
+  statedSourceKeys,
+} from './dataset-source';
 import { TableReference, sourcesOfSelection } from './run-selection';
 import { sourceKeyFor } from './source-key';
 import { SourcePair, readModelSources } from './source-rows';
@@ -244,17 +256,42 @@ export function promptConnectionOfDataset(dataset: unknown, sources: readonly Ru
 // ─── The document ────────────────────────────────────────────────────────────
 
 /**
+ * The key a dataset has to state before its model gets another source; null
+ * when it states it already, or when its source cannot be told. A dataset from
+ * a query states it as `source_keys` (#1325). In a model with one source every
+ * dataset is read there, whatever key it states: one that names no source of
+ * the model would else belong to none, or to a new source that gets that key.
+ */
+function keyToState(dataset: unknown, modelSources: readonly SourceRef[]): string | null {
+  if (typeof dataset !== 'object' || dataset === null) return null;
+  const isQuery = isQueryDataset(dataset, modelSources);
+  const key = statedSourceKey(dataset);
+  const stated = isQuery ? statedSourceKeys(dataset) : key === null ? [] : [key];
+  if (modelSources.length === 1) {
+    // A query over several sources names them all; which are missing is told where it is read
+    return stated.length > 1 || stated[0] === modelSources[0].key ? null : modelSources[0].key;
+  }
+  return stated.length > 0 ? null : (sourceOfDataset(dataset, modelSources)?.key ?? null);
+}
+
+function stateKey(dataset: object, key: string, modelSources: readonly SourceRef[]): void {
+  if (isQueryDataset(dataset, modelSources)) setQuerySources(dataset, [key]);
+  else setSourceKey(dataset, key);
+}
+
+/**
  * A model gets a second source: every dataset that does not name its own takes
  * the key of the one it has. `modelSources` are the sources before that.
  * Returns the same document when nothing is written. Pure.
  */
 export function withSourceKeys<T>(document: T, modelSources: readonly SourceRef[]): T {
-  const missing = (d: unknown) =>
-    typeof d === 'object' && d !== null && statedSourceKey(d) === null && sourceOfDataset(d, modelSources) !== null;
   const datasets = definitionOf(document)?.datasets;
-  if (!Array.isArray(datasets) || !datasets.some(missing)) return document;
+  if (!Array.isArray(datasets) || !datasets.some((d) => keyToState(d, modelSources) !== null)) return document;
   const copy = JSON.parse(JSON.stringify(document)) as T;
-  for (const d of definitionOf(copy)!.datasets) if (missing(d)) setSourceKey(d, sourceOfDataset(d, modelSources)!.key);
+  for (const d of definitionOf(copy)!.datasets) {
+    const key = keyToState(d, modelSources);
+    if (key !== null) stateKey(d, key, modelSources);
+  }
   return copy;
 }
 
@@ -270,10 +307,9 @@ export async function keyRejectedDatasets(
   const rows = await db.semanticModelElement.findMany({ where: { semanticModelId, kind: 'dataset' }, select: { id: true, proposal: true } });
   for (const { id, proposal } of rows) {
     const fragment = (proposal as { fragment?: unknown } | null)?.fragment;
-    if (typeof fragment !== 'object' || fragment === null || statedSourceKey(fragment) !== null) continue;
-    const source = sourceOfDataset(fragment, modelSources);
-    if (!source) continue;
-    setSourceKey(fragment, source.key);
+    const key = keyToState(fragment, modelSources);
+    if (key === null) continue;
+    stateKey(fragment as object, key, modelSources);
     await db.semanticModelElement.update({ where: { id }, data: { proposal: proposal as Prisma.InputJsonValue } });
   }
 }

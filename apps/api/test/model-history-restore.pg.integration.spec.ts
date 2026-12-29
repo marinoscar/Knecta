@@ -17,6 +17,7 @@ import { ApiClient, bootRealApp, openClient, pgSettings, seedDatabase, useEnviro
 import { validateAndFixModel } from '../src/semantic-models/agent/validation/structural-validator';
 import { checkOssieDocument } from '../src/semantic-models/agent/osi/ossie-document';
 import { setKnectaValues } from '../src/semantic-models/agent/osi/knecta-extensions';
+import { statedSourceKeys } from '../src/semantic-models/sources/dataset-source';
 import { hashSemanticModel, isOutOfDate } from '../src/semantic-models/utils/semantic-model-hash';
 import { SEMANTIC_MODEL_CHANGED_EVENT } from '../src/semantic-models/semantic-model-events';
 import { stableJson } from '../src/semantic-models/elements/element-document';
@@ -631,6 +632,30 @@ describeIfDb('Restoring one element of a semantic model (PostgreSQL integration,
     await restore(id, wider, element);
     await send(id, 'post', 'elements', { kind: 'field', dataset: 'big_orders', fragment: field('net_amount', 'integer') });
     await refused(id, from, element, 'RESTORE_COLUMN_MISSING', 409, { missing: ['net_amount'] });
+  });
+
+  it('a dataset from a query that never named its source comes back on the one the model had then (#1325)', async () => {
+    const document = salesModel();
+    const sql = 'SELECT order_id, amount FROM ventas.orders WHERE amount > 10';
+    document.semantic_model[0].datasets.push({ name: 'big_orders', source: sql, primary_key: ['order_id'], fields: [field('order_id', 'integer'), field('amount', 'integer')] });
+    const id = await newModel(document);
+    const element = await lineage(id, START, 'dataset', 'big_orders');
+    await removeElement(id, 'dataset', 'big_orders');
+    const own = await db.dataConnection.findUniqueOrThrow({ where: { id: connectionId } });
+    const { id: _id, createdAt: _c, updatedAt: _u, ...copy } = own;
+    const second = await db.dataConnection.create({ data: { ...copy, name: `ch1325-${randomUUID()}` } as any });
+    try {
+      await send(id, 'post', 'elements/from-query', { name: 'second_orders', sql, primaryKey: ['order_id'], datasetSource: { connectionId: second.id, database } });
+      const { seen } = await restore(id, START, element);
+      expect(seen.impact.check).toMatchObject({ type: 'dataset_query', status: 'passed' });
+      const keys = Object.fromEntries((await def(id)).datasets.map((d: any) => [d.name, statedSourceKeys(d)]));
+      expect(keys.big_orders).toEqual(['shop']);
+      expect(keys.second_orders).toHaveLength(1);
+      expect(keys.second_orders).not.toEqual(['shop']);
+    } finally {
+      await db.semanticModel.delete({ where: { id } });
+      await db.dataConnection.delete({ where: { id: second.id } });
+    }
   });
 
   it('a version that cannot be read back is not restored', async () => {

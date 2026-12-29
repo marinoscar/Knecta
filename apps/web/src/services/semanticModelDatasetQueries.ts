@@ -9,6 +9,7 @@
  */
 import { api, ApiError } from './api';
 import { isTooManyRequests } from './errorCodes';
+import type { SourceChoice } from '../types';
 import type { CreateElementResult, Fragment } from './semanticModelAuthoring';
 import { contextSizeMessage, retryAfterSeconds } from './semanticModelSuggestions';
 
@@ -101,13 +102,19 @@ export interface QueryDraftTurn {
   text: string;
 }
 
-export interface QueryDraftBody {
+/** Where a query runs. One of the two, or neither for the only source of a model; both together are refused (400). */
+export interface QuerySourceBody {
+  /** The sources of the model the query reads; needed when the model has several. Two or more: DuckDB SQL (#676). */
+  sourceKeys?: string[];
+  /** #1324: one source, also a connection the model does not read yet (needs `connections:read`). Only `from-query` adds it to the model. */
+  datasetSource?: SourceChoice;
+}
+
+export interface QueryDraftBody extends QuerySourceBody {
   request: string;
   /** The text in the editor, when it holds a query to change. */
   currentSql?: string;
   history?: QueryDraftTurn[];
-  /** The sources of the model the query reads; needed when the model has several. Two or more: DuckDB SQL (#676). */
-  sourceKeys?: string[];
 }
 
 export interface QueryDraftResult {
@@ -125,27 +132,26 @@ export interface QueryDraftResult {
 const base = (modelId: string) => `/semantic-models/${modelId}`;
 
 /**
- * Run a query read-only. `sourceKeys` names the sources of the model the
+ * Run a query read-only, where `at` says. `sourceKeys` names the sources of the model the
  * query reads: needed when the model has several (422 `SOURCE_REQUIRED`
  * without it), left out with one. With two or more keys (#676) the query is
  * DuckDB SQL over `<source>.<schema>.<table>` and the answer has `inputs` and
- * `joinMs`.
+ * `joinMs`. `datasetSource` names a connection the model does not read yet;
+ * a test never adds it.
  */
-export function testDatasetQuery(modelId: string, sql: string, sourceKeys?: string[]): Promise<QueryTestResult> {
-  return api.post<QueryTestResult>(`${base(modelId)}/dataset-queries/test`, { sql, ...(sourceKeys?.length ? { sourceKeys } : {}) });
+export function testDatasetQuery(modelId: string, sql: string, at: QuerySourceBody = {}): Promise<QueryTestResult> {
+  return api.post<QueryTestResult>(`${base(modelId)}/dataset-queries/test`, { sql, ...at });
 }
 
 export function draftDatasetQuery(modelId: string, body: QueryDraftBody): Promise<QueryDraftResult> {
   return api.post<QueryDraftResult>(`${base(modelId)}/dataset-queries/draft`, body);
 }
 
-export interface QueryDatasetBody {
+export interface QueryDatasetBody extends QuerySourceBody {
   sql: string;
   name: string;
   /** Result columns of the query. A query declares no key, so one is required. */
   primaryKey: string[];
-  /** The sources of the model the query reads; needed when the model has several. */
-  sourceKeys?: string[];
 }
 
 /** What the check of the new dataset found; the dataset is stored whatever it is. */
@@ -167,8 +173,8 @@ export interface CreateQueryDatasetResult extends CreateElementResult {
  * Store a new dataset whose `source` is a query: `POST elements/from-query`
  * (#670). The API runs the test itself (a result the web holds is never
  * taken), stores one field per result column, then checks the dataset and
- * its key. The one place that knows the route. `sourceKeys` holds the
- * sources the query reads in a model with several (two or more: #676).
+ * its key. The one place that knows the route. A connection in
+ * `datasetSource` that the model lacks joins it in the same write.
  */
 export function createQueryDataset(modelId: string, body: QueryDatasetBody, modelVersion: number): Promise<CreateQueryDatasetResult> {
   return api.post<CreateQueryDatasetResult>(`${base(modelId)}/elements/from-query`, body, { headers: { 'If-Match': `"${modelVersion}"` } });
@@ -188,7 +194,35 @@ function tooMany(err: ApiError, what: string): string {
   return s ? `Too many ${what}. Try again in ${s} ${s === 1 ? 'second' : 'seconds'}.` : `Too many ${what}. Try again in a minute.`;
 }
 
-function sharedMessage(err: ApiError): string | null {
+/**
+ * #1324: words for a connection the person chose that is not (yet) one of the
+ * model; null for an error that is not about it.
+ */
+export function chosenConnectionMessage(err: unknown): string | null {
+  if (!(err instanceof ApiError)) return null;
+  switch (err.code) {
+    case 'QUERY_DATASETS_DISABLED':
+    case 'QUERY_DRAFT_DISABLED':
+      return null;
+    case 'SOURCE_NOT_DISCOVERABLE':
+      return (err.details as { reason?: string } | undefined)?.reason === 'not_tested'
+        ? 'The connection you chose has not passed a test, so its tables cannot be read. Test it on the Connections page, then try again.'
+        : 'Knecta cannot list the tables of the connection you chose, so a query on it cannot be checked. Choose another connection.';
+    case 'SOURCE_REQUIRED':
+    case 'SOURCE_NOT_FOUND':
+    case 'MODEL_SOURCE_MISSING':
+      return 'The connection you chose was not found, so the query cannot be run. Choose another connection.';
+  }
+  if (err.status === 403) return 'You do not have the permission to read the connection you chose. Choose one the model already uses.';
+  if (err.status !== 404) return null;
+  return /connection/i.test(err.message)
+    ? 'The connection you chose was not found. It may have been deleted. Choose another connection.'
+    : 'The connection you chose or the semantic model was not found. One of them may have been deleted.';
+}
+
+function sharedMessage(err: ApiError, chosen: boolean): string | null {
+  const own = chosen ? chosenConnectionMessage(err) : null;
+  if (own) return own;
   switch (err.code) {
     case 'QUERY_DATASETS_DISABLED':
       return 'Datasets from a query are switched off. An administrator can switch them on under Administration, Semantic models.';
@@ -212,15 +246,19 @@ function sharedMessage(err: ApiError): string | null {
   }
 }
 
-/** Words for a test that got no answer. A query that fails or is refused is an answer, not an error. */
-export function queryTestErrorMessage(err: unknown): string {
+/**
+ * Words for a test that got no answer. A query that fails or is refused is an
+ * answer, not an error. `chosen`: the query is on a connection the person
+ * chose that the model does not have (#1324), here and below.
+ */
+export function queryTestErrorMessage(err: unknown, chosen = false): string {
   if (!(err instanceof ApiError)) return err instanceof Error && err.message ? err.message : 'The query could not be tested';
   if (err.status === 429) return tooMany(err, 'query tests');
-  return sharedMessage(err) ?? (err.message || 'The query could not be tested');
+  return sharedMessage(err, chosen) ?? (err.message || 'The query could not be tested');
 }
 
 /** Words for a draft request that got no answer. */
-export function queryDraftErrorMessage(err: unknown): string {
+export function queryDraftErrorMessage(err: unknown, chosen = false): string {
   if (!(err instanceof ApiError)) return err instanceof Error && err.message ? err.message : 'The AI could not be asked';
   const size = contextSizeMessage(err);
   if (size) return size;
@@ -230,7 +268,7 @@ export function queryDraftErrorMessage(err: unknown): string {
   if (err.code === 'DRAFT_INVALID_RESPONSE') return 'The AI answered in a form Knecta could not read. Ask again to retry.';
   if (err.code === 'CATALOG_UNAVAILABLE') return 'The tables of the connection could not be read, so the AI has nothing to write a query from. Try again.';
   if ((err.status === 502 && err.kind !== 'unavailable') || err.code === 'DRAFT_FAILED') return 'The AI could not be reached. Ask again to retry.';
-  return sharedMessage(err) ?? (err.message || 'The AI could not be asked');
+  return sharedMessage(err, chosen) ?? (err.message || 'The AI could not be asked');
 }
 
 /** A sentence for a reason the check of a query dataset gives, or null for a code that is not one of them. */
@@ -261,7 +299,7 @@ export function queryReasonSentence(code: string | null | undefined): string | n
  * Words for a create that was refused. Null for an error the editors already
  * have words for (a stale model version, a schema problem with pointers).
  */
-export function queryCreateErrorMessage(err: unknown): string | null {
+export function queryCreateErrorMessage(err: unknown, chosen = false): string | null {
   if (!(err instanceof ApiError)) return null;
   if (err.status === 429) return `${tooMany(err, 'query tests')} Nothing was saved.`;
   switch (err.code) {
@@ -286,6 +324,6 @@ export function queryCreateErrorMessage(err: unknown): string | null {
       return `The new query no longer returns the ${names.length === 1 ? 'column' : 'columns'} of ${names.length > 0 ? names.join(', ') : 'some stored fields'}. Nothing was saved. Remove ${names.length === 1 ? 'that field' : 'those fields'} from the dataset, or keep the columns in the query.`;
     }
     default:
-      return sharedMessage(err);
+      return sharedMessage(err, chosen);
   }
 }

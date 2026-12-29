@@ -96,6 +96,7 @@ describe('refusalOf', () => {
     [new NotFoundException(body('DATASET_NOT_FOUND')), 'RESTORE_PARENT_MISSING', { missing: [] }],
     [new ConflictException(body('QUERY_DROPS_FIELDS', { fields: ['amount'] })), 'RESTORE_COLUMN_MISSING', { missing: ['amount'] }],
     [new UnprocessableEntityException(body('SOURCE_REQUIRED')), 'RESTORE_SOURCE_MISSING', {}],
+    [new UnprocessableEntityException(body('SOURCE_NOT_FOUND', { sourceKey: 'gone' })), 'RESTORE_SOURCE_MISSING', { sourceKey: 'gone' }],
     [new UnprocessableEntityException(body('MODEL_INVALID', { problems: [1] })), 'RESTORE_INVALID', { problems: [1] }],
     [new UnprocessableEntityException(body('OSSIE_SCHEMA_INVALID')), 'RESTORE_INVALID', {}],
     [new ForbiddenException(body('QUERY_DATASETS_DISABLED')), 'QUERY_DATASETS_DISABLED', {}],
@@ -104,6 +105,13 @@ describe('refusalOf', () => {
     [new HistoryUnreadableError(3, 'hash_differs'), 'HISTORY_UNREADABLE', {}],
   ])('%o is %s', (error, code, details) => {
     expect(refusalOf(error)).toMatchObject({ code, details });
+  });
+
+  it('says that the source of an older query cannot be told, not that it is gone, when the model has several', () => {
+    const several = refusalOf(new UnprocessableEntityException(body('SOURCE_REQUIRED', { sourceKeys: ['shop', 'crm'] })))!;
+    expect(several).toMatchObject({ code: 'RESTORE_SOURCE_MISSING', details: { sourceKeys: ['shop', 'crm'] } });
+    expect(several.message).toContain('does not say which connection');
+    expect(refusalOf(new UnprocessableEntityException(body('SOURCE_REQUIRED', { sourceKeys: [] })))!.message).toContain('no longer reads');
   });
 
   it('leaves an error that says nothing about the element to the caller', () => {

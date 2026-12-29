@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Query connection: source step on a phone</title>
+<link rel="stylesheet" href="../../semantic-model-query-datasets/source/mocks.css">
+<link rel="stylesheet" href="theme.css">
+</head>
+<body>
+<div id="root"></div>
+<script src="../../semantic-model-query-datasets/source/shared.js"></script>
+<script src="../../semantic-model-query-datasets/source/query.js"></script>
+<script src="parts.js"></script>
+<script>
+// Static design mock with invented people and data. Not application code.
+const body = `<div class="pfull">
+  <div style="display:flex;justify-content:space-between;align-items:flex-start;padding:4px 8px 12px 16px;border-bottom:1px solid var(--line)">
+    <div style="min-width:0">${backLink}<div style="font-size:20px;font-weight:600;line-height:1.3">${sourceTitle}</div></div>
+    <span class="iconbtn" style="width:44px;height:44px">${ic('close')}</span></div>
+  <div class="body" style="gap:12px">${sourceOptions()}</div>
+  <div class="pfoot" style="flex-direction:row;justify-content:flex-end"><span class="btn ghost">Cancel</span><span class="btn p">Continue</span></div>
+</div>`;
+render(frame('04', 'Phone (390 px): the same step, full screen', body, 'phone', 'height:884px'));
+</script>
+</body>
+</html>

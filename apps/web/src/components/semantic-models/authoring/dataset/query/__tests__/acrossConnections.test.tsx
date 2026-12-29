@@ -98,9 +98,14 @@ const select = () => screen.queryByRole('combobox', { name: 'Connection the quer
 const chips = () => screen.queryByRole('list', { name: 'Connections the query reads' });
 const note = () => screen.queryByRole('note');
 
-async function toQueryStep(user: ReturnType<typeof setup>) {
+async function toQueryStep(user: ReturnType<typeof setup>, asked = true) {
   await user.click(await screen.findByRole('radio', { name: /From a query/ }));
   await user.click(button('Continue'));
+  if (asked) {
+    // #1324: with several connections the person says which one the query reads; the first is chosen
+    await screen.findByRole('dialog', { name: 'Which connection does the query read?' });
+    await user.click(button('Continue'));
+  }
   await screen.findByRole('heading', { name: 'New dataset from a query' });
 }
 
@@ -166,7 +171,7 @@ describe('"+ Connection": the connections a query reads', () => {
     const user = setup();
     const api = serve({ 'POST dataset-queries/test': () => ok(passed()) });
     open([SALES]);
-    await toQueryStep(user);
+    await toQueryStep(user, false);
     expect(button('Connection')).toBeDisabled();
     expect(select()).not.toBeInTheDocument();
     expect(chips()).not.toBeInTheDocument();
@@ -270,7 +275,7 @@ describe('"Insert a table" with several connections', () => {
     const user = setup();
     serve({ 'GET tables/available': tables });
     open([SALES]);
-    await toQueryStep(user);
+    await toQueryStep(user, false);
     await user.click(button('Insert a table'));
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
     await user.click(await screen.findByRole('radio', { name: /customers/ }));

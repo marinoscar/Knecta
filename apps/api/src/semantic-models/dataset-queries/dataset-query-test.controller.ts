@@ -2,9 +2,11 @@ import { Body, Controller, HttpCode, HttpStatus, Param, Post } from '@nestjs/com
 import { ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
 import { DatasetQueryTestDto } from '../dto/dataset-query-test.dto';
+import { assertMayNameConnection, namesConnection } from '../sources/source-choice';
 import { DatasetQueryTestService } from './dataset-query-test.service';
 import { ApiTag } from '../../openapi/api-tags';
 import { ApiData } from '../../openapi/response-schema';
@@ -24,7 +26,11 @@ export class DatasetQueryTestController {
   @ApiOperation({
     summary: 'Test a dataset query read-only',
     description:
-      'Body { sql, sourceKeys? }. Stores nothing. The read-only rules run first: a query they refuse is answered `blocked` and no connection is opened. ' +
+      'Body { sql, sourceKeys?, datasetSource? }. Stores nothing, no source either. ' +
+      '`datasetSource` instead of `sourceKeys` names the one source of the query: `{ sourceKey }`, or `{ connectionId, database }`, which also needs `connections:read` and may be a connection the model does not have yet. A pair the model already reads is that source. ' +
+      'Where the model reads every database of that connection, the query names the database asked for in front of every table (`database.schema.table`): a table of another database is `unknown_table`, one that names none leaves the check `inconclusive` (`database_unknown`). ' +
+      '`reads[].sourceKey` is the key of the source, or the one it would get. ' +
+      'The read-only rules run first: a query they refuse is answered `blocked` and no connection is opened. ' +
       'Then the tables are checked against the live catalog, the columns and their data types are read by a zero-row run, the first rows (`semanticModel.queryDatasets.testRowLimit`) are read and the rows are counted, ' +
       'each statement in a read-only session under `testTimeoutSeconds`. A check that cannot run (connection down, time limit, missing permission) is `inconclusive`, never `passed`. ' +
       '`readOnlySession` is the real state of the engine layer: `in_place`, `not_offered` (the database has no read-only session) or `not_checked`. ' +
@@ -42,13 +48,14 @@ export class DatasetQueryTestController {
       'built in code, at most `dataAgent.research.intermediateRowCap` rows, and the query runs in DuckDB; the answer adds ' +
       '`inputs: [{ sourceKey, table, rows, durationMs }]` and `joinMs`. A table over the row cap: nothing runs, the `runs` check is `inconclusive` with code `input_too_large` ' +
       'and the problem names the table. `readOnlySession` is `in_place` only when every connection read in a read-only session.' })
-  @ApiResponse({ status: 400, description: 'Invalid body' })
-  @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED, or no `semantic_models:write`' })
-  @ApiResponse({ status: 404, description: 'Model not found' })
-  @ApiResponse({ status: 422, description: 'QUERY_TOO_LONG, SOURCE_REQUIRED, SOURCE_NOT_FOUND or SOURCE_NOT_DISCOVERABLE' })
+  @ApiResponse({ status: 400, description: 'Invalid body (also `sourceKeys` and `datasetSource` together), or UNKNOWN_SOURCE (details.keys): `datasetSource` names a key the model does not have' })
+  @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED, no `semantic_models:write`, or no `connections:read` when `datasetSource` names a connection' })
+  @ApiResponse({ status: 404, description: 'Model not found, or `datasetSource` names a connection that does not exist' })
+  @ApiResponse({ status: 422, description: 'QUERY_TOO_LONG, SOURCE_REQUIRED, SOURCE_NOT_FOUND or SOURCE_NOT_DISCOVERABLE (details: { connectionId, reason })' })
   @ApiResponse({ status: 429, description: 'RATE_LIMITED (details.retryAfterSeconds)' })
-  async test(@Param('id', ParseUUIDPipe) id: string, @Body() body: DatasetQueryTestDto, @CurrentUser('id') userId: string) {
-    this.service.checkRateLimit(userId);
-    return this.service.test(id, body, userId);
+  async test(@Param('id', ParseUUIDPipe) id: string, @Body() body: DatasetQueryTestDto, @CurrentUser() user: RequestUser) {
+    assertMayNameConnection(user, namesConnection(body));
+    this.service.checkRateLimit(user.id);
+    return this.service.test(id, body, user.id);
   }
 }

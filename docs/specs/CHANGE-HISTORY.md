@@ -498,7 +498,7 @@ As built ([#1167](https://github.com/marinoscar/knecta/issues/1167), `apps/api/s
 | `RESTORE_REFERENCE_MISSING` | 409 | A field or dataset the old expression or join names is not in the model (`details.missing`) |
 | `RESTORE_COLUMN_MISSING` | 409 | The warehouse no longer has the table or column |
 | `RESTORE_NAME_TAKEN` | 409 | Another element, in the model or rejected, now has the old name, or uses the old table or query (`details.kind`, `details.key`) |
-| `RESTORE_SOURCE_MISSING` | 422 | The dataset names a source the model does not have |
+| `RESTORE_SOURCE_MISSING` | 422 | The dataset names a source the model does not have, or the older version does not say which connection a query read and it cannot be told. A query dataset without `source_keys` comes back on the one source the model had then |
 | `RESTORE_INVALID` | 422 | The resulting document is not valid (`details.problems`) |
 | `QUERY_DATASETS_DISABLED` | 403 | A query dataset while the switch is off |
 | `QUERY_NOT_READ_ONLY`, `QUERY_TABLE_NOT_FOUND`, `QUERY_TOO_LONG`, `QUERY_FAILS`, `PRIMARY_KEY_REQUIRED` | 422 | The old query no longer passes the rules, or no longer runs |

@@ -12,6 +12,7 @@ import {
   sourceOfPair,
   withSourceKeys,
 } from '../run-sources';
+import { setDatasetQuery, sourceOfDataset, statedSourceKey, statedSourceKeys } from '../dataset-source';
 import { SOURCES, dataset, twoSourceModel } from './two-sources.fixture';
 
 const runSources: RunSource[] = SOURCES.map((s) => ({ ...s, dbType: 'postgresql' }));
@@ -87,8 +88,42 @@ describe('withSourceKeys', () => {
   });
 });
 
+describe('withSourceKeys and datasets from a query (#1325)', () => {
+  const SQL = 'SELECT o.id FROM public.orders o';
+  const query = (keys: string[]) => {
+    const d: any = { name: 'q', source: SQL, fields: [] };
+    if (keys.length) setDatasetQuery(d, SQL, keys);
+    return d;
+  };
+  const after = (d: any, sources: any[] = [SOURCES[0]]) => (withSourceKeys({ semantic_model: [{ name: 'm', datasets: [d] }] }, sources) as any).semantic_model[0].datasets[0];
+  /** Where a dataset is read once a second source is there. */
+  const placed = (d: any) => sourceOfDataset(d, SOURCES)?.key ?? null;
+
+  it('one that names no source belongs to none with a second source, and to the first once it is keyed', () => {
+    expect(placed(query([]))).toBeNull();
+    const keyed = after(query([]));
+    expect(statedSourceKeys(keyed)).toEqual([SOURCES[0].key]);
+    expect(statedSourceKey(keyed)).toBeNull();
+    expect(keyed.source).toBe(SQL);
+    expect(placed(keyed)).toBe(SOURCES[0].key);
+  });
+
+  it('a key that names no source of a model with one source does not move the dataset to the new source', () => {
+    expect(placed(after(query([SOURCES[1].key])))).toBe(SOURCES[0].key);
+    expect(placed(after(dataset('orders', 'erp.public.orders', SOURCES[1].key, [])))).toBe(SOURCES[0].key);
+  });
+
+  it('leaves a query over several sources, and any stated key of a model with several, as they are', () => {
+    const both = { semantic_model: [{ name: 'm', datasets: [query(SOURCES.map((s) => s.key))] }] };
+    expect(withSourceKeys(both, [SOURCES[0]])).toBe(both);
+    expect(withSourceKeys(both, SOURCES)).toBe(both);
+    const stale = { semantic_model: [{ name: 'm', datasets: [query(['gone'])] }] };
+    expect(withSourceKeys(stale, SOURCES)).toBe(stale);
+  });
+});
+
 describe('keyRejectedDatasets', () => {
-  it('gives every fragment that names no source the one source of the model, whatever its source string says', async () => {
+  it('gives every fragment that names no source of the model the one source of the model, whatever its source string says', async () => {
     const rows = [
       { id: 'a', proposal: { fragment: dataset('orders', 'erp.public.orders', null, []) } },
       { id: 'b', proposal: { fragment: dataset('x', 'ops.public.x', 'ops', []) } },
@@ -100,7 +135,8 @@ describe('keyRejectedDatasets', () => {
 
     await keyRejectedDatasets(db as any, 'm1', [SOURCES[0]]);
 
-    expect(update.mock.calls.map(([args]) => args.where.id)).toEqual(['a', 'd']);
+    // 'b' states a key no source of the model has: in a model with one source it is read there (#1325)
+    expect(update.mock.calls.map(([args]) => args.where.id)).toEqual(['a', 'b', 'd']);
     expect(JSON.stringify(update.mock.calls[0][0].data.proposal)).toContain('ventas');
   });
 });

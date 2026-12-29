@@ -234,7 +234,7 @@ describeIfDb('A dataset query over several connections, run in DuckDB (PostgreSQ
         dataAgent: options.rowCap ? { research: { intermediateRowCap: options.rowCap } } : {},
       }),
     };
-    const tester = new DatasetQueryTestService(prisma, discovery, sources, settings);
+    const tester = new DatasetQueryTestService(prisma, discovery, sources, settings, new SourceChoiceService(prisma as any, {} as never));
     const queryChecks = new DatasetQueryCheckService(tester);
     const events: any = { emit: jest.fn() };
     const sourceChoice = new SourceChoiceService(prisma, {} as never);

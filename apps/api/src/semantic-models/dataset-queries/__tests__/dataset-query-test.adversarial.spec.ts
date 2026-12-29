@@ -143,6 +143,7 @@ function harness(options: { denyPatterns?: string[] } = {}) {
         dataAgent: options.denyPatterns ? { valueIndex: { denyPatterns: options.denyPatterns } } : {},
       }),
     } as any,
+    {} as any,
   );
   return { service, session, discovery, auditRows };
 }

@@ -1,4 +1,5 @@
 import { knectaValue, setKnectaValues } from '../../agent/osi/knecta-extensions';
+import { setQuerySources } from '../../sources/dataset-source';
 import {
   MAX_ELEMENT_KEY,
   candidateConflicts,
@@ -208,5 +209,33 @@ describe('checkCandidate (#620)', () => {
         expect(check(c).valid).toBe(false);
       }
     }
+  });
+});
+
+describe('the same query over other sources (#1325)', () => {
+  const SQL = 'SELECT c.id FROM public.customers c';
+  const query = (name: string, keys: string[] | null, source = SQL): any => {
+    const d: any = { name, source, primary_key: ['id'], fields: [] };
+    if (keys) setQuerySources(d, keys);
+    return d;
+  };
+  const SOURCES = ['shop', 'crm', 'erp'].map((key) => ({ key, connectionId: `c-${key}`, databaseName: key, dbType: 'postgresql' })) as any;
+  const conflict = (stored: any, candidate: any, sources: any, replaceKey?: string) =>
+    candidateConflicts({ version: '0.1.1', semantic_model: [{ name: 'm', datasets: [stored, query('mine', ['erp'], 'SELECT 2 AS id')] }] }, { kind: 'dataset', fragment: candidate, sources, ...(replaceKey ? { replaceKey } : {}) }).sourceDataset;
+
+  it.each([
+    ['the same source', ['shop'], ['shop'], 3, 'own'],
+    ['the same sources in another order', ['shop', 'crm'], ['crm', 'shop'], 3, 'own'],
+    ['another source', ['shop'], ['crm'], 3, null],
+    ['one of its two sources', ['shop', 'crm'], ['shop'], 3, null],
+    ['the only source, named by one of the two', null, ['shop'], 1, 'own'],
+    ['a stored one whose source cannot be told', null, ['crm'], 3, 'own'],
+    ['a new one whose source cannot be told', ['shop'], null, 3, 'own'],
+    ['a source the model does not have', ['gone'], ['crm'], 3, 'own'],
+  ] as const)('%s', (_name, stored, added, count, expected) => {
+    const sources = SOURCES.slice(0, count);
+    expect(conflict(query('own', stored as any), query('new', added as any, `-- c\n${SQL};`), sources)).toBe(expected);
+    // A replace is judged the same
+    expect(conflict(query('own', stored as any), query('mine', added as any), sources, 'mine')).toBe(expected);
   });
 });

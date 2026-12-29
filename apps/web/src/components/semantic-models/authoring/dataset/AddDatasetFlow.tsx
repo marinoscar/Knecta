@@ -10,24 +10,26 @@
  *
  * The connection comes first (#647) when there is one to choose: the model
  * has several, or the person may read connections and add from another one.
- * A choice goes with every request about the new dataset. A query reads
- * connections of the model: with several, its own step says which, one or
- * more of them (#676).
+ * A choice goes with every request about the new dataset. A query is asked
+ * the same (#1324): it reads one connection, of the model or not yet, or, in
+ * its own step, more of those the model has (#676). Going back to change the
+ * connection keeps the text of the query and what was typed in the dataset,
+ * and drops what was known about the query: its test and the conversation.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, IconButton, Radio, RadioGroup, Typography } from '@mui/material';
 import { alpha, type Theme } from '@mui/material/styles';
 import { Close as CloseIcon, DataObject as QueryIcon, Edit as HandIcon, TableChartOutlined as TableIcon } from '@mui/icons-material';
 import { datasetFromTable, tablesErrorMessage, type Fragment } from '../../../../services/semanticModelAuthoring';
-import { ErrorBanner, ListSkeleton, useBreakpoint } from '../../../../ui';
+import { ErrorBanner, ListSkeleton, useBreakpoint, useConfirm } from '../../../../ui';
 import type { SaveOutcome } from '../saveSequence';
 import { DatasetEditor, type TableDraft } from './DatasetEditor';
 import type { SemanticModelSource, SourceChoice } from '../../../../types';
 import { severalSources, type TableScope } from '../../modelSources';
-import { modelSourceOfEntry, querySources, readsSeveral, sourcesOfQuery, type ModelSource } from './modelSource';
+import { asSourceOfModel, isNewToModel, modelSourceOfEntry, querySources, readsSeveral, sameSource, sourcesOfQuery, type ModelSource } from './modelSource';
 import { SourceStep } from './SourceStep';
 import { TablePicker } from './TablePicker';
-import { QueryStep, type QueryStepState, type TestedQuery } from './query/QueryStep';
+import { QueryStep, type ClearedState, type QueryStepState, type TestedQuery } from './query/QueryStep';
 import { datasetFromQuery, originOf } from './query/queryDataset';
 import { useQueryDatasetsFeature } from './query/useQueryDatasetsFeature';
 
@@ -74,21 +76,46 @@ export function AddDatasetFlow({ modelId, modelVersion, document, modelName, sou
   // A table of a connection this page does not know yet is not looked for in another one
   const [step, setStep] = useState<Step>(() => (!table ? { at: 'choose' } : several && !source ? { at: 'source' } : { at: 'load', table }));
   const [start, setStart] = useState<Start>(hasConnection ? 'table' : 'hand');
-  const asksSource = several || (start === 'table' && canReadConnections && listed);
   const edit = useCallback((draft: TableDraft | null) => setStep({ at: 'edit', draft }), []);
   const feature = useQueryDatasetsFeature();
   const chosenStart: Start = start === 'query' && !feature.enabled ? 'hand' : start;
-  /** #672: the connections a query can read, in a model with several, and those it reads (#676: one or more, in the order they were added). */
+  const asksSource = several || (chosenStart !== 'hand' && canReadConnections && listed);
+  /** #672: the connections of a model with several, which a query can combine (#676). */
   const [queryChoices] = useState(() => querySources(sources));
-  const [queryKeys, setQueryKeys] = useState<string[]>([]);
-  const queryFrom: ModelSource | null = useMemo(() => {
-    if (!several) return only;
-    const picked = queryKeys.flatMap((key) => queryChoices.find((c) => c.key === key) ?? []);
-    const [first, ...rest] = picked.length > 0 ? picked : queryChoices.slice(0, 1);
-    return first ? (rest.length > 0 ? { ...first, also: rest } : first) : null;
-  }, [several, only, queryKeys, queryChoices]);
+  /** What the query reads, once a person said so: sources of the model, or one connection it does not read yet (#1324). */
+  const [querySource, setQuerySource] = useState<ModelSource | null>(null);
+  const queryFrom: ModelSource | null = querySource ?? (several ? (queryChoices[0] ?? null) : only);
   /** The query step as the person left it, and what they had typed in the dataset step. No row of a test. */
-  const [query, setQuery] = useState<{ state: QueryStepState | null; carry: Fragment | null; n: number }>({ state: null, carry: null, n: 0 });
+  const [query, setQuery] = useState<{ state: QueryStepState | null; carry: Fragment | null; n: number; hadTest?: boolean; cleared?: ClearedState | null }>({ state: null, carry: null, n: 0 });
+
+  /** The query is kept while the person is in a step before it: closing there loses it as closing its own step does. */
+  const confirm = useConfirm();
+  const atRisk = query.state !== null && (query.state.sql.trim() !== '' || query.state.turns.length > 0) && (step.at === 'choose' || step.at === 'source' || step.at === 'pick');
+  useEffect(() => {
+    if (!atRisk) return undefined;
+    const onUnload = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener('beforeunload', onUnload);
+    return () => window.removeEventListener('beforeunload', onUnload);
+  }, [atRisk]);
+  const requestClose = async () => {
+    if (atRisk && !(await confirm({ title: 'Discard your changes?', body: 'The query you wrote is lost when you close. Nothing was stored.', confirmLabel: 'Discard', destructive: true }))) return;
+    onClose();
+  };
+
+  /** The connection of the query was chosen. The same one again changes nothing, also not the others the query reads. */
+  const readFrom = (chosen: ModelSource) => {
+    const next = several ? asSourceOfModel(chosen, queryChoices) : only && isNewToModel(chosen) ? asSourceOfModel(chosen, [only]) : (only ?? chosen);
+    if (!sameSource(next, queryFrom)) {
+      setQuerySource(next);
+      setQuery((c) => ({
+        ...c,
+        state: c.state && { sql: c.state.sql, turns: [], tested: null },
+        hadTest: false,
+        cleared: c.state && { test: c.hadTest === true || c.cleared?.test === true, conversation: c.state.turns.length > 0 || c.cleared?.conversation === true },
+      }));
+    }
+    setStep({ at: 'query' });
+  };
 
   if (step.at === 'dataset' && queryFrom)
     return (
@@ -120,14 +147,25 @@ export function AddDatasetFlow({ modelId, modelVersion, document, modelName, sou
       <QueryStep
         modelId={modelId}
         source={queryFrom}
-        sources={queryChoices}
-        onSource={(chosen) => setQueryKeys(sourcesOfQuery(chosen).flatMap((s) => s.key ?? []))}
+        sources={isNewToModel(queryFrom) ? [] : queryChoices}
+        onSource={setQuerySource}
+        connectionInModel={isNewToModel(queryFrom) && sources.some((s) => s.connectionId === queryFrom.connectionId)}
+        cleared={query.cleared}
         initial={query.state ?? undefined}
         aiEnabled={feature.ai}
         onContinue={(state) => {
           setQuery((c) => ({ state, carry: c.carry, n: c.n + 1 }));
           setStep({ at: 'dataset', tested: state.tested, fragment: datasetFromQuery(state.tested.sql, state.tested.columns, query.carry, sourcesOfQuery(queryFrom).flatMap((s) => s.key ?? [])), n: query.n + 1 });
         }}
+        onBack={
+          asksSource
+            ? (state, hadTest) => {
+                // The notice of an earlier change stands until a test on the new connection has answered
+                setQuery((c) => ({ ...c, state, hadTest, cleared: hadTest ? null : c.cleared }));
+                setStep({ at: 'source' });
+              }
+            : undefined
+        }
         onClose={onClose}
       />
     );
@@ -149,20 +187,22 @@ export function AddDatasetFlow({ modelId, modelVersion, document, modelName, sou
       />
     );
   if (step.at === 'load') return <TableLoader modelId={modelId} table={step.table} onLoaded={edit} choice={source?.choice} onOther={source ? () => setStep({ at: 'pick' }) : undefined} onClose={onClose} />;
-  if (step.at === 'pick' && source) return <TablePicker modelId={modelId} source={source} onUse={edit} onBack={() => setStep({ at: asksSource ? 'source' : 'choose' })} onClose={onClose} />;
+  if (step.at === 'pick' && source) return <TablePicker modelId={modelId} source={source} onUse={edit} onBack={() => setStep({ at: asksSource ? 'source' : 'choose' })} onClose={() => void requestClose()} />;
   if (step.at === 'source')
     return (
       <SourceStep
         sources={sources}
         canReadConnections={canReadConnections}
-        chosen={source}
+        chosen={chosenStart === 'query' ? queryFrom : source}
+        forQuery={chosenStart === 'query'}
         onContinue={(chosen) => {
+          if (chosenStart === 'query') return readFrom(chosen);
           setSource(chosen);
           if (start === 'table') setStep({ at: 'pick' });
           else edit(null);
         }}
         onBack={() => setStep({ at: 'choose' })}
-        onClose={onClose}
+        onClose={() => void requestClose()}
       />
     );
   return (
@@ -173,15 +213,14 @@ export function AddDatasetFlow({ modelId, modelVersion, document, modelName, sou
       start={chosenStart}
       onStart={setStart}
       onContinue={() => {
-        // A query says in its own step which connection of the model it reads
-        if (chosenStart === 'query') return queryFrom ? setStep({ at: 'query' }) : edit(null);
         if (asksSource) return setStep({ at: 'source' });
+        if (chosenStart === 'query') return queryFrom ? setStep({ at: 'query' }) : edit(null);
         // Going back can have left another choice
         setSource(only);
         if (chosenStart === 'table') setStep({ at: 'pick' });
         else edit(null);
       }}
-      onClose={onClose}
+      onClose={() => void requestClose()}
     />
   );
 }

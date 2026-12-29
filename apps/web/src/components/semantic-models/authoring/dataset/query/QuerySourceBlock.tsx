@@ -13,7 +13,7 @@ import { Alert, Box, Button, CircularProgress, Typography } from '@mui/material'
 import { Edit as EditIcon, PlayArrow as TestIcon } from '@mui/icons-material';
 import { queryTestErrorMessage, testDatasetQuery, type QueryTestResult } from '../../../../../services/semanticModelDatasetQueries';
 import { SqlCodeEditor, StatusChip } from '../../../../../ui';
-import { readsSeveral, sourceKeysOf, sourceLabel, sourceNamesByKey, sourcesOfQuery, type ModelSource } from '../modelSource';
+import { isNewToModel, querySourceBody, readsSeveral, sourceLabel, sourceNamesByKey, sourcesOfQuery, type ModelSource } from '../modelSource';
 import { QueryChip, ReadOnlyChip, ReadsChips } from './QueryParts';
 import { QueryTestPanel } from './QueryTestPanel';
 import { originOf, type QueryOrigin } from './queryDataset';
@@ -79,12 +79,12 @@ export function QuerySourceBlock({ modelId, sql, reads, source, readOnly, editBl
     // The rows of the test before are not shown under an answer that is not theirs
     setResult(null);
     try {
-      const answer = await testDatasetQuery(modelId, sql, sourceKeysOf(source).sourceKeys);
+      const answer = await testDatasetQuery(modelId, sql, querySourceBody(source));
       if (mine !== seq.current) return;
       setResult(answer);
       if (answer.status === 'passed') handed.current(originOf(answer.columns, answer.reads, readsSeveral(source)));
     } catch (err) {
-      if (mine === seq.current) setError(queryTestErrorMessage(err));
+      if (mine === seq.current) setError(queryTestErrorMessage(err, isNewToModel(source)));
     } finally {
       if (mine === seq.current) setTesting(false);
     }
@@ -153,7 +153,7 @@ export function QuerySourceBlock({ modelId, sql, reads, source, readOnly, editBl
           {source
             ? several
               ? `${sourcesOfQuery(source).map(sourceLabel).join(' + ')} · joined in Knecta`
-              : sourceLabel(source)
+              : `${sourceLabel(source)}${isNewToModel(source) ? ' · joins the model when you save the dataset' : ''}`
             : 'The connection of this model was deleted, so the query cannot be run.'}
         </Typography>
       </Box>

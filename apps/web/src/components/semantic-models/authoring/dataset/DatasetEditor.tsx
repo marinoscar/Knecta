@@ -51,12 +51,12 @@ import {
 } from './datasetRelationships';
 import { DraftRelationships, StoredRelationships } from './DatasetRelationshipsSection';
 import { FieldEditor } from './FieldEditor';
-import { sourceKeysOf, type ModelSource } from './modelSource';
+import { isNewToModel, querySourceBody, type ModelSource } from './modelSource';
 import { EditQueryDialog } from './query/EditQueryDialog';
 import { QuerySourceBlock } from './query/QuerySourceBlock';
 import { isQueryDataset, listOf, originOf, shortTable, tablesNamedIn, uncheckedSince, withQuery, type QueryOrigin } from './query/queryDataset';
 import type { TestedQuery } from './query/QueryStep';
-import { inWords, saveNewQueryDataset } from './query/saveNewQueryDataset';
+import { checkInWords, inWords, saveNewQueryDataset } from './query/saveNewQueryDataset';
 import { confirmRename } from './RenameDependents';
 import { findStoredField } from './storedField';
 
@@ -186,10 +186,12 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
             : {}),
         }
       : {
-          runCheck: (f: Fragment, o: { run: boolean; modelVersion: number }) => checkDataset(modelId, f, rows, { ...o, ...(datasetSource ? { datasetSource } : {}) }),
+          runCheck: (f: Fragment, o: { run: boolean; modelVersion: number }) => checkDataset(modelId, f, rows, { ...o, ...(datasetSource ? { datasetSource } : {}) }).catch((err: unknown) => {
+              throw query && isNewToModel(source) ? checkInWords(err) : err;
+            }),
           write: async (f: Fragment, version: number) => {
             if (query) {
-              const saved = await saveNewQueryDataset(modelId, f, initialFragment, version, sourceKeysOf(source).sourceKeys);
+              const saved = await saveNewQueryDataset(modelId, f, initialFragment, version, querySourceBody(source));
               saveNotes.current = saved.notes;
               return saved.written;
             }

@@ -13,6 +13,7 @@
  *     npx jest --config ./test/jest.config.js dataset-query-test.pg
  */
 import { randomBytes, randomUUID } from 'crypto';
+import { SourceChoiceService } from '../src/semantic-models/sources/source-choice';
 import { Logger } from '@nestjs/common';
 import { Client } from 'pg';
 import { encrypt, getEncryptionKey } from '../src/common/utils/encryption.util';
@@ -119,7 +120,7 @@ describeIfDb('The test of a dataset query (PostgreSQL integration, #669)', () =>
       sourcesOf: async () => [{ key: 'shop', connectionId: connection.id, connectionName: 'it', dbType: 'postgresql', databaseName: database! }],
     };
     const settings = { getSettings: async () => ({ semanticModel: { queryDatasets }, dataAgent: {} }) };
-    const service = new DatasetQueryTestService(prisma as any, discovery, sources as any, settings as any);
+    const service = new DatasetQueryTestService(prisma as any, discovery, sources as any, settings as any, new SourceChoiceService(prisma as any, {} as never));
     return { service, discovery };
   }
 

@@ -1,6 +1,6 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
-import { sourceChoiceSchema } from '../sources/source-choice.dto';
+import { oneOfSourceKeysAndSource, sourceChoiceSchema } from '../sources/source-choice.dto';
 import { MAX_SYNONYMS, MAX_SYNONYM_LENGTH } from '../agent/describe/describe-output';
 
 export const ELEMENT_KIND_VALUES = ['dataset', 'field', 'relationship', 'metric'] as const;
@@ -142,8 +142,11 @@ export const datasetFromQuerySchema = z
     sourceKeys: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
     /** Result columns of the query. */
     primaryKey: z.array(z.string().trim().min(1).max(500)).max(50).optional(),
+    /** #1325: the one source of the query instead of `sourceKeys`; a connection the model does not have becomes a source of it. */
+    datasetSource: sourceChoiceSchema.optional(),
   })
-  .strict();
+  .strict()
+  .superRefine(oneOfSourceKeysAndSource);
 export class DatasetFromQueryDto extends createZodDto(datasetFromQuerySchema) {}
 export type DatasetFromQueryBody = z.infer<typeof datasetFromQuerySchema>;
 

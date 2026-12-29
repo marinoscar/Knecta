@@ -95,11 +95,11 @@ async function setup(options: Options = {}) {
   const settings: any = {
     getSettings: async () => ({ semanticModel: { queryDatasets: { enabled: options.enabled ?? true } }, dataAgent: {} }),
   };
-  const tester = new DatasetQueryTestService(prisma, discovery as any, sources as any, settings);
-  const queryChecks = new DatasetQueryCheckService(tester);
-  const events: any = { emit: jest.fn() };
   // The sources of the model are those of the stub above; no request here names another connection
   const sourceChoice = new SourceChoiceService(prisma, {} as never);
+  const tester = new DatasetQueryTestService(prisma, discovery as any, sources as any, settings, sourceChoice);
+  const queryChecks = new DatasetQueryCheckService(tester);
+  const events: any = { emit: jest.fn() };
   const authoring = new ElementAuthoringService(prisma, elements, sources as any, sourceChoice, events, queryChecks);
   const checks = new ElementCheckService(prisma, discovery as any, settings, sourceChoice, queryChecks);
   const remaps = new FieldRemapService(prisma, discovery as any, elements, events, queryChecks);

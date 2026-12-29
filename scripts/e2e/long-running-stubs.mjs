@@ -193,6 +193,8 @@ function answerChat(body, research, unexpected) {
     let value;
     let gate = `llm:${name}`;
     if (name === 'describe_dataset') value = describeAnswer(prompt);
+    // A suite may script the draft of a dataset query (#1324)
+    else if (name === 'draft_dataset_query' && research.queryDraft) value = { ...sample(schema), ...research.queryDraft };
     // Keep every candidate; the null fields are how OpenAI says "nothing" (#946)
     else if (name === 'generate_relationships') value = { selected_candidate_ids: [...new Set(prompt.match(/\bc\d+\b/g) ?? [])], proposed_relationships: null, model_ai_context: null };
     else if ('subQuestions' in properties || 'decision' in properties || 'route' in properties || 'needs' in properties || ('sql' in properties && 'datasetsUsed' in properties)) {

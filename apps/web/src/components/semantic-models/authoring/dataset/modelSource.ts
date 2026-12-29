@@ -1,3 +1,4 @@
+import type { QuerySourceBody } from '../../../../services/semanticModelDatasetQueries';
 import type { SemanticModelSource, SourceChoice } from '../../../../types';
 import { placeOfDataset, severalSources, sourceChoice, type TableScope } from '../../modelSources';
 import { knectaValue } from '../../review/datasetDocument';
@@ -74,6 +75,34 @@ export function sourceKeysOf(source: ModelSource | null | undefined): { sourceKe
   const keys = sourcesOfQuery(source).flatMap((s) => (s.key ? [s.key] : []));
   return keys.length > 0 ? { sourceKeys: keys } : {};
 }
+
+/**
+ * #1324: the source is a connection the model does not read yet, chosen for a
+ * new dataset. It has no key: the model gives it one when the dataset is saved.
+ */
+export const isNewToModel = (source: ModelSource | null | undefined): boolean => !!source && !source.key && !!source.choice && 'connectionId' in source.choice;
+
+/**
+ * What every request about a query (test, draft, save) says about where it
+ * runs: the sources of the model it reads by their keys, or the connection
+ * and database the model does not have yet. Never both: the API refuses that.
+ */
+export function querySourceBody(source: ModelSource | null | undefined): QuerySourceBody {
+  return isNewToModel(source) ? { datasetSource: source?.choice } : sourceKeysOf(source);
+}
+
+/**
+ * The source of the model that reads exactly this connection and database, or
+ * the place itself. "Another connection" lists every connection, so a person
+ * can choose one the model has: the query is then one of that source.
+ */
+export function asSourceOfModel(place: ModelSource, own: readonly ModelSource[]): ModelSource {
+  return own.find((s) => s.connectionId === place.connectionId && s.databaseName === place.databaseName) ?? place;
+}
+
+/** The same connection and database, whatever else the query reads. */
+export const sameSource = (a: ModelSource | null, b: ModelSource | null): boolean =>
+  a !== null && b !== null && a.connectionId === b.connectionId && a.databaseName === b.databaseName && a.key === b.key;
 
 /**
  * How a query over several connections names a source: its key, with `-`

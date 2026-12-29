@@ -24,6 +24,19 @@ export interface ChosenSource {
   added: RunSource[];
 }
 
+/**
+ * #1325: the database every table of a query has to name, or null. A request
+ * named a database, and the source of the model that covers it reads every
+ * database of its connection: the stored dataset would not say which one, so
+ * only the query can. A table that names none, or another, is not read.
+ */
+export function databaseToName(choice: ChosenSource | null | undefined): string | null {
+  return choice && !choice.source.databaseName && choice.database !== '' ? choice.database : null;
+}
+
+/** Whether a `datasetSource` names a connection, for `assertMayNameConnection`. */
+export const namesConnection = (body: { datasetSource?: SourceChoice | null }): boolean => !!body.datasetSource && 'connectionId' in body.datasetSource;
+
 /** 403 when a request names a connection and the user may not read connections. */
 export function assertMayNameConnection(user: Pick<RequestUser, 'permissions'>, namesConnection: boolean): void {
   if (namesConnection && !user.permissions.includes(PERMISSIONS.CONNECTIONS_READ)) {
@@ -57,7 +70,9 @@ export function sourceRequired(dataset: string): UnprocessableEntityException {
  *   `UNKNOWN_SOURCE`.
  * - a connection and database is refused with 422
  *   `QUERY_DATASET_SOURCE_NOT_ALLOWED`, also when the model already reads it:
- *   placing the query in a new source would store a query nobody checked there.
+ *   placing the query in a new source would store a query nobody ran there.
+ *   `POST elements/from-query` runs it first and takes one (#1325); the check
+ *   of a dataset that is not stored takes one too (`readQueryIn`).
  *
  * Before anything is read or written. Returns true when the dataset is a query
  * dataset and the choice was taken here: the caller then places the dataset by
@@ -68,16 +83,25 @@ export function takeSourceChoiceOfQuery(dataset: unknown, choice: unknown, sourc
   const key = (choice as { sourceKey?: unknown }).sourceKey;
   if (typeof key !== 'string' || key === '') {
     throw querySourceNotAllowed(
-      'A dataset from a query reads the source its query names (`source_keys`); a connection in `datasetSource` applies to the table of a dataset. Add the source to the model first, then name it by its key',
+      'This route takes the key of a source the model has for a dataset from a query, never a connection. Send the query and the connection to `POST elements/from-query`, which runs the query there before it stores the dataset',
     );
   }
   if (!sources.some((s) => s.key === key)) throw unknownSource(key);
+  placeQueryIn(dataset as object, key);
+  return true;
+}
+
+/** #1325: a dataset from a query that is not stored reads the chosen source, which the model need not have yet (mutates it). The same 422 as above for a fragment that states another. */
+export function readQueryIn(dataset: object, choice: ChosenSource): void {
+  placeQueryIn(dataset, choice.source.key);
+}
+
+function placeQueryIn(dataset: object, key: string): void {
   const stated = [...new Set([...statedSourceKeys(dataset), ...(statedSourceKey(dataset) === null ? [] : [statedSourceKey(dataset)!])])];
   if (stated.some((k) => k !== key)) {
     throw querySourceNotAllowed('`datasetSource` names another source than the `source_keys` of the dataset: state one of them, or the same key in both');
   }
-  setQuerySources(dataset as object, [key]);
-  return true;
+  setQuerySources(dataset, [key]);
 }
 
 function querySourceNotAllowed(message: string): UnprocessableEntityException {

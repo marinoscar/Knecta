@@ -1,0 +1,53 @@
+/* Additions to ../../semantic-model-query-datasets/source/mocks.css: the light theme
+   (tokens of apps/web/src/theme/brand.ts) and the few parts these screens add.
+   capture.mjs sets `class="light"` on <html> for the light pictures. Design mocks only. */
+.back-link{display:inline-flex;align-items:center;gap:6px;min-height:44px;font-size:14px;font-weight:500;color:var(--primary)}
+.opt-c{border:1px solid var(--line);border-radius:8px;min-width:0}
+.opt-c.on{border-color:var(--primary);background:rgba(108,180,232,.12)}
+.opt-c>.head{display:flex;gap:8px;align-items:center;padding:10px 8px 10px 16px}
+.opt-c>.head .t{flex:1;min-width:0}
+.opt-c>.head b{display:block;font-size:16px;font-weight:600}
+.opt-c>.head span{display:block;font-size:13px;color:var(--muted)}
+.opt-c>.head .r{width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:var(--muted)}
+.opt-c.on>.head .r{color:var(--primary)}
+.opt-c>.fields{display:flex;flex-direction:column;gap:18px;padding:12px 16px 16px}
+.opt-c .tf>label{background:var(--dlg)}
+.opt-c.on .tf>label{background:#324258}
+.opt-c .tf{border-color:var(--field)}
+.chip.ro{background:rgba(74,222,128,.12);border:1px solid rgba(74,222,128,.5);color:#86efac}
+.stepn{width:24px;height:24px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:12.5px;font-weight:600;border:1px solid var(--field)}
+.stepn.on{background:var(--primary);border-color:var(--primary);color:var(--onprimary)}
+:root{--field:#5b6880;--onprimary:#0b1220}
+
+html.light{--bg:#f5f7fa;--surface:#ffffff;--raised:#f0f3f8;--paper:#ffffff;--dlg:#ffffff;--text:#101828;--muted:#556070;--faint:#667085;--divider:#e0e5ec;--line:#c9d1dd;--field:#98a2b3;--primary:#155e95;--primaryL:#0e4570;--accent:#c2410c;--success:#1e7a3c;--warning:#a15c07;--error:#c62828;--info:#0369a1;--onprimary:#ffffff}
+.light body,html.light body{background:#dfe4ec}
+.light .caption{background:#e9edf3}
+.light .avatar{background:#d5dbe5;color:#101828}
+.light .rail .it.on,.light .dslist .it.on{background:#e3eef8}
+.light .logo path{stroke:#155e95}
+.light .logo circle{fill:#155e95}
+.light .logo circle:last-of-type{fill:#c2410c}
+.light .btn.o{border-color:rgba(21,94,149,.55)}
+.light .btn.d{border-color:rgba(198,40,40,.55)}
+.light .btn.cu{border-color:rgba(194,65,12,.6)}
+.light .btn.p{color:#fff}
+.light .btn.pdis{background:#e4e7ec;color:#7b8494}
+.light .chip{background:#e9edf3}
+.light .chip.ok{background:var(--success);color:#fff}
+.light .chip.wa{background:var(--warning);color:#fff}
+.light .chip.er{background:var(--error);color:#fff}
+.light .chip.ne{background:#e4e7ec;color:#344054}
+.light .chip.oi,.light .chip.ol{background:transparent}
+.light .chip.ro{background:rgba(30,122,60,.08);border:1px solid rgba(30,122,60,.55);color:#166534}
+.light .bartrack{background:#e4e7ec}
+.light th,.light .ft th{background:#eef1f6}
+.light .ft,.light .ft td,.light .edfoot,.light .edbody{border-color:var(--divider)!important}
+.light .scrim{background:rgba(16,24,40,.45)}
+.light .dlg{box-shadow:0 24px 60px rgba(16,24,40,.28)}
+.light .opt-c.on{background:rgba(21,94,149,.07)}
+.light .opt-c.on .tf>label{background:#eef4f8}
+.light .inote{color:#1f2a3a;background:rgba(3,105,161,.07);border-color:rgba(3,105,161,.35)}
+.light .yaml{background:#f8fafc;border-color:var(--line)}
+.light .yl .n{color:#7b8494}
+.light .yl .s{color:#166534}
+.light .pfull .pfoot{border-color:var(--divider);box-shadow:0 -6px 16px rgba(16,24,40,.08)}

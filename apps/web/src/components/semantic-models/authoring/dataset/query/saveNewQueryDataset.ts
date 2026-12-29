@@ -12,7 +12,7 @@ import { ApiError } from '../../../../../services/api';
 import { gotNoAnswer } from '../../../../../services/http';
 import { isStaleVersion, writeErrorMessage } from '../../../../../services/semanticModelElements';
 import { replaceElement, type Fragment } from '../../../../../services/semanticModelAuthoring';
-import { createQueryDataset, queryCreateErrorMessage, queryReasonSentence } from '../../../../../services/semanticModelDatasetQueries';
+import { chosenConnectionMessage, createQueryDataset, queryCreateErrorMessage, queryReasonSentence, type QuerySourceBody } from '../../../../../services/semanticModelDatasetQueries';
 import { knectaValue, setKnectaValue } from '../../../review/datasetDocument';
 import type { WrittenElements } from '../../saveSequence';
 import { nameOf, withPrimaryKey, withText } from '../datasetDraft';
@@ -40,14 +40,22 @@ function replacement(draft: Fragment, stored: Fragment): Fragment {
  * A refused write of a query dataset with its reason in words. The details
  * are left out: the problems of a query have a line, not a place in the
  * fragment, so the editor must not read them as problems of the form.
+ * `chosen`: the query is on a connection the model does not have (#1324).
  */
-export function inWords(err: unknown): unknown {
+export function inWords(err: unknown, chosen = false): unknown {
   if (!(err instanceof ApiError) || isStaleVersion(err)) return err;
-  const words = QUERY_CODES.has(err.code ?? '') || err.status === 429 ? queryCreateErrorMessage(err) : null;
+  const connection = chosen ? chosenConnectionMessage(err) : null;
+  const words = connection ? `${connection} Nothing was saved.` : QUERY_CODES.has(err.code ?? '') || err.status === 429 ? queryCreateErrorMessage(err, chosen) : null;
   return words ? new ApiError(words, err.status === 422 ? 400 : err.status, 'QUERY_DATASET_REFUSED') : err;
 }
 
 const QUERY_CODES = new Set(['ELEMENT_EXISTS', 'PRIMARY_KEY_REQUIRED', 'QUERY_NOT_READ_ONLY', 'QUERY_TABLE_NOT_FOUND', 'QUERY_FAILS', 'CONNECTION_UNAVAILABLE', 'QUERY_DROPS_FIELDS', 'QUERY_DATASETS_DISABLED', 'QUERY_TOO_LONG', 'SOURCE_REQUIRED', 'SOURCE_NOT_FOUND', 'MULTI_SOURCE_NOT_SUPPORTED']);
+
+/** #1324: a refused check of a query on a chosen connection, in words about that connection; any other error as it is. */
+export function checkInWords(err: unknown): unknown {
+  const words = isStaleVersion(err) ? null : chosenConnectionMessage(err);
+  return words ? new ApiError(words, (err as ApiError).status, 'QUERY_DATASET_REFUSED') : err;
+}
 
 export interface NewQueryDatasetSave {
   written: WrittenElements;
@@ -55,17 +63,17 @@ export interface NewQueryDatasetSave {
   notes: string[];
 }
 
-/** `sourceKeys`: the one source the query reads, for a model with several (`POST elements/from-query` answers 422 `SOURCE_REQUIRED` without it). */
-export async function saveNewQueryDataset(modelId: string, draft: Fragment, start: Fragment, modelVersion: number, sourceKeys?: string[]): Promise<NewQueryDatasetSave> {
+/** `at`: where the query runs (`querySourceBody`). A model with several sources needs it (422 `SOURCE_REQUIRED`); a connection the model lacks joins it with this save. */
+export async function saveNewQueryDataset(modelId: string, draft: Fragment, start: Fragment, modelVersion: number, at: QuerySourceBody = {}): Promise<NewQueryDatasetSave> {
   let created;
   try {
     created = await createQueryDataset(
       modelId,
-      { sql: typeof draft.source === 'string' ? draft.source : '', name: nameOf(draft).trim(), primaryKey: keyOf(draft), ...(sourceKeys?.length ? { sourceKeys } : {}) },
+      { sql: typeof draft.source === 'string' ? draft.source : '', name: nameOf(draft).trim(), primaryKey: keyOf(draft), ...at },
       modelVersion,
     );
   } catch (err) {
-    throw inWords(err);
+    throw inWords(err, at.datasetSource !== undefined);
   }
   const notes: string[] = [];
   if (created.check.status === 'failed') notes.push(`Its check failed: ${queryReasonSentence(created.check.reasonCode) ?? 'see the dataset in the review list.'}`);

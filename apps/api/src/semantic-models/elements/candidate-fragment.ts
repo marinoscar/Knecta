@@ -145,7 +145,7 @@ export function candidateKey(c: Candidate, document: unknown): string | null {
   return c.kind === 'metric' ? metricKey(name, stored?.dataset ?? c.dataset) : name;
 }
 
-/** What of the candidate the model already has: its key, or the dataset that reads the same table. */
+/** What of the candidate the model already has: its key, or the dataset that reads the same table, or has the same query over the same sources. */
 export function candidateConflicts(document: unknown, c: Candidate): { key: string | null; sourceDataset: string | null } {
   const elements = extractElements(document);
   const key = candidateKey(c, document);
@@ -154,8 +154,8 @@ export function candidateConflicts(document: unknown, c: Candidate): { key: stri
   if (c.kind === 'dataset' && typeof c.fragment.source === 'string') {
     const stored = elements.find((e) => e.kind === 'dataset' && e.key === c.replaceKey);
     const keys = new TableKeys([...elements.filter((e) => e.kind === 'dataset').map((e) => e.fragment), c.fragment], c.sources);
-    if (!stored || !sameSource(stored.fragment, c.fragment, keys)) {
-      const other = elements.find((e) => e.kind === 'dataset' && e.key !== c.replaceKey && sameSource(e.fragment, c.fragment, keys));
+    if (!stored || !sameSource(stored.fragment, c.fragment, keys, c.sources)) {
+      const other = elements.find((e) => e.kind === 'dataset' && e.key !== c.replaceKey && sameSource(e.fragment, c.fragment, keys, c.sources));
       sourceDataset = other?.key ?? null;
     }
   }
@@ -184,15 +184,28 @@ export function queryCheckOutdated(before: unknown, after: unknown): 'queryEdite
 
 /**
  * The same source. Tables: by the key when both datasets name one, else by the
- * text. Queries: by the normalised text. A query and a table are never the
+ * text. Queries: by the normalised text and the sources they read (#1325): the
+ * same text on another connection reads other data. When the sources of either
+ * cannot be told, the text alone decides. A query and a table are never the
  * same source, also when the query reads that table.
  */
-function sameSource(a: Obj, b: Obj, keys: TableKeys): boolean {
+function sameSource(a: Obj, b: Obj, keys: TableKeys, sources: Candidate['sources'] = []): boolean {
   if (typeof a.source !== 'string' || typeof b.source !== 'string' || a.source.trim() === '' || b.source.trim() === '') return false;
-  if (isQueryDataset(a) || isQueryDataset(b)) return sameDatasetQuery(a, b);
+  if (isQueryDataset(a) || isQueryDataset(b)) {
+    if (!sameDatasetQuery(a, b)) return false;
+    const [ofA, ofB] = [knownQuerySources(a, sources), knownQuerySources(b, sources)];
+    return !ofA || !ofB || (ofA.length === ofB.length && ofA.every((key) => ofB.includes(key)));
+  }
   if (!datasetTable(a) || !datasetTable(b)) return sameSourceText(a, b);
   const key = keys.ofDataset(a);
   return key !== '' && key === keys.ofDataset(b);
+}
+
+/** The sources a query dataset reads: those it names, else the only one of the model. Null when they cannot be told. */
+function knownQuerySources(dataset: Obj, sources: NonNullable<Candidate['sources']>): string[] | null {
+  if (sources.length === 1) return [sources[0].key];
+  const keys = statedSourceKeys(dataset);
+  return keys.length > 0 && (sources.length === 0 || keys.every((key) => sources.some((s) => s.key === key))) ? keys : null;
 }
 
 /**
@@ -249,7 +262,7 @@ function ownProblems(document: unknown, c: Candidate): ElementProblem[] {
   const conflict = candidateConflicts(document, c);
   if (conflict.key !== null) add('/name', `the name "${c.fragment.name}" is taken`);
   if (conflict.sourceDataset !== null) {
-    add('/source', `the dataset "${conflict.sourceDataset}" already uses this ${isQueryDataset(c.fragment) ? 'query' : 'table'}`);
+    add('/source', `the dataset "${conflict.sourceDataset}" already uses this ${isQueryDataset(c.fragment) ? 'query on the same source' : 'table'}`);
   }
   if (c.kind === 'metric' && typeof c.fragment.name === 'string' && c.fragment.name.includes('::')) add('/name', 'a metric name cannot contain "::"');
   if ((candidateKey(c, document)?.length ?? 0) > MAX_ELEMENT_KEY) add('/name', 'the name is too long');

@@ -290,11 +290,15 @@ const qdsRespond = (test = QDS_PASSED) => (method, path) => {
   if (method === 'GET' && /\/semantic-models\/m-1$/.test(p)) return sma5Model();
   return undefined;
 };
-/** "Add dataset", "From a query", Continue: the query step. */
+/** "Add dataset", "From a query", Continue: the query step, after the choice of its connection where it is asked (#1324). */
 const qdsQueryStep = async (p) => {
   await p.getByRole('radio', { name: /From a query/ }).check();
   await p.getByRole('button', { name: 'Continue', exact: true }).click();
-  await p.getByRole('heading', { name: 'New dataset from a query' }).waitFor();
+  const step = p.getByRole('heading', { name: 'New dataset from a query' });
+  const asked = p.getByRole('heading', { name: 'Which connection does the query read?' });
+  await step.or(asked).waitFor();
+  if (await asked.isVisible()) await p.getByRole('button', { name: 'Continue', exact: true }).click();
+  await step.waitFor();
 };
 const qdsAskAi = async (p) => {
   await p.getByRole('button', { name: 'Ask AI' }).click();
@@ -335,6 +339,53 @@ const qdsToDataset = async (p, name) => {
   await p.getByLabel(/^Name/).first().fill(name);
   await sma6Pick(p, /Primary key/, 'customer_id');
   await p.getByRole('heading', { name: 'New dataset', exact: true }).click();
+  await p.waitForTimeout(500);
+};
+
+// QSC.2 (#1324, mocks of docs/ux/mocks/semantic-model-query-connection/): a query on a connection the model does not
+// read yet. The model is on Shop warehouse; the query reads Shipping. Invented names and values.
+const QSC_SQL = [
+  'SELECT s.shipment_id,', '       s.order_number,', '       k.carrier_name,', '       s.status,', '       s.dispatcher,', '       s.shipped_at',
+  'FROM public.shipments s', 'JOIN public.carriers k', '  ON k.carrier_id = s.carrier_id',
+].join('\n');
+const QSC_PASSED = {
+  ...QDS_PASSED, rowCount: 6480, durationMs: 610,
+  reads: ['shipments', 'carriers'].map((table) => ({ sourceKey: null, database: 'shipping', schema: 'public', table })),
+  columns: [['shipment_id', 'integer', 'shipments'], ['order_number', 'text', 'shipments'], ['carrier_name', 'text', 'carriers'], ['status', 'text', 'shipments'], ['dispatcher', 'text', 'shipments'], ['shipped_at', 'timestamp', 'shipments']]
+    .map(([name, dataType, table]) => ({ name, dataType, fromTable: `shipping.public.${table}` })),
+  rows: [
+    [70211, 'SO-10482', 'Ruta Norte', 'Delivered', 'Jorge Castillo', '2026-11-02T08:15:00Z'], [70212, 'SO-10483', 'Ruta Sur', 'In transit', 'Lucía Herrera', '2026-11-02T09:40:00Z'],
+    [70213, 'SO-10486', 'Envíos Valle', 'Delivered', 'Diego Vargas', '2026-11-03T07:55:00Z'],
+  ],
+};
+const qscRespond = (method, path) => {
+  const p = path.split('?')[0];
+  if (/\/catalog\/connections$/.test(p)) return [catConnection('s-1', 'Shop warehouse', 'postgresql', 'shop'), catConnection('s-2', 'Shipping', 'postgresql', null), catConnection('s-3', 'Shipping archive', 'postgresql', null)];
+  if (/\/catalog\/connections\/s-[23]\/tree$/.test(p)) return { databases: [{ name: 'shipping' }], listing: { status: 'complete' } };
+  if (method === 'GET' && /\/semantic-models\/m-1$/.test(p)) return { ...sma5Model(), databaseName: 'shop', sources: [{ key: 'shop', connectionId: 's-1', connectionName: 'Shop warehouse', dbType: 'postgresql', databaseName: 'shop' }] };
+  return qdsRespond(QSC_PASSED)(method, path);
+};
+/** In the source step: another connection, in the only database it has. */
+const qscChoose = async (p, connection) => {
+  await p.getByRole('radio', { name: /Another connection/ }).check();
+  await sma6Pick(p, 'Connection', connection);
+  const database = p.getByRole('combobox', { name: 'Database' });
+  await database.waitFor();
+  if (!(await database.textContent())?.includes('shipping')) await sma6Pick(p, 'Database', 'shipping');
+};
+/** "From a query", then Shipping as the connection it reads. */
+const qscSourceStep = async (p) => {
+  await p.getByRole('radio', { name: /From a query/ }).check();
+  await p.getByRole('button', { name: 'Continue', exact: true }).click();
+  await p.getByRole('heading', { name: 'Which connection does the query read?' }).waitFor();
+  await qscChoose(p, /^Shipping(?! archive)/);
+};
+const qscTested = async (p) => {
+  await qscSourceStep(p);
+  await p.getByRole('button', { name: 'Continue', exact: true }).click();
+  await p.getByRole('heading', { name: 'New dataset from a query' }).waitFor();
+  await qdsWrite(p, QSC_SQL);
+  await qdsTest(p, 'Test passed');
   await p.waitForTimeout(500);
 };
 
@@ -3829,6 +3880,25 @@ const SHOTS = [
     { name: 'dataset', tall: true, action: async (p) => { await qdsQueryStep(p); await qdsWrite(p, QDS_SQL); await qdsTest(p, 'Test passed'); await qdsToDataset(p, 'customers_360'); } },
   ].map(({ name, ...shot }) => ({
     name: `semantic-model-query-dataset-${name}`, path: '/semantic-models/m-1/datasets?dataset=orders&addDataset=1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, respond: qdsRespond(), ...shot,
+  })),
+  // QSC.2 (#1324): the connection a query reads: the choice, the query on a connection the model lacks, and after a change of it
+  ...[
+    { name: 'source', action: async (p) => { await qscSourceStep(p); await p.waitForTimeout(500); } },
+    { name: 'new-connection', tall: true, action: qscTested },
+    {
+      name: 'connection-changed', tall: true,
+      action: async (p) => {
+        await qscTested(p);
+        await p.getByRole('button', { name: 'Back', exact: true }).click();
+        await p.getByRole('heading', { name: 'Which connection does the query read?' }).waitFor();
+        await qscChoose(p, /Shipping archive/);
+        await p.getByRole('button', { name: 'Continue', exact: true }).click();
+        await p.getByText('You changed the connection.').waitFor();
+        await p.waitForTimeout(500);
+      },
+    },
+  ].map(({ name, ...shot }) => ({
+    name: `semantic-model-query-dataset-${name}`, path: '/semantic-models/m-1/datasets?dataset=orders&addDataset=1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: qscRespond, ...shot,
   })),
   // #676, #677: the same on a model with two connections. The query reads both, so it runs in Knecta: the chips, the
   // note, each table with its source in front, the rows read per connection, a table over the row cap, and the dataset step.

@@ -46,7 +46,7 @@ On the **Datasets** tab press **Add dataset**, then choose:
 
 <img src="../ux/screenshots/web-semantic-model-add-dataset-tables-desktop-dark.png" alt="Table picker with a schema list, a search box and the tables that are not in the model" width="100%">
 
-**Which connection the table is on.** You are asked after that choice when the model uses several connections. For **From a table** you are also asked if you can view connections. Choose one the model already uses or, if you can view connections, **Another connection** and its database. A connection the model does not have yet must have passed its test. It joins the model when you save the dataset, not before.
+**Which connection the table is on.** You are asked after that choice when the model uses several connections. For **From a table** and **From a query** you are also asked if you can view connections. Choose one the model already uses or, if you can view connections, **Another connection** and its database. A connection the model does not have yet must have passed its test. It joins the model when you save the dataset, not before.
 
 If you write a dataset by hand on another connection, an AI draft made before the first save may not know which connection it is on. Read the draft and press **Check**.
 
@@ -90,7 +90,16 @@ The query step holds an editor. Write one `SELECT`, or `WITH` followed by a `SEL
 
 <img src="../ux/screenshots/web-semantic-model-query-dataset-empty-desktop-dark.png" alt="New dataset from a query with an empty editor, the connection, Insert a table, Format and Ask AI" width="100%">
 
-A model with several connections shows which one the query reads. Choose it before you write.
+### Choose the connection
+
+Before the editor, Knecta asks **Which connection does the query read?** when the model uses several connections or when you can view connections. Choose a connection the model already uses, or **Another connection** and its database. You see **Another connection** only if you have permission to view connections. The connection must have passed its test. A connection whose every database the model already reads is not listed there: choose it among the model's own, and write the database in the query's table names. Without that permission, on a model with one connection, the editor opens at once.
+
+- **A connection of the model.** You can add more connections of the model in the query step ([below](#read-several-connections-in-one-query)).
+- **Another connection.** The query reads only that one. To join its data with data of the model in one query, first add it to the model (save one dataset from it).
+- **Change your mind.** Press **Back** and choose again. With a different connection your SQL stays, but the test result and the AI conversation are cleared, so test the query again before you continue. Choosing the same connection again keeps everything.
+- **Nothing joins the model yet.** Testing, asking AI and checking store nothing. The connection joins the model when you save the dataset. If you press **Cancel**, the model is unchanged.
+
+Design pictures: [choosing the connection](../ux/mocks/semantic-model-query-connection/README.md).
 
 ### Ask AI
 
@@ -189,7 +198,7 @@ Open the dataset and press **Edit query**. Test the new text, press **Use this q
 - The dataset goes back to **Not checked**. Press **Check** again.
 - Relationships and metrics keep their last check result even though the rows may differ now. Check them again.
 - Rebuild the ontology, and check verified queries that use the dataset.
-- You cannot change the connections of a stored dataset. Add a new dataset.
+- You cannot change the connections of a stored dataset, with **Edit query** or otherwise. Add a new dataset.
 
 **Schema changes** compares a query dataset with the columns its query returns, without reading a row. Because it runs the stored queries, each user can open it at most 20 times a minute.
 

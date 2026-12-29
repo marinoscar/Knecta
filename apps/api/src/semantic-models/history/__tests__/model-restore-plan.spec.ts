@@ -1,8 +1,10 @@
 /** What a restore of a whole model makes of the model (CH.7, #1168). The route is in test/model-restore.pg.integration.spec.ts. */
 import type { ElementRowSide, HistoryItem, HistoryState } from '../../../change-history/change-types';
 import { diffStates } from '../../../change-history/diff';
+import { setDatasetQuery, statedSourceKey, statedSourceKeys } from '../../sources/dataset-source';
 import { fieldsOrder } from '../../../change-history/model-state';
 import { goalOf, returningLineages, rowWritesOf, touchedOf } from '../model-restore-plan';
+import { onlySourceThen } from '../source-then';
 
 const row = (rest: Partial<ElementRowSide> = {}): ElementRowSide => ({
   origin: 'generated',
@@ -62,6 +64,42 @@ describe('goalOf', () => {
     const side = goalOf(target, state({}, {}), sources, everyone).items.get('a')!.side;
     expect(JSON.stringify(side.row!.proposal)).toContain('shop');
     expect(JSON.stringify(target.items.get('a'))).not.toContain('shop');
+  });
+
+  it('gives a dataset from a query that named no source the first one, once the model has two (#1325)', () => {
+    const sources = [...SHOP, { key: 'support', connectionId: 'c2', databaseName: 'support' }];
+    const query = (name: string, sql: string, keys: string[] = []) => {
+      const fragment: Record<string, unknown> = { name, source: sql };
+      if (keys.length) setDatasetQuery(fragment, sql, keys);
+      return fragment;
+    };
+    const [Q1, Q2] = ['SELECT o.id FROM public.orders o', 'SELECT t.id FROM public.tickets t'];
+    const target = state(
+      { a: item('dataset', 'q1', 'r1', { fragment: query('q1', Q1) }), b: item('dataset', 'q2', 'r2', { fragment: query('q2', Q2, ['shop']) }) },
+      { datasets: ['a', 'b'] },
+    );
+    const goal = goalOf(target, state({}, {}), sources, everyone);
+    expect(statedSourceKeys(goal.items.get('a')!.side.fragment)).toEqual(['shop']);
+    expect(statedSourceKey(goal.items.get('a')!.side.fragment)).toBeNull();
+    expect(statedSourceKeys(goal.items.get('b')!.side.fragment)).toEqual(['shop']);
+
+    // Made again since, under its name and with the same query, on the other connection: it still goes back to the first
+    const again = state({ a: item('dataset', 'q1', 'r9', { fragment: query('q1', Q1, ['support']) }) }, { datasets: ['a'] });
+    expect(statedSourceKeys(goalOf(target, again, sources, everyone).items.get('a')!.side.fragment)).toEqual(['shop']);
+  });
+
+  it('onlySourceThen: the first source, unless the version names another or the model has one', () => {
+    const sources = [...SHOP, { key: 'support', connectionId: 'c2', databaseName: 'support' }];
+    const dataset = (keys: string[]) => {
+      const fragment: Record<string, unknown> = { name: 'q', source: 'SELECT 1 AS id' };
+      if (keys.length) setDatasetQuery(fragment, 'SELECT 1 AS id', keys);
+      return state({ q: item('dataset', 'q', 'r1', { fragment }), t: item('dataset', 't', 'r2', { fragment: { name: 't', source: 'shop.public.t' } }) }, {});
+    };
+    expect(onlySourceThen(dataset([]), sources)).toBe('shop');
+    expect(onlySourceThen(dataset(['shop']), sources)).toBe('shop');
+    expect(onlySourceThen(dataset(['support']), sources)).toBeNull();
+    expect(onlySourceThen(dataset(['shop', 'support']), sources)).toBeNull();
+    expect(onlySourceThen(dataset([]), SHOP)).toBeNull();
   });
 });
 

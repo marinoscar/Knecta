@@ -153,6 +153,11 @@ export function refusalOf(error: unknown): RestoreRefusal | null {
     case 'QUERY_DROPS_FIELDS':
       return columnMissing(details.fields ?? [], code);
     case 'SOURCE_REQUIRED':
+      if (details.sourceKeys?.length > 1) {
+        return refusal('RESTORE_SOURCE_MISSING', 'The older version does not say which connection of the model this dataset reads, and it cannot be told. Add the dataset again and choose its connection', details);
+      }
+      return refusal('RESTORE_SOURCE_MISSING', 'The model no longer reads the connection of this dataset', details);
+    case 'SOURCE_NOT_FOUND':
     case 'UNKNOWN_SOURCE':
       return refusal('RESTORE_SOURCE_MISSING', 'The model no longer reads the connection of this dataset', details);
     case 'MODEL_INVALID':

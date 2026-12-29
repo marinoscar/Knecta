@@ -35,9 +35,14 @@ function open(sources: SemanticModelSource[] = [SALES, OPS]) {
 
 const write = (sql: string) => fireEvent.change(top().getAllByTestId('code')[0], { target: { value: sql } });
 
-async function toQueryStep(user: ReturnType<typeof setup>) {
+async function toQueryStep(user: ReturnType<typeof setup>, asked = true) {
   await user.click(await screen.findByRole('radio', { name: /From a query/ }));
   await user.click(button('Continue'));
+  if (asked) {
+    // #1324: with several connections the person says which one the query reads; the first is chosen
+    await screen.findByRole('dialog', { name: 'Which connection does the query read?' });
+    await user.click(button('Continue'));
+  }
   await screen.findByRole('heading', { name: 'New dataset from a query' });
 }
 
@@ -60,13 +65,19 @@ const created: Route = (call) =>
   });
 
 describe('a query in a model with several connections', () => {
-  it('goes straight to the query step, which asks for the one connection the query reads', async () => {
+  it('asks first for a connection of the model (#1324), and the query step can still change it', async () => {
     const user = setup();
-    serve();
+    const api = serve();
     open();
-    await toQueryStep(user);
-    // The step of a table ("Which connection is the table on?") is not asked: the query step has the choice
-    expect(screen.queryByRole('dialog', { name: 'Which connection is the table on?' })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('radio', { name: /From a query/ }));
+    await user.click(button('Continue'));
+    expect(await screen.findByRole('dialog', { name: 'Which connection does the query read?' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /Warehouse/ })).toBeChecked();
+    // Without `connections:read` there is no other connection to offer, and none is asked for
+    expect(screen.queryByRole('radio', { name: /Another connection/ })).not.toBeInTheDocument();
+    expect(api.to('GET catalog/connections')).toEqual([]);
+    await user.click(button('Continue'));
+    await screen.findByRole('heading', { name: 'New dataset from a query' });
     expect(connection()).toHaveTextContent('Warehouse');
     // #676: another connection of the model can be added (`acrossConnections.test.tsx`)
     expect(screen.getByRole('button', { name: 'Connection' })).toBeEnabled();
@@ -147,7 +158,7 @@ describe('a query in a model with several connections', () => {
     const user = setup();
     const api = serve({ 'POST dataset-queries/test': () => ok(passed()) });
     open([SALES]);
-    await toQueryStep(user);
+    await toQueryStep(user, false);
     expect(screen.queryByRole('combobox', { name: 'Connection the query reads' })).not.toBeInTheDocument();
     write(SQL);
     await user.click(button('Test query'));
