@@ -30,6 +30,10 @@ import { type PoolLane, WarehouseConnectionPool } from '../connections/pool/ware
 import {
   PROFILE_STATEMENT_TIMEOUT_MS,
   ProfileColumnSpec,
+  RandomSample,
+  RandomSampleFailedError,
+  RandomSampleRequest,
+  SampleKind,
   buildColumnStatsSql,
   buildTopValuesOfColumnsSql,
   buildTopValuesSql,
@@ -42,6 +46,7 @@ import {
   profileDialectFor,
   maxIdentifierBytes,
   profileTableRef,
+  randomSampleOf,
 } from './table-profile-sql';
 import {
   PROOF_STATEMENT_TIMEOUT_MS,
@@ -759,11 +764,13 @@ LIMIT ${limit}`;
   }
 
   /**
-   * Profile statistics of some columns of one table over a sample of its
-   * first `sampleRows` rows (SMQ.6): sampled row count, and per column the
+   * Profile statistics of some columns of one table over a sample of about
+   * `sampleRows` rows (SMQ.6): random rows when `random` asks for them and the
+   * engine can take them of this table (#1345), else the first ones; the
+   * answer says which (`sampleKind`). Sampled row count, and per column the
    * distinct count, empty count and, for numeric and date columns, min and
    * max as text. One read-only statement built in code, sent through the
-   * read-only validator. Throws when the engine has no profiling dialect or
+   * read-only validator. A failed random sample is a `RandomSampleFailedError`. Throws when the engine has no profiling dialect or
    * the statement fails; the caller decides what is inconclusive. Values are
    * never logged.
    */
@@ -774,21 +781,36 @@ LIMIT ${limit}`;
     table: string,
     columns: ProfileColumnSpec[],
     sampleRows: number,
-  ): Promise<{ data: { sampledRows: number | null; columns: ParsedColumnStats[] } }> {
-    const result = await this.runTableProfile(connectionId, database, 1, (dialect) =>
-      buildColumnStatsSql(profileTableRef(dialect, database, schema, table), columns, sampleRows),
-    );
+    random?: RandomSampleRequest,
+  ): Promise<{ data: { sampledRows: number | null; columns: ParsedColumnStats[]; sampleKind: SampleKind; tooFewRows?: boolean } }> {
+    let sample: RandomSample | null = null;
+    const result = await this.runTableProfile(connectionId, database, 1, (dialect) => {
+      sample = random ? randomSampleOf(dialect, sampleRows, random.rowCountEstimate) : null;
+      return buildColumnStatsSql(profileTableRef(dialect, database, schema, table), columns, sampleRows, sample);
+    }).catch((error: unknown) => {
+      throw sample ? new RandomSampleFailedError(error) : error;
+    });
+    const drawn = sample as RandomSample | null;
     const row = result.rows[0] ?? [];
-    const parsed = parseColumnStatsRow(row, columns.length);
+    const read = parseColumnStatsRow(row, columns.length);
+    const rows = read.sampledRows ?? 0;
+    // An exact number was asked for and the table has fewer rows: all of them were read, as first rows are
+    const heldAll = drawn?.maxRows === null && rows < sampleRows;
+    const parsed = {
+      ...read,
+      sampleKind: drawn && !heldAll ? ('random' as const) : ('first_rows' as const),
+      ...(drawn && rows < drawn.leastRows ? { tooFewRows: true } : {}),
+    };
     this.logger.log(
-      `Profiled ${columns.length} columns of table ${table} for connection ${connectionId} (${parsed.sampledRows ?? '-'} sampled rows)`,
+      `Profiled ${columns.length} columns of table ${table} for connection ${connectionId} (${parsed.sampledRows ?? '-'} sampled rows, ${parsed.sampleKind})`,
     );
     return { data: parsed };
   }
 
   /**
    * The `limit` most frequent non-blank values of one column in a sample of
-   * its first `sampleRows` non-null rows, as text (SMQ.6). For one column; a
+   * about `sampleRows` rows, as text (SMQ.6): its first non-null rows, or
+   * random ones as in `profileColumnStats`. For one column; a
    * table is profiled with `getTopValuesOfColumns`. Values are never logged,
    * only their count.
    */
@@ -800,9 +822,10 @@ LIMIT ${limit}`;
     column: string,
     sampleRows: number,
     limit: number,
+    random?: RandomSampleRequest,
   ): Promise<{ data: string[] }> {
     const result = await this.runTableProfile(connectionId, database, limit, (dialect) =>
-      buildTopValuesSql(profileTableRef(dialect, database, schema, table), column, sampleRows, limit),
+      buildTopValuesSql(profileTableRef(dialect, database, schema, table), column, sampleRows, limit, random && randomSampleOf(dialect, sampleRows, random.rowCountEstimate)),
     );
     const values = result.rows.map((r) => (r[0] === null || r[0] === undefined ? '' : String(r[0]))).filter((v) => v !== '');
     this.logger.log(`Retrieved ${values.length} top values for column ${column} in table ${table} for connection ${connectionId}`);
@@ -811,8 +834,8 @@ LIMIT ${limit}`;
 
   /**
    * The `limit` most frequent non-blank values of each of some columns, as
-   * text, in the order of `columns` (#756): one statement over the first
-   * `sampleRows` rows of the table, at most `PROFILE_COLUMNS_PER_STATEMENT`
+   * text, in the order of `columns` (#756): one statement over the rows that
+   * `profileColumnStats` reads with the same arguments, at most `PROFILE_COLUMNS_PER_STATEMENT`
    * columns. Values are never logged, only their count.
    */
   async getTopValuesOfColumns(
@@ -823,9 +846,10 @@ LIMIT ${limit}`;
     columns: string[],
     sampleRows: number,
     limit: number,
+    random?: RandomSampleRequest,
   ): Promise<{ data: string[][] }> {
     const result = await this.runTableProfile(connectionId, database, columns.length * limit, (dialect) =>
-      buildTopValuesOfColumnsSql(profileTableRef(dialect, database, schema, table), columns, sampleRows, limit),
+      buildTopValuesOfColumnsSql(profileTableRef(dialect, database, schema, table), columns, sampleRows, limit, random && randomSampleOf(dialect, sampleRows, random.rowCountEstimate)),
     );
     const values = parseTopValuesOfColumns(result.rows, columns.length);
     this.logger.log(

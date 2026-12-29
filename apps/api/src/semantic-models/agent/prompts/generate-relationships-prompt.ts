@@ -29,6 +29,7 @@ function describeSource(n: NumberedCandidate): string {
       ? `column name matches the table (score ${c.namingScore?.toFixed(2) ?? 'n/a'})`
       : 'key-like column name and a compatible type only (weak)';
   }
+  if (c.source === 'proven_unique_column') return 'column name matches a column that is unique over its whole table (that table declares no key)';
   return 'value overlap';
 }
 

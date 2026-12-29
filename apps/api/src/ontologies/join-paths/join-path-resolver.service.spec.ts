@@ -256,3 +256,44 @@ describe('JoinPathResolverService cross-check with findJoinPaths', () => {
     }
   });
 });
+
+describe('JoinPathResolverService: held-back relationships (#1345)', () => {
+  const rel = (name: string, to: string, heldBack?: true) => ({ name, to, fromColumns: ['id'], toColumns: ['id'], heldBack });
+  const records = topologyRecords({ orders: [rel('orders_customer', 'customers', true)], customers: [] });
+  let run: jest.Mock;
+  let findMany: jest.Mock;
+  const serviceWith = (prisma?: unknown) =>
+    new JoinPathResolverService({ readTransaction: async (work: any) => work({ run }) } as never, prisma as never);
+
+  beforeEach(() => {
+    run = jest.fn(async () => ({ records }));
+    findMany = jest.fn(async () => []);
+  });
+
+  it('never returns a held-back relationship, so no path goes through it', async () => {
+    const service = serviceWith({ semanticModelElement: { findMany } });
+    const topology = await service.getTopology('ont-1');
+    expect(topology.edges).toEqual([]);
+    expect(topology).not.toHaveProperty('heldBack');
+    expect((await service.resolve('ont-1', ['orders', 'customers'])).status).toBe('not_connected');
+  });
+
+  it('returns it as soon as a person accepted it or its check passed, without reading the graph again', async () => {
+    const service = serviceWith({ semanticModelElement: { findMany } });
+    expect((await service.getTopology('ont-1')).edges).toEqual([]);
+    findMany.mockResolvedValue([{ key: 'orders_customer' }]);
+    expect((await service.getTopology('ont-1')).edges.map((e) => e.relationshipName)).toEqual(['orders_customer']);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(findMany.mock.calls.at(-1)![0].where).toEqual({
+      kind: 'relationship',
+      key: { in: ['orders_customer'] },
+      inModel: true,
+      semanticModel: { ontologies: { some: { id: 'ont-1' } } },
+      OR: [{ checkStatus: 'passed', reviewStatus: { not: 'rejected' } }, { reviewStatus: 'accepted', decidedAt: { not: null } }],
+    });
+  });
+
+  it('keeps it out without a database to ask', async () => {
+    expect((await serviceWith().getTopology('ont-1')).edges).toEqual([]);
+  });
+});

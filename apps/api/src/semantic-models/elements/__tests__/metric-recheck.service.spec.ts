@@ -208,3 +208,29 @@ describe('Check again of a plain aggregate (#620)', () => {
     jest.restoreAllMocks();
   });
 });
+
+describe('a metric checked again counts rows too (#1345)', () => {
+  beforeEach(() => {
+    jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  const formula = "COUNT(CASE WHEN orders.customer_id = 'ZZ-SECRET' THEN customers.name END)";
+
+  it.each([
+    ['fails a metric whose joins repeat rows', [9, 3], [2], { checkStatus: 'failed', reasonCode: 'fan_out' }],
+    ['tells a filter value the column does not hold', [3, 3], [0], { checkStatus: 'inconclusive', reasonCode: 'filter_value_unknown' }],
+    ['passes one with neither', [3, 3], [2], { checkStatus: 'passed', reasonCode: null }],
+  ])('%s', async (_name, fanOut, value, expected) => {
+    const t = await setup({ refuse: () => null });
+    Object.assign(t.prisma.models[0].model.semantic_model[0].metrics.find((m: any) => m.name === 'secret_orders'), { expression: expr(formula) });
+    t.discovery.executeQuery.mockImplementation(async (_c: string, sql: string) => ({
+      data: { columns: [], rows: [sql.includes('AS value_1') ? value : sql.includes('AS joined_1') ? fanOut : [3]], rowCount: 1 },
+      timings: { elapsedMs: 1, connectMs: 0, reused: true },
+    }));
+    const r: any = await t.service.recheck(t.id, t.row('secret_orders').id, 1, USER);
+    expect(r.element).toMatchObject(expected);
+    expect(JSON.stringify([r.element.evidence, t.prisma.audits])).not.toContain('ZZ-SECRET');
+  });
+});

@@ -226,13 +226,14 @@ export function retryStepNumber(build: OntologyBuild | null | undefined): number
 }
 
 /** What the end of a rebuild reported; null when nothing needs attention. Any part of the report can be absent. */
-export function rebuildReport(build: OntologyBuild | null | undefined): { disabledQueries: number; uncheckedQueries: number; conceptGaps: string[] } | null {
+export function rebuildReport(build: OntologyBuild | null | undefined): { disabledQueries: number; uncheckedQueries: number; conceptGaps: string[]; heldBack: number } | null {
   if (!build || isBuildRunning(build)) return null;
   const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
   const disabledQueries = list(build.report?.verifiedQueries?.disabled).length;
   const uncheckedQueries = list(build.report?.verifiedQueries?.notChecked).length;
   const conceptGaps = list(build.report?.concepts?.gaps).filter((n): n is string => typeof n === 'string');
-  return disabledQueries + uncheckedQueries + conceptGaps.length > 0 ? { disabledQueries, uncheckedQueries, conceptGaps } : null;
+  const heldBack = Number(build.report?.relationships?.heldBack) || 0;
+  return disabledQueries + uncheckedQueries + conceptGaps.length + heldBack > 0 ? { disabledQueries, uncheckedQueries, conceptGaps, heldBack } : null;
 }
 
 export const disabledQueriesText = (n: number): string =>
@@ -243,6 +244,12 @@ export const uncheckedQueriesText = (n: number): string =>
   n === 1
     ? '1 verified query was not checked, because its SQL does not tell which connection it reads. Validate it in Verified queries.'
     : `${formatCount(n)} verified queries were not checked, because their SQL does not tell which connection it reads. Validate them in Verified queries.`;
+
+/** Relationships whose check could not tell (#1345): in the model and the graph, not in answers. */
+export const heldBackText = (n: number): string =>
+  n === 1
+    ? '1 relationship is not used in answers, because its check could not tell whether the join is right. Accept it in the semantic model to use it.'
+    : `${formatCount(n)} relationships are not used in answers, because their checks could not tell whether the joins are right. Accept them in the semantic model to use them.`;
 
 /** "Business concepts point to a table or field that the semantic model no longer has: Order, Invoice, Store and 2 more." */
 export function conceptGapsText(names: string[]): string {

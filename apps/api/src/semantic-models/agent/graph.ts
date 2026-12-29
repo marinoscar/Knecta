@@ -33,6 +33,8 @@ import { DEFAULT_VALUE_INDEX_DENY_PATTERNS, semanticModelSettingsSchema } from '
 export interface GenerationSettings {
   sampleRows: number;
   maxSampleValues: number;
+  /** #1345: `semanticModel.profiling.randomSample` */
+  randomSample?: boolean;
   columnsPerCall: number;
   /** `dataAgent.valueIndex.denyPatterns`: matching columns get no sample values */
   denyPatterns: string[];
@@ -228,6 +230,7 @@ export function buildAgentGraph(
       {
         sampleRows: settings.sampleRows,
         maxSampleValues: settings.maxSampleValues,
+        randomSample: settings.randomSample,
         denyPatterns: settings.denyPatterns,
         queryTimeoutSeconds: settings.queryTimeoutSeconds,
       },
@@ -265,7 +268,7 @@ export function buildAgentGraph(
     ) as NodeFn))
     .addNode('check_metrics', phase('check_metrics', createCheckMetricsNode(
       discovery, progress, runId,
-      { dryRunEnabled: settings.metricsDryRunEnabled },
+      { dryRunEnabled: settings.metricsDryRunEnabled, denyPatterns: settings.denyPatterns },
       // #563: one call for the metrics the warehouse refused
       { llm: models.metrics, emitProgress, window: windows.metrics },
     ) as NodeFn))
