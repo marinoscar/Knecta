@@ -30,6 +30,8 @@ No data for a process yet? Describe the business first and connect the data when
 - **Keep it healthy**: the [Ontology Doctor](docs/guides/ONTOLOGY-DOCTOR.md) tells you what broke when a source database changes, and how to fix it.
 - **Measure** accuracy, cost and speed with benchmarks inside the product.
 - **Control AI use**: see the tokens each person, feature and model used, set a daily token budget per person and download the figures.
+- **Control access** (planned): share each connection, semantic model and ontology with the people who need it. See [planned access control](#planned-access-control-for-connections-semantic-models-and-ontologies).
+- **Choose the model** (planned): pick which AI model answers a question. See [planned model selection](#planned-model-selection).
 
 ---
 
@@ -321,6 +323,24 @@ Knecta calls AI models for answers, research, semantic models and ontologies. It
 
 Details: [the administrator guide](docs/guides/AI-USAGE.md) and [the specification](docs/specs/AI-USAGE.md).
 
+## Planned: model selection
+
+This is planned and not built yet. Today there is one model per provider and one provider of each type.
+
+- An administrator registers models under each provider, tests them, sets a default and chooses who may use each.
+- People pick a model from the plus menu in the question box, next to Standard or Deep research. With one model there is nothing to choose.
+- Every answer shows its model.
+- Models inside the company's network can be used through an OpenAI-compatible server.
+
+<p align="center">
+  <a href="docs/ux/mocks/model-selection/README.md"><img src="docs/ux/mocks/model-selection/01-providers-and-models.png" alt="Planned design: LLM providers, each with its models, the default and who can use each one" width="49%"></a>
+  <a href="docs/ux/mocks/model-selection/README.md"><img src="docs/ux/mocks/model-selection/08-model-list-open.png" alt="Planned design: the model list opened from the plus menu of the question box, grouped by provider" width="49%"></a>
+  <br>
+  <sub>Planned: models per provider, and picking one for a question (approved design, sample data).</sub>
+</p>
+
+Details: [epic #1373](https://github.com/marinoscar/knecta/issues/1373) and [the approved mocks](docs/ux/mocks/model-selection/README.md).
+
 ## Use Knecta from AI apps (MCP)
 
 Knecta is a remote MCP server. The app signs in with OAuth, you approve what it may do, and you can disconnect it under **Settings** → **Connected apps**.
@@ -354,6 +374,29 @@ Setup and troubleshooting: [docs/MCP-CLIENTS.md](docs/MCP-CLIENTS.md). Technical
 </p>
 
 Details: [docs/SECURITY-ARCHITECTURE.md](docs/SECURITY-ARCHITECTURE.md) and [docs/guides/PASSWORD-SIGN-IN.md](docs/guides/PASSWORD-SIGN-IN.md).
+
+### Planned: access control for connections, semantic models and ontologies
+
+This is planned and not built yet. Until it is built, every signed-in user can see all connections, semantic models and ontologies.
+
+- A new item is private to its owner until the owner shares it.
+- Share with a person, a group or everyone, as "Can use" or "Can edit". A connection has "Can use" only.
+- Administrators see everything and manage groups.
+- Access review shows who can see what.
+- Viewers may ask questions on what is shared with them.
+- Public chat links can be switched off.
+- The web app, the API and MCP apply the same check.
+
+This is not row-level security. Everyone who can use an ontology sees all the data it reaches.
+
+<p align="center">
+  <a href="docs/ux/mocks/access-control/README.md"><img src="docs/ux/mocks/access-control/05-share-ontology.png" alt="Planned design: sharing an ontology with a group, with the access level of each person" width="49%"></a>
+  <a href="docs/ux/mocks/access-control/README.md"><img src="docs/ux/mocks/access-control/12-access-review.png" alt="Planned design: access review listing each item, its owner and who can reach it" width="49%"></a>
+  <br>
+  <sub>Planned: sharing an ontology and reviewing access (approved design, sample data).</sub>
+</p>
+
+Details: [epic #1372](https://github.com/marinoscar/knecta/issues/1372) and [the approved mocks](docs/ux/mocks/access-control/README.md).
 
 ## Phone and command line
 

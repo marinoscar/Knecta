@@ -127,6 +127,62 @@ export const salesNeighbourhood: Neighbourhood = {
   groups: [{ id: 'Order.contains', around: 'Order', relationshipKey: 'Order.contains', label: '14 kinds of product line', count: 14 }],
 };
 
+const sentence = (from: string, words: string, to: string): Neighbourhood['relationships'][number] => ({
+  key: `${from}.${words.replace(/ /g, '_')}`,
+  kind: 'link',
+  verbalizes: [`{${from}} ${words} {${to}}`],
+  multiplicity: 'ManyToOne',
+  roles: [
+    { concept: from, roleName: null, position: 0 },
+    { concept: to, roleName: null, position: 1 },
+  ],
+  calculated: false,
+  status: 'none',
+});
+
+/** A purchasing process described before its data (#1255): few concepts, many links between them, around the one three others link to. */
+export const purchasingNeighbourhood: Neighbourhood = {
+  center: 'Product',
+  truncated: false,
+  concepts: [
+    concept({ name: 'Product', status: 'none', summary: 'Goods or a service we can buy' }),
+    concept({ name: 'SupplierOrder', displayName: 'Supplier order', status: 'none', summary: 'What we ask a supplier to deliver, and by when' }),
+    concept({ name: 'SupplierContract', displayName: 'Supplier contract', status: 'none', summary: 'The terms and prices agreed with a supplier for a period' }),
+    concept({ name: 'Supplier', status: 'none', summary: 'A company approved to sell to us' }),
+    concept({ name: 'SupplierInvoice', displayName: 'Supplier invoice', status: 'none', summary: 'What a supplier charges us' }),
+  ],
+  relationships: [
+    sentence('SupplierOrder', 'asks for', 'Product'),
+    sentence('SupplierOrder', 'is placed with', 'Supplier'),
+    sentence('SupplierOrder', 'is made under', 'SupplierContract'),
+    sentence('SupplierContract', 'is signed with', 'Supplier'),
+    sentence('SupplierContract', 'covers', 'Product'),
+    sentence('Supplier', 'supplies', 'Product'),
+    sentence('SupplierInvoice', 'bills', 'SupplierOrder'),
+    sentence('SupplierInvoice', 'is sent by', 'Supplier'),
+  ],
+  groups: [],
+};
+
+/** The business graph of the screenshots (`BUSINESS_HOOD` in scripts/ux-screens/web.mjs): the shape of its cards and lines. */
+export const screenshotNeighbourhood: Neighbourhood = {
+  center: 'Order',
+  truncated: false,
+  concepts: ['Territory', 'Customer', 'SalesRep', 'Order', 'Product', 'Return', 'Supplier'].map((name) =>
+    concept({ name, summary: name === 'Customer' ? LONG_DESCRIPTION : 'A term of the business' }),
+  ),
+  relationships: [
+    sentence('Customer', 'belongs to', 'Territory'),
+    sentence('SalesRep', 'covers', 'Territory'),
+    sentence('Customer', 'places', 'Order'),
+    sentence('SalesRep', 'closes', 'Order'),
+    sentence('Order', 'contains', 'Product'),
+    sentence('Order', 'can end in', 'Return'),
+    sentence('Supplier', 'supplies', 'Product'),
+  ],
+  groups: [],
+};
+
 /** The overview of the dataset graph behind it: metrics use datasets that concepts map. */
 export const salesOverview: Pick<OntologyGraphOverview, 'datasets' | 'metrics'> = {
   datasets: [
