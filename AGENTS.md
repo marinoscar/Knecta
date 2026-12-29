@@ -38,7 +38,7 @@ Web Application Foundation with React UI + Node API + PostgreSQL. Production-gra
       src/__tests__/
       Dockerfile            # Web container (near its code)
   docs/                     # Documentation
-  examples/                 # Example kits (adventure-works/: sample data, semantic model, verified questions; retail-company/: generated retail data that stays current)
+  examples/                 # Example kits (adventure-works/: sample data, semantic model, verified questions)
   infra/                    # Infrastructure configuration
     compose/
       base.compose.yml       # Core services: api, web, nginx (no DB container — external PostgreSQL required)
@@ -308,9 +308,6 @@ npm run test:scripts
 
 # Adventure Works example kit: write the SQL that loads the sample (`examples/adventure-works/README.md`)
 node examples/adventure-works/build-sql.mjs --out adventure-works.sql
-
-# Casa Alameda retail kit: load invented data into an empty database, bring it up to now, check it (psql; `examples/retail-company/README.md`)
-node examples/retail-company/casa-alameda.mjs load --database <name>   # then refresh, check, or sql --out <file>
 
 # Official Ossie validator, at the pinned commit, on every 0.3 document Knecta writes (git and uv; exit 0 passed, 1 failed, 2 not run; `docs/TESTING.md`, "Official Ossie Validator")
 node scripts/ossie-conformance.mjs

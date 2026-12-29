@@ -407,7 +407,7 @@ The application is then at **http://localhost:8319**. Snowflake Cortex and Datab
 
 No database for your process yet? Choose **Ontologies** → **New ontology** → **From the business** and describe it ([guide](docs/guides/BUSINESS-FIRST-ONTOLOGY.md)). No connection or semantic model is needed.
 
-No data to try it with? An administrator installs the Adventure Works sample from **Administration > Sample data** ([what it does](docs/specs/SAMPLE-DATA.md)). The [command-line example](examples/adventure-works/README.md) does it by hand, up to your first benchmark. For a larger example across nine business domains whose dates stay current, use the [Casa Alameda retail kit](examples/retail-company/README.md).
+No data to try it with? An administrator installs the Adventure Works sample from **Administration > Sample data** ([what it does](docs/specs/SAMPLE-DATA.md)). The [command-line example](examples/adventure-works/README.md) does it by hand, up to your first benchmark.
 
 ### Service URLs
 
@@ -440,7 +440,7 @@ knecta/
   docs/           # Specifications and documentation
     brand/        # Logo masters, PNG exports, banners (docs/brand/README.md)
     ux/           # Screenshots and design mocks
-  examples/       # Example kits (adventure-works: sample data, model, questions; retail-company: generated data that stays current)
+  examples/       # Example kits (adventure-works: sample data, model, questions)
   infra/          # Docker Compose, Nginx, observability config
   scripts/        # Validation, migrations and other repo scripts
     brand/        # render-icons.mjs: regenerates every raster brand asset
