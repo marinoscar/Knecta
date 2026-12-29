@@ -2,6 +2,7 @@ import { Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { createHash } from 'crypto';
 import { transactionLimits } from '../../../common/request-budget';
+import { yieldToEventLoop } from '../../../common/utils/yield-to-event-loop';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { SemanticModelSourcesService } from '../../sources/semantic-model-sources.service';
 import type { ContextPartKind } from '../context-parts';
@@ -28,6 +29,19 @@ export interface SectionPart {
 
 /** Sections read or written at once: some megabytes at most, and others run in between. */
 const BATCH_ROWS = 250;
+
+/** Splitting and matching a long text is code only: other requests run after this long. */
+const SLICE_MS = 50;
+
+/** Call between two pieces of work; it waits only when the slice is used up. */
+function pacer(): () => Promise<void> {
+  let since = performance.now();
+  return async () => {
+    if (performance.now() - since < SLICE_MS) return;
+    await yieldToEventLoop();
+    since = performance.now();
+  };
+}
 
 /**
  * Of the transaction that splits one stored part, which a `GET` can wait for:
@@ -81,10 +95,12 @@ export class ContextSectionsService {
       if (rows.length > 0) await tx.semanticModelContextSection.createMany({ data: rows });
       rows = [];
     };
+    const pause = pacer();
     for (const section of splitSections({ ...part, pageStarts: Array.isArray(part.pageStarts) ? (part.pageStarts as number[]) : null })) {
       const contentHash = createHash('sha256').update(section.text, 'utf8').digest('hex');
       rows.push({ ...section, partId: part.id, position: position++, chars: section.text.length, contentHash });
       if (rows.length >= BATCH_ROWS) await store();
+      await pause();
     }
     await store();
   }
@@ -149,6 +165,7 @@ export class ContextSectionsService {
     if (!model) return;
     const { modelVersion } = model;
     const match = sectionMatcher(modelVocabulary(model.model, await this.sources.sourcesOf(semanticModelId)));
+    const pause = pacer();
     for (let after = ''; ; ) {
       const rows = await this.prisma.semanticModelContextSection.findMany({
         where: { ...behind(modelVersion), ...(after ? { id: { gt: after } } : {}) },
@@ -158,7 +175,12 @@ export class ContextSectionsService {
       });
       if (rows.length === 0) return;
       after = rows[rows.length - 1].id;
-      await this.storeMatches(rows.map((row) => ({ id: row.id, ...match(row) })), modelVersion);
+      const matches: (SectionMatch & { id: string })[] = [];
+      for (const row of rows) {
+        matches.push({ id: row.id, ...match(row) });
+        await pause();
+      }
+      await this.storeMatches(matches, modelVersion);
     }
   }
 
