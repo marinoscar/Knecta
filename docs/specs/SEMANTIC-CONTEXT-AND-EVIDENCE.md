@@ -679,6 +679,8 @@ SCE.11. Built.
 - The one kept relationship outside gold is `shipments_2024.carrier_code` to `carriers`, as before.
 - Profile of `shipments` (limit 1,000): 1,000 → 1,049 rows; `shipment_id` 1 to 1000 → 4 to 5993 (of 1 to 6000); `booking_channel` 1 → 3 of 3 values; `status_code` 1 → 5 of 5.
 
+**Cost on the hard schema** (15 tables, median of 7). Profiling went from 1,013 to 1,053 ms. The checks of 5 metrics went from 88 to 154 ms, with three more counting statements.
+
 **Not measured or not verified**
 
 - The paid answer benchmark was not run (no model key). So the effect of the changed metric prompt, and of held-back relationships, on real answers is unmeasured.
