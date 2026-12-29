@@ -7,8 +7,9 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { CatalogListingCache } from '../connections/catalog-cache/catalog-listing-cache.service';
-import { supportsDiscovery } from '../connections/drivers';
+import { supportsDiscovery, tableSearchReach } from '../connections/drivers';
 import type { ColumnInfo, TableInfo } from '../connections/drivers/driver.interface';
+import { classifyWarehouseError, isWarehouseTimeout } from '../connections/drivers/warehouse-error';
 import { assertCanListTables } from '../connections/source-discoverable';
 import { DiscoveryService } from '../discovery/discovery.service';
 import { InMemoryRateLimiter } from '../oauth/rate-limiter';
@@ -26,13 +27,15 @@ import {
 import type { CatalogRead } from '../semantic-models/regeneration/schema-drift';
 import { CachedDiscovery, CatalogConnection, databasesToBrowse, databasesToRead, savedDatabase } from './cached-discovery';
 import { comparatorFor } from './sort-tables';
-import type {
-  CatalogColumnsQuery,
-  CatalogConnectionsQuery,
-  CatalogTableFilter,
-  CatalogTablesQuery,
-  CatalogTableType,
-  CatalogTreeQuery,
+import { mergeStreams, TableStream, totalOf, type TableChunk } from './table-stream';
+import {
+  CATALOG_PAGE_SIZE,
+  type CatalogColumnsQuery,
+  type CatalogConnectionsQuery,
+  type CatalogTableFilter,
+  type CatalogTablesQuery,
+  type CatalogTableType,
+  type CatalogTreeQuery,
 } from './dto/catalog.dto';
 import { totalPagesOf } from '../common/utils/paging';
 
@@ -42,6 +45,16 @@ const RATE_WINDOW_MS = 60_000;
 
 /** Most tables `resolve` returns: the tables a run may have. */
 export const CATALOG_MAX_SELECTION = 2_000;
+
+/**
+ * Tables one statement of a search brings: enough for ten pages, then twice as
+ * many each time, so that a page far down does not take many statements.
+ */
+const SEARCH_CHUNK = 500;
+const MAX_SEARCH_CHUNK = 4_000;
+
+/** Tables read to sort a search by rows: an order the data source does not give. */
+const MAX_SORTED_BY_ROWS = 10_000;
 
 /** Connection types whose tables are files; every other type is a warehouse. */
 const FILE_DB_TYPES: ReadonlySet<string> = new Set(['s3', 'azure_blob']);
@@ -56,7 +69,7 @@ export interface CatalogConnectionItem {
   databaseName: string | null;
   capabilities: { discovery: boolean };
   lastTestedAt: Date | null;
-  /** Only when every listing of the connection is in memory: this route reads no data source. */
+  /** Only when all its tables were counted or listed and that is in memory: this route reads no data source. */
   tableCountEstimate?: number;
 }
 
@@ -65,16 +78,38 @@ export type CatalogPartialReason = CatalogReadReason | 'timeout';
 /** `saved_only`: the databases could not be listed, and the answer is the saved one alone. */
 export type CatalogListingStatus = { status: 'complete' } | { status: 'saved_only'; reason: CatalogPartialReason };
 
-export interface CatalogDatabases {
-  /** `default` is there, and true, on the database saved on the connection only. */
-  databases: { name: string; default?: true }[];
+/** One page of a level of the tree. */
+interface CatalogLevel<T> {
+  items: T[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+/** `default` is there, and true, on the database saved on the connection only. */
+export interface CatalogDatabaseEntry {
+  name: string;
+  default?: true;
+}
+
+/** `tableCount` is null, with the reason, when the tables could not be counted (in time). */
+export interface CatalogSchemaEntry {
+  name: string;
+  tableCount: number | null;
+  reason?: CatalogPartialReason | 'no_warehouse';
+}
+
+export interface CatalogDatabases extends CatalogLevel<CatalogDatabaseEntry> {
+  /** The older name of `items`. */
+  databases: CatalogDatabaseEntry[];
   listing: CatalogListingStatus;
 }
 
-export interface CatalogSchemas {
+export interface CatalogSchemas extends CatalogLevel<CatalogSchemaEntry> {
   database: string;
-  /** `tableCount` is null, with the reason, when the schema could not be listed (in time). */
-  schemas: { name: string; tableCount: number | null; reason?: CatalogPartialReason }[];
+  /** The older name of `items`. */
+  schemas: CatalogSchemaEntry[];
 }
 
 export interface CatalogTableItem {
@@ -93,16 +128,24 @@ export interface CatalogTableItem {
 /** A connection whose tables are missing, or some of them. */
 export interface CatalogPartial {
   connectionId: string;
-  reason: CatalogPartialReason;
+  /** `too_many_matches`: the data source gave only some of them, or there are too many to sort by rows. */
+  reason: CatalogPartialReason | 'too_many_matches';
 }
+
+/** What a search read of a connection: every database its login can read, the one asked for, or only the saved one. */
+export type CatalogScope = 'account' | 'database' | 'saved_database';
 
 export interface CatalogTablesPage {
   items: CatalogTableItem[];
-  total: number;
+  /** Null when the search was not read to its end; with `partial`, the number of tables that could be read. */
+  total: number | null;
+  totalIsExact: boolean;
   page: number;
   pageSize: number;
-  totalPages: number;
+  totalPages: number | null;
+  hasMore: boolean;
   partial: CatalogPartial[];
+  scope: { connectionId: string; searched: CatalogScope }[];
 }
 
 /** A table reference, with what a selection shows of it. */
@@ -123,22 +166,40 @@ export interface ResolvedTables {
 }
 
 /** Reported first when the reads of a connection failed for several reasons. */
-const REASON_ORDER: readonly CatalogPartialReason[] = ['timeout', 'permission_denied', 'discovery_failed'];
+const REASON_ORDER: readonly CatalogPartial['reason'][] = ['timeout', 'permission_denied', 'discovery_failed', 'too_many_matches'];
+
+/** How much a search reads at a time. */
+interface SearchReads {
+  /** Tables of the nth statement. */
+  limit: (statement: number) => number;
+  /** Read one statement and no more; what comes after it is `too_many_matches`. */
+  once?: boolean;
+}
+
+/** A search on one connection: its streams, and what they learn while they are read. */
+interface ConnectionSearch {
+  connectionId: string;
+  streams: TableStream[];
+  reasons: Set<CatalogPartial['reason']>;
+  searched: CatalogScope;
+  noSuchDatabase: boolean;
+}
 
 /**
  * #640: one catalog over all connections, for the table picker. Lists
  * databases, schemas and tables a level at a time and searches tables over
- * several connections. Catalog reads only: names, types, estimates and
- * comments, never a data value. Logs hold ids, counts, reason codes and
- * timings, never the search text.
+ * several connections. Where the engine can, it runs the search and the count
+ * itself (#1342); Knecta keeps answers in memory only. Catalog reads only:
+ * names, types, estimates and comments, never a data value. Logs hold ids,
+ * counts, reason codes and timings, never the search text.
  */
 @Injectable()
 export class CatalogService {
   private readonly logger = new Logger(CatalogService.name);
   readonly limiter = new InMemoryRateLimiter(CATALOG_RATE_LIMIT, RATE_WINDOW_MS);
 
-  /** Milliseconds: each connection of a search (and the counts of a tree level), and a single listing. */
-  readonly timeLimits = { perConnection: 8_000, single: 30_000 };
+  /** Milliseconds: a search, whose connections are read side by side (and the counts of a tree level), and a single listing. */
+  readonly timeLimits = { perConnection: 15_000, single: 30_000 };
 
   constructor(
     private readonly prisma: PrismaService,
@@ -187,11 +248,14 @@ export class CatalogService {
   }
 
   /** `GET /api/catalog/connections/:id/tree`: the databases, or the schemas of one. */
-  async tree(connectionId: string, query: CatalogTreeQuery): Promise<CatalogDatabases | CatalogSchemas> {
+  async tree(
+    connectionId: string,
+    query: Partial<CatalogTreeQuery> & Pick<CatalogTreeQuery, 'refresh'>,
+  ): Promise<CatalogDatabases | CatalogSchemas> {
     const [connection] = await this.loadConnections([connectionId]);
     const started = Date.now();
     const asked = query.database;
-    if (asked === undefined) return this.browseDatabases(connection, query.refresh);
+    if (asked === undefined) return this.browseDatabases(connection, query);
 
     const { database, schemas } = await withTimeLimit(this.timeLimits.single, async (signal) => {
       const discovery = this.discoveryOf(connection, { signal, refresh: query.refresh });
@@ -201,51 +265,54 @@ export class CatalogService {
       return { database: name, schemas: itemsOf(read).map((s) => s.name) };
     });
 
-    const target = { connectionId, databaseName: database };
-    const counted = await withTimeLimit(this.timeLimits.perConnection, (signal) => {
-      const discovery = this.discoveryOf(connection, { signal, refresh: query.refresh });
-      return Promise.all(
-        schemas.map(async (name) => {
-          const read = await orTimedOut(signal, () => readTables(discovery, target, name, { signal }));
-          return read.status === 'checked'
-            ? { name, tableCount: read.items.length }
-            : { name, tableCount: null, reason: read.reasonCode as CatalogPartialReason };
-        }),
-      );
-    });
+    const { items: names, ...page } = levelOf(schemas, (name) => name, query);
+    const counted = await withTimeLimit(this.timeLimits.perConnection, (signal) =>
+      this.countSchemas(connection, database, names, signal, query.refresh),
+    );
     this.logger.log(
       `Catalog tree of connection ${connectionId}: ${counted.length} schema(s), ` +
         `${counted.filter((s) => s.tableCount === null).length} not counted, in ${Date.now() - started} ms`,
     );
-    return { database, schemas: counted };
+    return { database, items: counted, ...page, schemas: counted };
   }
 
   /** `GET /api/catalog/tables`. */
   async listTables(query: CatalogTablesQuery): Promise<CatalogTablesPage> {
-    const { tables, partial } = await this.findTables(query, query.refresh);
-    const start = (query.page - 1) * query.pageSize;
+    const { page, pageSize, sort, refresh } = query;
+    const start = (page - 1) * pageSize;
+    const byRows = sort === 'rows';
+    const reads: SearchReads = byRows
+      ? { limit: () => MAX_SORTED_BY_ROWS, once: true }
+      : { limit: (statement) => Math.min(SEARCH_CHUNK * 2 ** statement, MAX_SEARCH_CHUNK) };
+    // One table more than the page, which tells whether there is another page
+    const { tables, total, partial, scope } = await this.findTables(query, reads, byRows ? [0, Infinity] : [start, start + pageSize + 1], refresh);
+    const items = byRows ? tables.sort(comparatorFor('rows')).slice(start, start + pageSize + 1) : tables;
     return {
-      items: tables.sort(comparatorFor(query.sort)).slice(start, start + query.pageSize),
-      total: tables.length,
-      page: query.page,
-      pageSize: query.pageSize,
-      totalPages: totalPagesOf(tables.length, query.pageSize),
+      items: items.slice(0, pageSize),
+      total,
+      totalIsExact: total !== null && partial.length === 0,
+      page,
+      pageSize,
+      totalPages: total === null ? null : totalPagesOf(total, pageSize),
+      hasMore: items.length > pageSize,
       partial,
+      scope,
     };
   }
 
   /** `POST /api/catalog/tables/resolve`: every table the filter matches; 422 above `CATALOG_MAX_SELECTION`. */
   async resolveTables(filter: CatalogTableFilter): Promise<ResolvedTables> {
-    const { tables, partial } = await this.findTables(filter);
+    const enough = CATALOG_MAX_SELECTION + 1;
+    const { tables, total, partial } = await this.findTables(filter, { limit: () => enough }, [0, enough]);
     if (tables.length > CATALOG_MAX_SELECTION) {
       throw new UnprocessableEntityException({
         code: 'SELECTION_TOO_LARGE',
-        message: `The filter matches ${tables.length} tables; at most ${CATALOG_MAX_SELECTION} can be selected. Narrow the search.`,
-        details: { total: tables.length, max: CATALOG_MAX_SELECTION },
+        message: `The filter matches ${total ?? `more than ${CATALOG_MAX_SELECTION}`} tables; at most ${CATALOG_MAX_SELECTION} can be selected. Narrow the search.`,
+        details: { total, max: CATALOG_MAX_SELECTION },
       });
     }
     return {
-      items: tables.sort(comparatorFor('name')).map((t) => ({
+      items: tables.map((t) => ({
         connectionId: t.connectionId,
         database: t.database,
         schema: t.schema,
@@ -305,10 +372,10 @@ export class CatalogService {
   }
 
   /** Every database the login can read, with the saved one marked; the saved one alone when they cannot be listed. */
-  private async browseDatabases(connection: CatalogConnection, refresh: boolean): Promise<CatalogDatabases> {
+  private async browseDatabases(connection: CatalogConnection, query: LevelQuery & { refresh: boolean }): Promise<CatalogDatabases> {
     const started = Date.now();
     const read = await withTimeLimit(this.timeLimits.single, (signal) =>
-      this.listedDatabases(connection, this.discoveryOf(connection, { signal, refresh }), signal),
+      this.listedDatabases(connection, this.discoveryOf(connection, { signal, refresh: query.refresh }), signal),
     );
     const saved = savedDatabase(connection, read.status === 'checked' ? read.items : []);
     const names = read.status !== 'checked' && saved !== undefined ? [saved] : databasesToBrowse(connection, itemsOf(read));
@@ -318,7 +385,41 @@ export class CatalogService {
       `Catalog tree of connection ${connection.id}: ${names.length} database(s)` +
         `${listing.status === 'saved_only' ? `, the saved one only (${listing.reason})` : ''} in ${Date.now() - started} ms`,
     );
-    return { databases: names.map((name) => (name === saved ? { name, default: true as const } : { name })), listing };
+    const entries = names.map((name) => (name === saved ? { name, default: true as const } : { name }));
+    const level = levelOf(entries, (d) => d.name, query);
+    return { ...level, databases: level.items, listing };
+  }
+
+  /** The number of tables of the schemas named: all at once where the engine counts them, else schema by schema. */
+  private async countSchemas(
+    connection: CatalogConnection,
+    database: string,
+    schemas: string[],
+    signal: AbortSignal,
+    refresh: boolean,
+  ): Promise<CatalogSchemaEntry[]> {
+    const discovery = this.discoveryOf(connection, { signal, refresh });
+    try {
+      const counts = (await discovery.countTables(connection.id, database)).data;
+      if (counts?.schemas) {
+        const tables = new Map(counts.schemas.map((s) => [s.schema, s.tables]));
+        return schemas.map((name) => ({ name, tableCount: tables.get(name) ?? 0 }));
+      }
+      if (counts) return schemas.map((name) => ({ name, tableCount: null, reason: counts.reason }));
+    } catch (error) {
+      const reason = signal.aborted ? 'timeout' : failureReason(error);
+      if (signal.aborted || !isRefusal(error)) return schemas.map((name) => ({ name, tableCount: null, reason }));
+      this.logger.warn(`Catalog tree: connection ${connection.id} counts schema by schema, its catalog could not be counted (${reason})`);
+    }
+    const target = { connectionId: connection.id, databaseName: database };
+    return Promise.all(
+      schemas.map(async (name) => {
+        const read = await orTimedOut(signal, () => readTables(discovery, target, name, { signal }));
+        return read.status === 'checked'
+          ? { name, tableCount: read.items.length }
+          : { name, tableCount: null, reason: read.reasonCode as CatalogPartialReason };
+      }),
+    );
   }
 
   /** The databases as the driver lists them: those the login can read. */
@@ -327,7 +428,11 @@ export class CatalogService {
     return listed.status === 'checked' ? { status: 'checked', items: listed.items.map((d) => d.name) } : listed;
   }
 
-  /** What a search that names no database reads. Only Snowflake is asked for the listing when the connection has one saved (`databasesToRead`). */
+  /**
+   * What a search that names no database reads when one search does not reach
+   * the whole account. Only Snowflake is asked for the listing when the
+   * connection has one saved (`databasesToRead`).
+   */
   private async databasesToSearch(connection: CatalogConnection, discovery: CachedDiscovery, signal: AbortSignal): Promise<CatalogRead<string>> {
     const read: CatalogRead<string> =
       !connection.databaseName || connection.dbType === 'snowflake'
@@ -366,70 +471,216 @@ export class CatalogService {
   }
 
   /**
-   * Every match over the connections, unsorted, each connection within its own
-   * time limit. 404 `DATABASE_NOT_FOUND` when a database is named and none of
-   * the connections has it: one that has it, or could not say, is enough for a result.
+   * The matches number `window[0]` to `window[1]` (not included) over the
+   * connections, by name, with the number of all of them when it is known. The
+   * connections are read side by side within one time limit. 404
+   * `DATABASE_NOT_FOUND` when a database is named and none of the connections
+   * has it: one that has it, or could not say, is enough for a result.
    */
-  private async findTables(filter: CatalogTableFilter, refresh = false): Promise<{ tables: CatalogTableItem[]; partial: CatalogPartial[] }> {
+  private async findTables(
+    filter: CatalogTableFilter,
+    reads: SearchReads,
+    window: [from: number, to: number],
+    refresh = false,
+  ): Promise<{ tables: CatalogTableItem[] } & Pick<CatalogTablesPage, 'total' | 'partial' | 'scope'>> {
     const connections = await this.loadConnections(filter.connectionIds);
     const started = Date.now();
-    const results = await Promise.all(
-      connections
-        .filter((c) => !filter.type || (filter.type === 'files') === (kindOf(c.dbType) === 'files'))
-        .map(async (connection) => ({
-          connectionId: connection.id,
-          ...(await withTimeLimit(this.timeLimits.perConnection, (signal) => this.findInConnection(connection, filter, signal, refresh))),
-        })),
+    const searches = await withTimeLimit(this.timeLimits.perConnection, (signal) =>
+      Promise.all(
+        connections
+          .filter((c) => !filter.type || (filter.type === 'files') === (kindOf(c.dbType) === 'files'))
+          .map(async (connection) => {
+            const search = await this.openSearch(connection, filter, reads, signal, refresh);
+            // Here, not while merging: a connection that hangs must not use up the time of the others
+            await Promise.all(search.streams.map((s) => s.readTo(window[1])));
+            return search;
+          }),
+      ),
     );
-    if (results.length > 0 && results.every((r) => r.noSuchDatabase)) throw databaseNotFound();
-    const tables = results.flatMap((r) => r.tables);
-    const partial = results.flatMap(({ connectionId, reasons }) => {
+    const streams = searches.flatMap((s) => s.streams);
+    const tables = mergeStreams(streams, comparatorFor('name'), ...window);
+    if (searches.length > 0 && searches.every((s) => s.noSuchDatabase)) throw databaseNotFound();
+    const partial = searches.flatMap(({ connectionId, reasons }) => {
       const reason = REASON_ORDER.find((r) => reasons.has(r));
       return reason ? [{ connectionId, reason }] : [];
     });
     this.logger.log(`Catalog search over ${connections.length} connection(s): ${tables.length} table(s) in ${Date.now() - started} ms`);
     for (const p of partial) this.logger.warn(`Catalog search: connection ${p.connectionId} not read in full (${p.reason})`);
-    return { tables, partial };
+    return {
+      tables,
+      total: totalOf(streams),
+      partial,
+      scope: searches.map(({ connectionId, searched }) => ({ connectionId, searched })),
+    };
   }
 
-  /** The matches of one connection. A listing that fails leaves the others in; its reason is kept. */
-  private async findInConnection(
+  /** A search on one connection, with a stream per database it reads, or one for the whole account. No table is read yet. */
+  private async openSearch(
     connection: CatalogConnection,
     filter: CatalogTableFilter,
+    reads: SearchReads,
     signal: AbortSignal,
     refresh: boolean,
-  ): Promise<{ tables: CatalogTableItem[]; reasons: Set<CatalogPartialReason>; noSuchDatabase: boolean }> {
+  ): Promise<ConnectionSearch> {
     const discovery = this.discoveryOf(connection, { signal, refresh });
-    const reasons = new Set<CatalogPartialReason>();
+    const reach = discovery.searches ? tableSearchReach(connection.dbType) : undefined;
+    const search: ConnectionSearch = {
+      connectionId: connection.id,
+      streams: [],
+      reasons: new Set(),
+      searched: filter.database !== undefined ? 'database' : connection.databaseName ? 'saved_database' : 'account',
+      noSuchDatabase: false,
+    };
+    /** The databases a listing or a search per database reads. */
+    const databases = async (): Promise<string[]> => {
+      const read =
+        filter.database === undefined
+          ? await this.databasesToSearch(connection, discovery, signal)
+          : await this.databaseNamed(connection, discovery, filter.database, signal);
+      if (read.status === 'checked') return read.items;
+      search.reasons.add(read.reasonCode as CatalogPartialReason);
+      return [];
+    };
+    const listed = async (names: string[]): Promise<TableChunk> => {
+      const tables = await Promise.all(names.map((name) => this.listDatabaseTables(connection, discovery, name, filter, search.reasons, signal)));
+      return { items: tables.flat().sort(comparatorFor('name')), last: true };
+    };
+
+    if (reach === 'account' && filter.database === undefined) {
+      const saved = search.searched;
+      search.searched = 'account';
+      const fallBack = async () => {
+        search.searched = saved;
+        return listed(await databases());
+      };
+      search.streams = [this.searchStream(connection, discovery, undefined, filter, reads, search.reasons, signal, fallBack)];
+      return search;
+    }
+    const names = await databases();
+    search.noSuchDatabase = filter.database !== undefined && names.length === 0 && search.reasons.size === 0;
+    search.streams = names.map((name) =>
+      reach
+        ? this.searchStream(connection, discovery, name, filter, reads, search.reasons, signal, () => listed([name]))
+        : new TableStream(() => listed([name])),
+    );
+    return search;
+  }
+
+  /**
+   * What the engine's own search finds, a statement at a time. When it refuses
+   * the first one, for any reason but a lost connection or the time limit,
+   * `fallBack` lists the schemas instead.
+   */
+  private searchStream(
+    connection: CatalogConnection,
+    discovery: CachedDiscovery,
+    database: string | undefined,
+    filter: CatalogTableFilter,
+    reads: SearchReads,
+    reasons: ConnectionSearch['reasons'],
+    signal: AbortSignal,
+    fallBack: () => Promise<TableChunk>,
+  ): TableStream {
+    let statement = 0;
+    let read = 0;
+    let after: string | undefined;
+    // The driver does not search the name of a database it is given: here it is one of several, whose name may match
+    const named = database !== undefined && this.matchesDatabase(connection, database, filter);
+    return new TableStream(async () => {
+      try {
+        const { data: found } = await discovery.searchTables(connection.id, {
+          q: named ? undefined : filter.q,
+          database,
+          schema: filter.schema,
+          types: filter.type === undefined ? undefined : [filter.type === 'view' ? 'VIEW' : 'TABLE'],
+          limit: reads.limit(statement),
+          after,
+        });
+        statement += 1;
+        read += found.items.length;
+        after = found.next ?? undefined;
+        const cut = found.truncated !== undefined || (reads.once === true && found.next !== null);
+        if (cut) reasons.add('too_many_matches');
+        return {
+          items: found.items.map((t) => toItem(connection, t.database, t.schema, t)),
+          last: found.next === null || reads.once === true,
+          // Tables that cannot be reached are not counted: no page shows them
+          total: cut ? undefined : found.total,
+        };
+      } catch (error) {
+        const reason = signal.aborted ? 'timeout' : failureReason(error);
+        if (signal.aborted || statement > 0 || !isRefusal(error)) {
+          reasons.add(reason);
+          return { items: [], last: true, total: read };
+        }
+        this.logger.warn(`Catalog search: connection ${connection.id} is listed schema by schema, its catalog could not be searched (${reason})`);
+        return fallBack();
+      }
+    });
+  }
+
+  /** Whether every table of a database is a match: it is one of several searched, and its name holds the text. */
+  private matchesDatabase(connection: CatalogConnection, database: string, { q, database: asked }: CatalogTableFilter): boolean {
+    return q !== undefined && asked === undefined && !connection.databaseName && database.toLowerCase().includes(q.toLowerCase());
+  }
+
+  /** The matches of one database, listed schema by schema. A listing that fails leaves the others in; its reason is kept. */
+  private async listDatabaseTables(
+    connection: CatalogConnection,
+    discovery: CachedDiscovery,
+    databaseName: string,
+    filter: CatalogTableFilter,
+    reasons: ConnectionSearch['reasons'],
+    signal: AbortSignal,
+  ): Promise<CatalogTableItem[]> {
     const itemsOrNone = <T>(read: CatalogRead<T>): T[] => {
       if (read.status === 'checked') return read.items;
       reasons.add(read.reasonCode as CatalogPartialReason);
       return [];
     };
     const q = filter.q?.toLowerCase();
-
-    const read =
-      filter.database === undefined
-        ? await this.databasesToSearch(connection, discovery, signal)
-        : await this.databaseNamed(connection, discovery, filter.database, signal);
-    const databases = itemsOrNone(read);
-    const noSuchDatabase = filter.database !== undefined && read.status === 'checked' && databases.length === 0;
-    const perDatabase = await Promise.all(
-      databases.map(async (databaseName) => {
-        const target = { connectionId: connection.id, databaseName };
-        const schemas = itemsOrNone(await orTimedOut(signal, () => readSchemas(discovery, target, { signal }))).map((s) => s.name);
-        const perSchema = await Promise.all(
-          wanted(schemas, filter.schema).map(async (schema) =>
-            itemsOrNone(await orTimedOut(signal, () => readTables(discovery, target, schema, { signal })))
-              .filter((t) => (!q || t.name.toLowerCase().includes(q)) && (!filter.type || typeOf(connection, t) === filter.type))
-              .map((t) => toItem(connection, databaseName, schema, t)),
-          ),
-        );
-        return perSchema.flat();
+    const holds = (name: string) => !q || name.toLowerCase().includes(q);
+    const target = { connectionId: connection.id, databaseName };
+    // A name the search is limited to is not searched: every table in it would match (`TableSearch`)
+    const wholeDatabase = this.matchesDatabase(connection, databaseName, filter);
+    const schemas = itemsOrNone(await orTimedOut(signal, () => readSchemas(discovery, target, { signal }))).map((s) => s.name);
+    const perSchema = await Promise.all(
+      wanted(schemas, filter.schema).map(async (schema) => {
+        const whole = wholeDatabase || (filter.schema === undefined && holds(schema));
+        return itemsOrNone(await orTimedOut(signal, () => readTables(discovery, target, schema, { signal })))
+          .filter((t) => (whole || holds(t.name)) && (!filter.type || typeOf(connection, t) === filter.type))
+          .map((t) => toItem(connection, databaseName, schema, t));
       }),
     );
-    return { tables: perDatabase.flat(), reasons, noSuchDatabase };
+    return perSchema.flat();
   }
+}
+
+type LevelQuery = Partial<Pick<CatalogTreeQuery, 'q' | 'page' | 'pageSize'>>;
+
+/** The page of a level's entries whose name holds the text asked for. */
+function levelOf<T>(entries: T[], nameOf: (entry: T) => string, { q, page = 1, pageSize = CATALOG_PAGE_SIZE }: LevelQuery): CatalogLevel<T> {
+  const text = q?.toLowerCase();
+  const matches = text ? entries.filter((e) => nameOf(e).toLowerCase().includes(text)) : entries;
+  const start = (page - 1) * pageSize;
+  return {
+    items: matches.slice(start, start + pageSize),
+    total: matches.length,
+    page,
+    pageSize,
+    totalPages: totalPagesOf(matches.length, pageSize),
+  };
+}
+
+/** Why a catalog statement failed; its text is not kept. */
+function failureReason(error: unknown): CatalogPartialReason {
+  if (isWarehouseTimeout(error)) return 'timeout';
+  return classifyWarehouseError(error).class === 'permission' ? 'permission_denied' : 'discovery_failed';
+}
+
+/** Whether the engine would not run the statement, as opposed to not being reached or not answering in time. */
+function isRefusal(error: unknown): boolean {
+  return !isWarehouseTimeout(error) && classifyWarehouseError(error).class !== 'connection';
 }
 
 function kindOf(dbType: string): CatalogConnectionKind {

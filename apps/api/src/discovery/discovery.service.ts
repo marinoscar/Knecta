@@ -11,16 +11,21 @@ import {
   getDiscoveryDriver,
   supportsDiscovery,
   ConnectionParams,
+  DiscoveryDriver,
   QueryResult,
   QueryValidationResult,
+  SchemaTableCounts,
   SessionOptions,
   TableAccess,
   TableColumn,
+  TableSearch,
+  TableSearchResult,
   StatementOptions,
   WarehouseSession,
 } from '../connections/drivers';
 import { isReadOnlyViolation, SqlDialect, validateReadOnly } from '../connections/drivers/read-only-sql';
 import { quoteIdentifier } from '../connections/drivers/query-helpers';
+import { classifyWarehouseError } from '../connections/drivers/warehouse-error';
 import { type PoolLane, WarehouseConnectionPool } from '../connections/pool/warehouse-connection-pool.service';
 import {
   PROFILE_STATEMENT_TIMEOUT_MS,
@@ -123,6 +128,26 @@ function profileLane(dialect: ProfileDialect): PoolLane {
     idleMs: PROFILE_SESSION_IDLE_MS,
     acquireTimeoutMs: PROFILE_SESSION_WAIT_MS,
     ...(dialect === 'duckdb' ? {} : { session: { statementTimeoutMs: PROFILE_STATEMENT_TIMEOUT_MS } }),
+  };
+}
+
+/** The limit of one catalog statement: that of a listing on a connection of its own. */
+const CATALOG_STATEMENT_TIMEOUT_MS = 30_000;
+
+/**
+ * The pool lane of catalog listings and searches (#1342): browsing reuses
+ * sessions and never takes one of the Data Agent. As many as the catalog cache
+ * has reads running on a connection. They are closed soon, since each database
+ * of a PostgreSQL server needs sessions of its own.
+ */
+function catalogLane(serverWide: boolean): PoolLane {
+  return {
+    name: 'catalog',
+    maxSessions: 4,
+    idleMs: 60_000,
+    // A generation run lists many tables at a time: they wait their turn
+    acquireTimeoutMs: 5 * 60_000,
+    session: { statementTimeoutMs: CATALOG_STATEMENT_TIMEOUT_MS, ...(serverWide ? { serverWide } : {}) },
   };
 }
 
@@ -292,9 +317,7 @@ export class DiscoveryService {
    * List databases on a connection
    */
   async listDatabases(connectionId: string) {
-    const { params, dbType } = await this.getConnectionParams(connectionId);
-    const driver = getDiscoveryDriver(dbType);
-    const databases = await driver.listDatabases(params);
+    const databases = await this.onCatalog(connectionId, undefined, (driver, params, on) => driver.listDatabases(params, ...on));
 
     this.logger.log(`Listed ${databases.length} databases for connection ${connectionId}`);
 
@@ -305,9 +328,7 @@ export class DiscoveryService {
    * List schemas in a database
    */
   async listSchemas(connectionId: string, database: string) {
-    const { params, dbType } = await this.getConnectionParams(connectionId);
-    const driver = getDiscoveryDriver(dbType);
-    const schemas = await driver.listSchemas(params, database);
+    const schemas = await this.onCatalog(connectionId, database, (driver, params, on) => driver.listSchemas(params, database, ...on));
 
     this.logger.log(`Listed ${schemas.length} schemas in database ${database} for connection ${connectionId}`);
 
@@ -318,13 +339,34 @@ export class DiscoveryService {
    * List tables in a schema
    */
   async listTables(connectionId: string, database: string, schema: string) {
-    const { params, dbType } = await this.getConnectionParams(connectionId);
-    const driver = getDiscoveryDriver(dbType);
-    const tables = await driver.listTables(params, database, schema);
+    const tables = await this.onCatalog(connectionId, database, (driver, params, on) => driver.listTables(params, database, schema, ...on));
 
     this.logger.log(`Listed ${tables.length} tables in schema ${schema} for connection ${connectionId}`);
 
     return { data: tables };
+  }
+
+  /**
+   * One search of the engine's own catalog (#1342), for an engine that has one
+   * (`tableSearchReach`). The search text is not logged.
+   */
+  async searchTables(connectionId: string, search: TableSearch): Promise<{ data: TableSearchResult }> {
+    const found = await this.onCatalog(connectionId, search.database, (driver, params, on) => {
+      if (!driver.searchTables) throw new Error('Table search is not supported for this type of connection');
+      return driver.searchTables(params, search, ...on);
+    });
+
+    this.logger.log(`Found ${found.items.length} tables for connection ${connectionId}${found.next === null ? '' : ', and there are more'}`);
+
+    return { data: found };
+  }
+
+  /** The number of tables and views per schema (#1342); null on an engine that counts nothing at once. */
+  async countTables(connectionId: string, database: string): Promise<{ data: SchemaTableCounts | null }> {
+    const counts = await this.onCatalog(connectionId, database, (driver, params, on) =>
+      driver.countTables ? driver.countTables(params, database, ...on) : null,
+    );
+    return { data: counts };
   }
 
   /**
@@ -338,9 +380,7 @@ export class DiscoveryService {
     table: string,
     options: { quiet?: boolean } = {},
   ) {
-    const { params, dbType } = await this.getConnectionParams(connectionId);
-    const driver = getDiscoveryDriver(dbType);
-    const columns = await driver.listColumns(params, database, schema, table);
+    const columns = await this.onCatalog(connectionId, database, (driver, params, on) => driver.listColumns(params, database, schema, table, ...on));
 
     if (!options.quiet) this.logger.log(`Listed ${columns.length} columns for table ${table} in connection ${connectionId}`);
 
@@ -354,10 +394,10 @@ export class DiscoveryService {
    * by one (data lakes) that is every table.
    */
   async listColumnsOfTables(connectionId: string, database: string, schema: string, tables: readonly string[]): Promise<{ data: TableColumn[] }> {
-    const { params, dbType } = await this.getConnectionParams(connectionId);
-    const driver = getDiscoveryDriver(dbType);
-    if (!driver.listColumnsOfTables) return { data: [] };
-    const columns = await driver.listColumnsOfTables(params, database, schema, tables);
+    const columns = await this.onCatalog(connectionId, database, (driver, params, on) =>
+      driver.listColumnsOfTables ? driver.listColumnsOfTables(params, database, schema, tables, ...on) : null,
+    );
+    if (!columns) return { data: [] };
 
     this.logger.log(`Listed ${columns.length} columns of ${tables.length} tables for connection ${connectionId}`);
 
@@ -368,9 +408,7 @@ export class DiscoveryService {
    * Get foreign keys for a schema
    */
   async getForeignKeys(connectionId: string, database: string, schema: string) {
-    const { params, dbType } = await this.getConnectionParams(connectionId);
-    const driver = getDiscoveryDriver(dbType);
-    const foreignKeys = await driver.listForeignKeys(params, database, schema);
+    const foreignKeys = await this.onCatalog(connectionId, database, (driver, params, on) => driver.listForeignKeys(params, database, schema, ...on));
 
     this.logger.log(`Listed ${foreignKeys.length} foreign keys in schema ${schema} for connection ${connectionId}`);
 
@@ -974,6 +1012,40 @@ LIMIT ${limit}`;
   private async runProofQuery(dbType: string, params: ConnectionParams, sql: string, maxRows: number, options: SessionOptions): Promise<QueryResult> {
     validateReadOnly(sql, { dialect: sqlDialectFor(dbType) });
     return getDiscoveryDriver(dbType).executeReadOnlyQuery(params, sql, maxRows, options);
+  }
+
+  /**
+   * Runs a catalog call of the driver on a session of the `catalog` lane, given
+   * to it as `on`; without one where the driver opens its own (data lakes) or
+   * there is no pool. A session that turns out to be lost is replaced once: the
+   * calls only read.
+   */
+  private async onCatalog<T>(
+    connectionId: string,
+    database: string | undefined,
+    call: (driver: DiscoveryDriver, params: ConnectionParams, on: [] | [WarehouseSession]) => Promise<T> | T,
+  ): Promise<T> {
+    const { params, dbType } = await this.getConnectionParams(connectionId);
+    const driver = getDiscoveryDriver(dbType);
+    const pool = this.warehousePool;
+    if (!pool || !driver.catalogReach) return call(driver, params, []);
+
+    const on = driver.catalogReach === 'database' && database ? { ...params, databaseName: database } : params;
+    const target = { connectionId, dbType, params: on, lane: catalogLane(!on.databaseName) };
+    let started = false;
+    const run = async () =>
+      (
+        await pool.withSession(target, async (session) => {
+          started = true;
+          return call(driver, params, [session]);
+        })
+      ).value;
+    try {
+      return await run();
+    } catch (error) {
+      if (!started || classifyWarehouseError(error).class !== 'connection') throw error;
+      return run();
+    }
   }
 
   /**
