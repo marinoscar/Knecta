@@ -95,7 +95,7 @@ describeIfDb('My jobs (PostgreSQL integration, #830)', () => {
     new GeneratedSemanticsService(prisma, registry, suites, none, none, none, none, none, jobs);
     new PublicPackService(prisma, none, registry, suites, none, undefined, undefined, jobs);
     new ComponentChecksService(prisma, registry, none, none, none, none, undefined, jobs);
-    new ContextFilesService(prisma, none, none, none, jobs);
+    new ContextFilesService(prisma, none, none, none, none, jobs);
     service = new MyJobsService(jobs);
   });
 
