@@ -264,7 +264,7 @@ export class OntologiesService {
    */
   private async createBusinessOnly({ name, description }: CreateOntologyDto, userId: string) {
     const ontology = await this.insert(
-      { name, description, semanticModelId: null, createdByUserId: userId, status: 'ready', dataAgentEnabled: true },
+      { name, description, semanticModelId: null, createdByUserId: userId, ownerUserId: userId, status: 'ready', dataAgentEnabled: true },
       ONTOLOGY_VIEW_INCLUDE,
     );
     await this.createAuditEvent(userId, 'ontology.created', 'ontology', ontology.id, {
@@ -372,6 +372,7 @@ export class OntologiesService {
         description: dto.description,
         semanticModelId: dto.semanticModelId,
         createdByUserId: userId,
+        ownerUserId: userId,
         status: 'creating',
         ...(build ? { build: { create: build.row } } : {}),
       },

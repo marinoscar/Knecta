@@ -119,13 +119,14 @@ describe('OntologiesService value index (DA2.14)', () => {
     const neo: any = { fence: fakeGraphFence(), deleteGraph: jest.fn().mockResolvedValue(undefined), loadGraph, embedGraph };
     const valueIndex: any = { scheduleRefresh: jest.fn().mockResolvedValue(undefined) };
     const service = new OntologiesService(prisma, neo, { invalidate: jest.fn() } as any, { invalidate: jest.fn() } as any, valueIndex);
-    return { service, valueIndex };
+    return { service, valueIndex, prisma };
   }
 
   it('schedules a value index build after a successful create and rebuild', async () => {
-    const { service, valueIndex } = setup(jest.fn().mockResolvedValue({ nodeCount: 3, relationshipCount: 2 }));
+    const { service, valueIndex, prisma } = setup(jest.fn().mockResolvedValue({ nodeCount: 3, relationshipCount: 2 }));
     await service.create({ name: 'O', semanticModelId: 'sm-1' } as any, 'user-1');
     expect(valueIndex.scheduleRefresh).toHaveBeenCalledWith(ontologyId);
+    expect(prisma.ontology.create.mock.calls[0][0].data).toMatchObject({ createdByUserId: 'user-1', ownerUserId: 'user-1' });
     valueIndex.scheduleRefresh.mockClear();
     await service.rebuild(ontologyId, 'user-1');
     expect(valueIndex.scheduleRefresh).toHaveBeenCalledWith(ontologyId);
@@ -583,7 +584,7 @@ describe('OntologiesService: an ontology without a semantic model (BF.1)', () =>
   it('is created ready, open to the Data Agent, with nothing built and its audit row', async () => {
     const { prisma, neo, service } = setup();
     await expect(service.createInBackground({ name: 'Ventas' }, 'user-1')).resolves.toMatchObject({ status: 'ready', semanticModelId: null, semanticModel: null, build: null });
-    expect(prisma.ontology.create.mock.calls[0][0].data).toEqual({ name: 'Ventas', description: undefined, semanticModelId: null, createdByUserId: 'user-1', status: 'ready', dataAgentEnabled: true });
+    expect(prisma.ontology.create.mock.calls[0][0].data).toEqual({ name: 'Ventas', description: undefined, semanticModelId: null, createdByUserId: 'user-1', ownerUserId: 'user-1', status: 'ready', dataAgentEnabled: true });
     expect(prisma.auditEvent.create).toHaveBeenCalledWith({
       data: expect.objectContaining({ action: 'ontology.created', targetId: 'ont-1', meta: expect.objectContaining({ semanticModelId: null, status: 'ready' }) }),
     });

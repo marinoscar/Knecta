@@ -200,6 +200,7 @@ export class ModelFromFileService {
           relationshipCount: stats.relationshipCount,
           metricCount: stats.metricCount,
           createdByUserId: userId,
+          ownerUserId: userId,
         },
         select: { id: true, name: true, modelVersion: true },
       });
