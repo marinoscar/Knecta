@@ -23,38 +23,50 @@ export interface FileReader {
   vocabulary: EvidenceVocabulary;
 }
 
-/** Characters split in one go. */
-const PIECE = 200_000;
+/** Characters split in one go, and the most a piece grows to before what cannot be read is passed over. */
+const PIECE = 100_000;
+const MAX_PIECE = 1_600_000;
 const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+/** Where a piece that may reach `end` stops: after the last semicolon that ends a line, else after the last one. */
+function cutBefore(text: string, start: number, end: number): number {
+  if (end >= text.length) return text.length;
+  const line = text.lastIndexOf(';\n', end) + 1;
+  return line > start ? line : text.lastIndexOf(';', end) + 1;
+}
 
 /**
  * `splitStatements` of a long file, a piece at a time. A piece ends at a
- * semicolon at the end of a line; when that one stands inside a string or a
- * comment the piece cannot be read, and is taken again twice as long.
+ * semicolon; when that one stands inside a string or a comment the piece cannot
+ * be read, and is taken again twice as long, up to `MAX_PIECE`. What cannot be
+ * read by then (a quote that is never closed) stays one statement, and the
+ * reading goes on behind it: no file holds up other work for long.
  */
 async function splitFile(text: string, dialect: SqlDialect, signal?: AbortSignal): Promise<{ statements: string[]; readable: boolean }> {
   const statements: string[] = [];
+  let readable = true;
   let start = 0;
   let size = PIECE;
   while (start < text.length) {
     signal?.throwIfAborted();
-    const cut = start + size < text.length ? text.lastIndexOf(';\n', start + size) + 1 : text.length;
+    const cut = cutBefore(text, start, start + size);
+    // One statement longer than the piece
     if (cut <= start) {
       size *= 2;
       continue;
     }
     const piece = splitStatements(text.slice(start, cut), dialect);
-    if (!piece.readable && cut < text.length) {
+    if (!piece.readable && cut < text.length && size < MAX_PIECE) {
       size *= 2;
     } else {
       for (const s of piece.statements) statements.push(s);
-      if (!piece.readable) return { statements, readable: false };
+      readable &&= piece.readable;
       start = cut;
       size = PIECE;
     }
     await nextTurn();
   }
-  return { statements, readable: true };
+  return { statements, readable };
 }
 
 const tablesNamed = (result: StatementClaims): number => (result.parsed ? result.claims.filter((c) => c.kind === 'table_use').length : 0);
@@ -70,7 +82,8 @@ function best(readings: StatementClaims[]): { result: StatementClaims; tie: bool
 
 export function createFileReader(sources: readonly SourceTables[], settings: Omit<EvidenceVocabularyInput, 'tables'>): FileReader {
   const all = compileVocabulary({ ...settings, tables: sources.flatMap((s) => s.tables) });
-  const each = sources.map((s) => ({ dialect: s.dialect, vocabulary: compileVocabulary({ ...settings, tables: s.tables }) }));
+  // Of one connection they are the same tables, and compiling thousands twice takes long
+  const each = sources.map((s) => ({ dialect: s.dialect, vocabulary: sources.length === 1 ? all : compileVocabulary({ ...settings, tables: s.tables }) }));
   const dialects = [...new Set(sources.map((s) => s.dialect))];
   return {
     vocabulary: all,

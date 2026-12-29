@@ -86,6 +86,13 @@ function columnLookup(columns: VocabularyColumn[]): (name: string) => Vocabulary
 
 export function compileVocabulary(input: EvidenceVocabularyInput): EvidenceVocabulary {
   const deny = compileDenyPatterns(input.denyPatterns);
+  // The same column names come back in table after table
+  const denied = new Map<string, boolean>();
+  const isDenied = (name: string): boolean => {
+    let known = denied.get(name);
+    if (known === undefined) denied.set(name, (known = deny.name(name)));
+    return known;
+  };
   const tables = input.tables.map((t): VocabularyTable => ({
     sourceKey: t.sourceKey,
     database: t.database,
@@ -95,7 +102,7 @@ export function compileVocabulary(input: EvidenceVocabularyInput): EvidenceVocab
       t.columns.map((c) => ({
         name: c.name,
         isText: c.isText,
-        keepsValues: c.isText && c.distinctCount !== null && c.distinctCount <= input.maxValuesPerField && !deny.name(c.name),
+        keepsValues: c.isText && c.distinctCount !== null && c.distinctCount <= input.maxValuesPerField && !isDenied(c.name),
       })),
     ),
   }));

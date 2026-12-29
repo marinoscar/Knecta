@@ -19,6 +19,8 @@ import { evidenceTableId } from './run-tables';
 import { createFileReader, type FileReader } from './statement-reader';
 import { compileVocabulary, type EvidenceTableInput } from './vocabulary';
 
+const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
+
 /** Most views one run reads, over all its connections. */
 export const MAX_VIEWS_PER_RUN = 2_000;
 
@@ -202,7 +204,12 @@ export async function collectRunEvidence(input: CollectRunEvidenceInput, deps: C
       const tables = tablesOf(source);
       return dialect && tables.length > 0 ? [{ dialect, tables }] : [];
     });
-    if (readable.length > 0) reader = createFileReader(readable, { denyPatterns, maxValuesPerField });
+    if (readable.length > 0) {
+      // Compiling the names of thousands of tables takes a while: other work gets a turn before and after
+      await nextTurn();
+      reader = createFileReader(readable, { denyPatterns, maxValuesPerField });
+      await nextTurn();
+    }
     for (const part of sqlParts) {
       signal?.throwIfAborted();
       const started = Date.now();
@@ -240,7 +247,10 @@ export async function collectRunEvidence(input: CollectRunEvidenceInput, deps: C
   onProgress?.(0, total);
   for (const v of views) {
     const started = Date.now();
-    const { claims, summary } = await learn(v.statements, compileVocabulary({ tables: v.tables, denyPatterns, maxValuesPerField }));
+    await nextTurn();
+    const vocabulary = compileVocabulary({ tables: v.tables, denyPatterns, maxValuesPerField });
+    await nextTurn();
+    const { claims, summary } = await learn(v.statements, vocabulary);
     const source = sourceReport({ ...v, durationMs: v.durationMs + Date.now() - started }, 'view', summary);
     if (v.status === 'read' || v.status === 'partial') {
       await store.replaceClaims({ runId }, { sourceKind: 'view', sourceKeys: [v.source.key] }, claims, record(source, v.source.connectionId));
