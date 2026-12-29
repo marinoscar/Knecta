@@ -1071,7 +1071,7 @@ function smElements(q) {
 }
 // SMQ.14: the run report (mock 4) of m-1's newest run, an older run, and a run that is still going.
 const SM_PHASES = [
-  ['profile_tables', 'partial', 0, 0, 0, 52, 61000], ['describe_datasets', 'done', 13, 150000, 30000, 0, 120000],
+  ['profile_tables', 'partial', 0, 0, 0, 52, 61000], ['collect_evidence', 'partial', 0, 0, 0, 2, 3200], ['describe_datasets', 'done', 13, 150000, 30000, 0, 120000],
   ['discover_relationships', 'done', 0, 0, 0, 12, 4000], ['generate_relationships', 'done', 1, 20000, 3000, 0, 9000],
   ['prove_relationships', 'done', 0, 0, 0, 54, 15000], ['suggest_domains', 'done', 1, 4200, 900, 0, 5000], ['propose_metrics', 'done', 1, 25000, 4000, 0, 12000],
   ['check_metrics', 'done', 0, 0, 0, 23, 6000], ['assemble_model', 'done', 0, 0, 0, 0, 100], ['validate_model', 'done', 4, 17400, 1900, 0, 25000],
@@ -1110,7 +1110,7 @@ const SM_REGENERATION_RUN = smRun('r-2', 60 * 20, {
 });
 const SM_RUNS = [smRun('r-1', 95), SM_REGENERATION_RUN, smRun('r-0', 60 * 26, { report: { ...SM_REPORT, outcome: 'completed', datasets: { selected: 12, generated: 12, failed: [] } } })];
 // #822: the progress of a run as the API answers it. `counts` per step: [done, total]; the steps before `at` are done.
-const RUN_STEPS = ['profile_tables', 'describe_datasets', 'prove_relationships', 'cross_source_relationships', 'suggest_domains', 'check_metrics', 'verify_and_save'];
+const RUN_STEPS = ['profile_tables', 'collect_evidence', 'describe_datasets', 'prove_relationships', 'cross_source_relationships', 'suggest_domains', 'check_metrics', 'verify_and_save'];
 const runProgress = (at, percent, counts = {}, { across = false, ...over } = {}) => {
   const keys = RUN_STEPS.filter((key) => across || key !== 'cross_source_relationships');
   const index = keys.indexOf(at);
@@ -1125,7 +1125,7 @@ const runProgress = (at, percent, counts = {}, { across = false, ...over } = {})
 /** A run without a model. */
 const smRunOnly = (id, minutes, over) => smRun(id, minutes, { semanticModelId: null,
   sources: [{ key: null, connectionId: 'c-1', connectionName: 'Production warehouse', dbType: 'snowflake', databaseName: 'ANALYTICS' }], status: 'executing', completedAt: null, report: null, promptTokens: null, completionTokens: null, llmCalls: null, ...over });
-const RUN_COUNTS = { profile_tables: [120, 120], describe_datasets: [46, 120] };
+const RUN_COUNTS = { profile_tables: [120, 120], collect_evidence: [214, 214], describe_datasets: [46, 120] };
 const SM_LIVE_RUN = smRunOnly('r-live', 12, {
   name: 'Ventas y clientes', connectionId: 'c-1', selectedTables: Array.from({ length: 120 }, (_, i) => `SALES.T${i}`),
   progress: runProgress('describe_datasets', 31, RUN_COUNTS, { failedTables: ['SALES.RETURNS_2019', 'SALES.LEGACY_ORDERS'] }),
@@ -1264,8 +1264,19 @@ const sm646Run = (over = {}) => smRun('r-646', 4, {
 });
 const SM646_LIVE = {
   status: 'executing', report: null, completedAt: null, semanticModelId: null,
-  progress: runProgress('cross_source_relationships', 72, { profile_tables: [11, 11], describe_datasets: [11, 11], prove_relationships: [7, 7], cross_source_relationships: [3, 4] }, { across: true, startedAt: ago(4), tokensUsed: { prompt: 902_000, completion: 34_100, total: 936_100 }, relationships: SM646_FOUND }),
+  progress: runProgress('cross_source_relationships', 72, { profile_tables: [11, 11], collect_evidence: [48, 48], describe_datasets: [11, 11], prove_relationships: [7, 7], cross_source_relationships: [3, 4] }, { across: true, startedAt: ago(4), tokensUsed: { prompt: 902_000, completion: 34_100, total: 936_100 }, relationships: SM646_FOUND }),
 };
+// #1347: what the run learned from views and a SQL file
+const sm1347Source = (over) => ({ sourceKind: 'view', sourceKey: null, partId: null, status: 'read', code: null, read: 0, parsed: 0, failed: {}, claims: {}, claimsLeftOut: 0, unreadable: 0, leftOut: 0, databasesFailed: 0, durationMs: 1200, ...over });
+const SM1347_EVIDENCE = {
+  statementsRead: 48, statementsParsed: 43, claims: { table_use: 11, join: 9, filter: 14, grouping: 8, expression: 12 },
+  sources: [
+    sm1347Source({ sourceKey: 'ventas', read: 26, parsed: 24, failed: { no_known_table: 2 } }),
+    sm1347Source({ sourceKey: 'operaciones', status: 'partial', code: 'permission_denied', read: 6, parsed: 6, unreadable: 2 }),
+    sm1347Source({ sourceKind: 'sql_file', partId: 'part-sql', read: 16, parsed: 13, failed: { parse_failed: 1, not_a_query: 2 } }),
+  ],
+};
+const SM1347_SUMMARY = { semanticModelId: 'm-1', claims: SM1347_EVIDENCE.claims, sources: [{ sourceKind: 'sql_file', partId: 'part-sql', title: 'consultas_de_compras.sql' }] };
 const SM646_REPORT = {
   ...SM_REPORT,
   datasets: { selected: 11, generated: 10, failed: [{ table: 'public.order_status_history', sourceKey: 'operaciones', reasonCode: 'timeout', message: 'Timed out' }] },
@@ -1278,6 +1289,7 @@ const SM646_REPORT = {
     },
   },
   metrics: { ...SM_REPORT.metrics, notChecked: 2 },
+  evidence: SM1347_EVIDENCE,
   sources: [{ sourceKey: 'ventas', tables: 8, failedTables: 0, durationMs: 84_000 }, { sourceKey: 'operaciones', tables: 3, failedTables: 1, durationMs: 131_000 }],
   phases: SM_PHASES.flatMap((ph) => (ph.name === 'prove_relationships' ? [ph, { ...ph, name: 'cross_source_relationships', llmCalls: 1, warehouseQueries: 9 }] : [ph])),
 };
@@ -1313,6 +1325,7 @@ const sm646Respond = (method, path) => {
     if (q.get('kind') === 'dataset') return sm646Page(SM646_ROWS.filter((r) => (!q.get('dataset') || r.key === q.get('dataset')) && r.key.includes(word)), q);
     if (q.get('kind') === 'relationship' && !q.get('origin') && !q.get('check')) return sm646Page([...SM646_ACROSS, ...SM_RELATIONSHIPS], q);
   }
+  if (/\/semantic-models\/m-1\/evidence\/summary$/.test(p)) return SM1347_SUMMARY;
   if (/\/semantic-models\/m-1\/runs$/.test(p)) return [sm646Run({ report: SM646_REPORT, startedAt: ago(95), createdAt: ago(95), completedAt: ago(89), updatedAt: ago(89) })];
   if (/\/semantic-models\/runs$/.test(p)) return smRunList([sm646Run(SM646_LIVE), ...SM_ALL_RUNS.slice(2)], q);
   if (/\/semantic-models\/runs\/(r-646|r-new)$/.test(p)) return sm646Run({
@@ -2115,7 +2128,7 @@ const systemSettings = {
   agents: {},
   // Semantic models card (SMQ.21, #484; SMC.10, #645; QDS.6, #672): domains, relationships between connections and datasets from a query, as the API defaults them.
   semanticModel: {
-    domains: { enabled: true, max: 12 }, describe: { columnsPerCall: 40 }, crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 },
+    domains: { enabled: true, max: 12 }, describe: { columnsPerCall: 40 }, evidence: { enabled: true, views: { enabled: true } }, crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 },
     queryDatasets: { enabled: true, maxQueryLength: 20000, testRowLimit: 50, testTimeoutSeconds: 30, ai: { enabled: true } },
     // #741 and DA6.1 (#845): how long suggestion traces are kept, and the output-token limit of a model call.
     traces: { retentionDays: 90 }, llm: { callTimeoutSeconds: 120, maxOutputTokens: 16000 },
@@ -3340,10 +3353,10 @@ const myJob = (type, id, name, href, progress) => ({
     steps: progress.steps.map((key, i) => ({ key, state: progress.status || i + 1 < progress.stepIndex ? 'done' : i + 1 === progress.stepIndex ? 'running' : 'waiting', done: null, total: null, errorCode: null })),
   },
 });
-const GENERATE_STEPS = ['profile_tables', 'describe_datasets', 'prove_relationships', 'suggest_domains', 'check_metrics', 'verify_and_save'];
+const GENERATE_STEPS = ['profile_tables', 'collect_evidence', 'describe_datasets', 'prove_relationships', 'suggest_domains', 'check_metrics', 'verify_and_save'];
 const EXAMINATION_STEPS = ['loading', 'catalog', 'warehouse', 'semantic_model', 'business_ontology', 'verified_queries', 'proving_relationships', 'dry_running_metrics', 'dry_running_verified_queries', 'saving'];
 const MY_LIVE_JOBS = [
-  myJob('semantic_model_run', 'r-901', 'Upstream operations', '/semantic-models/runs/r-901', { kind: 'generate', percent: 31, stepIndex: 2, steps: GENERATE_STEPS }),
+  myJob('semantic_model_run', 'r-901', 'Upstream operations', '/semantic-models/runs/r-901', { kind: 'generate', percent: 31, stepIndex: 3, steps: GENERATE_STEPS }),
   myJob('doctor_check_up', 'o-901', 'Upstream operations', '/ontologies/o-901?section=doctor', { kind: 'check_up_full', percent: 44, stepIndex: 7, steps: EXAMINATION_STEPS }),
   myJob('data_import_run', 'i-901', 'Production volumes 2026', '/data-imports/i-901', { kind: 'import', percent: 36, stepIndex: 2, steps: ['parsing', 'converting', 'uploading', 'connecting'] }),
 ];
@@ -3351,7 +3364,7 @@ const MY_JOBS = {
   items: [
     ...MY_LIVE_JOBS,
     myJob('ontology_build', 'o-902', 'Sales', '/ontologies/o-902', { kind: 'create', status: 'completed', percent: 100, stepIndex: 5, finishedAt: ago(0), steps: ['load_graph', 'embed_graph', 'seed_concepts', 'project_concepts', 'embed_concepts'] }),
-    myJob('semantic_model_run', 'r-902', 'Asset maintenance', '/semantic-models/runs/r-902', { kind: 'generate', status: 'failed', errorCode: 'interrupted', percent: 52, stepIndex: 3, finishedAt: ago(0), canRetry: true, steps: GENERATE_STEPS }),
+    myJob('semantic_model_run', 'r-902', 'Asset maintenance', '/semantic-models/runs/r-902', { kind: 'generate', status: 'failed', errorCode: 'interrupted', percent: 52, stepIndex: 4, finishedAt: ago(0), canRetry: true, steps: GENERATE_STEPS }),
   ],
   unavailable: [],
 };

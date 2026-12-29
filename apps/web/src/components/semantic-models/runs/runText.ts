@@ -11,9 +11,11 @@ import { proofSentence } from '../review/relationshipEvidence';
 import { n, plural } from './runReport';
 
 const ACROSS = 'cross_source_relationships';
+const EVIDENCE = 'collect_evidence';
 
 const STEP_WORDS: Record<string, { title: string; description: string; missing: string }> = {
   profile_tables: { title: 'Profile the tables', description: 'Row counts, keys and sample values of each table', missing: 'some tables were not read' },
+  [EVIDENCE]: { title: 'Learn from how the data is used', description: 'Joins, filters and calculations in your views and SQL files', missing: 'views and SQL files were not used' },
   describe_datasets: { title: 'Describe tables and fields', description: 'Names, descriptions and synonyms written with the AI model', missing: 'some tables have no description' },
   prove_relationships: { title: 'Find and prove relationships', description: 'Each join is proven on the warehouse before it enters the model', missing: 'relationships are missing' },
   [ACROSS]: { title: 'Relationships across connections', description: 'Keys of one connection are looked up in another', missing: 'relationships across connections are missing' },
@@ -70,12 +72,13 @@ function failedOf(step: JobProgressStep, progress: RunProgress): number {
 
 /** "46 of 120, 2 failed"; null while nothing is counted. */
 export function countText(step: JobProgressStep, progress: RunProgress): string | null {
-  return step.total ? `${n(step.done ?? 0)} of ${n(step.total)}${failedText(failedOf(step, progress))}` : null;
+  return step.total ? `${n(step.done ?? 0)} of ${n(step.total)}${step.key === EVIDENCE ? ' queries' : ''}${failedText(failedOf(step, progress))}` : null;
 }
 
 /** "120 tables", "118 tables, 2 failed", "14 checked": what a finished step did. */
 function doneText(step: JobProgressStep, progress: RunProgress): string | null {
   if (!step.total) return null;
+  if (step.key === EVIDENCE) return `${plural(step.total, 'query', 'queries')} read`;
   if (step.key !== 'profile_tables' && step.key !== 'describe_datasets') return `${n(step.total)} checked`;
   const failed = failedOf(step, progress);
   return `${plural(Math.max(0, step.total - failed), 'table', 'tables')}${failedText(failed)}`;

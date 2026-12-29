@@ -1,5 +1,6 @@
 // Semantic model generation settings an administrator changes on a screen
 // (SMQ.21, #484): `semanticModel.profiling.randomSample` (#1345),
+// `semanticModel.evidence` (#1347),
 // `semanticModel.domains`, `semanticModel.crossSource`
 // (SMC.10, #645), `semanticModel.traces` (#741), `semanticModel.llm` (the
 // time limit, #828, and the output token limit, #845) and
@@ -49,12 +50,15 @@ export interface SemanticModelSettingsChanges {
   traces?: SemanticModelTracesSettings;
   llm?: Partial<SemanticModelLlmSettings>;
   profiling?: { randomSample: boolean };
+  evidence?: { enabled?: boolean; views?: { enabled: boolean } };
   context?: { files: Partial<SemanticModelContextFilesSettings> };
 }
 
 export interface SemanticModelSettingsFormProps {
   /** `semanticModel.profiling`; undefined on an API that does not return it (the default shows). */
   profiling?: SemanticModelSystemSettings['profiling'];
+  /** `semanticModel.evidence`; undefined on an API that does not return it (the defaults show). */
+  evidence?: SemanticModelSystemSettings['evidence'];
   /** `semanticModel.domains`; undefined on an API that does not return it (the defaults show). */
   domains: SemanticModelDomainsSettings | undefined;
   /** `semanticModel.crossSource`; undefined on an API that does not return it (the defaults show). */
@@ -73,9 +77,13 @@ export interface SemanticModelSettingsFormProps {
   onSaveQueryDatasets?: (queryDatasets: SemanticModelQueryDatasetsSettings) => Promise<void>;
 }
 
-export function SemanticModelSettingsForm({ profiling, domains, crossSource, traces, llm, contextFiles, onSave, disabled, queryDatasets, onSaveQueryDatasets }: SemanticModelSettingsFormProps) {
+export function SemanticModelSettingsForm({ profiling, evidence, domains, crossSource, traces, llm, contextFiles, onSave, disabled, queryDatasets, onSaveQueryDatasets }: SemanticModelSettingsFormProps) {
   const currentRandom = profiling?.randomSample ?? true;
   const [randomSample, setRandomSample] = useState(currentRandom);
+  const currentEvidence = evidence?.enabled ?? true;
+  const [evidenceOn, setEvidenceOn] = useState(currentEvidence);
+  const currentViews = evidence?.views?.enabled ?? true;
+  const [viewsOn, setViewsOn] = useState(currentViews);
   const current = { ...DOMAINS_DEFAULTS, ...domains };
   const [enabled, setEnabled] = useState(current.enabled);
   const [max, setMax] = useState(String(current.max));
@@ -95,6 +103,8 @@ export function SemanticModelSettingsForm({ profiling, domains, crossSource, tra
 
   useEffect(() => {
     setRandomSample(currentRandom);
+    setEvidenceOn(currentEvidence);
+    setViewsOn(currentViews);
     setEnabled(current.enabled);
     setMax(String(current.max));
     setCrossEnabled(currentCross.enabled);
@@ -106,7 +116,7 @@ export function SemanticModelSettingsForm({ profiling, domains, crossSource, tra
     setMaxPdfMb(String(currentFiles.maxPdfMb));
     setMaxPages(String(currentFiles.maxPages));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profiling, domains, crossSource, traces, llm, contextFiles]);
+  }, [profiling, evidence, domains, crossSource, traces, llm, contextFiles]);
 
   const maxError = maxDomainsError(max);
   const sampleError = sampleKeysError(sampleKeys);
@@ -133,6 +143,11 @@ export function SemanticModelSettingsForm({ profiling, domains, crossSource, tra
   const llmChanged = Object.keys(llmChanges).length > 0;
 
   const profilingChanged = randomSample !== currentRandom;
+  const evidenceChanges: NonNullable<SemanticModelSettingsChanges['evidence']> = {
+    ...(evidenceOn !== currentEvidence && { enabled: evidenceOn }),
+    ...(viewsOn !== currentViews && { views: { enabled: viewsOn } }),
+  };
+  const evidenceChanged = Object.keys(evidenceChanges).length > 0;
   const filesChanges: Partial<SemanticModelContextFilesSettings> = {
     ...(Number(maxPdfMb) !== currentFiles.maxPdfMb && { maxPdfMb: Number(maxPdfMb) }),
     ...(Number(maxPages) !== currentFiles.maxPages && { maxPages: Number(maxPages) }),
@@ -150,6 +165,7 @@ export function SemanticModelSettingsForm({ profiling, domains, crossSource, tra
     try {
       await onSave({
         ...(profilingChanged && { profiling: { randomSample } }),
+        ...(evidenceChanged && { evidence: evidenceChanges }),
         ...(domainsChanged && { domains: { enabled, max: Number(max) } }),
         ...(crossChanged && { crossSource: crossChanges }),
         ...(tracesChanged && { traces: { retentionDays: Number(traceDays) } }),
@@ -178,6 +194,31 @@ export function SemanticModelSettingsForm({ profiling, domains, crossSource, tra
         />
         <FormHelperText id="semantic-model-profiling-help" sx={{ mt: 0, ml: 0 }}>
           Random rows show a large table better than its first rows. Where a data source cannot give random rows, and with this off, the first rows are read.
+        </FormHelperText>
+      </Box>
+
+      <Box component="section" aria-labelledby="semantic-model-evidence-heading" sx={{ mb: 4 }}>
+        <Typography variant="h6" component="h2" id="semantic-model-evidence-heading" gutterBottom>
+          Learn from how the data is used
+        </Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          SQL that people wrote shows how tables are joined, filtered and calculated. Knecta keeps the tables, columns, formulas and common filter values it finds, never the whole query.
+        </Typography>
+        <FormControlLabel
+          control={<Switch checked={evidenceOn} onChange={(e) => setEvidenceOn(e.target.checked)} disabled={disabled} inputProps={{ 'aria-describedby': 'semantic-model-evidence-help' }} />}
+          label="Learn from existing SQL"
+          sx={{ minHeight: 44 }}
+        />
+        <FormHelperText id="semantic-model-evidence-help" sx={{ mt: 0, ml: 0 }}>
+          When a model is generated, Knecta reads the SQL files of its context and the views of the database. Off: the step is skipped. SQL files are still read by the AI model as context.
+        </FormHelperText>
+        <FormControlLabel
+          control={<Switch checked={viewsOn} onChange={(e) => setViewsOn(e.target.checked)} disabled={disabled || !evidenceOn} inputProps={{ 'aria-describedby': 'semantic-model-evidence-views-help' }} />}
+          label="Read view definitions"
+          sx={{ minHeight: 44, mt: 1 }}
+        />
+        <FormHelperText id="semantic-model-evidence-views-help" sx={{ mt: 0, ml: 0 }}>
+          Reads the views in the schemas of the selected tables, at most 2,000 per run. Their SQL is not stored. Off: only SQL files are used.
         </FormHelperText>
       </Box>
 
@@ -342,7 +383,7 @@ export function SemanticModelSettingsForm({ profiling, domains, crossSource, tra
       </Box>
 
       <Box sx={{ mt: 3 }}>
-        <Button variant="contained" onClick={() => void handleSave()} disabled={disabled || !(profilingChanged || domainsChanged || crossChanged || tracesChanged || llmChanged || filesChanged) || invalid || saving} sx={{ minHeight: 44 }}>
+        <Button variant="contained" onClick={() => void handleSave()} disabled={disabled || !(profilingChanged || evidenceChanged || domainsChanged || crossChanged || tracesChanged || llmChanged || filesChanged) || invalid || saving} sx={{ minHeight: 44 }}>
           {saving ? 'Saving...' : 'Save Changes'}
         </Button>
       </Box>

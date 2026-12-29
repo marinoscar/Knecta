@@ -23,6 +23,7 @@ import { EntryName, failedCountWords, queryDatasetOf } from '../queryEntries';
 import { queryReasonSentence, reasonSentence } from '../review/reasonSentences';
 import { CodeText } from '../review/ReviewParts';
 import { AcrossConnectionsReport } from './AcrossConnectionsReport';
+import { EvidenceReport } from './EvidenceReport';
 import { RejectedByChecks } from './RejectedByChecks';
 import { keyedSourcesOfRun } from './runSources';
 import { RunTracesDialog } from './RunTracesDialog';
@@ -412,6 +413,11 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
               </Box>
             )}
           </Section>
+          {report.evidence && (
+            <Section id="run-evidence" title="What the agent read">
+              <EvidenceReport evidence={report.evidence} modelId={modelId} sources={sources} />
+            </Section>
+          )}
           {report.relationships.crossSource && (
             <Section id="run-across" title="Relationships across connections">
               <AcrossConnectionsReport found={report.relationships.crossSource} />
