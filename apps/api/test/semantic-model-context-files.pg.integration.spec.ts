@@ -299,7 +299,7 @@ describeIfDb('Context files of a semantic model (PostgreSQL, #1337)', () => {
       const waiting = (await api(ana, 'get', `${files(id)}/${second.fileId}`).expect(200)).body.data;
       // Taken back first: a held read of one test must not hold the next
       for (const { fileId } of [second, first]) await api(ana, 'delete', `${files(id)}/${fileId}`).expect(204);
-      expect(waiting.progress.steps.map((s: any) => s.state)).toEqual(['waiting', 'waiting']);
+      expect(waiting.progress.steps.map((s: any) => s.state)).toEqual(['waiting', 'waiting', 'waiting']);
     });
   });
 

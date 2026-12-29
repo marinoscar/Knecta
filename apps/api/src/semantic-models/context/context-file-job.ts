@@ -19,7 +19,9 @@ export const CONTEXT_FILE_STEPS = new JobSteps(
   [
     // Waits while other files are read; `done` of `total` pages of a PDF
     { key: 'read_file', weight: 90 },
-    { key: 'save_text', weight: 10 },
+    { key: 'save_text', weight: 5 },
+    // SCE.4 (#1338): skipped when it could not be done; the first read of the sections makes them then
+    { key: 'split_sections', weight: 5 },
   ],
   DOCUMENT_READ_CODES.map(fileCodeOf),
 );

@@ -24,3 +24,6 @@ export const PROFILE_SAMPLE_BASELINE = {
   channelsSeen: ['counter'],
   statusCodesSeen: 1,
 };
+
+/** Sections of the fixed documents of `section-matching/` and the tables they are about (SCE.4, #1338). Pairs of a section and a table. */
+export const SECTION_MATCHING_BASELINE = { sections: 24, rightSections: 20, expected: 21, found: 23, right: 20 };

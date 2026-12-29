@@ -34,6 +34,7 @@ import { GenerationContextController } from './context/generation-context.contro
 import { GenerationContextService } from './context/generation-context.service';
 import { ContextFilesController } from './context/context-files.controller';
 import { ContextFilesService } from './context/context-files.service';
+import { ContextSectionsService } from './context/sections/context-sections.service';
 import { ContextFileRetentionTask } from './context/context-file-retention.task';
 import { DocumentProcess } from '../common/documents/document-process';
 import { SuggestionsController } from './suggestions/suggestions.controller';
@@ -114,6 +115,7 @@ import { SemanticModelExcelNewModelService } from './excel/semantic-model-excel-
     DocumentProcess,
     ContextFilesService,
     ContextFileRetentionTask,
+    ContextSectionsService,
     ContextMeasureService,
     SuggestionsService,
     SynonymJobsService,

@@ -1,0 +1,61 @@
+[
+  {
+    "document": "no-table.md",
+    "sections": [
+      {"heading": "How we work", "tables": []},
+      {"heading": "Fiscal calendar", "tables": []},
+      {"heading": "A return and its order", "tables": []},
+      {"heading": "Status codes", "tables": []}
+    ]
+  },
+  {
+    "document": "every-table.md",
+    "sections": [
+      {"heading": "Contents of the warehouse", "tables": []}
+    ]
+  },
+  {
+    "document": "dictionary.md",
+    "sections": [
+      {"heading": "Test rows", "tables": ["SALES.ORDERS"]},
+      {"heading": "Lines", "tables": ["SALES.ORDER_LINES"]},
+      {"heading": "Buyers", "tables": ["SALES.ORDERS", "SALES.CUSTOMERS"]},
+      {"heading": "Old orders", "tables": ["ARCHIVE.ORDERS"]},
+      {"heading": "Purchases without a buyer", "tables": ["SALES.ORDERS"]},
+      {"heading": "The returns desk", "tables": []},
+      {"heading": "Stock on hand", "tables": ["STOCK.INVENTORY", "STOCK.ITEM_MASTER"]},
+      {"heading": "Notes for assistants", "tables": ["FINANCE.GL_ENTRIES"]}
+    ]
+  },
+  {
+    "document": "common-word.md",
+    "sections": [
+      {"heading": "Which date to use", "tables": []},
+      {"heading": "Calendar", "tables": ["SALES.DATE"]},
+      {"heading": "Reference names", "tables": ["SALES.REF"]}
+    ]
+  },
+  {
+    "document": "columns.csv",
+    "sections": [
+      {"heading": null, "tables": ["STOCK.SHIPMENTS"]},
+      {"heading": null, "tables": ["STOCK.SHIPMENTS", "FINANCE.GL_ENTRIES"]},
+      {"heading": null, "tables": ["FINANCE.GL_ENTRIES"]},
+      {"heading": null, "tables": ["FINANCE.GL_ENTRIES"]}
+    ]
+  },
+  {
+    "document": "week.sql",
+    "sections": [
+      {"heading": null, "tables": ["SALES.ORDERS", "SALES.STORES"]}
+    ]
+  },
+  {
+    "document": "manual.pdf",
+    "sections": [
+      {"heading": null, "pages": [1, 1], "tables": []},
+      {"heading": null, "pages": [3, 3], "tables": ["STOCK.INVENTORY"]},
+      {"heading": null, "pages": [4, 5], "tables": ["STOCK.SHIPMENTS", "SALES.RETURNS"]}
+    ]
+  }
+]

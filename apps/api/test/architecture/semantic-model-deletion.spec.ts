@@ -66,6 +66,7 @@ const EXCEPTIONS: Record<string, string> = {
   'semantic-models/deletion/model-deletion-rows.ts': 'the deletion',
   'semantic-models/deletion/semantic-model-deletion.store.ts': 'the deletion',
   'semantic-models/suggestions/synonym-jobs.service.ts': 'adds a job under the lock (below); its other writes end, stop or delete one',
+  'semantic-models/context/sections/context-sections.service.ts': 'the sections of a part, made from its text under the lock of the part: nothing is added to one that is gone (#1338)',
   // Helpers that take the client of their caller's transaction
   'semantic-models/elements/element-sync.ts': 'helper',
   'semantic-models/elements/rejected-rows.ts': 'helper',
