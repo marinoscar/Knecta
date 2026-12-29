@@ -43,6 +43,8 @@ const MAX_ERROR_MESSAGE = 2000;
 export interface NewRun {
   userId: string;
   data: Omit<Prisma.SemanticModelRunUncheckedCreateInput, 'status' | 'createdByUserId'> & { selectedTables: string[] };
+  /** Of `data.instructions`, what was typed for this run only and is not in the saved context of the model. */
+  ownInstructions?: string;
   /** More than one connection is read. */
   severalConnections: boolean;
   auditMeta: Prisma.InputJsonObject;
@@ -133,7 +135,7 @@ export class SemanticRunJobs {
    * `TOKEN_BUDGET_EXCEEDED` at the daily cap of the person, unless the run is
    * part of another job.
    */
-  async start({ userId, data, severalConnections, auditMeta, allowSecond, partOfJob }: NewRun) {
+  async start({ userId, data, ownInstructions, severalConnections, auditMeta, allowSecond, partOfJob }: NewRun) {
     if (!partOfJob) await assertAiBudget({ userId, feature: 'semantic_model_generation' });
     const now = new Date();
     const claimToken = randomUUID();
@@ -170,7 +172,7 @@ export class SemanticRunJobs {
         sourceId: run.id,
         checkEachCall: true,
       };
-      const work = () => this.work(job, run, userId, signal);
+      const work = () => this.work(job, run, userId, signal, ownInstructions);
       // The model calls of a run that is part of another job are that job's: a benchmark suite that generates its model (#989)
       return partOfJob ? withAiUsageDefault(usage, work) : startAiUsage(usage, work);
     });
@@ -199,7 +201,7 @@ export class SemanticRunJobs {
 
   // ─── The work ─────────────────────────────────────────────────────────────
 
-  private async work(job: RunRecorder, run: SemanticModelRun, userId: string, signal: AbortSignal): Promise<RunResult> {
+  private async work(job: RunRecorder, run: SemanticModelRun, userId: string, signal: AbortSignal, ownInstructions?: string): Promise<RunResult> {
     const usage = new RunUsageCounter((totals) => job.spent(totals));
     let thrown: unknown = null;
     let final: any = null;
@@ -215,6 +217,7 @@ export class SemanticRunJobs {
         run.name || undefined,
         run.instructions || undefined,
         regeneration,
+        ownInstructions,
       );
       final = await graph.invoke(initialState as any, { callbacks: [usage], signal });
     } catch (error) {

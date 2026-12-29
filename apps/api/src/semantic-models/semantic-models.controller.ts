@@ -92,7 +92,7 @@ export class SemanticModelsController {
       'Every connection must have been tested successfully (one made by a data import need not) and be able to list its tables. ' +
       'Each table is read on its own connection and all of them become one model. A connection that cannot be read fails its own tables only. ' +
       'The generation context is given as `contextParts` ([{ kind: text|file|sql, title, text }], read in order), or as one text in `context` or ' +
-      '`instructions` (the older name): at most one of the three. Every AI step reads all of it, first in its prompt, and it becomes the ' +
+      '`instructions` (the older name): at most one of the three. Every AI step reads all of it, first in its prompt, or of a large one the typed text, the general sections of the files and the sections about its tables. It becomes the ' +
       `generation context of the model. ${LARGE_BODY_DESCRIPTION} ` +
       'The name must be one no semantic model has, compared trimmed and without case.',
   })
@@ -111,7 +111,9 @@ export class SemanticModelsController {
     status: 422,
     description:
       'SOURCE_NOT_DISCOVERABLE (details: { connectionId, reason: not_tested|no_discovery }) or ' +
-      'SELECTION_TOO_LARGE (details: { limit: tables|connections, max })',
+      'SELECTION_TOO_LARGE (details: { limit: tables|connections, max }), or ' +
+      'CONTEXT_EXCEEDS_MODEL_WINDOW (details: { generalTokens, budgetTokens, window }): the typed text and the sections of the files that name no ' +
+      'table are too large for a call of a model whose window is known. No run is created',
   })
   @ApiResponse({ status: 429, description: TOKEN_BUDGET_429 })
   async createRun(

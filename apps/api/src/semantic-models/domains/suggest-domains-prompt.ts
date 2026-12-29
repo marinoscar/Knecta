@@ -5,7 +5,7 @@
  * value, never a field list.
  */
 
-import { contextBlock } from '../context/context-block';
+import { contextBlock, type PromptContext } from '../context/context-block';
 
 export interface DomainPromptDataset {
   name: string;
@@ -24,8 +24,8 @@ export interface SuggestDomainsPromptParams {
   datasets: DomainPromptDataset[];
   relationships: Array<{ from: string; to: string }>;
   max: number;
-  /** The generation context (and run instructions): first in the prompt, whole. */
-  instructions?: string;
+  /** The generation context (and run instructions): first in the prompt. */
+  instructions?: PromptContext;
   /**
    * Domains the model already has (a regeneration, where only the datasets
    * without a domain are listed above). Names and dataset names only.

@@ -13,7 +13,10 @@
 import { Logger } from '@nestjs/common';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { RunSource, connectionOfDataset, fallbackModelName, promptConnection, severalSources } from '../../sources/run-sources';
+import { contextText, type PromptContext } from '../../context/context-block';
 import { PhaseWindow, endsAllCalls } from '../../context/context-window';
+import { contextOfCall } from '../../context/run-call-context';
+import { tablesOfDatasets } from '../../context/sections/section-vocabulary';
 import type { RunProgress } from '../run-progress';
 import type { AgentStateType } from '../state';
 import { buildCrossSourceRelationshipsPrompt } from '../prompts/cross-source-relationships-prompt';
@@ -51,7 +54,7 @@ export function createCrossSourceRelationshipsNode(
 ) {
   type Tokens = AgentStateType['tokensUsed'];
 
-  const select = async (state: AgentStateType, datasets: SourceDataset[], found: CrossSourceCandidate[]) => {
+  const select = async (state: AgentStateType, datasets: SourceDataset[], found: CrossSourceCandidate[], context: PromptContext) => {
     const tokensUsed: Tokens = { ...state.tokensUsed };
     let answer: CrossSourceSelection | null = null;
     const prompt = buildCrossSourceRelationshipsPrompt({
@@ -59,10 +62,10 @@ export function createCrossSourceRelationshipsNode(
       datasets: datasets.map((d) => ({ ...d, connection: promptConnection(d.sourceKey, state.sources) })),
       candidates: found.slice(0, options.maxCandidates),
       max: options.maxCandidates,
-      instructions: state.instructions ?? undefined,
+      instructions: context,
     });
     try {
-      const call = { phase: 'relationships', ...options.window, context: state.instructions };
+      const call = { phase: 'relationships', ...options.window, context };
       const { candidate, raw } = await invokeStructured(llm, CrossSourceSelectionSchema, 'cross_source_relationships', prompt, call);
       const usage = extractTokenUsage(raw ?? {});
       for (const key of ['prompt', 'completion', 'total'] as const) tokensUsed[key] += usage[key];
@@ -86,11 +89,18 @@ export function createCrossSourceRelationshipsNode(
     const signal = config?.signal;
 
     const found = codeCandidates(datasets);
-    const { answer, tokensUsed } = await select(state, datasets, found);
+    // One call shows the datasets of every connection
+    const shown = new Set(datasets.map((d) => d.name));
+    const context = contextOfCall(state, {
+      step: 'cross_source_relationships',
+      phase: 'relationships',
+      tables: tablesOfDatasets(state.datasets.filter((d) => shown.has(d.name)), sources),
+    });
+    const { answer, tokensUsed } = await select(state, datasets, found, context);
     signal?.throwIfAborted();
     const { candidates, excluded, dropped, overLimit } = selectCandidates(answer, found, {
       datasets,
-      context: state.instructions,
+      context: contextText(context) || null,
       max: options.maxCandidates,
     });
     emitProgress({

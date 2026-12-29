@@ -44,6 +44,8 @@ import type { OssieSchemaProblem } from './agent/osi/ossie-schema-validator';
 import type { ExportModelQuery } from './dto/export-model-query.dto';
 import { outstandingFailedTables } from './regeneration/regeneration-types';
 import { joinContextParts, readableParts, storedRunParts, textAsParts } from './context/context-parts';
+import { RunContextCheckService } from './context/run-context-check.service';
+import { selectionVocabulary } from './context/sections/section-vocabulary';
 import { countParts, countRunParts, runContextSummary } from './context/run-context-summary';
 import { sourceNotDiscoverable, assertCanListTables } from '../connections/source-discoverable';
 import { generationPlan, plannedDescription } from './sources/generation-plan';
@@ -131,6 +133,7 @@ export class SemanticModelsService {
     @Optional() private readonly discovery?: DiscoveryService,
     @Optional() private readonly runs?: SemanticRunJobs,
     @Optional() deletions?: SemanticModelDeletionService,
+    @Optional() private readonly contextCheck?: RunContextCheckService,
   ) {
     this.deletions = deletions ?? new SemanticModelDeletionService(prisma);
   }
@@ -661,6 +664,11 @@ export class SemanticModelsService {
     const sources = sourcesOfSelection(selection);
     const plan = generationPlan(dto.description);
     const instructions = joinContextParts(contextParts);
+    await this.contextCheck?.assertFits({
+      context: contextParts.map((part, i) => ({ ...part, id: String(i) })),
+      vocabulary: () => selectionVocabulary(selection),
+      shape: { tables: selection.length, includeMetrics: true, isRegeneration: false },
+    });
     const { run, done } = await this.runJobs().start({
       userId,
       severalConnections: sources.length > 1,

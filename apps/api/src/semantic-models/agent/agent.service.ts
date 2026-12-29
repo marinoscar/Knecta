@@ -18,7 +18,7 @@ import { resolveSemanticModelAgentConfig } from '../domains/domains-llm';
 import { modelWindowTokens } from '../../llm/model-windows';
 import { EvidenceStore } from '../evidence/evidence-store';
 import { RunContextService } from '../context/run-context.service';
-import { PhaseWindows, checkContextAlone } from './context-check';
+import type { PhaseWindows } from '../context/phase-windows';
 
 @Injectable()
 export class AgentService {
@@ -69,6 +69,8 @@ export class AgentService {
     instructions?: string,
     /** SMQ.16: regenerate part of an existing model (merged into it, never a new model) */
     regeneration?: RegenerationContext | null,
+    /** Of `instructions`, what was typed for this run only and is not in the saved context of its model. */
+    ownInstructions?: string | null,
   ) {
     const scope = await loadRunScope(this.prisma, selection, regeneration?.semanticModelId);
     const { sources, added } = scope;
@@ -122,13 +124,9 @@ export class AgentService {
       evidence: { ...semanticModelSettings.evidence, maxValuesPerField },
       // SMC.7: checked before the first model call and at each call
       windows,
+      // SCE.5: when a call reads the whole context, and how much of a larger one
+      context: semanticModelSettings.context,
     };
-    // Before the tables are read: a context that cannot fit a phase on its own
-    checkContextAlone(instructions, generationSettings, {
-      tables: selectedTables.length,
-      includeMetrics: !regeneration || regeneration.includeMetrics,
-      isRegeneration: !!regeneration,
-    });
 
     // Fetch OSI spec text before building graph
     const osiSpecText = await this.osiSpecService.getSpecText();
@@ -143,6 +141,7 @@ export class AgentService {
       generationSettings,
       this.evidenceStore && this.runContext ? { store: this.evidenceStore, context: this.runContext } : undefined,
       (semanticModelId) => announceModelChange(this.events, semanticModelId, userId),
+      this.runContext && { service: this.runContext, own: ownInstructions },
     );
 
     const initialState = {

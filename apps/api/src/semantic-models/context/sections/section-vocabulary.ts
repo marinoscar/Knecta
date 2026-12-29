@@ -29,20 +29,32 @@ const columnOf = (field: Record<string, any>): VocabularyColumn[] =>
   typeof field.name === 'string' ? [{ name: sourceColumnOf(field) ?? field.name, aliases: namesOf(field.name, field.label) }] : [];
 
 /**
+ * The table behind a dataset, as sections name it; null for a dataset without
+ * one. A query dataset stands as a run names it: the schema `(query)` and the
+ * name of the dataset.
+ */
+export function tableOfDataset(dataset: unknown, sources: readonly SourceRef[]): Omit<VocabularyTable, 'columns' | 'aliases'> | null {
+  const source = parseDatasetSource(dataset, sources);
+  const { name } = (dataset ?? {}) as { name?: unknown };
+  if (source.kind === 'table') return { sourceKey: source.sourceKey, database: source.database, schema: source.schema, table: source.table };
+  if (source.kind === 'none' || typeof name !== 'string') return null;
+  return { sourceKey: source.sourceKeys[0] ?? null, database: null, schema: QUERY_TABLE_SCHEMA, table: name };
+}
+
+/** The tables behind datasets, for the context of a call about them. */
+export const tablesOfDatasets = (datasets: readonly unknown[], sources: readonly SourceRef[]) =>
+  datasets.flatMap((dataset) => tableOfDataset(dataset, sources) ?? []);
+
+/**
  * The tables behind the datasets of a model, each once, with the names and
- * labels of datasets and fields. A query dataset stands as a run names it: the
- * schema `(query)` and the name of the dataset.
+ * labels of datasets and fields.
  */
 export function modelVocabulary(document: unknown, sources: readonly SourceRef[]): SectionVocabulary {
   const tables = new Map<string, VocabularyTable>();
   for (const dataset of list(definitionOf(document)?.datasets)) {
     if (typeof dataset.name !== 'string') continue;
-    const source = parseDatasetSource(dataset, sources);
-    if (source.kind === 'none') continue;
-    const at =
-      source.kind === 'table'
-        ? { sourceKey: source.sourceKey, database: source.database, schema: source.schema, table: source.table }
-        : { sourceKey: source.sourceKeys[0] ?? null, database: null, schema: QUERY_TABLE_SCHEMA, table: dataset.name };
+    const at = tableOfDataset(dataset, sources);
+    if (!at) continue;
     const key = JSON.stringify(at);
     const known = tables.get(key);
     tables.set(key, {
@@ -52,4 +64,17 @@ export function modelVocabulary(document: unknown, sources: readonly SourceRef[]
     });
   }
   return [...tables.values()];
+}
+
+/** What the sections of a run can name: its tables and, for a regeneration, the other tables of its model, by the names they have there. */
+export function runVocabulary(tables: readonly SelectedTable[], base: unknown, sources: readonly SourceRef[]): SectionVocabulary {
+  const model = base ? modelVocabulary(base, sources) : [];
+  const key = ({ schema, table }: { schema: string; table: string }) => JSON.stringify([schema, table]);
+  const known = new Map<string, (string | null)[]>();
+  for (const at of model) known.set(key(at), [...(known.get(key(at)) ?? []), at.sourceKey]);
+  const isKnown = (table: SelectedTable) => {
+    const keys = known.get(key(table));
+    return !!keys && (!table.sourceKey || keys.includes(null) || keys.includes(table.sourceKey));
+  };
+  return [...model, ...selectionVocabulary(tables.filter((table) => !isKnown(table)))];
 }

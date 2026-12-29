@@ -13,6 +13,10 @@ import { LIVE_RUN_STATUSES } from '../agent/run-cancellation';
 import { SemanticRunJobs } from '../runs/semantic-run-jobs.service';
 import type { CreateRegenerationRunBody, RegenerationTable } from '../dto/create-regeneration-run.dto';
 import { effectiveRunInstructions, normalizeGenerationContext } from '../context/generation-context';
+import { textAsParts } from '../context/context-parts';
+import { RunContextCheckService } from '../context/run-context-check.service';
+import { RunContextService } from '../context/run-context.service';
+import { runVocabulary } from '../context/sections/section-vocabulary';
 import { GenerationContextService } from '../context/generation-context.service';
 import {
   OutstandingFailedTable,
@@ -87,6 +91,8 @@ export class SemanticModelRegenerationService {
     private readonly generationContext: GenerationContextService,
     private readonly runs: SemanticRunJobs,
     @Optional() private readonly systemSettings?: SystemSettingsService,
+    @Optional() private readonly contextCheck?: RunContextCheckService,
+    @Optional() private readonly runContext?: RunContextService,
   ) {}
 
   /** `semanticModel.queryDatasets`: the time limit of a read of a stored query. Reading one needs no switch. */
@@ -146,6 +152,12 @@ export class SemanticModelRegenerationService {
     // in the same prompt block as the one-off instructions (context first)
     const contextMode = body.contextMode ?? 'model';
     const runContext = contextMode === 'override' ? body.context ?? '' : model.generationContext;
+    await this.contextCheck?.assertFits({
+      context: (contextMode === 'model' && (await this.runContext?.sourcesOfModel(modelId))) || textAsParts(runContext).map((part) => ({ ...part, id: contextMode })),
+      own: body.instructions,
+      vocabulary: () => runVocabulary(selection, model.model, sources),
+      shape: { tables: selection.length + queryDatasets.length, includeMetrics: body.includeMetrics ?? false, isRegeneration: true },
+    });
     let baseModelVersion = model.modelVersion;
     if (contextMode === 'override' && body.saveContext) {
       baseModelVersion = await this.generationContext.saveFromRun(modelId, body.context ?? '', userId);
@@ -173,6 +185,8 @@ export class SemanticModelRegenerationService {
     // No run starts once the request was answered with the 504
     const { run } = await commitWithinBudget(() => this.runs.start({
       userId,
+      // What was given for this run alone is one text with it: only the saved context is read part by part
+      ...(contextMode === 'model' ? { ownInstructions: body.instructions } : {}),
       severalConnections: sources.length + added.length > 1,
       data: {
         semanticModelId: modelId,

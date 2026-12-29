@@ -48,6 +48,8 @@ import { AuthoringTablesService } from './authoring-tables/authoring-tables.serv
 import { EvidenceController } from './evidence/evidence.controller';
 import { EvidenceStore } from './evidence/evidence-store';
 import { EvidenceSummaryService } from './evidence/evidence-summary.service';
+import { ModelContextService } from './context/model-context.service';
+import { RunContextCheckService } from './context/run-context-check.service';
 import { RunContextService } from './context/run-context.service';
 import { SemanticModelSourcesService } from './sources/semantic-model-sources.service';
 import { DatasetQueryTestController } from './dataset-queries/dataset-query-test.controller';
@@ -134,6 +136,8 @@ import { SemanticModelExcelNewModelService } from './excel/semantic-model-excel-
     EvidenceStore,
     EvidenceSummaryService,
     RunContextService,
+    RunContextCheckService,
+    ModelContextService,
     DatasetQueryDraftService,
     SourceChoiceService,
     SemanticModelTraceRetentionService,
