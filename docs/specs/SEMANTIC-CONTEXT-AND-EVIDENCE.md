@@ -409,7 +409,9 @@ A statement that does not parse is counted per source with a reason code and is 
 | `too_long` | Over 50,000 characters |
 | `no_known_table` | Reads no table of the selection |
 
-These also count as `parse_failed`: more than 9 nested brackets, a `NATURAL JOIN` after an aliased table, `FILTER` in Databricks, and a backslash-escaped quote in PostgreSQL.
+A statement that nests too deep is not given to the parser and counts as `parse_failed`, because a parse cannot be interrupted. The limit is 8 levels of expression brackets; the depth carries on through `IN`, `EXISTS` and scalar subqueries, and a query of a `FROM`, `WITH` or set operation adds none. Nested `CAST`s and nested scalar subqueries stop at 3, and brackets of any kind at about 60.
+
+Valid SQL that the parser cannot read also counts as `parse_failed`: for example, Databricks `INTERVAL` arithmetic, `FILTER (WHERE …)` and `$$` strings, very long `OR` or `+` chains, a `NATURAL JOIN` after an aliased table, and a backslash-escaped quote in PostgreSQL. Such a statement gives no claim: evidence is lost, never invented. Snowflake and Databricks were tested against the parser only, not against a warehouse.
 
 Each extractor is a pure function over the parsed statement and the run's table vocabulary. None knows another.
 
@@ -420,7 +422,7 @@ Each extractor is a pure function over the parsed statement and the run's table 
 | `filter` and `grouping` | `column = literal`, `IN (literals)`, `IS [NOT] NULL` and comparisons; `GROUP BY` columns. Per `table.column`. A comparison in an OR branch counts as a filter |
 | `expression` | An aliased projection that holds a non-window aggregate, stored with literals replaced, with its alias, its tables and its filters |
 
-`HAVING`, `QUALIFY`, window functions and self-joins give no claim of their own. Beside an expression, only filters that all hold at once are listed: never an OR branch, never a condition in the `ON` of an outer join. An expression with a part the renderer does not know gives no claim.
+`HAVING`, `QUALIFY`, window functions and self-joins give no claim of their own. Beside an expression, only filters that all hold at once are listed: never an OR branch, never a condition in the `ON` of an outer join. An expression with a part the renderer does not know gives no claim. An alias written only as a text (`AS 'Net sales'`) gives no expression claim, because it is a literal.
 
 Table families (the same name with a date or shard suffix, `S/evidence/table-families.ts`) fold into one logical table before counting. A family the selection lists as separate tables stays apart.
 
@@ -455,7 +457,7 @@ Every literal of a filter claim becomes `?`, with one exception. An expression k
 - it is on a text column that the value index may hold (the same deny patterns, `dataAgent.valueIndex.denyPatterns`);
 - the column has at most `dataAgent.valueIndex.maxValuesPerField` distinct values in the profile.
 
-Numbers and dates are always replaced, and so are strings over 64 characters. A value on an allowed column is still replaced when it looks like a date, a number or an email address (or holds an `@`, a quote, a backslash or a control character). Values are kept only for `=`, `<>` and `IN`. An `IN` list shows all its values (at most 20) or none (`IN (?)`).
+Numbers and dates are always replaced, and so are long strings (over 64 characters). A value on an allowed column is still replaced when it holds an `@`, a quote, a backslash or a control character, or when it is a number-like or date-like text. Values are kept only for `=`, `<>` and `IN`. An `IN` list shows all its values (at most 20) or none (`IN (?)`).
 
 | In the statement | Stored | Why |
 |---|---|---|
