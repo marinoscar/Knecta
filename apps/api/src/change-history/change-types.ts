@@ -149,6 +149,15 @@ export interface ConnectedModel {
   name: string;
 }
 
+/** The domains the workbook of an `imported` version of a business layer renamed: names only, never a description. */
+export interface RenamedDomains {
+  /** All of them. */
+  total: number;
+  /** The first ones, at most `MAX_NAMED_RENAMES`. */
+  domains: { from: string; to: string }[];
+}
+export const MAX_NAMED_RENAMES = 3;
+
 /** `change_versions.summary`: names, counts and one id only. */
 export interface ChangeSummary {
   counts: Partial<Record<HistoryItemKind, ChangeCounts>>;
@@ -156,6 +165,8 @@ export interface ChangeSummary {
   labels: { kind: HistoryItemKind; key: string; fields: ChangedField[] }[];
   /** Of `data_connected` only, which changes no element. */
   semanticModel?: ConnectedModel;
+  /** Of an `imported` version of a business layer whose workbook renamed domains. */
+  renamedDomains?: RenamedDomains;
 }
 
 export interface StateDiff {
@@ -174,6 +185,8 @@ export interface ChangeMeta {
   reason?: string | null;
   /** Of `data_connected`. */
   semanticModel?: ConnectedModel;
+  /** Of `imported`, for a business layer. */
+  renamedDomains?: RenamedDomains;
   /**
    * Not stored: elements that come back in this write and the lineage each had,
    * by `lineageKey`. A restore knows it also when the element was renamed before
