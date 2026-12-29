@@ -807,7 +807,7 @@ Optional blocks: `agentConfigs`, `notifications`, `mcp`, `dataAgent`, `benchmark
 
 ### Access control tables
 
-Who may use which connection, semantic model or ontology. So far only the Share API checks access to an item; the other routes do not yet (epic #1372). Design: [ACCESS-CONTROL](specs/ACCESS-CONTROL.md).
+Who may use which connection, semantic model or ontology. So far the Share API and the `/api/ontologies` routes check access to an item; the other areas do not yet (epic #1372). Design: [ACCESS-CONTROL](specs/ACCESS-CONTROL.md).
 
 | Table | Holds |
 |---|---|

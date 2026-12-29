@@ -377,7 +377,7 @@ Details: [docs/SECURITY-ARCHITECTURE.md](docs/SECURITY-ARCHITECTURE.md) and [doc
 
 ### Planned: access control for connections, semantic models and ontologies
 
-This is planned and not built yet. Until it is built, every signed-in user can see all connections, semantic models and ontologies.
+This is planned and not complete yet. Until it is complete, access is not fully enforced: treat every signed-in user as able to reach the data of all connections, semantic models and ontologies.
 
 - A new item is private to its owner until the owner shares it.
 - Share with a person, a group or everyone, as "Can use" or "Can edit". A connection has "Can use" only.

@@ -587,6 +587,7 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 **Sources of a model** (`docs/specs/SEMANTIC-MODELS.md`, "Sources of a model"): new code reads them through `SemanticModelSourcesService`, never the deprecated `connectionId` and `databaseName` of a model or run (`apps/api/test/architecture/semantic-model-sources.spec.ts`).
 
 ### Ontologies
+Every route under `/api/ontologies`, in this section and the others, also needs a level on the ontology: reads `use`, writes `edit`, deletion and sharing `owner` (`data_agent:diagnostics` routes `use`, `answers/:messageId` `edit`); no access is 404 as an unknown id, too low is 403 `ACCESS_LEVEL_REQUIRED`; the list is filtered. Creating on or connecting a semantic model needs `use` on it (404). A model the reader may not use is `semanticModel: { hidden: true }`, without `semanticModelId` (`docs/specs/ACCESS-CONTROL.md`, "Ontologies").
 - `GET /api/ontologies` - List ontologies (paginated; `?dataAgentEnabled=true|false`; each with `sourceModelVersion`, the semantic model version its graph was built from, or null, `build`, the progress of its latest build, or null, and `deletion`, set only in status `deleting`)
 - `GET /api/ontologies/:id` - Get ontology by ID (with `sourceModelVersion`, `build` and `deletion`; 404 once deleted)
 - `PATCH /api/ontologies/:id` - Switch "Available in the Data Agent" (`{ dataAgentEnabled }`, `ontologies:write`; audited `ontology.data_agent_availability_changed`). Off: new chats, messages and the stream answer 409 `ONTOLOGY_NOT_AVAILABLE`, MCP treats it as unknown; existing chats stay readable and share links work. Only `apps/api/src/benchmarks/` may pass `allowDisabled` (`apps/api/test/architecture/ontology-availability.spec.ts`)
@@ -883,7 +884,7 @@ At the daily cap every route that calls a model, or starts a job that does, answ
 - `roles` / `permissions` / `role_permissions` - RBAC
 - `user_groups` - Groups of users that items are shared with (name unique without case; `docs/specs/ACCESS-CONTROL.md`)
 - `user_group_members` - Members of a group (cascade with the group and the user)
-- `access_grants` - A grant of `use` or `edit` to everyone, a user or a group on exactly one connection, semantic model or ontology (a connection takes `use` only; cascade with the item, user and group). So far only the Share API checks it (epic #1372)
+- `access_grants` - A grant of `use` or `edit` to everyone, a user or a group on exactly one connection, semantic model or ontology (a connection takes `use` only; cascade with the item, user and group). So far only the Share API and the `/api/ontologies` routes check it (epic #1372)
 - `user_roles` - User-to-role assignments
 - `system_settings` - Global app settings (JSONB)
 - `user_settings` - Per-user settings (JSONB)
@@ -1074,12 +1075,13 @@ Read `docs/SECURITY-ARCHITECTURE.md` ("Password sign-in") before changing anythi
 
 ## Access control rules
 
-Read `docs/specs/ACCESS-CONTROL.md` before changing `apps/api/src/access/` or `groups/`, or adding a route, list or tool that reaches a connection, semantic model or ontology. Epic #1372 rests on these rules. Do not break them. Built so far: the tables, owner columns, groups, `AccessService`, the Share API and the route declaration. **Only the Share API checks access to an item**; the other routes of `connections`, `catalog`, `data-imports`, `semantic-models`, `ontologies` and `data-agent` are listed in `NOT_YET_ENFORCED` in `apps/api/test/architecture/access-control.spec.ts` until ACC.4-ACC.7 of the epic. Never add to that list.
+Read `docs/specs/ACCESS-CONTROL.md` before changing `apps/api/src/access/` or `groups/`, or adding a route, list or tool that reaches a connection, semantic model or ontology. Epic #1372 rests on these rules. Do not break them. Built so far: the tables, owner columns, groups, `AccessService`, the Share API, the route declaration and enforcement on ontologies (ACC.6). **Only the Share API and the `ontologies` routes check access to an item**; the other routes of `connections`, `catalog`, `data-imports`, `semantic-models` and `data-agent` are listed in `NOT_YET_ENFORCED` in `apps/api/test/architecture/access-control.spec.ts` until ACC.4, ACC.5 and ACC.7 of the epic, and MCP and home do not filter until ACC.7. Never add to that list.
 
 - **Two locks, both needed.** The role permission says what a person may do, the grant (or ownership, or the role Admin) on which items. Neither replaces the other. The highest level wins; no deny rules.
 - **Only `AccessService` decides**, and only `access/` queries `access_grants`. No cache across requests.
 - **Every route of a protected area declares `access`** in `@Auth()`: `{ type, level, param }` for the id in the path, or `'in-service'` when the handler asks `AccessService`. A route with no item is listed in the test (`NO_ITEM`) with its reason (`apps/api/test/architecture/access-control.spec.ts`). When the test fails, the design is wrong, not the test.
 - **No access is 404 with the body of an unknown id**; a level too low is 403 `ACCESS_LEVEL_REQUIRED`. A service throws `itemNotFound(type, id)` for an unknown id of the three, never a 404 of its own. A refusal names only items the caller may see.
+- **A semantic model named in an ontology answer goes through `ontologies/semantic-model-visibility.ts`.** A feature switch guard goes in `@Auth({ guards })`, so that it runs before the access check.
 - **Lists, counts, pickers, home and MCP take `AccessService.where`**: nothing about an unreachable item is returned.
 - **"Can edit" on a semantic model never opens its connection**: without it a person changes texts and review decisions only.
 - **Every path that creates a connection, semantic model or ontology sets `ownerUserId`** next to `createdByUserId`.

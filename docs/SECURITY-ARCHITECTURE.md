@@ -612,8 +612,9 @@ Data imports are system-level by design, like connections and semantic models: t
 
 The design of access to single connections, semantic models and ontologies is in [ACCESS-CONTROL](specs/ACCESS-CONTROL.md): the role permission and a grant (or ownership, or the role Admin) are both needed; no access answers 404 like an unknown id; access is given to a person, a group or everyone. It is not row-level security.
 
-- **In force:** only the Share API (`/api/{connections,semantic-models,ontologies}/:id/access`, [API.md](API.md#sharing)). One service decides (`AccessService`), with no cache between requests. A route declares what it needs in `@Auth({ access })`, and `AccessGuard` checks it after the permissions.
-- **Not in force:** every other route, list and tool of those items. **Permissions alone decide there**, as the section above says, so a grant or its removal restricts nothing yet. The areas still open are listed in `apps/api/test/architecture/access-control.spec.ts` until ACC.4 to ACC.7.
+- **In force:** the Share API (`/api/{connections,semantic-models,ontologies}/:id/access`, [API.md](API.md#sharing)) and every route under `/api/ontologies` (reads `use`, writes `edit`, deletion and sharing `owner`; [rules](specs/ACCESS-CONTROL.md#8-ontologies)). One service decides (`AccessService`), with no cache between requests. A route declares what it needs in `@Auth({ access })`, and `AccessGuard` checks it after the permissions and the feature switches.
+- **Not in force:** connections, the catalog, data imports and semantic models, the Data Agent, MCP and home. **Permissions alone decide there**, as the section above says. So a person without access to an ontology can still reach it through a chat or MCP, until ACC.7. The areas still open are listed in `apps/api/test/architecture/access-control.spec.ts`.
+- **Work without a person** (scheduled and triggered check-ups, retention, projections) passes no access check.
 - **Changing access** needs level `owner`, the write permission and a web session (never a personal access token or MCP). Each change is audited with ids and levels only; the right to share is read again under a lock on the item.
 
 ### Guard Execution Flow
