@@ -354,3 +354,41 @@ describe('PostgreSQL table search (#1342)', () => {
     });
   });
 });
+
+describe('PostgreSQLDriver.listViewDefinitions (#1347)', () => {
+  const views = [{ schema: 'public', name: 'v_a', definition: ' SELECT 1;' }];
+  const sent = () => mockQuery.mock.calls.map((c) => String(c[0]).trim());
+
+  beforeEach(() => jest.clearAllMocks());
+
+  const answer = (readable: number, unreadable: number, fail = false) =>
+    mockQuery.mockImplementation(async (sql: string) => {
+      if (sql.includes('count(*) FILTER')) return { rows: [{ readable, unreadable }] };
+      if (sql.includes('pg_get_viewdef')) {
+        if (fail) throw new Error('boom');
+        return { rows: views };
+      }
+      return { rows: [] };
+    });
+
+  it('reads in a read-only transaction with an empty search path, the limit and schemas bound', async () => {
+    answer(3, 2);
+
+    await expect(new PostgreSQLDriver().listViewDefinitions(params, 'db', ['public', "s'; DROP TABLE t; --"], 1)).resolves.toEqual({ views, unreadable: 2, leftOut: 2 });
+
+    expect(sent()[0]).toBe('BEGIN READ ONLY');
+    expect(sent()[1]).toBe('SET LOCAL search_path = pg_catalog');
+    expect(sent().at(-1)).toBe('ROLLBACK');
+    expect(sent().join(' ')).not.toContain('DROP TABLE');
+    const read = mockQuery.mock.calls.find((c) => String(c[0]).includes('pg_get_viewdef'))!;
+    expect(read[1]).toEqual([['public', "s'; DROP TABLE t; --"], 1]);
+  });
+
+  it('ends the transaction after a read that failed', async () => {
+    answer(1, 0, true);
+
+    await expect(new PostgreSQLDriver().listViewDefinitions(params, 'db', ['public'], 10)).rejects.toThrow('boom');
+
+    expect(sent().at(-1)).toBe('ROLLBACK');
+  });
+});

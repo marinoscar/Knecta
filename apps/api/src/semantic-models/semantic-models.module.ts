@@ -45,7 +45,10 @@ import { DraftsController } from './drafts/drafts.controller';
 import { DraftsService } from './drafts/drafts.service';
 import { AuthoringTablesController } from './authoring-tables/authoring-tables.controller';
 import { AuthoringTablesService } from './authoring-tables/authoring-tables.service';
+import { EvidenceController } from './evidence/evidence.controller';
 import { EvidenceStore } from './evidence/evidence-store';
+import { EvidenceSummaryService } from './evidence/evidence-summary.service';
+import { RunContextService } from './context/run-context.service';
 import { SemanticModelSourcesService } from './sources/semantic-model-sources.service';
 import { DatasetQueryTestController } from './dataset-queries/dataset-query-test.controller';
 import { DatasetQueryTestService } from './dataset-queries/dataset-query-test.service';
@@ -93,6 +96,7 @@ import { SemanticModelExcelNewModelService } from './excel/semantic-model-excel-
     ElementRestoreController,
     ModelRestoreController,
     SemanticModelExcelController,
+    EvidenceController,
   ],
   providers: [
     SemanticModelDeletionStore,
@@ -128,6 +132,8 @@ import { SemanticModelExcelNewModelService } from './excel/semantic-model-excel-
     TimeFlagFixService,
     SemanticModelSourcesService,
     EvidenceStore,
+    EvidenceSummaryService,
+    RunContextService,
     DatasetQueryDraftService,
     SourceChoiceService,
     SemanticModelTraceRetentionService,

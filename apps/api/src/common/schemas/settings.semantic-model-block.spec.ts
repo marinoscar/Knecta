@@ -22,6 +22,7 @@ describe('semanticModel settings block (SMQ.6)', () => {
       traces: { retentionDays: 90 },
       llm: { callTimeoutSeconds: 120, maxOutputTokens: 16000 },
       context: { files: { maxPdfMb: 50, maxPages: 1000 } },
+      evidence: { enabled: true, views: { enabled: true } },
     });
     expect(resolveSemanticModelSettings({ profiling: { sampleRows: 200 } }).profiling).toEqual({ sampleRows: 200, maxSampleValues: 5, randomSample: true });
   });
@@ -52,7 +53,16 @@ describe('semanticModel settings block (SMQ.6)', () => {
       traces: { retentionDays: 90 },
       llm: { callTimeoutSeconds: 120, maxOutputTokens: 16000 },
       context: { files: { maxPdfMb: 50, maxPages: 1000 } },
+      evidence: { enabled: true, views: { enabled: true } },
     });
+  });
+
+  it('switches evidence from SQL and its views apart, each keeping the other (#1347)', () => {
+    const parse = (patch: unknown) => semanticModelSettingsPatchSchema.parse(patch);
+    const noViews = mergeSemanticModelSettings(resolveSemanticModelSettings(undefined), parse({ evidence: { views: { enabled: false } } }));
+    expect(noViews.evidence).toEqual({ enabled: true, views: { enabled: false } });
+    expect(mergeSemanticModelSettings(noViews, parse({ evidence: { enabled: false } })).evidence).toEqual({ enabled: false, views: { enabled: false } });
+    expect(semanticModelSettingsPatchSchema.safeParse({ evidence: { enabled: 'no' } }).success).toBe(false);
   });
 
   it('turns the random sample off and keeps that through other patches (#1345)', () => {
@@ -92,6 +102,7 @@ describe('semanticModel settings block (SMQ.6)', () => {
       traces: { retentionDays: 90 },
       llm: { callTimeoutSeconds: 120, maxOutputTokens: 16000 },
       context: { files: { maxPdfMb: 50, maxPages: 1000 } },
+      evidence: { enabled: true, views: { enabled: true } },
     });
   });
 

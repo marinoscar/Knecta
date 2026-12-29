@@ -8,6 +8,7 @@ import { api } from './api';
 import type { LlmTraceRecord, SemanticModelRun, TableReference } from '../types';
 import type { CheckedRelationship } from './semanticModelRunProgress';
 import type { DomainsReport } from './semanticModelDomains';
+import type { RunEvidenceReport } from './semanticModelEvidence';
 import type { ContextPartInput } from './semanticModelSuggestions';
 
 /** `interrupted`: Knecta stopped while the run worked; `abandoned`: the run never started. */
@@ -111,6 +112,8 @@ export interface SemanticModelRunReport {
   profile?: { sampleRows: number; tables: { sampledRows: number | null; sampleKind?: 'random' | 'first_rows' }[] };
   /** SMQ.19: how the domain suggestion of the run went; absent on runs before it. */
   domains?: DomainsReport;
+  /** #1347: what the run learned from views and SQL files; absent when the step was skipped or had nothing to read. */
+  evidence?: RunEvidenceReport | null;
 }
 
 /** A run as `GET /semantic-models/runs/:runId` and `GET /semantic-models/:id/runs` return it. */

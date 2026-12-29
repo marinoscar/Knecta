@@ -364,6 +364,7 @@ describe('createAssembleModelNode', () => {
     const state = {
       ...oneSource(['public.orders'], { database: 'mydb' }),
       sourceDurations: {},
+      evidence: null,
       userId: 'test-user-id',
       runId: 'run-1',
       modelName: 'My Model',
@@ -421,6 +422,7 @@ describe('createAssembleModelNode', () => {
     const state = {
       ...oneSource(['public.orders'], { database: 'mydb' }),
       sourceDurations: {},
+      evidence: null,
       userId: 'test-user-id',
       runId: 'run-1',
       modelName: null,
@@ -478,6 +480,7 @@ describe('createAssembleModelNode', () => {
     const state = {
       ...oneSource(['public.orders'], { database: 'mydb' }),
       sourceDurations: {},
+      evidence: null,
       userId: 'test-user-id',
       runId: 'run-1',
       modelName: 'My Model',

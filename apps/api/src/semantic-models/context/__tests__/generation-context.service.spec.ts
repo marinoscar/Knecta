@@ -11,6 +11,7 @@ import { GenerationContextService } from '../generation-context.service';
 import { storedRuns } from '../../runs/__tests__/helpers/stored-runs';
 import { SemanticModelRegenerationService } from '../../regeneration/regeneration.service';
 import { createPersistNode } from '../../agent/nodes/persist-model';
+import { partsOfRunRow } from '../run-context.service';
 
 const MODEL_ID = '123e4567-e89b-12d3-a456-4266141740aa';
 const USER = '11111111-1111-4111-8111-111111111111';
@@ -350,7 +351,7 @@ describe('the wizard stores the run instructions as the model context', () => {
     await run();
     expect(create.mock.calls[0][0].data.generationContext).toBe('### File: a.md\n first \n\nsecond');
     expect(createParts.mock.calls[0][0].data).toEqual(
-      contextParts.map((p, position) => ({ ...p, position, semanticModelId: 'model-1', addedById: USER })),
+      contextParts.map((p, position) => ({ ...p, position, semanticModelId: 'model-1', addedById: USER, id: partsOfRunRow({ id: 'run-1', contextParts, instructions: null })[position].id })),
     );
   });
 

@@ -15,6 +15,7 @@ import {
   QueryResult,
   QueryValidationResult,
   SchemaTableCounts,
+  ViewDefinitionsResult,
   SessionOptions,
   TableAccess,
   TableColumn,
@@ -375,6 +376,18 @@ export class DiscoveryService {
       driver.countTables ? driver.countTables(params, database, ...on) : null,
     );
     return { data: counts };
+  }
+
+  /**
+   * The queries of the views of some schemas, at most `limit` (#1347); null on
+   * an engine that tells none. They are content: only their number is logged.
+   */
+  async listViewDefinitions(connectionId: string, database: string, schemas: readonly string[], limit: number): Promise<{ data: ViewDefinitionsResult | null }> {
+    const found = await this.onCatalog(connectionId, database, (driver, params, on) =>
+      driver.listViewDefinitions ? driver.listViewDefinitions(params, database, schemas, limit, ...on) : null,
+    );
+    if (found?.views) this.logger.log(`Read ${found.views.length} view definitions of connection ${connectionId}`);
+    return { data: found };
   }
 
   /**

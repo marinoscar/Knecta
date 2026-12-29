@@ -334,6 +334,8 @@ export interface SemanticModelSystemSettings {
   /** A limit an older API does not know is absent. */
   llm?: Partial<SemanticModelLlmSettings>;
   context?: { files?: Partial<SemanticModelContextFilesSettings> };
+  /** #1347: learning from view definitions and SQL files; an older API does not know it. */
+  evidence?: { enabled?: boolean; views?: { enabled?: boolean } };
   [key: string]: unknown;
 }
 

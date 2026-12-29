@@ -6,6 +6,7 @@ import { runBulkTransaction } from '../elements/element-batch';
 import { claimIdentity, limitClaims, mergeClaim } from './aggregate';
 import {
   EVIDENCE_PARSER_VERSION,
+  tableId,
   type ClaimKind,
   type ClaimSubject,
   type EvidenceClaim,
@@ -49,6 +50,15 @@ export interface StoredEvidenceRead extends Required<Omit<EvidenceReadRecord, 's
   claims: EvidenceReadSummary['claims'];
   runId: string | null;
   createdAt: Date;
+}
+
+/** Claims of one kind from one source: a connection, or a SQL file. */
+export interface ClaimCount {
+  sourceKind: EvidenceSourceKind;
+  sourceKey: string | null;
+  sourceRef: string;
+  kind: ClaimKind;
+  claims: number;
 }
 
 const INSERT_BATCH = 1_000;
@@ -111,6 +121,73 @@ export class EvidenceStore {
     const where = { runId, semanticModelId: null };
     await tx.semanticModelEvidenceClaim.updateMany({ where, data: { semanticModelId } });
     await tx.semanticModelEvidenceRead.updateMany({ where, data: { semanticModelId } });
+  }
+
+  /**
+   * Put what a regeneration learned in the place of what its model knew, in
+   * the transaction that merges the run. `tables` are the tables of the run
+   * (`tableId`), `allViewsListed` the connections of which only closed views
+   * were left out, which count as read. Of each source the run
+   * read, the claims that name one of its tables are replaced; the rest
+   * stays: claims about other tables only, and those of a source that failed,
+   * was skipped or was switched off. Of a source that was read in part, only
+   * what is claimed again is replaced.
+   * Claims of a SQL file that the context no longer has are deleted.
+   */
+  async mergeRunIntoModel(tx: Prisma.TransactionClient, runId: string, semanticModelId: string, tables: ReadonlySet<string>, allViewsListed: readonly string[] = []): Promise<void> {
+    // What runs that never merged left behind
+    for (const statement of runEvidenceDeletes(tx, { semanticModelId, id: { not: runId }, status: { in: ['failed', 'cancelled'] } })) await statement;
+
+    const staged = { runId, semanticModelId: null };
+    const reads = await tx.semanticModelEvidenceRead.findMany({ where: staged, select: { sourceKind: true, sourceKey: true, sourceRef: true, status: true } });
+    const parts = await tx.semanticModelContextPart.findMany({ where: { semanticModelId, stagedAt: null, kind: 'sql' }, select: { id: true } });
+    await tx.semanticModelEvidenceClaim.deleteMany({ where: { semanticModelId, sourceKind: 'sql_file', sourceRef: { notIn: parts.map((p) => p.id) } } });
+
+    const one = (sourceKind: string, sourceKey: string | null, sourceRef: string) => JSON.stringify([sourceKind, sourceKind === 'view' ? sourceKey : null, sourceRef]);
+    const claimedAgain = new Set(
+      (await tx.semanticModelEvidenceClaim.findMany({ where: staged, select: { sourceKind: true, sourceKey: true, sourceRef: true }, distinct: ['sourceKind', 'sourceKey', 'sourceRef'] })).map((c) =>
+        one(c.sourceKind, c.sourceKey, c.sourceRef),
+      ),
+    );
+    // Views are read by connection, files one by one
+    const readWhole = new Set([...reads.filter((r) => r.status === 'read').map((r) => one(r.sourceKind, r.sourceKey, r.sourceRef)), ...allViewsListed.map((key) => one('view', key, ''))]);
+    const stored = await tx.semanticModelEvidenceClaim.findMany({
+      where: { semanticModelId, sourceKind: { in: ['view', 'sql_file'] } },
+      select: { id: true, sourceKind: true, sourceKey: true, sourceRef: true, subject: true },
+    });
+    const replaced = stored.filter(
+      (c) =>
+        (claimedAgain.has(one(c.sourceKind, c.sourceKey, c.sourceRef)) || readWhole.has(one(c.sourceKind, c.sourceKey, c.sourceKind === 'view' ? '' : c.sourceRef))) &&
+        (c.subject as unknown as ClaimSubject).tables.some((t) => tables.has(tableId(t))),
+    );
+    for (let i = 0; i < replaced.length; i += INSERT_BATCH) {
+      await tx.semanticModelEvidenceClaim.deleteMany({ where: { id: { in: replaced.slice(i, i + INSERT_BATCH).map((c) => c.id) } } });
+    }
+    await this.bindRunToModel(tx, runId, semanticModelId);
+  }
+
+  /** The newest read of each source of a model. */
+  async latestReads(semanticModelId: string): Promise<StoredEvidenceRead[]> {
+    const rows = await this.prisma.semanticModelEvidenceRead.findMany({
+      where: { semanticModelId },
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+      distinct: ['sourceKind', 'sourceKey', 'sourceRef'],
+    });
+    return rows.map(storedRead);
+  }
+
+  /** How many claims of each kind a model has from each source; views and files apart, never what they say. */
+  async countClaims(semanticModelId: string): Promise<ClaimCount[]> {
+    const count = (sourceKind: Prisma.EnumSemanticEvidenceSourceKindFilter<'SemanticModelEvidenceClaim'>, by: 'sourceKey' | 'sourceRef') =>
+      this.prisma.semanticModelEvidenceClaim.groupBy({ by: ['sourceKind', 'kind', by], where: { semanticModelId, sourceKind }, _count: { _all: true } });
+    const rows = [...(await count({ not: 'sql_file' }, 'sourceKey')), ...(await count({ equals: 'sql_file' }, 'sourceRef'))];
+    return rows.map((r) => ({
+      sourceKind: r.sourceKind,
+      sourceKey: r.sourceKind === 'sql_file' ? null : (r.sourceKey ?? null),
+      sourceRef: r.sourceKind === 'sql_file' ? (r.sourceRef ?? '') : '',
+      kind: r.kind,
+      claims: r._count._all,
+    }));
   }
 
   /** Delete the evidence of runs that made no model; before the runs are deleted. */

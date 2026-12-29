@@ -128,7 +128,7 @@ Before each run the agent fetches the OSI specification of a pinned release from
 #### Agent Graph Flow
 
 ```
-START → profile_tables → describe_datasets → discover_relationships → generate_relationships → prove_relationships
+START → profile_tables → collect_evidence → describe_datasets → discover_relationships → generate_relationships → prove_relationships
       → [cross_source_relationships, only with several sources] → suggest_domains → propose_metrics → check_metrics → assemble_model → verify_model ─┬→ fail_run (fatal issue or no model) → END
                                                                          ├→ persist_model → END (nothing repairable, or verifier off)
                                                                          └→ repair_model ─┬→ verify_model (second pass; no second repair) → persist_model | fail_run
@@ -136,17 +136,18 @@ START → profile_tables → describe_datasets → discover_relationships → ge
 ```
 
 1. **profile_tables** (SMQ.6, #314): deterministic evidence per table, no LLM call (see "profile_tables and describe_datasets" below)
-2. **describe_datasets** (SMQ.6): structured-output LLM calls that describe each dataset and its columns; code decides structure
-3. **discoverRelationships**: Programmatic relationship candidate generation and value overlap validation
-4. **generateRelationships** (SMQ.7): the model picks from numbered candidates built in code; it never writes a join from nothing, and proposes no metrics (SMQ.8). The call asks for structured output with every provider that has it; plain text is only the fallback when the structured call fails. A field of the answer that is null or missing reads as its default: an empty list, or no model `ai_context` (the default one is used)
-5. **prove_relationships** (SMQ.7, #315): proves every relationship against the data in SQL before it enters the model (see "Relationship proof" below)
-6. **suggest_domains** (SMQ.19, #482): a business domain for every dataset, from the database schemas and one model call (see "Domains" below). Skipped when `semanticModel.domains.enabled` is off or the model has fewer than two datasets
-7. **propose_metrics** and **check_metrics** (SMQ.8, #316): proven metrics over the relationships that were kept (see "Proven metrics" below)
-8. **assemble_model**: Pure programmatic JSON assembly; writes the suggested domains into the Knecta extension
-9. **verify_model** (SMQ.9, #317): structural checks, then the Ossie schema check (SMQ.4; each problem becomes a fatal entry `Ossie schema: <pointer> <message>`), then deterministic consistency checks and one structured reviewer call (see "Verifier and one repair pass" below). Anything fatal goes to `fail_run` without a review
-10. **repair_model** (SMQ.9): at most one repair pass over findings that carry a suggested fix; a second `verify_model` pass follows and never triggers a second repair
-11. **persist_model**: Save model to database with statistics, element rows (with review findings and repair evidence) and the run report
-12. **fail_run** (SMQ.2): Reached when validation finds a fatal issue or there is no model. Marks the run `failed` with the issues in `errorMessage` and the run report; **no `ready` model is saved** and the quality review is skipped (`review.skippedReason: fatal_validation_issues`).
+2. **collect_evidence** (#1347): reads the view definitions and the SQL files of the context and stores what they claim about the run's tables, no LLM call. Step label "Learn from how the data is used". Settings `semanticModel.evidence.enabled` and `evidence.views.enabled`. A source that fails is recorded with a code and the run goes on. **The claims are only collected; no later node reads them yet.** See [Context and evidence](SEMANTIC-CONTEXT-AND-EVIDENCE.md#55-the-run)
+3. **describe_datasets** (SMQ.6): structured-output LLM calls that describe each dataset and its columns; code decides structure
+4. **discoverRelationships**: Programmatic relationship candidate generation and value overlap validation
+5. **generateRelationships** (SMQ.7): the model picks from numbered candidates built in code; it never writes a join from nothing, and proposes no metrics (SMQ.8). The call asks for structured output with every provider that has it; plain text is only the fallback when the structured call fails. A field of the answer that is null or missing reads as its default: an empty list, or no model `ai_context` (the default one is used)
+6. **prove_relationships** (SMQ.7, #315): proves every relationship against the data in SQL before it enters the model (see "Relationship proof" below)
+7. **suggest_domains** (SMQ.19, #482): a business domain for every dataset, from the database schemas and one model call (see "Domains" below). Skipped when `semanticModel.domains.enabled` is off or the model has fewer than two datasets
+8. **propose_metrics** and **check_metrics** (SMQ.8, #316): proven metrics over the relationships that were kept (see "Proven metrics" below)
+9. **assemble_model**: Pure programmatic JSON assembly; writes the suggested domains into the Knecta extension
+10. **verify_model** (SMQ.9, #317): structural checks, then the Ossie schema check (SMQ.4; each problem becomes a fatal entry `Ossie schema: <pointer> <message>`), then deterministic consistency checks and one structured reviewer call (see "Verifier and one repair pass" below). Anything fatal goes to `fail_run` without a review
+11. **repair_model** (SMQ.9): at most one repair pass over findings that carry a suggested fix; a second `verify_model` pass follows and never triggers a second repair
+12. **persist_model**: Save model to database with statistics, element rows (with review findings and repair evidence) and the run report
+13. **fail_run** (SMQ.2): Reached when validation finds a fatal issue or there is no model. Marks the run `failed` with the issues in `errorMessage` and the run report; **no `ready` model is saved** and the quality review is skipped (`review.skippedReason: fatal_validation_issues`).
 
 #### Fatal structural checks (SMQ.2)
 
@@ -1423,7 +1424,7 @@ GET /api/semantic-models/runs/:runId
       "status": "running",
       "percent": 41,
       "stepIndex": 2,
-      "stepCount": 6,
+      "stepCount": 7,
       "steps": [{ "key": "profile_tables", "state": "done", "done": 4, "total": 4, "errorCode": null }]
     },
     "startedAt": "2026-01-15T10:00:00Z"
@@ -1723,7 +1724,8 @@ POST /api/semantic-models/runs/:runId/stream
 | Step `key` | `done` of `total` | Weight |
 |---|---|---|
 | `profile_tables` | tables profiled, failed ones included | 15 |
-| `describe_datasets` | tables described | 45 |
+| `collect_evidence` | statements of views and SQL files read ([#1347](SEMANTIC-CONTEXT-AND-EVIDENCE.md#55-the-run)) | 5 |
+| `describe_datasets` | tables described | 40 |
 | `prove_relationships` | relationships checked of candidates | 12 |
 | `cross_source_relationships` | pairs proven of candidates; absent with one connection | 10 |
 | `suggest_domains` | none | 3 |
@@ -1775,6 +1777,7 @@ Every ended run stores a report in `semantic_model_runs.report` (version 1; `app
   "profile": { "sampleRows": 1000, "tables": [{ "table": "public.orders", "status": "profiled", "rowCountEstimate": 5200, "sampledRows": 1000, "columns": 14, "inconclusiveColumns": 0, "hasComment": true, "commentedColumns": 3, "uniqueColumns": ["id"], "allEmptyColumns": [], "dateFormatColumns": [], "uniqueKeys": [{ "columns": ["order_no"], "basis": "declared" }, { "columns": ["invoice_id"], "basis": "full" }], "uniqueKeysLeftOut": [{ "column": "parent_id", "reason": "not_unique" }] }] },
   "domains": { "answer": "suggested", "suggested": 5, "fromSchema": 3, "fromAi": 2, "unassignedDatasets": 1, "droppedNames": 0 },
   "describe": { "calls": 14, "batches": 14, "retries": 1, "droppedNames": 0, "needsReview": [{ "elementKey": "orders.legacy_flag", "reasonCode": "all_empty" }], "fieldsWithoutSynonyms": 12 },
+  "evidence": { "statementsRead": 9, "statementsParsed": 8, "claims": { "table_use": 6, "join": 3, "filter": 2 }, "sources": [{ "sourceKind": "view", "sourceKey": "shop", "partId": null, "status": "partial", "code": "permission_denied", "read": 4, "parsed": 4, "failed": {}, "claims": { "join": 2 }, "claimsLeftOut": 0, "unreadable": 1, "leftOut": 0, "databasesFailed": 0, "durationMs": 120 }] },
   "phases": [{ "name": "profile_tables", "status": "done|partial|skipped|failed", "llmCalls": 12, "promptTokens": 0, "completionTokens": 0, "warehouseQueries": 0, "ms": 0 }]
 }
 ```
@@ -1786,6 +1789,7 @@ Every ended run stores a report in `semantic_model_runs.report` (version 1; `app
 - **relationships** (SMQ.7): `kept` and `rejected` as before, plus the selection and proof counts: `candidates` built in code, `declared` keys, `picked` and `modelProposed` relationships, `unknownIds` and `droppedNames` (invented ids or names removed), `duplicateProposals`, `notPicked`, `retried`, `selectionFailed`, `proofEnabled`, `checks` (`passed`, `inconclusive`, `failed`, `notChecked`), `reasons` (count per reason code) and `junctionDatasets`. Counts only, never a value. The phase `prove_relationships` is `skipped` when the setting is off or there is nothing to prove, `partial` when a statement could not run.
 - **metrics** (SMQ.8): `kept` and `rejected` as before, plus `proposed` (entries after dropping unusable ones and truncating), `answer` (`proposed`, `empty`, `failed`, `skipped`), `answerReason` (`llm_error`, `invalid_response`, `no_datasets`), `dropped` (no usable name, expression or question), `truncated` (over `maxPerModel`), `inconclusive` (kept metrics whose dry run could not run), `dryRunEnabled`, `repairAttempted` and `repaired` (#563: metrics sent to the one repair call and how many it repaired; absent without a call), `rejectedByReason` (counts per reason code), `defaultAggregations` (`dataset.field` names) and `items` (name, kept or rejected, check status, reason code; capped). Names and codes only, never an expression, SQL, warehouse value or error text. A failed answer leaves a valid model with no metrics and outcome `completed_with_warnings`.
 - **domains** (SMQ.19): `answer` (`suggested`, `schema_only`, `failed`, `skipped`), `suggested` (domains this run suggested), `fromSchema` (schema domains kept as they were), `fromAi` (named, split or merged by the model), `unassignedDatasets`, `droppedNames` (dataset names the model does not hold, removed), `fallback` (`llm_error` or `invalid_response`, when the schema domains were used instead of the answer) and `skippedReason` (`domains_disabled`, `fewer_than_two_datasets`, `nothing_to_assign`, `model_has_no_domains`). Counts and codes only, never a domain name, description or reason. The phase `suggest_domains` is `skipped`, `partial` (schema fallback), `failed` or `done`; a fallback lowers the outcome to `completed_with_warnings`, a skip does not.
+- **evidence** (#1347): what `collect_evidence` read from views and SQL files, per source; absent when the step was skipped. Ids, codes and counts only, never a view name or SQL. A `partial` or `failed` source makes its phase `partial` and does not lower the outcome. The claims are only collected ([spec](SEMANTIC-CONTEXT-AND-EVIDENCE.md#55-the-run)). `GET /semantic-models/:id/evidence/summary` answers the same counts for the model.
 - **review.skippedReason**: `fatal_validation_issues`, `model_too_large`, `review_error`, `no_model`, `run_failed`, `verifier_disabled` (SMQ.9: `semanticModel.verifier.enabled` is off).
 - **review** (SMQ.9): `findings[]` holds `elementKey`, `elementKind`, `source` (`consistency` or `reviewer`), `kind`, a short `message`, `status` (`open` or `repaired`), `pass` and `hasSuggestedFix`. The suggested fix text is never stored. `passes[]` has one entry per verify pass (at most two): `reviewer` (`ran`, `partial`, `skipped`), `skippedReason`, `calls`, `groups`, `groupsSkipped`, `failedCalls`, finding counts, `droppedFindings` (a key not in the document), `invalidFindings` (did not match the finding schema) and `inconclusiveChecks` (a consistency check that could not run for want of a profile). Older reports have `{ message }` only.
 - **repairs** (SMQ.9): top-level block, present when a repair was attempted: `attempted`, `ran` (the call answered), `skippedReason`, `applied`, `notApplied`, `dropped` and `items[]` (`elementKey`, `elementKind`, `status`, the property names changed, a refusal `reason` code, `notAppliedFields` for the refused properties of an edit that was otherwise applied). Property names, keys and reason codes only, never a description or fix text. Phases `verify_model` and `repair_model` appear in `phases` (`skipped` when the verifier is off or nothing was repairable).
@@ -3047,7 +3051,7 @@ The context is an ordered list of parts in `semantic_model_context_parts` (casca
 
 | Field | Notes |
 |---|---|
-| `kind` | `text`, `file`, or `sql` (an uploaded `.sql` file) |
+| `kind` | `text`, `file`, or `sql` (an uploaded `.sql` file; a run also [reads its statements](SEMANTIC-CONTEXT-AND-EVIDENCE.md#51-sources), #1347) |
 | `title` | The file name, or empty; at most 500 characters |
 | `text` | No length limit; stored as sent, not trimmed and never cut. A part with only white space is left out |
 | `addedBy`, `addedAt` | Set by the server. A part sent again with its `id` keeps both |

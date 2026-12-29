@@ -5438,6 +5438,15 @@
      "completionTokens": 0,
      "llmCalls": 0,
      "ms": "<ms>",
+     "name": "collect_evidence",
+     "promptTokens": 0,
+     "status": "skipped",
+     "warehouseQueries": 0
+    },
+    {
+     "completionTokens": 0,
+     "llmCalls": 0,
+     "ms": "<ms>",
      "name": "describe_datasets",
      "promptTokens": 0,
      "status": "done",
@@ -10922,6 +10931,15 @@
      "completionTokens": 0,
      "llmCalls": 0,
      "ms": "<ms>",
+     "name": "collect_evidence",
+     "promptTokens": 0,
+     "status": "skipped",
+     "warehouseQueries": 0
+    },
+    {
+     "completionTokens": 0,
+     "llmCalls": 0,
+     "ms": "<ms>",
      "name": "describe_datasets",
      "promptTokens": 0,
      "status": "done",
@@ -15535,6 +15553,15 @@
      "completionTokens": 0,
      "llmCalls": 0,
      "ms": "<ms>",
+     "name": "collect_evidence",
+     "promptTokens": 0,
+     "status": "skipped",
+     "warehouseQueries": 0
+    },
+    {
+     "completionTokens": 0,
+     "llmCalls": 0,
+     "ms": "<ms>",
      "name": "describe_datasets",
      "promptTokens": 0,
      "status": "done",
@@ -16284,6 +16311,15 @@
      "promptTokens": 0,
      "status": "done",
      "warehouseQueries": 12
+    },
+    {
+     "completionTokens": 0,
+     "llmCalls": 0,
+     "ms": "<ms>",
+     "name": "collect_evidence",
+     "promptTokens": 0,
+     "status": "skipped",
+     "warehouseQueries": 0
     },
     {
      "completionTokens": 0,

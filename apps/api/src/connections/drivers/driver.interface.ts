@@ -83,6 +83,26 @@ export type SchemaTableCounts =
   | { schemas: { schema: string; tables: number }[]; reason?: undefined }
   | { schemas: null; reason: 'no_warehouse' };
 
+/** One view with its query as the engine prints it. The text is content: never stored, logged or audited. */
+export interface ViewDefinition {
+  schema: string;
+  name: string;
+  definition: string;
+}
+
+/** The view definitions of some schemas, or why the engine could not list them. */
+export type ViewDefinitionsResult =
+  | {
+      /** By schema and name, at most as many as asked for. */
+      views: ViewDefinition[];
+      /** Views whose definition the login may not read. */
+      unreadable: number;
+      /** Views over the limit, which were not read. */
+      leftOut: number;
+      reason?: undefined;
+    }
+  | { views: null; reason: 'no_warehouse' };
+
 export interface ColumnInfo {
   name: string;
   dataType: string;
@@ -273,6 +293,8 @@ export interface DiscoveryDriver extends DatabaseDriver {
   searchTables?(params: ConnectionParams, search: TableSearch, session?: WarehouseSession): Promise<TableSearchResult>;
   /** Counts the tables and views of every schema of a database at once (#1342). */
   countTables?(params: ConnectionParams, database: string, session?: WarehouseSession): Promise<SchemaTableCounts>;
+  /** Reads the queries of the views of some schemas, at most `limit` (#1347). Absent: the engine tells none. */
+  listViewDefinitions?(params: ConnectionParams, database: string, schemas: readonly string[], limit: number, session?: WarehouseSession): Promise<ViewDefinitionsResult>;
   getSampleData(params: ConnectionParams, database: string, schema: string, table: string, limit?: number): Promise<SampleDataResult>;
   getColumnStats(params: ConnectionParams, database: string, schema: string, table: string, column: string): Promise<ColumnStatsResult>;
   getColumnValueOverlap(

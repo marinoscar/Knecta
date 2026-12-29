@@ -297,6 +297,12 @@ export const SystemSettingsSchema = component(
           maxPages: z.number().describe('Most pages of such a PDF.'),
         }),
       }),
+      evidence: z.object({
+        enabled: z.boolean().describe('A run also learns from the SQL people wrote: views and SQL files.'),
+        views: z.object({
+          enabled: z.boolean().describe('Read the definitions of the views in the schemas of the tables.'),
+        }),
+      }),
     }),
     ontologyDoctor: z.object({
       enabled: z.boolean(),

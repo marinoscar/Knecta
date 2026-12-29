@@ -315,6 +315,22 @@ describe('Real responses match the API reference', () => {
       expect(data.map((run: any) => run.progress.status)).toEqual(['running', 'completed']);
     });
 
+    it('what it learned from views and SQL files (#1347)', async () => {
+      db.semanticModel.findUnique.mockResolvedValue({ id: ID, contextParts: [{ id: OTHER, title: 'ventas.sql' }] });
+      const read = (values: object) => prismaRow('SemanticModelEvidenceRead', { semanticModelId: ID, runId: OTHER, status: 'read', failed: { parse_failed: 1 }, claims: {}, ...values });
+      db.semanticModelEvidenceRead.findMany.mockResolvedValue([
+        read({ sourceKind: 'view', sourceKey: 'warehouse', sourceRef: '', connectionId: ID, status: 'partial', code: 'permission_denied' }),
+        read({ sourceKind: 'sql_file', sourceKey: null, sourceRef: OTHER, connectionId: null, code: null }),
+      ]);
+      db.semanticModelEvidenceClaim.groupBy
+        .mockResolvedValueOnce([{ sourceKind: 'view', kind: 'join', sourceKey: 'warehouse', _count: { _all: 2 } }])
+        .mockResolvedValueOnce([{ sourceKind: 'sql_file', kind: 'filter', sourceRef: OTHER, _count: { _all: 1 } }]);
+      const { data } = await matches('get', '/api/semantic-models/{id}/evidence/summary', 200, { params: { id: ID } });
+      expect(data.sources.map((s: any) => [s.sourceKind, s.title, s.claims])).toEqual([['view', null, { join: 2 }], ['sql_file', 'ventas.sql', { filter: 1 }]]);
+      db.semanticModel.findUnique.mockResolvedValue(null);
+      await matches('get', '/api/semantic-models/{id}/evidence/summary', 404, { params: { id: ID } });
+    });
+
     it('synonym suggestion jobs', async () => {
       const suggestion = { text: 'purchase date', kind: 'creative', reason: 'Common term', conflict: { kind: 'field', name: 'orders.bought_on', matchedOn: 'label' } };
       const result = {

@@ -7,6 +7,7 @@ import {
   DatabaseInfo,
   SchemaInfo,
   SchemaTableCounts,
+  ViewDefinitionsResult,
   TableInfo,
   TableSearch,
   TableSearchResult,
@@ -574,6 +575,50 @@ export class SnowflakeDriver implements DiscoveryDriver {
       if (isWithoutWarehouse(error)) return { schemas: null, reason: 'no_warehouse' };
       throw error;
     }
+  }
+
+  /**
+   * The views of some schemas with their `CREATE VIEW` statement (#1347), from
+   * INFORMATION_SCHEMA, which needs a running warehouse. It leaves the
+   * statement of a view out for a role that does not own it.
+   * NOT VERIFIED on a real account, as `searchTables`.
+   */
+  async listViewDefinitions(
+    params: ConnectionParams,
+    database: string,
+    schemas: readonly string[],
+    limit: number,
+    session?: WarehouseSession,
+  ): Promise<ViewDefinitionsResult> {
+    if (schemas.length === 0) return { views: [], unreadable: 0, leftOut: 0 };
+    const from = `FROM ${quoteIdentifier(database, { database })}.INFORMATION_SCHEMA.VIEWS v WHERE v.TABLE_SCHEMA IN (${schemas.map(() => '?').join(', ')})`;
+    const hidden = `(v.VIEW_DEFINITION IS NULL OR v.VIEW_DEFINITION = '')`;
+    return this.onConnection(session, () => this.createConnection(params, database), async (connection) => {
+      try {
+        const { rows: counts } = await this.exec(connection, `SELECT COUNT(*) AS "total", COUNT_IF(${hidden}) AS "unreadable" ${from}`, [...schemas]);
+        const unreadable = Number(counts[0]?.['unreadable'] ?? 0);
+        const readable = Number(counts[0]?.['total'] ?? 0) - unreadable;
+        const { rows } =
+          readable > 0 && limit > 0
+            ? await this.exec(
+                connection,
+                `SELECT v.TABLE_SCHEMA AS "schema", v.TABLE_NAME AS "name", v.VIEW_DEFINITION AS "definition"
+                 ${from} AND NOT ${hidden}
+                 ORDER BY v.TABLE_SCHEMA, v.TABLE_NAME
+                 LIMIT ${Math.trunc(limit)}`,
+                [...schemas],
+              )
+            : { rows: [] };
+        return {
+          views: rows.map((row) => ({ schema: row['schema'] as string, name: row['name'] as string, definition: row['definition'] as string })),
+          unreadable,
+          leftOut: Math.max(0, readable - rows.length),
+        };
+      } catch (error) {
+        if (isWithoutWarehouse(error)) return { views: null, reason: 'no_warehouse' };
+        throw error;
+      }
+    });
   }
 
   async listColumns(

@@ -1083,6 +1083,16 @@ The statements are written from Snowflake's documentation and checked only again
 
 **Pages.** The route pages by number, the driver by cursor. Knecta reads 500 matches per statement, then twice as many each time (at most 4,000), until it has the page asked for; several databases and connections are merged by name. `sort=rows` is not an order the engine gives: up to 10,000 matches of a database are read and sorted, and more is `too_many_matches`.
 
+### View definitions (#1347)
+
+A generation run reads the queries of the views in the schemas of its tables, through the optional driver method `listViewDefinitions(params, database, schemas, limit)`, and `DiscoveryService.listViewDefinitions`, which answers `data: null` for a type without it. The text is parsed in memory: never stored, logged or audited. Only the number of definitions is logged. What the run makes of them: [SEMANTIC-CONTEXT-AND-EVIDENCE.md](SEMANTIC-CONTEXT-AND-EVIDENCE.md#55-the-run).
+
+| Type | Read | Privilege |
+|---|---|---|
+| PostgreSQL | Views and materialized views from `pg_class`, with `pg_get_viewdef`, in a `READ ONLY` transaction with `search_path` set to `pg_catalog`, so that names keep their schema. Temporary views are left out | A definition is read only for a view the login may select from (`USAGE` on the schema, `SELECT` on the view). The others are counted as `permission_denied` |
+| Snowflake | `"<db>".INFORMATION_SCHEMA.VIEWS`; needs a running warehouse (`no_warehouse` without one). **Not verified on a Snowflake account** | Snowflake leaves the definition out for a role that does not own the view; those are counted as `permission_denied` |
+| S3, Azure Blob, Databricks, others | No method: `not_supported` | |
+
 ### Catalog sessions
 
 Discovery calls (the catalog, the [schema discovery routes](../API.md#schema-discovery-table-listing) and everything else that lists a catalog) run on pooled sessions of the `catalog` lane, not on a new connection each. S3 and Azure Blob open their own, as before.

@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { randomBytes } from 'crypto';
 import { NotFoundException } from '@nestjs/common';
 import { DiscoveryService } from '../discovery.service';
@@ -728,6 +729,25 @@ describe('DiscoveryService', () => {
       for (const [target] of lanes.mock.calls) {
         expect(target.lane).toMatchObject({ name: 'catalog', maxSessions: 4, idleMs: 60_000, session: { statementTimeoutMs: 30_000 } });
       }
+    });
+
+    it('reads view definitions there too, and logs how many, never a name or a text (#1347)', async () => {
+      const text = 'SELECT zq_secret_column FROM zq_secret_table';
+      const listViewDefinitions = jest.fn().mockResolvedValue({ views: [{ schema: 'public', name: 'zq_secret_view', definition: text }], unreadable: 0, leftOut: 0 });
+      Object.assign(mockDriver, { listViewDefinitions });
+      const log = jest.spyOn(Logger.prototype, 'log');
+
+      const { data } = await catalog.listViewDefinitions('conn-1', 'sales', ['public'], 5);
+
+      expect(data).toMatchObject({ views: [{ name: 'zq_secret_view' }] });
+      expect(listViewDefinitions.mock.calls[0].slice(1, 4)).toEqual(['sales', ['public'], 5]);
+      expect(listViewDefinitions.mock.calls[0][4]).toBeDefined();
+      for (const [target] of lanes.mock.calls) expect(target.lane).toMatchObject({ name: 'catalog' });
+      expect(JSON.stringify(log.mock.calls)).not.toMatch(/zq_secret/);
+      log.mockRestore();
+      delete (mockDriver as unknown as Record<string, unknown>).listViewDefinitions;
+
+      await expect(catalog.listViewDefinitions('conn-1', 'sales', ['public'], 5)).resolves.toEqual({ data: null });
     });
 
     it('opens the session on the saved database where one session reads every database', async () => {

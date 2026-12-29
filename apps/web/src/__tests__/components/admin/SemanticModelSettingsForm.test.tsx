@@ -62,6 +62,30 @@ describe('SemanticModelSettingsForm', () => {
     expect(screen.getByLabelText('Profile random rows')).not.toBeChecked();
   });
 
+  it('has both evidence switches on by default, and saves only what changed (#1347)', async () => {
+    const user = userEvent.setup();
+    renderForm();
+    const learn = screen.getByLabelText('Learn from existing SQL');
+    const views = screen.getByLabelText('Read view definitions');
+    expect(learn).toBeChecked();
+    expect(views).toBeChecked();
+    await user.click(views);
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(onSave).toHaveBeenLastCalledWith({ evidence: { views: { enabled: false } } }));
+    await user.click(views);
+    await user.click(learn);
+    expect(views).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(onSave).toHaveBeenLastCalledWith({ evidence: { enabled: false } }));
+  });
+
+  it('shows the stored evidence switches (#1347)', () => {
+    renderForm({ evidence: { enabled: true, views: { enabled: false } } });
+    expect(screen.getByLabelText('Learn from existing SQL')).toBeChecked();
+    expect(screen.getByLabelText('Read view definitions')).not.toBeChecked();
+    expect(screen.getByRole('button', { name: 'Save Changes' })).toBeDisabled();
+  });
+
   it('saves the switch and the number', async () => {
     const user = userEvent.setup();
     renderForm();

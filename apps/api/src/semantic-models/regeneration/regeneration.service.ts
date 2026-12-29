@@ -161,6 +161,7 @@ export class SemanticModelRegenerationService {
       ...(queryDatasets.length > 0 ? { queryDatasets } : {}),
       includeMetrics: body.includeMetrics ?? false,
       baseModelVersion,
+      ...(contextMode === 'override' ? { contextMode } : {}),
     };
     // A run of query datasets only reads no table: it is on the connection of the first of them
     const first = definitionOf(model.model)!.datasets?.find((d: unknown) => isObj(d) && d.name === queryDatasets[0]);
