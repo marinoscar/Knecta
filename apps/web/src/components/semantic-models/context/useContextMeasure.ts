@@ -36,7 +36,7 @@ export interface ContextSize {
 }
 
 export interface ContextMeter extends ContextSize {
-  /** What every call must read is larger than a model of the run reads in one call. */
+  /** What every call must read is larger than one call may read. */
   over: boolean;
   /** Measures what is written now, and answers once it is known (or cannot be). */
   settle: () => Promise<ContextSize>;
@@ -81,7 +81,7 @@ function measureErrorMessage(err: unknown, parts: readonly ContextPartInput[]): 
   return 'The size of the context could not be checked. You can go on: the run checks it before it starts.';
 }
 
-/** `semanticModel.context.wholeShare` as the API ships it; a person who writes a context may not read the setting. */
+/** `semanticModel.context.wholeShare` as the API ships it, for an API that does not answer `limits`. */
 const WHOLE_SHARE = 0.25;
 
 /**
@@ -90,7 +90,8 @@ const WHOLE_SHARE = 0.25;
  */
 export function withReadFiles(measure: ContextMeasure, readCharacters: number): ContextMeasure {
   if (readCharacters === 0) return measure;
-  const { modelWindowTokens: window, perRunCalls, mode } = measure;
+  const { modelWindowTokens: window, perRunCalls, mode, limits } = measure;
+  const wholeTokens = limits?.wholeTokens ?? (window === null ? null : window * WHOLE_SHARE);
   const characters = measure.characters + readCharacters;
   const tokensEstimate = Math.ceil(characters / 4);
   return {
@@ -100,14 +101,15 @@ export function withReadFiles(measure: ContextMeasure, readCharacters: number): 
     share: window === null ? null : tokensEstimate / window,
     fitsOneCall: window !== null && tokensEstimate > window ? false : measure.fitsOneCall,
     perRunTokensEstimate: perRunCalls === null ? null : perRunCalls * tokensEstimate,
-    ...(mode === 'whole' && { mode: window === null ? null : tokensEstimate > window * WHOLE_SHARE ? ('selected' as const) : mode }),
+    ...(mode === 'whole' && { mode: wholeTokens === null ? null : tokensEstimate > wholeTokens ? ('selected' as const) : mode }),
   };
 }
 
-/** A large context is read in parts, but the notes go whole into every call. */
-export const areNotesOver = ({ mode, modelWindowTokens: window, notesTokens }: SizedContext) => mode === 'selected' && window !== null && notesTokens > window;
+/** A large context is read in parts, but the notes go whole into every call: the API refuses them over `callTokens`. */
+export const areNotesOver = ({ mode, modelWindowTokens: window, notesTokens, limits }: SizedContext) =>
+  limits ? notesTokens > limits.callTokens : mode === 'selected' && window !== null && notesTokens > window;
 
-export const isOver = ({ measure }: ContextSize) => measure !== null && (measure.mode === 'selected' ? areNotesOver(measure) : measure.fitsOneCall === false);
+export const isOver = ({ measure }: ContextSize) => measure !== null && (measure.limits || measure.mode === 'selected' ? areNotesOver(measure) : measure.fitsOneCall === false);
 
 export function useContextMeasure(draft: ContextDraft, scope?: MeasureScope): ContextMeter {
   const scopeKey = scope ? `${scope.tables}/${scope.columns}` : '';

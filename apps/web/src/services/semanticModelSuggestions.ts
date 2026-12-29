@@ -137,6 +137,11 @@ export interface ContextMeasure {
    * parts and the parts about its tables. Null when that cannot be said; absent on an older API, which always sent all of it.
    */
   mode?: 'whole' | 'selected' | null;
+  /**
+   * In tokens: up to `wholeTokens` every step reads all of the context; `callTokens` is the most of it one call reads,
+   * and what every step reads must fit in it. `windowKnown` false: worked out from an assumed window. Absent on an older API.
+   */
+  limits?: { windowTokens: number; windowKnown: boolean; wholeTokens: number; callTokens: number };
 }
 
 /** `POST /semantic-models/context/measure`: the size of a context. Stores nothing, calls no model. */

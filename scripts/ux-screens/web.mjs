@@ -2839,6 +2839,7 @@ function measureAnswer({ parts = [], tables, columns }, window = 1_000_000) {
     perRunCalls, perRunTokensEstimate: perRunCalls && perRunCalls * tokensEstimate,
     // #1339: up to a quarter of the window every step reads all of it
     mode: window && (tokensEstimate <= window * 0.25 ? 'whole' : 'selected'),
+    limits: { windowTokens: window ?? 120_000, windowKnown: window !== null, wholeTokens: (window ?? 120_000) * 0.25, callTokens: (window ?? 120_000) * 0.4 },
   };
 }
 
@@ -4075,6 +4076,28 @@ const SHOTS = [
       await p.getByRole('button', { name: 'Context', exact: true }).first().click();
       await p.getByRole('dialog', { name: /Generation context/ }).getByRole('button', { name: 'Edit' }).click();
       await p.waitForTimeout(900);
+      // The text is measured when it opens; on a phone its size is below the fold
+      await p.getByRole('region', { name: 'Size of the context' }).evaluate((el) => el.scrollIntoView({ block: 'end' }));
+      await p.waitForTimeout(300);
+    },
+  },
+  {
+    // #1339: the same context with a model that reads less: each step reads parts of it
+    name: 'semantic-model-context-editor-selected', contextWindow: 65_000, path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200,
+    respond: (_method, path) => (/\/semantic-models\/m-1\/context$/.test(path) ? {
+      ...SMS_CONTEXT,
+      parts: [
+        { id: 'cp-1', kind: 'text', title: '', text: SMS_CONTEXT.context, addedBy: SMS_CONTEXT.createdBy, addedAt: ago(60 * 24 * 9) },
+        { id: 'cp-2', kind: 'file', title: 'Glosario de ventas.md', text: contextWords(18_400), addedBy: SMS_CONTEXT.updatedBy, addedAt: ago(60 * 24 * 3) },
+      ],
+    } : undefined),
+    action: async (p) => {
+      await p.getByRole('button', { name: 'Context', exact: true }).first().click();
+      await p.getByRole('dialog', { name: /Generation context/ }).getByRole('button', { name: 'Edit' }).click();
+      await p.waitForTimeout(900);
+      // The text is measured when it opens; on a phone its size is below the fold
+      await p.getByRole('region', { name: 'Size of the context' }).evaluate((el) => el.scrollIntoView({ block: 'end' }));
+      await p.waitForTimeout(300);
     },
   },
   {

@@ -1,7 +1,7 @@
 /** How much of the model's window a context takes (#643). An estimate, so it says "about"; there is no limit to count against. */
 import { Alert, Box, Button, LinearProgress, Typography } from '@mui/material';
 import { ErrorBanner } from '../../../ui';
-import { areNotesOver, type ContextMeter } from './useContextMeasure';
+import { areNotesOver, type ContextMeter, type SizedContext } from './useContextMeasure';
 
 const n = (v: number) => v.toLocaleString('en-US');
 /** Three digits that mean something: 81,934 is 81,900. */
@@ -17,8 +17,16 @@ function shareText(share: number): string {
 
 /** What the steps will read (#1339). An API from before it always sent the whole context. */
 function readingText(mode: 'whole' | 'selected' | null | undefined): string {
-  if (mode === null) return 'Every step reads all of a small context. Of a large one, each step reads your notes, the general parts and the parts about its tables. Which applies here is not known, because the limit of the model is not known; nothing is blocked.';
+  if (mode === null) return 'Every step reads all of a small context. Of a large one, each step reads your notes, the general parts and the parts about its tables. Which applies here is not known, because the limit of the model is not known.';
   return mode === 'selected' ? 'It is large, so each step reads your notes, the general parts and the parts about its tables.' : 'Every step reads all of it.';
+}
+
+/** The typed text alone is too large: a file would be read in parts, a typed text is not. */
+function notesOverText({ notesTokens, modelWindowTokens: window, limits }: SizedContext): string {
+  const most = !limits
+    ? `the model reads at most ${n(window ?? 0)} in one call`
+    : `the context may take at most ${n(limits.callTokens)}${limits.windowKnown ? ` of the ${n(limits.windowTokens)} the model reads` : ''} in one call`;
+  return `The text you wrote is too large for the AI model: about ${n(notesTokens)} tokens, and ${most}. Every step reads all of what you write. Shorten it, or put reference text in a file. Until then, AI runs and suggestions are refused.`;
 }
 
 export interface ContextSizeMeterProps {
@@ -39,13 +47,13 @@ export function ContextSizeMeter({ meter, overConsequence, perRunUnknown, banner
 
   return (
     <Box component="section" aria-label="Size of the context" sx={{ borderTop: 1, borderColor: 'divider', pt: 1.5, minWidth: 0 }}>
-      {over && measure && window !== null && (
+      {over && measure && (
         <Box id={bannerId}>
           <ErrorBanner
             error={
               areNotesOver(measure)
-                ? `The text you wrote is too large for the AI model: about ${n(measure.notesTokens)} tokens, and the model reads at most ${n(window)} in one call. Every step reads all of what you write. Shorten it, or put reference text in a file.`
-                : `The context is too large for the AI model: about ${n(measure.tokensEstimate)} tokens, and the model reads at most ${n(window)} in one call. ${overConsequence}`
+                ? notesOverText(measure)
+                : `The context is too large for the AI model: about ${n(measure.tokensEstimate)} tokens, and the model reads at most ${n(window ?? 0)} in one call. ${overConsequence}`
             }
           />
         </Box>
