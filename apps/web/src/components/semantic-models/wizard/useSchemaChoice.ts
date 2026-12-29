@@ -45,14 +45,15 @@ export function useSchemaChoice(selection: TableSelection, tell: (notice: Notice
     (filter: CatalogFilter, page: CatalogTablesPage) => {
       const found = page.items.map((t) => ({ connectionId: t.connectionId, database: t.database, schema: t.schema, table: t.name, columnCount: t.columnCount }));
       learn(found);
-      if (page.partial.length > 0) return;
+      const { total } = page;
+      if (page.partial.length > 0 || total === null) return;
       const key = keyOf(filter.connectionIds[0], filter.database, filter.schema, filter.q);
       setListings((all) => {
         // Another total is another state of the source: what was listed before no longer counts
         const before = all.get(key);
-        const tables = new Map(before?.total === page.total ? before.tables : []);
+        const tables = new Map(before?.total === total ? before.tables : []);
         for (const t of found) tables.set(tableKey(t), t);
-        return new Map(all).set(key, { total: page.total, tables });
+        return new Map(all).set(key, { total, tables });
       });
     },
     [learn],

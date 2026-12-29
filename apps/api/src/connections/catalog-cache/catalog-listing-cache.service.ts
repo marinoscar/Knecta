@@ -38,6 +38,8 @@ export interface CatalogCacheReadOptions {
   refresh?: boolean;
   /** False: share a read in flight, but keep nothing. */
   store?: boolean;
+  /** Names an answer holds, for the size bound; absent: one per item. */
+  namesIn?: (items: readonly unknown[]) => number;
 }
 
 interface Entry {
@@ -52,6 +54,7 @@ interface Job {
   connectionId: string;
   load: () => Promise<readonly unknown[]>;
   store: boolean;
+  namesIn: NonNullable<CatalogCacheReadOptions['namesIn']>;
   waiting: number;
   promise: Promise<readonly unknown[]>;
   resolve: (items: readonly unknown[]) => void;
@@ -68,8 +71,8 @@ interface Lane {
  * memory for five minutes, and the one gate through which `/api/catalog` reads
  * a data source (#640).
  *
- * A discovery call cannot be cancelled: it opens its own session and closes it
- * when it ends, at the latest on the driver's time limit. So a caller that
+ * A discovery call cannot be cancelled: it keeps its session until it ends, at
+ * the latest on the driver's time limit. So a caller that
  * gives up leaves the call running, and this class keeps that from piling up:
  * the same listing is read once however many callers ask, one connection has at
  * most `maxReadsPerConnection` reads running, a queued read nobody waits for
@@ -105,7 +108,7 @@ export class CatalogListingCache {
       this.entries.set(key, cached);
       return cached.items as readonly T[];
     }
-    const job = this.inFlight.get(key) ?? this.enqueue(key, ref.connectionId, load, options.store ?? true);
+    const job = this.inFlight.get(key) ?? this.enqueue(key, ref.connectionId, load, options);
     return this.wait(job, signal) as Promise<readonly T[]>;
   }
 
@@ -144,7 +147,7 @@ export class CatalogListingCache {
     return entry;
   }
 
-  private enqueue(key: string, connectionId: string, load: Job['load'], store: boolean): Job {
+  private enqueue(key: string, connectionId: string, load: Job['load'], { store = true, namesIn = (items) => items.length }: CatalogCacheReadOptions): Job {
     let resolve!: Job['resolve'];
     let reject!: Job['reject'];
     const promise = new Promise<readonly unknown[]>((res, rej) => {
@@ -153,7 +156,7 @@ export class CatalogListingCache {
     });
     // Everyone may have left by the time it fails
     promise.catch(() => undefined);
-    const job: Job = { key, connectionId, load, store, waiting: 0, promise, resolve, reject };
+    const job: Job = { key, connectionId, load, store, namesIn, waiting: 0, promise, resolve, reject };
     this.inFlight.set(key, job);
     let lane = this.lanes.get(connectionId);
     if (!lane) {
@@ -227,7 +230,7 @@ export class CatalogListingCache {
 
   private store(job: Job, items: readonly unknown[]): void {
     this.remove(job.key);
-    const weight = ENTRY_WEIGHT + items.length;
+    const weight = ENTRY_WEIGHT + job.namesIn(items);
     if (weight > this.options.maxWeight) return;
     this.entries.set(job.key, { connectionId: job.connectionId, items, weight, expiresAt: Date.now() + this.options.ttlMs });
     this.weight += weight;
