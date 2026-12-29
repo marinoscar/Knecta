@@ -1,9 +1,10 @@
 /**
  * SQL built in code for table profiling (SMQ.6, #314). Pure; no I/O.
  *
- * Every statement but one reads a sample of the first `sampleRows` rows of one
- * table (`SELECT ... LIMIT n` in a subquery) and only aggregates over it, so the
- * cost is bounded whatever the table size. The exception is
+ * Every statement but one reads a sample of about `sampleRows` rows of one
+ * table (in a subquery) and only aggregates over it: random rows when the
+ * caller passes the clause of `randomSampleOf` (#1345), else the first ones
+ * (`LIMIT n`), whose cost is bounded whatever the table size. The exception is
  * `buildUniqueColumnsSql` (#775), which counts over the whole table: only the
  * time limit bounds it. Identifiers are double-quoted with
  * embedded quotes doubled, which PostgreSQL, Snowflake and DuckDB (the
@@ -88,6 +89,68 @@ function sampleRowsClause(sampleRows: number): number {
   return Math.max(1, Math.floor(sampleRows));
 }
 
+/** Where the rows of a sample come from: anywhere in the table, or its first rows. */
+export type SampleKind = 'random' | 'first_rows';
+
+/** Asks the discovery service for random rows; the row estimate of the catalog sizes the share. */
+export interface RandomSampleRequest {
+  rowCountEstimate: number | null;
+}
+
+/** A statement over random rows failed (`cause` says how): the first rows of the table may still be read. */
+export class RandomSampleFailedError extends Error {
+  constructor(readonly cause: unknown) {
+    super('The random sample could not be read');
+    this.name = 'RandomSampleFailedError';
+  }
+}
+
+/** The sampling clause of a table and the most rows to take of it. */
+export interface RandomSample {
+  /** Written after the table reference; no value and no name of the warehouse is in it. */
+  clause: string;
+  /** Null when the clause itself says how many rows. */
+  maxRows: number | null;
+  /** Fewer rows than this are not the sample that was asked for: an estimate far from the truth. */
+  leastRows: number;
+}
+
+/** Any fixed number: a retry of a run, and the second statement on a table, read the same rows. */
+const SAMPLE_SEED = 1345;
+/**
+ * PostgreSQL: up to this many rows each row is drawn by itself (`BERNOULLI`),
+ * which reads the whole table; a larger one is sampled by page (`SYSTEM`), which
+ * reads only the pages it takes. On a small table few pages would be taken, and
+ * neighbouring rows are alike.
+ */
+const ROW_SAMPLING_MAX_ROWS = 100_000;
+
+/**
+ * A random sample of about `sampleRows` rows, or null when the engine cannot
+ * take one of this table: without a row estimate there is no share to ask for
+ * (a view, a table never analysed), and a table that is no larger than the
+ * sample is read whole. DuckDB draws an exact number and needs no estimate; it
+ * reads the whole file for it. Pure.
+ */
+export function randomSampleOf(dialect: ProfileDialect, sampleRows: number, rowCountEstimate: number | null): RandomSample | null {
+  const rows = sampleRowsClause(sampleRows);
+  if (rowCountEstimate !== null && rowCountEstimate <= rows) return null;
+  if (dialect === 'duckdb') return { clause: `TABLESAMPLE reservoir(${rows} ROWS) REPEATABLE (${SAMPLE_SEED})`, maxRows: null, leastRows: 0 };
+  if (rowCountEstimate === null) return null;
+  // Decimal notation always: an exponent is no number to every engine
+  const percent = Math.max(0.000001, (rows / rowCountEstimate) * 100).toFixed(6);
+  const bounds = { maxRows: rows * 3, leastRows: Math.ceil(rows / 2) };
+  return dialect === 'snowflake'
+    ? { clause: `SAMPLE BERNOULLI (${percent}) SEED (${SAMPLE_SEED})`, ...bounds }
+    : { clause: `TABLESAMPLE ${rowCountEstimate <= ROW_SAMPLING_MAX_ROWS ? 'BERNOULLI' : 'SYSTEM'} (${percent}) REPEATABLE (${SAMPLE_SEED})`, ...bounds };
+}
+
+/** `SELECT <columns> FROM <table>` over the rows of the sample. */
+function sampleOf(tableRef: string, columns: string, sampleRows: number, random: RandomSample | null, where = ''): string {
+  const limit = random ? random.maxRows : sampleRowsClause(sampleRows);
+  return `SELECT ${columns} FROM ${tableRef}${random ? ` ${random.clause}` : ''}${where}${limit === null ? '' : ` LIMIT ${limit}`}`;
+}
+
 const asText = (expr: string) => `CAST(${expr} AS VARCHAR)`;
 
 /**
@@ -101,6 +164,7 @@ export function buildColumnStatsSql(
   tableRef: string,
   columns: ProfileColumnSpec[],
   sampleRows: number,
+  random: RandomSample | null = null,
 ): string {
   const parts: string[] = ['COUNT(*) AS "n"'];
   columns.forEach((col, i) => {
@@ -120,19 +184,19 @@ export function buildColumnStatsSql(
       parts.push(`NULL AS "hi${i}"`);
     }
   });
-  return `SELECT ${parts.join(', ')} FROM (SELECT * FROM ${tableRef} LIMIT ${sampleRowsClause(sampleRows)}) "knecta_sample"`;
+  return `SELECT ${parts.join(', ')} FROM (${sampleOf(tableRef, '*', sampleRows, random)}) "knecta_sample"`;
 }
 
 /**
  * The most frequent non-blank values of one column in the sample, as text,
  * most frequent first (ties alphabetical): output columns `v`, `c`.
  */
-export function buildTopValuesSql(tableRef: string, column: string, sampleRows: number, limit: number): string {
+export function buildTopValuesSql(tableRef: string, column: string, sampleRows: number, limit: number, random: RandomSample | null = null): string {
   const q = quoteIdent(column);
   const v = asText(q);
   return (
     `SELECT ${v} AS "v", COUNT(*) AS "c" ` +
-    `FROM (SELECT ${q} FROM ${tableRef} WHERE ${q} IS NOT NULL LIMIT ${sampleRowsClause(sampleRows)}) "knecta_sample" ` +
+    `FROM (${sampleOf(tableRef, q, sampleRows, random, ` WHERE ${q} IS NOT NULL`)}) "knecta_sample" ` +
     `WHERE TRIM(${v}) <> '' ` +
     `GROUP BY ${v} ORDER BY COUNT(*) DESC, ${v} LIMIT ${Math.max(1, Math.floor(limit))}`
   );
@@ -168,19 +232,19 @@ export const PROFILE_COLUMNS_PER_STATEMENT = 50;
  *
  * The relation is named once, so a view is computed once however many columns
  * are read, and only the given columns are selected. The values of every
- * column come from the same first `sampleRows` rows, as the statistics do. That
+ * column come from the same rows, as the statistics do. That
  * differs from `buildTopValuesSql`, which skips the empty rows of its column
  * before it counts to `sampleRows`: a column that is mostly empty can give
  * fewer values here, or none.
  *
  * No CTE, so that a caller can put a `WITH` clause in front.
  */
-export function buildTopValuesOfColumnsSql(tableRef: string, columns: readonly string[], sampleRows: number, limit: number): string {
+export function buildTopValuesOfColumnsSql(tableRef: string, columns: readonly string[], sampleRows: number, limit: number, random: RandomSample | null = null): string {
   if (columns.length === 0 || columns.length > PROFILE_COLUMNS_PER_STATEMENT) {
     throw new Error(`A top-values statement takes 1 to ${PROFILE_COLUMNS_PER_STATEMENT} columns, not ${columns.length}`);
   }
   const quoted = columns.map(quoteIdent);
-  const sample = `SELECT ${quoted.join(', ')} FROM ${tableRef} LIMIT ${sampleRowsClause(sampleRows)}`;
+  const sample = sampleOf(tableRef, quoted.join(', '), sampleRows, random);
   // Not VALUES: the SQL analysis, which tells the DuckDB driver the tables of a statement, does not read it here
   const positions = columns.map((_, i) => (i === 0 ? 'SELECT 0 AS "c"' : `SELECT ${i}`)).join(' UNION ALL ');
   const value = quoted.map((q, i) => `WHEN ${i} THEN ${asText(`"knecta_sample".${q}`)}`).join(' ');

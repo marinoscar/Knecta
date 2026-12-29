@@ -336,3 +336,32 @@ describe('ElementCheckService (#620)', () => {
     expect(t.prisma.audits).toHaveLength(31);
   });
 });
+
+describe('ElementCheckService: the checks that count rows (#1345)', () => {
+  beforeEach(() => {
+    for (const l of ['log', 'warn', 'error', 'debug'] as const) jest.spyOn(Logger.prototype, l).mockImplementation(() => undefined);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  const formula = "COUNT(CASE WHEN orders.customer_id = 'ZZ-SECRET' THEN customers.name END)";
+
+  it('metric: counts the filter values and the rows the joins repeat, without keeping a value', async () => {
+    const t = await setup();
+    const timings = { elapsedMs: 1, connectMs: 0, reused: true };
+    t.discovery.executeQuery.mockImplementation((async (_c: string, sql: string) => {
+      const rows = sql.includes('AS value_1') ? [[0]] : sql.includes('AS joined_1') ? [[9, 3]] : [[3]];
+      return { data: { columns: [], rows, rowCount: 1 }, timings };
+    }) as never);
+    const result: any = await t.check(metric(formula, 'm'));
+    expect(result.check).toMatchObject({
+      status: 'failed',
+      reasonCode: 'fan_out',
+      evidence: {
+        checks: { fan_out: 'failed', filter_values: 'inconclusive' },
+        fanOut: { joinedRows: 9, measuredRows: 3 },
+        filterValues: { unknown: 1, fields: ['orders.customer_id'] },
+      },
+    });
+    expect(JSON.stringify([result.check, t.prisma.audits])).not.toContain('ZZ-SECRET');
+  });
+});

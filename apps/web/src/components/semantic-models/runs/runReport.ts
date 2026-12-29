@@ -143,3 +143,19 @@ export function domainsFallbackSentence(domains: NonNullable<SemanticModelRunRep
   if (domains.fallback || domains.answer === 'schema_only') return 'The AI could not suggest domains, so the database schemas were used.';
   return null;
 }
+
+/** Which rows the run profiled (#1345), as one sentence; null for a run that did not record it. */
+export function sampleSentence(report: SemanticModelRunReport): string | null {
+  const sampled = (report.profile?.tables ?? []).filter((t) => t.sampleKind && t.sampledRows !== null);
+  if (!report.profile || sampled.length === 0) return null;
+  const { sampleRows } = report.profile;
+  const random = sampled.filter((t) => t.sampleKind === 'random').length;
+  const whole = sampled.filter((t) => t.sampleKind === 'first_rows' && (t.sampledRows ?? 0) < sampleRows).length;
+  const first = sampled.length - random - whole;
+  const parts = [
+    whole > 0 ? `every row of ${plural(whole, 'table', 'tables')}` : null,
+    random > 0 ? `random rows of ${plural(random, 'table', 'tables')}` : null,
+    first > 0 ? `only the first rows of ${plural(first, 'table', 'tables')}` : null,
+  ].filter((p): p is string => p !== null);
+  return `Profiled ${parts.join(', ').replace(/, ([^,]*)$/, ' and $1')}.`;
+}

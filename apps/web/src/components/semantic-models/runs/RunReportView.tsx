@@ -38,6 +38,7 @@ import {
   runDurationMs,
   relationshipChecks,
   runSteps,
+  sampleSentence,
 } from './runReport';
 
 export interface RunReportViewProps {
@@ -235,6 +236,7 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
   const duration = runDurationMs(run);
   const steps = runSteps(report);
   const cost = runCost(run, report);
+  const sample = sampleSentence(report);
   const failed = report.datasets.failed;
   const metricsWait = metricsWaiting?.needsReview ?? 0;
 
@@ -445,6 +447,11 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
                 </Box>
               ))}
             </Box>
+            {sample && (
+              <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+                {sample}
+              </Typography>
+            )}
           </Section>
 
           {domains && (

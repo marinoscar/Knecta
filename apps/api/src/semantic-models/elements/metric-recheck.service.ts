@@ -5,7 +5,7 @@ import { withModelHistory } from '../../change-history/model-history';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
-import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
+import { resolveDataAgentSettings, resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { checkMetric } from '../agent/metrics/metric-checks';
 import { announceModelChange } from '../semantic-model-events';
 import { runBulkTransaction } from './element-batch';
@@ -73,7 +73,8 @@ export class MetricRecheckService {
       throw new ConflictException({ code: 'ELEMENT_NOT_FOUND_IN_MODEL', message: 'The metric is not in the model document' });
     }
 
-    const settings = resolveSemanticModelSettings((await this.systemSettings.getSettings())?.semanticModel);
+    const systemSettings = await this.systemSettings.getSettings();
+    const settings = resolveSemanticModelSettings(systemSettings?.semanticModel);
     const { dryRun } = settings.metrics;
     const engineOptions = { statementTimeoutMs: statementTimeoutSeconds(settings.queryDatasets.testTimeoutSeconds) * 1000 };
     const { dataset: owner, name } = splitChildKey('metric', row.key);
@@ -88,6 +89,7 @@ export class MetricRecheckService {
         dryRunEnabled: dryRun.enabled,
         dryRun: source.dryRun,
         dryRunInEngine: source.dryRunInEngine,
+        denyPatterns: resolveDataAgentSettings(systemSettings?.dataAgent).valueIndex.denyPatterns,
         // #620: a person may want a plain aggregate as a metric; only a generated one fails for it
         plainAggregate: row.origin === 'user' || row.editedByUser ? 'warn' : 'fail',
       },

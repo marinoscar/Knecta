@@ -1,12 +1,13 @@
 import { SemanticModelSettingsForm } from '../../components/admin/SemanticModelSettingsForm';
 import { SystemSettingsFrame } from './SystemSettingsFrame';
 
-/** `/admin/settings/semantic-models`: how semantic models are generated: the domain suggestion (SMQ.21, #484), relationships between connections (SMC.10, #645), how long the traces of AI suggestions and drafts are kept (#741) and the limits of a model call: time (#828) and output tokens (#845); and what a context file may be (#1337). */
+/** `/admin/settings/semantic-models`: how semantic models are generated: which rows are profiled (#1345), the domain suggestion (SMQ.21, #484), relationships between connections (SMC.10, #645), how long the traces of AI suggestions and drafts are kept (#741) and the limits of a model call: time (#828) and output tokens (#845); and what a context file may be (#1337). */
 export default function SemanticModelSettingsPage() {
   return (
     <SystemSettingsFrame path="/admin/settings/semantic-models" width="default">
       {({ settings, disabled, save }) => (
         <SemanticModelSettingsForm
+          profiling={settings.semanticModel?.profiling}
           domains={settings.semanticModel?.domains}
           crossSource={settings.semanticModel?.crossSource}
           traces={settings.semanticModel?.traces}
