@@ -25,6 +25,8 @@ describe('Semantic model runs over sources (#638)', () => {
   let userId: string;
   let connections: Map<string, FakeConnection>;
   let runs: Map<string, any>;
+  /** The context part rows of the runs (#1340). */
+  let parts: any[];
 
   const connection = (over: Partial<FakeConnection> = {}): string => {
     const value = { id: randomUUID(), dbType: 'postgresql', lastTestResult: true, ...over };
@@ -64,6 +66,7 @@ describe('Semantic model runs over sources (#638)', () => {
     setupBaseMocks();
     connections = new Map();
     runs = new Map();
+    parts = [];
     const user = await createMockContributorUser(context);
     token = user.accessToken;
     userId = user.id;
@@ -77,6 +80,11 @@ describe('Semantic model runs over sources (#638)', () => {
     prisma.semanticModelSource.findMany.mockResolvedValue([]);
     prisma.dataImport.findFirst.mockResolvedValue(null);
     prisma.auditEvent.create.mockResolvedValue({});
+    prisma.semanticModelContextPart.createMany.mockImplementation(async ({ data }: any) => {
+      parts.push(...data.map((part: any) => ({ id: randomUUID(), ...part })));
+      return { count: data.length };
+    });
+    prisma.semanticModelContextPart.findMany.mockImplementation(async ({ where }: any) => parts.filter((p) => p.runId === where.runId));
     prisma.semanticModelRun.create.mockImplementation(async ({ data }: any) => {
       const run = { id: randomUUID(), semanticModelId: null, createdAt: new Date(), updatedAt: new Date(), ...data };
       runs.set(run.id, run);
@@ -177,7 +185,8 @@ describe('Semantic model runs over sources (#638)', () => {
 
       const [row] = storedRows();
       expect(row.selection).toEqual(selection);
-      expect(row.contextParts).toEqual(contextParts);
+      expect(row).not.toHaveProperty('contextParts');
+      expect(parts).toEqual(contextParts.map((part, position) => expect.objectContaining({ ...part, position, addedById: userId })));
       expect(row.instructions).toBe(`### File: glossary.md\n${contextParts[0].text}\n\n${contextParts[1].text}`);
     });
 
@@ -243,7 +252,9 @@ describe('Semantic model runs over sources (#638)', () => {
 
       const created = (await post({ name: 'n', selection, contextParts }).expect(201)).body.data;
       expect(created).not.toHaveProperty('contextParts');
-      expect((await get(`runs/${created.id}`).expect(200)).body.data.contextParts).toEqual(contextParts);
+      expect((await get(`runs/${created.id}`).expect(200)).body.data.contextParts).toEqual(
+        contextParts.map((part) => expect.objectContaining({ ...part, id: expect.any(String) })),
+      );
 
       const plain = (await post({ name: 'n', selection }).expect(201)).body.data;
       expect((await get(`runs/${plain.id}`).expect(200)).body.data.contextParts).toBeNull();
