@@ -10,6 +10,8 @@ import { SuiteInstallService } from '../../src/benchmarks/suites/suite-install.s
 import { SuiteRegistry } from '../../src/benchmarks/suites/suite-registry';
 import { JOB_COLUMNS } from '../../src/common/jobs/job-columns';
 import { DEFAULT_SYSTEM_SETTINGS, DEFAULT_USER_SETTINGS } from '../../src/common/types/settings.types';
+import { encrypt, getEncryptionKey } from '../../src/common/utils/encryption.util';
+import { LlmService } from '../../src/llm/llm.service';
 import { sampleQuestions } from '../../src/sample-data/adventure-works/kit';
 import { buildOsiModel } from '../../src/benchmarks/packs/knecta-fixture/osi-model';
 import { SampleDatabase } from '../../src/sample-data/sample-database';
@@ -1451,6 +1453,52 @@ describe('Real responses match the API reference', () => {
       } finally {
         await server.close();
       }
+    });
+
+    it('LLM models (#1390)', async () => {
+      const encryptedConfig = encrypt(JSON.stringify({ apiKey: 'sk-SECRET' }), getEncryptionKey());
+      const own = prismaRow('LlmProvider', { id: ID, type: 'openai', enabled: true, encryptedConfig });
+      const checks = { connection: { status: 'passed' }, structuredOutput: { status: 'failed', message: 'no' }, toolCalling: { status: 'skipped' } };
+      const steps = { router: { model: 'model-b', reasoningLevel: 'low', temperature: 0.1 }, sql: { lookupModel: 'model-c' } };
+      const row = prismaRow('LlmModel', {
+        id: OTHER, providerId: ID, model: 'model-a', isDefault: false, steps, contextWindow: 200_000, lastTestChecks: checks, testedFor: 'HASH',
+        prices: { inputPerMTok: 1, cachedInputPerMTok: 0.1, outputPerMTok: 2 }, provider: { id: ID, name: 'Main' },
+      });
+      const bare = { ...row, steps: null, contextWindow: null, prices: null, lastTestChecks: null, lastTestedAt: null, lastTestResult: null, lastTestMessage: null, description: null };
+      db.$transaction.mockImplementation((work: any) => work(db));
+      db.llmProvider.findMany.mockResolvedValue([own]);
+      db.llmProvider.findUnique.mockResolvedValue(own);
+      db.llmModel.findMany.mockResolvedValue([row, bare]);
+      // By name none, by id the row
+      db.llmModel.findFirst.mockImplementation(async ({ where }: any) => (where.id ? row : null));
+      db.llmModel.findUnique.mockResolvedValue({ ...row, isDefault: true });
+      db.llmModel.aggregate.mockResolvedValue({ _max: { position: null } });
+      db.llmModel.create.mockResolvedValue(bare);
+      db.llmModel.update.mockResolvedValue(row);
+      const params = { id: ID, modelId: OTHER };
+      const models = '/api/llm/providers/{id}/models';
+
+      const all = await matches('get', '/api/llm/providers', 200, { query: '?scope=all' });
+      expect(all.data.providers[0].models).toHaveLength(2);
+      const answers = [
+        all,
+        await matches('get', models, 200, { params }),
+        await matches('post', models, 201, { params, body: { model: 'model-d', name: 'D' } }),
+        await matches('patch', `${models}/{modelId}`, 200, { params, body: { name: 'New' } }),
+        await matches('put', '/api/llm/default-model', 200, { body: { modelId: OTHER } }),
+        await matches('get', '/api/llm/models', 200),
+      ];
+      expect(JSON.stringify(answers)).not.toMatch(/SECRET|HASH|testedFor/);
+      await matches('delete', `${models}/{modelId}`, 204, { params });
+
+      const works = async (reply: object) => ({ invoke: async () => ({ content: 'hello' }), withStructuredOutput: () => ({ invoke: async () => ({ raw: {}, parsed: { ok: true } }) }), bindTools: () => ({ invoke: async () => reply }) });
+      const model = () => works({ tool_calls: [{ name: 'echo' }] }) as any;
+      const spy = jest.spyOn(context.module.get(LlmService), 'getProviderTestModels').mockReturnValue({
+        connection: model, structuredOutput: model, toolCalling: async () => ({ model: await model(), withoutReasoning: null }),
+      } as any);
+      expect((await matches('post', `${models}/test`, 201, { params, body: { model: 'model-d' } })).data.testToken).toEqual(expect.any(String));
+      expect((await matches('post', `${models}/{modelId}/test`, 201, { params })).data).not.toHaveProperty('testToken');
+      spy.mockRestore();
     });
 
     it('data imports', async () => {

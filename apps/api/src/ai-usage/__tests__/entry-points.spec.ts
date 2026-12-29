@@ -8,6 +8,8 @@ import { fakeSuiteJobs } from '../../../test/helpers/suite-jobs.fake';
 import { recordedChatModel } from '../../../test/helpers/ai-usage.helper';
 import { SuiteJobs } from '../../benchmarks/suites/suite-jobs';
 import { JobRunner } from '../../common/jobs/job-runner';
+import { LlmModelsService } from '../../llm/llm-models.service';
+import { ModelTestProof } from '../../llm/model-test-proof';
 import { LlmProvidersController } from '../../llm/llm-providers.controller';
 import { DomainSuggestionService } from '../../ontologies/business/domain-suggestion.service';
 import { DatasetQueryDraftService } from '../../semantic-models/dataset-queries/dataset-query-draft.service';
@@ -55,7 +57,17 @@ describe('work inside a request', () => {
   it('a provider test', async () => {
     const { callTwice, attribution } = recordedChatModel();
     const settings: any = { getSettings: async () => ({}) };
-    await new LlmProvidersController({ testProvider: callTwice } as any, {} as any, settings).test(ID, USER);
+    await new LlmProvidersController({ testProvider: callTwice } as any, {} as any, settings, {} as any).test(ID, USER);
+    const row = { userId: USER, feature: 'provider_test', countsTowardCap: true, sourceType: 'llm_provider', sourceId: ID };
+    expect(attribution()).toEqual([row, row]);
+  });
+
+  it('a model test (#1390)', async () => {
+    const { callTwice, attribution } = recordedChatModel();
+    const prisma: any = { llmProvider: { findUnique: async () => ({ id: ID, type: 'openai' }) }, llmModel: { findFirst: async () => null }, auditEvent: { create: async () => undefined } };
+    const providers: any = { readConfig: () => ({ apiKey: 'k' }), testProof: new ModelTestProof(Buffer.alloc(32)) };
+    const llm: any = { getProviderTestModels: () => ({ connection: async () => { await callTwice(); throw new Error('enough'); } }) };
+    await new LlmModelsService(prisma, providers, llm, { getSettings: async () => ({}) } as any).testUnsaved(ID, { model: 'model-a' }, USER);
     const row = { userId: USER, feature: 'provider_test', countsTowardCap: true, sourceType: 'llm_provider', sourceId: ID };
     expect(attribution()).toEqual([row, row]);
   });

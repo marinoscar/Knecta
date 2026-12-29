@@ -1049,7 +1049,7 @@ export const BenchmarkDetailSchema = component(
     semanticsFingerprint: z.string().nullable(),
     baselineId: z.string().nullable(),
     userId: z.string().nullable(),
-    settingsSnapshot: z.unknown().describe('`dataAgent`, `agentConfigs.dataAgent`, prices and health threshold at start.'),
+    settingsSnapshot: z.unknown().describe('`dataAgent`, `agentConfigs.dataAgent`, prices (settings and registered models) and health threshold at start.'),
     updatedAt: z.string(),
     id: z.string(),
     name: z.string(),

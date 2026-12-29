@@ -171,6 +171,7 @@ describe('DataAgentAgentService', () => {
         return { models, info };
       }),
       getDefaultProvider: jest.fn().mockReturnValue('openai'),
+      modelFacts: jest.fn().mockResolvedValue([]),
       resolveModelName: jest.fn().mockResolvedValue('mock-model'),
     } as any;
 

@@ -1,4 +1,5 @@
 import request from 'supertest';
+import { encrypt, getEncryptionKey } from '../src/common/utils/encryption.util';
 import { TokenBudgetService } from '../src/ai-usage/token-budget.service';
 import { DEFAULT_SYSTEM_SETTINGS } from '../src/common/types/settings.types';
 import { setupBaseMocks } from './fixtures/mock-setup.helper';
@@ -135,6 +136,10 @@ describe('Daily token caps (integration)', () => {
       db.semanticModel.findUnique.mockResolvedValue(prismaRow('SemanticModel', { id: UNKNOWN, status: 'ready', model: { semantic_model: [{ name: 'shop', datasets: [] }] } }));
       db.semanticModelElement.count.mockResolvedValue(1);
       db.semanticModelElement.findMany.mockResolvedValue([]);
+      const encryptedConfig = encrypt(JSON.stringify({ apiKey: 'k' }), getEncryptionKey());
+      db.llmProvider.findUnique.mockResolvedValue(prismaRow('LlmProvider', { id: UNKNOWN, type: 'openai', encryptedConfig }));
+      // By id the stored model, by name none that has it
+      db.llmModel.findFirst.mockImplementation(async ({ where }: any) => (where.id ? prismaRow('LlmModel', { id: UNKNOWN, steps: null }) : null));
     });
 
     it.each<[string, string, object]>([
@@ -150,12 +155,15 @@ describe('Daily token caps (integration)', () => {
       ['a rebuild', `${ontology}/rebuild`, {}],
       ['a build retry', `${ontology}/build/retry`, {}],
       ['a provider test', `/api/llm/providers/${UNKNOWN}/test`, {}],
+      ['a test of a stored model', `/api/llm/providers/${UNKNOWN}/models/${UNKNOWN}/test`, {}],
+      ['a test of an unsaved model', `/api/llm/providers/${UNKNOWN}/models/test`, { model: 'model-a' }],
+      ['a new model with a test', `/api/llm/providers/${UNKNOWN}/models`, { model: 'model-b', name: 'Model B', test: true }],
     ])('%s is refused with 429, and nothing is written', async (_name, path, body) => {
       const admin = await createMockAdminUser(context);
       const res = await http().post(path).set(authHeader(admin.accessToken)).send(body).expect(429);
       expect(res.body).toMatchObject({ code: 'TOKEN_BUDGET_EXCEEDED', details: { limit: 10_000, used: 10_000 } });
       expect(Number(res.headers['retry-after'])).toBeGreaterThan(0);
-      for (const written of ['semanticModelRun', 'semanticModel', 'semanticModelSuggestionJob', 'ontology', 'ontologyBuild', 'llmTrace', 'auditEvent']) {
+      for (const written of ['semanticModelRun', 'semanticModel', 'semanticModelSuggestionJob', 'ontology', 'ontologyBuild', 'llmTrace', 'llmProvider', 'llmModel', 'auditEvent']) {
         for (const write of ['create', 'update', 'updateMany', 'upsert']) expect(db[written][write]).not.toHaveBeenCalled();
       }
     });

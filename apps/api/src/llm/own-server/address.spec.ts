@@ -37,7 +37,7 @@ describe('the address of a model server of one\'s own (#1389)', () => {
     ['ftp://models.example.internal', 'not_http'],
     ['file:///etc/passwd', 'not_http'],
     ['https://user@models.example.internal/v1', 'has_credentials'],
-    [Object.assign(new URL('https://models.example.internal/v1'), { password: 'example' }).href, 'has_credentials'],
+    ['https://:@models.example.internal/v1'.replace(':@', ':1@'), 'has_credentials'],
     ['https://models.example.internal/v1?key=1', 'has_query'],
     ['https://models.example.internal/v1?', 'has_query'],
     ['https://models.example.internal/v1#a', 'has_query'],

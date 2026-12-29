@@ -43,6 +43,7 @@ import { SystemSettingsService } from '../../settings/system-settings/system-set
 import type { ExecutedQuery } from '../../data-agent/agent/executed-queries/types';
 import type { AnswerModel } from '../../llm/llm.service';
 import { costOfAnswer, priceOverridesSchema, type PriceOverride } from '../../llm/pricing';
+import { withBenchmarkPrices } from '../../llm/registered-model-facts';
 import { resolveDataAgentSettings } from '../../common/schemas/settings.schema';
 import type { BenchmarkArm } from '../benchmarks.schemas';
 import { finalStatement, rerunCombined, runReferenceAcrossSources, type GradedResult, type ReadSource } from '../grading/across-sources';
@@ -490,7 +491,8 @@ export class TrialExecutor {
 
   /**
    * What the arm answers with, and the price overrides. The arm names provider
-   * and model itself: a registered model and its settings per step take no part.
+   * and model itself: a registered model and its settings per step take no part,
+   * only the price stated for one of the same provider and name (in the snapshot).
    */
   private async armConfig(
     snapshot: unknown,
@@ -499,7 +501,10 @@ export class TrialExecutor {
     const fromSnapshot = snapshotHasAgentConfigs(snapshot);
     const live = fromSnapshot && snapshotPrices(snapshot) ? null : await this.systemSettingsService.getSettings();
     const base = providerConfigFromSettings(fromSnapshot ? snapshot : live, arm.provider);
-    const prices = snapshotPrices(snapshot) ?? parsePrices(live?.benchmarks?.prices);
+    const prices = withBenchmarkPrices(
+      snapshotPrices(snapshot) ?? parsePrices(live?.benchmarks?.prices),
+      parsePrices((snapshot as { benchmarks?: { modelPrices?: unknown } } | null)?.benchmarks?.modelPrices),
+    );
     return { model: await this.agentService.namedAnswerModel(arm.provider, buildArmProviderConfig(base, arm)), prices };
   }
 

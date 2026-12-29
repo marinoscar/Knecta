@@ -28,6 +28,9 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { resolveDataAgentSettings } from '../../common/schemas/settings.schema';
 import { LlmService, type LLMProviderInfo } from '../../llm/llm.service';
+import { isProviderId } from '../../llm/provider-ref';
+import { withBenchmarkPrices } from '../../llm/registered-model-facts';
+import { statedPricesOf } from '../model-prices';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { SuiteRegistry } from '../suites/suite-registry';
 import { GeneratedSemanticsService } from '../generated/generated-semantics.service';
@@ -501,7 +504,7 @@ export class BenchmarksApiService {
       trialsPerQuestion: body.trialsPerQuestion ?? bs.defaultTrials,
       arms,
       basis: await this.estimateBasis(suiteKey, researchCaps),
-      overrides: bs.prices ?? [],
+      overrides: withBenchmarkPrices(bs.prices ?? [], await statedPricesOf(this.llm, arms.filter((arm) => !isProviderId(arm.provider)))),
       budgetUsd: body.budgetUsd ?? bs.defaultBudgetUsd,
       generation,
     });

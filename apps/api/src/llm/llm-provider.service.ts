@@ -19,9 +19,22 @@ import { configWithModel } from './provider-model-name';
 import { maskSecrets, withStoredSecrets } from './provider-secrets';
 import { DEFAULT_MODELS, ProviderType, TYPE_ALIASES } from './types/provider-config.types';
 import { environmentFacts } from './environment-providers';
-import { createProviderModel, followProviderEdit, lockProviders, settleDefault } from './provider-models';
+import { chooseDefaultProvider } from './model-upgrade.planner';
+import { modelNotTested, providerHasDefault } from './model-errors';
+import { ModelTestProof } from './model-test-proof';
 import type { ModelSteps } from './phase-request';
+import {
+  auditModel,
+  createProviderModel,
+  followProviderEdit,
+  lockProviders,
+  makeDefault,
+  MODEL_ORDER,
+  namedModel,
+  settleDefault,
+} from './provider-models';
 import { isProviderId, ProviderNotAvailableException, type ProviderRef } from './provider-ref';
+import { modelFactsOf, type RegisteredModelFacts } from './registered-model-facts';
 import { credentialRedactor, ProviderTestModels, ProviderTestResult, runProviderChecks } from './provider-test';
 
 /** Refuses a config that does not fit its provider type, naming the fields as in the request (`config.apiKey`). */
@@ -106,6 +119,8 @@ async function refuseTakenName<T>(write: Promise<T>): Promise<T> {
 export class LlmProviderService {
   private readonly logger = new Logger(LlmProviderService.name);
   private encryptionKey: Buffer;
+  /** What a passed test of a model proves; one per server secret, so it lives with the key. */
+  readonly testProof: ModelTestProof;
 
   // Simple TTL cache for enabled providers with their decrypted config, by id
   private providerCache: Map<string, { provider: ResolvedProvider; expiry: number }> = new Map();
@@ -120,6 +135,7 @@ export class LlmProviderService {
     private readonly configService: ConfigService,
   ) {
     this.encryptionKey = getEncryptionKey();
+    this.testProof = new ModelTestProof(this.encryptionKey);
   }
 
   /**
@@ -160,7 +176,12 @@ export class LlmProviderService {
 
     const record = await this.prisma.$transaction(async (tx) => {
       await lockProviders(tx);
+      const defaultModel = await tx.llmModel.findFirst({ where: { isDefault: true }, select: { id: true } });
       if (dto.isDefault) {
+        // The default is a tested model, and nothing of this provider was tested yet
+        if (defaultModel) {
+          throw modelNotTested('Another model is the default. Create the provider without `isDefault`, test a model of it, then choose that one as the default.');
+        }
         await tx.llmProvider.updateMany({ where: { isDefault: true }, data: { isDefault: false } });
       }
       const created = await refuseTakenName(
@@ -176,8 +197,19 @@ export class LlmProviderService {
           },
         }),
       );
-      await createProviderModel(tx, created, sentConfig, userId);
-      return this.withSettledDefault(tx, created);
+      // The first model of an installation works at once. Every other one waits for its
+      // test, and so does one that the environment variables keep from being the default
+      const enabled = !defaultModel && chooseDefaultProvider([created], environmentFacts(this.configService)) !== null;
+      if (dto.firstModel) {
+        const { model, name, description } = dto.firstModel;
+        const first = await tx.llmModel.create({
+          data: { providerId: created.id, model, name, description: description || null, enabled, createdByUserId: userId, updatedByUserId: userId },
+        });
+        await auditModel(tx, userId, 'created', first, { enabled });
+      } else if (namedModel(dto.type, sentConfig)) {
+        await createProviderModel(tx, { ...created, enabled }, sentConfig, userId);
+      }
+      return this.withSettledDefault(tx, created, userId);
     });
 
     this.invalidateCache();
@@ -205,6 +237,8 @@ export class LlmProviderService {
       const sentConfig = dto.config === undefined ? undefined : readSentConfig(existing.type, dto.config, before);
       const encryptedConfig = sentConfig && encrypt(JSON.stringify(sentConfig), this.encryptionKey);
 
+      const defaultModel = await tx.llmModel.findFirst({ where: { isDefault: true }, select: { providerId: true } });
+      if (defaultModel?.providerId === id && (dto.enabled === false || dto.isDefault === false)) throw providerHasDefault();
       if (dto.isDefault === true) {
         await tx.llmProvider.updateMany({
           where: { isDefault: true, id: { not: id } },
@@ -231,18 +265,12 @@ export class LlmProviderService {
           await tx.llmProvider.update({ where: { id }, data: { modelsUpgradePending: false } });
         }
       } else {
-        await followProviderEdit(
-          tx,
-          {
-            id,
-            type: existing.type,
-            before: { enabled: existing.enabled, config: before },
-            after: { enabled: updated.enabled, config: after },
-          },
-          userId,
-        );
+        await followProviderEdit(tx, { id, type: existing.type, before, after }, userId);
       }
-      return this.withSettledDefault(tx, updated);
+      if (dto.isDefault === true && defaultModel && defaultModel.providerId !== id) {
+        await this.moveDefaultTo(tx, updated, after, userId);
+      }
+      return this.withSettledDefault(tx, updated, userId);
     });
 
     this.invalidateCache();
@@ -264,8 +292,11 @@ export class LlmProviderService {
       if (!record) {
         throw new NotFoundException(`LLM provider with ID ${id} not found`);
       }
+      const models = await tx.llmModel.findMany({ where: { providerId: id }, select: { id: true, providerId: true, isDefault: true } });
+      if (models.some((model) => model.isDefault)) throw providerHasDefault();
+      for (const model of models) await auditModel(tx, userId, 'deleted', model);
       await tx.llmProvider.delete({ where: { id } });
-      await settleDefault(tx, environmentFacts(this.configService));
+      await settleDefault(tx, environmentFacts(this.configService), userId);
       return record;
     });
 
@@ -396,16 +427,55 @@ export class LlmProviderService {
     return row && registeredModel(row);
   }
 
-  /** The default model of the provider a reference names, else its first one that is on; null when there is neither. */
+  /**
+   * The default model of the provider a reference names, else its first one
+   * that is on; a type stands for every provider of it. Null when the provider
+   * answers with its own config: it waits for the upgrade, or no model is the
+   * default anywhere (a new installation, the environment). Else a provider
+   * without a model that is on is refused: its config names one that is off or
+   * was never tested (#1390).
+   */
   async getProviderModel(ref: ProviderRef): Promise<RegisteredModel | null> {
     const provider = await this.resolveProvider(ref);
     if (!provider) return null;
     const row = await this.prisma.llmModel.findFirst({
-      where: { providerId: provider.id, ...USABLE_MODEL },
-      orderBy: [{ isDefault: 'desc' }, { position: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+      where: { enabled: true, provider: { enabled: true, ...(isProviderId(ref) ? { id: provider.id } : { type: provider.type }) } },
+      orderBy: [{ isDefault: 'desc' }, { provider: { createdAt: 'asc' } }, { providerId: 'asc' }, ...MODEL_ORDER],
       select: MODEL_SELECT,
     });
-    return row && registeredModel(row);
+    if (row?.provider.id === provider.id) return registeredModel(row);
+    const pending = await this.prisma.llmProvider.findFirst({ where: { id: provider.id, modelsUpgradePending: true }, select: { id: true } });
+    if (pending) return null;
+    if (row) return registeredModel(row);
+    if (await this.getDefaultModel()) {
+      throw new ProviderNotAvailableException('This LLM provider has no model that is on. Choose another one, or ask an administrator.');
+    }
+    return null;
+  }
+
+  /**
+   * The context windows and prices an administrator stated for the models of
+   * the provider a reference names (#1389), also for models that are off. None
+   * without such a provider. Not cached: read it once per run.
+   */
+  async getModelFacts(ref: ProviderRef): Promise<RegisteredModelFacts[]> {
+    const provider = await this.resolveProvider(ref);
+    return provider ? this.factsOf(provider.id, provider.type, provider.config) : [];
+  }
+
+  /** The same for the provider of a model that answered, also when one of them is off now. None when the model is gone. */
+  async getModelFactsOfModel(modelId: string): Promise<RegisteredModelFacts[]> {
+    const row = await this.prisma.llmModel.findUnique({ where: { id: modelId }, select: { provider: { select: { id: true, type: true, encryptedConfig: true } } } });
+    return row ? this.factsOf(row.provider.id, row.provider.type, this.decryptConfig(row.provider.encryptedConfig)) : [];
+  }
+
+  private async factsOf(providerId: string, type: string, config: Record<string, unknown>): Promise<RegisteredModelFacts[]> {
+    const models = await this.prisma.llmModel.findMany({
+      where: { providerId },
+      orderBy: MODEL_ORDER,
+      select: { model: true, steps: true, contextWindow: true, prices: true },
+    });
+    return modelFactsOf(type, config, models);
   }
 
   /**
@@ -490,7 +560,7 @@ export class LlmProviderService {
     if (record.type !== 'openai_compatible') return config;
     const [first] = await this.prisma.llmModel.findMany({
       where: { providerId: record.id, enabled: true },
-      orderBy: [{ isDefault: 'desc' }, { position: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+      orderBy: [{ isDefault: 'desc' }, ...MODEL_ORDER],
       take: 1,
       select: { model: true },
     });
@@ -524,9 +594,31 @@ export class LlmProviderService {
     return maskSecrets(type, config);
   }
 
+  /** `isDefault: true` on a provider, while another one has the default: its first model that is on and passed its test takes it. */
+  private async moveDefaultTo(
+    tx: Prisma.TransactionClient,
+    provider: { id: string; enabled: boolean },
+    config: Record<string, unknown> | null,
+    userId: string,
+  ): Promise<void> {
+    const models = await tx.llmModel.findMany({ where: { providerId: provider.id, enabled: true }, orderBy: MODEL_ORDER });
+    const tested = models.find(
+      (model) =>
+        config && this.testProof.holds(model, { providerId: provider.id, config, model: model.model, steps: model.steps as ModelSteps | null }),
+    );
+    if (!provider.enabled || !tested) {
+      throw modelNotTested('This provider has no model that is on and passed its test. Test one and switch it on first.');
+    }
+    await makeDefault(tx, tested, userId);
+  }
+
   /** Settles the default after a write and returns the written row as it is then. */
-  private async withSettledDefault<T extends { id: string; isDefault: boolean }>(tx: Prisma.TransactionClient, record: T): Promise<T> {
-    const defaultId = await settleDefault(tx, environmentFacts(this.configService));
+  private async withSettledDefault<T extends { id: string; isDefault: boolean }>(
+    tx: Prisma.TransactionClient,
+    record: T,
+    userId: string,
+  ): Promise<T> {
+    const defaultId = await settleDefault(tx, environmentFacts(this.configService), userId);
     return defaultId ? { ...record, isDefault: record.id === defaultId } : record;
   }
 

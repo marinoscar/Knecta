@@ -197,7 +197,7 @@ describe('the runner on an ontology suite', () => {
       benchmarks: { enabled: true, defaultTrials: 1, defaultBudgetUsd: 5, trialTimeoutSeconds: 60, healthMaxErrorRate: 0.05, maxArms: 6 },
     }),
   };
-  const llm = { getEnabledProviders: jest.fn().mockResolvedValue([{ type: 'openai', name: 'OpenAI' }]) };
+  const llm = { modelFacts: jest.fn().mockResolvedValue([]), getEnabledProviders: jest.fn().mockResolvedValue([{ type: 'openai', name: 'OpenAI' }]) };
 
   function make(prisma: FakePrisma, executorCtx: any[]) {
     const db = fakeDb();
@@ -271,7 +271,7 @@ describe('the API on an ontology suite', () => {
   it('estimating refuses a generated-semantics arm on an ontology suite', async () => {
     const own = { questions: jest.fn().mockResolvedValue([1, 2, 3, 4, 5].map((n) => toSuiteQuestion(vq(n)))) };
     const settings = { getSettings: jest.fn().mockResolvedValue({ benchmarks: { defaultTrials: 1, defaultBudgetUsd: 5 }, agentConfigs: {} }) };
-    const llm = { getEnabledProviders: jest.fn().mockResolvedValue([{ type: 'openai', name: 'OpenAI' }]) };
+    const llm = { modelFacts: jest.fn().mockResolvedValue([]), getEnabledProviders: jest.fn().mockResolvedValue([{ type: 'openai', name: 'OpenAI' }]) };
     const generated = { estimate: jest.fn() };
     const api = new BenchmarksApiService({} as any, {} as any, {} as any, settings as any, llm as any, generated as any, own as any);
     const body = { name: 'Own', suite: KEY, arms: [{ provider: 'openai', mode: 'ontology', semantics: 'generated' }] } as any;

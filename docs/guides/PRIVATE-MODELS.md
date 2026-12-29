@@ -17,7 +17,7 @@ For developers: [the specification](../specs/LLM-PROVIDERS.md#openai-compatible-
 | Function tools (`tools`, `tool_choice`) | Deep research |
 | `GET <address>/models` | Only the test without a model |
 
-Only Chat Completions is used. The model also needs a context window that holds your schema: a question sends up to about 30,000 tokens of schema (`dataAgent.grounding.schemaTokenBudget`), and semantic model generation can send more.
+Only Chat Completions is used. The model also needs a context window that holds your schema: a question sends up to about 30,000 tokens of schema (`dataAgent.grounding.schemaTokenBudget`), and semantic model generation can send more. Knecta cannot know this window, nor a price: set both on the registered model.
 
 ## Add the server
 

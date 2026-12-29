@@ -5,7 +5,7 @@ import { PLANTED, QUESTION, REVIEW, SENSITIVE, allTraces, standardMetadata } fro
 
 const AT = new Date('2026-12-20T11:00:00.000Z');
 
-function setup(options: { messages?: any[]; values?: string[] | Error; settings?: unknown; chat?: unknown } = {}) {
+function setup(options: { messages?: any[]; values?: string[] | Error; settings?: unknown; chat?: unknown; llm?: unknown } = {}) {
   const chat = options.chat === undefined ? { id: 'chat-1', ontologyId: 'onto-1', ownerId: 'user-1', benchmarkId: null } : options.chat;
   const assistant = {
     id: 'msg-1',
@@ -39,7 +39,7 @@ function setup(options: { messages?: any[]; values?: string[] | Error; settings?
     dataAgentAnswerReview: { findUnique: jest.fn().mockResolvedValue(null), findMany: jest.fn().mockResolvedValue([]) },
   };
   const settings = { getSettings: jest.fn().mockResolvedValue(options.settings ?? {}) };
-  const service = new DiagnosticsService(prisma as any, settings as any);
+  const service = new DiagnosticsService(prisma as any, settings as any, options.llm as any);
   return { service, prisma, settings };
 }
 
@@ -68,6 +68,25 @@ describe('DiagnosticsService (#516)', () => {
     expect(bundle.question.text).toBe(QUESTION);
     expect(prisma.ontologyFieldValue.findMany).not.toHaveBeenCalled();
     expect(prisma.dataChatMessage.findFirst.mock.calls[0][0].where).toEqual({ id: 'msg-1', chatId: 'chat-1', role: 'assistant' });
+  });
+
+  it('prices an answer as stated for the models of the provider that gave it, read once per download (#1390)', async () => {
+    const traces = allTraces();
+    const facts = [...new Set(traces.map((t: any) => t.model))].map((model) => ({ provider: (traces[0] as any).provider, model, contextWindow: null, prices: { inputPerMTok: 1_000_000, outputPerMTok: 0 } }));
+    const llm = { modelFactsOfAnswer: jest.fn().mockResolvedValue(facts), modelFacts: jest.fn().mockResolvedValue(facts) };
+    const answer = (id: string, answerModel?: unknown) => ({
+      id, chatId: 'chat-1', role: 'assistant', content: '', metadata: { ...standardMetadata(), ...(answerModel ? { answerModel } : {}) }, status: 'complete', createdAt: AT,
+    });
+    const messages = [answer('m1', { id: 'model-1' }), answer('m2', { id: 'model-1' }), answer('m3')];
+    const usd = async (more: object) => (await setup({ messages, ...more }).service.getChatBundles({ chatId: 'chat-1', level: 'full', authorisedAs: 'chat_owner' })).map((b) => (b.outcome as any).cost.usd);
+    const before = await usd({});
+    const stated = await usd({ llm });
+    expect(stated[0]).toBeGreaterThan(before[0] + 1000);
+    expect(stated).toEqual([stated[0], stated[0], stated[0]]);
+    expect(llm.modelFactsOfAnswer.mock.calls).toEqual([['model-1']]);
+    expect(llm.modelFacts).toHaveBeenCalledTimes(1);
+    // A model that is gone, or facts that cannot be read, change nothing
+    expect(await usd({ llm: { modelFactsOfAnswer: async () => [], modelFacts: async () => Promise.reject(new Error('x')) } })).toEqual(before);
   });
 
   it('redacts a shareable bundle with the values of the chat ontology', async () => {

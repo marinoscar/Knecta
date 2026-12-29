@@ -67,7 +67,10 @@ export const priceOverrideSchema = z
 
 export const priceOverridesSchema = z.array(priceOverrideSchema).max(500);
 
-export type PriceOverride = z.infer<typeof priceOverrideSchema>;
+export type PriceOverride = z.infer<typeof priceOverrideSchema> & {
+  /** Set in code only (`withBenchmarkPrices`): counts when no other override matches. */
+  fallback?: true;
+};
 
 /** Prices for the tokens of a request whose prompt is over `overPromptTokens`. */
 export interface LongContextPrice {
@@ -298,7 +301,9 @@ export function priceOf(
   const m = normaliseModel(model);
   if (!p || !m) return null;
   const time = toTime(at);
-  const fromOverride = pick(overrides as readonly PriceEntry[], p, m, time);
+  const fromOverride =
+    pick(overrides.filter((entry) => !entry.fallback) as readonly PriceEntry[], p, m, time) ??
+    pick(overrides.filter((entry) => entry.fallback) as readonly PriceEntry[], p, m, time);
   if (fromOverride) return { ...fromOverride, origin: 'override' };
   const fromTable = pick(PRICE_TABLE, p, m, time);
   return fromTable ? { ...fromTable, origin: 'table' } : null;

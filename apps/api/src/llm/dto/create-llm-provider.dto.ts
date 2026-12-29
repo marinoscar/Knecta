@@ -2,6 +2,7 @@ import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
 import { openaiCompatibleConfigSchema } from '../own-server/config';
 import { PROVIDER_TYPES } from '../types/provider-config.types';
+import { firstModelSchema } from './llm-model.dto';
 
 // Per-type config schemas
 const openaiConfigSchema = z.object({
@@ -60,6 +61,7 @@ export const createLlmProviderSchema = z.object({
   enabled: z.boolean().default(true),
   isDefault: z.boolean().default(false),
   config: z.record(z.string(), z.any()),
+  firstModel: firstModelSchema.optional().describe('Registered with the provider. Without it, the model, deployment or endpoint that `config` names is, if it names one.'),
 });
 
 export class CreateLlmProviderDto extends createZodDto(createLlmProviderSchema) {}

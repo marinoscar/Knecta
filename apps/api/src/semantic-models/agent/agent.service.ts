@@ -15,7 +15,7 @@ import { loadRunScope, queryRunTables, runTableName, severalSources, withSourceK
 import type { TableReference } from '../sources/run-selection';
 import type { RegenerationContext } from '../regeneration/regeneration-types';
 import { resolveSemanticModelAgentConfig } from '../domains/domains-llm';
-import { modelWindowTokens } from '../../llm/model-windows';
+import { contextWindowOf } from '../../llm/registered-model-facts';
 import { PhaseWindows, checkContextAlone } from './context-check';
 
 @Injectable()
@@ -38,6 +38,11 @@ export class AgentService {
     const { provider, agentConfig } = await this.resolveAgentConfig(llmProvider);
     const model = await this.llmService.resolveModelName(provider, agentConfig);
     return { provider, model };
+  }
+
+  /** What an administrator stated about the models of a run's provider, for the cost of its calls (BM.19). */
+  modelFacts(provider: string) {
+    return this.llmService.modelFacts(provider);
   }
 
   /**
@@ -80,7 +85,7 @@ export class AgentService {
     // agentConfigs.semanticModel of the resolved provider; one model per
     // phase (SMQ.3): the phase entry wins over the provider-level values.
     // `callTimeoutSeconds` is for a call inside a request (#828): a run in the background has none.
-    const { provider, agentConfig, client } = await this.resolveAgentConfig(llmProvider);
+    const { provider, agentConfig, client, facts } = await this.resolveAgentConfig(llmProvider);
     const { models, info } = await this.llmService.getSemanticModelPhaseModels(provider, agentConfig, { ...client, timeoutMs: undefined });
 
     // One llm_traces row per LLM call of the run, written as each call ends.
@@ -92,7 +97,7 @@ export class AgentService {
     const systemSettings = await this.systemSettingsService.getSettings();
     const semanticModelSettings = resolveSemanticModelSettings(systemSettings?.semanticModel);
     const windows = Object.fromEntries(
-      Object.entries(info ?? {}).map(([phase, i]) => [phase, { phase, model: i.model, windowTokens: modelWindowTokens(provider, i.model) }]),
+      Object.entries(info ?? {}).map(([phase, i]) => [phase, { phase, model: i.model, windowTokens: contextWindowOf(provider, i.model, facts) }]),
     ) as PhaseWindows;
     const generationSettings = {
       sampleRows: semanticModelSettings.profiling.sampleRows,

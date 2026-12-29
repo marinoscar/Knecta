@@ -641,7 +641,7 @@ The optional `benchmarks` block of system settings (`benchmarksSettingsSchema` i
 | `trialTimeoutSeconds` | `180` | integer 10-3600 | Time allowed for one trial |
 | `healthMaxErrorRate` | `0.05` | 0-1 | Share of errored trials above which a run is reported unhealthy |
 | `maxArms` | `6` | integer 1-20 | Most arms (model or mode variants) in one benchmark |
-| `prices` | none | up to 200 entries | Optional price overrides: `{ provider, model, inputPerMTok, cachedInputPerMTok?, outputPerMTok }`, USD per million tokens; the built-in price table covers the rest |
+| `prices` | none | up to 200 entries | Optional price overrides: `{ provider, model, inputPerMTok, cachedInputPerMTok?, outputPerMTok }`, USD per million tokens; prices stated on a [registered model](LLM-PROVIDERS.md#stated-context-window-and-prices), then the built-in price table, cover the rest |
 
 Permissions `benchmarks:read` and `benchmarks:run` are Admin only; the environment variable `BENCHMARK_DB_NAME` (default `knecta_benchmark`) names the database of the built-in suite and is not a system setting.
 

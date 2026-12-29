@@ -1,6 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 import { LlmService } from '../../../llm/llm.service';
-import { LlmProviderService } from '../../../llm/llm-provider.service';
+import type { RegisteredModelFacts } from '../../../llm/registered-model-facts';
 import { AgentService } from '../agent.service';
 import { buildAgentGraph } from '../graph';
 import { SemanticModelTracer } from '../utils/semantic-model-tracer';
@@ -17,6 +17,8 @@ jest.mock('../graph', () => ({
  */
 describe('AgentService LLM settings (SMQ.3)', () => {
   let settings: any;
+  let facts: RegisteredModelFacts[];
+  let providerService: any;
   let llmService: LlmService;
   let service: AgentService;
   const prisma = {
@@ -27,15 +29,17 @@ describe('AgentService LLM settings (SMQ.3)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     settings = { agentConfigs: {} };
+    facts = [];
     const configService = { get: jest.fn().mockReturnValue(undefined) } as unknown as ConfigService;
-    const providerService = {
+    providerService = {
       getDecryptedConfig: jest.fn(async (type: string) =>
         type === 'openai' ? { apiKey: 'sk-test', model: 'gpt-5.2' } : null,
       ),
       // The default provider: no provider is passed by either caller
       getDefaultProviderType: jest.fn().mockResolvedValue('openai'),
       getEnabledProviders: jest.fn().mockResolvedValue([]),
-    } as unknown as LlmProviderService;
+      getModelFacts: jest.fn(async () => facts),
+    };
     llmService = new LlmService(configService, providerService);
     service = new AgentService(
       {} as any,
@@ -111,6 +115,19 @@ describe('AgentService LLM settings (SMQ.3)', () => {
       details: { phase: 'verifier', model: 'gpt-4o', contextTokens: 150_000, modelWindowTokens: 128_000, refusedByProvider: false },
     });
     expect(buildAgentGraph).not.toHaveBeenCalled();
+  });
+
+  it('a stated context window wins over the built-in one, for its model only, with one read per run (#1390)', async () => {
+    const refused = (context: string) =>
+      service.createAgentGraph(SELECTION, 'user', 'run-1', {} as any, () => undefined, undefined, undefined, context).then(() => null, (error) => error.details);
+    const context = 'x'.repeat(600_000);
+    facts = [{ provider: 'openai', model: 'another', contextWindow: 1000, prices: null }];
+    expect(await refused(context)).toBeNull();
+    facts = [{ provider: 'openai', model: 'gpt-5.2', contextWindow: 100_000, prices: null }];
+    providerService.getModelFacts.mockClear();
+    expect(await refused(context)).toMatchObject({ model: 'gpt-5.2', modelWindowTokens: 100_000 });
+    expect(providerService.getModelFacts).toHaveBeenCalledTimes(1);
+    expect(providerService.getModelFacts).toHaveBeenCalledWith('openai');
   });
 
   it('ignores the Data Agent settings', async () => {

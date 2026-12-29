@@ -36,6 +36,7 @@ import { createOwnServerChatModel } from './own-server/chat-model';
 import { STRUCTURED_OUTPUT_WAYS, type OpenAICompatibleProviderConfig } from './own-server/config';
 import { listServerModels } from './own-server/request';
 import { isProviderId, type ProviderRef } from './provider-ref';
+import type { RegisteredModelFacts } from './registered-model-facts';
 import {
   ModelStepConfig,
   DATA_AGENT_PHASES,
@@ -189,6 +190,9 @@ function isBlank(credential: unknown): boolean {
   return typeof credential !== 'string' || credential.trim() === '';
 }
 
+/** Another model than that of the provider's config: `deployment` for Azure OpenAI, else `model`. */
+type NamedModel = Pick<LlmModelConfig, 'model' | 'deployment'>;
+
 @Injectable()
 export class LlmService {
   constructor(
@@ -237,15 +241,17 @@ export class LlmService {
    * Create a model from a raw (already decrypted) config object.
    * Used by the test endpoint which already holds the decrypted config.
    */
-  getChatModelFromConfig(type: string, config: any, client?: ChatClientOptions): BaseChatModel {
+  getChatModelFromConfig(type: string, config: any, client?: ChatClientOptions, named?: NamedModel): BaseChatModel {
     const maxRetries = this.configService.get<number>('llm.maxRetries') ?? 3;
-    return this.createModelFromDbConfig(type, config, undefined, maxRetries, client);
+    return this.createModelFromDbConfig(type, config, named, maxRetries, client);
   }
 
   /**
    * The models of the provider test (#849): the provider's own model, and the
    * Data Agent's `router` and `research_scope` models as `agentConfig`
-   * (`agentConfigs.dataAgent[type]`) sets them. Built from the given config, so
+   * (`agentConfigs.dataAgent[type]`) sets them. For a registered model (#1390)
+   * `agentConfig` is that of an answer on it (`registeredAnswerConfig`), and
+   * `named` its name, which the connection then uses. Built from the given config, so
    * a disabled provider is tested itself, never the environment's fallback.
    */
   getProviderTestModels(
@@ -253,16 +259,18 @@ export class LlmService {
     config: any,
     agentConfig: LlmModelConfig | undefined,
     client: ChatClientOptions,
+    named?: NamedModel,
   ): ProviderTestModels {
     const tested = new LlmService(
       this.configService,
       { getDecryptedConfig: async () => config } as unknown as LlmProviderService,
       this.usageRecorder,
     );
-    const own = type === 'openai_compatible' ? (config as OpenAICompatibleProviderConfig & { model?: string }) : null;
+    // Its config names no model: a registered one gives its name, else there is only the server to reach
+    const own = type === 'openai_compatible' ? { ...(config as OpenAICompatibleProviderConfig & { model?: string }), ...(named?.model ? { model: named.model } : {}) } : null;
     return {
       ...(own ? this.ownServerTest(own, agentConfig, client) : {}),
-      connection: async () => this.getChatModelFromConfig(type, config, { ...client, reasoningSummary: false }),
+      connection: async () => this.getChatModelFromConfig(type, config, { ...client, reasoningSummary: false }, named),
       structuredOutput: async () => {
         const { config: resolved } = await tested.resolvePhaseConfig(type, agentConfig, 'router');
         return tested.getChatModel(type, resolved, client);
@@ -325,6 +333,19 @@ export class LlmService {
    */
   async resolveProviderModel(provider: ProviderRef): Promise<RegisteredModel | null> {
     return this.llmProviderService.getProviderModel(provider);
+  }
+
+  /**
+   * Stated context windows and prices of the models of a provider (#1389), the
+   * default one without a reference. One read: once per run, never per call.
+   */
+  async modelFacts(provider?: ProviderRef): Promise<RegisteredModelFacts[]> {
+    return this.llmProviderService.getModelFacts((await this.resolveTarget(provider)).ref);
+  }
+
+  /** The same for the provider of the registered model that gave an answer. */
+  modelFactsOfAnswer(modelId: string): Promise<RegisteredModelFacts[]> {
+    return this.llmProviderService.getModelFactsOfModel(modelId);
   }
 
   /** The name people see for a provider: its own, or that of its type for the environment's. */

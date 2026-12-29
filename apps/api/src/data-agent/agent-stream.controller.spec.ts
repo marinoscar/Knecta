@@ -5,6 +5,8 @@
 import { setAiBudgetGate } from '../ai-usage/ai-usage-context';
 import { capReached } from '../../test/helpers/budget-gate';
 import { Logger, NotFoundException } from '@nestjs/common';
+import { ProviderNotAvailableException } from '../llm/provider-ref';
+import { SETUP_FAILURE_MESSAGE } from './answer-end';
 import { ChatDeletedError } from './chat-deleted';
 import { OntologyNotAvailableException } from './ontology-availability';
 import { AgentStreamController } from './agent-stream.controller';
@@ -323,6 +325,17 @@ describe('AgentStreamController', () => {
       await t.controller.streamResponse(chatId, messageId, 'user-1', t.reply);
       expect(t.dataAgentService.failAnswer).toHaveBeenCalledWith(messageId, 'setup_failed');
       expect(t.writes.join('')).toContain('message_error');
+    });
+
+    it('a provider that is off or has no model that is on: provider_not_available, in plain words (#1390)', async () => {
+      const t = setup();
+      Object.assign(t.agentService, { resolveAnswerModel: jest.fn().mockRejectedValue(new ProviderNotAvailableException()) });
+      await t.controller.streamResponse(chatId, messageId, 'user-1', t.reply);
+      expect(t.dataAgentService.failAnswer.mock.calls).toEqual([[messageId, 'provider_not_available']]);
+      const { provider_not_available: message } = SETUP_FAILURE_MESSAGE;
+      expect(t.writes.join('')).toContain(JSON.stringify({ type: 'message_error', message, code: 'provider_not_available' }));
+      expect(t.agentService.executeAgent).not.toHaveBeenCalled();
+      expect(t.raw.end).toHaveBeenCalledTimes(1);
     });
 
     it('a claimed message or one of another chat: 409 ANSWER_IN_PROGRESS before the stream opens, and left as it is', async () => {

@@ -142,6 +142,7 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
   let storedSettings: Record<string, unknown>;
   let researchDeps: any;
   let invoke: jest.Mock;
+  let modelFacts: jest.Mock;
   let prisma: ReturnType<typeof createMockPrismaService>;
   let grounding: { buildContextPack: jest.Mock };
 
@@ -163,6 +164,7 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
       getPhaseModels: jest.fn().mockResolvedValue({ models: { default: {} }, info: { default: { model: 'm' } } }),
       getToolCallingModel: toolModelCalls,
       getDefaultProvider: jest.fn().mockReturnValue('openai'),
+      modelFacts: (modelFacts = jest.fn().mockResolvedValue([])),
       resolveModelName: jest.fn().mockResolvedValue('m'),
     };
     const settings = {
@@ -255,6 +257,25 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     expect(metadata.toolCalls).toEqual([{ phase: 'research_scope', name: 'search_concepts', args: {}, result: 'ok: 1 concepts' }]);
     // The run is unregistered once it ends
     expect(registry.size).toBe(0);
+  });
+
+  it('prices a run as stated for the models of its provider, read once (#1390)', async () => {
+    const own = { provider: 'openai', model: 'own', inputPerMTok: 1, outputPerMTok: 2 };
+    const setting = { ...own, inputPerMTok: 9 };
+    storedSettings = { benchmarks: { prices: [setting] } };
+    await run('deep_research');
+    expect(researchDeps.priceOverrides).toEqual([setting]);
+
+    modelFacts.mockClear();
+    modelFacts.mockResolvedValue([{ provider: 'openai', model: 'own', contextWindow: null, prices: { inputPerMTok: 1, outputPerMTok: 2 } }]);
+    const as = (id: string | null) =>
+      service.executeAgent(chatId, messageId, 'Why?', userId, () => undefined, { ...testAnswerModel(), id }, false, { mode: 'deep_research' });
+    await as('0c0a8010-0000-4000-8000-000000000001');
+    expect(researchDeps.priceOverrides).toEqual([own]);
+    expect(modelFacts).toHaveBeenCalledTimes(1);
+    // A benchmark arm: the settings come first
+    await as(null);
+    expect(researchDeps.priceOverrides).toEqual([setting, { ...own, fallback: true }]);
   });
 
   it('gives the research graph the asker\'s day and zone, and stores the day without the zone (#1160)', async () => {

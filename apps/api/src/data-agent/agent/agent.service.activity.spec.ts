@@ -89,6 +89,7 @@ function build(dataAgent: Record<string, unknown> = {}, chat = CHAT) {
   const llm = {
     getPhaseModels: jest.fn(async () => ({ models: { default: {} }, info: { default: { model: 'm', reasoningEffort: null } } })),
     getDefaultProvider: jest.fn().mockReturnValue('openai'),
+    modelFacts: jest.fn().mockResolvedValue([]),
     resolveModelName: jest.fn().mockResolvedValue('m'),
     getMaxRetries: jest.fn().mockReturnValue(1),
   };

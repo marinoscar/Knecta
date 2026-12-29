@@ -232,6 +232,7 @@ async function run(route: 'simple' | 'analytical', mode: Mode = 'standard') {
       getPhaseModels: async () => ({ models, info }),
       getToolCallingModel: async () => ({ model: models.research_scope ?? models.default, withoutReasoning: null }),
       getDefaultProvider: async () => 'openai',
+      modelFacts: async () => [],
       resolveModelName: async () => 'm',
     } as any,
     {

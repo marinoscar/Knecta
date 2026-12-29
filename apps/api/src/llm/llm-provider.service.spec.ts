@@ -84,11 +84,14 @@ describe('LlmProviderService', () => {
       },
       llmModel: {
         findMany: jest.fn().mockResolvedValue([]),
+        findFirst: jest.fn(),
+        create: jest.fn(),
         createMany: jest.fn(),
         update: jest.fn(),
         updateMany: jest.fn(),
       },
       systemSettings: { findUnique: jest.fn().mockResolvedValue(null) },
+      auditEvent: { create: jest.fn() },
       $executeRaw: jest.fn(),
       $transaction: jest.fn(transactionImpl),
     };
@@ -267,6 +270,37 @@ describe('LlmProviderService', () => {
       expect(prisma.llmModel.createMany.mock.calls[0][0].data).toEqual([
         expect.objectContaining({ providerId: record.id, model: 'gpt-4o-mini', name: 'OpenAI gpt-4o-mini', enabled: false, createdByUserId: userId }),
       ]);
+    });
+
+    it('registers `firstModel` in place of the model of the config, on when no model is the default (#1390)', async () => {
+      const record = makeRecord();
+      prisma.llmProvider.create.mockResolvedValue(record);
+      prisma.llmModel.create.mockResolvedValue({ id: 'm1', providerId: record.id });
+      const body = { type: 'openai' as const, name: 'OpenAI', enabled: true, isDefault: false, config: { apiKey: 'sk-x', model: 'model-a' } };
+      const firstModel = { model: 'model-b', name: 'Model B' };
+
+      await service.create({ ...body, firstModel }, userId);
+      expect(prisma.llmModel.create.mock.calls[0][0].data).toMatchObject({ providerId: record.id, ...firstModel, description: null, enabled: true });
+      expect(prisma.llmModel.createMany).not.toHaveBeenCalled();
+
+      prisma.llmModel.findFirst.mockResolvedValueOnce({ id: 'default' });
+      await service.create({ ...body, firstModel }, userId);
+      expect(prisma.llmModel.create.mock.calls[1][0].data.enabled).toBe(false);
+    });
+
+    it('registers no model when nothing names one (#1390)', async () => {
+      prisma.llmProvider.create.mockResolvedValue(makeRecord());
+      await service.create({ type: 'openai', name: 'OpenAI', enabled: true, isDefault: false, config: { apiKey: 'sk-x' } }, userId);
+      expect(prisma.llmModel.create).not.toHaveBeenCalled();
+      expect(prisma.llmModel.createMany).not.toHaveBeenCalled();
+    });
+
+    it('is not the default while another model is: nothing of it was tested (#1390)', async () => {
+      prisma.llmModel.findFirst.mockResolvedValueOnce({ id: 'default' });
+      await expect(
+        service.create({ type: 'openai', name: 'OpenAI', enabled: true, isDefault: true, config: { apiKey: 'sk-x' } }, userId),
+      ).rejects.toMatchObject({ response: { code: 'MODEL_NOT_TESTED' } });
+      expect(prisma.llmProvider.create).not.toHaveBeenCalled();
     });
 
     it('throws BadRequestException for invalid config (missing required field)', async () => {
@@ -465,9 +499,26 @@ describe('LlmProviderService', () => {
         expect(prisma.llmModel.update.mock.calls[0][0].data).toEqual({ model: 'gpt-5.2', updatedByUserId: userId });
       });
 
-      it('is switched off with the provider and is then not the default', async () => {
+      it('keeps its own switch when the provider is switched (#1390)', async () => {
         await edit({ enabled: false }, { enabled: false });
-        expect(prisma.llmModel.update.mock.calls[0][0].data).toEqual({ enabled: false, isDefault: false, updatedByUserId: userId });
+        await edit({ enabled: true });
+        expect(prisma.llmModel.update).not.toHaveBeenCalled();
+      });
+
+      it('keeps its name when the new config names no model (#1390)', async () => {
+        await edit({ config: { apiKey: 'sk-new' } });
+        expect(prisma.llmModel.update).not.toHaveBeenCalled();
+      });
+
+      it.each([{ enabled: false }, { isDefault: false }])('keeps the provider of the default model on and the default: %p (#1390)', async (dto) => {
+        prisma.llmModel.findFirst.mockResolvedValueOnce({ providerId: 'p1' });
+        await expect(edit(dto)).rejects.toMatchObject({ response: { code: 'MODEL_IS_DEFAULT' } });
+        expect(prisma.llmProvider.update).not.toHaveBeenCalled();
+      });
+
+      it('gives the default to no provider without a tested model (#1390)', async () => {
+        prisma.llmModel.findFirst.mockResolvedValueOnce({ providerId: 'other' });
+        await expect(edit({ isDefault: true })).rejects.toMatchObject({ response: { code: 'MODEL_NOT_TESTED' } });
       });
 
       it.each([
@@ -490,7 +541,7 @@ describe('LlmProviderService', () => {
       it('becomes the default model with its provider, and the answer says so', async () => {
         const createdAt = new Date();
         prisma.llmProvider.findMany.mockResolvedValue([{ id: 'p1', type: 'openai', enabled: true, isDefault: true, createdAt }]);
-        prisma.llmModel.findMany.mockResolvedValue([{ id: 'm1', isDefault: false }]);
+        prisma.llmModel.findMany.mockResolvedValue([{ id: 'm1', providerId: 'p1', isDefault: false }]);
         const existing = makeRecord({ id: 'p1' });
         prisma.llmProvider.findUnique.mockResolvedValue(existing);
         prisma.llmProvider.update.mockResolvedValue({ ...existing, isDefault: true });
@@ -530,6 +581,13 @@ describe('LlmProviderService', () => {
       await expect(service.delete('missing', userId)).rejects.toThrow(
         NotFoundException,
       );
+    });
+
+    it('refuses the provider of the default model (#1390)', async () => {
+      prisma.llmProvider.findUnique.mockResolvedValue(makeRecord());
+      prisma.llmModel.findMany.mockResolvedValue([{ id: 'm1', providerId: 'p1', isDefault: true }]);
+      await expect(service.delete('p1', randomUUID())).rejects.toMatchObject({ response: { code: 'MODEL_IS_DEFAULT' } });
+      expect(prisma.llmProvider.delete).not.toHaveBeenCalled();
     });
 
     it('invalidates the cache after deletion', async () => {

@@ -16,9 +16,10 @@ export function isProviderId(ref: ProviderRef | null | undefined): ref is string
 /**
  * A provider named by its id is switched off or was deleted. Unlike a type, an
  * id never falls back to another provider or to the environment variables.
+ * Also a question that names a provider without a model that is on (#1390).
  */
 export class ProviderNotAvailableException extends ConflictException {
-  constructor() {
-    super({ code: 'PROVIDER_NOT_AVAILABLE', message: 'This LLM provider is switched off or was deleted. Choose another one.' });
+  constructor(message = 'This LLM provider is switched off or was deleted. Choose another one.') {
+    super({ code: 'PROVIDER_NOT_AVAILABLE', message });
   }
 }

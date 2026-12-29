@@ -6,9 +6,12 @@ import {
   Delete,
   Param,
   Body,
+  ForbiddenException,
+  Query,
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
+import { z } from 'zod';
 import { ApiOperation, ApiResponse, ApiParam } from '@nestjs/swagger';
 import { TOKEN_BUDGET_429 } from '../ai-usage/token-budget.exception';
 import { startAiUsage } from '../ai-usage/ai-usage-context';
@@ -17,7 +20,9 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 import { LlmProviderService } from './llm-provider.service';
+import { LlmModelsService } from './llm-models.service';
 import { LlmService, type LlmModelConfig } from './llm.service';
+import { ListLlmProvidersQueryDto } from './dto/llm-model.dto';
 import { CreateLlmProviderDto } from './dto/create-llm-provider.dto';
 import { TestLlmProviderDto } from './dto/test-llm-provider.dto';
 import { UpdateLlmProviderDto } from './dto/update-llm-provider.dto';
@@ -29,7 +34,7 @@ import { resolveDataAgentSettings } from '../common/schemas/settings.schema';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
 import { PROVIDER_CHECK_MAX_OUTPUT_TOKENS, PROVIDER_CHECK_TIMEOUT_MS } from './provider-test';
 import { ApiBareData } from '../openapi/response-schema';
-import { LlmProviderListSchema, LlmProviderSchema, LlmProviderTestResultSchema } from './llm.responses';
+import { LlmProviderListSchema, LlmProviderSchema, LlmProvidersWithModelsSchema, LlmProviderTestResultSchema } from './llm.responses';
 import { RequestBudget } from '../common/decorators/request-budget.decorator';
 
 @ApiTag('LLM_PROVIDERS')
@@ -39,16 +44,24 @@ export class LlmProvidersController {
     private readonly llmProviderService: LlmProviderService,
     private readonly llmService: LlmService,
     private readonly systemSettingsService: SystemSettingsService,
+    private readonly llmModelsService: LlmModelsService,
   ) {}
 
   @Get()
   @Auth({ permissions: [PERMISSIONS.LLM_PROVIDERS_READ] })
   @ApiOperation({
     summary: 'List LLM providers',
-    description: 'The enabled providers. The last test (`lastTest*`) is included for callers with `llm_providers:write`.',
+    description:
+      'The enabled providers. The last test (`lastTest*`) is included for callers with `llm_providers:write`. ' +
+      'With `scope=all`, which needs `llm_providers:write`: every provider, disabled ones too, as the route of one provider answers it, with its models.',
   })
-  @ApiBareData(LlmProviderListSchema, { description: 'List of LLM providers' })
-  async list(@CurrentUser() user: RequestUser) {
+  @ApiBareData(z.union([LlmProviderListSchema, LlmProvidersWithModelsSchema]), { description: 'List of LLM providers' })
+  @ApiResponse({ status: 403, description: '`scope=all` without `llm_providers:write`, or insufficient permissions' })
+  async list(@Query() { scope }: ListLlmProvidersQueryDto, @CurrentUser() user: RequestUser) {
+    if (scope === 'all') {
+      if (!user.permissions.includes(PERMISSIONS.LLM_PROVIDERS_WRITE)) throw new ForbiddenException('Insufficient permissions');
+      return { data: { providers: await this.llmModelsService.providersWithModels() } };
+    }
     const providers = await this.llmProviderService.getEnabledProviders();
     if (!user.permissions.includes(PERMISSIONS.LLM_PROVIDERS_WRITE)) return { data: { providers } };
     const lastTests = await this.llmProviderService.getLastTests();
@@ -57,10 +70,18 @@ export class LlmProvidersController {
 
   @Post()
   @Auth({ permissions: [PERMISSIONS.LLM_PROVIDERS_WRITE] })
-  @ApiOperation({ summary: 'Create an LLM provider' })
+  @ApiOperation({
+    summary: 'Create an LLM provider',
+    description:
+      'Registers `firstModel`, else the model that `config` names, if any: a provider may have no model. ' +
+      'When no model is the default yet, that one is on and the default at once; otherwise it is off until it passes its test.',
+  })
   @ApiBareData(LlmProviderSchema, { status: 201, description: 'Provider created' })
   @ApiResponse({ status: 400, description: 'Invalid configuration' })
-  @ApiResponse({ status: 409, description: '`PROVIDER_NAME_TAKEN`: another provider has this name (upper and lower case are the same)' })
+  @ApiResponse({
+    status: 409,
+    description: '`PROVIDER_NAME_TAKEN`: another provider has this name (upper and lower case are the same); `MODEL_NOT_TESTED`: `isDefault` while another model is the default',
+  })
   async create(
     @Body() dto: CreateLlmProviderDto,
     @CurrentUser('id') userId: string,
@@ -109,12 +130,21 @@ export class LlmProvidersController {
 
   @Patch(':id')
   @Auth({ permissions: [PERMISSIONS.LLM_PROVIDERS_WRITE] })
-  @ApiOperation({ summary: 'Update an LLM provider' })
+  @ApiOperation({
+    summary: 'Update an LLM provider',
+    description: 'A changed configuration marks the models of the provider as `needsTest`; those that are on go on working.',
+  })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiBareData(LlmProviderSchema, { description: 'Provider updated' })
   @ApiResponse({ status: 404, description: 'Provider not found' })
   @ApiResponse({ status: 400, description: 'Invalid configuration' })
-  @ApiResponse({ status: 409, description: '`PROVIDER_NAME_TAKEN`: another provider has this name (upper and lower case are the same)' })
+  @ApiResponse({
+    status: 409,
+    description:
+      '`PROVIDER_NAME_TAKEN`: another provider has this name (upper and lower case are the same); ' +
+      '`MODEL_IS_DEFAULT`: `enabled` or `isDefault` is false and the provider has the default model; ' +
+      '`MODEL_NOT_TESTED`: `isDefault` is true and the provider has no model that is on and passed its test',
+  })
   async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateLlmProviderDto,
@@ -129,8 +159,9 @@ export class LlmProvidersController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({ summary: 'Delete an LLM provider' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiResponse({ status: 204, description: 'Provider deleted' })
+  @ApiResponse({ status: 204, description: 'Provider deleted, with its models' })
   @ApiResponse({ status: 404, description: 'Provider not found' })
+  @ApiResponse({ status: 409, description: '`MODEL_IS_DEFAULT`: the provider has the default model' })
   async delete(
     @Param('id', ParseUUIDPipe) id: string,
     @CurrentUser('id') userId: string,

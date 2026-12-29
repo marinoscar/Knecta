@@ -1,4 +1,5 @@
 import { setAiBudgetGate } from '../ai-usage/ai-usage-context';
+import { ProviderNotAvailableException } from '../llm/provider-ref';
 import { capReached } from '../../test/helpers/budget-gate';
 import { mockDeep } from 'jest-mock-extended';
 import { PrismaClient } from '@prisma/client';
@@ -391,6 +392,16 @@ describe('McpToolsService', () => {
   });
 
   describe('ask_question', () => {
+    it.each([undefined, 'deep_research'])('mode %s: a default provider that cannot answer is provider_not_available, and creates no chat (#1390)', async (mode) => {
+      agent.resolveAnswerModel.mockRejectedValue(new ProviderNotAvailableException());
+      const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Q', ...(mode ? { mode } : {}) }, {});
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result)).toContain('provider_not_available');
+      expect(JSON.stringify(result)).toContain('Choose another one there');
+      expect(dataAgent.createChat).not.toHaveBeenCalled();
+      expect(agent.executeAgent).not.toHaveBeenCalled();
+    });
+
     const progressExtra = () => {
       const notifications: any[] = [];
       return {

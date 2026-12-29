@@ -44,6 +44,7 @@ import { DiscoveryService } from '../../discovery/discovery.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { hashSemanticModel } from '../../semantic-models/utils/semantic-model-hash';
 import { costOfAnswer, costOfCall, type PriceOverride } from '../../llm/pricing';
+import { statedPrices, withBenchmarkPrices } from '../../llm/registered-model-facts';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { SuiteRegistry } from '../suites/suite-registry';
@@ -267,7 +268,7 @@ export class GeneratedSemanticsService {
     }
     const cost = costOfCall(
       { provider: last.llmProvider, model: last.llmModel, promptTokens: last.promptTokens ?? 0, completionTokens: last.completionTokens ?? 0 },
-      prices,
+      await this.withStated(prices, last.llmProvider),
     );
     return { cached: false, needsGeneration: true, usd: cost.usd, known: cost.known, basis: 'last_generation', lastCost };
   }
@@ -535,7 +536,7 @@ export class GeneratedSemanticsService {
       else await job.stepEnded('score', 'done');
 
       // 4. Cost of the run, call by call
-      const prices = await this.prices();
+      const prices = await this.withStated(await this.prices(), settings.provider);
       const cost = costOfAnswer(
         usage.calls.map((c) => ({
           provider: settings.provider,
@@ -679,6 +680,11 @@ export class GeneratedSemanticsService {
       model: llm.model,
       agentConfig: (settings.agentConfigs as any)?.semanticModel ?? null,
     };
+  }
+
+  /** With the prices stated for the models of the provider (#1389), after the settings. */
+  private async withStated(prices: readonly PriceOverride[], provider: string): Promise<PriceOverride[]> {
+    return withBenchmarkPrices(prices, statedPrices(await this.agent.modelFacts(provider)));
   }
 
   private async prices(): Promise<PriceOverride[]> {

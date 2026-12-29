@@ -37,6 +37,7 @@ const GETS_A_MODEL =
 const FEATURES_OF: Record<string, Array<(typeof AI_FEATURES)[number]>> = {
   'benchmarks/control/control-arm.service.ts': ['benchmarks'],
   'data-agent/agent/agent.service.ts': ['data_agent', 'deep_research', 'benchmarks'],
+  'llm/llm-models.service.ts': ['provider_test'],
   'llm/llm-providers.controller.ts': ['provider_test'],
   'ontologies/business/domain-suggestion.service.ts': ['domain_suggestions'],
   'semantic-models/agent/agent.service.ts': ['semantic_model_generation', 'benchmarks'],
@@ -55,7 +56,7 @@ const ENTRY_POINTS: Record<string, string[]> = {
   semantic_model_suggestions: ['semantic-models/suggestions/suggestions.service.ts', 'semantic-models/suggestions/synonym-jobs.service.ts'],
   semantic_model_drafts: ['semantic-models/dataset-queries/dataset-query-draft.service.ts', 'semantic-models/drafts/drafts.service.ts'],
   domain_suggestions: ['ontologies/business/domain-suggestion.service.ts', 'semantic-models/domains/semantic-model-domains.service.ts'],
-  provider_test: ['llm/llm-providers.controller.ts'],
+  provider_test: ['llm/llm-models.service.ts', 'llm/llm-providers.controller.ts'],
   benchmarks: ['benchmarks/suites/suite-jobs.ts', 'benchmarks/trials/trial-executor.service.ts'],
 };
 

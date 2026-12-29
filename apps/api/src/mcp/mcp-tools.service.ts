@@ -4,6 +4,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import * as yaml from 'js-yaml';
 import { assertAiBudget, startAiUsage } from '../ai-usage/ai-usage-context';
+import { ProviderNotAvailableException } from '../llm/provider-ref';
 import { TokenBudgetExceededException } from '../ai-usage/token-budget.exception';
 import { PrismaService } from '../prisma/prisma.service';
 import { NeoOntologyService } from '../ontologies/neo-ontology.service';
@@ -287,6 +288,13 @@ class McpToolFailure extends Error {
 const budgetExceeded = ({ details }: TokenBudgetExceededException) =>
   new McpToolFailure('budget_exceeded', `Today's AI budget is used up. Try again after ${details.resetsAt}.`);
 
+/** The person's default provider is off or has no model that is on (#1390). */
+const providerNotAvailable = () =>
+  new McpToolFailure(
+    'provider_not_available',
+    'The default AI provider in your Knecta settings is switched off or has no model that is on. Choose another one there, or ask an administrator.',
+  );
+
 interface ParsedField {
   name?: unknown;
   description?: unknown;
@@ -531,7 +539,12 @@ export class McpToolsService {
         result = out.result;
         outcome = out.outcome ?? (result.isError ? 'error' : 'success');
       } catch (thrown) {
-        const error = thrown instanceof TokenBudgetExceededException ? budgetExceeded(thrown) : thrown;
+        const error =
+          thrown instanceof TokenBudgetExceededException
+            ? budgetExceeded(thrown)
+            : thrown instanceof ProviderNotAvailableException
+              ? providerNotAvailable()
+              : thrown;
         if (error instanceof McpToolFailure) {
           outcome = error.outcome;
           result = errorResult(error.code, error.detail);
