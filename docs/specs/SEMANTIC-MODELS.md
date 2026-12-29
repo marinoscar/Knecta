@@ -43,7 +43,7 @@ The Semantic Models feature enables users to automatically generate semantic mod
 
 ### Current Limitations
 
-- **Discovery drivers**: schema discovery is implemented for PostgreSQL, Snowflake, S3 and Azure Blob (`getDiscoveryDriver`, `apps/api/src/connections/drivers/index.ts`). Other connection types (MySQL, SQL Server, Databricks) answer 400 "Schema discovery not yet implemented" and are deferred
+- **Discovery drivers**: schema discovery is implemented for PostgreSQL, Snowflake, S3 and Azure Blob (`getDiscoveryDriver`, `apps/api/src/connections/drivers/index.ts`). Other connection types (MySQL, SQL Server, Databricks) answer 400 "Schema discovery not yet implemented" and are deferred. The Databricks driver is written and [switched off](DATABASE-CONNECTIONS.md#databricks-discovery-switched-off), not verified on a workspace
 
 ---
 
