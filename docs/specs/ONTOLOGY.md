@@ -715,7 +715,7 @@ An ontology can start from the business concepts (BF.1, #1228; design: [`BUSINES
 
 The web also starts one **from a file** (#1295; no new route or import code). The ontology is created first, then:
 
-- **Excel workbook:** the dialog uploads it to `POST /business/excel/check` (Merge) and opens `/ontologies/:id?excel=<jobId>`, where the page shows the check and its preview. A reload shows the same check.
+- **Excel workbook:** the dialog uploads it to `POST /business/excel/check` (Merge) and opens `/ontologies/:id?excel=<jobId>`, where the page shows the check and its preview. The address keeps `?excel=<jobId>` while the dialog shows that check, so a reload shows it again; it goes when the dialog closes, another check starts or the import starts.
 - **YAML or JSON:** the file is held in memory (`components/ontologies/pendingImport.ts`, given out once) and the page opens the import dialog, which runs its dry run in Merge by itself. A reload leaves the empty ontology.
 - **A failed upload** keeps the dialog open with the ontology already created: **Upload again** repeats the upload only, **Close** opens the empty ontology.
 

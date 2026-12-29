@@ -3233,7 +3233,7 @@ Both have the same routes and answers. A personal access token is accepted. Read
         "actor": { "id": "8d0c...", "displayName": "Javier Castillo" },
         "counts": { "metric": { "added": 0, "changed": 1, "removed": 0, "affected": 0 } },
         "labels": [{ "kind": "metric", "key": "net_revenue", "fields": ["expression"] }],
-        "elementCount": 1, "reason": null, "fileName": null, "restoredFromVersion": null, "semanticModel": null,
+        "elementCount": 1, "reason": null, "fileName": null, "restoredFromVersion": null, "semanticModel": null, "renamedDomains": null,
         "current": true, "pin": null, "marks": [], "untrackedBefore": false, "detailOmitted": false
       }
     ],
@@ -3243,7 +3243,7 @@ Both have the same routes and answers. A personal access token is accepted. Read
 }
 ```
 
-`actor` is `null` when no person did it. `semanticModel` is `{ id, name }` in a version `data_connected`, which connected that semantic model to the ontology and lists no elements; else `null`. The first read of a model or a layer without history stores its first version (`action: "baseline"`, no person, no elements). `historyStartsAt` is the time of the oldest version after which none is missing: older single versions stay when they are pinned, or needed to go back. `retentionDays` is the setting `changeHistory.retentionDays`; 0 keeps everything.
+`actor` is `null` when no person did it. `semanticModel` is `{ id, name }` in a version `data_connected`, which connected that semantic model to the ontology and lists no elements; else `null`. `renamedDomains` is `{ total, domains: [{ from, to }] }` in a version `imported` of a business layer whose Excel workbook renamed domains, those merged into another one included: at most 3 are listed and `total` counts all. Else it is `null`, also for versions stored before this field. The first read of a model or a layer without history stores its first version (`action: "baseline"`, no person, no elements). `historyStartsAt` is the time of the oldest version after which none is missing: older single versions stay when they are pinned, or needed to go back. `retentionDays` is the setting `changeHistory.retentionDays`; 0 keeps everything.
 
 **`GET H/:version`** gives the same fields, `previousVersion`, `restorableWhole` and a page of elements in `items` (`page`, `pageSize` 50, at most 200), changed ones first:
 
