@@ -55,6 +55,11 @@ export interface PoolLane {
   acquireTimeoutMs?: number;
   /** How its sessions are opened, such as their statement limit. */
   session?: SessionOptions;
+  /**
+   * Before every reuse, ask a session that can tell whether its login still
+   * exists (`WarehouseSession.loginExists`), and replace it when it does not.
+   */
+  checkLogin?: boolean;
 }
 
 /** Identifies the warehouse a session belongs to. */
@@ -116,7 +121,8 @@ function stableStringify(value: unknown): string {
  * that. A `lane` has sessions of its own, under its own limits, on the same
  * connection. Idle sessions are closed after `idleMs`. A session idle longer than
  * `validateAfterMs`, or whose last statement failed, is pinged before reuse
- * and replaced when dead. Updating or deleting a connection evicts its
+ * and replaced when dead; a lane may ask for a check of the login before each
+ * reuse. Updating or deleting a connection evicts its
  * sessions; module shutdown closes everything.
  *
  * Sessions come from the driver's `openSession`, which sets them up
@@ -297,9 +303,10 @@ export class WarehouseConnectionPool implements OnModuleDestroy {
           continue;
         }
         const mustPing = entry.suspect || now - entry.lastUsed >= this.options.validateAfterMs;
-        if (mustPing) {
+        const checkLogin = lane?.checkLogin === true && entry.session.loginExists !== undefined;
+        if (mustPing || checkLogin) {
           pool.inUse.add(entry.session); // hold the slot while pinging
-          const alive = await entry.session.isAlive().catch(() => false);
+          const alive = await (checkLogin ? entry.session.loginExists!() : entry.session.isAlive()).catch(() => false);
           pool.inUse.delete(entry.session);
           if (!alive || pool.closed) {
             void entry.session.close();

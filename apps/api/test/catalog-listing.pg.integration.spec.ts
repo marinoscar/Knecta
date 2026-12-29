@@ -455,3 +455,82 @@ describeIfDb('Table search (PostgreSQL integration, #1342)', () => {
     });
   });
 });
+
+/**
+ * #1342: listings reuse sessions, and a PostgreSQL session outlives its login.
+ * One left by a login that was dropped lists nothing and raises no error.
+ */
+describeIfDb('A login that changes between two listings (PostgreSQL integration, #1342)', () => {
+  jest.setTimeout(180_000);
+
+  const suffix = randomBytes(4).toString('hex');
+  const DB = `knecta_it1342_login_${suffix}`;
+  const LOGIN = `knecta_it1342_cambia_${suffix}`;
+  const PASSWORD = randomUUID();
+  const READ = `GRANT USAGE ON SCHEMA tienda TO ${LOGIN}; GRANT SELECT ON tienda.facturas TO ${LOGIN};`;
+  const CREATE = `CREATE ROLE ${LOGIN} LOGIN PASSWORD '${PASSWORD}'; ${READ}`;
+  const DROP = `DROP OWNED BY ${LOGIN}; DROP ROLE ${LOGIN};`;
+  let id: string;
+  let pool: WarehouseConnectionPool;
+  let discovery: DiscoveryService;
+
+  /** What each listing of the catalog says of the one table. */
+  const listings = async () => {
+    const names = (list: { data: { name: string }[] }) => list.data.map((e) => e.name);
+    return {
+      schemas: names(await discovery.listSchemas(id, DB)).filter((n) => n === 'tienda'),
+      tables: names(await discovery.listTables(id, DB, 'tienda')),
+      columns: names(await discovery.listColumns(id, DB, 'tienda', 'facturas')),
+      found: (await discovery.searchTables(id, { database: DB, q: 'factura', limit: 10 })).data.items.map((t) => t.name),
+      counted: (await discovery.countTables(id, DB)).data?.schemas,
+    };
+  };
+  const ALL = { schemas: ['tienda'], tables: ['facturas'], columns: ['id'], found: ['facturas'], counted: [{ schema: 'tienda', tables: 1 }] };
+
+  beforeEach(async () => {
+    jest.spyOn(Logger.prototype, 'log').mockImplementation();
+    await sql(`CREATE DATABASE ${DB}`);
+    await sql(`CREATE SCHEMA tienda; CREATE TABLE tienda.facturas (id int); ${CREATE}`, DB);
+    const over = catalogOver(DB, LOGIN, PASSWORD);
+    ({ discovery } = over);
+    id = over.connection.id;
+    pool = new WarehouseConnectionPool();
+    Object.assign(discovery, { warehousePool: pool });
+  });
+
+  afterEach(async () => {
+    await pool.onModuleDestroy();
+    await sql(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`);
+    await sql(`DROP ROLE IF EXISTS ${LOGIN}`);
+    jest.restoreAllMocks();
+  });
+
+  it('lists everything again when the login was dropped and created again, on every session it left', async () => {
+    // Three at a time, so that more than one session stays open
+    await Promise.all([listings(), listings(), listings()]);
+    expect(pool.stats(id).idle).toBeGreaterThan(1);
+    await sql(`${DROP} ${CREATE}`, DB);
+
+    expect(await listings()).toEqual(ALL);
+    expect(pool.stats(id).idle).toBe(1);
+  });
+
+  it('fails, and never lists nothing, when the login was dropped', async () => {
+    expect(await listings()).toEqual(ALL);
+    await sql(DROP, DB);
+
+    await expect(discovery.listSchemas(id, DB)).rejects.toMatchObject({ code: '28P01' });
+  });
+
+  it('follows changed privileges at once, on the same session', async () => {
+    expect(await listings()).toEqual(ALL);
+    const opened = jest.spyOn(PostgreSQLDriver.prototype, 'openSession');
+
+    await sql(`REVOKE USAGE ON SCHEMA tienda FROM ${LOGIN}`, DB);
+    expect(await listings()).toMatchObject({ schemas: [], found: [], counted: [] });
+    await sql(READ, DB);
+
+    expect(await listings()).toEqual(ALL);
+    expect(opened).not.toHaveBeenCalled();
+  });
+});

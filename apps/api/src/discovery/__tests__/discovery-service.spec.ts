@@ -683,7 +683,7 @@ describe('DiscoveryService', () => {
 
   describe('the catalog lane (#1342)', () => {
     let opened: Array<{ databaseName?: string | null }>;
-    let sessions: Array<{ alive: boolean; closed: boolean }>;
+    let sessions: Array<{ alive: boolean; login: boolean; closed: boolean }>;
     let pool: WarehouseConnectionPool;
     let catalog: DiscoveryService;
     let lanes: jest.SpyInstance;
@@ -696,13 +696,14 @@ describe('DiscoveryService', () => {
       Object.assign(mockDriver, {
         catalogReach: 'database',
         openSession: jest.fn(async (params: { databaseName?: string | null }) => {
-          const session = { alive: true, closed: false };
+          const session = { alive: true, login: true, closed: false };
           opened.push(params);
           sessions.push(session);
           return {
             query: jest.fn(),
             validate: jest.fn(),
             isAlive: async () => session.alive,
+            loginExists: async () => session.alive && session.login,
             close: async () => void (session.closed = true),
           };
         }),
@@ -750,6 +751,17 @@ describe('DiscoveryService', () => {
 
       expect(sessions).toHaveLength(2);
       expect(sessions[0].closed).toBe(true);
+    });
+
+    it('never lists on a session whose login no longer exists', async () => {
+      await catalog.listSchemas('conn-1', 'sales');
+      sessions[0].login = false;
+
+      await catalog.listSchemas('conn-1', 'sales');
+
+      // One listing each: the check comes before it, on the old session
+      expect(mockDriver.listSchemas).toHaveBeenCalledTimes(2);
+      expect(sessions.map((s) => s.closed)).toEqual([true, false]);
     });
 
     it('gives up when the new session loses its connection too', async () => {

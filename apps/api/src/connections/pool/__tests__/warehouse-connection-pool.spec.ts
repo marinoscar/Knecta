@@ -278,6 +278,55 @@ describe('lanes (#756)', () => {
   });
 });
 
+describe('a lane that checks the login', () => {
+  const checking = target({ lane: { name: 'catalog', maxSessions: 4, checkLogin: true } });
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  let pool: TestPool;
+
+  /** Leaves `n` idle sessions behind, each of which can tell whether its login exists. */
+  async function idle(n: number, of: PoolTarget) {
+    const free: Array<() => void> = [];
+    const held = Array.from({ length: n }, () => pool.withSession(of, () => new Promise<void>((resolve) => free.push(resolve))));
+    await settle();
+    free.forEach((f) => f());
+    await Promise.all(held);
+    return pool.sessions.map((s) => Object.assign(s, { loginExists: jest.fn(async () => true) }));
+  }
+
+  beforeEach(() => {
+    pool = new TestPool();
+  });
+  afterEach(() => pool.onModuleDestroy());
+
+  it('asks before every reuse, however short the session was idle, and keeps it', async () => {
+    const [session] = await idle(1, checking);
+    await pool.withSession(checking, async () => undefined);
+    await pool.withSession(checking, async () => undefined);
+    expect(session.loginExists).toHaveBeenCalledTimes(2);
+    expect(session.pings).toBe(0);
+    expect(pool.sessions).toHaveLength(1);
+  });
+
+  it('replaces every session of a login that is gone, before any of them is used', async () => {
+    const stale = await idle(3, checking);
+    stale.forEach((s) => s.loginExists.mockResolvedValue(false));
+    const run = await pool.withSession(checking, (s) => s.query('SELECT 1', 1));
+    expect(run.reused).toBe(false);
+    expect(stale.map((s) => [s.closed, s.queries])).toEqual(Array(3).fill([true, []]));
+    expect(pool.sessions).toHaveLength(4);
+  });
+
+  it('does not ask for agent SQL, nor a session that cannot tell', async () => {
+    const [agent] = await idle(1, target());
+    await pool.withSession(target(), async () => undefined);
+    expect(agent.loginExists).not.toHaveBeenCalled();
+
+    await pool.withSession(checking, async () => undefined);
+    await expect(pool.withSession(checking, async () => undefined)).resolves.toMatchObject({ reused: true });
+    expect(pool.sessions[1].pings).toBe(0);
+  });
+});
+
 describe('resolveWarehousePoolOptions', () => {
   it('defaults to 4 sessions per key and 5 minutes idle', () => {
     expect(resolveWarehousePoolOptions({})).toEqual(DEFAULT_WAREHOUSE_POOL_OPTIONS);
