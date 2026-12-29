@@ -115,6 +115,36 @@ export function saveGenerationContext(modelId: string, context: string | Context
   return api.put<GenerationContext>(`/semantic-models/${modelId}/context`, body, { headers: { 'If-Match': `"${modelVersion}"` } });
 }
 
+export type ContextChangeKind = 'note_added' | 'note_changed' | 'note_removed' | 'file_added' | 'file_removed' | 'file_replaced';
+
+/** One difference between the stored context and the one a person is about to save. */
+export interface ContextChange {
+  kind: ContextChangeKind;
+  /** The stored part; null for an added one. */
+  partId: string | null;
+  /** The name of the file or note, or empty. */
+  title: string;
+  /** Every step reads it, so it is about the whole model; the lists then hold all of it. */
+  everything: boolean;
+  datasets: string[];
+  metrics: string[];
+}
+
+/** `POST /semantic-models/:id/context/impact` (#1341). */
+export interface ContextImpact {
+  changes: ContextChange[];
+  everything: boolean;
+  datasets: string[];
+  metrics: string[];
+  /** The stored context says the same. */
+  unchanged: boolean;
+}
+
+/** What saving these parts would affect. Writes nothing, calls no model. */
+export function getContextImpact(modelId: string, parts: ContextPartWrite[]): Promise<ContextImpact> {
+  return api.post<ContextImpact>(`/semantic-models/${modelId}/context/impact`, { parts });
+}
+
 /** True when saving the context as one text loses nothing: no part, or one untitled text part. */
 export function isPlainContext(ctx: Pick<GenerationContext, 'parts'>): boolean {
   // An answer without `parts` holds one text
@@ -238,6 +268,7 @@ export function suggestionErrorMessage(err: unknown): string {
 /** Words for a failed context write. */
 export function contextErrorMessage(err: unknown): string {
   if (isStaleVersion(err)) return STALE_VERSION_MESSAGE;
+  if (err instanceof ApiError && err.code === 'CONTEXT_FILE_READING') return 'A file is still being read, so nothing was saved. Try again when it is read.';
   return contextSizeMessage(err) ?? (err instanceof Error ? err.message : 'The context could not be saved');
 }
 
