@@ -1315,7 +1315,7 @@ When a new thing can start in two ways, the dialog asks first, with two radio ca
 
 `PageContainer wide` (or none for a canvas such as the ontology graph) → `PageHeader` with `back` (to the list), title, description as `subtitle`, `StatusChip` (and meta chips) as `children`, `primary` = the main verb (e.g. "Run import"), `actions` = Export and **Delete** (`color: 'error'`, permission-gated via `hidden`, confirmed, then navigate to the list). Loading: `CardSkeleton`. Not found: `ErrorBanner` with Retry. Tabs: `variant="scrollable" allowScrollButtonsMobile`. The semantic model page addresses its tabs by URL (`/semantic-models/:id/:tab`) and shows a review progress card above them; the Metrics tab opens a detail panel (side panel on desktop, full screen on a phone). See `docs/specs/SEMANTIC-MODELS.md`, "SemanticModelDetailPage". A model over several connections names them in a header line, offers a **Connection** filter on Datasets and an **Across connections** filter on Relationships, and marks a link between two connections with a chip of words and an icon, never colour alone.
 
-**Instructions for AI** (semantic model, Overview tab, #1223; `components/semantic-models/overview/AiInstructionsCard.tsx`). The first card of the tab: the model's own instructions and examples, which the Data Agent reads. It is not **Context**, and the form says so.
+**Instructions for AI** (semantic model, Overview tab, #1223; `components/semantic-models/overview/AiInstructionsCard.tsx`). The second card of the tab, below **Context**: the model's own instructions and examples, which the Data Agent reads. It is not **Context**, and the form says so.
 
 - **Reading:** instructions, then examples as a list; with nothing written, a sentence says what to write. **Edit** only with `semantic_models:write`.
 - **Editing:** in the card, two labelled text areas (characters and estimated tokens under the instructions; examples one per line), then **Save** and **Cancel**. Save is off until something changed; Cancel asks before discarding a change.
@@ -1323,6 +1323,15 @@ When a new thing can start in two ways, the dialog asks first, with two radio ca
 - **After a save:** "Saved as version N", and per out-of-date ontology the same notice as after a history restore, with **Rebuild ontology** (`components/ontologies/build/OutOfDateOntologyNotice.tsx`). When the API could not tell, a warning says so.
 
 **Context button** (semantic models). Text that the AI reads for an action is opened by a small outlined pill labelled **Context** (32 px high, 44 px on a phone) placed next to that action: the page header, a suggestion panel, a confirm dialog. A copper dot, also said in the accessible name, means the text was changed for this request only. Its dialog reads first and edits on **Edit**, and asks whether an edit is for this request or saved for everyone. Reuse `ContextButton`; do not build another. See `docs/guides/SEMANTIC-MODEL-REVIEW.md`.
+
+**Context card** (semantic model, Overview tab, first card, #1341; mocks `semantic-model-context-and-evidence/07-model-with-context.png` and `08-model-without-context.png`; `components/semantic-models/context/ContextCard.tsx`). A card headed **Context**, with a copper outline and a light petrol tint from the theme, and **Edit context** as its button.
+
+- **With context:** one sentence on what it is and whether a run read it; **Your notes** in a framed monospace box (12 lines, then **Show all notes**); **Your files** as the editor's file rows, read only (six, then **Show all**); who edited last, the date and a link to History.
+- **Empty:** a dashed, transparent card: "No context yet", **Add files** and **Add context**.
+- **After a save:** new lines of the notes are in copper (marked up as inserted text). While new versions from an update wait, an info `Alert` says how many and a button opens them: one goes straight to the compare view, several to a list first.
+- **Phone:** buttons are full width and at least 44 px high.
+
+**Impact step** (the context dialog's step between the editor and the save, #1341; mock `10-what-the-change-affects.png`; `ContextImpactStep.tsx`). Title **Save context**. A heading says what the change affects and takes the focus; a card lists each change (kind, file name, the datasets and metrics by name, five changes and twelve names before "more"); then three radio cards, **Update only what it affects** (default), **Save only**, **Rebuild the whole model**, offering only those that can be done; a line on what is kept and that an update uses tokens; **Back**, and **Save** or **Save and update**. Use this shape when a save can rebuild other things: say what is affected before anything is written.
 
 **Context read by a run** (#1339; mock `semantic-model-context-and-evidence/13-run-report.png`; `components/semantic-models/runs/EvidenceReport.tsx`). The run report has one card **What the agent read** (tables, notes, files, parts of files, then a sentence saying whether every step read all of it) followed in the same card by the views and SQL files, and one card **What it could not use** (one sentence each: files not read with the reason, in the warning colour; parts that did not fit, per step; parts about tables that are not in the run; and, when Knecta could not list the other tables, that every step may have read parts about them, with the reason). Counts only; a file that cannot be named is "A file". The run's first step is **Read your context**. The size meter of a context says what will happen: every step reads all of it, or, for a large one, each step reads the notes, the general parts and the parts about its tables; a typed text too large for one call of a known window is an `ErrorBanner`, and the wizard cannot go past the step Context or start; with an unknown window a long typed text only shows a warning `Alert`. Administration > Semantic models shows the two shares as percentages.
 
@@ -2942,6 +2951,15 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-suggest-synonyms` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | desktop, phone | light, dark |
 | `semantic-model-suggest-description` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | desktop, phone | light, dark |
 | `semantic-model-context` | `/semantic-models/m-1` | desktop, phone | light, dark |
+| `semantic-model-context-card` | `/semantic-models/m-1` (the Context card) | desktop, phone | light, dark |
+| `semantic-model-context-card-empty` | `/semantic-models/m-1` (no context) | desktop, phone | light, dark |
+| `semantic-model-context-card-many` | `/semantic-models/m-1` (long notes and 50 files) | desktop, phone | dark |
+| `semantic-model-context-card-edit` | `/semantic-models/m-1` (editing from the card) | desktop, phone | light, dark |
+| `semantic-model-context-impact` | `/semantic-models/m-1` (what the change affects) | desktop, phone | light, dark |
+| `semantic-model-context-impact-everything` | `/semantic-models/m-1` (a changed note: the whole model) | desktop, phone | dark |
+| `semantic-model-context-updated` | `/semantic-models/m-1` (after the update, new versions wait) | desktop, phone | light, dark |
+| `semantic-model-context-not-started` | `/semantic-models/m-1` (saved, the update did not start) | desktop, phone | dark |
+| `semantic-model-history-context` | `/semantic-models/m-1/history` (a changed context and its update) | desktop, phone | light, dark |
 | `semantic-model-context-editor` | `/semantic-models/m-1` | desktop, phone | light, dark |
 | `semantic-model-context-editor-selected` | `/semantic-models/m-1` (a model that reads less: the context is read in parts) | desktop, phone | light, dark |
 | `semantic-model-context-edit` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | desktop, phone | light, dark |
