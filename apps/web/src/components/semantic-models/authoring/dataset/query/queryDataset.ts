@@ -122,11 +122,15 @@ export function datasetFromQuery(sql: string, columns: QueryColumn[], carry: Fra
   const names = new Set(fields.map(nameOf));
   const key = carry && Array.isArray(carry.primary_key) ? carry.primary_key.filter((k): k is string => typeof k === 'string') : [];
   const dataset: Fragment = { name: '', ...texts, source: sql, primary_key: [], fields };
+  // The list of what was carried is not written to
+  if (Array.isArray(dataset.custom_extensions)) dataset.custom_extensions = [...dataset.custom_extensions];
   if (keys.length > 0) {
-    // The list of what was carried is not written to
-    if (Array.isArray(dataset.custom_extensions)) dataset.custom_extensions = [...dataset.custom_extensions];
     setKnectaValue(dataset, 'source_kind', 'query');
     setKnectaValue(dataset, 'source_keys', keys);
+  } else if (knectaValue(dataset, 'source_keys') !== undefined) {
+    // #1324: the query read a source of the model before, and now a connection that has no key yet
+    setKnectaValue(dataset, 'source_kind', undefined);
+    setKnectaValue(dataset, 'source_keys', undefined);
   }
   return withPrimaryKey(dataset, key.length > 0 && key.every((k) => names.has(k)) ? key : []);
 }

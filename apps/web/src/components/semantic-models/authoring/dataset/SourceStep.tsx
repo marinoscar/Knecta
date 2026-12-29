@@ -2,6 +2,10 @@
  * "Add dataset", the connection (#647): one the model already uses, or, for
  * who may read connections, another one with its database. Another connection
  * becomes one of the model's when the dataset is saved, not before.
+ *
+ * #1324: the same step asks which connection a query reads (`forQuery`). A
+ * query names its database itself, so a source of a whole connection is
+ * chosen without one, and its connection is not offered as another one.
  */
 import { useEffect, useState } from 'react';
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, IconButton, Link, MenuItem, Radio, RadioGroup, Skeleton, TextField, Typography } from '@mui/material';
@@ -20,6 +24,8 @@ export interface SourceStepProps {
   canReadConnections: boolean;
   /** What was chosen before, when the person comes back. */
   chosen: ModelSource | null;
+  /** The dataset is made from a query. */
+  forQuery?: boolean;
   onContinue: (source: ModelSource) => void;
   onBack: () => void;
   onClose: () => void;
@@ -32,8 +38,11 @@ const own = (key: string) => `own:${key}`;
 interface Place {
   connectionId: string;
   connectionName: string;
+  dbType?: string;
   database: string;
 }
+
+const NOWHERE: Place = { connectionId: '', connectionName: '', database: '' };
 
 export function SourceStep(props: SourceStepProps) {
   // The connections and databases are read only for who may read them
@@ -44,7 +53,7 @@ function WithCatalog(props: SourceStepProps) {
   return <SourceDialog {...props} tree={useCatalogTree()} />;
 }
 
-function SourceDialog({ sources, chosen, onContinue, onBack, onClose, tree }: SourceStepProps & { tree: CatalogTree | null }) {
+function SourceDialog({ sources, chosen, forQuery = false, onContinue, onBack, onClose, tree }: SourceStepProps & { tree: CatalogTree | null }) {
   const { isPhone } = useBreakpoint();
   const before = chosen?.choice;
   const [value, setValue] = useState(() => {
@@ -53,26 +62,28 @@ function SourceDialog({ sources, chosen, onContinue, onBack, onClose, tree }: So
     return before || sources.length === 0 ? OTHER : own(sources[0].key);
   });
   const [other, setOther] = useState<Place>(() =>
-    chosen && before && 'connectionId' in before ? { connectionId: before.connectionId, connectionName: chosen.connectionName, database: before.database } : { connectionId: '', connectionName: '', database: '' },
+    chosen && before && 'connectionId' in before ? { connectionId: before.connectionId, connectionName: chosen.connectionName, dbType: chosen.dbType, database: before.database } : NOWHERE,
   );
   const picked = sources.find((s) => own(s.key) === value);
+  /** The source covers every database of its connection, and a table is in one of them. */
+  const asksDatabase = (source: SemanticModelSource) => !source.databaseName && !forQuery;
 
   let ready: ModelSource | null = null;
   if (picked) {
     // A source of a whole connection: which of its databases is part of the choice
-    if (picked.databaseName || !tree) ready = modelSourceOfEntry({ sourceKey: picked.key }, sources);
+    if (!asksDatabase(picked) || !tree) ready = modelSourceOfEntry({ sourceKey: picked.key }, sources);
     else if (other.connectionId === picked.connectionId && other.database) ready = placeOf(other);
   } else if (other.connectionId && other.database) ready = placeOf(other);
 
   const choose = (next: string) => {
     setValue(next);
     const source = sources.find((s) => own(s.key) === next);
-    setOther(source && !source.databaseName ? { connectionId: source.connectionId, connectionName: source.connectionName, database: '' } : { connectionId: '', connectionName: '', database: '' });
+    setOther(source && asksDatabase(source) ? { connectionId: source.connectionId, connectionName: source.connectionName, dbType: source.dbType, database: '' } : NOWHERE);
   };
   // The first source may be one of a whole connection: its databases are asked for at once
   useEffect(() => {
-    if (picked && !picked.databaseName && other.connectionId !== picked.connectionId) setOther({ connectionId: picked.connectionId, connectionName: picked.connectionName, database: '' });
-  }, [picked, other.connectionId]);
+    if (picked && !picked.databaseName && !forQuery && other.connectionId !== picked.connectionId) setOther({ connectionId: picked.connectionId, connectionName: picked.connectionName, dbType: picked.dbType, database: '' });
+  }, [picked, forQuery, other.connectionId]);
 
   const databases = tree && other.connectionId ? <DatabaseField key={other.connectionId} tree={tree} connectionId={other.connectionId} value={other.database} onChange={(database) => setOther((o) => ({ ...o, database }))} /> : null;
 
@@ -85,7 +96,7 @@ function SourceDialog({ sources, chosen, onContinue, onBack, onClose, tree }: So
             Back
           </Link>
           <Typography id="source-step-title" component="h2" variant="h6">
-            Which connection is the table on?
+            {forQuery ? 'Which connection does the query read?' : 'Which connection is the table on?'}
           </Typography>
         </Box>
         <IconButton aria-label="Close" onClick={onClose} sx={{ width: 44, height: 44 }}>
@@ -96,14 +107,20 @@ function SourceDialog({ sources, chosen, onContinue, onBack, onClose, tree }: So
         <RadioGroup aria-label="Connection" value={value} onChange={(e) => choose(e.target.value)} sx={{ gap: 1.5, flexWrap: 'nowrap' }}>
           {sources.map((s) => (
             <Option key={s.key} value={own(s.key)} on={value === own(s.key)} title={s.connectionName} text={`${dbTypeLabel(s.dbType)} · ${s.databaseName ? `database ${s.databaseName}` : 'all databases'}`}>
-              {!s.databaseName && value === own(s.key) && databases}
+              {asksDatabase(s) && value === own(s.key) && databases}
             </Option>
           ))}
           {tree && (
             <Option value={OTHER} on={value === OTHER} title="Another connection" text={severalSources(sources) ? 'One this model does not use yet.' : 'One this model does not use yet. The model then reads several connections.'}>
               {value === OTHER && (
                 <>
-                  <ConnectionField tree={tree} value={other.connectionId} onChange={(c) => setOther({ connectionId: c.id, connectionName: c.name, database: '' })} />
+                  <ConnectionField
+                    tree={tree}
+                    value={other.connectionId}
+                    // The model reads every database of these already: such a query is one of its source
+                    without={forQuery ? sources.filter((s) => !s.databaseName).map((s) => s.connectionId) : []}
+                    onChange={(c) => setOther({ connectionId: c.id, connectionName: c.name, dbType: c.dbType, database: '' })}
+                  />
                   {databases}
                 </>
               )}
@@ -114,6 +131,11 @@ function SourceDialog({ sources, chosen, onContinue, onBack, onClose, tree }: So
           <Alert severity="info" sx={{ mt: 2 }}>
             The connection joins the model when you save the dataset.
           </Alert>
+        )}
+        {forQuery && picked && severalSources(sources) && (
+          <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
+            To read more than one connection of this model, add the others in the next step.
+          </Typography>
         )}
       </DialogContent>
       <DialogActions sx={{ px: { xs: 2, sm: 3 }, py: 1.5, '& .MuiButton-root': { minHeight: 44 } }}>
@@ -126,7 +148,7 @@ function SourceDialog({ sources, chosen, onContinue, onBack, onClose, tree }: So
   );
 }
 
-const placeOf = ({ connectionId, connectionName, database }: Place): ModelSource => ({ connectionId, connectionName, databaseName: database, choice: { connectionId, database } });
+const placeOf = ({ connectionId, connectionName, dbType, database }: Place): ModelSource => ({ connectionId, connectionName, databaseName: database, ...(dbType ? { dbType } : {}), choice: { connectionId, database } });
 
 function Option({ value, on, title, text, children }: { value: string; on: boolean; title: string; text: string; children?: React.ReactNode }) {
   return (
@@ -147,11 +169,11 @@ function Option({ value, on, title, text, children }: { value: string; on: boole
   );
 }
 
-function ConnectionField({ tree, value, onChange }: { tree: CatalogTree; value: string; onChange: (connection: CatalogTree['connections'][number]) => void }) {
+function ConnectionField({ tree, value, without, onChange }: { tree: CatalogTree; value: string; without: string[]; onChange: (connection: CatalogTree['connections'][number]) => void }) {
   if (tree.status === 'error') return <ErrorBanner error={tree.error ?? 'The connections could not be read'} onRetry={() => void tree.reload()} />;
   if (tree.status === 'loading') return <Skeleton variant="rounded" height={56} aria-label="Reading the connections" />;
-  const usable = tree.connections.filter((c) => c.capabilities.discovery);
-  if (usable.length === 0) return <Typography variant="body2">There is no connection whose tables Knecta can list.</Typography>;
+  const usable = tree.connections.filter((c) => c.capabilities.discovery && !without.includes(c.id));
+  if (usable.length === 0) return <Typography variant="body2">There is no {without.length > 0 ? 'other ' : ''}connection whose tables Knecta can list.</Typography>;
   return (
     <TextField
       select

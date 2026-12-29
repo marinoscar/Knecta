@@ -157,7 +157,7 @@ const INCONCLUSIVE: Record<string, string> = {
   permission_denied: 'The login of the connection may not read this.',
   not_supported: 'This kind of connection cannot do this check.',
   columns_unknown: 'The database did not say which columns the result has.',
-  database_unknown: 'The query names a database that is not the one of this model.',
+  database_unknown: 'The query names a database that is not the one it may read.',
 };
 
 /** The table of the `input_too_large` problem of a result, when it names one. */
