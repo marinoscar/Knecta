@@ -6,6 +6,7 @@
 import * as yaml from 'js-yaml';
 import { GroundingService } from '../../../ontologies/grounding/grounding.service';
 import { JoinPathResolverService } from '../../../ontologies/join-paths/join-path-resolver.service';
+import { unchangedGraphs } from '../../../ontologies/join-paths/fake-graph-versions.fixture';
 import type { OntologyTopology } from '../../../ontologies/join-paths/join-path-resolver';
 import type { GroundingCatalogDataset } from '../../../ontologies/neo-ontology.service';
 import type { BusinessTermsCatalog } from '../../../ontologies/grounding/business-terms';
@@ -147,7 +148,7 @@ describe('research Locate (DA4.10)', () => {
     const neoVector: any = { searchScoped: jest.fn().mockResolvedValue([]) };
     generateEmbedding = jest.fn().mockResolvedValue([0.1, 0.2]);
     const embedding: any = { getProvider: () => ({ generateEmbedding }) };
-    const resolver = new JoinPathResolverService({} as any);
+    const resolver = new JoinPathResolverService({} as any, unchangedGraphs);
     jest.spyOn(resolver, 'getTopology').mockResolvedValue(TOPOLOGY);
     const settings: any = { getSettings: jest.fn().mockResolvedValue({ dataAgent: {} }) };
     reader = {
