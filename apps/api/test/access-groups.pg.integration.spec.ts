@@ -246,8 +246,8 @@ describeAccessPg('Groups API on PostgreSQL (#1376)', () => {
       await person('o1@example.com', { displayName: 'Anna Lima' });
       await person('lima.z@example.com', { displayName: 'Zoe' });
       await person('o3@example.com', { displayName: 'limacha' });
-      await create('Lima office');
-      expect(await names('lima')).toEqual(['Lima office', 'limacha', 'Anna Lima', 'Zoe']);
+      await create('Limaria');
+      expect(await names('lima')).toEqual(['limacha', 'Limaria', 'Anna Lima', 'Zoe']);
     });
 
     it('takes %, _ and \\ as themselves', async () => {
