@@ -672,7 +672,7 @@ SCE.2. No model key is available for a paid run, so quality is measured with che
 | Catalog search | A generated catalog of 200 databases × 50 schemas × 20 tables (PostgreSQL schemas stand in) |
 | PDF reading | The limits of 3.2 |
 
-The script `scripts/semantic-context-scale-check.mjs` is to check these targets (proposed). No time target is judged yet:
+The script `scripts/semantic-context-scale-check.mjs` checks the search target (SCE.8). The PDF target is not judged by it:
 
 | Target | Value |
 |---|---|
@@ -683,9 +683,9 @@ The script `scripts/semantic-context-scale-check.mjs` is to check these targets 
 
 - **Hard test schema:** `apps/api/test/fixtures/semantic-hard/`: `schema.sql`, `data.sql`, `gold.json` (true keys, relationships with role names, five metrics) and the loader `load.ts`. 15 tables, 14 gold relationships. A check holds `gold.json` against the data.
 - **Component checks:** `apps/api/test/semantic-context-checks/`: relationship candidates and proofs, and the rows a profile read. They call no chat model. Their figures are pinned in `baseline.ts`. How to run and add one: [`TESTING.md`](../TESTING.md#semantic-context-checks-epic-1334).
-- **Scale script:** `scripts/semantic-context-scale-check.mjs` builds a generated catalog and times today's catalog search. Its only check: a search given time finds every match.
+- **Scale script:** `scripts/semantic-context-scale-check.mjs` builds a generated catalog and times the catalog search. It checks that the first page counts every match, in under 3 s.
 
-The checks for section matching (SCE.4), context selection (SCE.5), catalog search (SCE.8) and SQL claims (SCE.12) come with those issues, as do PDF reading (SCE.3) and the targets above.
+The check of the catalog search (SCE.8) is the scale script. The checks for section matching (SCE.4), context selection (SCE.5) and SQL claims (SCE.12) come with those issues, as do PDF reading (SCE.3) and its target.
 
 ### Before
 
@@ -723,6 +723,19 @@ What generation and catalog search did on 2026-12-29, at commit `2f1d773`.
 | One schema | 0.04 s | 2 | 2 | - |
 
 The second complete search is still slow because the listing cache keeps 6,666 listings and the catalog has 10,000 schemas.
+
+### Catalog search after SCE.8
+
+The same catalog and machine, on 2026-12-29, with the search run by PostgreSQL:
+
+| Search | Time | Found | Of | Not read |
+|---|---|---|---|---|
+| First page, empty cache | 0.20 s | 20,000 | 20,000 | - |
+| The same page again | under 0.01 s | 20,000 | 20,000 | - |
+| Page 100 | 0.68 s | 20,000 | 20,000 | - |
+| One schema, empty cache | 0.10 s | 2 | 2 | - |
+
+The target of 3 s for the first page is met. Nothing is listed schema by schema, so the cache kept 4 answers.
 
 ## 10. Settings
 

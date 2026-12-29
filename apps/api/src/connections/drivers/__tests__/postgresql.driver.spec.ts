@@ -19,7 +19,7 @@ const MockClient = jest.fn().mockImplementation(() => ({
 jest.mock('pg', () => ({ Client: jest.fn((...args: unknown[]) => (MockClient as any)(...args)) }));
 
 // Import after the mock is registered
-import { PostgreSQLDriver, PG_STATEMENT_TIMEOUT_MS } from '../postgresql.driver';
+import { PostgreSQLDriver, PG_STATEMENT_TIMEOUT_MS, buildSearchTablesQuery } from '../postgresql.driver';
 
 const params: ConnectionParams = {
   host: 'localhost',
@@ -301,5 +301,56 @@ describe('PostgreSQLDriver when the login fails', () => {
     mockEnd.mockImplementation(end);
 
     await expect(new PostgreSQLDriver().listDatabases(params)).rejects.toBe(refused);
+  });
+});
+
+describe('PostgreSQL table search (#1342)', () => {
+  const found = (name: string, total: number) => ({ name, schema: 'public', type: 'TABLE', estimate: null, columnCount: 1, comment: null, total });
+
+  it.each([
+    ['50%_off', '%50\\%\\_off%'],
+    ['a\\b', '%a\\\\b%'],
+    ["x' OR '1'='1", "%x' OR '1'='1%"],
+  ])('binds %j as text, never as part of the statement', (q, pattern) => {
+    const query = buildSearchTablesQuery({ q, limit: 10 });
+
+    expect(query.values[1]).toBe(pattern);
+    expect(query.text).not.toContain(q);
+  });
+
+  it('binds the types, schema, cursor and one row more than the limit', () => {
+    const query = buildSearchTablesQuery({ schema: 'public', types: ['VIEW'], limit: 10, after: JSON.stringify(['orders', 'public']) });
+
+    expect(query.values).toEqual([['v'], null, 'public', 'orders', 'public', 11]);
+  });
+
+  describe('searchTables', () => {
+    beforeEach(() => {
+      jest.clearAllMocks();
+      mockConnect.mockResolvedValue(undefined);
+      mockEnd.mockResolvedValue(undefined);
+    });
+
+    const search = async (rows: object[], input: Parameters<PostgreSQLDriver['searchTables']>[1]) => {
+      mockQuery.mockResolvedValue({ rows });
+      return new PostgreSQLDriver().searchTables(params, { database: 'db', ...input });
+    };
+
+    it('reads a page and the number of matches in one statement, with a cursor while there are more', async () => {
+      const result = await search([found('a', 7), found('b', 7), found('c', 7)], { limit: 2 });
+
+      expect(mockQuery.mock.calls.filter(([q]) => typeof q !== 'string')).toHaveLength(1);
+      expect(result.items.map((t) => t.name)).toEqual(['a', 'b']);
+      expect(result).toMatchObject({ next: JSON.stringify(['b', 'public']), total: 7 });
+    });
+
+    it('has no cursor on the last page', async () => {
+      await expect(search([found('a', 1)], { limit: 2 })).resolves.toMatchObject({ next: null, total: 1 });
+    });
+
+    it('knows that nothing matches from an empty first page, but not from an empty later one', async () => {
+      await expect(search([], { limit: 2 })).resolves.toEqual({ items: [], next: null, total: 0 });
+      await expect(search([], { limit: 2, after: JSON.stringify(['z', 'public']) })).resolves.toEqual({ items: [], next: null });
+    });
   });
 });

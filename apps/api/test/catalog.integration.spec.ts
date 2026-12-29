@@ -27,7 +27,13 @@ describe('Catalog (Integration)', () => {
   let connections: any[];
   let token: string;
 
-  const spies: Record<'databases' | 'schemas' | 'tables' | 'columns', jest.SpyInstance> = {} as any;
+  const spies: Record<'databases' | 'schemas' | 'tables' | 'columns' | 'search' | 'counts', jest.SpyInstance> = {} as any;
+
+  /** The tables of the one schema, as the listing and the search of the engine both know them. */
+  const TABLES = [
+    { name: 'order_view', schema: 'public', database: 'db', type: 'VIEW' as const },
+    { name: 'orders', schema: 'public', database: 'db', type: 'TABLE' as const, rowCountEstimate: 3, columnCount: 2, comment: 'Orders' },
+  ];
 
   const connection = (options: Record<string, unknown> = {}) => {
     const c = createMockConnection({ id: randomUUID(), name: 'Warehouse', databaseName: 'db', ...options } as any);
@@ -69,12 +75,15 @@ describe('Catalog (Integration)', () => {
 
     spies.databases = jest.spyOn(discovery, 'listDatabases').mockResolvedValue({ data: [{ name: 'db' }, { name: 'other' }] } as any);
     spies.schemas = jest.spyOn(discovery, 'listSchemas').mockResolvedValue({ data: [{ name: 'public', database: 'db' }] } as any);
-    spies.tables = jest.spyOn(discovery, 'listTables').mockResolvedValue({
-      data: [
-        { name: 'orders', schema: 'public', database: 'db', type: 'TABLE', rowCountEstimate: 3, columnCount: 2, comment: 'Orders' },
-        { name: 'order_view', schema: 'public', database: 'db', type: 'VIEW' },
-      ],
-    } as any);
+    spies.tables = jest.spyOn(discovery, 'listTables').mockResolvedValue({ data: TABLES } as any);
+    // A PostgreSQL search is run by the warehouse (#1342): the stub matches as the driver does
+    spies.search = jest.spyOn(discovery, 'searchTables').mockImplementation(async (_id, { q, database, schema, types }) => {
+      const items = TABLES.filter(
+        (t) => (!q || t.name.includes(q.toLowerCase())) && (!schema || t.schema === schema) && (!types || types.includes(t.type)),
+      ).map((t) => ({ ...t, database: database! }));
+      return { data: { items, next: null, total: items.length } };
+    });
+    spies.counts = jest.spyOn(discovery, 'countTables').mockResolvedValue({ data: { schemas: [{ schema: 'public', tables: 2 }] } });
     spies.columns = jest.spyOn(discovery, 'listColumns').mockResolvedValue({ data: [{ name: 'id', dataType: 'integer' }] } as any);
 
     token = (await createMockContributorUser(context)).accessToken;
@@ -107,6 +116,8 @@ describe('Catalog (Integration)', () => {
 
       await send(connection().id, authHeader(viewer.accessToken)).expect(403);
       expect(spies.tables).not.toHaveBeenCalled();
+      expect(spies.search).not.toHaveBeenCalled();
+      expect(spies.counts).not.toHaveBeenCalled();
     });
   });
 
@@ -135,14 +146,28 @@ describe('Catalog (Integration)', () => {
     it('gives the tree, the tables, the selection and the columns', async () => {
       const c = connection();
 
+      const databases = [{ name: 'db', default: true }, { name: 'other' }];
       expect((await get(`/api/catalog/connections/${c.id}/tree`).expect(200)).body.data).toEqual({
-        databases: [{ name: 'db', default: true }, { name: 'other' }],
+        items: databases,
+        databases,
+        total: 2,
+        page: 1,
+        pageSize: 50,
+        totalPages: 1,
         listing: { status: 'complete' },
       });
+      const schemas = [{ name: 'public', tableCount: 2 }];
       expect((await get(`/api/catalog/connections/${c.id}/tree?database=db`).expect(200)).body.data).toEqual({
         database: 'db',
-        schemas: [{ name: 'public', tableCount: 2 }],
+        items: schemas,
+        schemas,
+        total: 1,
+        page: 1,
+        pageSize: 50,
+        totalPages: 1,
       });
+      expect(spies.counts).toHaveBeenCalledWith(c.id, 'db');
+      expect(spies.tables).not.toHaveBeenCalled();
       expect((await get(tablesUrl([c.id], 'q=orders')).expect(200)).body.data).toEqual({
         items: [
           {
@@ -159,10 +184,13 @@ describe('Catalog (Integration)', () => {
           },
         ],
         total: 1,
+        totalIsExact: true,
         page: 1,
         pageSize: 50,
         totalPages: 1,
+        hasMore: false,
         partial: [],
+        scope: [{ connectionId: c.id, searched: 'saved_database' }],
       });
       const resolved = await post('/api/catalog/tables/resolve', { filter: { connectionIds: [c.id], schema: 'public', type: 'view' } }).expect(200);
       expect(resolved.body.data).toEqual({
@@ -173,6 +201,21 @@ describe('Catalog (Integration)', () => {
       const columns = await get(`/api/catalog/tables/columns?connectionId=${c.id}&database=db&schema=public&table=orders`).expect(200);
       expect(columns.body.data).toEqual([{ name: 'id', dataType: 'integer' }]);
       expect(spies.columns).toHaveBeenCalledWith(c.id, 'db', 'public', 'orders');
+    });
+
+    it('pages and filters the databases of the tree', async () => {
+      spies.databases.mockResolvedValue({ data: [{ name: 'db' }, { name: 'ventas' }, { name: 'ventas_2025' }] } as any);
+      const { id } = connection();
+
+      expect((await get(`/api/catalog/connections/${id}/tree?q=VENT&pageSize=1&page=2`).expect(200)).body.data).toMatchObject({
+        items: [{ name: 'ventas_2025' }],
+        total: 2,
+        page: 2,
+        pageSize: 1,
+        totalPages: 2,
+      });
+      await get(`/api/catalog/connections/${id}/tree?pageSize=101`).expect(400);
+      await get(`/api/catalog/connections/${id}/tree?page=0`).expect(400);
     });
 
     it('reads a database other than the saved one', async () => {
@@ -190,7 +233,12 @@ describe('Catalog (Integration)', () => {
       const res = await get(`/api/catalog/connections/${connection().id}/tree`).expect(200);
 
       expect(res.body.data).toEqual({
+        items: [{ name: 'db', default: true }],
         databases: [{ name: 'db', default: true }],
+        total: 1,
+        page: 1,
+        pageSize: 50,
+        totalPages: 1,
         listing: { status: 'saved_only', reason: 'discovery_failed' },
       });
     });
@@ -199,11 +247,12 @@ describe('Catalog (Integration)', () => {
       const a = connection({ name: 'A' });
       const b = connection({ name: 'B' });
       const c = connection({ name: 'C' });
-      const answer = spies.tables.getMockImplementation()!;
-      spies.tables.mockImplementation(async (id: string, ...rest: unknown[]) => {
+      const answer = spies.search.getMockImplementation()!;
+      spies.search.mockImplementation(async (id: string, ...rest: unknown[]) => {
         if (id === c.id) throw new Error(DRIVER_TEXT);
         return answer(id, ...rest);
       });
+      spies.tables.mockRejectedValue(new Error(DRIVER_TEXT));
 
       const res = await get(tablesUrl([a.id, b.id, c.id], 'q=orders')).expect(200);
 
@@ -250,6 +299,7 @@ describe('Catalog (Integration)', () => {
 
       expect(res.body.details.connectionId).toBe(mysql.id);
       expect(spies.schemas).not.toHaveBeenCalled();
+      expect(spies.search).not.toHaveBeenCalled();
     });
   });
 
@@ -290,6 +340,7 @@ describe('Catalog (Integration)', () => {
     ])('is 400 for %s', async (_label, url) => {
       await get(url(connection().id)).expect(400);
       expect(spies.schemas).not.toHaveBeenCalled();
+      expect(spies.search).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -369,15 +420,19 @@ describe('Catalog (Integration)', () => {
       const a = connection({ name: 'A' });
       const failing = connection({ name: 'B' });
       const mysql = connection({ dbType: 'mysql' });
-      const answer = spies.tables.getMockImplementation()!;
-      spies.tables.mockImplementation(async (id: string, ...rest: unknown[]) => {
+      const answer = spies.search.getMockImplementation()!;
+      spies.search.mockImplementation(async (id: string, ...rest: unknown[]) => {
         if (id === failing.id) throw new Error(DRIVER_TEXT);
         return answer(id, ...rest);
       });
+      spies.tables.mockRejectedValue(new Error(DRIVER_TEXT));
 
       await get(tablesUrl([a.id, failing.id], `q=${SECRET}`)).expect(200);
       await post('/api/catalog/tables/resolve', { filter: { connectionIds: [a.id], q: SECRET } }).expect(200);
       await get(`/api/catalog/connections?q=${SECRET}`).expect(200);
+      await get(`/api/catalog/connections/${a.id}/tree?q=${SECRET}`).expect(200);
+      await get(`/api/catalog/connections/${a.id}/tree?database=db&q=${SECRET}`).expect(200);
+      await get(`/api/catalog/connections/${a.id}/tree?q=${SECRET}&pageSize=101`).expect(400);
       await get(tablesUrl([a.id], `q=${SECRET}&pageSize=101`)).expect(400);
       await get(`/api/catalog/connections?q=${SECRET}&kind=nope`).expect(400);
       await post('/api/catalog/tables/resolve', { filter: { connectionIds: [a.id], q: SECRET }, extra: SECRET }).expect(400);
@@ -390,6 +445,7 @@ describe('Catalog (Integration)', () => {
       // The lines were captured, with the text replaced
       expect(lines.some((l) => l.includes('/api/catalog/tables?') && l.includes('q=[redacted]'))).toBe(true);
       expect(lines.some((l) => l.includes('/api/catalog/connections?q=[redacted]'))).toBe(true);
+      expect(lines.some((l) => l.includes(`/api/catalog/connections/${a.id}/tree?q=[redacted]`))).toBe(true);
       expect(lines.some((l) => l.includes('Catalog search over'))).toBe(true);
       expect(lines.filter((l) => l.includes(SECRET))).toEqual([]);
       expect(lines.filter((l) => l.includes('warehouse_login_secret'))).toEqual([]);

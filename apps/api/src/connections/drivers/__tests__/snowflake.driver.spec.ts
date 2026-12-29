@@ -286,9 +286,10 @@ describe('a database other than the one saved on the connection (#892)', () => {
         const session = await discovery.openReadOnlySession('c1', 'OTHER', {});
         await session.close();
 
+        // A pooled listing reuses a session of the whole account, opened on the saved database: its statements name the other one (#1342)
         const opened = mockCreateConnection.mock.calls.map(([config]: unknown[]) => (config as { database?: string }).database);
         expect(opened.length).toBeGreaterThan(0);
-        expect(new Set(opened)).toEqual(new Set(['OTHER']));
+        expect(new Set(opened)).toEqual(new Set(warehousePool ? ['DB', 'OTHER'] : ['OTHER']));
         const named = executed.map((e) => e.sqlText).filter((sql) => sql.includes('"'));
         expect(named.length).toBeGreaterThan(4);
         expect(named.filter((sql) => /"DB"/.test(sql) || !sql.includes('"OTHER"'))).toEqual([]);
@@ -522,7 +523,7 @@ describe('SnowflakeDriver.listColumnsOfTables (#904)', () => {
 
     expect(executed).toHaveLength(1);
     expect(executed[0].sqlText.replace(/\s+/g, ' ').trim()).toBe(
-      'SELECT c.TABLE_NAME, c.COLUMN_NAME, c.DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS c ' +
+      'SELECT c.TABLE_NAME, c.COLUMN_NAME, c.DATA_TYPE FROM "DB".INFORMATION_SCHEMA.COLUMNS c ' +
         'WHERE c.TABLE_SCHEMA = ? AND c.TABLE_NAME IN (?, ?, ?, ?) ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION',
     );
     expect(spy.binds()).toEqual([['Raw Data', ...names]]);
@@ -566,5 +567,127 @@ describe('SnowflakeDriver.listColumnsOfTables (#904)', () => {
     failWith = () => error;
     await expect(driver.listColumnsOfTables(params, 'DB', 'PUBLIC', ['T'])).rejects.toBe(error);
     expect(mockDestroy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('SnowflakeDriver.searchTables (#1342)', () => {
+  const table = (name: string, extra: Record<string, unknown> = {}) => ({ database_name: 'DB', schema_name: 'PUBLIC', name, ...extra });
+  const shows = () => executed.map((e) => e.sqlText).filter((sql) => sql.startsWith('SHOW'));
+  /** Rows per kind of object a SHOW command asks for. */
+  const holding = (rows: { tables?: object[]; views?: object[]; schemas?: object[]; databases?: object[] }) => {
+    answer = (sql) =>
+      (sql.startsWith('SHOW TABLES')
+        ? rows.tables
+        : sql.startsWith('SHOW TERSE VIEWS')
+          ? rows.views
+          : sql.startsWith('SHOW TERSE SCHEMAS')
+            ? rows.schemas
+            : sql.startsWith('SHOW TERSE DATABASES')
+              ? rows.databases
+              : undefined) as Record<string, unknown>[] | undefined ?? [];
+  };
+
+  it('asks the whole account in SHOW commands, sorts what matches and counts it, without paging with LIMIT FROM', async () => {
+    holding({
+      tables: [
+        table('ORDERS', { rows: 5, comment: 'Pedidos' }),
+        table('Orders_2', { database_name: 'ARCHIVE' }),
+        table('ORDERS', { schema_name: 'INFORMATION_SCHEMA' }),
+        table('ORDERS', { database_name: 'SNOWFLAKE' }),
+      ],
+      views: [table('ORDER_LINES')],
+    });
+
+    const found = await new SnowflakeDriver().searchTables(params, { q: 'order', limit: 500 });
+
+    expect(found).toEqual({
+      items: [
+        { database: 'DB', schema: 'PUBLIC', name: 'ORDER_LINES', type: 'VIEW' },
+        { database: 'DB', schema: 'PUBLIC', name: 'ORDERS', type: 'TABLE', rowCountEstimate: 5, comment: 'Pedidos' },
+        { database: 'ARCHIVE', schema: 'PUBLIC', name: 'Orders_2', type: 'TABLE' },
+      ],
+      next: null,
+      total: 3,
+    });
+    expect(shows()).toEqual(
+      expect.arrayContaining([
+        "SHOW TABLES LIKE '%order%' IN ACCOUNT LIMIT 10000",
+        "SHOW TERSE VIEWS LIKE '%order%' IN ACCOUNT LIMIT 10000",
+      ]),
+    );
+    expect(shows().filter((sql) => /LIMIT \d+ FROM/i.test(sql) || !sql.endsWith('LIMIT 10000'))).toEqual([]);
+  });
+
+  it('reads one database, and only the types asked for', async () => {
+    holding({ views: [table('V_ORDERS')] });
+
+    const found = await new SnowflakeDriver().searchTables(params, { q: 'ord', database: 'DB', types: ['VIEW'], limit: 10 });
+
+    expect(found.items.map((t) => t.name)).toEqual(['V_ORDERS']);
+    expect(shows().filter((sql) => sql.startsWith('SHOW TABLES') || sql.startsWith('SHOW TERSE DATABASES'))).toEqual([]);
+    expect(shows()).toContain('SHOW TERSE VIEWS LIKE \'%ord%\' IN DATABASE "DB" LIMIT 10000');
+  });
+
+  it.each([
+    ["x' OR '1", "'%x_ OR _1%'"],
+    ['50%\\y', "'%50__y%'"],
+    ['a_b', "'%a_b%'"],
+    ['a\nb', "'%a_b%'"],
+  ])('sends %j as a pattern that cannot end the literal, and compares the names again', async (q, pattern) => {
+    holding({ tables: [table(`T_${q}`), table(`T_${pattern.slice(2, -2).replace(/_/g, 'z')}`)] });
+
+    const found = await new SnowflakeDriver().searchTables(params, { q, types: ['TABLE'], limit: 500 });
+
+    expect(shows()).toContain(`SHOW TABLES LIKE ${pattern} IN ACCOUNT LIMIT 10000`);
+    expect(found.items.map((t) => t.name)).toEqual([`T_${q}`]);
+  });
+
+  it('is too_many_matches, without a total, when a SHOW command is cut at 10,000 rows', async () => {
+    holding({ tables: Array.from({ length: 10_000 }, (_, i) => table(`T${i}`)) });
+
+    const found = await new SnowflakeDriver().searchTables(params, { q: 't', limit: 500 });
+
+    expect(found.truncated).toBe('too_many_matches');
+    expect(found).not.toHaveProperty('total');
+    expect(found.next).toBeNull();
+    expect(found.items).toHaveLength(10_000);
+  });
+});
+
+describe('SnowflakeDriver.countTables (#1342)', () => {
+  const inSchema = (schema_name: string) => ({ schema_name });
+
+  it('counts tables and views per schema with SHOW, which needs no warehouse', async () => {
+    answer = (sql) =>
+      sql.startsWith('SHOW TERSE TABLES') ? [inSchema('PUBLIC'), inSchema('PUBLIC'), inSchema('INFORMATION_SCHEMA')] : [inSchema('PUBLIC'), inSchema('SALES')];
+
+    await expect(new SnowflakeDriver().countTables(params, 'DB')).resolves.toEqual({
+      schemas: [{ schema: 'PUBLIC', tables: 3 }, { schema: 'SALES', tables: 1 }],
+    });
+    expect(executed.filter((e) => /INFORMATION_SCHEMA\.TABLES/.test(e.sqlText))).toEqual([]);
+  });
+
+  const large = () => {
+    answer = (sql) =>
+      sql.startsWith('SHOW')
+        ? Array.from({ length: 10_000 }, () => inSchema('PUBLIC'))
+        : [{ schema: 'PUBLIC', tables: '25000' }];
+  };
+
+  it('counts a database that fills a SHOW command in INFORMATION_SCHEMA of that database', async () => {
+    large();
+
+    await expect(new SnowflakeDriver().countTables(params, 'OTHER')).resolves.toEqual({ schemas: [{ schema: 'PUBLIC', tables: 25000 }] });
+    expect(executed.find((e) => e.sqlText.includes('GROUP BY'))!.sqlText).toContain('FROM "OTHER".INFORMATION_SCHEMA.TABLES');
+  });
+
+  it('is no_warehouse when that count has no warehouse to run on, and fails for any other reason', async () => {
+    large();
+    failWith = (sql) => (sql.includes('GROUP BY') ? Object.assign(new Error('No active warehouse selected'), { code: 606 }) : null);
+
+    await expect(new SnowflakeDriver().countTables(params, 'DB')).resolves.toEqual({ schemas: null, reason: 'no_warehouse' });
+
+    failWith = (sql) => (sql.includes('GROUP BY') ? new Error('boom') : null);
+    await expect(new SnowflakeDriver().countTables(params, 'DB')).rejects.toThrow('boom');
   });
 });
