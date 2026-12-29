@@ -139,7 +139,7 @@ export interface Impact {
 
 interface ImpactContext {
   ontologyId: string;
-  semanticModelId: string;
+  semanticModelId?: string;
   hasPermission: (permission: string) => boolean;
 }
 
@@ -185,10 +185,10 @@ function stateOf(f: DoctorFinding, list: keyof DoctorAffects, folded: DoctorFind
 }
 
 /** What a finding affects, one row per kind of element that has any. */
-export function impactOf(f: DoctorFindingDetailResponse, { ontologyId, semanticModelId, hasPermission }: ImpactContext): Impact {
+export function impactOf(f: DoctorFindingDetailResponse, { ontologyId, semanticModelId = '', hasPermission }: ImpactContext): Impact {
   const questions = new Map(f.resolved.verifiedQueries.map((q) => [q.id, q.question]));
   const concepts = new Map(f.resolved.concepts.map((c) => [c.name, c.domain]));
-  const readsModel = hasPermission('semantic_models:read');
+  const readsModel = semanticModelId !== '' && hasPermission('semantic_models:read');
   const placed = new Set<string>();
 
   const describe = (list: keyof DoctorAffects, { key, name }: DoctorRef): Pick<ImpactItem, 'text' | 'to'> => {

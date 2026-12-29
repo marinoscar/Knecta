@@ -45,7 +45,8 @@ import { useRemapTreatment } from './useRemapTreatment';
 
 export interface DoctorPanelProps {
   ontologyId: string;
-  semanticModelId: string;
+  /** Absent when the reader has no access to the semantic model. */
+  semanticModelId?: string;
   doctor: OntologyDoctorState;
   hasPermission: (permission: string) => boolean;
   /** The page's own rebuild, with its confirmation. */
@@ -211,7 +212,7 @@ export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission
     else run(action === 'full_examination' ? 'full' : 'quick');
   };
   // The dialog lives here, not on the finding, so that it stays open when the finding is read again.
-  const remap = useRemapTreatment({ modelId: semanticModelId, onError: (message) => onNotify(message, 'error') });
+  const remap = useRemapTreatment({ modelId: semanticModelId ?? '', onError: (message) => onNotify(message, 'error') });
   const sources = useModelSources(semanticModelId);
   const handlers: DoctorTreatmentHandlers = {
     context: { ontologyId, semanticModelId, sources, hasPermission, severity: parseSeverity(params.get('severity')) },
@@ -320,7 +321,7 @@ export function DoctorPanel({ ontologyId, semanticModelId, doctor, hasPermission
           onNotify={onNotify}
         />
       ) : null}
-      {remap.target && (
+      {remap.target && semanticModelId && (
         <RemapFieldDialog
           open
           modelId={semanticModelId}
