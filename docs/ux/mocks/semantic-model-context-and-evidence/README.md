@@ -1,6 +1,6 @@
 # Semantic models: context, query history and table selection at scale
 
-Design mocks (dark theme) for the New semantic model wizard and the model page. The owner approved and froze the design on 2026-12-29. The implementation epic is not filed yet; issue #1331 added these mocks.
+Design mocks (dark theme) for the New semantic model wizard and the model page. The owner approved and froze the design on 2026-12-29. The implementation is epic [#1334](https://github.com/marinoscar/knecta/issues/1334), spec [`docs/specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md`](../../../specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md); issue #1331 added these mocks.
 
 One source file, `source/wizard.html`, holds every screen: open it in a browser, choose a screen in the "Screen" list at the top, and click through. `?screen=<id>` opens one screen (the id is the image name without `.png`), `?bare` hides the top bar. Regenerate the images with `xvfb-run -a node source/capture.mjs` (headful Chromium, never headless; pass screen ids to render only those). With Playwright installed globally, set `NODE_PATH=$(npm root -g)`.
 
@@ -45,7 +45,7 @@ Build the flow, layout and content the mocks show; the kit (`apps/web/src/ui`) a
 
 - It keeps everything it has today: the actions (Validate against Ossie, Import, Schema changes, Export, Delete), the status chips and Context button, the sources line, review progress, and every tab (Overview, Datasets, Domains, Relationships, Metrics, History, Run report, YAML).
 - New: the Overview starts with a Context card ("Edit context").
-- Without context the card is quiet. It says "No context yet" and lists where context would help most, as questions with an Answer button.
+- Without context the card is quiet. It says "No context yet" and offers "Add context" and "Add files".
 - With context, "Review first" says where an item came from: query history, a page of a file, a note, and whether it was checked on the data.
 
 **Editing context after the first run**
@@ -71,12 +71,10 @@ Desktop, 1280 wide, captured at 2x. Phone and tablet are not drawn.
 - The dropdowns and filters in step 4 are static.
 - Screens 07 and 08 are the same moment, with and without context. In the source, "Skip for now" leads to 08.
 
-## Not decided
+## Decided after the freeze (2026-12-29)
 
-The owner has not decided these points.
-
-- Whether "Add the whole schema" is a snapshot taken at Generate or a standing rule.
-- Whether the "Where context would help most" questions stay on the empty card.
+- "Add the whole schema" is a snapshot, not a standing rule. Its tables are resolved when the schema is added and stored as a list, so a person reviews what they chose and the 2,000-table limit stays predictable. New tables of the schema appear later under "Schema changes" on the model page.
+- The "Where context would help most" questions are not part of epic #1334. The empty Context card ships plain ("No context yet", "Add context", "Add files"). Mock 08 still shows example questions; they are not built in the epic. They are follow-up issue [#1354](https://github.com/marinoscar/knecta/issues/1354), built after SCE.16 (#1350) from stored provenance and review rank, in code with no model call.
 
 ## Screens
 
