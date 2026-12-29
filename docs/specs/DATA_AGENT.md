@@ -1132,6 +1132,7 @@ Phases are `router`, `validate`, `planner`, `grounding`, `sql_builder`, `executo
 | `sourcesUsed`, `crossSource` | the connections the statements ran on; only for a model with several ([section 18](#18-answers-across-connections)) | new |
 | `cannotAnswer` | `reason`, `detail`, missing datasets or joins, `missingConcepts`, available datasets, `changedElements` (reason `source_changed`), `unmatched` (reason `no_matching_data`: the missing concepts could not be matched to the data; only with `partialAnswer.mode` `on`), `queriesRan` (refused after a query; only in that mode); `read_only` for a request to change data | changed |
 | `revisionsUsed`, `durationMs`, `startedAt`, `llmCallCount` | counters | kept |
+| `answerModel` | `{ id, name, provider }`: the model the answer ran on, by its display names then ([provider and model selection](#provider-and-model-selection), #1388) | new |
 | `today` | `{ day, source }`: the day relative periods were counted from, and `profile` (the asker's saved time zone) or `utc`; never the zone's name ([period coverage](#period-coverage-855), #1160) | new |
 | `discovery` | the `discovery_complete` summary, plus `decisions` ([Grounding decisions](#grounding-decisions-543)), which `discovery_complete` does not carry; absent on older messages | changed |
 | `verifiedQueryUsed`, `verifiedExamples` | verified query shown in the answer; ids and scores offered | new |
@@ -1183,7 +1184,7 @@ Tests: `agent/executed-queries/__tests__/` (the Standard answer, repair, reconci
 
 ## 12. Models and reasoning effort per phase
 
-Each phase calls its own model with its own reasoning effort, set under `agentConfigs.dataAgent[provider].phases[phase]` as `{ model?, reasoningLevel?, temperature? }` (see [SETTINGS.md](SETTINGS.md#per-phase-model-and-effort-phases-da29) and [LLM-PROVIDERS.md](LLM-PROVIDERS.md)). `LlmService.getPhaseModels` builds one model per phase and the graph's `resolveGraphModels` hands them to the nodes.
+Each phase calls its own model with its own reasoning effort. They come from the registered model of the answer and its settings per step; the effort and temperature a step leaves out, and everything when no registered model answers, from `agentConfigs.dataAgent[provider].phases[phase]`, `{ model?, reasoningLevel?, temperature? }` (see [SETTINGS.md](SETTINGS.md#per-phase-model-and-effort-phases-da29) and [LLM-PROVIDERS.md](LLM-PROVIDERS.md)). `LlmService.getPhaseModels` builds one model per phase and the graph's `resolveGraphModels` hands them to the nodes.
 
 | Phase key | Used by | Default effort |
 |---|---|---|
@@ -1294,7 +1295,7 @@ The benchmark measures the agent on a fixed, invented retail warehouse, so a cha
 
 - **Chat.** The chat is owned by the benchmark system user (`benchmark@knecta.local`, created on first use, inactive, no identity, no role) and marked with `data_chats.benchmark_id` (set null when the benchmark is deleted). `GET /api/data-agent/chats` and its count filter `benchmarkId: null`, so a benchmark chat never appears in a chat list. The system user has no saved preferences, so `getEffectivePreferences` adds none. A follow-up question reuses the chat of its parent question for the same arm and attempt (`benchmark_trials` row of `followUpOf`); when the parent has no chat it starts a new one.
 - **Availability.** Suite ontologies install switched off. The executor is the only caller that passes `allowDisabled: true` to `createChat` and `createMessagePair`; `test/architecture/ontology-availability.spec.ts` checks that no other file does.
-- **Configuration.** `executeAgent(chatId, messageId, question, systemUserId, onEvent, arm.provider, providerConfig, false)`. `providerConfig` is `agentConfigs.dataAgent[provider]` of the benchmark's settings snapshot (live settings when none was taken), per-phase entries included, with the arm's model (which replaces the snapshot's phase models) and the arm's phase overrides on top (`trials/arm-config.ts`). The `dataAgent.*` settings (fast path, guards, grounding) are read by `executeAgent` from the live system settings, not from the snapshot.
+- **Configuration.** `executeAgent(chatId, messageId, question, systemUserId, onEvent, model, false)`. `model` is the provider and model the arm names (`namedAnswerModel`); no registered model takes part. Its configuration is `agentConfigs.dataAgent[provider]` of the benchmark's settings snapshot (live settings when none was taken), per-phase entries included, with the arm's model (which replaces the snapshot's phase models) and the arm's phase overrides on top (`trials/arm-config.ts`). The `dataAgent.*` settings (fast path, guards, grounding) are read by `executeAgent` from the live system settings, not from the snapshot.
 - **Timeout.** `config.trialTimeoutSeconds`. `executeAgent` takes no abort signal: on timeout the executor stops listening, the run finishes in the background, and the trial is `error` / `timeout`.
 - **Grading** (`apps/api/src/benchmarks/grading/trial-grade.ts`; spec BENCHMARKS.md §8.2). The reference SQL and the agent's final SQL run on the suite database through `DiscoveryService.executeQuery` (the read-only validator runs first; at most 10,000 rows). Rows are compared in memory and never stored. Checks `outcome`, `rows`, `no_sql` (`information` and `cannot_answer`) and `declared_joins` (`checkAllQueryJoins` on the final query specs and join plan; not for `schema_only` arms), each `{ name, pass, detail }`; a detail never quotes a value. Verdicts: `pass`; `fail` with `wrong_outcome` (outcome or `no_sql`), `wrong_result` (rows, undeclared join) or `agent_error` (the agent errored after the model produced output); `error` with `timeout`, `provider_error` (the last call failed on the provider, or no output and a provider-like error), `no_model_output`, `warehouse_unreachable` (connection-level failure re-running SQL) or `grader_error` (reference SQL failed, join declarations not recorded, setup failed, grading threw).
 - **Metrics** copied onto `benchmark_trials` (§8.3): duration, time to first text, LLM calls and tokens from `llm_traces`, cost and `costKnown` (`costOfAnswer` with `benchmarks.prices`), phase durations, revisions, retrieval recall, guard outcomes (`routing.conceptCoverage`, `routing.ambiguousDate`, `routing.competingMeasures`, `requirements`, `answerCheck`, the empty-result probe; each `{ fired, …counts }`, never phrases or values), caveat count, fallback flag and the models that served the calls. `result_summary` holds the expected and actual row counts and the mismatch kind.
@@ -1434,7 +1435,9 @@ The agent (`agent/`) does not know that it is recorded, and nothing recorded rea
 
 ### Provider and model selection
 
-A chat stores its provider (`data_chats.llm_provider`); without one the system default applies (`LLM_DEFAULT_PROVIDER` or the default provider configured in the database). The model, temperature and reasoning level come from `agentConfigs.dataAgent[provider]`, with per-phase overrides (section 12). The entry is that of the provider the run uses, so a chat or an MCP `ask_question` call with no provider of its own gets the default provider's configuration (#1093). Provider configuration is in [LLM-PROVIDERS.md](LLM-PROVIDERS.md). A user's default provider (User Settings) only pre-selects the provider for new chats.
+An answer runs on one registered model (#1388; [LLM-PROVIDERS.md](LLM-PROVIDERS.md#what-a-data-agent-answer-runs-on-1388)). A chat stores a provider (`data_chats.llm_provider`): its answers use the default model of that provider, else its first enabled one. A chat with none uses the default model, and so does an MCP `ask_question` call of a person with no default provider. The model's settings per step come first; effort and temperature they leave out come from `agentConfigs.dataAgent[type]` (section 12), whose `model` is not read. A deployment with no provider in the database runs on the environment (`LLM_DEFAULT_PROVIDER`), with `agentConfigs.dataAgent[type]` as a whole (#1093).
+
+The model is stored on the message as `metadata.answerModel` `{ id, name, provider }`: the model's id, its display name and the display name of its provider at that time, so a later rename or removal does not change an old answer. `id` is null, and `name` is the model name, when the environment answered and in benchmark trials. Every answer the agent worked on has it: complete, clarification, failed and stopped, in Standard, Deep research and without a semantic model. It is absent when the agent never started (`setup_failed`, `no_user_message`, `budget_exceeded`), when the answer was interrupted, and on older messages. Shared chats do not show it. Provider configuration is in [LLM-PROVIDERS.md](LLM-PROVIDERS.md). A user's default provider (User Settings) only pre-selects the provider for new chats.
 
 ### Web search
 
@@ -1539,11 +1542,11 @@ metadata.diagnostics = {
     schemaVersion: 1,
     commit,                 // KNECTA_GIT_SHA, as the About page reads it; null when not recorded
     mode,                   // 'standard' | 'deep_research'
-    provider,               // null when the run ended before one was resolved
+    provider,               // the type of the provider
     modelsByPhase: { <phase>: { model, reasoningEffort, temperature? } },
     settings: {
       dataAgent,            // the effective `dataAgent` block, defaults filled in
-      agentConfig,          // the `agentConfigs.dataAgent` entry the run was given, or null
+      agentConfig,          // the configuration the run was given: that of its model, else the `agentConfigs.dataAgent` entry; or null
     },
     versions: {             // what the answer read (#543); no key on older messages
       semanticModelId,
@@ -1628,7 +1631,6 @@ The stored `metadata.diagnostics` is part of the message metadata, so the chat o
 - The benchmark's schema-only control arm gets none.
 - Deep research sub-runs keep their step results in graph state. Their guards (empty-result probe, metric repair, fan-out) and checks outside the findings' evidence give no signal. Their repairs and truncation are seen only through `executedQueries` and `findings`.
 - `slow_call` uses the total duration of a call, retries and waits included. It is not the time without a fragment that triggers `llm_slow`.
-- `agentConfig` is null when the chat names no provider, even though `provider` then holds the default one.
 
 ### The diagnostic bundle
 
