@@ -179,5 +179,40 @@ export function businessFirstFixtures({ ago, modelOntology }) {
     if (one[2] === '/neighbourhood') return { center: c.name, truncated: false, groups: [], ...(c === ALONE ? { concepts: [ALONE], relationships: [] } : { concepts: CONCEPTS, relationships: LINKS }) };
     return detail(c);
   };
-  return { respond, gaps, gapsOlder, gapsNotRecorded, gapsWithData, gapsConnected, chats };
+  // #1255: few concepts with many links between them, around the one that three others link to.
+  const BUYING = [
+    concept('Product', 'Product', 'Goods or a service we can buy', 3, 3),
+    concept('SupplierOrder', 'Supplier order', 'What we ask a supplier to deliver, and by when', 4, 4),
+    concept('SupplierContract', 'Supplier contract', 'The terms and prices agreed with a supplier for a period', 4, 3),
+    concept('Supplier', 'Supplier', 'A company approved to sell to us', 4, 4),
+    concept('SupplierInvoice', 'Supplier invoice', 'What a supplier charges us', 3, 2),
+  ];
+  const BUYING_LINKS = [
+    link('SupplierOrder', 'asks_for', 'asks for', 'Product'),
+    link('SupplierOrder', 'placed_with', 'is placed with', 'Supplier'),
+    link('SupplierOrder', 'made_under', 'is made under', 'SupplierContract'),
+    link('SupplierContract', 'signed_with', 'is signed with', 'Supplier'),
+    link('SupplierContract', 'covers', 'covers', 'Product'),
+    link('Supplier', 'supplies', 'supplies', 'Product'),
+    link('SupplierInvoice', 'bills', 'bills', 'SupplierOrder'),
+    link('SupplierInvoice', 'sent_by', 'is sent by', 'Supplier'),
+  ];
+  const buying = (method, path) => {
+    const p = path.replace(/^\/api/, '').split('?')[0];
+    const base = '/ontologies/o-supply/business';
+    if (method !== 'GET' || !p.startsWith(base)) return respond(method, path);
+    const rest = p.slice(base.length);
+    if (rest === '') return record(SUPPLY, { concepts: 11, entityTypes: BUYING.length, valueTypes: 6, relationships: 26, mappings: 0, domains: 1 });
+    if (rest === '/summary') {
+      const none = { mapped: 0, partial: 0, conflicting: 0, none: BUYING.length };
+      return { ...summary, concepts: BUYING.length, attributes: 18, links: BUYING_LINKS.length, domains: [{ name: 'Purchasing', concepts: BUYING.length, attention: { none: BUYING.length, partial: 0, conflicting: 0 } }], status: none, notConnected: 0 };
+    }
+    if (rest === '/concepts') {
+      const rows = path.includes('connected=false') ? [] : path.includes('sort=degree') ? [BUYING[0]] : BUYING;
+      return { items: rows.map((c) => ({ type: 'entity', degree: c.linkCount, statusReason: 'no_object_mapping', ...c })), total: rows.length, page: 1, pageSize: 50, totalPages: 1 };
+    }
+    if (rest.endsWith('/neighbourhood')) return { center: 'Product', truncated: false, groups: [], concepts: BUYING, relationships: BUYING_LINKS };
+    return respond(method, path);
+  };
+  return { respond, buying, gaps, gapsOlder, gapsNotRecorded, gapsWithData, gapsConnected, chats };
 }
