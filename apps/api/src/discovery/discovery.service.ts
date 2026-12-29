@@ -138,7 +138,9 @@ const CATALOG_STATEMENT_TIMEOUT_MS = 30_000;
  * The pool lane of catalog listings and searches (#1342): browsing reuses
  * sessions and never takes one of the Data Agent. As many as the catalog cache
  * has reads running on a connection. They are closed soon, since each database
- * of a PostgreSQL server needs sessions of its own.
+ * of a PostgreSQL server needs sessions of its own. The login is checked before
+ * each reuse: a session of one that was dropped and created again would list
+ * nothing, without an error, where a new session lists everything.
  */
 function catalogLane(serverWide: boolean): PoolLane {
   return {
@@ -147,6 +149,7 @@ function catalogLane(serverWide: boolean): PoolLane {
     idleMs: 60_000,
     // A generation run lists many tables at a time: they wait their turn
     acquireTimeoutMs: 5 * 60_000,
+    checkLogin: true,
     session: { statementTimeoutMs: CATALOG_STATEMENT_TIMEOUT_MS, ...(serverWide ? { serverWide } : {}) },
   };
 }

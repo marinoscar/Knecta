@@ -231,6 +231,12 @@ export interface WarehouseSession {
   /** True while the session can still run statements (cheap round trip). */
   isAlive(): Promise<boolean>;
   /**
+   * As `isAlive`, and the login the session was opened with still exists: a
+   * session outlives its login, and its catalog then lists nothing without an
+   * error (PostgreSQL). Absent where Knecta does not check it.
+   */
+  loginExists?(): Promise<boolean>;
+  /**
    * Stops the statement that runs, on the warehouse where the engine can, and
    * closes the session. Never throws. Absent: `close` does both.
    */

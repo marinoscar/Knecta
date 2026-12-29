@@ -15,6 +15,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { isSemanticModelDeleting, lockModelUnlessDeleting } from '../semantic-models/deletion/model-deletion-guard';
 import { runBulkTransaction } from '../semantic-models/elements/element-batch';
 import { createFirstRows } from '../semantic-models/elements/element-sync';
+import { factsOf } from '../semantic-models/context/context-file-facts';
 import { insertVersion, latestVersion, lineagesFor, putBlobs } from './change-store';
 import { emptyState, type ChangeMeta, type HistoryState } from './change-types';
 import { fullCopyEvery } from './history-settings';
@@ -35,7 +36,9 @@ async function readModel(tx: Tx, semanticModelId: string, previous: HistoryState
   const model = await tx.semanticModel.findUnique({ where: { id: semanticModelId }, select: { model: true, modelVersion: true } });
   if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
   const rows = await tx.semanticModelElement.findMany({ where: { semanticModelId }, select: MODEL_ELEMENT_SELECT });
-  const parts = await tx.semanticModelContextPart.findMany({ where: { semanticModelId }, select: MODEL_CONTEXT_SELECT, orderBy: { position: 'asc' } });
+  // A file that waits to be saved is not in the context yet
+  const stored = await tx.semanticModelContextPart.findMany({ where: { semanticModelId, stagedAt: null }, select: MODEL_CONTEXT_SELECT, orderBy: { position: 'asc' } });
+  const parts = stored.map((p) => ({ id: p.id, kind: p.kind, title: p.title, text: p.text, file: factsOf(p) }));
   const lineageOf = await lineagesFor(tx, { semanticModelId }, previous, modelEntriesOf(model.model, rows, parts), returning);
   return { version: model.modelVersion, state: modelStateOf(model.model, rows, parts, lineageOf), texts: parts.map((p) => p.text) };
 }

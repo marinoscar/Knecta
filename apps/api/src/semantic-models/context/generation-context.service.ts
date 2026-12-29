@@ -6,7 +6,8 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { announceModelChange } from '../semantic-model-events';
 import { runBulkTransaction } from '../elements/element-batch';
 import type { PreparedWrite } from '../elements/prepared-write';
-import { ContextPartContent, joinContextParts, readableParts, sameParts, textAsParts } from './context-parts';
+import { CONTEXT_FILE_SELECT, factsOf, fileView, MAX_CONTEXT_FILES, sameFile, toFileColumns, type ContextFileColumns, type ContextFileFacts, type ContextFileView } from './context-file-facts';
+import { ContextPartContent, countWords, isBlank, joinContextParts, sameParts, textAsParts, type ContextPartWrite } from './context-parts';
 import { assertModelNotDeleting } from '../deletion/model-deletion-guard';
 
 /** A user as the context response shows them. */
@@ -16,17 +17,25 @@ export interface ContextUser {
 }
 
 /** One part of a context as the response shows it. */
-export interface ContextPartView extends ContextPartContent {
+export interface ContextPartView extends ContextPartContent, ContextFileView {
   id: string;
   addedBy: ContextUser | null;
   addedAt: Date;
+  /** Of a file; null for a typed text and for a file without text. */
+  words: number | null;
 }
 
-/** A part as it is sent; the id of a stored part keeps who added it and when. */
-export type ContextPartInput = ContextPartContent & { id?: string };
+/** A whole part; the id of a stored part keeps who added it and when. `file`: what a restore brings back of a file. */
+export type ContextPartInput = ContextPartContent & { id?: string; file?: ContextFileFacts | null };
 
 /** What replaces a context: the list of parts, or one text. */
-export type ContextInput = { parts?: ContextPartInput[]; context?: string };
+export type ContextInput = { parts?: (ContextPartInput | ContextPartWrite)[]; context?: string };
+
+/** What the reading of a file gave: its text, empty when it could not be read. */
+export interface ReadContextFile {
+  text: string;
+  file: ContextFileFacts;
+}
 
 /** `GET`/`PUT /api/semantic-models/:id/context`. */
 export interface GenerationContextView {
@@ -44,6 +53,8 @@ export interface GenerationContextView {
 /** Where a context write came from (audit meta). */
 export type ContextWriteSource = 'context_route' | 'regeneration_run' | 'restore';
 
+const PART_SELECT = { id: true, position: true, kind: true, title: true, text: true, addedById: true, addedAt: true, ...CONTEXT_FILE_SELECT } as const;
+
 const CONTEXT_SELECT = {
   id: true,
   status: true,
@@ -53,12 +64,19 @@ const CONTEXT_SELECT = {
   generationContextUpdatedById: true,
   generationContextUpdatedAt: true,
   contextParts: {
-    select: { id: true, kind: true, title: true, text: true, addedById: true, addedAt: true },
+    // A file that waits to be saved is not in the context yet
+    where: { stagedAt: null },
+    select: PART_SELECT,
     orderBy: { position: 'asc' },
   },
 } as const;
 
-type StoredPart = ContextPartContent & { id: string; addedById: string | null; addedAt: Date };
+type StoredPart = ContextPartContent & ContextFileColumns & { id: string; position: number; addedById: string | null; addedAt: Date };
+/** What a write stores of one part. `stored`: the row that stays, with its id and who added it. */
+type NextPart = ContextPartContent & { stored?: StoredPart; file: ContextFileFacts | null };
+
+/** Larger than any position: rows moved up by it are out of the way of the new positions, which are unique per model. */
+const OUT_OF_THE_WAY = 1_000_000;
 
 type ContextRow = {
   id: string;
@@ -70,6 +88,15 @@ type ContextRow = {
   generationContextUpdatedAt: Date | null;
   contextParts: StoredPart[];
 };
+
+export const contextFileNotFound = () => new NotFoundException({ code: 'CONTEXT_FILE_NOT_FOUND', message: 'The context has no such file' });
+
+export const contextFileLimit = () =>
+  new ConflictException({
+    code: 'CONTEXT_FILE_LIMIT',
+    message: `A semantic model can have at most ${MAX_CONTEXT_FILES} context files`,
+    details: { maxFiles: MAX_CONTEXT_FILES },
+  });
 
 /**
  * SMS.1 (#460), SMC.7 (#642): read and write the generation context of a
@@ -142,6 +169,87 @@ export class GenerationContextService {
     return changed;
   }
 
+  /**
+   * A file that was uploaded for the context itself joins its end once it is
+   * read (SCE.3, #1337), also one that could not be read. `prove` runs in the
+   * transaction. False when the file was removed meanwhile: nothing changes.
+   */
+  async addReadFile(modelId: string, partId: string, { text, file }: ReadContextFile, userId: string, prove: (tx: Prisma.TransactionClient) => Promise<void>): Promise<boolean> {
+    const added = await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, modelId, { action: 'context_updated', actorUserId: userId }, async () => {
+      await prove(tx);
+      const parts = await tx.semanticModelContextPart.findMany({ where: { semanticModelId: modelId, stagedAt: null }, select: PART_SELECT, orderBy: { position: 'asc' } });
+      const waiting = await tx.semanticModelContextPart.findFirst({ where: { id: partId, semanticModelId: modelId, stagedAt: { not: null } }, select: PART_SELECT });
+      if (!waiting) return false;
+      const position = (parts.at(-1)?.position ?? -1) + 1;
+      const { count } = await tx.semanticModelContextPart.updateMany({
+        where: { id: partId, stagedAt: { not: null } },
+        data: { position, stagedAt: null, text, ...toFileColumns(file) },
+      });
+      if (count === 0) return false;
+      await this.storeJoined(tx, modelId, [...parts, { ...waiting, text }], userId, 'context_file_added', {
+        fileId: partId,
+        kind: waiting.kind,
+        bytes: file.bytes,
+        pages: file.pages,
+        pagesWithoutText: file.pagesWithoutText,
+        chars: file.chars,
+        readStatus: file.readStatus,
+        readCode: file.readCode,
+      });
+      return true;
+    }));
+    if (added) announceModelChange(this.events, modelId, userId);
+    return added;
+  }
+
+  /** Takes a file out of the context; false when none of its files has this id. */
+  async removeFile(modelId: string, partId: string, userId: string): Promise<boolean> {
+    const removed = await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, modelId, { action: 'context_updated', actorUserId: userId }, async () => {
+      const parts = await tx.semanticModelContextPart.findMany({ where: { semanticModelId: modelId, stagedAt: null }, select: PART_SELECT, orderBy: { position: 'asc' } });
+      const part = parts.find((p) => p.id === partId && p.fileName !== null);
+      if (!part) return false;
+      await tx.semanticModelContextPart.deleteMany({ where: { id: partId } });
+      await this.storeJoined(tx, modelId, parts.filter((p) => p !== part), userId, 'context_file_removed', { fileId: partId, kind: part.kind });
+      return true;
+    }));
+    if (removed) announceModelChange(this.events, modelId, userId);
+    return removed;
+  }
+
+  /** The joined text of the parts after one was added or removed, with the version and the audit row: ids, codes and counts only. */
+  private async storeJoined(
+    tx: Prisma.TransactionClient,
+    modelId: string,
+    parts: readonly ContextPartContent[],
+    userId: string,
+    action: 'context_file_added' | 'context_file_removed',
+    meta: Record<string, string | number | null>,
+  ): Promise<void> {
+    const next = joinContextParts(parts);
+    const { generationContextCreatedById: author } = (await tx.semanticModel.findUnique({ where: { id: modelId }, select: { generationContextCreatedById: true } }))!;
+    const { modelVersion } = await tx.semanticModel.update({
+      where: { id: modelId },
+      data: {
+        generationContext: next,
+        generationContextUpdatedById: userId,
+        generationContextUpdatedAt: new Date(),
+        ...(author || next === null ? {} : { generationContextCreatedById: userId }),
+        modelVersion: { increment: 1 },
+      },
+      select: { modelVersion: true },
+    });
+    await tx.auditEvent.create({
+      data: {
+        actorUserId: userId,
+        action: `semantic_model.${action}`,
+        targetType: 'semantic_model',
+        targetId: modelId,
+        meta: { semanticModelId: modelId, ...meta, parts: parts.length, length: next?.length ?? 0, modelVersion },
+      },
+    });
+    this.logger.log(`File ${meta.fileId} ${action === 'context_file_added' ? 'added to' : 'removed from'} the context of model ${modelId} by user ${userId} (${parts.length} part(s))`);
+  }
+
   /** Write the context when it differs; false when nothing changed. */
   private async write(
     row: ContextRow,
@@ -150,27 +258,19 @@ export class GenerationContextService {
     source: ContextWriteSource,
     opts: { expectedVersion: number; runId?: string; recorded?: Pick<PreparedWrite, 'history' | 'audit'> },
   ): Promise<boolean> {
-    const parts: ContextPartInput[] = input.parts ? readableParts(input.parts) : textAsParts(input.context);
+    const staged = input.parts ? await this.stagedOf(row, input.parts, userId) : new Map<string, StoredPart>();
+    const parts = input.parts ? this.resolve(row, input.parts, staged) : textAsParts(input.context).map((p): NextPart => ({ ...p, file: null }));
+    // Uploaded files are saved only into a list that stays within the limit, whatever it leaves out
+    if (staged.size > 0 && parts.filter((p) => p.kind !== 'text').length > MAX_CONTEXT_FILES) throw contextFileLimit();
     const next = joinContextParts(parts);
     // One text changes nothing when it is what the AI reads already, however it is split
-    if (input.parts ? sameParts(parts, row.contextParts) : next === (row.generationContext ?? null)) return false;
+    const same = input.parts
+      ? staged.size === 0 && sameParts(parts, row.contextParts) && parts.every((p) => sameFile(p.file, p.stored ? factsOf(p.stored) : null))
+      : next === (row.generationContext ?? null);
+    if (same) return false;
     const now = new Date();
-    const kept = new Map(row.contextParts.map((p) => [p.id, p]));
-    const rows = parts.map((p, position) => {
-      const stored = p.id ? kept.get(p.id) : undefined;
-      // An id counts once and only for a part of this model
-      if (stored) kept.delete(stored.id);
-      return {
-        ...(stored ? { id: stored.id } : {}),
-        semanticModelId: row.id,
-        position,
-        kind: p.kind,
-        title: p.title,
-        text: p.text,
-        addedById: stored ? stored.addedById : userId,
-        addedAt: stored ? stored.addedAt : now,
-      };
-    });
+    const stays = new Set(parts.map((p) => p.stored?.id));
+    const removed = row.contextParts.filter((p) => !stays.has(p.id)).map((p) => p.id);
     const meta = opts.recorded?.history ?? ({ action: 'context_updated', actorUserId: userId, runId: opts.runId } as const);
     await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, row.id, meta, async () => {
       const updated = await tx.semanticModel.updateMany({
@@ -185,9 +285,30 @@ export class GenerationContextService {
         },
       });
       if (updated.count === 0) this.stale();
-      // Positions are unique per model, so the list is replaced, not updated in place
-      await tx.semanticModelContextPart.deleteMany({ where: { semanticModelId: row.id } });
-      if (rows.length > 0) await tx.semanticModelContextPart.createMany({ data: rows });
+      if (removed.length > 0) await tx.semanticModelContextPart.deleteMany({ where: { id: { in: removed } } });
+      // Rows that stay are changed in place: a file keeps its id, and its text is not written again
+      await tx.semanticModelContextPart.updateMany({ where: { semanticModelId: row.id, stagedAt: null }, data: { position: { increment: OUT_OF_THE_WAY } } });
+      const added: Prisma.SemanticModelContextPartCreateManyInput[] = [];
+      for (const [position, { stored, kind, title, text, file }] of parts.entries()) {
+        if (!stored) {
+          added.push({ semanticModelId: row.id, position, kind, title, text, ...toFileColumns(file), addedById: userId, addedAt: now });
+          continue;
+        }
+        const { count } = await tx.semanticModelContextPart.updateMany({
+          where: { id: stored.id, semanticModelId: row.id, ...(staged.has(stored.id) ? { stagedAt: { not: null } } : {}) },
+          data: {
+            position,
+            stagedAt: null,
+            ...(kind === stored.kind ? {} : { kind }),
+            ...(title === stored.title ? {} : { title }),
+            ...(text === stored.text ? {} : { text }),
+            ...(sameFile(file, factsOf(stored)) ? {} : toFileColumns(file)),
+          },
+        });
+        // A staged file that was taken back, or saved by another request, since it was read
+        if (count === 0) throw contextFileNotFound();
+      }
+      if (added.length > 0) await tx.semanticModelContextPart.createMany({ data: added });
       await tx.auditEvent.create({
         data: {
           actorUserId: userId,
@@ -197,7 +318,8 @@ export class GenerationContextService {
           meta: (opts.recorded?.audit.meta(null) ?? {
             semanticModelId: row.id,
             source,
-            parts: rows.length,
+            parts: parts.length,
+            ...(staged.size > 0 ? { filesAdded: staged.size } : {}),
             length: next?.length ?? 0,
             previousLength: row.generationContext?.length ?? 0,
             cleared: next === null,
@@ -208,9 +330,47 @@ export class GenerationContextService {
       });
     }));
     this.logger.log(
-      `Generation context of model ${row.id} ${next === null ? 'cleared' : `set (${rows.length} part(s), ${next.length} characters)`} by user ${userId} (${source})`,
+      `Generation context of model ${row.id} ${next === null ? 'cleared' : `set (${parts.length} part(s), ${next.length} characters)`} by user ${userId} (${source})`,
     );
     return true;
+  }
+
+  /** The uploaded files that the list names and that wait to be saved, by id. Only the person who uploaded one can save it. */
+  private async stagedOf(row: ContextRow, parts: NonNullable<ContextInput['parts']>, userId: string): Promise<Map<string, StoredPart>> {
+    const known = new Set(row.contextParts.map((p) => p.id));
+    const asked = parts.flatMap((p) => (p.id && !known.has(p.id) ? [p.id] : []));
+    if (asked.length === 0) return new Map();
+    const found = await this.prisma.semanticModelContextPart.findMany({
+      where: { id: { in: asked }, semanticModelId: row.id, stagedAt: { not: null }, addedById: userId },
+      select: PART_SELECT,
+    });
+    if (found.some((p) => p.readStatus === null)) {
+      throw new ConflictException({ code: 'CONTEXT_FILE_READING', message: 'A file is still being read; save the context when it has been read' });
+    }
+    return new Map(found.map((p) => [p.id, p]));
+  }
+
+  /** The list as it will be stored: an entry without a text is the part as it is, and a typed one without text is left out. */
+  private resolve(row: ContextRow, parts: NonNullable<ContextInput['parts']>, staged: ReadonlyMap<string, StoredPart>): NextPart[] {
+    // An id counts once, and only for a part of this model
+    const open = new Map([...row.contextParts.map((p) => [p.id, p] as const), ...staged]);
+    return parts.flatMap((p): NextPart[] => {
+      const stored = p.id ? open.get(p.id) : undefined;
+      if (stored) open.delete(stored.id);
+      const facts = stored ? factsOf(stored) : null;
+      const given = 'file' in p ? p.file : undefined;
+      const unreadable = isBlank(p.text ?? '') && facts?.readStatus === 'unreadable';
+      if (given === undefined && (p.text === undefined || unreadable)) {
+        if (!stored) throw contextFileNotFound();
+        return [{ stored, kind: stored.kind, title: stored.title, text: stored.text, file: facts }];
+      }
+      const text = p.text ?? '';
+      if (isBlank(text) && given?.readStatus !== 'unreadable') return [];
+      const kind = p.kind ?? stored?.kind ?? 'text';
+      // Another text is not what was read of the file
+      const file = given !== undefined ? given : facts && kind !== 'text' && stored!.text === text ? facts : null;
+      return [{ stored, kind, title: p.title ?? '', text, file }];
+    });
   }
 
   private async load(modelId: string): Promise<ContextRow> {
@@ -236,7 +396,10 @@ export class GenerationContextService {
     return {
       semanticModelId: row.id,
       context,
-      parts: row.contextParts.map(({ addedById, ...part }) => ({ ...part, addedBy: user(addedById) })),
+      parts: row.contextParts.map((part) => {
+        const { id, kind, title, text, addedById, addedAt } = part;
+        return { id, kind, title, text, addedBy: user(addedById), addedAt, ...fileView(part), words: kind === 'text' ? null : countWords(text) };
+      }),
       length: context?.length ?? 0,
       createdBy: user(row.generationContextCreatedById),
       updatedBy: user(row.generationContextUpdatedById),

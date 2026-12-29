@@ -1246,6 +1246,8 @@ This is not a malware scan. Treat uploaded objects as untrusted.
 
 **Data imports are not covered.** `POST /api/data-imports/upload` has its own upload path: it checks the extension (`.csv`, `.xlsx`, `.xls`) and a 100 MB limit, and only logs an unexpected MIME type ([`specs/DATA_IMPORT.md`](specs/DATA_IMPORT.md#file-upload-validation)). The two variables do not apply to it.
 
+**Context files of a semantic model are not covered either.** `POST /api/semantic-models/:id/context/files` (`semantic_models:write`, 60 per user per minute, 50 files per model) has its own path: a PDF is told by its leading bytes, text types (`.md .txt .csv .yaml .yml .json .sql`) by name and a UTF-8 or UTF-16 check; limits are 50 MB and 1,000 pages for a PDF (settings), 20 MB for text, 20 MB of characters and 120 seconds. The body limit is 52 MB, in the API and in one nginx location. The upload is streamed to a temporary file (mode 0600) and **the bytes are not kept**: only the text is. The document is parsed only in a forked process (`common/documents/`) with a heap limit and a memory kill, a minimal environment, no network, no writes, child processes or native code. PDFs are read by `pdfjs-dist`, text layer only (no fonts from the system, no WebAssembly, no XFA). File names and text are never logged or audited; audit rows hold ids, counts and codes. The text goes into AI prompts, so treat it as untrusted input and LLM traces as sensitive. See [`specs/SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#context-files).
+
 ### Access Control
 
 The storage system enforces strict ownership and permission-based access:

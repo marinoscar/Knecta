@@ -1,14 +1,15 @@
 // Semantic model generation settings an administrator changes on a screen
 // (SMQ.21, #484): `semanticModel.domains`, `semanticModel.crossSource`
-// (SMC.10, #645), `semanticModel.traces` (#741) and `semanticModel.llm` (the
-// time limit, #828, and the output token limit, #845) in the system settings.
+// (SMC.10, #645), `semanticModel.traces` (#741), `semanticModel.llm` (the
+// time limit, #828, and the output token limit, #845) and
+// `semanticModel.context` (what a context file may be, #1337) in the system settings.
 // Ranges and defaults follow `semanticModelDomainsSettingsSchema`,
-// `semanticModelCrossSourceSettingsSchema`, `semanticModelTracesSettingsSchema`
-// and `semanticModelLlmSettingsSchema` in
+// `semanticModelCrossSourceSettingsSchema`, `semanticModelTracesSettingsSchema`,
+// `semanticModelLlmSettingsSchema` and the context settings schema in
 // apps/api/src/common/schemas/settings.schema.ts, which checks them on save.
 import { Box, Button, FormControlLabel, FormHelperText, Switch, TextField, Typography } from '@mui/material';
 import { useEffect, useState } from 'react';
-import type { SemanticModelCrossSourceSettings, SemanticModelDomainsSettings, SemanticModelLlmSettings, SemanticModelQueryDatasetsSettings, SemanticModelSystemSettings, SemanticModelTracesSettings } from '../../types';
+import type { SemanticModelContextFilesSettings, SemanticModelCrossSourceSettings, SemanticModelDomainsSettings, SemanticModelLlmSettings, SemanticModelQueryDatasetsSettings, SemanticModelSystemSettings, SemanticModelTracesSettings } from '../../types';
 import { retentionDaysError } from './retentionDays';
 import { callTimeoutError, maxOutputTokensError } from './LiveActivitySettingsForm';
 
@@ -21,6 +22,10 @@ export const MAX_CANDIDATES_RANGE = { min: 0, max: 200 } as const;
 
 export const TRACES_DEFAULTS: SemanticModelTracesSettings = { retentionDays: 90 };
 export const SEMANTIC_LLM_DEFAULTS: SemanticModelLlmSettings = { callTimeoutSeconds: 120, maxOutputTokens: 16000 };
+
+export const CONTEXT_FILES_DEFAULTS: SemanticModelContextFilesSettings = { maxPdfMb: 50, maxPages: 1000 };
+export const MAX_PDF_MB_RANGE = { min: 1, max: 50 } as const;
+export const MAX_PAGES_RANGE = { min: 10, max: 5000 } as const;
 
 /** The error for a number's text, or null when it is a whole number in the range. */
 function wholeNumberError(text: string, { min, max }: { min: number; max: number }): string | null {
@@ -36,12 +41,13 @@ export const sampleKeysError = (text: string) => wholeNumberError(text, SAMPLE_K
 /** The error for the "Most pairs checked per run" text, or null when it is in range. */
 export const maxCandidatesError = (text: string) => wholeNumberError(text, MAX_CANDIDATES_RANGE);
 
-/** What a save sends: only the blocks that changed, and of `crossSource` and `llm` only the keys that changed. */
+/** What a save sends: only the blocks that changed, and of `crossSource`, `llm` and `context.files` only the keys that changed. */
 export interface SemanticModelSettingsChanges {
   domains?: SemanticModelDomainsSettings;
   crossSource?: Partial<SemanticModelCrossSourceSettings>;
   traces?: SemanticModelTracesSettings;
   llm?: Partial<SemanticModelLlmSettings>;
+  context?: { files: Partial<SemanticModelContextFilesSettings> };
 }
 
 export interface SemanticModelSettingsFormProps {
@@ -53,6 +59,8 @@ export interface SemanticModelSettingsFormProps {
   traces?: Partial<SemanticModelTracesSettings>;
   /** `semanticModel.llm`; undefined on an API that does not return it (the defaults show). */
   llm?: Partial<SemanticModelLlmSettings>;
+  /** `semanticModel.context.files`; undefined on an API that does not return it (the defaults show). */
+  contextFiles?: Partial<SemanticModelContextFilesSettings>;
   onSave: (changes: SemanticModelSettingsChanges) => Promise<void>;
   /** Without `system_settings:write`, or while a save is in flight. */
   disabled?: boolean;
@@ -61,7 +69,7 @@ export interface SemanticModelSettingsFormProps {
   onSaveQueryDatasets?: (queryDatasets: SemanticModelQueryDatasetsSettings) => Promise<void>;
 }
 
-export function SemanticModelSettingsForm({ domains, crossSource, traces, llm, onSave, disabled, queryDatasets, onSaveQueryDatasets }: SemanticModelSettingsFormProps) {
+export function SemanticModelSettingsForm({ domains, crossSource, traces, llm, contextFiles, onSave, disabled, queryDatasets, onSaveQueryDatasets }: SemanticModelSettingsFormProps) {
   const current = { ...DOMAINS_DEFAULTS, ...domains };
   const [enabled, setEnabled] = useState(current.enabled);
   const [max, setMax] = useState(String(current.max));
@@ -74,6 +82,9 @@ export function SemanticModelSettingsForm({ domains, crossSource, traces, llm, o
   const currentLlm = { ...SEMANTIC_LLM_DEFAULTS, ...llm };
   const [callTimeout, setCallTimeout] = useState(String(currentLlm.callTimeoutSeconds));
   const [maxTokens, setMaxTokens] = useState(String(currentLlm.maxOutputTokens));
+  const currentFiles = { ...CONTEXT_FILES_DEFAULTS, ...contextFiles };
+  const [maxPdfMb, setMaxPdfMb] = useState(String(currentFiles.maxPdfMb));
+  const [maxPages, setMaxPages] = useState(String(currentFiles.maxPages));
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -85,8 +96,10 @@ export function SemanticModelSettingsForm({ domains, crossSource, traces, llm, o
     setTraceDays(String(currentTraces.retentionDays));
     setCallTimeout(String(currentLlm.callTimeoutSeconds));
     setMaxTokens(String(currentLlm.maxOutputTokens));
+    setMaxPdfMb(String(currentFiles.maxPdfMb));
+    setMaxPages(String(currentFiles.maxPages));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [domains, crossSource, traces, llm]);
+  }, [domains, crossSource, traces, llm, contextFiles]);
 
   const maxError = maxDomainsError(max);
   const sampleError = sampleKeysError(sampleKeys);
@@ -94,7 +107,9 @@ export function SemanticModelSettingsForm({ domains, crossSource, traces, llm, o
   const traceDaysError = retentionDaysError(traceDays);
   const timeoutError = callTimeoutError(callTimeout);
   const maxTokensError = maxOutputTokensError(maxTokens);
-  const invalid = [maxError, sampleError, candidatesError, traceDaysError, timeoutError, maxTokensError].some((e) => e !== null);
+  const pdfMbError = wholeNumberError(maxPdfMb, MAX_PDF_MB_RANGE);
+  const pagesError = wholeNumberError(maxPages, MAX_PAGES_RANGE);
+  const invalid = [maxError, sampleError, candidatesError, traceDaysError, timeoutError, maxTokensError, pdfMbError, pagesError].some((e) => e !== null);
 
   const domainsChanged = enabled !== current.enabled || Number(max) !== current.max;
   const crossChanges: Partial<SemanticModelCrossSourceSettings> = {
@@ -110,6 +125,12 @@ export function SemanticModelSettingsForm({ domains, crossSource, traces, llm, o
   };
   const llmChanged = Object.keys(llmChanges).length > 0;
 
+  const filesChanges: Partial<SemanticModelContextFilesSettings> = {
+    ...(Number(maxPdfMb) !== currentFiles.maxPdfMb && { maxPdfMb: Number(maxPdfMb) }),
+    ...(Number(maxPages) !== currentFiles.maxPages && { maxPages: Number(maxPages) }),
+  };
+  const filesChanged = Object.keys(filesChanges).length > 0;
+
   const switchCross = (on: boolean) => {
     setCrossEnabled(on);
     // Off disables the field: a value out of range there could not be corrected and would block the save.
@@ -124,6 +145,7 @@ export function SemanticModelSettingsForm({ domains, crossSource, traces, llm, o
         ...(crossChanged && { crossSource: crossChanges }),
         ...(tracesChanged && { traces: { retentionDays: Number(traceDays) } }),
         ...(llmChanged && { llm: llmChanges }),
+        ...(filesChanged && { context: { files: filesChanges } }),
       });
     } finally {
       setSaving(false);
@@ -260,8 +282,41 @@ export function SemanticModelSettingsForm({ domains, crossSource, traces, llm, o
         </Box>
       </Box>
 
+      <Box component="section" aria-labelledby="semantic-model-context-files-heading" sx={{ mt: 4 }}>
+        <Typography variant="h6" component="h2" id="semantic-model-context-files-heading" gutterBottom>
+          Context files
+        </Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          Files that people add to the context of a semantic model. Knecta reads their text and does not keep the files.
+        </Typography>
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+          <TextField
+            label="Largest PDF (MB)"
+            type="number"
+            value={maxPdfMb}
+            onChange={(e) => setMaxPdfMb(e.target.value)}
+            disabled={disabled}
+            error={pdfMbError !== null}
+            helperText={pdfMbError ?? 'A larger PDF is not read (1 to 50)'}
+            inputProps={{ ...MAX_PDF_MB_RANGE, step: 1 }}
+            sx={{ width: { xs: '100%', sm: 360 } }}
+          />
+          <TextField
+            label="Most pages of a PDF"
+            type="number"
+            value={maxPages}
+            onChange={(e) => setMaxPages(e.target.value)}
+            disabled={disabled}
+            error={pagesError !== null}
+            helperText={pagesError ?? 'A PDF with more pages is not read (10 to 5000)'}
+            inputProps={{ ...MAX_PAGES_RANGE, step: 1 }}
+            sx={{ width: { xs: '100%', sm: 360 } }}
+          />
+        </Box>
+      </Box>
+
       <Box sx={{ mt: 3 }}>
-        <Button variant="contained" onClick={() => void handleSave()} disabled={disabled || !(domainsChanged || crossChanged || tracesChanged || llmChanged) || invalid || saving} sx={{ minHeight: 44 }}>
+        <Button variant="contained" onClick={() => void handleSave()} disabled={disabled || !(domainsChanged || crossChanged || tracesChanged || llmChanged || filesChanged) || invalid || saving} sx={{ minHeight: 44 }}>
           {saving ? 'Saving...' : 'Save Changes'}
         </Button>
       </Box>

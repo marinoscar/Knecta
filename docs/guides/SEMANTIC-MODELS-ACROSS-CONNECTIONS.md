@@ -54,7 +54,7 @@ orders.customer_no in the sales database is crm.customers.customer_number.
 
 Name both sides, as table and column. A statement that names only one side cannot become a relationship candidate. You can also say that two columns are different things.
 
-- The context has no length limit of its own. **Add text file** reads `.md`, `.txt`, `.csv`, `.yaml`, `.yml` or `.json` (UTF-8) in your browser.
+- The context has no length limit of its own. **Add files** in the wizard reads `.md`, `.txt`, `.csv`, `.yaml`, `.yml` or `.json` (UTF-8) in your browser; on a saved model it also takes PDF and SQL files (see [the review guide](SEMANTIC-MODEL-REVIEW.md)).
 - One request can carry at most 20 MB. A larger one is refused with `PAYLOAD_TOO_LARGE`.
 - The size meter shows **About N tokens** (characters divided by four). For Anthropic API and OpenAI API models it also shows the share of what the model can read at once. When the context does not fit, **Next: generate** is disabled, and the API answers `CONTEXT_EXCEEDS_MODEL_WINDOW`. For other providers the limit is not known and nothing is blocked.
 - A large context costs money on every AI call of the run; the page says about how many calls there will be.

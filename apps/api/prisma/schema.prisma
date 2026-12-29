@@ -47,6 +47,7 @@ model User {
   semanticModelRuns         SemanticModelRun[] @relation("UserSemanticModelRuns")
   semanticModelContextPartsAdded SemanticModelContextPart[] @relation("UserSemanticModelContextParts")
   semanticModelSuggestionJobs SemanticModelSuggestionJob[] @relation("UserSemanticModelSuggestionJobs")
+  semanticModelContextFileJobs SemanticModelContextFileJob[] @relation("UserSemanticModelContextFileJobs")
   excelJobs                   ExcelJob[]                   @relation("UserExcelJobs")
   decidedSemanticModelElements SemanticModelElement[] @relation("UserDecidedSemanticModelElements")
   ontologies                Ontology[]       @relation("UserOntologies")
@@ -523,6 +524,14 @@ enum SemanticModelStatus {
 enum SemanticContextPartKind {
   text
   file
+  sql
+}
+
+// SCE.3 (#1337): what the server could read of a context file
+enum SemanticContextReadStatus {
+  read
+  partial
+  unreadable
 }
 
 enum SemanticElementKind {
@@ -720,6 +729,7 @@ model SemanticModel {
   evidenceReads  SemanticModelEvidenceRead[]
   deletion      SemanticModelDeletion?
   suggestionJobs SemanticModelSuggestionJob[]
+  contextFileJobs SemanticModelContextFileJob[]
   excelJobs      ExcelJob[]
   ontologies    Ontology[]       @relation("SemanticModelOntologies")
   benchmarkSuiteInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallSemanticModel")
@@ -766,6 +776,15 @@ model SemanticModelDeletion {
 
 // SMC.7: the generation context of a model as ordered parts, with no length limit.
 // The text is never logged or audited: ids and lengths only.
+// SCE.3 (#1337): a file read on the server is a part too, with the outcome of
+// the read; its bytes are not kept and its name is never logged or audited. A
+// file that cannot be read is a part with an empty text, so that it can be
+// named. A part with `stagedAt` set is read but not yet saved into the context
+// by a person, and is not part of it: every read of the context leaves it out.
+// Positions are unique per model among saved parts only: the migration adds, by
+// hand (Prisma cannot declare a partial index), the unique index
+// semantic_model_context_parts_position_key on (semantic_model_id, position)
+// WHERE staged_at IS NULL.
 model SemanticModelContextPart {
   id              String                  @id @default(uuid()) @db.Uuid
   semanticModelId String                  @map("semantic_model_id") @db.Uuid
@@ -775,11 +794,25 @@ model SemanticModelContextPart {
   text            String                  @db.Text
   addedById       String?                 @map("added_by_id") @db.Uuid
   addedAt         DateTime                @default(now()) @map("added_at") @db.Timestamptz
+  // Set for a file read on the server only; null for a typed or earlier part
+  fileName         String?                    @map("file_name")
+  mime             String?                    @db.VarChar(100)
+  bytes            Int?
+  pages            Int?
+  sha256           String?                    @db.VarChar(64)
+  readStatus       SemanticContextReadStatus? @map("read_status")
+  readCode         String?                    @map("read_code") @db.VarChar(40)
+  pagesWithoutText Int?                       @map("pages_without_text")
+  chars            Int?
+  // PDF only: the character offset in `text` where each page starts, in page order
+  pageStarts       Json?                      @map("page_starts") @db.JsonB
+  stagedAt         DateTime?                  @map("staged_at") @db.Timestamptz
 
   semanticModel SemanticModel @relation(fields: [semanticModelId], references: [id], onDelete: Cascade)
   addedBy       User?         @relation("UserSemanticModelContextParts", fields: [addedById], references: [id], onDelete: SetNull)
+  fileJobs      SemanticModelContextFileJob[]
 
-  @@unique([semanticModelId, position])
+  @@index([semanticModelId, stagedAt])
   @@index([addedById])
   @@map("semantic_model_context_parts")
 }
@@ -824,6 +857,49 @@ model SemanticModelSuggestionJob {
   @@index([semanticModelId, userId, startedAt(sort: Desc)])
   @@index([finishedAt])
   @@map("semantic_model_suggestion_jobs")
+}
+
+// SCE.3 (#1337): reading one context file in the background. Ids, codes, counts
+// and times only: never a file name or text. At most one running job per person
+// is kept in code. The model is null only for a job that has no model yet.
+enum SemanticModelContextFileJobStatus {
+  running
+  completed
+  failed
+  cancelled
+}
+
+model SemanticModelContextFileJob {
+  id                String                            @id @default(uuid()) @db.Uuid
+  semanticModelId   String?                           @map("semantic_model_id") @db.Uuid
+  // The part the file is read into; null once that part is removed
+  partId            String?                           @map("part_id") @db.Uuid
+  // True when the part is staged: a person still has to save it into the context
+  staged            Boolean                           @default(false)
+  userId            String                            @map("user_id") @db.Uuid
+  status            SemanticModelContextFileJobStatus @default(running)
+  // { key, state, done, total, errorCode } each: codes and counts only
+  steps             Json                              @db.JsonB
+  counts            Json                              @default("{}") @db.JsonB
+  errorCode         String?                           @map("error_code") @db.VarChar(40)
+  cancelRequestedAt DateTime?                         @map("cancel_requested_at") @db.Timestamptz
+  heartbeatAt       DateTime                          @default(now()) @map("heartbeat_at") @db.Timestamptz
+  // The worker that holds the job; a running row without a token is abandoned
+  claimToken        String?                           @map("claim_token") @db.Uuid
+  startedAt         DateTime                          @default(now()) @map("started_at") @db.Timestamptz
+  finishedAt        DateTime?                         @map("finished_at") @db.Timestamptz
+  updatedAt         DateTime                          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  semanticModel SemanticModel?            @relation(fields: [semanticModelId], references: [id], onDelete: Cascade)
+  part          SemanticModelContextPart? @relation(fields: [partId], references: [id], onDelete: SetNull)
+  user          User                      @relation("UserSemanticModelContextFileJobs", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([semanticModelId, userId, startedAt(sort: Desc)])
+  @@index([userId, status])
+  @@index([status, heartbeatAt])
+  @@index([partId])
+  @@index([finishedAt])
+  @@map("semantic_model_context_file_jobs")
 }
 
 // #1260 (epic #1257): a background job of the Excel workbooks. Exactly one of
