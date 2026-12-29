@@ -277,7 +277,7 @@ describeDoctorPg('An ontology over two connections on PostgreSQL (#648)', () => 
     });
     ontologyId = (
       await prisma.ontology.create({
-        data: { name: 'o', semanticModelId: model.id, status: 'ready', sourceModelHash: hashSemanticModel(MODEL), createdByUserId: adminId },
+        data: { name: 'o', semanticModelId: model.id, status: 'ready', sourceModelHash: hashSemanticModel(MODEL), createdByUserId: adminId, grants: { create: { subject: 'everyone', level: 'use' } } },
       })
     ).id;
   });

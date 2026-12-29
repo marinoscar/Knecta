@@ -103,7 +103,8 @@ export async function ensureBenchmarkOntology(
 
   const ontology: any = await ontologies.create(
     { name: BENCH_ONTOLOGY_NAME, description: marker, semanticModelId: semanticModel.id } as any,
-    user.id,
+    // The person who owns the bench: the model must be reachable for whoever builds on it
+    { id: user.id, roles: ['admin'] },
   );
   if (ontology.status !== 'ready') {
     throw new Error(`Ontology creation failed: ${ontology.errorMessage ?? ontology.status}`);

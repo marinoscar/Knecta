@@ -1,4 +1,4 @@
-import { applyDecorators, UseGuards } from '@nestjs/common';
+import { applyDecorators, UseGuards, type CanActivate, type Type } from '@nestjs/common';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 import { RolesGuard } from '../guards/roles.guard';
 import { PermissionsGuard } from '../guards/permissions.guard';
@@ -17,6 +17,12 @@ interface AuthOptions {
    * after `JwtAuthGuard`): the route needs the user's web session.
    */
   webSessionOnly?: boolean;
+  /**
+   * Guards of the feature, such as a switch that answers 404 while it is off.
+   * They run after the permissions and before the access check, so that their
+   * answer never depends on the item.
+   */
+  guards?: Type<CanActivate>[];
   /**
    * What the route needs on a connection, a semantic model or an ontology
    * (docs/specs/ACCESS-CONTROL.md): checked by `AccessGuard` on the id in the
@@ -56,6 +62,7 @@ export function Auth(options: AuthOptions = {}) {
     ...(options.webSessionOnly ? [WebSessionOnlyGuard] : []),
     RolesGuard,
     PermissionsGuard,
+    ...(options.guards ?? []),
     ...(checked ? [AccessGuard] : []),
   ];
   const decorators = [

@@ -22,7 +22,7 @@ export class AnswerReviewController {
   constructor(private readonly service: AnswerReviewService) {}
 
   @Get()
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @ApiOperation({ summary: 'Get the review of an answer' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'messageId', type: String, format: 'uuid' })
@@ -35,7 +35,7 @@ export class AnswerReviewController {
 
   @Put()
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Record the review of an answer',
     description:
@@ -66,7 +66,7 @@ export class AnswerReviewController {
   }
 
   @Delete()
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
     summary: 'Remove the review of an answer',

@@ -107,7 +107,7 @@ describeIf('Benchmark component checks (PostgreSQL + Neo4j integration)', () => 
     user = {
       id: u.id,
       email: u.email,
-      roles: ['Admin'],
+      roles: ['admin'],
       permissions: ['benchmarks:read', 'benchmarks:run', 'ontologies:write', 'ontologies:read'],
       isActive: true,
     };

@@ -45,6 +45,7 @@ import { SystemSettingsService } from '../../settings/system-settings/system-set
 import { hashSemanticModel } from '../../semantic-models/utils/semantic-model-hash';
 import { costOfAnswer, costOfCall, type PriceOverride } from '../../llm/pricing';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
+import type { PersonActor } from '../../access/access-actor';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { SuiteRegistry } from '../suites/suite-registry';
 import { GENERATED_TITLE, noVariant, removalStep, SuiteInstallService, type GeneratedStatus } from '../suites/suite-install.service';
@@ -350,7 +351,7 @@ export class GeneratedSemanticsService {
       key,
       user.id,
       job,
-      () => this.runGeneration(suite, row, settings, cacheKey, user.id, job),
+      () => this.runGeneration(suite, row, settings, cacheKey, user, job),
       async (error) => {
         this.logger.error(`Benchmark suite ${key}: generation failed: ${errorText(error).slice(0, 8000)}`);
         await this.endFailed(job, row.id, error);
@@ -448,9 +449,10 @@ export class GeneratedSemanticsService {
     row: BenchmarkSuiteInstall,
     settings: GenerationSettings,
     cacheKey: string,
-    userId: string,
+    person: PersonActor,
     job: SuiteJob,
   ): Promise<void> {
+    const { id: userId } = person;
     const { manifest } = suite;
     const key = manifest.key;
     const connectionId = row.connectionId!;
@@ -510,7 +512,7 @@ export class GeneratedSemanticsService {
           description: `Benchmark suite ${key}, built from Knecta's generated semantic model (managed by the suite; regenerate from the suite page)`,
           semanticModelId,
         },
-        userId,
+        person,
       );
       ontologyId = created.id;
       await this.prisma.ontology.update({ where: { id: created.id }, data: { dataAgentEnabled: false } });

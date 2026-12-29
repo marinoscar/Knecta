@@ -57,6 +57,7 @@ import {
   type CheckedOssieDocument,
 } from '../../semantic-models/agent/osi/ossie-document';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
+import type { PersonActor } from '../../access/access-actor';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { RelationshipRecheckService } from '../../semantic-models/elements/relationship-recheck.service';
 import { SuiteRegistry } from './suite-registry';
@@ -339,7 +340,7 @@ export class SuiteInstallService {
     const row = await this.findRow(key);
     if (row?.status === 'ready') return this.statusView(row, suiteProgress(row, 'suite'));
     const { row: claimed, job, progress } = await this.claim('install', user.id, key, row, 'installing', ['failed'], String(suite.manifest.version));
-    this.launch(key, 'install', user.id, claimed.id, job, () => this.runInstall(suite, claimed.id, user.id, job));
+    this.launch(key, 'install', user.id, claimed.id, job, () => this.runInstall(suite, claimed.id, user, job));
     return this.statusView(claimed, progress);
   }
 
@@ -437,7 +438,8 @@ export class SuiteInstallService {
     });
   }
 
-  private async runInstall(suite: LoadedSuite, rowId: string, userId: string, job: SuiteJob): Promise<void> {
+  private async runInstall(suite: LoadedSuite, rowId: string, person: PersonActor, job: SuiteJob): Promise<void> {
+    const { id: userId } = person;
     const { manifest } = suite;
     const key = manifest.key;
     await job.stepStarted('create_database');
@@ -488,7 +490,7 @@ export class SuiteInstallService {
 
     // 4. Ontology through OntologiesService (graph + embeddings), switched off at once
     await job.stepStarted('build_ontology');
-    const ontologyId = await this.ensureOntology(suite, rowId, semanticModelId, userId);
+    const ontologyId = await this.ensureOntology(suite, rowId, semanticModelId, person);
     await this.prisma.benchmarkSuiteInstall.update({ where: { id: rowId }, data: { ontologyId } });
     await this.assertOntologyEmbedded(ontologyId);
     // 4b. The pack's curated business layer (DA4.17), through the business import
@@ -863,14 +865,14 @@ export class SuiteInstallService {
     }, BULK_TRANSACTION_OPTIONS);
   }
 
-  private async ensureOntology(suite: LoadedSuite, rowId: string, semanticModelId: string, userId: string): Promise<string> {
+  private async ensureOntology(suite: LoadedSuite, rowId: string, semanticModelId: string, person: PersonActor): Promise<string> {
     const row = await this.prisma.benchmarkSuiteInstall.findUnique({ where: { id: rowId } });
     const goldHash = hashSemanticModel(suite.manifest.buildSemanticModel());
     if (row?.ontologyId) {
       const existing = await this.prisma.ontology.findUnique({ where: { id: row.ontologyId } });
       if (existing) {
         if (existing.status === 'ready' && existing.sourceModelHash === goldHash) return existing.id;
-        await this.rebuildOntology(existing.id, userId);
+        await this.rebuildOntology(existing.id, person.id);
         return existing.id;
       }
     }
@@ -880,7 +882,7 @@ export class SuiteInstallService {
         description: `Benchmark suite ${suite.manifest.key} (managed by the suite install; restore factory settings from the suite page)`,
         semanticModelId,
       },
-      userId,
+      person,
     );
     // Off before anything else can see it: only the benchmark runner answers on it (§6)
     await this.prisma.ontology.update({ where: { id: created.id }, data: { dataAgentEnabled: false } });

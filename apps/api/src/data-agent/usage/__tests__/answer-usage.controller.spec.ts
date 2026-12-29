@@ -1,3 +1,4 @@
+import { AccessGuard } from '../../../access/access.guard';
 import { HttpException, NotFoundException } from '@nestjs/common';
 import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { PERMISSIONS } from '../../../common/constants/roles.constants';
@@ -25,9 +26,9 @@ describe('AnswerUsageController', () => {
     const handler = AnswerUsageController.prototype[route];
     expect(Reflect.getMetadata(PERMISSIONS_KEY, handler)).toEqual([PERMISSIONS.DATA_AGENT_DIAGNOSTICS]);
     const guards = Reflect.getMetadata(GUARDS_METADATA, handler);
-    // 401 and 403 come first, then the switches
-    expect(guards.slice(-2)).toEqual([DiagnosticsEnabledGuard, UsageEnabledGuard]);
-    expect(guards.length).toBeGreaterThan(2);
+    // 401 and 403 come first, then the switches, then the access to the ontology
+    expect(guards.slice(-3)).toEqual([DiagnosticsEnabledGuard, UsageEnabledGuard, AccessGuard]);
+    expect(guards.length).toBeGreaterThan(3);
   });
 
   it.each(ROUTES)('%s has its own limit per user', async (route) => {

@@ -3,6 +3,7 @@ import { ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { TOKEN_BUDGET_429 } from '../ai-usage/token-budget.exception';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import type { RequestUser } from '../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { ApiTag } from '../openapi/api-tags';
 import { ApiData } from '../openapi/response-schema';
@@ -47,8 +48,8 @@ export class SampleDataController {
       'INSUFFICIENT_PRIVILEGE (details.missing, and details.adminSql for a PostgreSQL administrator) or SEMANTIC_MODEL_NAME_TAKEN; nothing is created',
   })
   @ApiResponse({ status: 429, description: `${TOKEN_BUDGET_429}. Not when nothing is left to embed, or without an embeddings key` })
-  async install(@CurrentUser('id') userId: string): Promise<SampleDataView> {
-    return this.service.install(userId);
+  async install(@CurrentUser() user: RequestUser): Promise<SampleDataView> {
+    return this.service.install(user);
   }
 
   @Delete()

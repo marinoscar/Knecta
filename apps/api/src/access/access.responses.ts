@@ -16,6 +16,12 @@ export const ItemAccessSchema = component(
     .describe('Your access to the item.'),
 );
 
+/** The semantic model of an ontology, for a person who may not use it. */
+export const HiddenSemanticModelSchema = component(
+  'HiddenSemanticModel',
+  z.object({ hidden: z.literal(true) }).describe('There is a semantic model and you have no access to it: its id and name are left out.'),
+);
+
 export const AccessGrantSchema = component(
   'AccessGrant',
   z.object({

@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Query, Res, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Query, Res } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import { Readable } from 'stream';
@@ -68,8 +68,7 @@ export class AnswerUsageController {
   constructor(private readonly service: AnswerUsageService) {}
 
   @Get('summary')
-  @UseGuards(DiagnosticsEnabledGuard, UsageEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard, UsageEnabledGuard], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Count the questions asked on an ontology',
     description:
@@ -90,8 +89,7 @@ export class AnswerUsageController {
   }
 
   @Get('patterns')
-  @UseGuards(DiagnosticsEnabledGuard, UsageEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard, UsageEnabledGuard], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'List the questions asked on an ontology, the same ones grouped',
     description:
@@ -118,8 +116,7 @@ export class AnswerUsageController {
   }
 
   @Get('elements')
-  @UseGuards(DiagnosticsEnabledGuard, UsageEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard, UsageEnabledGuard], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'List what the answers on an ontology used, or never used',
     description:
@@ -146,8 +143,7 @@ export class AnswerUsageController {
   }
 
   @Get('export')
-  @UseGuards(DiagnosticsEnabledGuard, UsageEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard, UsageEnabledGuard], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Download the usage records of the answers on an ontology',
     description:

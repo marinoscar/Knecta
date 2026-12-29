@@ -18,6 +18,7 @@ import { JwtAuthGuard } from '../src/auth/guards/jwt-auth.guard';
 import { HttpExceptionFilter } from '../src/common/filters/http-exception.filter';
 import { TransformInterceptor } from '../src/common/interceptors/transform.interceptor';
 import { DiagnosticsExportService } from '../src/data-agent/diagnostics/diagnostics-export.service';
+import { AccessService } from '../src/access/access.service';
 import { AnswerSuggestionsController } from '../src/data-agent/usage/answer-suggestions.controller';
 import { AnswerSuggestionsService } from '../src/data-agent/usage/answer-suggestions.service';
 import { AnswerUsageRecorder } from '../src/data-agent/usage/answer-usage.recorder';
@@ -32,6 +33,7 @@ import { VerifiedQueriesService } from '../src/ontologies/verified-queries/verif
 import { VerifiedQueryAnswersService } from '../src/ontologies/verified-queries/verified-query-answers.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { SystemSettingsService } from '../src/settings/system-settings/system-settings.service';
+import { openAccess } from './helpers/open-access';
 
 const database = process.env.ANSWER_USAGE_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -119,6 +121,7 @@ describeIfDb('Suggested verified queries over HTTP (PostgreSQL integration, #105
     const module = await Test.createTestingModule({
       controllers: [AnswerSuggestionsController, VerifiedQueriesController],
       providers: [
+        { provide: AccessService, useValue: openAccess(db) },
         AnswerSuggestionsService,
         UsageGroupsReader,
         UsageModelFactsReader,

@@ -55,7 +55,7 @@ async function read(previous: string[] | null, over: Record<string, unknown> = {
   };
   const acknowledgements = { latestCompletedRunId: jest.fn().mockResolvedValue('run-2'), inForce: jest.fn().mockResolvedValue(new Map()) };
   const service = new DoctorReadService(prisma as never, {} as never, acknowledgements as never);
-  const detail = await service.getFinding('o-1', 'run-2', finding.id, { permissions: [] });
+  const detail = await service.getFinding('o-1', 'run-2', finding.id, { id: 'u1', roles: [], permissions: [] });
   return { detail, prisma };
 }
 

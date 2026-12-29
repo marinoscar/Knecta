@@ -15,6 +15,7 @@ jest.mock('../../common/managed-database/verified-download', () => ({ ...jest.re
 jest.mock('../adventure-works/rows', () => ({ ...jest.requireActual('../adventure-works/rows'), batches: jest.fn() }));
 
 const USER = 'u1';
+const PERSON = { id: USER, roles: ['admin'] };
 const NAME = 'Adventure Works (sample)';
 const code = async (work: Promise<unknown>) => work.then(() => 'none', (error) => error.getResponse?.().code ?? error);
 
@@ -108,7 +109,7 @@ afterEach(() => jest.restoreAllMocks());
 describe('install', () => {
   it('goes through every step and records what each made', async () => {
     const t = setup();
-    expect(await t.service.install(USER)).toMatchObject({ state: 'installing', complete: false });
+    expect(await t.service.install(PERSON)).toMatchObject({ state: 'installing', complete: false });
     expect(await t.finished()).toMatchObject({
       status: 'ready', jobStatus: 'completed', databaseOwned: true, connectionId: 'c1', semanticModelId: 'm1', ontologyId: 'o1',
       dataLoadedAt: expect.any(Date), installedAt: expect.any(Date), errorCode: null,
@@ -120,38 +121,38 @@ describe('install', () => {
     expect(await t.service.getView()).toMatchObject({ state: 'ready', complete: true, questionsAdded: 40 });
 
     // Complete: nothing to do
-    await t.service.install(USER);
+    await t.service.install(PERSON);
     expect(t.started).toHaveBeenCalledTimes(1);
   });
 
   it('is refused, with nothing written, when it is not possible', async () => {
     const t = setup();
     t.found.database = 'foreign';
-    expect(await code(t.service.install(USER))).toBe('DATABASE_EXISTS');
+    expect(await code(t.service.install(PERSON))).toBe('DATABASE_EXISTS');
     t.found.database = 'absent';
     t.found.missing = ['create the sample database (CREATEDB)'];
-    expect(await code(t.service.install(USER))).toBe('INSUFFICIENT_PRIVILEGE');
+    expect(await code(t.service.install(PERSON))).toBe('INSUFFICIENT_PRIVILEGE');
     t.found.missing = [];
     t.semanticModels.assertNameFree.mockRejectedValue(new ConflictException({ code: 'SEMANTIC_MODEL_NAME_TAKEN' }));
-    expect(await code(t.service.install(USER))).toBe('SEMANTIC_MODEL_NAME_TAKEN');
+    expect(await code(t.service.install(PERSON))).toBe('SEMANTIC_MODEL_NAME_TAKEN');
     expect(t.row()).toBeNull();
     expect(t.started).not.toHaveBeenCalled();
   });
 
   it('is refused while an operation runs, and when another request was faster', async () => {
-    expect(await code(setup({ jobStatus: 'running', status: 'installing' }).service.install(USER))).toBe('SAMPLE_DATA_BUSY');
+    expect(await code(setup({ jobStatus: 'running', status: 'installing' }).service.install(PERSON))).toBe('SAMPLE_DATA_BUSY');
     const t = setup({});
     t.prisma.sampleDataInstall.updateMany.mockResolvedValueOnce({ count: 0 });
-    expect(await code(t.service.install(USER))).toBe('SAMPLE_DATA_BUSY');
+    expect(await code(t.service.install(PERSON))).toBe('SAMPLE_DATA_BUSY');
     const first = setup();
     first.prisma.sampleDataInstall.create.mockRejectedValue(Object.assign(new Error(), { code: 'P2002' }));
-    expect(await code(first.service.install(USER))).toBe('SAMPLE_DATA_BUSY');
+    expect(await code(first.service.install(PERSON))).toBe('SAMPLE_DATA_BUSY');
   });
 
   it('goes on with what is missing, and leaves what is there', async () => {
     const t = setup({ dataLoadedAt: new Date(), connectionId: 'c1', semanticModelId: 'm1', ontologyId: 'o1' });
     t.questions.push(...sampleQuestions().slice(0, 38));
-    await t.service.install(USER);
+    await t.service.install(PERSON);
     await t.finished();
     expect(t.stepsOf()).toEqual({
       download: 'unchanged', verify: 'unchanged', create_database: 'unchanged', load_data: 'unchanged',
@@ -170,7 +171,7 @@ describe('install', () => {
     t.prisma.semanticModel.findFirst.mockResolvedValue({ id: 'm1' });
     t.prisma.ontology.findFirst.mockResolvedValue({ id: 'o1', status: 'failed' });
     t.ontologies.o1 = 'failed';
-    await t.service.install(USER);
+    await t.service.install(PERSON);
     expect(await t.finished()).toMatchObject({ connectionId: 'c1', semanticModelId: 'm1', ontologyId: 'o1', status: 'ready' });
     expect(t.prisma.semanticModel.findFirst.mock.calls[0][0].where).toMatchObject({ name: NAME, createdByUserId: USER, status: { not: 'deleting' } });
     expect(t.modelFromFile.create).not.toHaveBeenCalled();
@@ -181,14 +182,14 @@ describe('install', () => {
   it('waits for an ontology that is still being built', async () => {
     const t = setup({ dataLoadedAt: new Date(), connectionId: 'c1', semanticModelId: 'm1', ontologyId: 'o1' });
     t.ontologies.o1 = 'creating';
-    expect(await code(t.service.install(USER))).toBe('SAMPLE_DATA_BUSY');
+    expect(await code(t.service.install(PERSON))).toBe('SAMPLE_DATA_BUSY');
     expect(await code(t.service.remove(USER))).toBe('SAMPLE_DATA_BUSY');
   });
 
   it('ends partial without embeddings', async () => {
     const t = setup();
     t.embeddings.getEnabledProviders.mockReturnValue([]);
-    await t.service.install(USER);
+    await t.service.install(PERSON);
     expect(await t.finished()).toMatchObject({ status: 'ready', jobStatus: 'partial', ontologyId: null });
     expect(t.stepsOf()).toMatchObject({ build_ontology: 'embeddings_unavailable', add_questions: 'embeddings_unavailable' });
     expect(await t.service.getView()).toMatchObject({ state: 'ready', complete: false, embeddingsAvailable: false });
@@ -209,7 +210,7 @@ describe('install', () => {
   ])('fails with %s in %s', async (errorCode, key, arrange) => {
     const t = setup();
     arrange(t);
-    await t.service.install(USER);
+    await t.service.install(PERSON);
     expect(await t.finished()).toMatchObject({ status: 'failed', jobStatus: 'failed', errorCode });
     expect(t.stepsOf()[key]).toBe(errorCode);
     expect(t.audits).toEqual([expect.objectContaining({ action: 'sample_data.install_failed', meta: expect.objectContaining({ errorCode }) })]);
@@ -261,11 +262,11 @@ describe('at the daily token cap (#1043)', () => {
   it('does not start, and writes nothing', async () => {
     left = 0;
     const t = setup();
-    expect(await code(t.service.install(USER))).toBe(CAP);
+    expect(await code(t.service.install(PERSON))).toBe(CAP);
     expect(t.row()).toBeNull();
     const rest = setup({ ...part });
     rest.questions.push(...sampleQuestions().slice(0, 39));
-    expect(await code(rest.service.install(USER))).toBe(CAP);
+    expect(await code(rest.service.install(PERSON))).toBe(CAP);
     expect(rest.prisma.sampleDataInstall.updateMany).not.toHaveBeenCalled();
     for (const { started } of [t, rest]) expect(started).not.toHaveBeenCalled();
   });
@@ -274,19 +275,19 @@ describe('at the daily token cap (#1043)', () => {
     left = 0;
     const t = setup();
     t.found.database = 'foreign';
-    expect(await code(t.service.install(USER))).toBe('DATABASE_EXISTS');
+    expect(await code(t.service.install(PERSON))).toBe('DATABASE_EXISTS');
   });
 
   it('starts when no model would be called', async () => {
     left = 0;
     const noKey = setup();
     noKey.embeddings.getEnabledProviders.mockReturnValue([]);
-    await noKey.service.install(USER);
+    await noKey.service.install(PERSON);
     expect(await noKey.finished()).toMatchObject({ jobStatus: 'partial' });
     // Everything is embedded: only the connection is made again
     const whole = setup({ ...part });
     whole.questions.push(...sampleQuestions());
-    await whole.service.install(USER);
+    await whole.service.install(PERSON);
     expect(await whole.finished()).toMatchObject({ jobStatus: 'completed' });
     expect(gate).not.toHaveBeenCalled();
   });
@@ -296,12 +297,12 @@ describe('at the daily token cap (#1043)', () => {
     const t = setup({ ...part });
     t.questions.push(...sampleQuestions());
     t.graph.getGroundingCatalog.mockRejectedValue(new Error('down'));
-    expect(await code(t.service.install(USER))).toBe(CAP);
+    expect(await code(t.service.install(PERSON))).toBe(CAP);
   });
 
   it('checks each call of the person who started it, under the features of the work', async () => {
     const t = embedding(setup());
-    await t.service.install(USER);
+    await t.service.install(PERSON);
     await t.finished();
     const mine = { userId: USER, sourceType: 'sample_data_install', sourceId: 'r1', checkEachCall: true };
     expect(contexts).toHaveLength(41);
@@ -312,16 +313,16 @@ describe('at the daily token cap (#1043)', () => {
   // `embed_concepts`: every table and field is embedded, and the business concepts are not
   it.each(['embed_graph', 'embed_concepts'])('stops during the build (%s), and a retry completes it', async (key) => {
     const t = embedding(setup(), key);
-    await t.service.install(USER);
+    await t.service.install(PERSON);
     left = 0;
     expect(await t.finished()).toMatchObject({ status: 'failed', jobStatus: 'failed', errorCode: CAP, ontologyId: 'o1' });
     expect(t.stepsOf()).toMatchObject({ create_model: 'done', build_ontology: CAP, add_questions: 'waiting' });
     expect(t.audits).toEqual([expect.objectContaining({ action: 'sample_data.install_failed', meta: expect.objectContaining({ errorCode: CAP }) })]);
     expect((await t.service.getView()).progress).toMatchObject({ errorCode: CAP, canRetry: true });
-    expect(await code(t.service.install(USER))).toBe(CAP);
+    expect(await code(t.service.install(PERSON))).toBe(CAP);
 
     left = 1000;
-    await t.service.install(USER);
+    await t.service.install(PERSON);
     expect(await t.finished()).toMatchObject({ status: 'ready', jobStatus: 'completed', errorCode: null });
     expect(t.ontologyService.create).toHaveBeenCalledTimes(1);
     expect(t.ontologyService.rebuild).toHaveBeenCalledTimes(1);
@@ -331,13 +332,13 @@ describe('at the daily token cap (#1043)', () => {
   it('stops during the questions, and a retry adds the rest', async () => {
     const t = embedding(setup());
     left = 6;
-    await t.service.install(USER);
+    await t.service.install(PERSON);
     expect(await t.finished()).toMatchObject({ status: 'failed', errorCode: CAP, ontologyId: 'o1' });
     expect(t.stepsOf()).toMatchObject({ build_ontology: 'done', add_questions: CAP });
     expect(t.questions).toHaveLength(5);
 
     left = 35;
-    await t.service.install(USER);
+    await t.service.install(PERSON);
     expect(await t.finished()).toMatchObject({ status: 'ready', errorCode: null });
     expect(t.stepsOf()).toMatchObject({ build_ontology: 'unchanged', add_questions: 'done' });
     expect(t.questions).toHaveLength(40);

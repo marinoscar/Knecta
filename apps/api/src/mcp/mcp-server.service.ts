@@ -101,7 +101,8 @@ export class McpServerService {
           sortOrder: 'asc',
           // Switched off for the Data Agent: never offered over MCP (BM.2)
           dataAgentEnabled: true,
-        } as any);
+          // ACC.7 (#1381) passes what the user of the session may see
+        } as any, {});
 
         // Filter to ready status only
         const readyOntologies = result.items.filter(

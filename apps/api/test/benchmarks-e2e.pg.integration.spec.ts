@@ -206,7 +206,7 @@ describeIf('Benchmarks end to end (PostgreSQL + Neo4j, fake chat model, HTTP API
     if (row) {
       await prisma.benchmarkSuiteInstall.update({ where: { id: row.id }, data: { status: 'failed' } });
       await suites
-        .uninstall(KEY, { id: userId, email: 'e2e', roles: ['Admin'], permissions: PERMISSIONS, isActive: true } as any)
+        .uninstall(KEY, { id: userId, email: 'e2e', roles: ['admin'], permissions: PERMISSIONS, isActive: true } as any)
         .catch(() => prisma.benchmarkSuiteInstall.deleteMany({ where: { suiteKey: KEY } }));
       await suites.waitForIdle(KEY);
     }
@@ -307,8 +307,10 @@ describeIf('Benchmarks end to end (PostgreSQL + Neo4j, fake chat model, HTTP API
       data: { name: `e2e-benchmarks-${randomUUID()}`, rolePermissions: { create: permissions.map((p) => ({ permissionId: p.id })) } },
     });
     roleId = role.id;
+    // As in the product: only an administrator does this, and is owner of everything
+    const administrator = await prisma.role.upsert({ where: { name: 'admin' }, update: {}, create: { name: 'admin' } });
     const user = await prisma.user.create({
-      data: { email: `benchmarks-e2e-${randomUUID()}@example.com`, isActive: true, userRoles: { create: { roleId } } },
+      data: { email: `benchmarks-e2e-${randomUUID()}@example.com`, isActive: true, userRoles: { create: [{ roleId }, { roleId: administrator.id }] } },
     });
     userId = user.id;
     token = app.get(JwtService, { strict: false }).sign({ sub: user.id, email: user.email, roles: [role.name] });

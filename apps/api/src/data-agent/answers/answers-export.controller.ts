@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Query, Res, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Query, Res } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 
@@ -64,8 +64,7 @@ export class AnswersExportController {
   ) {}
 
   @Get('ontologies/:id/answers/export')
-  @UseGuards(DiagnosticsEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Download the answers on an ontology as a spreadsheet',
     description: `The answers that match the filters of the list, as an attachment. ${FILE_NOTE}`,
@@ -92,8 +91,7 @@ export class AnswersExportController {
   }
 
   @Get('data-agent/answers/export')
-  @UseGuards(DiagnosticsEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard] })
   @ApiOperation({
     summary: 'Download the answers of every ontology as a spreadsheet',
     description:

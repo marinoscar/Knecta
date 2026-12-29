@@ -7,9 +7,11 @@
  * #579): its findings carry them, and its verdict and counts leave those
  * findings out. Every other run is read as it was recorded.
  */
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { Prisma, type OntologyDoctorFinding } from '@prisma/client';
+import type { PersonActor } from '../../access/access-actor';
 import { itemNotFound } from '../../access/access-items';
+import { AccessService } from '../../access/access.service';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import type { JobProgressView } from '../../common/jobs/job-steps';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -139,7 +141,7 @@ export interface OntologyNeedingTreatment {
 }
 
 /** Who reads the findings: what a treatment may show depends on it. */
-export interface FindingReader {
+export interface FindingReader extends PersonActor {
   permissions: readonly string[];
 }
 
@@ -333,6 +335,7 @@ export class DoctorReadService {
     private readonly prisma: PrismaService,
     private readonly systemSettings: SystemSettingsService,
     private readonly acknowledgements: DoctorAcknowledgementService,
+    @Optional() private readonly access?: AccessService,
   ) {}
 
   async getOverview(ontologyId: string): Promise<DoctorOverview> {
@@ -605,8 +608,9 @@ export class DoctorReadService {
 
   /**
    * The connection whose user or role the grant statement of a finding names:
-   * that of the source the finding is on. Null without `connections:read`, and
-   * for a finding whose source is not known (any more).
+   * that of the source the finding is on. Null without `connections:read` and
+   * for whoever does not own the connection (its login is shown to no one else,
+   * docs/specs/ACCESS-CONTROL.md), and for a finding whose source is not known (any more).
    */
   private async grantConnections(rows: OntologyDoctorFinding[], reader: FindingReader): Promise<(row: OntologyDoctorFinding) => GrantConnection | null> {
     const none = () => null;
@@ -616,14 +620,15 @@ export class DoctorReadService {
     const ontology = await this.prisma.ontology.findUnique({
       where: { id: row.ontologyId },
       select: {
-        semanticModel: { select: { sources: { select: { key: true, connection: { select: { dbType: true, username: true, options: true } } } } } },
+        semanticModel: { select: { sources: { select: { key: true, connectionId: true, connection: { select: { dbType: true, username: true, options: true } } } } } },
       },
     });
     const sources = ontology?.semanticModel?.sources ?? [];
+    const levels = await this.access?.levelsOf(reader, 'connection', sources.map((s) => s.connectionId));
     return ({ evidence }) => {
       const key = sourceKeyOf(evidence as Record<string, unknown>);
       const source = key !== null ? sources.find((s) => s.key === key) : sources.length === 1 ? sources[0] : undefined;
-      if (!source) return null;
+      if (!source || levels?.get(source.connectionId) !== 'owner') return null;
       const { dbType, username, options } = source.connection;
       const role = (options as { role?: unknown } | null)?.role;
       return { dbType, userName: username, role: typeof role === 'string' ? role : null };

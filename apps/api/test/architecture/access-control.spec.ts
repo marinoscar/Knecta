@@ -26,7 +26,7 @@ const PROTECTED = ['connections', 'catalog', 'data-imports', 'semantic-models', 
  * `data-imports`, ACC.5 (#1379) `semantic-models`, ACC.6 (#1380) `ontologies`,
  * ACC.7 (#1381) `data-agent` and this list. Never add to it.
  */
-const NOT_YET_ENFORCED: readonly string[] = ['connections', 'catalog', 'data-imports', 'semantic-models', 'ontologies', 'data-agent'];
+const NOT_YET_ENFORCED: readonly string[] = ['connections', 'catalog', 'data-imports', 'semantic-models', 'data-agent'];
 
 /** Routes that reach no item, or that have a check of their own. They declare no `access`. */
 const NO_ITEM: Readonly<Record<string, string>> = {

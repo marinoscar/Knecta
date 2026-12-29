@@ -148,7 +148,7 @@ describeIf('Generated semantics (PostgreSQL + Neo4j integration, fake chat model
     user = {
       id: u.id,
       email: u.email,
-      roles: ['Admin'],
+      roles: ['admin'],
       permissions: ['benchmarks:read', 'benchmarks:run', 'ontologies:write', 'ontologies:read', 'semantic_models:read'],
       isActive: true,
     };

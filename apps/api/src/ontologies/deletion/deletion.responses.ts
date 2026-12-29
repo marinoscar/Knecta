@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { HiddenSemanticModelSchema } from '../../access/access.responses';
 import { component, dateTime } from '../../openapi/response-schema';
 
 export const OntologyDeletionStepSchema = component(
@@ -59,10 +60,7 @@ export const DeletionPreviewSchema = component(
     verifiedQueries: z.number(),
     graph: PreviewGraphSchema.nullable().describe('Null when Neo4j did not answer in time, or there is no graph: never shown as 0.'),
     checkups: z.number(),
-    semanticModel: z.object({
-      id: z.string(),
-      name: z.string(),
-    }).nullable().describe('Stays when the ontology goes. Null when the ontology has none.'),
+    semanticModel: z.union([z.object({ id: z.string(), name: z.string() }), HiddenSemanticModelSchema]).nullable().describe('Stays when the ontology goes. Null when the ontology has none.'),
     blockedBy: z.enum(['ONTOLOGY_BUILDING', 'ONTOLOGY_DELETING']).nullable(),
   }).describe('What deleting an ontology would remove: counts only, never a title, question or person.'),
 );
