@@ -117,6 +117,7 @@ export class ConnectionsService {
         useSsl: dto.useSsl,
         options: dto.options as any,
         createdByUserId: userId,
+        ownerUserId: userId,
       },
     });
 

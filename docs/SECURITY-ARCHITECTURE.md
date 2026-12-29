@@ -608,6 +608,12 @@ The source of truth is `apps/api/prisma/seed.ts` (names in `apps/api/src/common/
 
 Data imports are system-level by design, like connections and semantic models: the `data_imports` permissions decide what a user may do, and every holder of a permission sees and can act on every import and import run, whoever created it. `created_by_user_id` records the creator; it does not restrict access. Storage objects are different: they belong to their uploader ([File Storage Security](#7-file-storage-security)).
 
+### Access per item (epic #1372, not in force yet)
+
+The design of access to single connections, semantic models and ontologies is in [ACCESS-CONTROL](specs/ACCESS-CONTROL.md): the role permission and a grant (or ownership, or the role Admin) are both needed; no access answers 404 like an unknown id; access is given to a person, a group or everyone. It is not row-level security.
+
+Today only its tables and owner columns exist. **No route checks them**: permissions alone decide, as the section above says.
+
 ### Guard Execution Flow
 
 The authorization system uses three guards that execute in sequence:

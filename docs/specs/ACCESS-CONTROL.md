@@ -1,0 +1,407 @@
+# Access control
+
+Who may see, use, change and share a connection, a semantic model and an ontology. Epic [#1372](https://github.com/marinoscar/knecta/issues/1372). This is the design of record. Approved screens: [`docs/ux/mocks/access-control/`](../ux/mocks/access-control/README.md) (sample data, dark theme).
+
+**Status: not in force yet.** Only the tables and the owner columns exist ([ACC.1](https://github.com/marinoscar/knecta/issues/1375)). Nothing is enforced: every signed-in person with the role permission still sees and uses every connection, semantic model and ontology. Everything below that is not marked built in [Status](#18-status) is the design to build, not what Knecta does today.
+
+## Contents
+
+1. [The model](#1-the-model)
+2. [Tables](#2-tables)
+3. [AccessService](#3-accessservice)
+4. [Refusals](#4-refusals)
+5. [Route declaration and architecture test](#5-route-declaration-and-architecture-test)
+6. [Connections, catalog, discovery and data imports](#6-connections-catalog-discovery-and-data-imports)
+7. [Semantic models](#7-semantic-models)
+8. [Ontologies](#8-ontologies)
+9. [Data Agent](#9-data-agent)
+10. [MCP, home and work in progress](#10-mcp-home-and-work-in-progress)
+11. [Share API](#11-share-api)
+12. [Groups API](#12-groups-api)
+13. [Access review API](#13-access-review-api)
+14. [Switches](#14-switches)
+15. [Web app and CLI](#15-web-app-and-cli)
+16. [Audit, limits and decisions](#16-audit-limits-and-decisions)
+17. [Upgrade](#17-upgrade)
+18. [Status](#18-status)
+
+## 1. The model
+
+### Two locks, both needed
+
+- The **role** says what a person may do: a Viewer asks, a Contributor builds, an Admin runs the platform. This is the RBAC that exists today.
+- The **grant** says on which items.
+
+A request passes only when both allow it. "Can edit" does not make a Viewer an editor. Owning an item does not give a permission the role lacks.
+
+```mermaid
+flowchart LR
+  R[Request] --> P{Role has the permission?}
+  P -- no --> F1[403]
+  P -- yes --> G{AccessService: admin, owner or grant?}
+  G -- none --> F2[404, as if it did not exist]
+  G -- level too low --> F3[403 ACCESS_LEVEL_REQUIRED]
+  G -- yes --> H[Handler]
+  L[Lists, home, MCP, catalog] --> W[AccessService.where: only reachable rows]
+```
+
+### Levels
+
+`use`, `edit`, `owner`, in that order. A grant holds `use` or `edit`. `owner` is never a grant: it is the owner of the item, or any person with the role `admin`. The highest level wins. There are no deny rules.
+
+A grant is to one **subject**: a person, a group, or everyone (everyone who can sign in).
+
+A new connection, semantic model or ontology is private to its owner until shared.
+
+### Table of rights
+
+| Item | Can use | Can edit | Owner and administrators only |
+|---|---|---|---|
+| **Ontology** | See it, ask questions, export | Change it, rebuild it, concepts, verified queries | Share, delete, change owner (administrators only) |
+| **Semantic model** | See it, export it, build an ontology on it | Change it. Anything that reads the warehouse or changes what is read also needs the connection | Share, delete, change owner (administrators only) |
+| **Connection** | Browse its tables, build semantic models on it. Never the password | Not offered | Edit, test, share, delete, change owner (administrators only) |
+
+- **An ontology works without its model or connection.** A business user is given the ontology only. Knecta queries the warehouse for them.
+- **"Can edit" on a semantic model never opens its connection** ([section 7](#the-connection-rule)).
+
+## 2. Tables
+
+One migration (`access_control`). Prisma models `UserGroup`, `UserGroupMember`, `AccessGrant`.
+
+### `user_groups`
+
+| Column | Notes |
+|---|---|
+| `id` | UUID |
+| `name` | 1-80 characters, unique without case (an index on `lower(name)`, added by hand in the migration) |
+| `description` | Optional, at most 300 characters |
+| `created_by_user_id` | Optional, set null when the user is deleted |
+| `created_at`, `updated_at` | |
+
+Groups are not nested.
+
+### `user_group_members`
+
+| Column | Notes |
+|---|---|
+| `group_id`, `user_id` | Primary key on both; both cascade; index on `user_id` |
+| `added_by_user_id` | Optional |
+| `created_at` | |
+
+### `access_grants`
+
+| Column | Notes |
+|---|---|
+| `id` | UUID |
+| `subject` | Enum `everyone`, `user`, `group` |
+| `user_id`, `group_id` | Optional, cascade |
+| `connection_id`, `semantic_model_id`, `ontology_id` | Optional, real foreign keys, cascade |
+| `level` | Enum `use`, `edit` |
+| `created_by_user_id` | Optional, set null |
+| `created_at`, `updated_at` | |
+
+Constraints, added by hand in the migration:
+
+- Exactly one of `connection_id`, `semantic_model_id`, `ontology_id`. Written so that a fourth item can be added: model selection (#1373) adds AI models.
+- `user_id` is set for `subject = user` and only then; `group_id` for `group` and only then.
+- A connection grant has `level = use`.
+- One grant per item and subject (partial unique indexes).
+- Indexes on `user_id`, `group_id` and each item column.
+
+Deleting a user, a group or an item removes its grants.
+
+### Owner columns
+
+`owner_user_id` (optional, indexed, set null) on `data_connections`, `semantic_models` and `ontologies`. `created_by_user_id` stays as the record of who made the item; it grants nothing.
+
+Every path that creates one of the three sets `ownerUserId` to the person it sets `createdByUserId` to: the services, data import runs, sample data, benchmark suite installs, a model from a file and from a workbook. An item whose owner was deleted has no owner, and administrators manage it.
+
+## 3. AccessService
+
+`apps/api/src/access/access.service.ts`, in the global module `AccessModule`. It is the only code that decides, and only `access/` queries `access_grants`.
+
+```ts
+type AccessItemType = 'connection' | 'semantic_model' | 'ontology'; // 'ai_model' comes with #1373
+type AccessLevel = 'use' | 'edit' | 'owner';                        // in this order
+```
+
+| Method | What it does |
+|---|---|
+| `levelOf(user, type, id)` | `Promise<AccessLevel \| null>`. `owner` for an administrator and for the owner; else the highest grant to everyone, to the person and to their groups; else `null`. One query |
+| `assert(user, type, id, level)` | `null`: `NotFoundException` with the same message and body the area uses for an unknown id. Too low: 403 `ACCESS_LEVEL_REQUIRED` with `details: { required, level }` |
+| `where(user, type)` | A Prisma `where` for lists; `{}` for an administrator |
+| `sqlWhere(user, type, alias)` | The same as `Prisma.sql`, for the few raw queries |
+| `levelsOf(user, type, ids)` | The levels of one page of a list, in one query |
+| `systemActor()` | An explicit value for work without a person (scheduled and triggered check-ups, retention, projections). It passes every check. Only files listed in the architecture test may use it |
+
+- "Administrator" is the role `admin` (`ROLES.ADMIN`), read from `RequestUser.roles`.
+- No cache between requests, so a removed grant works on the next request without a sign-out. Inside one request a result may be reused.
+- A personal access token and an MCP token have the rights of their user, read on each call.
+- Background jobs run with the rights checked when they start and do not check again.
+
+## 4. Refusals
+
+- **No access looks like "does not exist".** 404 with the same body as an unknown id, so that the answer tells nothing.
+- **A person who can see an item but not change it gets 403** `ACCESS_LEVEL_REQUIRED`.
+
+Order, for a route on one item:
+
+1. 401: not signed in.
+2. 403: the role lacks the permission (also `WEB_SESSION_REQUIRED` where a web session is needed). The item is not looked at, so this says nothing about it.
+3. A malformed id is left to `ParseUUIDPipe` (400).
+4. 404: no access.
+5. 403 `ACCESS_LEVEL_REQUIRED`: the level is too low.
+6. The refusals of the area (403 `CONNECTION_ACCESS_REQUIRED`, 409 for the item's state, 429 and so on).
+
+The Data Agent has its own order: 404, then 409 `ONTOLOGY_NOT_AVAILABLE`, then 429 `TOKEN_BUDGET_EXCEEDED`.
+
+**Refusals name only what the caller may see.** `CONNECTION_IN_USE` keeps `details.semanticModels` for models the caller reaches and adds `details.hidden` (a number) for the rest. `SEMANTIC_MODEL_IN_USE` and `ontologiesOutOfDate` name only ontologies the caller reaches, with `hidden` for the number of others. One exception, on purpose: `SEMANTIC_MODEL_NAME_TAKEN` stays platform-wide, so it tells that a model with that name exists.
+
+## 5. Route declaration and architecture test
+
+```ts
+@Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
+```
+
+`AccessGuard` runs after `PermissionsGuard`, reads the path parameter and calls `assert`. A route whose item is not in the path takes `access: 'in-service'` and calls `AccessService` itself. The API reference states the 404 and the 403.
+
+`apps/api/test/architecture/access-control.spec.ts`:
+
+- Every handler of a controller under `ontologies`, `semantic-models`, `connections`, `catalog`, `data-imports` and `data-agent` (every folder, discovery included) declares `access`. A route that concerns no item at all, or has a guard of its own (a blank template, the public shared chat, the MCP endpoint), is listed in the test with its reason.
+- Until ACC.4 to ACC.7 remove them, the areas still open are in a list `NOT_YET_ENFORCED`. ACC.7 ends with the list empty and removes it.
+- Only `access/` queries `access_grants`, and only the listed files use `systemActor()`.
+
+When the test fails, the design is wrong, not the test.
+
+## 6. Connections, catalog, discovery and data imports
+
+| Area | Level |
+|---|---|
+| `GET /api/connections` | Listed by `where` |
+| `GET /api/connections/:id` | `use`. With `use`, `host`, `port`, `username`, `options` and the last test message are left out: only name, type, database, description and capabilities |
+| `POST /api/connections`, `POST /api/connections/test` | Role `admin`, or `connections:write` while the switch allows it ([section 14](#14-switches)). Before ACC.8: administrators only |
+| `PATCH`, `DELETE`, `POST :id/test` | `owner` |
+| Discovery (`/api/connections/:id/databases...`) | `use` |
+| Catalog `connections`, `tree`, `tables`, `tables/resolve`, `tables/columns` | Listed by `where`; each `connectionId` in a query or body needs `use`. In `tables`, one id without access refuses the request with 404. `loadConnections` in `catalog.service.ts` is the one place |
+
+- **Every way to name a connection goes through the same check**: `selection` of `POST /api/semantic-models/runs`, `connectionId` and `sourceMap` of imports and workbooks, `datasetSource` of the element routes and query tests. It is put in `semantic-models/sources/source-choice.ts` and `assertDiscoverable`, not in each caller. The sources a model already has are covered by [section 7](#the-connection-rule).
+- The catalog cache is per connection, not per person: check before reading it.
+- A refused connection leaks no name, count, table or timing difference.
+- Creating a connection makes the caller its owner.
+- **Data imports** are visible to their creator and administrators. An import is not one of the three shared items and has no grants: its routes declare `access: 'in-service'`. The connection a new import makes is owned by the person who ran the import and is private; others reach the data by a grant on that connection. Contributors keep uploading files (`data_imports:write`), whoever may create connections.
+
+## 7. Semantic models
+
+| Routes | Level |
+|---|---|
+| Reads: list, detail, yaml, export, elements, summary, domains, context, history, drift, runs of a model, own Excel jobs | `use` (list by `where`) |
+| LLM traces of a run | `edit` (prompts hold samples of the data) |
+| Writes: everything under `:id` with `semantic_models:write` or `semantic_models:generate` | `edit` |
+| `DELETE :id`, `deletion/continue` | `owner` |
+| `runs/:runId...` | The model of the run; a run without a model yet: the person who started it, and administrators |
+| `POST runs`, `import`, `excel/*` for a new model | The connections ([section 6](#6-connections-catalog-discovery-and-data-imports)); the creator is the owner |
+
+### The connection rule
+
+A semantic model decides what the Data Agent can read. An editor who could add any column of a database would have the whole database through an ontology. So, with `edit` on the model but no `use` on a connection it reads:
+
+| Allowed | Refused: 403 `CONNECTION_ACCESS_REQUIRED` |
+|---|---|
+| Change texts: name, description, labels, synonyms, AI instructions, `ai_context`, domains, generation context | A new dataset, field, relationship or metric |
+| Accept or reject elements | A changed source, query, expression, primary key or join |
+| Rename an element | Tables available, from-table, from-query, dataset query test and draft, element check, recheck, remap, columns, drift, regeneration |
+| Import or restore a document whose only differences are texts | A restore or import that changes structure |
+| AI suggestions of texts | |
+
+- The refusal has `details: { sourceKeys }`: keys only.
+- One helper, `assertStructureUnchanged(before, after)` in `apps/api/src/semantic-models/access/`, decides "texts only". It compares everything except a list of text keys, so that an unknown key counts as structure. Every write of the model's document calls it, inside the write's own transaction: `PATCH`, element create and replace, YAML and JSON import, workbook import, restore, applying a proposal.
+- Accepting and rejecting an element are review decisions and stay allowed, although they add the element to the document or take it out. A rename stays allowed, although it rewrites the references to the element. The helper has to know both cases.
+- With several connections, the check is on the connections of the datasets concerned. A regeneration and an import need all the connections they touch.
+- Drift is a read of the model and reads the warehouse, so it needs both.
+- A draft of an element (`elements/draft`) is allowed for texts; a draft of a relationship or a metric could not be saved, so it is refused.
+- `GET :id` answers `access.canReadWarehouse` and, to a person with `edit`, `access.missingSources: [{ sourceKey, connectionName, ownerName }]` (display name, never an email). Whoever reads a model already sees the name of its connection in `sources`; nothing else about the connection is answered.
+- A regeneration already running when access is removed finishes.
+
+## 8. Ontologies
+
+| Routes | Level |
+|---|---|
+| Reads: list, detail, graph, slices, rdf, values status, verified queries, all `business/*` reads, search, exports, history, data gaps, Doctor runs, findings and exports, own Excel jobs | `use` (list by `where`) |
+| Every route that needs `ontologies:write`: rebuild, retry, values refresh, availability, concepts, domains, mappings, imports, restores, pins, verified queries, answer feedback and reviews, Doctor runs, schedule and acknowledgements | `edit` |
+| `DELETE :id`, `deletion/*` | `owner` |
+| `data_agent:diagnostics` routes (answers, diagnostics, usage, suggestions) | Unchanged: the permission is Admin only. They declare `access` all the same |
+| `GET :id/answers/:messageId` for a reviewer with `ontologies:write` | `edit` |
+| `POST /api/ontologies` with `semanticModelId`; `PUT :id/semantic-model` | `use` on the semantic model; the creator is the owner |
+
+- **Rebuild, value index and Doctor need `edit` on the ontology only**, not the connection: they read what the semantic model already declares, chosen by code, so the person cannot widen what is read.
+- A rebuild takes the semantic model as it is now, also when the person cannot open that model. Its name is shown only with `use` on it: the `semanticModel` of an ontology is `{ id, name }` or `{ hidden: true }`.
+- Verified queries are created by a person with `edit`; their other rules do not change.
+- Scheduled and triggered check-ups, retention and projections use `systemActor()`. Doctor emails go to administrators only, as today.
+- Routes over all ontologies that need an Admin permission (change history stats, Doctor schedule) do not change.
+- A slice, search or export of an ontology without access answers 404 before any Neo4j or model call.
+
+## 9. Data Agent
+
+- **One rule.** `assertOntologyAvailableForAgent` takes the user and first calls `assert(user, 'ontology', id, 'use')`. Chat creation, message creation and the stream all call it, so a removed grant stops the next question. An answer already being written finishes. Without access there is no model call, warehouse call or trace.
+- A new chat without access is 404. In an existing chat, sending a message is **403 `ONTOLOGY_ACCESS_REMOVED`** instead: the person already knows the ontology. A grant removed between the message and the stream refuses the stream, and the message ends `failed` with a code.
+- **Old chats** stay with their owner: read, export, delete and rate. `GET /api/data-agent/chats/:id` answers `ontologyAccess: 'ok' | 'none' | 'off'`. Traces and diagnostics of their own answers do not change.
+- Starter questions, preferences scoped to an ontology and verified query matches need `use`.
+- Benchmarks keep `allowDisabled`; the trial executor passes the administrator who started the benchmark.
+- **Viewers ask.** `viewer` gets `data_agent:write` and `data_agent:delete`, in the seed and in a migration (an existing deployment is not seeded again). Token budgets apply to them.
+- **Public links** ([section 14](#14-switches)): a link also answers 410 when the chat's owner lost access to the ontology.
+
+## 10. MCP, home and work in progress
+
+- **MCP.** `list_ontologies` and every tool that takes an `ontologyId` receive the user. An ontology without access answers exactly like an unknown one (`not_found`). `list_ontologies` lists by `where`. No tool shares or lists access.
+- **Home** (`home.service.ts`): `state`, `ontologies`, `defaultOntologyId`, `counts`, `attention` and `setup` use `where`. A person who reaches no ontology and may not create one gets the state `nothing_shared`.
+- **`GET /api/jobs/mine`** still lists only the caller's own jobs, and leaves out the name of an item they no longer reach.
+
+## 11. Share API
+
+The same routes for `/api/connections/:id/access`, `/api/semantic-models/:id/access` and `/api/ontologies/:id/access`: one controller each over one service.
+
+| Route | Rule |
+|---|---|
+| `GET` | With `owner`: `{ owner, everyone, grants, myLevel, canShare }`. With `use` or `edit`: `owner`, `myLevel` and `canShare: false` only |
+| `PUT` `{ subject: { kind, id? }, level }` | Adds or changes one grant. Level `owner`. 422 `LEVEL_NOT_ALLOWED` (`edit` on a connection), `SUBJECT_NOT_FOUND` |
+| `DELETE /:grantId` | 204. Level `owner` |
+| `PUT /owner` `{ userId }` | Administrators only, web session only. The new owner is active and holds the write permission of the item, else 422 `OWNER_NOT_ALLOWED`. A grant the new owner had is removed; other grants stay |
+
+- `owner` is `{ id, displayName }` or null; `everyone` is null, `use` or `edit`; a grant is `{ id, subject: { kind, id, name, detail }, level, grantedBy, createdAt }`.
+- Writes also need the write permission of the area. A personal access token may not change access (403 `WEB_SESSION_REQUIRED`).
+- An item in status `deleting` refuses writes with its usual 409.
+- Lists and details of the three items add `access: { level, owner: { id, displayName } | null, shared: 'private' | 'some' | 'everyone' }`; `shared` only for level `owner`.
+
+```json
+{
+  "owner": { "id": "…", "displayName": "Sofía Ramírez" },
+  "everyone": null,
+  "grants": [
+    { "id": "…", "subject": { "kind": "user", "id": "…", "name": "Javier Ortega", "detail": "javier@example.com" },
+      "level": "use", "grantedBy": { "id": "…", "displayName": "Sofía Ramírez" }, "createdAt": "2027-01-12T15:04:00Z" }
+  ],
+  "myLevel": "owner",
+  "canShare": true
+}
+```
+
+## 12. Groups API
+
+Module `apps/api/src/groups/`. Reads need `users:read`, writes `users:write`; no new permission.
+
+| Route | Notes |
+|---|---|
+| `GET /api/groups?q=&page=&pageSize=` | Paged: `{ id, name, description, memberCount, members (first 5 { id, displayName }), grantCount }` |
+| `GET /api/groups/:id` | All members `{ id, displayName, email, role, isActive }` |
+| `POST /api/groups` `{ name, description?, memberIds? }` | 201; 409 `GROUP_NAME_TAKEN`; at most 500 members a request |
+| `PATCH /api/groups/:id` `{ name?, description? }` | |
+| `PUT /api/groups/:id/members` `{ memberIds }` | The whole list; 422 `USERS_NOT_FOUND` |
+| `DELETE /api/groups/:id` | 204; its grants go with it. The web asks first and names the count |
+
+- Changing members or deleting a group needs a web session.
+- **Names to share with:** `GET /api/access/subjects?q=&limit=` answers active users and groups as `{ kind: 'user' | 'group', id, name, detail }` (`detail`: the email of a user, the member count of a group). `q` at least 2 characters, at most 20 results, 60 per user per minute, `q` redacted in request logs. Needs one of `connections:write`, `semantic_models:write`, `ontologies:write`, so a Viewer cannot list people. Disabled users and pending invitations are left out.
+
+## 13. Access review API
+
+Permission `rbac:manage`. It answers "who can see what?".
+
+- `GET /api/access/review?q=&type=&ownerId=&subjectKind=&subjectId=&shared=&page=&pageSize=`: one row per item `{ type, id, name, owner, everyone, grants (first 5), grantCount, peopleCount }`. `peopleCount` counts the active people who reach the item, the owner included, administrators left out, each once; a caption says that administrators reach everything. A filter by a person answers "what can this person see?", through groups and everyone too, and equals what `where` gives that person. Items without an owner are a filter and are marked "No owner".
+- `GET /api/access/review/export?format=csv|xlsx`: one row per item and person, with how they got it (owner, person, group name, everyone) and the level; at most 100,000 rows, headers `X-Access-Count`, `-Total`, `-Truncated`; text is never a formula; 10 per user per minute; audited `access.review_exported`, counts only.
+
+A page of the review of 2,000 items and 1,000 people answers in under 1 s.
+
+## 14. Switches
+
+System settings block `access`, with defaults for a missing block. Changed on the Access review page; each change is audited with from and to.
+
+| Key | Default | Effect |
+|---|---|---|
+| `access.publicChatLinks.enabled` | `false`; the migration of ACC.8 writes `true` for a deployment that already has users | Off: `POST /api/data-agent/chats/:id/share` is 403 `PUBLIC_LINKS_DISABLED`; `GET /api/data-agent/share/:shareToken` answers 410 with the message of a revoked link, for existing links too. Nothing is deleted: turning it on brings back links that are not revoked or expired. Revoking still works |
+| `access.contributorsCreateConnections` | `false` | On: a role with `connections:write` may create and test new connections. Else 403 `CONNECTION_CREATION_RESTRICTED` for anyone but an administrator. Importing a file is not affected |
+
+`GET /api/data-agent/features` adds `publicLinks`; `GET /api/connections` adds `canCreate`, so the web does not guess.
+
+## 15. Web app and CLI
+
+The screens and their texts are those of the [approved mocks](../ux/mocks/access-control/README.md), built with the kit (`apps/web/src/ui`), on phones too.
+
+- **One Share dialog** (`components/access/ShareDialog.tsx`) for the three items: person or group search, a level per grant, a row "Everyone else" (asks first), each change saved at once. A "Share" button only for level `owner`.
+- **Lists** show owner ("You" for your own) and access, with a filter All, Mine, Shared with me.
+- **Actions follow the level:** what it does not allow is hidden. On a model page without the connection the actions stay, disabled, under a banner that says why and whom to ask.
+- One helper, `components/access/useItemAccess.ts`, reads `access` from the API. No screen works out rights by itself. Pickers show only what the API returns.
+- **Administration**, "People & access": Groups (`/admin/settings/groups`, `users:read`) and Access review (`/admin/settings/access-review`, `rbac:manage`). Manage opens Share, or Change owner.
+- **Without access:** home shows `nothing_shared`; Connections, Semantic models and Data import are hidden for a person who can neither create nor reach one; a detail page shows the same text for an item without access and for an unknown id; a chat whose ontology was taken away stays readable, a notice replaces the question box, and the chat list shows "No access".
+- **CLI:** 404 and 403 are plain sentences.
+
+## 16. Audit, limits and decisions
+
+### Audit actions
+
+| Action | Meta |
+|---|---|
+| `access.granted`, `access.changed`, `access.revoked`, `access.owner_changed` | Item type and id, subject kind and id, levels before and after |
+| `group.created`, `group.updated`, `group.members_changed`, `group.deleted` | Group id; ids added and removed; on delete also the name and counts |
+| `access.review_exported` | Counts only |
+| A switch change (system settings) | Setting, from and to |
+
+Ids and levels only: no email, no content.
+
+### Limits, by design
+
+1. **Everyone who can use an ontology sees all data it reaches.** Knecta reads the warehouse with the login of the connection. For two audiences, make two ontologies, or two connections with narrower logins. There is no row-level security and there are no rights per dataset or field.
+2. **Access travels with what is built.** A person with "Can use" on a semantic model can build an ontology on it, own it and share it. The dialog says so, and Access review shows it.
+3. **An ontology keeps working when its owner loses the model or the connection.** An administrator who wants it closed removes its grants or changes its owner.
+
+Not part of this design: corporate sign-in through a company directory, filling groups from a directory, deny rules, nested groups, expiring access and access requests.
+
+### Decisions (2026-12-29)
+
+| Question | Decision |
+|---|---|
+| New connection, semantic model or ontology | Private to its owner until shared |
+| Who sees everything | Platform administrators (role Admin) |
+| Who can be given access | A person, a group, or everyone |
+| Levels | Ontology and semantic model: Can use, Can edit. Connection: Can use only |
+| Who creates warehouse connections | Administrators only; an administrator can allow Contributors in the console |
+| Viewers | Can ask questions on ontologies shared with them |
+| Access taken away | Takes effect on the next request. Old chats stay readable by their owner; new questions are refused |
+| Existing items on upgrade | Stay open to everyone; owners restrict them when ready |
+| Public chat links | Off on new installations; unchanged on an upgrade; an administrator switches them |
+| Groups | In this release, managed in Knecta. Filling them from a company directory comes later |
+
+## 17. Upgrade
+
+The migration that adds the tables also:
+
+- Sets `owner_user_id` = `created_by_user_id`. An item without a creator has no owner; administrators manage it.
+- Gives every existing semantic model and ontology `everyone / edit`, and every existing connection `everyone / use`. Items of benchmark suites and sample data are treated like all others.
+
+A fresh installation has no grants, so new items are private.
+
+**Not kept, on purpose.** Once enforcement is in force:
+
+- A Contributor who edited, tested or deleted a connection made by someone else can no longer do it.
+- A semantic model or an ontology made by someone else can still be changed, but only its owner or an administrator deletes it.
+- A data import is visible to its creator and administrators only. The connections of existing imports stay usable by everyone, as all existing connections do.
+- Only administrators create connections, unless the switch is on.
+
+And one thing is added: Viewers can ask questions, which can raise model use (see the default daily token cap). Release notes say all of this.
+
+## 18. Status
+
+| Issue | What | Built |
+|---|---|---|
+| [ACC.1 #1375](https://github.com/marinoscar/knecta/issues/1375) | This spec, tables, owner columns, upgrade | Tables and owner columns. Nothing is enforced |
+| [ACC.2 #1376](https://github.com/marinoscar/knecta/issues/1376) | Groups API | No |
+| [ACC.3 #1377](https://github.com/marinoscar/knecta/issues/1377) | `AccessService`, Share API, route declaration | No |
+| [ACC.4 #1378](https://github.com/marinoscar/knecta/issues/1378) | Connections, catalog, data imports | No |
+| [ACC.5 #1379](https://github.com/marinoscar/knecta/issues/1379) | Semantic models | No |
+| [ACC.6 #1380](https://github.com/marinoscar/knecta/issues/1380) | Ontologies | No |
+| [ACC.7 #1381](https://github.com/marinoscar/knecta/issues/1381) | Data Agent, MCP, home; Viewers ask | No |
+| [ACC.8 #1382](https://github.com/marinoscar/knecta/issues/1382) | Switches | No |
+| [ACC.9 #1383](https://github.com/marinoscar/knecta/issues/1383) | Share dialog, owner and access in the web | No |
+| [ACC.10 #1384](https://github.com/marinoscar/knecta/issues/1384) | Groups page, Access review | No |
+| [ACC.11 #1385](https://github.com/marinoscar/knecta/issues/1385) | What a person without access sees | No |
+| [ACC.12 #1386](https://github.com/marinoscar/knecta/issues/1386) | End-to-end proof, documents, epic to `main` | No |
+
+Each issue updates its row and the status line at the top. The epic reaches `main` as one change: access that is only partly enforced looks secure and is not.

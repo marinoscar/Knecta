@@ -398,6 +398,7 @@ describe('SuiteInstallService', () => {
         ['Benchmark: Knecta two sources (ERP)', MAIN, `${MAIN}_ro`],
         ['Benchmark: Knecta two sources (Support)', EXTRA, `${EXTRA}_ro`],
       ]);
+      expect(w.prisma.semanticModel.create.mock.calls[0][0].data).toMatchObject({ createdByUserId: 'bench-user', ownerUserId: 'bench-user' });
       // Each database gets its own schema and tables only
       const [erp, erpSql] = w.databases.get(MAIN).loadData.mock.calls[0];
       const [support, supportSql] = w.databases.get(EXTRA).loadData.mock.calls[0];

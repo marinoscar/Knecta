@@ -725,7 +725,7 @@ export class DataImportsService {
       alongside: async (tx) => {
         await tx.dataConnection.upsert({
           where: { id: connectionId },
-          create: { id: connectionId, name: `Import: ${before.name}`, dbType: 's3', createdByUserId: userId, ...access },
+          create: { id: connectionId, name: `Import: ${before.name}`, dbType: 's3', createdByUserId: userId, ownerUserId: userId, ...access },
           update: access,
         });
         // Before #823 the runs of an import shared one folder, and one that a semantic model used kept its connection to it

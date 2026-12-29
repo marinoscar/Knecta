@@ -856,7 +856,7 @@ export class SuiteInstallService {
     }
     const sources = keyed.length > 0 ? modelSourcesOf(keyed) : await newModelSources(this.prisma, [{ connectionId, databaseName }]);
     return this.prisma.$transaction(async (tx) => {
-      const created = await tx.semanticModel.create({ data: { ...data, sources, createdByUserId: benchmarkUserId } });
+      const created = await tx.semanticModel.create({ data: { ...data, sources, createdByUserId: benchmarkUserId, ownerUserId: benchmarkUserId } });
       await syncElements(tx, created.id, null, checked.document, { origin: 'imported' });
       await recordModelCreated(tx, created.id, { action: 'created', actorUserId: userId });
       return created.id;
