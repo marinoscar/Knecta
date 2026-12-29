@@ -2573,6 +2573,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `home-first-run` | `/` (first-run summary fixture) | desktop, phone | light, dark |
 | `home-first-run-connect` | `/` (nothing connected yet) | desktop, phone | dark |
 | `connections` | `/connections` | desktop, phone | light, dark |
+| `connection-query-history` | `/connections` (the edit dialog, "Query history") | desktop, phone | dark |
 | `semantic-models` | `/semantic-models` (with live runs) | desktop, phone | light, dark |
 | `semantic-model-detail` | `/semantic-models/m-1` | desktop | light, dark |
 | `semantic-model-metrics` | `/semantic-models/m-1/metrics` | desktop, phone | light, dark |
@@ -2607,6 +2608,9 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-wizard-name` | `/semantic-models/new` (step Name) | desktop, tablet, phone | light, dark |
 | `semantic-model-wizard-name-taken` | `/semantic-models/new` (a name that is taken) | desktop, tablet, phone | light, dark |
 | `semantic-model-wizard-connections` | `/semantic-models/new` (step Connections) | desktop, tablet, phone | light, dark |
+| `semantic-model-wizard-query-history` | `/semantic-models/new` (step Connections, the query history of each card) | desktop, tablet, phone | dark |
+| `semantic-model-wizard-query-history-ask` | `/semantic-models/new` (what to ask for, SQL files added, a source that did not answer) | desktop, phone | dark |
+| `semantic-model-wizard-query-history-off` | `/semantic-models/new` (a login that looks back 7 days; switched off on the connection) | desktop, phone | dark |
 | `semantic-model-wizard-generate` | `/semantic-models/new` (step Generate) | desktop, tablet, phone | light, dark |
 | `semantic-model-wizard-generate-reading` | `/semantic-models/new` (a file still being read) | desktop, phone | light, dark |
 | `semantic-model-wizard-resume` | `/semantic-models/new` (the offer of an unfinished draft) | desktop, phone | light, dark |
@@ -2627,6 +2631,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-run-connections` | `/semantic-models/new` (a run over two connections) | desktop, phone | light, dark |
 | `semantic-model-runs-connections` | `/semantic-models` (the Runs tab) | desktop, phone | light, dark |
 | `semantic-model-run-report-connections` | `/semantic-models/m-1/run-report` | desktop, phone | light, dark |
+| `semantic-model-run-report-query-history` | `/semantic-models/m-1/run-report` (query history read and not supported) | desktop, phone | dark |
 | `semantic-model-overview-connections` | `/semantic-models/m-1` | desktop, phone | light, dark |
 | `semantic-model-ai-instructions-edit` | `/semantic-models/m-1` ("Instructions for AI" in edit mode) | desktop, phone | light, dark |
 | `semantic-model-ai-instructions-saved` | `/semantic-models/m-1` (after a save, with the out-of-date ontology) | desktop, phone | light, dark |

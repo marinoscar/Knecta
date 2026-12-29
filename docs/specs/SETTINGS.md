@@ -430,6 +430,9 @@ The optional `semanticModel` block of system settings (`semanticModelSettingsSch
 | `semanticModel.context.files.maxPages` | Integer 10-5000 | `1000` | #1337: most pages of a PDF read as context; more is the file outcome `TOO_MANY_PAGES`. Applies to the next upload. Editable at Administration > Semantic models |
 | `semanticModel.evidence.enabled` | Boolean | `true` | #1347: a run also learns from SQL people wrote (views and SQL files of the context). Off: the step `collect_evidence` is skipped and the run is as before. The claims are only collected so far; no AI step uses them yet ([spec](SEMANTIC-CONTEXT-AND-EVIDENCE.md#55-the-run)) |
 | `semanticModel.evidence.views.enabled` | Boolean | `true` | #1347: read the view definitions of the schemas of the run's tables. Off: no view is read; SQL files still are. The allowed filter values follow `dataAgent.valueIndex.denyPatterns` and `maxValuesPerField` |
+| `semanticModel.evidence.queryHistory.enabled` | Boolean | `false` | #1349: a run also learns from what people queried on the connections that have it switched on. Off: no history is read, none can be switched on, and a Snowflake session gets no query tag (on: the tag `knecta`; another API process sees a change within 30 s). Off by default because it is **not verified on a real Snowflake account** ([details](DATABASE-CONNECTIONS.md#query-history-1349)). Needs `evidence.enabled` for a run. Editable at Administration > Semantic models |
+| `semanticModel.evidence.queryHistory.defaultDays` | Integer 7-365 | `90` | Days a connection starts with; one that was saved keeps its own. The view function of a login without the grant covers 7 |
+| `semanticModel.evidence.queryHistory.maxStatements` | Integer 1000-500000 | `50000` | Most statements a run reads per connection, newest first; the rest is not read later |
 
 ```json
 { "semanticModel": { "profiling": { "sampleRows": 2000, "maxSampleValues": 5 }, "describe": { "columnsPerCall": 40 } } }

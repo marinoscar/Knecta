@@ -1824,6 +1824,21 @@ A generation run reads view definitions and the `.sql` files of the context into
 - **Read-only.** The view reads are statements built in code.
 - **Deletion.** Claims go with their model; those of a run that made no model are deleted with the run.
 
+### Evidence from query history (#1349)
+
+Query history holds other people's SQL, with their values. It is read only when the system setting `semanticModel.evidence.queryHistory.enabled` **and** the connection's own switch are on; both are off by default. Snowflake only, **not verified on a real account** ([statements and limits](specs/DATABASE-CONNECTIONS.md#query-history-1349)).
+
+| Subject | What happens |
+|---|---|
+| Read | Text of successful `SELECT` statements, the database and schema of the session, the Snowflake user name, the end time. In memory only |
+| Kept | Claims: table and column names, expressions with every literal replaced, column aliases people typed (as names), filter columns and operators, counts, first and last seen. **No value and no statement text** |
+| Logins | Turned into an HMAC-SHA256 of the upper-cased name in the driver, keyed from `ENCRYPTION_KEY` under a label of its own. Claims keep 16-character prefixes, at most 200 each, to count people; a run report keeps only the number |
+| Excluded logins | Stored as typed in `connection_query_history`; returned only with `connections:write`; never logged or audited (the audit holds their number) |
+| Logs, audit, traces, jobs | Never a statement or a login; counts, codes and ids only. An error of the data source is reduced to a code |
+| Grant | `GRANT DATABASE ROLE SNOWFLAKE.GOVERNANCE_VIEWER` to the connection's role. It lets that role read the history of the **whole account**. Knecta shows the statement and never runs it |
+| Who switches | `connections:write` with a web session; audited `connection.query_history_changed`. No MCP tool or Data Agent code |
+| Table use | `GET /api/catalog/usage` (`connections:read`, 10 per user per minute) returns table names with query and people counts, also of tables outside any model; memory only |
+
 ---
 
 ## 9. Attack Mitigation Matrix
