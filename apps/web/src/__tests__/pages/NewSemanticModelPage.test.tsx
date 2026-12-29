@@ -1,15 +1,15 @@
 /**
- * The "New semantic model" page (#641): permission, steps, name and context,
- * starting a run, its errors and retries. The "Choose tables" step is covered in
- * components/semantic-models/wizard/.
+ * The "New semantic model" page (#641, #1340): permission, the five steps,
+ * starting a run from a draft, its errors, and a run that is tried again. Each
+ * step is covered in components/semantic-models/wizard/.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { delay, http } from 'msw';
 import { server } from '../mocks/server';
 import {
-  ALL_PERMISSIONS, LAKE, WAREHOUSE, bar, card, click, closeReview, fail, findCard, findDatabase, ok, openWarehouse, ref, renderWizard,
-  goToGenerate, retryOf, review, serveCatalog, tableBox, type, type FakeConnection,
+  ALL_PERMISSIONS, DRAFT_ID, LAKE, WAREHOUSE, bar, card, click, closeReview, draftOf, fail, findDatabase, findStep, goToGenerate, ok, openWarehouse,
+  ref, renderRoutes, renderWizard, review, serveCatalog, stepGroup, summary, tableBox, type FakeConnection,
 } from '../components/semantic-models/wizard/fixtures';
 
 const mockNavigate = vi.fn();
@@ -30,30 +30,24 @@ vi.mock('../../components/semantic-models/runs/RunProgressView', () => ({
 
 beforeEach(() => vi.clearAllMocks());
 
-const nameField = () => screen.getByRole('textbox', { name: /model name/i });
-const contextField = () => screen.getByRole('textbox', { name: /generation context/i });
-const nextToName = () => screen.getByRole('button', { name: 'Next: name and context' });
-const nextToGenerate = () => screen.getByRole('button', { name: 'Next: generate' });
-const startButton = () => screen.getByRole('button', { name: /start(ing)? agent/i });
+const startButton = () => screen.getByRole('button', { name: /^(Generate|Starting\.\.\.)$/ });
+/** "Generate" waits until the connections are listed. */
+const start = async () => {
+  await waitFor(() => expect(startButton()).toBeEnabled());
+  fireEvent.click(startButton());
+};
+const run = { draftId: DRAFT_ID };
 
-/** From a chosen "orders" to the last step. */
-async function toGenerate(name = 'My Sales Model', context = '') {
-  const log = serveCatalog();
-  renderWizard();
-  await openWarehouse();
-  fireEvent.click(tableBox('orders'));
-  fireEvent.click(nextToName());
-  fireEvent.change(nameField(), { target: { value: name } });
-  if (context) fireEvent.change(contextField(), { target: { value: context } });
-  await goToGenerate();
+/** At the last step with "orders" chosen. */
+async function toGenerate(connections: FakeConnection[] = [WAREHOUSE]) {
+  const log = serveCatalog({ connections });
+  renderWizard({ draft: draftOf([ref('orders')], { name: 'My Sales Model', step: 'generate' }) });
+  await findStep('Generate');
   return log;
 }
 
-/** A context given as one text, as the run carries it. */
-const oneText = (text: string) => [{ kind: 'text', title: '', text }];
-
 describe('permission', () => {
-  it('shows an error and asks the catalog nothing without semantic_models:generate', async () => {
+  it('shows an error and asks for nothing without semantic_models:generate', async () => {
     const log = serveCatalog();
     renderWizard({ permissions: ALL_PERMISSIONS.filter((p) => p !== 'semantic_models:generate') });
     expect(screen.getByRole('alert')).toHaveTextContent('You do not have permission to generate semantic models.');
@@ -61,77 +55,57 @@ describe('permission', () => {
     expect(screen.queryByRole('button', { name: /next/i })).not.toBeInTheDocument();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(log.connections).toBe(0);
+    expect(log.made).toEqual([]);
   });
 });
 
 describe('steps', () => {
-  it('names the three steps and starts at the tables with nothing to go on to', async () => {
+  it('names the five steps and marks the one on screen', async () => {
     serveCatalog();
-    renderWizard();
+    renderWizard({ draft: null });
+    await findStep('Name');
     const steps = screen.getByLabelText('Steps');
-    for (const label of ['Choose tables', 'Name and context', 'Generate']) expect(within(steps).getByText(label)).toBeInTheDocument();
-    expect(await findCard('Warehouse')).toBeInTheDocument();
-    expect(nextToName()).toBeDisabled();
-    expect(screen.queryByRole('textbox', { name: /model name/i })).not.toBeInTheDocument();
+    for (const label of ['Name', 'Context', 'Connections', 'Tables', 'Generate']) expect(within(steps).getByText(label)).toBeInTheDocument();
+    expect(steps.querySelector('[aria-current="step"]')).toHaveTextContent('Name');
+    expect(screen.getByRole('link', { name: /Semantic models/ })).toHaveAttribute('href', '/semantic-models');
   });
 
-  it('leaves for the list of models on Cancel', async () => {
+  it('goes to the tables and back, keeping the selection', async () => {
     serveCatalog();
-    renderWizard();
-    click('Cancel');
-    expect(mockNavigate).toHaveBeenCalledWith('/semantic-models');
-  });
-
-  it('asks for a name before the last step and keeps name and context on the way back', async () => {
-    serveCatalog();
-    renderWizard();
+    renderWizard({ draft: { name: 'Sales' } });
     await openWarehouse();
     fireEvent.click(tableBox('orders'));
-    fireEvent.click(nextToName());
-    expect(screen.getByText(/Every AI step reads all of it, and it is saved with the model/)).toBeInTheDocument();
-    expect(nextToGenerate()).toBeDisabled();
-    type('Model name *', '   ');
-    expect(nextToGenerate()).toBeDisabled();
-    type('Model name *', 'Sales');
-    fireEvent.change(contextField(), { target: { value: 'Amounts are in cents.' } });
-    click('Back to tables');
-    // The same screen, with the same selection
-    await waitFor(() => expect(tableBox('orders')).toBeChecked());
-    fireEvent.click(nextToName());
-    expect(nameField()).toHaveValue('Sales');
-    expect(contextField()).toHaveValue('Amounts are in cents.');
     await goToGenerate();
+    expect(stepGroup('Generate')).toHaveFocus();
     click('Back');
-    expect(nameField()).toHaveValue('Sales');
+    await waitFor(() => expect(tableBox('orders')).toBeChecked());
+    click('Back');
+    await findStep('Connections');
+    click('Next: tables');
+    expect(await screen.findByLabelText('Select orders, Warehouse, sales / public')).toBeChecked();
   });
 });
 
 describe('starting a run', () => {
   it('reviews the choices', async () => {
     await toGenerate();
-    expect(screen.getByRole('heading', { name: 'Review and Generate' })).toBeInTheDocument();
-    expect(screen.getByText('My Sales Model')).toBeInTheDocument();
-    const byConnection = screen.getByRole('list', { name: 'Selected tables by connection' });
-    expect(within(byConnection).getByRole('listitem')).toHaveTextContent('Warehouse1 table');
+    expect(summary('Name')).toBe('My Sales Model');
+    expect(summary('Context')).toBe('None');
+    expect(summary('Connections')).toBe('1');
+    expect(summary('Tables')).toBe('1');
   });
 
-  it('sends the trimmed name, the context and the selection, then follows the run', async () => {
-    const log = await toGenerate('  My Sales Model  ', 'Amounts are in cents.');
-    fireEvent.click(startButton());
-    expect(await screen.findByTestId('run-view')).toHaveTextContent('Following run run-new');
-    expect(log.runs).toStrictEqual([{ name: 'My Sales Model', contextParts: oneText('Amounts are in cents.'), selection: [ref('orders')] }]);
-  });
-
-  it('leaves out an empty context', async () => {
+  it('starts from the draft, which holds the name, context and selection, then follows the run', async () => {
     const log = await toGenerate();
-    fireEvent.click(startButton());
-    await screen.findByTestId('run-view');
-    expect(log.runs).toStrictEqual([{ name: 'My Sales Model', selection: [ref('orders')] }]);
+    await start();
+    expect(await screen.findByTestId('run-view')).toHaveTextContent('Following run run-new');
+    expect(log.runs).toStrictEqual([run]);
+    expect(log.drafts.has(DRAFT_ID)).toBe(false);
   });
 
-  it('sends the tables of two sources, added one after the other', async () => {
+  it('saves the tables of two sources, added one after the other, before the run starts', async () => {
     const log = serveCatalog({ connections: [WAREHOUSE, LAKE] });
-    renderWizard();
+    renderWizard({ draft: { name: 'Both' } });
     await openWarehouse();
     fireEvent.click(tableBox('orders'));
     click('Add from another source');
@@ -139,41 +113,15 @@ describe('starting a run', () => {
     fireEvent.click(await findDatabase('raw'));
     fireEvent.click(await screen.findByLabelText('Select orders, Lake, raw / Top folder'));
     expect(bar()).toHaveTextContent('2 tables from 2 sources');
-    fireEvent.click(nextToName());
-    type('Model name *', 'Both');
     await goToGenerate();
-    expect(screen.getByText('Connections')).toBeInTheDocument();
-    fireEvent.click(startButton());
+    expect(summary('Connections')).toBe('2');
+    await start();
     await screen.findByTestId('run-view');
-    expect(log.runs).toStrictEqual([
-      { name: 'Both', selection: [ref('orders'), ref('orders', { connectionId: 'lake', database: 'raw', schema: '_root' })] },
-    ]);
-  });
-
-  it('sends the data import when the whole selection comes from one', async () => {
-    const log = serveCatalog({ connections: [LAKE], imports: [{ id: 'import-ready-1', connectionId: 'lake' }] });
-    const table = ref('orders', { connectionId: 'lake', database: 'raw', schema: '_root' });
-    renderWizard({ state: retryOf([table]) });
-    // The import list has answered once the card labels the connection
-    fireEvent.click(await screen.findByRole('button', { name: 'Back to tables' }));
-    await waitFor(() => expect(card('Lake')).toHaveAccessibleName(/Data import/));
-    fireEvent.click(nextToName());
-    await goToGenerate();
-    fireEvent.click(startButton());
-    await screen.findByTestId('run-view');
-    expect(log.runs).toStrictEqual([{ name: 'Retried', selection: [table], dataImportId: 'import-ready-1' }]);
-  });
-
-  it('sends no data import when another connection is selected too', async () => {
-    const log = serveCatalog({ connections: [LAKE, WAREHOUSE], imports: [{ id: 'import-ready-1', connectionId: 'lake' }] });
-    renderWizard({ state: retryOf([ref('orders', { connectionId: 'lake', database: 'raw', schema: '_root' }), ref('orders')]) });
-    fireEvent.click(await screen.findByRole('button', { name: 'Back to tables' }));
-    await waitFor(() => expect(card('Lake')).toHaveAccessibleName(/Data import/));
-    fireEvent.click(nextToName());
-    await goToGenerate();
-    fireEvent.click(startButton());
-    await screen.findByTestId('run-view');
-    expect(log.runs[0]).not.toHaveProperty('dataImportId');
+    expect(log.runs).toStrictEqual([run]);
+    expect(log.saved.filter((body) => 'selection' in body).pop()).toMatchObject({
+      connectionIds: ['wh', 'lake'],
+      selection: [ref('orders'), ref('orders', { connectionId: 'lake', database: 'raw', schema: '_root' })],
+    });
   });
 
   it('cannot be started twice while it is being created', async () => {
@@ -184,21 +132,25 @@ describe('starting a run', () => {
         return ok({ id: 'slow-run' }, 201);
       }),
     );
-    fireEvent.click(startButton());
-    expect(screen.getByRole('button', { name: 'Starting Agent...' })).toBeDisabled();
+    await start();
+    expect(screen.getByRole('button', { name: 'Starting...' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Back' })).toBeDisabled();
     expect(await screen.findByTestId('run-view')).toHaveTextContent('slow-run');
   });
 
-  it('returns to the review when the run page asks to retry', async () => {
-    const log = await toGenerate();
-    fireEvent.click(startButton());
+  it('follows the run that is already live when only its answer was lost', async () => {
+    await toGenerate();
+    server.use(http.post('*/api/semantic-models/runs', () => fail(409, 'RUN_IN_PROGRESS', { runId: 'run-live' })));
+    await start();
+    expect(await screen.findByTestId('run-view')).toHaveTextContent('run-live');
+  });
+
+  it('asks the run view to try again with a new draft of that run', async () => {
+    await toGenerate();
+    await start();
     await screen.findByTestId('run-view');
     click('Start again');
-    expect(screen.queryByTestId('run-view')).not.toBeInTheDocument();
-    fireEvent.click(startButton());
-    await screen.findByTestId('run-view');
-    expect(log.runs).toHaveLength(2);
+    expect(mockNavigate).toHaveBeenCalledWith('/semantic-models/new', { replace: true, state: { fromRunId: 'run-new' } });
   });
 });
 
@@ -209,7 +161,7 @@ describe('a run that cannot be created', () => {
   async function failing(...answer: Parameters<typeof refuse>) {
     const log = await toGenerate();
     refuse(...answer);
-    fireEvent.click(startButton());
+    await start();
     return { log, alert: await screen.findByRole('alert') };
   }
 
@@ -219,7 +171,7 @@ describe('a run that cannot be created', () => {
     fireEvent.click(within(alert).getByRole('button', { name: 'Test the connection' }));
     await waitFor(() => expect(alert).toHaveTextContent('The connection works. Start the agent again.'));
     expect(log.tests).toEqual(['wh']);
-    fireEvent.click(startButton());
+    await start();
     expect(await screen.findByTestId('run-view')).toBeInTheDocument();
   });
 
@@ -231,16 +183,36 @@ describe('a run that cannot be created', () => {
   });
 
   it.each([
-    ['a connection without discovery', 422, 'SOURCE_NOT_DISCOVERABLE', { connectionId: 'wh', reason: 'no_discovery' }, 'Knecta cannot list the tables of Warehouse yet. Choose tables from other connections.'],
-    ['too many tables', 422, 'SELECTION_TOO_LARGE', { max: 2000, limit: 'tables' }, 'A model takes at most 2,000 tables. Remove some to go on.'],
-    ['too many connections', 422, 'SELECTION_TOO_LARGE', { max: 20, limit: 'connections' }, 'A model takes at most 20 connections. Remove some to go on.'],
-    ['a deleted connection', 404, undefined, undefined, 'A connection of the selection no longer exists. Remove its tables, then start again.'],
-  ])('leads back to the tables for %s', async (_label, status, code, details, words) => {
+    ['a connection without discovery', 422, 'SOURCE_NOT_DISCOVERABLE', { connectionId: 'wh', reason: 'no_discovery' }, 'Knecta cannot list the tables of Warehouse yet. Choose tables from other connections.', 'Change connections', 'Connections'],
+    ['too many tables', 422, 'SELECTION_TOO_LARGE', { max: 2000, limit: 'tables' }, 'A model takes at most 2,000 tables. Remove some to go on.', 'Change tables', 'Tables'],
+    ['too many connections', 422, 'SELECTION_TOO_LARGE', { max: 20, limit: 'connections' }, 'A model takes at most 20 connections. Remove some to go on.', 'Change connections', 'Connections'],
+    ['a deleted connection', 404, undefined, undefined, 'A connection of the selection no longer exists. Take it out, then start again.', 'Change connections', 'Connections'],
+    ['no tables', 422, 'DRAFT_INCOMPLETE', { missing: ['selection'] }, 'No tables are chosen. Choose some, then start again.', 'Change tables', 'Tables'],
+    ['no name', 422, 'DRAFT_INCOMPLETE', { missing: ['name'] }, 'The model has no name. Give it one, then start again.', 'Add a name', 'Name'],
+    ['a file that is still read', 409, 'CONTEXT_FILE_READING', undefined, 'A file is still being read. Start again when it is done, or remove it.', 'See the files', 'Context'],
+  ])('leads back to the step that solves %s', async (_label, status, code, details, words, button, step) => {
     const { alert } = await failing(status, code, details);
     expect(alert).toHaveTextContent(words);
     expect(within(alert).queryByRole('button', { name: 'Test the connection' })).not.toBeInTheDocument();
-    fireEvent.click(within(alert).getByRole('button', { name: 'Change tables' }));
-    await waitFor(() => expect(bar()).toHaveTextContent('1 table from 1 source'));
+    fireEvent.click(within(alert).getByRole('button', { name: button }));
+    await findStep(step);
+    expect(screen.queryByText(words)).not.toBeInTheDocument();
+  });
+
+  it('says that another tab is changing the draft, without a step to go to', async () => {
+    const { alert } = await failing(409, 'DRAFT_CHANGED');
+    expect(alert).toHaveTextContent('This draft is being changed in another tab. Reload the page to see the changes, then start again.');
+    expect(within(alert).queryByRole('button')).not.toBeInTheDocument();
+    expect(startButton()).toBeEnabled();
+  });
+
+  it('says that the draft is gone, and offers a new model', async () => {
+    await toGenerate();
+    refuse(404, 'DRAFT_NOT_FOUND');
+    await start();
+    expect(await screen.findByRole('alert')).toHaveTextContent('This draft no longer exists. It started a run, was deleted, or was not changed for 7 days.');
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Start a new model' })).toBeInTheDocument();
   });
 
   it('says the user may not, without offering other tables', async () => {
@@ -252,103 +224,68 @@ describe('a run that cannot be created', () => {
   it('shows the message of any other failure and lets the run be started again', async () => {
     const { alert } = await failing(500, undefined, undefined, 'The server is busy');
     expect(alert).toHaveTextContent('The server is busy');
-    expect(startButton()).toBeEnabled();
-    fireEvent.click(startButton());
+    await start();
     expect(await screen.findByTestId('run-view')).toBeInTheDocument();
-  });
-});
-
-describe('a generation context without a length limit (#642)', () => {
-  const long = `${'Amounts are in cents.\n'.repeat(5000)}END OF CONTEXT`;
-
-  it('sends a context of over 100,000 characters whole', async () => {
-    const log = serveCatalog();
-    renderWizard();
-    await openWarehouse();
-    fireEvent.click(tableBox('orders'));
-    fireEvent.click(nextToName());
-    type('Model name *', 'My Sales Model');
-    expect(contextField()).not.toHaveAttribute('maxlength');
-    fireEvent.change(contextField(), { target: { value: long } });
-    await goToGenerate();
-    fireEvent.click(startButton());
-    await screen.findByTestId('run-view');
-    expect(long.length).toBeGreaterThan(100_000);
-    expect((log.runs[0] as { contextParts: unknown }).contextParts).toStrictEqual(oneText(long));
   });
 
   it.each([
     ['413', 413, undefined, undefined, /too large to send in one request \(the limit is 20 MB\)/],
-    [
-      'the window with its number',
-      422,
-      'CONTEXT_EXCEEDS_MODEL_WINDOW',
-      { modelWindowTokens: 128000 },
-      /does not fit the AI model, which reads at most 128,000 tokens in one call/,
-    ],
+    ['the window with its number', 422, 'CONTEXT_EXCEEDS_MODEL_WINDOW', { modelWindowTokens: 128000 }, /does not fit the AI model, which reads at most 128,000 tokens in one call/],
     ['the window without a number', 422, 'CONTEXT_EXCEEDS_MODEL_WINDOW', undefined, /does not fit the AI model\. Knecta never cuts it/],
   ])('says in words why a run was refused for its size: %s', async (_label, status, code, details, words) => {
-    await toGenerate();
-    server.use(http.post('*/api/semantic-models/runs', () => fail(status, code, details)));
-    fireEvent.click(startButton());
-    const alert = await screen.findByRole('alert');
+    const { alert } = await failing(status, code, details);
     expect(alert).toHaveTextContent(words);
     expect(within(alert).getByRole('button', { name: 'Change the context' })).toBeInTheDocument();
     expect(screen.queryByTestId('run-view')).not.toBeInTheDocument();
   });
+
+  it('starts nothing when the last change could not be saved', async () => {
+    const log = serveCatalog();
+    renderWizard({ draft: { name: 'Sales' } });
+    await openWarehouse();
+    server.use(http.patch('*/api/semantic-models/drafts/:id', () => fail(500, undefined, undefined, 'The server is busy')));
+    fireEvent.click(tableBox('orders'));
+    await goToGenerate();
+    await start();
+    expect(await screen.findByText('Your last changes could not be saved, so nothing was started. Try again.')).toBeInTheDocument();
+    expect(log.runs).toEqual([]);
+  });
 });
 
-describe('a retried run (SMQ.14)', () => {
-  const old = (over: Record<string, unknown> = {}) => ({
-    retryRun: {
-      connectionId: 'wh',
-      databaseName: 'sales',
-      selectedSchemas: ['public'],
-      selectedTables: ['public.orders', 'public.order.items'],
-      name: 'Retail sales',
-      instructions: 'Amounts are in cents.',
-      ...over,
-    },
-  });
+describe('a run that is tried again (#1340)', () => {
+  const table = ref('order.items');
 
-  it.each([
-    ['a selection', retryOf([ref('orders'), ref('order.items')], { name: 'Retail sales', instructions: 'Amounts are in cents.' })],
-    ['the older form of one connection (dots stay in the table name)', old()],
-    ['an older run with a null selection', old({ selection: null })],
-  ])('keeps the tables, name and context from %s', async (_label, state) => {
-    const log = serveCatalog();
-    renderWizard({ state });
-    expect(await screen.findByRole('textbox', { name: /model name/i })).toHaveValue('Retail sales');
-    expect(contextField()).toHaveValue('Amounts are in cents.');
-    await waitFor(() => expect(nextToGenerate()).toBeEnabled());
-    await goToGenerate();
-    await waitFor(() => expect(screen.getByRole('list', { name: 'Selected tables by connection' })).toHaveTextContent('Warehouse2 tables'));
-    fireEvent.click(startButton());
+  it('makes one draft from the run and opens it at "Generate"', async () => {
+    const log = serveCatalog({ fromRun: { name: 'Retail sales', selection: [ref('orders'), table], connectionIds: ['wh'], parts: [{ id: 'p-1', kind: 'text', title: '', text: 'Amounts are in cents.' }] } });
+    const { router } = renderRoutes({ state: { fromRunId: 'run-old' } });
+    await findStep('Generate');
+    expect(log.made).toEqual([{ fromRunId: 'run-old' }]);
+    expect(router.state.location.search).toBe('?draft=d-new-1');
+    expect(summary('Name')).toBe('Retail sales');
+    expect(summary('Context')).toBe('Your notes');
+    expect(summary('Tables')).toBe('2');
+    await start();
     await screen.findByTestId('run-view');
-    expect(log.runs).toStrictEqual([
-      { name: 'Retail sales', contextParts: oneText('Amounts are in cents.'), selection: [ref('orders'), ref('order.items')] },
-    ]);
+    expect(log.runs).toStrictEqual([{ draftId: 'd-new-1' }]);
   });
 
-  it('starts at the tables when it brings none', async () => {
+  it('says that the run is gone', async () => {
     serveCatalog();
-    renderWizard({ state: old({ selectedTables: [] }) });
-    await findCard('Warehouse');
-    expect(screen.queryByRole('textbox', { name: /model name/i })).not.toBeInTheDocument();
-    expect(nextToName()).toBeDisabled();
+    server.use(http.post('*/api/semantic-models/drafts', () => fail(404, 'NOT_FOUND')));
+    renderRoutes({ state: { fromRunId: 'run-old' } });
+    expect(await screen.findByText('This run does not exist. It may have been deleted.')).toBeInTheDocument();
   });
 
   const blocked: FakeConnection = { ...WAREHOUSE, discovery: false };
   it.each([
     ['cannot be listed', [blocked], 'Knecta cannot list the tables of this type of connection yet. Remove them to go on.'],
     ['no longer exists', [LAKE], 'This connection no longer exists. Remove its tables to go on.'],
-  ])('goes back to the tables when its connection %s', async (_label, connections, words) => {
+  ])('shows at the tables that a connection %s', async (_label, connections, words) => {
     const log = serveCatalog({ connections });
-    renderWizard({ state: old() });
+    renderWizard({ draft: draftOf([ref('orders'), ref('order.items')]) });
     expect(await screen.findByText('Some tables come from a connection Knecta cannot read. Remove them to go on.')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Where are the tables?' })).toBeInTheDocument();
-    expect(screen.queryByRole('textbox', { name: /model name/i })).not.toBeInTheDocument();
-    expect(nextToName()).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Next: generate' })).toBeDisabled();
     expect(log.tree).toEqual([]);
     await review();
     expect(screen.getByText(words)).toBeInTheDocument();

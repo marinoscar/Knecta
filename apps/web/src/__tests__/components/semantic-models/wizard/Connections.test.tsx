@@ -5,7 +5,7 @@ import { http } from 'msw';
 import { server } from '../../../mocks/server';
 import {
   ALL_PERMISSIONS, LAKE, WAREHOUSE, card, click, closeReview, fail, findCard, ok, openWarehouse, ref, renderWizard,
-  retryOf, review, selectedCount, serveCatalog, tableBox, type FakeConnection,
+  draftOf, review, selectedCount, serveCatalog, tableBox, type, findStep, type FakeConnection, type SeededDraft,
 } from './fixtures';
 
 // The 500 ms pause after typing is covered in TableSearch.test.tsx
@@ -35,15 +35,15 @@ describe('untested connections', () => {
   it('shows why a test failed, and offers none without connections:test', async () => {
     serveCatalog({ connections: [untested] });
     server.use(http.post('*/api/connections/:id/test', () => ok({ success: false, message: 'password refused', latencyMs: 1 })));
-    const { unmount } = renderWizard({ state: retryOf([ref('orders')]) });
-    fireEvent.click(await screen.findByRole('button', { name: 'Back to tables' }));
+    const { unmount } = renderWizard({ draft: draftOf([ref('orders')]) });
+    await screen.findByRole('list', { name: 'Sources' });
     const panel = await review();
     fireEvent.click(await within(panel).findByRole('button', { name: 'Test it' }));
     expect(await screen.findByText('The test failed: password refused')).toBeInTheDocument();
     unmount();
 
-    renderWizard({ permissions: without('connections:test'), state: retryOf([ref('orders')]) });
-    fireEvent.click(await screen.findByRole('button', { name: 'Back to tables' }));
+    renderWizard({ permissions: without('connections:test'), draft: draftOf([ref('orders')]) });
+    await screen.findByRole('list', { name: 'Sources' });
     await review();
     expect(await screen.findByText(WARNING)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Test it' })).not.toBeInTheDocument();
@@ -52,8 +52,7 @@ describe('untested connections', () => {
   it('labels a data import connection and does not ask to test it', async () => {
     const imported: FakeConnection = { ...LAKE, name: 'sales.csv', lastTestedAt: null };
     serveCatalog({ connections: [imported], imports: [{ id: 'import-1', connectionId: 'lake' }] });
-    renderWizard({ state: retryOf([ref('orders', { connectionId: 'lake', database: 'raw', schema: '_root' })]) });
-    fireEvent.click(await screen.findByRole('button', { name: 'Back to tables' }));
+    renderWizard({ draft: draftOf([ref('orders', { connectionId: 'lake', database: 'raw', schema: '_root' })]) });
     await waitFor(() => expect(card('sales.csv')).toHaveAccessibleName(/sales\.csv, Data import, 1 selected/));
     expect(screen.queryByText(/Not tested/)).not.toBeInTheDocument();
     await review();
@@ -111,10 +110,20 @@ describe('estimate', () => {
     expect(fact('Estimated time')).toBe('2 to 3 hours');
   });
 
-  it('learns the column counts of a retried run when its tables are listed', async () => {
+  it('learns the column counts of a retried or resumed draft, reading each schema once', async () => {
+    const log = serveCatalog();
+    renderWizard({ draft: draftOf([ref('orders'), ref('customers')]) });
+    await screen.findByRole('list', { name: 'Sources' });
+    await review();
+    await waitFor(() => expect(fact('Columns to profile')).toBe('about 100'));
+    expect(log.resolve).toHaveLength(1);
+  });
+
+  it('keeps "Not known" when they cannot be read, and learns them when the tables are listed', async () => {
     serveCatalog();
-    renderWizard({ state: retryOf([ref('orders'), ref('customers')]) });
-    fireEvent.click(await screen.findByRole('button', { name: 'Back to tables' }));
+    server.use(http.post('*/api/catalog/tables/resolve', () => fail(503, 'CATALOG_UNAVAILABLE')));
+    renderWizard({ draft: draftOf([ref('orders'), ref('customers')]) });
+    await screen.findByRole('list', { name: 'Sources' });
     await review();
     expect(fact('Columns to profile')).toBe('Not known');
     await closeReview();
@@ -125,8 +134,8 @@ describe('estimate', () => {
 
   it('warns that tables of two connections are joined in DuckDB', async () => {
     serveCatalog({ connections: [WAREHOUSE, LAKE] });
-    renderWizard({ state: retryOf([ref('orders'), ref('orders', { connectionId: 'lake', database: 'raw', schema: '_root' })]) });
-    fireEvent.click(await screen.findByRole('button', { name: 'Back to tables' }));
+    renderWizard({ draft: draftOf([ref('orders'), ref('orders', { connectionId: 'lake', database: 'raw', schema: '_root' })]) });
+    await screen.findByRole('list', { name: 'Sources' });
     await review();
     expect(screen.getByText('Tables from two connections.')).toBeInTheDocument();
     expect(fact('Connections used')).toBe('2');
@@ -142,5 +151,82 @@ describe('estimate', () => {
     await review();
     await waitFor(() => expect(fact('Columns to profile')).toBe('about 100'));
     expect(screen.getByText(/the default setting/)).toBeInTheDocument();
+  });
+});
+
+describe('the step "Connections"', () => {
+  async function atConnections(connections: FakeConnection[], draft: SeededDraft = {}, permissions?: string[]) {
+    const log = serveCatalog({ connections });
+    renderWizard({ draft: { step: 'connections', connectionIds: [], ...draft }, permissions });
+    await findStep('Connections');
+    return log;
+  }
+  const box = (name: string) => screen.getByRole('checkbox', { name: new RegExp(`^${name}`) });
+  const next = () => screen.getByRole('button', { name: 'Next: tables' });
+
+  it('takes the ticked connections into the draft, and needs one to go on', async () => {
+    const log = await atConnections([WAREHOUSE, LAKE]);
+    await screen.findByRole('list', { name: 'Connections' });
+    expect(next()).toBeDisabled();
+    fireEvent.click(box('Lake'));
+    await waitFor(() => expect(log.saved.at(-1)).toEqual({ connectionIds: ['lake'], selection: [] }), { timeout: 4000 });
+    fireEvent.click(next());
+    await findStep('Tables');
+    expect(screen.queryByRole('button', { name: /^Warehouse, / })).not.toBeInTheDocument();
+  });
+
+  it('cannot choose a source without discovery, and says why', async () => {
+    const log = await atConnections([{ ...WAREHOUSE, id: 'erp', name: 'ERP', dbType: 'mysql', discovery: false }, WAREHOUSE]);
+    await screen.findByRole('list', { name: 'Connections' });
+    expect(box('ERP')).toBeDisabled();
+    expect(screen.getByText('Knecta cannot list its tables yet.')).toBeInTheDocument();
+    expect(log.tree).toEqual([]);
+  });
+
+  it('asks before a connection takes its chosen tables with it', async () => {
+    const log = await atConnections([WAREHOUSE], draftOf([ref('orders'), ref('customers')], { step: 'connections', connectionIds: ['wh'] }));
+    await screen.findByRole('list', { name: 'Connections' });
+    fireEvent.click(box('Warehouse'));
+    const dialog = await screen.findByRole('dialog', { name: 'Take out Warehouse?' });
+    expect(dialog).toHaveTextContent('Its 2 chosen tables leave the model too.');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(box('Warehouse')).toBeChecked();
+    fireEvent.click(box('Warehouse'));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Take out' }));
+    await waitFor(() => expect(box('Warehouse')).not.toBeChecked());
+    await waitFor(() => expect(log.saved.at(-1)).toEqual({ connectionIds: [], selection: [] }), { timeout: 4000 });
+    expect(next()).toBeDisabled();
+  });
+
+  it('says that a chosen connection was deleted, and goes on once it is unticked', async () => {
+    await atConnections([WAREHOUSE], { connectionIds: ['wh', 'gone'] });
+    expect(await screen.findByText('Untick it to go on.')).toBeInTheDocument();
+    expect(next()).toBeDisabled();
+    fireEvent.click(box('Deleted connection'));
+    await waitFor(() => expect(next()).toBeEnabled());
+  });
+
+  it('takes at most 20 connections', async () => {
+    const connections = Array.from({ length: 21 }, (_, i): FakeConnection => ({ id: `c${i}`, name: `Conn ${String(i).padStart(2, '0')}`, databaseName: 'sales', databases: {} }));
+    await atConnections(connections, { connectionIds: connections.slice(0, 20).map((c) => c.id) });
+    expect(await screen.findByText('This is the most connections a model takes: 20.')).toBeInTheDocument();
+    expect(box('Conn 20')).toBeDisabled();
+    expect(box('Conn 00')).toBeEnabled();
+    // From ten on there is a search
+    type('Search connections', 'conn 20');
+    expect(within(screen.getByRole('list', { name: 'Connections' })).getAllByRole('listitem')).toHaveLength(1);
+  });
+
+  it('offers to add one, or names who can', async () => {
+    await atConnections([]);
+    expect(await screen.findByText('There are no connections yet')).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: 'New connection' })).toHaveLength(1);
+  });
+
+  it('names who can without connections:write', async () => {
+    await atConnections([], {}, without('connections:write'));
+    expect(await screen.findByText('Ask an administrator to add one.')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'New connection' })).not.toBeInTheDocument();
   });
 });

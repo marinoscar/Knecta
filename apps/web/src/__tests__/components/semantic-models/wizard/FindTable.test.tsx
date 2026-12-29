@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http } from 'msw';
 import { server } from '../../../mocks/server';
-import { LAKE, WAREHOUSE, card, click, fail, findCard, last, many, ok, ref, renderWizard, retryOf, selectedCount, serveCatalog, tableBox, type FakeConnection } from './fixtures';
+import { LAKE, WAREHOUSE, card, click, fail, findCard, last, many, ok, ref, renderWizard, draftOf, selectedCount, serveCatalog, tableBox, type FakeConnection } from './fixtures';
 
 const box = () => screen.getByRole('searchbox', { name: 'Or find a table by name in every source' });
 const find = (q: string) => fireEvent.change(box(), { target: { value: q } });
@@ -57,8 +57,7 @@ describe('finding a table in every source', () => {
 
   it('says why a table was not added', async () => {
     serveCatalog();
-    renderWizard({ state: retryOf(many(2000).map((name) => ref(name))) });
-    fireEvent.click(await screen.findByRole('button', { name: 'Back to tables' }));
+    renderWizard({ draft: draftOf(many(2000).map((name) => ref(name))) });
     await findCard('Warehouse');
     find('orders');
     await found('1 table');
@@ -113,12 +112,14 @@ describe('finding a table in every source', () => {
     await found('1 table');
   });
 
-  it('searches twenty sources and says how many are left out', async () => {
-    const log = await start(Array.from({ length: 23 }, (_, i) => ({ ...WAREHOUSE, id: `c${i}`, name: `Source ${i}`, databaseName: null })));
-    expect(box()).toHaveAccessibleDescription('Searches the first 20 sources; 3 sources are left out.');
+  it('searches the chosen connections only', async () => {
+    const connections = Array.from({ length: 23 }, (_, i) => ({ ...WAREHOUSE, id: `c${i}`, name: `Source ${i}`, databaseName: null }));
+    const log = serveCatalog({ connections });
+    renderWizard({ draft: { connectionIds: ['c3', 'c5'] } });
+    await findCard('Source 3');
     find('orders');
-    await found('20 tables');
-    expect(log.tables[0].getAll('connectionIds')).toHaveLength(20);
+    await found('2 tables');
+    expect(log.tables[0].getAll('connectionIds')).toEqual(['c3', 'c5']);
   });
 
   it('says that it reads the default database, unless a source is known to have no other', async () => {
