@@ -24,7 +24,7 @@ describe('RunRecorder', () => {
     for (const node of ['discover_relationships', 'generate_relationships']) {
       await run.nodeStarted(node);
       await run.save();
-      expect(view()).toMatchObject({ currentStep: node, currentStepLabel: RUN_NODES[node].label, stepIndex: 4 });
+      expect(view()).toMatchObject({ currentStep: node, currentStepLabel: RUN_NODES[node].label, stepIndex: 5 });
       await run.nodeEnded(node, null);
     }
     expect(events).toEqual([
