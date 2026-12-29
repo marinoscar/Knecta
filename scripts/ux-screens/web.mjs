@@ -4113,6 +4113,15 @@ const SHOTS = [
       await p.waitForTimeout(1500);
     },
   },
+  // #1255: no line behind a card, no name behind a card or another name.
+  {
+    name: 'ontology-readable-links', phoneScroll: true, path: '/ontologies/o-supply?entry=explore', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: BUSINESS_FIRST.buying,
+    action: async (p, vp) => {
+      if (vp === 'phone') return;
+      await p.getByRole('button', { name: /^Full screen/ }).click();
+      await p.waitForTimeout(1500);
+    },
+  },
   { name: 'ontology-business-only-empty', path: '/ontologies/o-new', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, tall: 'phone' },
   // #1292: domains of their own (mocks 05-08, 10 and 14 of ontology-start-and-domains).
   { name: 'domains-empty-ontology', path: '/ontologies/o-new', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, tall: 'phone' },
