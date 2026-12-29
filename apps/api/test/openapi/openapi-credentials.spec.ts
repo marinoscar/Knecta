@@ -4,6 +4,7 @@ import { RouteParamtypes } from '@nestjs/common/enums/route-paramtypes.enum';
 import { ModulesContainer, Reflector } from '@nestjs/core';
 import type { OpenAPIObject } from '@nestjs/swagger';
 import { DECORATORS } from '@nestjs/swagger/dist/constants';
+import { ACCESS_KEY, AccessGuard, type RequiredAccess } from '../../src/access/access.guard';
 import { IS_PUBLIC_KEY } from '../../src/auth/decorators/public.decorator';
 import { PERMISSIONS_KEY } from '../../src/auth/decorators/permissions.decorator';
 import { ROLES_KEY } from '../../src/auth/decorators/roles.decorator';
@@ -52,6 +53,7 @@ interface Route {
   mentionsToken: boolean;
   permissions: string[];
   roles: string[];
+  access?: RequiredAccess;
 }
 
 /** What the guards and handlers of every documented route do, read without any Swagger metadata but the exclusions */
@@ -80,6 +82,7 @@ async function routesOf(context: TestContext): Promise<Route[]> {
           mentionsToken: /authCredential|assertWebSession/.test(handler.toString()),
           permissions: guards.includes(PermissionsGuard) ? (read<string[]>(PERMISSIONS_KEY) ?? []) : [],
           roles: read<string[]>(ROLES_KEY) ?? [],
+          access: guards.includes(AccessGuard) ? read<RequiredAccess>(ACCESS_KEY) : undefined,
         });
       }
     }
@@ -156,6 +159,19 @@ describe('Credentials in the OpenAPI document', () => {
     });
     expect(problems).toEqual([]);
     expect(routes.filter((r) => r.permissions.length > 0).length).toBeGreaterThan(150);
+  });
+
+  it('states the level AccessGuard checks, with its 404 and 403', () => {
+    const problems = routes.flatMap((r) => {
+      const { 'x-required-access': listed, description = '', responses } = op(r);
+      const line = description.split('\n').filter((l: string) => l.startsWith('**Required access:**')).join('\n');
+      if (!r.access) return listed || line ? [`${r.id}: states a level that nothing checks`] : [];
+      const { type, level } = r.access;
+      const said = line.includes(`level \`${level}\``) && line.includes('404') && line.includes('ACCESS_LEVEL_REQUIRED') === (level !== 'use');
+      return JSON.stringify(listed) === JSON.stringify({ type, level }) && said && responses['404'] ? [] : [`${r.id}: ${JSON.stringify(listed)}, ${line}`];
+    });
+    expect(problems).toEqual([]);
+    expect(routes.filter((r) => r.access).length).toBeGreaterThanOrEqual(12);
   });
 
   it('keeps the description of a route next to its permissions', () => {
