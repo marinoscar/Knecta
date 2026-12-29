@@ -2,6 +2,8 @@
 
 This report assesses Knecta's Data Agent on two ontologies, the Adventure Works sample and an oil and gas ontology, on 2026-12-26 (issue #1131). It says what improving a semantic model changed and what it did not change. It is a record, not a specification. It also records a later re-run of one Deep research question (section 5), what better semantics changed (section 6) and a comparison of two models (section 7). The question groups of the oil and gas set and its earlier runs are in [the field test record](data-agent-field-test-2026-12.md).
 
+**Lessons learned.** The lessons of these tests and of the later assessment are gathered in [one page](data-agent-lessons-2026-12.md).
+
 All verdicts below were graded by the coding agent session; no person has confirmed the verdicts. No model judged an answer. No paid answer benchmark was run, so none of the figures is a benchmark result.
 
 ## 1. Summary

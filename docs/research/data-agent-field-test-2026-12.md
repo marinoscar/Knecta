@@ -2,6 +2,8 @@
 
 This is the record of a field test of the Data Agent on a deployed Knecta, with a real ontology over an oil and gas data model (issue [#836](https://github.com/marinoscar/Knecta/issues/836)). It keeps the questions, the results, the traced causes and the options as they were on the test date. It is a record, not a specification. How the agent behaves is in [DATA_AGENT.md](../specs/DATA_AGENT.md) and [DATA_AGENT_RESEARCH.md](../specs/DATA_AGENT_RESEARCH.md). Nothing proposed here is built.
 
+**Lessons learned.** The lessons of these tests and of the later assessment are gathered in [one page](data-agent-lessons-2026-12.md).
+
 **Note (2026-12-25).** Decision (2026-12-25): the owner chose option C. Epic [#844](https://github.com/marinoscar/Knecta/issues/844). The record below is as written before the decision. [Section 12](#12-second-run-2026-12-25-after-epic-844) records the second run, after the work was built. [Section 13](#13-third-run-2026-12-25-after-960-961-and-962) records the third run, after three fixes.
 
 **Note (2026-12-26).** A later [assessment on two ontologies](data-agent-assessment-2026-12.md) ran the same 36 questions before and after edits to the semantic model, and also tested the Adventure Works sample.
