@@ -63,6 +63,8 @@ describeIfDb('top values of many columns on PostgreSQL (#756)', () => {
   let discovery: DiscoveryService;
   let statements: string[] = [];
   let limitMs: number | undefined;
+  // The session each statement ran on, by identity
+  let sessions: unknown[] = [];
   const at = (table: string) => ['conn-it', database!, SCHEMA, table] as const;
 
   const admin = async (sql: string) => {
@@ -87,12 +89,13 @@ describeIfDb('top values of many columns on PostgreSQL (#756)', () => {
     const withSession = pool.withSession.bind(pool);
     jest.spyOn(pool, 'withSession').mockImplementation((target, fn) =>
       withSession(limitMs ? { ...target, lane: { ...target.lane!, session: { statementTimeoutMs: limitMs } } } : target, (session) =>
-        fn({ ...session, query: (sql: string, max: number) => (statements.push(sql), session.query(sql, max)) } as never),
+        fn({ ...session, query: (sql: string, max: number) => (statements.push(sql), sessions.push(session), session.query(sql, max)) } as never),
       ),
     );
   });
   beforeEach(() => {
     statements = [];
+    sessions = [];
     limitMs = undefined;
   });
   afterAll(async () => {
@@ -137,7 +140,9 @@ describeIfDb('top values of many columns on PostgreSQL (#756)', () => {
     const p = await profile('wide');
     expect(statements).toHaveLength(4);
     expect(p.columns.every((c) => c.sampleValues.length > 0)).toBe(true);
-    expect(pool.stats('conn-it')).toEqual({ idle: 1, inUse: 0, keys: 1 });
+    expect(new Set(sessions).size).toBe(1);
+    // One idle session of the profiling lane, and one of the catalog lane (#1342) that listed the columns
+    expect(pool.stats('conn-it')).toEqual({ idle: 2, inUse: 0, keys: 2 });
   });
 
   it('reads the columns one by one when the combined statement is refused', async () => {
