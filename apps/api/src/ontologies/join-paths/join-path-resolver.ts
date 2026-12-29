@@ -29,6 +29,11 @@ export interface TopologyEdge {
   blockedBy?: 'not_checked' | 'source_unknown';
 }
 
+/** The dataset graph as Neo4j holds it: the topology, and the relationships that join only once a person accepts them (#1345). */
+export interface StoredTopology extends OntologyTopology {
+  heldBack?: TopologyEdge[];
+}
+
 /** Dataset names and declared relationships of one ontology. */
 export interface OntologyTopology {
   datasets: string[];
