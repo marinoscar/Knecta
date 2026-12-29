@@ -204,6 +204,8 @@ export interface CollectOptions {
   onProgress?: (read: number) => void;
   /** How a statement is read, when its connection is not known; `claimsOfStatement` when absent. */
   read?: (statement: EvidenceStatement) => StatementClaims;
+  /** Which claims of a statement count; all when absent. */
+  keep?: (claim: StatementClaim, statement: EvidenceStatement) => boolean;
 }
 
 /** Work goes on for this long before other work of the process gets its turn. */
@@ -220,7 +222,7 @@ const MAX_REMEMBERED = 2_000;
 export async function collectClaims(
   statements: Iterable<EvidenceStatement> | AsyncIterable<EvidenceStatement>,
   vocabulary: EvidenceVocabulary,
-  { signal, onProgress, read: readOne = (s) => claimsOfStatement(s, vocabulary) }: CollectOptions = {},
+  { signal, onProgress, read: readOne = (s) => claimsOfStatement(s, vocabulary), keep }: CollectOptions = {},
 ): Promise<{ claims: EvidenceClaim[]; summary: EvidenceReadSummary }> {
   const aggregator = new ClaimAggregator();
   const remembered = new Map<string, StatementClaims>();
@@ -235,7 +237,7 @@ export async function collectClaims(
       if (remembered.size >= MAX_REMEMBERED) remembered.delete(remembered.keys().next().value!);
       remembered.set(key, result);
     }
-    aggregator.add(s, result);
+    aggregator.add(s, keep && result.parsed ? { ...result, claims: result.claims.filter((c) => keep(c, s)) } : result);
     read++;
     if (performance.now() - since >= SLICE_MS) {
       onProgress?.(read);

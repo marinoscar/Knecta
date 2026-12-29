@@ -106,3 +106,17 @@ export const ResolvedTablesSchema = component(
     partial: z.array(CatalogPartialSchema),
   }),
 );
+
+export const CatalogUsageSchema = component(
+  'CatalogUsage',
+  z.object({
+    status: z
+      .enum(['ok', 'off', 'needs_permission', 'not_supported', 'unavailable'])
+      .describe('`off`: query history is off for the connection or for all. `unavailable`: the data source did not answer.'),
+    days: z.number().describe('The days counted: those asked for, or fewer when the data source keeps fewer.'),
+    tables: z
+      .array(z.object({ database: z.string(), schema: z.string(), table: z.string(), queries: z.number(), people: z.number() }))
+      .describe('Most queried first, at most 5,000.'),
+    truncated: z.boolean().describe('Not every query of the period was counted, or there are more tables.'),
+  }),
+);

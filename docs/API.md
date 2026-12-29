@@ -2005,11 +2005,49 @@ A successful PostgreSQL test also returns `database`, the database it opened. Wi
 
 ---
 
+#### GET /connections/:id/query-history
+
+**Requires:** `connections:read`. Whether a generation run may learn from what people queried on this data source (#1349). No query is read, and none is ever in an answer.
+
+```json
+{
+  "data": {
+    "supported": true,
+    "access": "yes",
+    "windowDays": 365,
+    "available": true,
+    "enabled": true,
+    "days": 90,
+    "excludeLogins": ["ETL_LOADER"],
+    "grantSql": null,
+    "summary": { "queries": 18240, "people": 31, "days": 90 }
+  }
+}
+```
+
+- `supported`: Knecta reads the query history of this type of connection. Today Snowflake only.
+- `access`: `yes`, `needs_permission`, `not_supported`, or `unknown` when the data source did not answer or was not asked because `available` is false. It never makes the request fail.
+- `available`: the setting `semanticModel.evidence.queryHistory.enabled`, off by default. Nothing is read unless it and `enabled` are both on.
+- `windowDays`: the days the data source keeps, as far as this login can see. `days`: what a run reads.
+- `excludeLogins`: `null` without `connections:write`. The connection's own login is always left out.
+- `grantSql`: with `needs_permission` only, what an administrator of the data source runs. Knecta never runs it.
+- `summary`: only while the history is on and can be read. Kept in memory for 15 minutes.
+
+**Errors:** 404 unknown connection.
+
+#### PUT /connections/:id/query-history
+
+**Requires:** `connections:write` and a web session. Body `{ "enabled": true, "days": 90, "excludeLogins": ["ETL_LOADER"] }`, all three required: `days` 7-365, at most 100 logins of at most 256 characters, compared without letter case. Answers as `GET`.
+
+**Errors:** 400 invalid body, 403 `WEB_SESSION_REQUIRED`, 404, 409 `QUERY_HISTORY_DISABLED` (switching on while `available` is false; switching off always works), 422 `QUERY_HISTORY_NOT_SUPPORTED`. Audited `connection.query_history_changed` with the days and the number of logins, never a login.
+
+---
+
 ### Catalog
 
 Browse and search the tables of every connection. Read-only: names, types, row estimates, column counts and comments, never a data value.
 
-Common to all five routes:
+Common to these routes, except [`GET /catalog/usage`](#get-catalogusage):
 
 - **Requires** `connections:read` (403 without it). Not audited.
 - **Rate limit:** 120 requests per user per minute, over all catalog routes. Over it: 429 `TOO_MANY_REQUESTS` with `details.retryAfterSeconds`.
@@ -2227,6 +2265,25 @@ Every table a filter matches, for "Select all". Writes nothing and answers 200.
 The columns of one table. All four parameters are required: `connectionId`, `database`, `schema`, `table`. `database` is any database the login can read, saved on the connection or not, and matches exactly or else ignoring case. `schema` and `table` are passed to the source as given, so use the letter case the listings return.
 
 **Response:** an array, as `GET /connections/:id/databases/:database/schemas/:schema/tables/:table/columns` gives it: `name`, `dataType`, `nativeType`, `isNullable`, `isPrimaryKey`, and where known `defaultValue`, `maxLength`, `numericPrecision`, `numericScale`, `comment`. `isKeyEnforced: false` is only on a primary key column whose engine records the key and does not enforce it (Databricks). Columns are not kept in memory. The request has 30 seconds.
+
+#### GET /catalog/usage
+
+The tables of a connection that people query, from its query history (#1349). `connectionId` is required; `days` (7-365) replaces the days of the connection.
+
+```json
+{
+  "data": {
+    "status": "ok",
+    "days": 90,
+    "tables": [{ "database": "SALES", "schema": "PUBLIC", "table": "ORDERS", "queries": 412, "people": 9 }],
+    "truncated": false
+  }
+}
+```
+
+`tables` is most queried first, at most 5,000. `status` is `off` (the switch of the connection or of the system), `needs_permission`, `not_supported` or `unavailable` (the data source did not answer), each with no tables. At most the newest 20,000 queries are counted, within 28 seconds; `truncated` says that there are more, or more tables. `days` in the answer can be fewer than asked for, when the data source keeps fewer. The answer is kept in memory for 15 minutes and nothing is stored. 10 requests per user per minute; not audited.
+
+**Errors:** 400, 404 unknown connection, 429.
 
 #### Schema discovery: table listing
 
@@ -3507,11 +3564,11 @@ A file added to a model's context is read by the API, in a process of its own, a
 
 A draft holds what a person prepares before a semantic model is generated (#1340). Behaviour: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#drafts-of-the-wizard). All routes need `semantic_models:generate`; only the owner sees a draft, and another person's is 404 `DRAFT_NOT_FOUND`. Not audited.
 
-`Draft`: `{ id, name, description, step: name|context|connections|tables|generate, connectionIds, selection: [{ connectionId, database, schema, table }], createdAt, updatedAt, expiresAt }`. `expiresAt` is 7 days after `updatedAt`.
+`Draft`: `{ id, name, description, step: name|context|connections|tables|generate, connectionIds, selection: [{ connectionId, database, schema, table }], queryHistory: { "<connection id>": boolean }, createdAt, updatedAt, expiresAt }`. `queryHistory` says for a connection whether the run reads its query history: `false` leaves it out, and a connection that is absent follows its own switch, as does one with `true`. It can be sent in `POST` and `PATCH`; a connection that is not in `connectionIds` is dropped from it. `expiresAt` is 7 days after `updatedAt`.
 
 | Method | Path | Answer and errors |
 |---|---|---|
-| GET | `/semantic-models/drafts` | 200 `{ items, max: 10 }`, the last changed first; an item is a `Draft` with `tables`, `contextParts` and `files` (counts) in place of `selection` |
+| GET | `/semantic-models/drafts` | 200 `{ items, max: 10 }`, the last changed first; an item is a `Draft` with `tables`, `contextParts` and `files` (counts) in place of `selection` and `queryHistory` |
 | POST | `/semantic-models/drafts` | Body: any of `name` (≤ 255), `description` (≤ 1,000), `step`, `connectionIds`, `selection`, `fromRunId`. 201 `Draft`. `fromRunId` copies name, description, tables and context of a failed or cancelled run that was to make a new model (also needs `semantic_models:read`; other fields of the body win): 404 unknown run, 409 `RUN_NOT_RETRYABLE`. 409 `DRAFT_LIMIT` (`details: { maxDrafts: 10, oldest: { id, name, updatedAt } }`), 400 `CONNECTION_NOT_CHOSEN`, 422 `SELECTION_TOO_LARGE`, 503 `BULK_TIMEOUT` |
 | GET | `/semantic-models/drafts/:id` | 200 `Draft`; 404 |
 | PATCH | `/semantic-models/drafts/:id` | Any of the body fields but `fromRunId`; lists are whole; last write wins. 200 `Draft`; 400 `CONNECTION_NOT_CHOSEN` (a table of a connection not in `connectionIds`, `details.connectionIds`), 404, 422 `SELECTION_TOO_LARGE` (2,000 tables, 20 connections) |

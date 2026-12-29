@@ -3,7 +3,6 @@ import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { holdModelUnlessDeleting } from '../deletion/model-deletion-guard';
 import { runBulkTransaction } from '../elements/element-batch';
-import { claimIdentity, limitClaims, mergeClaim } from './aggregate';
 import {
   EVIDENCE_PARSER_VERSION,
   tableId,
@@ -15,6 +14,7 @@ import {
   type ExpressionFilter,
 } from './claims';
 import { runEvidenceDeletes } from './evidence-rows';
+import { mergeHistoryClaims, type HistoryRead } from './history-claims';
 
 /** Whose evidence: a model's (with the run that read it), or a run's whose model does not exist yet. */
 export type EvidenceOwner = { semanticModelId: string; runId?: string | null } | { semanticModelId?: null; runId: string };
@@ -96,12 +96,8 @@ export class EvidenceStore {
    */
   async addClaims(owner: EvidenceOwner, scope: EvidenceScope, claims: EvidenceClaim[], read: EvidenceReadRecord): Promise<void> {
     await this.write(owner, async (tx) => {
-      const merged = new Map((await this.claims(tx, { ...ownerWhere(owner), ...scopeWhere(scope) })).map((c) => [claimIdentity(c), c]));
-      for (const claim of claims) {
-        const stored = merged.get(claimIdentity(claim));
-        merged.set(claimIdentity(claim), stored ? mergeClaim(stored, claim) : claim);
-      }
-      await this.put(tx, owner, scope, limitClaims([...merged.values()]).claims);
+      const stored = await this.claims(tx, { ...ownerWhere(owner), ...scopeWhere(scope) });
+      await this.put(tx, owner, scope, mergeHistoryClaims(stored, claims, new Set()));
       await this.addRead(tx, owner, read);
     });
   }
@@ -116,11 +112,48 @@ export class EvidenceStore {
     return (await this.prisma.semanticModelEvidenceClaim.deleteMany({ where: { ...ownerWhere(owner), ...scopeWhere(scope) } })).count;
   }
 
-  /** Give the evidence of a run to the model it made; in the transaction that creates the model. */
-  async bindRunToModel(tx: Prisma.TransactionClient, runId: string, semanticModelId: string): Promise<void> {
+  /** Give the evidence of a run to the model it made; in the transaction that creates the model. With it, the end of each query history the run read. */
+  async bindRunToModel(tx: Prisma.TransactionClient, runId: string, semanticModelId: string, history: readonly HistoryRead[] = []): Promise<void> {
     const where = { runId, semanticModelId: null };
     await tx.semanticModelEvidenceClaim.updateMany({ where, data: { semanticModelId } });
     await tx.semanticModelEvidenceRead.updateMany({ where, data: { semanticModelId } });
+    for (const read of history) await this.moveWatermark(tx, semanticModelId, read);
+  }
+
+  /**
+   * Add what a run read of the query histories to what its model knows from
+   * them (#1349). A read that built on another end than the stored one is
+   * dropped: the statements between the two would be lost, or counted twice.
+   */
+  private async mergeHistory(tx: Prisma.TransactionClient, runId: string, semanticModelId: string, history: readonly HistoryRead[]): Promise<HistoryRead[]> {
+    const merged: HistoryRead[] = [];
+    for (const read of history) {
+      const scope = { sourceKind: 'query_history' as const, sourceKeys: read.sourceKeys };
+      const staged = { runId, semanticModelId: null, ...scopeWhere(scope) };
+      const watermark = read.from && (await tx.semanticModelHistoryWatermark.findUnique({ where: { semanticModelId_connectionId: { semanticModelId, connectionId: read.connectionId } } }));
+      if (!read.from || watermark?.readUntil.getTime() === read.from.getTime()) {
+        const owner = { semanticModelId, runId };
+        const stored = await this.claims(tx, { semanticModelId, ...scopeWhere(scope) });
+        await this.put(tx, owner, scope, mergeHistoryClaims(stored, await this.claims(tx, staged), read.fresh));
+        merged.push(read);
+      }
+      await tx.semanticModelEvidenceClaim.deleteMany({ where: staged });
+    }
+    return merged;
+  }
+
+  /** In the transaction that stores the claims. Without it, after a change of the settings, the next run reads everything. */
+  private async moveWatermark(tx: Prisma.TransactionClient, semanticModelId: string, { connectionId, until, settingsAt }: HistoryRead): Promise<void> {
+    const settings = await tx.connectionQueryHistory.findUnique({ where: { connectionId }, select: { updatedAt: true } });
+    if (settings?.updatedAt.getTime() !== settingsAt.getTime()) {
+      await tx.semanticModelHistoryWatermark.deleteMany({ where: { semanticModelId, connectionId } });
+      return;
+    }
+    await tx.semanticModelHistoryWatermark.upsert({
+      where: { semanticModelId_connectionId: { semanticModelId, connectionId } },
+      create: { semanticModelId, connectionId, readUntil: until },
+      update: { readUntil: until },
+    });
   }
 
   /**
@@ -132,9 +165,10 @@ export class EvidenceStore {
    * stays: claims about other tables only, and those of a source that failed,
    * was skipped or was switched off. Of a source that was read in part, only
    * what is claimed again is replaced.
-   * Claims of a SQL file that the context no longer has are deleted.
+   * Claims of a SQL file that the context no longer has are deleted. Those
+   * of a query history are added to what the model has (`mergeHistory`).
    */
-  async mergeRunIntoModel(tx: Prisma.TransactionClient, runId: string, semanticModelId: string, tables: ReadonlySet<string>, allViewsListed: readonly string[] = []): Promise<void> {
+  async mergeRunIntoModel(tx: Prisma.TransactionClient, runId: string, semanticModelId: string, tables: ReadonlySet<string>, allViewsListed: readonly string[] = [], history: readonly HistoryRead[] = []): Promise<void> {
     // What runs that never merged left behind
     for (const statement of runEvidenceDeletes(tx, { semanticModelId, id: { not: runId }, status: { in: ['failed', 'cancelled'] } })) await statement;
 
@@ -163,7 +197,7 @@ export class EvidenceStore {
     for (let i = 0; i < replaced.length; i += INSERT_BATCH) {
       await tx.semanticModelEvidenceClaim.deleteMany({ where: { id: { in: replaced.slice(i, i + INSERT_BATCH).map((c) => c.id) } } });
     }
-    await this.bindRunToModel(tx, runId, semanticModelId);
+    await this.bindRunToModel(tx, runId, semanticModelId, await this.mergeHistory(tx, runId, semanticModelId, history));
   }
 
   /** The newest read of each source of a model. */

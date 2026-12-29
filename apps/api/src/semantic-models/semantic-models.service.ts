@@ -709,6 +709,7 @@ export class SemanticModelsService {
         // The joined text is what the agent reads; the parts of the run become the model's when it is saved
         instructions,
         ...(plan ? { plan } : {}),
+        ...(draft && Object.keys(draft.queryHistory).length > 0 ? { queryHistory: draft.queryHistory } : {}),
       },
       // A file that could not be read goes with the others: the run shows it
       attach: async (tx, runId) => {

@@ -1424,7 +1424,15 @@ const draftTimes = {
   expiresAt: dateTime().describe('When the draft is deleted, unless it is changed before.'),
 };
 
-export const ModelDraftSchema = component('ModelDraft', z.object({ ...draftFields, selection: z.array(TableReferenceSchema), ...draftTimes }));
+export const ModelDraftSchema = component(
+  'ModelDraft',
+  z.object({
+    ...draftFields,
+    selection: z.array(TableReferenceSchema),
+    queryHistory: z.record(z.string(), z.boolean()).describe('Whether the run reads the query history, by connection id. A connection that is absent follows its own switch.'),
+    ...draftTimes,
+  }),
+);
 
 export const ModelDraftListSchema = component(
   'ModelDraftList',
@@ -1774,7 +1782,7 @@ export const EvidenceSummarySchema = component(
       .array(
         z.object({
           sourceKind: z.enum(['view', 'sql_file', 'query_history']),
-          sourceKey: z.string().nullable().describe('The source of the model; null for a SQL file, which belongs to none.'),
+          sourceKey: z.string().nullable().describe('The source of the model; null for a SQL file, which belongs to none. A query history is of a connection: the first source on it.'),
           connectionId: z.string().nullable(),
           partId: z.string().nullable().describe('The part of the generation context that holds the SQL file; else null.'),
           title: z.string().nullable().describe('The title of that part.'),

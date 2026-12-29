@@ -23,6 +23,12 @@ import {
   TableSearchResult,
   StatementOptions,
   WarehouseSession,
+  QueryHistoryAccess,
+  QueryHistoryCount,
+  QueryHistoryOptions,
+  QueryHistoryRequest,
+  QueryHistoryStatement,
+  QueryHistoryWindow,
 } from '../connections/drivers';
 import { isReadOnlyViolation, SqlDialect, validateReadOnly } from '../connections/drivers/read-only-sql';
 import { quoteIdentifier } from '../connections/drivers/query-helpers';
@@ -388,6 +394,44 @@ export class DiscoveryService {
     );
     if (found?.views) this.logger.log(`Read ${found.views.length} view definitions of connection ${connectionId}`);
     return { data: found };
+  }
+
+  /** Whether the login of the connection may read the query history of its engine (#1349). */
+  async queryHistoryAccess(connectionId: string, options: QueryHistoryOptions): Promise<QueryHistoryAccess> {
+    const { params, dbType } = await this.getConnectionParams(connectionId);
+    const driver = getDiscoveryDriver(dbType);
+    return driver.queryHistoryAccess ? driver.queryHistoryAccess(params, options) : { access: 'not_supported' };
+  }
+
+  /** How many statements `readQueryHistory` would read, and by how many people. */
+  async countQueryHistory(connectionId: string, window: QueryHistoryWindow, options: QueryHistoryOptions): Promise<QueryHistoryCount> {
+    const { params, dbType } = await this.getConnectionParams(connectionId);
+    const driver = getDiscoveryDriver(dbType);
+    if (!driver.countQueryHistory) throw new Error('Query history is not supported for this type of connection');
+    return driver.countQueryHistory(params, window, options);
+  }
+
+  /**
+   * The statements people ran on the data source of the connection, newest
+   * first, in pages (#1349). Their text is content and only their number is
+   * logged. On a session of its own: a read can take minutes.
+   */
+  async *readQueryHistory(connectionId: string, request: QueryHistoryRequest, options: QueryHistoryOptions): AsyncGenerator<QueryHistoryStatement[], void, undefined> {
+    const { params, dbType } = await this.getConnectionParams(connectionId);
+    const driver = getDiscoveryDriver(dbType);
+    if (!driver.readQueryHistory) throw new Error('Query history is not supported for this type of connection');
+    let read = 0;
+    for await (const page of driver.readQueryHistory(params, request, options)) {
+      read += page.length;
+      yield page;
+    }
+    this.logger.log(`Read ${read} past statements of connection ${connectionId}`);
+  }
+
+  /** What an administrator of the data source runs so that the login may read its query history; null when Knecta reads none. */
+  async queryHistoryGrant(connectionId: string): Promise<string | null> {
+    const { params, dbType } = await this.getConnectionParams(connectionId);
+    return getDiscoveryDriver(dbType).queryHistoryGrant?.(params) ?? null;
   }
 
   /**

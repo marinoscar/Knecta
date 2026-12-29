@@ -66,6 +66,11 @@ export function tableSearchReach(dbType: string): DiscoveryDriver['catalogReach'
   return driver?.searchTables && driver.catalogReach;
 }
 
+/** Whether Knecta can read what people queried on this type (#1349). */
+export function supportsQueryHistory(dbType: string): boolean {
+  return discoveryDriver(dbType)?.().readQueryHistory !== undefined;
+}
+
 export {
   DatabaseDriver,
   DiscoveryDriver,
@@ -88,6 +93,12 @@ export {
   ColumnValueOverlapResult,
   QueryResult,
   QueryColumn,
+  QueryHistoryAccess,
+  QueryHistoryCount,
+  QueryHistoryOptions,
+  QueryHistoryRequest,
+  QueryHistoryStatement,
+  QueryHistoryWindow,
   SessionOptions,
   StatementOptions,
   QueryValidationResult,

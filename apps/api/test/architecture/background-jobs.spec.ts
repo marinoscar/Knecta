@@ -22,7 +22,7 @@ const NOT_A_JOB: Record<string, { atMost: number; why: string }> = {
   'connections/drivers/postgresql.driver.ts': { atMost: 1, why: 'closes a login that failed' },
   // The scan does not see this one: the statement is cancelled inside the `close()` that the end of the budget calls
   'connections/drivers/databricks.driver.ts': { atMost: 1, why: 'cancels the statement of a request that ran out of time' },
-  'connections/drivers/snowflake.driver.ts': { atMost: 1, why: 'cancels the statement of a request that ran out of time' },
+  'connections/drivers/snowflake.driver.ts': { atMost: 2, why: 'cancels the statement of a request that ran out of time, and of a read of the query history that was stopped (#1349)' },
   'connections/pool/warehouse-connection-pool.service.ts': { atMost: 1, why: 'closes idle sessions' },
   'data-agent/agent/agent.service.ts': { atMost: 7, why: 'the traces of an answer that ended' },
   'data-agent/agent/research/tool-sub-run.ts': { atMost: 1, why: 'a statement noted in the list of the answer: nothing is started' },

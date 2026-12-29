@@ -316,7 +316,7 @@ describe('Real responses match the API reference', () => {
     });
 
     it('what it learned from views and SQL files (#1347)', async () => {
-      db.semanticModel.findUnique.mockResolvedValue({ id: ID, contextParts: [{ id: OTHER, title: 'ventas.sql' }] });
+      db.semanticModel.findUnique.mockResolvedValue({ id: ID, sources: [{ key: 'warehouse', connectionId: ID }], contextParts: [{ id: OTHER, title: 'ventas.sql' }] });
       const read = (values: object) => prismaRow('SemanticModelEvidenceRead', { semanticModelId: ID, runId: OTHER, status: 'read', failed: { parse_failed: 1 }, claims: {}, ...values });
       db.semanticModelEvidenceRead.findMany.mockResolvedValue([
         read({ sourceKind: 'view', sourceKey: 'warehouse', sourceRef: '', connectionId: ID, status: 'partial', code: 'permission_denied' }),

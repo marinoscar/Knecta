@@ -1,5 +1,6 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
+import { MAX_HISTORY_DAYS, MIN_HISTORY_DAYS } from '../../connections/query-history/query-history.dto';
 
 /** Connections in one search. */
 export const CATALOG_MAX_CONNECTIONS = 20;
@@ -69,12 +70,19 @@ export const resolveTablesSchema = z.object({ filter: z.object(filterFields).str
 
 export const catalogColumnsQuerySchema = z.object({ connectionId: z.string().uuid(), database: name, schema: name, table: name });
 
+/** `GET /api/catalog/usage` (#1349); without `days` those of the connection. */
+export const catalogUsageQuerySchema = z.object({
+  connectionId: z.string().uuid(),
+  days: z.coerce.number().int().min(MIN_HISTORY_DAYS).max(MAX_HISTORY_DAYS).optional(),
+});
+
 export type CatalogConnectionsQuery = z.infer<typeof catalogConnectionsQuerySchema>;
 export type CatalogTreeQuery = z.infer<typeof catalogTreeQuerySchema>;
 export type CatalogTablesQuery = z.infer<typeof catalogTablesQuerySchema>;
 export type CatalogTableFilter = z.infer<typeof resolveTablesSchema>['filter'];
 export type CatalogColumnsQuery = z.infer<typeof catalogColumnsQuerySchema>;
 
+export class CatalogUsageQueryDto extends createZodDto(catalogUsageQuerySchema) {}
 export class CatalogConnectionsQueryDto extends createZodDto(catalogConnectionsQuerySchema) {}
 export class CatalogTreeQueryDto extends createZodDto(catalogTreeQuerySchema) {}
 export class CatalogTablesQueryDto extends createZodDto(catalogTablesQuerySchema) {}

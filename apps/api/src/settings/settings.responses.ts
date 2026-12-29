@@ -303,6 +303,11 @@ export const SystemSettingsSchema = component(
           enabled: z.boolean().describe('Read the definitions of the views in the schemas of the tables.'),
         }),
         minFingerprints: z.number().describe('Distinct queries that must join two columns before the join is tried as a relationship. One join in a view or a SQL file is enough.'),
+        queryHistory: z.object({
+          enabled: z.boolean().describe('Query history can be read, for the connections that have it switched on. Off: none is read.'),
+          defaultDays: z.number().describe('Days a connection starts with.'),
+          maxStatements: z.number().describe('Most past queries a run reads of one connection.'),
+        }),
       }),
     }),
     ontologyDoctor: z.object({

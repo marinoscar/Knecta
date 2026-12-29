@@ -11,6 +11,10 @@ const draftFields = {
   description: storable(1000).optional(),
   step: z.enum(DRAFT_STEPS).optional(),
   connectionIds: z.array(z.string().uuid()).optional().describe('The connections chosen, at most 20'),
+  queryHistory: z
+    .record(z.string().uuid(), z.boolean())
+    .optional()
+    .describe('Whether the run reads the query history, by connection. It can only leave out a connection that has it switched on; one of no chosen connection is dropped'),
   selection: z.array(tableReferenceSchema).optional().describe('At most 2,000 tables, each on one of connectionIds'),
 };
 

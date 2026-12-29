@@ -134,7 +134,7 @@ export function createPersistNode(prisma: PrismaService, evidence?: Pick<Evidenc
         // Parts that were moved keep their sections
         if (contextParts.length > 0) await new ContextSectionsService(prisma).splitPending(tx, { semanticModelId: created.id });
         const written = await writeGenerationRows(tx, created.id, state.runId ?? null, elementRows);
-        if (state.runId) await evidence?.bindRunToModel(tx, state.runId, created.id);
+        if (state.runId) await evidence?.bindRunToModel(tx, state.runId, created.id, state.historyReads);
         await recordModelCreated(tx, created.id, { action: 'created', actorUserId: state.userId || null, runId: state.runId });
 
         if (state.runId && report) {
