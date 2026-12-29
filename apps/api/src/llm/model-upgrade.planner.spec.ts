@@ -73,14 +73,16 @@ describe('planProviderModel (#1387)', () => {
   const azureKnown = { ...AZURE, deployment: 'prod', model: 'gpt-5.5' };
   const azureUnknown = { ...AZURE, deployment: 'prod' };
 
-  it.each([
-    ['the canonical type', 'azure_openai'],
-    ['the alias', 'azure'],
-  ])('Azure OpenAI, settings under %s: a model name stays the name for lookups, never a step model', (_name, key) => {
+  it('Azure OpenAI: a model name of the settings stays the name for lookups, never a step model', () => {
     // gpt-4o is sent a temperature; a deployment of an unknown name would get none
-    const { steps } = planProviderModel('azure_openai', azureUnknown, { [key]: { model: 'gpt-4o', phases: { sql: { model: 'gpt-5', reasoningLevel: 'high' } } } })!;
+    const agent = { model: 'gpt-4o', phases: { sql: { model: 'gpt-5', reasoningLevel: 'high' } } };
+    const { steps } = planProviderModel('azure_openai', azureUnknown, { azure_openai: agent })!;
     expect(steps.router).toEqual({ lookupModel: 'gpt-4o' });
     expect(steps.sql).toEqual({ lookupModel: 'gpt-5', reasoningLevel: 'high' });
+  });
+
+  it('Azure OpenAI: does not read a leftover `azure` entry, which a chat without a provider does not either', () => {
+    expect(planProviderModel('azure_openai', azureUnknown, { azure: { model: 'gpt-4o', reasoningLevel: 'high' } })!.steps).toEqual({});
   });
 
   it('ignores a lookup name on a step of another type', () => {

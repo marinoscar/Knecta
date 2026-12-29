@@ -32,10 +32,14 @@ export interface PlannedModel {
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 
-/** `agentConfigs.dataAgent` of a type; an Azure OpenAI entry may still be stored under `azure`. */
+/**
+ * `agentConfigs.dataAgent` of a type, under the type's own name only: the entry
+ * a chat without a provider runs with. A leftover `azure` entry is not read for
+ * an `azure_openai` provider.
+ */
 export function dataAgentConfigOf(dataAgentConfigs: unknown, type: ProviderType): LlmModelConfig | undefined {
   if (!isObject(dataAgentConfigs)) return undefined;
-  const entry = isObject(dataAgentConfigs[type]) ? dataAgentConfigs[type] : type === 'azure_openai' ? dataAgentConfigs.azure : undefined;
+  const entry = dataAgentConfigs[type];
   return isObject(entry) ? (entry as LlmModelConfig) : undefined;
 }
 
