@@ -1,6 +1,7 @@
 import { StateGraph, END, START } from '@langchain/langgraph';
 import { AgentState, AgentStateType } from './state';
 import { createProfileTablesNode } from './nodes/profile-tables';
+import { createCollectEvidenceNode, type RunEvidence } from './nodes/collect-evidence';
 import { createDescribeDatasetsNode } from './nodes/describe-datasets';
 import { createDiscoverRelationshipsNode } from './nodes/discover-relationships';
 import { createGenerateRelationshipsNode } from './nodes/generate-relationships';
@@ -27,7 +28,7 @@ import { stepEnd } from './step-end';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { PhaseWindows, checkRunPrompts } from './context-check';
 import { SemanticModelPhaseModelMap, resolveGenerationModels } from './phase-models';
-import { DEFAULT_VALUE_INDEX_DENY_PATTERNS, semanticModelSettingsSchema } from '../../common/schemas/settings.schema';
+import { DEFAULT_VALUE_INDEX_DENY_PATTERNS, resolveDataAgentSettings, semanticModelSettingsSchema } from '../../common/schemas/settings.schema';
 
 /** Settings of the profile and describe steps (SMQ.6, #314). */
 export interface GenerationSettings {
@@ -54,6 +55,8 @@ export interface GenerationSettings {
   domainsMax: number;
   /** SMC.10: `semanticModel.crossSource` */
   crossSource: { enabled: boolean; sampleKeys: number; maxCandidates: number };
+  /** SCE.13: `semanticModel.evidence`, with `dataAgent.valueIndex.maxValuesPerField` */
+  evidence: { enabled: boolean; views: { enabled: boolean }; maxValuesPerField: number };
   /** SMC.7: the model of each phase and its context window; an absent or unknown one is not checked */
   windows: PhaseWindows;
 }
@@ -71,6 +74,7 @@ export const DEFAULT_GENERATION_SETTINGS: GenerationSettings = {
   domainsEnabled: semanticModelSettingsSchema.parse({}).domains.enabled,
   domainsMax: semanticModelSettingsSchema.parse({}).domains.max,
   crossSource: semanticModelSettingsSchema.parse({}).crossSource,
+  evidence: { ...semanticModelSettingsSchema.parse({}).evidence, maxValuesPerField: resolveDataAgentSettings(undefined).valueIndex.maxValuesPerField },
   windows: {},
 };
 
@@ -90,6 +94,9 @@ export function phaseStatus(name: string, state: AgentStateType, out: Record<str
       const partial = (out.failedTables ?? []).length > 0 || profiles.some((p) => p.status !== 'profiled');
       return partial ? 'partial' : 'done';
     }
+    case 'collect_evidence':
+      if (!out.evidence) return 'skipped';
+      return out.evidence.sources.some((s: { status: string }) => s.status === 'failed' || s.status === 'partial') ? 'partial' : 'done';
     case 'describe_datasets': {
       const generated = (out.datasets ?? []).length;
       const failed = (out.failedTables ?? []).length;
@@ -181,6 +188,8 @@ export function buildAgentGraph(
   emitProgress: (event: object) => void,
   /** SMQ.6: profiling and describe settings; defaults when omitted */
   generationSettings: Partial<GenerationSettings> = {},
+  /** SCE.13: where the claims from SQL go, and where the SQL files of the run are */
+  evidence?: RunEvidence,
   /** Called once a regeneration run has merged into its model (OD.13) */
   onModelMerged?: (semanticModelId: string) => void,
 ) {
@@ -232,6 +241,12 @@ export function buildAgentGraph(
         queryTimeoutSeconds: settings.queryTimeoutSeconds,
       },
     ) as NodeFn))
+    // SCE.13: views and SQL files; its claims are stored, not in the state
+    .addNode('collect_evidence', phase('collect_evidence', createCollectEvidenceNode(
+      discovery, progress, runId,
+      { ...settings.evidence, denyPatterns: settings.denyPatterns },
+      evidence,
+    ) as NodeFn))
     .addNode('describe_datasets', phase('describe_datasets', (async (state) => {
       // SMC.7: the first model call comes next; a context that does not fit fails the run here
       checkRunPrompts(state, settings);
@@ -282,10 +297,11 @@ export function buildAgentGraph(
     ) as NodeFn))
     // SMQ.16: a regeneration merges into its model instead of creating one
     .addNode('persist_model', last('persist_model', async (state): Promise<Partial<AgentStateType>> =>
-      state.regeneration ? createRegenerationPersistNode(prisma, onModelMerged)(state) : createPersistNode(prisma)(state)))
+      state.regeneration ? createRegenerationPersistNode(prisma, onModelMerged)(state, evidence?.store) : createPersistNode(prisma, evidence?.store)(state)))
     .addNode('fail_run', last('fail_run', createFailRunNode(prisma)))
     .addEdge(START, 'profile_tables')
-    .addEdge('profile_tables', 'describe_datasets')
+    .addEdge('profile_tables', 'collect_evidence')
+    .addEdge('collect_evidence', 'describe_datasets')
     .addEdge('describe_datasets', 'discover_relationships')
     .addEdge('discover_relationships', 'generate_relationships')
     .addEdge('generate_relationships', 'prove_relationships')

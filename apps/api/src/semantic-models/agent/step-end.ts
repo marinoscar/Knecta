@@ -18,11 +18,13 @@ export function stepEnd(
   status: RunPhaseStatus,
   state: AgentStateType,
   out: Record<string, any>,
-  settings: { crossSource: { enabled: boolean; maxCandidates: number } },
+  settings: { crossSource: { enabled: boolean; maxCandidates: number }; evidence: { enabled: boolean } },
 ): StepEnd | null {
   switch (node) {
     case 'profile_tables':
       return status === 'failed' ? failed('no_tables_read') : DONE;
+    case 'collect_evidence':
+      return status === 'skipped' ? skipped(!settings.evidence.enabled) : DONE;
     case 'describe_datasets':
       if (status !== 'failed') return DONE;
       return (state.tableProfiles ?? []).length === 0 ? skipped(false) : failed('no_tables_described');

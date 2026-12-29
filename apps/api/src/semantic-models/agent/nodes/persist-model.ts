@@ -12,14 +12,16 @@ import { modelSourcesOf } from '../../sources/source-rows';
 import { fallbackModelName } from '../../sources/run-sources';
 import { plannedDescription } from '../../sources/generation-plan';
 import { withReviewFindings } from '../../elements/review-elements';
-import { joinContextParts, readableParts, storedRunParts, textAsParts } from '../../context/context-parts';
+import { joinContextParts } from '../../context/context-parts';
+import { partsOfRunRow, type RunContextPart } from '../../context/run-context.service';
+import type { EvidenceStore } from '../../evidence/evidence-store';
 
 const logger = new Logger('PersistModel');
 
 /** The context the run was started with, as parts; a run stored before the parts existed holds one text. */
-async function runContextParts(prisma: PrismaService, runId: string | null | undefined, instructions: string | null) {
+async function runContextParts(prisma: PrismaService, runId: string | null | undefined, instructions: string | null): Promise<RunContextPart[]> {
   const run = runId ? await prisma.semanticModelRun.findUnique({ where: { id: runId }, select: { contextParts: true } }) : null;
-  return readableParts(storedRunParts(run?.contextParts) ?? textAsParts(instructions));
+  return partsOfRunRow({ id: runId ?? '', contextParts: run?.contextParts ?? null, instructions });
 }
 
 /**
@@ -31,7 +33,8 @@ export async function readStoredReport(prisma: PrismaService, runId: string): Pr
   return existing?.report ?? null;
 }
 
-export function createPersistNode(prisma: PrismaService) {
+/** `evidence`: gives the model what the run learned from SQL. */
+export function createPersistNode(prisma: PrismaService, evidence?: Pick<EvidenceStore, 'bindRunToModel'>) {
   return async (state: AgentStateType) => {
     if (!state.semanticModel) {
       return {
@@ -113,10 +116,12 @@ export function createPersistNode(prisma: PrismaService) {
         });
         if (contextParts.length > 0) {
           await tx.semanticModelContextPart.createMany({
-            data: contextParts.map((p, position) => ({ ...p, semanticModelId: created.id, position, addedById: state.userId || null })),
+            // With the ids of the run: the evidence of a file names its part
+            data: contextParts.map(({ fileName: _fileName, ...p }, position) => ({ ...p, ...(state.runId ? {} : { id: undefined }), semanticModelId: created.id, position, addedById: state.userId || null })),
           });
         }
         const written = await writeGenerationRows(tx, created.id, state.runId ?? null, elementRows);
+        if (state.runId) await evidence?.bindRunToModel(tx, state.runId, created.id);
         await recordModelCreated(tx, created.id, { action: 'created', actorUserId: state.userId || null, runId: state.runId });
 
         if (state.runId && report) {

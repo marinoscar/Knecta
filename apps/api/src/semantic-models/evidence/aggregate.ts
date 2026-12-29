@@ -202,6 +202,8 @@ export interface CollectOptions {
   signal?: AbortSignal;
   /** With the number of statements read so far, each time the work pauses. */
   onProgress?: (read: number) => void;
+  /** How a statement is read, when its connection is not known; `claimsOfStatement` when absent. */
+  read?: (statement: EvidenceStatement) => StatementClaims;
 }
 
 /** Work goes on for this long before other work of the process gets its turn. */
@@ -218,7 +220,7 @@ const MAX_REMEMBERED = 2_000;
 export async function collectClaims(
   statements: Iterable<EvidenceStatement> | AsyncIterable<EvidenceStatement>,
   vocabulary: EvidenceVocabulary,
-  { signal, onProgress }: CollectOptions = {},
+  { signal, onProgress, read: readOne = (s) => claimsOfStatement(s, vocabulary) }: CollectOptions = {},
 ): Promise<{ claims: EvidenceClaim[]; summary: EvidenceReadSummary }> {
   const aggregator = new ClaimAggregator();
   const remembered = new Map<string, StatementClaims>();
@@ -229,7 +231,7 @@ export async function collectClaims(
     const key = createHash('sha256').update(JSON.stringify([s.dialect, s.defaultDatabase ?? '', s.defaultSchema ?? '', s.text])).digest('hex');
     let result = remembered.get(key);
     if (!result) {
-      result = claimsOfStatement(s, vocabulary);
+      result = readOne(s);
       if (remembered.size >= MAX_REMEMBERED) remembered.delete(remembered.keys().next().value!);
       remembered.set(key, result);
     }

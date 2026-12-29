@@ -1656,3 +1656,54 @@ export const DatasetQueryDraftSchema = component(
     traceId: z.string().nullable(),
   }),
 );
+
+const claimCounts = (description: string) =>
+  z
+    .object({
+      table_use: z.number().optional(),
+      join: z.number().optional(),
+      filter: z.number().optional(),
+      grouping: z.number().optional(),
+      expression: z.number().optional(),
+    })
+    .describe(description);
+
+export const EvidenceSummarySchema = component(
+  'SemanticModelEvidenceSummary',
+  z.object({
+    semanticModelId: z.string(),
+    claims: claimCounts('Stored claims by kind, over all sources. A kind without one is absent.'),
+    sources: z
+      .array(
+        z.object({
+          sourceKind: z.enum(['view', 'sql_file', 'query_history']),
+          sourceKey: z.string().nullable().describe('The source of the model; null for a SQL file, which belongs to none.'),
+          connectionId: z.string().nullable(),
+          partId: z.string().nullable().describe('The part of the generation context that holds the SQL file; else null.'),
+          title: z.string().nullable().describe('The title of that part.'),
+          status: z.enum(['read', 'partial', 'failed', 'skipped']),
+          code: z
+            .string()
+            .nullable()
+            .describe(
+              'Why it was not read, or not all of it: `permission_denied`, `no_warehouse`, `not_supported`, `limit_reached`, `timeout`, `connection_failed` or `query_failed`.',
+            ),
+          statementsRead: z.number(),
+          statementsParsed: z.number(),
+          failed: z
+            .object({
+              parse_failed: z.number().optional(),
+              not_a_query: z.number().optional(),
+              too_long: z.number().optional(),
+              no_known_table: z.number().optional(),
+            })
+            .describe('Statements that gave no claim, by reason.'),
+          claims: claimCounts('Stored claims of this source by kind.'),
+          runId: z.string().nullable().describe('The run that read it; null once that run is deleted.'),
+          durationMs: z.number(),
+          readAt: dateTime(),
+        }),
+      )
+      .describe('The last read of each source, newest first.'),
+  }),
+);

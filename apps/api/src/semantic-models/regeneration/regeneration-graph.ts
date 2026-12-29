@@ -118,7 +118,7 @@ export function scopedNode(name: string, node: NodeFn): NodeFn {
     }
     // Only the relationship and metric nodes see context datasets; the others
     // (profile, assemble, verify, repair) run on the scope as it is
-    if (!CONTEXT_NODES.has(name)) return node(state);
+    if (!CONTEXT_NODES.has(name)) return node(state, config);
     const withMetrics = name === 'propose_metrics' || name === 'check_metrics';
     const input: AgentStateType = {
       ...state,

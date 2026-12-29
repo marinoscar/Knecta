@@ -16,6 +16,8 @@ import type { TableReference } from '../sources/run-selection';
 import type { RegenerationContext } from '../regeneration/regeneration-types';
 import { resolveSemanticModelAgentConfig } from '../domains/domains-llm';
 import { modelWindowTokens } from '../../llm/model-windows';
+import { EvidenceStore } from '../evidence/evidence-store';
+import { RunContextService } from '../context/run-context.service';
 import { PhaseWindows, checkContextAlone } from './context-check';
 
 @Injectable()
@@ -27,6 +29,8 @@ export class AgentService {
     private readonly systemSettingsService: SystemSettingsService,
     private readonly osiSpecService: OsiSpecService,
     @Optional() private readonly events?: EventEmitter2,
+    @Optional() private readonly evidenceStore?: EvidenceStore,
+    @Optional() private readonly runContext?: RunContextService,
   ) {}
 
   /**
@@ -94,11 +98,12 @@ export class AgentService {
     const windows = Object.fromEntries(
       Object.entries(info ?? {}).map(([phase, i]) => [phase, { phase, model: i.model, windowTokens: modelWindowTokens(provider, i.model) }]),
     ) as PhaseWindows;
+    const { denyPatterns, maxValuesPerField } = resolveDataAgentSettings(systemSettings?.dataAgent).valueIndex;
     const generationSettings = {
       sampleRows: semanticModelSettings.profiling.sampleRows,
       maxSampleValues: semanticModelSettings.profiling.maxSampleValues,
       columnsPerCall: semanticModelSettings.describe.columnsPerCall,
-      denyPatterns: resolveDataAgentSettings(systemSettings?.dataAgent).valueIndex.denyPatterns,
+      denyPatterns,
       queryTimeoutSeconds: semanticModelSettings.queryDatasets.testTimeoutSeconds,
       proveRelationships: semanticModelSettings.proveRelationships.enabled,
       // SMQ.8: propose_metrics limit and check_metrics dry run
@@ -112,6 +117,8 @@ export class AgentService {
       domainsMax: semanticModelSettings.domains.max,
       // SMC.10: relationships between connections
       crossSource: semanticModelSettings.crossSource,
+      // SCE.13: what the run learns from views and SQL files
+      evidence: { ...semanticModelSettings.evidence, maxValuesPerField },
       // SMC.7: checked before the first model call and at each call
       windows,
     };
@@ -133,6 +140,7 @@ export class AgentService {
       runId,
       emitProgress,
       generationSettings,
+      this.evidenceStore && this.runContext ? { store: this.evidenceStore, context: this.runContext } : undefined,
       (semanticModelId) => announceModelChange(this.events, semanticModelId, userId),
     );
 

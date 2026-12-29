@@ -65,6 +65,8 @@ export {
   TableSearch,
   TableSearchResult,
   SchemaTableCounts,
+  ViewDefinition,
+  ViewDefinitionsResult,
   ColumnInfo,
   TableAccess,
   TableColumn,

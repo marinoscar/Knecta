@@ -91,7 +91,7 @@ export class SemanticModelsController {
       'databaseName, selectedSchemas and selectedTables (`schema.table`) are deprecated and converted; send one form only. ' +
       'Every connection must have been tested successfully (one made by a data import need not) and be able to list its tables. ' +
       'Each table is read on its own connection and all of them become one model. A connection that cannot be read fails its own tables only. ' +
-      'The generation context is given as `contextParts` ([{ kind: text|file, title, text }], read in order), or as one text in `context` or ' +
+      'The generation context is given as `contextParts` ([{ kind: text|file|sql, title, text }], read in order), or as one text in `context` or ' +
       '`instructions` (the older name): at most one of the three. Every AI step reads all of it, first in its prompt, and it becomes the ' +
       `generation context of the model. ${LARGE_BODY_DESCRIPTION} ` +
       'The name must be one no semantic model has, compared trimmed and without case.',
@@ -127,7 +127,7 @@ export class SemanticModelsController {
   @ApiOperation({
     summary: 'Get a run',
     description:
-      'The run with its generation context, as one text in `instructions` and as `contextParts` ([{ kind: text|file, title, text }], ' +
+      'The run with its generation context, as one text in `instructions` and as `contextParts` ([{ kind: text|file|sql, title, text }], ' +
       'null when the run stored none). The lists of runs leave `contextParts` out. ' +
       RUN_SUMMARY_DESCRIPTION,
   })
