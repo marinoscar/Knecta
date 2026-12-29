@@ -27,10 +27,11 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { HumanMessage, SystemMessage } from '@langchain/core/messages';
 import { PrismaService } from '../../prisma/prisma.service';
-import { LlmService, type LlmModelConfig } from '../../llm/llm.service';
+import { LlmService, type AnswerModel } from '../../llm/llm.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { DataAgentService } from '../../data-agent/data-agent.service';
 import { LiveAnswersService } from '../../data-agent/live-answers.service';
+import { answerModelRecord } from '../../data-agent/agent/answer-model';
 import { DataAgentTracer } from '../../data-agent/agent/utils/data-agent-tracer';
 import { runValidatedQuery } from '../../data-agent/agent/utils/validated-query';
 import type { EmitFn } from '../../data-agent/agent/graph';
@@ -47,8 +48,8 @@ export interface ControlRunInput {
   question: string;
   connectionId: string;
   databaseName?: string | null;
-  provider: string;
-  providerConfig: LlmModelConfig;
+  /** The provider and model the arm names. */
+  model: AnswerModel;
   /** `dataAgent.llm.maxOutputTokens` (DA6.1), the same limit as the agent's calls; 0 or absent = none. */
   maxOutputTokens?: number;
   onEvent: EmitFn;
@@ -95,9 +96,10 @@ export class ControlArmService {
     });
     const databaseType = connection?.dbType ?? 'postgresql';
 
-    const { config, info } = await this.llmService.resolvePhaseConfig(input.provider, input.providerConfig, CONTROL_MODEL_PHASE);
-    const model = await this.llmService.getChatModel(input.provider, config, { maxOutputTokens: input.maxOutputTokens });
-    const tracer = new DataAgentTracer(messageId, input.provider, info.model, info.temperature, emit, { default: info });
+    const { config, info } = await this.llmService.resolvePhaseConfig(input.model.ref, input.model.config, CONTROL_MODEL_PHASE);
+    const model = await this.llmService.getChatModel(input.model.ref, config, { maxOutputTokens: input.maxOutputTokens });
+    const answerModel = answerModelRecord(input.model);
+    const tracer = new DataAgentTracer(messageId, input.model.provider.type, info.model, info.temperature, emit, { default: info });
 
     const finish = async (
       result: ControlRunResult,
@@ -113,6 +115,7 @@ export class ControlArmService {
       const fullMetadata = {
         benchmarkControl: { mode: 'schema_only', repaired: result.repaired },
         ...metadata,
+        answerModel,
         tokensUsed: traces.reduce(
           (t, x) => ({ prompt: t.prompt + x.promptTokens, completion: t.completion + x.completionTokens, total: t.total + x.totalTokens }),
           { prompt: 0, completion: 0, total: 0 },
@@ -147,7 +150,7 @@ export class ControlArmService {
       await this.dataAgentService.persistTraces(messageId, traces).catch(() => undefined);
       const error = `LLM call failed: ${messageOf(err)}`;
       await this.dataAgentService
-        .updateAssistantMessage(messageId, error, { benchmarkControl: { mode: 'schema_only' }, error, llmCallCount: traces.length }, 'failed')
+        .updateAssistantMessage(messageId, error, { benchmarkControl: { mode: 'schema_only' }, answerModel, error, llmCallCount: traces.length }, 'failed')
         .catch(() => undefined);
       emit({ type: 'message_error', message: error });
       return { outcome: 'error', sql: null, repaired: false, llmCalls: traces.length };

@@ -21,6 +21,7 @@ describe('A business-only ontology answers in its own module', () => {
       expect(r.answer.content).toContain('**Contract · End date** (business model): The last day the contract is in force.');
       expect(r.answer.metadata).toMatchObject({
         businessOnly: true,
+        answerModel: { id: null, name: 'test-model', provider: 'openai' },
         cannotAnswer: {
           reason: 'no_data_yet',
           missingConcepts: ['Supplier', 'Supplier · Risk level', 'Contract', 'Contract · End date'],

@@ -267,12 +267,14 @@ Stored shape: `systemSettingsSchema` in `apps/api/src/common/schemas/settings.sc
 |-------|------|---------|-------------|
 | `ui.allowUserThemeOverride` | Boolean | `true` | Stored and editable (Administration > Interface); no code enforces it today |
 | `features` | Record<string, boolean> | `{}` | `webSearchEnabled` (off unless set, Administration > Web search) lets the Data Agent search the web. No code reads another key; the API still accepts and keeps them |
-| `agentConfigs.dataAgent.<provider>.model` | String (max 100) | unset | Model name; unset uses the provider's configured model |
+| `agentConfigs.dataAgent.<provider>.model` | String (max 100) | unset | Model name, used only when no registered model answers (below); unset uses the provider's configured model |
 | `agentConfigs.dataAgent.<provider>.temperature` | Number 0-2 | unset | Temperature |
 | `agentConfigs.dataAgent.<provider>.reasoningLevel` | String (max 50) | unset | Reasoning effort, see below |
 | `agentConfigs.dataAgent.<provider>.phases` | Object | unset | Per-phase overrides, see below |
 
 `<provider>` is the provider type, such as `openai`, `anthropic`, `azure_openai` or `snowflake_cortex`; providers of one type share the entry. `agentConfigs.semanticModel.<provider>` takes the same four fields with its own phase names.
+
+**What `agentConfigs.dataAgent.<provider>.model` does (#1388).** An answer that runs on a registered model, which is every answer of a deployment with an enabled model in the database, does not read it, nor the `model` of a phase: the registered model and its settings per step name the model. The entry still gives the effort and the temperature that a step of the model leaves out. The two `model` fields apply to a provider configured by environment variables, and, through the benchmark's settings snapshot, to a benchmark arm, whose own model replaces them. See [LLM-PROVIDERS.md](LLM-PROVIDERS.md#what-a-data-agent-answer-runs-on-1388).
 
 ### Default Values
 
@@ -332,6 +334,7 @@ phases?: Partial<Record<
 >>
 ```
 
+- The `model` of a phase is not read when a registered model answers (#1388, above).
 - A phase without an entry, or a field left out, uses the provider-level value; with no provider-level effort the code default applies (lowest effort for `router`, `repair`, `explainer`, `chart`; provider-level or `medium` for `planner`, `sql`, `research_scope` and `research_investigate`; `low` for `verifier` and `research_reflect`). `research_scope` is the scope stage of Deep research and `research_reflect` its reflection between sub-questions (`docs/specs/DATA_AGENT_RESEARCH.md`); Standard mode calls neither, and both are structured-output phases (thinking off on Anthropic). `research_investigate` is its investigation loop, called only with `dataAgent.research.investigation.mode` `tools` (#859); it uses tools and may think. See `docs/specs/LLM-PROVIDERS.md`, "Per-phase model and effort". In the web app the three research phases are listed in **Agent configuration** > "Advanced: per phase", marked "Deep research only" (#447).
 - Unknown phase names are dropped. Settings saved before DA2.9 (no `phases`) keep working unchanged.
 - **PATCH replaces `phases` as a whole** for the provider it is sent for (the provider object is merged one level deep). Sending `"phases": {}` resets every phase to the defaults; leaving `phases` out keeps the stored value.

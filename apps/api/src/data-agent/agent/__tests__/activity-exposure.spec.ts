@@ -11,14 +11,14 @@ const ACTIVITY = [
 ];
 
 describe('activity exposure (DA5.1)', () => {
-  it('a shared message carries no metadata.activity and its traces no reasoning summary', () => {
+  it('a shared message carries no metadata.activity or answerModel, and its traces no reasoning summary', () => {
     const service = Object.create(DataAgentService.prototype) as any;
     const message = {
       role: 'assistant',
       content: 'Texas leads.',
       status: 'complete',
       createdAt: new Date(0),
-      metadata: { plan: { steps: [] }, activity: ACTIVITY },
+      metadata: { plan: { steps: [] }, activity: ACTIVITY, answerModel: { id: 'm1', name: 'Fast', provider: 'Main account' } },
       llmTraces: [{ phase: 'router', callIndex: 0, reasoningSummary: 'PRIVATE_SUMMARY', model: 'm' }],
     };
     const shared = service.sanitizeMessageForShare(message);

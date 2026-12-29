@@ -1,5 +1,7 @@
 /**
- * The Agent configuration a Data Agent answer runs with (#1093).
+ * The Agent configuration of an answer that runs on no registered model
+ * (#1093): the environment variables answer. A registered model has its own
+ * settings (`answer-model.ts`, #1388).
  *
  * `agentConfigs.dataAgent` is keyed by provider type. A chat that names no
  * provider runs on the default provider, so its configuration is the entry of
@@ -13,7 +15,7 @@ import type { LlmModelConfig } from '../../llm/llm.service';
 import { isProviderId, type ProviderRef } from '../../llm/provider-ref';
 import { TYPE_ALIASES } from '../../llm/types/provider-config.types';
 
-/** Who can name the type of a provider (`DataAgentAgentService`). */
+/** Who can name the type of a provider (`LlmService`). */
 export interface DefaultProviderSource {
   getDefaultProviderType(): Promise<string>;
   /** The type of the provider with this id; throws when it is disabled or missing. */

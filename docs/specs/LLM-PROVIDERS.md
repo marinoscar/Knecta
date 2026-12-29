@@ -77,6 +77,7 @@ The LLM Providers feature replaces the env-var-only approach to LLM configuratio
 │                                                                 │
 │  Model Resolution Order (for runtimeConfig.model)              │
 │                                                                 │
+│    0. a registered model: its own name; 1 is not read (#1388)   │
 │    1. agentConfig.model  (from system settings agentConfigs)    │
 │    2. provider.defaultModel  (config.model stored in DB)        │
 │    3. DEFAULT_MODELS[type]  (hardcoded per provider type)       │
@@ -595,8 +596,43 @@ interface LlmModelConfig {
   reasoningLevel?: string; // provider-specific reasoning control
   effortIsDefault?: boolean; // set by the phase resolver: the effort came from code defaults
   phases?: AgentPhasesConfig; // Data Agent per-phase overrides (read by the phase methods only)
+  deployment?: string;    // Azure OpenAI only: the deployment of a registered model, also per phase
+  lookupModel?: string;   // Azure OpenAI only: the name its capabilities are looked up by
 }
 ```
+
+### What a Data Agent answer runs on (#1388)
+
+An answer runs on one `AnswerModel` (`apps/api/src/llm/llm.service.ts`): the question's route makes it, and Standard, Deep research, an ontology without a semantic model and the benchmark's control arm pass it on as one value. `apps/api/src/data-agent/agent/answer-model.ts` is the only place that makes one.
+
+| Field | Registered model | Environment provider, or a benchmark arm |
+|---|---|---|
+| `id` | the id in `llm_models` | null |
+| `name` | the model's display name | the model name |
+| `provider` | the type and the name of its provider | the type, and the name of the saved provider or of the type |
+| `ref` | the provider's id | the type, or nothing for the default provider |
+| `config` | the model, its settings per step, and effort and temperature of `agentConfigs.dataAgent[type]` where a step has none | `agentConfigs.dataAgent[type]` as a whole; for an arm, its own model over the benchmark's settings snapshot |
+
+**Which model.** In this order:
+
+1. The chat (or the person's default provider, for MCP `ask_question`) names a provider: that provider's default model, else its first enabled one.
+2. No provider is named: the default model.
+3. No such model, as in a deployment with no provider in the database: the environment provider, or the one named, as described under "Agent Configuration".
+
+`LlmService.resolveModel(modelId)` returns `{ modelId, providerId, providerType, providerName, model, name, steps }`, or null when the model or its provider is off or gone. It is kept for 60 seconds and dropped when a provider or model changes.
+
+**Name, effort and temperature of a step of a registered model.**
+
+| Value | Order |
+|---|---|
+| Model name | the step's own model, else the registered model. `agentConfigs.dataAgent[type].model` and the `model` of its phases are not read |
+| Effort, temperature | the step's, else the phase of `agentConfigs.dataAgent[type]`, else its provider-level value, else the code default |
+
+**Azure OpenAI.** The name of a registered model is a deployment, and one provider can have several. The address changes only by that deployment (`deployment`, for the whole answer or for one step), in every client: chat, structured, streaming, Responses and tool calling. A plain `model` never changes the address; it names a model to look up. A deployment is looked up by its `lookupModel`, else by the `model` of the provider when it is the provider's own deployment, else by its own name.
+
+**Benchmark arms** name a provider and a model and never read a registered model, so its settings per step do not reach a trial.
+
+Traces, usage rows and `modelsByPhase` hold the provider's type and the model name, not the display names.
 
 ### Credential and host of each client (#879)
 
@@ -671,7 +707,7 @@ Rules:
 
 - **LangChain class**: `ChatOpenAI` with custom `configuration`
 - **Authentication**: the provider's `apiKey`, sent as the `api-key` header (`defaultHeaders`) and as `Authorization: Bearer`
-- **Endpoint format**: `${endpoint}/openai/deployments/${deployment}`; tool-calling calls on an API version with the Responses API use `${endpoint}/openai/responses` with the deployment as `model` (below)
+- **Endpoint format**: `${endpoint}/openai/deployments/${deployment}`, with the provider's deployment or that of a registered model (above); tool-calling calls on an API version with the Responses API use `${endpoint}/openai/responses` with the deployment as `model` (below)
 - **API version**: Query param `api-version`, default `2024-02-01`
 - **Reasoning**: Same as OpenAI. Capabilities are looked up by the provider's `model` field, else the deployment name; set `model` when the deployment name does not name the model, or the unknown-model rule applies (no effort unless set explicitly, no temperature).
 - **Default model**: Uses deployment name (no separate default)
@@ -886,13 +922,13 @@ const model = await llmService.getChatModel(provider, {
 });
 ```
 
-For the Data Agent, `provider` in this lookup is the one the run uses: when the chat (or MCP `ask_question`) names none, it is the default provider's type (`resolveDataAgentProviderConfig` in `apps/api/src/data-agent/agent/provider-config.ts`, #1093).
+The Data Agent reads its entry this way only when no registered model answers; with one, see "What a Data Agent answer runs on". `provider` in this lookup is then the one the run uses: when the chat (or MCP `ask_question`) names none, it is the default provider's type (`resolveDataAgentProviderConfig` in `apps/api/src/data-agent/agent/provider-config.ts`, #1093).
 
 ### Per-phase model and effort (Data Agent)
 
 `LlmService.getPhaseModels(provider, config)` returns one model per phase plus a `default` (provider-level) model, and what each sends (`info`: model, effort, temperature) for traces. `getChatModelForPhase(provider, config, phase)` returns a single phase model. Phases that resolve to the same settings share one instance.
 
-Resolution per phase: the phase's own entry, then the provider-level `model` / `temperature` / `reasoningLevel`, then the code defaults in `PHASE_EFFORT_DEFAULTS` (`apps/api/src/llm/phase-defaults.ts`):
+Resolution per phase, without a registered model: the phase's own entry, then the provider-level `model` / `temperature` / `reasoningLevel`, then the code defaults in `PHASE_EFFORT_DEFAULTS` (`apps/api/src/llm/phase-defaults.ts`):
 
 | Phase | Default effort when the phase has no `reasoningLevel` |
 |---|---|
@@ -1042,11 +1078,11 @@ interface UpdateLlmProviderRequest {
 
 ## Caching
 
-`LlmProviderService` maintains in-memory caches with a 60-second TTL:
+`LlmProviderService` maintains in-memory caches with a 60-second TTL. Besides those below, `modelCache` holds the registered models read by their id (`getModel`); the default model and the model of a provider are read each time.
 
 ### providerCache and idByType
 
-- **providerCache**: `Map<providerId, { provider: { id, type, config }, expiry }>`, the decrypted config of an enabled provider
+- **providerCache**: `Map<providerId, { provider: { id, type, name, config }, expiry }>`, the decrypted config of an enabled provider
 - **idByType**: `Map<type, { id, expiry }>`, which provider a type stands for
 - **Populated by**: `resolveProvider(ref)` on a cache miss
 - **Used by**: `LlmService.getChatModel()` on every agent invocation

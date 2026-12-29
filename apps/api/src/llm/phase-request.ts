@@ -5,7 +5,7 @@
  * one copy of them.
  */
 import type { DataAgentModelPhase, ModelStepConfig } from '../common/types/agent-phases';
-import type { LlmModelConfig, PhaseModelInfo } from './llm.service';
+import type { LlmModelConfig, PhaseModelConfig, PhaseModelInfo } from './llm.service';
 import { getOpenAiCapability, lowestEffort, resolveOpenAiRequest } from './model-capabilities';
 import {
   DEFAULT_PROVIDER_EFFORT,
@@ -58,9 +58,23 @@ export function registeredModelName(type: ProviderType, config: Record<string, u
   return type === 'azure_openai' ? text(config.deployment) : configuredModelName(type, config);
 }
 
+/**
+ * The name an Azure OpenAI deployment is looked up and recorded by: the
+ * `model` of the provider's config describes the deployment of that config
+ * only. Any other deployment goes by its own name.
+ */
+export function deploymentLookupName(config: Record<string, unknown>, deployment: string): string {
+  return deployment === text(config.deployment) ? text(config.model) || deployment : deployment;
+}
+
 /** The model an agent configuration names for a phase, if any. */
 export function phaseModelOverride(config: LlmModelConfig | undefined, phase: string): string | undefined {
   return (phase === 'default' ? undefined : config?.phases?.[phase]?.model) || config?.model;
+}
+
+/** The Azure OpenAI deployment a registered model's configuration names for a phase, if any. */
+export function phaseDeployment(config: LlmModelConfig | undefined, phase: string): string | undefined {
+  return (phase === 'default' ? undefined : config?.phases?.[phase]?.deployment) || config?.deployment;
 }
 
 /** Settings per step of a model (`llm_models.steps`). */
@@ -95,10 +109,33 @@ export function registeredModelConfig(steps: ModelSteps | null | undefined, type
 }
 
 /**
+ * The whole configuration of an answer on a registered model (#1388): its name
+ * and `registeredModelConfig`. The provider-level `model` of the Agent
+ * configuration takes no part. An Azure OpenAI name is a deployment and goes
+ * into `deployment`, the only field that changes the address.
+ */
+export function registeredAnswerConfig(
+  type: string,
+  model: string,
+  steps: ModelSteps | null | undefined,
+  typeConfig: LlmModelConfig | undefined,
+): LlmModelConfig {
+  const config = registeredModelConfig(steps, typeConfig);
+  if (type !== 'azure_openai') return { ...config, model };
+  const phases: Record<string, PhaseModelConfig> = {};
+  for (const [phase, entry] of Object.entries(config.phases ?? {})) {
+    const { model: deployment, ...rest } = entry ?? {};
+    phases[phase] = { ...rest, ...(deployment ? { deployment } : {}) };
+  }
+  return { ...config, deployment: model, phases };
+}
+
+/**
  * Resolves one phase: its own entry, then the provider-level values, then the
  * code defaults. `defaultModelName` is the model used when the configuration
  * names none. `info.model` is the name for lookups and records: for a step of
- * an Azure OpenAI model with a `lookupModel`, that one.
+ * an Azure OpenAI model with a `lookupModel`, that one. `deployment` passes
+ * through: `defaultModelName` is then the name that deployment is looked up by.
  */
 export function resolvePhaseRequest(
   providerType: string,
@@ -111,6 +148,7 @@ export function resolvePhaseRequest(
   const entry = phase === 'default' ? undefined : config?.phases?.[phase];
   const model = phaseModelOverride(config, phase);
   const lookupModel = providerType === 'azure_openai' ? entry?.lookupModel : undefined;
+  const deployment = providerType === 'azure_openai' ? phaseDeployment(config, phase) : undefined;
   const modelName = lookupModel || model || defaultModelName;
   const configured = entry?.temperature ?? config?.temperature;
   const temperature =
@@ -158,6 +196,7 @@ export function resolvePhaseRequest(
 
   const resolved: LlmModelConfig = {
     ...(model ? { model } : {}),
+    ...(deployment ? { deployment } : {}),
     ...(lookupModel ? { lookupModel } : {}),
     ...(temperature !== undefined ? { temperature } : {}),
     ...(reasoningLevel ? { reasoningLevel } : {}),

@@ -41,7 +41,7 @@ import { DataAgentAgentService } from '../../data-agent/agent/agent.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import type { ExecutedQuery } from '../../data-agent/agent/executed-queries/types';
-import type { LlmModelConfig } from '../../llm/llm.service';
+import type { AnswerModel } from '../../llm/llm.service';
 import { costOfAnswer, priceOverridesSchema, type PriceOverride } from '../../llm/pricing';
 import { resolveDataAgentSettings } from '../../common/schemas/settings.schema';
 import type { BenchmarkArm } from '../benchmarks.schemas';
@@ -224,12 +224,12 @@ export class TrialExecutor {
     // ── Setup: suite, system user, chat, message pair ──
     let suite: TrialSuiteTarget;
     let userId: string;
-    let providerConfig: LlmModelConfig;
+    let model: AnswerModel;
     let prices: PriceOverride[];
     try {
       suite = ctx.suite ?? (await this.loadSuite(benchmark.suiteKey));
       userId = await ensureBenchmarkSystemUser(this.prisma);
-      ({ providerConfig, prices } = await this.armConfig(benchmark.settingsSnapshot, arm));
+      ({ model, prices } = await this.armConfig(benchmark.settingsSnapshot, arm));
       chatId = await this.chatFor(trial, ctx, suite, userId);
       const { assistantMessage } = await this.dataAgentService.createMessagePair(chatId, asked, userId, {
         allowDisabled: true,
@@ -274,20 +274,19 @@ export class TrialExecutor {
           question: asked,
           connectionId: suite.connectionId,
           databaseName: suite.databaseName,
-          provider: arm.provider,
-          providerConfig,
+          model,
           maxOutputTokens: await this.controlMaxOutputTokens(),
           onEvent,
         })
       : ctx.ownOntology || deepResearch
-        ? this.agentService.executeAgent(chatId, messageId, asked, userId, onEvent, arm.provider, providerConfig, false, {
+        ? this.agentService.executeAgent(chatId, messageId, asked, userId, onEvent, model, false, {
             ...(ctx.ownOntology ? { excludeVerifiedQueryIds: ctx.ownOntology.heldOutVerifiedQueryIds } : {}),
             // DA4.15: the arm's Data Agent mode
             ...(deepResearch ? { mode: 'deep_research' as const } : {}),
             // #1160: a benchmark counts today in UTC, so results compare
             todayZone: 'UTC',
           })
-        : this.agentService.executeAgent(chatId, messageId, asked, userId, onEvent, arm.provider, providerConfig, false, { todayZone: 'UTC' });
+        : this.agentService.executeAgent(chatId, messageId, asked, userId, onEvent, model, false, { todayZone: 'UTC' });
     const agentRun = run
       .catch((err) => {
         if (collecting) events.push({ at: Date.now(), event: { type: 'message_error', message: messageOf(err) } });
@@ -489,16 +488,19 @@ export class TrialExecutor {
     };
   }
 
-  /** The arm's provider configuration and the price overrides. */
+  /**
+   * What the arm answers with, and the price overrides. The arm names provider
+   * and model itself: a registered model and its settings per step take no part.
+   */
   private async armConfig(
     snapshot: unknown,
     arm: BenchmarkArm,
-  ): Promise<{ providerConfig: LlmModelConfig; prices: PriceOverride[] }> {
+  ): Promise<{ model: AnswerModel; prices: PriceOverride[] }> {
     const fromSnapshot = snapshotHasAgentConfigs(snapshot);
     const live = fromSnapshot && snapshotPrices(snapshot) ? null : await this.systemSettingsService.getSettings();
     const base = providerConfigFromSettings(fromSnapshot ? snapshot : live, arm.provider);
     const prices = snapshotPrices(snapshot) ?? parsePrices(live?.benchmarks?.prices);
-    return { providerConfig: buildArmProviderConfig(base, arm), prices };
+    return { model: await this.agentService.namedAnswerModel(arm.provider, buildArmProviderConfig(base, arm)), prices };
   }
 
   /** The live output-token limit (DA6.1), as an agent run reads it. */

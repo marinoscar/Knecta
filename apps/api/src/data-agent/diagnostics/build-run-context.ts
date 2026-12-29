@@ -12,13 +12,13 @@ export interface RunContextInput {
   commit?: string | null;
   /** The run's mode; absent means `standard`. */
   mode?: string | null;
-  /** The provider in use; absent when the run ended before one was resolved. */
+  /** The type of the provider in use. */
   provider?: string | null;
   /** Model, effort and temperature per phase key (`LlmService.getPhaseModels().info`). */
   phaseInfo?: Record<string, unknown> | null;
   /** The effective `dataAgent` settings block. */
   dataAgentSettings?: unknown;
-  /** The `agentConfigs.dataAgent` entry of the provider in use. */
+  /** The configuration the run used: that of its model, or the `agentConfigs.dataAgent` entry of the provider. */
   agentConfig?: unknown;
   /** Versions the answer was grounded on (DIAG2.1); every value is null when absent. */
   versions?: Partial<AnswerVersions> | null;

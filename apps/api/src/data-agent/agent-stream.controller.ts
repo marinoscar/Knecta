@@ -22,9 +22,7 @@ import { NoUserMessageError } from './answer-end';
 import { DataAgentService } from './data-agent.service';
 import { LiveAnswersService } from './live-answers.service';
 import { DataAgentAgentService } from './agent/agent.service';
-import { resolveDataAgentProviderConfig } from './agent/provider-config';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
-import { LlmModelConfig } from '../llm/llm.service';
 import { ApiTag } from '../openapi/api-tags';
 import { ApiData } from '../openapi/response-schema';
 import { AnswerNowResultSchema, StopAnswerResultSchema } from './data-agent.responses';
@@ -117,18 +115,10 @@ export class AgentStreamController {
       const userMessage = await this.dataAgentService.getLastUserMessage(chatId);
       if (!userMessage) throw new NoUserMessageError();
 
-      // Resolve the provider: chat-level > system default
-      const chatProvider = chat.llmProvider || null;
-
-      // Always fetch system settings — needed for provider config and web search flag
+      // Always fetch system settings — needed for the model's settings and the web search flag
       const systemSettings = await this.systemSettingsService.getSettings();
-      // The Agent configuration of the provider the run will use (#1093): the chat's own,
-      // else the default provider's. Which provider runs is not changed here.
-      const providerConfig: LlmModelConfig | undefined = await resolveDataAgentProviderConfig(
-        systemSettings.agentConfigs?.dataAgent,
-        chatProvider,
-        this.agentService,
-      );
+      // A model of the chat's own provider, else the default model (#1388)
+      const model = await this.agentService.resolveAnswerModel(chat.llmProvider, systemSettings.agentConfigs?.dataAgent);
 
       // Resolve web search enablement: global flag must be ON, then chat can opt out
       const globalWebSearch = systemSettings.features?.['webSearchEnabled'] ?? false;
@@ -146,8 +136,7 @@ export class AgentStreamController {
           userMessage.content,
           userId,
           emit,
-          chatProvider || undefined,
-          providerConfig,
+          model,
           webSearchEnabled,
           { mode },
         );
@@ -158,8 +147,7 @@ export class AgentStreamController {
           userMessage.content,
           userId,
           emit,
-          chatProvider || undefined,
-          providerConfig,
+          model,
           webSearchEnabled,
         );
       }

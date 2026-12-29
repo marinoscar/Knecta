@@ -23,6 +23,7 @@ import { DataAgentGraphDeps } from '../src/data-agent/agent/graph';
 import { DataAgentState } from '../src/data-agent/agent/state';
 import { createExecutorNode } from '../src/data-agent/agent/nodes/executor.node';
 import { DataAgentAgentService } from '../src/data-agent/agent/agent.service';
+import { testAnswerModel } from './helpers/answer-model';
 
 describe('Data Agent Connection Chain — databaseName Threading (Integration)', () => {
   let context: TestContext;
@@ -534,6 +535,7 @@ describe('Data Agent Connection Chain — databaseName Threading (Integration)',
           'How many records?',
           userId,
           jest.fn(),
+          testAnswerModel(),
         );
       } catch {
         // Expected — embedding service not available in test environment
@@ -574,6 +576,7 @@ describe('Data Agent Connection Chain — databaseName Threading (Integration)',
           'test question',
           randomUUID(),
           jest.fn(),
+          testAnswerModel(),
         ),
       ).rejects.toThrow('Chat not found');
     });
@@ -605,6 +608,7 @@ describe('Data Agent Connection Chain — databaseName Threading (Integration)',
           'test question',
           randomUUID(),
           jest.fn(),
+          testAnswerModel(),
         ),
       ).rejects.toThrow('Ontology is not ready');
     });

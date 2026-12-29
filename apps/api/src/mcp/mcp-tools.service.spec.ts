@@ -12,6 +12,7 @@ import {
 import { makeMcpAuth } from '../../test/helpers/mcp-test-utils';
 import { makeBusinessLayer } from '../../test/fixtures/business-layer.fixture';
 import { readerOverLayer } from '../../test/helpers/business-concept-reads.fake';
+import { testAnswerModel, testRegisteredModel } from '../../test/helpers/answer-model';
 
 type Handler = { config: any; cb: (args: any, extra?: any) => Promise<any> };
 
@@ -84,7 +85,7 @@ describe('McpToolsService', () => {
       createMessagePair: jest.fn().mockResolvedValue({ assistantMessage: { id: 'msg-1' } }),
       claimMessage: jest.fn().mockResolvedValue(true),
     };
-    agent = { executeAgent: jest.fn() };
+    agent = { executeAgent: jest.fn(), resolveAnswerModel: jest.fn().mockResolvedValue(testAnswerModel()) };
     userSettings = { getSettings: jest.fn().mockResolvedValue({ defaultProvider: 'openai' }) };
     systemSettings = { getSettings: jest.fn().mockResolvedValue({ agentConfigs: {} }) };
     mcpSettings = {
@@ -453,7 +454,7 @@ describe('McpToolsService', () => {
         await register(auth).ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Last month?', ...(mode ? { mode } : {}) }, {});
         const args = agent.executeAgent.mock.calls[0];
         expect(args[3]).toBe('user-of-the-token');
-        expect(args[8]?.todayZone).toBeUndefined();
+        expect(args[7]?.todayZone).toBeUndefined();
       },
     );
 
@@ -658,43 +659,23 @@ describe('McpToolsService', () => {
       });
     });
 
-    describe('the Agent configuration of the run (#1093)', () => {
-      const openai = { model: 'gpt-configured', phases: { sql: { model: 'gpt-sql' } } };
-      const anthropic = { model: 'claude-configured' };
-
-      const ask = async (defaultProvider: string | undefined, dataAgentConfigs: unknown, mode?: 'deep_research') => {
+    describe('the model of the run (#1388)', () => {
+      it.each([
+        [undefined, undefined],
+        [undefined, 'deep_research' as const],
+        ['anthropic', undefined],
+      ])('is resolved from the default provider of the person (%p, mode %p) and the Agent configuration', async (defaultProvider, mode) => {
+        const dataAgentConfigs = { openai: { reasoningLevel: 'high' } };
+        const model = testRegisteredModel();
         userSettings.getSettings.mockResolvedValue({ defaultProvider });
         systemSettings.getSettings.mockResolvedValue({ agentConfigs: { dataAgent: dataAgentConfigs } });
-        agent.getDefaultProviderType = jest.fn().mockResolvedValue('openai');
+        agent.resolveAnswerModel.mockResolvedValue(model);
         agent.executeAgent.mockImplementation(async (_c: any, _m: any, _q: any, _u: any, onEvent: any) => {
           onEvent({ type: 'message_complete', status: 'complete', content: 'Ten.', metadata: {} });
         });
         await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Ten?', ...(mode ? { mode } : {}) }, {});
-        expect(agent.executeAgent).toHaveBeenCalledTimes(1);
-        const args = agent.executeAgent.mock.calls[0];
-        return { provider: args[5], providerConfig: args[6] };
-      };
-
-      it.each([undefined, 'deep_research' as const])(
-        'a person with no default provider gets the entry of the system default (mode %p)',
-        async (mode) => {
-          const { provider, providerConfig } = await ask(undefined, { openai, anthropic }, mode);
-          expect(providerConfig).toEqual(openai);
-          expect(provider).toBeUndefined();
-        },
-      );
-
-      it('a person with a default provider gets its entry', async () => {
-        const { provider, providerConfig } = await ask('anthropic', { openai, anthropic });
-        expect(providerConfig).toEqual(anthropic);
-        expect(provider).toBe('anthropic');
-        expect(agent.getDefaultProviderType).not.toHaveBeenCalled();
-      });
-
-      it('with no Agent configuration the run has none, as before', async () => {
-        const { providerConfig } = await ask(undefined, undefined);
-        expect(providerConfig).toBeUndefined();
-        expect(agent.getDefaultProviderType).not.toHaveBeenCalled();
+        expect(agent.resolveAnswerModel.mock.calls).toEqual([[defaultProvider, dataAgentConfigs]]);
+        expect(agent.executeAgent.mock.calls.map((args: unknown[]) => args[5])).toEqual([model]);
       });
     });
 
@@ -748,8 +729,8 @@ describe('McpToolsService', () => {
 
         expect(dataAgent.createMessagePair).toHaveBeenCalledWith('chat-1', 'Why does EU lead?', 'user-1', { mode: 'deep_research' });
         const call = agent.executeAgent.mock.calls[0];
-        expect(call[7]).toBe(false);
-        expect(call[8]).toEqual({ mode: 'deep_research' });
+        expect(call[6]).toBe(false);
+        expect(call[7]).toEqual({ mode: 'deep_research' });
         expect(result.isError).toBeUndefined();
         expect(result.structuredContent).toEqual(
           expect.objectContaining({
@@ -785,7 +766,7 @@ describe('McpToolsService', () => {
         });
         const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Ten?' }, {});
         expect(dataAgent.createMessagePair).toHaveBeenCalledWith('chat-1', 'Ten?', 'user-1');
-        expect(agent.executeAgent.mock.calls[0]).toHaveLength(7);
+        expect(agent.executeAgent.mock.calls[0]).toHaveLength(6);
         expect(result.structuredContent).not.toHaveProperty('report');
         expect(result.structuredContent).not.toHaveProperty('mode');
       });
@@ -802,7 +783,7 @@ describe('McpToolsService', () => {
         expect(result.isError).toBeUndefined();
         expect(result.structuredContent).toEqual(expect.objectContaining({ status: 'complete', mode: 'deep_research' }));
         expect(dataAgent.createMessagePair).toHaveBeenCalledWith('chat-1', 'Why?', 'user-1', { mode: 'deep_research' });
-        expect(agent.executeAgent.mock.calls[0][8]).toEqual({ mode: 'deep_research' });
+        expect(agent.executeAgent.mock.calls[0][7]).toEqual({ mode: 'deep_research' });
       });
 
       it('describes deep_research as slower and more expensive, with no administrator switch (#540)', () => {
