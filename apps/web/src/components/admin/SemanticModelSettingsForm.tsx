@@ -4,7 +4,8 @@
 // `semanticModel.domains`, `semanticModel.crossSource`
 // (SMC.10, #645), `semanticModel.traces` (#741), `semanticModel.llm` (the
 // time limit, #828, and the output token limit, #845) and
-// `semanticModel.context` (what a context file may be, #1337) in the system settings.
+// `semanticModel.context` (what a context file may be, #1337, and how much of a
+// context one call reads, #1339) in the system settings.
 // Ranges and defaults follow `semanticModelDomainsSettingsSchema`,
 // `semanticModelCrossSourceSettingsSchema`, `semanticModelTracesSettingsSchema`,
 // `semanticModelLlmSettingsSchema` and the context settings schema in
@@ -29,6 +30,14 @@ export const CONTEXT_FILES_DEFAULTS: SemanticModelContextFilesSettings = { maxPd
 export const MAX_PDF_MB_RANGE = { min: 1, max: 50 } as const;
 export const MAX_PAGES_RANGE = { min: 10, max: 5000 } as const;
 
+/** `semanticModel.context.wholeShare` and `callShare` (#1339), shown as whole percentages. */
+export const CONTEXT_SHARES_DEFAULTS = { wholeShare: 0.25, callShare: 0.4 } as const;
+export const WHOLE_SHARE_RANGE = { min: 5, max: 90 } as const;
+export const CALL_SHARE_RANGE = { min: 10, max: 90 } as const;
+/** 0.29 is 29, not 28.999999999999996. */
+const percentOf = (share: number) => Number((share * 100).toFixed(2));
+const shareOf = (percent: string) => Number((Number(percent) / 100).toFixed(4));
+
 /** The error for a number's text, or null when it is a whole number in the range. */
 function wholeNumberError(text: string, { min, max }: { min: number; max: number }): string | null {
   const n = Number(text);
@@ -43,7 +52,7 @@ export const sampleKeysError = (text: string) => wholeNumberError(text, SAMPLE_K
 /** The error for the "Most pairs checked per run" text, or null when it is in range. */
 export const maxCandidatesError = (text: string) => wholeNumberError(text, MAX_CANDIDATES_RANGE);
 
-/** What a save sends: only the blocks that changed, and of `crossSource`, `llm` and `context.files` only the keys that changed. */
+/** What a save sends: only the blocks that changed, and of `crossSource`, `llm` and `context` only the keys that changed. */
 export interface SemanticModelSettingsChanges {
   domains?: SemanticModelDomainsSettings;
   crossSource?: Partial<SemanticModelCrossSourceSettings>;
@@ -51,7 +60,7 @@ export interface SemanticModelSettingsChanges {
   llm?: Partial<SemanticModelLlmSettings>;
   profiling?: { randomSample: boolean };
   evidence?: { enabled?: boolean; views?: { enabled: boolean } };
-  context?: { files: Partial<SemanticModelContextFilesSettings> };
+  context?: { files?: Partial<SemanticModelContextFilesSettings>; wholeShare?: number; callShare?: number };
 }
 
 export interface SemanticModelSettingsFormProps {
@@ -69,6 +78,9 @@ export interface SemanticModelSettingsFormProps {
   llm?: Partial<SemanticModelLlmSettings>;
   /** `semanticModel.context.files`; undefined on an API that does not return it (the defaults show). */
   contextFiles?: Partial<SemanticModelContextFilesSettings>;
+  /** `semanticModel.context.wholeShare` and `callShare`; undefined on an API that does not return them (the defaults show). */
+  wholeShare?: number;
+  callShare?: number;
   onSave: (changes: SemanticModelSettingsChanges) => Promise<void>;
   /** Without `system_settings:write`, or while a save is in flight. */
   disabled?: boolean;
@@ -77,7 +89,7 @@ export interface SemanticModelSettingsFormProps {
   onSaveQueryDatasets?: (queryDatasets: SemanticModelQueryDatasetsSettings) => Promise<void>;
 }
 
-export function SemanticModelSettingsForm({ profiling, evidence, domains, crossSource, traces, llm, contextFiles, onSave, disabled, queryDatasets, onSaveQueryDatasets }: SemanticModelSettingsFormProps) {
+export function SemanticModelSettingsForm({ profiling, evidence, domains, crossSource, traces, llm, contextFiles, wholeShare, callShare, onSave, disabled, queryDatasets, onSaveQueryDatasets }: SemanticModelSettingsFormProps) {
   const currentRandom = profiling?.randomSample ?? true;
   const [randomSample, setRandomSample] = useState(currentRandom);
   const currentEvidence = evidence?.enabled ?? true;
@@ -99,6 +111,10 @@ export function SemanticModelSettingsForm({ profiling, evidence, domains, crossS
   const currentFiles = { ...CONTEXT_FILES_DEFAULTS, ...contextFiles };
   const [maxPdfMb, setMaxPdfMb] = useState(String(currentFiles.maxPdfMb));
   const [maxPages, setMaxPages] = useState(String(currentFiles.maxPages));
+  const currentWhole = percentOf(wholeShare ?? CONTEXT_SHARES_DEFAULTS.wholeShare);
+  const [whole, setWhole] = useState(String(currentWhole));
+  const currentCall = percentOf(callShare ?? CONTEXT_SHARES_DEFAULTS.callShare);
+  const [call, setCall] = useState(String(currentCall));
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -115,8 +131,10 @@ export function SemanticModelSettingsForm({ profiling, evidence, domains, crossS
     setMaxTokens(String(currentLlm.maxOutputTokens));
     setMaxPdfMb(String(currentFiles.maxPdfMb));
     setMaxPages(String(currentFiles.maxPages));
+    setWhole(String(currentWhole));
+    setCall(String(currentCall));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profiling, evidence, domains, crossSource, traces, llm, contextFiles]);
+  }, [profiling, evidence, domains, crossSource, traces, llm, contextFiles, wholeShare, callShare]);
 
   const maxError = maxDomainsError(max);
   const sampleError = sampleKeysError(sampleKeys);
@@ -126,7 +144,12 @@ export function SemanticModelSettingsForm({ profiling, evidence, domains, crossS
   const maxTokensError = maxOutputTokensError(maxTokens);
   const pdfMbError = wholeNumberError(maxPdfMb, MAX_PDF_MB_RANGE);
   const pagesError = wholeNumberError(maxPages, MAX_PAGES_RANGE);
-  const invalid = [maxError, sampleError, candidatesError, traceDaysError, timeoutError, maxTokensError, pdfMbError, pagesError].some((e) => e !== null);
+  const wholeChanged = Number(whole) !== currentWhole;
+  const callChanged = Number(call) !== currentCall;
+  // A stored share need not be a whole percentage: only a new one must be
+  const wholeError = wholeChanged || whole.trim() === '' ? wholeNumberError(whole, WHOLE_SHARE_RANGE) : null;
+  const callError = (callChanged || call.trim() === '' ? wholeNumberError(call, CALL_SHARE_RANGE) : null) ?? (wholeError === null && Number(call) <= Number(whole) ? 'Not less than the share above' : null);
+  const invalid = [maxError, sampleError, candidatesError, traceDaysError, timeoutError, maxTokensError, pdfMbError, pagesError, wholeError, callError].some((e) => e !== null);
 
   const domainsChanged = enabled !== current.enabled || Number(max) !== current.max;
   const crossChanges: Partial<SemanticModelCrossSourceSettings> = {
@@ -152,7 +175,12 @@ export function SemanticModelSettingsForm({ profiling, evidence, domains, crossS
     ...(Number(maxPdfMb) !== currentFiles.maxPdfMb && { maxPdfMb: Number(maxPdfMb) }),
     ...(Number(maxPages) !== currentFiles.maxPages && { maxPages: Number(maxPages) }),
   };
-  const filesChanged = Object.keys(filesChanges).length > 0;
+  const contextChanges: NonNullable<SemanticModelSettingsChanges['context']> = {
+    ...(Object.keys(filesChanges).length > 0 && { files: filesChanges }),
+    ...(wholeChanged && { wholeShare: shareOf(whole) }),
+    ...(callChanged && { callShare: shareOf(call) }),
+  };
+  const contextChanged = Object.keys(contextChanges).length > 0;
 
   const switchCross = (on: boolean) => {
     setCrossEnabled(on);
@@ -170,7 +198,7 @@ export function SemanticModelSettingsForm({ profiling, evidence, domains, crossS
         ...(crossChanged && { crossSource: crossChanges }),
         ...(tracesChanged && { traces: { retentionDays: Number(traceDays) } }),
         ...(llmChanged && { llm: llmChanges }),
-        ...(filesChanged && { context: { files: filesChanges } }),
+        ...(contextChanged && { context: contextChanges }),
       });
     } finally {
       setSaving(false);
@@ -210,7 +238,7 @@ export function SemanticModelSettingsForm({ profiling, evidence, domains, crossS
           sx={{ minHeight: 44 }}
         />
         <FormHelperText id="semantic-model-evidence-help" sx={{ mt: 0, ml: 0 }}>
-          When a model is generated, Knecta reads the SQL files of its context and the views of the database. Off: the step is skipped. SQL files are still read by the AI model as context.
+          When a model is generated, Knecta reads the SQL files of its context and the views of the database. Off: the step is skipped. SQL files are still used as context.
         </FormHelperText>
         <FormControlLabel
           control={<Switch checked={viewsOn} onChange={(e) => setViewsOn(e.target.checked)} disabled={disabled || !evidenceOn} inputProps={{ 'aria-describedby': 'semantic-model-evidence-views-help' }} />}
@@ -220,6 +248,39 @@ export function SemanticModelSettingsForm({ profiling, evidence, domains, crossS
         <FormHelperText id="semantic-model-evidence-views-help" sx={{ mt: 0, ml: 0 }}>
           Reads the views in the schemas of the selected tables, at most 2,000 per run. Their SQL is not stored. Off: only SQL files are used.
         </FormHelperText>
+      </Box>
+
+      <Box component="section" aria-labelledby="semantic-model-context-size-heading" sx={{ mb: 4 }}>
+        <Typography variant="h6" component="h2" id="semantic-model-context-size-heading" gutterBottom>
+          Large contexts
+        </Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          Every step reads all of a small context. Of a large one, each step reads the notes, the general parts and the parts about its tables. Both limits are shares of what the AI model reads in one call.
+        </Typography>
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+          <TextField
+            label="Read all of a context up to (%)"
+            type="number"
+            value={whole}
+            onChange={(e) => setWhole(e.target.value)}
+            disabled={disabled}
+            error={wholeError !== null}
+            helperText={wholeError ?? 'A larger context is read in parts (5 to 90)'}
+            inputProps={{ ...WHOLE_SHARE_RANGE, step: 1 }}
+            sx={{ width: { xs: '100%', sm: 360 } }}
+          />
+          <TextField
+            label="Most context in one call (%)"
+            type="number"
+            value={call}
+            onChange={(e) => setCall(e.target.value)}
+            disabled={disabled}
+            error={callError !== null}
+            helperText={callError ?? 'Of a large context. Parts that do not fit are left out and counted in the run report (10 to 90)'}
+            inputProps={{ ...CALL_SHARE_RANGE, step: 1 }}
+            sx={{ width: { xs: '100%', sm: 360 } }}
+          />
+        </Box>
       </Box>
 
       <Box component="section" aria-labelledby="semantic-model-domains-heading">
@@ -383,7 +444,7 @@ export function SemanticModelSettingsForm({ profiling, evidence, domains, crossS
       </Box>
 
       <Box sx={{ mt: 3 }}>
-        <Button variant="contained" onClick={() => void handleSave()} disabled={disabled || !(profilingChanged || evidenceChanged || domainsChanged || crossChanged || tracesChanged || llmChanged || filesChanged) || invalid || saving} sx={{ minHeight: 44 }}>
+        <Button variant="contained" onClick={() => void handleSave()} disabled={disabled || !(profilingChanged || evidenceChanged || domainsChanged || crossChanged || tracesChanged || llmChanged || contextChanged) || invalid || saving} sx={{ minHeight: 44 }}>
           {saving ? 'Saving...' : 'Save Changes'}
         </Button>
       </Box>

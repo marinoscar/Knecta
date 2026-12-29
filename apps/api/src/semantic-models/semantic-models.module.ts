@@ -53,6 +53,10 @@ import { AuthoringTablesService } from './authoring-tables/authoring-tables.serv
 import { EvidenceController } from './evidence/evidence.controller';
 import { EvidenceStore } from './evidence/evidence-store';
 import { EvidenceSummaryService } from './evidence/evidence-summary.service';
+import { SchemaTablesService } from './context/schema-tables.service';
+import { CatalogCacheModule } from '../connections/catalog-cache/catalog-cache.module';
+import { ModelContextService } from './context/model-context.service';
+import { RunContextCheckService } from './context/run-context-check.service';
 import { SemanticModelSourcesService } from './sources/semantic-model-sources.service';
 import { DatasetQueryTestController } from './dataset-queries/dataset-query-test.controller';
 import { DatasetQueryTestService } from './dataset-queries/dataset-query-test.service';
@@ -78,7 +82,7 @@ import { SemanticModelExcelImportService } from './excel/semantic-model-excel-im
 import { SemanticModelExcelNewModelService } from './excel/semantic-model-excel-new-model.service';
 
 @Module({
-  imports: [PrismaModule, DiscoveryModule, LlmModule, SettingsModule, LargeBodyModule, ExcelJobsModule],
+  imports: [PrismaModule, DiscoveryModule, LlmModule, SettingsModule, LargeBodyModule, ExcelJobsModule, CatalogCacheModule],
   controllers: [
     // Before the routes of one model, whose id `drafts` is not
     ModelDraftsController,
@@ -144,6 +148,9 @@ import { SemanticModelExcelNewModelService } from './excel/semantic-model-excel-
     SemanticModelSourcesService,
     EvidenceStore,
     EvidenceSummaryService,
+    RunContextCheckService,
+    SchemaTablesService,
+    ModelContextService,
     DatasetQueryDraftService,
     SourceChoiceService,
     SemanticModelTraceRetentionService,

@@ -11,6 +11,7 @@
  */
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { extractJson, extractTokenUsage } from '../utils';
+import type { PromptContext } from '../../context/context-block';
 import { ContextCall, PhaseWindow, endsAllCalls, runWithContext } from '../../context/context-window';
 import type { OSIDataset } from '../osi/types';
 import type { TableProfile } from '../profile/table-profile';
@@ -31,8 +32,8 @@ export interface DescribeTableOptions {
   /** The name of the dataset, when it is not that of the table. */
   datasetName?: string;
   modelName: string;
-  /** The generation context (and run instructions), whole. */
-  instructions?: string;
+  /** The generation context (and run instructions) for this table. */
+  instructions?: PromptContext;
   columnsPerCall: number;
   /** The model of the phase and its context window. */
   window?: PhaseWindow;

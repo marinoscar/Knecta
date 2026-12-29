@@ -1,10 +1,12 @@
-/** What a finished run learned from views and SQL files (#1347): how much of each was read, why the rest was not, and what was found. */
+/** What a finished run read: its context (#1339), then views and SQL files (#1347) with how much of each was read and what was found. And what it could not use of the context. */
 import { useEffect, useState } from 'react';
 import { Box, Typography } from '@mui/material';
 import { getEvidenceSummary, type EvidenceSourceReport, type RunEvidenceReport } from '../../../services/semanticModelEvidence';
+import type { RunContextReport } from '../../../services/semanticModelRuns';
+import { getGenerationContext } from '../../../services/semanticModelSuggestions';
 import type { SemanticModelSource } from '../../../types';
 import { keyLabel } from '../modelSources';
-import { CLAIM_LABELS, evidenceCount, evidenceNotes } from './evidenceText';
+import { CLAIM_LABELS, contextNotUsed, contextRows, evidenceCount, evidenceNotes, namedParts, readingSentence } from './evidenceText';
 import { n, plural } from './runReport';
 
 /** Sources listed; the rest are counted. */
@@ -25,6 +27,59 @@ function useFileNames(modelId: string | null, wanted: boolean): Map<string, stri
     };
   }, [modelId, wanted]);
   return names;
+}
+
+/** The names of the files of the context, by part; asked for only when the report names one. */
+export function useContextFileNames(modelId: string | null, context: RunContextReport | null): Map<string, string> {
+  const [names, setNames] = useState<Map<string, string>>(new Map());
+  const wanted = context !== null;
+  useEffect(() => {
+    if (!modelId || !wanted) return;
+    let live = true;
+    getGenerationContext(modelId)
+      .then(({ parts }) => live && setNames(new Map((parts ?? []).flatMap((p) => (p.fileName || p.title ? [[p.id, p.fileName || p.title] as const] : [])))))
+      // They are then "A file"
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [modelId, wanted]);
+  return names;
+}
+
+/** `tables`: "11, on 3 connections". */
+export function ContextReadReport({ context, tables }: { context: RunContextReport; tables: string }) {
+  return (
+    <>
+      <Box component="dl" sx={{ m: 0, display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr)', rowGap: 1, columnGap: 2 }}>
+        {([['Tables', tables], ...contextRows(context)] as const).map(([k, v]) => (
+          <Box key={k} sx={{ display: 'contents' }}>
+            <Typography component="dt" variant="body2" color="text.secondary">
+              {k}
+            </Typography>
+            <Typography component="dd" variant="body2" sx={{ m: 0, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+              {v}
+            </Typography>
+          </Box>
+        ))}
+      </Box>
+      <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5 }}>
+        {readingSentence(context)}
+      </Typography>
+    </>
+  );
+}
+
+export function ContextNotUsed({ context, names }: { context: RunContextReport; names: ReadonlyMap<string, string> }) {
+  return (
+    <Box component="ul" sx={{ m: 0, p: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+      {contextNotUsed(context, names).map((note, i) => (
+        <Typography key={i} component="li" variant="body2" sx={{ color: note.warning ? 'warning.main' : 'text.secondary', overflowWrap: 'anywhere' }}>
+          {note.text}
+        </Typography>
+      ))}
+    </Box>
+  );
 }
 
 export function EvidenceReport({ evidence, modelId, sources }: { evidence: RunEvidenceReport; modelId: string | null; sources: readonly SemanticModelSource[] }) {

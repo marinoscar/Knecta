@@ -7,7 +7,8 @@
  * whoever needs the text reads it when it needs it.
  */
 import { useSyncExternalStore } from 'react';
-import type { ContextFileFacts, ContextMeasure, ContextPartInput, ContextPartWrite } from '../../../services/semanticModelSuggestions';
+import type { ContextFileFacts, ContextPartInput, ContextPartWrite } from '../../../services/semanticModelSuggestions';
+import type { SizedContext } from './useContextMeasure';
 
 /** A part to start from: a stored one, or one of a retried run. */
 export interface DraftSource extends ContextPartInput, Partial<ContextFileFacts> {
@@ -65,7 +66,7 @@ export interface ContextDraft {
   version: () => number;
   subscribe: (listener: () => void) => () => void;
   /** The last size asked for, so that going back and forth asks once. */
-  measured?: { key: string; measure: ContextMeasure };
+  measured?: { key: string; measure: SizedContext };
   /** After a 429: no size is asked for by itself before this time (ms). */
   quietUntil?: number;
 }

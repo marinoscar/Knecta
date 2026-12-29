@@ -26,6 +26,8 @@ import { connectionOfDataset, severalSources, sourceAt } from '../../sources/run
 import { repairFailedMetrics } from '../metrics/repair-metrics';
 import { warehouseEngineName } from '../metrics/warehouse-engine';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
+import { contextOfCall } from '../../context/run-call-context';
+import { tablesOfDatasets } from '../../context/sections/section-vocabulary';
 import type { PhaseWindow } from '../../context/context-window';
 
 const logger = new Logger('CheckMetrics');
@@ -115,7 +117,11 @@ export function createCheckMetricsNode(
         errors,
         ctx,
         opts,
-        instructions: state.instructions,
+        contextOf: (failed) => {
+          const names = new Set(failed.flatMap((o) => o.evidence.datasetsUsed));
+          const tables = tablesOfDatasets(ctx.datasets.filter((d) => names.has(d.name)), state.sources);
+          return contextOfCall(state, { step: 'check_metrics', phase: 'metrics', tables });
+        },
         window: repair.window,
       });
       outcomes = result.outcomes;

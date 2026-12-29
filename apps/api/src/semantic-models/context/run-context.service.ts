@@ -16,6 +16,14 @@ export interface RunContextPart extends ContextPartContent {
   fileName: string | null;
 }
 
+/** A part with what is known of its file; one that Knecta could not read has an empty text. */
+export interface RunContextSource extends RunContextPart {
+  /** Of a PDF Knecta read. */
+  pageStarts: number[] | null;
+  /** Why nothing of the file could be read. */
+  readCode: string | null;
+}
+
 /** A part as it is stored for a run: `id` is null for one of an older run, which is no row of its own. */
 export type StoredRunPart = ContextPartContent & ContextFileColumns & { id: string | null };
 
@@ -30,6 +38,17 @@ const PART = { id: true, kind: true, title: true, text: true, ...CONTEXT_FILE_SE
 export const NO_FILE: ContextFileColumns = {
   fileName: null, mime: null, bytes: null, sha256: null, readStatus: null, readCode: null, pages: null, pagesWithoutText: null, chars: null, pageStarts: null,
 };
+
+/** A stored part as the AI steps read it. */
+export const toSource = ({ id, kind, title, text, fileName, pageStarts, readCode }: ContextPartContent & Partial<ContextFileColumns> & { id: string }): RunContextSource => ({
+  id,
+  kind,
+  title,
+  text,
+  fileName: fileName ?? null,
+  pageStarts: Array.isArray(pageStarts) ? (pageStarts as number[]) : null,
+  readCode: readCode ?? null,
+});
 
 /** The id of a part that is stored without one: the same at every read, so the evidence of a file can name it. */
 function partId(runId: string, position: number): string {
@@ -56,14 +75,24 @@ export class RunContextService {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * What the run reads: parts without a text are left out. A regeneration reads
-   * the saved context of its model, or the text it was given in its place
-   * (`plan.contextMode`); the instructions of the run come after it.
+   * Every part of what the run reads, also a file that could not be read. A
+   * regeneration reads the saved context of its model, or the text it was given
+   * in its place (`plan.contextMode`); the instructions of the run come after it.
    */
-  async partsOf(run: RunContextRow): Promise<RunContextPart[]> {
-    const parts: (ContextPartContent & { id?: string | null; fileName?: string | null })[] =
+  async sourcesOf(run: RunContextRow): Promise<RunContextSource[]> {
+    const parts: (ContextPartContent & Partial<StoredRunPart>)[] =
       (isRegenerationPlan(run.plan) ? await this.partsOfRegeneration(run) : await this.storedPartsOf(run)) ?? textAsParts(run.instructions);
-    return readableParts(parts.map(({ id, kind, title, text, fileName }, position) => ({ id: id ?? partId(run.id, position), kind, title, text, fileName: fileName ?? null })));
+    return parts.map((part, position) => toSource({ ...part, id: part.id ?? partId(run.id, position) }));
+  }
+
+  /** `sourcesOf` without the parts that have no text. */
+  async partsOf(run: RunContextRow): Promise<RunContextPart[]> {
+    return readableParts(await this.sourcesOf(run)).map(({ id, kind, title, text, fileName }) => ({ id, kind, title, text, fileName }));
+  }
+
+  /** The saved context of a model, part by part, also a file that could not be read. */
+  async sourcesOfModel(semanticModelId: string): Promise<RunContextSource[]> {
+    return (await this.savedPartsOf(semanticModelId)).map(toSource);
   }
 
   /** The parts that are rows of the run: until its model is saved. */
@@ -73,8 +102,18 @@ export class RunContextService {
 
   /** `partsOf` for a caller that has only the id; none for a run that is gone. */
   async partsOfRun(runId: string): Promise<RunContextPart[]> {
-    const run = await this.prisma.semanticModelRun.findUnique({ where: { id: runId }, select: RUN_CONTEXT_SELECT });
+    const run = await this.rowOf(runId);
     return run ? this.partsOf(run) : [];
+  }
+
+  /** `sourcesOf` for a caller that has only the id. */
+  async sourcesOfRun(runId: string): Promise<RunContextSource[]> {
+    const run = await this.rowOf(runId);
+    return run ? this.sourcesOf(run) : [];
+  }
+
+  private rowOf(runId: string): Promise<RunContextRow | null> {
+    return this.prisma.semanticModelRun.findUnique({ where: { id: runId }, select: RUN_CONTEXT_SELECT });
   }
 
   /**
@@ -96,8 +135,11 @@ export class RunContextService {
 
   private async partsOfRegeneration(run: RunContextRow): Promise<ContextPartContent[] | null> {
     // A text given in the place of the context is one text with the instructions
-    if (!run.semanticModelId || (isRegenerationPlan(run.plan) && run.plan.contextMode === 'override')) return null;
+    const plan = isRegenerationPlan(run.plan) ? run.plan : null;
+    if (!run.semanticModelId || plan?.contextMode === 'override') return null;
     const saved = await this.savedPartsOf(run.semanticModelId);
+    if (plan?.instructionsFrom !== undefined) return [...saved, ...textAsParts(run.instructions?.slice(plan.instructionsFrom))];
+    // A run from before #1339 did not record where its instructions start
     const context = normalizeGenerationContext(joinContextParts(saved)) ?? '';
     const read = run.instructions ?? '';
     const rest = read.startsWith(context) ? read.slice(context.length) : null;

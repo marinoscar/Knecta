@@ -23,7 +23,7 @@ import { regenerationErrorMessage } from '../../services/semanticModelRegenerati
 const TOO_LARGE =
   'The text is too large to send in one request (the limit is 20 MB), so nothing was saved or started. Shorten the context, then try again.';
 const NO_FIT =
-  'The context does not fit the AI model. Knecta never cuts it, so nothing was sent. Shorten the context, or ask an administrator for a model that reads more.';
+  'The context does not fit the AI model, so nothing was sent. Shorten the context, or ask an administrator for a model that reads more.';
 
 function capturePut() {
   const puts: { body: unknown; ifMatch: string | null }[] = [];
@@ -131,7 +131,13 @@ describe('words for a request refused for its size', () => {
   const tooLarge = new ApiError('Request failed', 413);
   const noFit = new ApiError('too big', 422, 'CONTEXT_EXCEEDS_MODEL_WINDOW');
   const noFitWithWindow = new ApiError('too big', 422, 'CONTEXT_EXCEEDS_MODEL_WINDOW', { modelWindowTokens: 1000000 });
-  const withWindow = NO_FIT.replace('the AI model.', 'the AI model, which reads at most 1,000,000 tokens in one call.');
+  const withWindow =
+    'The context does not fit the AI model, which reads at most 1,000,000 tokens in one call, so nothing was sent. Shorten the context, or ask an administrator for a model that reads more.';
+  // #1339: what every call reads is over the part of the window a context may take
+  const generalOver = new ApiError('too big', 422, 'CONTEXT_EXCEEDS_MODEL_WINDOW', { generalTokens: 60000, budgetTokens: 51200, window: 128000 });
+  const generalOverNoWindow = new ApiError('too big', 422, 'CONTEXT_EXCEEDS_MODEL_WINDOW', { generalTokens: 60000, budgetTokens: 48000, window: null });
+  const general = (tokens: string) =>
+    `Your notes and the general parts of your files are too large: about 60,000 tokens, and they may take ${tokens}. Every step needs them, so nothing was sent. Shorten the notes or remove a file, or ask an administrator for a model that reads more.`;
 
   it.each([
     ['contextSizeMessage', contextSizeMessage],
@@ -144,6 +150,8 @@ describe('words for a request refused for its size', () => {
     expect(message(tooLarge)).toBe(TOO_LARGE);
     expect(message(noFit)).toBe(NO_FIT);
     expect(message(noFitWithWindow)).toBe(withWindow);
+    expect(message(generalOver)).toBe(general('51,200 of the 128,000 the AI model reads in one call'));
+    expect(message(generalOverNoWindow)).toBe(general('48,000 in one call to the AI model'));
   });
 
   it('leaves every other error alone', () => {

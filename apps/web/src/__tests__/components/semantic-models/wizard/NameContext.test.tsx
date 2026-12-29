@@ -249,6 +249,97 @@ describe('the size of the context', () => {
     expect(nextFromContext()).toBeEnabled();
   });
 
+  /** #1339: `limits` as the API answers them; whole up to 50,000 tokens, at most 80,000 of a context in one call. */
+  const limits = (windowKnown = true) => ({ windowTokens: 200000, windowKnown, wholeTokens: 50000, callTokens: 80000 });
+  const inParts = 'It is large, so each step reads your notes, the general parts and the parts about its tables.';
+  /** 80,001 tokens of typed text. */
+  const longNotes = 'a'.repeat(320_004);
+
+  it('says that every step reads all of a small context', async () => {
+    await atContext({ measure: { mode: 'whole', limits: limits() } });
+    write('Text.');
+    expect(await screen.findByText('Every step reads all of it.', {}, wait)).toBeInTheDocument();
+  });
+
+  it('lets a context larger than the window go on when it is read in parts', async () => {
+    await atContext({ measure: { ...big, mode: 'selected', limits: limits(), perRunCalls: 12, perRunTokensEstimate: 960000 } });
+    write('Text.');
+    expect(await screen.findByText(inParts, {}, wait)).toBeInTheDocument();
+    expect(screen.getByText('A run makes about 12 AI calls.')).toBeInTheDocument();
+    expect(screen.queryByText(/is too large for the AI model/)).not.toBeInTheDocument();
+    expect(nextFromContext()).toBeEnabled();
+    fireEvent.click(nextFromContext());
+    await findStep('Connections');
+  });
+
+  it('disables Next when the typed text alone passes what one call may take, and says the numbers', async () => {
+    await atContext({ measure: { mode: 'selected', tokensEstimate: 80001, share: 0.4, limits: limits() } });
+    write(longNotes);
+    const banner = await screen.findByText(/The text you wrote is too large for the AI model/, {}, wait);
+    expect(banner).toHaveTextContent(
+      'The text you wrote is too large for the AI model: about 80,001 tokens, and the context may take at most 80,000 of the 200,000 the model reads in one call. Every step reads all of what you write. Shorten it, or put reference text in a file. Until then, AI runs and suggestions are refused.',
+    );
+    expect(nextFromContext()).toBeDisabled();
+  }, 60_000);
+
+  it('only warns about long notes when the window is assumed', async () => {
+    await atContext({ measure: { mode: null, tokensEstimate: 80001, modelWindowTokens: null, share: null, fitsOneCall: null, limits: limits(false) } });
+    write(longNotes);
+    expect(await screen.findByText(/The text you wrote is long: about 80,001 tokens/, {}, wait)).toHaveTextContent('it may not fit. You can go on');
+    expect(screen.getByText(/Which applies here is not known, because the limit of the model is not known\./)).toBeInTheDocument();
+    expect(nextFromContext()).toBeEnabled();
+  }, 60_000);
+
+  describe('at the step "Generate"', () => {
+    const atGenerate = async (measure: Record<string, unknown>, text = 'Text.') => {
+      serveCatalog({ measure });
+      renderWizard({ draft: draftOf([ref('orders')], { step: 'context' }) });
+      await findStep('Context');
+      write(text);
+      await waitFor(() => expect(nextFromContext()).toBeEnabled(), wait);
+      fireEvent.click(nextFromContext());
+      await findStep('Connections');
+      click('Next: tables');
+      await goToGenerate();
+    };
+    const tokens = () => screen.getByText('Tokens of the context, estimated').nextElementSibling;
+    const generate = () => screen.getByRole('button', { name: 'Generate' });
+
+    it.each([
+      ['is disabled when the typed text alone passes what one call may take', true],
+      ['stays enabled for the same text when the window is only assumed', false],
+    ])('%s', async (_name, known) => {
+      serveCatalog({ measure: { mode: 'selected', tokensEstimate: 80001, limits: limits(known) } });
+      renderWizard({ draft: draftOf([ref('orders')], { step: 'generate', parts: [{ id: 'p-1', kind: 'text', title: '', text: longNotes }] }) });
+      await findStep('Generate');
+      await waitFor(() => expect(tokens()).toHaveTextContent('about 80,000'), wait);
+      if (known) {
+        expect(screen.getByText('The text you wrote is too large for the AI model. Shorten it, or put reference text in a file.')).toBeInTheDocument();
+        expect(generate()).toBeDisabled();
+      } else {
+        await waitFor(() => expect(generate()).toBeEnabled());
+        expect(screen.queryByText(/is too large for the AI model/)).not.toBeInTheDocument();
+      }
+    }, 60_000);
+
+    it('says that a large context is read in parts', async () => {
+      await atGenerate({ mode: 'selected', tokensEstimate: 90000, limits: limits() });
+      await waitFor(() => expect(tokens()).toHaveTextContent(/^about 90,000, read in parts$/), wait);
+      await waitFor(() => expect(generate()).toBeEnabled());
+    });
+
+    it('says the most a run reads of a large context when the calls are known', async () => {
+      await atGenerate({ mode: 'selected', tokensEstimate: 90000, perRunCalls: 12, perRunTokensEstimate: 960000, limits: limits() });
+      // The columns of a resumed draft are read before the calls can be counted
+      await waitFor(() => expect(tokens()).toHaveTextContent(/^at most 960,000 in about 12 AI calls$/), wait);
+    });
+
+    it('does not say "in parts" of a whole context', async () => {
+      await atGenerate({ mode: 'whole', tokensEstimate: 900, perRunCalls: 12, perRunTokensEstimate: 10800, limits: limits() });
+      await waitFor(() => expect(tokens()).toHaveTextContent(/^about 10,800 in about 12 AI calls$/), wait);
+    });
+  });
+
   it('takes 300,000 characters pasted, previewed and saved whole, with no counter or limit', async () => {
     const log = await atContext({}, draftOf([ref('orders')], { step: 'context' }));
     const long = `${'Amounts are stored in cents, never in euros.\n\n'.repeat(6600)}END OF CONTEXT`;
