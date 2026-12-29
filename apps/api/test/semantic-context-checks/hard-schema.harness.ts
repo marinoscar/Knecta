@@ -7,9 +7,10 @@
  * throwaway database on the server given by POSTGRES_HOST / POSTGRES_PORT /
  * POSTGRES_USER / POSTGRES_PASSWORD. Each spec loads and drops a schema of its
  * own.
- *   SEMANTIC_CHECKS_IT_DATABASE=sce_checks POSTGRES_HOST=127.0.0.1 POSTGRES_PASSWORD=postgres \
+ *   SEMANTIC_CHECKS_IT_DATABASE=sce_checks POSTGRES_HOST=127.0.0.1 \
  *     npx jest --config ./test/jest.config.js semantic-context-checks
  */
+import { randomBytes } from 'crypto';
 import { Client } from 'pg';
 import { DiscoveryService } from '../../src/discovery/discovery.service';
 import { encrypt, getEncryptionKey } from '../../src/common/utils/encryption.util';
@@ -46,7 +47,7 @@ export interface HardSchema {
 }
 
 export async function openHardSchema(schema: string): Promise<HardSchema> {
-  if (!process.env.ENCRYPTION_KEY) process.env.ENCRYPTION_KEY = 'sce-1336-checks-key-32-bytes!!!!';
+  if (!process.env.ENCRYPTION_KEY) process.env.ENCRYPTION_KEY = randomBytes(32).toString('base64');
   const client = new Client({ ...pg, database });
   await client.connect();
   await loadHardSchema(client, schema);
