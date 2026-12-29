@@ -113,7 +113,7 @@ describeIfDb('Ontology deletion (PostgreSQL and Neo4j integration, #747, #748)',
     } as unknown as NeoGraphService;
     const physical = new NeoOntologyService(graph, noEmbeddings as any, {} as any);
     const projection = new BusinessProjectionService(prisma, graph, new NeoVectorService(graph), noEmbeddings as any);
-    const joinPaths = new JoinPathResolverService(graph);
+    const joinPaths = new JoinPathResolverService(graph, prisma);
     const builds = new OntologyBuildService(prisma);
     const store = new OntologyDeletionStore(prisma, builds);
     const valueIndex = new ValueIndexService(prisma, {

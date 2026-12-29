@@ -162,7 +162,7 @@ describeIfDb('Ontology build claims (PostgreSQL and Neo4j integration, #772)', (
     const write = writer.seed.bind(writer);
     writer.seed = async (...args) => (await at('seed'), write(...args));
     const seeder = new BusinessSeedService(prisma, writer, reader, projection);
-    const joinPaths = new JoinPathResolverService(graph);
+    const joinPaths = new JoinPathResolverService(graph, prisma);
     const valueIndex = { scheduleRefresh: stored, stop: jest.fn() } as any;
     const events = { emit: stored, emitAsync: async () => [] } as any;
     const builds = new OntologyBuildService(prisma);
