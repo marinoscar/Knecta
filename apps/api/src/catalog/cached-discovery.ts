@@ -125,15 +125,22 @@ export class CachedDiscovery implements CatalogBrowser {
   }
 }
 
+/** The engines that store every name in one letter case, Snowflake in upper and Databricks in lower, and are asked for it exactly. */
+const ONE_CASE_NAMES: ReadonlySet<string> = new Set(['snowflake', 'databricks']);
+
+/** Whether a name a person typed has to be looked up in the listing for its stored letter case. */
+export function storesNamesInOneCase(dbType: string): boolean {
+  return ONE_CASE_NAMES.has(dbType);
+}
+
 /**
- * The database saved on the connection. Snowflake stores names in upper case
- * and is asked for them exactly, so there it takes the letter case of the
- * listing; elsewhere `Shop` and `shop` are two databases.
+ * The database saved on the connection. Where the engine stores names in one
+ * letter case it takes that of the listing; elsewhere `Shop` and `shop` are two databases.
  */
 export function savedDatabase(connection: CatalogConnection, listed: readonly string[] = []): string | undefined {
   const saved = connection.databaseName;
   if (!saved) return undefined;
-  return connection.dbType === 'snowflake' ? (matchName(listed, saved) ?? saved) : saved;
+  return storesNamesInOneCase(connection.dbType) ? (matchName(listed, saved) ?? saved) : saved;
 }
 
 /**

@@ -3,6 +3,7 @@
  * table picker. Names, types, estimates and comments, never a data value.
  */
 import { ApiError, api } from './api';
+import { catalogFailureMessage } from './catalogFailure';
 import { hasErrorCode } from './errorCodes';
 import { retryAfterSeconds } from './semanticModelSuggestions';
 import type { ColumnInfo, TableReference } from '../types';
@@ -16,8 +17,12 @@ export const MAX_SEARCH_CONNECTIONS = 20;
 
 export type CatalogKind = 'warehouse' | 'files';
 export type CatalogTableType = 'table' | 'view' | 'files';
-/** `too_many_matches`: the data source gives only so many; `no_warehouse`: it needs one running to count. */
-export type CatalogReason = 'timeout' | 'permission_denied' | 'discovery_failed' | 'too_many_matches' | 'no_warehouse';
+/**
+ * `too_many_matches`: the data source gives only so many. `no_warehouse`: it
+ * needs one running, to count only (a schema's `reason`) or also to list and
+ * search. `unity_catalog_required`: Databricks tables outside Unity Catalog.
+ */
+export type CatalogReason = 'timeout' | 'permission_denied' | 'discovery_failed' | 'too_many_matches' | 'no_warehouse' | 'unity_catalog_required';
 
 export interface CatalogConnection {
   id: string;
@@ -189,13 +194,15 @@ export function schemaLabel(schema: string): string {
 export function catalogReasonText(reason: CatalogReason | 'no_discovery' | undefined): string {
   if (reason === 'no_discovery') return 'Knecta cannot list its tables yet';
   if (reason === 'too_many_matches') return 'too many tables match, so type more of the name';
-  if (reason === 'no_warehouse') return 'its tables cannot be counted without a running warehouse';
+  if (reason === 'no_warehouse') return 'its SQL warehouse is not running or did not answer, so start it or wait a few minutes, then try again';
+  if (reason === 'unity_catalog_required') return 'Knecta reads Databricks tables only from Unity Catalog, and these are not in it, so choose tables that are';
   return reason === 'permission_denied' ? 'the connection may not read it' : 'it could not be read in time or at all';
 }
 
 /** Why only the saved database of a connection is offered. */
 export function listingReasonText(reason: CatalogListing['reason']): string {
   if (reason === 'permission_denied') return 'its login may not list the others';
+  if (reason === 'no_warehouse') return 'the SQL warehouse is not running or did not answer, so start it or wait a few minutes, then try again';
   if (reason === 'not_supported') return 'Knecta reads only that one on this type of connection';
   return 'the others could not be read in time or at all';
 }
@@ -208,6 +215,8 @@ export function catalogErrorMessage(err: unknown): string {
       return `Too many requests. Try again in ${s ? `${s} ${s === 1 ? 'second' : 'seconds'}` : 'a minute'}.`;
     }
     if (err.status === 403) return 'You do not have permission to read connections.';
+    const failure = catalogFailureMessage(err);
+    if (failure) return failure;
     if (hasErrorCode(err, 'CATALOG_UNAVAILABLE')) {
       const reason = (err.details as { reason?: CatalogReason } | undefined)?.reason;
       return reason === 'permission_denied'

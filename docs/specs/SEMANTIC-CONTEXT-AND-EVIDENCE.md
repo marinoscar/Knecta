@@ -6,7 +6,7 @@ Make context and evidence the core of how Knecta builds a semantic model, and ma
 
 | Point | State |
 |---|---|
-| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. SCE.3 ([section 3](#3-context-files), upload, read and storage, for stored models; drafts come with SCE.6). SCE.12 ([sections 5.2 to 5.4](#52-one-parse-separate-extractors)): SQL statements read into claims. SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. SCE.11 ([section 8](#8-pipeline-repairs)): the five pipeline repairs and `semanticModel.profiling.randomSample`. SCE.4 ([sections 3.3 to 3.5](#33-storage)): context split into sections and matched to tables; not used in a prompt until SCE.5. Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
+| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. SCE.3 ([section 3](#3-context-files), upload, read and storage, for stored models; drafts come with SCE.6). SCE.4 ([sections 3.3 to 3.5](#33-storage)): context split into sections and matched to tables; not used in a prompt until SCE.5. SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. SCE.10 ([section 6.1](#61-driver-methods)): the Databricks driver for discovery, search and queries, switched off and not verified on a workspace. SCE.11 ([section 8](#8-pipeline-repairs)): the five pipeline repairs and `semanticModel.profiling.randomSample`. SCE.12 ([sections 5.2 to 5.4](#52-one-parse-separate-extractors)): SQL statements read into claims. SCE.13 ([sections 5.1, 5.4 and 5.5](#55-the-run)): a run reads view definitions and SQL files, stores their claims in the step `collect_evidence`, and the evidence summary route; **the claims are only collected, nothing uses them until SCE.14**; the Snowflake view reading is not verified on an account. Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
 | Limits | Values marked **(proposed)** are not measured. The issue that builds them measures or confirms them |
 | Names | Proposed names are the design's. An implementing issue may adjust one, and must then update this spec in the same PR |
 | Screens | The 14 mocks in [`docs/ux/mocks/semantic-model-context-and-evidence/`](../ux/mocks/semantic-model-context-and-evidence/README.md) are approved and frozen (2026-12-29). Sample data only |
@@ -382,7 +382,7 @@ Evidence is what people already do with the data, written in SQL. It adds and ra
 |---|---|---|---|
 | PostgreSQL | `pg_views`, `pg_matviews` | Yes | No |
 | Snowflake | `INFORMATION_SCHEMA.VIEWS` per database | Yes | Yes (SCE.15) |
-| Databricks (after SCE.10) | `information_schema.views` per catalog | Yes | `system.query.history`, behind its own switch |
+| Databricks (once its discovery is switched on) | `information_schema.views` per catalog | Yes | `system.query.history`, behind its own switch |
 | S3, Azure Blob (files) | No | Yes | No: files keep none |
 | SQL Server, MySQL (no discovery) | No | No run today | No |
 
@@ -565,10 +565,12 @@ Two optional methods; a driver without them keeps the schema-by-schema listing:
 |---|---|---|
 | PostgreSQL | One statement per database on `pg_class` and `pg_namespace`, with the privilege rules of `information_schema.tables` written out (33 ms against 1,252 ms over 20,000 tables with the view joined). `ILIKE` on table and schema name with `%` and `_` escaped. Order `lower(name)`, name, schema in the C collation; keyset paging | One grouped statement |
 | Snowflake | `SHOW TABLES` and `SHOW TERSE VIEWS` with `LIKE`, `IN ACCOUNT`, `IN DATABASE` or `IN SCHEMA`. No running warehouse. All matches are read at once, at most 10,000 rows per statement, then `too_many_matches`. No paging with `LIMIT ... FROM`: a table name repeats across schemas, so a page could skip rows. View results have no comment | `SHOW TERSE` per database; a database with 10,000 tables or views or more is counted in `INFORMATION_SCHEMA.TABLES`, or `no_warehouse` |
-| Databricks (SCE.10) | `system.information_schema.tables` with `ILIKE` | To be confirmed in SCE.10 |
+| Databricks (SCE.10, switched off) | `system.information_schema.tables`, or one catalog's, in one statement with `ILIKE` on table, schema and catalog name; keyset paging | One grouped statement per catalog, or `no_warehouse` |
 | S3, Azure Blob | Unchanged listing | Unchanged |
 
 **The Snowflake statements are not verified on an account.** No account was available: only the statements the driver generates have been checked.
+
+**Databricks is switched off and not verified on a workspace.** What it does, its limits and what switching it on needs: [`DATABASE-CONNECTIONS.md`, "Databricks discovery"](DATABASE-CONNECTIONS.md#databricks-discovery-switched-off).
 
 A refused statement (not a timeout or a lost connection) falls back to the schema-by-schema listing.
 
@@ -949,6 +951,7 @@ The new screens are added to `scripts/ux-screens/web.mjs` (headful, never headle
 | One history version for "context changed and 7 items updated" (mock 12) | Saving the context and merging the run are two writes | SCE.7 |
 | Seven rows in the run (mock 06) | The stored steps are seven today (six with one connection); two more are added, so the view must group some | SCE.13 |
 | Counts of statements, people and databases on the Connections step (mock 03) | The capability answer has `window` only; counts must be computed (rule 8) | SCE.15 |
+| Databricks discovery is written and switched off | No workspace was available: [the checklist](DATABASE-CONNECTIONS.md#databricks-discovery-switched-off) has to be followed first | SCE.10 |
 | A draft's query history choice and the connection's switch | The switch is per connection and needs `connections:write`; a wizard user may lack it | SCE.6, SCE.15 |
 
 **Settled by SCE.3:** the library is `pdfjs-dist` 6.5.438; a 50 MB PDF has a limit of its own (52 MB, `CONTEXT_FILE_BODY_LIMIT` and one nginx location); Cancel after an upload is solved by `staged=true`, which adds nothing to the context until Save; original bytes are not kept.

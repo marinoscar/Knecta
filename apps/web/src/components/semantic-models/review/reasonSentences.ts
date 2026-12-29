@@ -8,6 +8,7 @@
  * Add a code here, never a sentence in a screen. An unknown code is never
  * hidden: it reads "Reason: <code in words>".
  */
+import { NO_WAREHOUSE_SENTENCE, UNITY_CATALOG_SENTENCE } from '../../../services/catalogFailure';
 import type { CheckStatus, ReviewStatus } from '../../../services/semanticModelElements';
 
 /** Values a sentence can name (names and counts only, never a warehouse value). */
@@ -139,6 +140,9 @@ export const REASON_SENTENCES: Record<string, Sentence> = {
   // Failed tables and the metrics answer of a run report (SMQ.2, SMQ.8; shown by SMQ.14)
   // Also the schema drift code for a schema or table the catalog did not list (SMQ.16)
   discovery_failed: 'Reading from the warehouse failed, so it could not be checked.',
+  // The two failures of a catalog read with a remedy of their own (#1344)
+  no_warehouse: NO_WAREHOUSE_SENTENCE,
+  unity_catalog_required: UNITY_CATALOG_SENTENCE,
   llm_error: 'The model call failed (a provider error or a timeout).',
   invalid_response: 'The model did not answer in the expected shape, even after one retry.',
   // Fields (SMQ.6, SMQ.12)

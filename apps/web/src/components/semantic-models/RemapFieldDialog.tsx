@@ -33,6 +33,7 @@ import {
 } from '@mui/material';
 import { ArrowForward as ToIcon } from '@mui/icons-material';
 import { ApiError, getConnectionColumns, getSemanticModel } from '../../services/api';
+import { catalogFailureMessage } from '../../services/catalogFailure';
 import { getDatasetColumns } from '../../services/semanticModelDatasetColumns';
 import { isStaleVersion, listElements } from '../../services/semanticModelElements';
 import { getElementDetail } from '../../services/semanticModelRegeneration';
@@ -130,7 +131,7 @@ async function loadField(modelId: string, elementId: string, currentColumn: stri
     if (columns.length > 0) return { ...loaded, columns, columnsError: null };
     return { ...loaded, columns: null, columnsError: 'The table was not found in the data source, or the connection may not read its columns.' };
   } catch (err) {
-    return { ...loaded, columns: null, columnsError: `The columns of the table could not be read. ${err instanceof Error ? err.message : ''}`.trim() };
+    return { ...loaded, columns: null, columnsError: `The columns of the table could not be read. ${catalogFailureMessage(err) ?? (err instanceof Error ? err.message : '')}`.trim() };
   }
 }
 

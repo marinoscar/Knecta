@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { component, dateTime, deprecated, pageOf, searchPageOf } from '../openapi/response-schema';
 
-const readReason = z.enum(['permission_denied', 'discovery_failed', 'timeout']);
+const readReason = z.enum(['permission_denied', 'discovery_failed', 'timeout', 'no_warehouse', 'unity_catalog_required']);
 
 const databaseEntry = z.object({
   name: z.string(),
@@ -11,7 +11,7 @@ const databaseEntry = z.object({
 const schemaEntry = z.object({
   name: z.string(),
   tableCount: z.number().nullable(),
-  reason: z.enum([...readReason.options, 'no_warehouse']).optional(),
+  reason: readReason.optional(),
 });
 
 /** One level of a connection. One object for both levels, so that it has the fields of a paged list. */

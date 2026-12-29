@@ -282,8 +282,11 @@ describe('Catalog (Integration)', () => {
       expect(spies.columns).not.toHaveBeenCalled();
     });
 
-    it.each(ROUTES.slice(1))('is 422 SOURCE_NOT_DISCOVERABLE on %s for mysql', async (_name, route) => {
-      const mysql = connection({ dbType: 'mysql' });
+    // Databricks has a driver that is switched off (SCE.10)
+    const NOT_LISTABLE = ['mysql', 'databricks'].flatMap((dbType) => ROUTES.slice(1).map(([name, route]) => [name, dbType, route] as const));
+
+    it.each(NOT_LISTABLE)('is 422 SOURCE_NOT_DISCOVERABLE on %s for %s', async (_name, dbType, route) => {
+      const mysql = connection({ dbType });
       const { url, body } = route(mysql.id);
 
       const res = await (body ? post(url, body) : get(url)).expect(422);

@@ -29,7 +29,7 @@ The Database Connections feature enables users to configure, store, manage, and 
 - **Snowflake** (default port: 443)
 - **Amazon S3** and **Azure Blob Storage** (file connections, see [CLOUD-STORAGE-CONNECTIONS.md](CLOUD-STORAGE-CONNECTIONS.md))
 
-PostgreSQL, Snowflake, S3 and Azure Blob can list their schemas and tables; MySQL, SQL Server and Databricks can only be tested.
+PostgreSQL, Snowflake, S3 and Azure Blob can list their schemas and tables; MySQL, SQL Server and Databricks can only be tested. Discovery for Databricks is written and [switched off](#databricks-discovery-switched-off).
 
 ### Core Capabilities
 
@@ -306,7 +306,7 @@ GET /api/connections
 "capabilities": { "discovery": true }
 ```
 
-`discovery` says whether the driver can list databases, schemas, tables and columns: `true` for `postgresql`, `snowflake`, `s3` and `azure_blob`; `false` for `mysql`, `sqlserver` and `databricks`, whose discovery routes answer 400. The New semantic model wizard lists every connection and opens only those that can be discovered.
+`discovery` says whether the driver can list databases, schemas, tables and columns: `true` for `postgresql`, `snowflake`, `s3` and `azure_blob`; `false` for `mysql`, `sqlserver` and `databricks`, whose discovery routes answer 400 (`databricks` has a driver that is [switched off](#databricks-discovery-switched-off)). The New semantic model wizard lists every connection and opens only those that can be discovered.
 
 ---
 
@@ -629,7 +629,8 @@ Known false rejections: a bare column named like a write keyword (`update`, `int
 | PostgreSQL | The session sets `default_transaction_read_only = on`, and each query also runs in `BEGIN TRANSACTION READ ONLY`; the statement is sent over the extended query protocol (as a `DECLARE ... CURSOR FOR <sql>`), which accepts one statement only | `SET statement_timeout = 30000` (30 s), set when the session opens, or the caller's `statementTimeoutMs` (1 s to 1 h). The client gives up 5 seconds later |
 | Snowflake | No read-only session or transaction mode exists. The statement is sent with `MULTI_STATEMENT_COUNT = 1`, so Snowflake refuses a second statement. The connection's role is the boundary: use a read-only role | `ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = 30`, or the caller's `statementTimeoutMs` rounded up to seconds (1 s to 1 h) |
 | S3 / Azure Blob (DuckDB) | In-memory session (no database file to open read-only). Before agent SQL runs: `disabled_filesystems = 'LocalFileSystem'` (no server files can be read or written), extension auto-install and auto-load off, `lock_configuration = true` (no statement can undo it). The lock is applied once when the session opens and lasts for the session's life, so a pooled session stays locked. A second statement is refused by the validator | 120 s (`LAKE_STATEMENT_TIMEOUT_MS`), or the caller's `statementTimeoutMs`. DuckDB has no statement timeout setting, so the session's process is killed at the limit ("DuckDB time limit" below). The row cap bounds what is read |
-| MySQL, SQL Server, Databricks | No agent SQL path: these drivers implement only the connection test, and schema discovery (`getDiscoveryDriver`) refuses them. When discovery is added, the driver must call `validateReadOnly` and add: MySQL `START TRANSACTION READ ONLY` and `max_execution_time`; SQL Server no session-level read-only mode (use a read-only login, `db_datareader`), a request timeout; Databricks no read-only session mode (grant `SELECT` only), `SET STATEMENT_TIMEOUT = 30` | n/a |
+| MySQL, SQL Server | No agent SQL path: these drivers implement only the connection test, and schema discovery (`getDiscoveryDriver`) refuses them. When discovery is added, the driver must call `validateReadOnly` and add: MySQL `START TRANSACTION READ ONLY` and `max_execution_time`; SQL Server no session-level read-only mode (use a read-only login, `db_datareader`), a request timeout | n/a |
+| Databricks ([switched off](#databricks-discovery-switched-off): no agent SQL path while it is) | No read-only session or transaction mode exists. One statement per call. The validator also refuses [a list of functions, file reads and ambiguous text](#databricks-discovery-switched-off). The grants of the token's owner or service principal are the boundary | `SET STATEMENT_TIMEOUT = 30`, or the caller's `statementTimeoutMs` rounded up to seconds (1 s to 1 h) |
 
 **When a request runs out of time (#828).** At the end of the 50 s of a request ([ARCHITECTURE.md](../ARCHITECTURE.md#request-flow)) the driver stops the statement that is running:
 
@@ -639,7 +640,7 @@ Known false rejections: a bare column named like a write keyword (`update`, `int
 | Snowflake | `statement.cancel()`; the connection is closed |
 | S3 / Azure Blob (DuckDB) | The process of the session is killed ("DuckDB time limit" below) |
 | SQL Server (connection test only) | `request.cancel()`. The connection and the statement also have 10 s each |
-| Databricks (connection test only) | `operation.cancel()`, once the server has given the handle of the statement; a session that opens too late sends none |
+| Databricks | `operation.cancel()`, once the server has given the handle of the statement; a session that opens too late sends none |
 | MySQL (connection test only) | Not cancelled: that takes `KILL QUERY` from a second login. The statement carries `MAX_EXECUTION_TIME(10000)`, so the server stops it after 10 s (MariaDB ignores the hint), and the connection is closed |
 
 The validator runs before every pooled execution and every dry run as well: `DiscoveryService` calls it before it takes a session from the pool, and each session method calls it again before sending the statement.
@@ -914,7 +915,8 @@ A driver builds SQL itself for sample data, column statistics, value overlap and
 - **One name per argument.** A caller passes the schema, the table and the column apart. `public.orders` passed as a table is the table with that dot in its name.
 - **Refused, not read.** A name that would not reach the engine unchanged is an error that names the table (`Cannot read table "s1"."...": the name ... is empty`), before the driver connects: an empty name, one with a NUL character, one that is not valid Unicode text, and on PostgreSQL one longer than 63 bytes in UTF-8, which the server would cut without an error.
 - **Where a name is a value** (`information_schema`, `pg_class`), it is a bound parameter and is not quoted.
-- MySQL, SQL Server and Databricks build no SQL with names: they have only the connection test.
+- Databricks reads a text in double quotes as a value, so its driver quotes names in backticks (`quoteBacktickIdentifier`, `quoteBacktickAddress`).
+- MySQL and SQL Server build no SQL with names: they have only the connection test.
 
 `apps/api/test/driver-names.pg.integration.spec.ts` checks it on a real PostgreSQL, with decoy tables beside each odd name (`docs/TESTING.md`).
 
@@ -993,6 +995,50 @@ GRANT SELECT ON FUTURE EXTERNAL TABLES IN DATABASE <database> TO ROLE <read_only
 
 ---
 
+### Databricks discovery (switched off)
+
+`DatabricksDriver` (`apps/api/src/connections/drivers/databricks.driver.ts`) has every method of a discovery driver, the catalog search and agent SQL included. **It is not offered and was never run on a real workspace.** `databricks` is in `NOT_OFFERED` (`apps/api/src/connections/drivers/index.ts`), so for Knecta a Databricks connection has a connection test only: `capabilities.discovery` is `false`, the discovery routes answer 400, and no statement of a model or an agent is sent to it.
+
+What it does once offered:
+
+- **Unity Catalog only.** A catalog is the database, a schema the schema. All catalogs are read from `system.information_schema`, one catalog from its own `information_schema`. `system`, `__databricks_internal`, `hive_metastore` and `spark_catalog` are never listed. A workspace or catalog outside Unity Catalog is `unity_catalog_required`.
+- **Search and counts.** One statement with `ILIKE`, paged by name, over all catalogs or one; one grouped statement for the table counts.
+- **A SQL warehouse must run** for every statement, `information_schema` included. One that cannot start or is stopping is `no_warehouse`.
+- **Keys** are informational in Databricks: a primary key column carries `isKeyEnforced: false`, no unique constraint is reported, and foreign keys (same catalog only) are candidates to prove.
+
+**Known limits:**
+
+- No read-only session: the validator and the role's grants are the boundary. Grant `USE CATALOG`, `USE SCHEMA` and `SELECT` only.
+- On top of its rules for every dialect, the validator (`read-only-sql.ts`) refuses:
+  - calls, quoted or not, of `reflect`, `try_reflect`, `java_method`, `secret`, `try_secret`, `list_secrets`, `ai_*`, `try_ai_*`, `cloud_files_state`, `vector_search`, `http_request`, `remote_query`, `identifier` and `read_files`, `read_kafka`, `read_kinesis`, `read_pubsub`, `read_pulsar`, `read_statestore`, `read_state_metadata`;
+  - files read by their path, such as ``csv.`/x` `` (also `avro`, `binaryFile`, `delta`, `excel`, `image`, `json`, `libsvm`, `orc`, `parquet`, `text`, `xml`), also after `LATERAL`, `STREAM` and `DESCRIBE`;
+  - a non-ASCII space in code; a raw text (`r'...'`) in a statement that has a backslash before a quote; a `--` comment that ends in a backslash with text after it; a hint (`/*+ ... */`) that holds a text or a comment.
+- Text between `$$` is read both as a literal and as code, and must pass both.
+- The scan is a deny list. A user-defined function in Unity Catalog passes it, whatever it does, so the login's grants matter: grant no `EXECUTE` it does not need.
+- The refused spellings are inferred from the Databricks grammar and are not verified on a workspace.
+- A `DECIMAL` value is read as a JavaScript number and loses digits beyond about 15.
+- Result columns with the same name collapse into one value.
+- A key Databricks does not enforce is never proof that a column is unique.
+- Catalogs the login cannot see, and those named above, are absent without a sign.
+- A session that does not open in 15 seconds reads as `no_warehouse`, also when a stopped warehouse is only slow to start.
+
+**To switch it on**, someone with a workspace verifies, with a login that has `SELECT` only:
+
+- [ ] Every statement of the driver runs on the engine: each listing, the search with a second page, the counts, columns and keys, the sample, profile, proof and metric dry-run SQL (also over names with spaces or backticks), and the queries of the Data Agent. A model is generated end to end.
+- [ ] A stopped SQL warehouse gives `no_warehouse`. Its error texts are not documented and are matched by pattern (`isWarehouseStopped`).
+- [ ] A workspace or catalog without Unity Catalog gives `unity_catalog_required` (also matched by text).
+- [ ] `EXPLAIN` of a statement that cannot be planned returns the error as the plan text (`Error occurred during query planning:`) and does not fail, or fails.
+- [ ] A metric view is listed as a view.
+- [ ] Discovery works with `oauth_m2m` as well as with a token.
+
+Then, in one change:
+
+- Take `databricks` out of `NOT_OFFERED`. It is the only switch: the web and dataset queries follow it.
+- Update the tests that expect no Databricks discovery: the `databricks` case of `apps/api/src/ontologies/doctor/__tests__/query-datasets.adversarial.spec.ts` (and `NO_AGENT_SQL_DRIVERS` in `read-only-drivers.spec.ts`, if it still lists it).
+- Update this section and the other documents that say it is off.
+
+---
+
 ## Catalog
 
 `/api/catalog` (`apps/api/src/catalog/`) lists and searches the tables of all connections. Routes, shapes and codes: [API.md](../API.md#catalog). It reads through the discovery drivers and the listing functions of `semantic-models/catalog/catalog-listing.ts`. It reads catalog metadata only, never a data value, and writes nothing of a catalog to Knecta's database.
@@ -1068,7 +1114,7 @@ A search says in `scope` which of these it did.
 - When the databases cannot be listed, the tree answers the saved one alone with `listing: { status: "saved_only", reason }`, or 503 when none is saved.
 - A search over several connections for a named database is 404 `DATABASE_NOT_FOUND` only when every connection was listed and none has it.
 
-A catalog listing holds one table per name. In a data lake, `orders.parquet` next to a folder `orders` is one `orders`. MySQL, SQL Server and Databricks cannot list tables (422 `SOURCE_NOT_DISCOVERABLE`).
+A catalog listing holds one table per name. In a data lake, `orders.parquet` next to a folder `orders` is one `orders`. MySQL, SQL Server and Databricks ([switched off](#databricks-discovery-switched-off)) cannot list tables (422 `SOURCE_NOT_DISCOVERABLE`).
 
 **Time limits**
 
@@ -1080,7 +1126,7 @@ A catalog listing holds one table per name. In a data lake, `orders.parquet` nex
 | Columns | 30 s |
 | One catalog statement in the warehouse (PostgreSQL, Snowflake) | 30 s |
 
-A read that does not finish in time has the reason `timeout`. A read that fails has `permission_denied` when the driver's message says so, else `discovery_failed`. The driver's text is not returned. In a search, a connection with a reason is listed in `partial` and the tables read of it are kept. In a tree, a schema that could not be counted has `tableCount: null` and the reason. The routes also keep the 50 s [request budget](../API.md#requests-that-take-too-long).
+A read that does not finish in time has the reason `timeout`. A read that fails has `no_warehouse` or `unity_catalog_required` when the driver says so (Databricks), else `permission_denied` when its message says so, else `discovery_failed`. The driver's text is not returned. In a search, a connection with a reason is listed in `partial` and the tables read of it are kept. In a tree, a schema that could not be counted has `tableCount: null` and the reason. The routes also keep the 50 s [request budget](../API.md#requests-that-take-too-long).
 
 **Cache** (`CatalogListingCache`, `apps/api/src/connections/catalog-cache/`)
 

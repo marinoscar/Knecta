@@ -646,8 +646,6 @@ export class DiscoveryService {
     // Build a fully-qualified table reference (2-part, 3-part, or simple name)
     const tableRef = dialect
       ? profileTableRef(dialect, database, schema, table)
-      : dbType === 'databricks'
-      ? `${quote(database)}.${quote(schema)}.${quote(table)}`
       : `${quote(schema)}.${quote(table)}`;
 
     // Per-dialect column cast to text
@@ -786,7 +784,7 @@ LIMIT ${limit}`;
     let sample: RandomSample | null = null;
     const result = await this.runTableProfile(connectionId, database, 1, (dialect) => {
       sample = random ? randomSampleOf(dialect, sampleRows, random.rowCountEstimate) : null;
-      return buildColumnStatsSql(profileTableRef(dialect, database, schema, table), columns, sampleRows, sample);
+      return buildColumnStatsSql(profileTableRef(dialect, database, schema, table), columns, sampleRows, sample, dialect);
     }).catch((error: unknown) => {
       throw sample ? new RandomSampleFailedError(error) : error;
     });
@@ -825,7 +823,7 @@ LIMIT ${limit}`;
     random?: RandomSampleRequest,
   ): Promise<{ data: string[] }> {
     const result = await this.runTableProfile(connectionId, database, limit, (dialect) =>
-      buildTopValuesSql(profileTableRef(dialect, database, schema, table), column, sampleRows, limit, random && randomSampleOf(dialect, sampleRows, random.rowCountEstimate)),
+      buildTopValuesSql(profileTableRef(dialect, database, schema, table), column, sampleRows, limit, random && randomSampleOf(dialect, sampleRows, random.rowCountEstimate), dialect),
     );
     const values = result.rows.map((r) => (r[0] === null || r[0] === undefined ? '' : String(r[0]))).filter((v) => v !== '');
     this.logger.log(`Retrieved ${values.length} top values for column ${column} in table ${table} for connection ${connectionId}`);
@@ -849,7 +847,7 @@ LIMIT ${limit}`;
     random?: RandomSampleRequest,
   ): Promise<{ data: string[][] }> {
     const result = await this.runTableProfile(connectionId, database, columns.length * limit, (dialect) =>
-      buildTopValuesOfColumnsSql(profileTableRef(dialect, database, schema, table), columns, sampleRows, limit, random && randomSampleOf(dialect, sampleRows, random.rowCountEstimate)),
+      buildTopValuesOfColumnsSql(profileTableRef(dialect, database, schema, table), columns, sampleRows, limit, random && randomSampleOf(dialect, sampleRows, random.rowCountEstimate), dialect),
     );
     const values = parseTopValuesOfColumns(result.rows, columns.length);
     this.logger.log(
@@ -871,7 +869,7 @@ LIMIT ${limit}`;
     columns: string[],
   ): Promise<{ data: UniqueColumnCounts }> {
     const result = await this.runTableProfile(connectionId, database, 1, (dialect) =>
-      buildUniqueColumnsSql(profileTableRef(dialect, database, schema, table), columns),
+      buildUniqueColumnsSql(profileTableRef(dialect, database, schema, table), columns, dialect),
     );
     const counts = parseUniqueColumnsRow(result.rows[0] ?? [], columns.length);
     this.logger.log(
@@ -963,29 +961,29 @@ LIMIT ${limit}`;
     switch (request.kind) {
       case 'uniqueness': {
         const { tableRef, withClause } = one(request);
-        const r = await run(withClause + buildUniquenessSql({ tableRef, columns: request.columns }), 1);
+        const r = await run(withClause + buildUniquenessSql({ tableRef, columns: request.columns }, dialect), 1);
         data = parseUniquenessRow(r.rows[0]);
         break;
       }
       case 'containment': {
         const { from, to, withClause } = both(request.from, request.to);
-        data = parseContainmentRow((await run(withClause + buildContainmentSql(from, to, request.castToText), 1)).rows[0]);
+        data = parseContainmentRow((await run(withClause + buildContainmentSql(from, to, request.castToText, dialect), 1)).rows[0]);
         break;
       }
       case 'probe': {
         const { from, to, withClause } = both(request.from, request.to);
-        data = { hit: (await run(withClause + buildJoinProbeSql(from, to, request.castToText), 1)).rows.length > 0 };
+        data = { hit: (await run(withClause + buildJoinProbeSql(from, to, request.castToText, dialect), 1)).rows.length > 0 };
         break;
       }
       case 'integer_range': {
         const { tableRef, withClause } = one(request);
-        const r = await run(withClause + buildIntegerRangeSql({ tableRef, columns: [request.column] }), 1);
+        const r = await run(withClause + buildIntegerRangeSql({ tableRef, columns: [request.column] }, dialect), 1);
         data = parseIntegerRangeRow(r.rows[0]);
         break;
       }
       case 'key_copy': {
         const { tableRef, withClause } = one(request);
-        data = parseKeyCopyRow((await run(withClause + buildKeyCopySql({ ...request, tableRef }), 1)).rows[0]);
+        data = parseKeyCopyRow((await run(withClause + buildKeyCopySql({ ...request, tableRef }, dialect), 1)).rows[0]);
         break;
       }
     }

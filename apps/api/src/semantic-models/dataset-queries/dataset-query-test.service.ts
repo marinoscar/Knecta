@@ -94,7 +94,7 @@ const sameTable = (a: { schema: string; table: string }, b: { schema: string; ta
 /** The SQL dialect of an engine with a catalog (the only engines a dataset query runs on); file connections are read by DuckDB. */
 function dialectOf(dbType: string | null): SqlDialect {
   if (dbType === 's3' || dbType === 'azure_blob') return 'duckdb';
-  return dbType === 'snowflake' ? 'snowflake' : 'postgresql';
+  return dbType === 'snowflake' || dbType === 'databricks' ? dbType : 'postgresql';
 }
 
 /** Runs one more statement in the session of an inspection, on the driver's read-only path, under the same time limit. */
