@@ -12,6 +12,11 @@
  * After a statement that ran out of time no further one is sent for the
  * table: on a slow view each would take as long (#756).
  *
+ * The rows are drawn at random where the engine can (#1345): the first rows of
+ * a table are often its oldest, or all of one kind. A random sample that fails,
+ * runs out of time or comes back with too few rows is given up for the table,
+ * and its first rows are read instead; the profile says which it was.
+ *
  * A column becomes a unique key only when it is unique over the whole table
  * (#775): shown by the sample when that held every row, else by one more
  * statement. A check that cannot run leaves the column out, with a reason.
@@ -23,11 +28,14 @@
  */
 import type { ColumnInfo, ForeignKeyInfo } from '../../../connections/drivers/driver.interface';
 import { isWarehouseTimeout } from '../../../connections/drivers/warehouse-error';
-import { columnKind, PROFILE_COLUMNS_PER_STATEMENT, ProfileColumnKind, ProfileColumnSpec, UniqueColumnCounts } from '../../../discovery/table-profile-sql';
+import { columnKind, PROFILE_COLUMNS_PER_STATEMENT, ProfileColumnKind, ProfileColumnSpec, RandomSampleFailedError, RandomSampleRequest, SampleKind, UniqueColumnCounts } from '../../../discovery/table-profile-sql';
 import { compileDenyPatterns } from '../../../ontologies/value-index/deny-patterns';
 import { isCrossSourceError } from '../../sources/cross-source-relation';
 import type { SourceScope } from '../../sources/dataset-source';
 import { isEligibleForSampleData } from '../utils/inject-field-data-types';
+import { isKeyLikeName } from '../utils/name-words';
+
+export { isKeyLikeName };
 
 /** Share of distinct values among non-empty ones at which a column counts as unique. */
 export const UNIQUE_RATIO = 0.95;
@@ -43,6 +51,8 @@ export interface ProfileSettings {
   sampleRows: number;
   maxSampleValues: number;
   denyPatterns: string[];
+  /** `semanticModel.profiling.randomSample`; on when absent. */
+  randomSample?: boolean;
 }
 
 export type ColumnEvidenceStatus = 'profiled' | 'inconclusive';
@@ -117,12 +127,23 @@ export interface TableProfile extends SourceScope {
   rowCountEstimate: number | null;
   sampledRows: number | null;
   sampleRowsLimit: number;
+  /** Which rows were read; absent when none were. */
+  sampleKind?: SampleKind;
+  /** The sample is every row of the table. */
+  readWhole?: boolean;
   columns: ColumnProfile[];
   foreignKeys: ForeignKeyInfo[];
   /** Declared unique constraints (catalog), one column list each. */
   declaredUniqueKeys: string[][];
   /** Columns found unique over the whole table that are not the primary key (filled into `unique_keys`). */
   uniqueKeyCandidates: string[];
+  /**
+   * Columns of a key-like type proven unique and never empty over the whole
+   * table, small tables included (#1345): targets a relationship may be looked
+   * for at. A table of a few rows can be unique in a column by accident, so
+   * these are not all `uniqueKeyCandidates`; the names decide there.
+   */
+  provenUniqueColumns?: string[];
   /** How `uniqueKeyCandidates` were found; `sample` when absent. */
   uniqueKeyBasis?: Exclude<UniqueKeyBasis, 'declared'>;
   /** Columns unique in the sample only, or not checked. Absent when there are none. */
@@ -162,7 +183,8 @@ export interface ProfileDiscovery {
     table: string,
     columns: ProfileColumnSpec[],
     sampleRows: number,
-  ): Promise<{ data: { sampledRows: number | null; columns: { distinctCount: number | null; emptyCount: number | null; min: string | null; max: string | null }[] } }>;
+    random?: RandomSampleRequest,
+  ): Promise<{ data: { sampleKind?: SampleKind; tooFewRows?: boolean; sampledRows: number | null; columns: { distinctCount: number | null; emptyCount: number | null; min: string | null; max: string | null }[] } }>;
   /** The most frequent values of several columns, at most `PROFILE_COLUMNS_PER_STATEMENT`, in one statement; one list per column. */
   getTopValuesOfColumns(
     connectionId: string,
@@ -172,6 +194,7 @@ export interface ProfileDiscovery {
     columns: string[],
     sampleRows: number,
     limit: number,
+    random?: RandomSampleRequest,
   ): Promise<{ data: string[][] }>;
   /** Counts of several columns over the whole table, at most `PROFILE_COLUMNS_PER_STATEMENT`, in one statement (#775). */
   countUniqueColumns(
@@ -190,6 +213,7 @@ export interface ProfileDiscovery {
     column: string,
     sampleRows: number,
     limit: number,
+    random?: RandomSampleRequest,
   ): Promise<{ data: string[] }>;
 }
 
@@ -280,30 +304,6 @@ function isSampleable(col: ColumnInfo): boolean {
   return isEligibleForSampleData(col);
 }
 
-/** Words that say, at the end of a name, that a column identifies something. */
-const KEY_WORDS = new Set(['id', 'ids', 'key', 'code', 'uuid', 'guid', 'sk', 'pk', 'fk', 'seq', 'sequence', 'ref', 'identifier', 'number', 'no', 'num', 'nr', 'nbr']);
-/** Those that also say it in front (`id_customer`). Not the others: `num_orders` is a count and `ref_price` a price. */
-const LEADING_KEY_WORDS = new Set(['id', 'uuid', 'guid', 'sk', 'pk']);
-/** Written without a separator: `custkey`, `BARCODE`, `invoicenumber`. Not `id`: `paid` and `ORDERID` cannot be told apart. */
-const KEY_ENDING = /(?:key|code|number|uuid|guid)$/;
-
-/**
- * Whether the name of a column reads like a key or an identifier (#775), by
- * its words (separators and camelCase; case and a number at the end do not
- * count): `order_id`, `orderId`, `CUSTOMER_NO`, not `paid` or `notes`. Pure.
- */
-export function isKeyLikeName(name: string): boolean {
-  const words = name
-    .replace(/(\p{Ll}|\p{N})(\p{Lu})/gu, '$1 $2')
-    .replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, '$1 $2')
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .map((w) => w.replace(/\p{N}+$/u, ''))
-    .filter((w) => w !== '');
-  const last = words[words.length - 1];
-  return last !== undefined && (KEY_WORDS.has(last) || KEY_ENDING.test(last) || LEADING_KEY_WORDS.has(words[0]));
-}
-
 /**
  * True when a column found unique on the sample may be a unique key: exactly
  * unique (no repeated value) and never empty over at least
@@ -318,9 +318,10 @@ export function isUniqueKeyCandidate(
   sampledRows: number | null,
   primaryKey: string[],
   foreignKeyColumns: string[] = [],
+  minRows = MIN_ROWS_FOR_UNIQUE_KEY,
 ): boolean {
   if (col.status !== 'profiled' || !col.isUnique || col.allEmpty) return false;
-  if (sampledRows === null || sampledRows < MIN_ROWS_FOR_UNIQUE_KEY) return false;
+  if (sampledRows === null || sampledRows < minRows) return false;
   if (foreignKeyColumns.some((c) => c.toLowerCase() === col.name.toLowerCase())) return false;
   if (col.emptyCount !== 0 || col.distinctCount !== sampledRows) return false;
   if (col.kind === 'temporal' || col.kind === 'boolean' || col.kind === 'other') return false;
@@ -396,7 +397,10 @@ export class TableProfileError extends Error {
 }
 
 /** A time limit ended the read; a query over several sources has a reason code of its own. */
-const ranOutOfTime = (error: unknown): boolean => (isCrossSourceError(error) ? error.reasonCode === 'timeout' : isWarehouseTimeout(error));
+const ranOutOfTime = (error: unknown): boolean => {
+  if (error instanceof RandomSampleFailedError) return ranOutOfTime(error.cause);
+  return isCrossSourceError(error) ? error.reasonCode === 'timeout' : isWarehouseTimeout(error);
+};
 
 /**
  * Profile one table. Throws `TableProfileError` only when its columns cannot
@@ -441,6 +445,9 @@ export async function profileTable(discovery: ProfileDiscovery, input: ProfileTa
   const profiles = columns.map(emptyColumnProfile);
   const specs: ProfileColumnSpec[] = profiles.map((p) => ({ name: p.name, kind: p.kind }));
   let sampledRows: number | null = null;
+  let sampleKind: SampleKind | undefined;
+  /** Random rows, until they are given up for the table: every statement then reads the same first rows. */
+  let random: RandomSampleRequest | undefined = settings.randomSample === false ? undefined : { rowCountEstimate: input.rowCountEstimate };
 
   /** A statement ran out of time: nothing more is read of the table. */
   let timedOut = false;
@@ -460,12 +467,32 @@ export async function profileTable(discovery: ProfileDiscovery, input: ProfileTa
     timedOut = true;
     for (const p of profiles.slice(from)) p.reasonCode = 'timeout';
   };
+  const readStats = async (group: ProfileColumnSpec[]) => {
+    queries++;
+    const args = [connectionId, databaseName, schema, name, group, settings.sampleRows] as const;
+    const res = random ? await discovery.profileColumnStats(...args, random) : await discovery.profileColumnStats(...args);
+    if (res.data.sampledRows !== null) sampledRows = res.data.sampledRows;
+    sampleKind = res.data.sampleKind ?? 'first_rows';
+    return res;
+  };
+  /** The first statement decides whether the table can be sampled at random. */
+  const readFirstStats = async (group: ProfileColumnSpec[]) => {
+    try {
+      const res = await readStats(group);
+      if (sampleKind === 'random' && !res.data.tooFewRows) return res;
+      random = undefined;
+      if (!res.data.tooFewRows) return res;
+    } catch (error) {
+      // Without a random sample the first rows were read: the same statement would fail again
+      if (!(error instanceof RandomSampleFailedError)) throw error;
+      random = undefined;
+    }
+    return readStats(group);
+  };
   for (let start = 0; start < specs.length && !timedOut; start += PROFILE_COLUMNS_PER_STATEMENT) {
     const group = specs.slice(start, start + PROFILE_COLUMNS_PER_STATEMENT);
     try {
-      queries++;
-      const res = await discovery.profileColumnStats(connectionId, databaseName, schema, name, group, settings.sampleRows);
-      if (res.data.sampledRows !== null) sampledRows = res.data.sampledRows;
+      const res = await (start === 0 ? readFirstStats(group) : readStats(group));
       res.data.columns.forEach((s, i) => applyStats(start + i, s));
     } catch (error) {
       if (ranOutOfTime(error)) {
@@ -475,9 +502,7 @@ export async function profileTable(discovery: ProfileDiscovery, input: ProfileTa
       if (group.length === 1) continue;
       for (let i = 0; i < group.length && !timedOut; i++) {
         try {
-          queries++;
-          const res = await discovery.profileColumnStats(connectionId, databaseName, schema, name, [group[i]], settings.sampleRows);
-          if (res.data.sampledRows !== null) sampledRows = res.data.sampledRows;
+          const res = await readStats([group[i]]);
           applyStats(start + i, res.data.columns[0]);
         } catch (columnError) {
           if (ranOutOfTime(columnError)) stopAfterTimeout(start + i);
@@ -540,7 +565,7 @@ export async function profileTable(discovery: ProfileDiscovery, input: ProfileTa
       try {
         queries++;
         const names = group.map((p) => p.name);
-        const { data } = await discovery.getTopValuesOfColumns(connectionId, databaseName, schema, name, names, settings.sampleRows, limit);
+        const { data } = await discovery.getTopValuesOfColumns(connectionId, databaseName, schema, name, names, settings.sampleRows, limit, ...(random ? [random] : []));
         group.forEach((p, i) => applyValues(p, data[i] ?? []));
         continue;
       } catch (error) {
@@ -555,7 +580,7 @@ export async function profileTable(discovery: ProfileDiscovery, input: ProfileTa
       }
       try {
         queries++;
-        applyValues(p, (await discovery.getTopColumnValues(connectionId, databaseName, schema, name, p.name, settings.sampleRows, limit)).data);
+        applyValues(p, (await discovery.getTopColumnValues(connectionId, databaseName, schema, name, p.name, settings.sampleRows, limit, ...(random ? [random] : []))).data);
       } catch (error) {
         timedOut = ranOutOfTime(error);
         p.sampleValuesReason = timedOut ? 'timeout' : 'values_query_failed';
@@ -571,7 +596,7 @@ export async function profileTable(discovery: ProfileDiscovery, input: ProfileTa
     .map((p) => p.name);
 
   // Unique in the sample is unique in the table only when the sample held every row (#775)
-  const isWholeTable = sampledRows !== null && sampledRows < settings.sampleRows;
+  const isWholeTable = sampleKind === 'first_rows' && sampledRows !== null && sampledRows < settings.sampleRows;
   let uniqueKeyCandidates = unproven;
   const uniqueKeysLeftOut: UniqueKeyLeftOut[] = [];
   if (unproven.length > 0 && !isWholeTable) {
@@ -606,6 +631,9 @@ export async function profileTable(discovery: ProfileDiscovery, input: ProfileTa
       leaveOut(unproven.slice(checked.length), 'too_many_candidates');
     }
   }
+  const provenUniqueColumns = isWholeTable
+    ? profiles.filter((p) => !declaredSingle.has(p.name.toLowerCase()) && isUniqueKeyCandidate(p, sampledRows, primaryKey, fkColumns, 2)).map((p) => p.name)
+    : uniqueKeyCandidates;
   const inconclusive = profiles.filter((p) => p.status === 'inconclusive').length;
 
   return {
@@ -617,10 +645,13 @@ export async function profileTable(discovery: ProfileDiscovery, input: ProfileTa
     rowCountEstimate: input.rowCountEstimate,
     sampledRows,
     sampleRowsLimit: settings.sampleRows,
+    ...(sampleKind ? { sampleKind } : {}),
+    ...(isWholeTable ? { readWhole: true } : {}),
     columns: profiles,
     foreignKeys: input.foreignKeys,
     declaredUniqueKeys,
     uniqueKeyCandidates,
+    ...(provenUniqueColumns.length > 0 ? { provenUniqueColumns } : {}),
     uniqueKeyBasis: isWholeTable ? 'sample' : 'full',
     ...(uniqueKeysLeftOut.length > 0 ? { uniqueKeysLeftOut } : {}),
     warehouseQueries: queries,
@@ -636,6 +667,8 @@ export interface TableProfileSummary {
   reasonCode?: string;
   rowCountEstimate: number | null;
   sampledRows: number | null;
+  /** Which rows were read (#1345); absent in older reports, which read the first ones. */
+  sampleKind?: SampleKind;
   columns: number;
   inconclusiveColumns: number;
   hasComment: boolean;
@@ -670,6 +703,7 @@ export function summarizeTableProfile(p: TableProfile): TableProfileSummary {
     ...(p.reasonCode ? { reasonCode: p.reasonCode } : {}),
     rowCountEstimate: p.rowCountEstimate,
     sampledRows: p.sampledRows,
+    ...(p.sampleKind ? { sampleKind: p.sampleKind } : {}),
     columns: p.columns.length,
     inconclusiveColumns: p.columns.filter((c) => c.status === 'inconclusive').length,
     hasComment: !!p.comment,

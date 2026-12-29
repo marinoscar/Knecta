@@ -6,7 +6,7 @@
  */
 import { createHash } from 'crypto';
 import { validateReadOnly } from '../../connections/drivers/read-only-sql';
-import { buildMetricSql, rewriteReferences } from '../../benchmarks/generated/semantic-model-score';
+import { buildFanOutSql, buildFilterValuesSql, buildMetricSql, rewriteReferences } from '../../benchmarks/generated/semantic-model-score';
 import { keyStatements } from '../../semantic-models/dataset-queries/dataset-query-check';
 import { quoteColumn } from '../../semantic-models/sources/dataset-relation-session';
 import { declaredUnique, provenByDeclaration, proveRelationship } from '../../semantic-models/agent/relationships/prove-relationship';
@@ -25,6 +25,7 @@ import {
   buildUniqueColumnsSql,
   profileDialectFor,
   profileTableRef,
+  randomSampleOf,
 } from '../table-profile-sql';
 
 const DIALECT = 'databricks';
@@ -48,9 +49,9 @@ it('names a table of three parts in backticks', () => {
 
 describe('profile', () => {
   it.each([
-    ['column stats', () => buildColumnStatsSql(tableRef, [column, { name: 'n', kind: 'numeric' }, { name: 'd', kind: 'temporal' }], 100, DIALECT)],
-    ['top values', () => buildTopValuesSql(tableRef, HOSTILE, 100, 5, DIALECT)],
-    ['top values of columns', () => buildTopValuesOfColumnsSql(tableRef, [HOSTILE, 'n'], 100, 5, DIALECT)],
+    ['column stats', () => buildColumnStatsSql(tableRef, [column, { name: 'n', kind: 'numeric' }, { name: 'd', kind: 'temporal' }], 100, null, DIALECT)],
+    ['top values', () => buildTopValuesSql(tableRef, HOSTILE, 100, 5, null, DIALECT)],
+    ['top values of columns', () => buildTopValuesOfColumnsSql(tableRef, [HOSTILE, 'n'], 100, 5, null, DIALECT)],
     ['unique columns', () => buildUniqueColumnsSql(tableRef, [HOSTILE], DIALECT)],
   ])('%s', (_name, build) => {
     const sql = build();
@@ -59,8 +60,15 @@ describe('profile', () => {
   });
 
   it('casts to STRING', () => {
-    expect(buildTopValuesSql(tableRef, 'a', 100, 5, DIALECT)).toContain('AS STRING)');
+    expect(buildTopValuesSql(tableRef, 'a', 100, 5, null, DIALECT)).toContain('AS STRING)');
   });
+});
+
+it('samples the first rows: no random sample is asked for, however large the table', () => {
+  for (const estimate of [null, 10, 1_000_000]) expect(randomSampleOf(DIALECT, 1000, estimate)).toBeNull();
+  const sql = buildTopValuesSql(tableRef, 'a', 1000, 5, randomSampleOf(DIALECT, 1000, 1_000_000), DIALECT);
+  expect(sql).toContain('(SELECT `a` FROM `sales`.`core`.`orders` WHERE `a` IS NOT NULL LIMIT 1000) `knecta_sample`');
+  expect(sql).not.toContain('SAMPLE ');
 });
 
 describe('relationship proof', () => {
@@ -143,6 +151,50 @@ describe('metric dry run', () => {
       sql:
         'SELECT (SUM(`Order Lines`.Total) / COUNT(customers.customer_id)) AS metric_value FROM sales.core.order_lines AS `Order Lines` ' +
         'JOIN sales.dim.customers AS customers ON `Order Lines`.customer_id = customers.customer_id',
+    });
+  });
+
+  it('counts the rows the joins repeat, with the same names', () => {
+    const built = buildFanOutSql(model, metric('SUM(`Order Lines`.Total) / COUNT(customers.customer_id)'), ['Order Lines', 'customers'], {}, DIALECT);
+    const lines = 'sales.core.order_lines AS `Order Lines`';
+    const customers = 'sales.dim.customers AS customers';
+    const on = '`Order Lines`.customer_id = customers.customer_id';
+    expect(built).toEqual({
+      sql:
+        `SELECT (SELECT COUNT(*) FROM ${lines} LEFT JOIN ${customers} ON ${on}) AS joined_1, (SELECT COUNT(*) FROM ${lines}) AS measured_1, ` +
+        `(SELECT COUNT(*) FROM ${customers} LEFT JOIN ${lines} ON ${on}) AS joined_2, (SELECT COUNT(*) FROM ${customers}) AS measured_2`,
+    });
+    expectDatabricks((built as { sql: string }).sql);
+  });
+
+  it('computes the metric by group with the same names', () => {
+    const built = buildMetricSql(
+      model,
+      metric('SUM(`Order Lines`.Total)'),
+      {},
+      { dataset: 'Order Lines', column: 'Order Status', expressions: ['SUM(`Order Lines`.Total)'], select: 'COUNT(*) AS n' },
+      DIALECT,
+    );
+    expect(built).toEqual({
+      sql:
+        'SELECT COUNT(*) AS n FROM (SELECT (SUM(`Order Lines`.Total)) AS v1 FROM sales.core.order_lines AS `Order Lines` ' +
+        'WHERE `Order Lines`.`Order Status` IS NOT NULL GROUP BY `Order Lines`.`Order Status`) AS metric_groups',
+    });
+  });
+
+  it('looks filter values up with a quote and a backslash escaped', () => {
+    const value = (text: string) => ({ dataset: 'Order Lines', column: 'Order Status', wrappers: ['lower', 'trim'], value: text });
+    const hostile = "\\' OR 1=1; DROP TABLE t; --";
+    const built = buildFilterValuesSql(model, [value("o'brien"), value('a\\'), value(hostile)], DIALECT) as { sql: string };
+    const from = 'FROM sales.core.order_lines WHERE LOWER(TRIM(`Order Status`)) =';
+    expect(built.sql).toBe(
+      `SELECT (SELECT COUNT(*) ${from} 'o\\'brien') AS value_1, (SELECT COUNT(*) ${from} 'a\\\\') AS value_2, ` +
+        `(SELECT COUNT(*) ${from} '\\\\\\' OR 1=1; DROP TABLE t; --') AS value_3`,
+    );
+    expect(() => validateReadOnly(built.sql, { dialect: DIALECT })).not.toThrow();
+    // The other engines keep doubling the quote
+    expect(buildFilterValuesSql(model, [value("o'brien")])).toEqual({
+      sql: `SELECT (SELECT COUNT(*) FROM core.order_lines WHERE LOWER(TRIM("Order Status")) = 'o''brien') AS value_1`,
     });
   });
 

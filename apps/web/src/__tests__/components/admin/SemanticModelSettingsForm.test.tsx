@@ -47,6 +47,21 @@ describe('SemanticModelSettingsForm', () => {
     expect(screen.getByLabelText('Most domains per model')).toHaveValue(12);
   });
 
+  it('has the random-row switch on unless it was turned off, and saves only it (#1345)', async () => {
+    const user = userEvent.setup();
+    renderForm();
+    const random = screen.getByLabelText('Profile random rows');
+    expect(random).toBeChecked();
+    await user.click(random);
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ profiling: { randomSample: false } }));
+  });
+
+  it('shows the random-row switch off when it is stored off (#1345)', () => {
+    renderForm({ profiling: { randomSample: false } } as never);
+    expect(screen.getByLabelText('Profile random rows')).not.toBeChecked();
+  });
+
   it('saves the switch and the number', async () => {
     const user = userEvent.setup();
     renderForm();

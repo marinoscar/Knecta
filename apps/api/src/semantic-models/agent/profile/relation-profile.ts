@@ -99,11 +99,11 @@ export async function profileQueryDataset(discovery: RelationDiscovery, input: P
         getTableComment: async () => ({ data: null }),
         listUniqueConstraints: async () => ({ data: [] }),
         profileColumnStats: async (_c, _d, _s, _t, specs, sampleRows) => {
-          const result = await session.query(buildColumnStatsSql(session.relation(), specs, sampleRows, session.dialect), 1);
+          const result = await session.query(buildColumnStatsSql(session.relation(), specs, sampleRows, null, session.dialect), 1);
           return { data: parseColumnStatsRow(result.rows[0] ?? [], specs.length) };
         },
         getTopValuesOfColumns: async (_c, _d, _s, _t, names, sampleRows, limit) => {
-          const result = await session.query(buildTopValuesOfColumnsSql(session.relation(), names, sampleRows, limit, session.dialect), names.length * limit);
+          const result = await session.query(buildTopValuesOfColumnsSql(session.relation(), names, sampleRows, limit, null, session.dialect), names.length * limit);
           return { data: parseTopValuesOfColumns(result.rows, names.length) };
         },
         countUniqueColumns: async (_c, _d, _s, _t, names) => {
@@ -111,7 +111,7 @@ export async function profileQueryDataset(discovery: RelationDiscovery, input: P
           return { data: parseUniqueColumnsRow(result.rows[0] ?? [], names.length) };
         },
         getTopColumnValues: async (_c, _d, _s, _t, column, sampleRows, limit) => {
-          const result = await session.query(buildTopValuesSql(session.relation(), column, sampleRows, limit, session.dialect), limit);
+          const result = await session.query(buildTopValuesSql(session.relation(), column, sampleRows, limit, null, session.dialect), limit);
           return { data: result.rows.map((r) => (r[0] === null || r[0] === undefined ? '' : String(r[0]))).filter((v) => v !== '') };
         },
       };

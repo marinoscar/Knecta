@@ -166,18 +166,34 @@ describeIfDuckDB.each([
       });
     });
 
+    const ticketProfile = (sampleRows: number, randomSample?: boolean) =>
+      profileTable(serviceFor(connection), {
+        connectionId: 'c1', databaseName: 'my-lake', tableFQN: 'sales.tickets', foreignKeys: [], rowCountEstimate: null,
+        settings: { sampleRows, maxSampleValues: 0, denyPatterns: [], ...(randomSample === undefined ? {} : { randomSample }) },
+      });
+
     it('a profile takes no unique key that repeats after its sample (#775)', async () => {
-      const profile = (sampleRows: number) =>
-        profileTable(serviceFor(connection), {
-          connectionId: 'c1', databaseName: 'my-lake', tableFQN: 'sales.tickets', foreignKeys: [], rowCountEstimate: null,
-          settings: { sampleRows, maxSampleValues: 0, denyPatterns: [] },
-        });
-      expect(await profile(500)).toMatchObject({
+      // The first rows: the repeats of `ticket` and the empty values of `serial` come after them
+      expect(await ticketProfile(500, false)).toMatchObject({
+        sampleKind: 'first_rows',
         uniqueKeyBasis: 'full',
         uniqueKeyCandidates: ['id', 'doc'],
         uniqueKeysLeftOut: [{ column: 'ticket', reason: 'not_unique' }, { column: 'serial', reason: 'has_nulls' }],
       });
-      expect(await profile(5000)).toMatchObject({ uniqueKeyBasis: 'sample', uniqueKeyCandidates: ['id', 'doc'] });
+      expect(await ticketProfile(5000)).toMatchObject({ uniqueKeyBasis: 'sample', uniqueKeyCandidates: ['id', 'doc'] });
+    });
+
+    it('a random sample that holds an empty value offers no such key, and is the same every time (#1345)', async () => {
+      const first = await ticketProfile(500);
+      // `serial` is empty in the sample, so it was never a candidate and is not listed as left out
+      expect(first).toMatchObject({
+        sampleKind: 'random',
+        uniqueKeyBasis: 'full',
+        uniqueKeyCandidates: ['id', 'doc'],
+        uniqueKeysLeftOut: [{ column: 'ticket', reason: 'not_unique' }],
+      });
+      expect(first.columns.find((c) => c.name === 'serial')!.emptyCount).toBeGreaterThan(0);
+      expect((await ticketProfile(500)).columns).toEqual(first.columns);
     });
 
     it('keeps one profiling session across tables, and every read is of its own table (#756)', async () => {
