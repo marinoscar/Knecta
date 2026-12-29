@@ -557,15 +557,34 @@ export function buildMetricSql(model: unknown, metric: OSIMetric, options: Metri
 
 /**
  * The SELECT of one row that tells whether the joins of `metric` repeat rows
- * (#1345): the rows of the join it is evaluated on, then the rows of each of
- * `measured` (names of its datasets).
+ * (#1345): for each of `measured` (names of its datasets), the rows of that
+ * dataset once the others are joined to it along the joins the metric is
+ * evaluated on, and then its own rows. The joins of this count are left joins
+ * from the measured dataset, so a row without a match stays: the first number
+ * is larger than the second exactly when a row is repeated, however many rows
+ * the inner joins of the metric drop.
  */
 export function buildFanOutSql(model: unknown, metric: OSIMetric, measured: readonly string[], options: MetricSqlOptions = {}): MetricSql {
   const parts = metricFrom(model, metric, options);
   if ('error' in parts) return parts;
   if (measured.some((d) => !parts.relations.has(d))) return { error: 'measured_dataset_not_joined' };
-  const counts = measured.map((d, i) => `(SELECT COUNT(*) FROM ${parts.relations.get(d)} AS ${ident(d)}) AS measured_${i + 1}`);
-  return { sql: `SELECT ${[`(SELECT COUNT(*) FROM ${parts.from}) AS joined_rows`, ...counts].join(', ')}` };
+  const relation = (name: string) => `${parts.relations.get(name)} AS ${ident(name)}`;
+  const counts = measured.flatMap((start, i) => {
+    let from = relation(start);
+    const joined = new Set([start]);
+    const left = [...parts.joins];
+    // The joins form a tree, so from any of its datasets one of them always reaches a new one
+    while (left.length > 0) {
+      const at = left.findIndex((j) => joined.has(j.rel.from) !== joined.has(j.rel.to));
+      if (at < 0) break;
+      const [{ rel, on }] = left.splice(at, 1);
+      const next = joined.has(rel.from) ? rel.to : rel.from;
+      joined.add(next);
+      from += ` LEFT JOIN ${relation(next)} ON ${on}`;
+    }
+    return [`(SELECT COUNT(*) FROM ${from}) AS joined_${i + 1}`, `(SELECT COUNT(*) FROM ${relation(start)}) AS measured_${i + 1}`];
+  });
+  return { sql: `SELECT ${counts.join(', ')}` };
 }
 
 /** A text value a metric compares a column with; `wrappers` are functions around the column, outermost first. */
@@ -594,6 +613,8 @@ interface MetricFrom {
   from: string;
   /** What each of them is read from, by its name. */
   relations: Map<string, string>;
+  /** The joins of `from`: a tree over its datasets. */
+  joins: Array<{ rel: OSIRelationship; on: string }>;
   datasets: OSIDataset[];
   /** The formula with the names of the datasets as aliases. */
   expression: string;
@@ -660,14 +681,16 @@ function metricFrom(model: unknown, metric: OSIMetric, options: MetricSqlOptions
     relations.set(d.name, relation ?? sourceRef(d));
   }
   let from = `${relations.get(root)} AS ${ident(root)}`;
+  const conditions: MetricFrom['joins'] = [];
   for (const j of joins) {
     const on = j.rel.from_columns
       .map((c, i) => `${ident(j.rel.from)}.${ident(stripQuotes(c))} = ${ident(j.rel.to)}.${ident(stripQuotes(j.rel.to_columns[i] ?? ''))}`)
       .join(' AND ');
     if (!on) return { error: `relationship_without_columns: ${j.rel.name}` };
     from += ` JOIN ${relations.get(j.name)} AS ${ident(j.name)} ON ${on}`;
+    conditions.push({ rel: j.rel, on });
   }
-  return { from, relations, datasets, expression };
+  return { from, relations, joins: conditions, datasets, expression };
 }
 
 /**

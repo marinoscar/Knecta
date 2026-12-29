@@ -128,7 +128,7 @@ export class ElementAuthoringController {
       'Puts the fragment into a copy of the model (`elementId` when it replaces a stored element) and returns its problems, as 200 with `valid: false`. ' +
       'When it is valid and `run` is not false, the read-only check of its kind runs: the table and columns of a dataset or field in the live catalog, the proof of a relationship ' +
       '(`datasetFragment` gives a side that is not saved yet), or the checks and dry run of a metric. A check that cannot run is `inconclusive`. ' +
-      'After a dry run that passed, rows are counted: a join with more rows than the dataset the metric measures is `failed` with `fan_out`, and a text the formula filters on that its column does not hold is `inconclusive` with `filter_value_unknown`. ' +
+      'After a dry run that passed, rows are counted: a join that repeats rows of the dataset the metric measures is `failed` with `fan_out`, and a text the formula filters on that its column does not hold is `inconclusive` with `filter_value_unknown`. ' +
       'It runs on the connection of the dataset; `datasetSource` names it for a dataset that is not stored yet (the `fragment` of a new dataset, or the `datasetFragment` of a relationship), as in the create body, and stores nothing. ' +
       'For a query dataset it is the one source its query reads, also a connection the model does not have yet; a fragment that states another in `source_keys` is 422 QUERY_DATASET_SOURCE_NOT_ALLOWED. ' +
       'Where the model reads every database of that connection, the query names the database asked for in front of every table (`database.schema.table`): otherwise the check, or the proof of the relationship, is not run on it (`database_unknown`, QUERY_TABLE_NOT_FOUND). ' +

@@ -29,9 +29,10 @@
  *
  * After a dry run that passed, two checks count rows on the warehouse (#1345),
  * each with one statement through the same path:
- * - `fan_out`, for a formula over several datasets: the join must not have
- *   more rows than the dataset the formula measures, or its rows are added up
- *   more than once. More rows fail the metric, with both counts as evidence.
+ * - `fan_out`, for a formula over several datasets: joined from the dataset
+ *   the formula measures, without dropping a row, there must be no more rows
+ *   than the dataset has, or its rows are added up more than once. More rows
+ *   fail the metric, with both counts as evidence.
  * - `filter_values`: the text values the formula filters on must occur in
  *   their columns. A value that does not is not proof of a mistake (the data
  *   may not hold it yet), so the metric stays, `inconclusive`. When the dry
@@ -230,7 +231,7 @@ export interface MetricEvidence {
     /** #676: the table the reason is about (`input_too_large`): its source key and name, never a value. */
     input?: { sourceKey: string; table: string };
   };
-  /** #1345: the rows of the join against those of the dataset the formula measures. */
+  /** #1345: the rows of the measured dataset, and how many they are once joined, none dropped. */
   fanOut?: {
     outcome: CheckOutcome;
     reason?: DryRunInconclusiveReason;
@@ -909,33 +910,28 @@ async function checkFilterValues(ast: MetricAst, ctx: MetricCheckContext, opts: 
 }
 
 /**
- * Whether the joins of a formula repeat the rows it adds up (#1345): the join
- * has more rows than the dataset the aggregate measures. Of an aggregate over
- * columns of several datasets the one with most rows counts. An aggregate a
- * repeated row does not change (`COUNT(DISTINCT ...)`, `MIN`, `MAX`) is left
- * out, and with no other nothing is sent.
- *
- * The joins are inner joins: rows of the measured dataset without a match are
- * not in the join, so a join that both loses and repeats rows can pass.
+ * Whether the joins of a formula repeat the rows it adds up (#1345): joined
+ * from the measured dataset, without dropping a row, there are more rows than
+ * the dataset has. An aggregate over columns of several datasets is right when
+ * one of them is not repeated: that one gives the rows the formula is about.
+ * An aggregate a repeated row does not change (`COUNT(DISTINCT ...)`, `MIN`,
+ * `MAX`) is left out, and with no other nothing is sent.
  */
 async function checkFanOut(ast: MetricAst, metric: OSIMetric, ctx: MetricCheckContext, opts: CheckMetricsOptions, used: string[]): Promise<MetricEvidence['fanOut']> {
   const index = new ModelIndex(ctx);
   const groups = measuredDatasets(ast, (parts) => index.resolve(parts)?.dataset.name ?? null, used);
   if (groups.length === 0) return { outcome: 'passed' };
   const measured = [...new Set(groups.flat())];
-  const read = await readCounts(metricStatement(ctx, opts, (model, relationOf) => buildFanOutSql(model, metric, measured, { relationOf })), used, measured.length + 1);
+  const read = await readCounts(metricStatement(ctx, opts, (model, relationOf) => buildFanOutSql(model, metric, measured, { relationOf })), used, measured.length * 2);
   if ('reason' in read) return { outcome: 'inconclusive', reason: read.reason };
-  const [joinedRows, ...rows] = read.counts;
-  const rowsOf = (dataset: string) => rows[measured.indexOf(dataset)];
-  // The largest dataset of each aggregate; the one repeated most is told
-  const [smallest] = groups.map((g) => g.reduce((a, b) => (rowsOf(b) > rowsOf(a) ? b : a))).sort((a, b) => rowsOf(a) - rowsOf(b));
-  return {
-    outcome: joinedRows > rowsOf(smallest) ? 'failed' : 'passed',
-    dataset: smallest,
-    measuredRows: rowsOf(smallest),
-    joinedRows,
-    ms: read.ms,
+  const counted = (dataset: string) => {
+    const at = measured.indexOf(dataset) * 2;
+    return { dataset, joinedRows: read.counts[at], measuredRows: read.counts[at + 1] };
   };
+  const repeat = (c: ReturnType<typeof counted>) => c.joinedRows / Math.max(1, c.measuredRows);
+  // The least repeated dataset of each aggregate; of those, the one repeated most is told
+  const [worst] = groups.map((g) => g.map(counted).reduce((a, b) => (repeat(b) < repeat(a) ? b : a))).sort((a, b) => repeat(b) - repeat(a));
+  return { outcome: worst.joinedRows > worst.measuredRows ? 'failed' : 'passed', ...worst, ms: read.ms };
 }
 
 /**
