@@ -1,0 +1,258 @@
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
+import { JobRunner } from '../../common/jobs/job-runner';
+import { ago } from '../../common/jobs/job-timing';
+import { PrismaService } from '../../prisma/prisma.service';
+import { runBulkTransaction } from '../elements/element-batch';
+import { CONTEXT_FILE_JOB, LAST_JOB, LOST } from '../context/context-file-job';
+import { contextFileReading, PART_SELECT } from '../context/context-part-rows';
+import type { ContextPartContent } from '../context/context-parts';
+import { changedAfter, draftNotFound, isBeingRead, isLost, lockDraft } from '../context/draft-context.service';
+import { NO_FILE, RUN_CONTEXT_SELECT, RunContextService } from '../context/run-context.service';
+import type { CreateModelDraftBody, ModelDraftFields } from '../dto/model-draft.dto';
+import { plannedDescription } from '../sources/generation-plan';
+import { assertSelectionSize, normalizeSelection, selectionOfRun, type TableReference } from '../sources/run-selection';
+
+/** Drafts one person can have. */
+export const MAX_DRAFTS = 10;
+/** A draft is deleted this long after its last change. */
+export const DRAFT_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
+
+const DRAFT_SELECT = {
+  id: true,
+  name: true,
+  description: true,
+  step: true,
+  connectionIds: true,
+  selection: true,
+  createdAt: true,
+  updatedAt: true,
+} as const satisfies Prisma.SemanticModelDraftSelect;
+type DraftRow = Prisma.SemanticModelDraftGetPayload<{ select: typeof DRAFT_SELECT }>;
+
+const asJson = (selection: TableReference[]) => selection as unknown as Prisma.InputJsonValue;
+const tablesOf = (row: Pick<DraftRow, 'selection'>) => row.selection as unknown as TableReference[];
+
+/** `GET /api/semantic-models/drafts/:id`. */
+export interface ModelDraftView extends Omit<DraftRow, 'selection'> {
+  selection: TableReference[];
+  /** When it is deleted unless it is changed before. */
+  expiresAt: Date;
+}
+
+/** `GET /api/semantic-models/drafts`. */
+export interface ModelDraftSummary extends Omit<ModelDraftView, 'selection'> {
+  tables: number;
+  contextParts: number;
+  /** Of the context parts, those that are files. */
+  files: number;
+}
+
+const expiresAt = ({ updatedAt }: Pick<DraftRow, 'updatedAt'>) => new Date(updatedAt.getTime() + DRAFT_KEPT_MS);
+const toView = (row: DraftRow): ModelDraftView => ({ ...row, selection: tablesOf(row), expiresAt: expiresAt(row) });
+
+/** The draft was changed between the checks of a run and its start: the run is checked again. */
+export class DraftChangedError extends Error {}
+
+/** What a run takes from a draft. */
+export interface DraftForRun {
+  name: string;
+  description: string;
+  selection: TableReference[];
+  parts: ContextPartContent[];
+  /** In the transaction that creates the run: its parts become those of the run and the draft is gone. */
+  handOver: (tx: Prisma.TransactionClient, runId: string) => Promise<void>;
+}
+
+/**
+ * The drafts of the wizard for a new semantic model (SCE.6, #1340): a person's
+ * own, seen by nobody else. The last write wins, and each moves the time after
+ * which the draft is deleted. The tables are checked against their connections
+ * only when a run starts. Logs hold ids and counts only: a name, a description
+ * and a text are content. Not audited: nothing that others see changes.
+ */
+@Injectable()
+export class ModelDraftsService {
+  private readonly logger = new Logger(ModelDraftsService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly runContext: RunContextService,
+    @Optional() private readonly jobs?: JobRunner,
+  ) {}
+
+  async list(userId: string): Promise<{ items: ModelDraftSummary[]; max: number }> {
+    const rows = await this.prisma.semanticModelDraft.findMany({
+      where: { ownerId: userId },
+      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+      select: { ...DRAFT_SELECT, contextParts: { select: { kind: true } } },
+    });
+    return {
+      items: rows.map(({ contextParts, selection, ...row }) => ({
+        ...row,
+        expiresAt: expiresAt(row),
+        tables: tablesOf({ selection }).length,
+        contextParts: contextParts.length,
+        files: contextParts.filter(({ kind }) => kind !== 'text').length,
+      })),
+      max: MAX_DRAFTS,
+    };
+  }
+
+  async get(id: string, userId: string): Promise<ModelDraftView> {
+    const row = await this.prisma.semanticModelDraft.findFirst({ where: { id, ownerId: userId }, select: DRAFT_SELECT });
+    if (!row) throw draftNotFound();
+    return toView(row);
+  }
+
+  async create({ fromRunId, ...sent }: CreateModelDraftBody, userId: string): Promise<ModelDraftView> {
+    const copied = fromRunId ? await this.copyOfRun(fromRunId) : null;
+    const { name = '', description = '', step = 'name', connectionIds = [], selection = [] } = checked({ ...copied?.fields, ...given(sent) });
+    const row = await runBulkTransaction(this.prisma, async (tx) => {
+      // The second of two requests at the same time counts the draft of the first
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`semantic_model_drafts:${userId}`}::text, 0))`;
+      const own = await tx.semanticModelDraft.findMany({ where: { ownerId: userId }, orderBy: { updatedAt: 'asc' }, select: { id: true, name: true, updatedAt: true } });
+      if (own.length >= MAX_DRAFTS) {
+        throw new ConflictException({
+          code: 'DRAFT_LIMIT',
+          message: `You have ${MAX_DRAFTS} drafts, the most one person can have; delete one first`,
+          details: { maxDrafts: MAX_DRAFTS, oldest: own[0] },
+        });
+      }
+      const created = await tx.semanticModelDraft.create({
+        data: { ownerId: userId, name, description, step, connectionIds, selection: asJson(selection) },
+        select: DRAFT_SELECT,
+      });
+      if (copied && copied.parts.length > 0) {
+        await tx.semanticModelContextPart.createMany({
+          data: copied.parts.map(({ id: _id, pageStarts, ...part }, position) => ({
+            ...part,
+            // `null` alone would not empty a JSON column
+            ...(pageStarts === null ? {} : { pageStarts }),
+            draftId: created.id,
+            position,
+            addedById: userId,
+          })),
+        });
+      }
+      return created;
+    });
+    this.logger.log(`Semantic model draft ${row.id} created by user ${userId}${fromRunId ? ` from run ${fromRunId}` : ''}`);
+    return toView(row);
+  }
+
+  async update(id: string, changes: ModelDraftFields, userId: string): Promise<ModelDraftView> {
+    const row = await this.prisma.$transaction(async (tx) => {
+      const last = await lockDraft(tx, id, userId);
+      const stored = await tx.semanticModelDraft.findUniqueOrThrow({ where: { id }, select: DRAFT_SELECT });
+      const { selection, ...rest } = checked({ connectionIds: stored.connectionIds, selection: tablesOf(stored), ...given(changes) });
+      return tx.semanticModelDraft.update({ where: { id }, data: { ...rest, selection: asJson(selection), updatedAt: changedAfter(last) }, select: DRAFT_SELECT });
+    });
+    return toView(row);
+  }
+
+  /** The draft with its context; a file that is being read is read no further. */
+  async remove(id: string, userId: string): Promise<void> {
+    const jobs = await runBulkTransaction(this.prisma, async (tx) => {
+      await lockDraft(tx, id, userId);
+      const running = await tx.semanticModelContextFileJob.findMany({ where: { draftId: id, status: 'running' }, select: { id: true } });
+      await tx.semanticModelDraft.delete({ where: { id }, select: { id: true } });
+      return running;
+    });
+    jobs.forEach((job) => this.jobs?.cancel(CONTEXT_FILE_JOB, job.id));
+    this.logger.log(`Semantic model draft ${id} deleted by user ${userId}`);
+  }
+
+  /** Deletes the drafts nobody changed for 7 days; one with a file that is being read waits for its end, which is a change. */
+  async purgeExpired(): Promise<void> {
+    const { count } = await this.prisma.semanticModelDraft.deleteMany({
+      where: { updatedAt: { lt: ago(DRAFT_KEPT_MS) }, fileJobs: { none: { status: 'running' } } },
+    });
+    if (count > 0) this.logger.log(`Deleted ${count} semantic model drafts nobody changed for 7 days`);
+  }
+
+  // ─── Start a run ──────────────────────────────────────────────────────────
+
+  /**
+   * What a run needs of the draft: 400 `DRAFT_INCOMPLETE` without a name or a
+   * table, 409 `CONTEXT_FILE_READING` while a file is read. Nothing changes
+   * before `handOver`, which throws `DraftChangedError` when the draft is not
+   * the one that was read here.
+   */
+  async forRun(id: string, userId: string): Promise<DraftForRun> {
+    const draft = await this.prisma.semanticModelDraft.findFirst({
+      where: { id, ownerId: userId },
+      select: { ...DRAFT_SELECT, contextParts: { select: { ...PART_SELECT, fileJobs: LAST_JOB }, orderBy: { position: 'asc' } } },
+    });
+    if (!draft) throw draftNotFound();
+    const selection = tablesOf(draft);
+    const missing = [...(draft.name.trim() === '' ? ['name'] : []), ...(selection.length === 0 ? ['selection'] : [])];
+    if (missing.length > 0) {
+      throw new BadRequestException({
+        code: 'DRAFT_INCOMPLETE',
+        message: `The draft has no ${missing.map((field) => (field === 'name' ? 'name' : 'tables')).join(' and no ')} yet`,
+        details: { missing },
+      });
+    }
+    if (draft.contextParts.some(isBeingRead)) throw contextFileReading('A file is still being read; start the run when it has been read');
+    const lost = draft.contextParts.filter(isLost).map((part) => part.id);
+    return {
+      name: draft.name,
+      description: draft.description,
+      selection,
+      parts: draft.contextParts,
+      handOver: async (tx, runId) => {
+        const last = await lockDraft(tx, id, userId);
+        if (last.getTime() !== draft.updatedAt.getTime()) throw new DraftChangedError();
+        if (lost.length > 0) {
+          await tx.semanticModelContextPart.updateMany({ where: { id: { in: lost } }, data: { ...LOST, chars: 0 } });
+        }
+        await tx.semanticModelContextPart.updateMany({ where: { draftId: id }, data: { draftId: null, runId } });
+        await tx.semanticModelDraft.delete({ where: { id }, select: { id: true } });
+      },
+    };
+  }
+
+  /** A run that made no model, as the fields and parts of a draft. */
+  private async copyOfRun(runId: string) {
+    const run = await this.prisma.semanticModelRun.findUnique({
+      where: { id: runId },
+      select: { ...RUN_CONTEXT_SELECT, status: true, name: true, selection: true, connectionId: true, databaseName: true, selectedTables: true },
+    });
+    if (!run) throw new NotFoundException(`Semantic model run with ID ${runId} not found`);
+    if (!['failed', 'cancelled'].includes(run.status) || run.semanticModelId) {
+      throw new ConflictException({ code: 'RUN_NOT_RETRYABLE', message: 'Only a failed or cancelled run that was to make a new model can be tried again' });
+    }
+    const selection = normalizeSelection(selectionOfRun(run));
+    const fields: ModelDraftFields = {
+      name: run.name ?? '',
+      description: plannedDescription(run.plan) ?? '',
+      step: 'generate',
+      connectionIds: selection.map((table) => table.connectionId),
+      selection,
+    };
+    // An older run recorded its parts, or only one text
+    const parts = (await this.runContext.storedPartsOf(run)) ?? (await this.runContext.partsOf(run)).map((part) => ({ ...NO_FILE, ...part }));
+    return { fields, parts };
+  }
+}
+
+/** Without the fields that were not sent. */
+const given = (fields: ModelDraftFields) => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as ModelDraftFields;
+
+/** Each table and connection once, within the limits of a run, and no table of a connection that is not chosen. */
+function checked<T extends ModelDraftFields>(fields: T): T & { selection: TableReference[]; connectionIds: string[] } {
+  const selection = normalizeSelection(fields.selection ?? []);
+  const connectionIds = [...new Set((fields.connectionIds ?? []).map((id) => id.toLowerCase()))];
+  assertSelectionSize(selection, connectionIds);
+  const chosen = new Set(connectionIds);
+  const others = [...new Set(selection.map((table) => table.connectionId))].filter((id) => !chosen.has(id));
+  if (others.length > 0) {
+    throw new BadRequestException({
+      code: 'CONNECTION_NOT_CHOSEN',
+      message: 'The selection has tables of a connection that is not in connectionIds',
+      details: { connectionIds: others },
+    });
+  }
+  return { ...fields, selection, connectionIds };
+}

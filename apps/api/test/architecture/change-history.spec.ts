@@ -32,7 +32,7 @@ const textOf = (path: string) => files.find((f) => f.path === path)!.text;
 const VERB = '(?:create|createMany|createManyAndReturn|update|updateMany|updateManyAndReturn|upsert|delete|deleteMany)';
 const WRITES = new RegExp(`\\bsemanticModel(?:Element|ContextPart)?\\s*\\.${VERB}\\(`, 'g');
 /** Helpers that write element rows, context parts or a proposal with the client of their caller. */
-const HELPERS = /(?<!function )\b(?:syncElements|applyReconcilePlan|writeGenerationRows|createFirstRows|keyRejectedDatasets|moveRejectedChildren|renameInProposals)\(/g;
+const HELPERS = /(?<!function )\b(?:syncElements|applyReconcilePlan|writeGenerationRows|createFirstRows|keyRejectedDatasets|moveRejectedChildren|renameInProposals|replaceContextParts)\(/g;
 const RECORDS = /(?<!function )\b(?:withModelHistory|recordModelCreated)\(/g;
 const IMPORTS = /from '[./]*(?:\.\.|\.)\/change-history\/model-history'/;
 
@@ -76,7 +76,12 @@ const EXCEPTIONS: Record<string, string> = {
   'semantic-models/deletion/model-deletion-rows.ts': 'the deletion: the history goes with the model',
   'semantic-models/deletion/semantic-model-deletion.store.ts': 'the deletion: status `deleting`, then the model itself',
   'semantic-models/context/context-files.service.ts': 'uploaded files that are not in the context yet: `GenerationContextService` records the version when one joins it (#1337)',
+  // Parts that no model owns are in no version: persist-model records them with the model it creates (#1340)
+  'semantic-models/context/draft-context.service.ts': 'the context of a draft',
+  'semantic-models/model-drafts/model-drafts.service.ts': 'the context of a draft, and its move to the run that starts from it',
+  'semantic-models/context/run-context.service.ts': 'the context of a new run, which has no model yet',
   // Helpers that write with the client of their caller, whose transaction is recorded (HELPERS above)
+  'semantic-models/context/context-part-rows.ts': 'helper',
   'semantic-models/elements/element-sync.ts': 'helper',
   'semantic-models/elements/rejected-rows.ts': 'helper: rejected elements and waiting versions follow a rename',
   'semantic-models/elements/generation-elements.ts': 'helper',

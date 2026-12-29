@@ -41,6 +41,7 @@ const TABLE = {
       '`docs/API.md`, "Semantic Models".',
   ),
   MODEL_CONTEXT: tag('Semantic models', 'Generation context', 'The text and files every AI step on a semantic model reads.'),
+  MODEL_DRAFTS: tag('Semantic models', 'Drafts of new models', 'What you prepare before a semantic model is generated: its name, context, connections and tables. Only you see a draft.'),
   MODEL_ELEMENTS: tag('Semantic models', 'Elements', 'Review, add, change and check datasets, fields, relationships and metrics.'),
   DATASET_QUERIES: tag('Semantic models', 'Dataset queries', 'Draft and test a query, and add a dataset whose source is one.'),
   MODEL_SUGGESTIONS: tag('Semantic models', 'AI suggestions and drafts', 'Synonyms, descriptions and drafts of elements written by AI. None is saved.'),

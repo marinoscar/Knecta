@@ -12,14 +12,17 @@ import { modelSourcesOf } from '../../sources/source-rows';
 import { fallbackModelName } from '../../sources/run-sources';
 import { plannedDescription } from '../../sources/generation-plan';
 import { withReviewFindings } from '../../elements/review-elements';
-import { joinContextParts, readableParts, storedRunParts, textAsParts } from '../../context/context-parts';
+import { joinContextParts, readableParts, textAsParts } from '../../context/context-parts';
+import { RUN_CONTEXT_SELECT, RunContextService } from '../../context/run-context.service';
 
 const logger = new Logger('PersistModel');
 
 /** The context the run was started with, as parts; a run stored before the parts existed holds one text. */
 async function runContextParts(prisma: PrismaService, runId: string | null | undefined, instructions: string | null) {
-  const run = runId ? await prisma.semanticModelRun.findUnique({ where: { id: runId }, select: { contextParts: true } }) : null;
-  return readableParts(storedRunParts(run?.contextParts) ?? textAsParts(instructions));
+  const run = runId ? await prisma.semanticModelRun.findUnique({ where: { id: runId }, select: RUN_CONTEXT_SELECT }) : null;
+  const parts = run && (await new RunContextService(prisma).storedPartsOf({ ...run, id: runId! }));
+  // A file that could not be read is a row with its reason; without rows, a part without text is nothing
+  return parts?.some((p) => p.id !== null) ? { rows: true, parts } : { rows: false, parts: readableParts(parts ?? textAsParts(instructions)) };
 }
 
 /**
@@ -64,7 +67,7 @@ export function createPersistNode(prisma: PrismaService) {
     );
     const report: SemanticModelRunReport | null = state.runId ? buildRunReport(state) : null;
     // SMS.1, SMC.7: the context of the run becomes the model's, part by part and whole
-    const contextParts = await runContextParts(prisma, state.runId, state.instructions);
+    const { rows, parts: contextParts } = await runContextParts(prisma, state.runId, state.instructions);
     const generationContext = joinContextParts(contextParts);
     const stored = state.runId ? await readStoredReport(prisma, state.runId) : null;
 
@@ -111,9 +114,12 @@ export function createPersistNode(prisma: PrismaService) {
               : {}),
           },
         });
-        if (contextParts.length > 0) {
+        if (rows) {
+          // #1340: the parts of the run are the model's from now on, with their ids and what is known of their files
+          await tx.semanticModelContextPart.updateMany({ where: { runId: state.runId }, data: { runId: null, semanticModelId: created.id } });
+        } else if (contextParts.length > 0) {
           await tx.semanticModelContextPart.createMany({
-            data: contextParts.map((p, position) => ({ ...p, semanticModelId: created.id, position, addedById: state.userId || null })),
+            data: contextParts.map(({ kind, title, text }, position) => ({ kind, title, text, semanticModelId: created.id, position, addedById: state.userId || null })),
           });
         }
         const written = await writeGenerationRows(tx, created.id, state.runId ?? null, elementRows);

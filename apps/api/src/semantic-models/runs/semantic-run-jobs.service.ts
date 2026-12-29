@@ -50,6 +50,8 @@ export interface NewRun {
   allowSecond?: boolean;
   /** Part of another job of this person, which stands for it in their list of jobs (#830): the run names no starter, its audit row does. Its model calls are recorded as that job's (#989). */
   partOfJob?: boolean;
+  /** Last in the transaction that creates the run: gives it its context parts (#1340). What it throws leaves everything as it was. */
+  attach?: (tx: Prisma.TransactionClient, runId: string) => Promise<void>;
 }
 
 /** What the work leaves for whoever waits for it. */
@@ -133,7 +135,7 @@ export class SemanticRunJobs {
    * `TOKEN_BUDGET_EXCEEDED` at the daily cap of the person, unless the run is
    * part of another job.
    */
-  async start({ userId, data, severalConnections, auditMeta, allowSecond, partOfJob }: NewRun) {
+  async start({ userId, data, severalConnections, auditMeta, allowSecond, partOfJob, attach }: NewRun) {
     if (!partOfJob) await assertAiBudget({ userId, feature: 'semantic_model_generation' });
     const now = new Date();
     const claimToken = randomUUID();
@@ -156,6 +158,7 @@ export class SemanticRunJobs {
       await tx.auditEvent.create({
         data: { actorUserId: userId, action: 'semantic_models:run:create', targetType: 'semantic_model_run', targetId: created.id, meta: auditMeta },
       });
+      await attach?.(tx, created.id);
       return created;
     });
     const recorder = new RunRecorder({ id: run.id, token: claimToken, since: now }, steps, this.hooks(run.id, claimToken), (event) =>

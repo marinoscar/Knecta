@@ -3,9 +3,10 @@
  * what its row holds. Counts and codes only: the name of the file and its text
  * are in the context part.
  */
+import type { Prisma } from '@prisma/client';
 import { DOCUMENT_READ_CODES, type DocumentReadCode } from '../../common/documents/document.types';
 import { JobRecorder, type JobState } from '../../common/jobs/job-recorder';
-import { JobSteps } from '../../common/jobs/job-steps';
+import { JOB_STARTER_SELECT, JobSteps, type JobProgressView } from '../../common/jobs/job-steps';
 
 /** The job type, and `kind` of the progress view. */
 export const CONTEXT_FILE_JOB = 'context_file';
@@ -43,5 +44,26 @@ export class ContextFileJob extends JobRecorder<ContextFileJobState> {
   }
 }
 
-/** Whose context a file belongs to. */
-export type ContextOwner = { kind: 'model'; id: string };
+/** Whose context a file belongs to. A draft is a person's own, and unsaved as a whole: a file joins it at once (#1340). */
+export type ContextOwner = { kind: 'model' | 'draft'; id: string };
+
+export const JOB_SELECT = {
+  id: true,
+  status: true,
+  steps: true,
+  errorCode: true,
+  startedAt: true,
+  finishedAt: true,
+  updatedAt: true,
+  user: JOB_STARTER_SELECT,
+} satisfies Prisma.SemanticModelContextFileJobSelect;
+export type JobRow = Prisma.SemanticModelContextFileJobGetPayload<{ select: typeof JOB_SELECT }>;
+
+/** The last job of a part. */
+export const LAST_JOB = { select: JOB_SELECT, orderBy: { startedAt: 'desc' }, take: 1 } as const satisfies Prisma.SemanticModelContextPart$fileJobsArgs;
+
+/** Removing the file is what stops its job. */
+export const toProgress = (row: JobRow): JobProgressView => CONTEXT_FILE_STEPS.view({ ...row, kind: CONTEXT_FILE_JOB, startedByUser: row.user })!;
+
+/** What a file is without a word from its job, which ended or is gone. */
+export const LOST = { readStatus: 'unreadable', readCode: 'READER_STOPPED' } as const;
