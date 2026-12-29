@@ -20,6 +20,7 @@ import { errorKind } from '../../common/utils/error-kind';
 import { WriteRefusedError } from '../../common/utils/write-refused-error';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
+import { profileSyntax } from '../../discovery/table-profile-sql';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import {
   resolveDataAgentSettings,
@@ -869,22 +870,27 @@ function cmp(a: string, b: string): number {
 
 /** Distinct values of one column of a query dataset. A count: never a value. */
 async function countDistinct(session: RelationSession, column: string): Promise<number> {
-  const result = await session.query(`SELECT COUNT(DISTINCT ${quoteColumn(column)}) AS "n" FROM ${session.relation()}`, 1);
+  const { dialect } = session;
+  const result = await session.query(`SELECT COUNT(DISTINCT ${quoteColumn(column, dialect)}) AS ${quoteColumn('n', dialect)} FROM ${session.relation()}`, 1);
   return Number(result.rows[0]?.[0]);
 }
 
 /** Earliest and latest value of one column of a query dataset, as text (#854). Never logged. */
 async function minMax(session: RelationSession, column: string): Promise<[unknown, unknown]> {
-  const q = quoteColumn(column);
-  const result = await session.query(`SELECT CAST(MIN(${q}) AS VARCHAR) AS "min", CAST(MAX(${q}) AS VARCHAR) AS "max" FROM ${session.relation()}`, 1);
+  const { dialect } = session;
+  const { text } = profileSyntax(dialect);
+  const q = quoteColumn(column, dialect);
+  const result = await session.query(`SELECT ${text(`MIN(${q})`)} AS ${quoteColumn('min', dialect)}, ${text(`MAX(${q})`)} AS ${quoteColumn('max', dialect)} FROM ${session.relation()}`, 1);
   return [result.rows[0]?.[0], result.rows[0]?.[1]];
 }
 
 /** At most `limit` distinct values of one column of a query dataset, as text. Never logged. */
 async function distinctValues(session: RelationSession, column: string, limit: number): Promise<string[]> {
-  const q = quoteColumn(column);
+  const { dialect } = session;
+  const { text } = profileSyntax(dialect);
+  const q = quoteColumn(column, dialect);
   const result = await session.query(
-    `SELECT DISTINCT CAST(${q} AS VARCHAR) AS "value" FROM ${session.relation()} WHERE ${q} IS NOT NULL LIMIT ${Math.max(1, Math.floor(limit))}`,
+    `SELECT DISTINCT ${text(q)} AS ${quoteColumn('value', dialect)} FROM ${session.relation()} WHERE ${q} IS NOT NULL LIMIT ${Math.max(1, Math.floor(limit))}`,
     limit,
   );
   return result.rows.map((row) => row[0]).filter((v): v is string => typeof v === 'string');

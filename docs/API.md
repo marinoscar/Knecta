@@ -1697,7 +1697,7 @@ The database connections API allows users to store and manage connection configu
 
 **Note:** Password field is never returned; `hasCredential` indicates if a password is stored. Access control is enforced through RBAC permissions.
 
-Each connection, here and in `GET /connections/:id`, also has `capabilities: { "discovery": boolean }`: whether its databases, schemas, tables and columns can be listed. `true` for `postgresql`, `snowflake`, `s3` and `azure_blob`; `false` for `mysql`, `sqlserver` and `databricks`.
+Each connection, here and in `GET /connections/:id`, also has `capabilities: { "discovery": boolean }`: whether its databases, schemas, tables and columns can be listed. `true` for `postgresql`, `snowflake`, `s3` and `azure_blob`; `false` for `mysql`, `sqlserver` and `databricks` ([discovery is written and switched off](specs/DATABASE-CONNECTIONS.md#databricks-discovery-switched-off), not verified on a workspace).
 
 ---
 
@@ -2022,8 +2022,8 @@ Common to all five routes:
 |---|---|
 | 404 | A named connection does not exist |
 | 404 `DATABASE_NOT_FOUND` | Tree, columns, tables or resolve: a named database does not exist, or the login may not read it. Tables and resolve: when none of the connections has it |
-| 422 `SOURCE_NOT_DISCOVERABLE` | A named connection's type cannot list tables (`details`: `connectionId`, `reason: "no_discovery"`) |
-| 503 `CATALOG_UNAVAILABLE` | Tree or columns: the source could not be read (`details.reason`: `permission_denied`, `discovery_failed` or `timeout`) |
+| 422 `SOURCE_NOT_DISCOVERABLE` | A named connection's type cannot list tables (`details`: `connectionId`, `reason: "no_discovery"`, or `"unity_catalog_required"` for a Databricks workspace or catalog outside Unity Catalog) |
+| 503 `CATALOG_UNAVAILABLE` | Tree or columns: the source could not be read (`details.reason`: `permission_denied`, `discovery_failed`, `timeout` or `no_warehouse`) |
 
 #### GET /catalog/connections
 
@@ -2086,7 +2086,7 @@ Both levels answer `items`, `total`, `page`, `pageSize` and `totalPages`. `total
 ```
 
 - `default` is present, and `true`, only on the saved database. A connection with none has no `default`.
-- `listing.status` is `complete`, or `saved_only` when the databases could not be listed. `items` then holds the saved one alone, and `listing.reason` is `permission_denied`, `discovery_failed` or `timeout`. A connection with no saved database answers 503 `CATALOG_UNAVAILABLE` instead.
+- `listing.status` is `complete`, or `saved_only` when the databases could not be listed. `items` then holds the saved one alone, and `listing.reason` is `permission_denied`, `discovery_failed`, `timeout` or `no_warehouse`. A connection with no saved database answers 503 `CATALOG_UNAVAILABLE` instead.
 - The saved database is in the answer also when the listing does not hold it.
 
 **With `database`:** any database the login can read, saved on the connection or not. The name matches exactly, or else ignoring case. The response has the stored letter case.
@@ -2113,7 +2113,7 @@ Both levels answer `items`, `total`, `page`, `pageSize` and `totalPages`. `total
 
 **Deprecated:** `databases` and `schemas` hold the same page as `items`. Use `items`. A client that read every name from them now gets one page.
 
-`tableCount` is the number of tables and views. It is `null`, with `reason`, when the tables could not be counted: `timeout`, `permission_denied`, `discovery_failed`, or `no_warehouse` (Snowflake: a database too large to count without a running warehouse). The counts have 15 seconds together. Listing the databases and schemas has 30 seconds.
+`tableCount` is the number of tables and views. It is `null`, with `reason`, when the tables could not be counted: `timeout`, `permission_denied`, `discovery_failed`, or `no_warehouse` (Snowflake: a database too large to count without a running warehouse; Databricks: no SQL warehouse runs). The counts have 15 seconds together. Listing the databases and schemas has 30 seconds.
 
 **Errors:** the common ones. The saved database is read also when the databases cannot be listed. Any other one is then 503 `CATALOG_UNAVAILABLE`, because it cannot be told whether it exists.
 
@@ -2183,7 +2183,7 @@ A connection that does not have the named database gives no tables. When no conn
 - `rowCountEstimate`, `columnCount` and `comment` are left out when the engine does not give them ([by engine](specs/DATABASE-CONNECTIONS.md#catalog)). A comment is cut at 300 characters.
 - `type` is `files` for every table of an `s3` or `azure_blob` connection.
 - The search has 15 seconds; the connections are read side by side. One that fails or runs out of time is in `partial`, and `items` holds what was read of it. The request still answers 200.
-- `partial` reasons, one per connection, the first that applies: `timeout`, `permission_denied`, `discovery_failed`, `too_many_matches`.
+- `partial` reasons, one per connection, the first that applies: `timeout`, `permission_denied`, `no_warehouse`, `unity_catalog_required`, `discovery_failed`, `too_many_matches`. The two Databricks reasons occur only once its discovery is switched on.
 - `too_many_matches`: Snowflake gave only some of the matches (at most 10,000 rows per statement), or `sort=rows` found more than 10,000 matches in one database. Narrow the search.
 
 #### POST /catalog/tables/resolve
@@ -2226,7 +2226,7 @@ Every table a filter matches, for "Select all". Writes nothing and answers 200.
 
 The columns of one table. All four parameters are required: `connectionId`, `database`, `schema`, `table`. `database` is any database the login can read, saved on the connection or not, and matches exactly or else ignoring case. `schema` and `table` are passed to the source as given, so use the letter case the listings return.
 
-**Response:** an array, as `GET /connections/:id/databases/:database/schemas/:schema/tables/:table/columns` gives it: `name`, `dataType`, `nativeType`, `isNullable`, `isPrimaryKey`, and where known `defaultValue`, `maxLength`, `numericPrecision`, `numericScale`, `comment`. Columns are not kept in memory. The request has 30 seconds.
+**Response:** an array, as `GET /connections/:id/databases/:database/schemas/:schema/tables/:table/columns` gives it: `name`, `dataType`, `nativeType`, `isNullable`, `isPrimaryKey`, and where known `defaultValue`, `maxLength`, `numericPrecision`, `numericScale`, `comment`. `isKeyEnforced: false` is only on a primary key column whose engine records the key and does not enforce it (Databricks). Columns are not kept in memory. The request has 30 seconds.
 
 #### Schema discovery: table listing
 
@@ -2239,7 +2239,9 @@ One level at a time (`connections:read`):
 | `GET /connections/:id/databases/:database/schemas/:schema/tables` | Tables and views of a schema |
 | `GET /connections/:id/databases/:database/schemas/:schema/tables/:table/columns` | Columns of a table |
 
-400 when the connection type has no discovery, 404 unknown connection.
+400 when the connection type has no discovery, 404 unknown connection. All four also answer 422 `SOURCE_NOT_DISCOVERABLE` (`details: { connectionId, reason: unity_catalog_required }`) and 503 `CATALOG_UNAVAILABLE` (`details.reason: no_warehouse`). Both are Databricks only, whose discovery is [switched off](specs/DATABASE-CONNECTIONS.md#databricks-discovery-switched-off): today it gets the 400.
+
+A column has `isKeyEnforced: false` when it is in a primary key the engine does not enforce.
 
 `GET /connections/:id/databases/:database/schemas/:schema/tables` returns, per table, `name`, `schema`, `database`, `type` (`TABLE` or `VIEW`) and optionally `rowCountEstimate`, `columnCount` (PostgreSQL) and `comment` (PostgreSQL and Snowflake, not cut).
 

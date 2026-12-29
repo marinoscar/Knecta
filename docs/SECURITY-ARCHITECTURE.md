@@ -1574,7 +1574,7 @@ Rejections return `read-only: statement type not allowed (<reason>)` to the agen
 
 #### What the validator also refuses (#676)
 
-These rules hold for every statement `read-only-sql.ts` checks, not only dataset queries.
+These rules hold for every statement `read-only-sql.ts` checks, not only dataset queries. Databricks has further rules, a deny list that does not stop a user-defined function: see [Databricks discovery (switched off)](specs/DATABASE-CONNECTIONS.md#databricks-discovery-switched-off).
 
 - **Uncertain quoting.** Where a quoting rule is uncertain, the statement is read both ways. A disagreement is refused.
 - **Backslash in a double-quoted name.** On Snowflake, DuckDB and SQL Server a backslash never ends or escapes a `"…"` name. PostgreSQL is deliberately read both ways, because the names Knecta builds there are also read by other engines' rules. MySQL, Databricks and unknown dialects are read both ways too.

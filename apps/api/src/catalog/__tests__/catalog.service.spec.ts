@@ -1,4 +1,5 @@
 import { HttpException, Logger } from '@nestjs/common';
+import { NoWarehouseError, UnityCatalogRequiredError } from '../../connections/drivers/warehouse-error';
 import { CatalogListingCache } from '../../connections/catalog-cache/catalog-listing-cache.service';
 import type { SchemaTableCounts, TableInfo, TableSearch, TableSearchResult } from '../../connections/drivers/driver.interface';
 import { CatalogService } from '../catalog.service';
@@ -193,6 +194,21 @@ describe('CatalogService (#640)', () => {
 
       expect(page.partial).toEqual([]);
       expect(names(page.items)).toEqual(['1:orders']);
+    });
+  });
+
+  // SCE.10: not verified on a real workspace
+  describe('a warehouse that does not run, a workspace without Unity Catalog', () => {
+    it.each([
+      // Found out by a connection that times out: still not a `timeout`
+      ['no_warehouse', new NoWarehouseError('Connection timed out: the SQL warehouse did not answer.')],
+      ['unity_catalog_required', new UnityCatalogRequiredError()],
+    ])('names %s for the connection in a search and reads nothing else of it', async (reason, fault) => {
+      discovery.faults.set(`* ${C1}`, fault);
+      const result = await service.listTables(search({ q: 'a' }));
+      expect(result.items).toEqual([]);
+      expect(result.partial).toEqual([expect.objectContaining({ connectionId: C1, reason })]);
+      expect(discovery.calls.filter((call) => call.startsWith('tables '))).toEqual([]);
     });
   });
 

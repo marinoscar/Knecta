@@ -92,6 +92,15 @@ describe('SchemaDriftDialog', () => {
     expect(screen.getByRole('region', { name: 'Not checked' })).toHaveTextContent('Schema public: Knecta may not read this table.');
   });
 
+  it.each([
+    ['no_warehouse', 'Schema public: The SQL warehouse of the connection is not running or did not answer. Start it'],
+    ['unity_catalog_required', 'Schema public: Knecta reads Databricks tables only from Unity Catalog'],
+  ])('says what to do about a schema that was not read: %s', async (reasonCode, words) => {
+    serve({ ...EMPTY, status: 'inconclusive', schemas: [{ schema: 'public', status: 'inconclusive', reasonCode }] });
+    open();
+    expect(await screen.findByRole('region', { name: 'Not checked' })).toHaveTextContent(words);
+  });
+
   it('says a partial check covers only what was read', () => {
     const partial = { ...EMPTY, status: 'partial' as const, inconclusiveTables: [{ dataset: 'orders', table: 'public.orders', reasonCode: 'discovery_failed' }] };
     const head = driftHeadline(partial);

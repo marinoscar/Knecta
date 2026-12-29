@@ -11,6 +11,7 @@
  *   dismisses it with `If-Match`.
  */
 import { api, ApiError } from './api';
+import { catalogFailureMessage } from './catalogFailure';
 import type { SemanticModelRun, TableRequest } from '../types';
 import type { RegenerationReport, RegenerationScope, SemanticModelRunReport } from './semanticModelRuns';
 import type { ModelElement } from './semanticModelElements';
@@ -193,7 +194,7 @@ export function regenerationErrorMessage(err: unknown): string {
     case 'UNKNOWN_SOURCE':
       return 'The model no longer has one of these connections. Reload to see its connections, then try again.';
     case 'SOURCE_NOT_DISCOVERABLE':
-      return 'Knecta cannot list the tables of one of these connections. Test the connection first, then try again.';
+      return catalogFailureMessage(err) ?? 'Knecta cannot list the tables of one of these connections. Test the connection first, then try again.';
     default:
       return err.message;
   }

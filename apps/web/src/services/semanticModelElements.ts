@@ -6,6 +6,7 @@
  * current and 428 without it.
  */
 import { api, ApiError } from './api';
+import { catalogFailureMessage } from './catalogFailure';
 
 export type ElementKind = 'dataset' | 'field' | 'relationship' | 'metric';
 export type ReviewStatus = 'needs_review' | 'accepted' | 'rejected';
@@ -210,12 +211,14 @@ export function isStaleVersion(err: unknown): boolean {
 /** The message every review screen shows for a stale model version. */
 export const STALE_VERSION_MESSAGE = 'Someone changed this model since you opened it. Reload to see the latest version, then try again.';
 
-/** Words for a connection a request names, or should name (#647); null for any other error. */
+/** Words for a connection a request names, or should name (#647), or whose tables cannot be read as it is now (#1344); null for any other error. */
 export function sourceErrorMessage(err: unknown): string | null {
   if (!(err instanceof ApiError)) return null;
   if (err.status === 403 && err.message.includes('connections:read')) {
     return 'You need the permission to read connections to use another connection. Choose one the model already uses.';
   }
+  const failure = catalogFailureMessage(err);
+  if (failure) return failure;
   const details = (err.details ?? {}) as { reason?: string; dataset?: string };
   switch (err.code) {
     case 'UNKNOWN_SOURCE':

@@ -390,8 +390,9 @@ describe('Semantic model runs over sources (#638)', () => {
       expect(context.prismaMock.semanticModelRun.create).not.toHaveBeenCalled();
     });
 
-    it('answers 422 no_discovery for an engine whose tables cannot be listed', async () => {
-      const id = connection({ dbType: 'mysql' });
+    // Databricks has a driver that is switched off (SCE.10)
+    it.each(['mysql', 'databricks'])('answers 422 no_discovery for %s, whose tables cannot be listed', async (dbType) => {
+      const id = connection({ dbType });
       const response = await post(legacy(id)).expect(422);
       expect(response.body.code).toBe('SOURCE_NOT_DISCOVERABLE');
       expect(response.body.details).toEqual({ connectionId: id, reason: 'no_discovery' });

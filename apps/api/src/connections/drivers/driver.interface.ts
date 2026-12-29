@@ -109,6 +109,12 @@ export interface ColumnInfo {
   nativeType: string;
   isNullable: boolean;
   isPrimaryKey: boolean;
+  /**
+   * False on a primary key column whose engine does not enforce the key: a
+   * candidate, which says nothing about the rows until they are counted.
+   * Absent: the driver does not say.
+   */
+  isKeyEnforced?: false;
   defaultValue?: string;
   maxLength?: number;
   numericPrecision?: number;
