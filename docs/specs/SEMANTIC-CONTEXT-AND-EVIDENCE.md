@@ -277,7 +277,7 @@ Rules:
 - (1) and (2) are the same bytes in every call and come first, so a provider's prefix cache still works (`usesMarkedCache`).
 - If (1) and (2) alone are over the call budget, the run is refused before it starts with the existing 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`, `details: { generalTokens, budgetTokens, window }`, and a sentence that says which part is too large. General text is never cut.
 - If (3) does not fit, sections are included by rank and the rest are counted as `heldBack` for that call. A section is never cut inside. A smaller section ranked after a held one can still go in.
-- A section that names only tables that were not chosen (known from the listing of the schemas of the chosen tables) is not sent by a run, does not count as general and is counted in `notInRun`. When the listing cannot be read, such a section stays general and the report says so.
+- A section that names only tables that were not chosen (known from the listing of the schemas of the chosen tables) is not sent by a run, does not count as general and is counted in `notInRun`. The names of the other tables come from the listing of the schemas of the chosen tables (`context/schema-tables.service.ts`), read only for a context that is not sent whole: at most 10 s at the start request and 60 s in the run. A name of a table that was not chosen counts only when it clearly means the table: in a heading, with its schema, in quotes, written as an identifier, beside the word "table", or as a list or cell entry. A section that names a chosen and an unchosen table goes to the chosen one. When the listing cannot be read, `notInRun.namesCode` says why (`permission_denied`, `discovery_failed`, `no_warehouse`, `unity_catalog_required` or `timed_out`), a section about such a table is sent as a general one, and the start request does not refuse the run because of the files (the run decides). A call on a stored model reads the other names only when the general sections do not fit, and then leaves those sections out.
 
 **Tables of each call**
 
@@ -348,7 +348,7 @@ As built in SCE.5. The run report gains `context`, absent without a context and 
 | `files` | `{ total, read, notRead: [{ partId, code }] }`; a file read in part counts as read |
 | `sections` | `{ total, general, targeted }`; null in whole mode |
 | `steps` | Per step: `{ step, calls, sent, heldBack }`, distinct targeted sections; empty in whole mode. Sent to a call of the step, or held back from one and sent to none |
-| `notInRun` | `{ sections, partIds }`: targeted sections whose tables are not in the run |
+| `notInRun` | `{ sections, partIds, namesCode }`: targeted sections whose tables are not in the run; `namesCode` null, or why the other tables of its schemas are not all known (3.6) |
 
 It holds counts, codes and ids only. The web names the files for a person who may read the context ("A file" when it cannot), in two cards, "What the agent read" and "What it could not use". Headings and pages of sections are not shown.
 
@@ -788,7 +788,9 @@ The script `scripts/semantic-context-scale-check.mjs` checks the search target (
 - **Component checks:** `apps/api/test/semantic-context-checks/`: relationship candidates and proofs, and the rows a profile read. They call no chat model. Their figures are pinned in `baseline.ts`. How to run and add one: [`TESTING.md`](../TESTING.md#semantic-context-checks-epic-1334).
 - **Scale script:** `scripts/semantic-context-scale-check.mjs` builds a generated catalog and times the catalog search. It checks that the first page counts every match, in under 3 s.
 
-The check of the catalog search (SCE.8) is the scale script. The check for SQL claims came with SCE.12 and the check for section matching with SCE.4; the check for context selection comes with SCE.5, and PDF reading (SCE.3) has its target above.
+The check of the catalog search (SCE.8) is the scale script. The check for SQL claims came with SCE.12 and the check for section matching with SCE.4; PDF reading (SCE.3) has its target above. SCE.5 adds the component check for context selection (in `apps/api/test/semantic-context-checks/`) and the architecture test that every prompt takes the context through one seam (in `apps/api/test/architecture/`).
+
+**Context selection (SCE.5), measured.** A dictionary of 300 tables with 5 chosen: 295 of 301 sections left out, and one describe call takes 276 tokens instead of 67,905. A context of 20 million characters: selection under 0.5 s in memory, longest pause 158 ms.
 
 ### Section matching (SCE.4)
 
