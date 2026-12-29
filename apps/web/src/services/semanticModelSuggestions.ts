@@ -109,6 +109,25 @@ export function getGenerationContext(modelId: string): Promise<GenerationContext
   return api.get<GenerationContext>(`/semantic-models/${modelId}/context`);
 }
 
+/** One passage of the context (#1348): a part's text is split into sections. */
+export interface ContextSection {
+  id: string;
+  partId: string;
+  title: string;
+  fileName: string | null;
+  kind: ContextPartKind;
+  heading: string | null;
+  /** Of a PDF. */
+  pageFrom: number | null;
+  pageTo: number | null;
+  text: string;
+}
+
+/** `GET /semantic-models/:id/context/sections/:sectionId`; 404 `CONTEXT_SECTION_NOT_FOUND` once the text was changed or removed. */
+export function getContextSection(modelId: string, sectionId: string): Promise<ContextSection> {
+  return api.get<ContextSection>(`/semantic-models/${modelId}/context/sections/${sectionId}`);
+}
+
 /** Replaces the whole context: a string is one text part (`""` clears), an array is the new list of parts (`[]` clears). */
 export function saveGenerationContext(modelId: string, context: string | ContextPartWrite[], modelVersion: number): Promise<GenerationContext> {
   const body = typeof context === 'string' ? { context } : { parts: context };

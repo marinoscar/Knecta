@@ -36,6 +36,24 @@ export interface ElementSummary {
   note?: string;
 }
 
+export type ProvenanceKind = 'note' | 'document' | 'view' | 'sql_file' | 'query_history' | 'catalog' | 'profile';
+
+/** One source of an element's meaning (#1348): ids, names and counts, never a text. */
+export interface ProvenanceEntry {
+  kind: ProvenanceKind;
+  /** The context part of a note, a document or a SQL file; it may be deleted by now. */
+  partId?: string;
+  /** The section of the part; absent when the whole part was given. */
+  sectionId?: string;
+  pageFrom?: number;
+  pageTo?: number;
+  viewName?: string;
+  /** Statements of a SQL file or of past queries that show it, and distinct ones. */
+  statements?: number;
+  fingerprints?: number;
+  lastSeen?: string;
+}
+
 export interface ModelElement {
   id: string;
   kind: ElementKind;
@@ -51,6 +69,8 @@ export interface ModelElement {
   reasonCode: string | null;
   /** Counts, ratios and check outcomes; never a warehouse row. */
   evidence: Record<string, unknown> | null;
+  /** #1348: where it comes from; null when nothing is known. An older API leaves it out. */
+  provenance?: ProvenanceEntry[] | null;
   inModel: boolean;
   editedByUser: boolean;
   decidedByUserId: string | null;

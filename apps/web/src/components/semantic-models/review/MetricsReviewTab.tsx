@@ -331,6 +331,7 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
 
   const panel = selected ? (
     <MetricPanel
+      modelId={modelId}
       metric={selected}
       canWrite={canWrite}
       busy={busy || recheckingId !== null}

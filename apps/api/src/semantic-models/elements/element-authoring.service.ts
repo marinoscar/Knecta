@@ -87,6 +87,7 @@ const NEW_ROW = {
   checkStatus: 'not_checked',
   reasonCode: null,
   evidence: {},
+  provenance: Prisma.DbNull,
   proposal: Prisma.DbNull,
   inModel: true,
   editedByUser: false,

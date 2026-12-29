@@ -5,6 +5,7 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { computeModelStats } from '../../utils/compute-model-stats';
 import { buildRunReport, mergeRunReport, SemanticModelRunReport } from '../report/run-report';
 import { buildGenerationRows, writeGenerationRows } from '../../elements/generation-elements';
+import { withProvenance } from '../../elements/provenance';
 import { withMetricOutcomes } from '../../elements/metric-elements';
 import { BULK_TRANSACTION_OPTIONS } from '../../elements/element-batch';
 import { endLiveRun, RunEndedError } from '../run-cancellation';
@@ -59,7 +60,8 @@ export function createPersistNode(prisma: PrismaService, evidence?: Pick<Evidenc
     // written in one transaction: either all of them are stored or none.
     // SMQ.7: relationship rows carry their proof; SMQ.8: kept metrics carry their checks, rejected ones become rejected proposals
     // SMQ.9: verify findings and repairs go to the element evidence; an open finding keeps the element needs_review
-    const elementRows = withReviewFindings(
+    // SCE.14: and where each element comes from, from what its call was given and the claims that match it
+    const elementRows = withProvenance(withReviewFindings(
       withMetricOutcomes(
         buildGenerationRows(
           state.semanticModel,
@@ -71,7 +73,7 @@ export function createPersistNode(prisma: PrismaService, evidence?: Pick<Evidenc
       ),
       state.verifyFindings ?? [],
       state.repairs ?? null,
-    );
+    ), state.semanticModel, state);
     const report: SemanticModelRunReport | null = state.runId ? buildRunReport(state) : null;
     // SMS.1, SMC.7: the context of the run becomes the model's, part by part and whole
     const { rows, parts: contextParts } = await runContextParts(prisma, state.runId, state.instructions);
