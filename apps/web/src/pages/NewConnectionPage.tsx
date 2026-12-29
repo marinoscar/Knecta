@@ -1,14 +1,13 @@
 /**
  * "New connection" (`/connections/new`, #895): the only way to create a
- * connection. From the New semantic model wizard (router state `FROM_WIZARD`)
+ * connection. From the New semantic model wizard (router state `FromWizardState`)
  * it leads back there; opened any other way it leads to the Connections page.
  */
 import { useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Alert, Box, Button, Paper, Typography } from '@mui/material';
 import { ConnectionForm } from '../components/connections/ConnectionForm';
-import { sourcesOfSelection } from '../components/semantic-models/runs/runSources';
-import { FROM_WIZARD, readWizardDraft, type AddedConnectionState } from '../components/semantic-models/wizard/wizardDraft';
+import { FROM_WIZARD, draftPath, type AddedConnectionState, type FromWizardState } from '../components/semantic-models/wizard/newConnectionLink';
 import { usePermissions } from '../hooks/usePermissions';
 import { createConnection, testNewConnection } from '../services/api';
 import type { CreateConnectionPayload } from '../types';
@@ -16,16 +15,12 @@ import { PageContainer, PageHeader } from '../ui';
 
 const TITLE = 'New connection';
 const TO_CONNECTIONS = { to: '/connections', label: 'Connections' };
-const TO_WIZARD = { to: '/semantic-models/new', label: 'Back to New semantic model' };
 
 const plural = (count: number, one: string) => `${count.toLocaleString('en-US')} ${one}${count === 1 ? '' : 's'}`;
 
-/** The tables chosen in the wizard, which wait there. Nothing without a table. */
-function SelectionKept() {
-  const selection = readWizardDraft()?.selection;
-  if (!selection?.size) return null;
-  const tables = selection.size;
-  const sources = sourcesOfSelection(selection.values()).length;
+/** The tables chosen in the wizard, which wait in its draft. Nothing without a table. */
+function SelectionKept({ tables, sources }: Pick<FromWizardState, 'tables' | 'sources'>) {
+  if (!tables) return null;
   return (
     <Paper variant="outlined" role="status" sx={{ display: 'flex', alignItems: 'center', gap: 1.5, px: 2, py: 1.5, mb: 2 }}>
       <Box
@@ -44,8 +39,9 @@ function SelectionKept() {
 export default function NewConnectionPage() {
   const navigate = useNavigate();
   const { hasPermission } = usePermissions();
-  const fromWizard = (useLocation().state as { from?: unknown } | null)?.from === FROM_WIZARD.from;
-  const back = fromWizard ? TO_WIZARD : TO_CONNECTIONS;
+  const state = useLocation().state as FromWizardState | null;
+  const fromWizard = state?.from === FROM_WIZARD.from ? state : null;
+  const back = fromWizard ? { to: draftPath(fromWizard.draftId), label: 'Back to New semantic model' } : TO_CONNECTIONS;
 
   // A save that ends after the person left does not take them elsewhere
   const here = useRef(true);
@@ -69,7 +65,7 @@ export default function NewConnectionPage() {
     const { id } = await createConnection(data);
     if (!here.current) return;
     // `replace`: the browser's Back does not return to a form that was saved
-    if (fromWizard) navigate(TO_WIZARD.to, { replace: true, state: { addedConnection: id } satisfies AddedConnectionState });
+    if (fromWizard) navigate(back.to, { replace: true, state: { addedConnection: id } satisfies AddedConnectionState });
     else navigate(`${TO_CONNECTIONS.to}?${new URLSearchParams({ connection: id }).toString()}`, { replace: true });
   };
 
@@ -80,11 +76,11 @@ export default function NewConnectionPage() {
         back={back}
         subtitle={
           fromWizard
-            ? "After saving you return to New semantic model, on this connection's databases and tables."
+            ? 'After saving you return to New semantic model, with this connection picked.'
             : 'Connect a database or storage account to build semantic models and import data.'
         }
       />
-      {fromWizard && <SelectionKept />}
+      {fromWizard && <SelectionKept tables={fromWizard.tables} sources={fromWizard.sources} />}
       <ConnectionForm onSave={(data) => save(data as CreateConnectionPayload)} onTestNew={testNewConnection}>
         {({ fields, error, isSubmitting, isTesting, testDisabled, test, submit }) => (
           <Paper
@@ -120,7 +116,7 @@ export default function NewConnectionPage() {
                 </Button>
               )}
               <Button type="submit" variant="contained" disabled={isSubmitting}>
-                {isSubmitting ? 'Saving…' : fromWizard ? 'Save and choose tables' : 'Save'}
+                {isSubmitting ? 'Saving…' : fromWizard ? 'Save and go back' : 'Save'}
               </Button>
             </Box>
           </Paper>

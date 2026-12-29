@@ -13,6 +13,8 @@ import type { AddedPart, ContextDraft } from './contextDraft';
 const PARALLEL_UPLOADS = 3;
 /** Files asked about at the same time. The API reads one file of a person after the other, first come first. */
 const FOLLOWED_AT_ONCE = 6;
+/** How often the reading is asked about. A text file is read in a moment, so this is quicker than most polls. */
+export const FOLLOW_MS = 1500;
 /** After a 429 that does not say how long. */
 const DEFAULT_RETRY_SECONDS = 30;
 
@@ -77,15 +79,15 @@ export function uploadFiles(draft: ContextDraft, owner: ContextFileOwner, files:
 
 /** Sends a file again that did not arrive. */
 export function retryUpload(draft: ContextDraft, owner: ContextFileOwner, { key, upload }: AddedPart): void {
-  if (upload?.phase !== 'failed') return;
+  if (upload?.phase !== 'failed' || !upload.source) return;
   draft.updateUpload(key, { id: undefined, upload: { phase: 'waiting', source: upload.source } });
   sendWaiting(draft, owner);
 }
 
-/** Takes a part off the list. A file uploaded here is removed at its owner at once; any other leaves with the save. */
-export function removePart(draft: ContextDraft, owner: ContextFileOwner | undefined, { key, id, upload }: AddedPart): void {
+/** Takes a part off the list. A file the owner holds beside the saved context is removed there at once; any other leaves with the save. */
+export function removePart(draft: ContextDraft, owner: ContextFileOwner | undefined, { key, id, kind, upload }: AddedPart): void {
   draft.remove(key);
-  if (owner && upload && id) takeBack(owner, id);
+  if (owner && id && (upload || (owner.joinsAtOnce && kind !== 'text'))) takeBack(owner, id);
 }
 
 /** The draft is given up: takes back every file uploaded for it. */
@@ -96,11 +98,11 @@ export function discardUploads(draft: ContextDraft, owner: ContextFileOwner): vo
 const isWaiting = ({ progress }: ContextFileStatus) =>
   progress !== null && isJobLive(progress) && (progress.status === 'queued' || (progress.steps.length > 0 && progress.steps.every((s) => s.state === 'waiting')));
 
-function apply(draft: ContextDraft, key: string, source: File, status: ContextFileStatus): void {
+function apply(draft: ContextDraft, key: string, source: File | null, status: ContextFileStatus): void {
   const { fileName, mime, bytes, pages, pagesWithoutText, chars, words = null, readStatus, readCode } = status;
   draft.updateUpload(key, {
     kind: status.kind,
-    facts: { fileName: fileName ?? source.name, mime, bytes: bytes ?? source.size, pages, pagesWithoutText, chars, words, readStatus, readCode },
+    facts: { fileName: fileName ?? source?.name ?? null, mime, bytes: bytes ?? source?.size ?? null, pages, pagesWithoutText, chars, words, readStatus, readCode },
     upload: readStatus ? { phase: 'done' } : { phase: 'reading', source, queued: isWaiting(status), pagesRead: status.pagesRead },
   });
 }
@@ -118,7 +120,7 @@ export async function followReading(draft: ContextDraft, owner: ContextFileOwner
         return null;
       } catch (err) {
         if (!hasErrorStatus(err, 404)) return { err };
-        draft.updateUpload(key, { id: undefined, upload: { phase: 'failed', source, error: 'Knecta no longer has the file.', canRetry: true } });
+        draft.updateUpload(key, { id: undefined, upload: { phase: 'failed', source, error: 'Knecta no longer has the file.', canRetry: source !== null } });
         return null;
       }
     }),

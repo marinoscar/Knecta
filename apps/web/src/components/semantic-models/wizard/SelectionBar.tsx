@@ -1,6 +1,6 @@
-/** The bar of "Choose tables" (#893): what is chosen, and Next, always on screen above the phone's navigation bar. */
+/** The bar of "Tables" (#893): Back, what is chosen, and Next, always on screen above the phone's navigation bar. */
 import { Box, Button, Paper } from '@mui/material';
-import { Add as AddIcon, ArrowForward as NextIcon } from '@mui/icons-material';
+import { Add as AddIcon } from '@mui/icons-material';
 import { aboveBottomBar, useBreakpoint } from '../../../ui';
 import { sourcesOfSelection } from '../runs/runSources';
 import { SelectionNotice } from './SelectionNotice';
@@ -10,12 +10,13 @@ export interface SelectionBarProps {
   picker: TablePicker;
   /** Opens the sheet with the selection; without it the count is plain text, the panel beside shows the rest. */
   onReview?: () => void;
+  onBack: () => void;
   onNext: () => void;
 }
 
 const counted = (v: number, word: string) => `${v.toLocaleString('en-US')} ${v === 1 ? word : `${word}s`}`;
 
-export function SelectionBar({ picker, onReview, onNext }: SelectionBarProps) {
+export function SelectionBar({ picker, onReview, onBack, onNext }: SelectionBarProps) {
   const { isPhone } = useBreakpoint();
   const { tables } = picker.selection;
   const count = tables.size;
@@ -48,6 +49,9 @@ export function SelectionBar({ picker, onReview, onNext }: SelectionBarProps) {
     >
       <SelectionNotice picker={picker} />
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+        <Button onClick={onBack} sx={{ minHeight: 44, minWidth: { xs: 44, sm: 64 }, flexShrink: 0 }}>
+          Back
+        </Button>
         {onReview ? (
           <Button
             variant="outlined"
@@ -69,13 +73,13 @@ export function SelectionBar({ picker, onReview, onNext }: SelectionBarProps) {
         <Box role="status" sx={{ position: 'absolute', width: '1px', height: '1px', overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap' }}>
           {full}
         </Box>
-        {!isPhone && picker.place.screen !== 'sources' && (
+        {!isPhone && picker.sources.length > 1 && picker.place.screen !== 'sources' && (
           <Button startIcon={<AddIcon />} onClick={picker.backToSources} sx={{ minHeight: 44 }}>
             Add from another source
           </Button>
         )}
-        <Button variant="contained" endIcon={<NextIcon />} disabled={!picker.canContinue} onClick={onNext} sx={{ minHeight: 44, ml: 'auto', flexShrink: 0 }}>
-          {isPhone ? 'Next' : 'Next: name and context'}
+        <Button variant="contained" disabled={!picker.canContinue} onClick={onNext} sx={{ minHeight: 44, ml: 'auto', flexShrink: 0 }}>
+          {isPhone ? 'Next' : 'Next: generate'}
         </Button>
       </Box>
     </Paper>

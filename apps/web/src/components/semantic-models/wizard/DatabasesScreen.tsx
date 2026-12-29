@@ -4,7 +4,7 @@ import { Alert, Box, Button, ButtonBase, Chip, Paper, TextField, Typography } fr
 import { ArrowBackIosNew as BackIcon, ChevronRight as OpenIcon } from '@mui/icons-material';
 import { listingReasonText } from '../../../services/catalog';
 import { EmptyState, ErrorBanner, ListSkeleton } from '../../../ui';
-import { ScreenHeading, ScreenTop } from './ScreenTop';
+import { ScreenHeading } from './ScreenHeading';
 import { SelectedChip } from './SelectedChip';
 import { databaseKey } from './useCatalogTree';
 import type { TablePicker } from './useTablePicker';
@@ -12,7 +12,7 @@ import type { TablePicker } from './useTablePicker';
 /** From this many databases on, a box filters them. */
 const FILTER_FROM = 8;
 
-export function DatabasesScreen({ picker, connectionId, onCancel }: { picker: TablePicker; connectionId: string; onCancel: () => void }) {
+export function DatabasesScreen({ picker, connectionId }: { picker: TablePicker; connectionId: string }) {
   const [filter, setFilter] = useState('');
   const files = picker.connectionOf(connectionId)?.kind === 'files';
   const [one, several] = files ? ['bucket', 'buckets'] : ['database', 'databases'];
@@ -34,11 +34,9 @@ export function DatabasesScreen({ picker, connectionId, onCancel }: { picker: Ta
   return (
     <Box component="section" aria-label={files ? 'Buckets' : 'Databases'} sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
       <Box>
-        <ScreenTop onCancel={onCancel}>
-          <Button startIcon={<BackIcon sx={{ fontSize: '0.875rem !important' }} />} onClick={picker.backToSources} sx={{ minHeight: 44, ml: -1 }}>
-            All sources
-          </Button>
-        </ScreenTop>
+        <Button startIcon={<BackIcon sx={{ fontSize: '0.875rem !important' }} />} onClick={picker.backToSources} sx={{ minHeight: 44, ml: -1 }}>
+          All sources
+        </Button>
         <ScreenHeading title={`${picker.nameOf(connectionId)}: choose a ${one}`} help={help.join(' ')} />
       </Box>
       {savedOnly && (

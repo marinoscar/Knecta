@@ -12,6 +12,7 @@ import { flushSync } from 'react-dom';
 import { Alert, Box, Button, Chip, Typography } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import type { ContextFileOwner } from '../../../services/semanticModelContextFiles';
+import type { ContextLimits } from '../../../services/semanticModelSuggestions';
 import { useAddedParts, type AddedPart, type ContextDraft } from './contextDraft';
 import { ContextFiles } from './ContextFiles';
 import { partName } from './contextFileText';
@@ -40,6 +41,8 @@ export interface GenerationContextEditorProps {
   draft: ContextDraft;
   /** Keeps and reads the files. Without one the browser reads them, text files only. */
   owner?: ContextFileOwner;
+  /** What the owner takes, when it said so. */
+  limits?: ContextLimits;
   /** The context is a saved one that is edited: files added to it are marked as new. */
   marksNew?: boolean;
   /** Accessible name of the text box. */
@@ -50,7 +53,7 @@ export interface GenerationContextEditorProps {
   maxHeight?: string;
 }
 
-export function GenerationContextEditor({ draft, owner, marksNew, label, autoFocus, disabled, maxHeight = '70vh' }: GenerationContextEditorProps) {
+export function GenerationContextEditor({ draft, owner, limits, marksNew, label, autoFocus, disabled, maxHeight = '70vh' }: GenerationContextEditorProps) {
   const added = useAddedParts(draft);
   const box = useRef<HTMLTextAreaElement>(null);
   const [initialText] = useState(draft.text);
@@ -145,7 +148,7 @@ export function GenerationContextEditor({ draft, owner, marksNew, label, autoFoc
         ))}
       </Box>
 
-      <ContextFiles key={draft.id} draft={draft} owner={owner} marksNew={marksNew} files={files} disabled={disabled} />
+      <ContextFiles key={draft.id} draft={draft} owner={owner} limits={limits} marksNew={marksNew} files={files} disabled={disabled} />
     </Box>
   );
 }

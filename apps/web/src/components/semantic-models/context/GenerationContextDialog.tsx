@@ -46,6 +46,7 @@ import {
   getGenerationContext,
   isPlainContext,
   saveGenerationContext,
+  type ContextLimits,
   type GenerationContext,
 } from '../../../services/semanticModelSuggestions';
 import { modelContextFiles, type ContextFileOwner } from '../../../services/semanticModelContextFiles';
@@ -305,6 +306,7 @@ export function GenerationContextDialog({
             <EditContext
               draft={draft}
               owner={owner}
+              limits={ctx.limits}
               purpose={purpose}
               choice={choice}
               onChoice={setChoice}
@@ -355,6 +357,7 @@ export function GenerationContextDialog({
 interface EditContextProps {
   draft: ContextDraft;
   owner?: ContextFileOwner;
+  limits?: ContextLimits;
   purpose: 'model' | 'request';
   choice: 'request' | 'save';
   onChoice: (choice: 'request' | 'save') => void;
@@ -368,7 +371,7 @@ interface EditContextProps {
 }
 
 /** Its own component: only it renders when a file is added or the size is known. */
-function EditContext({ draft, owner, purpose, choice, onChoice, saveNow, savedPlain, overridden, onReset, disabled }: EditContextProps) {
+function EditContext({ draft, owner, limits, purpose, choice, onChoice, saveNow, savedPlain, overridden, onReset, disabled }: EditContextProps) {
   const meter = useContextMeasure(draft);
   const added = useAddedParts(draft);
   const touched = useDraftTouched(draft);
@@ -380,7 +383,7 @@ function EditContext({ draft, owner, purpose, choice, onChoice, saveNow, savedPl
 
   return (
     <>
-      <GenerationContextEditor draft={draft} owner={owner} marksNew label="Context" autoFocus disabled={disabled} maxHeight="45vh" />
+      <GenerationContextEditor draft={draft} owner={owner} limits={limits} marksNew label="Context" autoFocus disabled={disabled} maxHeight="45vh" />
       {purpose === 'request' && (touched || overridden) && (
         <Link component="button" type="button" variant="body2" onClick={onReset} sx={{ display: 'inline-flex', alignItems: 'center', alignSelf: 'flex-start', gap: 0.5, minHeight: 44 }}>
           <ResetIcon sx={{ fontSize: 16 }} aria-hidden /> Reset to the saved context
