@@ -6,7 +6,7 @@ Make context and evidence the core of how Knecta builds a semantic model, and ma
 
 | Point | State |
 |---|---|
-| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. SCE.3 ([section 3](#3-context-files), upload, read and storage). SCE.4 ([sections 3.3 to 3.5](#33-storage)): context split into sections and matched to tables; not used in a prompt until SCE.5. SCE.6 ([section 4](#4-wizard-and-draft)): the five-step wizard, the draft on the server and its context files. SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. SCE.10 ([section 6.1](#61-driver-methods)): the Databricks driver for discovery, search and queries, switched off and not verified on a workspace. SCE.11 ([section 8](#8-pipeline-repairs)): the five pipeline repairs and `semanticModel.profiling.randomSample`. SCE.12 ([sections 5.2 to 5.4](#52-one-parse-separate-extractors)): SQL statements read into claims. SCE.13 ([sections 5.1, 5.4 and 5.5](#55-the-run)): a run reads view definitions and SQL files, stores their claims in the step `collect_evidence`, and the evidence summary route; **the claims are only collected, nothing uses them until SCE.14**; the Snowflake view reading is not verified on an account. Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
+| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. SCE.3 ([section 3](#3-context-files), upload, read and storage). SCE.4 ([sections 3.3 to 3.5](#33-storage)): context split into sections and matched to tables; not used in a prompt until SCE.5. SCE.6 ([section 4](#4-wizard-and-draft)): the five-step wizard, the draft on the server and its context files. SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. SCE.9 ([sections 6.1, 6.2, 6.4 and 6.5](#6-table-selection-at-scale)): the search-first Tables step, adding many tables at once, the selection tray and the tables named in the documents; "Queried in 90 days" and use counts come with SCE.15. SCE.10 ([section 6.1](#61-driver-methods)): the Databricks driver for discovery, search and queries, switched off and not verified on a workspace. SCE.11 ([section 8](#8-pipeline-repairs)): the five pipeline repairs and `semanticModel.profiling.randomSample`. SCE.12 ([sections 5.2 to 5.4](#52-one-parse-separate-extractors)): SQL statements read into claims. SCE.13 ([sections 5.1, 5.4 and 5.5](#55-the-run)): a run reads view definitions and SQL files, stores their claims in the step `collect_evidence`, and the evidence summary route; **the claims are only collected, nothing uses them until SCE.14**; the Snowflake view reading is not verified on an account. Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
 | Limits | Values marked **(proposed)** are not measured. The issue that builds them measures or confirms them |
 | Names | Proposed names are the design's. An implementing issue may adjust one, and must then update this spec in the same PR |
 | Screens | The 14 mocks in [`docs/ux/mocks/semantic-model-context-and-evidence/`](../ux/mocks/semantic-model-context-and-evidence/README.md) are approved and frozen (2026-12-29). Sample data only |
@@ -360,14 +360,14 @@ Step 5 shows estimates of the tokens the context adds and of the time; the daily
 | Name | Required name, optional description. A taken name is found with `GET /api/semantic-models?search=` and marked on the field; no new route |
 | Context | The context editor of the draft. Optional: "Skip for now" goes on; what was already added stays |
 | Connections | One card with a checkbox per connection, at most 20. Taking one out that has chosen tables asks first. The query history row comes with SCE.15 |
-| Tables | The three screens Sources, Databases and Tables, over the chosen connections only; SCE.9 replaces them |
+| Tables | Three screens over the chosen connections; replaced by SCE.9 ([6.5](#65-the-web-step)) |
 | Generate | The summary of mock 05, then the start of the run |
 
 ### 4.1 The draft
 
 Files are uploaded before a model exists, so the draft lives on the server (`S/model-drafts/`, SCE.6). The browser keeps none of it in storage.
 
-Table `semantic_model_drafts`: id, owner, name, description, step, connection ids, selection (JSONB, at most 2,000 tables), timestamps. It holds no query history choice (SCE.15). Its context parts and file jobs go with it. A person has at most 10 drafts. A draft is deleted 7 days after its last change (a finished file read is a change) by an hourly task, which leaves one that has a file being read.
+Table `semantic_model_drafts`: id, owner, name, description, step, connection ids, selection (JSONB, at most 2,000 tables; each table may carry how it was added, `via` and `q`, [6.5](#65-the-web-step)), timestamps. It holds no query history choice (SCE.15). Its context parts and file jobs go with it. A person has at most 10 drafts. A draft is deleted 7 days after its last change (a finished file read is a change) by an hourly task, which leaves one that has a file being read.
 
 | Route | Notes |
 |---|---|
@@ -599,13 +599,13 @@ Built for a warehouse with hundreds of databases and many thousands of tables. T
 
 ![Step 4: search, scope, bulk selection, browse and the selection tray](../ux/mocks/semantic-model-context-and-evidence/04-tables.png)
 
-**Before SCE.8**, a search listed every schema of a database and filtered in memory, with an 8 second limit per connection. Each Snowflake listing opened and closed its own connection, and a listing stopped at 10,000 rows without saying so. SCE.8 built 6.1 and 6.2 as below; 6.4 and 6.5 are not built by it. Details: [`DATABASE-CONNECTIONS.md`, "Catalog"](DATABASE-CONNECTIONS.md#catalog).
+**Before SCE.8**, a search listed every schema of a database and filtered in memory, with an 8 second limit per connection. Each Snowflake listing opened and closed its own connection, and a listing stopped at 10,000 rows without saying so. SCE.8 built 6.1 and 6.2 as below; SCE.9 built 6.5, the documents filter of 6.4 and the name search behind it. Details: [`DATABASE-CONNECTIONS.md`, "Catalog"](DATABASE-CONNECTIONS.md#catalog).
 
 ### 6.1 Driver methods
 
 Two optional methods; a driver without them keeps the schema-by-schema listing:
 
-- `searchTables(params, { q?, database?, schema?, types?, limit, after? })` → `{ items, next, total?, truncated? }`
+- `searchTables(params, { q?, names?, database?, schema?, types?, limit, after? })` → `{ items, next, total?, truncated? }`. `names` (SCE.9, not with `q` or `schema`): only tables with exactly one of these names, without case, those needed most first
 - `countTables(params, database)` → counts per schema, or the reason `no_warehouse`
 
 | Engine | `searchTables` | `countTables` |
@@ -614,6 +614,8 @@ Two optional methods; a driver without them keeps the schema-by-schema listing:
 | Snowflake | `SHOW TABLES` and `SHOW TERSE VIEWS` with `LIKE`, `IN ACCOUNT`, `IN DATABASE` or `IN SCHEMA`. No running warehouse. All matches are read at once, at most 10,000 rows per statement, then `too_many_matches`. No paging with `LIMIT ... FROM`: a table name repeats across schemas, so a page could skip rows. View results have no comment | `SHOW TERSE` per database; a database with 10,000 tables or views or more is counted in `INFORMATION_SCHEMA.TABLES`, or `no_warehouse` |
 | Databricks (SCE.10, switched off) | `system.information_schema.tables`, or one catalog's, in one statement with `ILIKE` on table, schema and catalog name; keyset paging | One grouped statement per catalog, or `no_warehouse` |
 | S3, Azure Blob | Unchanged listing | Unchanged |
+
+**With `names`** (SCE.9): PostgreSQL adds one condition to its statement, and Databricks (switched off) one parameter, so neither needs a statement per name. Snowflake `SHOW` takes one `LIKE` pattern, so the driver lists every table and view in the short form (two statements) and compares the names; where a kind has 10,000 or more, the first 50 names are also looked up one by one, four at a time, and `truncated` is `too_many_matches` when names are left. S3, Azure Blob and the fallback compare the names in the listing.
 
 **The Snowflake statements are not verified on an account.** No account was available: only the statements the driver generates have been checked.
 
@@ -630,6 +632,7 @@ Listings and searches run on pooled sessions (`WarehouseConnectionPool`, `A/conn
 | `GET /api/catalog/tables` | Uses `searchTables` when the driver has it. `q` matches table, schema and database names. A Snowflake search without `database` covers the account. Answers `items`, `page`, `pageSize`, `hasMore`, `total` and `totalPages` (number or null), `totalIsExact`, `partial` (also `too_many_matches`) and `scope` |
 | `POST /api/catalog/tables/resolve` | Reads at most 2,001 matches; 422 `SELECTION_TOO_LARGE` as before (`details.total` may be null). "Add the whole schema" is a resolve with a schema and no `q` |
 | `GET /api/catalog/connections/:id/tree` | Databases and schemas paged and filterable (`q`, `page`, `pageSize`); schema counts from `countTables`. `databases` and `schemas` are deprecated for `items` |
+| `GET /api/semantic-models/drafts/:id/tables-in-documents` | **built** (SCE.9), see 6.4 |
 | `GET /api/catalog/usage?connectionId=&days=` | **new**, not built by SCE.8. See 6.4 |
 
 The route pages by number over the driver's cursor: it reads 500 matches, then twice as many each time (at most 4,000), up to the page asked for, and merges the databases and connections by name. `sort=rows` sorts at most 10,000 matches of a database.
@@ -649,16 +652,27 @@ The route pages by number over the driver's cursor: it reads 500 matches, then t
 
 ### 6.4 Usage and documents filters
 
-- **"Queried in 90 days"** needs query history on the connection. `GET /api/catalog/usage` reads table-use counts live from query history for the draft and keeps them in memory. These are names of used tables and counts, not the catalog.
-- **"In your documents":** identifiers found in the draft's sections, resolved with exact-name searches.
+- **"Queried in 90 days"** (SCE.15, not built) needs query history on the connection. `GET /api/catalog/usage` reads table-use counts live from query history for the draft and keeps them in memory. These are names of used tables and counts, not the catalog. Until then the step shows no such filter, no use counts and no "most queried first".
+- **"In your documents"** (built, SCE.9): `GET /api/semantic-models/drafts/:id/tables-in-documents` (`semantic_models:generate` and `connections:read`; own draft; 25 per page, at most 100; 30 per person per minute; no model call, nothing stored or audited; shapes and errors: [`API.md`](../API.md#tables-named-in-the-documents)).
+  1. Code reads the names in the sections of the draft (`context/sections/table-names.ts`), at most 500, those that look like table names first, then by the number of sections.
+  2. `CatalogService.tablesNamed` searches each connection once for all of them (`searchTables` with `names`), with the `partial` reasons of `GET /api/catalog/tables`.
+  3. The matcher of [3.5](#35-matching-sections-to-tables) decides which of the tables found a section names, and how many sections do. Most first, then by name.
+
+**Limits.** At most 500 names. On PostgreSQL the saved database only, when one is saved. A table whose name is short or a common word is listed only with its schema before it (`order.status` does not count). Snowflake looks up at most 50 names in its fallback and is not verified on an account.
+
+**Measured** (11 million characters of context against 5,000 tables): the first request 2 to 2.5 s, later ones 1.1 to 1.7 s.
 
 ### 6.5 The web step
 
-- Search first, with scope controls: connection, database, schema, type, "Queried in 90 days", "In your documents".
-- "Select all N" of a search, when N is at most 2,000; above that the action says to narrow the search.
-- Browse one level at a time, with a filter per level; lists of 50.
-- A selection tray shows how the selection was built, against the limit of 2,000 tables per model.
+Built by SCE.9 (`W/components/semantic-models/wizard/ChooseTablesStep.tsx`; described in [`SEMANTIC-MODELS.md`](SEMANTIC-MODELS.md#step-4-tables)). Mock 04.
+
+- Search first (from 2 characters; table, schema and database names), with scope controls: connection, database, schema, type, "In your documents". "Queried in 90 days" comes with SCE.15.
+- 25 results a page. "Select all N" of a search, N only when the total is exact, else "Select all"; above 2,000 the action says to narrow the search, and the server's resolve refuses.
+- Browse one level at a time: databases and schemas of one connection, each with a filter, 50 a page; a schema offers "Add the whole schema" and "Open the n tables".
+- A selection tray shows the total against 2,000 tables and one chip per way the selection was built (each whole schema, each search text, the documents, "n picked one by one"), each removable; a removal can be undone. On a phone the tray is a bar that opens the list as a sheet.
 - "Add the whole schema" is a snapshot: its tables are resolved when the schema is added and stored as a list, not as a standing rule. New tables of the schema appear later under "Schema changes" on the model page ([decided](#15-open-points)).
+
+**How a table was added** is stored with it in the draft (`via`, `q`; no new column) and is not part of a run. The chips are derived from it: schema by connection, database and schema; search by its text without case. A table has one way, the first that added it.
 
 ## 7. Model page
 
@@ -911,6 +925,7 @@ Error codes marked (new) are proposed. Every route also answers 401 and 403 as u
 | `GET /api/semantic-models/drafts[/:id]` | Built (SCE.6) | `semantic_models:generate` | 200; 404 `DRAFT_NOT_FOUND` |
 | `PATCH /api/semantic-models/drafts/:id` | Built (SCE.6) | `semantic_models:generate` | 200; 400 `CONNECTION_NOT_CHOSEN`; 404; 422 `SELECTION_TOO_LARGE` |
 | `DELETE /api/semantic-models/drafts/:id` | Built (SCE.6) | `semantic_models:generate` | 204; 404; 503 `BULK_TIMEOUT` |
+| `GET /api/semantic-models/drafts/:id/tables-in-documents` | Built (SCE.9) | `semantic_models:generate`, `connections:read` | 200; 400; 404 (`DRAFT_NOT_FOUND`); 422 `SOURCE_NOT_DISCOVERABLE`; 429 |
 | `GET /api/semantic-models/drafts/:id/context` | Built (SCE.6) | `semantic_models:generate` | 200; 404 |
 | `PUT /api/semantic-models/drafts/:id/context` | Built (SCE.6) | `semantic_models:generate` | 200; 400; 404 (`DRAFT_NOT_FOUND`, `CONTEXT_FILE_NOT_FOUND`); 409 `CONTEXT_FILE_LIMIT`; 413; 503 `BULK_TIMEOUT` |
 | `POST /api/semantic-models/drafts/:id/context/files` | Built (SCE.6) | `semantic_models:generate` | 202; 400 (also `staged`); 404; 409 `CONTEXT_FILE_LIMIT`; 413; 422 `UNSUPPORTED_TYPE`; 429 |
@@ -1006,6 +1021,13 @@ The new screens are added to `scripts/ux-screens/web.mjs` (headful, never headle
 | Counts of statements, people and databases on the Connections step (mock 03) | The capability answer has `window` only; counts must be computed (rule 8) | SCE.15 |
 | Databricks discovery is written and switched off | No workspace was available: [the checklist](DATABASE-CONNECTIONS.md#databricks-discovery-switched-off) has to be followed first | SCE.10 |
 | A draft's query history choice and the connection's switch | The switch is per connection and needs `connections:write`; a wizard user may lack it | SCE.15 |
+
+**Settled by SCE.9**
+
+- Whole-schema and search selections are stored as lists; how each table was added is kept in the draft only.
+- "Queried in 90 days", use counts and "most queried first" (mock 04) come with SCE.15.
+- The top line counts databases only once every chosen connection has listed them.
+- A common word that happens to be a table name is not found in the documents without its schema.
 
 **Settled by SCE.6:** a draft keeps no query history choice (SCE.15 adds it); draft uploads take no `staged`; there is no name check route.
 

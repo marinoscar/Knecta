@@ -1643,10 +1643,17 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 
 `PageContainer default`, `PageHeader` with `back`. Stepper horizontal from `sm`, vertical or `alternativeLabel` on a phone. Step buttons: Back (text) + Next (contained). On a phone they stack full width, 44 px high, main action on top.
 
-**New semantic model** differs: `PageContainer wide`, and its first step is three screens inside one wizard step, the same on every size: sources (cards), databases (skipped when there is one), tables (groups per schema). One thing to do per screen, and the page scrolls: nothing inside it has its own vertical scroll, except a dialog and the selection sheet. A sticky bar at the bottom always shows the selection (which opens a bottom sheet, or a panel on the right from `lg`) and **Next**; **Cancel** stays reachable. See `docs/specs/SEMANTIC-MODELS.md`. A table picker is built of `components/semantic-models/tables` (`TableList`, `TablePager`, `TableSearchField`, `ColumnPreviewDrawer`), used by this wizard and the dataset editor. Its step 3, the run page and the regeneration dialog show a run with the same view (`components/semantic-models/runs/RunProgressView.tsx`): the step card ([§9.9](#99-long-running-work)), the collapsed **Activity** log and, on a page, what the run covers. Over several connections it adds the relationships found so far in a second column from `lg`.
+**New semantic model** differs: `PageContainer wide`, five steps, and a side panel of hints beside the step. A table picker of the dataset editor and the column panel are in `components/semantic-models/tables` (`TableList`, `TablePager`, `TableSearchField`, `ColumnPreviewDrawer`). Its last step, the run page and the regeneration dialog show a run with the same view (`components/semantic-models/runs/RunProgressView.tsx`): the step card ([§9.9](#99-long-running-work)), the collapsed **Activity** log and, on a page, what the run covers. Over several connections it adds the relationships found so far in a second column from `lg`.
 
-![The Tables screen: a group per schema with checkboxes, the selected tables on the right and the bar with Next, dark](ux/screenshots/web-semantic-model-wizard-tables-desktop-dark.png)
-*Choosing tables on the Tables screen.*
+**The table picker** (step Tables, #1343; `docs/specs/SEMANTIC-MODELS.md`) is the pattern for choosing many things from a list too long to walk:
+
+- **Search first.** One search box, then scope buttons that show their value ("Database Any of 196") and open a menu or a filterable, paged list; a filter that is on or off is a toggle chip.
+- **Results a page at a time**, with checkboxes and one action for all of them. When it is not offered, its place says why ("Narrow the search to select all"). A count is shown only when it is exact; a partial answer says so with the reason and **Try again**.
+- **Or browse one level at a time:** two columns, each with a filter box and "Showing n of total", stacked on a phone. A level can be taken whole or opened into the results.
+- **A selection tray** under the lists: the total against the limit with a bar, one removable chip per way the selection was built (not per item), undo, and "See the n tables" for the list. On a phone it is a bar stuck above the navigation that opens a bottom sheet. Targets are 44 px.
+
+![The table picker as designed: search, scope, results, browse and the selection tray](ux/mocks/semantic-model-context-and-evidence/04-tables.png)
+*The approved mock. "Queried in 90 days" and use counts are not built yet (SCE.15).*
 
 ### 9.4 Settings and administration pages
 
@@ -2610,15 +2617,17 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-wizard-generate` | `/semantic-models/new` (step Generate) | desktop, tablet, phone | light, dark |
 | `semantic-model-wizard-generate-reading` | `/semantic-models/new` (a file still being read) | desktop, phone | light, dark |
 | `semantic-model-wizard-resume` | `/semantic-models/new` (the offer of an unfinished draft) | desktop, phone | light, dark |
-| `semantic-model-wizard-sources` | `/semantic-models/new` (one card per connection) | desktop, tablet, phone | light, dark |
-| `semantic-model-wizard-databases` | `/semantic-models/new` (the databases of one connection) | desktop, tablet, phone | light, dark |
-| `semantic-model-wizard-tables` | `/semantic-models/new` (tables by schema) | desktop, tablet, phone | light, dark |
-| `semantic-model-wizard-search` | `/semantic-models/new` (search inside a database) | desktop, tablet, phone | light, dark |
-| `semantic-model-wizard-selection` | `/semantic-models/new` (the selected tables) | desktop, tablet, phone | light, dark |
-| `semantic-model-wizard-find` | `/semantic-models/new` (find a table in every source) | desktop, tablet, phone | light, dark |
-| `semantic-model-wizard-problems` | `/semantic-models/new` (a source that cannot be read) | desktop, tablet, phone | light, dark |
-| `semantic-model-wizard-problems-tables` | `/semantic-models/new` (schemas that cannot be read) | desktop, tablet, phone | light, dark |
-| `semantic-model-wizard-columns` | `/semantic-models/new` (the columns of a table) | desktop, tablet, phone | light, dark |
+| `semantic-model-wizard-tables-search` | `/semantic-models/new` (search results) | desktop, tablet, phone | light, dark |
+| `semantic-model-wizard-tables-browse` | `/semantic-models/new` (databases, schemas and a schema to take whole) | desktop, tablet, phone | light, dark |
+| `semantic-model-wizard-tables-tray` | `/semantic-models/new` (a selection built in three ways) | desktop, tablet, phone | light, dark |
+| `semantic-model-wizard-tables-partial` | `/semantic-models/new` (a search answered in part) | desktop, tablet, phone | light, dark |
+| `semantic-model-wizard-tables-over-limit` | `/semantic-models/new` (a search with more than 2,000 matches) | desktop, tablet, phone | light, dark |
+| `semantic-model-wizard-tables-documents` | `/semantic-models/new` (the tables named in the documents) | desktop, tablet, phone | light, dark |
+| `semantic-model-wizard-tables-lake` | `/semantic-models/new` (a file storage connection) | desktop, tablet, phone | light, dark |
+| `semantic-model-wizard-tables-added` | `/semantic-models/new` (the notice after all of a search is added) | desktop, tablet, phone | light, dark |
+| `semantic-model-wizard-tables-selection` | `/semantic-models/new` (the selected tables) | desktop, tablet, phone | light, dark |
+| `semantic-model-wizard-tables-scope` | `/semantic-models/new` (a scope list open) | desktop, tablet, phone | light, dark |
+| `semantic-model-wizard-tables-columns` | `/semantic-models/new` (the columns of a table) | desktop, tablet, phone | light, dark |
 | `connection-new` | `/connections/new` | desktop, tablet, phone | light, dark |
 | `connection-new-from-wizard` | `/connections/new` (reached from the wizard) | desktop, tablet, phone | light, dark |
 | `semantic-model-wizard-context-empty` | `/semantic-models/new` (step Context, nothing written) | desktop, phone | light, dark |
