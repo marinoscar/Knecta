@@ -1048,6 +1048,7 @@ Discovery calls (the catalog, the [schema discovery routes](../API.md#schema-dis
 | Wait for a free session | 5 minutes |
 | Statement time limit | 30 s |
 | Lost session | Replaced once: the calls only read |
+| Dropped login (PostgreSQL) | Checked before each reuse (`SELECT session_user`), and the session replaced. A session outlives its login: after a login is dropped and created again under the same name, the old session lists nothing, without an error. Changed grants need no new session: PostgreSQL applies them at once |
 
 A PostgreSQL listing of the databases of a connection with no saved database uses a session on the login's default database, or `postgres`. Agent SQL never does.
 
