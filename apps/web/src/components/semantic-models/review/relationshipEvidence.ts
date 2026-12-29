@@ -95,6 +95,8 @@ const NOT_PROVEN: Record<string, string> = {
   no_rows: 'the table has no rows',
   timeout: 'the warehouse did not answer in time',
   permission_denied: 'Knecta may not read a table',
+  no_warehouse: 'the SQL warehouse is not running; start it, then check again',
+  unity_catalog_required: 'a table is not in Unity Catalog, where Knecta reads Databricks tables',
   unsupported_engine: 'this database type cannot run the proof',
   query_failed: 'a query failed',
 };
