@@ -4,7 +4,7 @@ import { namesInExpression } from '../../../../ontologies/value-index/deny-patte
 import { maskRows } from '../../../../semantic-models/dataset-queries/dataset-query-test';
 import { sensitiveColumnsOfQuery, type SensitiveColumns } from '../../../../semantic-models/sources/dataset-query';
 import type { SensitiveColumnMatcher } from '../../../../semantic-models/sources/sensitive-datasets';
-import { ident, parseSelect, type SqlDialect } from '../../sql/sql-analysis';
+import { ident, parseSelect, type SqlDialect } from '../../../../common/sql/sql-analysis';
 import { fitToCap } from './concept-tool-format';
 import { INVESTIGATION_DATA_PREAMBLE } from './pack-view';
 

@@ -6,7 +6,7 @@ Make context and evidence the core of how Knecta builds a semantic model, and ma
 
 | Point | State |
 |---|---|
-| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. SCE.3 ([section 3](#3-context-files), upload, read and storage, for stored models; drafts come with SCE.6). Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
+| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. SCE.12 ([sections 5.2 to 5.4](#52-one-parse-separate-extractors)): SQL statements read into claims. SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. SCE.3 ([section 3](#3-context-files), upload, read and storage, for stored models; drafts come with SCE.6). Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
 | Limits | Values marked **(proposed)** are not measured. The issue that builds them measures or confirms them |
 | Names | Proposed names are the design's. An implementing issue may adjust one, and must then update this spec in the same PR |
 | Screens | The 14 mocks in [`docs/ux/mocks/semantic-model-context-and-evidence/`](../ux/mocks/semantic-model-context-and-evidence/README.md) are approved and frozen (2026-12-29). Sample data only |
@@ -397,29 +397,37 @@ The connection's own login is always excluded. Snowflake sessions that Knecta op
 
 ### 5.2 One parse, separate extractors
 
-The parser is `node-sql-parser`, as used by `A/data-agent/agent/sql/sql-analysis.ts` (`parseSelect`, `analyzeSql`) and `sql-lineage.ts`. The dialect comes from the connection type (`SQL_PARSER_GRAMMARS`). The shared parsing moves to a neutral folder (proposed `A/common/sql/`, **new**), so that `semantic-models/` does not import `data-agent/`.
+**Built (SCE.12).** The code is in `S/evidence/`; no source reads into it yet (SCE.13, SCE.15) and nothing uses the claims yet (SCE.14).
+
+The parser is `node-sql-parser`. The shared parsing is in `A/common/sql/` (`sql-analysis.ts`: `parseSelect`, `analyzeSql`, `readStatement`; `sql-text.ts`: splitting, the query inside a statement, fingerprints, literals), so `semantic-models/` does not import `data-agent/`. `sql-lineage.ts` stays with the Data Agent. The dialect comes from the connection type (`SQL_PARSER_GRAMMARS`). Each statement is read once. `CREATE VIEW ... AS SELECT`, `CREATE TABLE ... AS SELECT` and `INSERT ... SELECT` are read as their query.
 
 A statement that does not parse is counted per source with a reason code and is never stored as text:
 
 | Code (new) | Meaning |
 |---|---|
 | `parse_failed` | The parser cannot read it |
-| `not_a_select` | Not a query |
-| `too_long` | Over the length limit |
+| `not_a_query` | Not a query |
+| `too_long` | Over 50,000 characters |
 | `no_known_table` | Reads no table of the selection |
+
+A statement that nests too deep is not given to the parser and counts as `parse_failed`, because a parse cannot be interrupted. The limit is 8 levels of expression brackets; the depth carries on through `IN`, `EXISTS` and scalar subqueries, and a query of a `FROM`, `WITH` or set operation adds none. Nested `CAST`s and nested scalar subqueries stop at 3, and brackets of any kind at about 60.
+
+Valid SQL that the parser cannot read also counts as `parse_failed`: for example, Databricks `INTERVAL` arithmetic, `FILTER (WHERE …)` and `$$` strings, very long `OR` or `+` chains, a `NATURAL JOIN` after an aliased table, and a backslash-escaped quote in PostgreSQL. Such a statement gives no claim: evidence is lost, never invented. Snowflake and Databricks were tested against the parser only, not against a warehouse.
 
 Each extractor is a pure function over the parsed statement and the run's table vocabulary. None knows another.
 
 | Extractor | What it takes |
 |---|---|
 | `table_use` | Physical tables read, through CTEs and derived tables |
-| `join` | Top-level AND equalities in ON and in WHERE between two columns. Both sides must resolve to exactly one physical table of the selection. OR branches, inequalities and self-joins are skipped. Counted once per statement. Key: the unordered pair of (table, columns) |
-| `filter` and `grouping` | `column = literal`, `IN (literals)`, `IS [NOT] NULL` and comparisons; `GROUP BY` columns. Per `table.column` |
+| `join` | Top-level AND equalities in ON and in WHERE between two columns. Both sides must resolve to exactly one physical table of the selection. OR branches, inequalities, function-wrapped columns and self-joins are skipped. `USING` columns and a correlated subquery count. Counted once per statement. Key: the unordered pair of (table, columns) |
+| `filter` and `grouping` | `column = literal`, `IN (literals)`, `IS [NOT] NULL` and comparisons; `GROUP BY` columns. Per `table.column`. A comparison in an OR branch counts as a filter |
 | `expression` | An aliased projection that holds a non-window aggregate, stored with literals replaced, with its alias, its tables and its filters |
 
-Table families (the same name with a date or shard suffix) fold into one logical table before counting.
+`HAVING`, `QUALIFY`, window functions and self-joins give no claim of their own. Beside an expression, only filters that all hold at once are listed: never an OR branch, never a condition in the `ON` of an outer join. An expression with a part the renderer does not know gives no claim. An alias written only as a text (`AS 'Net sales'`) gives no expression claim, because it is a literal.
 
-Counts are per distinct fingerprint, plus total statements, distinct logins (count of hashes), and first and last seen.
+Table families (the same name with a date or shard suffix, `S/evidence/table-families.ts`) fold into one logical table before counting. A family the selection lists as separate tables stays apart.
+
+Counts are per distinct fingerprint, plus total statements, distinct logins (count of hashes), and first and last seen. One read keeps at most 5,000 claims of each kind, those of most distinct statements first, and 20 filters per expression. Measured: 5,000 statements in 2.4 to 4.1 s.
 
 **Example.** One statement, with `ORDERS`, `ORDER_LINES` and `CUSTOMERS` selected:
 
@@ -445,12 +453,12 @@ GROUP BY c.region
 
 ### 5.3 The literal rule
 
-Every literal becomes `?`, with one exception: a filter value is kept when **all** of these hold:
+Every literal of a filter claim becomes `?`, with one exception. An expression keeps no literal at all. The exception: a filter value is kept when **all** of these hold:
 
 - it is on a text column that the value index may hold (the same deny patterns, `dataAgent.valueIndex.denyPatterns`);
 - the column has at most `dataAgent.valueIndex.maxValuesPerField` distinct values in the profile.
 
-Numbers, dates and long strings are always replaced. SCE.12 fixes what "long" means.
+Numbers and dates are always replaced, and so are long strings (over 64 characters). A value on an allowed column is still replaced when it holds an `@`, a quote, a backslash or a control character, or when it is a number-like or date-like text. Values are kept only for `=`, `<>` and `IN`. An `IN` list shows all its values (at most 20) or none (`IN (?)`).
 
 | In the statement | Stored | Why |
 |---|---|---|
@@ -470,21 +478,26 @@ New table `semantic_model_evidence_claims`:
 
 | Column | Notes |
 |---|---|
-| `id`, `model_id` (cascade), `run_id` | |
+| `id`, `semantic_model_id` (cascade), `run_id` | The model id is null while the run builds a model that does not exist yet. Such rows are deleted before their run is |
 | `kind` | The five claim kinds |
-| `subject` | JSONB: `sourceKey`, schema, table, columns |
-| `expression` | Literal-safe text, nullable |
+| `subject`, `subject_hash` | JSONB: the tables, each with `sourceKey`, database, schema, table and columns |
+| `expression`, `expression_hash` | Literal-safe text, nullable |
+| `alias`, `filters` | Of an expression |
+| `source_key` | Of the first table of the subject |
 | `source_kind` | `view`, `sql_file`, `query_history` |
-| `source_ref` | Context part id or view name; null for query history |
+| `source_ref` | Context part id or view name; empty for query history |
 | `statements`, `fingerprints`, `logins` | Counts |
-| `first_seen`, `last_seen` | |
+| `fingerprint_hashes`, `login_hashes` | 16-character hash prefixes, at most 500 and 200 |
+| `first_seen`, `last_seen`, `created_at` | |
 | `parser_version` | |
 
-Unique per model, kind, subject hash, expression hash and source kind.
+Unique per model, kind, subject hash, expression hash, source kind and source ref; per run while there is no model.
 
-New table `semantic_model_evidence_reads`: per model, run and source: status, counts (statements read, parsed, failed by reason), watermark, window and duration. No text.
+The hash prefixes let counts merge across incremental reads (a watermark reads only new statements). Above 500 fingerprints or 200 logins, a merged distinct count is a lower bound. A higher `parser_version` asks for a full read of the source.
 
-**Knecta stores no copy of a warehouse catalog.** Evidence claims are not a catalog: they hold only tables of the model's selection. View definitions and query history text are parsed and dropped. SQL files are kept as context parts, because a person gave them.
+New table `semantic_model_evidence_reads`: one row per read of a source: model and run, source kind, source key and ref, connection id, status (`read`, `partial`, `failed`, `skipped`), code, counts (statements read, parsed, failed by reason, claims by kind), watermark, window and duration. No text.
+
+**Knecta stores no copy of a warehouse catalog.** Only `S/evidence/` writes the two tables. No statement text and no login is stored or logged. Evidence claims are not a catalog: they hold only tables of the model's selection. View definitions and query history text are parsed and dropped. SQL files are kept as context parts, because a person gave them.
 
 ### 5.5 The run
 
@@ -529,38 +542,40 @@ Built for a warehouse with hundreds of databases and many thousands of tables. T
 
 ![Step 4: search, scope, bulk selection, browse and the selection tray](../ux/mocks/semantic-model-context-and-evidence/04-tables.png)
 
-Today `findInConnection` (`A/catalog/catalog.service.ts`) lists every schema of a database and filters in memory, with an 8 second limit per connection. Each Snowflake listing opens and closes its own connection, and a listing stops at 10,000 rows without saying so.
+**Before SCE.8**, a search listed every schema of a database and filtered in memory, with an 8 second limit per connection. Each Snowflake listing opened and closed its own connection, and a listing stopped at 10,000 rows without saying so. SCE.8 built 6.1 and 6.2 as below; 6.4 and 6.5 are not built by it. Details: [`DATABASE-CONNECTIONS.md`, "Catalog"](DATABASE-CONNECTIONS.md#catalog).
 
 ### 6.1 Driver methods
 
-Two new optional methods:
+Two optional methods; a driver without them keeps the schema-by-schema listing:
 
-- `searchTables(params, { q, database?, schema?, types[], limit, after })` → `{ items, next }`
-- `countTables(params, database)` → counts per schema
+- `searchTables(params, { q?, database?, schema?, types?, limit, after? })` → `{ items, next, total?, truncated? }`
+- `countTables(params, database)` → counts per schema, or the reason `no_warehouse`
 
 | Engine | `searchTables` | `countTables` |
 |---|---|---|
-| PostgreSQL | One statement on `information_schema.tables` and `pg_class`, `ILIKE` on table and schema name, keyset paging; one database per statement | The same catalog, grouped by schema |
-| Snowflake | `SHOW TERSE TABLES LIKE '%q%' IN ACCOUNT` or `IN DATABASE x LIMIT n FROM '<last>'`, the same for views. Metadata only, no running warehouse. The 10,000-row stop is handled by paging and reported when reached | `INFORMATION_SCHEMA.TABLES` grouped by schema, or `null` with a reason when no warehouse runs |
+| PostgreSQL | One statement per database on `pg_class` and `pg_namespace`, with the privilege rules of `information_schema.tables` written out (33 ms against 1,252 ms over 20,000 tables with the view joined). `ILIKE` on table and schema name with `%` and `_` escaped. Order `lower(name)`, name, schema in the C collation; keyset paging | One grouped statement |
+| Snowflake | `SHOW TABLES` and `SHOW TERSE VIEWS` with `LIKE`, `IN ACCOUNT`, `IN DATABASE` or `IN SCHEMA`. No running warehouse. All matches are read at once, at most 10,000 rows per statement, then `too_many_matches`. No paging with `LIMIT ... FROM`: a table name repeats across schemas, so a page could skip rows. View results have no comment | `SHOW TERSE` per database; a database with 10,000 tables or views or more is counted in `INFORMATION_SCHEMA.TABLES`, or `no_warehouse` |
 | Databricks (SCE.10) | `system.information_schema.tables` with `ILIKE` | To be confirmed in SCE.10 |
 | S3, Azure Blob | Unchanged listing | Unchanged |
 
-SCE.8 verifies the exact Snowflake statements on a real account before they are fixed.
+**The Snowflake statements are not verified on an account.** No account was available: only the statements the driver generates have been checked.
 
-Listings and searches run on pooled sessions (`WarehouseConnectionPool`, `A/connections/pool/`, in a **new** `catalog` lane), not on a new connection per call.
+A refused statement (not a timeout or a lost connection) falls back to the schema-by-schema listing.
+
+Listings and searches run on pooled sessions (`WarehouseConnectionPool`, `A/connections/pool/`, in the `catalog` lane), not on a new connection per call.
 
 ### 6.2 Routes
 
 | Route | Change |
 |---|---|
-| `GET /api/catalog/tables` | Uses `searchTables` when the driver has it. `q` matches table, schema and database names. Answers `items`, `page`, `pageSize`, `hasMore` (**new**), `total` (number or null) and `totalIsExact` (**new**); `partial` as today |
-| `POST /api/catalog/tables/resolve` | Runs the search to its end, at most 2,001 rows; 422 `SELECTION_TOO_LARGE` as today. "Add the whole schema" is a resolve with a schema and no `q` |
-| `GET /api/catalog/connections/:id/tree` | Databases paged and filterable (`q`, `page`); schema counts from `countTables` |
-| `GET /api/catalog/usage?connectionId=&days=` | **new.** See 6.4 |
+| `GET /api/catalog/tables` | Uses `searchTables` when the driver has it. `q` matches table, schema and database names. A Snowflake search without `database` covers the account. Answers `items`, `page`, `pageSize`, `hasMore`, `total` and `totalPages` (number or null), `totalIsExact`, `partial` (also `too_many_matches`) and `scope` |
+| `POST /api/catalog/tables/resolve` | Reads at most 2,001 matches; 422 `SELECTION_TOO_LARGE` as before (`details.total` may be null). "Add the whole schema" is a resolve with a schema and no `q` |
+| `GET /api/catalog/connections/:id/tree` | Databases and schemas paged and filterable (`q`, `page`, `pageSize`); schema counts from `countTables`. `databases` and `schemas` are deprecated for `items` |
+| `GET /api/catalog/usage?connectionId=&days=` | **new**, not built by SCE.8. See 6.4 |
 
-`totalPages`, which the route answers today, can only be given when the total is known ([open points](#15-open-points)).
+The route pages by number over the driver's cursor: it reads 500 matches, then twice as many each time (at most 4,000), up to the page asked for, and merges the databases and connections by name. `sort=rows` sorts at most 10,000 matches of a database.
 
-**Time limit:** 15 s per search statement (proposed); a connection that is slower is reported in `partial` with `timeout`. Every route that reaches a warehouse inside its request keeps `@RequestBudget()`.
+**Time limit:** 15 s for the search, the connections side by side; a connection that is slower is reported in `partial` with `timeout`. One catalog statement is limited to 30 s in the warehouse. Every route that reaches a warehouse inside its request keeps `@RequestBudget()`.
 
 ### 6.3 What is and is not kept
 
@@ -671,7 +686,7 @@ SCE.2. No model key is available for a paid run, so quality is measured with che
 | Catalog search | A generated catalog of 200 databases × 50 schemas × 20 tables (PostgreSQL schemas stand in) |
 | PDF reading | The limits of 3.2 |
 
-The script `scripts/semantic-context-scale-check.mjs` is to check these targets (proposed). No time target is judged yet:
+The script `scripts/semantic-context-scale-check.mjs` checks the search target (SCE.8). The PDF target is not judged by it:
 
 | Target | Value |
 |---|---|
@@ -682,9 +697,9 @@ The script `scripts/semantic-context-scale-check.mjs` is to check these targets 
 
 - **Hard test schema:** `apps/api/test/fixtures/semantic-hard/`: `schema.sql`, `data.sql`, `gold.json` (true keys, relationships with role names, five metrics) and the loader `load.ts`. 15 tables, 14 gold relationships. A check holds `gold.json` against the data.
 - **Component checks:** `apps/api/test/semantic-context-checks/`: relationship candidates and proofs, and the rows a profile read. They call no chat model. Their figures are pinned in `baseline.ts`. How to run and add one: [`TESTING.md`](../TESTING.md#semantic-context-checks-epic-1334).
-- **Scale script:** `scripts/semantic-context-scale-check.mjs` builds a generated catalog and times today's catalog search. Its only check: a search given time finds every match.
+- **Scale script:** `scripts/semantic-context-scale-check.mjs` builds a generated catalog and times the catalog search. It checks that the first page counts every match, in under 3 s.
 
-The checks for section matching (SCE.4), context selection (SCE.5), catalog search (SCE.8) and SQL claims (SCE.12) come with those issues, as do PDF reading (SCE.3) and the targets above.
+The check of the catalog search (SCE.8) is the scale script. The checks for section matching (SCE.4), context selection (SCE.5) and SQL claims (SCE.12) come with those issues, as do PDF reading (SCE.3) and its target.
 
 ### Before
 
@@ -722,6 +737,19 @@ What generation and catalog search did on 2026-12-29, at commit `2f1d773`.
 | One schema | 0.04 s | 2 | 2 | - |
 
 The second complete search is still slow because the listing cache keeps 6,666 listings and the catalog has 10,000 schemas.
+
+### Catalog search after SCE.8
+
+The same catalog and machine, on 2026-12-29, with the search run by PostgreSQL:
+
+| Search | Time | Found | Of | Not read |
+|---|---|---|---|---|
+| First page, empty cache | 0.20 s | 20,000 | 20,000 | - |
+| The same page again | under 0.01 s | 20,000 | 20,000 | - |
+| Page 100 | 0.68 s | 20,000 | 20,000 | - |
+| One schema, empty cache | 0.10 s | 2 | 2 | - |
+
+The target of 3 s for the first page is met. Nothing is listed schema by schema, so the cache kept 4 answers.
 
 ## 10. Settings
 
@@ -793,7 +821,7 @@ Error codes marked (new) are proposed. Every route also answers 401 and 403 as u
 | `GET /api/semantic-models/runs/:runId` | Changed: two steps, `context` in the report | `semantic_models:read` | 200; 404 |
 | `GET /api/connections/:id/query-history` | New | `connections:read` (proposed) | 200; 404; 503 `CATALOG_UNAVAILABLE` |
 | `PUT /api/connections/:id/query-history` | New | `connections:write`, web session | 200; 400; 403 `WEB_SESSION_REQUIRED`; 404; 422 `QUERY_HISTORY_NOT_SUPPORTED` (new) |
-| `GET /api/catalog/tables` | Changed: search, `hasMore`, `totalIsExact`, nullable `total` | `connections:read` | 200; 404 `DATABASE_NOT_FOUND`; 422 `SOURCE_NOT_DISCOVERABLE`; 429 |
+| `GET /api/catalog/tables` | Changed: search, `hasMore`, `totalIsExact`, `scope`, nullable `total` and `totalPages` | `connections:read` | 200; 404 `DATABASE_NOT_FOUND`; 422 `SOURCE_NOT_DISCOVERABLE`; 429 |
 | `POST /api/catalog/tables/resolve` | Changed: uses the search | `connections:read` | 200; 404 `DATABASE_NOT_FOUND`; 422 `SELECTION_TOO_LARGE` |
 | `GET /api/catalog/connections/:id/tree` | Changed: `q`, `page`, counts | `connections:read` | 200; 404 `DATABASE_NOT_FOUND`; 503 `CATALOG_UNAVAILABLE` |
 | `GET /api/catalog/usage` | New | `connections:read` | 200; 404; 422 `QUERY_HISTORY_NOT_SUPPORTED` (new); 503 |
@@ -811,8 +839,8 @@ Migrations only add.
 | `semantic_model_context_parts` | Changed | Built (SCE.3): `file_name`, `mime`, `bytes`, `pages`, `page_starts`, `sha256`, `read_status`, `read_code`, `pages_without_text`, `chars`, `staged_at`; `kind` gains `sql`. SCE.6: `draft_id`, `semantic_model_id` nullable |
 | `semantic_model_context_file_jobs` | Built (SCE.3) | The reading of a file: status, steps, counts, error code, claim token, heartbeat; ids, codes, counts and times only |
 | `semantic_model_context_sections` | New | See [3.3](#33-storage) |
-| `semantic_model_evidence_claims` | New | See [5.4](#54-storage) |
-| `semantic_model_evidence_reads` | New | See [5.4](#54-storage) |
+| `semantic_model_evidence_claims` | New, built (SCE.12) | See [5.4](#54-storage) |
+| `semantic_model_evidence_reads` | New, built (SCE.12) | See [5.4](#54-storage) |
 | `semantic_model_elements` | Changed | `provenance` JSONB |
 | `data_connections` | Changed (proposed) | The query history switch: `enabled`, `days`, `excludeLogins` |
 
@@ -871,12 +899,16 @@ The new screens are added to `scripts/ux-screens/web.mjs` (headful, never headle
 | One history version for "context changed and 7 items updated" (mock 12) | Saving the context and merging the run are two writes | SCE.7 |
 | Seven rows in the run (mock 06) | The stored steps are seven today (six with one connection); two more are added, so the view must group some | SCE.13 |
 | Counts of statements, people and databases on the Connections step (mock 03) | The capability answer has `window` only; counts must be computed (rule 8) | SCE.15 |
-| Distinct counts across incremental reads | A watermark reads only new statements; stored counts alone cannot merge distinct fingerprints or logins | SCE.15 |
-| `totalPages` when a search total is unknown | `AGENTS.md` asks every paged list for `totalPages` | SCE.8 |
-| Page numbers over keyset paging | The driver pages by cursor, the route by number | SCE.8 |
 | A draft's query history choice and the connection's switch | The switch is per connection and needs `connections:write`; a wizard user may lack it | SCE.6, SCE.15 |
 
 **Settled by SCE.3:** the library is `pdfjs-dist` 6.5.438; a 50 MB PDF has a limit of its own (52 MB, `CONTEXT_FILE_BODY_LIMIT` and one nginx location); Cancel after an upload is solved by `staged=true`, which adds nothing to the context until Save; original bytes are not kept.
+
+**Settled while building**
+
+| Point | As built | Issue |
+|---|---|---|
+| `totalPages` when a search total is unknown | `totalPages` and `total` are null, `totalIsExact` is false and `hasMore` drives paging (`searchPageOf`, only for a search a data source runs) | SCE.8 |
+| Page numbers over keyset paging | The route reads the driver's chunks from the start up to the page asked for; the chunks stay in the memory cache | SCE.8 |
 
 **Out of scope:** OCR; query history on PostgreSQL, SQL Server and MySQL; discovery for SQL Server and MySQL; a stored catalog or an index of one; reading definitions from BI tools or transformation projects; a paid answer benchmark; any change to the Data Agent beyond repair 5.
 

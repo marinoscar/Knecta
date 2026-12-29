@@ -146,12 +146,14 @@ describe('Real responses match the API reference', () => {
       jest.spyOn(discovery, 'listDatabases').mockResolvedValue({ data: [{ name: 'inventario' }, { name: 'ventas' }] });
       jest.spyOn(discovery, 'listSchemas').mockResolvedValue({ data: [{ name: 'public', database: 'ventas' }] });
       jest.spyOn(discovery, 'listTables').mockResolvedValue({ data: [] });
+      jest.spyOn(discovery, 'countTables').mockResolvedValue({ data: { schemas: [{ schema: 'public', tables: 3 }] } });
     });
     afterEach(() => jest.restoreAllMocks());
 
     it('databases, all of them or the saved one alone', async () => {
       const all = await matches('get', PATH, 200, { params: { id: ID } });
-      expect(all.data).toEqual({ databases: [{ name: 'inventario' }, { name: 'ventas', default: true }], listing: { status: 'complete' } });
+      const databases = [{ name: 'inventario' }, { name: 'ventas', default: true }];
+      expect(all.data).toEqual({ items: databases, databases, total: 2, page: 1, pageSize: 50, totalPages: 1, listing: { status: 'complete' } });
 
       jest.spyOn(discovery, 'listDatabases').mockRejectedValue(new Error('permission denied'));
       const refresh = await request(context.app.getHttpServer()).get(`/api/catalog/connections/${ID}/tree?refresh=true`).set(authHeader(admin.accessToken));
@@ -165,6 +167,36 @@ describe('Real responses match the API reference', () => {
         expect(response.status).toBe(status);
         expect(schemas.problems('get', PATH, status, response.body)).toEqual([]);
       }
+    });
+
+    it('schemas that could not be counted without a running warehouse', async () => {
+      jest.spyOn(discovery, 'countTables').mockResolvedValue({ data: { schemas: null, reason: 'no_warehouse' } });
+      db.dataConnection.findMany.mockResolvedValue([connection({ databaseName: 'VENTAS', dbType: 'snowflake', updatedAt: new Date() })]);
+      const response = await request(context.app.getHttpServer())
+        .get(`/api/catalog/connections/${ID}/tree?database=ventas&refresh=true`)
+        .set(authHeader(admin.accessToken));
+      expect(response.status).toBe(200);
+      expect(response.body.data.items).toEqual([{ name: 'public', tableCount: null, reason: 'no_warehouse' }]);
+      expect(schemas.problems('get', PATH, 200, response.body)).toEqual([]);
+    });
+
+    it('a search run by the data source, with a number of matches and without one', async () => {
+      const found = { name: 'orders', schema: 'public', database: 'ventas', type: 'TABLE' as const };
+      const search = jest.spyOn(discovery, 'searchTables').mockResolvedValue({ data: { items: [found], next: null, total: 1 } });
+      const path = '/api/catalog/tables';
+
+      const known = await matches('get', path, 200, { query: `?connectionIds=${ID}&q=ord&refresh=true` });
+      expect(known.data).toMatchObject({ total: 1, totalIsExact: true, totalPages: 1, hasMore: false, scope: [{ connectionId: ID, searched: 'saved_database' }] });
+
+      search.mockResolvedValue({ data: { items: [found], next: null, truncated: 'too_many_matches' } });
+      db.dataConnection.findMany.mockResolvedValue([connection({ databaseName: null, dbType: 'snowflake', updatedAt: new Date() })]);
+      const cut = await matches('get', path, 200, { query: `?connectionIds=${ID}&q=ord&refresh=true` });
+      expect(cut.data).toMatchObject({ total: 1, totalIsExact: false, partial: [{ connectionId: ID, reason: 'too_many_matches' }], scope: [{ connectionId: ID, searched: 'account' }] });
+
+      // More matches behind the first statement: no number of them yet
+      search.mockImplementation(async (_id, { limit }) => ({ data: { items: Array.from({ length: limit }, () => found), next: 'more' } }));
+      const open = await matches('get', path, 200, { query: `?connectionIds=${ID}&q=ord&refresh=true` });
+      expect(open.data).toMatchObject({ total: null, totalIsExact: false, totalPages: null, hasMore: true });
     });
   });
 
@@ -1829,7 +1861,9 @@ describe('Real responses match the API reference', () => {
         const discovery = context.module.get(DiscoveryService, { strict: false });
         jest.spyOn(discovery, 'supportsCatalog').mockResolvedValue(true);
         jest.spyOn(discovery, 'listSchemas').mockResolvedValue({ data: [{ name: 'public', database: 'db' }] } as any);
-        jest.spyOn(discovery, 'listTables').mockResolvedValue({ data: names.map((name) => ({ name, schema: 'public', database: 'db', type: 'TABLE' })) } as any);
+        const tables = names.map((name) => ({ name, schema: 'public', database: 'db', type: 'TABLE' as const }));
+        jest.spyOn(discovery, 'listTables').mockResolvedValue({ data: tables } as any);
+        jest.spyOn(discovery, 'searchTables').mockResolvedValue({ data: { items: tables, next: null, total: tables.length } });
       });
       afterEach(() => jest.restoreAllMocks());
 

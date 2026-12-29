@@ -36,6 +36,8 @@ function prismaFake(rows: Record<string, number> = {}) {
     changeBlob: table('historyTexts'),
     semanticModelRun: table('runs'),
     semanticModelContextPart: table('parts'),
+    semanticModelEvidenceClaim: table('evidenceClaims'),
+    semanticModelEvidenceRead: table('evidenceReads'),
     excelJob: table('excelJobs'),
     llmTrace: table('traces'),
   };

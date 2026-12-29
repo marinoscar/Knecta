@@ -72,8 +72,8 @@ export function TablesScreen({ picker, connectionId, database, onCancel }: Table
   let summary = '';
   if (found && found.data.items.length > 0) {
     const { total, items } = found.data;
-    summary = `${n(total)} ${total === 1 ? 'match' : 'matches'}`;
-    if (total > items.length) summary += ` · showing ${rangeOf(found.data.page, CATALOG_PAGE_SIZE, items.length)}. The other pages may have matches in more schemas.`;
+    summary = total === null ? `More than ${n((found.data.page - 1) * CATALOG_PAGE_SIZE + items.length)} matches` : `${n(total)} ${total === 1 ? 'match' : 'matches'}`;
+    if (total === null || total > items.length) summary += ` · showing ${rangeOf(found.data.page, CATALOG_PAGE_SIZE, items.length)}. The other pages may have matches in more schemas.`;
   }
 
   const chip = { variant: 'outlined', color: 'inherit', sx: { minHeight: 44, px: { xs: 1.5, sm: 2 }, borderRadius: 22, borderColor: 'divider', bgcolor: 'background.paper', overflowWrap: 'anywhere', textAlign: 'left' } } as const;
@@ -169,9 +169,9 @@ export function TablesScreen({ picker, connectionId, database, onCancel }: Table
             Show {n(Math.min(SCHEMAS, schemas.length - schemaLimit))} more of {n(schemas.length)} schemas
           </Button>
         )}
-        {found && found.data.total > CATALOG_PAGE_SIZE && found.data.items.length > 0 && (
+        {found && (found.data.total === null || found.data.total > CATALOG_PAGE_SIZE) && found.data.items.length > 0 && (
           <Box sx={{ display: 'flex', justifyContent: 'flex-end' }}>
-            <TablePager page={found.data.page} pageSize={CATALOG_PAGE_SIZE} total={found.data.total} shown={found.data.items.length} onPage={turnTo} />
+            <TablePager page={found.data.page} pageSize={CATALOG_PAGE_SIZE} total={found.data.total} hasMore={found.data.hasMore} shown={found.data.items.length} onPage={turnTo} />
           </Box>
         )}
       </Stack>

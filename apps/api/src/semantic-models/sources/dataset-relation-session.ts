@@ -21,7 +21,7 @@
 import type { QueryColumn, QueryResult, SessionOptions, WarehouseSession } from '../../connections/drivers/driver.interface';
 import { validateReadOnly } from '../../connections/drivers/read-only-sql';
 import { classifyThrownDryRunError, classifyWarehouseError } from '../../connections/drivers/warehouse-error';
-import type { SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
+import type { SqlDialect } from '../../common/sql/sql-analysis';
 import { analyzeDatasetQuery, datasetRelationSql, type DatasetQueryRead } from './dataset-query';
 import {
   isCrossSourceError,

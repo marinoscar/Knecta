@@ -48,6 +48,12 @@ export function getDiscoveryDriver(dbType: string): DiscoveryDriver {
   return create();
 }
 
+/** How far one catalog search of the engine reaches; undefined when it has none and its tables are listed schema by schema. */
+export function tableSearchReach(dbType: string): DiscoveryDriver['catalogReach'] {
+  const driver = DISCOVERY_DRIVERS.get(dbType)?.();
+  return driver?.searchTables && driver.catalogReach;
+}
+
 export {
   DatabaseDriver,
   DiscoveryDriver,
@@ -56,6 +62,9 @@ export {
   DatabaseInfo,
   SchemaInfo,
   TableInfo,
+  TableSearch,
+  TableSearchResult,
+  SchemaTableCounts,
   ColumnInfo,
   TableAccess,
   TableColumn,

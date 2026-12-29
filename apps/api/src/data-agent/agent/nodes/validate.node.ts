@@ -14,7 +14,7 @@ import { checkSimpleQuery, SimpleCheckDataset, SimpleCheckResult } from '../util
 import { buildDatasetNameResolver, GroundingDatasetSource, GroundingJoinResolver, joinPathsFromSteps } from './grounding.node';
 import { normalizeRouterQuery, planFromRouterQuery, QUERY_ASSUMPTION, RouterQuerySchema } from './router.node';
 import { formatNameSuggestions, suggestRepairNames } from '../utils/name-suggestions';
-import { sqlDialectOf } from '../sql/sql-analysis';
+import { sqlDialectOf } from '../../../common/sql/sql-analysis';
 import { findPlaceholders, placeholderError, UNFILLED_PLACEHOLDER } from '../sql/step-values';
 import { errorCodeOf } from '../utils/validated-query';
 import { neededByStatements, type SourceChangeGuard } from '../utils/source-changes';

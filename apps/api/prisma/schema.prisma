@@ -563,6 +563,28 @@ enum SemanticElementCheckStatus {
   not_checked
 }
 
+// SCE.12: facts read from SQL (views, SQL files, query history)
+enum SemanticEvidenceClaimKind {
+  table_use
+  join
+  filter
+  grouping
+  expression
+}
+
+enum SemanticEvidenceSourceKind {
+  view
+  sql_file
+  query_history
+}
+
+enum SemanticEvidenceReadStatus {
+  read
+  partial
+  failed
+  skipped
+}
+
 enum RunStatus {
   pending
   planning
@@ -703,6 +725,8 @@ model SemanticModel {
   sources       SemanticModelSource[]
   llmTraces     LlmTrace[]       @relation("SemanticModelTraces")
   contextParts  SemanticModelContextPart[]
+  evidenceClaims SemanticModelEvidenceClaim[]
+  evidenceReads  SemanticModelEvidenceRead[]
   deletion      SemanticModelDeletion?
   suggestionJobs SemanticModelSuggestionJob[]
   contextFileJobs SemanticModelContextFileJob[]
@@ -1063,6 +1087,8 @@ model SemanticModelRun {
   connection    DataConnection? @relation("ConnectionSemanticModelRuns", fields: [connectionId], references: [id], onDelete: Restrict)
   benchmarkGeneratedInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallGeneratedRun")
   elements      SemanticModelElement[]
+  evidenceClaims SemanticModelEvidenceClaim[]
+  evidenceReads  SemanticModelEvidenceRead[]
   llmTraces     LlmTrace[]     @relation("SemanticModelRunTraces")
 
   @@index([createdByUserId])
@@ -1070,6 +1096,81 @@ model SemanticModelRun {
   @@index([connectionId])
   @@index([status])
   @@map("semantic_model_runs")
+}
+
+// SCE.12: one claim code extracted from SQL statements. Expressions have their
+// literals made safe; no statement text and no login is stored. Never logged.
+model SemanticModelEvidenceClaim {
+  id              String                     @id @default(uuid()) @db.Uuid
+  // Null: the run builds a new model, which does not exist until it persists
+  semanticModelId String?                    @map("semantic_model_id") @db.Uuid
+  runId           String?                    @map("run_id") @db.Uuid
+  kind            SemanticEvidenceClaimKind
+  // { sourceKey, schema, table, columns }
+  subject         Json
+  subjectHash     String                     @map("subject_hash") @db.VarChar(64)
+  expression      String?                    @db.Text
+  // Empty when there is no expression, so that the unique keys work
+  expressionHash  String                     @default("") @map("expression_hash") @db.VarChar(64)
+  alias           String?
+  // Literal-safe filters of the statement of an expression
+  filters         Json?
+  sourceKind      SemanticEvidenceSourceKind @map("source_kind")
+  // Context part id or view name; empty for query history
+  sourceRef       String                     @default("") @map("source_ref")
+  sourceKey       String?                    @map("source_key")
+  statements      Int                        @default(0)
+  fingerprints    Int                        @default(0)
+  logins          Int                        @default(0)
+  // Hashes only (16 hex), to merge distinct counts across reads: at most 500 and 200
+  fingerprintHashes String[]                 @default([]) @map("fingerprint_hashes")
+  loginHashes     String[]                   @default([]) @map("login_hashes")
+  firstSeen       DateTime?                  @map("first_seen") @db.Timestamptz
+  lastSeen        DateTime?                  @map("last_seen") @db.Timestamptz
+  // A higher parser version reads the source again
+  parserVersion   Int                        @map("parser_version")
+  createdAt       DateTime                   @default(now()) @map("created_at") @db.Timestamptz
+
+  semanticModel SemanticModel?    @relation(fields: [semanticModelId], references: [id], onDelete: Cascade)
+  run           SemanticModelRun? @relation(fields: [runId], references: [id], onDelete: SetNull)
+
+  // The migration also adds by hand a partial unique index on the same columns
+  // with run_id in place of semantic_model_id, WHERE semantic_model_id IS NULL.
+  @@unique([semanticModelId, kind, subjectHash, expressionHash, sourceKind, sourceRef], map: "semantic_model_evidence_claims_model_claim_key")
+  @@index([runId])
+  @@map("semantic_model_evidence_claims")
+}
+
+// SCE.12: one read of one evidence source: counts and codes, never text.
+model SemanticModelEvidenceRead {
+  id               String                     @id @default(uuid()) @db.Uuid
+  semanticModelId  String?                    @map("semantic_model_id") @db.Uuid
+  runId            String?                    @map("run_id") @db.Uuid
+  sourceKind       SemanticEvidenceSourceKind @map("source_kind")
+  sourceKey        String?                    @map("source_key")
+  sourceRef        String                     @default("") @map("source_ref")
+  // No foreign key: a record of what was read
+  connectionId     String?                    @map("connection_id") @db.Uuid
+  status           SemanticEvidenceReadStatus
+  code             String?
+  statementsRead   Int                        @default(0) @map("statements_read")
+  statementsParsed Int                        @default(0) @map("statements_parsed")
+  // reason code -> count
+  failed           Json                       @default("{}")
+  // claim kind -> count
+  claims           Json                       @default("{}")
+  // Query history: how far it has been read
+  watermark        DateTime?                  @db.Timestamptz
+  windowDays       Int?                       @map("window_days")
+  durationMs       Int                        @default(0) @map("duration_ms")
+  createdAt        DateTime                   @default(now()) @map("created_at") @db.Timestamptz
+
+  semanticModel SemanticModel?    @relation(fields: [semanticModelId], references: [id], onDelete: Cascade)
+  run           SemanticModelRun? @relation(fields: [runId], references: [id], onDelete: SetNull)
+
+  @@index([semanticModelId, sourceKind, createdAt], map: "semantic_model_evidence_reads_model_source_idx")
+  @@index([runId])
+  @@map("semantic_model_evidence_reads")
 }
 
 // =============================================================================

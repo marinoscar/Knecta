@@ -1,4 +1,4 @@
-import { datasetOfTable, datasetsIn, ident, isColumnRef, isSelect, outlineSql, subqueryAst, tableKey, type DatasetTableRef, type SqlAnalysis, type SqlDialect } from '../agent/sql/sql-analysis';
+import { datasetOfTable, datasetsIn, ident, isColumnRef, isSelect, outlineSql, subqueryAst, tableKey, type DatasetTableRef, type SqlAnalysis, type SqlDialect } from '../../common/sql/sql-analysis';
 import { aliasRefs } from './read-grouping';
 import { ctesOf, fromItems, isBareColumn, nodesOf, type Cte } from './sql-nodes';
 import type { UsageModelFacts } from './usage.types';

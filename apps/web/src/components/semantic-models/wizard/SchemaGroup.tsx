@@ -41,7 +41,9 @@ export function SchemaGroup({ picker, connectionId, database, schema, initiallyO
   const [opened, setOpened] = useState(initiallyOpen);
   const [retried, setRetried] = useState(false);
   const [page, setPage] = useState(1);
-  const asks = opened && (schema.tableCount === null ? retried || !schema.reason : schema.tableCount > 0);
+  // Tables that cannot be counted without a warehouse can still be listed
+  const unread = schema.reason === 'no_warehouse' ? undefined : schema.reason;
+  const asks = opened && (schema.tableCount === null ? retried || !unread : schema.tableCount > 0);
   const listing = useTableSearch(asks ? { connectionIds: [connectionId], database, schema: schema.name } : null, 'name', page);
   const { data, filter } = listing;
   const { listed } = schemas;
@@ -71,18 +73,20 @@ export function SchemaGroup({ picker, connectionId, database, schema, initiallyO
   };
 
   const partial = data?.partial[0];
-  const total = data && !partial ? data.total : schema.tableCount;
+  const total = data && !partial ? (data.total ?? schema.tableCount) : schema.tableCount;
   const chosen = selection.counts.get(schemaKey(connectionId, database, schema.name)) ?? 0;
   const count = total === null || chosen > total ? `${n(chosen)} selected` : `${n(chosen)} of ${n(total)}`;
   // Why some or all of it is missing; the search says its own above the groups
-  const reason = search || listing.loading ? undefined : (partial?.reason ?? (data || listing.error ? undefined : schema.reason));
+  const reason = search || listing.loading ? undefined : (partial?.reason ?? (data || listing.error ? undefined : unread));
 
-  const scope = { connectionId, database, schema: schema.name, q: search?.q ?? '' };
+  // A search that finds the schema by its name finds every table in it
+  const word = search && !schema.name.toLowerCase().includes(search.q.toLowerCase()) ? search.q : '';
+  const scope = { connectionId, database, schema: schema.name, q: word };
   const all = schemas.allChosen(scope);
   const resolving = schemas.isResolving(scope);
   const action = resolving ? 'Selecting...' : all ? 'Clear' : search ? 'Select matches' : 'Select all';
   const rows = search ? search.matches : (data?.items ?? []);
-  const selectable = search !== null || (total === null ? !schema.reason || rows.length > 0 : total > 0);
+  const selectable = search !== null || (total === null ? !unread || rows.length > 0 : total > 0);
 
   return (
     <Paper ref={root} variant="outlined" role="group" aria-label={label} sx={{ overflow: 'hidden', scrollMarginTop: APP_BAR_HEIGHT + 16 }}>
@@ -170,9 +174,9 @@ export function SchemaGroup({ picker, connectionId, database, schema, initiallyO
               />
             </Box>
           )}
-          {!search && data && data.total > CATALOG_PAGE_SIZE && (
+          {!search && data && (data.total === null || data.total > CATALOG_PAGE_SIZE) && (
             <Box sx={{ display: 'flex', justifyContent: 'flex-end', borderTop: 1, borderColor: 'divider', pl: 2, pr: 1, py: 0.5 }}>
-              <TablePager page={page} pageSize={CATALOG_PAGE_SIZE} total={data.total} shown={data.items.length} onPage={turnTo} />
+              <TablePager page={page} pageSize={CATALOG_PAGE_SIZE} total={data.total} hasMore={data.hasMore} shown={data.items.length} onPage={turnTo} />
             </Box>
           )}
         </Box>

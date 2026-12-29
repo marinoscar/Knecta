@@ -673,7 +673,7 @@ Every driver with an agent SQL path (`getDiscoveryDriver`: PostgreSQL, Snowflake
 
 The statement is never rewritten for the cap, so a query's own `ORDER BY` and `LIMIT` keep their meaning. Statements that cannot be dry-run (`EXPLAIN`, `SHOW`, `DESCRIBE`; `EXPLAIN SHOW` is invalid) return `{ ok: true, skipped: true }`. MySQL, SQL Server and Databricks have no agent SQL path (see above), so they have no dry run either; when one is added it uses `EXPLAIN` (MySQL, Databricks), `sp_describe_first_result_set` or `SET SHOWPLAN_XML ON` (SQL Server), or the fallback `SELECT * FROM (<sql>) AS q WHERE 1 = 0`.
 
-**Connection pool.** `WarehouseConnectionPool` (`apps/api/src/connections/pool/`) keeps sessions open between agent queries. `DiscoveryService.executeQuery` and `DiscoveryService.validateQuery` run on pooled sessions, and so does table profiling, in a lane of its own (below); schema discovery calls and relationship proofs still open and close their own connection.
+**Connection pool.** `WarehouseConnectionPool` (`apps/api/src/connections/pool/`) keeps sessions open between agent queries. `DiscoveryService.executeQuery` and `DiscoveryService.validateQuery` run on pooled sessions, and so does table profiling, in a lane of its own (below), and schema discovery and the catalog search, in the [`catalog` lane](#catalog-sessions); relationship proofs still open and close their own connection.
 
 - Key: connection id plus a SHA-256 hash of the database type and the resolved parameters, database included. A changed credential gives a new key.
 - At most `WAREHOUSE_POOL_MAX_PER_KEY` sessions per key (default 4); a query waits up to `WAREHOUSE_POOL_ACQUIRE_TIMEOUT_MS` (default 60 s) for a free one.
@@ -927,14 +927,15 @@ A driver builds SQL itself for sample data, column statistics, value overlap and
 | Databases | `SHOW DATABASES` (the `SNOWFLAKE` database is left out) | No |
 | Schemas | `SHOW SCHEMAS IN DATABASE "<db>"` (`INFORMATION_SCHEMA` is left out) | No |
 | Tables and views | `SHOW TABLES IN SCHEMA "<db>"."<schema>"` and `SHOW VIEWS IN SCHEMA "<db>"."<schema>"`, on one connection | No |
-| Columns | A query on `INFORMATION_SCHEMA.COLUMNS`, then `SHOW PRIMARY KEYS` | Yes |
+| Columns | A query on `"<db>".INFORMATION_SCHEMA.COLUMNS`, then `SHOW PRIMARY KEYS` | Yes |
+| Search and table counts | [How a search is run](#how-a-search-is-run) | No, but for counting a very large database |
 
 - `SHOW` does not depend on the session's current database, because the schema name is fully qualified.
 - The list holds every kind of table and view, including external tables and materialized views.
 - Every statement quotes names exactly as given ([Names in the SQL a driver builds](#names-in-the-sql-a-driver-builds)).
 - Row counts come from the `rows` column of `SHOW TABLES`. Views have none.
 
-**Known limit.** Snowflake returns at most 10,000 rows per `SHOW` statement. A schema with more than 10,000 tables, or more than 10,000 views, is listed in part.
+**Known limit.** Snowflake returns at most 10,000 rows per `SHOW` statement. A table listing of a schema with more than 10,000 tables, or more than 10,000 views, is in part, without a sign. The catalog search reports it (`too_many_matches`).
 
 ### Schema discovery without a database
 
@@ -994,26 +995,72 @@ GRANT SELECT ON FUTURE EXTERNAL TABLES IN DATABASE <database> TO ROLE <read_only
 
 ## Catalog
 
-`/api/catalog` (`apps/api/src/catalog/`) lists and searches the tables of all connections. Routes, shapes and codes: [API.md](../API.md#catalog). It reads through the discovery drivers and the listing functions of `semantic-models/catalog/catalog-listing.ts`. It reads catalog metadata only, never a data value.
+`/api/catalog` (`apps/api/src/catalog/`) lists and searches the tables of all connections. Routes, shapes and codes: [API.md](../API.md#catalog). It reads through the discovery drivers and the listing functions of `semantic-models/catalog/catalog-listing.ts`. It reads catalog metadata only, never a data value, and writes nothing of a catalog to Knecta's database.
 
 ![The New semantic model wizard showing the tables of one database by schema](../ux/screenshots/web-semantic-model-wizard-tables-desktop-dark.png)
 *The catalog as the New semantic model wizard shows it.*
 
-**What a table listing gives**
+**What a table listing or search gives**
 
 | Type | Row estimate | Column count | Comment |
 |---|---|---|---|
 | PostgreSQL | Yes, where known | Yes: columns the login has a privilege on | Yes |
-| Snowflake | Tables only | No | Yes |
+| Snowflake | Tables only | No | Tables. Views: in a schema listing, not in search results |
 | S3, Azure Blob | No | No | No |
+
+### How a search is run
+
+PostgreSQL and Snowflake run the search and the counts on their own catalog (#1342), through two optional driver methods, `searchTables` and `countTables`. S3 and Azure Blob have neither: Knecta lists their databases schema by schema and filters the names.
+
+`q` matches the name of a table, its schema or its database as "contains", ignoring case. A name the search is already limited to is not searched.
+
+**PostgreSQL**
+
+- One statement per database, whatever the number of schemas. It reads `pg_class` and `pg_namespace`, with the privilege rules of `information_schema.tables` written out. Joining that view back to `pg_class` took 1,252 ms over 20,000 tables; the statement as built takes 33 ms.
+- `%`, `_` and `\` in `q` are escaped in the `ILIKE` pattern.
+- Order: `lower(name)`, then name, then schema, in the C collation, the same on every server. The cursor is the last name and schema, so no page skips or repeats a table. The text is compared in the database's collation, so that letters outside ASCII match in either case.
+- The statement also counts all matches.
+- Table counts are one grouped statement with the same privilege rules.
+
+**Snowflake**
+
+The statements are written from Snowflake's documentation and checked only against the text the driver generates. **They are not verified on a Snowflake account:** their results, case rules and behaviour at 10,000 rows are not confirmed.
+
+- `SHOW TABLES` and `SHOW TERSE VIEWS`, with `LIKE '%q%'`, `IN ACCOUNT` or `IN DATABASE "<db>"`, `LIMIT 10000`. They need no running warehouse. Views are read in the short form, which leaves out their SQL and their comment.
+- `LIKE` compares the object's own name. So the databases and schemas whose name holds `q` are looked up first (`SHOW TERSE DATABASES`, `SHOW TERSE SCHEMAS`) and listed whole; more than 10 of them are found in one listing of everything.
+- `SHOW` takes no bound value and no `ESCAPE`, so `\`, `'`, `%` and control characters in the pattern become `_` (any one character). The names are compared again in Knecta.
+- All matches are read at once. There is no paging with `LIMIT ... FROM '<name>'`: a table name repeats across schemas, so a page could skip rows without a sign.
+- A statement that gives 10,000 rows has left some out. The connection is then in `partial` with `too_many_matches`.
+- Table counts: `SHOW TERSE TABLES` and `SHOW TERSE VIEWS IN DATABASE`. A database with 10,000 or more of either is counted in `"<db>".INFORMATION_SCHEMA.TABLES`, which needs a running warehouse; without one, `tableCount` is null with `no_warehouse`.
+
+**Fallback.** When the engine refuses the first search statement of a database (for Snowflake, of the account), for any reason but a lost connection or the time limit, Knecta lists that connection schema by schema as before and logs a warning. The same holds for a refused count. A timeout or a lost connection is reported (`partial`, or `tableCount: null`), not retried this way. A statement that fails after the first leaves what was read, with the reason.
+
+**Pages.** The route pages by number, the driver by cursor. Knecta reads 500 matches per statement, then twice as many each time (at most 4,000), until it has the page asked for; several databases and connections are merged by name. `sort=rows` is not an order the engine gives: up to 10,000 matches of a database are read and sorted, and more is `too_many_matches`.
+
+### Catalog sessions
+
+Discovery calls (the catalog, the [schema discovery routes](../API.md#schema-discovery-table-listing) and everything else that lists a catalog) run on pooled sessions of the `catalog` lane, not on a new connection each. S3 and Azure Blob open their own, as before.
+
+| Point | Value |
+|---|---|
+| Sessions | 4 per connection (PostgreSQL: per database), apart from those of the Data Agent and of profiling |
+| Closed after | 60 s idle |
+| Wait for a free session | 5 minutes |
+| Statement time limit | 30 s |
+| Lost session | Replaced once: the calls only read |
+
+A PostgreSQL listing of the databases of a connection with no saved database uses a session on the login's default database, or `postgres`. Agent SQL never does.
 
 **Which databases are read**
 
 | Question | Databases |
 |---|---|
 | The tree route, and any route with a `database` | Every one the login can read. The saved one is marked `default` |
-| Search with no `database` (the wizard's search in every source) | The saved one, or every one when none is saved. A search over up to 20 connections must not read every database of each |
-| `tableCountEstimate` | Same as a search with no `database` |
+| Search with no `database`, Snowflake | Every one the login can read: one `SHOW` reaches the whole account |
+| Search with no `database`, other types | The saved one, or every one when none is saved. A search over up to 20 connections must not read every database of each |
+| `tableCountEstimate` | The saved one, or every one when none is saved |
+
+A search says in `scope` which of these it did.
 
 - A named database is matched in the listing: exactly, or else ignoring case. PostgreSQL, S3 and Azure Blob can hold two that differ only in letter case.
 - The saved database, written as it is saved, is read without the listing. It works when the databases cannot be listed. Snowflake is the exception: its listing is always asked, to get the stored letter case.
@@ -1026,32 +1073,33 @@ A catalog listing holds one table per name. In a data lake, `orders.parquet` nex
 
 | Request | Limit |
 |---|---|
-| Search and resolve | 8 s per connection |
-| Tree, table counts of the schemas | 8 s for all schemas together |
+| Search and resolve | 15 s, the connections side by side |
+| Tree, table counts of the schemas | 15 s for all schemas together |
 | Tree, databases and schemas | 30 s |
 | Columns | 30 s |
+| One catalog statement in the warehouse (PostgreSQL, Snowflake) | 30 s |
 
-A read that does not finish in time has the reason `timeout`. A read that fails has `permission_denied` when the driver's message says so, else `discovery_failed`. The driver's text is not returned. In a search, a connection with a reason is listed in `partial` and the tables read of it are kept. In a tree, a schema that could not be counted has `tableCount: null` and the reason.
+A read that does not finish in time has the reason `timeout`. A read that fails has `permission_denied` when the driver's message says so, else `discovery_failed`. The driver's text is not returned. In a search, a connection with a reason is listed in `partial` and the tables read of it are kept. In a tree, a schema that could not be counted has `tableCount: null` and the reason. The routes also keep the 50 s [request budget](../API.md#requests-that-take-too-long).
 
 **Cache** (`CatalogListingCache`, `apps/api/src/connections/catalog-cache/`)
 
-- Database, schema and table listings are kept in memory for 5 minutes, per API process. Columns and failures are not kept.
-- A listing is keyed by the connection, its `updatedAt` and the database and schema. Updating or deleting a connection drops its listings. A connection test changes `updatedAt`, so older listings are no longer served.
-- Bound: 200,000, counting each name held plus 10 per listing. The least recently used listings go first. A listing larger than the bound is not kept.
-- Callers asking for the same listing share one read.
+- Database, schema and table listings, search results and table counts are kept in memory for 5 minutes, per API process. Columns and failures are not kept.
+- An entry is keyed by the connection, its `updatedAt` and what was asked: the database and schema, or the search (its text included, never logged). Updating or deleting a connection drops its entries. A connection test changes `updatedAt`, so older entries are no longer served.
+- Bound: 200,000, counting each name held plus 10 per entry. The least recently used entries go first. An entry larger than the bound is not kept.
+- Callers asking for the same thing share one read.
 - A connection has at most 4 reads running, over all requests. Others wait in a queue.
 - A running driver call cannot be cancelled. When a caller's time runs out, the read goes on and fills the cache for the next request. A queued read that nobody waits for is dropped.
 - A read that has not ended after 60 s gives its slot back, and its result is ignored.
-- `refresh=true` (tree and search) does not use a listing in memory.
+- `refresh=true` (tree and search) does not use an entry in memory.
 - Only `/api/catalog` reads through the cache.
 
 **Known limits**
 
-- Snowflake, S3 and Azure Blob table listings have no time limit of their own. Snowflake limits only the connect (15 s). After 60 s the slot is free, but the driver call may still be running.
-- Tables added after a connection was listed (for example by a data import or a benchmark data load) show after up to 5 minutes, or at once with `refresh=true`.
-- A PostgreSQL host that does not answer may show as `timeout` or `discovery_failed`: the connect limit (10 s) is longer than the 8 s of a search.
+- S3 and Azure Blob table listings have no time limit of their own. After 60 s the slot is free, but the driver call may still be running.
+- Tables added after a connection was read (for example by a data import or a benchmark data load) show after up to 5 minutes, or at once with `refresh=true`.
 - The nginx access log leaves out query strings. The nginx error log, whose format is fixed, prints the full URL (search text included) when the API cannot be reached.
-- The Snowflake limit of 10,000 rows per `SHOW` statement applies ([above](#snowflake-schema-discovery)).
+- The Snowflake limit of 10,000 rows per `SHOW` statement applies ([above](#how-a-search-is-run)).
+- Snowflake search and counts are not verified on an account ([above](#how-a-search-is-run)).
 
 ---
 

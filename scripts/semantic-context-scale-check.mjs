@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Builds a large generated catalog in PostgreSQL and runs the scale checks of
-// epic #1334 against it (#1336). Today it reports how long the catalog search
-// takes; later issues of the epic add their targets. Exit 1 on a missed check.
+// epic #1334 against it (#1336): how long the catalog search takes, against the
+// target for its first page (#1342). Later issues of the epic add theirs. Exit 1
+// on a missed check.
 //
 //   POSTGRES_HOST=... POSTGRES_DB=<throwaway> \
 //     node scripts/semantic-context-scale-check.mjs --databases 200 --schemas 50 --tables 20 --yes-throwaway-database
@@ -17,6 +18,7 @@ import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { randomBytes, randomUUID } from 'node:crypto';
 import {
+  FAR_PAGE,
   SCHEMA_PREFIX,
   SEARCH_TERM,
   USAGE,
@@ -144,38 +146,32 @@ async function searchOnce(catalog, filter, label, key, expected) {
   const page = await catalog.service.listTables({
     connectionIds: [catalog.connectionId], q: SEARCH_TERM, page: 1, pageSize: 50, sort: 'name', ...filter,
   });
-  const search = { key, label, ms: performance.now() - started, found: page.total, expected, partial: page.partial[0]?.reason ?? null };
+  // Null while the service does not know how many match
+  const search = { key, label, ms: performance.now() - started, found: page.total ?? page.items.length, expected, partial: page.partial[0]?.reason ?? null };
   console.log(`  ${label}: ${(search.ms / 1000).toFixed(2)} s`);
   return search;
-}
-
-/** Waits until the reads a search left behind have ended, so that they do not slow the next one. */
-async function settle(catalog) {
-  while (catalog.cache.stats().running > 0) await new Promise((resolve) => setTimeout(resolve, 100));
 }
 
 async function measureSearches(fresh, names, opts) {
   const expected = expectedMatches(opts);
   console.log('Searching...');
-  const first = fresh();
-  const limit = first.service.timeLimits.perConnection / 1000;
-  const searches = [await searchOnce(first, {}, `first request (limit ${limit} s per connection)`, 'first', expected)];
-  searches.push(await searchOnce(first, {}, 'the same request again', 'again', expected));
-  await settle(first);
-
-  const whole = fresh();
-  whole.service.timeLimits.perConnection = opts.maxSeconds * 1000;
-  searches.push(await searchOnce(whole, {}, 'complete search, no time limit, empty cache', 'complete', expected));
+  // Given more time than a request has, so that a miss is reported with its figure
+  const untimed = () => {
+    const catalog = fresh();
+    catalog.service.timeLimits.perConnection = opts.maxSeconds * 1000;
+    return catalog;
+  };
+  const whole = untimed();
+  const searches = [await searchOnce(whole, {}, 'first page, empty cache', 'first', expected)];
+  searches.push(await searchOnce(whole, {}, 'the same page again', 'again', expected));
+  searches.push(await searchOnce(whole, { page: FAR_PAGE }, `page ${FAR_PAGE}`, 'far', expected));
   const listingsKept = whole.cache.stats().listings;
-  searches.push(await searchOnce(whole, {}, 'complete search again', 'complete_again', expected));
-  await settle(whole);
 
-  const one = fresh();
   searches.push(
     await searchOnce(
-      one,
+      untimed(),
       { database: database().database, schema: names[0] },
-      'one schema',
+      'one schema, empty cache',
       'schema',
       expectedMatches({ databases: 1, schemas: 1, tables: opts.tables }),
     ),

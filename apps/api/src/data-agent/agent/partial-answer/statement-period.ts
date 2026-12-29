@@ -9,7 +9,7 @@
 import { load } from 'js-yaml';
 import type { ContextPack } from '../../../ontologies/grounding/grounding.types';
 import { tokenize } from '../../../ontologies/grounding/lexical';
-import { readStatement, type SqlDialect } from '../sql/sql-analysis';
+import { readStatement, type SqlDialect } from '../../../common/sql/sql-analysis';
 import { groupedBy } from './calculations';
 import { conditionsOf, STEP_VALUE } from './left-out-filter';
 import { isUnitOfTime } from './partial-answer';

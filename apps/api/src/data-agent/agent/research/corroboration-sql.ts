@@ -1,8 +1,8 @@
 import { sourceParts } from '../../../semantic-models/sources/dataset-source';
 import { Parser } from 'node-sql-parser';
 import { metricUsage } from '../evidence/build-evidence';
-import { analyzeSql, datasetOfTable, isQueryRef, SQL_PARSER_GRAMMARS } from '../sql/sql-analysis';
-import type { DatasetTableRef, SqlDialect } from '../sql/sql-analysis';
+import { analyzeSql, datasetOfTable, isQueryRef, SQL_PARSER_GRAMMARS } from '../../../common/sql/sql-analysis';
+import type { DatasetTableRef, SqlDialect } from '../../../common/sql/sql-analysis';
 import { relationNameOf } from '../utils/dataset-queries';
 
 /**
