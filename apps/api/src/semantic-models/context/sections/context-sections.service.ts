@@ -166,21 +166,24 @@ export class ContextSectionsService {
     const { modelVersion } = model;
     const match = sectionMatcher(modelVocabulary(model.model, await this.sources.sourcesOf(semanticModelId)));
     const pause = pacer();
-    for (let after = ''; ; ) {
-      const rows = await this.prisma.semanticModelContextSection.findMany({
-        where: { ...behind(modelVersion), ...(after ? { id: { gt: after } } : {}) },
-        select: { id: true, heading: true, text: true },
-        orderBy: { id: 'asc' },
-        take: BATCH_ROWS,
-      });
-      if (rows.length === 0) return;
-      after = rows[rows.length - 1].id;
-      const matches: (SectionMatch & { id: string })[] = [];
-      for (const row of rows) {
-        matches.push({ id: row.id, ...match(row) });
-        await pause();
+    for (const { id: partId } of files) {
+      // In the order of the index on part and position: a batch then reads its own rows only, however many sections there are
+      for (let after = -1; ; ) {
+        const rows = await this.prisma.semanticModelContextSection.findMany({
+          where: { ...behind(modelVersion), partId, position: { gt: after } },
+          select: { id: true, position: true, heading: true, text: true },
+          orderBy: { position: 'asc' },
+          take: BATCH_ROWS,
+        });
+        if (rows.length === 0) break;
+        after = rows[rows.length - 1].position;
+        const matches: (SectionMatch & { id: string })[] = [];
+        for (const { id, heading, text } of rows) {
+          matches.push({ id, ...match({ heading, text }) });
+          await pause();
+        }
+        await this.storeMatches(matches, modelVersion);
       }
-      await this.storeMatches(matches, modelVersion);
     }
   }
 
