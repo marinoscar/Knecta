@@ -107,6 +107,8 @@ export interface SemanticModelRunReport {
   sources?: { sourceKey: string; tables: number; failedTables: number; durationMs: number }[];
   /** Only on a regeneration run (SMQ.16). */
   regeneration?: RegenerationReport;
+  /** SMQ.6: the profile of each table; `sampleKind` (#1345) is absent on older runs, which read the first rows. */
+  profile?: { sampleRows: number; tables: { sampledRows: number | null; sampleKind?: 'random' | 'first_rows' }[] };
   /** SMQ.19: how the domain suggestion of the run went; absent on runs before it. */
   domains?: DomainsReport;
 }

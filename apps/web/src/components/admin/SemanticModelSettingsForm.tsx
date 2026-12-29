@@ -1,5 +1,6 @@
 // Semantic model generation settings an administrator changes on a screen
-// (SMQ.21, #484): `semanticModel.domains`, `semanticModel.crossSource`
+// (SMQ.21, #484): `semanticModel.profiling.randomSample` (#1345),
+// `semanticModel.domains`, `semanticModel.crossSource`
 // (SMC.10, #645), `semanticModel.traces` (#741) and `semanticModel.llm` (the
 // time limit, #828, and the output token limit, #845) in the system settings.
 // Ranges and defaults follow `semanticModelDomainsSettingsSchema`,
@@ -42,9 +43,12 @@ export interface SemanticModelSettingsChanges {
   crossSource?: Partial<SemanticModelCrossSourceSettings>;
   traces?: SemanticModelTracesSettings;
   llm?: Partial<SemanticModelLlmSettings>;
+  profiling?: { randomSample: boolean };
 }
 
 export interface SemanticModelSettingsFormProps {
+  /** `semanticModel.profiling`; undefined on an API that does not return it (the default shows). */
+  profiling?: SemanticModelSystemSettings['profiling'];
   /** `semanticModel.domains`; undefined on an API that does not return it (the defaults show). */
   domains: SemanticModelDomainsSettings | undefined;
   /** `semanticModel.crossSource`; undefined on an API that does not return it (the defaults show). */
@@ -61,7 +65,9 @@ export interface SemanticModelSettingsFormProps {
   onSaveQueryDatasets?: (queryDatasets: SemanticModelQueryDatasetsSettings) => Promise<void>;
 }
 
-export function SemanticModelSettingsForm({ domains, crossSource, traces, llm, onSave, disabled, queryDatasets, onSaveQueryDatasets }: SemanticModelSettingsFormProps) {
+export function SemanticModelSettingsForm({ profiling, domains, crossSource, traces, llm, onSave, disabled, queryDatasets, onSaveQueryDatasets }: SemanticModelSettingsFormProps) {
+  const currentRandom = profiling?.randomSample ?? true;
+  const [randomSample, setRandomSample] = useState(currentRandom);
   const current = { ...DOMAINS_DEFAULTS, ...domains };
   const [enabled, setEnabled] = useState(current.enabled);
   const [max, setMax] = useState(String(current.max));
@@ -77,6 +83,7 @@ export function SemanticModelSettingsForm({ domains, crossSource, traces, llm, o
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
+    setRandomSample(currentRandom);
     setEnabled(current.enabled);
     setMax(String(current.max));
     setCrossEnabled(currentCross.enabled);
@@ -86,7 +93,7 @@ export function SemanticModelSettingsForm({ domains, crossSource, traces, llm, o
     setCallTimeout(String(currentLlm.callTimeoutSeconds));
     setMaxTokens(String(currentLlm.maxOutputTokens));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [domains, crossSource, traces, llm]);
+  }, [profiling, domains, crossSource, traces, llm]);
 
   const maxError = maxDomainsError(max);
   const sampleError = sampleKeysError(sampleKeys);
@@ -110,6 +117,8 @@ export function SemanticModelSettingsForm({ domains, crossSource, traces, llm, o
   };
   const llmChanged = Object.keys(llmChanges).length > 0;
 
+  const profilingChanged = randomSample !== currentRandom;
+
   const switchCross = (on: boolean) => {
     setCrossEnabled(on);
     // Off disables the field: a value out of range there could not be corrected and would block the save.
@@ -120,6 +129,7 @@ export function SemanticModelSettingsForm({ domains, crossSource, traces, llm, o
     setSaving(true);
     try {
       await onSave({
+        ...(profilingChanged && { profiling: { randomSample } }),
         ...(domainsChanged && { domains: { enabled, max: Number(max) } }),
         ...(crossChanged && { crossSource: crossChanges }),
         ...(tracesChanged && { traces: { retentionDays: Number(traceDays) } }),
@@ -133,6 +143,23 @@ export function SemanticModelSettingsForm({ domains, crossSource, traces, llm, o
   return (
     <>
     <Box>
+      <Box component="section" aria-labelledby="semantic-model-profiling-heading" sx={{ mb: 4 }}>
+        <Typography variant="h6" component="h2" id="semantic-model-profiling-heading" gutterBottom>
+          Profiling
+        </Typography>
+        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+          Before a model is generated, Knecta reads a sample of the rows of each table.
+        </Typography>
+        <FormControlLabel
+          control={<Switch checked={randomSample} onChange={(e) => setRandomSample(e.target.checked)} disabled={disabled} inputProps={{ 'aria-describedby': 'semantic-model-profiling-help' }} />}
+          label="Profile random rows"
+          sx={{ minHeight: 44 }}
+        />
+        <FormHelperText id="semantic-model-profiling-help" sx={{ mt: 0, ml: 0 }}>
+          Random rows show a large table better than its first rows. Where a data source cannot give random rows, and with this off, the first rows are read.
+        </FormHelperText>
+      </Box>
+
       <Box component="section" aria-labelledby="semantic-model-domains-heading">
         <Typography variant="h6" component="h2" id="semantic-model-domains-heading" gutterBottom>
           Domains
@@ -261,7 +288,7 @@ export function SemanticModelSettingsForm({ domains, crossSource, traces, llm, o
       </Box>
 
       <Box sx={{ mt: 3 }}>
-        <Button variant="contained" onClick={() => void handleSave()} disabled={disabled || !(domainsChanged || crossChanged || tracesChanged || llmChanged) || invalid || saving} sx={{ minHeight: 44 }}>
+        <Button variant="contained" onClick={() => void handleSave()} disabled={disabled || !(profilingChanged || domainsChanged || crossChanged || tracesChanged || llmChanged) || invalid || saving} sx={{ minHeight: 44 }}>
           {saving ? 'Saving...' : 'Save Changes'}
         </Button>
       </Box>
