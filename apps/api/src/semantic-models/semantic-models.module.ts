@@ -31,6 +31,7 @@ import { ContextMeasureController } from './context/context-measure.controller';
 import { ContextMeasureService } from './context/context-measure.service';
 import { LargeBodyModule } from '../common/body-limit/large-body.module';
 import { GenerationContextController } from './context/generation-context.controller';
+import { ContextImpactService } from './context/context-impact.service';
 import { GenerationContextService } from './context/generation-context.service';
 import { ContextFilesController, DraftContextFilesController } from './context/context-files.controller';
 import { ContextFilesService } from './context/context-files.service';
@@ -127,6 +128,7 @@ import { SemanticModelExcelNewModelService } from './excel/semantic-model-excel-
     SemanticModelRegenerationService,
     SemanticModelDomainsService,
     GenerationContextService,
+    ContextImpactService,
     DocumentProcess,
     ContextFilesService,
     ContextFileRetentionTask,

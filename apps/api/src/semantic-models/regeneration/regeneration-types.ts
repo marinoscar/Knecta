@@ -10,14 +10,18 @@
 
 import { SourceRef, TableKeys, isQueryDataset } from '../sources/dataset-source';
 
-export const REGENERATION_SCOPES = ['datasets', 'failed_tables', 'new_tables'] as const;
+/** `context_change` (#1341): the datasets that a changed context is about. It runs as `datasets`; run and history name it. */
+export const REGENERATION_SCOPES = ['datasets', 'context_change', 'failed_tables', 'new_tables'] as const;
 export type RegenerationScope = (typeof REGENERATION_SCOPES)[number];
+
+/** Whether the scope names datasets of the model, not tables. */
+export const namesDatasets = (scope: RegenerationScope): boolean => scope === 'datasets' || scope === 'context_change';
 
 /** What `semantic_model_runs.plan` holds for a regeneration run. Names and table names only. */
 export interface RegenerationPlan {
   kind: 'regeneration';
   scope: RegenerationScope;
-  /** Existing dataset names regenerated (scope `datasets`); empty for new or failed tables. */
+  /** Existing dataset names regenerated (scopes `datasets` and `context_change`); empty for new or failed tables. */
   datasets: string[];
   /** `schema.table` of every table in scope (the run's `selectedTables`; its `selection` says where each is). */
   tables: string[];

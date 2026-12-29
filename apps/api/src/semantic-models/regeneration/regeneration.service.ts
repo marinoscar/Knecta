@@ -21,6 +21,7 @@ import { GenerationContextService } from '../context/generation-context.service'
 import {
   OutstandingFailedTable,
   RegenerationPlan,
+  namesDatasets,
   outstandingFailedTables,
   tableNameKey,
 } from './regeneration-types';
@@ -227,7 +228,7 @@ export class SemanticModelRegenerationService {
   ): Promise<{ datasets: string[]; selection: TableReference[]; queryDatasets: string[] }> {
     const def = definitionOf(doc)!;
     const modelDatasets: Obj[] = (Array.isArray(def.datasets) ? def.datasets : []).filter(isObj);
-    if (body.scope === 'datasets') {
+    if (namesDatasets(body.scope)) {
       const names = [...new Set(body.datasets ?? [])];
       const unknown = names.filter((n) => !modelDatasets.some((d) => d.name === n));
       if (unknown.length > 0) {

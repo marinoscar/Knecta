@@ -4,6 +4,7 @@
  * here can hold descriptions, expressions, query text and context: never log,
  * audit or copy it anywhere else.
  */
+import type { RegenerationScope } from '../semantic-models/regeneration/regeneration-types';
 
 export const CHANGE_ACTIONS = [
   'baseline',
@@ -158,11 +159,25 @@ export interface RenamedDomains {
 }
 export const MAX_NAMED_RENAMES = 3;
 
-/** `change_versions.summary`: names, counts and one id only. */
+/** Parts of the generation context that a version changed. A file read again under its name is replaced. */
+export interface ContextChangeCounts {
+  notesAdded: number;
+  notesChanged: number;
+  notesRemoved: number;
+  filesAdded: number;
+  filesReplaced: number;
+  filesRemoved: number;
+}
+
+/** `change_versions.summary`: names, counts, codes and one id only. */
 export interface ChangeSummary {
   counts: Partial<Record<HistoryItemKind, ChangeCounts>>;
   /** At most 3 elements. */
   labels: { kind: HistoryItemKind; key: string; fields: ChangedField[] }[];
+  /** Of a version that changed the context; absent in versions stored before #1341, whose `counts.context` say how many parts. */
+  contextChange?: ContextChangeCounts;
+  /** Of `regenerated`; absent in versions stored before #1341. */
+  regenerationScope?: RegenerationScope;
   /** Of `data_connected` only, which changes no element. */
   semanticModel?: ConnectedModel;
   /** Of an `imported` version of a business layer whose workbook renamed domains. */
@@ -183,6 +198,8 @@ export interface ChangeMeta {
   fileName?: string | null;
   restoredFromVersion?: number | null;
   reason?: string | null;
+  /** Of `regenerated`. */
+  regenerationScope?: RegenerationScope;
   /** Of `data_connected`. */
   semanticModel?: ConnectedModel;
   /** Of `imported`, for a business layer. */
