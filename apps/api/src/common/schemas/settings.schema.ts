@@ -280,6 +280,7 @@ export const MAX_OUTPUT_TOKENS_DEFAULT = 16000;
  * it existed still parse. Later SMQ issues add their own sub-blocks.
  * - `profiling` (SMQ.6, #314): rows read per table by `profile_tables`, and
  *   the most sample values a low-cardinality text column passes to the model.
+ *   `randomSample` (#1345): random rows instead of the first ones.
  * - `describe` (SMQ.6): columns per `describe_datasets` call for wide tables.
  * - `proveRelationships` (SMQ.7, #315): prove each relationship in SQL before
  *   it enters the model; off, every relationship is kept `not_checked`.
@@ -320,6 +321,8 @@ export const MAX_OUTPUT_TOKENS_DEFAULT = 16000;
 export const semanticModelProfilingSettingsSchema = z.object({
   sampleRows: z.number().int().min(10).max(100000).default(1000),
   maxSampleValues: z.number().int().min(0).max(20).default(5),
+  /** #1345: profile random rows of a table where the engine can take them; off reads its first rows. */
+  randomSample: z.boolean().default(true),
 });
 
 export const semanticModelDescribeSettingsSchema = z.object({

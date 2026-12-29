@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import type { ColumnInfo } from '../../connections/drivers/driver.interface';
-import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
+import { resolveDataAgentSettings, resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { checkMetric } from '../agent/metrics/metric-checks';
@@ -424,7 +424,8 @@ export class ElementCheckService {
   // ----------------------------------------------------------------- metric
 
   private async checkMetric(target: CheckTarget, document: Obj, metric: DocElement, warnings: CandidateWarning[]): Promise<CandidateCheck> {
-    const settings = resolveSemanticModelSettings((await this.systemSettings.getSettings())?.semanticModel);
+    const systemSettings = await this.systemSettings.getSettings();
+    const settings = resolveSemanticModelSettings(systemSettings?.semanticModel);
     const { dryRun } = settings.metrics;
     const engineOptions = { statementTimeoutMs: statementTimeoutSeconds(settings.queryDatasets.testTimeoutSeconds) * 1000 };
     const { dataset, name } = splitChildKey('metric', metric.key);
@@ -436,6 +437,7 @@ export class ElementCheckService {
         dryRunEnabled: dryRun.enabled,
         dryRun: source.dryRun,
         dryRunInEngine: source.dryRunInEngine,
+        denyPatterns: resolveDataAgentSettings(systemSettings?.dataAgent).valueIndex.denyPatterns,
         plainAggregate: 'warn',
       },
       otherFormulas(document, metric.key, source.databaseType),

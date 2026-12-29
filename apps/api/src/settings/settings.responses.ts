@@ -248,6 +248,7 @@ export const SystemSettingsSchema = component(
       profiling: z.object({
         sampleRows: z.number(),
         maxSampleValues: z.number(),
+        randomSample: z.boolean(),
       }),
       describe: z.object({
         columnsPerCall: z.number(),

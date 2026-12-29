@@ -25,7 +25,7 @@ import { ContextCall, PhaseWindow, endsAllCalls, runWithContext } from '../../co
 import { warehouseEngineName } from '../metrics/warehouse-engine';
 import { candidateFromRaw } from '../describe/describe-table';
 import type { MetricsProposalReport } from '../report/run-report';
-import type { TableProfile } from '../profile/table-profile';
+import { MAX_SAMPLE_VALUE_LENGTH, type TableProfile } from '../profile/table-profile';
 import { byDataset } from '../../sources/dataset-source';
 
 const logger = new Logger('ProposeMetrics');
@@ -41,7 +41,12 @@ export interface ProposeMetricsSettings {
 
 const lc = (s: unknown) => (typeof s === 'string' ? s.trim().toLowerCase() : '');
 
-/** Dataset summaries for the prompt: labels, data types and flags; no values. */
+/**
+ * Dataset summaries for the prompt: labels, data types, flags and, of a column
+ * with few values, those the profile kept (#1345). The profile reads no value of
+ * a column the value index may not hold, and keeps at most
+ * `profiling.maxSampleValues`; one that may have been cut is left out.
+ */
 export function metricPromptDatasets(
   datasets: OSIDataset[],
   relationships: OSIRelationship[],
@@ -72,7 +77,14 @@ export function metricPromptDatasets(
         if (col?.isUnique) flags.push('unique');
         if (col?.allEmpty) flags.push('empty');
         if (f.dimension?.is_time) flags.push('time');
-        return { name: f.name, label: f.label, dataType: typeof t === 'string' ? t : col?.dataType, flags };
+        const values = (col?.sampleValues ?? []).filter((v) => v.trim() !== '' && v.length < MAX_SAMPLE_VALUE_LENGTH);
+        return {
+          name: f.name,
+          label: f.label,
+          dataType: typeof t === 'string' ? t : col?.dataType,
+          flags,
+          ...(values.length > 0 ? { values } : {}),
+        };
       }),
     };
   });
