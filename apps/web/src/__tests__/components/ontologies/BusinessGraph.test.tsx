@@ -23,6 +23,14 @@ async function cardLayerText(): Promise<string> {
   return layer.textContent ?? '';
 }
 
+/** A view large enough for every card: the layout puts them on all sides of the centre. */
+function showEveryCard(): void {
+  act(() => {
+    Object.assign(lastCy(), { panPos: { x: 5000, y: 5000 }, viewWidth: 10000, viewHeight: 10000 });
+    lastCy().emit('viewport');
+  });
+}
+
 /** Every table name the fixture's mapping draws on. */
 const TABLES = salesNeighbourhood.concepts.flatMap((c) => c.sources ?? []);
 
@@ -61,8 +69,9 @@ describe('BusinessGraph', () => {
 
   it('clamps a long description to two lines with an ellipsis', async () => {
     render(<BusinessGraph neighbourhood={salesNeighbourhood} view="business" />);
+    showEveryCard();
     await cardLayerText();
-    const card = screen.getByTestId('card-label-layer').querySelector('[data-card="c:Customer"]')!;
+    const card = await waitFor(() => screen.getByTestId('card-label-layer').querySelector('[data-card="c:Customer"]')!);
     const body = card.querySelector('[data-part="body"]')!.textContent ?? '';
     const lines = body.split('\n');
     expect(lines).toHaveLength(2);
@@ -92,16 +101,44 @@ describe('BusinessGraph', () => {
   it('draws the status as a label beside a dot, and Calculated as a tag', async () => {
     render(<BusinessGraph neighbourhood={salesNeighbourhood} view="business" />);
     await cardLayerText();
-    // The fake layout stacks the cards in a column: make the view tall enough to see them all.
-    act(() => {
-      lastCy().viewHeight = 5000;
-      lastCy().emit('viewport');
-    });
+    showEveryCard();
     await waitFor(() => expect(screen.getByTestId('card-label-layer').querySelectorAll('[data-card]')).toHaveLength(8));
     const text = screen.getByTestId('card-label-layer').textContent ?? '';
     for (const label of ['Mapped', 'Partly mapped', 'Sources disagree', 'No data yet', 'Calculated']) expect(text).toContain(label);
     expect(text).toContain('Active');
     expect(text).toContain('+1');
+  });
+
+  it('gives every relationship name a place on its line, and again after a card was dragged', () => {
+    render(<BusinessGraph neighbourhood={salesNeighbourhood} view="business" />);
+    const cy = lastCy();
+    const named = () => cy.store.filter((el) => el.group === 'edges' && String(el.classes).split(' ').includes('named'));
+    expect(named().map((el) => el.data.label).sort()).toEqual(
+      cy.store.filter((el) => el.group === 'edges' && el.data.label).map((el) => el.data.label).sort(),
+    );
+    const places = named().map((el) => el.data.nameAt);
+    expect(places.every((at) => Number(at) >= 0)).toBe(true);
+
+    const line = named().find((el) => el.data.id === 'e:Order.placed_by')!;
+    const before = line.data.nameAt;
+    act(() => cy.dropNode('c:Customer', { x: 1500, y: 900 }));
+    expect(line.data.nameAt).not.toBe(before);
+  });
+
+  it('puts the cards and names back with "Re-arrange", whatever was dragged or selected', () => {
+    const { rerender } = render(<BusinessGraph neighbourhood={salesNeighbourhood} view="business" />);
+    const cy = lastCy();
+    const picture = () => cy.store.map((el) => [el.data.id, el.position, el.data.nameAt]);
+    const rearrange = () => fireEvent.click(screen.getByRole('button', { name: 'Re-arrange' }));
+    // jsdom gives the canvas no size, the fake graph has one: take the picture at the size "Re-arrange" uses.
+    rearrange();
+    const first = JSON.stringify(picture());
+    act(() => cy.dropNode('c:Customer', { x: 4000, y: 30 }));
+    rerender(<BusinessGraph neighbourhood={salesNeighbourhood} view="business" selectedConcept="Customer" />);
+    expect(JSON.stringify(picture())).not.toBe(first);
+    rearrange();
+    expect(JSON.stringify(picture())).toBe(first);
+    expect(cy.node('c:Customer')!.selected).toBe(true);
   });
 
   it('lists only what is drawn in the legend', () => {
@@ -237,9 +274,11 @@ describe('BusinessGraph', () => {
       expect(lit()).toEqual(['c:Customer', 'c:Order', 'r:SalesRep.closed']);
       expect(fadedNodes()).toContain('c:Product');
       await cardLayerText();
+      showEveryCard();
       lastCy().emit('render');
       const layer = screen.getByTestId('card-label-layer');
       await waitFor(() => expect(layer.querySelector('[data-card="c:Product"]')).toHaveAttribute('data-faded', 'true'));
+      await waitFor(() => expect(layer.querySelector('[data-card="c:Customer"]')).toBeInTheDocument());
       expect(layer.querySelector('[data-card="c:Customer"]')).not.toHaveAttribute('data-faded');
     });
 

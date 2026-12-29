@@ -306,8 +306,11 @@ export function BusinessGraph({
     instance.on('mouseover', 'edge.link, edge.loop, edge.role, node.relationshipNode, node.concept', show);
     instance.on('mouseout', 'edge, node', hide);
     instance.on('viewport', hide);
-    // A moved card moves its lines: names that are now in the way take another place, the others stay.
-    instance.on('dragfree', 'node', () => placeRelationshipNames(instance, true));
+    // A moved card moves its lines: the names find their places again.
+    instance.on('dragfree', 'node', () => {
+      placeRelationshipNames(instance);
+      applyLevelOfDetail(instance);
+    });
     instance.on('zoom', () => applyLevelOfDetail(instance));
   }, []);
 

@@ -42,7 +42,7 @@ export const CARD_LAYER_MIN_ZOOM = 0.5;
 /** Below this zoom concepts are drawn as dots (BO.12); between the two, titles only. */
 export const FAR_ZOOM = 0.22;
 /** The name of a relationship on its line: its font, and the frame around it. */
-export const LINE_NAME = { size: 11.5, lineHeight: 1.35, padding: 3, border: 1 } as const;
+export const LINE_NAME = { size: 11.5, padding: 3, border: 1 } as const;
 /** Diameter of a concept dot, in model units. */
 export const FAR_DOT_SIZE = 48;
 
@@ -114,11 +114,11 @@ export function toBusinessCardElements(
   return elements.map((el) => {
     if (el.group !== 'nodes') {
       const name = String(el.data.label ?? '');
-      const { size, lineHeight, padding, border } = LINE_NAME;
+      const { size, padding, border } = LINE_NAME;
       const frame = 2 * (padding + border);
       // The layout places the name from its size (`businessGraphLayout`).
       const extra = name
-        ? { nameWidth: Math.ceil(measureFor(`italic 400 ${size}px ${fontFamily}`, size)(name)) + frame, nameHeight: Math.ceil(size * lineHeight) + frame }
+        ? { nameWidth: Math.ceil(measureFor(`italic 400 ${size}px ${fontFamily}`, size)(name)) + frame, nameHeight: Math.ceil(size) + frame }
         : {};
       return { group: 'edges', data: { ...(el.data as ElementDefinition['data']), ...extra }, classes: el.classes };
     }
@@ -273,7 +273,8 @@ export function buildBusinessStylesheet(theme: Theme): StylesheetJson {
     // The place the layout gave the name, as a distance along the line: it follows the line while a card is dragged.
     { selector: 'edge.named', style: { label: '', 'source-label': 'data(label)', 'source-text-offset': 'data(nameAt)' } },
     { selector: 'edge.role.owner', style: { 'target-arrow-shape': 'none' } },
-    { selector: 'edge.loop', style: { 'loop-direction': '45deg', 'loop-sweep': '-60deg', 'control-point-step-size': 70 } },
+    // Wide enough to leave the card at its side: a smaller loop stays inside it and is not drawn at all.
+    { selector: 'edge.loop', style: { 'loop-direction': '45deg', 'loop-sweep': '-60deg', 'control-point-step-size': 115 } },
     { selector: 'edge.calculated', style: { 'line-style': 'dashed', 'line-color': c.accent, 'target-arrow-color': c.accent } },
     { selector: 'edge.inherited', style: { 'line-style': 'dotted' } },
     { selector: 'edge.group-edge', style: { 'line-style': 'dashed', 'target-arrow-shape': 'none' } },

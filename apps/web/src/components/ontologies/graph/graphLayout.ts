@@ -139,6 +139,8 @@ const AROUND_MANY = 60;
 const AROUND_REACHES_MANY = [1, 0.6, 1.5];
 /** Places looked at when every place hides a join. */
 const FALLBACK_PLACES = 400;
+/** So many neighbours of the centre may stand this near to it (in rows), within the distance the others keep: at a readable size the centre is then not alone in the view. */
+const NEAR = { cards: 8, rows: 2 } as const;
 /** A join passes a card at least this far away, in model pixels. */
 const JOIN_CLEARANCE = 6;
 
@@ -154,41 +156,36 @@ export interface PackJoin {
   room?: number;
 }
 
-/** Whether the line between two points crosses a box (by its centre) grown by `pad` on every side. */
-export function lineCrossesBox(a: PackPlacement, b: PackPlacement, centre: PackPlacement, box: PackBox, pad = 0): boolean {
-  return shareInBox(a, b, centre, box.width / 2 + pad, box.height / 2 + pad) > 0;
-}
-
 /**
- * The share of the line between two points that lies in a box, by its centre
- * and half its size. Called for every line and card: it makes no objects.
+ * Whether the line between two points crosses a box (by its centre) grown by
+ * `pad` on every side. Called for every place, line and card: it creates no
+ * objects, which makes a large part several times faster to arrange.
  */
-export function shareInBox(a: PackPlacement, b: PackPlacement, centre: PackPlacement, halfWidth: number, halfHeight: number): number {
+export function lineCrossesBox(a: PackPlacement, b: PackPlacement, centre: PackPlacement, box: PackBox, pad = 0): boolean {
+  // The part of the line, from 0 to 1, that is inside the box: first across, then down.
   let start = 0;
   let end = 1;
-  const dx = b.x - a.x;
-  const fromX = a.x - centre.x;
-  if (Math.abs(dx) < 1e-9) {
-    if (Math.abs(fromX) >= halfWidth) return 0;
-  } else {
-    const one = (-halfWidth - fromX) / dx;
-    const other = (halfWidth - fromX) / dx;
+  let from = a.x - centre.x;
+  let delta = b.x - a.x;
+  let half = box.width / 2 + pad;
+  if (Math.abs(delta) >= 1e-9) {
+    const one = (-half - from) / delta;
+    const other = (half - from) / delta;
     start = Math.max(start, Math.min(one, other));
     end = Math.min(end, Math.max(one, other));
-    if (start >= end) return 0;
-  }
-  const dy = b.y - a.y;
-  const fromY = a.y - centre.y;
-  if (Math.abs(dy) < 1e-9) {
-    if (Math.abs(fromY) >= halfHeight) return 0;
-  } else {
-    const one = (-halfHeight - fromY) / dy;
-    const other = (halfHeight - fromY) / dy;
+    if (start >= end) return false;
+  } else if (Math.abs(from) >= half) return false;
+  from = a.y - centre.y;
+  delta = b.y - a.y;
+  half = box.height / 2 + pad;
+  if (Math.abs(delta) >= 1e-9) {
+    const one = (-half - from) / delta;
+    const other = (half - from) / delta;
     start = Math.max(start, Math.min(one, other));
     end = Math.min(end, Math.max(one, other));
-    if (start >= end) return 0;
+    return start < end;
   }
-  return end - start;
+  return Math.abs(from) < half;
 }
 
 /** How many times a join passes behind a card that is not one of its ends. */
@@ -253,6 +250,7 @@ function placeAround(
   gap: { x: number; y: number },
   { reach, freeColumn }: AroundTry,
   most: number,
+  near: number,
 ): { centres: PackPlacement[]; hidden: number } | null {
   const others = boxes.slice(1);
   const smallest = { width: Math.min(...others.map((b) => b.width)), height: Math.min(...others.map((b) => b.height)) };
@@ -267,10 +265,12 @@ function placeAround(
       const y = row * cellH;
       // Frames of the shape of the canvas; within one, the nearest first.
       const far = Math.max(Math.abs(x) / aspect, Math.abs(y)) + Math.hypot(x / aspect, y) / 1000;
-      if (far >= reach * cellH - 0.01 && !(freeColumn && col === 0)) places.push({ x, y, far, blocked: false });
+      if (far >= (near > 0 ? Math.min(reach, NEAR.rows) : reach) * cellH - 0.01 && !(freeColumn && col === 0)) places.push({ x, y, far, blocked: false });
     }
   }
   places.sort((a, b) => a.far - b.far || a.y - b.y || a.x - b.x);
+  /** The places for the box at hand: only the first `near` boxes may stand nearer than `reach`. */
+  let open = places;
 
   const centres: PackPlacement[] = [];
   const drawn: PackJoin[] = [];
@@ -284,7 +284,7 @@ function placeAround(
   const put = (i: number, at: PackPlacement, own: PackJoin[]) => {
     centres.push({ x: at.x, y: at.y });
     drawn.push(...own);
-    for (const place of places) {
+    for (const place of open) {
       place.blocked = place.blocked || tooClose(place, smallest, i, gap.x) || own.some((join) => covers(place, smallest, join));
     }
   };
@@ -295,8 +295,8 @@ function placeAround(
     if (!order) {
       order =
         k === 0
-          ? places
-          : places
+          ? open
+          : open
               .filter((place) => !place.blocked)
               .map((place) => ({ place, cost: place.far + Math.hypot((place.x - centres[k].x) / aspect, place.y - centres[k].y) }))
               .sort((a, b) => a.cost - b.cost)
@@ -317,6 +317,10 @@ function placeAround(
 
   put(0, { x: 0, y: 0 }, []);
   for (let i = 1; i < boxes.length; i += 1) {
+    if (i === near + 1) {
+      open = places.filter((place) => place.far >= reach * cellH - 0.01);
+      orders.clear();
+    }
     const box = boxes[i];
     const own = joins.filter((j) => j.from !== j.to && Math.max(j.from, j.to) === i);
     const ends = own.map((j) => Math.min(j.from, j.to));
@@ -339,11 +343,11 @@ function placeAround(
     if (!best) {
       let fewest = Infinity;
       let looked = 0;
-      for (const place of places) {
+      for (const place of open) {
         if (!free(place)) continue;
         looked += 1;
-        if (looked > FALLBACK_PLACES || fewest === 0) break;
-
+        // No free place hides none, or `find` had taken it: one is the fewest there is.
+        if (looked > FALLBACK_PLACES || fewest === 1) break;
         const count = hides(place, fewest);
         if (count < fewest) {
           best = place;
@@ -365,10 +369,10 @@ function placeAround(
  * put in one very wide line. The more neighbours, the further the nearest of
  * them must stand from the centre, so that the lines have room between them:
  * several distances are tried, and the largest drawing that hides the fewest
- * joins wins.
+ * joins wins. The first `near` boxes may stand nearer than that distance.
  * Returns the centre of each box, in the input order; the same on every load.
  */
-export function arrangeAround(boxes: PackBox[], aspect: number, joins: PackJoin[] = [], gap: { x: number; y: number } = AROUND_GAP): PackPlacement[] {
+export function arrangeAround(boxes: PackBox[], aspect: number, joins: PackJoin[] = [], gap: { x: number; y: number } = AROUND_GAP, near = 0): PackPlacement[] {
   if (boxes.length <= 1) return boxes.map(() => ({ x: 0, y: 0 }));
   const safeAspect = Number.isFinite(aspect) && aspect > 0 ? aspect : DEFAULT_ASPECT;
   // Far enough for one frame that holds every card: no card is then behind another. Nearer ones make a larger drawing.
@@ -379,7 +383,7 @@ export function arrangeAround(boxes: PackBox[], aspect: number, joins: PackJoin[
   for (const reach of reaches) {
     if (reach > furthest && best?.hidden === 0) break;
     for (const freeColumn of [false, true]) {
-      const tried = placeAround(boxes, safeAspect, joins, gap, { reach, freeColumn }, best?.hidden ?? Infinity);
+      const tried = placeAround(boxes, safeAspect, joins, gap, { reach, freeColumn }, best?.hidden ?? Infinity, near);
       if (!tried) continue;
       const scale = fitScale(boundsOf(boxes, tried.centres), safeAspect);
       if (!best || tried.hidden < best.hidden || scale > best.scale) best = { ...tried, scale };
@@ -388,9 +392,12 @@ export function arrangeAround(boxes: PackBox[], aspect: number, joins: PackJoin[
   return best?.centres ?? [];
 }
 
+/** From this many cards on, with this many joins per card, layers hide many joins (all but a regular grid did) and take longest: they are not tried. */
+const LAYERS_MANY = { cards: 50, joinsPerCard: 1.2 } as const;
+
 export interface ScopedLayoutOptions {
-  /** Keep the layers whenever they hide no join, however wide they are. */
-  keepClearLayers?: boolean;
+  /** Leave the layers only to hide fewer joins, however wide they are (#1255). */
+  fewestHidden?: boolean;
   /** Width a join needs between two cards side by side, from its data (its name). */
   room?: (data: Record<string, unknown>) => number;
 }
@@ -401,10 +408,12 @@ export interface ScopedLayoutOptions {
  * wide that the cards could not be read, or would hide more joins behind
  * cards. The nearest nodes come first.
  */
-export function runScopedLayout(cy: Core, aspect: number, centreId: string, options: ScopedLayoutOptions = {}): void {
-  runSchemaLayout(cy, aspect);
+export function runScopedLayout(cy: Core, aspect: number, centreId: string, { fewestHidden, room }: ScopedLayoutOptions = {}): void {
   const centre = cy.getElementById(centreId);
-  if (centre.empty()) return;
+  if (centre.empty()) {
+    runSchemaLayout(cy, aspect);
+    return;
+  }
 
   // Each ring in the order of the nodes, not of the joins: loading a dataset re-orders the joins, and the cards must stay.
   const rank = new Map(cy.nodes().map((node, i) => [node.id(), i]));
@@ -426,16 +435,23 @@ export function runScopedLayout(cy: Core, aspect: number, centreId: string, opti
     if (from === to) return;
     const same = joins.get(ends.join());
     const count = (same?.count ?? 0) + 1;
-    const room = Math.max(same?.room ?? 0, options.room?.(edge.data() as Record<string, unknown>) ?? 0);
-    joins.set(ends.join(), { from, to, count, spread: (count - 1) * BUNDLE_STEP, room });
+    joins.set(ends.join(), { from, to, count, spread: (count - 1) * BUNDLE_STEP, room: Math.max(same?.room ?? 0, room?.(edge.data()) ?? 0) });
   });
   const lines = [...joins.values()];
+  const layered = !fewestHidden || nodes.length < LAYERS_MANY.cards || lines.length < nodes.length * LAYERS_MANY.joinsPerCard;
+  if (layered) runSchemaLayout(cy, aspect);
   const layers = nodes.map((node) => ({ ...node.position() }));
-  if (options.keepClearLayers && hiddenJoins(boxes, layers, lines) === 0) return;
-  const around = arrangeAround(boxes, aspect, lines);
-  const scale = (centres: PackPlacement[]) => fitScale(boundsOf(boxes, centres), aspect);
-  const gain = scale(around) / scale(layers);
-  const fewerHidden = hiddenJoins(boxes, around, lines) < hiddenJoins(boxes, layers, lines);
-  if (gain < AROUND_MIN_GAIN && !(fewerHidden && gain >= AROUND_MIN_SHARE)) return;
+  const hiddenInLayers = layered ? hiddenJoins(boxes, layers, lines) : Infinity;
+  if (fewestHidden && hiddenInLayers === 0) return;
+  const near = fewestHidden ? Math.min(NEAR.cards, lines.filter((line) => line.from === 0).length) : 0;
+  const around = arrangeAround(boxes, aspect, lines, AROUND_GAP, near);
+  const fewerHidden = hiddenJoins(boxes, around, lines) < hiddenInLayers;
+  if (fewestHidden) {
+    if (!fewerHidden) return;
+  } else {
+    const scale = (centres: PackPlacement[]) => fitScale(boundsOf(boxes, centres), aspect);
+    const gain = scale(around) / scale(layers);
+    if (gain < AROUND_MIN_GAIN && !(fewerHidden && gain >= AROUND_MIN_SHARE)) return;
+  }
   cy.batch(() => nodes.forEach((node, i) => node.position(around[i])));
 }
