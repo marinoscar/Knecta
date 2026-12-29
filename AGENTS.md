@@ -254,6 +254,7 @@ Any change to an endpoint (a route added, changed or removed; a parameter, body,
 - **Paged list:** a route with a `page` parameter answers `items`, `total`, `page`, `pageSize` and `totalPages`. Take the schema from `pageOf` (`response-schema.ts`) and the number of pages from `totalPagesOf` (`apps/api/src/common/utils/paging.ts`). Mark an older field with `deprecated`.
 - **Errors:** state a route's own statuses and codes with `@ApiResponse({ status, description })`. Never write an error schema: `api-errors.ts` adds it.
 - **Credentials:** `@Auth()` gives the reference the permissions and whether a personal access token is accepted; never write those into a summary or description. A handler that refuses a token itself takes `@ApiWebSession()` above `@Auth()`; a route guarded by `JwtAuthGuard` alone takes `@ApiSignedIn()` or `@ApiWebSession()`.
+- **Access:** `access` in `@Auth()` gives the reference the required level, the 404 and, above `use`, the 403 `ACCESS_LEVEL_REQUIRED`; never write those by hand ("Access control rules").
 - **Add every new response field to the schema by hand:** `tsc` does not report an undocumented extra field. When a response changes, cover the route in `apps/api/test/openapi/openapi-real-responses.spec.ts`.
 - **A whole row of a job table** goes through `withoutJobColumns` (`apps/api/src/common/jobs/job-columns.ts`) before a service returns it.
 - **Run the tests:** `cd apps/api && npx jest --config ./test/jest.config.js test/openapi`. Never add an exception to a list in them to make a new endpoint pass (`WITHOUT_SCHEMA` in `openapi-responses.spec.ts` is empty and stays empty).
@@ -480,6 +481,9 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 - `PATCH /api/groups/:id` - `{ name?, description? }` (`users:write`; the list row; 409 `GROUP_NAME_TAKEN`; audited `group.updated`)
 - `PUT /api/groups/:id/members` - The whole list `{ memberIds }` (`users:write`, web session; the list row; 422 `USERS_NOT_FOUND`; audited `group.members_changed`, ids added and removed)
 - `DELETE /api/groups/:id` - 204, its grants with it (`users:write`, web session; audited `group.deleted`, id, name and counts)
+- Sharing, the same under `/api/connections/:id/access`, `/api/semantic-models/:id/access` and `/api/ontologies/:id/access` (the area's read or write permission plus a level on the item: none is 404 as an unknown id, too low is 403 `ACCESS_LEVEL_REQUIRED`; `docs/specs/ACCESS-CONTROL.md` §11; lists and details of the three items carry `access: { level, owner, shared? }`, `shared` only for level `owner`):
+- `GET .../access` - Level `use`: `{ owner, myLevel, canShare }`, and for level `owner` also `everyone`, `everyoneGrantId`, `grants`
+- `PUT .../access` `{ subject: { kind: everyone|user|group, id? }, level: use|edit }`, `DELETE .../access/:grantId` (204; 404 `GRANT_NOT_FOUND`) and `PUT .../access/owner` `{ userId }` (administrators only) - Level `owner`, web session only; 422 `LEVEL_NOT_ALLOWED` (`edit` on a connection), `SUBJECT_NOT_FOUND`, `SUBJECT_IS_OWNER`, `OWNER_NOT_ALLOWED`; the area's 409 while being deleted; audited `access.granted|changed|revoked|owner_changed`
 - `GET /api/access/subjects?q=&limit=` - Active users and groups to share with, `{ kind: user|group, id, name, detail }` (`detail`: a user's email, a group's member count; one of `connections:write`, `semantic_models:write`, `ontologies:write`; `q` at least 2 characters, redacted in request logs; at most 20; 60 per user per minute, 429 `RATE_LIMITED`; `docs/specs/ACCESS-CONTROL.md` §12)
 
 ### Settings
@@ -879,7 +883,7 @@ At the daily cap every route that calls a model, or starts a job that does, answ
 - `roles` / `permissions` / `role_permissions` - RBAC
 - `user_groups` - Groups of users that items are shared with (name unique without case; `docs/specs/ACCESS-CONTROL.md`)
 - `user_group_members` - Members of a group (cascade with the group and the user)
-- `access_grants` - A grant of `use` or `edit` to everyone, a user or a group on exactly one connection, semantic model or ontology (a connection takes `use` only; cascade with the item, user and group). Not enforced yet (epic #1372)
+- `access_grants` - A grant of `use` or `edit` to everyone, a user or a group on exactly one connection, semantic model or ontology (a connection takes `use` only; cascade with the item, user and group). So far only the Share API checks it (epic #1372)
 - `user_roles` - User-to-role assignments
 - `system_settings` - Global app settings (JSONB)
 - `user_settings` - Per-user settings (JSONB)
@@ -1070,12 +1074,12 @@ Read `docs/SECURITY-ARCHITECTURE.md` ("Password sign-in") before changing anythi
 
 ## Access control rules
 
-Read `docs/specs/ACCESS-CONTROL.md` before changing `apps/api/src/access/` or `groups/`, or adding a route, list or tool that reaches a connection, semantic model or ontology. Epic #1372 rests on these rules. Do not break them. Only the tables and owner columns exist so far: enforcement arrives with ACC.3-ACC.7 of the epic, and until then nothing is checked per item.
+Read `docs/specs/ACCESS-CONTROL.md` before changing `apps/api/src/access/` or `groups/`, or adding a route, list or tool that reaches a connection, semantic model or ontology. Epic #1372 rests on these rules. Do not break them. Built so far: the tables, owner columns, groups, `AccessService`, the Share API and the route declaration. **Only the Share API checks access to an item**; the other routes of `connections`, `catalog`, `data-imports`, `semantic-models`, `ontologies` and `data-agent` are listed in `NOT_YET_ENFORCED` in `apps/api/test/architecture/access-control.spec.ts` until ACC.4-ACC.7 of the epic. Never add to that list.
 
 - **Two locks, both needed.** The role permission says what a person may do, the grant (or ownership, or the role Admin) on which items. Neither replaces the other. The highest level wins; no deny rules.
 - **Only `AccessService` decides**, and only `access/` queries `access_grants`. No cache across requests.
-- **Every route of a protected area declares `access`** (`apps/api/test/architecture/access-control.spec.ts`, from ACC.3). When the test fails, the design is wrong, not the test.
-- **No access is 404 with the body of an unknown id**; a level too low is 403 `ACCESS_LEVEL_REQUIRED`. A refusal names only items the caller may see.
+- **Every route of a protected area declares `access`** in `@Auth()`: `{ type, level, param }` for the id in the path, or `'in-service'` when the handler asks `AccessService`. A route with no item is listed in the test (`NO_ITEM`) with its reason (`apps/api/test/architecture/access-control.spec.ts`). When the test fails, the design is wrong, not the test.
+- **No access is 404 with the body of an unknown id**; a level too low is 403 `ACCESS_LEVEL_REQUIRED`. A service throws `itemNotFound(type, id)` for an unknown id of the three, never a 404 of its own. A refusal names only items the caller may see.
 - **Lists, counts, pickers, home and MCP take `AccessService.where`**: nothing about an unreachable item is returned.
 - **"Can edit" on a semantic model never opens its connection**: without it a person changes texts and review decisions only.
 - **Every path that creates a connection, semantic model or ontology sets `ownerUserId`** next to `createdByUserId`.

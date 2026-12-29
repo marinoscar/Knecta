@@ -981,7 +981,7 @@ Unknown user: 404. Contributor and Viewer: 403. Audit (`actorUserId` = the admin
 
 ### Groups
 
-Groups of people, to share items with. Made and filled by administrators: reads need `users:read`, writes `users:write`, so a Contributor or a Viewer gets 403 on every `/groups` route. Creating a group, changing its members and deleting it also need the signed-in user's **web session** (a personal access token gets 403 `WEB_SESSION_REQUIRED`); reading and `PATCH` accept a token. Groups cannot hold groups. Sharing itself is not built yet (see [Access control](specs/ACCESS-CONTROL.md)). The search for people and groups is [`GET /access/subjects`](#get-accesssubjects).
+Groups of people, to share items with. Made and filled by administrators: reads need `users:read`, writes `users:write`, so a Contributor or a Viewer gets 403 on every `/groups` route. Creating a group, changing its members and deleting it also need the signed-in user's **web session** (a personal access token gets 403 `WEB_SESSION_REQUIRED`); reading and `PATCH` accept a token. Groups cannot hold groups. An item is shared through the [Share API](#sharing). The search for people and groups is [`GET /access/subjects`](#get-accesssubjects).
 
 A **group row** (the list, and the answer of `POST`, `PATCH` and `PUT .../members`):
 
@@ -1072,6 +1072,87 @@ Search the active people and the groups an item can be shared with. Needs **one 
 **Error Cases:** 400 invalid query; 403; 429 `RATE_LIMITED` over 60 searches per user per minute (`details.retryAfterSeconds`)
 
 ---
+
+### Sharing
+
+Who owns a connection, a semantic model or an ontology, and whom it is shared with. Design: [Access control](specs/ACCESS-CONTROL.md). **So far only these routes check the access to an item:** every other route of the three still decides by the role permission alone.
+
+The same four routes exist under three prefixes:
+
+| Prefix | Read permission | Write permission |
+|--------|-----------------|------------------|
+| `/connections/:id/access` | `connections:read` | `connections:write` |
+| `/semantic-models/:id/access` | `semantic_models:read` | `semantic_models:write` |
+| `/ontologies/:id/access` | `ontologies:read` | `ontologies:write` |
+
+Your level on an item is `use`, `edit` or `owner`, in that order. `owner` is for its owner and for every administrator; `use` and `edit` come from a grant to you, to a group of yours or to everyone, and the highest wins. A connection is shared with `use` only.
+
+A route checks, in this order: sign-in (401); the web session, for writes (403 `WEB_SESSION_REQUIRED`); the permission (403); the id (400); your access to the item, where **no access answers 404 with the same body as an unknown id**; your level (403 `ACCESS_LEVEL_REQUIRED` with `details: { required, level }`).
+
+#### GET .../access
+Needs the read permission and level `use`. A personal access token is accepted.
+
+**Response** for level `owner`:
+```json
+{
+  "data": {
+    "owner": { "id": "uuid", "displayName": "Ana Torres" },
+    "myLevel": "owner",
+    "canShare": true,
+    "everyone": "use",
+    "everyoneGrantId": "uuid",
+    "grants": [
+      {
+        "id": "uuid",
+        "subject": { "kind": "group", "id": "uuid", "name": "Finance", "detail": 12 },
+        "level": "edit",
+        "grantedBy": { "id": "uuid", "displayName": "Ana Torres" },
+        "createdAt": "2027-01-12T15:04:00.000Z"
+      }
+    ]
+  }
+}
+```
+
+With level `use` or `edit` the answer holds `owner`, `myLevel` and `canShare: false` only.
+
+- `owner` is null when the owner was deleted: administrators manage the item.
+- `canShare` is true for level `owner` with the write permission.
+- `everyone` is what everyone who can sign in may do, or null. `everyoneGrantId` is the id to `DELETE` to stop that, or null.
+- `grants` holds people and groups, oldest first. `detail` is the email of a person and the member count of a group; `name` is the email for a person without a name. `grantedBy` is who shared it first, or null.
+
+#### PUT .../access
+Share with one subject, or change its level. Needs the write permission, level `owner` and a web session. Answers 200 with the body of `GET`.
+
+```json
+{ "subject": { "kind": "user", "id": "uuid" }, "level": "use" }
+```
+
+`subject.kind` is `everyone` (no `id`), `user` or `group`; `level` is `use` or `edit`. Unknown keys answer 400. The same level again changes nothing.
+
+**Error Cases:** 422 `LEVEL_NOT_ALLOWED` (`edit` on a connection), `SUBJECT_IS_OWNER`, `SUBJECT_NOT_FOUND` (no group, or no active user, has the id); 409 while the semantic model or ontology is being deleted (`SEMANTIC_MODEL_DELETING`, `ONTOLOGY_DELETING`)
+
+#### DELETE .../access/:grantId
+Remove one grant, that to everyone included (204). Needs the write permission, level `owner` and a web session.
+
+**Error Cases:** 404 `GRANT_NOT_FOUND`; the same 409 while being deleted
+
+#### PUT .../access/owner
+Give the item to another person: `{ "userId": "uuid" }`. **Administrators only** (403 `FORBIDDEN` for anyone else, the owner included), web session only, with the write permission. The new owner must be an active user whose role has the write permission of the item (or is `admin`). A grant the new owner had is removed, the other grants stay, and the previous owner keeps no access of their own. Naming the current owner changes nothing. Answers 200 with the body of `GET`.
+
+**Error Cases:** 422 `OWNER_NOT_ALLOWED`; the same 409 while being deleted
+
+**Audit** (`targetType` `data_connection`, `semantic_model` or `ontology`, `targetId` the item, ids and levels only, in the same transaction; a request that changes nothing records nothing): `access.granted`, `access.changed`, `access.revoked` (`subjectKind`, `subjectId`, `from`, `to`), `access.owner_changed` (`fromUserId`, `toUserId`, `removedLevel`).
+
+#### `access` in lists and details
+
+The lists and details of connections, semantic models and ontologies, and the answers of the writes that return such an item, carry your access to it:
+
+```json
+"access": { "level": "owner", "owner": { "id": "uuid", "displayName": "Ana Torres" }, "shared": "some" }
+```
+
+`shared` (`private`, `some` or `everyone`) is there only for level `owner`. While those routes do not check access yet, an item you have no access to is still returned, without `access`.
 
 ### Allowlist
 
@@ -1712,6 +1793,8 @@ The stored file is then checked: its size against `MAX_FILE_SIZE` and the declar
 ---
 
 ### Database Connections
+
+Lists and details carry your [`access`](#access-in-lists-and-details) to each item; sharing is the [Share API](#sharing).
 
 The database connections API allows users to store and manage connection configurations for external databases. Credentials are encrypted at rest using AES-256-GCM encryption.
 
@@ -2656,6 +2739,8 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 ### Semantic Models
 
+Lists and details carry your [`access`](#access-in-lists-and-details) to each item; sharing is the [Share API](#sharing).
+
 Full reference: [`docs/specs/SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md). This section covers the run report and failure behaviour (SMQ.2), the Ossie schema check (SMQ.4), the Ossie 0.3 export (SMQ.17) and import, import, export and validate (SMQ.15) and domains (SMQ.19).
 
 Every stored model is validated against the vendored official Ossie 0.1.1 JSON Schema (tag `osi-0.1.1-rc1`) after normalization: the root `version: "0.1.1"` is added and Knecta-only values (`data_type`, `is_primary_key`, `sample_data`, relationship `column_types`, `source`, `confidence`, `overlap_ratio`, dataset `label`) are stored in `custom_extensions` as `{ "vendor_name": "COMMON", "data": "{\"knecta\":{...}}" }`.
@@ -3501,6 +3586,8 @@ The generation context of a semantic model has no length limit and is never cut.
 **`CONTEXT_EXCEEDS_MODEL_WINDOW`** (422; on a run, `progress.errorCode` `context_exceeds_model_window` with `progress.errorDetails`, also in `run_error`): the context does not fit the configured model. `details`: `{ phase, model, contextTokens, promptTokens, modelWindowTokens (null when only the provider knows it), refusedByProvider }`. See [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#context-size-and-the-model-window).
 
 ### Ontologies
+
+Lists and details carry your [`access`](#access-in-lists-and-details) to each item; sharing is the [Share API](#sharing).
 
 Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers the build progress, the deletion progress, the graph slices, creation, deletion, the availability switch, the rebuild action, the value index and verified queries.
 
@@ -7065,6 +7152,12 @@ The common codes; routes with their own codes list them in their sections.
 | `NO_OTHER_SIGN_IN_METHOD` | 409 | Password sign-in cannot be turned off: no single sign-on provider |
 | `WOULD_LOCK_OUT_SUPER_ADMIN` | 409 | Password sign-in cannot be turned off: the super administrator has no single sign-on identity |
 | `USE_SIGN_IN_METHOD_ROUTE` | 400 | A system-settings write tried to change `auth.password.enabled` |
+| `ACCESS_LEVEL_REQUIRED` | 403 | You can see the item, but the route needs a higher level; `details.required`, `details.level` (see [Sharing](#sharing)). Without any access the answer is 404, as for an unknown id |
+| `LEVEL_NOT_ALLOWED` | 422 | A connection cannot be shared with `edit` |
+| `SUBJECT_NOT_FOUND` | 422 | No group, or no active user, has the id to share with |
+| `SUBJECT_IS_OWNER` | 422 | The person to share with owns the item |
+| `OWNER_NOT_ALLOWED` | 422 | The new owner is not an active user whose role has the write permission of the item |
+| `GRANT_NOT_FOUND` | 404 | The item is not shared by a grant with this id |
 | `GROUP_NOT_FOUND` | 404 | No group with this id |
 | `GROUP_NAME_TAKEN` | 409 | Another group has the name, without regard to letter case |
 | `USERS_NOT_FOUND` | 422 | A member list of a group names users that do not exist; `details.userIds` |
