@@ -630,7 +630,7 @@ Known false rejections: a bare column named like a write keyword (`update`, `int
 | Snowflake | No read-only session or transaction mode exists. The statement is sent with `MULTI_STATEMENT_COUNT = 1`, so Snowflake refuses a second statement. The connection's role is the boundary: use a read-only role | `ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = 30`, or the caller's `statementTimeoutMs` rounded up to seconds (1 s to 1 h) |
 | S3 / Azure Blob (DuckDB) | In-memory session (no database file to open read-only). Before agent SQL runs: `disabled_filesystems = 'LocalFileSystem'` (no server files can be read or written), extension auto-install and auto-load off, `lock_configuration = true` (no statement can undo it). The lock is applied once when the session opens and lasts for the session's life, so a pooled session stays locked. A second statement is refused by the validator | 120 s (`LAKE_STATEMENT_TIMEOUT_MS`), or the caller's `statementTimeoutMs`. DuckDB has no statement timeout setting, so the session's process is killed at the limit ("DuckDB time limit" below). The row cap bounds what is read |
 | MySQL, SQL Server | No agent SQL path: these drivers implement only the connection test, and schema discovery (`getDiscoveryDriver`) refuses them. When discovery is added, the driver must call `validateReadOnly` and add: MySQL `START TRANSACTION READ ONLY` and `max_execution_time`; SQL Server no session-level read-only mode (use a read-only login, `db_datareader`), a request timeout | n/a |
-| Databricks ([switched off](#databricks-discovery-switched-off): no agent SQL path while it is) | No read-only session or transaction mode exists. One statement per call. The validator also refuses `reflect`, `java_method`, `secret`, `list_secrets`, `ai_*`, `http_request`, `remote_query`, the `read_*` file and stream readers, `identifier`, and a raw text beside a backslash before a quote. The grants of the token's owner or service principal are the boundary | `SET STATEMENT_TIMEOUT = 30`, or the caller's `statementTimeoutMs` rounded up to seconds (1 s to 1 h) |
+| Databricks ([switched off](#databricks-discovery-switched-off): no agent SQL path while it is) | No read-only session or transaction mode exists. One statement per call. The validator also refuses [a list of functions, file reads and ambiguous text](#databricks-discovery-switched-off). The grants of the token's owner or service principal are the boundary | `SET STATEMENT_TIMEOUT = 30`, or the caller's `statementTimeoutMs` rounded up to seconds (1 s to 1 h) |
 
 **When a request runs out of time (#828).** At the end of the 50 s of a request ([ARCHITECTURE.md](../ARCHITECTURE.md#request-flow)) the driver stops the statement that is running:
 
@@ -1009,6 +1009,13 @@ What it does once offered:
 **Known limits:**
 
 - No read-only session: the validator and the role's grants are the boundary. Grant `USE CATALOG`, `USE SCHEMA` and `SELECT` only.
+- On top of its rules for every dialect, the validator (`read-only-sql.ts`) refuses:
+  - calls, quoted or not, of `reflect`, `try_reflect`, `java_method`, `secret`, `try_secret`, `list_secrets`, `ai_*`, `try_ai_*`, `cloud_files_state`, `vector_search`, `http_request`, `remote_query`, `identifier` and `read_files`, `read_kafka`, `read_kinesis`, `read_pubsub`, `read_pulsar`, `read_statestore`, `read_state_metadata`;
+  - files read by their path, such as ``csv.`/x` `` (also `avro`, `binaryFile`, `delta`, `excel`, `image`, `json`, `libsvm`, `orc`, `parquet`, `text`, `xml`), also after `LATERAL`, `STREAM` and `DESCRIBE`;
+  - a non-ASCII space in code; a raw text (`r'...'`) in a statement that has a backslash before a quote; a `--` comment that ends in a backslash with text after it; a hint (`/*+ ... */`) that holds a text or a comment.
+- Text between `$$` is read both as a literal and as code, and must pass both.
+- The scan is a deny list. A user-defined function in Unity Catalog passes it, whatever it does, so the login's grants matter: grant no `EXECUTE` it does not need.
+- The refused spellings are inferred from the Databricks grammar and are not verified on a workspace.
 - A `DECIMAL` value is read as a JavaScript number and loses digits beyond about 15.
 - Result columns with the same name collapse into one value.
 - A key Databricks does not enforce is never proof that a column is unique.
