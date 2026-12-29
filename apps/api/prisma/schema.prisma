@@ -2482,3 +2482,35 @@ model ChangeBlob {
   @@unique([semanticModelId, sha256])
   @@map("change_blobs")
 }
+
+// Shared limits (#1406, `src/common/shared-limits/`): counted here so that they
+// hold across API processes. Keys, emails and proofs are keyed hashes.
+
+model RateLimitWindow {
+  limiter   String   @db.VarChar(64)
+  keyHash   String   @map("key_hash") @db.VarChar(64)
+  hits      Int
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+
+  @@id([limiter, keyHash])
+  @@index([expiresAt])
+  @@map("rate_limit_windows")
+}
+
+model UnknownLoginAttempt {
+  emailHash      String    @id @map("email_hash") @db.VarChar(64)
+  failedAttempts Int       @default(0) @map("failed_attempts")
+  lockedUntil    DateTime? @map("locked_until") @db.Timestamptz(3)
+  lastFailedAt   DateTime? @map("last_failed_at") @db.Timestamptz(3)
+
+  @@index([lastFailedAt])
+  @@map("unknown_login_attempts")
+}
+
+model ClientAssertionProof {
+  proofHash String   @id @map("proof_hash") @db.VarChar(64)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+
+  @@index([expiresAt])
+  @@map("client_assertion_proofs")
+}
