@@ -1,10 +1,12 @@
 import { DOMAINS } from './tables.mjs';
 
 const OPTIONS = {
-  load: ['database', 'as-of', 'scale', 'domains', 'seed'],
+  load: ['database', 'as-of', 'scale', 'domains', 'seed', 'reader'],
   refresh: ['database', 'as-of'],
   check: ['database', 'max-age-hours'],
-  sql: ['out', 'as-of', 'scale', 'domains', 'seed'],
+  status: ['database'],
+  keep: ['database', 'at', 'scale', 'domains', 'seed', 'reader'],
+  sql: ['out', 'as-of', 'scale', 'domains', 'seed', 'reader'],
 };
 
 export function parseArgs(argv) {
@@ -27,8 +29,12 @@ export function parseArgs(argv) {
   if (unknown.length) throw new Error(`Unknown domain ${unknown.join(', ')}. The domains are ${DOMAINS.join(', ')}`);
   const maxAgeHours = Number(given['max-age-hours'] ?? 30);
   if (!(maxAgeHours > 0)) throw new Error('--max-age-hours must be a number above 0');
+  const at = given.at ?? '02:15';
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(at)) throw new Error('--at must be a time of day in UTC, HH:MM');
   return {
     command,
+    at,
+    reader: given.reader ?? '',
     database: given.database ?? '',
     out: given.out ?? '',
     asOf: given['as-of'] ?? '',

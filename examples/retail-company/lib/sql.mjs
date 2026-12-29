@@ -5,7 +5,7 @@ import { simulate } from './simulate.mjs';
 
 export const KIT = 'casa-alameda';
 /** Raise it when a change of the kit changes any row: `refresh` then refuses older data. */
-export const KIT_VERSION = 1;
+export const KIT_VERSION = 2;
 
 const schemaOf = (table) => table.name.split('.')[0];
 const literal = (value) => `'${String(value).replace(/'/g, "''")}'`;
@@ -60,13 +60,14 @@ function foreignKeys(tables) {
  * The SQL in pieces, in one transaction. `load` creates everything and stops when
  * a schema is there already. `refresh` replaces the rows only, so rights that
  * were given on the tables stay; it stops when the data are not the kit's.
+ * `reader` is a role that may read the domains, but never the answer key.
  */
-export function* sqlOf(mode, { seed, scale, asOf, domains }) {
+export function* sqlOf(mode, { seed, scale, asOf, domains, reader }) {
   const tables = tablesOf(domains);
   const schemas = [...domains, META];
   const rows = makeRows({ seed, scale, asOf, domains });
   yield [
-    `-- Casa Alameda, an invented retail company, up to ${isoTime(asOf)}. Written by examples/retail-company.`,
+    `-- Casa Alameda, an invented retail company, up to ${isoTime(asOf)}. Written by the casa-alameda generator.`,
     '\\set ON_ERROR_STOP on',
     "SET client_encoding = 'UTF8';",
     'SET client_min_messages = warning;',
@@ -106,5 +107,9 @@ TRUNCATE ${tables.map((t) => t.name).join(', ')};
     rows.delete(t.name);
   }
   if (mode === 'load') yield `${foreignKeys(tables).join('\n')}\n`;
+  if (mode === 'load' && reader) {
+    const role = `"${reader.replace(/"/g, '""')}"`;
+    yield `GRANT USAGE ON SCHEMA ${domains.join(', ')} TO ${role};\nGRANT SELECT ON ALL TABLES IN SCHEMA ${domains.join(', ')} TO ${role};\n`;
+  }
   yield `${tables.map((t) => `ANALYZE ${t.name};`).join('\n')}\nCOMMIT;\n`;
 }

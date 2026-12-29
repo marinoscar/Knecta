@@ -1,18 +1,18 @@
-// node --test scripts/lib/
-// The kit of examples/retail-company, simulated at its smallest scale. No network, no database.
+// npm test
+// The company, simulated at its smallest scale. No network, no database.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { parseArgs } from '../../examples/retail-company/lib/args.mjs';
-import { checksFor } from '../../examples/retail-company/lib/checks.mjs';
-import { DAY, asOfMoment, day, isoDay, isoTime } from '../../examples/retail-company/lib/dates.mjs';
-import { eventsOf } from '../../examples/retail-company/lib/events.mjs';
-import { simulate } from '../../examples/retail-company/lib/simulate.mjs';
-import { copyValue, makeRows, sqlOf, tablesOf } from '../../examples/retail-company/lib/sql.mjs';
-import { DOMAINS, META, META_TABLES, TABLES } from '../../examples/retail-company/lib/tables.mjs';
+import { parseArgs } from '../lib/args.mjs';
+import { checksFor } from '../lib/checks.mjs';
+import { DAY, asOfMoment, day, isoDay, isoTime } from '../lib/dates.mjs';
+import { eventsOf } from '../lib/events.mjs';
+import { simulate } from '../lib/simulate.mjs';
+import { copyValue, makeRows, sqlOf, tablesOf } from '../lib/sql.mjs';
+import { DOMAINS, META, META_TABLES, TABLES } from '../lib/tables.mjs';
 
-const CLI = fileURLToPath(new URL('../../examples/retail-company/casa-alameda.mjs', import.meta.url));
+const CLI = fileURLToPath(new URL('../casa-alameda.mjs', import.meta.url));
 const ALL = [...TABLES, ...META_TABLES];
 /** sample_meta.data_info is written by makeRows, not by the simulation. */
 const SIMULATED = ALL.filter((t) => t.name !== 'sample_meta.data_info');
@@ -265,7 +265,7 @@ test('makeRows keeps the wanted domains and says what was loaded', () => {
   const rows = makeRows({ ...SETTINGS, domains: ['core'] });
   assert.deepEqual([...rows.keys()], tablesOf(['core']).map((t) => t.name));
   assert.equal(rows.get('sample_meta.data_info').count, 1);
-  assert.match(rows.get('sample_meta.data_info').chunks.join(''), /^casa-alameda\t1\talameda\t0\.1\tcore\t2023-01-01\t2024-01-15T23:59:59\+00\n$/);
+  assert.match(rows.get('sample_meta.data_info').chunks.join(''), /^casa-alameda\t2\talameda\t0\.1\tcore\t2023-01-01\t2024-01-15T23:59:59\+00\n$/);
 });
 
 test('load refuses existing schemas and makes no foreign key to a domain left out', () => {

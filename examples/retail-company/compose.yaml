@@ -1,0 +1,36 @@
+# A PostgreSQL that holds Casa Alameda, and the keeper that refreshes it every day.
+# Copy .env.example to .env first, then: docker compose up -d
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: casa_alameda
+      POSTGRES_USER: casa_owner
+      POSTGRES_PASSWORD: ${CASA_OWNER_PASSWORD:?set it in .env}
+      CASA_READER_PASSWORD: ${CASA_READER_PASSWORD:?set it in .env}
+    volumes:
+      - data:/var/lib/postgresql/data
+      - ./docker/create-reader.sh:/docker-entrypoint-initdb.d/create-reader.sh:ro
+    ports:
+      - "${CASA_BIND:-127.0.0.1}:${CASA_PORT:-5440}:5432"
+    healthcheck:
+      # By address: during the first start the server answers on its socket only
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "casa_owner", "-d", "casa_alameda"]
+      interval: 5s
+      retries: 24
+    restart: unless-stopped
+  keeper:
+    build: .
+    init: true
+    command: ["keep", "--reader", "casa_reader", "--at", "${CASA_REFRESH_AT:-02:15}", "--scale", "${CASA_SCALE:-1}"]
+    environment:
+      PGHOST: db
+      PGUSER: casa_owner
+      PGPASSWORD: ${CASA_OWNER_PASSWORD:?set it in .env}
+      PGDATABASE: casa_alameda
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+volumes:
+  data:
