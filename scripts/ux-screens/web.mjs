@@ -2773,20 +2773,26 @@ const contextFile = (id, fileName, facts) => ({
   id, kind: 'file', title: fileName, text: 'Texto del archivo.', addedBy: SMS_CONTEXT.updatedBy, addedAt: ago(60 * 24 * 3),
   fileName, mime: 'application/pdf', bytes: 3_400_000, pages: null, pagesWithoutText: 0, chars: 90_000, readStatus: 'read', readCode: null, ...facts,
 });
-/** #1337: a context with a file of each state; the uploaded one is at page 31 of 58. */
+/** #1337: a context with a file of each state. Of the uploaded ones the first is at page 31 of 58, the second is read. */
+let contextUploads = 0;
 const contextFilesRespond = (method, path) => {
   const file = { fileId: 'cf-9', jobId: 'cj-9', staged: true, kind: 'file', fileName: 'Política de devoluciones.pdf', mime: 'application/pdf', bytes: 2_100_000, pages: 58, pagesRead: 31, pagesWithoutText: null, chars: null, readStatus: null, readCode: null };
   const progress = {
     kind: 'context_file', status: 'running', percent: 53, stepIndex: 1, stepCount: 2, steps: [{ key: 'read_file', state: 'running', done: 31, total: 58, errorCode: null }, { key: 'save_text', state: 'waiting', done: null, total: null, errorCode: null }],
     startedAt: ago(0), finishedAt: null, updatedAt: ago(0), startedBy: { id: 'u-1', name: 'María López' }, errorCode: null, canCancel: true, canRetry: false,
   };
-  if (/\/semantic-models\/m-1\/context\/files/.test(path)) return { ...file, progress };
+  if (/\/semantic-models\/m-1\/context\/files/.test(path)) {
+    if (method === 'POST') contextUploads += 1;
+    const second = method === 'POST' ? contextUploads % 2 === 0 : path.endsWith('cf-10');
+    if (second) return { ...file, fileId: 'cf-10', jobId: 'cj-10', fileName: 'Política de precios.pdf', pages: 61, pagesRead: 61, pagesWithoutText: 0, chars: 150_000, words: 24_000, readStatus: 'read', progress: null };
+    return { ...file, progress };
+  }
   if (method !== 'GET' || !/\/semantic-models\/m-1\/context$/.test(path)) return undefined;
   return {
     ...SMS_CONTEXT,
     parts: [
       { id: 'cp-1', kind: 'text', title: '', text: SMS_CONTEXT.context, addedBy: SMS_CONTEXT.createdBy, addedAt: ago(60 * 24 * 9) },
-      contextFile('cp-2', 'Glosario de ventas.md', { mime: 'text/markdown', bytes: 112_000 }),
+      contextFile('cp-2', 'Glosario de ventas.md', { mime: 'text/markdown', bytes: 112_000, words: 18_400 }),
       contextFile('cp-3', 'Diccionario de datos ERP.pdf', { pages: 214, chars: 610_000 }),
       contextFile('cp-4', 'Acuerdos con proveedores.pdf', { pages: 40, pagesWithoutText: 6, readStatus: 'partial', readCode: 'NO_TEXT' }),
       contextFile('cp-5', 'Manual escaneado 2019.pdf', { pages: 96, pagesWithoutText: 96, text: '', chars: 0, readStatus: 'unreadable', readCode: 'NO_TEXT' }),
@@ -4032,14 +4038,16 @@ const SHOTS = [
   {
     // #1337 (mock 02 of docs/ux/mocks/semantic-model-context-and-evidence/): files read by the API, one of each state
     name: 'semantic-model-context-files', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, dialog: true,
-    sizes: { desktop: { width: 1440, height: 1300 }, phone: { width: 390, height: 1100 } },
+    sizes: { desktop: { width: 1440, height: 1300 }, phone: { width: 390, height: 1200 } },
     respond: contextFilesRespond,
     action: async (p, vp) => {
       await p.getByRole('button', { name: 'Context', exact: true }).first().click();
       await p.getByRole('dialog', { name: /Generation context/ }).getByRole('button', { name: 'Edit' }).click();
       await p.getByLabel('Files to add').setInputFiles({ name: 'Política de devoluciones.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7') });
       await p.getByText('Reading page 31 of 58').waitFor();
-      if (vp === 'phone') await p.getByRole('region', { name: 'Files' }).evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      await p.getByLabel('Files to add').setInputFiles({ name: 'Política de precios.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7') });
+      await p.getByText('New', { exact: true }).waitFor();
+      if (vp === 'phone') await p.getByRole('region', { name: 'Your files' }).evaluate((el) => el.scrollIntoView({ block: 'start' }));
       await p.waitForTimeout(1200);
     },
   },
