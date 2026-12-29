@@ -132,6 +132,11 @@ export interface ContextMeasure {
   fitsOneCall: boolean | null;
   perRunCalls: number | null;
   perRunTokensEstimate: number | null;
+  /**
+   * #1339: `whole`: every step reads all of it. `selected`: it is large, so each step reads the notes, the general
+   * parts and the parts about its tables. Null when that cannot be said; absent on an older API, which always sent all of it.
+   */
+  mode?: 'whole' | 'selected' | null;
 }
 
 /** `POST /semantic-models/context/measure`: the size of a context. Stores nothing, calls no model. */
@@ -148,9 +153,14 @@ export function contextSizeMessage(err: unknown): string | null {
   if (!(err instanceof ApiError)) return null;
   if (err.status === 413) return 'The text is too large to send in one request (the limit is 20 MB), so nothing was saved or started. Shorten the context, then try again.';
   if (err.code !== 'CONTEXT_EXCEEDS_MODEL_WINDOW') return null;
-  const window = (err.details as { modelWindowTokens?: unknown } | undefined)?.modelWindowTokens;
-  const reads = typeof window === 'number' ? `, which reads at most ${window.toLocaleString('en-US')} tokens in one call` : '';
-  return `The context does not fit the AI model${reads}. Knecta never cuts it, so nothing was sent. Shorten the context, or ask an administrator for a model that reads more.`;
+  const { generalTokens, budgetTokens, window, modelWindowTokens } = (err.details ?? {}) as Record<string, unknown>;
+  // #1339: what every call reads is over the part of the window a context may take
+  if (typeof generalTokens === 'number' && typeof budgetTokens === 'number') {
+    const of = typeof window === 'number' ? ` of the ${window.toLocaleString('en-US')} the AI model reads in one call` : ' in one call to the AI model';
+    return `Your notes and the general parts of your files are too large: about ${generalTokens.toLocaleString('en-US')} tokens, and they may take ${budgetTokens.toLocaleString('en-US')}${of}. Every step needs them, so nothing was sent. Shorten the notes or remove a file, or ask an administrator for a model that reads more.`;
+  }
+  const reads = typeof modelWindowTokens === 'number' ? `, which reads at most ${modelWindowTokens.toLocaleString('en-US')} tokens in one call` : '';
+  return `The context does not fit the AI model${reads}, so nothing was sent. Shorten the context, or ask an administrator for a model that reads more.`;
 }
 
 export type SuggestionTarget = 'synonyms' | 'description';

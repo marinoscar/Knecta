@@ -92,7 +92,7 @@ export function NameContextStep({ picker, modelName, onModelName, refusedName, d
               </Typography>
             </Box>
             <Typography variant="body2" color="text.secondary">
-              Tell the agent what it cannot see in the data: what the business calls things, how the connections relate, what to ignore. Every AI step reads all of it, and it is saved with the model.
+              Tell the agent what it cannot see in the data: what the business calls things, how the connections relate, what to ignore. It is saved with the model.
             </Typography>
             <GenerationContextEditor draft={draft} label="Generation context" />
             <ContextSizeMeter meter={meter} bannerId="wizard-context-over" overConsequence="Shorten the text or remove a file to go on." perRunUnknown={uncounted > 0} />

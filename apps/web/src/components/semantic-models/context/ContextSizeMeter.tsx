@@ -1,7 +1,7 @@
 /** How much of the model's window a context takes (#643). An estimate, so it says "about"; there is no limit to count against. */
 import { Alert, Box, Button, LinearProgress, Typography } from '@mui/material';
 import { ErrorBanner } from '../../../ui';
-import type { ContextMeter } from './useContextMeasure';
+import { areNotesOver, type ContextMeter } from './useContextMeasure';
 
 const n = (v: number) => v.toLocaleString('en-US');
 /** Three digits that mean something: 81,934 is 81,900. */
@@ -13,6 +13,12 @@ function shareText(share: number): string {
   if (percent > 0 && percent < 1) return 'less than 1%';
   // Never "100%" for a context that does not quite fit, or quite fits
   return `${n(share > 1 ? Math.ceil(percent) : Math.floor(percent))}%`;
+}
+
+/** What the steps will read (#1339). An API from before it always sent the whole context. */
+function readingText(mode: 'whole' | 'selected' | null | undefined): string {
+  if (mode === null) return 'Every step reads all of a small context. Of a large one, each step reads your notes, the general parts and the parts about its tables. Which applies here is not known, because the limit of the model is not known; nothing is blocked.';
+  return mode === 'selected' ? 'It is large, so each step reads your notes, the general parts and the parts about its tables.' : 'Every step reads all of it.';
 }
 
 export interface ContextSizeMeterProps {
@@ -29,13 +35,18 @@ export function ContextSizeMeter({ meter, overConsequence, perRunUnknown, banner
   const window = measure?.modelWindowTokens ?? null;
   const share = measure?.share ?? null;
   const checking = status === 'measuring';
+  const inParts = measure?.mode === 'selected' || measure?.mode === null;
 
   return (
     <Box component="section" aria-label="Size of the context" sx={{ borderTop: 1, borderColor: 'divider', pt: 1.5, minWidth: 0 }}>
       {over && measure && window !== null && (
         <Box id={bannerId}>
           <ErrorBanner
-            error={`The context is too large for the AI model: about ${n(measure.tokensEstimate)} tokens, and the model reads at most ${n(window)} in one call. Knecta never cuts it. ${overConsequence}`}
+            error={
+              areNotesOver(measure)
+                ? `The text you wrote is too large for the AI model: about ${n(measure.notesTokens)} tokens, and the model reads at most ${n(window)} in one call. Every step reads all of what you write. Shorten it, or put reference text in a file.`
+                : `The context is too large for the AI model: about ${n(measure.tokensEstimate)} tokens, and the model reads at most ${n(window)} in one call. ${overConsequence}`
+            }
           />
         </Box>
       )}
@@ -75,24 +86,24 @@ export function ContextSizeMeter({ meter, overConsequence, perRunUnknown, banner
       )}
       {measure?.perRunCalls != null && measure.perRunTokensEstimate !== null && measure.perRunCalls > 0 && (
         <Typography variant="body2" color="text.secondary">
-          A run makes {about(measure.perRunCalls)} AI {measure.perRunCalls === 1 ? 'call' : 'calls'} and each reads the whole context: {about(measure.perRunTokensEstimate)} tokens of context in all.
+          A run makes {about(measure.perRunCalls)} AI {measure.perRunCalls === 1 ? 'call' : 'calls'}{inParts ? '.' : ` and each reads the whole context: ${about(measure.perRunTokensEstimate)} tokens of context in all.`}
         </Typography>
       )}
       {perRunUnknown && measure && (
         <Typography variant="body2" color="text.secondary">
-          Every AI call of the run reads the whole context. How many calls it makes is not known, because the source does not report the columns of every table.
+          {inParts ? 'Each AI call of the run reads context.' : 'Every AI call of the run reads the whole context.'} How many calls it makes is not known, because the source does not report the columns of every table.
         </Typography>
       )}
-      {share !== null && measure?.fitsOneCall === null && (
+      {share !== null && measure?.fitsOneCall === null && !inParts && (
         <Typography variant="body2" color="text.secondary">
           The run also uses a model whose limit is not known, so it cannot be said in advance whether the context fits every call.
         </Typography>
       )}
-      <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
-        {share === null && measure
-          ? 'Knecta does not cut the text. It cannot say in advance whether this fits the model; nothing is blocked.'
-          : 'Knecta does not cut the text. It warns only if the context is larger than the model can read in one call.'}
-      </Typography>
+      {measure && !over && (
+        <Typography variant="body2" color="text.secondary">
+          {readingText(measure.mode)}
+        </Typography>
+      )}
     </Box>
   );
 }
