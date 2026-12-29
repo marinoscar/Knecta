@@ -2220,7 +2220,7 @@ Every table a filter matches, for "Select all". Writes nothing and answers 200.
 }
 ```
 
-**Errors:** the common ones, and 422 `SELECTION_TOO_LARGE` when more than 2,000 tables match (`details`: `total`, which may be `null` when the number is not known, and `max`). When the data source cut the matches (`too_many_matches`), `total` counts only those it gave.
+**Errors:** the common ones, and 422 `SELECTION_TOO_LARGE` when more than 2,000 tables match (`details`: `total` and `max`). `total` is `null` when the number of matches is not known: the search was not read to its end, or some of it could not be read (`too_many_matches`, `timeout` and the other `partial` reasons). The message then says "more than 2000".
 
 #### GET /catalog/tables/columns
 

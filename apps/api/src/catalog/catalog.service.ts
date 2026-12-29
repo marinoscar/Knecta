@@ -305,10 +305,12 @@ export class CatalogService {
     const enough = CATALOG_MAX_SELECTION + 1;
     const { tables, total, partial } = await this.findTables(filter, { limit: () => enough }, [0, enough]);
     if (tables.length > CATALOG_MAX_SELECTION) {
+      // What was not read in full (a cut search, a failed connection) gives only a lower bound, which is no total
+      const matches = partial.length === 0 ? total : null;
       throw new UnprocessableEntityException({
         code: 'SELECTION_TOO_LARGE',
-        message: `The filter matches ${total ?? `more than ${CATALOG_MAX_SELECTION}`} tables; at most ${CATALOG_MAX_SELECTION} can be selected. Narrow the search.`,
-        details: { total, max: CATALOG_MAX_SELECTION },
+        message: `The filter matches ${matches ?? `more than ${CATALOG_MAX_SELECTION}`} tables; at most ${CATALOG_MAX_SELECTION} can be selected. Narrow the search.`,
+        details: { total: matches, max: CATALOG_MAX_SELECTION },
       });
     }
     return {
