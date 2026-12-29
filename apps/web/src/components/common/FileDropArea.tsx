@@ -1,6 +1,7 @@
 /**
  * The place to give a file: drop it, or press the button. Used by the Excel
- * import and by "New ontology" from a file (#1295). `row` is the compact look
+ * import, by "New ontology" from a file (#1295) and, for several files at
+ * once (`onFiles`), by the generation context (#1337). `row` is the compact look
  * of "New ontology"; on a phone there is no dropping and the whole area is the
  * button.
  */
@@ -22,31 +23,43 @@ interface FileDropAreaProps {
   inputLabel: string;
   disabled?: boolean;
   testId?: string;
-  onFile: (file: File) => void;
+  onFile?: (file: File) => void;
+  /** In place of `onFile`: takes several files at once. */
+  onFiles?: (files: File[]) => void;
+  /** Words of the button (`row` only). */
+  buttonLabel?: string;
   /** The chosen file, shown with its size and "Change" (`row` only). */
   chosen?: File | null;
   chosenIcon?: ReactNode;
 }
 
-export function FileDropArea({ layout = 'row', tapOnly, icon, title, hint, accept, inputLabel, disabled, testId, onFile, chosen, chosenIcon }: FileDropAreaProps) {
+export function FileDropArea({ layout = 'row', tapOnly, icon, title, hint, accept, inputLabel, disabled, testId, onFile, onFiles, buttonLabel = 'Choose a file', chosen, chosenIcon }: FileDropAreaProps) {
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const titleId = useId();
   const hintId = useId();
 
   const open = () => inputRef.current?.click();
+  const take = (list: ArrayLike<File> | undefined) => {
+    const files = Array.from(list ?? []);
+    if (files.length === 0) return;
+    if (onFiles) onFiles(files);
+    else onFile?.(files[0]);
+  };
   const input = (
     <input
       ref={inputRef}
       hidden
       type="file"
+      multiple={onFiles !== undefined}
       accept={accept}
       aria-label={inputLabel}
       disabled={disabled}
       onChange={(e: ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
+        const files = [...(e.target.files ?? [])];
+        // The same file can be picked again
         e.target.value = '';
-        if (file) onFile(file);
+        take(files);
       }}
     />
   );
@@ -61,8 +74,7 @@ export function FileDropArea({ layout = 'row', tapOnly, icon, title, hint, accep
         onDrop: (e: DragEvent<HTMLElement>) => {
           e.preventDefault();
           setDragging(false);
-          const file = e.dataTransfer.files?.[0];
-          if (file && !disabled) onFile(file);
+          if (!disabled) take(e.dataTransfer.files);
         },
       };
   const border = { border: 1, borderColor: dragging ? 'primary.main' : 'divider', bgcolor: dragging ? 'action.hover' : 'transparent', borderRadius: 2 };
@@ -136,7 +148,7 @@ export function FileDropArea({ layout = 'row', tapOnly, icon, title, hint, accep
       {lead}
       {words}
       <Button variant="outlined" color="inherit" onClick={open} disabled={disabled} aria-describedby={hintId} sx={{ minHeight: 44 }}>
-        Choose a file
+        {buttonLabel}
       </Button>
       {input}
     </Box>

@@ -38,6 +38,11 @@ export interface ContextMeter extends ContextSize {
   retry: () => Promise<void>;
 }
 
+const isEmpty = (draft: ContextDraft) => {
+  const { parts, readCharacters } = draft.measurable();
+  return parts.length === 0 && readCharacters === 0;
+};
+
 const EMPTY: ContextSize = { status: 'empty', measure: null, error: null };
 
 /**
@@ -51,7 +56,7 @@ function partProblems(err: ApiError, parts: readonly ContextPartInput[]): string
   for (const field of fields as { path?: unknown; message?: unknown }[]) {
     const part = parts[Number(/^parts\.(\d+)\./.exec(String(field?.path))?.[1])];
     if (!part || typeof field.message !== 'string') return null;
-    const name = part.title || (part.kind === 'file' ? 'File without a name' : 'Text without a name');
+    const name = part.title || (part.kind !== 'text' ? 'File without a name' : 'Text without a name');
     named.set(field.message, (named.get(field.message) ?? new Set()).add(name));
   }
   return [...named].map(([message, names]) => `${[...names].join(', ')}: ${message}`).join(' ') || null;
@@ -68,6 +73,25 @@ function measureErrorMessage(err: unknown, parts: readonly ContextPartInput[]): 
     }
   }
   return 'The size of the context could not be checked. You can go on: the run checks it before it starts.';
+}
+
+/**
+ * Adds the files the API read: their length is known, and their text is never
+ * sent back only to be counted. The same estimate as the API's.
+ */
+export function withReadFiles(measure: ContextMeasure, readCharacters: number): ContextMeasure {
+  if (readCharacters === 0) return measure;
+  const { modelWindowTokens: window, perRunCalls } = measure;
+  const characters = measure.characters + readCharacters;
+  const tokensEstimate = Math.ceil(characters / 4);
+  return {
+    ...measure,
+    characters,
+    tokensEstimate,
+    share: window === null ? null : tokensEstimate / window,
+    fitsOneCall: window !== null && tokensEstimate > window ? false : measure.fitsOneCall,
+    perRunTokensEstimate: perRunCalls === null ? null : perRunCalls * tokensEstimate,
+  };
 }
 
 export const isOver = (size: ContextSize) => size.measure?.fitsOneCall === false;
@@ -91,18 +115,19 @@ export function useContextMeasure(draft: ContextDraft, scope?: MeasureScope): Co
     clearTimeout(timer.current);
     const { draft: d, scope: s } = current.current;
     const key = keyNow();
-    const parts = d.parts();
+    const { parts, readCharacters } = d.measurable();
     const settle = (next: ContextSize) => {
       settled.current = { key, size: next };
       if (alive.current) setSize(key === keyNow() ? next : { ...next, status: 'measuring', error: null });
     };
-    if (parts.length === 0) {
+    if (parts.length === 0 && readCharacters === 0) {
       settle(EMPTY);
       return Promise.resolve();
     }
     setSize((v) => ({ status: 'measuring', measure: v.measure, error: null }));
     inFlight.current = measureContext({ parts, ...(s ?? {}) })
-      .then((measure) => {
+      .then((answer) => {
+        const measure = withReadFiles(answer, readCharacters);
         inFlight.current = null;
         d.measured = { key, measure };
         settle({ status: 'measured', measure, error: null });
@@ -136,7 +161,7 @@ export function useContextMeasure(draft: ContextDraft, scope?: MeasureScope): Co
       }
       // An empty context sends nothing, so it need not wait
       const quiet = (draft.quietUntil ?? 0) - Date.now();
-      if (quiet > 0 && draft.parts().length > 0) {
+      if (quiet > 0 && !isEmpty(draft)) {
         setSize((v) => (v.status === 'empty' ? { ...v, status: 'measuring' } : v));
         clearTimeout(timer.current);
         timer.current = setTimeout(measureRested, quiet);
@@ -144,7 +169,11 @@ export function useContextMeasure(draft: ContextDraft, scope?: MeasureScope): Co
       }
       void measureNow();
     };
+    let asked = draft.version();
     const schedule = () => {
+      // The progress of a file is no change of the text
+      if (draft.version() === asked) return;
+      asked = draft.version();
       clearTimeout(timer.current);
       // The same object while it stays "measuring", so a key stroke renders nothing
       setSize((v) => (v.status === 'measuring' ? v : { status: 'measuring', measure: v.measure, error: null }));

@@ -8,17 +8,19 @@
  *
  * - `purpose="model"` (the model header): Save writes the parts with
  *   `PUT /semantic-models/:id/context` and `If-Match`; a stale version shows
- *   the shared stale message.
+ *   the shared stale message. Files are uploaded while editing and read by the
+ *   API (#1337); Save puts them into the context by their ids, and leaving
+ *   without saving takes them back.
  * - `purpose="request"` (a suggestion or a regeneration): Edit offers "Use for
  *   this request only" (default) or "Save as the model's context", and a link
  *   back to the saved text. The choice goes to `onApply` as `{ override,
  *   save }`: `override` null means the model's saved context. With `saveNow`
  *   (suggestions) a save is written here first; without it (regeneration) the
  *   caller sends `saveContext` with the run. An override is one text, so files
- *   are joined into it; a regeneration therefore cannot save a context that
+ *   are joined into it and read in the browser; a regeneration therefore cannot save a context that
  *   has files, now or before, and says so.
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Box,
@@ -44,12 +46,13 @@ import {
   getGenerationContext,
   isPlainContext,
   saveGenerationContext,
-  type ContextPartInput,
   type GenerationContext,
 } from '../../../services/semanticModelSuggestions';
+import { modelContextFiles, type ContextFileOwner } from '../../../services/semanticModelContextFiles';
 import { isStaleVersion } from '../../../services/semanticModelElements';
-import { createContextDraft, draftOfText, joinParts, useAddedParts, useDraftTouched, type ContextDraft } from './contextDraft';
+import { createContextDraft, draftOfText, joinParts, useAddedParts, useDraftTouched, useFilesUnderWay, type ContextDraft, type DraftSource } from './contextDraft';
 import { ContextSizeMeter } from './ContextSizeMeter';
+import { discardUploads } from './contextUploads';
 import { GenerationContextEditor } from './GenerationContextEditor';
 import { useContextMeasure } from './useContextMeasure';
 
@@ -106,7 +109,7 @@ export function GenerationContextDialog({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<ContextDraft>(() => createContextDraft());
   /** The parts behind the override applied last, so that its files are still files when it is edited again. */
-  const applied = useRef<{ text: string; parts: ContextPartInput[] } | null>(null);
+  const applied = useRef<{ text: string; parts: DraftSource[] } | null>(null);
   const [choice, setChoice] = useState<'request' | 'save'>('request');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -134,6 +137,19 @@ export function GenerationContextDialog({
     void load();
   }, [open, load]);
 
+  const owner = useMemo(() => (purpose === 'model' ? modelContextFiles(modelId) : undefined), [purpose, modelId]);
+  /** The draft whose files are part of the context now. */
+  const savedWith = useRef<ContextDraft | null>(null);
+  // However the editing ends (Cancel, close, another page): files nobody saved are taken back
+  useEffect(() => {
+    if (!open || !editing || !owner) return undefined;
+    return () => {
+      if (savedWith.current !== draft) discardUploads(draft, owner);
+    };
+  }, [open, editing, owner, draft]);
+  const filesUnderWay = useFilesUnderWay(draft);
+  const unreadable = ctx?.parts?.filter((p) => p.readStatus === 'unreadable').length ?? 0;
+
   const saved = ctx?.context ?? '';
   const shown = purpose === 'request' && override !== null ? override : saved;
   const savedDraft = () => (ctx?.parts?.length ? createContextDraft(ctx.parts) : draftOfText(saved));
@@ -149,7 +165,8 @@ export function GenerationContextDialog({
 
   const put = async (): Promise<GenerationContext | null> => {
     try {
-      const result = await saveGenerationContext(modelId, draft.parts(), modelVersion ?? ctx?.modelVersion ?? 0);
+      const result = await saveGenerationContext(modelId, draft.writes(), modelVersion ?? ctx?.modelVersion ?? 0);
+      savedWith.current = draft;
       setCtx(result);
       onSaved?.(result);
       return result;
@@ -173,9 +190,8 @@ export function GenerationContextDialog({
     }
     // A request: the saved text unchanged means "the model's context"
     if (choice === 'request' || !saveNow) {
-      const parts = draft.parts();
-      const text = joinParts(parts);
-      applied.current = { text, parts };
+      const text = joinParts(draft.parts());
+      applied.current = { text, parts: draft.sources() };
       onApply?.(text === saved ? { override: null, save: false } : { override: text, save: choice === 'save' });
       return;
     }
@@ -244,6 +260,11 @@ export function GenerationContextDialog({
                   : 'No context is saved for this model. A context tells every AI run about your business: definitions, naming rules, what to ignore.'}
               </Typography>
             )}
+            {override === null && unreadable > 0 && (
+              <Alert severity="warning" role="status">
+                {unreadable === 1 ? 'One file of the context cannot be read, so the agent does not use it.' : `${unreadable} files of the context cannot be read, so the agent does not use them.`} {canEdit ? 'Edit shows why.' : ''}
+              </Alert>
+            )}
             <Box sx={{ display: 'flex', gap: 2, alignItems: 'flex-start', flexWrap: 'wrap' }}>
               <Box sx={{ flexGrow: 1, minWidth: 0 }}>
                 {purpose === 'request' && override !== null && saved && (
@@ -283,6 +304,7 @@ export function GenerationContextDialog({
             )}
             <EditContext
               draft={draft}
+              owner={owner}
               purpose={purpose}
               choice={choice}
               onChoice={setChoice}
@@ -312,10 +334,15 @@ export function GenerationContextDialog({
           </>
         ) : (
           <>
+            {filesUnderWay > 0 && (
+              <Typography variant="body2" color="text.secondary" role="status" id="context-files-under-way" sx={{ mr: { sm: 'auto' }, order: { xs: 1, sm: 0 } }}>
+                {filesUnderWay === 1 ? 'You can save when the file is read.' : `You can save when the ${filesUnderWay} files are read.`}
+              </Typography>
+            )}
             <Button onClick={() => setEditing(false)} disabled={busy}>
               Cancel
             </Button>
-            <Button variant="contained" onClick={() => void submit()} disabled={busy} startIcon={busy ? <CircularProgress size={16} color="inherit" /> : undefined}>
+            <Button variant="contained" onClick={() => void submit()} disabled={busy || filesUnderWay > 0} aria-describedby={filesUnderWay > 0 ? 'context-files-under-way' : undefined} startIcon={busy ? <CircularProgress size={16} color="inherit" /> : undefined}>
               {confirmLabel}
             </Button>
           </>
@@ -327,6 +354,7 @@ export function GenerationContextDialog({
 
 interface EditContextProps {
   draft: ContextDraft;
+  owner?: ContextFileOwner;
   purpose: 'model' | 'request';
   choice: 'request' | 'save';
   onChoice: (choice: 'request' | 'save') => void;
@@ -340,7 +368,7 @@ interface EditContextProps {
 }
 
 /** Its own component: only it renders when a file is added or the size is known. */
-function EditContext({ draft, purpose, choice, onChoice, saveNow, savedPlain, overridden, onReset, disabled }: EditContextProps) {
+function EditContext({ draft, owner, purpose, choice, onChoice, saveNow, savedPlain, overridden, onReset, disabled }: EditContextProps) {
   const meter = useContextMeasure(draft);
   const added = useAddedParts(draft);
   const touched = useDraftTouched(draft);
@@ -352,7 +380,7 @@ function EditContext({ draft, purpose, choice, onChoice, saveNow, savedPlain, ov
 
   return (
     <>
-      <GenerationContextEditor draft={draft} label="Context" autoFocus disabled={disabled} maxHeight="45vh" />
+      <GenerationContextEditor draft={draft} owner={owner} label="Context" autoFocus disabled={disabled} maxHeight="45vh" />
       {purpose === 'request' && (touched || overridden) && (
         <Link component="button" type="button" variant="body2" onClick={onReset} sx={{ display: 'inline-flex', alignItems: 'center', alignSelf: 'flex-start', gap: 0.5, minHeight: 44 }}>
           <ResetIcon sx={{ fontSize: 16 }} aria-hidden /> Reset to the saved context
