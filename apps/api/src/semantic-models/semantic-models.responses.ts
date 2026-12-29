@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ItemAccessSchema } from '../access/access.responses';
 import { OutOfDateOntologySchema } from '../change-history/history.responses';
 import { JobProgressSchema } from '../common/jobs/job-progress.responses';
 import { component, dateTime, deprecated, jsonColumn, openObject, pageOf } from '../openapi/response-schema';
@@ -56,6 +57,7 @@ export const ModelSourceSchema = component(
 export const SemanticModelSchema = component(
   'SemanticModel',
   z.object({
+    access: ItemAccessSchema,
     id: z.string(),
     name: z.string(),
     description: z.string().nullable(),
@@ -410,6 +412,7 @@ export const SemanticModelDetailSchema = component(
       failedTables: z.array(FailedTableSchema),
       id: z.string(),
     }).nullable(),
+    access: ItemAccessSchema,
     failedTables: z.array(OutstandingFailedTableSchema),
     id: z.string(),
     name: z.string(),

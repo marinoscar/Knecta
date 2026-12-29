@@ -1,5 +1,6 @@
-import { Injectable, Logger, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import { Injectable, Logger, UnprocessableEntityException } from '@nestjs/common';
 import { type DatabaseType, Prisma } from '@prisma/client';
+import { itemNotFound } from '../../access/access-items';
 import { recordModelCreated } from '../../change-history/model-history';
 import { PrismaService } from '../../prisma/prisma.service';
 import { MAX_SCHEMA_PROBLEMS } from '../agent/osi/ossie-schema-validator';
@@ -175,7 +176,7 @@ export class ModelFromFileService {
     const connections = await this.prisma.dataConnection.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, dbType: true } });
     const byId = new Map(connections.map((c) => [c.id, c]));
     const lost = ids.find((id) => !byId.has(id));
-    if (lost) throw new NotFoundException(`Connection with ID ${lost} not found`);
+    if (lost) throw itemNotFound('connection', lost);
     return placeSources(document, plan, byId);
   }
 

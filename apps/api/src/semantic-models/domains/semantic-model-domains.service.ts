@@ -2,12 +2,12 @@ import {
   ConflictException,
   Injectable,
   Logger,
-  NotFoundException,
   Optional,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
+import { itemNotFound } from '../../access/access-items';
 import { startAiUsage } from '../../ai-usage/ai-usage-context';
 import { withModelHistory } from '../../change-history/model-history';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -225,7 +225,7 @@ export class SemanticModelDomainsService {
       where: { id: semanticModelId },
       select: { id: true, name: true, status: true, model: true, modelVersion: true },
     });
-    if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
+    if (!model) throw itemNotFound('semantic_model', semanticModelId);
     return model;
   }
 

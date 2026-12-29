@@ -7,6 +7,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { itemNotFound } from '../../access/access-items';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   AnswerFeedbackQueueItem,
@@ -267,7 +268,7 @@ export class AnswerFeedbackService {
 
   private async assertOntology(ontologyId: string): Promise<void> {
     const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { id: true } });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!ontology) throw itemNotFound('ontology', ontologyId);
   }
 
   /**

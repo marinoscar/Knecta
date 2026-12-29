@@ -1,5 +1,6 @@
 import { Injectable, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import neo4j, { type ManagedTransaction, type Record as Neo4jRecord } from 'neo4j-driver';
+import { itemNotFound } from '../../access/access-items';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NeoGraphService } from '../../neo-graph/neo-graph.service';
 import { BusinessProjectionService } from './business-projection.service';
@@ -309,7 +310,7 @@ export class BusinessSlicesService {
         select: { version: true, projectionStale: true, annotations: true },
       }),
     ]);
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!ontology) throw itemNotFound('ontology', ontologyId);
 
     // A failed refresh left the projection behind Postgres: re-project first.
     let stale = model?.projectionStale === true;

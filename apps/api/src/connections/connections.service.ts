@@ -1,10 +1,10 @@
 import {
   Injectable,
   Logger,
-  NotFoundException,
   Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { itemNotFound } from '../access/access-items';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateConnectionDto } from './dto/create-connection.dto';
 import { UpdateConnectionDto } from './dto/update-connection.dto';
@@ -87,7 +87,7 @@ export class ConnectionsService {
     });
 
     if (!connection) {
-      throw new NotFoundException(`Connection with ID ${id} not found`);
+      throw itemNotFound('connection', id);
     }
 
     return this.mapConnection(connection);
@@ -145,7 +145,7 @@ export class ConnectionsService {
     });
 
     if (!existing) {
-      throw new NotFoundException(`Connection with ID ${id} not found`);
+      throw itemNotFound('connection', id);
     }
 
     // Handle password logic
@@ -220,7 +220,7 @@ export class ConnectionsService {
     });
 
     if (!connection) {
-      throw new NotFoundException(`Connection with ID ${id} not found`);
+      throw itemNotFound('connection', id);
     }
 
     await removeConnection(this.prisma, id);
@@ -249,7 +249,7 @@ export class ConnectionsService {
     });
 
     if (!connection) {
-      throw new NotFoundException(`Connection with ID ${id} not found`);
+      throw itemNotFound('connection', id);
     }
 
     // Decrypt password if stored

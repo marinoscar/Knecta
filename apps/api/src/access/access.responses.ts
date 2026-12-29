@@ -1,0 +1,45 @@
+import { z } from 'zod';
+import { component, dateTime } from '../openapi/response-schema';
+
+const PersonSchema = component('AccessPerson', z.object({ id: z.string(), displayName: z.string().nullable() }));
+const LevelSchema = z.enum(['use', 'edit', 'owner']);
+
+/** `access` in the lists and details of connections, semantic models and ontologies. */
+export const ItemAccessSchema = component(
+  'ItemAccess',
+  z
+    .object({
+      level: LevelSchema.describe('What you may do with the item. `owner` for its owner and for administrators.'),
+      owner: PersonSchema.nullable().describe('Null when the owner was deleted: administrators manage the item.'),
+      shared: z.enum(['private', 'some', 'everyone']).optional().describe('With whom it is shared. Only with level `owner`.'),
+    })
+    .describe('Your access to the item.'),
+);
+
+export const AccessGrantSchema = component(
+  'AccessGrant',
+  z.object({
+    id: z.string(),
+    subject: z.object({
+      kind: z.enum(['user', 'group']),
+      id: z.string(),
+      name: z.string().describe('The email for a person without a name.'),
+      detail: z.union([z.string(), z.number()]).describe('The email of a person; the number of members of a group.'),
+    }),
+    level: z.enum(['use', 'edit']),
+    grantedBy: PersonSchema.nullable().describe('Who shared it first; null when that person was deleted.'),
+    createdAt: dateTime(),
+  }),
+);
+
+export const ItemSharingSchema = component(
+  'ItemSharing',
+  z.object({
+    owner: PersonSchema.nullable().describe('Null when the owner was deleted: administrators manage the item.'),
+    myLevel: LevelSchema,
+    canShare: z.boolean().describe('Whether you may change the access: level `owner`, with the write permission of the item.'),
+    everyone: z.enum(['use', 'edit']).nullable().optional().describe('What everyone who can sign in may do; null for nothing. Only with level `owner`.'),
+    everyoneGrantId: z.string().nullable().optional().describe('The id to take the access of everyone away with; null when there is none. Only with level `owner`.'),
+    grants: z.array(AccessGrantSchema).optional().describe('The people and groups it is shared with, oldest first. Only with level `owner`.'),
+  }),
+);

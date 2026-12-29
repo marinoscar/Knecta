@@ -9,6 +9,7 @@
  */
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, type OntologyDoctorFinding } from '@prisma/client';
+import { itemNotFound } from '../../access/access-items';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import type { JobProgressView } from '../../common/jobs/job-steps';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -631,7 +632,7 @@ export class DoctorReadService {
 
   private async requireOntology(ontologyId: string): Promise<void> {
     const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { id: true } });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!ontology) throw itemNotFound('ontology', ontologyId);
   }
 
   private async requireRun(ontologyId: string, runId: string) {

@@ -1,7 +1,6 @@
 import {
   Injectable,
   Logger,
-  NotFoundException,
   BadRequestException,
   ConflictException,
   Optional,
@@ -9,6 +8,7 @@ import {
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { Prisma } from '@prisma/client';
 import type { ManagedTransaction } from 'neo4j-driver';
+import { itemNotFound } from '../access/access-items';
 import { JobRunner } from '../common/jobs/job-runner';
 import { JOB_STARTER_SELECT, type JobStarter } from '../common/jobs/job-steps';
 import { assertAiBudget, startAiUsage, withAiUsageDefault, type AiUsageContext } from '../ai-usage/ai-usage-context';
@@ -221,7 +221,7 @@ export class OntologiesService {
 
     // The deletion is read after the row and leaves with it: `deleting` without one is gone (#928)
     if (!ontology || (ontology.status === 'deleting' && !ontology.deletion)) {
-      throw new NotFoundException(`Ontology with ID ${id} not found`);
+      throw itemNotFound('ontology', id);
     }
 
     return this.mapOntology(ontology);
@@ -361,7 +361,7 @@ export class OntologiesService {
   private async createRecord(dto: CreateOntologyDto & { semanticModelId: string }, userId: string, startedBy: string | null = userId) {
     const readModel = () =>
       this.modelToBuild(dto.semanticModelId, () =>
-        new NotFoundException(`Semantic model with ID ${dto.semanticModelId} not found`),
+        itemNotFound('semantic_model', dto.semanticModelId),
       );
     const toBuild = await readModel();
     const build = this.builds?.creation(startedBy);
@@ -678,7 +678,7 @@ export class OntologiesService {
     });
 
     if (!existing) {
-      throw new NotFoundException(`Ontology with ID ${id} not found`);
+      throw itemNotFound('ontology', id);
     }
     assertNotDeleting(existing);
 
@@ -782,10 +782,10 @@ export class OntologiesService {
   async connectSemanticModel(id: string, semanticModelId: string, userId: string) {
     await assertAiBudget(buildUsage(id, userId));
     const ontology = await this.prisma.ontology.findUnique({ where: { id }, include: ONTOLOGY_VIEW_INCLUDE });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${id} not found`);
+    if (!ontology) throw itemNotFound('ontology', id);
     assertNotDeleting(ontology);
     assertHasNoSemanticModel(ontology);
-    const toBuild = await this.modelToBuild(semanticModelId, () => new NotFoundException(`Semantic model with ID ${semanticModelId} not found`));
+    const toBuild = await this.modelToBuild(semanticModelId, () => itemNotFound('semantic_model', semanticModelId));
     const { builds, businessSeedService: layer } = this;
     if (!builds || !layer) throw new Error('OntologiesService was built without OntologyBuildService or BusinessSeedService');
     const model = { id: semanticModelId, name: toBuild.modelName };
@@ -808,7 +808,7 @@ export class OntologiesService {
   /** 404 without the ontology, 400 without a semantic model to build from, 409 when none is linked or the claim is refused. */
   private async claimBuild(id: string, userId: string, kind: 'rebuild' | 'retry', startedBy: string | null = userId): Promise<BuildJob> {
     const ontology = await this.prisma.ontology.findUnique({ where: { id }, include: ONTOLOGY_VIEW_INCLUDE });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${id} not found`);
+    if (!ontology) throw itemNotFound('ontology', id);
     assertNotDeleting(ontology);
     assertHasSemanticModel(ontology);
     const toBuild = await this.modelToBuild(ontology.semanticModelId, () =>
@@ -932,7 +932,7 @@ export class OntologiesService {
     });
 
     if (!ontology) {
-      throw new NotFoundException(`Ontology with ID ${id} not found`);
+      throw itemNotFound('ontology', id);
     }
 
     // Verify status is 'ready'

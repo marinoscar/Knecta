@@ -1,6 +1,7 @@
 import { Inject, Injectable, NotFoundException, Optional, UnprocessableEntityException, forwardRef } from '@nestjs/common';
 import type { OntologyBusinessModel, Prisma } from '@prisma/client';
 import { dump } from 'js-yaml';
+import { itemNotFound } from '../../access/access-items';
 import { yieldToEventLoop } from '../../common/utils/yield-to-event-loop';
 import { PrismaService } from '../../prisma/prisma.service';
 import { joinSets, shortTransaction } from '../../prisma/short-transaction';
@@ -301,7 +302,7 @@ export class BusinessOntologyReadService {
         semanticModel: { select: { name: true, ...(options.withSemanticModel ? { model: true } : {}) } },
       },
     });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!ontology) throw itemNotFound('ontology', ontologyId);
 
     for (let attempt = 1; ; attempt++) {
       // The version is read before the concepts, so a write in between always shows.
@@ -435,7 +436,7 @@ export class BusinessOntologyReadService {
       where: { id: ontologyId },
       select: { id: true, name: true, description: true },
     });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!ontology) throw itemNotFound('ontology', ontologyId);
     const [row, entityTypes, valueTypes, relationships, mappings, groups] = await Promise.all([
       this.prisma.ontologyBusinessModel.findUnique({ where: { ontologyId } }),
       this.prisma.ontologyConcept.count({ where: { ontologyId, type: 'entity' } }),
@@ -489,7 +490,7 @@ export class BusinessOntologyReadService {
    */
   async getDomains(ontologyId: string): Promise<{ layerVersion: number } & DomainList> {
     const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { id: true } });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!ontology) throw itemNotFound('ontology', ontologyId);
     const [model, groups] = await Promise.all([
       this.prisma.ontologyBusinessModel.findUnique({ where: { ontologyId }, select: { version: true, annotations: true } }),
       this.domainGroups(ontologyId),
@@ -680,7 +681,7 @@ export class BusinessOntologyReadService {
 
   private async requireOntology(ontologyId: string): Promise<void> {
     const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { id: true } });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!ontology) throw itemNotFound('ontology', ontologyId);
   }
 
   /** One stored concept by its exact name; 404 when the ontology or the concept does not exist. */

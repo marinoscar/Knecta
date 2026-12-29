@@ -12,6 +12,7 @@
  */
 import { NotFoundException } from '@nestjs/common';
 import type { Prisma, PrismaClient } from '@prisma/client';
+import { itemNotFound } from '../access/access-items';
 import { isSemanticModelDeleting, lockModelUnlessDeleting } from '../semantic-models/deletion/model-deletion-guard';
 import { runBulkTransaction } from '../semantic-models/elements/element-batch';
 import { createFirstRows } from '../semantic-models/elements/element-sync';
@@ -33,7 +34,7 @@ interface ModelNow {
 /** The model as this transaction sees it. `previous` gives the elements their lineages. */
 async function readModel(tx: Tx, semanticModelId: string, previous: HistoryState | null, returning?: ChangeMeta['lineages']): Promise<ModelNow> {
   const model = await tx.semanticModel.findUnique({ where: { id: semanticModelId }, select: { model: true, modelVersion: true } });
-  if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
+  if (!model) throw itemNotFound('semantic_model', semanticModelId);
   const rows = await tx.semanticModelElement.findMany({ where: { semanticModelId }, select: MODEL_ELEMENT_SELECT });
   const parts = await tx.semanticModelContextPart.findMany({ where: { semanticModelId }, select: MODEL_CONTEXT_SELECT, orderBy: { position: 'asc' } });
   const lineageOf = await lineagesFor(tx, { semanticModelId }, previous, modelEntriesOf(model.model, rows, parts), returning);

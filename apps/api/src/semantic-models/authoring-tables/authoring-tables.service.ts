@@ -7,6 +7,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { itemNotFound } from '../../access/access-items';
 import type { ForeignKeyInfo, TableInfo } from '../../connections/drivers/driver.interface';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
@@ -210,7 +211,7 @@ export class AuthoringTablesService {
       where: { id },
       select: { id: true, model: true, sources: MODEL_SOURCES_INCLUDE },
     });
-    if (!model) throw new NotFoundException(`Semantic model with ID ${id} not found`);
+    if (!model) throw itemNotFound('semantic_model', id);
     const def = definitionOf(model.model);
     if (!def) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
     const stored = sourcesToRead(model);

@@ -12,6 +12,7 @@ import { JobsModule } from './common/jobs/jobs.module';
 import { MyJobsModule } from './jobs/my-jobs.module';
 import { ExcelJobsModule } from './excel-jobs/excel-jobs.module';
 import { AuthModule } from './auth/auth.module';
+import { AccessModule } from './access/access.module';
 import { UsersModule } from './users/users.module';
 import { SettingsModule } from './settings/settings.module';
 import { HealthModule } from './health/health.module';
@@ -75,6 +76,7 @@ import configuration from './config/configuration';
     CommonModule,
     JobsModule,
     AuthModule,
+    AccessModule,
     UsersModule,
     SettingsModule,
     HealthModule,

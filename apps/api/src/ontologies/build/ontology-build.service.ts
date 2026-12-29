@@ -2,7 +2,6 @@ import {
   ConflictException,
   Injectable,
   Logger,
-  NotFoundException,
   Optional,
   type OnApplicationBootstrap,
   type OnModuleDestroy,
@@ -10,6 +9,7 @@ import {
 import { HttpAdapterHost } from '@nestjs/core';
 import { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
+import { itemNotFound } from '../../access/access-items';
 import { rowHooks } from '../../common/jobs/job-recorder';
 import { JobRunner } from '../../common/jobs/job-runner';
 import { JOB_STARTER_SELECT, type JobStarter } from '../../common/jobs/job-steps';
@@ -398,7 +398,7 @@ export class OntologyBuildService implements OnApplicationBootstrap, OnModuleDes
     claim: (tx: Prisma.TransactionClient, current: ClaimState) => Promise<T>,
   ): Promise<T> {
     const current = await this.lockOntology(tx, ontologyId);
-    if (!current) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!current) throw itemNotFound('ontology', ontologyId);
     assertNotDeleting(current);
     if (isRunning(current)) throw new ConflictException({ code: ONTOLOGY_BUILDING, message: busyMessage });
     return claim(tx, current);
