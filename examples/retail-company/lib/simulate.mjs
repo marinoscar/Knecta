@@ -86,7 +86,7 @@ function makeStaff(seed, until, events) {
   const slots = [];
   for (const store of C.STORES) {
     const jobs = [1, 2, ...Array(Math.round(2.5 * store.size) + 1).fill(3)];
-    for (const job of jobs) slots.push({ job, store, from: day(store.opened) - 14 });
+    for (const job of jobs) slots.push({ job, store, from: day(store.opened) });
   }
   for (const [job, count] of C.OFFICE_JOBS) for (let i = 0; i < count; i += 1) slots.push({ job, store: null, from: day('2015-03-01') });
 
