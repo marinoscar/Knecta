@@ -543,6 +543,7 @@ Work runs inside the API process; there is no job queue or worker container.
 | Semantic model deletion (resumed after a restart) | After the request returns | `semantic-models/deletion/` |
 | Bulk synonym suggestions (interrupted, not resumed, after a restart); their rows are deleted hourly, 24 hours after they ended | After the request returns | `semantic-models/suggestions/` |
 | Reading an uploaded context file, in a forked process of its own (`common/documents/`); a read lost to a restart ends as unreadable; unsaved files and ended jobs are deleted hourly after 24 hours | After the request returns | `semantic-models/context/`, `common/jobs/` |
+| Drafts of new semantic models, deleted 7 days after their last change | Hourly | `semantic-models/model-drafts/` |
 | Excel export, check and import of workbooks (interrupted after a restart); their rows, files and reports are deleted hourly, 24 hours after they ended. Exports, checks and imports of a semantic model and of an ontology start one, as do the check and the creation of a new semantic model from a workbook (`docs/specs/EXCEL-WORKBOOKS.md` §7) | After the request returns | `excel-jobs/` |
 | Ontology Doctor check-ups (a background job with named steps; one without a sign of life for 2 minutes is ended by any process) | On request, on a schedule (every 15 minutes), after a rebuild or model change | `ontologies/doctor/`, `common/jobs/` |
 | Semantic model generation and regeneration runs | After the request returns; ended as `interrupted` after a restart | `semantic-models/runs/`, `common/jobs/` |
@@ -773,7 +774,7 @@ The diagram covers the core tables only (columns are a selection). The other tab
 |---|---|
 | Sign-in and clients | `user_credentials`, `personal_access_tokens`, `oauth_clients`, `oauth_pending_authorizations`, `oauth_authorization_codes`, `oauth_grants`, `oauth_refresh_tokens`, `mcp_sessions` |
 | Connections and imports | `data_connections`, `data_imports`, `data_import_runs` |
-| Semantic models | `semantic_models`, `semantic_model_sources`, `semantic_model_runs`, `semantic_model_context_parts`, `semantic_model_context_sections`, `semantic_model_elements` |
+| Semantic models | `semantic_models`, `semantic_model_sources`, `semantic_model_runs`, `semantic_model_drafts`, `semantic_model_context_parts`, `semantic_model_context_sections`, `semantic_model_context_file_jobs`, `semantic_model_elements` |
 | Change history | `change_versions`, `change_items`, `change_snapshots`, `change_blobs` |
 | Ontologies | `ontologies`, `ontology_builds`, `ontology_deletions`, `ontology_field_values`, `ontology_field_value_stats`, `ontology_business_models`, `ontology_concepts`, `ontology_concept_relationships`, `ontology_concept_mappings`, `ontology_doctor_runs`, `ontology_doctor_findings`, `ontology_doctor_acknowledgements`, `ontology_doctor_schedules` |
 | Data Agent and LLM | `data_chats`, `data_chat_messages`, `data_chat_shares`, `data_agent_preferences`, `data_agent_verified_queries`, `data_agent_answer_feedback`, `data_agent_answer_reviews`, `data_agent_answer_usage`, `data_agent_answer_usage_elements`, `data_agent_query_suggestion_dismissals`, `data_agent_usage_rebuilds`, `llm_traces`, `llm_providers` |

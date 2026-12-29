@@ -11,7 +11,9 @@ import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { AuthContext } from '../../../../contexts/AuthContext';
 import { ConfirmProvider } from '../../../../ui';
 import { NotificationProvider } from '../../../../contexts/NotificationContext';
-import { clearWizardDraft } from '../../../../components/semantic-models/wizard/wizardDraft';
+import { forgetDrafts } from '../../../../components/semantic-models/wizard/draftSession';
+import type { ModelDraft } from '../../../../services/semanticModelDrafts';
+import type { ContextPartWrite } from '../../../../services/semanticModelSuggestions';
 import NewConnectionPage from '../../../../pages/NewConnectionPage';
 import NewSemanticModelPage from '../../../../pages/NewSemanticModelPage';
 import type { TableReference } from '../../../../types';
@@ -75,6 +77,16 @@ export interface CatalogLog {
   columns: URLSearchParams[];
   runs: unknown[];
   tests: string[];
+  /** Drafts on the fake server, by id. */
+  drafts: Map<string, StoredDraft>;
+  /** Bodies of the draft requests: made, changed, its context, and ids deleted. */
+  made: Record<string, unknown>[];
+  saved: Record<string, unknown>[];
+  contexts: ContextPartWrite[][];
+  deleted: string[];
+  /** Ids of files uploaded to a draft, and of those removed. */
+  uploads: string[];
+  removedFiles: string[];
   /** Bodies of size checks, and names searched for by the name check. */
   measures: unknown[];
   nameChecks: string[];
@@ -83,6 +95,136 @@ export interface CatalogLog {
 export const ok = (data: unknown, status = 200) => HttpResponse.json({ data }, { status });
 export const fail = (status: number, code?: string, details?: unknown, message = 'Request failed') =>
   HttpResponse.json({ code, details, message }, { status });
+
+export type StoredPart = Record<string, unknown> & { id: string; kind: string; title: string; text: string };
+export interface StoredDraft {
+  draft: ModelDraft;
+  parts: StoredPart[];
+}
+
+export const DRAFT_ID = 'd-1';
+/** What the API says of a file; by default it is read. */
+export const fileRead = (fileId: string, over: Record<string, unknown> = {}) => ({
+  fileId,
+  jobId: null,
+  staged: false,
+  kind: 'file',
+  fileName: `${fileId}.md`,
+  mime: 'text/markdown',
+  bytes: 10,
+  pages: null,
+  pagesWithoutText: null,
+  chars: 10,
+  words: 2,
+  readStatus: 'read',
+  readCode: null,
+  pagesRead: null,
+  progress: null,
+  ...over,
+});
+export const draftStub = (over: Partial<ModelDraft> = {}): ModelDraft => ({
+  id: DRAFT_ID,
+  name: 'Ventas',
+  description: '',
+  step: 'tables',
+  connectionIds: [],
+  selection: [],
+  createdAt: '2026-01-01T00:00:00Z',
+  updatedAt: '2026-01-01T00:00:00Z',
+  expiresAt: '2026-01-08T00:00:00Z',
+  ...over,
+});
+
+/** A draft to start from. The connections are those of its tables, else all that are served. */
+export interface SeededDraft extends Partial<ModelDraft> {
+  parts?: StoredPart[];
+}
+
+/** The fake drafts API of the catalog served last. */
+let current: { log: CatalogLog; connections: FakeConnection[] } | null = null;
+
+function draftHandlers(log: CatalogLog, fromRun: SeededDraft | undefined): HttpHandler[] {
+  let made = 0;
+  let partId = 0;
+  let fileId = 0;
+  const gone = () => fail(404, 'DRAFT_NOT_FOUND');
+  const context = (d: StoredDraft) => ({ parts: d.parts, context: '', length: 0, limits: { maxPdfMb: 20, maxPages: 300, maxFiles: 10 } });
+  const stored = (body: SeededDraft, id: string) => {
+    const { parts = [], ...draft } = body;
+    const value: StoredDraft = { draft: draftStub({ ...draft, id }), parts };
+    log.drafts.set(id, value);
+    return value;
+  };
+  return [
+    http.get('*/api/semantic-models/drafts', () =>
+      ok({
+        max: 10,
+        items: [...log.drafts.values()].map(({ draft: { selection, ...rest }, parts }) => ({
+          ...rest,
+          tables: selection.length,
+          contextParts: parts.length,
+          files: parts.filter((p) => p.kind !== 'text').length,
+        })),
+      }),
+    ),
+    http.post('*/api/semantic-models/drafts', async ({ request }) => {
+      const body = (await request.json()) as Partial<ModelDraft> & { fromRunId?: string };
+      log.made.push(body as Record<string, unknown>);
+      const { fromRunId, ...fields } = body;
+      return ok(stored({ ...(fromRunId ? { step: 'generate' as const, ...fromRun } : { step: 'name' as const }), ...fields }, `d-new-${++made}`).draft, 201);
+    }),
+    http.get('*/api/semantic-models/drafts/:id', ({ params }) => {
+      const d = log.drafts.get(String(params.id));
+      return d ? ok(d.draft) : gone();
+    }),
+    http.patch('*/api/semantic-models/drafts/:id', async ({ params, request }) => {
+      const body = (await request.json()) as Partial<ModelDraft>;
+      log.saved.push(body as Record<string, unknown>);
+      const d = log.drafts.get(String(params.id));
+      if (!d) return gone();
+      const next = { ...d.draft, ...body };
+      // As the API: a table is of a chosen connection
+      if (next.selection.some((t) => !next.connectionIds.includes(t.connectionId))) return fail(400, 'VALIDATION_ERROR');
+      d.draft = next;
+      return ok(next);
+    }),
+    http.delete('*/api/semantic-models/drafts/:id', ({ params }) => {
+      log.deleted.push(String(params.id));
+      return log.drafts.delete(String(params.id)) ? new HttpResponse(null, { status: 204 }) : gone();
+    }),
+    // The body is not read: a test says what became of a file
+    http.post('*/api/semantic-models/drafts/:id/context/files', ({ params }) => {
+      const d = log.drafts.get(String(params.id));
+      if (!d) return gone();
+      const id = `file-${++fileId}`;
+      log.uploads.push(id);
+      d.parts.push({ id, kind: 'file', title: id, text: '', fileName: `${id}.md`, readStatus: null });
+      return ok({ fileId: id, jobId: `job-${fileId}`, progress: null }, 202);
+    }),
+    http.get('*/api/semantic-models/drafts/:id/context/files/:fileId', ({ params }) => ok(fileRead(String(params.fileId)))),
+    http.delete('*/api/semantic-models/drafts/:id/context/files/:fileId', ({ params }) => {
+      log.removedFiles.push(String(params.fileId));
+      const d = log.drafts.get(String(params.id));
+      if (d) d.parts = d.parts.filter((p) => p.id !== params.fileId);
+      return new HttpResponse(null, { status: 204 });
+    }),
+    http.get('*/api/semantic-models/drafts/:id/context', ({ params }) => {
+      const d = log.drafts.get(String(params.id));
+      return d ? ok(context(d)) : gone();
+    }),
+    http.put('*/api/semantic-models/drafts/:id/context', async ({ params, request }) => {
+      const { parts } = (await request.json()) as { parts: ContextPartWrite[] };
+      log.contexts.push(parts);
+      const d = log.drafts.get(String(params.id));
+      if (!d) return gone();
+      d.parts = parts.map((part) => {
+        const before = d.parts.find((p) => p.id === (part as { id?: string }).id);
+        return { ...(before ?? { id: `part-${++partId}`, kind: 'text', title: '', text: '' }), ...part } as StoredPart;
+      });
+      return ok(context(d));
+    }),
+  ];
+}
 
 const tableOf = (t: string | FakeTable): FakeTable => (typeof t === 'string' ? { name: t } : t);
 
@@ -124,6 +266,8 @@ export interface FakeOptions {
   modelNames?: string[];
   /** What differs from a small context that fits. */
   measure?: Record<string, unknown>;
+  /** What a draft made from a run holds. */
+  fromRun?: SeededDraft;
 }
 
 export const measureAnswer = (over: Record<string, unknown> = {}) => ({
@@ -141,7 +285,8 @@ export const measureAnswer = (over: Record<string, unknown> = {}) => ({
 /** Installs the catalog (and the other endpoints the wizard asks) and returns what gets asked. */
 export function serveCatalog(options: FakeOptions = {}): CatalogLog {
   const connections = options.connections ?? [WAREHOUSE];
-  const log: CatalogLog = { connections: 0, tree: [], tables: [], resolve: [], columns: [], runs: [], tests: [], measures: [], nameChecks: [] };
+  const log: CatalogLog = { connections: 0, tree: [], tables: [], resolve: [], columns: [], runs: [], tests: [], measures: [], nameChecks: [], drafts: new Map(), made: [], saved: [], contexts: [], deleted: [], uploads: [], removedFiles: [] };
+  current = { log, connections };
   const handlers: HttpHandler[] = [
     http.get('*/api/catalog/connections', () => {
       log.connections += 1;
@@ -220,9 +365,13 @@ export function serveCatalog(options: FakeOptions = {}): CatalogLog {
       return ok(measureAnswer(options.measure));
     }),
     http.post('*/api/semantic-models/runs', async ({ request }) => {
-      log.runs.push(await request.json());
+      const body = (await request.json()) as { draftId?: string };
+      log.runs.push(body);
+      // The draft goes with the start of its run
+      if (body.draftId) log.drafts.delete(body.draftId);
       return ok({ id: 'run-new', status: 'pending' }, 201);
     }),
+    ...draftHandlers(log, options.fromRun),
   ];
   server.use(...handlers);
   return log;
@@ -244,31 +393,44 @@ export function userWith(permissions: string[] = ALL_PERMISSIONS): MockUser {
 
 export interface RenderWizardOptions {
   permissions?: string[];
-  /** Router state: a retried run. */
+  /** Router state, such as `fromRunId`. */
   state?: unknown;
+  /** The draft that is opened: at "Tables" with every connection unless said otherwise. Null: a new model, at "Name". */
+  draft?: SeededDraft | null;
 }
 
-export function renderWizard({ permissions, state = null }: RenderWizardOptions = {}) {
-  // A draft of the test before is not of this one
-  clearWizardDraft();
+/** Puts the draft on the fake server and returns the address the wizard is opened at. */
+function seed(draft: SeededDraft | null | undefined, state: unknown): string {
+  // What a test before left open is not of this one
+  forgetDrafts();
+  if (draft === null || state !== null || !current) return '';
+  const { log, connections } = current;
+  const { parts = [], ...fields } = draft ?? {};
+  const chosen = fields.selection?.length ? fields.selection.map((t) => t.connectionId) : connections.map((c) => c.id);
+  log.drafts.set(fields.id ?? DRAFT_ID, { draft: draftStub({ connectionIds: [...new Set(chosen)].slice(0, 20), ...fields }), parts });
+  return `?draft=${fields.id ?? DRAFT_ID}`;
+}
+
+export function renderWizard({ permissions, state = null, draft }: RenderWizardOptions = {}) {
+  const search = seed(draft, state);
   return render(<NewSemanticModelPage />, {
     wrapperOptions: {
       user: userWith(permissions),
-      route: { pathname: '/semantic-models/new', state } as unknown as string,
+      route: { pathname: '/semantic-models/new', search, state } as unknown as string,
     },
   });
 }
 
 /** The wizard and the New connection page at their addresses, as in the app, for what goes from one to the other. */
-export function renderRoutes({ permissions, state = null }: RenderWizardOptions = {}) {
-  clearWizardDraft();
+export function renderRoutes({ permissions, state = null, draft }: RenderWizardOptions = {}) {
+  const search = seed(draft, state);
   const router = createMemoryRouter(
     [
       { path: '/semantic-models/new', element: <NewSemanticModelPage /> },
       { path: '/connections/new', element: <NewConnectionPage /> },
       { path: '*', element: <p>Elsewhere</p> },
     ],
-    { initialEntries: [{ pathname: '/semantic-models/new', state, key: 'first' }] },
+    { initialEntries: [{ pathname: '/semantic-models/new', search, state, key: 'first' }] },
   );
   const view = renderBare(
     <AuthContext.Provider value={{ user: userWith(permissions), isAuthenticated: true, isLoading: false } as never}>
@@ -290,21 +452,8 @@ export const ref = (table: string, over: Partial<TableReference> = {}): TableRef
   ...over,
 });
 
-/** Router state of a retried run that already holds a selection: the quickest way to a filled wizard. */
-export function retryOf(selection: TableReference[], over: Record<string, unknown> = {}) {
-  return {
-    retryRun: {
-      selection,
-      connectionId: selection[0]?.connectionId ?? '',
-      databaseName: selection[0]?.database ?? '',
-      selectedSchemas: [],
-      selectedTables: [],
-      name: 'Retried',
-      instructions: null,
-      ...over,
-    },
-  };
-}
+/** A draft that already holds a selection: the quickest way to a filled wizard. */
+export const draftOf = (selection: TableReference[], over: SeededDraft = {}): SeededDraft => ({ selection, name: 'Retried', ...over });
 
 export const many = (count: number, prefix = 'table_') => Array.from({ length: count }, (_, i) => `${prefix}${String(i).padStart(4, '0')}`);
 
@@ -355,11 +504,16 @@ export async function closeReview() {
 }
 
 export const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
-/** From step 2 to the review; Next waits for the name and size checks. */
+/** From "Tables" to the step "Generate". */
 export async function goToGenerate() {
   fireEvent.click(screen.getByRole('button', { name: 'Next: generate' }));
-  await screen.findByRole('heading', { name: 'Review and Generate' });
+  await screen.findByRole('region', { name: 'Summary' });
 }
+/** The step on screen, by the name of its group: "Step 2 of 5: Context". */
+export const stepGroup = (name: string) => screen.getByRole('group', { name: new RegExp(`^Step \\d of 5: ${name}$`) });
+export const findStep = (name: string) => screen.findByRole('group', { name: new RegExp(`^Step \\d of 5: ${name}$`) });
+/** A value of the summary of "Generate". */
+export const summary = (label: string) => screen.getByText(label, { selector: 'dt' }).nextElementSibling!.textContent;
 export const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
 
 /** The newest of what was asked. */

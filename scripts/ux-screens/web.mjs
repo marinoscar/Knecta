@@ -563,6 +563,8 @@ const SMS_CONTEXT = {
   modelVersion: 7,
 };
 SMS_CONTEXT.length = SMS_CONTEXT.context.length;
+// #1340: what an administrator allows
+SMS_CONTEXT.limits = { maxPdfMb: 50, maxPages: 1000, maxFiles: 50 };
 const SMS_SYNONYMS = {
   suggestions: [
     { text: 'order day', kind: 'grounded', reason: 'From the display name and the date datatype.' },
@@ -2718,14 +2720,6 @@ async function wizardPick(p, source, database, schema, tables) {
 const wizardToSources = (p) => p.getByRole('button', { name: /^All sources/ }).click();
 const wizardReview = (p) => p.getByRole('button', { name: /Review the selection$/ }).click();
 
-/** #641: the wizard's first step with tables of two connections ticked, on those of the second. */
-async function wizardToTables(p) {
-  await wizardPick(p, 'Operaciones', 'erp', 'public', ['purchase_orders', 'order_status_history']);
-  await wizardToSources(p);
-  await wizardPick(p, 'Ventas Warehouse', 'ANALYTICS', 'SALES', ['CUSTOMERS', 'CUSTOMER_SEGMENTS', 'PRODUCTS', 'PROMOTIONS', 'REGIONS', 'STORES', 'ORDERS', 'ORDER_LINES', 'ORDER_RETURNS']);
-  await p.waitForTimeout(500);
-}
-
 /** #896: tables of Servidor Central, on a database that is not the saved one. */
 const SERVIDOR_TABLES = ['clientes', 'pedidos', 'pedidos_detalle', 'productos'];
 async function wizardServidor(p, tables = SERVIDOR_TABLES) {
@@ -2756,15 +2750,11 @@ async function fillNewConnection(p) {
 const testConnectionOk = (method, path) => (method === 'POST' && /\/connections\/test$/.test(path.split('?')[0]) ? { success: true, message: 'Connection successful', latencyMs: 84 } : undefined);
 /** Step 1's screens are taken at the tablet the owner used (#890), not the 768px one of other shots. */
 const WIZARD_SIZES = { tablet: { width: 900, height: 1180 } };
-const wizardShot = (name, extra) => ({ name, path: '/semantic-models/new', viewports: ['desktop', 'tablet', 'phone'], modes: ['light', 'dark'], sizes: WIZARD_SIZES, settle: 1000, ...extra });
+const wizardShot = (name, extra) => ({ name, path: '/semantic-models/new?draft=d-tables', viewports: ['desktop', 'tablet', 'phone'], modes: ['light', 'dark'], sizes: WIZARD_SIZES, settle: 1000, ...extra });
 
 /** #643: a text of so many words, as a glossary file would hold. */
 const contextWords = (count) => Array.from({ length: Math.ceil(count / 8) }, (_, i) => `- Termino ${i + 1}: lo que significa en ventas`).join('\n').split(/(?<=\s)/).slice(0, count).join('');
-const CONTEXT_FILES = [
-  { name: 'Glosario de ventas.md', mimeType: 'text/markdown', buffer: Buffer.from(contextWords(18_400)) },
-  { name: 'Diccionario ERP.txt', mimeType: 'text/plain', buffer: Buffer.from(contextWords(41_900)) },
-];
-// docs/ux/mocks/semantic-model-connections/02-name-and-context.png
+/** #1340: the notes of the draft on the steps after Name. */
 const CONTEXT_TEXT = `# Business
 We sell industrial parts to distributors in Costa Rica, Panamá and Colombia.
 An "order" is a customer order. A "purchase order" is what we send a supplier.
@@ -2791,7 +2781,7 @@ let contextUploads = 0;
 const contextFilesRespond = (method, path) => {
   const file = { fileId: 'cf-9', jobId: 'cj-9', staged: true, kind: 'file', fileName: 'Política de devoluciones.pdf', mime: 'application/pdf', bytes: 2_100_000, pages: 58, pagesRead: 31, pagesWithoutText: null, chars: null, readStatus: null, readCode: null };
   const progress = {
-    kind: 'context_file', status: 'running', percent: 53, stepIndex: 1, stepCount: 2, steps: [{ key: 'read_file', state: 'running', done: 31, total: 58, errorCode: null }, { key: 'save_text', state: 'waiting', done: null, total: null, errorCode: null }],
+    kind: 'context_file', status: 'running', percent: 53, stepIndex: 1, stepCount: 3, steps: [{ key: 'read_file', state: 'running', done: 31, total: 58, errorCode: null }, { key: 'save_text', state: 'waiting', done: null, total: null, errorCode: null }, { key: 'split_sections', state: 'waiting', done: null, total: null, errorCode: null }],
     startedAt: ago(0), finishedAt: null, updatedAt: ago(0), startedBy: { id: 'u-1', name: 'María López' }, errorCode: null, canCancel: true, canRetry: false,
   };
   if (/\/semantic-models\/m-1\/context\/files/.test(path)) {
@@ -2824,33 +2814,57 @@ function measureAnswer({ parts = [], tables, columns }, window = 1_000_000) {
   };
 }
 
-/** #643: step 2 as it opens. */
-async function wizardToNameStep(p, vp) {
-  await wizardToTables(p, vp);
-  await p.getByRole('button', { name: /^Next(:|$)/ }).click();
-  await p.getByRole('textbox', { name: /Model name/ }).waitFor();
-  await p.waitForTimeout(400);
+/** #1340: the drafts of the wizard, one per step (docs/ux/mocks/semantic-model-context-and-evidence/01-name to 05-generate). */
+const wizardDraft = (id, step, extra = {}, parts = []) => ({
+  draft: { id, name: 'Ventas y operaciones', description: 'Orders, returns and supplier purchases', step, connectionIds: [], selection: [], createdAt: ago(130), updatedAt: ago(4), expiresAt: new Date(now + 7 * 86_400_000).toISOString(), ...extra },
+  parts,
+});
+const wizardFile = (id, fileName, facts) => ({ ...contextFile(id, fileName, facts), progress: null });
+const WIZARD_NOTES = { id: 'dp-1', kind: 'text', title: '', text: CONTEXT_TEXT, addedBy: SMS_CONTEXT.createdBy, addedAt: ago(120), readStatus: null };
+const WIZARD_FILES = [
+  wizardFile('dp-2', 'Glosario de ventas.md', { mime: 'text/markdown', bytes: 112_000, words: 18_400 }),
+  wizardFile('dp-3', 'Diccionario de datos ERP.pdf', { pages: 214, chars: 610_000 }),
+  wizardFile('dp-4', 'Manual escaneado 2019.pdf', { pages: 96, pagesWithoutText: 96, text: '', chars: 0, readStatus: 'unreadable', readCode: 'NO_TEXT' }),
+];
+const WIZARD_READING = {
+  ...wizardFile('dp-5', 'Política de devoluciones.pdf', { bytes: 2_100_000, text: '', chars: null, readStatus: null }),
+  progress: {
+    kind: 'context_file', status: 'running', percent: 53, stepIndex: 1, stepCount: 3, steps: [{ key: 'read_file', state: 'running', done: 31, total: 58, errorCode: null }, { key: 'save_text', state: 'waiting', done: null, total: null, errorCode: null }, { key: 'split_sections', state: 'waiting', done: null, total: null, errorCode: null }],
+    startedAt: ago(0), finishedAt: null, updatedAt: ago(0), startedBy: null, errorCode: null, canCancel: true, canRetry: false,
+  },
+};
+const WIZARD_SQL = wizardFile('dp-6', 'Reporte mensual de ventas.sql', { kind: 'sql', mime: 'application/sql', bytes: 6_200, chars: 6_100, words: 740 });
+const WIZARD_TABLES = [
+  ...['CUSTOMERS', 'PRODUCTS', 'STORES', 'ORDERS', 'ORDER_LINES', 'ORDER_RETURNS'].map((table) => ({ connectionId: 'w-1', database: 'ANALYTICS', schema: 'SALES', table })),
+  ...['order_status_history', 'purchase_orders'].map((table) => ({ connectionId: 'w-2', database: 'erp', schema: 'public', table })),
+  ...['clientes', 'pedidos', 'productos'].map((table) => ({ connectionId: 'w-6', database: 'ventas', schema: 'comercial', table })),
+];
+const WIZARD_DRAFTS = {
+  'd-new': wizardDraft('d-new', 'context'),
+  'd-name': wizardDraft('d-name', 'name'),
+  'd-context-empty': wizardDraft('d-context-empty', 'context'),
+  'd-context': wizardDraft('d-context', 'context', {}, [WIZARD_NOTES, ...WIZARD_FILES, WIZARD_READING]),
+  'd-connections': wizardDraft('d-connections', 'connections', { connectionIds: ['w-1', 'w-2', 'w-6'] }, [WIZARD_NOTES]),
+  'd-tables': wizardDraft('d-tables', 'tables', { connectionIds: ['w-1', 'w-2', 'w-3', 'w-4', 'w-6'] }, [WIZARD_NOTES]),
+  'd-generate': wizardDraft('d-generate', 'generate', { connectionIds: ['w-1', 'w-2', 'w-6'], selection: WIZARD_TABLES }, [WIZARD_NOTES, ...WIZARD_FILES, WIZARD_SQL]),
+  'd-reading': wizardDraft('d-reading', 'generate', { connectionIds: ['w-1', 'w-2', 'w-6'], selection: WIZARD_TABLES }, [WIZARD_NOTES, WIZARD_READING]),
+};
+const wizardContext = (id) => ({ ...SMS_CONTEXT, semanticModelId: null, modelVersion: undefined, draftId: id, context: null, parts: WIZARD_DRAFTS[id].parts });
+const wizardSummary = ({ draft: { selection, ...draft }, parts }, extra) => ({ ...draft, tables: selection.length, contextParts: parts.length, files: parts.filter((x) => x.kind !== 'text').length, ...extra });
+/** `POST catalog/tables/resolve`: the tables of the fixtures that a filter means. */
+function resolveTables({ filter }) {
+  const items = CAT_TABLES.filter((t) => filter.connectionIds.includes(t.connectionId) && (!filter.database || t.database === filter.database) && (!filter.schema || t.schema === filter.schema));
+  return { items: items.map(({ connectionId, database, schema, name, type, columnCount }) => ({ connectionId, database, schema, table: name, type, columnCount })), total: items.length, partial: [] };
 }
-
-/** #643: step 2, filled in, with two files. */
-async function wizardToContext(p, vp) {
-  await wizardToNameStep(p, vp);
-  await p.getByRole('textbox', { name: /Model name/ }).fill('Ventas y operaciones');
-  await p.getByRole('textbox', { name: /Short description/ }).fill('Orders, returns and supplier purchases across the sales warehouse and the ERP');
-  await p.getByRole('textbox', { name: 'Generation context' }).fill(CONTEXT_TEXT);
-  await p.locator('input[type=file]').setInputFiles(CONTEXT_FILES);
-  await p.getByText('Diccionario ERP.txt').waitFor();
-  await p.waitForTimeout(2800);
-  // The box may take 70% of the window's height, which "tall" changes after it measured the page
-  await p.getByRole('textbox', { name: 'Generation context' }).evaluate((box) => { box.style.maxHeight = 'none'; });
-  await p.evaluate(() => window.scrollTo(0, 0));
+/** The box may take 70% of the window's height, which "tall" changes after it measured the page. */
+async function wizardWholeNotes(p) {
+  await p.getByRole('textbox', { name: 'Your notes' }).evaluate((box) => { box.style.maxHeight = 'none'; });
+  await p.waitForTimeout(1500);
 }
 
 /** Start a run from the wizard, as far as its card. */
-async function startWizardRun(p, vp) {
-  await wizardToContext(p, vp);
-  await p.getByRole('button', { name: /^Next(:|$)/ }).click();
-  await p.getByRole('button', { name: 'Start Agent' }).click();
+async function startWizardRun(p) {
+  await p.getByRole('button', { name: 'Generate', exact: true }).click();
   await p.getByRole('button', { name: 'Stop the run' }).waitFor();
   await p.waitForTimeout(600);
 }
@@ -3186,6 +3200,7 @@ function respond(method, path) {
     if (p === '/users/password/generate') return { password: 'harbor-Violet-77-compass' };
     if (/^\/data-agent\/chats\/[^/]+\/messages$/.test(p)) return { userMessage: { id: 'msg-s1' }, assistantMessage: { id: 'msg-s2' } };
     if (p === '/semantic-models/runs') return smRunOnly('r-new', 0);
+    if (p === '/semantic-models/drafts') return WIZARD_DRAFTS['d-new'].draft;
     // BO.11: the YAML editor's live check flags the misspelt role of the edit shot.
     if (/^\/ontologies\/[^/]+\/business\/validate$/.test(p)) return { valid: false, problems: [YAML_PROBLEM] };
     if (/^\/semantic-models\/[^/]+\/import$/.test(p)) return SM_IMPORT_DRY_RUN;
@@ -3227,6 +3242,10 @@ function respond(method, path) {
     [/^\/semantic-models\/runs\/([^/]+)\/traces$/, () => ({ data: [] })],
     [/^\/semantic-models\/runs\/([^/]+)$/, (m) => SM_ALL_RUNS.find((r) => r.id === m[1]) ?? SM_LIVE_RUN],
     [/^\/semantic-models\/([^/]+)\/runs$/, (m) => (m[1] === 'm-1' ? SM_RUNS : [])],
+    [/^\/semantic-models\/drafts$/, () => ({ items: [], max: 10 })],
+    [/^\/semantic-models\/drafts\/([^/]+)$/, (m) => WIZARD_DRAFTS[m[1]].draft],
+    [/^\/semantic-models\/drafts\/[^/]+\/context\/files\/dp-5$/, () => ({ ...WIZARD_READING, fileId: 'dp-5', jobId: 'cj-5', staged: false, pages: 58, pagesRead: 31 })],
+    [/^\/semantic-models\/drafts\/([^/]+)\/context$/, (m) => wizardContext(m[1])],
     [/^\/catalog\/connections$/, () => CAT_CONNECTIONS],
     [/^\/catalog\/connections\/([^/]+)\/tree$/, (m) => catalogTree(m[1], q)],
     [/^\/catalog\/tables$/, () => catalogTables(q)],
@@ -3734,7 +3753,29 @@ const SHOTS = [
   regenerationShot('semantic-model-regeneration-stopped', thenEnds(REGENERATION, SM_REGENERATION_ENDS.stopped, 'The run stopped at step 3', { action: seeRegeneration })),
   regenerationShot('semantic-model-regeneration-done', thenEnds(REGENERATION, SM_REGENERATION_ENDS.done, 'The model is up to date', { action: seeRegeneration })),
   { name: 'semantic-model-runs', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1000, action: async (p) => { await p.getByRole('tab', { name: 'Runs' }).click(); await p.waitForTimeout(800); } },
-  // #896: step 1 of the wizard (epic #890): sources, databases, tables, search, the selection, find, problems, a table's columns.
+  // #1340: the steps of the wizard (docs/ux/mocks/semantic-model-context-and-evidence/01-name to 05-generate), and the offer of an unfinished one.
+  wizardShot('semantic-model-wizard-name', { path: '/semantic-models/new?draft=d-name' }),
+  wizardShot('semantic-model-wizard-name-taken', {
+    path: '/semantic-models/new?draft=d-name',
+    action: async (p) => {
+      await p.getByRole('textbox', { name: /^Model name/ }).fill('Sales and customers');
+      await p.getByRole('button', { name: 'Next: context' }).click();
+      await p.getByText('A semantic model already has this name.').waitFor();
+      await p.waitForTimeout(400);
+    },
+  }),
+  wizardShot('semantic-model-wizard-context-empty', { path: '/semantic-models/new?draft=d-context-empty', tall: true }),
+  wizardShot('semantic-model-wizard-context', { path: '/semantic-models/new?draft=d-context', tall: true, action: wizardWholeNotes }),
+  wizardShot('semantic-model-wizard-context-over', { path: '/semantic-models/new?draft=d-context', viewports: ['desktop', 'phone'], tall: true, contextWindow: 200, action: wizardWholeNotes }),
+  wizardShot('semantic-model-wizard-connections', { path: '/semantic-models/new?draft=d-connections', tall: true }),
+  wizardShot('semantic-model-wizard-generate', { path: '/semantic-models/new?draft=d-generate', tall: true, settle: 2000 }),
+  wizardShot('semantic-model-wizard-generate-reading', { path: '/semantic-models/new?draft=d-reading', viewports: ['desktop', 'phone'], tall: true, settle: 2000 }),
+  wizardShot('semantic-model-wizard-resume', {
+    path: '/semantic-models/new', viewports: ['desktop', 'phone'],
+    respond: (method, path) => (method === 'GET' && /\/semantic-models\/drafts$/.test(path)
+      ? { items: [wizardSummary(WIZARD_DRAFTS['d-generate']), wizardSummary(WIZARD_DRAFTS['d-context'], { name: 'Compras de Guanacaste', updatedAt: ago(60 * 26) })], max: 10 } : undefined),
+  }),
+  // #896: the step Tables of the wizard (epic #890): sources, databases, tables, search, the selection, find, problems, a table's columns.
   // Viewport captures: a taller window would move the sticky bar from where a person sees it.
   wizardShot('semantic-model-wizard-sources', {}),
   wizardShot('semantic-model-wizard-databases', { action: async (p) => { await p.getByRole('button', { name: /^Servidor Central, / }).click(); await p.getByRole('button', { name: /^produccion, default/ }).waitFor(); await scrollTop(p); } }),
@@ -3776,13 +3817,9 @@ const SHOTS = [
   wizardShot('semantic-model-wizard-columns', { action: async (p) => { await wizardServidor(p); await p.getByRole('button', { name: 'Show the columns of pedidos', exact: true }).click(); await p.getByText('vendedor_id').waitFor(); await p.waitForTimeout(500); } }),
   // #895: the New connection page, opened directly and from the wizard with a selection kept.
   { name: 'connection-new', path: '/connections/new', viewports: ['desktop', 'tablet', 'phone'], modes: ['light', 'dark'], sizes: WIZARD_SIZES, tall: true, settle: 1000, respond: testConnectionOk, action: fillNewConnection },
-  wizardShot('connection-new-from-wizard', { tall: true, respond: testConnectionOk, action: async (p) => { await wizardServidor(p); await wizardToSources(p); await p.getByRole('link', { name: 'New connection' }).click(); await fillNewConnection(p); } }),
-  // #643: step 2 as it opens, filled in with two files (mock 02), and with a context the model cannot read at once
-  { name: 'semantic-model-wizard-context-empty', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: wizardToNameStep },
-  { name: 'semantic-model-wizard-context', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: wizardToContext },
-  { name: 'semantic-model-wizard-context-over', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, contextWindow: 65_000, action: wizardToContext },
-  // #646: a run over two connections: the wizard's step 3, the runs list, its report, and the review of what it found
-  { name: 'semantic-model-run-connections', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, respond: sm646Respond, action: startWizardRun },
+  wizardShot('connection-new-from-wizard', { tall: true, respond: testConnectionOk, action: async (p) => { await wizardServidor(p); await p.getByRole('button', { name: 'Back', exact: true }).click(); await p.getByRole('link', { name: 'New connection' }).click(); await fillNewConnection(p); } }),
+  // #646: a run over two connections: the end of the wizard, the runs list, its report, and the review of what it found
+  { name: 'semantic-model-run-connections', path: '/semantic-models/new?draft=d-generate', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, respond: sm646Respond, action: startWizardRun },
   { name: 'semantic-model-runs-connections', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1000, respond: sm646Respond, action: async (p) => { await p.getByRole('tab', { name: 'Runs' }).click(); await p.waitForTimeout(800); } },
   { name: 'semantic-model-run-report-connections', path: '/semantic-models/m-1/run-report', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500, respond: sm646Respond },
   { name: 'semantic-model-overview-connections', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: sm646Respond },
@@ -4797,6 +4834,7 @@ try {
           const own = shot.mock?.(req.method(), new URL(req.url()).pathname);
           if (own) return route.fulfill(own);
           if (/\/semantic-models\/context\/measure$/.test(path)) return route.fulfill({ status: 200, json: { data: measureAnswer(req.postDataJSON(), shot.contextWindow) } });
+          if (/\/catalog\/tables\/resolve$/.test(path)) return route.fulfill({ status: 200, json: { data: resolveTables(req.postDataJSON()) } });
           if (/\/semantic-models\/runs\/[^/]+\/stream$/.test(path)) {
             return route.fulfill({ status: 200, contentType: 'text/event-stream', body: RUN_STREAM_EVENTS.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') });
           }

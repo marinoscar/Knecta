@@ -18,9 +18,10 @@ export interface DraftSource extends ContextPartInput, Partial<ContextFileFacts>
 export type FileUpload =
   | { phase: 'waiting'; source: File }
   | { phase: 'sending'; source: File; percent: number }
-  | { phase: 'failed'; source: File; error: string; canRetry: boolean }
+  /** `source` is null when the page was loaded again since the upload: then it cannot be sent again. */
+  | { phase: 'failed'; source: File | null; error: string; canRetry: boolean }
   /** `queued`: other files are read first. */
-  | { phase: 'reading'; source: File; queued: boolean; pagesRead: number | null }
+  | { phase: 'reading'; source: File | null; queued: boolean; pagesRead: number | null }
   | { phase: 'done' };
 
 /** A part next to the main text. */
@@ -29,7 +30,7 @@ export interface AddedPart extends ContextPartInput {
   words: number;
   /** Of a file the API read or reads; its text may not be known here. */
   facts: ContextFileFacts | null;
-  /** Only of a file uploaded since the draft was made: no saved context has it. */
+  /** Only of a file uploaded since the draft was made, or one that is still read. */
   upload: FileUpload | null;
   /** Added since the draft was made. */
   isNew: boolean;
@@ -110,7 +111,8 @@ function factsOf(source: Partial<ContextFileFacts>): ContextFileFacts | null {
 
 let nextId = 1;
 
-export function createContextDraft(source: readonly DraftSource[] = []): ContextDraft {
+/** `joinsAtOnce`: the files belong to an owner that keeps them from their upload on (`ContextFileOwner`). */
+export function createContextDraft(source: readonly DraftSource[] = [], { joinsAtOnce = false }: { joinsAtOnce?: boolean } = {}): ContextDraft {
   const listeners = new Set<() => void>();
   let version = 0;
   let nextKey = 1;
@@ -126,18 +128,22 @@ export function createContextDraft(source: readonly DraftSource[] = []): Context
   let text = found < 0 ? '' : source[found].text;
   let added: readonly AddedPart[] = source
     .filter((_p, i) => i !== found)
-    .map(({ id, kind, title, text: t, addedBy, ...facts }) => ({
-      ...(id ? { id } : {}),
-      kind,
-      title,
-      text: t,
-      key: `p${nextKey++}`,
-      words: countWords(t),
-      addedBy: addedBy?.name ?? null,
-      facts: factsOf(facts),
-      upload: null,
-      isNew: false,
-    }));
+    .map(({ id, kind, title, text: t, addedBy, ...rest }) => {
+      const facts = factsOf(rest);
+      const isRead = joinsAtOnce && kind !== 'text' && id && facts && !facts.readStatus;
+      return {
+        ...(id ? { id } : {}),
+        kind,
+        title,
+        text: t,
+        key: `p${nextKey++}`,
+        words: countWords(t),
+        addedBy: addedBy?.name ?? null,
+        facts,
+        upload: isRead ? { phase: 'reading', source: null, queued: false, pagesRead: null } : null,
+        isNew: false,
+      };
+    });
   const main = (): ContextPartInput => ({ ...(mainId ? { id: mainId } : {}), kind: 'text', title: '', text });
   /** The main text among the others, where it was. */
   const inOrder = <T,>(others: readonly T[], own: T): T[] => [...others.slice(0, mainAt), own, ...others.slice(mainAt)];
@@ -193,7 +199,7 @@ export function createContextDraft(source: readonly DraftSource[] = []): Context
     writes: () =>
       inOrder<ContextPartWrite | null>(
         added.map((part) => {
-          if (part.upload) return part.upload.phase === 'done' && part.id ? { id: part.id } : null;
+          if (part.upload) return (joinsAtOnce || part.upload.phase === 'done') && part.id ? { id: part.id } : null;
           if (part.kind !== 'text' && part.id) return { id: part.id };
           return isBlank(part.text) ? null : content(part);
         }),
@@ -222,7 +228,12 @@ export const draftOfText = (text: string | null | undefined): ContextDraft => cr
 /** The parts next to the main text; typing does not render the component. */
 export const useAddedParts = (draft: ContextDraft): readonly AddedPart[] => useSyncExternalStore(draft.subscribe, draft.added);
 
-const isUnderWay = ({ upload }: AddedPart) => upload !== null && upload.phase !== 'done' && upload.phase !== 'failed';
+export const isUnderWay = ({ upload }: AddedPart) => upload !== null && upload.phase !== 'done' && upload.phase !== 'failed';
+
+/** On its way to the API, or waiting for its turn. */
+export const isSending = ({ upload }: AddedPart) => upload?.phase === 'waiting' || upload?.phase === 'sending';
+
+export const useFilesSending = (draft: ContextDraft): number => useSyncExternalStore(draft.subscribe, () => draft.added().filter(isSending).length);
 
 /** How many files are still uploaded or read: the context cannot be saved with them yet. */
 export const useFilesUnderWay = (draft: ContextDraft): number => useSyncExternalStore(draft.subscribe, () => draft.added().filter(isUnderWay).length);

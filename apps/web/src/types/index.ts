@@ -766,14 +766,8 @@ export interface TableReference {
 }
 
 export interface CreateRunPayload {
-  name: string;
-  /** 1 to 2,000 tables of at most 20 connections. */
-  selection: TableReference[];
-  /** At most 1,000 characters; without one the generated description is stored. */
-  description?: string;
-  /** The generation context, in order; no length limit. */
-  contextParts?: ContextPartInput[];
-  dataImportId?: string;
+  /** Its name, tables and context become those of the run; the draft is deleted when the run starts. */
+  draftId: string;
 }
 
 // ==========================================

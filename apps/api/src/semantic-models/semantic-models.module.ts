@@ -32,8 +32,13 @@ import { ContextMeasureService } from './context/context-measure.service';
 import { LargeBodyModule } from '../common/body-limit/large-body.module';
 import { GenerationContextController } from './context/generation-context.controller';
 import { GenerationContextService } from './context/generation-context.service';
-import { ContextFilesController } from './context/context-files.controller';
+import { ContextFilesController, DraftContextFilesController } from './context/context-files.controller';
 import { ContextFilesService } from './context/context-files.service';
+import { DraftContextService } from './context/draft-context.service';
+import { RunContextService } from './context/run-context.service';
+import { ModelDraftsController } from './model-drafts/model-drafts.controller';
+import { ModelDraftsService } from './model-drafts/model-drafts.service';
+import { ModelDraftRetentionTask } from './model-drafts/model-draft-retention.task';
 import { ContextSectionsService } from './context/sections/context-sections.service';
 import { ContextFileRetentionTask } from './context/context-file-retention.task';
 import { DocumentProcess } from '../common/documents/document-process';
@@ -48,7 +53,6 @@ import { AuthoringTablesService } from './authoring-tables/authoring-tables.serv
 import { EvidenceController } from './evidence/evidence.controller';
 import { EvidenceStore } from './evidence/evidence-store';
 import { EvidenceSummaryService } from './evidence/evidence-summary.service';
-import { RunContextService } from './context/run-context.service';
 import { SemanticModelSourcesService } from './sources/semantic-model-sources.service';
 import { DatasetQueryTestController } from './dataset-queries/dataset-query-test.controller';
 import { DatasetQueryTestService } from './dataset-queries/dataset-query-test.service';
@@ -76,6 +80,9 @@ import { SemanticModelExcelNewModelService } from './excel/semantic-model-excel-
 @Module({
   imports: [PrismaModule, DiscoveryModule, LlmModule, SettingsModule, LargeBodyModule, ExcelJobsModule],
   controllers: [
+    // Before the routes of one model, whose id `drafts` is not
+    ModelDraftsController,
+    DraftContextFilesController,
     SemanticModelsController,
     AgentStreamController,
     SemanticModelElementsController,
@@ -119,6 +126,10 @@ import { SemanticModelExcelNewModelService } from './excel/semantic-model-excel-
     DocumentProcess,
     ContextFilesService,
     ContextFileRetentionTask,
+    DraftContextService,
+    RunContextService,
+    ModelDraftsService,
+    ModelDraftRetentionTask,
     ContextSectionsService,
     ContextMeasureService,
     SuggestionsService,
@@ -133,7 +144,6 @@ import { SemanticModelExcelNewModelService } from './excel/semantic-model-excel-
     SemanticModelSourcesService,
     EvidenceStore,
     EvidenceSummaryService,
-    RunContextService,
     DatasetQueryDraftService,
     SourceChoiceService,
     SemanticModelTraceRetentionService,

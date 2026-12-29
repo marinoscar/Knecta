@@ -6,7 +6,6 @@ import {
   Button,
   Card,
   CardContent,
-  CircularProgress,
   FormControl,
   IconButton,
   InputLabel,
@@ -35,7 +34,7 @@ import { useDeleteSemanticModel } from '../hooks/useDeleteSemanticModel';
 import { useFinishedDeletions } from '../hooks/useFinishedDeletions';
 import { POLL_MS, usePolling } from '../hooks/usePolling';
 import { usePermissions } from '../hooks/usePermissions';
-import { listAllRuns, deleteSemanticModelRun, getSemanticModel, getSemanticModelRun } from '../services/api';
+import { listAllRuns, deleteSemanticModelRun, getSemanticModel } from '../services/api';
 import { ModelConnectionNames, ModelDatabaseNames } from '../components/semantic-models/ModelSourcesLine';
 import { isModelDeleting, isModelDeletionRunning, isModelDeletionStopped, modelJobStatus, modelsDeletedText } from '../components/semantic-models/deletion/deletionText';
 import { STOPPED_DELETION_POLL_MS } from '../components/ontologies/deletion/deletionText';
@@ -48,7 +47,7 @@ import { NewModelFromFileDialog } from '../components/semantic-models/interchang
 import { useExcelPanel } from '../components/excel/useExcelPanel';
 import { NewModelExcelDialog } from '../components/excel/NewModelExcelDialog';
 import { newModelExcelSubject } from '../components/excel/excelSubject';
-import { isRunLive, retryRunState } from '../services/semanticModelRuns';
+import { fromRunState, isRunLive } from '../services/semanticModelRuns';
 import type { SemanticModel, SemanticModelStatus, SemanticModelRun } from '../types';
 import {
   CATCHES_UP,
@@ -135,17 +134,6 @@ export default function SemanticModelsPage() {
   const [runsLoading, setRunsLoading] = useState(false);
   const [runsLoaded, setRunsLoaded] = useState(false);
   const [runsStatusFilter, setRunsStatusFilter] = useState<string>('');
-
-  // The run whose Retry is reading it. The ref blocks a second press before the state renders.
-  const [retryingId, setRetryingId] = useState<string | null>(null);
-  const retrying = useRef(false);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
 
   // The skeleton shows until the first load has finished; later loads dim the list instead.
   const sawLoading = useRef(false);
@@ -307,27 +295,8 @@ export default function SemanticModelsPage() {
     },
   });
 
-  // SMQ.14: Retry carries the model name and the context into the wizard. A list row has the
-  // context only as one text, so the run is read first: its parts keep the attached files apart.
-  const handleRetryRun = async (runId: string) => {
-    if (retrying.current) return;
-    retrying.current = true;
-    setRetryingId(runId);
-    try {
-      const run = await getSemanticModelRun(runId);
-      // The person may have left the page while the run was read.
-      if (mounted.current) navigate('/semantic-models/new', { state: retryRunState(run) });
-    } catch (err) {
-      setSnackbar({
-        open: true,
-        message: err instanceof Error ? err.message : 'Failed to read the run',
-        severity: 'error',
-      });
-    } finally {
-      retrying.current = false;
-      setRetryingId(null);
-    }
-  };
+  // Its name, tables and context come back as a draft of the wizard (#1340)
+  const retryRun = (runId: string) => navigate('/semantic-models/new', { state: fromRunState(runId) });
 
   /** A run opens its report: on its model's Run report tab, or on the run page (live progress, or a run that saved no model). */
   const openRun = (run: SemanticModelRun) => {
@@ -487,7 +456,8 @@ export default function SemanticModelsPage() {
 
   // ---- Runs ----
 
-  const isRetryable = (run: SemanticModelRun) => ['failed', 'cancelled'].includes(run.status);
+  // A run of an existing model is started again on that model
+  const isRetryable = (run: SemanticModelRun) => ['failed', 'cancelled'].includes(run.status) && !run.semanticModelId;
 
   const runActions = (run: SemanticModelRun) => (
     <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end' }}>
@@ -502,16 +472,8 @@ export default function SemanticModelsPage() {
       )}
       {isRetryable(run) && canGenerate && (
         <Tooltip title="Retry">
-          {/* aria-disabled, not disabled: a disabled button lets the click through to the row, which opens the run, and loses focus. */}
-          <IconButton
-            size="small"
-            aria-label="Retry run"
-            aria-busy={retryingId === run.id}
-            aria-disabled={retryingId !== null}
-            onClick={() => handleRetryRun(run.id)}
-            sx={{ '&[aria-disabled="true"]': { color: 'action.disabled', cursor: 'default' } }}
-          >
-            {retryingId === run.id ? <CircularProgress size={24} aria-hidden /> : <ReplayIcon />}
+          <IconButton size="small" aria-label="Retry run" onClick={() => retryRun(run.id)}>
+            <ReplayIcon />
           </IconButton>
         </Tooltip>
       )}

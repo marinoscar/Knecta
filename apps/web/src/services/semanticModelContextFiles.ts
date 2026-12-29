@@ -7,6 +7,8 @@
  *   that is never saved is deleted after 24 hours.
  * - `GET .../context/files/:fileId` says how far the reading is.
  * - `DELETE .../context/files/:fileId` removes it and stops the reading.
+ * - The draft of a new model has the same routes under
+ *   `/semantic-models/drafts/:id/context/files`, without `staged`.
  */
 import type { JobProgressView } from '../types/jobProgress';
 import { api, ApiError } from './api';
@@ -34,14 +36,27 @@ export interface ContextFileStarted {
 
 /**
  * Where the files of a context are kept. The editor knows no route: a model
- * and, later, the draft of a new one (SCE.6) each give their own.
+ * and the draft of a new one (#1340) each give their own.
  */
 export interface ContextFileOwner {
+  /** A file is part of the context from its upload on, not from the next save: taking it off the list deletes it. */
+  joinsAtOnce?: boolean;
   /** `onProgress`: how much of the file has been sent, 0 to 100. */
   upload: (file: File, onProgress: (percent: number) => void) => Promise<{ fileId: string }>;
   status: (fileId: string) => Promise<ContextFileStatus>;
-  /** Takes back a file that was uploaded and not saved. */
+  /** Takes back a file that was uploaded and not saved; with `joinsAtOnce`, any file. */
   remove: (fileId: string) => Promise<void>;
+}
+
+function uploadTo(base: string, query: string): ContextFileOwner['upload'] {
+  return async (file, onProgress) => {
+    const form = new FormData();
+    form.append('file', file);
+    const response = await uploadWithSession(api, `${base}${query}`, form, onProgress);
+    if (!response.ok) throw await errorFromResponse(response);
+    announceWork(base, response.status);
+    return readJson<ContextFileStarted>(response);
+  };
 }
 
 /** The files of a stored model, staged until its context is saved. */
@@ -49,18 +64,24 @@ export function modelContextFiles(modelId: string): ContextFileOwner {
   const base = `/semantic-models/${modelId}/context/files`;
   const status = (fileId: string) => api.get<ContextFileStatus>(`${base}/${fileId}`);
   return {
-    upload: async (file, onProgress) => {
-      const form = new FormData();
-      form.append('file', file);
-      const response = await uploadWithSession(api, `${base}?staged=true`, form, onProgress);
-      if (!response.ok) throw await errorFromResponse(response);
-      announceWork(base, response.status);
-      return readJson<ContextFileStarted>(response);
-    },
+    upload: uploadTo(base, '?staged=true'),
     status,
     // A save whose answer was lost may have put the file into the context: then it is not taken back
     remove: async (fileId) => {
       if ((await status(fileId)).staged) await api.delete(`${base}/${fileId}`);
+    },
+  };
+}
+
+/** The files of the draft of a new model. Nothing is staged: an upload belongs to the draft at once. */
+export function draftContextFiles(draftId: string): ContextFileOwner {
+  const base = `/semantic-models/drafts/${encodeURIComponent(draftId)}/context/files`;
+  return {
+    joinsAtOnce: true,
+    upload: uploadTo(base, ''),
+    status: (fileId) => api.get<ContextFileStatus>(`${base}/${fileId}`),
+    remove: async (fileId) => {
+      await api.delete(`${base}/${fileId}`);
     },
   };
 }

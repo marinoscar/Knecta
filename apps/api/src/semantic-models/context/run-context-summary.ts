@@ -5,11 +5,11 @@
 import { Prisma } from '@prisma/client';
 import type { ContextPartContent } from './context-parts';
 
-export interface RunPartCounts {
+export type RunPartCounts = {
   parts: number;
   /** Those that are files. */
   files: number;
-}
+};
 
 /**
  * `parts` and `files` are null when the run read a text but did not record how
@@ -33,7 +33,7 @@ export function runContextSummary(text: string | null, counts: RunPartCounts | n
 }
 
 /**
- * The counts of the runs that recorded their parts, by run id. Counted in the
+ * The counts of the runs from before #1340 that recorded their parts, by run id; a later one has them in its plan. Counted in the
  * database: the parts can be megabytes, and a list never reads them.
  */
 export async function countRunParts(

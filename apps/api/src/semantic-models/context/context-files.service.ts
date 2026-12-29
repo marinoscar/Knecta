@@ -9,10 +9,9 @@ import { DocumentReadError, type DocumentReadCode } from '../../common/documents
 import { abandoned, JobCancelledError, JobClaimLostError } from '../../common/jobs/job-claim';
 import { rowHooks } from '../../common/jobs/job-recorder';
 import { JobRunner } from '../../common/jobs/job-runner';
-import { interruptSteps, JOB_STARTER_SELECT, resumeSteps, type JobProgressView } from '../../common/jobs/job-steps';
+import { interruptSteps, resumeSteps, type JobProgressView } from '../../common/jobs/job-steps';
 import { ago } from '../../common/jobs/job-timing';
 import { LIVE_FIRST, type MyJobRow, type MyJobsQuery } from '../../common/jobs/my-jobs';
-import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { errorKind } from '../../common/utils/error-kind';
 import { ProcessTurns } from '../../common/utils/process-turns';
 import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
@@ -26,12 +25,19 @@ import {
   CONTEXT_FILE_STEPS,
   ContextFileJob,
   fileCodeOf,
+  JOB_SELECT,
+  LAST_JOB,
+  LOST,
+  toProgress,
   type ContextFileJobState,
   type ContextOwner,
 } from './context-file-job';
 import { countWords } from './context-parts';
+import { contextFileLimit, contextFileNotFound } from './context-part-rows';
+import { contextLimits } from './context-limits';
+import { GenerationContextService, type ReadContextFile } from './generation-context.service';
+import { DraftContextService, isDraftNotFound } from './draft-context.service';
 import { ContextSectionsService } from './sections/context-sections.service';
-import { contextFileLimit, contextFileNotFound, GenerationContextService, type ReadContextFile } from './generation-context.service';
 
 /** Uploads per person per minute: a context can have 50 files, which are added together. */
 export const CONTEXT_UPLOADS_PER_MINUTE = 60;
@@ -48,21 +54,6 @@ const toRow = ({ status, steps, counts, finishedAt, errorCode }: ContextFileJobS
   errorCode: errorCode ?? null,
   heartbeatAt: new Date(),
 });
-
-const JOB_SELECT = {
-  id: true,
-  status: true,
-  steps: true,
-  errorCode: true,
-  startedAt: true,
-  finishedAt: true,
-  updatedAt: true,
-  user: JOB_STARTER_SELECT,
-} satisfies Prisma.SemanticModelContextFileJobSelect;
-type JobRow = Prisma.SemanticModelContextFileJobGetPayload<{ select: typeof JOB_SELECT }>;
-
-/** Removing the file is what stops its job. */
-const toProgress = (row: JobRow): JobProgressView => CONTEXT_FILE_STEPS.view({ ...row, kind: CONTEXT_FILE_JOB, startedByUser: row.user })!;
 
 /** `POST …/context/files`. */
 export interface ContextFileStarted {
@@ -83,6 +74,8 @@ export interface ContextFileStatusView extends ContextFileView {
   progress: JobProgressView | null;
 }
 
+const ownerColumns = ({ kind, id }: ContextOwner) => (kind === 'draft' ? { draftId: id } : { semanticModelId: id });
+
 /** What a file that cannot be read leaves in its part; `pages` of a PDF that were counted. */
 const unreadable = (file: ContextFileFacts, readCode: DocumentReadCode, pages: number | null = null): ReadContextFile => ({
   text: '',
@@ -94,7 +87,8 @@ const unreadable = (file: ContextFileFacts, readCode: DocumentReadCode, pages: n
  * as text, never as the file. The upload makes a staged part, which nobody
  * reads yet, and a job reads the bytes into it in a process of its own. A
  * staged part then joins the context by itself, or waits until the person saves
- * the context with its id; nobody but that person sees it before.
+ * the context with its id; nobody but that person sees it before. In a draft
+ * (#1340) the part has its place from the upload on.
  *
  * The bytes are in a temporary file from the upload to the end of the job. A
  * job whose process stopped has lost them: its file is unreadable, and is added
@@ -107,6 +101,8 @@ export class ContextFilesService {
   private readonly jobs: JobRunner;
   private readonly uploads = new InMemoryRateLimiter(CONTEXT_UPLOADS_PER_MINUTE, 60_000);
 
+  private readonly drafts: DraftContextService;
+
   /** Writes of one model wait for each other here, and not with a database connection each: many files are read together. */
   private readonly writes = new ProcessTurns(2);
 
@@ -117,8 +113,10 @@ export class ContextFilesService {
     private readonly sections: ContextSectionsService,
     private readonly settings: SystemSettingsService,
     @Optional() jobs?: JobRunner,
+    @Optional() drafts?: DraftContextService,
   ) {
     this.jobs = jobs ?? new JobRunner();
+    this.drafts = drafts ?? new DraftContextService(prisma, settings, sections);
     this.jobs.register({
       name: CONTEXT_FILE_JOB,
       noun: 'context file jobs',
@@ -136,16 +134,18 @@ export class ContextFilesService {
 
   private async mine({ userId, since, take }: MyJobsQuery): Promise<MyJobRow[]> {
     const rows = await this.prisma.semanticModelContextFileJob.findMany({
-      where: { userId, semanticModelId: { not: null }, OR: [{ status: 'running' }, { finishedAt: { gte: since } }] },
+      where: { userId, OR: [{ status: 'running' }, { finishedAt: { gte: since } }] },
       orderBy: { finishedAt: LIVE_FIRST },
       take,
-      select: { ...JOB_SELECT, semanticModel: { select: { id: true, name: true } } },
+      select: { ...JOB_SELECT, semanticModel: { select: { id: true, name: true } }, draft: { select: { id: true, name: true } } },
     });
-    return rows.flatMap(({ semanticModel, ...row }) =>
-      semanticModel
-        ? [{ id: row.id, subject: { kind: 'semantic_model' as const, ...semanticModel }, progress: toProgress(row), href: `/semantic-models/${semanticModel.id}/datasets` }]
-        : [],
-    );
+    return rows.flatMap(({ semanticModel, draft, ...row }): MyJobRow[] => {
+      const job = { id: row.id, progress: toProgress(row) };
+      if (semanticModel) return [{ ...job, subject: { kind: 'semantic_model' as const, ...semanticModel }, href: `/semantic-models/${semanticModel.id}/datasets` }];
+      // The model of a draft does not exist yet
+      if (draft) return [{ ...job, subject: { kind: 'semantic_model' as const, id: null, name: draft.name || null }, href: `/semantic-models/new?draft=${draft.id}` }];
+      return [];
+    });
   }
 
   // ─── Requests ─────────────────────────────────────────────────────────────
@@ -154,12 +154,13 @@ export class ContextFilesService {
    * Receives a file and reads it in the background; the files of one person are
    * read one after the other. What can be refused without the file is refused
    * first: 429, 404, 409 `SEMANTIC_MODEL_DELETING` and `CONTEXT_FILE_LIMIT`.
+   * `staged` is for a model only.
    */
   async upload(owner: ContextOwner, req: FastifyRequest, userId: string, { staged }: { staged: boolean }): Promise<ContextFileStarted> {
     this.assertRate(userId);
-    await this.assertOwner(owner);
+    await this.assertOwner(owner, userId);
     await this.assertRoom(this.prisma, owner, userId);
-    const { maxPdfMb, maxPages } = resolveSemanticModelSettings((await this.settings.getSettings())?.semanticModel).context.files;
+    const { maxPdfMb, maxPages } = await contextLimits(this.settings);
 
     const upload = await receiveDocument(req, { maxPdfBytes: maxPdfMb * 1024 * 1024 });
     try {
@@ -184,7 +185,7 @@ export class ContextFilesService {
       staged: part.stagedAt !== null,
       kind: part.kind === 'sql' ? 'sql' : 'file',
       ...view,
-      ...(lost ? { readStatus: 'unreadable' as const, readCode: 'READER_STOPPED' as const } : {}),
+      ...(lost ? LOST : {}),
       pages: view.pages ?? read?.total ?? null,
       // None of a PDF with too many pages was read
       pagesRead: view.readCode === 'TOO_MANY_PAGES' ? null : (view.pages ?? (read?.total ? read.done : null)),
@@ -199,18 +200,27 @@ export class ContextFilesService {
     return part && countWords(part.text);
   }
 
+  /** One transaction that begins with the lock of the owner; a write to a draft moves the time of its last change. */
+  private locked<T>(owner: ContextOwner, userId: string, work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+    if (owner.kind === 'draft') return this.drafts.locked(owner.id, userId, work);
+    return this.prisma.$transaction(async (tx) => {
+      await lockModelUnlessDeleting(tx, owner.id);
+      return work(tx);
+    });
+  }
+
   /** Takes a file out of the context, or an uploaded one back; one that is being read is read no further. */
   async remove(owner: ContextOwner, fileId: string, userId: string): Promise<void> {
     const part = await this.find(owner, fileId, userId);
-    if (part.stagedAt !== null) {
+    if (owner.kind === 'draft' || part.stagedAt !== null) {
       const jobs = part.fileJobs.map(({ id }) => id);
-      const { count } = await this.prisma.$transaction(async (tx) => {
-        await lockModelUnlessDeleting(tx, owner.id);
+      const { count } = await this.locked(owner, userId, async (tx) => {
         await tx.semanticModelContextFileJob.updateMany({ where: { id: { in: jobs }, status: 'running' }, data: { cancelRequestedAt: new Date() } });
-        return tx.semanticModelContextPart.deleteMany({ where: { id: fileId, stagedAt: { not: null } } });
+        return tx.semanticModelContextPart.deleteMany({ where: { id: fileId, ...ownerColumns(owner), ...(owner.kind === 'model' ? { stagedAt: { not: null } } : {}) } });
       });
       jobs.forEach((id) => this.jobs.cancel(CONTEXT_FILE_JOB, id));
-      if (count > 0) return this.logger.log(`Context file ${fileId} of model ${owner.id} taken back by user ${userId}`);
+      if (count > 0) return this.logger.log(`Context file ${fileId} of ${owner.kind} ${owner.id} taken back by user ${userId}`);
+      if (owner.kind === 'draft') throw contextFileNotFound();
       // It joined the context meanwhile
     }
     if (!(await this.context.removeFile(owner.id, fileId, userId))) throw contextFileNotFound();
@@ -243,18 +253,25 @@ export class ContextFilesService {
     };
     const claimToken = randomUUID();
     const state: ContextFileJobState = { status: 'running', steps: CONTEXT_FILE_STEPS.initial(), counts: { bytes } };
-    const { fileId, row } = await this.prisma.$transaction(async (tx) => {
-      await lockModelUnlessDeleting(tx, owner.id);
+    const { fileId, row } = await this.locked(owner, userId, async (tx) => {
       await this.assertRoom(tx, owner, userId);
       const part = await tx.semanticModelContextPart.create({
-        // Its place is given when it joins the context
-        data: { semanticModelId: owner.id, position: 0, kind: type.kind, title: name, text: '', ...toFileColumns(file), addedById: userId, stagedAt: new Date() },
+        data: {
+          ...ownerColumns(owner),
+          // In a model its place is given when it joins the context
+          ...(owner.kind === 'draft' ? { position: await this.drafts.nextPosition(tx, owner.id) } : { position: 0, stagedAt: new Date() }),
+          kind: type.kind,
+          title: name,
+          text: '',
+          ...toFileColumns(file),
+          addedById: userId,
+        },
         select: { id: true },
       });
       return {
         fileId: part.id,
         row: await tx.semanticModelContextFileJob.create({
-          data: { ...toRow(state), semanticModelId: owner.id, partId: part.id, staged, userId, claimToken },
+          data: { ...toRow(state), ...ownerColumns(owner), partId: part.id, staged, userId, claimToken },
           select: JOB_SELECT,
         }),
       };
@@ -295,8 +312,8 @@ export class ContextFilesService {
     try {
       await this.writes.run(owner.id, () => this.store(owner, fileId, read, userId, work.staged, (tx) => job.proveIn(tx)));
     } catch (error) {
-      // The file was removed, or goes with the model
-      if (!(error instanceof JobCancelledError) && !isSemanticModelDeleting(error)) throw error;
+      // The file was removed, or goes with the model or the draft
+      if (!(error instanceof JobCancelledError) && !isSemanticModelDeleting(error) && !isDraftNotFound(error)) throw error;
       return job.end('cancelled');
     }
     if (!errorCode) {
@@ -305,7 +322,7 @@ export class ContextFilesService {
     }
     await job.end(errorCode ? 'failed' : 'completed', { errorCode });
     this.logger.log(
-      `Context file ${fileId} of model ${owner.id} ${read.file.readStatus}${readCode ? ` (${readCode})` : ''}: ${upload.bytes} bytes, ` +
+      `Context file ${fileId} of ${owner.kind} ${owner.id} ${read.file.readStatus}${readCode ? ` (${readCode})` : ''}: ${upload.bytes} bytes, ` +
         `${pages ?? 'no'} pages (${pagesWithoutText ?? 0} without text), ${chars ?? 0} characters, by user ${userId}`,
     );
   }
@@ -346,14 +363,17 @@ export class ContextFilesService {
     staged: boolean,
     prove: (tx: Prisma.TransactionClient) => Promise<void>,
   ): Promise<void> {
-    if (!staged) {
+    // A draft that was saved meanwhile has split the empty text
+    const data = { text: read.text, ...toFileColumns(read.file), sectionsSplitterVersion: null };
+    if (owner.kind === 'model' && !staged) {
       if (!(await this.context.addReadFile(owner.id, fileId, read, userId, prove))) throw new JobCancelledError();
       return;
     }
-    const { count } = await this.prisma.$transaction(async (tx) => {
-      await lockModelUnlessDeleting(tx, owner.id);
+    const { count } = await this.locked(owner, userId, async (tx) => {
       await prove(tx);
-      return tx.semanticModelContextPart.updateMany({ where: { id: fileId, stagedAt: { not: null } }, data: { text: read.text, ...toFileColumns(read.file) } });
+      // A file of a draft that a person gave another text meanwhile keeps that one
+      const waiting = owner.kind === 'draft' ? { fileName: { not: null }, readStatus: null } : { stagedAt: { not: null } };
+      return tx.semanticModelContextPart.updateMany({ where: { id: fileId, ...ownerColumns(owner), ...waiting }, data });
     });
     if (count === 0) throw new JobCancelledError();
   }
@@ -374,7 +394,7 @@ export class ContextFilesService {
   private async endAbandoned(id: string): Promise<boolean> {
     const row = await this.prisma.semanticModelContextFileJob.findFirst({
       where: { id, ...abandoned() },
-      select: { userId: true, staged: true, semanticModelId: true, steps: true, part: { select: { id: true, ...CONTEXT_FILE_SELECT } } },
+      select: { userId: true, staged: true, semanticModelId: true, draftId: true, steps: true, part: { select: { id: true, ...CONTEXT_FILE_SELECT } } },
     });
     if (!row) return false;
     const steps = CONTEXT_FILE_STEPS.parse(row.steps);
@@ -386,12 +406,13 @@ export class ContextFilesService {
       if (count === 0) throw new JobClaimLostError();
     };
     const file = row.part && factsOf(row.part);
+    const owner: ContextOwner | null = row.draftId ? { kind: 'draft', id: row.draftId } : row.semanticModelId ? { kind: 'model', id: row.semanticModelId } : null;
     try {
-      if (!row.semanticModelId || !row.part || !file) await end(this.prisma, 'cancelled', resumeSteps(steps), null);
+      if (!owner || !row.part || !file) await end(this.prisma, 'cancelled', resumeSteps(steps), null);
       else if (file.readStatus === 'unreadable') await end(this.prisma, 'failed', steps, file.readCode && fileCodeOf(file.readCode));
       else if (file.readStatus) await end(this.prisma, 'completed', steps.map((step) => ({ ...step, state: 'done' })), null);
       else {
-        await this.store({ kind: 'model', id: row.semanticModelId }, row.part.id, unreadable(file, 'READER_STOPPED'), row.userId, row.staged, (tx) =>
+        await this.store(owner, row.part.id, unreadable(file, 'READER_STOPPED'), row.userId, row.staged, (tx) =>
           end(tx, 'failed', interruptSteps(steps, 'interrupted'), 'interrupted'),
         );
       }
@@ -399,8 +420,8 @@ export class ContextFilesService {
     } catch (error) {
       // The next round finds the row without its file
       if (error instanceof JobClaimLostError || error instanceof JobCancelledError) return false;
-      // The row goes with the model
-      if (isSemanticModelDeleting(error)) return false;
+      // The row goes with the model or the draft
+      if (isSemanticModelDeleting(error) || isDraftNotFound(error)) return false;
       throw error;
     }
   }
@@ -409,9 +430,10 @@ export class ContextFilesService {
 
   /** A file of the context, or one this person uploaded; 404 for any other. */
   private async find(owner: ContextOwner, fileId: string, userId: string) {
+    if (owner.kind === 'draft') await this.assertOwner(owner, userId);
     const part = await this.prisma.semanticModelContextPart.findFirst({
-      where: { id: fileId, semanticModelId: owner.id, fileName: { not: null }, OR: [{ stagedAt: null }, { addedById: userId }] },
-      select: { kind: true, stagedAt: true, ...CONTEXT_FILE_SELECT, fileJobs: { select: JOB_SELECT, orderBy: { startedAt: 'desc' }, take: 1 } },
+      where: { id: fileId, ...ownerColumns(owner), fileName: { not: null }, OR: [{ stagedAt: null }, { addedById: userId }] },
+      select: { kind: true, stagedAt: true, ...CONTEXT_FILE_SELECT, fileJobs: LAST_JOB },
     });
     if (!part) throw contextFileNotFound();
     return part;
@@ -426,7 +448,8 @@ export class ContextFilesService {
     );
   }
 
-  private async assertOwner(owner: ContextOwner): Promise<void> {
+  private async assertOwner(owner: ContextOwner, userId: string): Promise<void> {
+    if (owner.kind === 'draft') return this.drafts.assertOwn(owner.id, userId);
     const model = await this.prisma.semanticModel.findUnique({ where: { id: owner.id }, select: { status: true } });
     if (!model) throw new NotFoundException(`Semantic model with ID ${owner.id} not found`);
     assertModelNotDeleting(model);
@@ -436,7 +459,7 @@ export class ContextFilesService {
   private async assertRoom(client: Pick<Prisma.TransactionClient, 'semanticModelContextPart'>, owner: ContextOwner, userId: string): Promise<void> {
     const count = await client.semanticModelContextPart.count({
       where: {
-        semanticModelId: owner.id,
+        ...ownerColumns(owner),
         kind: { not: 'text' },
         OR: [{ stagedAt: null }, { addedById: userId }, { fileJobs: { some: { staged: false, status: 'running' } } }],
       },

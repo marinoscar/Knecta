@@ -6,7 +6,7 @@ Make context and evidence the core of how Knecta builds a semantic model, and ma
 
 | Point | State |
 |---|---|
-| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. SCE.3 ([section 3](#3-context-files), upload, read and storage, for stored models; drafts come with SCE.6). SCE.4 ([sections 3.3 to 3.5](#33-storage)): context split into sections and matched to tables; not used in a prompt until SCE.5. SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. SCE.10 ([section 6.1](#61-driver-methods)): the Databricks driver for discovery, search and queries, switched off and not verified on a workspace. SCE.11 ([section 8](#8-pipeline-repairs)): the five pipeline repairs and `semanticModel.profiling.randomSample`. SCE.12 ([sections 5.2 to 5.4](#52-one-parse-separate-extractors)): SQL statements read into claims. SCE.13 ([sections 5.1, 5.4 and 5.5](#55-the-run)): a run reads view definitions and SQL files, stores their claims in the step `collect_evidence`, and the evidence summary route; **the claims are only collected, nothing uses them until SCE.14**; the Snowflake view reading is not verified on an account. Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
+| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. SCE.3 ([section 3](#3-context-files), upload, read and storage). SCE.4 ([sections 3.3 to 3.5](#33-storage)): context split into sections and matched to tables; not used in a prompt until SCE.5. SCE.6 ([section 4](#4-wizard-and-draft)): the five-step wizard, the draft on the server and its context files. SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. SCE.10 ([section 6.1](#61-driver-methods)): the Databricks driver for discovery, search and queries, switched off and not verified on a workspace. SCE.11 ([section 8](#8-pipeline-repairs)): the five pipeline repairs and `semanticModel.profiling.randomSample`. SCE.12 ([sections 5.2 to 5.4](#52-one-parse-separate-extractors)): SQL statements read into claims. SCE.13 ([sections 5.1, 5.4 and 5.5](#55-the-run)): a run reads view definitions and SQL files, stores their claims in the step `collect_evidence`, and the evidence summary route; **the claims are only collected, nothing uses them until SCE.14**; the Snowflake view reading is not verified on an account. Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
 | Limits | Values marked **(proposed)** are not measured. The issue that builds them measures or confirms them |
 | Names | Proposed names are the design's. An implementing issue may adjust one, and must then update this spec in the same PR |
 | Screens | The 14 mocks in [`docs/ux/mocks/semantic-model-context-and-evidence/`](../ux/mocks/semantic-model-context-and-evidence/README.md) are approved and frozen (2026-12-29). Sample data only |
@@ -93,7 +93,7 @@ Several ideas below are patterns seen in open-source systems that build semantic
 
 ## 3. Context files
 
-Context is optional. The new-model wizard, and a change used for one request, still read a context file in the browser and send it as text (`W/components/semantic-models/context/contextFiles.ts`: `.md .txt .csv .yaml .yml .json`, 20 MB) until SCE.6. A stored model takes uploaded files, PDF included (3.2). The context is one joined string, placed first in every prompt of a run (`contextBlock` in `S/context/context-block.ts`).
+Context is optional. A change used for one request still reads a context file in the browser and sends it as text (`W/components/semantic-models/context/contextFiles.ts`: `.md .txt .csv .yaml .yml .json`, 20 MB). A stored model and a draft of the wizard take uploaded files, PDF included (3.2). The context is one joined string, placed first in every prompt of a run (`contextBlock` in `S/context/context-block.ts`).
 
 ![Step 2: notes and files, with one file that cannot be read](../ux/mocks/semantic-model-context-and-evidence/02-context.png)
 
@@ -125,8 +125,8 @@ flowchart LR
 
 As built in SCE.3 ([#1337](https://github.com/marinoscar/knecta/issues/1337)). Details: [`SEMANTIC-MODELS.md`](SEMANTIC-MODELS.md#context-files), routes and codes: [`docs/API.md`](../API.md#context-files).
 
-- `POST /api/semantic-models/:id/context/files?staged=true|false` answers 202 `{ fileId, jobId, progress }`; `GET` and `DELETE .../context/files/:fileId`. **Built for stored models only**; the draft routes (`/drafts/:draftId/context/files`) come with SCE.6.
-- `staged=true` keeps the file out of the context until a `PUT .../context` names it, so the editor's Cancel takes it back.
+- `POST /api/semantic-models/:id/context/files?staged=true|false` answers 202 `{ fileId, jobId, progress }`; `GET` and `DELETE .../context/files/:fileId`. The draft twins (`/drafts/:id/context/files`, SCE.6) take no `staged` (400): a draft is itself unsaved, so a file joins its context at once.
+- For a model, `staged=true` keeps the file out of the context until a `PUT .../context` names it, so the editor's Cancel takes it back.
 
 **Body size.** The upload has its own limit, `CONTEXT_FILE_BODY_LIMIT` (52 MB), and its own location in `infra/nginx/nginx.conf`; `large-body-routes.spec.ts` covers it. Other large routes keep 20 MB.
 
@@ -169,7 +169,7 @@ As built in SCE.3 ([#1337](https://github.com/marinoscar/knecta/issues/1337)). D
 | `UNSUPPORTED_TYPE` | A type that is not accepted |
 | `NOT_TEXT` | A text type whose content is not text |
 
-**The job.** `context_file`, through `JobRunner.start`, table `semantic_model_context_file_jobs`, steps `read_file` and `save_text`, registered with `mine` so that it shows in "Work in progress". Job rows hold ids, codes, counts and times; never a file name or text.
+**The job.** `context_file`, through `JobRunner.start`, table `semantic_model_context_file_jobs`, steps `read_file`, `save_text` and `split_sections` (SCE.4), registered with `mine` so that it shows in "Work in progress". Job rows hold ids, codes, counts and times; never a file name or text.
 
 A `.sql` file is both a context source (its comments are text) and an evidence source ([section 5](#5-evidence-from-sql)); in SCE.3 it is stored as a part of kind `sql`.
 
@@ -179,14 +179,14 @@ A context change of a model is a write of the model: it follows the change histo
 
 As built in SCE.3. `semantic_model_context_parts` gained `file_name`, `mime`, `bytes`, `pages`, `page_starts`, `pages_without_text`, `chars`, `sha256`, `read_status`, `read_code` and `staged_at`; `kind` gained `sql`. The position is unique among saved parts only, by a partial index written by hand in the migration. The job table is above. **The original file bytes are not kept**: the text is what is used.
 
-Not built yet: the draft owner of a part (`draft_id`, with `semantic_model_id` nullable and exactly one of the two set; SCE.6).
+**Owners (SCE.6).** A part has exactly one of three owners: a model (`semantic_model_id`), a draft (`draft_id`) or a run that makes a new model and has not saved it yet (`run_id`), by a check constraint written by hand; positions are unique among the saved parts of each owner, and all three cascade. A run started from a draft takes its parts in the transaction that creates the run; saving the model moves them to the model, with their ids, file facts and sections. A run started with the old body makes parts owned by the run too. `semantic_model_runs.context_parts` is no longer written and is read for older runs only. One reader serves them all: `RunContextService.partsOf` (`S/context/run-context.service.ts`). A file job belongs to a model or to a draft.
 
 `semantic_model_context_sections`, built in SCE.4 ([#1338](https://github.com/marinoscar/knecta/issues/1338)). A section belongs to its part only, and its owner is the part's: there is no model or draft column.
 
 | Column | Notes |
 |---|---|
 | `id` | |
-| `part_id` | Cascade with the part, and so with the model |
+| `part_id` | Cascade with the part, and so with its owner |
 | `position` | Order within the part, unique per part |
 | `heading` | Nullable |
 | `page_from`, `page_to` | PDF only |
@@ -198,9 +198,9 @@ Not built yet: the draft owner of a part (`draft_id`, with `semantic_model_id` n
 
 The part gained `sections_splitter_version`: the version of the split rules that made its sections, null until it is split.
 
-**When they are written.** The reading of a file has a third step, `split_sections`, after `save_text`. A save of the context, and a run that stores the parts of a new model, split in the same transaction. A split that fails after a read leaves the file usable (the step is skipped), and the next read splits it, as it does for a part stored before SCE.4 or split by older rules.
+**When they are written.** The reading of a file has a third step, `split_sections`, after `save_text`. A save of the context of a model or a draft splits in the same transaction, and so does the start of a run with a context of its own. Parts that move from a draft to a run and to the model keep their sections and are not split again. A split that fails after a read leaves the file usable (the step is skipped), and the next read splits it, as it does for a part stored before SCE.4 or split by older rules.
 
-**When they are matched.** Matches are stored for models only. A stored match older than the model's version is made again on the next read of the sections (`GET .../context`), so no writer of a model has to tell.
+**When they are matched.** Matches are stored for models only: in a draft and a run every section is `general`. A stored match older than the model's version is made again on the next read of the sections (`GET .../context`), so no writer of a model has to tell.
 
 `semantic_models.generation_context` (the joined text) stays for one more release, for readers that still use it.
 
@@ -345,7 +345,7 @@ It holds counts and ids only. The web resolves ids to headings and pages for a p
 
 ## 4. Wizard and draft
 
-The wizard keeps today's layout (title, stepper, main column, side cards, Back and Next). It grows from three steps to five: **Name, Context, Connections, Tables, Generate**. `STEPS` in `W/components/semantic-models/wizard/NewSemanticModelWizard.tsx` is used by index today; it moves to keys.
+The wizard keeps its layout (title, stepper, main column, side cards, Back and Next) and has five steps, by key: **Name, Context, Connections, Tables, Generate** (`W/components/semantic-models/wizard/`, built in SCE.6, [`SEMANTIC-MODELS.md`](SEMANTIC-MODELS.md#2-newsemanticmodelpage)).
 
 ![Step 1: name and description](../ux/mocks/semantic-model-context-and-evidence/01-name.png)
 
@@ -353,24 +353,34 @@ The wizard keeps today's layout (title, stepper, main column, side cards, Back a
 
 ![Step 5: summary before the run](../ux/mocks/semantic-model-context-and-evidence/05-generate.png)
 
-Step 5 shows an estimate of the tokens of the run; the daily cap applies.
+Step 5 shows estimates of the tokens the context adds and of the time; the daily cap applies. It names every file that will not be used.
+
+| Step | As built in SCE.6 |
+|---|---|
+| Name | Required name, optional description. A taken name is found with `GET /api/semantic-models?search=` and marked on the field; no new route |
+| Context | The context editor of the draft. Optional: "Skip for now" goes on; what was already added stays |
+| Connections | One card with a checkbox per connection, at most 20. Taking one out that has chosen tables asks first. The query history row comes with SCE.15 |
+| Tables | The three screens Sources, Databases and Tables, over the chosen connections only; SCE.9 replaces them |
+| Generate | The summary of mock 05, then the start of the run |
 
 ### 4.1 The draft
 
-Files are uploaded before a model exists, so the draft lives on the server. Today it lives in browser memory (`wizardDraft.ts`).
+Files are uploaded before a model exists, so the draft lives on the server (`S/model-drafts/`, SCE.6). The browser keeps none of it in storage.
 
-New table `semantic_model_drafts`: id, owner, name, description, step, connection ids with their query history choice, selection (JSONB, at most 2,000 tables), timestamps. A draft is deleted 7 days after its last change by an hourly task; its parts and sections go with it.
+Table `semantic_model_drafts`: id, owner, name, description, step, connection ids, selection (JSONB, at most 2,000 tables), timestamps. It holds no query history choice (SCE.15). Its context parts and file jobs go with it. A person has at most 10 drafts. A draft is deleted 7 days after its last change (a finished file read is a change) by an hourly task, which leaves one that has a file being read.
 
-| Route (new) | Notes |
+| Route | Notes |
 |---|---|
-| `POST /api/semantic-models/drafts` | `semantic_models:generate` |
-| `GET /api/semantic-models/drafts[/:id]` | Own drafts only; another person's is 404 |
-| `PATCH /api/semantic-models/drafts/:id` | |
-| `DELETE /api/semantic-models/drafts/:id` | |
+| `GET /api/semantic-models/drafts` | Own drafts, the last changed first: `{ items, max: 10 }`, counts in place of the selection |
+| `POST /api/semantic-models/drafts` | Every field optional. `fromRunId` copies name, description, selection and context of a failed or cancelled run ("Retry", "Start again"). 409 `DRAFT_LIMIT` names the oldest draft, which the web offers to delete |
+| `GET`, `PATCH`, `DELETE /api/semantic-models/drafts/:id` | Last write wins; `DELETE` is 204 |
+| `GET`, `PUT .../drafts/:id/context` | As the model's context, without a version or `If-Match` |
+| `POST`, `GET`, `DELETE .../drafts/:id/context/files[/:fileId]` | As the model's file routes, without `staged` |
 
-`POST /api/semantic-models/runs` accepts `draftId` and moves the draft's context to the run and the model.
+All need `semantic_models:generate`; another person's draft is 404 `DRAFT_NOT_FOUND`. A table of a connection that is not in `connectionIds` is 400 `CONNECTION_NOT_CHOSEN`. The selection is checked against the warehouse only when a run starts. Creating and deleting a draft is not audited.
 
-**Context** is optional: "Skip for now" leaves it empty. A file that cannot be read is named on step 2 and again on step 5, and does not block.
+`POST /api/semantic-models/runs` accepts `{ draftId }`, sent alone: name, description, selection and context come from the draft, and the draft is deleted in the transaction that creates the run; a refused run leaves it as it was. Without a name or a table it is 400 `DRAFT_INCOMPLETE`; while a file is read, 409 `CONTEXT_FILE_READING`; when the draft keeps changing during the checks, 409 `DRAFT_CHANGED`. A file that could not be read goes with the others and adds no text. The old body still works (benchmarks and sample data use it).
+**Both `GET .../context` routes** (model and draft) also answer `limits: { maxPdfMb, maxPages, maxFiles }` from the settings, so that the web can refuse a file before sending it.
 
 ## 5. Evidence from SQL
 
@@ -872,6 +882,7 @@ Block `semanticModel`, all editable at Administration > Semantic models. Each ke
 | Catalog | No copy in the database (rule 6) |
 | Warehouse | Every evidence read is read-only (rule 7) |
 | Who acts | Only a person (rule 11). No MCP tool or Data Agent code |
+| Drafts | A person's own: nobody else reads one, administrators included. Name, description and context are never logged; not audited |
 | Traces | Prompts hold context and claims, so LLM traces stay sensitive |
 | Query history switch | Needs `connections:write`, and is audited `connection.query_history_changed` (**new**), ids and days only |
 
@@ -880,7 +891,7 @@ Block `semanticModel`, all editable at Administration > Semantic models. Each ke
 | Action | Permission |
 |---|---|
 | Upload and edit the context of a model | `semantic_models:write` |
-| Create and edit a draft, upload to it | `semantic_models:generate`, own drafts only |
+| Create and edit a draft, upload to it | `semantic_models:generate`, own drafts only (`fromRunId` also needs `semantic_models:read`) |
 | Read context and provenance | `semantic_models:read` |
 | Catalog search, tree, resolve, usage | `connections:read` |
 | Read the evidence summary of a model (counts) | `semantic_models:read`; not audited |
@@ -896,19 +907,21 @@ Error codes marked (new) are proposed. Every route also answers 401 and 403 as u
 
 | Route | New or changed | Permission | Statuses and codes |
 |---|---|---|---|
-| `POST /api/semantic-models/drafts` | New | `semantic_models:generate` | 201; 400 |
-| `GET /api/semantic-models/drafts[/:id]` | New | `semantic_models:generate` | 200; 404 `DRAFT_NOT_FOUND` (new) |
-| `PATCH /api/semantic-models/drafts/:id` | New | `semantic_models:generate` | 200; 404; 422 `SELECTION_TOO_LARGE` |
-| `DELETE /api/semantic-models/drafts/:id` | New | `semantic_models:generate` | 204; 404 |
-| `POST /api/semantic-models/drafts/:draftId/context/files` | New | `semantic_models:generate` | 202; 404; 409 `CONTEXT_FILE_LIMIT` (new); 413 |
+| `POST /api/semantic-models/drafts` | Built (SCE.6) | `semantic_models:generate` | 201; 400 `CONNECTION_NOT_CHOSEN`; 403; 404 (run); 409 `DRAFT_LIMIT`, `RUN_NOT_RETRYABLE`; 422 `SELECTION_TOO_LARGE`; 503 `BULK_TIMEOUT` |
+| `GET /api/semantic-models/drafts[/:id]` | Built (SCE.6) | `semantic_models:generate` | 200; 404 `DRAFT_NOT_FOUND` |
+| `PATCH /api/semantic-models/drafts/:id` | Built (SCE.6) | `semantic_models:generate` | 200; 400 `CONNECTION_NOT_CHOSEN`; 404; 422 `SELECTION_TOO_LARGE` |
+| `DELETE /api/semantic-models/drafts/:id` | Built (SCE.6) | `semantic_models:generate` | 204; 404; 503 `BULK_TIMEOUT` |
+| `GET /api/semantic-models/drafts/:id/context` | Built (SCE.6) | `semantic_models:generate` | 200; 404 |
+| `PUT /api/semantic-models/drafts/:id/context` | Built (SCE.6) | `semantic_models:generate` | 200; 400; 404 (`DRAFT_NOT_FOUND`, `CONTEXT_FILE_NOT_FOUND`); 409 `CONTEXT_FILE_LIMIT`; 413; 503 `BULK_TIMEOUT` |
+| `POST /api/semantic-models/drafts/:id/context/files` | Built (SCE.6) | `semantic_models:generate` | 202; 400 (also `staged`); 404; 409 `CONTEXT_FILE_LIMIT`; 413; 422 `UNSUPPORTED_TYPE`; 429 |
 | `POST /api/semantic-models/:id/context/files` | Built (SCE.3) | `semantic_models:write` | 202; 400; 404; 409 `SEMANTIC_MODEL_DELETING`, `CONTEXT_FILE_LIMIT`; 413; 422 `UNSUPPORTED_TYPE`; 429 |
-| `GET .../context/files/:fileId` (draft and model) | New | As the upload, or `semantic_models:read` for a model | 200; 404 `CONTEXT_FILE_NOT_FOUND` (new) |
-| `DELETE .../context/files/:fileId` (draft and model) | New | As the upload | 204; 404; 409 `SEMANTIC_MODEL_DELETING` |
+| `GET .../context/files/:fileId` (draft and model) | Built | As the upload, or `semantic_models:read` for a model | 200; 404 `CONTEXT_FILE_NOT_FOUND` (new) |
+| `DELETE .../context/files/:fileId` (draft and model) | Built | As the upload | 204; 404; 409 `SEMANTIC_MODEL_DELETING` |
 | `POST /api/semantic-models/:id/context/impact` | New | `semantic_models:write` | 200; 404; 409 `SEMANTIC_MODEL_DELETING` |
 | `GET /api/semantic-models/:id/evidence/summary` | Built (SCE.13) | `semantic_models:read` | 200; 404 |
-| `GET /api/semantic-models/:id/context` | Changed: parts carry file data and read status (SCE.3) and `sections: { total, general, targeted }` (SCE.4) | `semantic_models:read` | 200; 404 |
+| `GET /api/semantic-models/:id/context` | Changed: parts carry file data and read status (SCE.3) and `sections: { total, general, targeted }` (SCE.4); `limits` (SCE.6) | `semantic_models:read` | 200; 404 |
 | `PUT /api/semantic-models/:id/context` | Changed (SCE.3): a part by `id` alone | `semantic_models:write` | 200; 404 (`CONTEXT_FILE_NOT_FOUND`); 409 `MODEL_VERSION_STALE`, `CONTEXT_FILE_READING`, `CONTEXT_FILE_LIMIT`, `SEMANTIC_MODEL_DELETING`; 428 |
-| `POST /api/semantic-models/runs` | Changed: `draftId` | `semantic_models:generate`, `connections:read` | 201; 404; 409 as today; 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`, `SELECTION_TOO_LARGE`, `SOURCE_NOT_DISCOVERABLE`; 429 `TOKEN_BUDGET_EXCEEDED` |
+| `POST /api/semantic-models/runs` | Changed (SCE.6): `draftId` | `semantic_models:generate`, `connections:read` | 201; 400 `DRAFT_INCOMPLETE`; 404 (also `DRAFT_NOT_FOUND`); 409 as today, `CONTEXT_FILE_READING`, `DRAFT_CHANGED`; 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`, `SELECTION_TOO_LARGE`, `SOURCE_NOT_DISCOVERABLE`; 429 `TOKEN_BUDGET_EXCEEDED` |
 | `POST /api/semantic-models/:id/runs` | Changed: scope `context_change` | `semantic_models:generate` | 201; 409 `RUN_IN_PROGRESS`, `MODEL_VERSION_STALE`; 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`; 429 |
 | `GET /api/semantic-models/runs/:runId` | Changed: two steps, `context` in the report | `semantic_models:read` | 200; 404 |
 | `GET /api/connections/:id/query-history` | New | `connections:read` (proposed) | 200; 404; 503 `CATALOG_UNAVAILABLE` |
@@ -927,9 +940,9 @@ Migrations only add.
 
 | Table | New or changed | Columns |
 |---|---|---|
-| `semantic_model_drafts` | New | id, owner, name, description, step, connections with query history choice, `selection` JSONB, timestamps |
-| `semantic_model_context_parts` | Changed | Built (SCE.3): `file_name`, `mime`, `bytes`, `pages`, `page_starts`, `sha256`, `read_status`, `read_code`, `pages_without_text`, `chars`, `staged_at`; `kind` gains `sql`. Built (SCE.4): `sections_splitter_version`. SCE.6: `draft_id`, `semantic_model_id` nullable |
-| `semantic_model_context_file_jobs` | Built (SCE.3) | The reading of a file: status, steps, counts, error code, claim token, heartbeat; ids, codes, counts and times only |
+| `semantic_model_drafts` | New, built (SCE.6) | id, owner, name, description, step, connection ids, `selection` JSONB, timestamps; the query history choice comes with SCE.15 |
+| `semantic_model_context_parts` | Changed | Built (SCE.3): `file_name`, `mime`, `bytes`, `pages`, `page_starts`, `sha256`, `read_status`, `read_code`, `pages_without_text`, `chars`, `staged_at`; `kind` gains `sql`. Built (SCE.4): `sections_splitter_version`. Built (SCE.6): `draft_id`, `run_id`, `semantic_model_id` nullable; exactly one of the three |
+| `semantic_model_context_file_jobs` | Built (SCE.3) | The reading of a file: status, steps, counts, error code, claim token, heartbeat; ids, codes, counts and times only. Built (SCE.6): `draft_id`, exactly one of model and draft |
 | `semantic_model_context_sections` | New, built (SCE.4) | See [3.3](#33-storage) |
 | `semantic_model_evidence_claims` | New, built (SCE.12) | See [5.4](#54-storage) |
 | `semantic_model_evidence_reads` | New, built (SCE.12) | See [5.4](#54-storage) |
@@ -992,7 +1005,9 @@ The new screens are added to `scripts/ux-screens/web.mjs` (headful, never headle
 | Seven rows in the run (mock 06) | The stored steps are eight with `collect_evidence` (seven with one connection) and `read_context` is still to come, so the view must group some; the stored keys stay | SCE.5 |
 | Counts of statements, people and databases on the Connections step (mock 03) | The capability answer has `window` only; counts must be computed (rule 8) | SCE.15 |
 | Databricks discovery is written and switched off | No workspace was available: [the checklist](DATABASE-CONNECTIONS.md#databricks-discovery-switched-off) has to be followed first | SCE.10 |
-| A draft's query history choice and the connection's switch | The switch is per connection and needs `connections:write`; a wizard user may lack it | SCE.6, SCE.15 |
+| A draft's query history choice and the connection's switch | The switch is per connection and needs `connections:write`; a wizard user may lack it | SCE.15 |
+
+**Settled by SCE.6:** a draft keeps no query history choice (SCE.15 adds it); draft uploads take no `staged`; there is no name check route.
 
 **Settled by SCE.3:** the library is `pdfjs-dist` 6.5.438; a 50 MB PDF has a limit of its own (52 MB, `CONTEXT_FILE_BODY_LIMIT` and one nginx location); Cancel after an upload is solved by `staged=true`, which adds nothing to the context until Save; original bytes are not kept.
 

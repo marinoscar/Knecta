@@ -58,8 +58,8 @@ export function sourcesOfSelection(selection: readonly TableReference[]): Source
   return [...byKey.values()];
 }
 
-/** 422 `SELECTION_TOO_LARGE` over a limit of one run. */
-export function assertSelectionSize(selection: readonly TableReference[]): void {
+/** 422 `SELECTION_TOO_LARGE` over a limit of one run. `chosen`: connections a draft has without a table yet. */
+export function assertSelectionSize(selection: readonly TableReference[], chosen: readonly string[] = []): void {
   const refuse = (limit: 'tables' | 'connections', max: number) => {
     throw new UnprocessableEntityException({
       code: 'SELECTION_TOO_LARGE',
@@ -68,7 +68,7 @@ export function assertSelectionSize(selection: readonly TableReference[]): void 
     });
   };
   if (selection.length > MAX_RUN_TABLES) refuse('tables', MAX_RUN_TABLES);
-  if (new Set(selection.map((t) => t.connectionId)).size > MAX_RUN_CONNECTIONS) refuse('connections', MAX_RUN_CONNECTIONS);
+  if (new Set([...chosen, ...selection.map((t) => t.connectionId)]).size > MAX_RUN_CONNECTIONS) refuse('connections', MAX_RUN_CONNECTIONS);
 }
 
 /** The columns of a run that hold its selection: `selection`, and the deprecated ones that legacy readers use. */

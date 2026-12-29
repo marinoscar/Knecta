@@ -2,28 +2,28 @@
  * The files of a generation context (#1337, mocks 02 and 09): the button that
  * adds them, on the heading line, and one row per file with its size, its state
  * and Remove; files can also be dropped on the section. With an `owner`
- * they are uploaded and read by the API; without one (the wizard until SCE.6,
- * and the text of one request) the browser reads them.
+ * they are uploaded and read by the API; without one (the text of one
+ * request) the browser reads them.
  */
 import { useState } from 'react';
 import { Alert, Box, Button, Chip, Typography } from '@mui/material';
 import { InsertDriveFileOutlined as FileIcon } from '@mui/icons-material';
 import { usePolling } from '../../../hooks/usePolling';
 import type { ContextFileOwner } from '../../../services/semanticModelContextFiles';
+import type { ContextLimits } from '../../../services/semanticModelSuggestions';
 import { CATCHES_UP, ConnectionNotice, StatusChip, useBreakpoint } from '../../../ui';
 import { FileDropArea } from '../../common/FileDropArea';
 import type { AddedPart, ContextDraft } from './contextDraft';
 import { CONTEXT_FILE_EXTENSIONS, readContextFile } from './contextFiles';
-import { BROWSER_HINT, UPLOAD_EXTENSIONS, UPLOAD_HINT, fileSize, fileState, partName, uploadRefusal } from './contextFileText';
-import { followReading, isBeingRead, removePart, retryUpload, uploadFiles } from './contextUploads';
+import { BROWSER_HINT, UPLOAD_EXTENSIONS, fileSize, fileState, partName, uploadHint, uploadRefusal } from './contextFileText';
+import { FOLLOW_MS, followReading, isBeingRead, removePart, retryUpload, uploadFiles } from './contextUploads';
 import { RemovePartButton } from './RemovePartButton';
-
-/** A text file is read in a moment, so this is quicker than most polls. */
-const FOLLOW_MS = 1500;
 
 export interface ContextFilesProps {
   draft: ContextDraft;
   owner?: ContextFileOwner;
+  /** What the owner takes, when it said so. */
+  limits?: ContextLimits;
   /** The context is a saved one: a file added since then says "New" once it is read (mock 09). */
   marksNew?: boolean;
   files: readonly AddedPart[];
@@ -35,7 +35,7 @@ interface Note {
   text: string;
 }
 
-export function ContextFiles({ draft, owner, marksNew, files, disabled }: ContextFilesProps) {
+export function ContextFiles({ draft, owner, limits, marksNew, files, disabled }: ContextFilesProps) {
   const { isPhone } = useBreakpoint();
   const [notes, setNotes] = useState<Note[]>([]);
   const [busy, setBusy] = useState(false);
@@ -45,7 +45,7 @@ export function ContextFiles({ draft, owner, marksNew, files, disabled }: Contex
     const names = new Set(files.map(partName));
     const said: Note[] = [];
     const accepted = picked.filter((file) => {
-      const refused = uploadRefusal(file);
+      const refused = uploadRefusal(file, limits);
       if (refused) said.push({ severity: 'error', text: refused });
       else if (names.has(file.name)) said.push({ severity: 'info', text: `A file named ${file.name} was already added. Remove the one you do not need.` });
       names.add(file.name);
@@ -78,7 +78,7 @@ export function ContextFiles({ draft, owner, marksNew, files, disabled }: Contex
       layout="list"
       tapOnly={isPhone}
       title="Your files"
-      hint={`${isPhone ? '' : 'You can drop files here. '}${owner ? UPLOAD_HINT : BROWSER_HINT}`}
+      hint={`${isPhone ? '' : 'You can drop files here. '}${owner ? uploadHint(limits) : BROWSER_HINT}`}
       accept={(owner ? UPLOAD_EXTENSIONS : CONTEXT_FILE_EXTENSIONS).join(',')}
       inputLabel={owner ? 'Files to add' : 'Text files to add'}
       buttonLabel={busy ? 'Reading...' : 'Add files'}

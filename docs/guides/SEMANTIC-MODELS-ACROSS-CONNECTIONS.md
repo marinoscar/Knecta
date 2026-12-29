@@ -20,31 +20,15 @@ If no question will ever need two of the connections together, separate models a
 - The database is optional on a connection. It is a default, not a limit: every database the login can read is offered, and the saved one is marked **default**. To limit what Knecta reads, limit the login in the warehouse.
 - A model always reads at least one table. A model with no connection is not supported.
 
-## 1. Choose tables
+## 1. Name, context and connections
 
-Open **New semantic model**. The first step, **Choose tables**, has three screens, the same on phone, tablet and desktop:
+Open **New semantic model**. It has five steps: **Name**, **Context**, **Connections**, **Tables** and **Generate**. Knecta saves what you enter as a draft, so you can leave and go on later, also on another device. A draft is deleted 7 days after its last change.
 
-1. **Sources.** One card per connection. Pick one.
-2. **Databases.** The databases of that connection. This screen is skipped when there is only one.
-3. **Tables.** The schemas of the database as groups that open and close. Tick tables.
+**Name.** **Model name** is required (at most 255 characters) and must not already be used. **Short description** is optional (at most 1,000 characters); without one the agent writes it.
 
-<img src="../ux/screenshots/web-semantic-model-wizard-tables-desktop-dark.png" alt="Choose tables: the tables of one database grouped by schema, the selected tables on the right and the bar with Next" width="100%">
+**Context.** What you tell the agent about your business. It is optional (**Skip for now**), but it matters more with several connections, because it is often the only place that says how they relate. **Insert outline** adds the headings Business, How the connections relate, Rules and Ignore. For example:
 
-- **Select all** takes every table of a schema, or every match of a search, on every page.
-- To add tables from another source, go back to the sources (**Add from another source**). The selection is kept when you change source or database.
-- **Or find a table by name in every source**, under the cards, searches up to 20 sources at once. It reads each connection's default database (every database when none is saved).
-- The bar at the bottom shows the number of tables and sources and **Next**. Tap the number to review the selection, remove tables, and see **Columns to profile** and **Estimated time**. On a desktop the selection is a panel on the right.
-- A connection that is not there yet: the last card, **New connection**, opens the New connection page. **Save and choose tables** brings you back with your selection kept.
-
-A run takes at most 2,000 tables and 20 connections. Then press **Next: name and context** (**Next** on a phone).
-
-## 2. Name and context
-
-**Model name** is required (at most 255 characters) and must not already be used. **Short description** is optional (at most 1,000 characters); without one the agent writes it.
-
-<img src="../ux/screenshots/web-semantic-model-wizard-context-desktop-dark.png" alt="Name and context: the model name, the generation context editor with its size meter and a panel about what to write" width="100%">
-
-The **Generation context** is what you tell the agent about your business. It matters more with several connections, because it is often the only place that says how they relate. **Insert outline** adds the headings Business, How the connections relate, Rules and Ignore. For example:
+<img src="../ux/screenshots/web-semantic-model-wizard-context-desktop-dark.png" alt="The Context step: the generation context editor with its size meter and a panel about what to write" width="100%">
 
 ```markdown
 ## How the connections relate
@@ -54,16 +38,35 @@ orders.customer_no in the sales database is crm.customers.customer_number.
 
 Name both sides, as table and column. A statement that names only one side cannot become a relationship candidate. You can also say that two columns are different things.
 
-- The context has no length limit of its own. **Add files** in the wizard reads `.md`, `.txt`, `.csv`, `.yaml`, `.yml` or `.json` (UTF-8) in your browser; on a saved model it also takes PDF and SQL files (see [the review guide](SEMANTIC-MODEL-REVIEW.md)).
-- One request can carry at most 20 MB. A larger one is refused with `PAYLOAD_TOO_LARGE`.
-- The size meter shows **About N tokens** (characters divided by four). For Anthropic API and OpenAI API models it also shows the share of what the model can read at once. When the context does not fit, **Next: generate** is disabled, and the API answers `CONTEXT_EXCEEDS_MODEL_WINDOW`. For other providers the limit is not known and nothing is blocked.
+- The context has no length limit of its own. **Add files** takes PDF, Markdown, text, CSV, YAML, JSON and SQL files (see [the review guide](SEMANTIC-MODEL-REVIEW.md)).
+- One request can carry at most 20 MB of text. A larger one is refused with `PAYLOAD_TOO_LARGE`.
+- The size meter shows **About N tokens** (characters divided by four). For Anthropic API and OpenAI API models it also shows the share of what the model can read at once. When the context does not fit, you cannot go on, and the API answers `CONTEXT_EXCEEDS_MODEL_WINDOW`. For other providers the limit is not known and nothing is blocked.
 - A large context costs money on every AI call of the run; the page says about how many calls there will be.
 
 The context is kept with the model. Change it later with the model's **Context** button.
 
+**Connections.** Tick the connections that hold the tables (at most 20). A connection that is not there yet: **New connection** opens the New connection page, and **Save and go back** returns to your draft with it ticked.
+
+## 2. Tables
+
+The step has three screens, the same on phone, tablet and desktop:
+
+1. **Sources.** One card per chosen connection. Pick one.
+2. **Databases.** The databases of that connection. This screen is skipped when there is only one.
+3. **Tables.** The schemas of the database as groups that open and close. Tick tables.
+
+<img src="../ux/screenshots/web-semantic-model-wizard-tables-desktop-dark.png" alt="The Tables step: the tables of one database grouped by schema, the selected tables on the right and the bar with Next" width="100%">
+
+- **Select all** takes every table of a schema, or every match of a search, on every page.
+- To add tables from another source, go back to the sources (**Add from another source**). The selection is kept when you change source or database.
+- **Or find a table by name in every source**, under the cards, searches the chosen sources at once. It reads each connection's default database (every database when none is saved).
+- The bar at the bottom shows the number of tables and sources and **Next**. Tap the number to review the selection, remove tables, and see **Columns to profile** and **Estimated time**. On a desktop the selection is a panel on the right.
+
+A run takes at most 2,000 tables and 20 connections.
+
 ## 3. Generate
 
-Press **Start Agent**. The run shows relationships **inside each connection** and **across connections** separately, and **Relationships found so far**. The run works on the server: you can leave the page and come back, and **Stop the run** ends it.
+The step sums up what the agent will work with and names any file that will not be used. Press **Generate**. The run shows relationships **inside each connection** and **across connections** separately, and **Relationships found so far**. The run works on the server: you can leave the page and come back, and **Stop the run** ends it.
 
 <img src="../ux/screenshots/web-semantic-model-run-connections-desktop-dark.png" alt="A running generation with progress per step and the relationships found so far, across connections and within one" width="100%">
 

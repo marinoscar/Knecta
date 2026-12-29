@@ -62,11 +62,11 @@ describe('routes that take a large body', () => {
   const writes = all.filter((r) => WRITES.includes(r.method));
   const name = (r: Route) => `${RequestMethod[r.method]} ${r.path}`;
 
-  it('are the same ten in nginx and in the API', () => {
+  it('are the same eleven in nginx and in the API', () => {
     const listed = new RegExp(location![1]);
     const marked = writes.filter((r) => r.large === true);
     expect(marked.map(name).sort()).toEqual(writes.filter((r) => listed.test(r.path)).map(name).sort());
-    expect(marked).toHaveLength(10);
+    expect(marked).toHaveLength(11);
     expect(all.filter((r) => r.large && !WRITES.includes(r.method))).toEqual([]);
   });
 
@@ -76,10 +76,13 @@ describe('routes that take a large body', () => {
     const listed = new RegExp(own[0][1]);
     const sized = writes.filter((r) => typeof r.large === 'number');
 
-    expect(sized.map(name)).toEqual(['POST /api/semantic-models/some-id/context/files']);
-    expect(writes.filter((r) => listed.test(r.path)).map(name)).toEqual(sized.map(name));
-    expect(sized[0].large).toBe(Number(own[0][2]) * 1024 * 1024);
-    // Not also in the 20 MB location, of which nginx would take only one
-    expect(new RegExp(location![1]).test(sized[0].path)).toBe(false);
+    // Of a model and of a draft (#1340)
+    expect(sized.map(name).sort()).toEqual(['POST /api/semantic-models/drafts/some-id/context/files', 'POST /api/semantic-models/some-id/context/files']);
+    expect(writes.filter((r) => listed.test(r.path)).map(name).sort()).toEqual(sized.map(name).sort());
+    for (const route of sized) {
+      expect(route.large).toBe(Number(own[0][2]) * 1024 * 1024);
+      // Not also in the 20 MB location, of which nginx would take only one
+      expect(new RegExp(location![1]).test(route.path)).toBe(false);
+    }
   });
 });
