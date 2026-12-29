@@ -10,7 +10,7 @@ const QUESTIONS = [
   { id: 'q2', category: 'simple' },
 ];
 
-function makeService(opts: { benchmarks?: any[]; trialsByBenchmark?: Record<string, any[]>; research?: Record<string, unknown> } = {}) {
+function makeService(opts: { facts?: unknown[]; prices?: unknown[]; benchmarks?: any[]; trialsByBenchmark?: Record<string, any[]>; research?: Record<string, unknown> } = {}) {
   const prisma = {
     benchmark: { findMany: jest.fn().mockResolvedValue(opts.benchmarks ?? []) },
     benchmarkTrial: {
@@ -22,10 +22,10 @@ function makeService(opts: { benchmarks?: any[]; trialsByBenchmark?: Record<stri
     getSettings: jest.fn().mockResolvedValue({
       dataAgent: { research: { maxLlmCalls: 50, maxDurationSeconds: 400, budgetUsd: 3, ...(opts.research ?? {}) } },
       agentConfigs: {},
-      benchmarks: { defaultTrials: 1, defaultBudgetUsd: 20, prices: [] },
+      benchmarks: { defaultTrials: 1, defaultBudgetUsd: 20, prices: opts.prices ?? [] },
     }),
   };
-  const llm = { getEnabledProviders: jest.fn().mockResolvedValue([{ type: 'openai', name: 'OpenAI', model: 'gpt-4o-mini' }]) };
+  const llm = { modelFacts: jest.fn().mockResolvedValue(opts.facts ?? []), getEnabledProviders: jest.fn().mockResolvedValue([{ type: 'openai', name: 'OpenAI', model: 'gpt-4o-mini' }]) };
   const generated = { estimate: jest.fn() };
   return new BenchmarksApiService(prisma as any, registry as any, {} as any, settings as any, llm as any, generated as any);
 }
@@ -38,6 +38,18 @@ describe('BenchmarksApiService.estimate: Deep research basis (DRD.2)', () => {
     const e = await makeService().estimate({ suite: 'knecta-fixture', arms: [{ provider: 'openai', mode: 'ontology' }] } as any);
     expect(e.basis.source).toBe('pack_defaults');
     expect(e.basis).not.toHaveProperty('research');
+  });
+
+  it('prices an arm as stated for the model, unless benchmarks.prices has it (#1390)', async () => {
+    const dto = { suite: 'knecta-fixture', arms: [{ provider: 'openai', mode: 'ontology', model: 'own' }, { provider: 'openai', mode: 'ontology', model: 'gpt-4o-mini' }] } as any;
+    const facts = [{ provider: 'openai', model: 'own', contextWindow: null, prices: { inputPerMTok: 1000, outputPerMTok: 1000 } }];
+    const known = async (opts: object) => (await makeService(opts).estimate(dto)).perArm.map((arm) => arm.spendUsd);
+    const none = await known({});
+    const stated = await known({ facts });
+    const settings = await known({ facts, prices: [{ provider: 'openai', model: 'own', inputPerMTok: 2000, outputPerMTok: 2000 }] });
+    expect(stated[1]).toEqual(none[1]);
+    expect(stated[0]).not.toEqual(none[0]);
+    expect(settings[0].low).toBeCloseTo(stated[0].low * 2, 6);
   });
 
   it('no research history: priced from the research caps, and basis.research says so', async () => {

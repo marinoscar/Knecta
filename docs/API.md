@@ -2300,6 +2300,8 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 **Requires:** `llm_providers:read` permission - List the **enabled** providers, oldest first. Not paginated; no credentials. A caller with `llm_providers:write` also gets `lastTestedAt`, `lastTestResult`, `lastTestMessage` and `lastTestChecks` of each provider.
 
+`?scope=all` (`llm_providers:write`) lists every provider, disabled ones too, as [`GET /llm/providers/:id`](#get-llmprovidersid) returns it, each with its `models` ([shape](#llm-models)). Another value of `scope` is 400.
+
 **Response:**
 ```json
 {
@@ -2322,7 +2324,7 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 #### POST /llm/providers
 
-**Requires:** `llm_providers:write` permission (Admin) - Create a new LLM provider configuration. Several providers may have the same `type`; their names are unique (upper and lower case are the same). The provider also gets one stored model (`docs/specs/LLM-PROVIDERS.md`), which no route returns or uses yet.
+**Requires:** `llm_providers:write` permission (Admin) - Create a new LLM provider configuration. Several providers may have the same `type`; their names are unique (upper and lower case are the same). The provider also gets one [model](#llm-models): the optional `firstModel` `{ model, name, description? }`, else the one its config names, else none. It is on, and the default, only when there was no default yet; otherwise test it and switch it on.
 
 **Request Body (OpenAI):**
 ```json
@@ -2446,6 +2448,7 @@ The LLM providers API allows administrators to configure and manage AI model pro
 - 400 Bad Request - Invalid config for the selected provider type (`details.fields`, such as `config.apiKey`)
 - 403 Forbidden - Insufficient permissions
 - 409 Conflict `PROVIDER_NAME_TAKEN` - Another provider has this name
+- 409 Conflict `MODEL_NOT_TESTED` - `isDefault: true` while another model is the default: create it without, test a model, then use [`PUT /llm/default-model`](#llm-models)
 
 ---
 
@@ -2515,12 +2518,14 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 **Secrets in `config`**, for every type: `config` replaces the stored one, but a secret sent as `********` or left out stays as it is. When the address (`baseUrl`, `endpoint`, `account`, `host`) changes, enter the secrets again, else the answer is 400. For `openai_compatible`, `apiKey: null` removes the key and `headers: {}` the headers.
 
-**Response:** `200 OK` — Returns the updated provider object (credentials masked). After a create, update or delete the server settles the default, so `isDefault` can differ from what was sent (`docs/specs/LLM-PROVIDERS.md`, "Default provider and default model").
+**Response:** `200 OK` — Returns the updated provider object (credentials masked). After a write the server settles the default, so `isDefault` can differ from what was sent (`docs/specs/LLM-PROVIDERS.md`, "Default provider and default model"). A new `config` makes the models of the provider `needsTest: true`; they go on working. `enabled` does not switch them.
 
 **Error Cases:**
 - 400 Bad Request - Invalid update payload, a masked secret with no stored value, or another address without the secrets
 - 404 Not Found - Provider not found
 - 409 Conflict `PROVIDER_NAME_TAKEN` - Another provider has this name
+- 409 Conflict `MODEL_IS_DEFAULT` - `enabled: false` or `isDefault: false` on the provider of the default model
+- 409 Conflict `MODEL_NOT_TESTED` - `isDefault: true` without a model that is on and tested
 - 403 Forbidden - Insufficient permissions
 
 ---
@@ -2538,9 +2543,10 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 **Error Cases:**
 - 404 Not Found - Provider not found
+- 409 Conflict `MODEL_IS_DEFAULT` - The provider holds the default model: choose another default first
 - 403 Forbidden - Insufficient permissions
 
-**Note:** The provider's stored models are deleted with it. When it was the default, another enabled provider is chosen, or the environment variables answer. A request that names a provider by its type reaches the default provider of that type, else the oldest enabled one, else the environment; one that names a switched-off or deleted provider by its id fails with `PROVIDER_NOT_AVAILABLE` (409).
+**Note:** The provider's models are deleted with it. A request that names a provider by its type reaches the default provider of that type, else the oldest enabled one, else the environment; one that names a switched-off or deleted provider by its id fails with `PROVIDER_NOT_AVAILABLE` (409).
 
 ---
 
@@ -2632,6 +2638,69 @@ For `openai_compatible`, `structuredOutputProposal` (`json_schema`, `tool` or `j
 - 400 Bad Request - Invalid config, a masked secret with no stored value, another address without the secrets, or another type than the stored provider's
 - 403 Forbidden - Insufficient permissions
 - 404 Not Found - No provider with this `providerId`
+
+---
+
+#### LLM models
+
+The registered models of the providers and the one default (#1390). Rules: [`docs/specs/LLM-PROVIDERS.md`](specs/LLM-PROVIDERS.md), "Default provider and default model" and "Tested models". Data Agent answers run on them ([DATA_AGENT.md](specs/DATA_AGENT.md)).
+
+| Method | Path | Permission | Answer |
+|---|---|---|---|
+| GET | `/llm/providers/:id/models` | `llm_providers:write` | 200 `{ models: [model] }`, in order |
+| POST | `/llm/providers/:id/models` | `llm_providers:write` | 201, the model. Body `{ model, name, description?, steps?, contextWindow?, prices?, testToken?, test? }` |
+| PATCH | `/llm/providers/:id/models/:modelId` | `llm_providers:write` | 200, the model. Body: any of `name`, `description`, `steps`, `position`, `enabled`, `contextWindow`, `prices`, `testToken`, `test`; `null` clears `description`, `steps`, `contextWindow` and `prices` |
+| DELETE | `/llm/providers/:id/models/:modelId` | `llm_providers:delete` | 204 |
+| POST | `/llm/providers/:id/models/:modelId/test` | `llm_providers:write` | 201 as [the provider test](#post-llmprovidersidtest), whatever the outcome; stored on the model |
+| POST | `/llm/providers/:id/models/test` | `llm_providers:write` | The same for `{ model, steps? }` that is not saved; stores nothing; `testToken` when all three checks passed, else for `openai_compatible` possibly `structuredOutputProposal` |
+| PUT | `/llm/default-model` | `llm_providers:write` | 200, the model. Body `{ modelId }`. Its provider becomes the default provider |
+| GET | `/llm/models` | Any signed-in user | 200 `{ models: [{ id, name, description, provider: { id, name }, isDefault }] }`: the models that are on. Only the default one without `llm_providers:write` |
+
+**A model:**
+```json
+{
+  "data": {
+    "id": "uuid",
+    "providerId": "uuid",
+    "model": "model-large",
+    "name": "Large",
+    "description": "For hard questions",
+    "enabled": false,
+    "isDefault": false,
+    "steps": { "router": { "model": "model-small", "reasoningLevel": "low", "temperature": 0 } },
+    "position": 1,
+    "contextWindow": 200000,
+    "prices": { "inputPerMTok": 1.5, "cachedInputPerMTok": 0.15, "outputPerMTok": 6 },
+    "lastTestedAt": null,
+    "lastTestResult": null,
+    "lastTestMessage": null,
+    "lastTestChecks": null,
+    "needsTest": true,
+    "createdAt": "2026-12-29T10:00:00.000Z",
+    "updatedAt": "2026-12-29T10:00:00.000Z"
+  }
+}
+```
+
+- `model` (at most 200 characters) is the exact name at the provider: the deployment for Azure OpenAI, the endpoint for Databricks. It cannot be changed. `name` has at most 100 characters, `description` 200. An unknown field in a body is 400.
+- `steps` has settings per step of the Data Agent (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`, `chart`, `research_scope`, `research_reflect`, `research_investigate`): `model`, `reasoningLevel`, `temperature`, and for Azure OpenAI `lookupModel`. Sent, they replace all stored ones.
+- `needsTest` is false only while the last test passed all three checks on the model, steps and provider configuration as they are now. `lastTestResult` is the connection alone.
+- **The test** runs with the given model and steps, not with the model of the provider: the structured reply with the `router` step, the tool call with `research_scope`.
+- **`testToken`** proves a passed test for 15 minutes when the same provider configuration, model and steps are saved. One that does not fit counts as no test. **`test: true`** runs the test in the request, unless a token fits.
+- **A new model is off**, unless it passed its test and no model is the default yet: then it is on and the default. With `test: true` a model that fails is stored too, off, with the result.
+
+**Error Cases:**
+- 400 Bad Request - Invalid body; `lookupModel` on another type than Azure OpenAI; a test while the configuration of the provider cannot be read
+- 404 Not Found - Unknown provider or model
+- 409 Conflict `MODEL_EXISTS` - The provider has a model with this name at the provider
+- 409 Conflict `MODEL_NOT_TESTED` - Switching on, or making the default, a model with `needsTest: true` (`details.checks` when the test ran in this request; nothing is changed). For the default also when the model or its provider is off
+- 409 Conflict `MODEL_IS_DEFAULT` - Switching off or deleting the default model
+- 409 Conflict `MODEL_USED_BY_STEPS` - Deleting a model that a step of another model uses (`details.models: [{ id, name }]`)
+- 422 Unprocessable Entity `STEP_MODEL_UNKNOWN` - A step names a model that is not registered on this provider (`details.steps: [{ step, model }]`), also in a test, which then calls nothing. A name the model has stored already may stay
+- 429 Too Many Requests `RATE_LIMITED` - Over 10 model tests per person per minute, all four routes that run one together (`details.retryAfterSeconds`); `TOKEN_BUDGET_EXCEEDED` at the daily cap
+- 504 Gateway Timeout `REQUEST_TIMED_OUT` - Longer than 50 seconds
+
+Audited `llm_model.created`, `updated`, `enabled`, `disabled`, `deleted`, `default_changed` and `tested`: ids, field names and outcomes only.
 
 ---
 
@@ -5678,7 +5747,7 @@ Run the agent for a pending assistant message and stream its progress as Server-
 | 409 `ANSWER_IN_PROGRESS` | Another request claimed the message, it has ended, or it is not a message of this chat | unchanged. Read the chat (`GET /data-agent/chats/:id`) to follow it |
 | 429 `TOKEN_BUDGET_EXCEEDED` | You reached your daily token cap (`details`, `Retry-After`; [AI usage](#ai-usage)). Checked once: an answer that started always finishes | ends `failed` with `metadata.error` `budget_exceeded` |
 
-**An answer that cannot start (#817).** When the request ends after the claim without an answer, the message is stored `failed`, with a sentence as its content and a code in `metadata.error`: `no_user_message` (the chat holds no question) or `setup_failed` (anything else that stopped the run before it could store its own end, such as an ontology that is not ready), or `budget_exceeded` (the daily token cap). The open stream sends `message_error`.
+**An answer that cannot start (#817).** When the request ends after the claim without an answer, the message is stored `failed`, with a sentence as its content and a code in `metadata.error`: `no_user_message` (the chat holds no question) or `setup_failed` (anything else that stopped the run before it could store its own end, such as an ontology that is not ready), `budget_exceeded` (the daily token cap), or `provider_not_available` (the chat names a provider that is off or has no model that is on). The open stream sends `message_error`.
 
 **Answer events (DA2.10):**
 
@@ -6186,9 +6255,9 @@ Trials, spend range and time of a benchmark not yet started (`benchmarks:read`; 
 
 - `trials` = questions (follow-up parents included) × arms × `trialsPerQuestion` (default `benchmarks.defaultTrials`).
 - **Basis**: the median (low end) and 90th percentile (high end) per trial of prompt tokens, completion tokens, model calls and duration of the last `completed` benchmark on the suite (a schema-only arm uses that benchmark's schema-only trials when it had some). With none, the pack defaults (the fixture's reference run). `basis.source` is `last_benchmark` or `pack_defaults`, with `description` in words.
-- **Spend**: per arm, the tokens priced with the price table and `benchmarks.prices` for the arm's provider and model (the arm's model, else `agentConfigs.dataAgent.<provider>.model`, else the provider's model), split evenly over the model calls.
+- **Spend**: per arm, the tokens priced with `benchmarks.prices`, else the prices stated on the provider's registered model of that name, else the price table, for the arm's provider and model (the arm's model, else `agentConfigs.dataAgent.<provider>.model`, else the provider's model), split evenly over the model calls.
 - **Time**: trials × median (low) and × p90 (high) duration.
-- **Generation** (BM.19): `null` unless an arm has `semantics: "generated"`. Then the generated-semantics estimate of the suite (`GET /benchmarks/suites/:key/generated`): `cached: true` and `usd: 0` when a current variant exists; else the cost of the last generation priced with `benchmarks.prices` (`basis: "last_generation"`), or `usd: null`, `known: false` when the suite was never generated (`basis: "none"`), which is also the case after the variant was removed, since its run is deleted with it, unless another run on the suite's connection recorded its tokens. `arms` lists the refs that use it. It is **not** part of `spendUsd` nor of `mayExceedBudget`: the variant is generated before the start with `POST /benchmarks/suites/:key/generated`.
+- **Generation** (BM.19): `null` unless an arm has `semantics: "generated"`. Then the generated-semantics estimate of the suite (`GET /benchmarks/suites/:key/generated`): `cached: true` and `usd: 0` when a current variant exists; else the cost of the last generation priced the same way (`basis: "last_generation"`), or `usd: null`, `known: false` when the suite was never generated (`basis: "none"`), which is also the case after the variant was removed, since its run is deleted with it, unless another run on the suite's connection recorded its tokens. `arms` lists the refs that use it. It is **not** part of `spendUsd` nor of `mayExceedBudget`: the variant is generated before the start with `POST /benchmarks/suites/:key/generated`.
 
 **Response (200):**
 ```json
@@ -6601,7 +6670,7 @@ Tokens people used and their daily caps. Tokens only, never an amount of money. 
 - `POST /semantic-models/:id/elements/:elementId/suggestions`, `POST /semantic-models/:id/elements/draft`, `POST /semantic-models/:id/dataset-queries/draft`, `POST /semantic-models/:id/domains/suggest`
 - `POST /ontologies`, `POST /ontologies/:id/rebuild`, `POST /ontologies/:id/build/retry`, `PUT /ontologies/:id/semantic-model`, `POST /ontologies/:id/business/domains/suggest`
 - `POST /sample-data/install`, when it has something to embed
-- `POST /llm/providers/:id/test`, and `POST /llm/providers/test` when it calls a model
+- `POST /llm/providers/:id/test`, `POST /llm/providers/test` when it calls a model, `POST /llm/providers/:id/models/:modelId/test`, `POST /llm/providers/:id/models/test`, and `POST` or `PATCH` of a model with `test: true`
 - `POST /data-agent/chats/:chatId/messages/:messageId/stream` (the message ends `failed`)
 
 The MCP tool `ask_question` fails with `budget_exceeded` ([MCP.md](specs/MCP.md)).
@@ -7062,7 +7131,7 @@ The common codes; routes with their own codes list them in their sections.
 | `DOMAIN_DESCRIPTION_TOO_LONG` | 422 | A domain description is over 1,000 characters |
 | `DOMAIN_UNCHANGED` | 400 | `domains/rename` with the same name twice |
 | `PROVIDER_NAME_TAKEN` | 409 | Another LLM provider has this name (create, update) |
-| `PROVIDER_NOT_AVAILABLE` | 409 | The LLM provider named by its id is switched off or was deleted |
+| `PROVIDER_NOT_AVAILABLE` | 409 | The LLM provider named by its id is switched off or was deleted, or a question names a provider without a model that is on |
 | `LLM_NOT_CONFIGURED` | 409 | `domains/suggest` needs a model call and no LLM provider is configured |
 | `RATE_LIMITED` | 429 | More than 10 domain suggestions, 20 dataset query tests (`from-query`, and a replace that changes a dataset's query, count as tests) or 20 dataset query drafts a minute by one user; `details.retryAfterSeconds` |
 | `DOCTOR_DISABLED` | 403 | `ontologyDoctor.enabled` is off in the system settings |

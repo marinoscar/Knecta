@@ -26,7 +26,7 @@ The LLM Providers feature replaces the env-var-only approach to LLM configuratio
 ### Core Capabilities
 
 - **DB-backed provider records**: Each provider is a row in `llm_providers` with AES-256-GCM encrypted credentials. Several providers may share a type.
-- **Stored models**: `llm_models` holds the models of each provider. They are kept in step with the providers but are not yet used to answer.
+- **Registered models**: `llm_models` holds the models of each provider. An administrator adds, tests, switches and deletes them, and chooses the one default. The Data Agent answers with them.
 - **Six provider types**: OpenAI, Anthropic, Azure OpenAI, Snowflake Cortex, Databricks, and a server of your own that follows the OpenAI API format ([OpenAI-compatible server](#openai-compatible-server)).
 - **Env var fallback**: When no DB provider is configured for a given type, `LlmService` falls back to legacy env vars (OpenAI, Anthropic, Azure only).
 - **Default provider**: One provider can be flagged as the system default; switching default is atomic (transaction clears existing default before setting new one).
@@ -44,7 +44,9 @@ The LLM Providers feature replaces the env-var-only approach to LLM configuratio
 
 ### Current Limitations
 
-- The models in `llm_models` are stored only. Answering still uses the provider's config and `agentConfigs`, and no route reads or writes a model.
+- Only Data Agent answers use the registered models. Semantic model generation, suggestions and benchmark arms use the provider's config and `agentConfigs`. Of a registered model they read only the [stated context window and prices](#stated-context-window-and-prices).
+- The default model and its provider cannot be switched off or deleted, so the last one stays until another model takes the default.
+- A provider that is on can have no model that is on: one added while there is a default, or one whose last model was switched off or deleted. Data Agent questions that name it are refused ([Provider references](#provider-references)); everything else that names it still uses its own config.
 - A request that names a type reaches one provider of it: the default one, else the oldest enabled one. A benchmark arm that gives a `providerId` is run by the provider's type, so it reaches that same one.
 - `GET /api/llm/providers` lists every enabled provider, so two entries can have the same `type`.
 - Snowflake Cortex, Databricks and OpenAI-compatible servers have no env var fallback; they require a DB record to function.
@@ -111,7 +113,7 @@ The LLM Providers feature replaces the env-var-only approach to LLM configuratio
 
 **A provider is named by its id**: several providers may share a type (two accounts or two addresses), so the type is no longer a name. What names a provider in a request (`ProviderRef`, `provider-ref.ts`) is its id or, as before, a type or its alias (`azure`). `LlmProviderService.resolveProvider` is the only place that turns one into a provider; see [Provider references](#provider-references). Provider names are unique without case.
 
-**One default, held twice**: the provider of the default model is the provider with `isDefault`. Every create, update and delete of a provider settles both in the same transaction; see [Default provider and default model](#default-provider-and-default-model).
+**One default, held twice**: the provider of the default model is the provider with `isDefault`. Every write of a provider or a model settles both in the same transaction; see [Default provider and default model](#default-provider-and-default-model).
 
 **Encryption in service, not controller**: `LlmProviderService` holds the encryption key (`getEncryptionKey()`) and encrypts/decrypts in private methods. The controller never sees plaintext credentials.
 
@@ -184,28 +186,48 @@ A model of a provider (`llm_models`). Deleting the provider deletes its models.
 | `id` | UUID | Primary key |
 | `providerId` | UUID | The provider (cascade) |
 | `model` | VARCHAR(200) | The exact name at the provider: the deployment for Azure OpenAI, the endpoint for Databricks. Unique per provider |
-| `name` | VARCHAR(80) | Shown to people |
-| `description` | VARCHAR(160) | Optional |
+| `name` | VARCHAR(100) | Shown to people |
+| `description` | VARCHAR(200) | Optional |
 | `enabled` | BOOLEAN | Default `false` |
 | `isDefault` | BOOLEAN | At most one row (`llm_models_one_default`), and it is enabled (check `llm_models_default_enabled`) |
+| `contextWindow` | INTEGER | Optional, in tokens (see [Stated context window and prices](#stated-context-window-and-prices)) |
+| `prices` | JSONB | Optional, USD per million tokens, as an entry of [`benchmarks.prices`](#overrides-benchmarksprices) without provider, model and date |
 | `steps` | JSONB | Optional settings per Data Agent phase: `{ <phase>: { model?, reasoningLevel?, temperature?, lookupModel? } }`; `lookupModel` is for Azure OpenAI only (see [the upgrade](#upgrade-of-existing-providers)) |
 | `lastTestedAt`, `lastTestResult`, `lastTestMessage`, `lastTestChecks` | | The last test, as on the provider |
+| `testedFor` | VARCHAR(64) | Keyed hash of what that test ran on (see [Tested models](#tested-models)); never returned |
 | `position` | INTEGER | Order among the models of a provider |
 | `createdByUserId`, `updatedByUserId` | UUID | Nullable, SetNull on user delete |
 | `createdAt`, `updatedAt` | TIMESTAMPTZ | |
 
-A provider gets one model when it is created: the one its config names, else the default model of its type (for Azure OpenAI the `deployment`, for Databricks the `endpoint`). The name is the display name of the type and the model, and `enabled` follows the provider. An update of the provider carries a changed model name and `enabled` over to that model; a name an administrator changed is kept.
+A new provider gets one model: `firstModel` of the request, else the one its config names (for Azure OpenAI the `deployment`, for Databricks the `endpoint`), else none. It is on, and the default, at once when no model is the default yet and the environment variables do not answer; otherwise it is off until it is tested. A changed model name in the provider's config is carried over to the model that had the old name; a shown name an administrator changed is kept. Switching a provider on or off leaves the switches of its models alone, but a model of a provider that is off cannot be used.
 
 ### Default provider and default model
 
-After every create, update and delete of a provider the default is chosen in this order (`chooseDefaultProvider`):
+**While a provider that is on has a model that is on, exactly one such model is the default**, and its provider is the default provider. Every write of a provider or a model takes the same table lock first (`lockProviders`), decides on what it reads under it and commits both flags together, so this holds with concurrent requests and several API processes.
+
+- The default changes with `PUT /api/llm/default-model`, or with `isDefault: true` on a provider, which takes the first of its models that is on and tested. Both refuse a model that is off or [needs a test](#tested-models) with 409 `MODEL_NOT_TESTED`.
+- The default model cannot be switched off or deleted, and its provider cannot be switched off, deleted or lose the flag: 409 `MODEL_IS_DEFAULT`. Choose another default first.
+- With no default yet, the first model that passes its test when it is added, or is switched on, becomes it.
+
+After a write of a provider the default is settled in this order (`chooseDefaultProvider`), among the providers that have a model that is on:
 
 1. The enabled provider with `isDefault`.
 2. The oldest enabled provider of the type `LLM_DEFAULT_PROVIDER` names (else `openai`).
-3. When the environment variables can answer for that type: none, and the environment goes on answering.
+3. When the environment variables can answer for that type: none, and the environment goes on answering. This is the one exception to the rule above; it ends when an administrator chooses a default model.
 4. Else the oldest enabled provider.
 
-The chosen provider gets `isDefault`, and its default model (else its first enabled model) becomes the default model. So a provider can become the default without `isDefault: true` in the request.
+A provider that still waits for [the upgrade](#upgrade-of-existing-providers) keeps its place as the default without a model.
+
+### Tested models
+
+A model passes when **all three** checks passed; the connection alone is no pass. The checks are those of [the provider test](#post-apillmprovidersidtest), with this model and its steps, whatever the provider's config names: `connection` uses the model, `structuredOutput` the model and settings of the `router` step, `toolCalling` those of `research_scope`. What a step does not set comes from `agentConfigs.dataAgent.<type>`, but never the model name. The requests are those of an answer on the model (`registeredAnswerConfig`).
+
+`needsTest` is true when no passed test fits the model as it is now. A test stores a keyed hash of the provider's id and config, the model and its steps (`testedFor`, `model-test-proof.ts`), and `needsTest` compares it. So a change of the steps, the key or the address asks for a new test without any row being written, and a test that ran while the config changed does not count.
+
+- Switching a model on, and choosing it as the default, need `needsTest: false`.
+- A model that is on goes on working while it needs a test, and stays the default. The same holds for a model made by the upgrade, which was never tested in this way.
+
+**`testToken`.** A passed test of a model that is not saved answers with a token to save it with, so the same thing is not tested twice. It is `<expiry>.<HMAC-SHA256>`, valid for 15 minutes, bound to the provider's id and config, the model and its steps, and compared in constant time. It holds none of these. Its key and that of `testedFor` are derived from `ENCRYPTION_KEY` with HKDF, each for that purpose only. A token that has expired or does not fit counts as no test.
 
 ### Upgrade of existing providers
 
@@ -225,6 +247,8 @@ The migration `add_llm_models` adds the table, drops the unique index on `type`,
 
 - **A type** (or alias): the default provider when it is of that type, else the oldest enabled one of that type, else none, and `LlmService` falls back to the environment variables.
 - **An id**: that provider. When it is switched off or deleted, `409 PROVIDER_NOT_AVAILABLE`; it never falls back to another provider or to the environment.
+
+**The model of a Data Agent question** that names a provider (`getProviderModel`) is the default model when it is of that provider, else its first one that is on. A type stands for every enabled provider of it, the oldest first. When none has a model that is on, the question is refused with `409 PROVIDER_NOT_AVAILABLE`, because the provider's own config names a model that is off or was never tested. The chat's message then ends `failed` with `provider_not_available`, and MCP `ask_question` fails with the same code. Two cases still answer from the provider's config: it waits for [the upgrade](#upgrade-of-existing-providers), or there is no default model at all (a new installation, or the environment answers).
 
 `agentConfigs.<agent>.<type>` is looked up by the type of the resolved provider, so providers of one type share those settings. Traces (`llm_traces.provider`) record the type, never an id.
 
@@ -344,6 +368,13 @@ Once a provider is created, its `type` cannot be changed. The `PATCH` endpoint v
 | `DELETE /api/llm/providers/:id` | `llm_providers:delete` |
 | `POST /api/llm/providers/:id/test` | `llm_providers:write` |
 | `POST /api/llm/providers/test` | `llm_providers:write` |
+| `GET /api/llm/providers?scope=all` | `llm_providers:write` |
+| `GET`, `POST /api/llm/providers/:id/models` | `llm_providers:write` |
+| `PATCH /api/llm/providers/:id/models/:modelId` | `llm_providers:write` |
+| `DELETE /api/llm/providers/:id/models/:modelId` | `llm_providers:delete` |
+| `POST /api/llm/providers/:id/models/test`, `.../models/:modelId/test` | `llm_providers:write` |
+| `PUT /api/llm/default-model` | `llm_providers:write` |
+| `GET /api/llm/models` | Any signed-in user |
 
 Note: `GET /api/llm/providers` (list) uses `llm_providers:read`, which all roles have. `GET /api/llm/providers/:id` (detail) uses `llm_providers:write` because it is intended for admin management UIs and returns the full masked config.
 
@@ -391,6 +422,8 @@ List all enabled providers. Used by the frontend model selector and agent config
 
 Note: This endpoint returns the `LLMProviderInfo` shape (no `config` field). Sensitive credentials are not exposed. For a caller with `llm_providers:write`, each provider also has `lastTestedAt`, `lastTestResult`, `lastTestMessage` and `lastTestChecks`; other callers do not get them, because a provider's error text can name an account or a deployment.
 
+`?scope=all` (`llm_providers:write`) lists every provider, disabled ones too, in the shape of `GET /api/llm/providers/:id`, each with its `models` ([shape](#model-endpoints)).
+
 ---
 
 ### POST /api/llm/providers
@@ -419,6 +452,7 @@ Create a new LLM provider, and with it its [model](#llmmodel-model). Several pro
 - `enabled`: boolean, default `true`
 - `isDefault`: boolean, default `false`
 - `config`: object validated against per-type schema (see Database Schema section)
+- `firstModel`: optional `{ model, name, description? }`, the first model in place of the one the config names
 
 **Response 201**:
 ```json
@@ -447,8 +481,9 @@ Create a new LLM provider, and with it its [model](#llmmodel-model). Several pro
 **Error Responses**:
 - `400 Bad Request` — invalid config fields for the selected type
 - `409 Conflict`, `PROVIDER_NAME_TAKEN` — another provider has this name (upper and lower case are the same)
+- `409 Conflict`, `MODEL_NOT_TESTED` — `isDefault: true` while another model is the default
 
-When `isDefault: true`, the same transaction first clears `isDefault` on all other providers. The [default is then settled](#default-provider-and-default-model).
+The [default is then settled](#default-provider-and-default-model).
 
 ---
 
@@ -514,7 +549,7 @@ Update an existing provider. The `type` field cannot be changed. Config is valid
 
 If `config` is omitted, the existing encrypted config is preserved. If `config` is provided, it is validated against the full per-type schema and replaces the stored blob (it is not merged), except for secrets: one sent as `********` or left out is the stored one ([Config Masking](#config-masking-in-api-responses)).
 
-When `isDefault: true`, the update is wrapped in a transaction that clears `isDefault` on all other providers.
+`isDefault: true` needs a model of the provider that is on and tested, which becomes the default model.
 
 **Response 200**: Same shape as POST response.
 
@@ -522,12 +557,14 @@ When `isDefault: true`, the update is wrapped in a transaction that clears `isDe
 - `400 Bad Request` — invalid config, a masked secret with no stored value, or another address without the secrets
 - `404 Not Found` — provider ID does not exist
 - `409 Conflict`, `PROVIDER_NAME_TAKEN` — another provider has this name
+- `409 Conflict`, `MODEL_IS_DEFAULT` — `enabled: false` or `isDefault: false` on the provider of the default model
+- `409 Conflict`, `MODEL_NOT_TESTED` — `isDefault: true` without a model that is on and tested
 
 ---
 
 ### DELETE /api/llm/providers/:id
 
-Delete a provider record and its models. When it was the default, [another one is chosen](#default-provider-and-default-model). A request that names a deleted provider by its type reaches the next one of that type, else the environment; by its id it is `409 PROVIDER_NOT_AVAILABLE`.
+Delete a provider record and its models. The provider of the default model is refused. A request that names a deleted provider by its type reaches the next one of that type, else the environment; by its id it is `409 PROVIDER_NOT_AVAILABLE`.
 
 **Permission**: `llm_providers:delete`
 
@@ -535,6 +572,7 @@ Delete a provider record and its models. When it was the default, [another one i
 
 **Error Responses**:
 - `404 Not Found` — provider ID does not exist
+- `409 Conflict`, `MODEL_IS_DEFAULT` — the provider holds the default model
 
 ---
 
@@ -618,6 +656,43 @@ The same checks on settings that are not saved, for the form. Nothing is stored 
 - `400 Bad Request` — invalid config, a masked secret with no stored value, another address without the secrets, or another type than the stored provider's
 - `404 Not Found` — `providerId` does not exist
 
+### Model endpoints
+
+Full requests, responses and codes: [`docs/API.md`](../API.md#llm-models). A model for administrators:
+
+```json
+{
+  "id": "uuid",
+  "providerId": "uuid",
+  "model": "model-large",
+  "name": "Large",
+  "description": "For hard questions",
+  "enabled": true,
+  "isDefault": true,
+  "steps": { "router": { "model": "model-small", "reasoningLevel": "low" } },
+  "position": 0,
+  "contextWindow": 200000,
+  "prices": { "inputPerMTok": 1.5, "outputPerMTok": 6 },
+  "lastTestedAt": "2026-12-29T10:00:00.000Z",
+  "lastTestResult": true,
+  "lastTestMessage": "Connection successful",
+  "lastTestChecks": { "connection": { "status": "passed" }, "structuredOutput": { "status": "passed" }, "toolCalling": { "status": "passed" } },
+  "needsTest": false,
+  "createdAt": "2026-12-29T10:00:00.000Z",
+  "updatedAt": "2026-12-29T10:00:00.000Z"
+}
+```
+
+- `lastTestResult` is the connection alone; read `needsTest` to know whether the model may be switched on.
+- **Steps** name models of the same provider: any other name is 422 `STEP_MODEL_UNKNOWN`. A name from the upgrade that is stored on the model already may stay. A model that a step of another model uses cannot be deleted (409 `MODEL_USED_BY_STEPS`). `lookupModel` is refused with 400 except for Azure OpenAI. A test refuses the same names before it calls anything.
+- The name at the provider cannot be changed: another model is another row.
+- **Tests** take 10 per person per minute per API process, over all routes that run one (429 `RATE_LIMITED`), and count as [AI usage](AI-USAGE.md) `provider_test`, so they stop at the daily cap.
+- **`GET /api/llm/models`** is what anyone may choose from: name, description and provider name of models that are on, of providers that are on. Never the name at the provider, a step, a price or a test. Until access per person exists, only callers with `llm_providers:write` get more than the default model.
+
+### Audit
+
+`llm_model.created`, `updated`, `enabled`, `disabled`, `deleted`, `default_changed` and `tested`, on the model, written in the transaction of the change, also when a write of a provider caused it. Meta holds the provider's id, field names (`fields`), the outcomes of the three checks and `previousModelId`. The test of an unsaved model is `llm_model.tested` on the provider with `saved: false`. Never a name, a key, an address, a price or a message of a test. The start-up upgrade writes none.
+
 ---
 
 ## Provider Integration
@@ -665,7 +740,7 @@ An answer runs on one `AnswerModel` (`apps/api/src/llm/llm.service.ts`): the que
 
 **Azure OpenAI.** The name of a registered model is a deployment, and one provider can have several. The address changes only by that deployment (`deployment`, for the whole answer or for one step), in every client: chat, structured, streaming, Responses and tool calling. A plain `model` never changes the address; it names a model to look up. A deployment is looked up by its `lookupModel`, else by the `model` of the provider when it is the provider's own deployment, else by its own name.
 
-**Benchmark arms** name a provider and a model and never read a registered model, so its settings per step do not reach a trial.
+**Benchmark arms** name a provider and a model and never read a registered model, so its settings per step do not reach a trial. Only the price can come from one of the same provider and name ([Stated context window and prices](#stated-context-window-and-prices)).
 
 Traces, usage rows and `modelsByPhase` hold the provider's type and the model name, not the display names.
 
@@ -789,7 +864,7 @@ A model server in the administrator's own network (#1389), `apps/api/src/llm/own
 
 **Certificates** are always checked. `NODE_EXTRA_CA_CERTS` adds a private authority.
 
-**Facts of a model** that no table knows: `contextWindowOf` and `withModelPrices` (`registered-model-facts.ts`) put a stated context window and stated prices before the tables.
+**Context window and prices**: no table knows the model, so state them on it (see [Stated context window and prices](#stated-context-window-and-prices)).
 
 ### Tool-calling calls (#848)
 
@@ -910,7 +985,21 @@ The system setting `benchmarks.prices` is an array of overrides; `priceOverrideS
 | `cachedInputPerMTok` | Optional; absent bills cached tokens at the input price |
 | `effectiveDate` | Optional `YYYY-MM-DD` (UTC) |
 
-Overrides are searched first: any override that matches the provider and model wins over the built-in table, so they set negotiated prices and add models the table does not list (Azure deployments, Snowflake Cortex models, Databricks endpoints). Overrides are flat: they have no long-context tier.
+Any override that matches the provider and model wins over the built-in table and, in benchmarks, over a price stated on a registered model, so they set negotiated prices and add models the table does not list (Azure deployments, Snowflake Cortex models, Databricks endpoints). Overrides are flat: they have no long-context tier.
+
+### Stated context window and prices
+
+An administrator can state `contextWindow` and `prices` on a registered model (`registered-model-facts.ts`). Without them nothing changes. They count for every call by that provider's type and model name, whether or not the model is on, and wherever its name comes from.
+
+| Value | Read by | Order |
+|---|---|---|
+| `contextWindow` | Semantic model generation, suggestions, drafts, domain suggestions, `context/measure` | stated, built-in table |
+| `prices` | Deep research `budgetUsd`, diagnostics | stated, `benchmarks.prices`, built-in table |
+| `prices` | Benchmarks: estimate, trials, generated semantics; and the two above for an answer that names no registered model | `benchmarks.prices`, stated, built-in table |
+
+- `LlmService.modelFacts(provider)` reads the models of the one provider a run uses, once per run and not cached. Diagnostics use the provider of the model that answered (`modelFactsOfAnswer`), once per download; a deleted model states nothing.
+- A benchmark keeps the stated prices of its arms' providers at its start (`settings_snapshot.benchmarks.modelPrices`, absent without any).
+- An Azure OpenAI deployment goes by the name of its calls (`model` of the config, or `lookupModel` of a step). When two deployments share a name and differ in a value, that value is not used.
 
 ---
 
@@ -1162,6 +1251,7 @@ interface UpdateLlmProviderRequest {
 | `create()` | Yes |
 | `update()` | Yes |
 | `delete()` | Yes |
+| Every write of `LlmModelsService`, a stored test included | Yes |
 | `testProvider()` | No (test metadata is in neither cache; the list endpoint reads it with `getLastTests()`) |
 
 Cache invalidation is synchronous and in-process. In a multi-instance deployment, each instance maintains its own cache. A provider update on one instance takes up to 60 seconds to be reflected in other instances.
@@ -1178,7 +1268,10 @@ Cache invalidation is synchronous and in-process. In a multi-instance deployment
 | `apps/api/src/llm/llm.service.ts` | DB-first model creation, env var fallback, provider list |
 | `apps/api/src/llm/llm-provider.service.ts` | CRUD, encryption/decryption, caching, config masking, `resolveProvider` |
 | `apps/api/src/llm/provider-ref.ts` | `ProviderRef`, `PROVIDER_NOT_AVAILABLE` |
-| `apps/api/src/llm/provider-models.ts` | Keeps `llm_models` and the default in step with provider writes |
+| `apps/api/src/llm/provider-models.ts` | The lock, the one default, the model of a provider and the audit rows, for every write |
+| `apps/api/src/llm/llm-models.service.ts`, `llm-models.controller.ts` | The model endpoints |
+| `apps/api/src/llm/model-test-proof.ts` | `testedFor` and `testToken` |
+| `apps/api/src/llm/model-errors.ts`, `dto/llm-model.dto.ts` | Error codes and bodies of the model endpoints |
 | `apps/api/src/llm/model-upgrade.planner.ts`, `model-upgrade.service.ts` | The model of a provider; the start-up upgrade step |
 | `apps/api/src/llm/phase-request.ts` | What the request of one agent phase carries |
 | `apps/api/src/llm/environment-providers.ts` | The providers the environment variables set up |
@@ -1253,6 +1346,15 @@ Integration tests (against test DB) should cover:
 - Test endpoint: records `lastTestResult`, `lastTestMessage` and `lastTestChecks` on the provider row; the list returns them only with `llm_providers:write`
 - Permission enforcement: contributor and viewer cannot POST/PATCH/DELETE; all roles can GET list
 
+The models have specs of their own:
+
+- `test/llm-models.integration.spec.ts`: permissions, bodies, and what `GET /api/llm/models` shows to whom, over HTTP with a mocked database
+- `test/llm-models-api.pg.integration.spec.ts`: the one default under concurrent writes from two processes, tests and `needsTest`, `testToken`, steps, limits, audit and caches, on a real PostgreSQL with the provider faked at `fetch`. Opt-in, as `llm-models-upgrade.pg`; CI runs both:
+
+  ```bash
+  cd apps/api && MIGRATION_IT=1 npx jest --config ./test/jest.config.js -w 1 llm-models
+  ```
+
 ### Frontend Component Tests
 
 Component tests (Vitest + React Testing Library + MSW) should cover:
@@ -1283,9 +1385,9 @@ Component tests (Vitest + React Testing Library + MSW) should cover:
 
 1. Create an OpenAI provider, verify the API key is masked in the list and detail responses.
 2. Create a second OpenAI provider with the same name — expect HTTP 409; with another name it is stored.
-3. Set a provider as default, then set a different provider as default — verify only one `isDefault = true` remains.
+3. Test and switch on a second model, make it the default — verify only one model and one provider have `isDefault = true`, and that the default model cannot be switched off.
 4. Test a provider with an invalid API key — verify `lastTestResult = false` and an error message is stored.
-5. Delete a provider — verify agents fall back to the default or env var provider.
+5. Delete a provider that does not hold the default — verify agents fall back to the default or env var provider.
 6. Configure `agentConfigs.dataAgent.openai.temperature = 0.5` in System Settings, start a Data Agent chat — verify the agent uses the configured temperature.
 
 ### Run Commands

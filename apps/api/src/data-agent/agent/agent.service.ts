@@ -45,6 +45,7 @@ import { isValidTimeZone } from '../../common/time/time-zone';
 import { buildFollowUps } from './suggestions/follow-ups';
 import { DEFAULT_RESEARCH_SETTINGS, type ResearchSettings } from '../../common/schemas/settings.schema';
 import type { PriceOverride } from '../../llm/pricing';
+import { statedPrices, withBenchmarkPrices, withModelPrices } from '../../llm/registered-model-facts';
 import { BusinessOntologyReadService } from '../../ontologies/business/business-ontology-read.service';
 import { BusinessSlicesService } from '../../ontologies/business/business-slices.service';
 import { BusinessSearchService } from '../../ontologies/business/business-search.service';
@@ -1110,6 +1111,11 @@ export class DataAgentAgentService {
     // A stop ends the loop as "Answer now" does; its report is then never written, since every model call is refused
     const signal = AbortSignal.any([this.researchRuns.register({ messageId, chatId, userId }), run.signal]);
     try {
+      // Without the id of a registered model it is a benchmark arm, or the environment, which has no stated price
+      const facts = await this.llmService.modelFacts(run.model.ref);
+      const priceOverrides = run.model.id
+        ? withModelPrices(agentSettings.priceOverrides, facts)
+        : withBenchmarkPrices(agentSettings.priceOverrides, statedPrices(facts));
       const research = buildResearchGraph({
         graph: {
           llm: ctx.phaseModels.default,
@@ -1148,7 +1154,7 @@ export class DataAgentAgentService {
         signal,
         startedAt,
         callMaxMs: agentSettings.callMaxSeconds * 1000,
-        priceOverrides: agentSettings.priceOverrides,
+        priceOverrides,
       });
 
       const result = await untilStopped(run.signal, research.invoke({
@@ -1636,7 +1642,7 @@ export class DataAgentAgentService {
         evidenceInPrompt: dataAgent.evidence.inPrompt,
         suggestionsEnabled: dataAgent.suggestions.enabled,
         research: dataAgent.research ?? DEFAULT_RESEARCH_SETTINGS,
-        // Research budgetUsd prices calls like the benchmarks (benchmarks.prices overrides)
+        // For the budgetUsd of Deep research
         priceOverrides: Array.isArray(settings?.benchmarks?.prices) ? settings.benchmarks.prices : [],
         // DA5.1: live activity and the model call time limit
         activity: dataAgent.activity,

@@ -267,6 +267,21 @@ describe('TrialExecutor', () => {
     expect(typeof data.timeToFirstTextMs).toBe('number');
   });
 
+  it('prices a trial with the stated prices of the snapshot, after benchmarks.prices, and takes no steps of the model (#1390)', async () => {
+    const own = { provider: 'openai', model: 'gpt-5-mini', inputPerMTok: 500, outputPerMTok: 0 };
+    const usd = async (benchmarks: object) => {
+      const { executor, prisma, agentService } = setup({ agent: (emit) => answerEvents(emit) });
+      const c = ctx();
+      await executor.run(trial(), { ...c, benchmark: { ...c.benchmark, settingsSnapshot: { agentConfigs: {}, benchmarks } } } as any);
+      expect(agentService.executeAgent.mock.calls[0][5]).toMatchObject({ id: null, config: { model: 'gpt-5-mini' } });
+      expect(agentService.executeAgent.mock.calls[0][5].config).not.toHaveProperty('phases');
+      return savedData(prisma).costUsd;
+    };
+    expect(await usd({ prices: [], modelPrices: [own] })).toBeCloseTo(0.5, 10);
+    expect(await usd({ prices: [{ ...own, inputPerMTok: 1 }], modelPrices: [own] })).toBeCloseTo(0.001, 10);
+    expect(await usd({ prices: [] })).toBeLessThan(0.01);
+  });
+
   it('fails a wrong result without storing any row value', async () => {
     const { executor, prisma } = setup({
       agent: (emit) => answerEvents(emit, 'SELECT COUNT(*) AS n FROM orders WHERE 1 = 0'),

@@ -803,6 +803,7 @@ describeIfDb('Ontology deletion (PostgreSQL and Neo4j integration, #747, #748)',
         getPhaseModels: async () => ({ models: { default: {} }, info: { default: { model: 'm' } } }),
         resolveModelName: async () => 'm',
         getDefaultProvider: async () => 'openai',
+        modelFacts: async () => [],
       } as any,
       {
         buildContextPack: async () => ({

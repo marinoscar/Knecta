@@ -17,7 +17,7 @@ import { shopModel } from '../src/semantic-models/elements/__tests__/fixtures';
 import { checkOssieDocument } from '../src/semantic-models/agent/osi/ossie-document';
 import { validateAndFixModel } from '../src/semantic-models/agent/validation/structural-validator';
 import { LlmService } from '../src/llm/llm.service';
-import { AgentService } from '../src/semantic-models/agent/agent.service';
+import type { RegisteredModelFacts } from '../src/llm/registered-model-facts';
 import { SystemSettingsService } from '../src/settings/system-settings/system-settings.service';
 import { DraftsService } from '../src/semantic-models/drafts/drafts.service';
 import { JobRunner } from '../src/common/jobs/job-runner';
@@ -41,6 +41,7 @@ describe('Generation context and the model window (Integration, SMC.7)', () => {
   let phaseModels: Record<string, string>;
   let semanticSettings: Record<string, unknown>;
   let refusal: Error | undefined;
+  let facts: RegisteredModelFacts[];
 
   const server = () => context.app.getHttpServer();
   const base = `/api/semantic-models/${MODEL_ID}`;
@@ -78,6 +79,7 @@ describe('Generation context and the model window (Integration, SMC.7)', () => {
     phaseModels = {};
     semanticSettings = {};
     refusal = undefined;
+    facts = [];
     const raw = shopModel();
     validateAndFixModel(raw);
     const doc = checkOssieDocument(raw).document;
@@ -104,7 +106,7 @@ describe('Generation context and the model window (Integration, SMC.7)', () => {
       return { suggestions: [] };
     });
     const llm = context.app.get(LlmService) as any;
-    jest.spyOn(context.app.get(AgentService), 'resolveAgentConfig').mockResolvedValue({ provider: 'openai', agentConfig: undefined } as any);
+    jest.spyOn(llm, 'modelFacts').mockImplementation(async () => facts);
     jest.spyOn(llm, 'resolveSemanticModelPhaseConfig').mockImplementation(async (...args: any[]) => ({
       config: {},
       info: { model: phaseModels[args[2]] ?? modelName, reasoningEffort: null, temperature: 0 },
@@ -142,6 +144,15 @@ describe('Generation context and the model window (Integration, SMC.7)', () => {
       expectRefused(await post(url, body), { phase, model: 'gpt-4o', modelWindowTokens: 128_000, refusedByProvider: false });
       expect(fake.prompts).toHaveLength(0);
       expect(traces).toHaveLength(0);
+    });
+
+    it('422 before any call when the stated window of the model is too small, read once (#1390)', async () => {
+      modelName = 'own-model';
+      facts = [{ provider: 'openai', model: 'own-model', contextWindow: 32_000, prices: null }];
+      const [url, body] = route();
+      expectRefused(await post(url, body), { phase, model: 'own-model', modelWindowTokens: 32_000, refusedByProvider: false });
+      expect(fake.prompts).toHaveLength(0);
+      expect(context.app.get(LlmService).modelFacts).toHaveBeenCalledTimes(1);
     });
 
     // Bulk synonyms have answered 202 by then (below)
@@ -249,6 +260,12 @@ describe('Generation context and the model window (Integration, SMC.7)', () => {
       expect(await measure({ text: CONTEXT })).toMatchObject({ modelWindowTokens: 1_047_576, fitsOneCall: null });
       phaseModels = { verifier: 'gpt-4o' };
       expect(await measure({ text: CONTEXT })).toMatchObject({ modelWindowTokens: 128_000, fitsOneCall: false });
+    });
+
+    it('takes the stated window of a model, over that of the table (#1390)', async () => {
+      facts = [{ provider: 'openai', model: 'gpt-4o', contextWindow: 1_000_000, prices: null }];
+      expect(await measure({ text: CONTEXT })).toMatchObject({ modelWindowTokens: 1_000_000, fitsOneCall: true });
+      expect(context.app.get(LlmService).modelFacts).toHaveBeenCalledTimes(1);
     });
 
     it('an unknown provider or none configured measures the text only', async () => {

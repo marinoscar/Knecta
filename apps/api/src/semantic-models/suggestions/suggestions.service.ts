@@ -19,7 +19,7 @@ import { SystemSettingsService } from '../../settings/system-settings/system-set
 import { resolveDataAgentSettings, resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
 import { AgentService } from '../agent/agent.service';
-import { modelWindowTokens } from '../../llm/model-windows';
+import { contextWindowOf, type RegisteredModelFacts } from '../../llm/registered-model-facts';
 import { assertContextFits } from '../context/context-window';
 import { SuggestionsFailedError, type SynonymJob } from './synonym-job';
 import { splitChildKey } from '../elements/element-document';
@@ -125,7 +125,7 @@ type BatchRun =
   | { ok: true; call: CallResult; contextUsed: ContextUsed; fieldCount: number; result: BulkSynonymSuggestionsResult }
   | { ok: false; outcome: 'llm_error' | 'llm_timeout' | 'invalid_response'; call: CallResult; contextUsed: ContextUsed; fieldCount: number };
 
-type PhaseModel = { llm: BaseChatModel; provider: string; info: PhaseModelInfo };
+type PhaseModel = { llm: BaseChatModel; provider: string; info: PhaseModelInfo; facts: RegisteredModelFacts[] };
 
 /** What the calls of one bulk job share, and what ends one of them: `signal` holds `limit`, the time limit of the call. */
 interface BatchCall {
@@ -388,7 +388,7 @@ export class SuggestionsService {
     const model = await this.loadModel(modelId);
     const { context, contextUsed } = resolveRequestContext(model.generationContext, req.context);
     const phase = await this.phaseModel(req.mode);
-    const window = { phase: 'suggest', model: phase.info?.model, windowTokens: modelWindowTokens(phase.provider, phase.info?.model) };
+    const window = { phase: 'suggest', model: phase.info?.model, windowTokens: contextWindowOf(phase.provider, phase.info?.model, phase.facts) };
     // What every batch sends besides its dataset and fields
     const frame = buildBulkSynonymPrompt({
       mode: req.mode,
@@ -702,19 +702,19 @@ export class SuggestionsService {
    * its temperature by `SUGGEST_CREATIVE_TEMPERATURE_BOOST` (capped at 1; left
    * out for a model that accepts none).
    */
-  private async phaseModel(mode: SuggestionMode): Promise<{ llm: BaseChatModel; provider: string; info: PhaseModelInfo }> {
-    const { provider, agentConfig, client } = await this.agentService.resolveAgentConfig();
+  private async phaseModel(mode: SuggestionMode): Promise<PhaseModel> {
+    const { provider, agentConfig, client, facts } = await this.agentService.resolveAgentConfig();
     const { config, info } = await this.llmService.resolveSemanticModelPhaseConfig(provider, agentConfig, 'suggest', {
       temperatureBoost: mode === 'creative' ? SUGGEST_CREATIVE_TEMPERATURE_BOOST : 0,
     });
     const llm = await this.llmService.getChatModel(provider, config, client);
-    return { llm, provider, info };
+    return { llm, provider, info, facts };
   }
 
   /** One structured call, traced in one `llm_traces` row linked to the model. */
   private async callModel(modelId: string, mode: SuggestionMode, schema: ZodTypeAny, purpose: string, prompt: string, context: string | null, ask?: BatchCall): Promise<CallResult> {
-    const { llm, provider, info } = ask?.phase ?? (await this.phaseModel(mode));
-    return tracedStructuredCall(this.prisma, this.logger, { modelId, llm, provider, info, phase: 'suggest', purpose, schema, prompt, context, signal: ask?.signal, what: 'suggestion' });
+    const { llm, provider, info, facts } = ask?.phase ?? (await this.phaseModel(mode));
+    return tracedStructuredCall(this.prisma, this.logger, { modelId, llm, provider, info, facts, phase: 'suggest', purpose, schema, prompt, context, signal: ask?.signal, what: 'suggestion' });
   }
 
   private fail(call: CallResult, modelId: string, purpose: string, log = true): never {

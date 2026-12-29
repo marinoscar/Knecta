@@ -2097,16 +2097,22 @@ model LlmModel {
   /// The exact name at the provider: the deployment for Azure OpenAI, the endpoint for Databricks
   model           String    @db.VarChar(200)
   /// Shown to people
-  name            String    @db.VarChar(80)
-  description     String?   @db.VarChar(160)
+  name            String    @db.VarChar(100)
+  description     String?   @db.VarChar(200)
   enabled         Boolean   @default(false)
   isDefault       Boolean   @default(false) @map("is_default")
   /// `{ <phase>: { model?, reasoningLevel?, temperature? } }`, the phases of `agentPhasesSchema`
   steps           Json?     @db.JsonB
+  /// Tokens, as an administrator set it; null: not stated
+  contextWindow   Int?      @map("context_window")
+  /// USD per million tokens `{ inputPerMTok, cachedInputPerMTok?, outputPerMTok }`; null: not stated
+  prices          Json?     @db.JsonB
   lastTestedAt    DateTime? @map("last_tested_at") @db.Timestamptz
   lastTestResult  Boolean?  @map("last_test_result")
   lastTestMessage String?   @map("last_test_message")
   lastTestChecks  Json?     @map("last_test_checks") @db.JsonB
+  /// Keyed hash of the provider's config, the model and the steps the last passed test ran on (`model-test-proof.ts`). Null: must be tested. Never returned
+  testedFor       String?   @map("tested_for") @db.VarChar(64)
   position        Int       @default(0)
   createdByUserId String?   @map("created_by_user_id") @db.Uuid
   updatedByUserId String?   @map("updated_by_user_id") @db.Uuid

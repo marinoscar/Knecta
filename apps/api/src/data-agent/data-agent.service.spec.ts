@@ -844,7 +844,7 @@ describe('DataAgentService', () => {
   describe('failAnswer (#817)', () => {
     const update = () => mockPrisma.dataChatMessage.update.mock.calls[0][0] as any;
 
-    it.each(['setup_failed', 'no_user_message'] as const)('ends the message failed with code %s', async (code) => {
+    it.each(['setup_failed', 'no_user_message', 'provider_not_available'] as const)('ends the message failed with code %s', async (code) => {
       mockPrisma.dataChatMessage.findUnique.mockResolvedValue({ metadata: { claimed: true } } as any);
       mockPrisma.dataChatMessage.update.mockResolvedValue({ chatId: mockChatId } as any);
 

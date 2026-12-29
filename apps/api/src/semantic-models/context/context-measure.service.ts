@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { LlmService } from '../../llm/llm.service';
-import { modelWindowTokens } from '../../llm/model-windows';
+import { contextWindowOf } from '../../llm/registered-model-facts';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { RunShape, phasesOn } from '../agent/context-check';
@@ -71,11 +71,11 @@ export class ContextMeasureService {
   /** The window of the model of each phase; null for one that is not known, or without a configured provider. */
   private async windows(requested: string | undefined, phases: ReturnType<typeof phasesOn>): Promise<Array<number | null>> {
     try {
-      const { provider, agentConfig } = await resolveSemanticModelAgentConfig(this.llmService, this.systemSettingsService, requested);
+      const { provider, agentConfig, facts } = await resolveSemanticModelAgentConfig(this.llmService, this.systemSettingsService, requested);
       return await Promise.all(
         phases.map(async (phase) => {
           const { info } = await this.llmService.resolveSemanticModelPhaseConfig(provider, agentConfig, phase);
-          return modelWindowTokens(provider, info?.model);
+          return contextWindowOf(provider, info?.model, facts);
         }),
       );
     } catch (error) {

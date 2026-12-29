@@ -210,12 +210,14 @@ describe('LlmProviderService, registered models (#1388)', () => {
     expect(await service.resolveDefaultModel()).toEqual(resolved);
     expect(find.mock.calls[0][0].where).toEqual({ isDefault: true, ...usable });
 
-    const provider = jest.spyOn(providers, 'resolveProvider').mockResolvedValue({ id: PROVIDER } as never);
+    const provider = jest.spyOn(providers, 'resolveProvider').mockResolvedValue({ id: PROVIDER, type: 'openai' } as never);
     expect(await service.resolveProviderModel('openai')).toEqual(resolved);
     expect(find.mock.calls[1][0]).toMatchObject({
-      where: { providerId: PROVIDER, ...usable },
-      orderBy: [{ isDefault: 'desc' }, { position: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+      where: { enabled: true, provider: { enabled: true, type: 'openai' } },
+      orderBy: [{ isDefault: 'desc' }, { provider: { createdAt: 'asc' } }, { providerId: 'asc' }, { position: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
     });
+    await service.resolveProviderModel(PROVIDER);
+    expect(find.mock.calls[2][0].where).toEqual({ enabled: true, provider: { enabled: true, id: PROVIDER } });
     provider.mockResolvedValue(null);
     expect(await service.resolveProviderModel('openai')).toBeNull();
   });

@@ -452,7 +452,7 @@ An ontology suite (§4.5) adds the `reference` check and the error reason `refer
 
 `durationMs`, `timeToFirstTextMs`, `llmCalls`, `promptTokens`, `completionTokens`, `costUsd` and `costKnown`, `phaseDurationsMs`, `revisionsUsed`, `retrievalRecall`, `guards` (the recorded outcome of every answer-time guard), `caveatCount`, `fallbackOccurred`, `models` (the models that served the trial). A Deep research answer (DA4.17) adds `resultSummary.research`: `subQuestions` and `queries` (the report's `totals`), `stoppedBy`, `findings`, `answeredFindings` and `unanswered` (counts only; no finding text). The trial page reads it from `GET /api/benchmarks/:id/trials/:trialId`.
 
-**Cost.** A price table in code (`apps/api/src/llm/pricing.ts`, provider, model, USD per million input, cached input and output tokens, effective date), overridable in the `benchmarks.prices` setting. A call with no price makes the trial's cost "at least"; the scorecard carries that flag through every sum.
+**Cost.** A price table in code (`apps/api/src/llm/pricing.ts`, provider, model, USD per million input, cached input and output tokens, effective date), overridable in the `benchmarks.prices` setting. Prices stated on a registered model come between the two ([`LLM-PROVIDERS.md`](LLM-PROVIDERS.md#stated-context-window-and-prices)). A call with no price makes the trial's cost "at least"; the scorecard carries that flag through every sum.
 
 ### 8.4 Order, budget, health
 
@@ -474,7 +474,7 @@ How the runner (`apps/api/src/benchmarks/runner/benchmarks.service.ts`) applies 
 - **Cancel.** The benchmark becomes `cancelled`, and the running and pending trials become `skipped` (reason `cancelled`). Budget stops skip with reason `budget_reached`, and the error stop with `error_limit`.
 - **Giving up.** A loop that fails 10 passes in a row ends the benchmark `failed`: running trials are `error` and pending ones `skipped`, both with reason `runner_gave_up`. If even that cannot be written, the benchmark resumes at the next API start.
 - **End.** The scorecard is computed from the trial rows and cached in `summary`. `getScorecard` computes it live while the benchmark is live, and recomputes a cached one of another `SCORECARD_VERSION`. At API start, an ended benchmark without a cached scorecard gets one.
-- **Settings snapshot.** `settings_snapshot` holds `dataAgent`, `agentConfigs.dataAgent`, and `benchmarks.prices` and `benchmarks.healthMaxErrorRate`, so the cost and the health gate of a benchmark do not change when the settings do later. `semantics_fingerprint` is a SHA-256 of the suite key and version, the current semantic-model and verified-example hashes, and the data fingerprint.
+- **Settings snapshot.** `settings_snapshot` holds `dataAgent`, `agentConfigs.dataAgent`, and `benchmarks.prices`, `benchmarks.healthMaxErrorRate` and `benchmarks.modelPrices` (prices stated on the registered models of the arms' providers; absent without any), so the cost and the health gate of a benchmark do not change when the settings do later. `semantics_fingerprint` is a SHA-256 of the suite key and version, the current semantic-model and verified-example hashes, and the data fingerprint.
 - **Telemetry.** Meter `knecta.benchmarks`: counters `app.benchmarks.started` and `app.benchmarks.trials` (attribute `verdict`: `pass`, `fail`, `error`, `skipped`).
 
 ## 9. Scorecard

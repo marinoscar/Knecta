@@ -113,6 +113,7 @@ async function setup(guards: Record<string, unknown>, subjects: BreakingSubject[
   const llm = {
     getPhaseModels: jest.fn().mockResolvedValue({ models: { default: model }, info: { default: { model: 'm' } } }),
     getDefaultProvider: jest.fn().mockReturnValue('openai'),
+    modelFacts: jest.fn().mockResolvedValue([]),
     resolveModelName: jest.fn().mockResolvedValue('m'),
   };
   const doctor = {

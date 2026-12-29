@@ -548,6 +548,7 @@ export function wire(spec: Case, coverage: boolean) {
   const { models, info } = scriptedModels(spec.script, calls);
   spec.models?.(models, calls);
   const llmService: any = {
+    modelFacts: async () => [],
     getPhaseModels: async () => ({ models, info }),
     getToolCallingModel: async (_p: unknown, _c: unknown, phase: string) => ({ model: models[phase], withoutReasoning: null }),
     getDefaultProvider: async () => 'openai',

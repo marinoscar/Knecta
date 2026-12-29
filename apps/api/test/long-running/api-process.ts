@@ -170,6 +170,7 @@ Object.assign(LlmService.prototype, {
   ],
   getChatModel: async () => llm,
   getDefaultProvider: async () => 'openai',
+  modelFacts: async () => [],
   resolveModelName: async () => 'fake-model',
   getPhaseModels: async () => ({
     models: Object.fromEntries(PHASES.map((phase) => [phase, llm])),

@@ -42,6 +42,7 @@ import { Prisma, type Benchmark, type BenchmarkTrial } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { LlmService } from '../../llm/llm.service';
+import { statedPricesOf } from '../model-prices';
 import { SuiteRegistry } from '../suites/suite-registry';
 import { SuiteInstallService } from '../suites/suite-install.service';
 import { computeSemanticsFingerprint } from '../suites/semantics-fingerprint';
@@ -264,10 +265,12 @@ export class BenchmarksService implements OnApplicationBootstrap, OnModuleDestro
     const planned = planTrialOrder(questions, config.arms, config.trialsPerQuestion, config.orderSeed);
     const byId = new Map(questions.map((q) => [q.id, q]));
 
+    // Kept with the benchmark, so all its trials are priced alike
+    const modelPrices = await statedPricesOf(this.llm, config.arms);
     const settingsSnapshot = {
       dataAgent: settings.dataAgent ?? null,
       agentConfigs: { dataAgent: (settings.agentConfigs as any)?.dataAgent ?? {} },
-      benchmarks: { prices: bs.prices ?? [], healthMaxErrorRate: bs.healthMaxErrorRate },
+      benchmarks: { prices: bs.prices ?? [], healthMaxErrorRate: bs.healthMaxErrorRate, ...(modelPrices.length > 0 ? { modelPrices } : {}) },
     };
 
     const benchmark = await this.prisma.$transaction(async (tx) => {

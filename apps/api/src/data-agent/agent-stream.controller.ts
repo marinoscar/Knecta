@@ -18,7 +18,8 @@ import { PERMISSIONS } from '../common/constants/roles.constants';
 import { openSseStream } from '../common/sse/sse-stream';
 import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 import { CHAT_DELETED, ChatDeletedError } from './chat-deleted';
-import { NoUserMessageError } from './answer-end';
+import { NoUserMessageError, SETUP_FAILURE_MESSAGE } from './answer-end';
+import { ProviderNotAvailableException } from '../llm/provider-ref';
 import { DataAgentService } from './data-agent.service';
 import { LiveAnswersService } from './live-answers.service';
 import { DataAgentAgentService } from './agent/agent.service';
@@ -160,7 +161,16 @@ export class AgentStreamController {
         return;
       }
       // No exit leaves the message `generating` (#817); one that has ended already is left as it is
-      await this.dataAgentService.failAnswer(messageId, error instanceof NoUserMessageError ? 'no_user_message' : 'setup_failed');
+      const notAvailable = error instanceof ProviderNotAvailableException;
+      await this.dataAgentService.failAnswer(
+        messageId,
+        notAvailable ? 'provider_not_available' : error instanceof NoUserMessageError ? 'no_user_message' : 'setup_failed',
+      );
+      if (notAvailable) {
+        this.logger.warn(`Answer ${messageId} not started: PROVIDER_NOT_AVAILABLE`);
+        emit({ type: 'message_error', message: SETUP_FAILURE_MESSAGE.provider_not_available, code: 'provider_not_available' });
+        return;
+      }
       const errorMessage = error instanceof Error ? error.message : 'An error occurred';
       const errorStack = error instanceof Error ? error.stack : undefined;
       this.logger.error(`Stream error: ${errorMessage}`, errorStack);

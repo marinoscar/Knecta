@@ -9,7 +9,7 @@ import type { ChatClientOptions, LlmService } from '../../llm/llm.service';
 import type { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import type { InMemoryRateLimiter } from '../../oauth/rate-limiter';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
-import { modelWindowTokens } from '../../llm/model-windows';
+import { contextWindowOf } from '../../llm/registered-model-facts';
 import type { PhaseWindow } from '../context/context-window';
 
 /** A domain suggestion spends tokens: at most this many per user per minute. */
@@ -24,10 +24,11 @@ export const PROVIDER_ALIASES: Record<string, string> = { azure: 'azure_openai',
  * none is given), its `agentConfigs.semanticModel` entry, and the client
  * options of such a call (`semanticModel.llm`): the output-token limit
  * (DA6.1) and, for a call made inside a request, the time limit of
- * `callTimeoutSeconds` (#828; absent when there is none).
+ * `callTimeoutSeconds` (#828; absent when there is none). `facts` are the
+ * stated context windows of the provider's models (#1389), read here once.
  */
 export async function resolveSemanticModelAgentConfig(
-  llmService: Pick<LlmService, 'getDefaultProvider'>,
+  llmService: Pick<LlmService, 'getDefaultProvider' | 'modelFacts'>,
   systemSettingsService: Pick<SystemSettingsService, 'getSettings'>,
   llmProvider?: string,
 ) {
@@ -38,7 +39,7 @@ export async function resolveSemanticModelAgentConfig(
   const agentConfig = configs[provider] || (alias ? configs[alias] : undefined) || undefined;
   const { callTimeoutSeconds, maxOutputTokens } = resolveSemanticModelSettings(systemSettings.semanticModel).llm;
   const client: ChatClientOptions = { maxOutputTokens, ...(callTimeoutSeconds > 0 ? { timeoutMs: callTimeoutSeconds * 1000 } : {}) };
-  return { provider, agentConfig, client };
+  return { provider, agentConfig, client, facts: await llmService.modelFacts(provider) };
 }
 
 type AgentConfig = Awaited<ReturnType<typeof resolveSemanticModelAgentConfig>>;
@@ -59,11 +60,11 @@ export async function domainsChatModelWithWindow(
   logger: Pick<Logger, 'warn'>,
 ): Promise<{ llm: BaseChatModel; window: PhaseWindow }> {
   try {
-    const { provider, agentConfig, client } = await resolveConfig();
+    const { provider, agentConfig, client, facts } = await resolveConfig();
     const { config, info } = await llmService.resolveSemanticModelPhaseConfig(provider, agentConfig, 'domains');
     return {
       llm: await llmService.getChatModel(provider, config, client),
-      window: { phase: 'domains', model: info?.model, windowTokens: modelWindowTokens(provider, info?.model) },
+      window: { phase: 'domains', model: info?.model, windowTokens: contextWindowOf(provider, info?.model, facts) },
     };
   } catch (error) {
     logger.warn(`No chat model for the domains phase (${(error as Error)?.name ?? 'Error'})`);

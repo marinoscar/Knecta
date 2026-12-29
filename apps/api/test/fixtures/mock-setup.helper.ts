@@ -626,6 +626,7 @@ export function setupBaseMocks(): void {
   (prismaMock.llmProvider.findFirst as jest.Mock).mockResolvedValue(null);
   // A write of a provider is followed in its models (#1387)
   (prismaMock.llmModel.findMany as jest.Mock).mockResolvedValue([]);
+  (prismaMock.llmModel.findFirst as jest.Mock).mockResolvedValue(null);
 
   // Mock $connect and $disconnect
   (prismaMock.$connect as jest.Mock).mockResolvedValue(undefined);

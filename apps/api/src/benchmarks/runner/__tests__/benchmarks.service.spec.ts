@@ -99,7 +99,7 @@ function deps(opts: { outOfDate?: string | null; maxArms?: number; research?: Re
       ontology: { outOfDate: opts.outOfDate ?? null },
     }),
   };
-  const llm = { getEnabledProviders: jest.fn().mockResolvedValue([{ type: 'openai', name: 'OpenAI' }, { type: 'anthropic', name: 'Anthropic' }]) };
+  const llm = { modelFacts: jest.fn().mockResolvedValue([]), getEnabledProviders: jest.fn().mockResolvedValue([{ type: 'openai', name: 'OpenAI' }, { type: 'anthropic', name: 'Anthropic' }]) };
   return { settings, registry, suites, llm };
 }
 
@@ -172,6 +172,20 @@ describe('BenchmarksService.start', () => {
     gate.resolve();
     await service.waitForIdle(b.id);
     delete process.env.KNECTA_GIT_SHA;
+  });
+
+  it('keeps the stated prices of the arms\' models in the snapshot, and nothing without any (#1390)', async () => {
+    const d = deps();
+    const started = async () => {
+      const prisma = new FakePrisma();
+      const service = makeService(prisma, new FakeExecutor(prisma), d);
+      await service.waitForIdle((await service.start(input(), USER)).id);
+      return prisma.benchmark.rows[0].settingsSnapshot.benchmarks;
+    };
+    expect(await started()).not.toHaveProperty('modelPrices');
+    const prices = { inputPerMTok: 3, outputPerMTok: 4 };
+    d.llm.modelFacts.mockImplementation(async (provider: string) => (provider === 'openai' ? [{ provider, model: 'gpt-5-mini', contextWindow: 9, prices }] : []));
+    expect((await started()).modelPrices).toEqual([{ provider: 'openai', model: 'gpt-5-mini', ...prices }]);
   });
 
   it('returns 409 BENCHMARK_RUNNING while another benchmark is queued or running', async () => {

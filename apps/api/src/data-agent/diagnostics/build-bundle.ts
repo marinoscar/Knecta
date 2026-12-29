@@ -122,7 +122,7 @@ export interface BuildBundleInput {
   feedback?: readonly BundleFeedbackInput[] | null;
   /** The message's answer review; null when there is none. */
   review?: BundleReviewInput | null;
-  /** Price overrides (`benchmarks.prices`); the built-in table is used without them. */
+  /** Price overrides (`benchmarks.prices`, with the stated prices of the models); the built-in table is used without them. */
   prices?: readonly PriceOverride[] | null;
   /**
    * Accepted so one input object serves `buildBundle` and `redactBundle`;
