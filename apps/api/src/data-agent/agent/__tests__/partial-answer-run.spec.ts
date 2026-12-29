@@ -8,6 +8,7 @@ import * as partialAnswer from '../partial-answer/partial-answer';
 import { attribute, CLIENT_NAMES } from '../partial-answer/partial-answer.fixture';
 import { DataGapsService } from '../partial-answer/data-gaps.service';
 import { type Case, HAS_TIER, shop, shopWithoutConcepts, silenceAndFix, wire } from './business-first-unchanged.fixture';
+import { testAnswerModel } from '../../../../test/helpers/answer-model';
 
 /** As it is, but open to a spy. */
 jest.mock('../partial-answer/partial-answer', () => ({ __esModule: true, ...jest.requireActual('../partial-answer/partial-answer') }));
@@ -95,7 +96,7 @@ async function ask(mode: Mode | undefined, structured: Record<string, unknown[]>
     needed.push(args[4]);
     return store(...args.slice(0, 4));
   };
-  await w.service.executeAgent('chat-1', 'msg-1', spec.question ?? QUESTION, 'user-1', (e) => void w.events.push(e), undefined, undefined, false, spec.mode ? { mode: spec.mode } : {});
+  await w.service.executeAgent('chat-1', 'msg-1', spec.question ?? QUESTION, 'user-1', (e) => void w.events.push(e), testAnswerModel(), false, spec.mode ? { mode: spec.mode } : {});
   const captured = w.captured() as any;
   return {
     captured,

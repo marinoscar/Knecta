@@ -12,7 +12,7 @@
 import { HumanMessage, SystemMessage } from '@langchain/core/messages';
 import type { Logger } from '@nestjs/common';
 import { TokenBudgetExceededException } from '../../../ai-usage/token-budget.exception';
-import type { LlmModelConfig, LlmService } from '../../../llm/llm.service';
+import type { AnswerModel, LlmService } from '../../../llm/llm.service';
 import type { BusinessOntologyReadService } from '../../../ontologies/business/business-ontology-read.service';
 import { type AnswerEndStatus, throwIfStopped, untilStopped } from '../../answer-end';
 import { AnswerEndedError, ChatDeletedError } from '../../chat-deleted';
@@ -58,7 +58,7 @@ export type BusinessOnlyMetadata = DataAgentMessageMetadata & { businessOnly: tr
 type Diagnose = <M extends object>(
   metadata: M,
   status: AnswerEndStatus,
-  run: { provider: string | null; phaseInfo: PhaseModelInfoMap | null; versions: AnswerVersions; traces: CollectedTrace[] },
+  run: { phaseInfo: PhaseModelInfoMap | null; versions: AnswerVersions; traces: CollectedTrace[] },
 ) => M & Pick<DataAgentMessageMetadata, 'diagnostics'>;
 
 export interface BusinessOnlyAnswer {
@@ -68,8 +68,8 @@ export interface BusinessOnlyAnswer {
   /** Messages of the chat, oldest first; the question can be the last. */
   history: ReadonlyArray<{ role: string; content: string }>;
   mode: 'standard' | 'deep_research';
-  provider: string | undefined;
-  providerConfig: LlmModelConfig | undefined;
+  /** What the answer runs on. */
+  model: AnswerModel;
   startedAt: number;
   suggestionsEnabled: boolean;
   activityOptions: ActivityOptions;
@@ -91,7 +91,7 @@ export interface BusinessOnlyAnswer {
     search: BusinessSearch;
     /** The models of the phases. The service gets them, inside the usage context it set. */
     phaseModels: () => ReturnType<LlmService['getPhaseModels']>;
-    llm: Pick<LlmService, 'resolveModelName' | 'getDefaultProvider'>;
+    llm: Pick<LlmService, 'resolveModelName'>;
     messages: Pick<DataAgentService, 'updateAssistantMessage' | 'persistTraces' | 'storeActivity'>;
     logger: Pick<Logger, 'log' | 'warn' | 'error'>;
   };
@@ -132,21 +132,19 @@ export async function answerBusinessOnly(answer: BusinessOnlyAnswer): Promise<vo
     businessLayerVersion: null,
     graphVersion: null,
   };
-  let provider: string | null = answer.provider ?? null;
   let phaseInfo: PhaseModelInfoMap | null = null;
   const diagnosed = <M extends object>(metadata: M, status: AnswerEndStatus, traces: CollectedTrace[] = []) =>
-    answer.diagnose(metadata, status, { provider, phaseInfo, versions, traces });
+    answer.diagnose(metadata, status, { phaseInfo, versions, traces });
   run.withDiagnostics = diagnosed;
 
   const { models, info } = await deps.phaseModels();
   phaseInfo = info;
-  const modelName = info.default?.model || (await deps.llm.resolveModelName(answer.provider, answer.providerConfig));
-  provider = answer.provider || (await deps.llm.getDefaultProvider()) || 'default';
+  const modelName = info.default?.model || (await deps.llm.resolveModelName(answer.model.ref, answer.model.config));
   const tracer = new DataAgentTracer(
     messageId,
-    answer.provider || 'default',
+    answer.model.provider.type,
     modelName,
-    answer.providerConfig?.temperature,
+    answer.model.config?.temperature,
     emit as ConstructorParameters<typeof DataAgentTracer>[4],
     info,
     answer.activityOptions,

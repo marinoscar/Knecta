@@ -5,10 +5,11 @@ import { ChatOpenAI } from '@langchain/openai';
 import { ChatAnthropic } from '@langchain/anthropic';
 import { AiUsageCallbackHandler } from '../ai-usage/ai-usage-callback';
 import { AiUsageRecorder } from '../ai-usage/ai-usage-recorder';
-import { LlmProviderService } from './llm-provider.service';
+import { LlmProviderService, type RegisteredModel } from './llm-provider.service';
 import {
   TYPE_ALIASES,
   DEFAULT_MODELS,
+  PROVIDER_DISPLAY_NAMES,
   ProviderType,
   DatabricksProviderConfig,
 } from './types/provider-config.types';
@@ -23,7 +24,9 @@ import type { ProviderTestModels } from './provider-test';
 import { environmentProviders } from './environment-providers';
 import {
   configuredModelName,
+  deploymentLookupName,
   DATA_AGENT_PHASE_RULES,
+  phaseDeployment,
   phaseModelOverride,
   resolvePhaseRequest,
   SEMANTIC_MODEL_PHASE_RULES,
@@ -52,6 +55,13 @@ export interface LlmModelConfig {
   model?: string;
   /** Azure OpenAI only: the name for lookups and records, when a step has one (`ModelStepConfig.lookupModel`). */
   lookupModel?: string;
+  /**
+   * Azure OpenAI only: the deployment of a registered model (#1388). The one
+   * field that changes the address: `model` names a model to look up, as
+   * semantic model generation uses it, and never a deployment. Set by
+   * `registeredAnswerConfig` only.
+   */
+  deployment?: string;
   reasoningLevel?: string;
   /**
    * Set by the phase resolver when `reasoningLevel` came from the code
@@ -63,7 +73,33 @@ export interface LlmModelConfig {
    * Per-phase overrides (Data Agent DA2.9, semantic model SMQ.3). Read by the
    * phase methods only; each agent's settings schema limits the phase names.
    */
-  phases?: Partial<Record<string, ModelStepConfig>>;
+  phases?: Partial<Record<string, PhaseModelConfig>>;
+}
+
+/** One phase of a configuration as a run reads it. */
+export interface PhaseModelConfig extends ModelStepConfig {
+  /** See `LlmModelConfig.deployment`. */
+  deployment?: string;
+}
+
+/**
+ * What one Data Agent answer runs on (#1388), passed as one value from the
+ * question to the model calls. `id` tells the two kinds apart: a registered
+ * model has one; the environment's provider and a benchmark arm, which names
+ * provider and model itself, have none. Made by `resolveAnswerModel` and
+ * `namedAnswerModel` (`data-agent/agent/answer-model.ts`) only.
+ */
+export interface AnswerModel {
+  /** `llm_models.id`, or null. */
+  id: string | null;
+  /** Shown to people. */
+  name: string;
+  /** `type` goes into traces, usage and diagnostics; `name` is shown to people. */
+  provider: { type: string; name: string };
+  /** What the methods of this service take as provider: the id of a registered model's provider. */
+  ref: ProviderRef | undefined;
+  /** Model name and settings per phase, for the same methods. */
+  config: LlmModelConfig | undefined;
 }
 
 /**
@@ -241,6 +277,30 @@ export class LlmService {
     );
   }
 
+  /** A registered model that is on, of a provider that is on, or null. Kept 60 seconds, until a provider or model changes. */
+  resolveModel(modelId: string): Promise<RegisteredModel | null> {
+    return this.llmProviderService.getModel(modelId);
+  }
+
+  /** The default model, or null when the environment variables answer. */
+  resolveDefaultModel(): Promise<RegisteredModel | null> {
+    return this.llmProviderService.getDefaultModel();
+  }
+
+  /**
+   * The model a provider stands for: its default one, else its first one that
+   * is on. Null when no provider of the database is meant, or it has none.
+   */
+  async resolveProviderModel(provider: ProviderRef): Promise<RegisteredModel | null> {
+    return this.llmProviderService.getProviderModel(provider);
+  }
+
+  /** The name people see for a provider: its own, or that of its type for the environment's. */
+  async getProviderName(provider?: ProviderRef): Promise<string> {
+    const { ref, type } = await this.resolveTarget(provider);
+    return (await this.llmProviderService.resolveProvider(ref))?.name ?? PROVIDER_DISPLAY_NAMES[type as ProviderType] ?? type;
+  }
+
   /**
    * Resolve the effective model name for a provider using the same 3-level
    * fallback chain as getChatModel / createModelFromDbConfig:
@@ -265,6 +325,7 @@ export class LlmService {
 
     // 3. Try DB config
     const dbConfig = await this.llmProviderService.getDecryptedConfig(ref);
+    if (dbConfig && type === 'azure_openai' && runtimeConfig?.deployment) return deploymentLookupName(dbConfig, runtimeConfig.deployment);
     if (dbConfig) return configuredModelName(type as ProviderType, dbConfig);
 
     // 4. No DB config — fall back to DEFAULT_MODELS if we know the type,
@@ -322,7 +383,7 @@ export class LlmService {
     temperatureBoost?: number,
   ): Promise<{ config: LlmModelConfig; info: PhaseModelInfo }> {
     const providerType = await this.resolveProviderType(provider);
-    const modelName = await this.resolveModelName(provider, { model: phaseModelOverride(config, phase) });
+    const modelName = await this.resolveModelName(provider, { model: phaseModelOverride(config, phase), deployment: phaseDeployment(config, phase) });
     return resolvePhaseRequest(providerType, modelName, config, phase, rules, temperatureBoost);
   }
 
@@ -524,16 +585,16 @@ export class LlmService {
         const {
           apiKey,
           endpoint,
-          deployment,
           apiVersion,
-          model: defaultModel,
         } = dbConfig;
+        // #1388: another deployment only when a registered model names it, never from `model`
+        const deployment = runtimeConfig?.deployment || dbConfig.deployment;
         if (isBlank(apiKey) || !endpoint || !deployment) {
           throw new BadRequestException(
             'Azure OpenAI not fully configured',
           );
         }
-        const model = runtimeConfig?.lookupModel || runtimeConfig?.model || defaultModel || deployment;
+        const model = runtimeConfig?.lookupModel || runtimeConfig?.model || deploymentLookupName(dbConfig, deployment);
         const version = apiVersion || '2024-02-01';
 
         const fields = {

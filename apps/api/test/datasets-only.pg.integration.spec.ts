@@ -31,6 +31,7 @@ import { withQueryDatasets } from '../src/semantic-models/sources/dataset-statem
 import { VerifiedQueriesService } from '../src/ontologies/verified-queries/verified-queries.service';
 import { makeBusinessLayer } from './fixtures/business-layer.fixture';
 import { readerOverLayer } from './helpers/business-concept-reads.fake';
+import { testAnswerModel } from './helpers/answer-model';
 
 const database = process.env.DATASET_QUERY_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -288,7 +289,7 @@ describeIfDb('Every statement reads datasets only (PostgreSQL integration, #736)
       { embedQuery: async () => ({ vector: null, degraded: 'no_embedding_provider' }), search: async () => ({ mode: 'hybrid', tookMs: 1, results: [{ type: 'concept', key: 'Customer', title: 'Customer', subtitle: '', snippet: '', score: 1, matchedBy: 'meaning', concept: 'Customer' }] }) } as any,
     );
     const events: any[] = [];
-    await service.executeAgent('chat-1', 'msg-1', 'Revenue by region', 'user-1', (e) => void events.push(e), undefined, undefined, false, deep ? { mode: 'deep_research' } : {});
+    await service.executeAgent('chat-1', 'msg-1', 'Revenue by region', 'user-1', (e) => void events.push(e), testAnswerModel(), false, deep ? { mode: 'deep_research' } : {});
     return { sent, events, prompts, metadata: stored.at(-1)?.metadata, everything: JSON.stringify([events, stored, prompts]) };
   }
 

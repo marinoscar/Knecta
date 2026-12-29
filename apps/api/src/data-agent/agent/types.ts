@@ -712,6 +712,13 @@ export interface ConversationUse {
   olderMessages: number;
 }
 
+/** `metadata.answerModel` (#1388): display names as they were then. */
+export interface AnswerModelRecord {
+  id: string | null;
+  name: string;
+  provider: string;
+}
+
 export interface DataAgentMessageMetadata {
   toolCalls: TrackedToolCall[];
   tokensUsed: { prompt: number; completion: number; total: number };
@@ -739,6 +746,13 @@ export interface DataAgentMessageMetadata {
   revisionsUsed: number;
   durationMs?: number;
   startedAt?: number;
+  /**
+   * The model the answer ran on (#1388), by the names people saw then: a later
+   * rename or removal does not change an old answer. `id` is null for the
+   * environment's provider and for a benchmark arm. Absent when the answer
+   * ended before the agent started on it.
+   */
+  answerModel?: AnswerModelRecord;
   /**
    * The day relative periods were counted from, and whether the asker's profile
    * zone gave it (#1160). Never the zone's name.

@@ -23,6 +23,7 @@ import type { GroundingCatalogDataset } from '../../../ontologies/neo-ontology.s
 import { createPlannerNode } from '../../../data-agent/agent/nodes/planner.node';
 import type { DataAgentStateType } from '../../../data-agent/agent/state';
 import { toSuiteQuestion } from '../ontology-suite';
+import { testAnswerModel } from '../../../../test/helpers/answer-model';
 
 const ONTOLOGY = '11111111-1111-4111-8111-111111111111';
 const USER_ID = '00000000-0000-0000-0000-0000000000a1';
@@ -223,8 +224,9 @@ function setup(opts: {
     createMessagePair: jest.fn().mockResolvedValue({ userMessage: { id: 'um-1' }, assistantMessage: { id: 'msg-1' } }),
   };
   const agentService = {
+    namedAnswerModel: async (provider: string, config: object) => testAnswerModel(provider, config),
     executeAgent: jest.fn().mockImplementation(
-      async (_c: string, _m: string, question: string, _u: string, onEvent: Emit, _p: string, _cfg: unknown, _ws: boolean, options?: { excludeVerifiedQueryIds?: string[] }) => {
+      async (_c: string, _m: string, question: string, _u: string, onEvent: Emit, _model: unknown, _ws: boolean, options?: { excludeVerifiedQueryIds?: string[] }) => {
         // What executeAgent does with its options: ground, then prompt the model.
         const pack = await grounding.buildContextPack(
           ONTOLOGY,
@@ -292,7 +294,7 @@ describe('ontology suite trials (BM.20)', () => {
     const result = await executor.run(trial, ownCtx());
 
     expect(result.grade.verdict).toBe('pass');
-    expect(agentService.executeAgent.mock.calls[0][8]).toEqual({ excludeVerifiedQueryIds: [UNDER_TEST.id], todayZone: 'UTC' });
+    expect(agentService.executeAgent.mock.calls[0][7]).toEqual({ excludeVerifiedQueryIds: [UNDER_TEST.id], todayZone: 'UTC' });
     expect(provider.prompts.length).toBeGreaterThan(0);
     const prompt = provider.prompts.join('\n');
     // The other verified query is still offered as an example...

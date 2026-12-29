@@ -37,6 +37,7 @@ import { ValueIndexService } from '../src/ontologies/value-index/value-index.ser
 import { VerifiedQueriesService } from '../src/ontologies/verified-queries/verified-queries.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { seedChangeHistory } from './helpers/change-history-rows';
+import { testAnswerModel } from './helpers/answer-model';
 
 jest.mock('../src/data-agent/agent/graph', () => ({ buildDataAgentGraph: jest.fn() }));
 
@@ -829,7 +830,7 @@ describeIfDb('Ontology deletion (PostgreSQL and Neo4j integration, #747, #748)',
     );
     const events: any[] = [];
 
-    const error = await agent.executeAgent(chatId, messageId, 'q', ana, (e) => events.push(e)).then(
+    const error = await agent.executeAgent(chatId, messageId, 'q', ana, (e) => events.push(e), testAnswerModel()).then(
       () => null,
       (e: unknown) => e,
     );

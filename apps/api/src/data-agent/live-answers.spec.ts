@@ -5,6 +5,7 @@ import { HEARTBEAT_INTERVAL_MS } from '../common/jobs/job-timing';
 import { DataAgentAgentService } from './agent/agent.service';
 import { DataAgentService } from './data-agent.service';
 import { LiveAnswersService } from './live-answers.service';
+import { testAnswerModel } from '../../test/helpers/answer-model';
 
 describe('LiveAnswersService', () => {
   let updateMany: jest.Mock;
@@ -68,7 +69,7 @@ describe('LiveAnswersService', () => {
       expect(beats()).toEqual([beatOf('m1')]);
       throw new Error('The ontology is not ready');
     });
-    await expect(agent.executeAgent('c1', 'm1', 'q', 'u1', jest.fn())).rejects.toThrow('not ready');
+    await expect(agent.executeAgent('c1', 'm1', 'q', 'u1', jest.fn(), testAnswerModel())).rejects.toThrow('not ready');
     expect(whileAnswering).toHaveBeenCalledWith('m1', expect.any(Function));
     // Without this the sweep would call a failed run interrupted
     expect(failAnswer).toHaveBeenCalledWith('m1', 'setup_failed');
@@ -84,7 +85,7 @@ describe('LiveAnswersService', () => {
     const runAgent = jest.spyOn(agent as any, 'runAgent');
     const events: any[] = [];
 
-    const answer = agent.executeAgent('c1', 'm1', 'q', 'u1', (event) => events.push(event), undefined, undefined, false, mode ? { mode } : {});
+    const answer = agent.executeAgent('c1', 'm1', 'q', 'u1', (event) => events.push(event), testAnswerModel(), false, mode ? { mode } : {});
     await jest.runOnlyPendingTimersAsync();
     await answer;
 
@@ -94,6 +95,7 @@ describe('LiveAnswersService', () => {
     expect([id, content, status]).toEqual(['m1', '', 'cancelled']);
     expect(metadata).toMatchObject({ llmCallCount: 0, tokensUsed: { total: 0 } });
     expect(metadata.mode).toBe(mode);
+    expect(metadata.answerModel).toEqual({ id: null, name: 'test-model', provider: 'openai' });
     expect(dataAgent.failAnswer).not.toHaveBeenCalled();
     expect(events).toEqual([expect.objectContaining({ type: 'message_complete', status: 'cancelled' })]);
   });

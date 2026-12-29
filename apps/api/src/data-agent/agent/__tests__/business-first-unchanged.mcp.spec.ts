@@ -8,7 +8,7 @@
  */
 import { McpToolsService } from '../../../mcp/mcp-tools.service';
 import { makeMcpAuth } from '../../../../test/helpers/mcp-test-utils';
-import { ONTOLOGY_ID, settingsOf, shop, silenceAndFix, wire, type Case } from './business-first-unchanged.fixture';
+import { FIXTURE_MODEL, ONTOLOGY_ID, settingsOf, shop, silenceAndFix, wire, type Case } from './business-first-unchanged.fixture';
 
 silenceAndFix();
 
@@ -67,6 +67,8 @@ async function askThroughMcp(spec: Case, coverage: boolean) {
       w.events.push(e);
       onEvent(e);
     }, ...rest)) as typeof w.service.executeAgent;
+
+  w.service.resolveAnswerModel = async () => FIXTURE_MODEL;
 
   const tools = new McpToolsService(
     w.prisma as any,

@@ -10,6 +10,7 @@ import type { BenchmarkArm } from '../../benchmarks.schemas';
 import type { BenchmarkQuestion } from '../../grading/types';
 import { DataAgentAgentService } from '../../../data-agent/agent/agent.service';
 import { recordedChatModel } from '../../../../test/helpers/ai-usage.helper';
+import { testAnswerModel } from '../../../../test/helpers/answer-model';
 
 const BENCHMARK_ID = '00000000-0000-0000-0000-0000000000b1';
 const USER_ID = '00000000-0000-0000-0000-0000000000a1';
@@ -124,6 +125,7 @@ function setup(opts: {
     createMessagePair: jest.fn().mockResolvedValue({ userMessage: { id: 'um-1' }, assistantMessage: { id: 'msg-1' } }),
   };
   const agentService = {
+    namedAnswerModel: jest.fn().mockImplementation(async (provider, config) => testAnswerModel(provider, config)),
     executeAgent: jest.fn().mockImplementation(async (_c, _m, _q, _u, onEvent: Emit) => opts.agent(onEvent)),
   };
   const controlArm = {
@@ -188,6 +190,7 @@ describe('the usage rows of a trial (#989)', () => {
     const { executor } = setup({ agent: () => undefined });
     // The real entry of an answer, which sets a context only when there is none
     const agent = new DataAgentAgentService(...(Array(9).fill({}) as ConstructorParameters<typeof DataAgentAgentService>));
+    jest.spyOn(agent, 'namedAnswerModel').mockResolvedValue(testAnswerModel());
     jest.spyOn(agent as any, 'runAgent').mockImplementation(async (_c, _m, _q, _u, answer: any) => {
       await usage.callTwice();
       answerEvents(answer.emit);
@@ -233,9 +236,9 @@ describe('TrialExecutor', () => {
     expect(dataAgentService.createMessagePair).toHaveBeenCalledWith('chat-1', ANSWER_Q.question, USER_ID, { allowDisabled: true });
 
     // Arm configuration: the settings' per-phase entries plus the arm's model
-    const [, , , , , provider, providerConfig, webSearch] = agentService.executeAgent.mock.calls[0];
-    expect(provider).toBe('openai');
-    expect(providerConfig).toEqual({ model: 'gpt-5-mini', phases: { planner: { reasoningLevel: 'high' } } });
+    const [, , , , , model, webSearch] = agentService.executeAgent.mock.calls[0];
+    expect(model).toMatchObject({ id: null, ref: 'openai' });
+    expect(model.config).toEqual({ model: 'gpt-5-mini', phases: { planner: { reasoningLevel: 'high' } } });
     expect(webSearch).toBe(false);
 
     const data = savedData(prisma);
@@ -510,8 +513,8 @@ describe('TrialExecutor, deep_research arm (DA4.15)', () => {
       mode: 'deep_research',
     });
     const call = agentService.executeAgent.mock.calls[0];
-    expect(call[7]).toBe(false);
-    expect(call[8]).toEqual({ mode: 'deep_research', todayZone: 'UTC' });
+    expect(call[6]).toBe(false);
+    expect(call[7]).toEqual({ mode: 'deep_research', todayZone: 'UTC' });
     expect(result.grade.verdict).toBe('pass');
     const data = savedData(prisma);
     expect(data.finalSql).toBe(sql);
@@ -522,7 +525,7 @@ describe('TrialExecutor, deep_research arm (DA4.15)', () => {
     const { executor, dataAgentService, agentService } = setup({ agent: (emit) => answerEvents(emit) });
     await executor.run(trial(), { ...ctx(), arm: { ...ARM, agentMode: 'standard' } });
     expect(dataAgentService.createMessagePair).toHaveBeenCalledWith('chat-1', ANSWER_Q.question, USER_ID, { allowDisabled: true });
-    expect(agentService.executeAgent.mock.calls[0][8]).toEqual({ todayZone: 'UTC' });
+    expect(agentService.executeAgent.mock.calls[0][7]).toEqual({ todayZone: 'UTC' });
   });
 });
 
@@ -553,7 +556,7 @@ describe('TrialExecutor, schema-only control arm (BM.18)', () => {
         question: ANSWER_Q.question,
         connectionId: SUITE.connectionId,
         databaseName: SUITE.databaseName,
-        provider: 'openai',
+        model: expect.objectContaining({ id: null, ref: 'openai', config: expect.objectContaining({ model: 'gpt-5-mini' }) }),
       }),
     );
     expect(result.grade.verdict).toBe('pass');

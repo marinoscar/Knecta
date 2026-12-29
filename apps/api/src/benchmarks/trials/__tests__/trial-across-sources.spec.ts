@@ -9,6 +9,7 @@ import { joinViolationsOf } from '../trial-metrics';
 import { extractFinalSql } from '../../grading/metrics';
 import { KNECTA_TWO_SOURCES_PACK } from '../../packs/knecta-two-sources/pack';
 import { MODEL_SOURCES, openDatabases } from '../../packs/knecta-two-sources/__tests__/two-databases';
+import { testAnswerModel } from '../../../../test/helpers/answer-model';
 
 type Event = { type: string; [k: string]: any };
 
@@ -104,7 +105,11 @@ describe('a trial over two connections', () => {
     const executor = new TrialExecutor(
       prisma,
       { createChat: async () => ({ id: 'chat' }), createMessagePair: async () => ({ assistantMessage: { id: 'msg' } }) } as any,
-      { executeAgent: async (_c: any, _m: any, _q: any, _u: any, emit: any) => events.forEach((e) => emit(opts.research && e.type !== 'message_complete' ? { ...e, subQuestionId: 'sq1' } : e)) } as any,
+      {
+        namedAnswerModel: async () => testAnswerModel(),
+        executeAgent: async (_c: any, _m: any, _q: any, _u: any, emit: any) =>
+          events.forEach((e) => emit(opts.research && e.type !== 'message_complete' ? { ...e, subQuestionId: 'sq1' } : e)),
+      } as any,
       { executeQuery } as any,
       { getSettings: async () => ({}) } as any,
       {} as any,

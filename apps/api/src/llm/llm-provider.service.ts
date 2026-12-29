@@ -17,6 +17,7 @@ import { UpdateLlmProviderDto } from './dto/update-llm-provider.dto';
 import { SENSITIVE_FIELDS, DEFAULT_MODELS, ProviderType, TYPE_ALIASES } from './types/provider-config.types';
 import { environmentFacts } from './environment-providers';
 import { createProviderModel, followProviderEdit, lockProviders, settleDefault } from './provider-models';
+import type { ModelSteps } from './phase-request';
 import { isProviderId, ProviderNotAvailableException, type ProviderRef } from './provider-ref';
 import { credentialRedactor, ProviderTestModels, ProviderTestResult, runProviderChecks } from './provider-test';
 
@@ -29,7 +30,43 @@ function validateConfig(config: unknown, schema: z.ZodType): void {
 export interface ResolvedProvider {
   id: string;
   type: string;
+  /** Shown to people */
+  name: string;
   config: any;
+}
+
+/** A model that is on, of a provider that is on (#1388). */
+export interface RegisteredModel {
+  modelId: string;
+  providerId: string;
+  providerType: string;
+  /** Shown to people, as `name` */
+  providerName: string;
+  /** The exact name at the provider: the deployment for Azure OpenAI */
+  model: string;
+  name: string;
+  steps: ModelSteps | null;
+}
+
+const USABLE_MODEL = { enabled: true, provider: { enabled: true } } satisfies Prisma.LlmModelWhereInput;
+const MODEL_SELECT = {
+  id: true,
+  model: true,
+  name: true,
+  steps: true,
+  provider: { select: { id: true, type: true, name: true } },
+} satisfies Prisma.LlmModelSelect;
+
+function registeredModel(row: Prisma.LlmModelGetPayload<{ select: typeof MODEL_SELECT }>): RegisteredModel {
+  return {
+    modelId: row.id,
+    providerId: row.provider.id,
+    providerType: row.provider.type,
+    providerName: row.provider.name,
+    model: row.model,
+    name: row.name,
+    steps: row.steps as ModelSteps | null,
+  };
 }
 
 /**
@@ -59,6 +96,7 @@ export class LlmProviderService {
   /** Which provider a type stands for; the provider itself is cached once, by its id. */
   private idByType: Map<string, { id: string; expiry: number }> = new Map();
   private readonly CACHE_TTL_MS = 60_000; // 60 seconds
+  private modelCache: Map<string, { model: RegisteredModel; expiry: number }> = new Map();
   private providerListCache: { data: any[]; expiry: number } | null = null;
 
   constructor(
@@ -301,7 +339,7 @@ export class LlmProviderService {
       return null;
     }
 
-    const provider = { id: record.id, type: record.type, config: this.decryptConfig(record.encryptedConfig) };
+    const provider = { id: record.id, type: record.type, name: record.name, config: this.decryptConfig(record.encryptedConfig) };
     const expiry = now + this.CACHE_TTL_MS;
     this.providerCache.set(record.id, { provider, expiry });
     if (!byId) this.idByType.set(key, { id: record.id, expiry });
@@ -311,6 +349,35 @@ export class LlmProviderService {
   /** The decrypted config of the provider a reference names, as `resolveProvider`. */
   async getDecryptedConfig(ref: ProviderRef): Promise<any | null> {
     return (await this.resolveProvider(ref))?.config ?? null;
+  }
+
+  /** A model by its id; null when it or its provider is off or gone. Cached. */
+  async getModel(id: string): Promise<RegisteredModel | null> {
+    const cached = this.modelCache.get(id);
+    if (cached && cached.expiry > Date.now()) return cached.model;
+    const row = await this.prisma.llmModel.findFirst({ where: { id, ...USABLE_MODEL }, select: MODEL_SELECT });
+    if (!row) return null;
+    const model = registeredModel(row);
+    this.modelCache.set(id, { model, expiry: Date.now() + this.CACHE_TTL_MS });
+    return model;
+  }
+
+  /** The default model, or null. Read each time, as the default provider is. */
+  async getDefaultModel(): Promise<RegisteredModel | null> {
+    const row = await this.prisma.llmModel.findFirst({ where: { isDefault: true, ...USABLE_MODEL }, select: MODEL_SELECT });
+    return row && registeredModel(row);
+  }
+
+  /** The default model of the provider a reference names, else its first one that is on; null when there is neither. */
+  async getProviderModel(ref: ProviderRef): Promise<RegisteredModel | null> {
+    const provider = await this.resolveProvider(ref);
+    if (!provider) return null;
+    const row = await this.prisma.llmModel.findFirst({
+      where: { providerId: provider.id, ...USABLE_MODEL },
+      orderBy: [{ isDefault: 'desc' }, { position: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+      select: MODEL_SELECT,
+    });
+    return row && registeredModel(row);
   }
 
   /**
@@ -434,6 +501,7 @@ export class LlmProviderService {
   invalidateCache(): void {
     this.providerCache.clear();
     this.idByType.clear();
+    this.modelCache.clear();
     this.providerListCache = null;
   }
 

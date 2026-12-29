@@ -11,6 +11,7 @@ import type { ConceptDocument, RelationshipDocument } from '../../../../ontologi
 import { rankLexical } from '../../../../ontologies/grounding/lexical';
 import { DATA_AGENT_PHASES } from '../../../../common/types/agent-phases';
 import { DataAgentAgentService } from '../../agent.service';
+import { testAnswerModel } from '../../../../../test/helpers/answer-model';
 
 const knecta = (values: Record<string, unknown>) => Object.fromEntries(Object.entries(values).map(([k, value]) => [`knecta:${k}`, value]));
 export const attribute = (name: string, type: string, over: Partial<RelationshipDocument> = {}): RelationshipDocument =>
@@ -200,7 +201,7 @@ export async function ask({ question, script = {}, documents = PURCHASING, histo
   const events: any[] = [];
   let thrown: unknown = null;
   await service
-    .executeAgent('chat-1', 'msg-1', question, 'user-1', (e) => events.push(e), undefined, undefined, false, mode ? { mode } : {})
+    .executeAgent('chat-1', 'msg-1', question, 'user-1', (e) => events.push(e), testAnswerModel(), false, mode ? { mode } : {})
     .catch((error) => {
       thrown = error;
     });

@@ -14,6 +14,7 @@ import type { ContextPack } from '../../ontologies/grounding/grounding.types';
 
 jest.mock('./graph', () => ({ buildDataAgentGraph: jest.fn() }));
 import { buildDataAgentGraph } from './graph';
+import { testAnswerModel } from '../../../test/helpers/answer-model';
 
 const CHAT = {
   id: 'chat-1',
@@ -130,7 +131,7 @@ describe('DataAgentAgentService activity (DA5.1)', () => {
     graphWith(answering);
     const { service, dataAgentService, llm } = build();
     const events: any[] = [];
-    await service.executeAgent('chat-1', 'msg-1', 'Revenue by state', 'user-1', (e) => events.push(e));
+    await service.executeAgent('chat-1', 'msg-1', 'Revenue by state', 'user-1', (e) => events.push(e), testAnswerModel());
 
     const activity = events.filter((e) => e.type === 'activity');
     expect(activity.map((e) => e.kind)).toEqual(['context_read', 'datasets_found', 'joins_resolved', 'examples_matched', 'llm_sent']);
@@ -150,7 +151,7 @@ describe('DataAgentAgentService activity (DA5.1)', () => {
     graphWith(answering);
     const { service, dataAgentService } = build({ activity: { enabled: false } });
     const events: any[] = [];
-    await service.executeAgent('chat-1', 'msg-1', 'Revenue by state', 'user-1', (e) => events.push(e));
+    await service.executeAgent('chat-1', 'msg-1', 'Revenue by state', 'user-1', (e) => events.push(e), testAnswerModel());
     expect(events.some((e) => e.type === 'activity')).toBe(false);
     expect(dataAgentService.updateAssistantMessage.mock.calls.at(-1)![2]).not.toHaveProperty('activity');
   });
@@ -158,7 +159,7 @@ describe('DataAgentAgentService activity (DA5.1)', () => {
   it('a benchmark trial chat stores no metadata.activity', async () => {
     graphWith(answering);
     const { service, dataAgentService } = build({}, { ...CHAT, benchmarkId: 'bm-1' });
-    await service.executeAgent('chat-1', 'msg-1', 'Revenue by state', 'user-1', jest.fn());
+    await service.executeAgent('chat-1', 'msg-1', 'Revenue by state', 'user-1', jest.fn(), testAnswerModel());
     expect(dataAgentService.updateAssistantMessage.mock.calls.at(-1)![2]).not.toHaveProperty('activity');
   });
 
@@ -174,7 +175,7 @@ describe('DataAgentAgentService activity (DA5.1)', () => {
     }));
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const events: any[] = [];
-    await service.executeAgent('chat-1', 'msg-1', 'Revenue by state', 'user-1', (e) => events.push(e));
+    await service.executeAgent('chat-1', 'msg-1', 'Revenue by state', 'user-1', (e) => events.push(e), testAnswerModel());
     warn.mockRestore();
 
     const tail = events.filter((e) => e.type === 'activity' || e.type === 'message_error').slice(-3);
@@ -210,7 +211,7 @@ describe('DataAgentAgentService activity (DA5.1)', () => {
     }));
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
     const events: any[] = [];
-    await service.executeAgent('chat-1', 'msg-1', 'Revenue by state', 'user-1', (e) => events.push(e));
+    await service.executeAgent('chat-1', 'msg-1', 'Revenue by state', 'user-1', (e) => events.push(e), testAnswerModel());
     warn.mockRestore();
 
     expect(events.find((e) => e.kind === 'llm_retry').detail.reason).toBe(reason);

@@ -126,6 +126,7 @@ async function main(): Promise<number> {
     const provider = benchmarkProvider(process.env);
     const temperature = process.env.BENCHMARK_LLM_TEMPERATURE !== undefined ? Number(process.env.BENCHMARK_LLM_TEMPERATURE) : 0;
     const providerConfig = { model: process.env.BENCHMARK_LLM_MODEL || undefined, temperature };
+    const answerModel = await agent.namedAnswerModel(provider, providerConfig);
     const model = await llm.resolveModelName(provider, providerConfig);
     log(`provider=${provider} model=${model} temperature=${temperature} runs=${opts.runs} questions=${selected.length}`);
 
@@ -182,8 +183,7 @@ async function main(): Promise<number> {
               q.question,
               setup.userId,
               (event) => events.push({ at: Date.now(), event }),
-              provider,
-              providerConfig,
+              answerModel,
               false,
               // #1160: a benchmark counts today in UTC, so results compare
               { todayZone: 'UTC' },
