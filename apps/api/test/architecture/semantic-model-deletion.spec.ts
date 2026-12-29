@@ -31,6 +31,10 @@ const WRITE = new RegExp(`\\bsemanticModel(Element|Source|ContextPart|Run|Sugges
 const LOCKING: Record<string, { outside?: string[] }> = {
   'benchmarks/suites/suite-install.service.ts': {},
   'ontologies/ontologies.service.ts': {},
+  'semantic-models/context/context-files.service.ts': {
+    // The hourly removal of uploaded files that nobody saved
+    outside: ['semanticModelContextPart.deleteMany('],
+  },
   'semantic-models/context/generation-context.service.ts': {},
   'semantic-models/domains/semantic-model-domains.service.ts': {},
   'semantic-models/elements/element-authoring.service.ts': {},

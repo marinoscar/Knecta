@@ -15,7 +15,9 @@ import { changeHistoryTables } from '../../../../test/helpers/change-history-tab
 type Row = Record<string, any>;
 
 function matchValue(value: any, cond: any): boolean {
-  if (cond === null || typeof cond !== 'object' || cond instanceof Date) return value === cond;
+  // A column a test row does not name is null, as in the database
+  if (cond === null) return value === null || value === undefined;
+  if (typeof cond !== 'object' || cond instanceof Date) return value === cond;
   if ('in' in cond) return cond.in.includes(value);
   if ('not' in cond) return value !== cond.not;
   if ('lt' in cond) return value instanceof Date && value < cond.lt;
@@ -145,6 +147,11 @@ function table(rows: Row[], defaults: () => Row, unique?: (a: Row, b: Row) => bo
   };
 }
 
+/** The columns of a file (#1337) of a context part that is none. */
+const NO_FILE = {
+  fileName: null, mime: null, bytes: null, sha256: null, readStatus: null, readCode: null, pages: null, pagesWithoutText: null, chars: null, pageStarts: null, stagedAt: null,
+};
+
 export function createFakePrisma() {
   const models: Row[] = [];
   const elements: Row[] = [];
@@ -168,7 +175,7 @@ export function createFakePrisma() {
         const relation = args.select?.[name] ?? args.include?.[name];
         if (!relation) continue;
         out[name] = rows
-          .filter((p) => p.semanticModelId === id)
+          .filter((p) => p.semanticModelId === id && matches(p, relation.where))
           .sort((a, b) => a.position - b.position)
           .map((p) => pick(p, relation.select));
       }
@@ -194,7 +201,7 @@ export function createFakePrisma() {
     semanticModel: { ...modelTable, create: createModel, findUnique: withParts(modelTable.findUnique), findFirst: withParts(modelTable.findFirst) },
     semanticModelContextPart: table(
       contextParts,
-      () => ({ title: '', addedById: null, addedAt: new Date() }),
+      () => ({ title: '', addedById: null, addedAt: new Date(), ...NO_FILE }),
       (a, b) => a.id === b.id || (a.semanticModelId === b.semanticModelId && a.position === b.position),
     ),
     semanticModelElement: table(
