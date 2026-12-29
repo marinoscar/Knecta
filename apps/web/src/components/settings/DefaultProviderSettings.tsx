@@ -25,6 +25,7 @@ const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
   azure_openai: 'Azure OpenAI',
   snowflake_cortex: 'Snowflake Cortex',
   databricks: 'Databricks',
+  openai_compatible: 'OpenAI-compatible',
 };
 
 export function DefaultProviderSettings({

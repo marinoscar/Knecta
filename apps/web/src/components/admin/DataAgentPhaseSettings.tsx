@@ -15,7 +15,7 @@ import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import type { AgentPhase, AgentPhaseConfig, AgentPhasesConfig, DataAgentModelPhase, SemanticModelPhase } from '../../types';
 
 /** Small fields are 40 px high; on a phone they grow to a 44 px touch target. */
-const PHONE_TOUCH_TARGET = {
+export const PHONE_TOUCH_TARGET = {
   '& .MuiInputBase-root': { minHeight: { xs: 44, sm: 40 } },
   '& .MuiInputLabel-root:not(.MuiInputLabel-shrink)': { mt: { xs: '2px', sm: 0 } },
 };
@@ -66,7 +66,8 @@ const ANTHROPIC_NOTE = {
   semanticModel: ' Thinking stays off for the relationships, domains, suggestions and query draft phases, which need structured output.',
 } as const;
 
-function effortOptions(providerType: string): { value: string; label: string }[] | null {
+/** The efforts a provider type takes; null when none is sent. */
+export function effortOptions(providerType: string): { value: string; label: string }[] | null {
   if (providerType === 'openai' || providerType === 'azure_openai') {
     return ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].map((v) => ({
       value: v,
@@ -80,7 +81,7 @@ function effortOptions(providerType: string): { value: string; label: string }[]
       { value: '16000', label: 'Thinking, 16,000 tokens' },
     ];
   }
-  // Snowflake Cortex, Databricks: no effort control is sent.
+  // Snowflake Cortex, Databricks: no effort control is sent. An OpenAI-compatible server gets one only when its provider says so.
   return null;
 }
 
@@ -94,8 +95,10 @@ interface DataAgentPhaseSettingsProps {
 }
 
 /**
- * "Advanced: per phase" for one provider of the Data Agent: model and effort
- * per phase. An empty field uses the provider-level value or the default.
+ * "Advanced: per phase" for one provider of an agent: effort per phase, and
+ * for semantic models also the model. The Data Agent's models are registered
+ * under LLM providers (#1391). An empty field uses the provider-level value or
+ * the default.
  */
 export function DataAgentPhaseSettings({
   providerType,
@@ -107,10 +110,9 @@ export function DataAgentPhaseSettings({
   const rows: PhaseRow[] = agent === 'semanticModel' ? SEMANTIC_MODEL_PHASES : DATA_AGENT_PHASES;
   const options = effortOptions(providerType);
   const current = phases ?? {};
-  const overrides = Object.keys(current).filter((k) => {
-    const entry = current[k as AgentPhase];
-    return entry && Object.keys(entry).length > 0;
-  }).length;
+  const withModel = agent === 'semanticModel';
+  // A model the Data Agent had here before #1391 is no longer used: it is kept as stored and not counted.
+  const overrides = Object.values(current).filter((entry) => entry && Object.keys(entry).some((k) => withModel || k !== 'model')).length;
 
   const updatePhase = (phase: AgentPhase, updates: Partial<AgentPhaseConfig>) => {
     const entry: AgentPhaseConfig = { ...current[phase], ...updates };
@@ -148,7 +150,7 @@ export function DataAgentPhaseSettings({
               key={phase.key}
               sx={{
                 display: 'grid',
-                gridTemplateColumns: { xs: '1fr', sm: '10rem 1fr 1fr' },
+                gridTemplateColumns: { xs: '1fr', sm: withModel ? '10rem 1fr 1fr' : '10rem 1fr' },
                 gap: 2,
                 alignItems: 'center',
                 mb: 2,
@@ -169,17 +171,19 @@ export function DataAgentPhaseSettings({
                   </Typography>
                 )}
               </Box>
-              <TextField
-                size="small"
-                // The row names the phase; the full name would be cut off on a phone.
-                label="Model"
-                value={entry.model ?? ''}
-                placeholder="Provider model"
-                onChange={(e) => updatePhase(phase.key, { model: e.target.value })}
-                disabled={disabled}
-                inputProps={{ maxLength: 100, 'aria-label': `${phase.label} model` }}
-                sx={PHONE_TOUCH_TARGET}
-              />
+              {withModel && (
+                <TextField
+                  size="small"
+                  // The row names the phase; the full name would be cut off on a phone.
+                  label="Model"
+                  value={entry.model ?? ''}
+                  placeholder="Provider model"
+                  onChange={(e) => updatePhase(phase.key, { model: e.target.value })}
+                  disabled={disabled}
+                  inputProps={{ maxLength: 100, 'aria-label': `${phase.label} model` }}
+                  sx={PHONE_TOUCH_TARGET}
+                />
+              )}
               {options ? (
                 <FormControl size="small" sx={PHONE_TOUCH_TARGET}>
                   <InputLabel id={`${providerType}-${phase.key}-effort`}>Effort</InputLabel>

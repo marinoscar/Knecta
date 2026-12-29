@@ -27,6 +27,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   azure_openai: 'Azure OpenAI',
   snowflake_cortex: 'Snowflake Cortex',
   databricks: 'Databricks',
+  openai_compatible: 'OpenAI-compatible',
 };
 
 export const providerLabel = (code: string): string => PROVIDER_LABELS[code] ?? code;

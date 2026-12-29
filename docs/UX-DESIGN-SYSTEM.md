@@ -794,7 +794,7 @@ Administration (`ADMIN_SECTIONS`; hub `/admin/settings`, title "Administration",
 | People & access | Users | Add people, see how each one signs in, and help someone who is locked out. | `PeopleOutline` | `/admin/settings/users` | `users:read` **and** admin |
 | People & access | Allowlist | The email addresses allowed to sign in. | `PlaylistAddCheckOutlined` | `/admin/settings/allowlist` | `allowlist:read` |
 | People & access | Authentication | Sign-in methods and password rules. | `LockPersonOutlined` | `/admin/settings/authentication` | `system_settings:read` (saving the password rules needs `system_settings:write`; the password switch is the super administrator's) |
-| AI | LLM providers | Add, test and choose the default AI providers. | `MemoryOutlined` | `/admin/settings/llm-providers` | `llm_providers:read` **and** admin |
+| AI | LLM providers | The AI providers, their models and who can use each model. | `MemoryOutlined` | `/admin/settings/llm-providers` | `llm_providers:read` **and** admin |
 | AI | Agent configuration | Per-provider model parameters for the Data Agent and the Semantic Model Agent. | `TuneOutlined` | `/admin/settings/agents` | `system_settings:read` |
 | AI | Semantic models | How semantic models are generated. | `SchemaOutlined` | `/admin/settings/semantic-models` | `system_settings:read` (saving needs `system_settings:write`) |
 | AI | Ontology Doctor | When check-ups of the ontologies run, and their limits. | `MonitorHeartOutlined` | `/admin/settings/ontology-doctor` | `system_settings:read` (saving needs `system_settings:write`) |
@@ -864,7 +864,7 @@ Frames that wrap it (all in `pages/`):
 | Frame | For | Adds |
 |---|---|---|
 | `pages/settings/UserSettingsFrame.tsx` | Profile, Appearance, Default AI provider | `useUserSettings()`, `CardSkeleton rows={2}` on first load, `ErrorBanner`, save feedback; passes `{ settings, isSaving, update…, succeed, fail }` to its child |
-| `pages/admin/AdminSettingsPage.tsx` | Users, Allowlist, LLM providers | an outlined `Paper` (`p: { xs: 2, sm: 3 }`, `minWidth: 0`) around the page; exports `ADMIN_BACK = { to: '/admin/settings', label: 'Administration' }` |
+| `pages/admin/AdminSettingsPage.tsx` | Users, Allowlist, LLM providers | an outlined `Paper` (`p: { xs: 2, sm: 3 }`, `minWidth: 0`) around the page, left out with `panel={false}` when the page has cards of its own (LLM providers); `primary` is the page's main action; exports `ADMIN_BACK = { to: '/admin/settings', label: 'Administration' }` |
 | `pages/admin/SystemSettingsFrame.tsx` | Agent configuration, Semantic models, Ontology Doctor, Value index, Deep research, Web search, Token budgets, Interface, API reference, Change history | `useSystemSettings()`, skeleton, `ErrorBanner`, read-only notice, "Last updated by" line, save feedback, an outlined `Paper` (`panel={false}` for a page with cards of its own: Change history); passes `{ settings, disabled, save, saveAgentConfig }` |
 
 A card page is tiny:
@@ -2168,6 +2168,22 @@ One component, `components/answers/AnswerDetail.tsx`, on `/admin/settings/answer
 
 ![The Change history page with the retention fields, what is always kept and what is stored, dark](ux/screenshots/web-admin-change-history-desktop-dark.png)
 
+### 9.7q LLM providers (admin card page)
+
+`/admin/settings/llm-providers` (`pages/admin/LlmProvidersPage.tsx`, `components/admin/LlmProviderCard.tsx`; rules in `docs/specs/LLM-PROVIDERS.md`). It is the pattern for **things that own a short list**: one outlined card per owner on the page itself, with the list inside.
+
+- **Card head:** name, type chip, a second line for the address; to the right the last test, the switch and the icon actions, then **Add model**. Below `md` the actions go under the name and **Add model** to the foot of the card at full width.
+- **List:** `ResponsiveList`: a table from `md`, divided entries inside the same card below it, never cards in a card.
+- **Default:** a filled star is a mark, not a button; an outlined star is the action and asks first, naming the new and the former one.
+- **What is off and why:** an action that can never work (deleting the default) is disabled with a tooltip. One that the server decides stays usable, and its refusal is a sentence in the same card.
+- **Test before saving:** the dialog's main button is disabled until the test of exactly these values passed; every change clears the result. The three checks are listed with what to do about a failure.
+- **Rare settings** ("Step settings", "Advanced settings") are outlined accordions that are closed at first and say in the summary how many settings are changed.
+- **Stored secrets:** an empty field with `********` as placeholder and "Leave this empty to keep it".
+- Shots (`scripts/ux-screens/web.mjs`, light and dark, desktop and phone): `admin-llm-providers`, `admin-llm-provider-checks`, `-provider-add`, `-provider-advanced`, `admin-llm-model-add`, `-model-steps`, `-model-steps-fine`, `-model-default`, `-model-refused`.
+
+![A model with the model of one step changed, dark](ux/screenshots/web-admin-llm-model-steps-desktop-dark.png)
+*Step settings of a model (sample data).*
+
 ### 9.8 Do / Don't (all patterns)
 
 - Do keep the order: header, filters, error, skeleton, content, empty state.
@@ -2826,8 +2842,12 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `admin-set-password` | `/admin/settings/users` | desktop, phone | light, dark |
 | `admin-users-token-cap` | `/admin/settings/users` ("Set daily token cap" of one person) | desktop, phone | dark |
 | `admin-authentication` | `/admin/settings/authentication` | desktop, phone | light, dark |
-| `admin-llm-providers` | `/admin/settings/llm-providers` | desktop | light, dark |
-| `admin-llm-provider-checks` | `/admin/settings/llm-providers` (the checks of a last test open) | desktop, phone | dark |
+| `admin-llm-providers` | `/admin/settings/llm-providers` | desktop, phone | light, dark |
+| `admin-llm-provider-checks` | `/admin/settings/llm-providers` (the checks of a last test open) | desktop, phone | light, dark |
+| `admin-llm-provider-add`, `admin-llm-provider-advanced` | `/admin/settings/llm-providers` (adding a server of one's own) | desktop, phone | light, dark |
+| `admin-llm-model-add`, `admin-llm-model-steps`, `admin-llm-model-steps-fine` | `/admin/settings/llm-providers` (the model dialog) | desktop, phone | light, dark |
+| `admin-llm-model-default`, `admin-llm-model-refused` | `/admin/settings/llm-providers` (the default question; a refused switch) | desktop, phone | light, dark |
+| `admin-agents-models` | `/admin/settings/agents` (where the Data Agent's models are chosen) | desktop, phone | light, dark |
 | `admin-deep-research` | `/admin/settings/deep-research` | desktop, phone | light, dark |
 | `admin-agents-research-phases` | `/admin/settings/agents` | desktop, phone | light, dark |
 | `oauth-consent` | `/oauth/consent?request=req-demo` | desktop, phone | light, dark |

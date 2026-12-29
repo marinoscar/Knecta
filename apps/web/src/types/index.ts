@@ -795,9 +795,9 @@ export interface LLMProviderInfo {
   enabled: boolean;
   isDefault: boolean;
   model?: string;
-  lastTestedAt?: string;
-  lastTestResult?: boolean;
-  lastTestMessage?: string;
+  lastTestedAt?: string | null;
+  lastTestResult?: boolean | null;
+  lastTestMessage?: string | null;
   /** Null when never tested, or last tested before the checks existed (#849). */
   lastTestChecks?: LlmProviderTestChecks | null;
 }
@@ -842,6 +842,67 @@ export interface UpdateLlmProviderRequest {
   enabled?: boolean;
   isDefault?: boolean;
   config?: Record<string, any>;
+}
+
+/** Model, effort and temperature of single steps of an answer; a step left out runs like the model itself. */
+export type LlmModelSteps = Partial<Record<DataAgentModelPhase, AgentPhaseConfig>>;
+
+/** One registered model of a provider, as administrators see it (#1373). */
+export interface AdminLlmModel {
+  id: string;
+  providerId: string;
+  /** The exact name at the provider; for Azure OpenAI the deployment. */
+  model: string;
+  name: string;
+  description: string | null;
+  enabled: boolean;
+  isDefault: boolean;
+  steps: LlmModelSteps | null;
+  position: number;
+  contextWindow: number | null;
+  prices: { inputPerMTok: number; outputPerMTok: number; cachedInputPerMTok?: number } | null;
+  lastTestedAt: string | null;
+  lastTestResult: boolean | null;
+  lastTestMessage: string | null;
+  lastTestChecks: LlmProviderTestChecks | null;
+  /** No passed test is newer than the last change of the model, its steps or its provider. */
+  needsTest: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** A provider with its models: `GET /api/llm/providers?scope=all`. */
+export interface AdminLlmProvider extends LLMProviderDetail {
+  models: AdminLlmModel[];
+}
+
+export interface CreateLlmModelRequest {
+  model: string;
+  name: string;
+  description?: string;
+  steps?: LlmModelSteps;
+  /** From a passed test of the same model and steps. */
+  testToken?: string;
+}
+
+export interface UpdateLlmModelRequest {
+  name?: string;
+  description?: string | null;
+  steps?: LlmModelSteps | null;
+  enabled?: boolean;
+}
+
+/** `testToken` comes only with a passed test of a model that is not saved yet. */
+export interface LlmModelTestResult extends LlmProviderTestResult {
+  testToken?: string;
+}
+
+/** Tests an address and key that are not saved. */
+export interface TestLlmProviderConfigRequest {
+  type: LLMProviderType;
+  config: Record<string, unknown>;
+  /** On an edit: a masked value in `config` is the stored one of this provider. */
+  providerId?: string;
 }
 
 // ==========================================

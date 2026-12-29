@@ -70,7 +70,7 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
     cards: [
       {
         title: 'LLM providers',
-        description: 'Add, test and choose the default AI providers.',
+        description: 'The AI providers, their models and who can use each model.',
         Icon: MemoryOutlinedIcon,
         path: '/admin/settings/llm-providers',
         // Every role can read the enabled providers (the chat's model picker),
