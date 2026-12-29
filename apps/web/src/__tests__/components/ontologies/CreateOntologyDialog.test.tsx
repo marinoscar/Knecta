@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
@@ -24,6 +24,7 @@ import { downloadExcelTemplate, startExcelCheck } from '../../../services/excelW
 import { downloadStarterOntology } from '../../../services/businessOntology';
 import { takePendingImport } from '../../../components/ontologies/pendingImport';
 import { nameFromFile } from '../../../components/ontologies/fileRules';
+import { mockViewportWidth } from '../../utils/viewport';
 
 const FROM_MODEL = /^From a semantic model/;
 const FROM_BUSINESS = /^From the business/;
@@ -276,5 +277,29 @@ describe('CreateOntologyDialog from a file (#1295)', () => {
     await user.click(screen.getByRole('button', { name: 'YAML' }));
     await user.click(screen.getByRole('button', { name: 'JSON' }));
     expect(vi.mocked(downloadStarterOntology).mock.calls).toEqual([['yaml'], ['json']]);
+  });
+});
+
+// jsdom has no layout: what is checked is which form of the dialog a width gets.
+// That it fits and scrolls is in tests/e2e/specs/ontology-start.spec.ts.
+describe('CreateOntologyDialog by width (#1295)', () => {
+  let restore: () => void = () => undefined;
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(getSemanticModels).mockResolvedValue(models('Purchasing'));
+  });
+  afterEach(() => restore());
+
+  it.each([
+    { width: 390, fullScreen: true, submit: 'Create and check', drop: 'Choose your workbook' },
+    { width: 600, fullScreen: false, submit: 'Create and check the file', drop: 'Drop your workbook here' },
+  ])('at $width px: full screen $fullScreen, "$submit"', async ({ width, fullScreen, submit, drop }) => {
+    restore = mockViewportWidth(width);
+    const { user } = open();
+    await user.click(screen.getByRole('radio', { name: FROM_FILE }));
+    const paper = screen.getByRole('dialog', { name: 'New ontology' });
+    expect(paper.classList.contains('MuiDialog-paperFullScreen')).toBe(fullScreen);
+    expect(screen.getByRole('button', { name: submit })).toBeInTheDocument();
+    expect(screen.getByText(drop)).toBeInTheDocument();
   });
 });
