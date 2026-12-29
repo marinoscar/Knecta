@@ -153,6 +153,23 @@ function endOfQuery(tokens: SqlTokenSpan[]): number {
 /** Dialects where `"…"` is a string by default, not a name. */
 export const DOUBLE_QUOTED_STRINGS: ReadonlySet<SqlDialect> = new Set<SqlDialect>(['mysql', 'databricks']);
 
+/**
+ * The names a statement writes as names, in lower case: its words and quoted
+ * names. A text in quotes is none, so a label that stands only as one
+ * (`AS 'Ana'`, or `AS "Ana"` where double quotes make a string) is not here.
+ */
+export function writtenNames(sql: string, dialect: SqlDialect): Set<string> {
+  const names = new Set<string>();
+  for (const t of tokensOf(sql, dialect) ?? []) {
+    if (t.type === 'word') names.add(t.value.toLowerCase());
+    else if (t.type === 'quoted_identifier' && !(DOUBLE_QUOTED_STRINGS.has(dialect) && t.value.startsWith('"'))) {
+      const close = t.value.slice(-1);
+      names.add(t.value.slice(1, -1).split(close + close).join(close).toLowerCase());
+    }
+  }
+  return names;
+}
+
 /** After these a sign belongs to the number that follows it. */
 const BEFORE_SIGN = ['SELECT', 'WHERE', 'AND', 'OR', 'NOT', 'ON', 'WHEN', 'THEN', 'ELSE', 'BETWEEN', 'IN', 'BY', 'LIMIT', 'OFFSET', 'HAVING', 'VALUES', 'LIKE'];
 
@@ -214,14 +231,17 @@ export function literalsIn(sql: string): string[] | null {
 
 /**
  * Deepest nesting a statement may have. With each level the time of the
- * grammars can more than double, most of all for a text they cannot read.
+ * grammars can triple, most of all for a text they cannot read: at 8 levels
+ * the slowest text found takes about 1.5 s, at 10 about 20 s.
  */
-const MAX_DEPTH = { brackets: 60, expression: 9, casts: 3, scalarSubqueries: 3 } as const;
+const MAX_DEPTH = { brackets: 60, expression: 8, casts: 3, scalarSubqueries: 3 } as const;
 
 /**
  * Whether a statement nests so deep that a grammar could take seconds for it:
- * brackets inside one expression, CASTs in CASTs, SELECTs inside expressions.
- * Subqueries of a FROM and the brackets around its joins cost nothing. Such a
+ * brackets and square brackets inside one another, those of an IN, EXISTS or
+ * scalar subquery and everything inside it included, CASTs in CASTs, scalar
+ * subqueries in scalar subqueries. A query of a FROM, a WITH or a set
+ * operation and the brackets around joins add nothing. Such a
  * statement is not given to a grammar, because a parse cannot be interrupted.
  */
 export function nestsTooDeep(sql: string, dialect: SqlDialect): boolean {
@@ -231,20 +251,24 @@ export function nestsTooDeep(sql: string, dialect: SqlDialect): boolean {
   const stack = [{ expression: 0, casts: 0, scalarSubqueries: 0, relation: false }];
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
-    if (t.type === 'close_paren') {
+    const square = t.type === 'other' && t.value === '[';
+    if (t.type === 'close_paren' || (t.type === 'other' && t.value === ']')) {
       if (stack.length === 1) return false;
       stack.pop();
     }
-    if (t.type !== 'open_paren') continue;
+    if (t.type !== 'open_paren' && !square) continue;
     const top = stack[stack.length - 1];
     const before = tokens[i - 1];
     const query = isWord(tokens[i + 1], 'SELECT', 'WITH');
-    const inFrom = isWord(before, 'FROM', 'JOIN', 'LATERAL') || (top.relation && before.type === 'open_paren');
-    const bodyOrOperand = isWord(before, 'IN', 'EXISTS', 'AS', 'MATERIALIZED', 'UNION', 'ALL', 'DISTINCT', 'EXCEPT', 'INTERSECT');
+    const inFrom = !square && (isWord(before, 'FROM', 'JOIN', 'LATERAL') || (top.relation && before.type === 'open_paren'));
+    // A query that is itself part of an expression (IN, EXISTS, a scalar one) is one level more of it: the depth
+    // goes on inside it. A query of a FROM, a WITH or a set operation adds none, and starts nothing over
+    const bodyOrOperand = isWord(before, 'AS', 'MATERIALIZED', 'UNION', 'ALL', 'DISTINCT', 'EXCEPT', 'INTERSECT');
+    const added = inFrom || (query && bodyOrOperand) ? 0 : 1;
     const next = {
-      expression: query ? 0 : top.expression + (inFrom ? 0 : 1),
-      casts: query ? 0 : top.casts + (isWord(before, 'CAST', 'TRY_CAST', 'SAFE_CAST') ? 1 : 0),
-      scalarSubqueries: top.scalarSubqueries + (query && !inFrom && !bodyOrOperand ? 1 : 0),
+      expression: top.expression + added,
+      casts: top.casts + (isWord(before, 'CAST', 'TRY_CAST', 'SAFE_CAST') ? 1 : 0),
+      scalarSubqueries: top.scalarSubqueries + (query && !inFrom && !bodyOrOperand && !isWord(before, 'IN', 'EXISTS') ? 1 : 0),
       relation: inFrom && !query,
     };
     if (stack.length > MAX_DEPTH.brackets || next.expression > MAX_DEPTH.expression || next.casts > MAX_DEPTH.casts || next.scalarSubqueries > MAX_DEPTH.scalarSubqueries) return true;

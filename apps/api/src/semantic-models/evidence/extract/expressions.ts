@@ -3,7 +3,7 @@
  * an alias and hold an aggregate, with the tables they read and the filters
  * beside them. Pure.
  *
- * Left out: a window function, a subquery, a column that is computed or
+ * Left out: a column whose alias is written as a text, a window function, a subquery, a column that is computed or
  * regrouped by another query below, and anything `renderExpression` does not
  * know.
  */
@@ -17,18 +17,18 @@ import type { EvidenceVocabulary } from '../vocabulary';
 
 export const MAX_ALIAS_LENGTH = 128;
 
-/** An alias on one line, at most 128 characters. */
-const aliasOf = (item: any): string | null =>
-  ident(item?.as)
-    ?.replace(/[\s\p{Cc}]+/gu, ' ')
-    .trim()
-    .slice(0, MAX_ALIAS_LENGTH) || null;
+/** An alias on one line, at most 128 characters. One written as a text is a literal, and none is kept. */
+function aliasOf(item: any, statement: StatementReading): string | null {
+  const written = ident(item?.as);
+  if (!written || !statement.isName(written)) return null;
+  return written.replace(/[\s\p{Cc}]+/gu, ' ').trim().slice(0, MAX_ALIAS_LENGTH) || null;
+}
 
 export function extractExpressions(statement: StatementReading, vocabulary: EvidenceVocabulary): StatementClaim[] {
   return statement.selects.flatMap((select) => {
     const items: any[] = Array.isArray(select.ast.columns) ? select.ast.columns : [];
     return items.flatMap((item): StatementClaim[] => {
-      const alias = aliasOf(item);
+      const alias = aliasOf(item, statement);
       if (!alias || !aggregates(item.expr)) return [];
       const rendered = renderExpression(item.expr, select, statement);
       if (!rendered || !holdsOnly(rendered.text, [])) return [];

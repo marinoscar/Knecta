@@ -26,7 +26,7 @@ import {
   subqueryAst,
   type SqlDialect,
 } from '../../common/sql/sql-analysis';
-import { DOUBLE_QUOTED_STRINGS, nestsTooDeep, queryOfStatement, sqlFingerprint, withoutComments } from '../../common/sql/sql-text';
+import { DOUBLE_QUOTED_STRINGS, nestsTooDeep, queryOfStatement, sqlFingerprint, withoutComments, writtenNames } from '../../common/sql/sql-text';
 import { AGGREGATE_FUNCTIONS } from '../agent/metrics/metric-expression';
 import type { EvidenceVocabulary, VocabularyColumn, VocabularyTable } from './vocabulary';
 
@@ -92,6 +92,8 @@ export interface StatementReading {
   selects: SelectReading[];
   /** Every table of the vocabulary that the statement reads. */
   tables: VocabularyTable[];
+  /** Whether a label was written as a name, not only as a text in quotes. */
+  isName(label: string): boolean;
   /** The column reference a node is, or null: on some engines the grammar takes a quoted name for a string. */
   columnRef(node: any): any | null;
   resolve(select: SelectReading, ref: any): ResolvedColumn | null;
@@ -117,12 +119,14 @@ export function readEvidenceStatement(text: string, context: StatementContext, v
     const reader = new StatementReader(context, vocabulary);
     reader.query(reading.root, null, new Map());
     if (reader.tables.size === 0) return failed('no_known_table');
+    const names = writtenNames(sql, dialect);
     return {
       parsed: true,
       statement: {
         fingerprint,
         selects: reader.selects,
         tables: [...reader.tables],
+        isName: (label) => names.has(label.toLowerCase()),
         columnRef: (node) => reader.columnRef(node),
         resolve: (select, ref) => reader.resolve(select, ref),
         resolveIn: (sources, column) => reader.among(sources, column) ?? null,
