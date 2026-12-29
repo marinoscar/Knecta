@@ -82,10 +82,10 @@ export interface ContextFileStatusView extends ContextFileView {
   progress: JobProgressView | null;
 }
 
-/** What a file that cannot be read leaves in its part. */
-const unreadable = (file: ContextFileFacts, readCode: DocumentReadCode): ReadContextFile => ({
+/** What a file that cannot be read leaves in its part; `pages` of a PDF that were counted. */
+const unreadable = (file: ContextFileFacts, readCode: DocumentReadCode, pages: number | null = null): ReadContextFile => ({
   text: '',
-  file: { ...file, readStatus: 'unreadable', readCode, pages: null, pagesWithoutText: null, chars: 0, pageStarts: null },
+  file: { ...file, readStatus: 'unreadable', readCode, pages, pagesWithoutText: null, chars: 0, pageStarts: null },
 });
 
 /**
@@ -184,7 +184,8 @@ export class ContextFilesService {
       ...view,
       ...(lost ? { readStatus: 'unreadable' as const, readCode: 'READER_STOPPED' as const } : {}),
       pages: view.pages ?? read?.total ?? null,
-      pagesRead: view.pages ?? (read?.total ? read.done : null),
+      // None of a PDF with too many pages was read
+      pagesRead: view.readCode === 'TOO_MANY_PAGES' ? null : (view.pages ?? (read?.total ? read.done : null)),
       words: view.chars ? await this.wordsOf(fileId) : null,
       progress,
     };
@@ -306,6 +307,8 @@ export class ContextFilesService {
 
   /** Never fails because of the file: that is a result too. */
   private async read(job: ContextFileJob, { file, upload, userId, maxPages }: { file: ContextFileFacts; upload: UploadedDocument; userId: string; maxPages: number }): Promise<ReadContextFile> {
+    /** As the pages are read, also for a reader that stops without a word. */
+    let counted: number | null = null;
     try {
       const { text, pages, pageStarts, pagesWithoutText } = await this.documents.read(
         { path: upload.path, format: upload.type.format, limits: { maxPages } },
@@ -314,14 +317,18 @@ export class ContextFilesService {
           owner: userId,
           // A job that must stop is found through its signal
           onStart: () => void job.stepStarted('read_file').catch(() => undefined),
-          onPage: (page, total) => job.advance('read_file', page, total),
+          onPage: (page, total) => {
+            counted = total;
+            job.advance('read_file', page, total);
+          },
         },
       );
       return { text, file: { ...file, readStatus: pagesWithoutText ? 'partial' : 'read', pages, pagesWithoutText, chars: text.length, pageStarts } };
     } catch (error) {
       if (job.stopReason) throw job.stopReason;
       if (!(error instanceof DocumentReadError)) this.logger.error(`Context file job ${job.id} could not read its file (${errorKind(error)})`);
-      return unreadable(file, error instanceof DocumentReadError ? error.code : 'READER_STOPPED');
+      const known = error instanceof DocumentReadError ? error : new DocumentReadError('READER_STOPPED');
+      return unreadable(file, known.code, known.pages ?? counted);
     }
   }
 
@@ -408,10 +415,14 @@ export class ContextFilesService {
     assertModelNotDeleting(model);
   }
 
-  /** 409 `CONTEXT_FILE_LIMIT`: the files of the context, and those this person has uploaded for it. */
+  /** 409 `CONTEXT_FILE_LIMIT`: the files of the context, those still read that will join it, and those this person has uploaded for it. */
   private async assertRoom(client: Pick<Prisma.TransactionClient, 'semanticModelContextPart'>, owner: ContextOwner, userId: string): Promise<void> {
     const count = await client.semanticModelContextPart.count({
-      where: { semanticModelId: owner.id, kind: { not: 'text' }, OR: [{ stagedAt: null }, { addedById: userId }] },
+      where: {
+        semanticModelId: owner.id,
+        kind: { not: 'text' },
+        OR: [{ stagedAt: null }, { addedById: userId }, { fileJobs: { some: { staged: false, status: 'running' } } }],
+      },
     });
     if (count >= MAX_CONTEXT_FILES) throw contextFileLimit();
   }

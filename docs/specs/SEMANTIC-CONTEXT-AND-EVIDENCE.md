@@ -156,7 +156,7 @@ As built in SCE.3 ([#1337](https://github.com/marinoscar/knecta/issues/1337)). D
 |---|---|
 | `read` | All of the text was read |
 | `partial` | Some pages have no text (`pagesWithoutText > 0`) |
-| `unreadable` | Nothing is used; `read_code` says why |
+| `unreadable` | Nothing is used; `read_code` says why. A PDF keeps its page count when it was counted (`NO_TEXT`, `TOO_MANY_PAGES`) |
 
 | `read_code` | Meaning |
 |---|---|

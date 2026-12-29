@@ -3437,7 +3437,7 @@ A file added to a model's context is read by the API, in a process of its own, a
 | `READER_STOPPED` | The reader ended without a result: out of memory, damaged file, or a stopped API |
 | `UNSUPPORTED_TYPE`, `NOT_TEXT` | A content that is not the type, for example a text file with a NUL byte or another encoding |
 
-`readStatus: partial` means some pages of a PDF hold no text (`pagesWithoutText`); the rest is used.
+`readStatus: partial` means some pages of a PDF hold no text (`pagesWithoutText`); the rest is used. An `unreadable` PDF keeps its page count in `pages` when the pages were counted before it failed (always for `NO_TEXT` and `TOO_MANY_PAGES`), else null; its `pagesWithoutText` is null.
 
 **`DELETE .../context/files/:fileId`** (`semantic_models:write`): **204**. An unsaved file is deleted and a running read is cancelled. A file of the context is removed with one new model version (audited `semantic_model.context_file_removed`).
 

@@ -21,7 +21,7 @@ export interface ContextFileFacts {
   readStatus: ContextReadStatus | null;
   /** Why nothing of it could be read. */
   readCode: DocumentReadCode | null;
-  /** The rest is null for a text type, but for `chars`. */
+  /** The rest is null for a text type, but for `chars`. A PDF that cannot be read has `pages` when they were counted. */
   pages: number | null;
   pagesWithoutText: number | null;
   chars: number | null;

@@ -16,7 +16,7 @@ const storable = (text: string) => text.replaceAll('\u0000', '').replace(/\p{Sur
 export async function readDocument(path: string, format: DocumentFormat, limits: DocumentLimits, onPage: OnPage): Promise<ReadDocument> {
   const bytes = await readFile(path);
   const read = format === 'pdf' ? await readPdf(bytes, limits, onPage) : readText(bytes);
-  if (read.text.trim() === '') throw new DocumentReadError('NO_TEXT');
+  if (read.text.trim() === '') throw new DocumentReadError('NO_TEXT', read.pages);
   return read;
 }
 
@@ -62,8 +62,10 @@ async function readPdf(bytes: Buffer, { maxPages }: DocumentLimits, onPage: OnPa
   }
 
   const pages = pdf.numPages;
-  if (pages > maxPages) throw new DocumentReadError('TOO_MANY_PAGES');
+  if (pages > maxPages) throw new DocumentReadError('TOO_MANY_PAGES', pages);
   const pageStarts: number[] = [];
+  /** Pages without text, whose start is that of the next page with one. */
+  let waiting: number[] = [];
   const texts: string[] = [];
   let length = 0;
   for (let number = 1; number <= pages; number++) {
@@ -79,11 +81,14 @@ async function readPdf(bytes: Buffer, { maxPages }: DocumentLimits, onPage: OnPa
     // Pages are paragraphs apart
     if (text !== '' && length > 0) length += 2;
     pageStarts.push(length);
-    if (text !== '') {
+    if (text === '') waiting.push(number - 1);
+    else {
+      waiting.forEach((page) => (pageStarts[page] = length));
+      waiting = [];
       texts.push(text);
       length += text.length;
     }
-    if (length > MAX_DOCUMENT_CHARACTERS) throw new DocumentReadError('TOO_LARGE');
+    if (length > MAX_DOCUMENT_CHARACTERS) throw new DocumentReadError('TOO_LARGE', pages);
     onPage(number, pages);
   }
   return { text: texts.join('\n\n'), pages, pageStarts, pagesWithoutText: pages - texts.length };

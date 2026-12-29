@@ -109,7 +109,7 @@ export class DocumentProcess {
         signal?.removeEventListener('abort', stop);
         child.kill('SIGKILL');
       };
-      const fail = (code: DocumentReadCode) => settle(() => reject(new DocumentReadError(code)));
+      const fail = (code: DocumentReadCode, pages?: number | null) => settle(() => reject(new DocumentReadError(code, pages)));
       const stop = () => settle(() => reject(signal!.reason));
       const timer = setTimeout(() => fail('READ_TOO_SLOW'), this.limitMs);
       const look = setInterval(async () => {
@@ -138,7 +138,7 @@ export class DocumentProcess {
         if (reply.type === 'page') {
           if (!outcome) onPage?.(reply.page, reply.pages);
         } else if (reply.type === 'result') settle(() => resolve(reply.result));
-        else fail(reply.code);
+        else fail(reply.code, reply.pages);
       });
       // A failure to send: the process is ending, and its end settles this
       child.send(request, () => undefined);

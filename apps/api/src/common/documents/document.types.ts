@@ -33,9 +33,13 @@ export const DOCUMENT_READ_CODES = [
 ] as const;
 export type DocumentReadCode = (typeof DOCUMENT_READ_CODES)[number];
 
-/** A file that cannot be read. A code only: a message could quote the file. */
+/** A file that cannot be read. A code and a count only: a message could quote the file. */
 export class DocumentReadError extends Error {
-  constructor(readonly code: DocumentReadCode) {
+  /** `pages`: of a PDF, when they were counted before it failed. */
+  constructor(
+    readonly code: DocumentReadCode,
+    readonly pages: number | null = null,
+  ) {
     super(code);
   }
 }

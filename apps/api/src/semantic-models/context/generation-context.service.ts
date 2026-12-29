@@ -260,6 +260,8 @@ export class GenerationContextService {
   ): Promise<boolean> {
     const staged = input.parts ? await this.stagedOf(row, input.parts, userId) : new Map<string, StoredPart>();
     const parts = input.parts ? this.resolve(row, input.parts, staged) : textAsParts(input.context).map((p): NextPart => ({ ...p, file: null }));
+    // Uploaded files are saved only into a list that stays within the limit, whatever it leaves out
+    if (staged.size > 0 && parts.filter((p) => p.kind !== 'text').length > MAX_CONTEXT_FILES) throw contextFileLimit();
     const next = joinContextParts(parts);
     // One text changes nothing when it is what the AI reads already, however it is split
     const same = input.parts
@@ -345,7 +347,6 @@ export class GenerationContextService {
     if (found.some((p) => p.readStatus === null)) {
       throw new ConflictException({ code: 'CONTEXT_FILE_READING', message: 'A file is still being read; save the context when it has been read' });
     }
-    if (found.length > 0 && row.contextParts.filter((p) => p.kind !== 'text').length + found.length > MAX_CONTEXT_FILES) throw contextFileLimit();
     return new Map(found.map((p) => [p.id, p]));
   }
 

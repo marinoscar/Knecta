@@ -859,7 +859,7 @@ const contextFileFields = {
   fileName: z.string().nullable(),
   mime: z.string().nullable(),
   bytes: z.number().nullable(),
-  pages: z.number().nullable().describe('Of a PDF.'),
+  pages: z.number().nullable().describe('Of a PDF; kept for an unreadable one when the pages were counted.'),
   pagesWithoutText: z.number().nullable().describe('Of a PDF.'),
   chars: z.number().nullable().describe('Characters of the text that was read.'),
   words: z.number().nullable().describe('Words of the text of a file. Null while it is read and when it could not be read.'),

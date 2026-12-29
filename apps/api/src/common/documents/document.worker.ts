@@ -16,8 +16,8 @@ export interface DocumentRequest {
 export type DocumentReply =
   | { type: 'page'; page: number; pages: number }
   | { type: 'result'; result: ReadDocument }
-  /** A code only: a message could quote the file. */
-  | { type: 'error'; code: DocumentReadCode };
+  /** A code and a count only: a message could quote the file. */
+  | { type: 'error'; code: DocumentReadCode; pages: number | null };
 
 const parent = process.ppid;
 
@@ -35,6 +35,7 @@ process.on('message', async ({ path, format, limits }: DocumentRequest) => {
   try {
     reply({ type: 'result', result: await readDocument(path, format, limits, (page, pages) => reply({ type: 'page', page, pages })) });
   } catch (error) {
-    reply({ type: 'error', code: error instanceof DocumentReadError ? error.code : 'READER_STOPPED' });
+    const known = error instanceof DocumentReadError ? error : new DocumentReadError('READER_STOPPED');
+    reply({ type: 'error', code: known.code, pages: known.pages });
   }
 });
