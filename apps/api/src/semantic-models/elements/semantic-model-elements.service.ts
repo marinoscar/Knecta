@@ -290,6 +290,7 @@ export class SemanticModelElementsService {
           checkStatus: r.checkStatus,
           reasonCode: r.reasonCode,
           evidence: r.evidence,
+          provenance: r.provenance,
           inModel: r.inModel,
           editedByUser: r.editedByUser,
           decidedByUserId: r.decidedByUserId,
@@ -378,6 +379,7 @@ export class SemanticModelElementsService {
       checkStatus: row.checkStatus,
       reasonCode: row.reasonCode,
       evidence: row.evidence,
+      provenance: row.provenance,
       inModel: row.inModel,
       editedByUser: row.editedByUser,
       decidedByUserId: row.decidedByUserId,
@@ -471,6 +473,8 @@ export class SemanticModelElementsService {
                 reviewStatus: 'accepted' as const,
                 editedByUser: false,
                 origin: 'generated' as const,
+                // #1348: it was of the version that this one replaces
+                provenance: Prisma.DbNull,
                 decidedAt: new Date(),
                 decidedByUser: { connect: { id: userId } },
               }

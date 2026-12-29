@@ -18,6 +18,9 @@ import type { RunProgress } from '../run-progress';
 import type { AgentStateType } from '../state';
 import { buildCrossSourceRelationshipsPrompt } from '../prompts/cross-source-relationships-prompt';
 import { CrossSourceCandidate, SourceDataset, codeCandidates, proposalOf, sourceDatasets } from '../relationships/cross-source/candidates';
+import { joinsToTry } from '../../evidence/observed-usage';
+import { callTablesOf, givenCall } from '../../context/given-context';
+import { DEFAULT_MIN_FINGERPRINTS } from '../../../common/schemas/settings.schema';
 import { CrossSourceProofRunner, proveAcrossSources } from '../relationships/cross-source/prove-across-sources';
 import { CrossSourceSelection, CrossSourceSelectionSchema, selectCandidates } from '../relationships/cross-source/selection';
 import { RelationshipOutcome, countChecks, outcomeOf } from '../relationships/relationship-outcome';
@@ -33,6 +36,8 @@ const logger = new Logger('CrossSourceRelationships');
 export interface CrossSourceOptions {
   /** `semanticModel.crossSource`. */
   enabled: boolean;
+  /** `semanticModel.evidence.minFingerprints` (#1348) */
+  minFingerprints?: number;
   sampleKeys: number;
   maxCandidates: number;
   /** The model of the `relationships` phase and its context window. */
@@ -85,7 +90,7 @@ export function createCrossSourceRelationshipsNode(
     if (!datasets.some((d) => d.inRun) || new Set(datasets.map((d) => d.sourceKey)).size < 2) return {};
     const signal = config?.signal;
 
-    const found = codeCandidates(datasets);
+    const found = codeCandidates(datasets, joinsToTry(state.usage ?? [], options.minFingerprints ?? DEFAULT_MIN_FINGERPRINTS), sources);
     const { answer, tokensUsed } = await select(state, datasets, found);
     signal?.throwIfAborted();
     const { candidates, excluded, dropped, overLimit } = selectCandidates(answer, found, {
@@ -143,6 +148,7 @@ export function createCrossSourceRelationshipsNode(
 
     const bySource = (source: string) => candidates.filter((c) => c.source === source).length;
     return {
+      calls: [givenCall(state, 'cross_source_relationships', callTablesOf(datasets.map((d) => d.dataset), sources))],
       relationships: [...(state.relationships ?? []), ...outcomes.filter((o) => o.inModel).map((o) => o.fragment)],
       relationshipOutcomes: [...(state.relationshipOutcomes ?? []), ...outcomes],
       rejectedRelationshipCandidates: (state.rejectedRelationshipCandidates ?? 0) + checks.failed,
@@ -151,7 +157,7 @@ export function createCrossSourceRelationshipsNode(
       relationshipDetail: {
         crossSource: {
           candidates: candidates.length,
-          fromCode: bySource('naming_pattern'),
+          fromCode: bySource('naming_pattern') + bySource('query_join'),
           fromContext: bySource('context_link'),
           modelProposed: candidates.filter((c) => c.origin === 'model_suggested').length,
           dropped,

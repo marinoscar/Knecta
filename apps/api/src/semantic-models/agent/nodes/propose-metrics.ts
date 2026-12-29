@@ -19,6 +19,9 @@ import {
   MetricPromptDataset,
   MetricPromptRelationship,
 } from '../prompts/propose-metrics-prompt';
+import { metricUsageBlock } from '../prompts/observed-usage-block';
+import { callTablesOf, givenCall } from '../../context/given-context';
+import { tableIdsOf } from '../../evidence/run-tables';
 import { extractTokenUsage } from '../utils';
 import { lengthWithoutContext } from '../../context/context-block';
 import { ContextCall, PhaseWindow, endsAllCalls, runWithContext } from '../../context/context-window';
@@ -168,6 +171,7 @@ export function createProposeMetricsNode(
         relationships: promptRelationships(rels),
         maxMetrics: settings.maxPerModel,
         context: state.instructions,
+        usage: metricUsageBlock(state.usage ?? [], tableIdsOf(datasets, state.sources ?? [])),
         // #563: the engine the formulas must run on; with several sources each dataset names its own
         engine: severalSources(state.sources) ? null : warehouseEngineName(state.sources[0]?.dbType),
       });
@@ -175,10 +179,12 @@ export function createProposeMetricsNode(
 
     let prompts = [build(state.datasets)];
     let groups = 1;
+    let calledWith = [state.datasets];
     if (lengthWithoutContext(prompts[0], state.instructions) / 4 > METRICS_PROMPT_TOKEN_BUDGET) {
       const split = connectedDatasetGroups(state.datasets, relationships);
       if (split.length > 1) {
         prompts = split.map(build);
+        calledWith = split;
         groups = split.length;
       }
     }
@@ -244,6 +250,6 @@ export function createProposeMetricsNode(
     logger.log(
       `Run ${runId}: metrics answer ${answer}${failure ? ` (${failure})` : ''}: ${merged.length} proposed, ${counts.dropped} dropped, ${counts.truncated} over the limit, ${calls} call(s)`,
     );
-    return { proposedMetrics: merged, metricsProposal: report, tokensUsed };
+    return { proposedMetrics: merged, metricsProposal: report, tokensUsed, calls: calledWith.map((datasets) => givenCall(state, 'propose_metrics', callTablesOf(datasets, state.sources ?? []))) };
   };
 }

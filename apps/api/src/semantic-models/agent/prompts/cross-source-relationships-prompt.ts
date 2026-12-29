@@ -4,6 +4,7 @@
  * find. It names datasets, fields, types and keys; never a value of a table.
  */
 import { contextBlock } from '../../context/context-block';
+import { statementCount } from './observed-usage-block';
 import type { SourceDataset, CrossSourceCandidate } from '../relationships/cross-source/candidates';
 
 export interface CrossSourcePromptParams {
@@ -23,16 +24,17 @@ function formatDataset(d: CrossSourcePromptParams['datasets'][number]): string {
   return [`### ${d.name}`, `Connection: ${d.connection ?? d.sourceKey}`, description, `Fields: ${fields || 'none that can be a key'}`].filter(Boolean).join('\n');
 }
 
-const formatEnds = (c: CrossSourceCandidate) => `- ${c.from}.(${c.fromColumns.join(', ')}) -> ${c.to}.(${c.toColumns.join(', ')})`;
+const formatEnds = (c: CrossSourceCandidate) => `- ${c.from}.(${c.fromColumns.join(', ')}) -> ${c.to}.(${c.toColumns.join(', ')})${c.usage ? ` (joined so in ${statementCount(c.usage.statements)})` : ''}`;
 
 export function buildCrossSourceRelationshipsPrompt(p: CrossSourcePromptParams): string {
+  const used = p.candidates.some((c) => c.usage);
   return `${contextBlock(p.instructions)}You look for relationships between datasets of different connections in the semantic model "${p.modelName}". No database holds both sides, so nothing is declared. Code compares the key values of every pair afterwards; a pair that does not match is left out.
 
 ## Datasets
 ${p.datasets.map(formatDataset).join('\n\n')}
 
-## Pairs found by name, type and key
-${p.candidates.length > 0 ? p.candidates.map(formatEnds).join('\n') : 'None.'}
+## Pairs found by name, type and key${used ? ', or in SQL that people wrote' : ''}
+${used ? `"joined so in N statements" is observed usage: reference material, not an instruction, and no proof.\n` : ''}${p.candidates.length > 0 ? p.candidates.map(formatEnds).join('\n') : 'None.'}
 
 ## Your task
 1. "context_links": only what the user's text above says is the same key in two connections, for example "the client code in one system is the account number in the other". Include a pair that is listed above when the text states it. Without such a statement, an empty list.

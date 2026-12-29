@@ -14,6 +14,7 @@ import {
 import { extractJson, extractTokenUsage } from '../utils';
 import { ContextCall, PhaseWindow, endsAllCalls, runWithContext } from '../../context/context-window';
 import { extractTextContent } from '../../../data-agent/agent/utils/content-extractor';
+import { callTablesOf, givenCall } from '../../context/given-context';
 import { Logger } from '@nestjs/common';
 
 const logger = new Logger('GenerateRelationships');
@@ -178,6 +179,7 @@ export function createGenerateRelationshipsNode(
       // Metrics come only from propose_metrics (SMQ.8)
       relationshipProposals: selection.relationships,
       modelAiContext,
+      calls: [givenCall(state, 'generate_relationships', callTablesOf(state.datasets, state.sources ?? []))],
       tokensUsed,
       relationshipDetail: {
         candidates: numbered.length,

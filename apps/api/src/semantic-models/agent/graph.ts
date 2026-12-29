@@ -58,7 +58,7 @@ export interface GenerationSettings {
   /** SMC.10: `semanticModel.crossSource` */
   crossSource: { enabled: boolean; sampleKeys: number; maxCandidates: number };
   /** SCE.13: `semanticModel.evidence`, with `dataAgent.valueIndex.maxValuesPerField` */
-  evidence: { enabled: boolean; views: { enabled: boolean }; maxValuesPerField: number };
+  evidence: { enabled: boolean; views: { enabled: boolean }; minFingerprints: number; maxValuesPerField: number };
   /** SMC.7: the model of each phase and its context window; an absent or unknown one is not checked */
   windows: PhaseWindows;
 }
@@ -244,7 +244,7 @@ export function buildAgentGraph(
         queryTimeoutSeconds: settings.queryTimeoutSeconds,
       },
     ) as NodeFn))
-    // SCE.13: views and SQL files; its claims are stored, not in the state
+    // SCE.13: views and SQL files; its claims are stored, and the steps below use them
     .addNode('collect_evidence', phase('collect_evidence', createCollectEvidenceNode(
       discovery, progress, runId,
       { ...settings.evidence, denyPatterns: settings.denyPatterns },
@@ -257,7 +257,7 @@ export function buildAgentGraph(
     }) as NodeFn))
     .addNode('discover_relationships', phase('discover_relationships', createDiscoverRelationshipsNode(
       discovery, emitProgress,
-      { proveRelationships: settings.proveRelationships },
+      { proveRelationships: settings.proveRelationships, minFingerprints: settings.evidence.minFingerprints },
     ) as NodeFn))
     .addNode('generate_relationships', phase('generate_relationships', createGenerateRelationshipsNode(
       models.relationships, emitProgress, windows.relationships,
@@ -269,7 +269,7 @@ export function buildAgentGraph(
     // SMC.10: only with several sources; keys are compared in DuckDB
     .addNode('cross_source_relationships', phase('cross_source_relationships', createCrossSourceRelationshipsNode(
       models.relationships, discovery, progress, runId, emitProgress,
-      { ...settings.crossSource, window: windows.relationships },
+      { ...settings.crossSource, minFingerprints: settings.evidence.minFingerprints, window: windows.relationships },
     ) as NodeFn))
     // SMQ.19: a business domain per dataset (schemas, then one model call)
     .addNode('suggest_domains', phase('suggest_domains', createSuggestDomainsNode(

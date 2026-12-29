@@ -4,12 +4,14 @@
  * them is found. Pure.
  */
 import type { AgentStateType } from '../agent/state';
+import type { OSIDataset } from '../agent/osi/types';
 import type { ColumnProfile, TableProfile } from '../agent/profile/table-profile';
 import { sourceColumnOf } from '../elements/source-columns';
 import { contextDatasets } from '../regeneration/regeneration-graph';
 import { datasetTable } from '../sources/dataset-source';
-import { connectionOfDataset, tableOfProfile } from '../sources/run-sources';
+import { connectionOfDataset, tableOfProfile, type RunSource } from '../sources/run-sources';
 import { tableId } from './claims';
+import type { SelectedTable } from '../context/sections/section-vocabulary';
 import type { EvidenceTableInput } from './vocabulary';
 
 type RunState = Pick<AgentStateType, 'tableProfiles' | 'tables' | 'sources' | 'datasets' | 'regeneration'>;
@@ -41,23 +43,34 @@ export function profiledTables(state: Pick<RunState, 'tableProfiles' | 'tables'>
   });
 }
 
+/** The table behind a dataset, with the columns its fields read; null for a query dataset or one whose source cannot be told. */
+export function evidenceTableOf(dataset: OSIDataset, sources: readonly RunSource[]): EvidenceTableInput | null {
+  const at = connectionOfDataset(dataset, sources);
+  const table = datasetTable(dataset, sources);
+  if (!at || !table) return null;
+  const columns = [...new Set((dataset.fields ?? []).map(sourceColumnOf).filter((c): c is string => c !== null))];
+  return {
+    sourceKey: at.sourceKey,
+    database: at.database || null,
+    schema: table.schema,
+    name: table.table,
+    columns: columns.map((name) => ({ name, isText: false, distinctCount: null })),
+  };
+}
+
 /** The other tables of the model of a regeneration, with the columns its fields read. No value of them is kept: they were not profiled. */
-export function otherModelTables(state: RunState): EvidenceTableInput[] {
-  return contextDatasets(state as AgentStateType).flatMap((dataset) => {
-    const at = connectionOfDataset(dataset, state.sources);
-    const table = datasetTable(dataset, state.sources);
-    if (!at || !table) return [];
-    const columns = [...new Set((dataset.fields ?? []).map(sourceColumnOf).filter((c): c is string => c !== null))];
-    return [
-      {
-        sourceKey: at.sourceKey,
-        database: at.database || null,
-        schema: table.schema,
-        name: table.table,
-        columns: columns.map((name) => ({ name, isText: false, distinctCount: null })),
-      },
-    ];
-  });
+export const otherModelTables = (state: RunState): EvidenceTableInput[] =>
+  contextDatasets(state as AgentStateType).flatMap((dataset) => evidenceTableOf(dataset, state.sources) ?? []);
+
+/** The tables of the run and of its model as the names of the context are looked up in; a query dataset under its own name. */
+export function namedTables(state: RunState): SelectedTable[] {
+  const queries = (state.tableProfiles ?? []).flatMap((p) => (p.queryDataset ? [{ schema: p.schema, table: p.name, columns: p.columns.map((c) => c.name) }] : []));
+  const tables = [...profiledTables(state), ...otherModelTables(state)].map(({ sourceKey, database, schema, name, columns }) => ({ sourceKey, database, schema, table: name, columns: columns.map((c) => c.name) }));
+  return [...tables, ...queries];
 }
 
 export const evidenceTableId = (t: Pick<EvidenceTableInput, 'sourceKey' | 'database' | 'schema' | 'name'>): string => tableId({ ...t, table: t.name });
+
+/** `evidenceTableId` of the tables behind datasets. */
+export const tableIdsOf = (datasets: readonly OSIDataset[], sources: readonly RunSource[]): Set<string> =>
+  new Set(datasets.flatMap((dataset) => evidenceTableOf(dataset, sources) ?? []).map(evidenceTableId));
