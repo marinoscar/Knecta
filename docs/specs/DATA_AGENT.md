@@ -537,7 +537,7 @@ A null is unknown, never "unchanged". The versions do not say what changed, and 
 
 `JoinPathResolverService` (`apps/api/src/ontologies/join-paths/`) answers one question without an LLM: which declared relationships connect these datasets? The algorithm, its statuses, the topology cache and the direction labels are specified in [ONTOLOGY.md](ONTOLOGY.md#join-path-resolution). In short:
 
-1. The topology (dataset names and `RELATES_TO` edges, no YAML) is loaded from Neo4j in one query and cached per ontology (50 ontologies, dropped on rebuild and delete).
+1. The topology (dataset names and `RELATES_TO` edges, no YAML) is loaded from Neo4j in one query and cached per ontology (50 ontologies, dropped on rebuild and delete). Relationships that are [held back](#relationships-held-back-from-answers-1345) are left out.
 2. Edges are treated as undirected. Shortest paths of at most 6 hops are found between every pair of required datasets; a minimum spanning tree over them is expanded back into edges and pruned to the smallest tree.
 3. Intermediate datasets on the tree are **bridge datasets**. They get their schema in the pack and appear in the SQL's `datasetsUsed`.
 4. Several equally small trees (parallel relationships between the same pair, or two different routes) are returned as `ambiguous` alternatives, at most 5, ordered by relationship names.
@@ -545,6 +545,19 @@ A null is unknown, never "unchanged". The versions do not say what changed, and 
 6. `labelDirections(tree, measureDataset)` labels each edge `many_to_one` or `one_to_many` as seen from the dataset whose columns are aggregated, and sets `fanOutRisk` when any step is `one_to_many`.
 
 The grounding node resolves each SQL step of the plan separately from the datasets the Planner named for it. Names are matched against the ontology exactly, then case-insensitively, then by `source`; a name that matches nothing is dropped and reported. The step's status is one of `ok`, `ambiguous`, `single`, `not_connected`, `no_datasets` or `not_resolved` (a Python-only step has no SQL). `no_datasets` and `not_connected` set `cannotAnswer` for the run, with the missing datasets or pairs and up to 200 available dataset names. A failure to load the topology also sets `cannotAnswer`. With several connections the reasons differ and a path can cross them ([section 18](#18-answers-across-connections)). The result is stored as `joinPlan` (`JoinPlanArtifact`, version 2: `steps`, `warnings`, `timings`).
+
+### Relationships held back from answers (#1345)
+
+A relationship whose proof was `inconclusive` (it could not tell whether the join is right, for example `timeout` or `sample_too_small`) stays in the semantic model as `needs_review`, and no answer joins on it until a person accepts it.
+
+- **What the agent sees.** The resolver does not have the edge. A question that needs only that join ends like any question with no declared path: another path if there is one, else `not_connected` and "cannot answer". Standard and Deep research alike.
+- **Release.** A person's **Accept**, or a later proof that passes, releases it at once, with no rebuild.
+- **Existing ontologies** change at their next rebuild. The build report counts the relationships held back, and the web links to them.
+- **Not held back:** a relationship never checked (`not_checked`: an older model, an import, one written by hand, or a model generated with `semanticModel.proveRelationships.enabled` off).
+- Across connections the [existing rule](#which-relationships-can-join-an-answer) is unchanged.
+- MCP's schema reading and the graph views still list the relationship.
+
+Where the mark is stored: [ONTOLOGY.md](ONTOLOGY.md#held-back-relationships-1345). No paid answer benchmark was run for this change (no model key); the component checks of the generation side are in [SEMANTIC-CONTEXT-AND-EVIDENCE.md](SEMANTIC-CONTEXT-AND-EVIDENCE.md#8-pipeline-repairs).
 
 ### Worked example on the benchmark fixture
 
