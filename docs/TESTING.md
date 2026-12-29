@@ -23,9 +23,10 @@ This document describes the testing strategy, frameworks, and conventions used i
 17. [Ontology Doctor Tests](#ontology-doctor-tests-epic-565)
 18. [Semantic Model Authoring Tests](#semantic-model-authoring-tests-epic-618)
 19. [Long-running Work](#long-running-work)
-20. [Business-First Safety Net](#business-first-safety-net-epic-1226)
-21. [Test Configuration](#test-configuration)
-22. [Best Practices](#best-practices)
+20. [Semantic Context Checks](#semantic-context-checks-epic-1334)
+21. [Business-First Safety Net](#business-first-safety-net-epic-1226)
+22. [Test Configuration](#test-configuration)
+23. [Best Practices](#best-practices)
 
 ## Testing Framework Overview
 
@@ -1743,6 +1744,59 @@ The spec (`tests/e2e/specs/time-zones.spec.ts`) checks that:
 **Files:** `scripts/e2e/time-zones.mjs` (stack and run), `tests/e2e/playwright.time-zones.config.ts`, `tests/e2e/specs/time-zones.spec.ts`.
 
 **CI:** the `time-zones-e2e` job of `.github/workflows/ci.yml`, on the pushes and pull requests that get `full` (see [Continuous Integration](#continuous-integration)) and touch the API, the web app or these files.
+
+## Semantic Context Checks (epic #1334)
+
+Checks that show whether a change made generation better, with no model key ([`SEMANTIC-CONTEXT-AND-EVIDENCE.md`](specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md#9-measurement-without-a-model-key), which also holds the "before" figures).
+
+### Component checks
+
+`apps/api/test/semantic-context-checks/` runs the code of a generation run on the hard test schema (`apps/api/test/fixtures/semantic-hard/`). No chat model is called. Each check prints a table of expected against found.
+
+They run only when `SEMANTIC_CHECKS_IT_DATABASE` names a throwaway database on the server of the `POSTGRES_*` variables. Each spec creates and drops a schema of its own.
+
+```bash
+cd apps/api
+SEMANTIC_CHECKS_IT_DATABASE=sce_checks POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
+  POSTGRES_USER=postgres POSTGRES_PASSWORD=postgres \
+  npx jest --config ./test/jest.config.js semantic-context-checks
+```
+
+CI runs them in the job **Dataset Query Integration** (`dataset-query-integration`), on pull requests to `main` or labelled `full-ci`.
+
+To add a check:
+
+1. Write one spec file in the folder, named `*.pg.integration.spec.ts`. `hard-schema.harness.ts` gives the opt-in `describeIfDb` and the loaded schema (`openHardSchema`, with a schema name of its own).
+2. Print what was expected and found with `printTable` (`print-table.ts`).
+3. Pin the figures in `baseline.ts`. An issue that improves generation raises them there and in the spec.
+
+### Semantic context scale check
+
+`scripts/semantic-context-scale-check.mjs` builds a large generated catalog and times the catalog search of the API's own service, without HTTP. Schemas of one PostgreSQL database stand in for the databases of a warehouse.
+
+It needs `apps/api` built (`cd apps/api && npm run build`) and `POSTGRES_HOST` and `POSTGRES_DB` naming a **throwaway** database. No migrations, Neo4j or model.
+
+```bash
+cd apps/api && npm run build && cd ../..
+POSTGRES_HOST=127.0.0.1 POSTGRES_PASSWORD=postgres POSTGRES_DB=knecta_scale \
+  node scripts/semantic-context-scale-check.mjs --databases 200 --schemas 50 --tables 20 --yes-throwaway-database
+```
+
+| Option | Meaning |
+|---|---|
+| `--databases N` | Databases of the generated catalog (default 20) |
+| `--schemas N` | Schemas per database (default 10) |
+| `--tables N` | Tables per schema (default 20) |
+| `--workers N` | Sessions that build and remove the catalog (default 4) |
+| `--max-seconds N` | Longest the complete search may take (default 900) |
+| `--keep` | Leave the catalog in the database; a later run of the same size uses it |
+| `--yes-throwaway-database` | Required. Without it the script does nothing |
+
+The one check today: the search with no time limit finds every matching table. No time target is judged yet.
+
+Exit codes: 0 every check met, 1 a check missed, 2 not run or not cleaned up, 130 interrupted.
+
+It is **not run in CI**: it is too slow at the size of the epic. The pure parts are in `scripts/lib/semantic-context-scale.mjs`, tested by `npm run test:scripts`, which CI runs.
 
 ## Business-First Safety Net (epic #1226)
 
