@@ -63,6 +63,7 @@ class Renderer {
   constructor(
     private readonly statement: StatementReading,
     private readonly select: SelectReading,
+    private readonly keepsValues: boolean,
   ) {}
 
   part(node: any): Part {
@@ -161,7 +162,7 @@ class Renderer {
       return { text: `${left} ${operator} (${items.join(', ')})`, precedence: own };
     }
     if (operator.startsWith('IS') && !['null', 'bool', 'boolean'].includes(node.right?.type)) throw new NotRendered();
-    const right = operator.startsWith('IS') && node.right.type !== 'null' ? (String(node.right.value).toUpperCase() === 'TRUE' ? 'TRUE' : 'FALSE') : null;
+    const right = operator.startsWith('IS') && node.right.type !== 'null' ? (!this.keepsValues ? '?' : String(node.right.value).toUpperCase() === 'TRUE' ? 'TRUE' : 'FALSE') : null;
     // `a - (b - c)` keeps its brackets; `a + (b + c)` does not need them
     const associative = operator === 'AND' || operator === 'OR' || operator === '+' || operator === '*' || operator === '||';
     return { text: `${left} ${operator} ${right ?? this.inside(node.right, associative && node.right?.operator === node.operator ? own : own + 1)}`, precedence: own };
@@ -216,8 +217,8 @@ class Renderer {
 }
 
 /** The expression of a node of a SELECT, or null when any part of it is not known. */
-export function renderExpression(node: any, select: SelectReading, statement: StatementReading): RenderedExpression | null {
-  const renderer = new Renderer(statement, select);
+export function renderExpression(node: any, select: SelectReading, statement: StatementReading, keepsValues = true): RenderedExpression | null {
+  const renderer = new Renderer(statement, select, keepsValues);
   try {
     const text = renderer.text(node);
     if (text.length > MAX_EXPRESSION_LENGTH) return null;

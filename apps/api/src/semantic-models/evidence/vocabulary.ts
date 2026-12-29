@@ -28,6 +28,11 @@ export interface EvidenceVocabularyInput {
   denyPatterns: string[];
   /** `dataAgent.valueIndex.maxValuesPerField`. */
   maxValuesPerField: number;
+  /**
+   * False for what other people queried (#1349): no value of a statement is
+   * kept, also not one that the literal rule would show. True by default.
+   */
+  keepsValues?: boolean;
   /** A longer text is always replaced; 64 by default. */
   maxLiteralLength?: number;
 }
@@ -57,6 +62,8 @@ export interface TableName {
 export interface EvidenceVocabulary {
   readonly tables: readonly VocabularyTable[];
   readonly maxLiteralLength: number;
+  /** Whether a claim may show any value: then the literal rule decides which. */
+  readonly keepsValues: boolean;
   /**
    * The one table a name means, or null. Case does not count, except between
    * two tables that differ only in it. A name without a schema means the table
@@ -85,6 +92,7 @@ function columnLookup(columns: VocabularyColumn[]): (name: string) => Vocabulary
 }
 
 export function compileVocabulary(input: EvidenceVocabularyInput): EvidenceVocabulary {
+  const keepsValues = input.keepsValues ?? true;
   const deny = compileDenyPatterns(input.denyPatterns);
   // The same column names come back in table after table
   const denied = new Map<string, boolean>();
@@ -102,7 +110,7 @@ export function compileVocabulary(input: EvidenceVocabularyInput): EvidenceVocab
       t.columns.map((c) => ({
         name: c.name,
         isText: c.isText,
-        keepsValues: c.isText && c.distinctCount !== null && c.distinctCount <= input.maxValuesPerField && !isDenied(c.name),
+        keepsValues: keepsValues && c.isText && c.distinctCount !== null && c.distinctCount <= input.maxValuesPerField && !isDenied(c.name),
       })),
     ),
   }));
@@ -130,6 +138,7 @@ export function compileVocabulary(input: EvidenceVocabularyInput): EvidenceVocab
   return {
     tables,
     maxLiteralLength: input.maxLiteralLength ?? MAX_LITERAL_LENGTH,
+    keepsValues,
     resolve: (name, defaults = {}) => {
       const listed = byName.get(lower(name.name)) ?? [];
       const exact = inPlace(listed, name, defaults);

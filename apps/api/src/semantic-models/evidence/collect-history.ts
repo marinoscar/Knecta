@@ -2,7 +2,8 @@
  * What people queried, from the history of each connection that has it
  * switched on (#1349). A page of statements is parsed in memory and dropped:
  * its text is never stored, logged, reported or part of an error, and a login
- * comes here as a keyed hash.
+ * comes here as a keyed hash. Of a filter only the column and the operator are
+ * kept: every value is replaced, also one that a view or a SQL file may show.
  *
  * Read are the statements that ended after the last run read, and up to where
  * the source surely holds them all: each is read once. Everything is read
@@ -186,7 +187,7 @@ async function readConnection({ input, deps, connection, sourceKeys, dialect, ac
   onProgress?.(0, expected);
 
   await nextTurn();
-  const vocabulary = compileVocabulary({ tables, denyPatterns: input.denyPatterns, maxValuesPerField: input.maxValuesPerField });
+  const vocabulary = compileVocabulary({ tables, denyPatterns: input.denyPatterns, maxValuesPerField: input.maxValuesPerField, keepsValues: false });
   await nextTurn();
   const people = new Set<string>();
   const pages = discovery.readQueryHistory(

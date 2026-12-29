@@ -1,7 +1,8 @@
 /**
  * The literal rule (#1346, spec section 5.3). Every literal becomes `?`, with
  * one exception: the text a filter compares with a column that may show its
- * values (`VocabularyColumn.keepsValues`). Pure.
+ * values (`VocabularyColumn.keepsValues`). In what other people queried there
+ * is no exception (`EvidenceVocabulary.keepsValues`, #1349). Pure.
  */
 import { literalsIn } from '../../common/sql/sql-text';
 import type { EvidenceVocabulary, VocabularyColumn } from './vocabulary';

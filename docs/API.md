@@ -2007,7 +2007,7 @@ A successful PostgreSQL test also returns `database`, the database it opened. Wi
 
 #### GET /connections/:id/query-history
 
-**Requires:** `connections:read`. Whether a generation run may learn from what people queried on this data source (#1349). No query is read, and none is ever in an answer.
+**Requires:** `connections:read`. Whether a generation run may learn from what people queried on this data source (#1349). No query text is ever in an answer. A run keeps the tables, columns, joins and formulas of these queries, and of a filter the column and the operator: every value typed in a query is replaced.
 
 ```json
 {
@@ -2027,7 +2027,7 @@ A successful PostgreSQL test also returns `database`, the database it opened. Wi
 
 - `supported`: Knecta reads the query history of this type of connection. Today Snowflake only.
 - `access`: `yes`, `needs_permission`, `not_supported`, or `unknown` when the data source did not answer or was not asked because `available` is false. It never makes the request fail.
-- `available`: the setting `semanticModel.evidence.queryHistory.enabled`, off by default. Nothing is read unless it and `enabled` are both on.
+- `available`: the setting `semanticModel.evidence.queryHistory.enabled`, off by default. Nothing is read unless it and `enabled` are both on. While it is on, new Snowflake sessions of Knecta get the query tag `knecta`, so that their queries are left out; while it is off they get none.
 - `windowDays`: the days the data source keeps, as far as this login can see. `days`: what a run reads.
 - `excludeLogins`: `null` without `connections:write`. The connection's own login is always left out.
 - `grantSql`: with `needs_permission` only, what an administrator of the data source runs. Knecta never runs it.

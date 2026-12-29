@@ -50,6 +50,7 @@ import {
   recentRead,
   type HistoryStatement,
 } from './snowflake-query-history';
+import { sessionsAreTagged } from './session-tag';
 import { classifyWarehouseError, NoWarehouseError } from './warehouse-error';
 
 export type SnowflakeConnection = {
@@ -302,13 +303,13 @@ export class SnowflakeDriver implements DiscoveryDriver {
     const keep = onBudgetEnd(() => void stopConnection(opened));
     if (keep) budgetStops.set(opened, keep);
     throwIfBudgetEnded();
-    await this.tagSession(opened);
+    if (await sessionsAreTagged()) await this.tagSession(opened);
     return opened;
   }
 
   /**
    * Marks the session as Knecta's, so that reading the query history leaves
-   * its statements out (#1349). Two statements after the connection is open,
+   * its statements out (#1349): only while the system reads query history. Two statements after the connection is open,
    * and not a property of the login: one that is refused, or not answered in
    * time, changes nothing. A tag that is there already stays, because an
    * account may tell its costs by it; the login of the connection is left out

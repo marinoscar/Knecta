@@ -18,7 +18,7 @@
 import type { QueryHistoryStatement, QueryHistoryWindow } from './driver.interface';
 import { quoteIdentifier } from './query-helpers';
 
-/** The query tag of every session Knecta opens, by which its own statements are left out. */
+/** The query tag of the sessions Knecta opens while query history is on (`session-tag.ts`), by which their statements are left out. */
 export const KNECTA_QUERY_TAG = 'knecta';
 
 export const ACCOUNT_HISTORY_DAYS = 365;
