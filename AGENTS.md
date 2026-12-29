@@ -436,7 +436,7 @@ The Google Cloud Console must also have `https://knecta.dev.marin.cr/api/auth/go
 - `GET /api/auth/google/callback` - OAuth callback (302 to `/auth/callback`; a refused sign-in carries a fixed `error`: `sign_in_cancelled`, `sign_in_expired`, `authentication_failed`; `docs/SECURITY-ARCHITECTURE.md`, "Single sign-on callbacks")
 - `GET /api/auth/microsoft` - Initiate Microsoft OAuth
 - `GET /api/auth/microsoft/callback` - Microsoft OAuth callback (the same)
-- `POST /api/auth/login` - Email and password sign-in (Public; 404 while password sign-in is off, see "Authentication rules"; one 401 `INVALID_CREDENTIALS` for every failure, 423 `ACCOUNT_LOCKED` after 5 failures for 15 minutes, unknown emails too; 429 over 10 per address per minute; `passwordChangeRequired` and JWT `pcr: true` when the password must change). Only `apps/api/src/auth/password/credential.service.ts` touches `user_credentials` (`apps/api/test/architecture/password-credentials.spec.ts`); first administrator by `INITIAL_ADMIN_AUTH`: `docs/SECURITY-ARCHITECTURE.md`
+- `POST /api/auth/login` - Email and password sign-in (Public; 404 while password sign-in is off, see "Authentication rules"; one 401 `INVALID_CREDENTIALS` for every failure, 423 `ACCOUNT_LOCKED` after 5 failures for 15 minutes, unknown emails too; both counted in PostgreSQL over all API processes, as every request limit, and 503 `LIMITS_UNAVAILABLE` when they cannot be; 429 over 10 per address per minute; `passwordChangeRequired` and JWT `pcr: true` when the password must change). Only `apps/api/src/auth/password/credential.service.ts` touches `user_credentials` (`apps/api/test/architecture/password-credentials.spec.ts`); first administrator by `INITIAL_ADMIN_AUTH`: `docs/SECURITY-ARCHITECTURE.md`
 - `POST /api/auth/refresh` - Refresh access token
 - `POST /api/auth/logout` - Logout and invalidate session
 - `POST /api/auth/logout-all` - Logout from all devices
@@ -876,6 +876,9 @@ At the daily cap every route that calls a model, or starts a job that does, answ
 - `refresh_tokens` - JWT refresh tokens (hashed; `device_code_id`: the device session a token was issued to, kept across rotation, set null when the device code is deleted)
 - `allowed_emails` - Allowlist for access control (`invited_role`: optional role name an invited single-sign-on user gets at first sign-in; null means the default role)
 - `device_codes` - Device authorization codes (RFC 8628)
+- `rate_limit_windows` - Request count of one limiter and key in its current fixed window, shared by all API processes (keyed hash of the user id or address; deleted once the window ended)
+- `unknown_login_attempts` - Failed sign-ins of emails without a credential (keyed hash of the email, count, lock, last failure; at most 10,000; old ones deleted)
+- `client_assertion_proofs` - `jti` of a used `private_key_jwt` assertion (keyed hash of client and `jti`, end time)
 - `personal_access_tokens` - Personal access tokens (SHA-256 hash, prefix, expiry, last used, revoked; cascade with the user)
 - `storage_objects` - File metadata, status, storage references
 - `storage_object_chunks` - Multipart upload chunk tracking
@@ -1004,7 +1007,7 @@ Knecta is built to run as several identical API processes behind a load balancer
 - **A copy in memory says how it becomes current on another server**: a version from the database that is checked before use, or a short expiry. Clearing it in the process that made the change is not enough. Never keep an answer about who may see what without such a check.
 - **No sticky sessions.** Start, progress, stop and result of the same work can each reach a different server. A stream is a view; polling a `GET` must work without it.
 - **A local file is a cache.** Whatever another request needs is in file storage or the database.
-- **"Only once" and "at most N" are decided in the database** (a unique key, a conditional update, an advisory lock), never by a `Map`, a flag or a timer in one process. A new limit for each person or address follows the shared store of #1401 once it is merged; until then it uses `InMemoryRateLimiter`.
+- **"Only once" and "at most N" are decided in the database** (a unique key, a conditional update, an advisory lock), never by a `Map`, a flag or a timer in one process. A limit for each person or address is a `RateLimiter` with its own stable name (`apps/api/src/oauth/rate-limiter.ts`), counted in PostgreSQL, and every call is awaited (`apps/api/test/architecture/shared-limits.spec.ts`); a one-time proof uses `SharedLimitStore.useProof`. Only limits that protect the memory of one process stay in it.
 - **A scheduled task runs in every process**: running it twice at the same time is harmless, or one process claims the slot.
 - **Old and new versions run side by side during an update.** A migration works with the previous version: add first, remove in a later release.
 - **A process can end at any moment.** Work it leaves behind is ended or taken over by another (see "Background job rules").
