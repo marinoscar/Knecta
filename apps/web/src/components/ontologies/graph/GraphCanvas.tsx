@@ -4,7 +4,7 @@
  * It owns the Cytoscape instance (create once, destroy on unmount), replaces
  * the elements in a batch when they change, runs the layout it is given,
  * fits the view on first render and when new nodes appear, restyles on theme
- * change, follows container resizes and draws a legend overlay. Views (the
+ * change, follows container resizes and draws the legend. Views (the
  * physical graph, the business graph) supply elements, stylesheet, layout
  * and legend.
  *
@@ -14,12 +14,13 @@
  * or `Esc` clears the selection. It is applied with classes on the
  * instance, never by rebuilding the elements.
  *
- * In full screen (#467) the legend can be folded to one line, and it fades
- * with the other tools when they fold away.
+ * The legend is a strip below the drawing at every width (#1319): it takes
+ * height and never covers a node. In full screen (#467) it can be folded to
+ * one line, and it fades with the other tools when they fold away.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Box, IconButton, Paper, Tooltip, Typography, alpha, useMediaQuery, useTheme } from '@mui/material';
+import { Box, IconButton, Paper, Tooltip, Typography, useMediaQuery, useTheme } from '@mui/material';
 import { ExpandLess as UnfoldIcon, ExpandMore as FoldIcon } from '@mui/icons-material';
 import { useGraphFullscreenContext } from '../business/graphFullscreen';
 import cytoscape from 'cytoscape';
@@ -71,8 +72,6 @@ export interface GraphCanvasProps {
   onNodeDoubleTap?: (data: Record<string, unknown>) => void;
   /** Receives the instance after creation, and null before it is destroyed (toolbars, overlays). */
   onCy?: (cy: Core | null) => void;
-  /** Where the legend sits; bottom-left keeps it clear of a toolbar. Default top-right. */
-  legendPlacement?: 'top-right' | 'bottom-left';
   /** Drawn above the canvas, inside the frame (a toolbar). */
   toolbar?: ReactNode;
   /** Drawn over the canvas, in its coordinate box (HTML labels, tooltips). */
@@ -89,27 +88,52 @@ export interface GraphCanvasProps {
    * (the rest is reached by panning, or with Fit).
    */
   minFitZoom?: number;
+  /** Space the automatic fits keep around the drawing. Default `GRAPH_FIT_PADDING`. */
+  fitPadding?: number;
   /** When it changes the view is fitted again (the same nodes were re-arranged). */
   fitKey?: unknown;
 }
 
+/** Where a fit left the camera, and with which limits; without `limits` it was the canvas's own automatic fit. */
+interface FitRecord {
+  zoom: number;
+  x: number;
+  y: number;
+  limits?: { maxZoom?: number; minZoom?: number; padding: number };
+}
+const lastFits = new WeakMap<Core, FitRecord>();
+
+/** Remember the camera as fitted: a resize fits again until something moves it (a drag, a zoom button, a centring). */
+export function rememberFit(cy: Core, limits?: FitRecord['limits']): void {
+  const { x, y } = cy.pan();
+  lastFits.set(cy, { zoom: cy.zoom(), x, y, limits });
+}
+
+/** The last fit while the camera is still where it left it, else null. */
+function untouchedFit(cy: Core): FitRecord | null {
+  const last = lastFits.get(cy);
+  const { x, y } = cy.pan();
+  return last && last.zoom === cy.zoom() && last.x === x && last.y === y ? last : null;
+}
+
 /**
- * Fit the drawing to the view with the standard padding; with `maxZoom`, a
+ * Fit the drawing to the view with the padding; with `maxZoom`, a
  * fit that would zoom in further stops there, centred.
  */
-export function fitView(cy: Core, maxZoom?: number, minZoom?: number): void {
+export function fitView(cy: Core, maxZoom?: number, minZoom?: number, padding: number = GRAPH_FIT_PADDING): void {
   // A camera move still under way (centring on a node) would end at the old place.
   cy.stop();
-  cy.fit(undefined, GRAPH_FIT_PADDING);
+  cy.fit(undefined, padding);
   if (maxZoom !== undefined && cy.zoom() > maxZoom) {
     cy.zoom(maxZoom);
     cy.center();
   } else if (minZoom !== undefined && cy.zoom() < minZoom) {
     const box = cy.elements().boundingBox();
     const span = (size: number, view: number, start: number) =>
-      size * minZoom <= view - 2 * GRAPH_FIT_PADDING ? (view - size * minZoom) / 2 - start * minZoom : GRAPH_FIT_PADDING - start * minZoom;
+      size * minZoom <= view - 2 * padding ? (view - size * minZoom) / 2 - start * minZoom : padding - start * minZoom;
     cy.viewport({ zoom: minZoom, pan: { x: span(box.w, cy.width(), box.x1), y: span(box.h, cy.height(), box.y1) } });
   }
+  rememberFit(cy, { maxZoom, minZoom, padding });
 }
 
 const svgPoints = (points: ReadonlyArray<readonly [number, number]>) => points.map((p) => p.join(',')).join(' ');
@@ -184,11 +208,11 @@ export function GraphCanvas({
   ariaLabel,
   onNodeDoubleTap,
   onCy,
-  legendPlacement = 'top-right',
   toolbar,
   overlay,
   maxFitZoom,
   minFitZoom,
+  fitPadding,
   fitKey,
 }: GraphCanvasProps) {
   const theme = useTheme();
@@ -201,16 +225,14 @@ export function GraphCanvas({
   const containerRef = useRef<HTMLDivElement>(null);
   const cyRef = useRef<Core | null>(null);
   const nodeIdsRef = useRef<Set<string> | null>(null);
-  /**
-   * True while the view shows an automatic fit the user has not changed: a
-   * resize then fits again (the canvas got its size late, the window or the
-   * legend strip changed it). Any pan or zoom by the user clears it.
-   */
-  const autoFitRef = useRef(false);
-  const maxFitZoomRef = useRef(maxFitZoom);
-  maxFitZoomRef.current = maxFitZoom;
-  const minFitZoomRef = useRef(minFitZoom);
-  minFitZoomRef.current = minFitZoom;
+  const fitLimitsRef = useRef({ maxFitZoom, minFitZoom, fitPadding });
+  fitLimitsRef.current = { maxFitZoom, minFitZoom, fitPadding };
+  /** The automatic fit, with the latest limits. */
+  const autoFit = useCallback((cy: Core) => {
+    const limits = fitLimitsRef.current;
+    fitView(cy, limits.maxFitZoom, limits.minFitZoom, limits.fitPadding);
+    rememberFit(cy);
+  }, []);
   const fitKeyRef = useRef(fitKey);
   const handlersRef = useRef({ onNodeTap, onBackgroundTap, onNodeDoubleTap, onCy });
   handlersRef.current = { onNodeTap, onBackgroundTap, onNodeDoubleTap, onCy };
@@ -274,15 +296,16 @@ export function GraphCanvas({
     cy.on('dbltap', 'node', (evt: EventObject) => {
       handlersRef.current.onNodeDoubleTap?.(evt.target.data());
     });
-    cy.on('dragpan scrollzoom pinchzoom', () => {
-      autoFitRef.current = false;
-    });
     cyRef.current = cy;
     handlersRef.current.onCy?.(cy);
 
     const observer = new ResizeObserver(() => {
       cy.resize();
-      if (autoFitRef.current && hasSize(container)) fitView(cy, maxFitZoomRef.current, minFitZoomRef.current);
+      // Fitted again while nobody moved the camera since the last fit: the canvas got its size late,
+      // or the window or the legend strip changed it. A person's own pan or zoom stays.
+      const last = hasSize(container) ? untouchedFit(cy) : null;
+      if (last?.limits) fitView(cy, last.limits.maxZoom, last.limits.minZoom, last.limits.padding);
+      else if (last) autoFit(cy);
     });
     observer.observe(container);
 
@@ -329,10 +352,9 @@ export function GraphCanvas({
     const rearranged = fitKeyRef.current !== fitKey;
     fitKeyRef.current = fitKey;
     if ((firstRender || added || rearranged) && nextIds.size > 0) {
-      fitView(cy, maxFitZoomRef.current, minFitZoomRef.current);
-      autoFitRef.current = true;
+      autoFit(cy);
     }
-  }, [elements, layout, refreshHighlight, fitKey]);
+  }, [elements, layout, refreshHighlight, fitKey, autoFit]);
 
   // Restyle when the stylesheet (theme) changes.
   useEffect(() => {
@@ -397,23 +419,23 @@ export function GraphCanvas({
           variant="outlined"
           aria-label="Legend"
           sx={{
-            // Phone: a strip below the drawing, so it never hides a node.
-            // Wider: a small card over the top right corner.
             flex: 'none',
-            position: { xs: 'static', sm: 'absolute' },
-            ...(legendPlacement === 'bottom-left'
-              ? { bottom: { sm: 12 }, left: { sm: 12 } }
-              : { top: { sm: 12 }, right: { sm: 12 } }),
-            border: { xs: 0, sm: 1 },
+            border: 0,
             borderTop: 1,
-            borderColor: { xs: 'divider', sm: 'divider' },
-            borderRadius: { xs: 0, sm: 1 },
+            borderColor: 'divider',
+            borderRadius: 0,
             px: 1.5,
-            py: { xs: 0.75, sm: 1 },
-            bgcolor: alpha(theme.palette.background.paper, 0.92),
-            pointerEvents: fullscreenActive ? 'auto' : 'none',
-            maxWidth: { sm: legendPlacement === 'bottom-left' ? (fullscreenActive ? 'calc(100% - 96px)' : 'calc(100% - 24px)') : 200 },
-            ...(fullscreenActive ? { display: 'flex', alignItems: 'center', gap: 1, opacity: fullscreen?.folded ? 0.4 : 1 } : {}),
+            py: 0.75,
+            ...(fullscreenActive
+              ? {
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 1,
+                  opacity: fullscreen?.folded ? 0.4 : 1,
+                  // The zoom buttons float over the bottom right corner, beside the drawer when it is open.
+                  pr: `${(fullscreen?.rightInset ?? 0) + 80}px`,
+                }
+              : {}),
           }}
         >
           {fullscreenActive && (
@@ -434,54 +456,31 @@ export function GraphCanvas({
               Legend
             </Typography>
           ) : (
-          <>
-          <Typography
-            variant="overline"
-            component="p"
-            color="text.secondary"
-            sx={{ lineHeight: 1.6, display: { xs: 'none', sm: legendPlacement === 'bottom-left' ? 'none' : 'block' } }}
-          >
-            Legend
-          </Typography>
-          <Box
-            component="ul"
-            sx={{
-              listStyle: 'none',
-              m: 0,
-              p: 0,
-              display: 'flex',
-              flexDirection: { xs: 'row', sm: legendPlacement === 'bottom-left' ? 'row' : 'column' },
-              flexWrap: 'wrap',
-              columnGap: 1.5,
-              rowGap: 0.5,
-            }}
-          >
-            {legend.map((item) => {
-              const entry = (
-                <Box
-                  component="li"
-                  key={item.key}
-                  data-legend={item.key}
-                  tabIndex={item.help ? 0 : undefined}
-                  // The legend lets the pointer through to the graph; an entry with help takes it, for its tooltip.
-                  sx={{ display: 'flex', alignItems: 'center', gap: 1, pointerEvents: item.help ? 'auto' : undefined }}
-                >
-                  <Swatch swatch={item.swatch} />
-                  <Typography variant="caption" color="text.primary">
-                    {item.label}
-                  </Typography>
-                </Box>
-              );
-              return item.help ? (
-                <Tooltip key={item.key} title={item.help} describeChild enterTouchDelay={0}>
-                  {entry}
-                </Tooltip>
-              ) : (
-                entry
-              );
-            })}
-          </Box>
-          </>
+            <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexWrap: 'wrap', columnGap: 1.5, rowGap: 0.5 }}>
+              {legend.map((item) => {
+                const entry = (
+                  <Box
+                    component="li"
+                    key={item.key}
+                    data-legend={item.key}
+                    tabIndex={item.help ? 0 : undefined}
+                    sx={{ display: 'flex', alignItems: 'center', gap: 1 }}
+                  >
+                    <Swatch swatch={item.swatch} />
+                    <Typography variant="caption" color="text.primary">
+                      {item.label}
+                    </Typography>
+                  </Box>
+                );
+                return item.help ? (
+                  <Tooltip key={item.key} title={item.help} describeChild enterTouchDelay={0}>
+                    {entry}
+                  </Tooltip>
+                ) : (
+                  entry
+                );
+              })}
+            </Box>
           )}
         </Paper>
       )}

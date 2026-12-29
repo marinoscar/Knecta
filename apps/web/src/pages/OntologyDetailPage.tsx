@@ -59,14 +59,13 @@ type Section = 'graph' | 'glossary' | 'gaps' | 'verified' | 'review' | 'history'
 const SECTIONS: Section[] = ['graph', 'glossary', 'gaps', 'verified', 'review', 'history', 'doctor'];
 import { APP_BAR_HEIGHT, CardSkeleton, ConnectionNotice, EmptyState, ErrorBanner, JobStatusCompact, PageHeader, StatusChip, useConfirm, type PageAction, useDisplayTimeZone } from '../ui';
 
-/** The smallest graph canvas worth drawing; below it the page scrolls instead of squashing the graph. */
-const GRAPH_MIN_HEIGHT = 360;
 /**
- * On a phone the toolbar takes three rows and the legend and "Not connected"
- * shelf sit below the drawing (BO.15): the panel is about one screen high, and
- * the page scrolls to it, so the drawing keeps room.
+ * The lowest graph panel; below it the page scrolls instead of squashing the
+ * drawing. The toolbar (up to three rows) and the legend take their height
+ * from it, and under `md` the "Not connected" shelf too, so the drawing keeps
+ * about 250 px or more. On a phone the panel is about one screen high (BO.15).
  */
-const PHONE_GRAPH_MIN_HEIGHT = 720;
+const GRAPH_MIN_HEIGHT = { xs: 720, sm: 620, md: 500 };
 
 /** How long the page shows what a rebuild reported, also to a person who left while it ran. */
 const REPORT_SHOWN_MS = 24 * 60 * 60 * 1000;
@@ -850,7 +849,7 @@ export default function OntologyDetailPage() {
             role="region"
             aria-label="Ontology graph"
             variant="outlined"
-            sx={{ position: 'relative', flex: '1 1 auto', minHeight: { xs: PHONE_GRAPH_MIN_HEIGHT + noticeExtra, sm: GRAPH_MIN_HEIGHT + noticeExtra }, overflow: 'hidden', display: 'flex', flexDirection: 'column', scrollMarginTop: APP_BAR_HEIGHT + 8, '&:focus': { outline: 'none' } }}
+            sx={{ position: 'relative', flex: '1 1 auto', minHeight: { xs: GRAPH_MIN_HEIGHT.xs + noticeExtra, sm: GRAPH_MIN_HEIGHT.sm + noticeExtra, md: GRAPH_MIN_HEIGHT.md + noticeExtra }, overflow: 'hidden', display: 'flex', flexDirection: 'column', scrollMarginTop: APP_BAR_HEIGHT + 8, '&:focus': { outline: 'none' } }}
           >
             <Box sx={{ flex: '1 1 0', minHeight: 0, position: 'relative' }}>
               <Box sx={{ position: 'absolute', inset: 0 }}>

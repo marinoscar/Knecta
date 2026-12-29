@@ -6,11 +6,12 @@ import type { ElementDefinition, StylesheetJson } from 'cytoscape';
 vi.mock('cytoscape', () => import('../../helpers/cytoscapeMock').then((m) => m.cytoscapeModule()));
 
 import { GraphCanvas, GRAPH_FIT_PADDING, fitView } from '../../../components/ontologies/graph/GraphCanvas';
-import { fitGraph } from '../../../components/ontologies/graph/graphCamera';
+import { fitGraph, zoomBy } from '../../../components/ontologies/graph/graphCamera';
 import type { Core } from 'cytoscape';
 import type { GraphCanvasProps, GraphLegendItem } from '../../../components/ontologies/graph/GraphCanvas';
 import { lightTheme } from '../../../theme';
 import { cyInstances, lastCy, resetCytoscapeMock } from '../../helpers/cytoscapeMock';
+import type { FakeCy } from '../../helpers/cytoscapeMock';
 import graphCanvasSource from '../../../components/ontologies/graph/GraphCanvas.tsx?raw';
 
 const two: ElementDefinition[] = [
@@ -143,17 +144,20 @@ describe('GraphCanvas', () => {
 
   it('draws the legend it is given, and nothing when it is empty', () => {
     const { rerenderWith } = renderCanvas();
-    expect(screen.getByText('Legend')).toBeInTheDocument();
+    const strip = screen.getByLabelText('Legend');
     expect(screen.getByText('Kind one')).toBeInTheDocument();
     expect(screen.getByText('Link')).toBeInTheDocument();
+    // Below the drawing and in the flow, so it takes height and covers nothing
+    expect(['', 'static', 'relative']).toContain(getComputedStyle(strip).position);
+    expect(screen.getByTestId('graph-canvas').parentElement?.nextElementSibling).toBe(strip);
     rerenderWith({ legend: [] });
-    expect(screen.queryByText('Legend')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Legend')).not.toBeInTheDocument();
   });
 
   it('shows the empty state instead of a drawing when there are no nodes', () => {
     renderCanvas({ elements: [] });
     expect(screen.getByText('Nothing here')).toBeInTheDocument();
-    expect(screen.queryByText('Legend')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Legend')).not.toBeInTheDocument();
     expect(lastCy().calls.fit).toHaveLength(0);
   });
 
@@ -202,13 +206,27 @@ describe('GraphCanvas', () => {
       expect(cy.calls.fit).toHaveLength(2);
     });
 
-    it('keeps the user zoom on resize after a pan or zoom', () => {
+    it.each([
+      ['a pan', (cy: FakeCy) => { cy.panPos = { x: 40, y: 0 }; }],
+      ['a wheel zoom', (cy: FakeCy) => { cy.zoomLevel = 1.6; }],
+      ['the zoom button', (cy: FakeCy) => zoomBy(cy as unknown as Core, 1.25)],
+    ])('keeps the camera on resize after %s', (_name, move) => {
       renderCanvas();
       const cy = lastCy();
-      cy.emit('scrollzoom');
+      move(cy);
       act(() => resizeCallbacks.forEach((cb) => cb()));
       expect(cy.calls.resize).toBe(1);
       expect(cy.calls.fit).toHaveLength(1);
+    });
+
+    it('follows a resize again after Fit, with the limits of that fit', () => {
+      renderCanvas({ fitPadding: 16 });
+      const cy = lastCy();
+      expect(cy.calls.fit).toEqual([[undefined, 16]]);
+      cy.panPos = { x: 40, y: 0 };
+      fitGraph(cy as unknown as Core, { padding: 20 });
+      act(() => resizeCallbacks.forEach((cb) => cb()));
+      expect(cy.calls.fit).toEqual([[undefined, 16], [undefined, 20], [undefined, 20]]);
     });
   });
 

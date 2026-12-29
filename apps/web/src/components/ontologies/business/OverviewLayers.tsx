@@ -412,11 +412,11 @@ export function OverviewLayers({ cy, overview, layout, live, ontologyId, attribu
           variant="outlined"
           sx={{
             position: 'absolute',
-            // Bottom centre: clear of the titles of the top row, above the legend
-            // (a strip under the canvas on a phone) and beside the zoom group of full screen.
-            bottom: fullscreen ? { xs: 72, sm: 68 } : { xs: 12, sm: 68 },
-            left: '50%',
-            transform: 'translateX(-50%)',
+            // Bottom centre: clear of the titles of the top row, and beside the zoom group of
+            // full screen (from the left edge on a phone, where the centre has no room for both).
+            bottom: 12,
+            left: fullscreen ? { xs: 12, sm: '50%' } : '50%',
+            transform: fullscreen ? { xs: 'none', sm: 'translateX(-50%)' } : 'translateX(-50%)',
             display: 'flex',
             alignItems: 'center',
             flexWrap: 'wrap',
@@ -425,7 +425,7 @@ export function OverviewLayers({ cy, overview, layout, live, ontologyId, attribu
             px: 1.5,
             py: 0.5,
             width: 'max-content',
-            maxWidth: fullscreen ? { xs: 'calc(100% - 24px)', sm: 'calc(100% - 232px)' } : 'calc(100% - 24px)',
+            maxWidth: fullscreen ? { xs: 'calc(100% - 92px)', sm: 'calc(100% - 232px)' } : 'calc(100% - 24px)',
             bgcolor: alpha(theme.palette.background.paper, 0.96),
           }}
         >

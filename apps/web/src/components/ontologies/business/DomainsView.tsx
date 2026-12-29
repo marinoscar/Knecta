@@ -22,8 +22,7 @@
  * it starts a new concept in it; for a reader there is nothing to open.
  *
  * A reader has no "Edit domains", so the descriptions are shown as plain text
- * (#1319): beside the drawing (below it under `md`), or in the rows of the phone
- * list.
+ * (#1319): beside the drawing, or in the rows of the phone list.
  */
 import { useCallback, useId, useMemo, useState } from 'react';
 import { Box, Button, List, ListItem, ListItemButton, ListItemText, Typography, useTheme } from '@mui/material';
@@ -283,6 +282,9 @@ export function DomainsList({ summary, onOpenDomain, toolbarProps, editing, onNe
   );
 }
 
+/** Tighter than the standard: nothing lies over this canvas, and the names must stay readable on a low window. */
+const FIT_PADDING = 16;
+
 /** Positions come with the elements (computed in code), so there is nothing to lay out. */
 const presetLayout = () => {};
 
@@ -306,7 +308,7 @@ export function DomainsView({ summary, onOpenDomain, toolbarProps, ontologyId, c
   );
 }
 
-/** What the domains are, as text beside the drawing, below it on a narrow window: nothing when no domain has a description. */
+/** What the domains are, as text beside the drawing: nothing when no domain has a description. */
 function DomainDescriptions({ summary, descriptions }: Pick<DomainsBodyProps, 'summary' | 'descriptions'>) {
   const titleId = useId();
   const fullscreen = !!useGraphFullscreenContext()?.active;
@@ -320,17 +322,15 @@ function DomainDescriptions({ summary, descriptions }: Pick<DomainsBodyProps, 's
       tabIndex={0}
       sx={{
         flex: 'none',
-        width: { xs: 'auto', md: 300 },
-        maxHeight: { xs: 'min(30%, 160px)', md: 'none' },
+        width: { xs: 220, md: 300 },
         overflowY: 'auto',
         colorScheme: (theme) => theme.palette.mode,
         px: 2,
         py: 1,
-        // In full screen the zoom buttons float over the bottom right corner: no text ends under them.
-        ...(fullscreen ? { pr: { xs: 9, md: 2 }, pb: { xs: 1, md: 20 } } : {}),
-        borderTop: { xs: 1, md: 0 },
-        borderLeft: { md: 1 },
-        borderColor: { xs: 'divider', md: 'divider' },
+        // In full screen the zoom buttons float over the bottom right corner: the region ends above them.
+        ...(fullscreen ? { mb: 20, borderBottom: 1 } : {}),
+        borderLeft: 1,
+        borderColor: 'divider',
         bgcolor: 'background.paper',
         '&:focus-visible': { outline: 2, outlineColor: 'primary.main', outlineOffset: -2 },
       }}
@@ -419,20 +419,20 @@ function DomainsBubbles({ summary, onOpenDomain, toolbarProps, editing, onNewCon
       <GraphToolbar
         {...toolbarProps}
         actions={[...(toolbarProps.actions ?? []), ...editing.actions, png.action]}
-        onFit={() => fitGraph(cy)}
+        onFit={() => fitGraph(cy, { padding: FIT_PADDING })}
         onZoomIn={() => zoomBy(cy, ZOOM_STEP)}
         onZoomOut={() => zoomBy(cy, 1 / ZOOM_STEP)}
         countText={domainsCountText(summary)}
       />
-      <Box sx={{ flex: '1 1 0', minHeight: 0, display: 'flex', flexDirection: { xs: 'column', md: 'row' } }}>
+      <Box sx={{ flex: '1 1 0', minHeight: 0, display: 'flex' }}>
         {/* The canvas takes what the descriptions leave, and fits itself again when they arrive. */}
-        <Box sx={{ position: 'relative', flex: '1 1 0', minWidth: 0, minHeight: 0 }}>
+        <Box sx={{ position: 'relative', flex: '1 1 0', minWidth: 0 }}>
           <GraphCanvas
             elements={elements}
             stylesheet={stylesheet}
             layout={presetLayout}
             legend={legend}
-            legendPlacement="bottom-left"
+            fitPadding={FIT_PADDING}
             onNodeTap={handleTap}
             onCy={setCy}
             ariaLabel={`Domains of the ontology: ${domainsCountText(summary)}`}

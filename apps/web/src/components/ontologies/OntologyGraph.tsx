@@ -314,7 +314,6 @@ export function OntologyGraph({
         layout={layout}
         fitKey={fitKey}
         legend={legend}
-        legendPlacement={toolbar ? 'bottom-left' : 'top-right'}
         onNodeTap={handleNodeTap}
         onBackgroundTap={() => select(null)}
         selectedId={selected}
