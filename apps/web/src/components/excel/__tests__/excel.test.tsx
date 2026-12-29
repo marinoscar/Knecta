@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { StrictMode } from 'react';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { render } from '../../../__tests__/utils/test-utils';
 import { server } from '../../../__tests__/mocks/server';
 import { apiJobCodes, apiRefusalCodes, apiRowProblemCodes } from '../../../__tests__/utils/apiCodes';
@@ -435,16 +436,91 @@ describe('Excel import', () => {
     const user = userEvent.setup();
     show('/semantic-models/m-1?excel=c-1');
     expect(await screen.findByText(EXCEL_CODES.workbook_not_knecta)).toBeInTheDocument();
-    expect(screen.getByTestId('search')).toHaveTextContent('');
     await user.click(screen.getByRole('button', { name: 'Choose another file' }));
     expect(screen.getByRole('button', { name: 'Check the file' })).toBeInTheDocument();
   });
 
-  it('opens the check of a ?excel link and takes the parameter out', async () => {
+  const importJob = (over: Partial<ExcelJob> = {}): ExcelJob => ({ jobId: 'i-1', kind: 'import', progress: progress({ kind: 'excel_import' }, ['read_file', 'save']), report: null, file: null, ...over });
+  const address = () => screen.getByTestId('search').textContent;
+
+  it.each([
+    ['a running check', { check: checkJob({ progress: progress({ kind: 'excel_check' }, CHECK_KEYS) }, null) }, 'c-1', 'Checking your workbook'],
+    ['a check with its preview', { check: checkJob() }, 'c-1', 'What will change'],
+    ['a running import', { import: importJob() }, 'i-1', 'Importing your workbook'],
+  ])('shows %s again after a reload while its link has the dialog open, and not once it is closed', async (_what, jobs, id, text) => {
+    serve(jobs);
+    const user = userEvent.setup();
+    const route = `/semantic-models/m-1?tab=runs&excel=${id}`;
+    const first = show(route);
+    expect(await screen.findByRole('dialog', { name: 'Import into Ventas' })).toHaveTextContent(text);
+    expect(address()).toBe(`?tab=runs&excel=${id}`);
+    first.unmount();
+
+    show(route);
+    const dialog = await screen.findByRole('dialog', { name: 'Import into Ventas' });
+    expect(dialog).toHaveTextContent(text);
+    await user.click(within(dialog).getByRole('button', { name: /^(Close|Cancel)$/ }));
+    await waitFor(() => expect(address()).toBe('?tab=runs'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  });
+
+  it('shows the check of a link once and keeps it in StrictMode', async () => {
     serve({ check: checkJob() });
-    show('/semantic-models/m-1?excel=c-1');
+    render(
+      <StrictMode>
+        <Harness />
+      </StrictMode>,
+      { wrapperOptions: { route: '/semantic-models/m-1?excel=c-1' } },
+    );
     expect(await screen.findByRole('dialog', { name: 'Import into Ventas' })).toHaveTextContent('What will change');
-    await waitFor(() => expect(screen.getByTestId('search')).toBeEmptyDOMElement());
+    expect(address()).toBe('?excel=c-1');
+  });
+
+  it.each([
+    ['an export', { export: exportJob() }, 'e-1'],
+    ['an import that was completed', { import: importJob({ progress: ended('completed', { kind: 'excel_import' }, ['save']), report: report() }) }, 'i-1'],
+  ])('takes the link to %s out at once, with no dialog', async (_what, jobs, id) => {
+    serve(jobs);
+    show(`/semantic-models/m-1?excel=${id}`);
+    await waitFor(() => expect(address()).toBe(''));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('takes the link out when another file is checked, with the dialog still open', async () => {
+    const jobs: { check: ExcelJob } = { check: checkJob() };
+    serve(jobs);
+    server.use(
+      http.post(`${BASE}/check`, () => {
+        jobs.check = checkJob({ jobId: 'c-2' });
+        return HttpResponse.json({ data: { jobId: 'c-2', progress: progress({ kind: 'excel_check' }, CHECK_KEYS) } }, { status: 202 });
+      }),
+    );
+    const user = userEvent.setup();
+    show('/semantic-models/m-1?excel=c-1');
+    const dialog = await screen.findByRole('dialog', { name: 'Import into Ventas' });
+    await user.click(await within(dialog).findByRole('button', { name: 'Choose another file' }));
+    expect(address()).toBe('?excel=c-1');
+    pick();
+    await user.click(within(dialog).getByRole('button', { name: 'Check the file' }));
+    await waitFor(() => expect(address()).toBe(''));
+    expect(await within(dialog).findByText('What will change')).toBeInTheDocument();
+  });
+
+  it('takes the link out when the import of its check starts, with the dialog still open', async () => {
+    const jobs: { check: ExcelJob; import?: ExcelJob } = { check: checkJob() };
+    serve(jobs);
+    server.use(
+      http.post(`${BASE}/import`, () => {
+        jobs.import = importJob();
+        return HttpResponse.json({ data: { jobId: 'i-1', progress: jobs.import.progress } }, { status: 202 });
+      }),
+    );
+    const user = userEvent.setup();
+    show('/semantic-models/m-1?excel=c-1');
+    const dialog = await screen.findByRole('dialog', { name: 'Import into Ventas' });
+    await user.click(await within(dialog).findByRole('button', { name: 'Import 3 changes' }));
+    await waitFor(() => expect(address()).toBe(''));
+    expect(dialog).toHaveTextContent('Importing your workbook');
   });
 
   it('ignores a link to a job that is gone', async () => {
@@ -518,6 +594,43 @@ describe('a new model from a workbook', () => {
     expect(bodies[1]).toContain('conn-1');
     expect(bodies[1]).toContain('Ventas');
   });
+});
+
+describe('a link to the import of a new model', () => {
+  function LinkHarness() {
+    const navigate = useNavigate();
+    const { pathname, search } = useLocation();
+    const excel = useExcelPanel(newModelExcelSubject, {
+      enabled: pathname === '/semantic-models',
+      canImport: true,
+      Dialog: NewModelExcelDialog,
+      onImported: (job) => navigate(`/semantic-models/${job.semanticModelId}`),
+    });
+    return (
+      <>
+        <output data-testid="where">{pathname + search}</output>
+        {excel.dialog}
+      </>
+    );
+  }
+  const imported: ExcelJob = { jobId: 'i-1', kind: 'import', semanticModelId: 'm-9', progress: ended('completed', { kind: 'excel_import' }, ['save']), report: report(), file: null };
+
+  it('opens the new model when the import has ended', async () => {
+    serve({ import: imported }, '*/api/semantic-models/excel');
+    render(<LinkHarness />, { wrapperOptions: { route: '/semantic-models?excel=i-1' } });
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/semantic-models/m-9'));
+  });
+
+  it('keeps the link while the import runs, then opens the new model', async () => {
+    const jobs = { import: { ...imported, progress: progress({ kind: 'excel_import' }, ['read_file', 'save']) } };
+    serve(jobs, '*/api/semantic-models/excel');
+    render(<LinkHarness />, { wrapperOptions: { route: '/semantic-models?excel=i-1' } });
+    expect(await screen.findByRole('dialog')).toHaveTextContent('Importing your workbook');
+    expect(screen.getByTestId('where').textContent).toBe('/semantic-models?excel=i-1');
+    jobs.import = imported;
+    // The next poll
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe('/semantic-models/m-9'), { timeout: 5000 });
+  }, 10_000);
 });
 
 describe('a new model from a workbook: what the API can answer', () => {
