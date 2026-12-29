@@ -1,5 +1,6 @@
 import { GroundingService } from './grounding.service';
 import { JoinPathResolverService } from '../join-paths/join-path-resolver.service';
+import { unchangedGraphs } from '../join-paths/fake-graph-versions.fixture';
 import type { OntologyTopology } from '../join-paths/join-path-resolver';
 import type { GroundingCatalogDataset } from '../neo-ontology.service';
 import { VerifiedQueriesService } from '../verified-queries/verified-queries.service';
@@ -75,7 +76,7 @@ describe('GroundingService verified examples (DA2.15)', () => {
     };
     const neoVector: any = { searchScoped: jest.fn().mockResolvedValue([]) };
     const embedding: any = { getProvider: () => ({ generateEmbedding: jest.fn().mockResolvedValue([1, 0]) }) };
-    const resolver = new JoinPathResolverService({} as any);
+    const resolver = new JoinPathResolverService({} as any, unchangedGraphs);
     jest.spyOn(resolver, 'getTopology').mockResolvedValue(TOPOLOGY);
     settings = { getSettings: jest.fn().mockResolvedValue({}) };
     service = new GroundingService(neoOntology, neoVector, embedding, resolver, settings, undefined, verified);

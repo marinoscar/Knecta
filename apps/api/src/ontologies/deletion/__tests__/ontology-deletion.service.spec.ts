@@ -99,6 +99,7 @@ function setup(options: { host?: unknown; graph?: number; concepts?: number; cha
     whenIdle: jest.fn(async () => undefined),
   };
   const prisma = {
+      $executeRaw: jest.fn().mockResolvedValue(1),
     ontologyConceptRelationship: table(ids(5, 'r'), log, 'relationships'),
     ontologyConceptMapping: table(ids(4, 'm'), log, 'mappings'),
     ontologyConcept: table(ids(options.concepts ?? 10, 'c'), log, 'concepts'),

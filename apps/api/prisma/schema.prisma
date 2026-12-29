@@ -1021,6 +1021,9 @@ model Ontology {
   // CH.2: the model version (`semantic_models.model_version`) of that build;
   // null = built before change history
   sourceModelVersion Int?          @map("source_model_version")
+  // SRV.1: raised by an increment whenever the graph in Neo4j may have changed.
+  // A server uses its copy of the graph in memory only at this version.
+  graphVersion      Int            @default(0) @map("graph_version")
   createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz
   updatedAt         DateTime       @updatedAt @map("updated_at") @db.Timestamptz
 

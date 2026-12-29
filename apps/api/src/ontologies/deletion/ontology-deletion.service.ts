@@ -7,6 +7,7 @@ import {
   type OnApplicationBootstrap,
   type OnModuleDestroy,
 } from '@nestjs/common';
+import { bumpGraphVersion } from '../graph-version';
 import { HttpAdapterHost } from '@nestjs/core';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { JobClaimLostError } from '../../common/jobs/job-claim';
@@ -350,6 +351,8 @@ export class OntologyDeletionService implements OnApplicationBootstrap, OnModule
     await hooks.beforeBatch();
     await this.neoOntology.fence.remove(ontologyId);
     await this.neoOntology.deleteGraph(ontologyId, hooks);
+    // A server that loaded the graph since the deletion began loads it again (SRV.1)
+    await bumpGraphVersion(this.prisma, ontologyId);
     if ((await this.neoOntology.countNodes(ontologyId)) > 0) throw new GraphNotEmptyError();
   }
 
