@@ -1,5 +1,5 @@
 /** OD.10 (#578): what kind of failure a warehouse error is. */
-import { classifyThrownDryRunError, classifyWarehouseError, isWarehouseTimeout, type WarehouseErrorClass } from '../warehouse-error';
+import { classifyThrownDryRunError, classifyWarehouseError, isWarehouseTimeout, shownWarehouseError, type WarehouseErrorClass } from '../warehouse-error';
 import { validateReadOnly } from '../read-only-sql';
 
 const error = (message: string, code?: string | number) => Object.assign(new Error(message), code === undefined ? {} : { code });
@@ -120,5 +120,35 @@ describe('classifyThrownDryRunError', () => {
   it('keeps the other classes', () => {
     expect(classifyThrownDryRunError(error('x', '42501')).class).toBe('permission');
     expect(classifyThrownDryRunError(error('x', '57014')).class).toBe('timeout');
+  });
+});
+
+describe('shownWarehouseError', () => {
+  it.each<[string, string | undefined, WarehouseErrorClass]>([
+    ['password authentication failed for user "secret_name"', '28P01', 'connection'],
+    ['getaddrinfo ENOTFOUND secret_name', 'ENOTFOUND', 'connection'],
+    ["Access denied for user 'secret_name'", undefined, 'permission'],
+    ['secret_name: canceling statement due to statement timeout', '57014', 'timeout'],
+    ['secret_name is temporarily unavailable', undefined, 'unavailable'],
+    ['secret_name is not supported for this', undefined, 'unsupported'],
+  ])('gives a fixed sentence of the same class for "%s"', (message, code, expected) => {
+    const shown = shownWarehouseError(error(message, code));
+    expect(shown).toMatch(/^The database did not judge the statement: /);
+    expect(shown).not.toContain('secret_name');
+    expect(classifyWarehouseError({ message: shown }).class).toBe(expected);
+    expect(shownWarehouseError({ message: shown })).toBe(shown);
+  });
+
+  it('keeps what the database says of the statement, without an address', () => {
+    expect(shownWarehouseError(error('column "amout" does not exist', '42703'))).toBe('column "amout" does not exist');
+    expect(shownWarehouseError({ message: "HTTP GET error on 's3://secret_name/x.parquet' (HTTP 404)" })).toBe("HTTP GET error on '(address not shown)' (HTTP 404)");
+  });
+
+  it('takes an unrecognised error of a dry run that threw as one of the connection', () => {
+    expect(shownWarehouseError(error('the login secret_name was not taken'), { opening: true })).toBe('The database did not judge the statement: the connection failed.');
+  });
+
+  it('keeps the text of an answer of Knecta', () => {
+    expect(shownWarehouseError(Object.assign(error('Connection not found'), { getStatus: () => 404 }), { opening: true })).toBe('Connection not found');
   });
 });

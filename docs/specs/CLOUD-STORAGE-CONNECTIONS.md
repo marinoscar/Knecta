@@ -219,7 +219,7 @@ The `options` JSONB field stores cloud-specific parameters that do not map to th
 |-----|------|----------|-------------|
 | `region` | string | Yes | AWS region (e.g., `us-east-1`). Duplicate of `host` — stored in both for clarity. |
 | `bucket` | string | No | Default bucket for discovery. If omitted, the user picks during wizard. |
-| `pathPrefix` | string | No | Narrows listing to keys under this prefix (e.g., `prod/`). |
+| `pathPrefix` | string | No | The connection reads keys under this prefix only (e.g., `prod/`): [what it can read](#what-a-storage-connection-can-read). |
 | `endpointUrl` | string | No | Custom S3-compatible endpoint for non-AWS S3-compatible services. |
 
 #### Azure Blob
@@ -235,8 +235,28 @@ The `options` JSONB field stores cloud-specific parameters that do not map to th
 | Key | Type | Required | Description |
 |-----|------|----------|-------------|
 | `containerName` | string | No | Default container for discovery. If omitted, user picks during wizard. |
-| `pathPrefix` | string | No | Narrows listing to blobs under this prefix. |
+| `pathPrefix` | string | No | The connection reads blobs under this prefix only: [what it can read](#what-a-storage-connection-can-read). |
 | `authMethod` | `'key'` \| `'sas'` | No | Authentication method (default: `'key'`). `'sas'` stores the SAS token in `encryptedCredential`. |
+
+### What a storage connection can read
+
+`apps/api/src/connections/drivers/lake-path.ts` is the only place that turns a bucket or container, a folder and a table into an address, for both drivers. It applies to discovery, the catalog, column reads, samples, previews and queries.
+
+**Names, in every connection.** A database is one bucket or container, written plainly. An S3 access point ARN is not accepted as a bucket name; an access point alias is. A container name has no dot (`$root` and `$web` are accepted). A table address holds no `?`. The host and account are those of the connection.
+
+**With a `pathPrefix`** the prefix is a boundary, not only a listing filter:
+
+- A database must be the configured bucket or container, when one is set.
+- Schema and table names stay inside the folder: no empty part, `.`, `..` or control character.
+- An address holds no `*`, `?`, `[`, `]`, backslash, `%2e`, `%2f` or `%5c`.
+- A stored `pathPrefix` that is not a plain path is refused, never read as "no folder".
+- Every file a table manifest lists must be inside the folder.
+- The DuckDB secret is scoped to the folder, when a bucket is configured too.
+- SQL run on the connection is parsed first. A file name, or a table function that may read a file, is refused (`generate_series`, `unnest`, `range` and `generate_subscripts` are allowed).
+
+A name that is refused answers 404 on the discovery routes and `GET /api/catalog/tables/columns`.
+
+**Without a `pathPrefix`** the connection reads whatever its login may read, other buckets or containers included, and the session makes no file check. SQL the Data Agent writes is then kept from naming files by the [datasets-only guard](DATA_AGENT.md#20-datasets-only) (`dataAgent.guards.datasetsOnly.enabled`, on by default). Give the connection a login that can read only what its users may see, or set a `pathPrefix`.
 
 ### Credential Storage Convention
 
@@ -577,7 +597,7 @@ async listSchemas(params: ConnectionParams, database: string): Promise<SchemaInf
 }
 ```
 
-If `options.pathPrefix` is set, it is prepended to all listing calls to narrow the scope.
+If `options.pathPrefix` is set, every listing stays under it ([what a storage connection can read](#what-a-storage-connection-can-read)).
 
 ---
 
@@ -771,7 +791,7 @@ az://{container}/{pathPrefix}/{schema}/{table}.parquet       (Azure, single file
 az://{container}/{pathPrefix}/{schema}/{table}/**/*.parquet  (Azure, partitioned folder)
 ```
 
-`pathPrefix` is left out when not set. The schema `_root` adds no folder.
+`pathPrefix` is left out when not set. The schema `_root` adds no folder. `lake-path.ts` builds these addresses and refuses a name that leads elsewhere ([rules](#what-a-storage-connection-can-read)).
 
 ---
 

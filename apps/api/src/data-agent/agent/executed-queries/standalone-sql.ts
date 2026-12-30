@@ -15,6 +15,8 @@
  * from the dry-run hook; nothing here logs.
  */
 import type { DiscoveryService } from '../../../discovery/discovery.service';
+import { shownWarehouseError } from '../../../connections/drivers/warehouse-error';
+import { isDatasetStatementRefused } from '../../../semantic-models/sources/dataset-statement';
 import type { ExecutedQuery } from './types';
 
 /** One finding the combine statement reads, with the statement that produced its rows. */
@@ -127,12 +129,12 @@ export function warehouseDryRun(
   return async (sql) => {
     try {
       const { data } = await discoveryService.validateQuery(connectionId, sql, databaseName);
-      if (!data.ok) return data.error;
+      if (!data.ok) return shownWarehouseError({ code: data.code, message: data.error });
       // A statement the driver cannot dry-run is not known to work
       if (data.skipped === true) return 'the dry run was skipped';
       return null;
     } catch (err) {
-      return err instanceof Error ? err.message : String(err);
+      return isDatasetStatementRefused(err) ? err.message : shownWarehouseError(err, { opening: true });
     }
   };
 }

@@ -1,6 +1,9 @@
 import {
   Controller,
   Get,
+  HttpException,
+  Logger,
+  NotFoundException,
   Param,
 } from '@nestjs/common';
 import {
@@ -16,15 +19,19 @@ import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 import { ApiTag } from '../openapi/api-tags';
 import { ApiBareData } from '../openapi/response-schema';
 import { catalogCallError } from '../semantic-models/catalog/catalog-listing';
+import { OutsideLakeFolderError } from '../connections/drivers/lake-path';
+import { classifyWarehouseError } from '../connections/drivers/warehouse-error';
 import { ColumnInfoSchema, DatabaseInfoSchema, SchemaInfoSchema, TableInfoSchema } from '../connections/connections.responses';
 import { RequestBudget } from '../common/decorators/request-budget.decorator';
 
 const NOT_DISCOVERABLE = { status: 422, description: 'SOURCE_NOT_DISCOVERABLE (details: { connectionId, reason: unity_catalog_required })' };
-const UNAVAILABLE = { status: 503, description: 'CATALOG_UNAVAILABLE (details.reason: no_warehouse)' };
+const UNAVAILABLE = { status: 503, description: 'CATALOG_UNAVAILABLE (details.reason: permission_denied, discovery_failed or no_warehouse)' };
 
 @ApiTag('SCHEMA_DISCOVERY')
 @Controller('connections')
 export class DiscoveryController {
+  private readonly logger = new Logger(DiscoveryController.name);
+
   constructor(private readonly discoveryService: DiscoveryService) {}
 
   @Get(':id/databases')
@@ -103,12 +110,22 @@ export class DiscoveryController {
     return this.read(id, () => this.discoveryService.listColumns(id, database, schema, table));
   }
 
-  /** A catalog call, with its two known failures as the catalog routes answer them. */
+  /**
+   * A catalog call. A data source that fails is answered as the catalog routes
+   * answer it, whoever asks: the driver's text can name the host and the login,
+   * so it is neither sent nor logged. "Test connection" shows it.
+   */
   private async read<T>(connectionId: string, call: () => Promise<T>): Promise<T> {
     try {
       return await call();
     } catch (error) {
-      throw catalogCallError(connectionId, error);
+      if (error instanceof OutsideLakeFolderError) throw new NotFoundException(error.message);
+      if (error instanceof HttpException) throw error;
+      const answer = catalogCallError(connectionId, error);
+      const { reason } = (answer.getResponse() as { details: { reason: string } }).details;
+      const { class: kind, engineCode } = classifyWarehouseError(error);
+      this.logger.warn(`The catalog of connection ${connectionId} could not be read: ${reason} (${kind}${engineCode ? `, ${engineCode}` : ''})`);
+      throw answer;
     }
   }
 }

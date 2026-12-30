@@ -519,7 +519,7 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 - `GET /api/connections` - List connections (paginated)
 - `GET /api/connections/:id` - Get connection by ID (list and get carry `capabilities.discovery`)
 - `POST /api/connections` - Create new connection
-- `PATCH /api/connections/:id` - Update connection (`null` clears `databaseName`, `description` or `username`)
+- `PATCH /api/connections/:id` - Update connection (`null` clears `databaseName`, `description` or `username`; a non-administrator who changes type, host, port, TLS or an option of a connection with a stored password sends it again, 400 `CONNECTION_PASSWORD_REQUIRED`; only an administrator changes settings of a data import's connection, 403 `CONNECTION_CREATION_RESTRICTED`; `docs/specs/DATABASE-CONNECTIONS.md`, "Changing settings")
 - `DELETE /api/connections/:id` - Delete connection (409 `CONNECTION_IN_USE` with `details.semanticModels` while a semantic model or a live run uses it)
 - `POST /api/connections/test` - Test new connection params
 - `POST /api/connections/:id/test` - Test existing connection
@@ -691,7 +691,7 @@ Check-up of an ontology against its warehouse, semantic model, business ontology
 - `DELETE /api/ontologies/:id/doctor/acknowledgements/:fingerprint` - Remove it (`ontologies:write`; 204)
 
 ### Schema Discovery
-- `GET /api/connections/:id/databases` - List databases (the four discovery routes: 400 for a type without discovery, Databricks included while switched off; 422 `SOURCE_NOT_DISCOVERABLE` `unity_catalog_required`, 503 `CATALOG_UNAVAILABLE` `no_warehouse`)
+- `GET /api/connections/:id/databases` - List databases (the four discovery routes: 400 for a type without discovery, Databricks included while switched off; a failing data source is 503 `CATALOG_UNAVAILABLE` `permission_denied|discovery_failed|no_warehouse`, never with its text; 422 `SOURCE_NOT_DISCOVERABLE` `unity_catalog_required`; a name that leads outside a storage connection is 404)
 - `GET /api/connections/:id/databases/:db/schemas` - List schemas
 - `GET /api/connections/:id/databases/:db/schemas/:schema/tables` - List tables
 - `GET /api/connections/:id/databases/:db/schemas/:schema/tables/:table/columns` - List columns
@@ -765,7 +765,7 @@ Every assistant message that ends (web chat and MCP `ask_question`, not benchmar
 - `GET /api/data-imports` - List imports (paginated; each with `liveRun`; every import response has `plannedTables`, the tables a run would make, with their final names, or null while the sheets are not known)
 - `GET /api/data-imports/:id` - Get import by ID (with `liveRun`, its live run as the run route returns it, or null)
 - `GET /api/data-imports/:id/preview` - Get parse result
-- `POST /api/data-imports/:id/preview` - Excel sheet/range preview (no persist; 422 `FILE_TOO_COMPLEX`, `FILE_READER_STOPPED`, `FILE_READ_TOO_SLOW` after 40 seconds)
+- `POST /api/data-imports/:id/preview` - Excel sheet/range preview (no persist; 422 `FILE_TOO_COMPLEX`, `FILE_READER_STOPPED`, `FILE_READ_TOO_SLOW` after 40 seconds, `FILE_UNREADABLE`, `SHEET_NOT_FOUND`)
 - `PATCH /api/data-imports/:id` - Update import config
 - `DELETE /api/data-imports/:id` - Delete import
 - `POST /api/data-imports/runs` - Create an import run and start it in the background (409 `IMPORT_RUN_IN_PROGRESS` while a run of the import is live; the old tables, connection and files stay until the new run ends well)

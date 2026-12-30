@@ -1755,7 +1755,7 @@ A step's `state` is `waiting`, `running`, `done`, `failed` or `skipped`. Its `er
 | `context_exceeds_model_window` | The generation context does not fit; the numbers are in `errorDetails` |
 | `TOKEN_BUDGET_EXCEEDED` | The person who started the run reached their daily token cap before its next model call ([AI-USAGE.md](AI-USAGE.md#daily-caps)) |
 | `interrupted`, `abandoned` | Ended by the API, see below |
-| `internal` | Anything else |
+| `internal` | Anything else. `errorMessage` and `report.validation.fatal` then hold a fixed sentence, never the text of the error |
 
 **No table read or described (#1370).** When no table of the run could be read, or the AI model described none, the run ends there, `failed`: with `no_tables_read`, or with `llm_key_refused` if a call was refused, else `llm_error` if a call failed, else `no_tables_described` (`describeFailure`, `agent/describe/describe-failure.ts`). So does a regeneration: its model and model version are unchanged. `errorMessage` is a fixed sentence for each, never the text of the provider, which can quote the key.
 

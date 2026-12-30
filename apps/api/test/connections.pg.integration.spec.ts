@@ -126,7 +126,7 @@ describeIfDb('Connections (PostgreSQL integration, #637)', () => {
   it('clearing the database stores null, and the connection then lists every database', async () => {
     const id = await newConnection();
 
-    const updated = await service.update(id, { databaseName: null, description: null }, userId);
+    const updated = await service.update(id, { databaseName: null, description: null }, { id: userId, roles: ['admin'] });
 
     expect(updated.databaseName).toBeNull();
     expect(updated.description).toBeNull();
@@ -137,6 +137,30 @@ describeIfDb('Connections (PostgreSQL integration, #637)', () => {
     const listed = (await discovery.listDatabases(id)).data.map((d) => d.name);
     expect(listed).toEqual(expect.arrayContaining([database!, 'postgres']));
     await expect(service.testExisting(id, userId)).resolves.toMatchObject({ success: true, database: expect.any(String) });
+  });
+
+  it('two servers that change the same connection follow each other: the check holds for what is written over (#1443)', async () => {
+    const id = await newConnection();
+    const url = `postgresql://${encodeURIComponent(pg.user)}:${encodeURIComponent(pg.password)}@${pg.host}:${pg.port}/${database}`;
+    const other = new PrismaClient({ datasources: { db: { url } } });
+    try {
+      const second = new ConnectionsService(other as unknown as PrismaService, { get: () => undefined } as any);
+      let sent: Promise<unknown> | undefined;
+      let settled = false;
+      // An administrator's change is written and not committed when the other request comes
+      await prisma.$transaction(async (tx) => {
+        await tx.dataConnection.update({ where: { id }, data: { host: 'new.example.com' } });
+        sent = second.update(id, { host: pg.host, name: 'renamed' }, { id: userId, roles: ['contributor'] }).finally(() => (settled = true));
+        sent.catch(() => undefined);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        expect(settled).toBe(false);
+      });
+      // The address it sends was the stored one when it asked; now it is another one
+      await expect(sent).rejects.toMatchObject({ status: 400, response: { code: 'CONNECTION_PASSWORD_REQUIRED' } });
+      expect(await prisma.dataConnection.findUniqueOrThrow({ where: { id } })).toMatchObject({ host: 'new.example.com', name: expect.stringMatching(/^smc637-/) });
+    } finally {
+      await other.$disconnect();
+    }
   });
 
   it('lists 500 never-analysed tables with one query and no negative estimate', async () => {

@@ -20,6 +20,7 @@ import { errorCodeOf } from '../utils/validated-query';
 import { neededByStatements, type SourceChangeGuard } from '../utils/source-changes';
 import type { SqlErrorLog, SqlFailure } from '../../diagnostics/sql-error-log';
 import type { DiscoveryService } from '../../../discovery/discovery.service';
+import { shownWarehouseError } from '../../../connections/drivers/warehouse-error';
 import { buildRequirementsReport, checkRequirements, unmetRequirementViolations } from '../utils/question-requirements';
 import { queryDatasetFields } from '../utils/dataset-queries';
 import { traceErrorText } from '../../../llm/credential-redaction';
@@ -214,12 +215,13 @@ export function createValidateNode(
           const at = runsOn();
           const { data } = await discoveryService.validateQuery(at.connectionId, q.sql, at.databaseName);
           if (data.ok) return { check, violations: [], dryRunPassed: true };
+          const warehouseError = shownWarehouseError({ code: data.code, message: data.error });
           dryRunFailure = { message: data.error, code: errorCodeOf(data) };
           return {
             check,
-            violations: [`The warehouse dry run failed: ${data.error}`],
+            violations: [`The warehouse dry run failed: ${warehouseError}`],
             dryRunPassed: false,
-            warehouseError: data.error,
+            warehouseError,
           };
         } catch (err) {
           if ((err as { code?: string })?.code === 'READ_ONLY_VIOLATION') {

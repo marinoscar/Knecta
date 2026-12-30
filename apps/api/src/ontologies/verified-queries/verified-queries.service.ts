@@ -422,7 +422,7 @@ export class VerifiedQueriesService {
       );
     } catch (error) {
       this.logger.warn(
-        `Re-validating verified queries of ontology ${ontologyId} failed: ${error instanceof Error ? error.message : String(error)}`,
+        `Re-validating verified queries of ontology ${ontologyId} failed (${error instanceof Error ? error.name : 'unknown error'})`,
       );
     }
     return result;

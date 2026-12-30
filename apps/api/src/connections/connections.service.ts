@@ -12,6 +12,15 @@ import { ConnectionQueryDto } from './dto/connection-query.dto';
 import { TestConnectionDto } from './dto/test-connection.dto';
 import { encrypt, decrypt, getEncryptionKey } from '../common/utils/encryption.util';
 import { getDriver, supportsDiscovery, ConnectionParams } from './drivers';
+import {
+  assertCredentialStays,
+  changedSettings,
+  connectionSettingsRestricted,
+  importConnections,
+  isAdministrator,
+  type ConnectionSetting,
+  type PersonActor,
+} from './connection-settings';
 import { assertConnectionNotInUse, removeConnection } from './connection-removal';
 import { WarehouseConnectionPool } from './pool/warehouse-connection-pool.service';
 import { CatalogListingCache } from './catalog-cache/catalog-listing-cache.service';
@@ -136,52 +145,28 @@ export class ConnectionsService {
   }
 
   /**
-   * Update a connection
+   * Update a connection. With other settings than the stored ones, whoever is no
+   * administrator gives the password again, and leaves the connection of a data
+   * import as it is. The stored settings are read and compared under a lock on
+   * the row, so that two requests, on one API server or two, follow each other:
+   * what is checked is what the update is laid over.
    */
-  async update(id: string, dto: UpdateConnectionDto, userId: string) {
-    // Find existing connection
-    const existing = await this.prisma.dataConnection.findUnique({
-      where: { id },
-    });
-
-    if (!existing) {
-      throw itemNotFound('connection', id);
-    }
-
-    // Handle password logic
-    let encryptedCredential: string | null | undefined = undefined;
-    if (dto.password !== undefined) {
-      if (dto.password === '') {
-        // Empty string: clear credential
-        encryptedCredential = null;
-      } else {
-        // Non-empty string: encrypt and store
-        encryptedCredential = encrypt(dto.password, this.encryptionKey);
+  async update(id: string, dto: UpdateConnectionDto, person: PersonActor) {
+    const userId = person.id;
+    const connection = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT 1 FROM data_connections WHERE id = ${id}::uuid FOR UPDATE`;
+      const existing = await tx.dataConnection.findUnique({ where: { id } });
+      if (!existing) {
+        throw itemNotFound('connection', id);
       }
-    }
-    // If password is undefined, keep existing credential (don't set encryptedCredential)
 
-    // Update connection
-    const updateData: any = {
-      name: dto.name,
-      description: blankToNull(dto.description),
-      dbType: dto.dbType,
-      host: dto.host,
-      port: dto.port,
-      databaseName: blankToNull(dto.databaseName),
-      username: blankToNull(dto.username),
-      useSsl: dto.useSsl,
-      options: dto.options as any,
-    };
-
-    // Only include encryptedCredential if it was explicitly set
-    if (encryptedCredential !== undefined) {
-      updateData.encryptedCredential = encryptedCredential;
-    }
-
-    const connection = await this.prisma.dataConnection.update({
-      where: { id },
-      data: updateData,
+      const changed = changedSettings(existing, dto);
+      if (changed.size > 0 && !isAdministrator(person)) {
+        const storageAccessKey = this.config.get<string>('storage.s3.accessKeyId');
+        if ((await importConnections(tx, [existing], storageAccessKey)).has(id)) throw connectionSettingsRestricted();
+        assertCredentialStays(person, existing, dto, changed);
+      }
+      return tx.dataConnection.update({ where: { id }, data: this.updateData(dto, changed) });
     });
 
     this.catalogCache?.evict(id);
@@ -200,6 +185,25 @@ export class ConnectionsService {
     this.logger.log(`Connection ${connection.name} updated by user ${userId}`);
 
     return this.mapConnection(connection);
+  }
+
+  private updateData(dto: UpdateConnectionDto, changed: ReadonlySet<ConnectionSetting>): any {
+    const settings = {
+      dbType: dto.dbType,
+      host: dto.host,
+      port: dto.port,
+      databaseName: blankToNull(dto.databaseName),
+      username: blankToNull(dto.username),
+      useSsl: dto.useSsl,
+      options: dto.options,
+    };
+    return {
+      name: dto.name,
+      description: blankToNull(dto.description),
+      ...Object.fromEntries(Object.entries(settings).filter(([key]) => changed.has(key as ConnectionSetting))),
+      // Absent keeps the stored password, an empty one clears it
+      ...(dto.password === undefined ? {} : { encryptedCredential: dto.password === '' ? null : encrypt(dto.password, this.encryptionKey) }),
+    };
   }
 
   /**
