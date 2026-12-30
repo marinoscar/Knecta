@@ -18,6 +18,7 @@ import { checkOssieDocument, CheckedOssieDocument, ossieSpecColumns } from '../a
 import { BulkElementsBody, ElementQuery } from '../dto/elements.dto';
 import { announceModelChange } from '../semantic-model-events';
 import {
+  DocElement,
   ElementDocumentError,
   ElementKind,
   ElementProposal,
@@ -32,6 +33,9 @@ import {
   splitChildKey,
   summarizeFragment,
 } from './element-document';
+import { documentOfRows, relationshipsOfDataset, reviewPage } from './review-order';
+import { namesOnlyWhere, reviewOf } from './review-score';
+import { unusedElements } from './unused-elements';
 import { MAX_SYNONYMS, MAX_SYNONYM_LENGTH, synonymKey } from '../agent/describe/describe-output';
 import { createFirstRows, syncElements } from './element-sync';
 import { bulkTimeout, chunked, groupByData, isTransactionTimeout, runBulkTransaction } from './element-batch';
@@ -63,6 +67,13 @@ const ACCEPT_ORDER: Record<ElementKind, number> = { dataset: 0, field: 1, relati
 
 /** At most this many keys go into one audit entry. */
 const AUDIT_KEYS = 50;
+
+/** One page of the list, with the document, or the part of it that is about its rows. */
+interface ElementsOfPage {
+  rows: SemanticModelElement[];
+  total: number;
+  model: { model: unknown; modelVersion: number };
+}
 
 /** #466: elements a bulk action would change, per kind. */
 export interface BulkCounts {
@@ -259,20 +270,10 @@ export class SemanticModelElementsService {
   }
 
   async list(semanticModelId: string, query: ElementQuery) {
-    const model = await this.ensureRows(semanticModelId);
-    const where = this.whereFor(semanticModelId, model.model, query.kind, query);
-    const skip = (query.page - 1) * query.pageSize;
-    const [rows, total] = await Promise.all([
-      this.prisma.semanticModelElement.findMany({
-        where,
-        orderBy: [{ kind: 'asc' }, { key: 'asc' }],
-        skip,
-        take: query.pageSize,
-      }),
-      this.prisma.semanticModelElement.count({ where }),
-    ]);
+    const { rows, total, model } = await (query.sort === 'review' ? this.pageByReview(semanticModelId, query) : this.pageByName(semanticModelId, query));
     const byKey = new Map(extractElements(model.model).map((e) => [`${e.kind}:${e.key}`, e]));
     const reviewCounts = await this.datasetReviewCounts(semanticModelId, rows);
+    const unused = await unusedElements(this.prisma, semanticModelId, model.model, rows, (r) => byKey.get(`${r.kind}:${r.key}`)?.fragment ?? null);
     return {
       items: rows.map((r) => {
         const el = byKey.get(`${r.kind}:${r.key}`);
@@ -291,6 +292,7 @@ export class SemanticModelElementsService {
           reasonCode: r.reasonCode,
           evidence: r.evidence,
           provenance: r.provenance,
+          review: reviewOf(r, unused.has(r.id)),
           inModel: r.inModel,
           editedByUser: r.editedByUser,
           decidedByUserId: r.decidedByUserId,
@@ -311,6 +313,42 @@ export class SemanticModelElementsService {
       totalPages: totalPagesOf(total, query.pageSize),
       modelVersion: model.modelVersion,
     };
+  }
+
+  private listWhere(semanticModelId: string, doc: unknown, query: ElementQuery): Prisma.SemanticModelElementWhereInput {
+    const where = this.whereFor(semanticModelId, doc, query.kind, query);
+    return query.source === 'names_only' ? { AND: [where, namesOnlyWhere()] } : where;
+  }
+
+  private async pageByName(semanticModelId: string, query: ElementQuery): Promise<ElementsOfPage> {
+    const model = await this.ensureRows(semanticModelId);
+    const where = this.listWhere(semanticModelId, model.model, query);
+    const [rows, total] = await Promise.all([
+      this.prisma.semanticModelElement.findMany({
+        where,
+        orderBy: [{ kind: 'asc' }, { key: 'asc' }],
+        skip: (query.page - 1) * query.pageSize,
+        take: query.pageSize,
+      }),
+      this.prisma.semanticModelElement.count({ where }),
+    ]);
+    return { rows, total, model };
+  }
+
+  /** #1350: what to review first. Only a search reads the whole document, which takes a second for a large model. */
+  private async pageByReview(semanticModelId: string, query: ElementQuery): Promise<ElementsOfPage> {
+    const hasRows = (await this.prisma.semanticModelElement.count({ where: { semanticModelId }, take: 1 })) > 0;
+    let doc: unknown = null;
+    if (query.q || !hasRows) doc = (await this.ensureRows(semanticModelId)).model;
+    else if (query.dataset) doc = await relationshipsOfDataset(this.prisma, semanticModelId, query.dataset);
+    const where = this.listWhere(semanticModelId, doc, query);
+    const [ids, total] = await Promise.all([reviewPage(this.prisma, where, query), this.prisma.semanticModelElement.count({ where })]);
+    const byId = new Map((await this.prisma.semanticModelElement.findMany({ where: { id: { in: ids } } })).map((r) => [r.id, r]));
+    // A row that was deleted in between is left out
+    const rows = ids.flatMap((id) => byId.get(id) ?? []);
+    const model = await documentOfRows(this.prisma, semanticModelId, rows);
+    if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
+    return { rows, total, model };
   }
 
   async summary(semanticModelId: string) {
@@ -368,6 +406,7 @@ export class SemanticModelElementsService {
     const row = await this.prisma.semanticModelElement.findFirst({ where: { id: elementId, semanticModelId } });
     if (!row) throw new NotFoundException(`Element ${elementId} not found in semantic model ${semanticModelId}`);
     const el = extractElements(model.model).find((e) => e.kind === row.kind && e.key === row.key);
+    const unused = await unusedElements(this.prisma, semanticModelId, model.model, [row], () => el?.fragment ?? null);
     const regenerated = regenerationProposalOf(row);
     const proposal = row.proposal as unknown as ElementProposal | null;
     return {
@@ -380,6 +419,7 @@ export class SemanticModelElementsService {
       reasonCode: row.reasonCode,
       evidence: row.evidence,
       provenance: row.provenance,
+      review: reviewOf(row, unused.has(row.id)),
       inModel: row.inModel,
       editedByUser: row.editedByUser,
       decidedByUserId: row.decidedByUserId,
@@ -1135,10 +1175,10 @@ export class SemanticModelElementsService {
    * synonyms contain the search text. A field that matches also finds its
    * dataset, so the dataset list answers "search over datasets and fields".
    */
-  private contentMatches(doc: unknown, q: string): { datasets: string[]; fields: string[] } {
+  private contentMatches(elements: DocElement[], q: string): { datasets: string[]; fields: string[] } {
     const datasets = new Set<string>();
     const fields: string[] = [];
-    for (const e of extractElements(doc)) {
+    for (const e of elements) {
       if (e.kind !== 'dataset' && e.kind !== 'field') continue;
       const f = e.fragment as Record<string, any>;
       const ctx = f.ai_context && typeof f.ai_context === 'object' ? f.ai_context : null;
@@ -1183,19 +1223,20 @@ export class SemanticModelElementsService {
     if (filter.q) {
       // The key, or (SMQ.11) the question a metric in the document answers
       const q = filter.q.toLowerCase();
-      const byQuestion = extractElements(doc)
+      const elements = extractElements(doc);
+      const byQuestion = elements
         .filter((e) => e.kind === 'metric' && hasKind('metric'))
         .filter((e) => metricContext(e.fragment).question?.toLowerCase().includes(q))
         .map((e) => e.key);
       // SMQ.13: a relationship by the datasets and columns it joins
-      const byJoin = extractElements(doc)
+      const byJoin = elements
         .filter((e) => e.kind === 'relationship' && hasKind('relationship'))
         .filter((e) =>
           [e.fragment.from, e.fragment.to, ...(Array.isArray(e.fragment.from_columns) ? e.fragment.from_columns : []), ...(Array.isArray(e.fragment.to_columns) ? e.fragment.to_columns : [])]
             .some((v) => typeof v === 'string' && v.toLowerCase().includes(q)),
         )
         .map((e) => e.key);
-      const content = this.contentMatches(doc, q);
+      const content = this.contentMatches(elements, q);
       and.push({
         OR: [
           { key: { contains: filter.q, mode: 'insensitive' } },

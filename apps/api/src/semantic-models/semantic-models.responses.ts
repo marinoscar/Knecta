@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { PROVENANCE_KINDS } from './elements/provenance';
+import { REVIEW_RANKS, REVIEW_REASONS } from './elements/review-score';
 import { OutOfDateOntologySchema } from '../change-history/history.responses';
 import { DOCUMENT_READ_CODES } from '../common/documents/document.types';
 import { JobProgressSchema } from '../common/jobs/job-progress.responses';
@@ -473,6 +474,14 @@ const ProvenanceSchema = jsonColumn(
     ),
 );
 
+const ReviewSchema = z
+  .object({
+    rank: z.enum(REVIEW_RANKS).describe('How uncertain the element is.'),
+    reasons: z.array(z.enum(REVIEW_REASONS)).describe('Why, most important first; at most 4. `names_only`: no source beyond the database itself. `used_often` and `unused` are about its use and do not change the rank.'),
+    uses: z.number().nullable().describe('Statements and views that show the element. 0 when SQL about its source was read and shows it nowhere, null when that is not known.'),
+  })
+  .describe('What to review first. Computed when the element is read, never stored.');
+
 export const ElementDetailSchema = component(
   'ElementDetail',
   z.object({
@@ -485,6 +494,7 @@ export const ElementDetailSchema = component(
     reasonCode: z.string().nullable(),
     evidence: openObject('Result of the check: codes, names and counts, never a warehouse value. The keys depend on the kind of element and the check.').nullable(),
     provenance: ProvenanceSchema,
+    review: ReviewSchema,
     inModel: z.boolean(),
     editedByUser: z.boolean(),
     decidedByUserId: z.string().nullable(),
@@ -555,6 +565,7 @@ export const ModelElementSchema = component(
     reasonCode: z.string().nullable(),
     evidence: openObject('Result of the check: codes, names and counts, never a warehouse value. The keys depend on the kind of element and the check.').nullable(),
     provenance: ProvenanceSchema,
+    review: ReviewSchema,
     inModel: z.boolean(),
     editedByUser: z.boolean(),
     decidedByUserId: z.string().nullable(),
