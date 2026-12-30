@@ -1,4 +1,4 @@
-import { FormControl, InputLabel, MenuItem, Select, Typography, type SxProps, type Theme } from '@mui/material';
+import { FormControl, InputLabel, MenuItem, Select, Typography } from '@mui/material';
 import { useId } from 'react';
 
 import { MOST_SEARCHED, type Ownership } from '../../services/ownedItems';
@@ -6,10 +6,11 @@ import { MOST_SEARCHED, type Ownership } from '../../services/ownedItems';
 export type OwnershipChoice = Ownership | '';
 
 /** All, Mine or Shared with me, in the filters of a list. */
-export function OwnershipFilter({ value, onChange, sx }: { value: OwnershipChoice; onChange: (value: OwnershipChoice) => void; sx?: SxProps<Theme> }) {
+export function OwnershipFilter({ value, onChange }: { value: OwnershipChoice; onChange: (value: OwnershipChoice) => void }) {
   const labelId = useId();
   return (
-    <FormControl size="small" sx={sx}>
+    // As wide as its text from `sm` up: a fixed width cut "Shared with me"
+    <FormControl size="small" sx={{ width: { xs: '100%', sm: 'auto' }, minWidth: { sm: 160 } }}>
       <InputLabel id={labelId} shrink>
         Owner
       </InputLabel>

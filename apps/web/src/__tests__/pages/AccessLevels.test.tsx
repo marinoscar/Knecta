@@ -83,6 +83,14 @@ const CHANGES = /share|edit|test|delete|import|rebuild|validate|regenerate/i;
 beforeEach(() => vi.clearAllMocks());
 
 describe('lists', () => {
+  // jsdom has no layout: the width itself is measured in tests/e2e/specs/ontology-start.spec.ts
+  it.each(['/connections', '/semantic-models', '/ontologies'])('%s: the filters wrap, so that a small window does not scroll sideways', async (route) => {
+    open(route, 'owner');
+    const filters = (await screen.findByRole('combobox', { name: 'Owner' })).closest('.MuiStack-root') as HTMLElement;
+    expect(within(filters).getByLabelText('Search')).toBeInTheDocument();
+    expect(filters).toHaveStyle({ flexWrap: 'wrap' });
+  });
+
   it.each([
     ['/connections', 'Finance warehouse', /^(share|edit|test|delete)/i, 4],
     ['/semantic-models', 'Finance model', /^(share|delete)/i, 2],

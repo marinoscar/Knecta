@@ -371,7 +371,7 @@ export default function OntologiesPage() {
         primary={newOntology}
       />
 
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 2 }}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} useFlexGap sx={{ mb: 2, flexWrap: 'wrap' }}>
         <TextField
           label="Search"
           variant="outlined"
@@ -397,7 +397,7 @@ export default function OntologiesPage() {
             ))}
           </Select>
         </FormControl>
-        <OwnershipFilter value={ownership} onChange={setOwnership} sx={{ minWidth: { sm: 160 } }} />
+        <OwnershipFilter value={ownership} onChange={setOwnership} />
       </Stack>
       <OwnershipCut truncated={truncated} />
 

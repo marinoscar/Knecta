@@ -603,7 +603,8 @@ export default function SemanticModelsPage() {
           <Stack
             direction={{ xs: 'column', sm: 'row' }}
             spacing={1.5}
-            sx={{ mb: 2, alignItems: { sm: 'center' } }}
+            useFlexGap
+            sx={{ mb: 2, alignItems: { sm: 'center' }, flexWrap: 'wrap' }}
             role="search"
             aria-label="Find semantic models"
           >
@@ -627,7 +628,7 @@ export default function SemanticModelsPage() {
                 ))}
               </Select>
             </FormControl>
-            <OwnershipFilter value={ownership} onChange={setOwnership} sx={{ width: { xs: '100%', sm: 160 } }} />
+            <OwnershipFilter value={ownership} onChange={setOwnership} />
           </Stack>
           <OwnershipCut truncated={truncated} />
 
