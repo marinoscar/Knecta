@@ -4,6 +4,7 @@ import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { ParseVersionPipe } from '../../change-history/history-query';
 import { WholeRestoreSchema } from '../../change-history/history.responses';
+import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { RequestBudget } from '../../common/decorators/request-budget.decorator';
 import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
@@ -21,7 +22,7 @@ export class ModelRestoreController {
 
   @Post('history/:version/restore')
   @HttpCode(HttpStatus.OK)
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @RequestBudget()
   @ApiOperation({
     summary: 'Restore a whole semantic model',
@@ -34,7 +35,7 @@ export class ModelRestoreController {
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiHeader({ name: 'If-Match', required: false, description: 'Current model version. Required to restore; optional on a dry run, which a stale one refuses too' })
   @ApiData(WholeRestoreSchema, { description: 'The preview of a dry run, or the new version' })
-  @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED' })
+  @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED, or CONNECTION_ACCESS_REQUIRED (details.sourceKeys): it changes more than texts of a dataset whose connection you may not use' })
   @ApiResponse({ status: 404, description: 'Model not found or HISTORY_VERSION_NOT_FOUND' })
   @ApiResponse({
     status: 409,
@@ -52,8 +53,8 @@ export class ModelRestoreController {
     @Param('version', ParseVersionPipe) version: number,
     @Body() body: RestoreElementDto,
     @Headers('if-match') ifMatch: string | undefined,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.service.restore(id, version, body, parseModelVersion(ifMatch), userId);
+    return this.service.restore(id, version, body, parseModelVersion(ifMatch), user);
   }
 }

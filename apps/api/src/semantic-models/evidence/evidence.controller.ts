@@ -15,7 +15,7 @@ export class EvidenceController {
   constructor(private readonly service: EvidenceSummaryService) {}
 
   @Get('summary')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: { type: 'semantic_model', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Get what a semantic model learned from views and SQL files',
     description:

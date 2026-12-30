@@ -24,6 +24,7 @@ import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
 import { startAiUsage } from '../../ai-usage/ai-usage-context';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
+import { ModelConnections } from '../access/model-connections';
 import { AgentService } from '../agent/agent.service';
 import { warehouseEngineName } from '../agent/metrics/warehouse-engine';
 import { createConcurrencyLimiter } from '../agent/utils/concurrency';
@@ -161,6 +162,8 @@ export class DatasetQueryDraftService {
   /** Per user; in memory, one API process (as the drafts limiter). */
   readonly limiter = new InMemoryRateLimiter(QUERY_DRAFT_RATE_LIMIT, QUERY_DRAFT_RATE_WINDOW_MS);
 
+  private readonly connections: ModelConnections;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly llmService: LlmService,
@@ -170,7 +173,10 @@ export class DatasetQueryDraftService {
     private readonly sources: SemanticModelSourcesService,
     private readonly sourceChoice: SourceChoiceService,
     @Optional() private readonly modelContext?: ModelContextService,
-  ) {}
+    @Optional() connections?: ModelConnections,
+  ) {
+    this.connections = connections ?? new ModelConnections(prisma);
+  }
 
   /** Counts one draft request for the user; 429 `RATE_LIMITED` over the limit. */
   checkRateLimit(userId: string): void {
@@ -239,6 +245,7 @@ export class DatasetQueryDraftService {
     const choice = req.datasetSource ? await this.sourceChoice.choose(modelSources, req.datasetSource, person) : null;
     const sources = choice?.sources ?? modelSources;
     const chosen = choice ? [choice.source] : this.sourcesOf(sources, req.sourceKeys ?? null);
+    await this.connections.assertMayRead(person, chosen);
     // The source reads every database of its connection: the query has to name the one asked for
     const askedDatabase = databaseToName(choice);
     const source = chosen[0];
@@ -313,6 +320,7 @@ export class DatasetQueryDraftService {
       semanticModelId: modelId,
       ...resolveRequestContext(stored.generationContext, undefined),
       windowTokens: modelWindowTokens(chat.provider, chat.info?.model),
+      person,
     };
     // The files about the tables the prompt shows, each on its own source
     const shown = cross

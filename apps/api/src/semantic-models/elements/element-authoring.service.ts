@@ -19,8 +19,9 @@ import { QUERY_REASON, datasetFromQuery, resultColumn, type QueryDatasetCheck } 
 import { DatasetQueryCheckService } from '../dataset-queries/dataset-query-check.service';
 import type { DatasetQueryTestProblem, DatasetQueryTestResponse } from '../dataset-queries/dataset-query-test';
 import type { CreateElementBody, DatasetFromQueryBody, ReplaceElementBody } from '../dto/elements.dto';
+import { ModelConnections } from '../access/model-connections';
 import { announceModelChange } from '../semantic-model-events';
-import { isQueryDataset, setQuerySources } from '../sources/dataset-source';
+import { isQueryDataset, setQuerySources, setSourceKey } from '../sources/dataset-source';
 import {
   Candidate,
   CheckedCandidate,
@@ -116,6 +117,7 @@ function candidateInvalid(result: CheckedCandidate): UnprocessableEntityExceptio
 @Injectable()
 export class ElementAuthoringService {
   private readonly logger = new Logger(ElementAuthoringService.name);
+  private readonly connections: ModelConnections;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -124,7 +126,10 @@ export class ElementAuthoringService {
     private readonly sourceChoice: SourceChoiceService,
     @Optional() private readonly events?: EventEmitter2,
     @Optional() private readonly queryChecks?: DatasetQueryCheckService,
-  ) {}
+    @Optional() connections?: ModelConnections,
+  ) {
+    this.connections = connections ?? new ModelConnections(prisma);
+  }
 
   // ---------------------------------------------------------------- create
 
@@ -134,11 +139,10 @@ export class ElementAuthoringService {
 
   /**
    * CH.6 (#1167): the same create for a restore, which says how it is recorded;
-   * null when `prepare` says to write nothing. It names no connection, so the
-   * roles of the person are not asked for.
+   * null when `prepare` says to write nothing.
    */
-  createPrepared(semanticModelId: string, body: Omit<CreateElementBody, 'datasetSource'>, version: number, userId: string, prepare: PrepareWrite): Promise<CreatedElement | null> {
-    return this.createElement(semanticModelId, body, version, { id: userId, roles: [] }, undefined, prepare);
+  createPrepared(semanticModelId: string, body: Omit<CreateElementBody, 'datasetSource'>, version: number, person: PersonActor, prepare: PrepareWrite): Promise<CreatedElement | null> {
+    return this.createElement(semanticModelId, body, version, person, undefined, prepare);
   }
 
   /**
@@ -163,6 +167,9 @@ export class ElementAuthoringService {
     const document = await this.currentDocument(semanticModelId, version);
     const primaryKey = [...new Set(body.primaryKey ?? [])];
     if (primaryKey.length === 0) throw primaryKeyRequired();
+    // The query runs on it: without `datasetSource` or keys it can read any source of the model
+    const ofModel = await this.sources.sourcesOf(semanticModelId);
+    if (!body.datasetSource || 'sourceKey' in body.datasetSource) await this.connections.assertMayRead(person, ofModel, body.datasetSource ? [body.datasetSource.sourceKey] : body.sourceKeys);
     const place = body.datasetSource ? await this.placeOfQuery(semanticModelId, document, body.datasetSource, person) : undefined;
     const choice = place?.choice ?? null;
     const draft: Obj = { name: body.name, source: body.sql };
@@ -170,7 +177,7 @@ export class ElementAuthoringService {
     // Judged where the query would go: the same text on another connection is another dataset
     const at = choice
       ? placeDataset(document, draft, place!.modelSources, choice)
-      : { document, fragment: draft, sources: await this.sources.sourcesOf(semanticModelId) };
+      : { document, fragment: draft, sources: ofModel };
     assertNoConflict(at.document, { kind: 'dataset', fragment: at.fragment, sources: at.sources });
 
     const tested = await queryChecks.test(semanticModelId, { sql: body.sql, ...(body.sourceKeys && !choice ? { sourceKeys: body.sourceKeys } : {}) }, person, choice);
@@ -249,13 +256,14 @@ export class ElementAuthoringService {
     // #673: the query of a dataset is checked against the sources the model has, so it is placed in none other.
     // The key of one of them is the query's source (`source_keys`), which the rules below read and check
     const ofQuery = candidate.kind === 'dataset' && takeSourceChoiceOfQuery(candidate.fragment, body.datasetSource, modelSources);
+    const choice: ChosenSource | null = place ? place.choice : candidate.kind === 'dataset' && body.datasetSource && !ofQuery ? await this.sourceChoice.choose(modelSources, body.datasetSource, person) : null;
+    await this.assertMayAdd(person, document, candidate, modelSources, choice);
     // #670: the rules of a query dataset first; they fill in the sources its query reads, which place it below
     const sourceKind = await this.queryRules(semanticModelId, candidate, place?.choice);
     // The document with the sources the model has after this write; the stored one stays what the rows are compared with
     let base = document;
     let added: RunSource[] = [];
     if (candidate.kind === 'dataset') {
-      const choice: ChosenSource | null = place ? place.choice : body.datasetSource && !ofQuery ? await this.sourceChoice.choose(modelSources, body.datasetSource, person) : null;
       const placed = placeDataset(document, candidate.fragment, modelSources, choice);
       base = placed.document;
       Object.assign(candidate, { fragment: placed.fragment, sources: placed.sources });
@@ -273,7 +281,7 @@ export class ElementAuthoringService {
     const prepared = await prepare?.({ checked, kind: main.kind, key: main.key, dependents: [] });
     if (prepared === null) return null;
 
-    await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, prepared?.history ?? { action: 'element_added', actorUserId: userId }, async () => {
+    await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, prepared?.history ?? { action: 'element_added', actorUserId: userId, guard: this.connections.guard(person) }, async () => {
       await this.elements.storeDocument(tx, semanticModelId, version, prepared?.checked ?? checked);
       await renameRows(tx, semanticModelId, prepared);
       await addModelSources(tx, semanticModelId, added);
@@ -334,14 +342,14 @@ export class ElementAuthoringService {
     id: string,
     body: ReplaceElementBody,
     expectedVersion: number | undefined,
-    userId: string,
+    person: PersonActor,
   ): Promise<ReplacedElement> {
-    return this.replaceStored(semanticModelId, id, body, expectedVersion, userId) as Promise<ReplacedElement>;
+    return this.replaceStored(semanticModelId, id, body, expectedVersion, person) as Promise<ReplacedElement>;
   }
 
   /** CH.6 (#1167): the same replace for a restore, as `createPrepared`. */
-  replacePrepared(semanticModelId: string, id: string, fragment: Obj, version: number, userId: string, prepare: PrepareWrite): Promise<ReplacedElement | null> {
-    return this.replaceStored(semanticModelId, id, { fragment }, version, userId, prepare);
+  replacePrepared(semanticModelId: string, id: string, fragment: Obj, version: number, person: PersonActor, prepare: PrepareWrite): Promise<ReplacedElement | null> {
+    return this.replaceStored(semanticModelId, id, { fragment }, version, person, prepare);
   }
 
   private async replaceStored(
@@ -349,9 +357,10 @@ export class ElementAuthoringService {
     id: string,
     body: ReplaceElementBody,
     expectedVersion: number | undefined,
-    userId: string,
+    person: PersonActor,
     prepare?: PrepareWrite,
   ): Promise<ReplacedElement | null> {
+    const { id: userId } = person;
     const version = requireModelVersion(expectedVersion);
     const document = await this.currentDocument(semanticModelId, version);
     const { row, element } = await this.storedElement(semanticModelId, id, document);
@@ -360,7 +369,9 @@ export class ElementAuthoringService {
     const fragment = normalizeFragment(element.kind, body.fragment, element.fragment);
     if (element.kind === 'dataset') assertKnownSource(fragment, sources, element.fragment);
     const candidate: Candidate = { kind: element.kind, fragment, replaceKey: element.key, sources };
-    const sourceKind = await this.queryRules(semanticModelId, candidate);
+    // Before the rules of a query, which list tables, and the run of a new query
+    const textsOnly = await this.connections.assertMayPut(person, sources, document, candidate, databaseType);
+    const sourceKind = textsOnly ? (isQueryDataset(fragment, sources) ? ({ sourceKind: 'query' } as const) : {}) : await this.queryRules(semanticModelId, candidate);
     const removable = sourceKind.sourceKind ? await this.fieldsLeavingResult(semanticModelId, document, element, fragment, userId) : [];
     if (removable.length > 0) candidate.removableFields = removable;
     const plan = planElementReplace(document, element.kind, element.key, fragment, databaseType);
@@ -381,7 +392,7 @@ export class ElementAuthoringService {
     const newKey = plan.newKey;
     const prepared = await prepare?.({ checked, kind: element.kind, key: newKey, dependents: plan.dependents });
     if (prepared === null) return null;
-    await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, prepared?.history ?? { action: 'element_edited', actorUserId: userId }, async () => {
+    await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, prepared?.history ?? { action: 'element_edited', actorUserId: userId, guard: this.connections.guard(person) }, async () => {
       await this.elements.storeDocument(tx, semanticModelId, version, prepared?.checked ?? checked);
       await renameRows(tx, semanticModelId, prepared);
       await this.syncReplaced(tx, semanticModelId, { document, checked, element, plan, newKey });
@@ -412,6 +423,18 @@ export class ElementAuthoringService {
     );
     const now = extractElements(checked.document).filter((e) => e.kind === element.kind && e.key === newKey);
     return { modelVersion: version + 1, element: (await this.authored(semanticModelId, now))[0], dependents: plan.dependents };
+  }
+
+  /** 403 before anything is asked of a connection the person may not use. A new dataset is judged by the source it goes to. */
+  private async assertMayAdd(person: PersonActor, document: Obj, candidate: Candidate, modelSources: readonly RunSource[], choice: ChosenSource | null): Promise<void> {
+    const sources = choice?.sources ?? modelSources;
+    if (!choice || isQueryDataset(candidate.fragment, sources)) {
+      await this.connections.assertMayPut(person, sources, document, candidate);
+      return;
+    }
+    const fragment = structuredClone(candidate.fragment);
+    setSourceKey(fragment, choice.source.key);
+    await this.connections.assertMayPut(person, sources, document, { ...candidate, fragment });
   }
 
   /** Bring the rows in line with the stored document: ids and review decisions stay with the elements they are about. */

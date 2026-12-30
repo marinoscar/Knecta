@@ -38,7 +38,7 @@ export class SuggestionsController {
   @RequestBudget()
   @AcceptsLargeBody()
   @HttpCode(HttpStatus.OK)
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Suggest synonyms or descriptions for one element',
     description:
@@ -67,16 +67,16 @@ export class SuggestionsController {
     @Param('id', ParseUUIDPipe) id: string,
     @Param('elementId', ParseUUIDPipe) elementId: string,
     @Body() body: SuggestionsRequestDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    this.service.checkRateLimit(userId);
-    return this.service.suggestForElement(id, elementId, body, userId);
+    this.service.checkRateLimit(user.id);
+    return this.service.suggestForElement(id, elementId, body, user);
   }
 
   @Post('suggestions/synonyms')
   @AcceptsLargeBody()
   @HttpCode(HttpStatus.ACCEPTED)
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Suggest synonyms for many fields',
     description:
@@ -104,17 +104,17 @@ export class SuggestionsController {
   async suggestSynonymsBulk(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: BulkSynonymSuggestionsDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    this.service.checkBulkRateLimit(userId);
+    this.service.checkBulkRateLimit(user.id);
     // A model saved before element rows existed gets them now (ids in the answer)
     await this.elements.ensureRows(id);
-    return this.jobs.start(id, body as any, userId);
+    return this.jobs.start(id, body as any, user);
   }
 
   // Before `:jobId`, which would take it
   @Get('suggestions/synonyms/latest')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: { type: 'semantic_model', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Get your latest synonym suggestions',
     description: 'Your own latest job on the model, running or ended: the same answer as by its id. A job is deleted 24 hours after it ended.',
@@ -127,7 +127,7 @@ export class SuggestionsController {
   }
 
   @Get('suggestions/synonyms/:jobId')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: { type: 'semantic_model', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Get synonym suggestions',
     description:
@@ -144,7 +144,7 @@ export class SuggestionsController {
 
   @Post('suggestions/synonyms/:jobId/cancel')
   @HttpCode(HttpStatus.ACCEPTED)
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: { type: 'semantic_model', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Stop synonym suggestions',
     description:

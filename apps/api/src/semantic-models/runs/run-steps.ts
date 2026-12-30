@@ -6,6 +6,7 @@
 import { JobSteps, interruptSteps, isFinished, type JobProgressView, type JobStarter, type JobStatus, type JobStep, type CommonJobCode } from '../../common/jobs/job-steps';
 import { TOKEN_BUDGET_EXCEEDED } from '../../ai-usage/token-budget.exception';
 import type { CheckedRelationship } from '../agent/relationships/relationship-progress';
+import { truncateMessage } from '../agent/report/run-report';
 import { LIVE_RUN_STATUSES } from '../agent/run-cancellation';
 import { isRegenerationPlan } from '../regeneration/regeneration-types';
 
@@ -145,6 +146,24 @@ const readStored = (progress: unknown): Stored => (progress && typeof progress =
 export function interruptedProgress(progress: unknown, code: 'interrupted' | 'abandoned') {
   const { currentStep, currentStepLabel, ...stored } = readStored(progress);
   return { ...stored, steps: interruptSteps(RUN_STEPS.parse(stored.steps), code), errorCode: code };
+}
+
+/** Said of a run that ended for a reason Knecta has no code for. */
+export const INTERNAL_FAILURE = 'The run ended because of an unexpected error; the log of the server names its kind';
+
+/**
+ * What a person reads of why a run failed: its message and its report. A run of
+ * before #1379 stored the text of whatever ended it, which can name the host or
+ * the login of a connection; without a code of its own it is not repeated.
+ */
+export function shownFailure<R>(row: { errorMessage: string | null; report?: R }, errorCode: string | null): { errorMessage: string | null; report: R | null } {
+  const { errorMessage, report = null as R | null } = row;
+  if (errorCode !== 'internal' || !errorMessage || errorMessage === INTERNAL_FAILURE) return { errorMessage, report };
+  const validation = (report as { validation?: { fatal?: unknown } } | null)?.validation;
+  if (!Array.isArray(validation?.fatal)) return { errorMessage: INTERNAL_FAILURE, report };
+  const stored = truncateMessage(errorMessage);
+  const fatal = validation.fatal.map((line) => (line === stored ? INTERNAL_FAILURE : line));
+  return { errorMessage: INTERNAL_FAILURE, report: { ...report, validation: { ...validation, fatal } } as R };
 }
 
 /** What the view reads of a run row. */

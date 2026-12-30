@@ -10,6 +10,7 @@ import { field, shopModel } from '../../elements/__tests__/fixtures';
 import { validateAndFixModel } from '../../agent/validation/structural-validator';
 import { checkOssieDocument } from '../../agent/osi/ossie-document';
 import { extractElements } from '../../elements/element-document';
+import { asAdmin } from '../../../../test/helpers/people';
 
 const USER = '00000000-0000-4000-8000-000000000001';
 
@@ -68,7 +69,7 @@ describe('Regenerated proposals of protected elements (SMQ.16)', () => {
 
   it('applies the regenerated version: document, version, row and audit', async () => {
     const { prisma, service, id, row, fragmentOf } = await setup();
-    const out = await service.resolveProposal(id, row('field', 'orders.amount').id, 'apply', 1, USER);
+    const out = await service.resolveProposal(id, row('field', 'orders.amount').id, 'apply', 1, asAdmin(USER));
     expect(out.modelVersion).toBe(2);
     expect(prisma.models[0].modelVersion).toBe(2);
     expect(fragmentOf('orders.amount')).toMatchObject({ label: 'Order amount (regenerated)' });
@@ -82,7 +83,7 @@ describe('Regenerated proposals of protected elements (SMQ.16)', () => {
   it('dismisses it: the document stays, the proposal goes, the version moves', async () => {
     const { prisma, service, id, row, fragmentOf } = await setup();
     const before = JSON.stringify(prisma.models[0].model);
-    const out = await service.resolveProposal(id, row('field', 'orders.amount').id, 'dismiss', 1, USER);
+    const out = await service.resolveProposal(id, row('field', 'orders.amount').id, 'dismiss', 1, asAdmin(USER));
     expect(out.modelVersion).toBe(2);
     expect(JSON.stringify(prisma.models[0].model)).toBe(before);
     expect(fragmentOf('orders.amount').label).toBe('amount');
@@ -92,13 +93,13 @@ describe('Regenerated proposals of protected elements (SMQ.16)', () => {
 
   it('needs If-Match, refuses a stale version and an element without a proposal', async () => {
     const { service, id, row } = await setup();
-    expect((await status(service.resolveProposal(id, row('field', 'orders.amount').id, 'apply', undefined, USER))).status).toBe(428);
-    expect(await status(service.resolveProposal(id, row('field', 'orders.amount').id, 'apply', 5, USER))).toMatchObject({
+    expect((await status(service.resolveProposal(id, row('field', 'orders.amount').id, 'apply', undefined, asAdmin(USER)))).status).toBe(428);
+    expect(await status(service.resolveProposal(id, row('field', 'orders.amount').id, 'apply', 5, asAdmin(USER)))).toMatchObject({
       status: 409, body: { code: 'MODEL_VERSION_STALE' },
     });
-    expect(await status(service.resolveProposal(id, row('field', 'orders.order_id').id, 'apply', 1, USER))).toMatchObject({
+    expect(await status(service.resolveProposal(id, row('field', 'orders.order_id').id, 'apply', 1, asAdmin(USER)))).toMatchObject({
       status: 409, body: { code: 'NO_PROPOSAL' },
     });
-    expect((await status(service.resolveProposal(id, 'nope', 'dismiss', 1, USER))).status).toBe(404);
+    expect((await status(service.resolveProposal(id, 'nope', 'dismiss', 1, asAdmin(USER)))).status).toBe(404);
   });
 });

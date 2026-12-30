@@ -19,8 +19,10 @@ import { modelWindowTokens } from '../../llm/model-windows';
 import { SUGGEST_CREATIVE_TEMPERATURE_BOOST } from '../../llm/phase-defaults';
 import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
 import { startAiUsage } from '../../ai-usage/ai-usage-context';
+import type { PersonActor } from '../../access/access-actor';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
+import { ModelConnections } from '../access/model-connections';
 import { AgentService } from '../agent/agent.service';
 import { DescribeOutputSchema } from '../agent/describe/describe-output';
 import { warehouseEngineName } from '../agent/metrics/warehouse-engine';
@@ -137,6 +139,8 @@ export class DraftsService {
   /** Per user; in memory, one API process (as the suggestions limiter). */
   readonly limiter = new InMemoryRateLimiter(DRAFTS_RATE_LIMIT, DRAFTS_RATE_WINDOW_MS);
 
+  private readonly connections: ModelConnections;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly llmService: LlmService,
@@ -144,7 +148,10 @@ export class DraftsService {
     private readonly systemSettingsService: SystemSettingsService,
     private readonly sources: SemanticModelSourcesService,
     @Optional() private readonly modelContext?: ModelContextService,
-  ) {}
+    @Optional() connections?: ModelConnections,
+  ) {
+    this.connections = connections ?? new ModelConnections(prisma);
+  }
 
   /** Counts one draft request for the user; 429 over the limit. */
   checkRateLimit(userId: string): void {
@@ -161,19 +168,21 @@ export class DraftsService {
     }
   }
 
-  async draft(modelId: string, req: DraftRequest, userId: string): Promise<DraftResponse> {
-    return startAiUsage({ userId, feature: 'semantic_model_drafts', sourceType: 'semantic_model', sourceId: modelId }, () =>
-      this.draftElement(modelId, req, userId),
+  async draft(modelId: string, req: DraftRequest, person: PersonActor): Promise<DraftResponse> {
+    return startAiUsage({ userId: person.id, feature: 'semantic_model_drafts', sourceType: 'semantic_model', sourceId: modelId }, () =>
+      this.draftElement(modelId, req, person),
     );
   }
 
-  private async draftElement(modelId: string, req: DraftRequest, userId: string): Promise<DraftResponse> {
+  private async draftElement(modelId: string, req: DraftRequest, person: PersonActor): Promise<DraftResponse> {
+    const { id: userId } = person;
     const model = await this.loadModel(modelId);
     const stored = req.elementId ? await this.loadElement(model, req.kind, req.elementId) : null;
     const form = req.fragment ?? stored?.fragment ?? null;
     if (stored && !form) {
       throw new ConflictException({ code: 'ELEMENT_NOT_IN_MODEL', message: 'The element is not in the model document (rejected or removed)' });
     }
+    if (req.kind !== 'dataset') await this.assertMayDraft(model, req, stored, form, person);
     const { context, contextUsed } = resolveRequestContext(model.generationContext, req.context);
 
     // Built on the first call, so a request that names a missing dataset answers 404 with or without a provider
@@ -187,7 +196,7 @@ export class DraftsService {
       form,
       contextFor: async (datasets, sources) => {
         const { provider, info } = await chat();
-        const request = { semanticModelId: modelId, context, contextUsed, windowTokens: modelWindowTokens(provider, info?.model) };
+        const request = { semanticModelId: modelId, context, contextUsed, windowTokens: modelWindowTokens(provider, info?.model), person };
         return (this.modelContext ? await this.modelContext.open(request) : typedContext(request)).forDatasets(datasets, sources);
       },
       call: async (schema, prompt, context, callIndex = 0) => {
@@ -229,6 +238,20 @@ export class DraftsService {
     await this.audit(userId, modelId, { ...auditBase, outcome: 'ok', calls, draftCount: drafts.length, droppedCount: dropped.length, traceId });
     this.logger.log(`Draft of a ${req.kind} on model ${modelId}: ${drafts.length} drafts, ${dropped.length} dropped, ${calls} calls`);
     return { drafts, dropped, contextUsed, traceId };
+  }
+
+  /**
+   * A relationship and a metric are structure: they need the connections of the
+   * datasets they are about, of every one when the request does not say which.
+   * The texts of a dataset need none.
+   */
+  private async assertMayDraft(model: LoadedModel, req: DraftRequest, stored: StoredElement | null, form: Fragment | null, person: PersonActor): Promise<void> {
+    if (stored?.fragment) await this.connections.assertMayReadElement(person, model.sources, model.model, { kind: req.kind, key: stored.key, ...(stored.dataset ? { dataset: stored.dataset } : {}), fragment: stored.fragment });
+    const { sources, model: document } = withStatedSource(model, req.datasetFragment);
+    const doc = withUnsavedDataset(document, req.datasetFragment);
+    const names = [req.from, req.to, req.dataset, req.datasetFragment?.name, ...(req.kind === 'relationship' ? [form?.from, form?.to] : [])];
+    const about = [...new Set(names.filter((name): name is string => typeof name === 'string' && name !== ''))].map((name) => this.datasetName(doc, name));
+    if (about.length > 0 || !stored) await this.connections.assertMayReadDatasetsNamed(person, sources, doc, about);
   }
 
   // ── Dataset ────────────────────────────────────────────────────────────────

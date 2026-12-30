@@ -197,7 +197,7 @@ export class GenerationContextService {
    * transaction. False when the file was removed meanwhile: nothing changes.
    */
   async addReadFile(modelId: string, partId: string, { text, file }: ReadContextFile, userId: string, prove: (tx: Prisma.TransactionClient) => Promise<void>): Promise<boolean> {
-    const added = await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, modelId, { action: 'context_updated', actorUserId: userId }, async () => {
+    const added = await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, modelId, { action: 'context_updated', actorUserId: userId, guard: 'context' }, async () => {
       await prove(tx);
       const parts = await tx.semanticModelContextPart.findMany({ where: { semanticModelId: modelId, stagedAt: null }, select: PART_SELECT, orderBy: { position: 'asc' } });
       const waiting = await tx.semanticModelContextPart.findFirst({ where: { id: partId, semanticModelId: modelId, stagedAt: { not: null } }, select: PART_SELECT });
@@ -226,7 +226,7 @@ export class GenerationContextService {
 
   /** Takes a file out of the context; false when none of its files has this id. */
   async removeFile(modelId: string, partId: string, userId: string): Promise<boolean> {
-    const removed = await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, modelId, { action: 'context_updated', actorUserId: userId }, async () => {
+    const removed = await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, modelId, { action: 'context_updated', actorUserId: userId, guard: 'context' }, async () => {
       const parts = await tx.semanticModelContextPart.findMany({ where: { semanticModelId: modelId, stagedAt: null }, select: PART_SELECT, orderBy: { position: 'asc' } });
       const part = parts.find((p) => p.id === partId && p.fileName !== null);
       if (!part) return false;
@@ -283,7 +283,7 @@ export class GenerationContextService {
     const { staged, parts, next, same } = await this.nextOf(row, input, userId);
     if (same) return false;
     const now = new Date();
-    const meta = opts.recorded?.history ?? ({ action: 'context_updated', actorUserId: userId, runId: opts.runId } as const);
+    const meta = opts.recorded?.history ?? ({ action: 'context_updated', actorUserId: userId, runId: opts.runId, guard: 'context' } as const);
     await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, row.id, meta, async () => {
       const updated = await tx.semanticModel.updateMany({
         where: { id: row.id, modelVersion: opts.expectedVersion },

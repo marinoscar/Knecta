@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma, SemanticModelElement } from '@prisma/client';
+import type { PersonActor } from '../../access/access-actor';
 import { itemNotFound } from '../../access/access-items';
 import { withModelHistory } from '../../change-history/model-history';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -17,6 +18,7 @@ import { validateAndFixModel } from '../agent/validation/structural-validator';
 import { computeModelStats } from '../utils/compute-model-stats';
 import { checkOssieDocument, CheckedOssieDocument, ossieSpecColumns } from '../agent/osi/ossie-document';
 import { BulkElementsBody, ElementQuery } from '../dto/elements.dto';
+import { ModelConnections } from '../access/model-connections';
 import { announceModelChange } from '../semantic-model-events';
 import {
   ElementDocumentError,
@@ -219,11 +221,15 @@ const ROWS_MODEL_SELECT = { id: true, status: true, model: true, modelVersion: t
 @Injectable()
 export class SemanticModelElementsService {
   private readonly logger = new Logger(SemanticModelElementsService.name);
+  private readonly connections: ModelConnections;
 
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly events?: EventEmitter2,
-  ) {}
+    @Optional() connections?: ModelConnections,
+  ) {
+    this.connections = connections ?? new ModelConnections(prisma);
+  }
 
   // ---------------------------------------------------------------- reads
 
@@ -398,15 +404,17 @@ export class SemanticModelElementsService {
    * becomes accepted by this person), or dismiss it (the element stays as it
    * is). Needs `If-Match`; 409 NO_PROPOSAL when the row holds none, and 409
    * RELATIONSHIP_NOT_PROVEN for a version with the same join as the one whose
-   * proof failed (#620). Another join is not checked yet.
+   * proof failed (#620). Another join is not checked yet. Applying one that
+   * changes more than texts needs the connection.
    */
   async resolveProposal(
     semanticModelId: string,
     elementId: string,
     action: 'apply' | 'dismiss',
     expectedVersion: number | undefined,
-    userId: string,
+    person: PersonActor,
   ) {
+    const { id: userId } = person;
     const version = this.requireVersion(expectedVersion);
     const row = await this.prisma.semanticModelElement.findFirst({ where: { id: elementId, semanticModelId } });
     if (!row) throw new NotFoundException(`Element ${elementId} not found in semantic model ${semanticModelId}`);
@@ -450,7 +458,7 @@ export class SemanticModelElementsService {
         else check = { checkStatus: 'not_checked', reasonCode: null, evidence: {} };
       }
     }
-    const newVersion = await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, { action: action === 'apply' ? 'proposal_applied' : 'proposal_dismissed', actorUserId: userId }, async () => {
+    const newVersion = await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, { action: action === 'apply' ? 'proposal_applied' : 'proposal_dismissed', actorUserId: userId, guard: this.connections.guard(person) }, async () => {
       const bumped = await tx.semanticModel.updateMany({
         where: { id: semanticModelId, modelVersion: version },
         data: {
@@ -501,10 +509,11 @@ export class SemanticModelElementsService {
    * several values, `includeFailedChecks` widens a filtered accept, and
    * `dryRun` returns the counts that would be applied without writing.
    */
-  async bulk(semanticModelId: string, body: BulkElementsBody, expectedVersion: number | undefined, userId: string) {
+  async bulk(semanticModelId: string, body: BulkElementsBody, expectedVersion: number | undefined, person: PersonActor) {
+    const { id: userId } = person;
     const model = await this.ensureRows(semanticModelId);
     if (body.action === 'add_synonyms') {
-      return this.addSynonyms(semanticModelId, body.items ?? [], expectedVersion, userId);
+      return this.addSynonyms(semanticModelId, body.items ?? [], expectedVersion, person);
     }
     if (body.action === 'delete_rejected') {
       return this.deleteRejected(semanticModelId, body, expectedVersion, userId);
@@ -713,7 +722,7 @@ export class SemanticModelElementsService {
       stored = checked.document;
     }
 
-    const newVersion = await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, { action: mode === 'single' ? 'element_reviewed' : 'bulk_reviewed', actorUserId: userId }, async () => {
+    const newVersion = await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, { action: mode === 'single' ? 'element_reviewed' : 'bulk_reviewed', actorUserId: userId, guard: 'review' }, async () => {
       const bumped = await tx.semanticModel.updateMany({
         where: { id: semanticModelId, modelVersion: version },
         data: {
@@ -807,7 +816,7 @@ export class SemanticModelElementsService {
     const ids = [...rejected, ...orphans].map((r) => r.id);
     if (ids.length === 0) return { deleted: 0, modelVersion: model.modelVersion, keys: [] as string[] };
 
-    const newVersion = await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, { action: 'rejected_deleted', actorUserId: userId }, async () => {
+    const newVersion = await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, { action: 'rejected_deleted', actorUserId: userId, guard: 'review' }, async () => {
       const bumped = await tx.semanticModel.updateMany({
         where: { id: semanticModelId, modelVersion: version },
         data: { modelVersion: { increment: 1 } },
@@ -849,8 +858,9 @@ export class SemanticModelElementsService {
     semanticModelId: string,
     items: Array<{ elementId: string; synonyms: string[] }>,
     expectedVersion: number | undefined,
-    userId: string,
+    person: PersonActor,
   ) {
+    const { id: userId } = person;
     const version = this.requireVersion(expectedVersion);
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: semanticModelId },
@@ -951,7 +961,7 @@ export class SemanticModelElementsService {
     const checked = this.checkForStore(semanticModelId, doc, 'adding synonyms');
     const stored = checked.document;
     const changedIds = changed.map((c) => c.id);
-    const newVersion = await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, { action: 'synonyms_added', actorUserId: userId }, async () => {
+    const newVersion = await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, { action: 'synonyms_added', actorUserId: userId, guard: this.connections.guard(person) }, async () => {
       await this.storeDocument(tx, semanticModelId, version, checked);
       // As a PATCH edit: rows follow the document and changed elements read edited
       await syncElements(tx, semanticModelId, before, stored, { origin: 'user', markEdits: true });
@@ -1016,7 +1026,7 @@ export class SemanticModelElementsService {
 
     const checked = this.checkForStore(semanticModelId, document, 'clearing time flags');
     const newVersion = expectedVersion + 1;
-    await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, { action: 'maintenance', actorUserId: null }, async () => {
+    await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, { action: 'maintenance', actorUserId: null, guard: 'system' }, async () => {
       await this.storeDocument(tx, semanticModelId, expectedVersion, checked);
       await syncElements(tx, semanticModelId, model.model, checked.document, { origin: 'imported' });
       const rows = await tx.semanticModelElement.findMany({

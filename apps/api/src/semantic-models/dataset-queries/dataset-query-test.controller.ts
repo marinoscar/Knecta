@@ -22,7 +22,7 @@ export class DatasetQueryTestController {
   @Post('dataset-queries/test')
   @RequestBudget()
   @HttpCode(HttpStatus.OK)
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Test a dataset query read-only',
     description:
@@ -49,7 +49,7 @@ export class DatasetQueryTestController {
       '`inputs: [{ sourceKey, table, rows, durationMs }]` and `joinMs`. A table over the row cap: nothing runs, the `runs` check is `inconclusive` with code `input_too_large` ' +
       'and the problem names the table. `readOnlySession` is `in_place` only when every connection read in a read-only session.' })
   @ApiResponse({ status: 400, description: 'Invalid body (also `sourceKeys` and `datasetSource` together), or UNKNOWN_SOURCE (details.keys): `datasetSource` names a key the model does not have' })
-  @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED, no `semantic_models:write`, or no `connections:read` when `datasetSource` names a connection' })
+  @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED, no `semantic_models:write`, or no `connections:read` when `datasetSource` names a connection; or CONNECTION_ACCESS_REQUIRED (details.sourceKeys): you may not use a connection it needs' })
   @ApiResponse({ status: 404, description: 'Model not found, or `datasetSource` names a connection that does not exist or that you have no access to' })
   @ApiResponse({ status: 422, description: 'QUERY_TOO_LONG, SOURCE_REQUIRED, SOURCE_NOT_FOUND or SOURCE_NOT_DISCOVERABLE (details: { connectionId, reason })' })
   @ApiResponse({ status: 429, description: 'RATE_LIMITED (details.retryAfterSeconds)' })

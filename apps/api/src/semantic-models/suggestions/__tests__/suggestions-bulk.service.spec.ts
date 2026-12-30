@@ -6,6 +6,7 @@ import { JobRunner } from '../../../common/jobs/job-runner';
 import { SYNONYM_JOB, SynonymJobsService } from '../synonym-jobs.service';
 import { SuggestionsService, type BulkSynonymsRequest } from '../suggestions.service';
 import { bulkPromptFields, creative, fakeSuggestLlm, FakeSuggestLlm, grounded } from './fake-suggest-llm';
+import { asAdmin } from '../../../../test/helpers/people';
 
 /**
  * SMS.4 (#463), a background job since #827: targets, batching per dataset at
@@ -85,7 +86,7 @@ describe('Bulk synonym suggestions (SMS.4)', () => {
 
   /** The job at its end. */
   async function run(req: BulkSynonymsRequest, userId = 'u') {
-    const { jobId, progress } = await jobs.start(MODEL_ID, req, userId);
+    const { jobId, progress } = await jobs.start(MODEL_ID, req, asAdmin(userId));
     expect(progress.status).toBe('running');
     await runner.held(SYNONYM_JOB).get(jobId)?.run?.done;
     return jobs.get(MODEL_ID, jobId, { id: userId, permissions: [] });
@@ -288,7 +289,7 @@ describe('Bulk synonym suggestions (SMS.4)', () => {
     it('a job is refused before anything is stored', async () => {
       const gate = capReached();
       useLlm(echo);
-      await expect(jobs.start(MODEL_ID, { mode: 'grounded' }, 'user-1')).rejects.toMatchObject({ status: 429, response: { code: 'TOKEN_BUDGET_EXCEEDED' } });
+      await expect(jobs.start(MODEL_ID, { mode: 'grounded' }, asAdmin('user-1'))).rejects.toMatchObject({ status: 429, response: { code: 'TOKEN_BUDGET_EXCEEDED' } });
       expect(gate.mock.calls).toEqual([['user-1']]);
       await expect(jobs.latest(MODEL_ID, 'user-1')).rejects.toMatchObject({ status: 404 });
       expect(fake.prompts).toEqual([]);

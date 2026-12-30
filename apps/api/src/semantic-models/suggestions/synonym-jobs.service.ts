@@ -1,6 +1,7 @@
 import { ConflictException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
+import type { PersonActor } from '../../access/access-actor';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { abandoned, JobClaimLostError } from '../../common/jobs/job-claim';
@@ -130,9 +131,10 @@ export class SynonymJobsService {
    * 429 `TOKEN_BUDGET_EXCEEDED` at the user's daily cap, before anything else.
    * 409 `SUGGESTIONS_RUNNING` while a job of this user on this model runs.
    */
-  async start(modelId: string, req: BulkSynonymsRequest, userId: string): Promise<{ jobId: string; progress: JobProgressView }> {
+  async start(modelId: string, req: BulkSynonymsRequest, person: PersonActor): Promise<{ jobId: string; progress: JobProgressView }> {
+    const { id: userId } = person;
     await assertAiBudget({ userId, feature: 'semantic_model_suggestions' });
-    const work = await this.suggestions.prepareBulk(modelId, req);
+    const work = await this.suggestions.prepareBulk(modelId, req, person);
     const claimToken = randomUUID();
     const state: SynonymJobState = {
       status: 'running',

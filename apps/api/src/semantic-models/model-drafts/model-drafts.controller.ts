@@ -30,7 +30,7 @@ export class ModelDraftsController {
   ) {}
 
   @Get()
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE], access: 'in-service' })
   @ApiOperation({
     summary: 'List your drafts',
     description: 'Your own drafts of new semantic models, the last changed first, with counts in place of the tables and the context.',
@@ -42,7 +42,7 @@ export class ModelDraftsController {
 
   @Post()
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE], access: 'in-service' })
   @ApiOperation({
     summary: 'Create a draft',
     description:
@@ -53,7 +53,7 @@ export class ModelDraftsController {
   @ApiData(ModelDraftSchema, { status: 201, description: 'The draft' })
   @ApiResponse({ status: 400, description: SELECTION_400 })
   @ApiResponse({ status: 403, description: 'Missing semantic_models:generate, or semantic_models:read with fromRunId' })
-  @ApiResponse({ status: 404, description: 'The run of fromRunId does not exist' })
+  @ApiResponse({ status: 404, description: 'The run of fromRunId does not exist, or you have no access to it: a run without a semantic model is seen by whoever started it' })
   @ApiResponse({
     status: 409,
     description: 'DRAFT_LIMIT: you have 10 drafts (details: { maxDrafts, oldest: { id, name, updatedAt } }); RUN_NOT_RETRYABLE: the run did not fail and was not cancelled, or it is of an existing model',
@@ -66,7 +66,7 @@ export class ModelDraftsController {
   }
 
   @Get(':id')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE], access: 'in-service' })
   @ApiOperation({ summary: 'Get a draft' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(ModelDraftSchema, { description: 'The draft; its context has a route of its own' })
@@ -76,7 +76,7 @@ export class ModelDraftsController {
   }
 
   @Patch(':id')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE], access: 'in-service' })
   @ApiOperation({
     summary: 'Update a draft',
     description: 'Changes the fields that are sent; the last write wins. `selection` and `connectionIds` are whole lists. Moves the day on which the draft is deleted.',
@@ -120,24 +120,24 @@ export class ModelDraftsController {
 
   @Get(':id/tables-in-documents')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE, PERMISSIONS.CONNECTIONS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE, PERMISSIONS.CONNECTIONS_READ], access: 'in-service' })
   @ApiOperation({
     summary: 'List the tables that the context of a draft names',
     description:
       'Looks up the names in the notes and files of the draft on its connections, by the exact name without letter case, and returns those that are tables. ' +
       'A table counts for a section that holds its name as a whole word; a name that is short or a common word counts only with its schema before it. ' +
-      'Each connection is searched as in `GET /catalog/tables` without a database. A file that is still being read adds nothing yet. Calls no model and stores nothing; 30 per user per minute; not audited.',
+      'A connection that you do not reach any more is left out. Each connection is searched as in `GET /catalog/tables` without a database. A file that is still being read adds nothing yet. Calls no model and stores nothing; 30 per user per minute; not audited.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number, description: 'Default 25, at most 100' })
   @ApiData(DraftDocumentTablesSchema, { description: 'One page of the tables, and what could not be looked up' })
   @ApiResponse({ status: 400, description: 'Invalid query' })
-  @ApiResponse({ status: 404, description: `${NOT_FOUND}; or a connection of the draft no longer exists` })
+  @ApiResponse({ status: 404, description: NOT_FOUND })
   @ApiResponse({ status: 422, description: 'SOURCE_NOT_DISCOVERABLE: Knecta cannot list the tables of a connection of the draft (details.connectionId, details.reason)' })
   @ApiResponse({ status: 429, description: 'TOO_MANY_REQUESTS (details.retryAfterSeconds)' })
-  async tablesInDocuments(@Param('id', ParseUUIDPipe) id: string, @Query() query: DraftDocumentTablesQueryDto, @CurrentUser('id') userId: string) {
-    return this.documentTables.list(id, query, userId);
+  async tablesInDocuments(@Param('id', ParseUUIDPipe) id: string, @Query() query: DraftDocumentTablesQueryDto, @CurrentUser() user: RequestUser) {
+    return this.documentTables.list(id, query, user);
   }
 
   @Put(':id/context')

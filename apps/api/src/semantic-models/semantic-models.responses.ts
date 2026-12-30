@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ItemAccessSchema } from '../access/access.responses';
+import { ItemAccessSchema, SemanticModelAccessSchema } from '../access/access.responses';
 import { OutOfDateOntologySchema } from '../change-history/history.responses';
 import { DOCUMENT_READ_CODES } from '../common/documents/document.types';
 import { JobProgressSchema } from '../common/jobs/job-progress.responses';
@@ -387,6 +387,7 @@ export const SemanticModelUpdatedSchema = component(
         'Ontologies on the model whose graph was not built from the document as it is now stored, by name: they need a rebuild. An ontology without a recorded hash is not listed. ' +
           'Only when the request had a model; empty when there are none. Also absent when the list could not be read: the model is saved all the same.',
       ),
+    ontologiesOutOfDateHidden: z.number().optional().describe('How many more there are that you have no access to. Present with `ontologiesOutOfDate`.'),
   }),
 );
 
@@ -426,7 +427,7 @@ export const SemanticModelDetailSchema = component(
       failedTables: z.array(FailedTableSchema),
       id: z.string(),
     }).nullable(),
-    access: ItemAccessSchema,
+    access: SemanticModelAccessSchema,
     failedTables: z.array(OutstandingFailedTableSchema),
     id: z.string(),
     name: z.string(),
@@ -456,6 +457,9 @@ export const SemanticModelDetailSchema = component(
     updatedAt: dateTime(),
   }),
 );
+
+/** The answer of a deletion that starts or goes on. */
+export const SemanticModelDeletingSchema = component('SemanticModelDeleting', SemanticModelDetailSchema.extend({ access: ItemAccessSchema }));
 
 export const ElementDetailSchema = component(
   'ElementDetail',
@@ -1002,7 +1006,7 @@ export const SourceCheckSchema = component(
       dataset: z.string(),
       source: z.string(),
       pointer: z.string(),
-      reason: z.enum(['limit', 'unparsed_source', 'source_unknown', 'listing_failed', 'query_not_read']),
+      reason: z.enum(['limit', 'unparsed_source', 'source_unknown', 'listing_failed', 'query_not_read', 'connection_access_required']),
       sourceKind: z.literal('query').optional(),
     })),
     reason: z.enum(['no_datasets', 'discovery_unavailable']).optional(),

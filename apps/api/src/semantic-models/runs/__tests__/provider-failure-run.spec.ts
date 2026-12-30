@@ -12,7 +12,7 @@ import { LlmProviderService } from '../../../llm/llm-provider.service';
 import { AgentService } from '../../agent/agent.service';
 import { stubDiscovery, stubLlm, stubPrisma } from '../../agent/__tests__/helpers/generation-stubs';
 import { SemanticRunJobs } from '../semantic-run-jobs.service';
-import { runProgressView } from '../run-steps';
+import { INTERNAL_FAILURE, runProgressView, shownFailure } from '../run-steps';
 import { runStore } from './helpers/run-store';
 
 const KEY = `sk-proj-${randomBytes(24).toString('hex')}`;
@@ -242,16 +242,18 @@ describe('the code of a run without a dataset', () => {
 });
 
 describe('a run whose graph throws', () => {
-  it('stores what the provider said, without the key, in the row, the report and the log', async () => {
+  it('stores a sentence of its own, never the text of the error, in the row, the report and the log', async () => {
     const t = setup();
     const error = Object.assign(new Error(`401 Incorrect API key provided: ${KEY}.`), { status: 401 });
     jest.spyOn(t.agent, 'createAgentGraph').mockResolvedValue({ graph: { invoke: async () => Promise.reject(error) }, initialState: {} } as never);
 
-    const { row } = await t.run();
+    const { row, view } = await t.run();
 
     expect(row.status).toBe('failed');
-    expect(row.errorMessage).toBe('401 Incorrect API key provided: [hidden].');
-    expect(JSON.stringify(row.report)).toContain('401 Incorrect API key provided: [hidden]');
+    expect(row.errorMessage).toBe(INTERNAL_FAILURE);
+    expect(row.report.validation.fatal).toEqual([INTERNAL_FAILURE]);
+    expect(view.errorCode).toBe('internal');
+    expect(t.kept()).not.toContain('Incorrect API key');
     expect(t.kept()).not.toContain(KEY);
   });
 });
@@ -275,5 +277,23 @@ describe('a poll between the failed row and the stored code', () => {
 
   it('is internal when no table step failed', () => {
     expect(view(null, [step('verify_and_save', 'running')]).errorCode).toBe('internal');
+  });
+});
+
+describe('what a person reads of a failed run (#1379)', () => {
+  const fatal = (...lines: string[]) => ({ outcome: 'failed', validation: { fatal: lines, warnings: [] } });
+
+  it('does not repeat the stored text of an error without a code, in the message or the report', () => {
+    const shown = shownFailure({ errorMessage: 'connect ECONNREFUSED db.example.com:5432', report: fatal('connect ECONNREFUSED db.example.com:5432', 'Our own line') }, 'internal');
+    expect(shown).toEqual({ errorMessage: INTERNAL_FAILURE, report: fatal(INTERNAL_FAILURE, 'Our own line') });
+  });
+
+  it.each(['model_invalid', 'llm_key_refused', 'no_tables_read', null])('keeps our own sentence of %s', (code) => {
+    const row = { errorMessage: 'A sentence of ours', report: fatal('A sentence of ours') };
+    expect(shownFailure(row, code)).toEqual(row);
+  });
+
+  it('leaves a run without a message as it is', () => {
+    expect(shownFailure({ errorMessage: null }, 'internal')).toEqual({ errorMessage: null, report: null });
   });
 });

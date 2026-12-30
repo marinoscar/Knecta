@@ -25,7 +25,7 @@ export class SemanticModelRegenerationController {
   @Post(':id/runs')
   @RequestBudget()
   @AcceptsLargeBody()
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Start a run that regenerates part of a semantic model',
     description:
@@ -52,7 +52,7 @@ export class SemanticModelRegenerationController {
   @ApiData(SemanticModelRunSchema, { status: 201, description: 'The run, which has started, with its `progress` and its `plan` (the scope)' })
   @ApiResponse({ status: 503, description: 'BULK_TIMEOUT: saving the context (`saveContext`) took too long; nothing was changed and no run was started' })
   @ApiResponse({ status: 400, description: 'Invalid body, UNKNOWN_DATASETS, DATASET_WITHOUT_TABLE, UNKNOWN_SOURCE or NOT_FAILED_TABLES (details.keys)' })
-  @ApiResponse({ status: 403, description: 'Missing semantic_models:generate, or connections:read when a table names a connection' })
+  @ApiResponse({ status: 403, description: 'Missing semantic_models:generate, or connections:read when a table names a connection; or CONNECTION_ACCESS_REQUIRED (details.sourceKeys): you may not use every connection of the model' })
   @ApiResponse({ status: 413, description: LARGE_BODY_413 })
   @ApiResponse({ status: 404, description: 'Model not found, or a new connection that does not exist' })
   @ApiResponse({
@@ -82,7 +82,7 @@ export class SemanticModelRegenerationController {
   @Get(':id/drift')
   @RequestBudget()
   @ApiTag('SEMANTIC_MODELS')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: { type: 'semantic_model', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Compare a semantic model with the live catalog',
     description:
@@ -98,11 +98,12 @@ export class SemanticModelRegenerationController {
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(SchemaDriftSchema, { description: 'The drift report' })
+  @ApiResponse({ status: 403, description: 'CONNECTION_ACCESS_REQUIRED (details.sourceKeys): you may not use every connection of the model' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   @ApiResponse({ status: 409, description: 'MODEL_EMPTY or MODEL_SOURCE_MISSING' })
   @ApiResponse({ status: 429, description: 'TOO_MANY_REQUESTS (details.retryAfterSeconds): 20 per user per minute' })
   async drift(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser) {
     this.service.checkDriftRateLimit(user.id);
-    return this.service.drift(id);
+    return this.service.drift(id, user);
   }
 }

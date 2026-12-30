@@ -16,6 +16,24 @@ export const ItemAccessSchema = component(
     .describe('Your access to the item.'),
 );
 
+/** `access` of `GET /semantic-models/:id`: also what the person may do with the connections of the model. */
+export const SemanticModelAccessSchema = component(
+  'SemanticModelAccess',
+  ItemAccessSchema.extend({
+    canReadWarehouse: z.boolean().describe('Whether you may use every connection the model reads. Without it, what reads the data or changes more than texts is refused with CONNECTION_ACCESS_REQUIRED.'),
+    missingSources: z
+      .array(
+        z.object({
+          sourceKey: z.string(),
+          connectionName: z.string(),
+          ownerName: z.string().nullable().describe('The display name of the owner of the connection, never an email. Null without an owner or a name.'),
+        }),
+      )
+      .optional()
+      .describe('The sources whose connection you may not use. Only with level `edit` or `owner`.'),
+  }),
+);
+
 /** The semantic model of an ontology, for a person who may not use it. */
 export const HiddenSemanticModelSchema = component(
   'HiddenSemanticModel',

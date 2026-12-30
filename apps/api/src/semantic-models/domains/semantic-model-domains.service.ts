@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
+import type { PersonActor } from '../../access/access-actor';
 import { itemNotFound } from '../../access/access-items';
 import { startAiUsage } from '../../ai-usage/ai-usage-context';
 import { withModelHistory } from '../../change-history/model-history';
@@ -21,6 +22,7 @@ import { validateOssieDocument } from '../agent/osi/ossie-schema-validator';
 import type { RunDomainsReport } from '../agent/report/run-report';
 import { stableJson } from '../elements/element-document';
 import { requireModelVersion, throwStaleModelVersion } from '../elements/semantic-model-elements.service';
+import { ModelConnections } from '../access/model-connections';
 import { announceModelChange } from '../semantic-model-events';
 import type { PutDomainsBody, SuggestDomainsBody } from '../dto/domains.dto';
 import {
@@ -212,6 +214,7 @@ export function planDomainChange(current: DomainState, datasetNames: string[], b
 export class SemanticModelDomainsService {
   private readonly logger = new Logger(SemanticModelDomainsService.name);
   readonly suggestLimiter = new InMemoryRateLimiter(DOMAIN_SUGGEST_RATE_LIMIT, DOMAIN_SUGGEST_RATE_WINDOW_MS);
+  private readonly connections: ModelConnections;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -220,7 +223,10 @@ export class SemanticModelDomainsService {
     private readonly agentService: AgentService,
     @Optional() private readonly events?: EventEmitter2,
     @Optional() private readonly modelContext?: ModelContextService,
-  ) {}
+    @Optional() connections?: ModelConnections,
+  ) {
+    this.connections = connections ?? new ModelConnections(prisma);
+  }
 
   private async load(semanticModelId: string) {
     const model = await this.prisma.semanticModel.findUnique({
@@ -238,7 +244,8 @@ export class SemanticModelDomainsService {
   }
 
   /** `PUT /domains`: the whole wanted state, in one validated write. */
-  async replace(semanticModelId: string, body: PutDomainsBody, expectedVersion: number | undefined, userId: string): Promise<DomainsView> {
+  async replace(semanticModelId: string, body: PutDomainsBody, expectedVersion: number | undefined, person: PersonActor): Promise<DomainsView> {
+    const { id: userId } = person;
     const version = requireModelVersion(expectedVersion);
     const model = await this.load(semanticModelId);
     assertModelNotDeleting(model);
@@ -273,7 +280,7 @@ export class SemanticModelDomainsService {
     }
     const stored = checked.document;
 
-    await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, { action: 'domains_changed', actorUserId: userId }, async () => {
+    await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, { action: 'domains_changed', actorUserId: userId, guard: this.connections.guard(person) }, async () => {
       // The version check and the write are one statement: a concurrent change makes it match no row
       const bumped = await tx.semanticModel.updateMany({
         where: { id: semanticModelId, modelVersion: version },
@@ -307,13 +314,14 @@ export class SemanticModelDomainsService {
    * `PUT /domains`. A domain whose name the model already has is returned as
    * that domain (`existing: true`).
    */
-  async suggest(semanticModelId: string, body: SuggestDomainsBody, userId: string) {
-    return startAiUsage({ userId, feature: 'domain_suggestions', sourceType: 'semantic_model', sourceId: semanticModelId }, () =>
-      this.suggestFor(semanticModelId, body, userId),
+  async suggest(semanticModelId: string, body: SuggestDomainsBody, person: PersonActor) {
+    return startAiUsage({ userId: person.id, feature: 'domain_suggestions', sourceType: 'semantic_model', sourceId: semanticModelId }, () =>
+      this.suggestFor(semanticModelId, body, person),
     );
   }
 
-  private async suggestFor(semanticModelId: string, body: SuggestDomainsBody, userId: string) {
+  private async suggestFor(semanticModelId: string, body: SuggestDomainsBody, person: PersonActor) {
+    const { id: userId } = person;
     const model = await this.load(semanticModelId);
     assertModelNotDeleting(model);
     if (!model.model) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
@@ -338,7 +346,7 @@ export class SemanticModelDomainsService {
     // SMC.7: this step reads the generation context like every other one
     const saved = await this.prisma.semanticModel.findUnique({ where: { id: semanticModelId }, select: { generationContext: true } });
     const { llm, window } = await this.domainsModel(body.llmProvider);
-    const request = { semanticModelId, ...resolveRequestContext(saved?.generationContext, undefined), windowTokens: window?.windowTokens ?? null };
+    const request = { semanticModelId, ...resolveRequestContext(saved?.generationContext, undefined), windowTokens: window?.windowTokens ?? null, person };
     // It groups every dataset: of a large context it reads what is about no table in particular
     const instructions = await (this.modelContext ? await this.modelContext.open(request) : typedContext(request)).forTables([]);
     const result = await suggestDomains({

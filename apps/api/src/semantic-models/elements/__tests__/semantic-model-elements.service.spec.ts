@@ -6,6 +6,7 @@ import { createFakePrisma } from './fake-prisma';
 import { expr, shopModel } from './fixtures';
 import { validateAndFixModel } from '../../agent/validation/structural-validator';
 import { checkOssieDocument } from '../../agent/osi/ossie-document';
+import { asAdmin } from '../../../../test/helpers/people';
 
 const USER = '00000000-0000-4000-8000-000000000001';
 
@@ -148,19 +149,19 @@ describe('SemanticModelElementsService (SMQ.5)', () => {
       const { service, id, prisma, row, version } = await setup();
       row('metric', 'total_revenue').checkStatus = 'passed';
       row('metric', 'order_count').checkStatus = 'failed';
-      const result = await service.bulk(id, { action: 'accept', kind: ['metric'], filter: {} }, 1, USER);
+      const result = await service.bulk(id, { action: 'accept', kind: ['metric'], filter: {} }, 1, asAdmin(USER));
       expect(result).toMatchObject({ changed: 1, keys: ['total_revenue'], modelVersion: 2 });
       expect(prisma.elements.filter((e: any) => e.reviewStatus === 'accepted').map((e: any) => e.key)).toEqual(['total_revenue']);
       expect(version()).toBe(2);
       // with ids, the check status does not matter
-      await service.bulk(id, { action: 'accept', ids: [row('metric', 'order_count').id] }, 2, USER);
+      await service.bulk(id, { action: 'accept', ids: [row('metric', 'order_count').id] }, 2, asAdmin(USER));
       expect(row('metric', 'order_count').reviewStatus).toBe('accepted');
     });
 
     it('reject is all or nothing, and rejects dependants before what they use', async () => {
       const { service, id, row, document, version } = await setup();
       const refused = await status(
-        service.bulk(id, { action: 'reject', ids: [row('field', 'orders.amount').id, row('metric', 'order_count').id] }, 1, USER),
+        service.bulk(id, { action: 'reject', ids: [row('field', 'orders.amount').id, row('metric', 'order_count').id] }, 1, asAdmin(USER)),
       );
       expect(refused.status).toBe(409);
       expect(document().semantic_model[0].metrics).toHaveLength(3);
@@ -170,7 +171,7 @@ describe('SemanticModelElementsService (SMQ.5)', () => {
         id,
         { action: 'reject', ids: [row('field', 'orders.amount').id, row('metric', 'total_revenue').id] },
         1,
-        USER,
+        asAdmin(USER),
       );
       expect(ok).toMatchObject({ changed: 2 });
       expect(document().semantic_model[0].metrics.map((m: any) => m.name)).toEqual(['order_count', 'customer_count']);
@@ -179,11 +180,11 @@ describe('SemanticModelElementsService (SMQ.5)', () => {
     it('delete_rejected removes only rejected rows and never touches the document', async () => {
       const { service, id, prisma, row, document } = await setup();
       await service.review(id, row('dataset', 'orders').id, 'accepted', 1, USER);
-      await service.bulk(id, { action: 'reject', ids: [row('metric', 'order_count').id, row('metric', 'customer_count').id] }, 2, USER);
+      await service.bulk(id, { action: 'reject', ids: [row('metric', 'order_count').id, row('metric', 'customer_count').id] }, 2, asAdmin(USER));
       const doc = JSON.stringify(document());
       const accepted = prisma.elements.filter((e: any) => e.reviewStatus === 'accepted').map((e: any) => e.id);
 
-      const result = await service.bulk(id, { action: 'delete_rejected' }, 3, USER);
+      const result = await service.bulk(id, { action: 'delete_rejected' }, 3, asAdmin(USER));
       expect(result).toMatchObject({ deleted: 2, modelVersion: 4 });
       expect(row('metric', 'order_count')).toBeUndefined();
       expect(row('metric', 'customer_count')).toBeUndefined();
@@ -198,7 +199,7 @@ describe('SemanticModelElementsService (SMQ.5)', () => {
       it('accepts every dataset and field still to review, never relationships or metrics', async () => {
         const { service, id, prisma, document } = await setup();
         const before = JSON.stringify(document());
-        const result = await bulkAny(service, id, { action: 'accept', filter: { ...DS_FIELDS, reviewStatus: ['needs_review'] } } as any, 1, USER);
+        const result = await bulkAny(service, id, { action: 'accept', filter: { ...DS_FIELDS, reviewStatus: ['needs_review'] } } as any, 1, asAdmin(USER));
         expect(result).toMatchObject({ dryRun: false, changed: 12, modelVersion: 2, counts: { dataset: 3, field: 9, relationship: 0, metric: 0, total: 12 } });
         const byKind = (k: string) => prisma.elements.filter((e: any) => e.kind === k).map((e: any) => e.reviewStatus);
         expect(byKind('dataset').every((s: string) => s === 'accepted')).toBe(true);
@@ -210,7 +211,7 @@ describe('SemanticModelElementsService (SMQ.5)', () => {
 
       it('a dataset filter takes the dataset and its fields only', async () => {
         const { service, id, prisma } = await setup();
-        const result = await bulkAny(service, id, { action: 'accept', filter: { ...DS_FIELDS, dataset: 'orders' } } as any, 1, USER);
+        const result = await bulkAny(service, id, { action: 'accept', filter: { ...DS_FIELDS, dataset: 'orders' } } as any, 1, asAdmin(USER));
         expect(result.counts).toEqual({ dataset: 1, field: 4, relationship: 0, metric: 0, total: 5 });
         expect(prisma.elements.filter((e: any) => e.reviewStatus === 'accepted').map((e: any) => e.key).sort()).toEqual(
           ['orders', 'orders.amount', 'orders.customer_id', 'orders.order_date', 'orders.order_id'],
@@ -219,7 +220,7 @@ describe('SemanticModelElementsService (SMQ.5)', () => {
 
       it('a single kind narrows the scope', async () => {
         const { service, id } = await setup();
-        const dry = await bulkAny(service, id, { action: 'accept', filter: { kind: ['dataset'] }, dryRun: true } as any, undefined, USER);
+        const dry = await bulkAny(service, id, { action: 'accept', filter: { kind: ['dataset'] }, dryRun: true } as any, undefined, asAdmin(USER));
         expect(dry.counts).toEqual({ dataset: 3, field: 0, relationship: 0, metric: 0, total: 3 });
       });
 
@@ -227,18 +228,18 @@ describe('SemanticModelElementsService (SMQ.5)', () => {
         const { service, id, row } = await setup();
         row('field', 'orders.amount').checkStatus = 'failed';
         row('dataset', 'notes').checkStatus = 'inconclusive';
-        const off = await bulkAny(service, id, { action: 'accept', filter: DS_FIELDS, dryRun: true } as any, undefined, USER);
+        const off = await bulkAny(service, id, { action: 'accept', filter: DS_FIELDS, dryRun: true } as any, undefined, asAdmin(USER));
         expect(off.counts.total).toBe(10);
         expect(off.excluded).toEqual({ failedChecks: 2, rejected: 0 });
 
-        const on = await bulkAny(service, id, { action: 'accept', filter: DS_FIELDS, includeFailedChecks: true, dryRun: true } as any, undefined, USER);
+        const on = await bulkAny(service, id, { action: 'accept', filter: DS_FIELDS, includeFailedChecks: true, dryRun: true } as any, undefined, asAdmin(USER));
         expect(on.counts.total).toBe(12);
         expect(on.excluded).toEqual({ failedChecks: 0, rejected: 0 });
 
-        await bulkAny(service, id, { action: 'accept', filter: DS_FIELDS }, 1, USER);
+        await bulkAny(service, id, { action: 'accept', filter: DS_FIELDS }, 1, asAdmin(USER));
         expect(row('field', 'orders.amount').reviewStatus).toBe('needs_review');
         expect(row('dataset', 'notes').reviewStatus).toBe('needs_review');
-        await bulkAny(service, id, { action: 'accept', filter: DS_FIELDS, includeFailedChecks: true }, 2, USER);
+        await bulkAny(service, id, { action: 'accept', filter: DS_FIELDS, includeFailedChecks: true }, 2, asAdmin(USER));
         expect(row('field', 'orders.amount').reviewStatus).toBe('accepted');
         expect(row('dataset', 'notes').reviewStatus).toBe('accepted');
       });
@@ -251,13 +252,13 @@ describe('SemanticModelElementsService (SMQ.5)', () => {
           id,
           { action: 'accept', filter: { ...DS_FIELDS, reviewStatus: ['needs_review', 'rejected'] }, includeFailedChecks: true, dryRun: true } as any,
           3,
-          USER,
+          asAdmin(USER),
         );
         // notes, customers.region, and the two fields that left with notes
         expect(dry.excluded).toEqual({ failedChecks: 0, rejected: 4 });
         expect(dry.counts).toEqual({ dataset: 2, field: 6, relationship: 0, metric: 0, total: 8 });
 
-        const applied = await bulkAny(service, id, { action: 'accept', filter: DS_FIELDS, includeFailedChecks: true }, 3, USER);
+        const applied = await bulkAny(service, id, { action: 'accept', filter: DS_FIELDS, includeFailedChecks: true }, 3, asAdmin(USER));
         expect(applied.counts).toEqual(dry.counts);
         expect(row('dataset', 'notes')).toMatchObject({ reviewStatus: 'rejected', inModel: false });
         expect(row('field', 'customers.region')).toMatchObject({ reviewStatus: 'rejected', inModel: false });
@@ -271,7 +272,7 @@ describe('SemanticModelElementsService (SMQ.5)', () => {
         row('dataset', 'customers').reviewStatus = 'accepted';
         const snapshot = JSON.stringify(prisma.elements);
         const doc = JSON.stringify(document());
-        const dry = await bulkAny(service, id, { action: 'accept', filter: DS_FIELDS, dryRun: true } as any, undefined, USER);
+        const dry = await bulkAny(service, id, { action: 'accept', filter: DS_FIELDS, dryRun: true } as any, undefined, asAdmin(USER));
         expect(dry).toEqual({
           dryRun: true,
           modelVersion: 1,
@@ -283,7 +284,7 @@ describe('SemanticModelElementsService (SMQ.5)', () => {
         expect(version()).toBe(1);
         expect(prisma.audits).toHaveLength(0);
 
-        const applied = await bulkAny(service, id, { action: 'accept', filter: DS_FIELDS }, 1, USER);
+        const applied = await bulkAny(service, id, { action: 'accept', filter: DS_FIELDS }, 1, asAdmin(USER));
         expect(applied.counts).toEqual(dry.counts);
         expect(applied.excluded).toEqual(dry.excluded);
         expect((applied as any).changed).toBe(dry.counts.total);
@@ -291,12 +292,12 @@ describe('SemanticModelElementsService (SMQ.5)', () => {
 
       it('a dry run with a stale If-Match is 409, and the applied action needs If-Match', async () => {
         const { service, id, prisma } = await setup();
-        const stale = await status(bulkAny(service, id, { action: 'accept', filter: DS_FIELDS, dryRun: true } as any, 4, USER));
+        const stale = await status(bulkAny(service, id, { action: 'accept', filter: DS_FIELDS, dryRun: true } as any, 4, asAdmin(USER)));
         expect(stale.status).toBe(409);
         expect(stale.body.code).toBe('MODEL_VERSION_STALE');
-        const staleApply = await status(bulkAny(service, id, { action: 'accept', filter: DS_FIELDS }, 4, USER));
+        const staleApply = await status(bulkAny(service, id, { action: 'accept', filter: DS_FIELDS }, 4, asAdmin(USER)));
         expect(staleApply.status).toBe(409);
-        const missing = await status(bulkAny(service, id, { action: 'accept', filter: DS_FIELDS }, undefined, USER));
+        const missing = await status(bulkAny(service, id, { action: 'accept', filter: DS_FIELDS }, undefined, asAdmin(USER)));
         expect(missing.status).toBe(428);
         expect(prisma.elements.every((e: any) => e.reviewStatus === 'needs_review')).toBe(true);
         expect(prisma.audits).toHaveLength(0);
@@ -304,7 +305,7 @@ describe('SemanticModelElementsService (SMQ.5)', () => {
 
       it('audits ids, keys and counts only', async () => {
         const { service, id, prisma } = await setup();
-        await bulkAny(service, id, { action: 'accept', filter: { ...DS_FIELDS, dataset: 'notes' } }, 1, USER);
+        await bulkAny(service, id, { action: 'accept', filter: { ...DS_FIELDS, dataset: 'notes' } }, 1, asAdmin(USER));
         expect(prisma.audits).toHaveLength(1);
         expect(prisma.audits[0].meta).toMatchObject({
           action: 'bulk_accept',
@@ -322,7 +323,7 @@ describe('SemanticModelElementsService (SMQ.5)', () => {
     it('delete_rejected also removes the fields that left with a rejected dataset', async () => {
       const { service, id, prisma, row } = await setup();
       await service.review(id, row('dataset', 'notes').id, 'rejected', 1, USER);
-      await service.bulk(id, { action: 'delete_rejected', kind: ['dataset'] }, 2, USER);
+      await service.bulk(id, { action: 'delete_rejected', kind: ['dataset'] }, 2, asAdmin(USER));
       expect(prisma.elements.some((e: any) => e.key.startsWith('notes'))).toBe(false);
       expect(prisma.elements).toHaveLength(13);
     });
@@ -424,7 +425,7 @@ describe('PATCH /semantic-models/:id reconciles rows (SMQ.5)', () => {
     def.datasets[1].fields[2].description = 'Amount'; // edit
     prisma.models[0].connection = null;
 
-    await models.update(id, { model: next }, USER, 2);
+    await models.update(id, { model: next }, asAdmin(USER), 2);
     expect(prisma.models[0].modelVersion).toBe(3);
     expect(row('metric', 'revenue')).toMatchObject({ id: keptId, reviewStatus: 'accepted', editedByUser: true });
     expect(row('metric', 'avg_amount')).toMatchObject({ origin: 'user', reviewStatus: 'needs_review' });
@@ -432,7 +433,7 @@ describe('PATCH /semantic-models/:id reconciles rows (SMQ.5)', () => {
     expect(row('field', 'orders.amount').editedByUser).toBe(true);
     expect(row('field', 'orders.order_id').editedByUser).toBe(false);
 
-    const stale = await status(models.update(id, { model: next }, USER, 2));
+    const stale = await status(models.update(id, { model: next }, asAdmin(USER), 2));
     expect(stale.status).toBe(409);
   });
 });

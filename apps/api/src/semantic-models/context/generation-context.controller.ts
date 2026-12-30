@@ -2,6 +2,7 @@ import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Param, Post, Put 
 import { ApiHeader, ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { AcceptsLargeBody, LARGE_BODY_413, LARGE_BODY_DESCRIPTION } from '../../common/body-limit/large-body';
+import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
@@ -27,7 +28,7 @@ export class GenerationContextController {
   ) {}
 
   @Get()
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: { type: 'semantic_model', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Get the generation context',
     description:
@@ -46,7 +47,7 @@ export class GenerationContextController {
   @Put()
   @RequestBudget()
   @AcceptsLargeBody()
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Replace the generation context',
     description:
@@ -83,7 +84,7 @@ export class GenerationContextController {
   @RequestBudget()
   @AcceptsLargeBody()
   @HttpCode(HttpStatus.OK)
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Preview what a changed context touches',
     description:
@@ -100,7 +101,7 @@ export class GenerationContextController {
   @ApiResponse({ status: 409, description: 'CONTEXT_FILE_READING: a file of the list is still being read; CONTEXT_FILE_LIMIT: over 50 files; SEMANTIC_MODEL_DELETING' })
   @ApiResponse({ status: 413, description: LARGE_BODY_413 })
   @ApiResponse({ status: 429, description: `TOO_MANY_REQUESTS: over ${CONTEXT_IMPACT_RATE_LIMIT} per user per minute (details.retryAfterSeconds)` })
-  async impact(@Param('id', ParseUUIDPipe) id: string, @Body() { parts }: ContextImpactDto, @CurrentUser('id') userId: string) {
-    return this.impactService.impact(id, parts, userId);
+  async impact(@Param('id', ParseUUIDPipe) id: string, @Body() { parts }: ContextImpactDto, @CurrentUser() user: RequestUser) {
+    return this.impactService.impact(id, parts, user);
   }
 }

@@ -4,6 +4,7 @@ import { TOKEN_BUDGET_429 } from '../../ai-usage/token-budget.exception';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { AcceptsLargeBody, LARGE_BODY_413, LARGE_BODY_DESCRIPTION } from '../../common/body-limit/large-body';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
 import { DraftRequestDto } from '../dto/drafts.dto';
@@ -28,7 +29,7 @@ export class DraftsController {
   @RequestBudget()
   @AcceptsLargeBody()
   @HttpCode(HttpStatus.OK)
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Draft dataset texts, a relationship or a metric',
     description:
@@ -48,14 +49,15 @@ export class DraftsController {
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(ElementDraftsSchema, { description: '{ drafts: [{ fragment, reason }], dropped: [{ what, reason }], contextUsed: model|override|none, traceId }' })
   @ApiResponse({ status: 400, description: 'Invalid body, or ELEMENT_KIND_MISMATCH when elementId is an element of another kind' })
+  @ApiResponse({ status: 403, description: 'CONNECTION_ACCESS_REQUIRED (details.sourceKeys): a relationship or a metric needs access to the connections of its datasets; the texts of a dataset need none' })
   @ApiResponse({ status: 404, description: 'Model or element not found, or DATASET_NOT_FOUND' })
   @ApiResponse({ status: 409, description: 'LLM_NOT_CONFIGURED, MODEL_EMPTY, or ELEMENT_NOT_IN_MODEL (a rejected element without a fragment)' })
   @ApiResponse({ status: 413, description: LARGE_BODY_413 })
   @ApiResponse({ status: 422, description: 'CONTEXT_EXCEEDS_MODEL_WINDOW: what a call reads of the context does not fit the configured model (details.contextTokens, promptTokens, modelWindowTokens, phase, model), or the typed text and the sections of the files that name no table are too large for every call (details.generalTokens, budgetTokens, window)' })
   @ApiResponse({ status: 429, description: `Over ${DRAFTS_RATE_LIMIT} requests per minute (details.retryAfterSeconds). ${TOKEN_BUDGET_429}` })
   @ApiResponse({ status: 502, description: 'DRAFT_FAILED (the model call failed) or DRAFT_INVALID_RESPONSE (the answer could not be read)' })
-  async draft(@Param('id', ParseUUIDPipe) id: string, @Body() body: DraftRequestDto, @CurrentUser('id') userId: string) {
-    this.service.checkRateLimit(userId);
-    return this.service.draft(id, body, userId);
+  async draft(@Param('id', ParseUUIDPipe) id: string, @Body() body: DraftRequestDto, @CurrentUser() user: RequestUser) {
+    this.service.checkRateLimit(user.id);
+    return this.service.draft(id, body, user);
   }
 }

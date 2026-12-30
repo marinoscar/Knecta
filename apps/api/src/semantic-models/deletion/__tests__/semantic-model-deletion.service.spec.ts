@@ -5,9 +5,12 @@ import { semanticModelDeleting } from '../model-deletion-guard';
 import { MODEL_DELETION_STEPS, toModelDeletionView } from '../model-deletion-steps';
 import { SemanticModelDeletionService } from '../semantic-model-deletion.service';
 import { SemanticModelDeletionStore } from '../semantic-model-deletion.store';
+import { OpenAccessService } from '../../../../test/helpers/open-access';
+import { asAdmin } from '../../../../test/helpers/people';
 
 const ID = '11111111-1111-4111-8111-111111111111';
 const USER = '22222222-2222-4222-8222-222222222222';
+const READER = { person: asAdmin(USER), access: new OpenAccessService({} as never) };
 const unreachable = () => Object.assign(new Error('secret message'), { name: 'PrismaClientKnownRequestError', code: 'P1001' });
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -134,7 +137,7 @@ describe('SemanticModelDeletionService', () => {
       throw new NotFoundException();
     });
 
-    await expect(service.removeSemanticModel(ID, USER, answer)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.removeSemanticModel(ID, READER, answer)).rejects.toBeInstanceOf(NotFoundException);
     await tick();
 
     expect(prisma.semanticModelElement.count).toHaveBeenCalled();
@@ -281,7 +284,7 @@ describe('SemanticModelDeletionService', () => {
     const { service, prisma } = make({ elements: 1 });
     let release!: () => void;
     prisma.semanticModelElement.count.mockImplementation(() => new Promise<number>((resolve) => (release = () => resolve(1))));
-    await service.removeSemanticModel(ID, USER, async () => undefined);
+    await service.removeSemanticModel(ID, READER, async () => undefined);
     await tick();
 
     await service.onModuleDestroy();

@@ -1,3 +1,4 @@
+import type { AccessLevel } from '../access/access-items';
 import { isAdministrator, type PersonActor } from '../access/access-actor';
 import { itemNotFound } from '../access/access-items';
 import { AccessService } from '../access/access.service';
@@ -14,6 +15,8 @@ import {
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma, type RunStatus } from '@prisma/client';
+import { ModelConnections } from './access/model-connections';
+import { assertRunAccess, runNotFound, runWhere } from './access/run-access';
 import { withModelHistory } from '../change-history/model-history';
 import { PrismaService } from '../prisma/prisma.service';
 import { ModelQueryDto } from './dto/model-query.dto';
@@ -23,7 +26,7 @@ import { validateAndFixModel } from './agent/validation/structural-validator';
 import { summarizeStoredReport } from './agent/report/run-report';
 import { endLiveRun } from './agent/run-cancellation';
 import { SemanticRunJobs } from './runs/semantic-run-jobs.service';
-import { runProgressView } from './runs/run-steps';
+import { runProgressView, shownFailure } from './runs/run-steps';
 import { JOB_STARTER_SELECT } from '../common/jobs/job-steps';
 import { announceModelChange } from './semantic-model-events';
 import { assertModelNotDeleting, lockModelUnlessDeleting } from './deletion/model-deletion-guard';
@@ -135,6 +138,7 @@ export class SemanticModelsService {
   private readonly runContext: RunContextService;
   private readonly sections: ContextSectionsService;
   private readonly access: AccessService;
+  private readonly connections: ModelConnections;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -148,8 +152,10 @@ export class SemanticModelsService {
     @Optional() sections?: ContextSectionsService,
     @Optional() access?: AccessService,
     @Optional() private readonly contextCheck?: RunContextCheckService,
+    @Optional() connections?: ModelConnections,
   ) {
     this.access = access ?? new AccessService(prisma);
+    this.connections = connections ?? new ModelConnections(prisma, this.access);
     this.sections = sections ?? new ContextSectionsService(prisma);
     this.runContext = runContext ?? new RunContextService(prisma);
     this.deletions = deletions ?? new SemanticModelDeletionService(prisma);
@@ -213,14 +219,14 @@ export class SemanticModelsService {
   }
 
   /**
-   * List semantic models with pagination and filtering
+   * The semantic models the person reaches, with pagination and filtering
    */
-  async list(query: ModelQueryDto) {
+  async list(query: ModelQueryDto, person: PersonActor) {
     const { page, pageSize, search, status, connectionId, sortBy, sortOrder } = query;
     const skip = (page - 1) * pageSize;
 
     // Build where clause
-    const where: any = {};
+    const where: Prisma.SemanticModelWhereInput = { AND: [this.access.where(person, 'semantic_model'), ...(connectionId ? [modelsOnConnection(connectionId)] : [])] };
 
     if (search) {
       where.OR = [
@@ -231,10 +237,6 @@ export class SemanticModelsService {
 
     if (status) {
       where.status = status;
-    }
-
-    if (connectionId) {
-      where.AND = [modelsOnConnection(connectionId)];
     }
 
     // Execute query
@@ -294,10 +296,17 @@ export class SemanticModelsService {
     return { ...this.mapModel(model), lastRun, failedTables };
   }
 
+  /** `getById` as a person reads it: whether they may use its connections, and with `edit` which not. */
+  async getForPerson(id: string, person: PersonActor) {
+    const model = await this.access.withAccess(person, 'semantic_model', await this.getById(id));
+    return { ...model, access: { ...model.access, ...(await this.connections.describeModel(person, id, model.sources)) } };
+  }
+
   /**
    * Update a semantic model
    */
-  async update(id: string, dto: UpdateModelDto, userId: string, expectedVersion?: number) {
+  async update(id: string, dto: UpdateModelDto, person: PersonActor, expectedVersion?: number) {
+    const { id: userId } = person;
     // Verify model exists
     const existing = await this.prisma.semanticModel.findUnique({
       where: { id },
@@ -358,6 +367,10 @@ export class SemanticModelsService {
         });
       }
 
+      // Before the listing below. The write is judged again, by what is stored then
+      const sources = toModelSources(existing.sources);
+      await this.connections.assertMayChange(person, sources, { document: existing.model, rejected: [] }, { document: checked.document, rejected: [] });
+
       // S5: a new or changed dataset from a query, by the checks of an import; nothing runs
       await this.assertQueryDatasetsWritable({ id, model: existing.model, sources: (existing.sources ?? []) as ModelSourceRow[] }, checked.document);
 
@@ -383,7 +396,7 @@ export class SemanticModelsService {
             await lockModelUnlessDeleting(tx, id);
             return tx.semanticModel.update({ where: { id }, data, include });
           }))
-        : await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, id, { action: 'model_edited', actorUserId: userId }, async () => {
+        : await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, id, { action: 'model_edited', actorUserId: userId, guard: this.connections.guard(person) }, async () => {
             if (expectedVersion !== undefined) {
               const bumped = await tx.semanticModel.updateMany({
                 where: { id, modelVersion: existing.modelVersion },
@@ -423,10 +436,10 @@ export class SemanticModelsService {
 
     // Include validation feedback if model was updated
     if (validationResult) {
-      const outOfDate = await this.outOfDateAfterSave(id, model.model);
+      const outOfDate = await this.outOfDateAfterSave(id, model.model, person);
       return {
         ...result,
-        ...(outOfDate && { ontologiesOutOfDate: outOfDate }),
+        ...(outOfDate && { ontologiesOutOfDate: outOfDate.ontologies, ontologiesOutOfDateHidden: outOfDate.hidden }),
         validation: {
           fixedIssues: validationResult.fixedIssues,
           warnings: validationResult.warnings,
@@ -443,9 +456,9 @@ export class SemanticModelsService {
    * committed by now: a failed read gives null, never an error that would say
    * the save failed, nor an empty list that would say no ontology needs a rebuild.
    */
-  private async outOfDateAfterSave(id: string, document: unknown): Promise<OutOfDateOntology[] | null> {
+  private async outOfDateAfterSave(id: string, document: unknown, person: PersonActor): Promise<{ ontologies: OutOfDateOntology[]; hidden: number } | null> {
     try {
-      return await ontologiesOutOfDate(this.prisma, id, document);
+      return await ontologiesOutOfDate(this.prisma, id, document, { person, access: this.access });
     } catch (error) {
       this.logger.warn(`Semantic model ${id} saved, but its out-of-date ontologies could not be read (${error instanceof Error ? error.name : 'unknown'})`);
       return null;
@@ -478,8 +491,8 @@ export class SemanticModelsService {
    * Takes a semantic model out of use and deletes it in the background. Answers
    * with the model in `deleting` and its `deletion`; it is gone (404) when that ends.
    */
-  async delete(id: string, userId: string) {
-    return this.deletions.removeSemanticModel(id, userId, () => this.getById(id));
+  async delete(id: string, person: PersonActor) {
+    return this.deletions.removeSemanticModel(id, { person, access: this.access }, () => this.getById(id));
   }
 
   /** Goes on with a deletion that stopped, at its first step that is not done. */
@@ -823,8 +836,14 @@ export class SemanticModelsService {
     return !!dataImport;
   }
 
+  /** 404 unless the person has the level on the model of the run, or started a run without one. */
+  async assertRunAccess(runId: string, person: PersonActor, level: AccessLevel): Promise<void> {
+    await assertRunAccess(this.access, person, runId, await this.prisma.semanticModelRun.findUnique({ where: { id: runId }, select: { id: true, semanticModelId: true, createdByUserId: true } }), level);
+  }
+
   /**
-   * Get a semantic model run by ID
+   * Get a semantic model run by ID, for work of Knecta: whoever answers a
+   * person calls `assertRunAccess` first
    */
   async getRun(runId: string) {
     const run = await this.prisma.semanticModelRun.findUnique({
@@ -832,9 +851,7 @@ export class SemanticModelsService {
       include: RUN_INCLUDE,
     });
 
-    if (!run) {
-      throw new NotFoundException(`Semantic model run with ID ${runId} not found`);
-    }
+    if (!run) throw runNotFound(runId);
 
     return this.mapRun(run);
   }
@@ -844,9 +861,8 @@ export class SemanticModelsService {
    * run gets its files back as files. The parts can be megabytes: only the
    * read of one run answers them. Never log them.
    */
-  async getRunWithContext(runId: string) {
-    const run = await this.prisma.semanticModelRun.findUnique({ where: { id: runId }, include: RUN_INCLUDE });
-    if (!run) throw new NotFoundException(`Semantic model run with ID ${runId} not found`);
+  async getRunWithContext(runId: string, person: PersonActor) {
+    const run = await assertRunAccess(this.access, person, runId, await this.prisma.semanticModelRun.findUnique({ where: { id: runId }, include: RUN_INCLUDE }), 'use');
     const contextParts = await this.runContext.storedPartsOf(run);
     const [sources] = await describeRunSources(this.prisma, [run]);
     return {
@@ -861,14 +877,8 @@ export class SemanticModelsService {
    * The LLM traces of one generation run in call order (SMQ.3, #311).
    * Traces hold prompts with warehouse samples: never log them.
    */
-  async getRunTraces(runId: string) {
-    const run = await this.prisma.semanticModelRun.findUnique({
-      where: { id: runId },
-      select: { id: true },
-    });
-    if (!run) {
-      throw new NotFoundException(`Semantic model run with ID ${runId} not found`);
-    }
+  async getRunTraces(runId: string, person: PersonActor) {
+    await this.assertRunAccess(runId, person, 'edit');
     return this.prisma.llmTrace.findMany({
       where: { semanticModelRunId: runId },
       orderBy: { callIndex: 'asc' },
@@ -880,14 +890,9 @@ export class SemanticModelsService {
    * that has, which stays as it is. The process that runs it stops at once when
    * it is this one, and otherwise with its next write or sign of life.
    */
-  async cancelRun(runId: string, userId: string) {
-    const run = await this.prisma.semanticModelRun.findUnique({
-      where: { id: runId },
-    });
-
-    if (!run) {
-      throw new NotFoundException(`Semantic model run with ID ${runId} not found`);
-    }
+  async cancelRun(runId: string, person: PersonActor) {
+    const { id: userId } = person;
+    const run = await assertRunAccess(this.access, person, runId, await this.prisma.semanticModelRun.findUnique({ where: { id: runId } }), 'edit');
 
     const cancelled = await endLiveRun(this.prisma, runId, { status: 'cancelled', completedAt: new Date() });
     if (!cancelled) {
@@ -910,15 +915,15 @@ export class SemanticModelsService {
   }
 
   /**
-   * List all runs (paginated)
+   * List the runs of the models the person reaches, and their own without a model (paginated)
    */
   async listAllRuns(
     opts: { page?: number; pageSize?: number; status?: RunStatus },
+    person: PersonActor,
   ) {
     const { page = 1, pageSize = 20, status } = opts;
     const skip = (page - 1) * pageSize;
-    const where: any = {};
-    if (status) where.status = status;
+    const where: Prisma.SemanticModelRunWhereInput = { AND: [runWhere(this.access, person)], ...(status ? { status } : {}) };
 
     const [runs, total] = await Promise.all([
       this.prisma.semanticModelRun.findMany({
@@ -950,13 +955,9 @@ export class SemanticModelsService {
   /**
    * Delete a semantic model run (only failed or cancelled)
    */
-  async deleteRun(runId: string, userId: string) {
-    const run = await this.prisma.semanticModelRun.findUnique({
-      where: { id: runId },
-    });
-    if (!run) {
-      throw new NotFoundException('Run not found');
-    }
+  async deleteRun(runId: string, person: PersonActor) {
+    const { id: userId } = person;
+    const run = await assertRunAccess(this.access, person, runId, await this.prisma.semanticModelRun.findUnique({ where: { id: runId } }), 'edit');
     if (!['failed', 'cancelled'].includes(run.status)) {
       throw new BadRequestException('Only failed or cancelled runs can be deleted');
     }
@@ -1017,6 +1018,9 @@ export class SemanticModelsService {
    * Map Prisma semantic model run to API response
    */
   private mapRun(run: any) {
+    // #821: also of the runs from before it
+    const progress = runProgressView(run);
+    const { errorMessage, report } = shownFailure(run, progress.errorCode);
     return {
       id: run.id,
       semanticModelId: run.semanticModelId,
@@ -1030,9 +1034,8 @@ export class SemanticModelsService {
       instructions: run.instructions,
       status: run.status,
       plan: run.plan,
-      // #821: also of the runs from before it
-      progress: runProgressView(run),
-      errorMessage: run.errorMessage,
+      progress,
+      errorMessage,
       promptTokens: run.promptTokens ?? null,
       completionTokens: run.completionTokens ?? null,
       totalTokens: run.totalTokens ?? null,
@@ -1040,7 +1043,7 @@ export class SemanticModelsService {
       cachedTokens: run.cachedTokens ?? null,
       llmProvider: run.llmProvider ?? null,
       llmModel: run.llmModel ?? null,
-      report: run.report ?? null,
+      report,
       startedAt: run.startedAt,
       completedAt: run.completedAt,
       createdByUserId: run.createdByUserId,

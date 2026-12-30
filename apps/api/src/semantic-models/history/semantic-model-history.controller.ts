@@ -42,7 +42,7 @@ export class SemanticModelHistoryController {
   ) {}
 
   @Get('history')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: { type: 'semantic_model', level: 'use', param: 'id' } })
   @RequestBudget()
   @ApiOperation({
     summary: 'List the versions of a semantic model',
@@ -59,7 +59,7 @@ export class SemanticModelHistoryController {
   }
 
   @Get('history/authors')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: { type: 'semantic_model', level: 'use', param: 'id' } })
   @RequestBudget()
   @ApiOperation({ summary: 'List who changed a semantic model', description: 'Everyone who made at least one version, by name.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
@@ -70,7 +70,7 @@ export class SemanticModelHistoryController {
   }
 
   @Get('history/compare')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: { type: 'semantic_model', level: 'use', param: 'id' } })
   @RequestBudget()
   @ApiOperation({
     summary: 'Compare two versions of a semantic model',
@@ -86,7 +86,7 @@ export class SemanticModelHistoryController {
   }
 
   @Get('history/elements/:lineageId')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: { type: 'semantic_model', level: 'use', param: 'id' } })
   @RequestBudget()
   @ApiOperation({
     summary: 'Get the changes of one element',
@@ -108,7 +108,7 @@ export class SemanticModelHistoryController {
   }
 
   @Get('history/:version')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: { type: 'semantic_model', level: 'use', param: 'id' } })
   @RequestBudget()
   @ApiOperation({
     summary: 'Get one version of a semantic model',
@@ -130,7 +130,7 @@ export class SemanticModelHistoryController {
   }
 
   @Put('history/:version/pin')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @RequestBudget()
   @ApiOperation({
     summary: 'Set the name of a version of a semantic model',
@@ -155,7 +155,7 @@ export class SemanticModelHistoryController {
   }
 
   @Delete('history/:version/pin')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @RequestBudget()
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
@@ -177,7 +177,7 @@ export class SemanticModelHistoryController {
   }
 
   @Get('elements/:elementId/history')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: { type: 'semantic_model', level: 'use', param: 'id' } })
   @RequestBudget()
   @ApiOperation({ summary: 'Get the changes of an element by its id', description: 'The same as by `lineageId`, for the id an element has in the elements routes.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })

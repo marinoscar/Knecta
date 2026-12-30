@@ -129,10 +129,10 @@ async function setup(options: Options = {}) {
     authoring.createFromQuery(id, datasetFromQuerySchema.parse(body), expected, asAdmin(USER));
   const create = (fragment: unknown) => authoring.create(id, createElementSchema.parse({ kind: 'dataset', fragment }), version(), asAdmin(USER));
   const put = (key: string, fragment: unknown, dryRun = false) =>
-    authoring.replace(id, row('dataset', key).id, replaceElementSchema.parse({ fragment, dryRun }), version(), USER);
+    authoring.replace(id, row('dataset', key).id, replaceElementSchema.parse({ fragment, dryRun }), version(), asAdmin(USER));
   const check = (body: unknown) => checks.check(id, checkElementSchema.parse(body), undefined, asAdmin(USER));
   const remap = (key: string, toColumn: string, dryRun = false) =>
-    remaps.remap(id, row('field', key).id, remapFieldSchema.parse({ toColumn, dryRun }), version(), { id: USER, canReadOntologies: true });
+    remaps.remap(id, row('field', key).id, remapFieldSchema.parse({ toColumn, dryRun }), version(), { ...asAdmin(USER), canReadOntologies: true });
   const snapshot = () => JSON.stringify([prisma.models, prisma.elements]);
   return { switches, columns, queryChecks, proofs, metricChecks, authoring, prisma, warehouse, session, discovery, events, id, version, def, row, dataset, driverCalls, fromQuery, create, put, check, remap, snapshot };
 }
@@ -529,7 +529,7 @@ describe('datasets from a query, adversarially (#670)', () => {
   describe('a replace that describes a new query counts as a query test (review of #670)', () => {
     const OTHER_USER = '00000000-0000-4000-8000-000000000002';
     const putAs = (t: Setup, fragment: unknown, dryRun = true) =>
-      t.authoring.replace(t.id, t.row('dataset', CO).id, replaceElementSchema.parse({ fragment, dryRun }), t.version(), OTHER_USER);
+      t.authoring.replace(t.id, t.row('dataset', CO).id, replaceElementSchema.parse({ fragment, dryRun }), t.version(), asAdmin(OTHER_USER));
 
     it('the 21st in a minute is 429 RATE_LIMITED before anything runs; a replace that keeps the query is not counted', async () => {
       const t = await withQueryDataset();
@@ -667,7 +667,7 @@ describe('datasets from a query, adversarially (#670)', () => {
       for (const fn of Object.values(t.discovery)) fn.mockClear();
       proving(t);
       const row = t.row('relationship', 'co_to_customers');
-      const r = await t.proofs.recheck(t.id, row.id, t.version(), USER);
+      const r = await t.proofs.recheck(t.id, row.id, t.version(), asAdmin(USER));
       expect(r.element).toMatchObject({ checkStatus: 'passed' });
       expect(t.row('relationship', 'co_to_customers')).toMatchObject({ checkStatus: 'passed', reviewStatus: 'needs_review' });
       expect(t.row('relationship', 'co_to_customers').evidence.warehouseQueries).toBeGreaterThan(0);
@@ -680,7 +680,7 @@ describe('datasets from a query, adversarially (#670)', () => {
       await t.authoring.create(t.id, createElementSchema.parse({ kind: 'relationship', fragment: toCustomers() }), t.version(), asAdmin(USER));
       storeSource(t, WRITE_SQL);
       for (const fn of Object.values(t.discovery)) fn.mockClear();
-      const r = await t.proofs.recheck(t.id, t.row('relationship', 'co_to_customers').id, t.version(), USER);
+      const r = await t.proofs.recheck(t.id, t.row('relationship', 'co_to_customers').id, t.version(), asAdmin(USER));
       expect(r.element).toMatchObject({ checkStatus: 'inconclusive', reasonCode: 'QUERY_NOT_READ_ONLY' });
       expect(t.row('relationship', 'co_to_customers').evidence.warehouseQueries).toBe(0);
       noWarehouse(t);
@@ -710,7 +710,7 @@ describe('datasets from a query, adversarially (#670)', () => {
       await t.authoring.create(t.id, createElementSchema.parse({ kind: 'metric', fragment: metric('co_average', 'SUM(customer_orders.amount) / COUNT(DISTINCT customer_orders.customer_id)') }), t.version(), asAdmin(USER));
       for (const fn of Object.values(t.discovery)) fn.mockClear();
       const row = t.row('metric', 'co_average');
-      const r = await t.metricChecks.recheck(t.id, row.id, t.version(), USER);
+      const r = await t.metricChecks.recheck(t.id, row.id, t.version(), asAdmin(USER));
       expect(r.element).toMatchObject({ checkStatus: 'passed' });
       expect(dryRunSql(t).every((sql) => sql.includes(`(\n${SQL}\n) AS customer_orders`))).toBe(true);
       expect(dryRunSql(t).length).toBeGreaterThan(0);
@@ -730,7 +730,7 @@ describe('datasets from a query, adversarially (#670)', () => {
   describe('the columns of a query dataset are read once per model version (#673)', () => {
     /** Zero-row runs since the dataset was created. */
     const describes = (t: Setup) => t.warehouse.statements.length;
-    const columnsOf = (t: Setup) => t.columns.ofElement(t.id, t.row('dataset', CO).id, () => t.queryChecks.checkRateLimit(USER));
+    const columnsOf = (t: Setup) => t.columns.ofElement(t.id, t.row('dataset', CO).id, asAdmin(USER), () => t.queryChecks.checkRateLimit(USER));
 
     it('"Add from columns" on a query dataset: the columns and types of the zero-row run, then the remembered answer', async () => {
       const t = await withQueryDataset();
@@ -811,24 +811,24 @@ describe('datasets from a query, adversarially (#670)', () => {
     it('only a read that runs the query counts toward the limit of the query test', async () => {
       const t = await withQueryDataset();
       const counted = jest.fn();
-      await t.columns.ofElement(t.id, t.row('dataset', CO).id, counted);
-      await t.columns.ofElement(t.id, t.row('dataset', CO).id, counted);
-      await t.columns.ofElement(t.id, t.row('dataset', CO).id, counted);
+      await t.columns.ofElement(t.id, t.row('dataset', CO).id, asAdmin(USER), counted);
+      await t.columns.ofElement(t.id, t.row('dataset', CO).id, asAdmin(USER), counted);
+      await t.columns.ofElement(t.id, t.row('dataset', CO).id, asAdmin(USER), counted);
       expect(counted).toHaveBeenCalledTimes(1);
     });
 
     it('a table dataset answers the live columns of its table, and an element that is no dataset is refused', async () => {
       const t = await withQueryDataset();
       t.discovery.listColumns.mockResolvedValue({ data: [{ name: 'customer_id', dataType: 'text', nativeType: 'text', isNullable: false, isPrimaryKey: true }] } as never);
-      const r = await t.columns.ofElement(t.id, t.row('dataset', 'customers').id);
+      const r = await t.columns.ofElement(t.id, t.row('dataset', 'customers').id, asAdmin(USER));
       expect(r).toMatchObject({ dataset: 'customers', sourceKind: 'table', cached: false, columns: [{ name: 'customer_id', dataType: 'text' }] });
       expect(t.discovery.openReadOnlySession).not.toHaveBeenCalled();
-      expect(await refusal(t.columns.ofElement(t.id, t.row('field', `${CO}.name`).id))).toMatchObject({ status: 400, code: 'NOT_A_DATASET' });
+      expect(await refusal(t.columns.ofElement(t.id, t.row('field', `${CO}.name`).id, asAdmin(USER)))).toMatchObject({ status: 400, code: 'NOT_A_DATASET' });
     });
   });
 
   describe('the switch holds on remembered columns: authoring is refused, the other readers go on (#673)', () => {
-    const columnsOf = (t: Setup) => t.columns.ofElement(t.id, t.row('dataset', CO).id, () => t.queryChecks.checkRateLimit(USER));
+    const columnsOf = (t: Setup) => t.columns.ofElement(t.id, t.row('dataset', CO).id, asAdmin(USER), () => t.queryChecks.checkRateLimit(USER));
     const DISABLED = { status: 403, code: 'QUERY_DATASETS_DISABLED' };
 
     /** A query dataset whose columns are remembered, a relationship and a metric over it; then the switch is turned off. */
@@ -875,14 +875,14 @@ describe('datasets from a query, adversarially (#670)', () => {
         { name: 'nickname', dataType: 'text', nativeType: 'text', isNullable: true, isPrimaryKey: false },
       ];
       t.discovery.listColumns.mockResolvedValue({ data: live } as never);
-      expect(await t.columns.ofElement(t.id, t.row('dataset', 'customers').id)).toMatchObject({ sourceKind: 'table', columns: [{ name: 'customer_id' }, { name: 'nickname' }] });
+      expect(await t.columns.ofElement(t.id, t.row('dataset', 'customers').id, asAdmin(USER))).toMatchObject({ sourceKind: 'table', columns: [{ name: 'customer_id' }, { name: 'nickname' }] });
       const field = await t.check({ kind: 'field', dataset: 'customers', fragment: typed('nickname', 'text') });
       expect(field.check?.status).toBe('passed');
     });
 
     it('the proof of a relationship over the stored query still runs with the switch off', async () => {
       const t = await switchedOffWithMemory();
-      const r = await t.proofs.recheck(t.id, t.row('relationship', 'co_to_customers').id, t.version(), USER);
+      const r = await t.proofs.recheck(t.id, t.row('relationship', 'co_to_customers').id, t.version(), asAdmin(USER));
       expect(r.element.checkStatus).not.toBe('inconclusive');
       expect(t.discovery.runRelationshipProof).toHaveBeenCalled();
       const sent = t.discovery.runRelationshipProof.mock.calls.flatMap((c: any[]) => c.flatMap((a) => (a && typeof a === 'object' ? [a.relation, a.from?.relation, a.to?.relation] : []))).filter(Boolean);

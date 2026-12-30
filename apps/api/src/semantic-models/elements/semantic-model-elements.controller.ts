@@ -2,6 +2,7 @@ import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Param, Patch, Pos
 import { ApiHeader, ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
 import {
@@ -35,7 +36,7 @@ export class SemanticModelElementsController {
   constructor(private readonly service: SemanticModelElementsService) {}
 
   @Get()
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: { type: 'semantic_model', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'List the elements of a semantic model with their review state',
     description: 'Paged (50, at most 100). Each row has the element summary a list needs (name, expression or columns, first line of the description), review and check status, origin and evidence (counts and ratios only). Requires `semantic_models:read`.',
@@ -55,7 +56,7 @@ export class SemanticModelElementsController {
   }
 
   @Get('summary')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: { type: 'semantic_model', level: 'use', param: 'id' } })
   @ApiOperation({ summary: 'Count the elements per kind, review status and check status', description: 'Requires `semantic_models:read`.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(ElementsSummarySchema, { description: 'Counts' })
@@ -67,7 +68,7 @@ export class SemanticModelElementsController {
   @Post('bulk')
   @RequestBudget()
   @HttpCode(HttpStatus.OK)
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Accept, reject, delete or add synonyms to elements in bulk',
     description:
@@ -86,14 +87,14 @@ export class SemanticModelElementsController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: BulkElementsDto,
     @Headers('if-match') ifMatch: string | undefined,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.service.bulk(id, body as any, parseModelVersion(ifMatch), userId);
+    return this.service.bulk(id, body as any, parseModelVersion(ifMatch), user);
   }
 
   @Patch(':elementId')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Accept or reject one element',
     description:
@@ -118,7 +119,7 @@ export class SemanticModelElementsController {
     return this.service.review(id, elementId, body.reviewStatus, parseModelVersion(ifMatch), userId);
   }
   @Get(':elementId')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: { type: 'semantic_model', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Get one element with its Ossie fragment',
     description:
@@ -137,7 +138,7 @@ export class SemanticModelElementsController {
   @Post(':elementId/proposal')
   @RequestBudget()
   @HttpCode(HttpStatus.OK)
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Apply or dismiss the regenerated version of an element',
     description:
@@ -150,6 +151,7 @@ export class SemanticModelElementsController {
   @ApiParam({ name: 'elementId', type: String, format: 'uuid' })
   @ApiHeader(IF_MATCH)
   @ApiData(ProposalResultSchema, { description: '{ action, modelVersion, element }' })
+  @ApiResponse({ status: 403, description: 'CONNECTION_ACCESS_REQUIRED (details.sourceKeys): it changes more than texts of a dataset whose connection you may not use' })
   @ApiResponse({ status: 404, description: 'Model or element not found' })
   @ApiResponse({ status: 409, description: 'Stale model version, NO_PROPOSAL or ELEMENT_CONFLICT' })
   @ApiResponse({ status: 422, description: 'The document would not be valid' })
@@ -160,8 +162,8 @@ export class SemanticModelElementsController {
     @Param('elementId', ParseUUIDPipe) elementId: string,
     @Body() body: ResolveProposalDto,
     @Headers('if-match') ifMatch: string | undefined,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.service.resolveProposal(id, elementId, body.action, parseModelVersion(ifMatch), userId);
+    return this.service.resolveProposal(id, elementId, body.action, parseModelVersion(ifMatch), user);
   }
 }

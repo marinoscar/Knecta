@@ -4,6 +4,7 @@ import * as yaml from 'js-yaml';
 import { SemanticModelsService } from './semantic-models.service';
 import { readKnectaExtension } from './agent/osi/knecta-extensions';
 import { setDatasetQuery } from './sources/dataset-source';
+import { asAdmin } from '../../test/helpers/people';
 
 const expr = (e: string) => ({ dialects: [{ dialect: 'ANSI_SQL', expression: e }] });
 
@@ -79,7 +80,7 @@ function setup(stored: Record<string, unknown> = {}) {
 describe('SemanticModelsService: Ossie conformance on writes (SMQ.4)', () => {
   it('PATCH stores the normalized document and its schema result', async () => {
     const { service, prisma, row } = setup();
-    const result: any = await service.update('m-1', { model: legacyModel() }, 'u-1');
+    const result: any = await service.update('m-1', { model: legacyModel() }, asAdmin('u-1'));
 
     const data = prisma.semanticModel.update.mock.calls[0][0].data;
     expect(data.model.version).toBe('0.1.1');
@@ -102,7 +103,7 @@ describe('SemanticModelsService: Ossie conformance on writes (SMQ.4)', () => {
     bad.semantic_model[0].datasets[0].fields[0].colour = 'red';
     bad.semantic_model[0].datasets[0].fields[0].expression.dialects[0].dialect = 'POSTGRES';
 
-    const err = await service.update('m-1', { model: bad }, 'u-1').catch((e) => e);
+    const err = await service.update('m-1', { model: bad }, asAdmin('u-1')).catch((e) => e);
     expect(err).toBeInstanceOf(UnprocessableEntityException);
     const body = err.getResponse();
     expect(body.code).toBe('OSSIE_SCHEMA_INVALID');
@@ -118,7 +119,7 @@ describe('SemanticModelsService: Ossie conformance on writes (SMQ.4)', () => {
 
   it('PATCH of name only does not touch the spec columns', async () => {
     const { service, prisma } = setup();
-    await service.update('m-1', { name: 'New' }, 'u-1');
+    await service.update('m-1', { name: 'New' }, asAdmin('u-1'));
     const data = prisma.semanticModel.update.mock.calls[0][0].data;
     expect(data).toEqual({ name: 'New' });
     expect(prisma.changeVersion.create).not.toHaveBeenCalled();

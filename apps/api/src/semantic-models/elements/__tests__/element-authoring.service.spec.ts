@@ -43,7 +43,7 @@ async function setup() {
   const row = (kind: string, key: string) => prisma.elements.find((e: any) => e.kind === kind && e.key === key);
   const create = (body: unknown, expected: number | undefined = version()) => service.create(id, createElementSchema.parse(body), expected, asAdmin(USER));
   const put = (kind: string, key: string, fragment: unknown, dryRun = false, expected: number | undefined = version()) =>
-    service.replace(id, row(kind, key).id, replaceElementSchema.parse({ fragment, dryRun }), expected, USER);
+    service.replace(id, row(kind, key).id, replaceElementSchema.parse({ fragment, dryRun }), expected, asAdmin(USER));
   const snapshot = () => JSON.stringify([prisma.models, prisma.elements, prisma.audits]);
   const stored = (kind: 'datasets' | 'relationships' | 'metrics', name: string) =>
     JSON.parse(JSON.stringify(def()[kind].find((x: any) => x.name === name)));
@@ -272,9 +272,9 @@ describe('ElementAuthoringService.replace (#620)', () => {
     expect(invalid).toMatchObject({ status: 422, code: 'MODEL_INVALID' });
     expect(invalid.details.problems.map((p: any) => p.pointer)).toContain('/expression');
     expect(await refusal(t.put('metric', 'customer_count', revenue))).toMatchObject({ status: 409, code: 'ELEMENT_NOT_IN_MODEL' });
-    expect(await refusal(t.service.replace(t.id, '00000000-0000-4000-8000-000000000009', { fragment: {} }, t.version(), USER))).toMatchObject({ status: 404, code: 'ELEMENT_NOT_FOUND' });
+    expect(await refusal(t.service.replace(t.id, '00000000-0000-4000-8000-000000000009', { fragment: {} }, t.version(), asAdmin(USER)))).toMatchObject({ status: 404, code: 'ELEMENT_NOT_FOUND' });
     expect(await refusal(t.put('metric', 'total_revenue', revenue, false, 99))).toMatchObject({ status: 409, code: 'MODEL_VERSION_STALE' });
-    expect(await refusal(t.service.replace(t.id, t.row('metric', 'total_revenue').id, { fragment: revenue }, undefined, USER))).toMatchObject({ status: 428 });
+    expect(await refusal(t.service.replace(t.id, t.row('metric', 'total_revenue').id, { fragment: revenue }, undefined, asAdmin(USER)))).toMatchObject({ status: 428 });
     expect(t.snapshot()).toBe(before);
   });
 });
@@ -292,15 +292,15 @@ describe('a relationship whose proof failed cannot be accepted (#620)', () => {
     const before = t.snapshot();
     const expected = { status: 409, code: 'RELATIONSHIP_NOT_PROVEN', details: { keys: ['orders_to_customers'] } };
     expect(await refusal(t.elements.review(t.id, t.rel.id, 'accepted', t.version(), USER))).toMatchObject(expected);
-    expect(await refusal(t.elements.bulk(t.id, { action: 'accept', ids: [t.rel.id] }, t.version(), USER))).toMatchObject(expected);
-    expect(await refusal(t.elements.bulk(t.id, { action: 'accept', ids: [t.rel.id], dryRun: true }, t.version(), USER))).toMatchObject(expected);
+    expect(await refusal(t.elements.bulk(t.id, { action: 'accept', ids: [t.rel.id] }, t.version(), asAdmin(USER)))).toMatchObject(expected);
+    expect(await refusal(t.elements.bulk(t.id, { action: 'accept', ids: [t.rel.id], dryRun: true }, t.version(), asAdmin(USER)))).toMatchObject(expected);
     expect(t.snapshot()).toBe(before);
   });
 
   it('is left out of a bulk accept by filter, also with includeFailedChecks', async () => {
     const t = await failedRelationship();
     for (const includeFailedChecks of [false, true]) {
-      const r: any = await t.elements.bulk(t.id, { action: 'accept', filter: { kind: ['relationship'] }, includeFailedChecks, dryRun: true }, t.version(), USER);
+      const r: any = await t.elements.bulk(t.id, { action: 'accept', filter: { kind: ['relationship'] }, includeFailedChecks, dryRun: true }, t.version(), asAdmin(USER));
       expect(r.excluded.failedChecks).toBe(1);
       expect(r.counts.relationship ?? 0).toBe(0);
     }
@@ -329,7 +329,7 @@ describe('applying a regenerated version of a relationship (#620)', () => {
       evidence: { orphanRows: 3 },
       proposal: { kind: 'relationship', key: rel.key, index: 0, fragment, source: 'regeneration', runId: 'run-1' },
     });
-    const resolve = (action: 'apply' | 'dismiss') => t.elements.resolveProposal(t.id, rel.id, action, t.version(), USER);
+    const resolve = (action: 'apply' | 'dismiss') => t.elements.resolveProposal(t.id, rel.id, action, t.version(), asAdmin(USER));
     return { ...t, resolve, rel: () => t.row('relationship', 'orders_to_customers') };
   }
 
