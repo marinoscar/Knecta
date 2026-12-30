@@ -32,6 +32,8 @@ export function DeleteOntologyBody({ ontology }: { ontology: Pick<Ontology, 'id'
   const lines = preview ? deletionLines(preview) : UNCOUNTED_LINES;
   const model = preview?.semanticModel?.name ?? ontology.semanticModel?.name;
   const businessOnly = isBusinessOnly(ontology);
+  /** A model this person has no access to: they cannot build another ontology from it. */
+  const modelHidden = [preview?.semanticModel, ontology.semanticModel].some((m) => !!m && 'hidden' in m);
   /** Without one number there is no column for them. */
   const numbered = lines.some((l) => l.count !== null);
 
@@ -77,7 +79,9 @@ export function DeleteOntologyBody({ ontology }: { ontology: Pick<Ontology, 'id'
       <Typography variant="body2">
         {businessOnly
           ? 'Your semantic models, connections and data: this ontology used none of them. You cannot get this ontology back.'
-          : `The semantic model${model ? ` “${model}”` : ''}, its connections and the data in your warehouse. You can create a new ontology from the model, but not get this one back.`}
+          : modelHidden
+            ? 'The semantic model it was built from, its connections and the data in your warehouse. You cannot get this ontology back.'
+            : `The semantic model${model ? ` “${model}”` : ''}, its connections and the data in your warehouse. You can create a new ontology from the model, but not get this one back.`}
       </Typography>
     </Box>
   );

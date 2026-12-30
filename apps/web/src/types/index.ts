@@ -1327,8 +1327,8 @@ export interface DataChat {
     /** False when the ontology is switched off for the Data Agent: the chat is read-only. */
     dataAgentEnabled?: boolean;
   };
-  /** On one chat only (#1381): whether the owner can still ask its ontology; `off` is switched off for the Data Agent. */
-  ontologyAccess?: 'ok' | 'none' | 'off';
+  /** Whether the owner can still ask its ontology. Absent on an older API: as `ok`. */
+  ontologyAccess?: OntologyAccess;
   ownerId: string;
   createdAt: string;
   updatedAt: string;
@@ -1516,6 +1516,9 @@ export interface FollowUp {
 export type AgentMode = 'standard' | 'deep_research';
 
 /** `GET /api/data-agent/features`: switches the chat needs (any user with `data_agent:read`). */
+/** Whether a person can ask in their chat: `none`, no access to its ontology; `off`, the ontology is switched off for the Data Agent. */
+export type OntologyAccess = 'ok' | 'none' | 'off';
+
 export interface DataAgentFeatures {
   webSearch: { enabled: boolean };
   suggestions: { enabled: boolean };
@@ -2613,6 +2616,7 @@ export interface HomeRecentChat {
   name: string;
   ontologyId: string;
   ontologyName: string;
+  ontologyAccess?: OntologyAccess;
   updatedAt: string;
   lastAnswer: LastAnswer | null;
 }
@@ -2638,6 +2642,8 @@ export interface HomeCounts {
   connections: number | null;
   semanticModels: number | null;
   ontologies: number | null;
+  /** The person's own. */
+  dataImports?: number | null;
 }
 
 export interface HomeSetup {
@@ -2659,6 +2665,7 @@ export interface HomeSummary {
   recentChats: HomeRecentChat[] | null;
   attention: HomeAttentionItem[] | null;
   counts: HomeCounts | null;
+  canCreateConnections?: boolean;
   setup: HomeSetup | null;
   sectionErrors: HomeSectionName[];
 }

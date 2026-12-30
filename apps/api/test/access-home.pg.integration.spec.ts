@@ -90,7 +90,7 @@ describeAccessPg('Home: only what the person has access to (#1381)', () => {
       defaultOntologyId: null,
       recentChats: [],
       setup: null,
-      counts: { connections: 0, semanticModels: 0, ontologies: 0 },
+      counts: { connections: 0, semanticModels: 0, ontologies: 0, dataImports: 0 },
     });
     expect(named(home.attention)).toEqual([]);
     expect(JSON.stringify(home)).not.toContain('Secret');
@@ -101,7 +101,7 @@ describeAccessPg('Home: only what the person has access to (#1381)', () => {
     const home = await summary(cora);
     expect(home).toMatchObject({
       state: 'new',
-      counts: { connections: 0, semanticModels: 0, ontologies: 0 },
+      counts: { connections: 0, semanticModels: 0, ontologies: 0, dataImports: 0 },
       setup: { step: 'connect', connection: null, run: null },
     });
     expect(JSON.stringify(home)).not.toContain('Secret');
@@ -117,20 +117,43 @@ describeAccessPg('Home: only what the person has access to (#1381)', () => {
     expect(home.state).toBe('ready');
     expect(home.ontologies.map((o: any) => o.id)).toEqual([shared.ontologyId]);
     expect(home.defaultOntologyId).toBe(shared.ontologyId);
-    expect(home.counts).toEqual({ connections: 1, semanticModels: 2, ontologies: 2 });
+    expect(home.counts).toEqual({ connections: 1, semanticModels: 2, ontologies: 2, dataImports: 0 });
     expect(named(home.attention)).toEqual([
       'draft_concepts Shared ready',
       'ontology_failed Shared failed',
       'semantic_model_run_failed Shared model',
     ]);
+    expect(home.recentChats).toMatchObject([{ name: 'old', ontologyAccess: 'none' }]);
     expect(home.setup).toBeNull();
     expect(JSON.stringify([home.ontologies, home.attention])).not.toContain('Secret');
 
     // Removed between two calls
     await app.prisma.accessGrant.deleteMany({ where: { userId: pablo.id } });
     const after = await summary(pablo);
-    expect(after).toMatchObject({ state: 'new', ontologies: [], defaultOntologyId: null, counts: { connections: 0, semanticModels: 0, ontologies: 0 } });
+    expect(after).toMatchObject({ state: 'new', ontologies: [], defaultOntologyId: null, counts: { connections: 0, semanticModels: 0, ontologies: 0, dataImports: 0 } });
     expect(named(after.attention)).toEqual([]);
+  });
+
+  it('asks someone to fix only what they may edit', async () => {
+    const ursula = await app.person('Úrsula Usa', 'contributor');
+    await grantAll(shared, ursula);
+    await app.prisma.accessGrant.updateMany({ where: { userId: ursula.id }, data: { level: 'use' } });
+    const home = await summary(ursula);
+    expect(home.ontologies.map((o: any) => o.id)).toEqual([shared.ontologyId]);
+    expect(named(home.attention)).toEqual([]);
+    await app.prisma.accessGrant.deleteMany({ where: { userId: ursula.id } });
+  });
+
+  it('counts the own data imports, and says who may create a connection', async () => {
+    const [iris, luis, ana] = [await app.person('Iris Importa', 'contributor'), await app.person('Luis Otro', 'contributor'), await app.person('Ana Admin', 'admin')];
+    await app.prisma.dataImport.create({
+      data: { name: 'Costs', sourceFileName: 'costs.csv', sourceFileType: 'csv', sourceFileSizeBytes: 1, sourceStoragePath: 'x', status: 'draft', createdByUserId: iris.id },
+    });
+    const seen = async (who: Person) => {
+      const { counts, canCreateConnections } = await summary(who);
+      return [counts.dataImports, canCreateConnections];
+    };
+    expect([await seen(iris), await seen(luis), await seen(ana)]).toEqual([[1, false], [0, false], [1, true]]);
   });
 
   it('setup names only the connection and the run the person reaches', async () => {

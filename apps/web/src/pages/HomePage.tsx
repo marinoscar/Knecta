@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
-import { Box, Button, Skeleton, Stack, Typography } from '@mui/material';
-import { useCanCreateConnections } from '../components/access/useItemAccess';
+import { Box, Button, Paper, Skeleton, Stack, Typography } from '@mui/material';
+import { useMayCreateConnections } from '../components/access/useItemAccess';
 import { useAuth } from '../contexts/AuthContext';
 import { createDataChat } from '../services/api';
 import { TOKEN_BUDGET_EXCEEDED, hasErrorCode } from '../services/errorCodes';
@@ -17,6 +17,7 @@ import { AiBudgetNotice } from '../components/ai-usage/AiBudgetNotice';
 import { ASK_AGAIN_TEXT } from '../components/ai-usage/budgetText';
 import { FirstRun } from '../components/home/FirstRun';
 import { RecentChats } from '../components/home/RecentChats';
+import { NothingShared } from '../components/home/NothingShared';
 import { AttentionList } from '../components/home/AttentionList';
 import { OntologyStatusLine } from '../components/home/OntologyStatusLine';
 import { StarterQuestions } from '../components/home/StarterQuestions';
@@ -128,7 +129,26 @@ export default function HomePage() {
   const greetingLine = name ? `${greeting(timeZone)}, ${name}` : greeting(timeZone);
   const retry = () => void refresh();
 
-  const { mayCreate: canAddConnections } = useCanCreateConnections();
+  const canAddConnections = useMayCreateConnections(summary?.canCreateConnections);
+
+  // --- Nothing shared (docs/specs/ACCESS-CONTROL.md §10) ----------------------
+  if (summary?.state === 'nothing_shared') {
+    return (
+      <PageContainer>
+        <Stack spacing={{ xs: 2, sm: 3 }} sx={{ maxWidth: COLUMN_MAX_WIDTH, minWidth: 0 }}>
+          <Typography variant="h4" component="h1" sx={{ overflowWrap: 'anywhere' }}>
+            {greetingLine}
+          </Typography>
+          <ErrorBanner error={error} onRetry={retry} />
+          <Paper variant="outlined">
+            <NothingShared />
+          </Paper>
+          {/* Chats of before stay readable */}
+          {!!summary.recentChats?.length && <RecentChats chats={summary.recentChats} max={isPhone ? 2 : 3} />}
+        </Stack>
+      </PageContainer>
+    );
+  }
 
   // --- First run or setup (epic #397 §3.3) -----------------------------------
   if (summary && summary.state !== 'ready') {

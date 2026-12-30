@@ -2,7 +2,11 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { trace, Span, SpanKind, SpanStatusCode } from '@opentelemetry/api';
 import { isAdministrator } from '../access/access-actor';
+import { reaches, type AccessItemType, type AccessLevel } from '../access/access-items';
 import { AccessService } from '../access/access.service';
+import { mayCreateConnections } from '../connections/connection-creation.guard';
+import { ontologyAccessOf } from '../data-agent/ontology-availability';
+import { importsOf } from '../data-imports/imports-of';
 import { PrismaService } from '../prisma/prisma.service';
 import { LlmService } from '../llm/llm.service';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
@@ -83,7 +87,7 @@ export class HomeService {
         const [stateR, ontologiesR, chatsR, attentionR, countsR] = await Promise.all([
           this.section(user.id, 'state', (s) => this.computeState(user, can, s)),
           canOntologies ? this.section(user.id, 'ontologies', (s) => this.computeOntologies(user, s)) : skipped<HomeOntology[]>(),
-          canChats ? this.section(user.id, 'recentChats', (s) => this.computeRecentChats(user.id, s)) : skipped<HomeRecentChat[]>(),
+          canChats ? this.section(user.id, 'recentChats', (s) => this.computeRecentChats(user, s)) : skipped<HomeRecentChat[]>(),
           this.section(user.id, 'attention', (s) => this.computeAttention(user, can, s)),
           this.section(user.id, 'counts', (s) => this.computeCounts(user, can, s)),
         ]);
@@ -93,6 +97,7 @@ export class HomeService {
         const attention = valueOf(attentionR, 'attention', sectionErrors);
         const counts = valueOf(countsR, 'counts', sectionErrors);
         const facts = valueOf(stateR, 'state', sectionErrors);
+        const canCreateConnections = can(PERMISSIONS.CONNECTIONS_WRITE) && (await this.mayCreate(user));
 
         // Without the state facts, fall back on what the ontologies section saw.
         const state: HomeState = facts?.state ?? (ontologies && ontologies.length > 0 ? 'ready' : 'setup');
@@ -127,6 +132,7 @@ export class HomeService {
           recentChats,
           attention,
           counts,
+          canCreateConnections,
           setup,
           sectionErrors,
         };
@@ -137,6 +143,16 @@ export class HomeService {
         span.end();
       }
     });
+  }
+
+  /** The rule of `POST /connections`. When the switch cannot be read the page still loads, without the offer. */
+  private async mayCreate(user: RequestUser): Promise<boolean> {
+    try {
+      return await mayCreateConnections(user, this.systemSettingsService);
+    } catch (error) {
+      this.logger.warn(`Home summary for user ${user.id}: the connection switch could not be read (${errorClass(error)})`);
+      return false;
+    }
   }
 
   // ─── Sections ───
@@ -231,9 +247,9 @@ export class HomeService {
   }
 
   /** The caller's own chats, newest first, at most 5; never benchmark chats. */
-  private async computeRecentChats(userId: string, span?: Span): Promise<HomeRecentChat[]> {
+  private async computeRecentChats(user: RequestUser, span?: Span): Promise<HomeRecentChat[]> {
     const chats = await this.prisma.dataChat.findMany({
-      where: { ownerId: userId, benchmarkId: null },
+      where: { ownerId: user.id, benchmarkId: null },
       orderBy: { updatedAt: 'desc' },
       take: HOME_MAX_RECENT_CHATS,
       select: {
@@ -241,7 +257,7 @@ export class HomeService {
         name: true,
         ontologyId: true,
         updatedAt: true,
-        ontology: { select: { name: true } },
+        ontology: { select: { name: true, status: true, dataAgentEnabled: true } },
         // Status and metadata only: never the message text
         messages: {
           where: { role: 'assistant' },
@@ -252,18 +268,21 @@ export class HomeService {
       },
     });
     span?.setAttribute('home.recent_chats.count', chats.length);
+    const levels = await this.access.levelsOf(user, 'ontology', [...new Set(chats.map((c) => c.ontologyId))]);
     return chats.map((c) => ({
       id: c.id,
       name: c.name,
       ontologyId: c.ontologyId,
       ontologyName: c.ontology?.name ?? '',
+      ontologyAccess: ontologyAccessOf(levels.get(c.ontologyId), c.ontology),
       updatedAt: new Date(c.updatedAt).toISOString(),
       lastAnswer: deriveLastAnswer(c.messages?.[0] ?? null),
     }));
   }
 
   /**
-   * Items the caller can fix, each kind only with its permission; at most 5.
+   * Items the caller can fix, each kind only with its permission and `edit`
+   * on the item; at most 5.
    * An ontology that needs treatment is shown to everyone who may open it.
    */
   private async computeAttention(user: RequestUser, can: (p: PermissionName) => boolean, span?: Span): Promise<HomeAttentionItem[]> {
@@ -310,6 +329,15 @@ export class HomeService {
         : Promise.resolve(null),
     ]);
 
+    const [modelLevels, ontologyLevels] = await Promise.all([
+      this.levels(user, 'semantic_model', (latestRuns ?? []).filter((r) => r.status === 'failed').map((r) => r.semanticModelId)),
+      this.levels(user, 'ontology', canOntologies ? (ontologies ?? []).map((o) => o.id) : []),
+    ]);
+    const editable = (levels: Map<string, AccessLevel>, id: string) => {
+      const level = levels.get(id);
+      return !!level && reaches(level, 'edit');
+    };
+
     const items: HomeAttentionItem[] = [];
 
     if (providers && providers.length === 0) {
@@ -317,7 +345,7 @@ export class HomeService {
     }
 
     for (const run of latestRuns ?? []) {
-      if (run.status !== 'failed' || !run.semanticModelId) continue;
+      if (run.status !== 'failed' || !run.semanticModelId || !editable(modelLevels, run.semanticModelId)) continue;
       items.push({
         kind: 'semantic_model_run_failed',
         severity: 'error',
@@ -343,7 +371,8 @@ export class HomeService {
     }
 
     if (ontologies && canOntologies) {
-      for (const o of ontologies) {
+      const mine = ontologies.filter((o) => editable(ontologyLevels, o.id));
+      for (const o of mine) {
         if (o.status === 'failed') {
           items.push({ kind: 'ontology_failed', severity: 'error', entityId: o.id, entityName: o.name, at: iso(o.updatedAt), count: null });
         }
@@ -352,7 +381,7 @@ export class HomeService {
       // Out of date: one query for the models of the ready ontologies that recorded a hash.
       // Treating an ontology comes first, so one that needs it is shown once
       const shown = new Set(needTreatment.map((t) => t.ontologyId));
-      const hashed = ontologies.filter((o) => o.status === 'ready' && !!o.sourceModelHash && !shown.has(o.id));
+      const hashed = mine.filter((o) => o.status === 'ready' && !!o.sourceModelHash && !shown.has(o.id));
       if (hashed.length > 0) {
         const models = await this.prisma.semanticModel.findMany({
           where: { id: { in: linkedModelIds(hashed) } },
@@ -375,7 +404,7 @@ export class HomeService {
 
       for (const d of drafts ?? []) {
         const count = d._count._all;
-        if (!count || !nameById.has(d.ontologyId)) continue;
+        if (!count || !nameById.has(d.ontologyId) || !editable(ontologyLevels, d.ontologyId)) continue;
         items.push({
           kind: 'draft_concepts',
           severity: 'info',
@@ -396,19 +425,27 @@ export class HomeService {
     return items.slice(0, HOME_MAX_ATTENTION);
   }
 
+  /** The caller's levels on these items; no query for none. */
+  private async levels(user: RequestUser, type: AccessItemType, ids: readonly (string | null)[]): Promise<Map<string, AccessLevel>> {
+    const known = ids.filter((id): id is string => !!id);
+    return known.length > 0 ? this.access.levelsOf(user, type, known) : new Map();
+  }
+
   /** Each count only with its read permission. */
   private async computeCounts(user: RequestUser, can: (p: PermissionName) => boolean, span?: Span): Promise<HomeCounts> {
-    const [connections, semanticModels, ontologies] = await Promise.all([
+    const [connections, semanticModels, ontologies, dataImports] = await Promise.all([
       can(PERMISSIONS.CONNECTIONS_READ) ? this.prisma.dataConnection.count({ where: this.access.where(user, 'connection') }) : Promise.resolve(null),
       can(PERMISSIONS.SEMANTIC_MODELS_READ) ? this.prisma.semanticModel.count({ where: { status: { not: 'deleting' }, AND: [this.access.where(user, 'semantic_model')] } }) : Promise.resolve(null),
       can(PERMISSIONS.ONTOLOGIES_READ) ? this.prisma.ontology.count({ where: { status: { not: 'deleting' }, AND: [this.access.where(user, 'ontology')] } }) : Promise.resolve(null),
+      can(PERMISSIONS.DATA_IMPORTS_READ) ? this.prisma.dataImport.count({ where: importsOf(user) }) : Promise.resolve(null),
     ]);
     span?.setAttributes({
       'home.counts.connections': connections ?? -1,
       'home.counts.semantic_models': semanticModels ?? -1,
       'home.counts.ontologies': ontologies ?? -1,
+      'home.counts.data_imports': dataImports ?? -1,
     });
-    return { connections, semanticModels, ontologies };
+    return { connections, semanticModels, ontologies, dataImports };
   }
 
   /** The first-run block: current step, newest connection, newest run in progress. */

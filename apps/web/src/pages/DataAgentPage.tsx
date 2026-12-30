@@ -13,12 +13,13 @@ import { PreferencesDialog } from '../components/data-agent/PreferencesDialog';
 import { PreferenceSuggestionBanner } from '../components/data-agent/PreferenceSuggestionBanner';
 import { ShareDialog } from '../components/data-agent/ShareDialog';
 import { NoLlmProviderBanner } from '../components/data-agent/NoLlmProviderBanner';
-import { OntologyUnavailableNotice } from '../components/data-agent/OntologyUnavailableNotice';
+import { OntologyAccessRemovedNotice, OntologyUnavailableNotice } from '../components/data-agent/OntologyUnavailableNotice';
 import { AiBudgetNotice } from '../components/ai-usage/AiBudgetNotice';
 import { ASK_AGAIN_TEXT } from '../components/ai-usage/budgetText';
 import { FirstRun } from '../components/home/FirstRun';
 import { useNotifications } from '../contexts/NotificationContext';
-import { getHomeSummary } from '../services/api';
+import { loadHomeSummary } from '../services/homeSummary';
+import { useMyId } from '../components/access/useItemAccess';
 import type { HomeOntology, HomeSetup } from '../types';
 import { ChatsPage } from './ChatsPage';
 import { useChatListPreference } from '../components/data-agent/chatListPreference';
@@ -100,6 +101,7 @@ export default function DataAgentPage() {
     error: chatError,
     ontologyUnavailable,
     ontologyDeleting,
+    ontologyAccessRemoved,
     budgetRefusal,
     answersInProgress,
     loadChat,
@@ -118,7 +120,7 @@ export default function DataAgentPage() {
   const diagnosticsEnabled =
     diagnosticsFeatureEnabled && Boolean(chat) && !(chat as (typeof chat & { benchmarkId?: string | null }) | null)?.benchmarkId;
   // Public links (ACC.8): the API says who can make one now; a link made before can always be revoked.
-  const canMakeLink = features?.publicLinks?.enabled === true && chat?.ontologyAccess !== 'none';
+  const canMakeLink = features?.publicLinks?.enabled === true && chat?.ontologyAccess !== 'none' && !ontologyAccessRemoved;
   const hasLink = useOwnChatLink(chat?.id, features?.publicLinks !== undefined && !canMakeLink && !shareDialogOpen);
 
   const {
@@ -182,7 +184,7 @@ export default function DataAgentPage() {
   // summary only (one request); while it loads nothing is shown in its place, and if it
   // fails the page falls back to the plain "pick a chat" state rather than blocking.
   // Not ready: home's first-run guidance is shown here too (#404), polled while a run is active.
-  const [setupState, setSetupState] = useState<'loading' | 'ready' | 'not_ready' | 'unknown'>('loading');
+  const [setupState, setSetupState] = useState<'loading' | 'ready' | 'nothing_shared' | 'not_ready' | 'unknown'>('loading');
   const [setup, setSetup] = useState<HomeSetup | null>(null);
   // The ontologies the Chats page offers as filter chips (the summary's ready ontologies).
   const [summaryOntologies, setSummaryOntologies] = useState<HomeOntology[] | null>(null);
@@ -203,19 +205,20 @@ export default function DataAgentPage() {
   }, [chatListCollapsed]);
 
   const summaryRequest = useRef(0);
+  const userId = useMyId();
   const refreshSummary = useCallback(async () => {
     const request = ++summaryRequest.current;
     try {
-      const summary = await getHomeSummary();
+      const summary = await loadHomeSummary(userId, { join: request === 1 });
       if (request !== summaryRequest.current) return;
       setSetup(summary.setup);
       setSummaryOntologies(summary.ontologies);
-      setSetupState(summary.state === 'ready' ? 'ready' : 'not_ready');
+      setSetupState(summary.state === 'ready' || summary.state === 'nothing_shared' ? summary.state : 'not_ready');
     } catch {
       // A failed poll keeps what is shown; a failed first read falls back to the plain state.
       if (request === summaryRequest.current) setSetupState((prev) => (prev === 'loading' ? 'unknown' : prev));
     }
-  }, []);
+  }, [userId]);
   useEffect(() => {
     if (chatId) return undefined;
     setSetupState('loading');
@@ -401,13 +404,15 @@ export default function DataAgentPage() {
     seenRefusal.current = budgetRefusal;
     budgetRefused(budgetRefusal.details);
   }, [budgetRefusal, budgetRefused]);
-  const noQuestions = ontologyUnavailable || budgetReached;
+  const noQuestions = ontologyUnavailable || ontologyAccessRemoved || budgetReached;
+  // The open chat knows of a refusal before the list is read again
+  const listedChats = ontologyAccessRemoved ? chats.map((c) => (c.id === chatId ? { ...c, ontologyAccess: 'none' as const } : c)) : chats;
   useShellMainVariant(showHistory ? 'padded' : 'full-bleed');
 
   if (showHistory) {
     return (
       <Box data-testid="data-agent-page">
-        <ChatsPage ontologies={summaryOntologies} />
+        <ChatsPage ontologies={summaryOntologies} nothingShared={setupState === 'nothing_shared'} />
       </Box>
     );
   }
@@ -435,7 +440,7 @@ export default function DataAgentPage() {
       {/* The chat list: a rail from `md` up */}
       {hasRail && !listHidden && (
         <ChatSidebar
-          chats={chats}
+          chats={listedChats}
           activeChatId={chatId}
           onSelectChat={handleSelectChat}
           onDeleteChat={handleDeleteChat}
@@ -492,6 +497,7 @@ export default function DataAgentPage() {
               onProceedWithAssumptions={handleProceedWithAssumptions}
               onOpenPreferences={() => setPreferencesDialogOpen(true)}
               onShare={canMakeLink || hasLink ? () => setShareDialogOpen(true) : undefined}
+              ontologyAccessRemoved={ontologyAccessRemoved}
               onFollowUp={noQuestions ? undefined : (question) => sendMessage(question)}
               onInvestigateFurther={noQuestions ? undefined : handleInvestigateFurther}
               onAnswerNow={answerNow}
@@ -517,9 +523,11 @@ export default function DataAgentPage() {
                   onDismiss={clearPreferenceSuggestions}
                 />
               )}
-              {chat && ontologyUnavailable && <OntologyUnavailableNotice ontologyName={chat.ontology?.name} deleting={ontologyDeleting} />}
-              <AiBudgetNotice budget={budget} sx={{ mx: 2, mb: 1 }} />
-              <ChatInput
+              {chat && ontologyUnavailable && !ontologyAccessRemoved && <OntologyUnavailableNotice ontologyName={chat.ontology?.name} deleting={ontologyDeleting} />}
+              {!ontologyAccessRemoved && <AiBudgetNotice budget={budget} sx={{ mx: 2, mb: 1 }} />}
+              {ontologyAccessRemoved && <OntologyAccessRemovedNotice />}
+              {/* An answer that is still being written can be stopped */}
+              {(!ontologyAccessRemoved || isStreaming) && <ChatInput
                 onSend={sendMessage}
                 returnedQuestion={budgetRefusal}
                 isStreaming={isStreaming}
@@ -534,7 +542,7 @@ export default function DataAgentPage() {
                 providers={providers}
                 selectedProvider={chat?.llmProvider ?? defaultProvider ?? null}
                 onProviderChange={changeProvider}
-              />
+              />}
             </Box>
           </ConnectionNames>
         )}

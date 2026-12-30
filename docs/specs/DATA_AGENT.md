@@ -1445,7 +1445,7 @@ A permission is not enough to ask. The person also needs `use` on the ontology (
 
 - Chat creation, message creation, the stream, starter questions and MCP `ask_question` check it. It is read from the database on each request and never cached, so a removal counts on every server at the next request. An answer already being written finishes.
 - Refusals, in this order: no access, then 409 `ONTOLOGY_NOT_AVAILABLE`, then 429. A new chat and starter questions answer 404 as for an unknown id. A person's own chat answers 403 `ONTOLOGY_ACCESS_REMOVED`, and a pending message ends `failed` with `ontology_access_removed`. A refused question makes no model call, warehouse call or trace.
-- The owner still reads, exports, rates and deletes an old chat. `GET /chats/:id` answers `ontologyAccess`: `ok`, `none` or `off`.
+- The owner still reads, exports, rates and deletes an old chat. `GET /chats/:id` and each chat of `GET /chats` answer `ontologyAccess`: `ok`, `none` or `off`.
 - The chat does not carry the id of the semantic model. The owner's diagnostics bundle leaves it out without access to that model.
 - A public link opens only while the owner of the chat has access to its ontology ([ACCESS-CONTROL.md](ACCESS-CONTROL.md#public-links)).
 

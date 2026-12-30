@@ -1,7 +1,9 @@
 /** Answers over several connections (#649): what is named, what is hidden, and the refusals. */
 import { describe, it, expect, vi, beforeAll } from 'vitest';
+import { http, HttpResponse } from 'msw';
+import { server } from '../../mocks/server';
 import type React from 'react';
-import { fireEvent, screen, within } from '@testing-library/react';
+import { fireEvent, screen, within, waitFor } from '@testing-library/react';
 import { render, mockUser } from '../../utils/test-utils';
 import { ChatMessage } from '../../../components/data-agent/ChatMessage';
 import { ChatView } from '../../../components/data-agent/ChatView';
@@ -205,14 +207,30 @@ describe('a refusal between connections', () => {
     expect(screen.queryByTestId('source-refusal')).not.toBeInTheDocument();
   });
 
-  it.each([[['semantic_models:read', 'semantic_models:write'], true], [['semantic_models:read'], false]])('links with %j: %s', (permissions, linked) => {
+  it.each([[['semantic_models:read', 'semantic_models:write'], true], [['semantic_models:read'], false]])('links with %j: %s', async (permissions, linked) => {
+    server.use(http.get('*/api/semantic-models/m-1', () => HttpResponse.json({ data: { id: 'm-1', access: { level: 'edit', owner: null } } })));
     const chat = { id: 'ch-1', name: 'Overdue', ontologyId: 'o-1', ownerId: 'user-1', createdAt: '2026-12-24T10:00:00Z', updatedAt: '2026-12-24T10:00:00Z', ontology: { id: 'o-1', name: 'Sales', status: 'ready', semanticModelId: 'm-1' } } as unknown as DataChat;
     render(
       <ChatView chat={chat} messages={[refusalMessage]} streamEvents={[]} isStreaming={false} insightsPanelOpen={false} sidebarOpen={false}
         onRename={vi.fn()} onDelete={vi.fn()} onToggleInsightsPanel={vi.fn()} onToggleSidebar={vi.fn()} />,
       { wrapperOptions: { user: { ...mockUser, permissions } } },
     );
-    expect(Boolean(screen.queryByRole('link', { name: 'Check the relationship' }))).toBe(linked);
+    if (linked) expect(await screen.findByRole('link', { name: 'Check the relationship' })).toBeInTheDocument();
+    else expect(screen.queryByRole('link', { name: 'Check the relationship' })).not.toBeInTheDocument();
+  });
+
+  it('offers no check to someone who may only use the model (#1385)', async () => {
+    let read = false;
+    server.use(http.get('*/api/semantic-models/m-1', () => { read = true; return HttpResponse.json({ data: { id: 'm-1', access: { level: 'use', owner: null } } }); }));
+    const chat = { id: 'ch-1', name: 'Overdue', ontologyId: 'o-1', ownerId: 'user-1', createdAt: '2026-12-24T10:00:00Z', updatedAt: '2026-12-24T10:00:00Z', ontology: { id: 'o-1', name: 'Sales', status: 'ready', semanticModelId: 'm-1' } } as unknown as DataChat;
+    render(
+      <ChatView chat={chat} messages={[refusalMessage]} streamEvents={[]} isStreaming={false} insightsPanelOpen={false} sidebarOpen={false}
+        onRename={vi.fn()} onDelete={vi.fn()} onToggleInsightsPanel={vi.fn()} onToggleSidebar={vi.fn()} />,
+      { wrapperOptions: { user: { ...mockUser, permissions: ['semantic_models:read', 'semantic_models:write'] } } },
+    );
+    await waitFor(() => expect(read).toBe(true));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryByRole('link', { name: 'Check the relationship' })).not.toBeInTheDocument();
   });
 
   it('is a gap of a Deep research report, with the way to the check', () => {

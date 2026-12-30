@@ -21,6 +21,8 @@ import { useConnectData } from '../hooks/useConnectData';
 import { getOntology } from '../services/api';
 import { APPLY_MAX } from '../services/connectData';
 import type { Ontology } from '../types';
+import { ItemNotFound } from '../components/access/ItemNotFound';
+import { hasErrorStatus } from '../services/errorCodes';
 import { CardSkeleton, EmptyState, ErrorBanner, PageContainer, PageHeader, useBreakpoint } from '../ui';
 
 const TITLE = 'Connect concepts to data';
@@ -47,6 +49,7 @@ function ConnectDataScreen({ id, userId }: { id: string; userId: string }) {
   const [ontology, setOntology] = useState<Ontology | null>(null);
   const canWrite = useItemAccess('ontology', ontology).canEdit;
   const [error, setError] = useState<string | null>(null);
+  const [notFound, setNotFound] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [params, setParams] = useSearchParams();
   const asked = params.get('concept');
@@ -54,9 +57,14 @@ function ConnectDataScreen({ id, userId }: { id: string; userId: string }) {
   useEffect(() => {
     let current = true;
     setError(null);
+    setNotFound(false);
     getOntology(id).then(
       (o) => current && setOntology(o),
-      (err: unknown) => current && setError(err instanceof Error && err.message ? err.message : 'The ontology could not be read'),
+      (err: unknown) => {
+        if (!current) return;
+        setNotFound(hasErrorStatus(err, 404));
+        setError(err instanceof Error && err.message ? err.message : 'The ontology could not be read');
+      },
     );
     return () => {
       current = false;
@@ -138,6 +146,8 @@ function ConnectDataScreen({ id, userId }: { id: string; userId: string }) {
     // Someone who left meanwhile stays where they went.
     if (result && here.current) navigate(`/ontologies/${id}`, { state: { connectedData: result } });
   };
+
+  if (notFound) return <ItemNotFound list="ontologies" />;
 
   const back = { to: `/ontologies/${id}`, label: ontology?.name ?? 'Ontology' };
   const onePhone = !isDesktop && asked !== null;

@@ -13,6 +13,8 @@ export interface EmptyStateProps {
   secondary?: PageAction | PageAction[];
   /** Under the buttons: a lesser way, as a link. */
   footer?: ReactNode;
+  /** The title is the heading of the page: there is no other. */
+  isPage?: boolean;
 }
 
 function ActionButton({ action, variant }: { action: PageAction; variant: 'contained' | 'outlined' }) {
@@ -33,13 +35,13 @@ function ActionButton({ action, variant }: { action: PageAction; variant: 'conta
 }
 
 /** What a list shows when it has nothing: "no tasks yet", "nothing waiting", "no runs match". */
-export function EmptyState({ Icon, title, body, action, secondary, footer }: EmptyStateProps) {
+export function EmptyState({ Icon, title, body, action, secondary, footer, isPage = false }: EmptyStateProps) {
   const main = action && !action.hidden ? action : null;
   const others = [secondary ?? []].flat().filter((a) => !a.hidden);
   return (
     <Box role="status" sx={{ textAlign: 'center', py: { xs: 4, sm: 6 }, px: 2, color: 'text.secondary' }}>
       {Icon && <Icon aria-hidden sx={{ fontSize: 48, mb: 1, opacity: 0.7 }} />}
-      <Typography variant="h6" component="p" color="text.primary">
+      <Typography variant="h6" component={isPage ? 'h1' : 'p'} color="text.primary">
         {title}
       </Typography>
       {body && <Typography sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>{body}</Typography>}
