@@ -224,7 +224,9 @@ describeIfDb('Query history (#1349)', () => {
     });
 
     it('lists the queried tables from one read, writes nothing and allows ten requests a minute', async () => {
-      const rows = await dump();
+      // Every table but the request counters, where a limited request is counted (#1405)
+      const stored = async () => ({ ...(await dump()), rate_limit_windows: undefined });
+      const rows = await stored();
 
       const used = (await api(viewer, 'get', usage()).expect(200)).body.data;
 
@@ -240,7 +242,7 @@ describeIfDb('Query history (#1349)', () => {
       for (let i = 0; i < 9; i++) await api(viewer, 'get', usage()).expect(200);
       expect((await api(viewer, 'get', usage()).expect(429)).body).toMatchObject({ code: 'TOO_MANY_REQUESTS' });
       expect(textReads()).toHaveLength(1);
-      expect(await dump()).toEqual(rows);
+      expect(await stored()).toEqual(rows);
     });
 
     it('can be switched off while the system has it off, and then tells nothing', async () => {
