@@ -1,5 +1,5 @@
 /**
- * A table, a field or a join to choose, with "Leave as no data yet" first.
+ * A field or a join to choose, with "Leave as no data yet" first.
  * A model can have thousands: the list is searched by typing and shows the
  * first ones only.
  */
