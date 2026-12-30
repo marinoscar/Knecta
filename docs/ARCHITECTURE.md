@@ -672,6 +672,7 @@ API processes share PostgreSQL, Neo4j and file storage, and nothing tells one pr
 | `StarterQuestionsService.templateCache` | Starter questions built from names | Key: built model hash, the model's update time, layer version and deny patterns, read on every call | Not late |
 | `BusinessItemsReader.entries` | Items of the business model | Layer version, checked before use | Not late |
 | `QueryColumnsCache` (`DatasetColumnsService`) | Columns of a query dataset's result | Key: model version and a digest of the dataset's source. A change in the warehouse or in the connection does not change the key | 10 minutes, the same on one server |
+| `ClientMetadataDocumentsService.jwksCache` | Public keys of an AI app that signs in with `private_key_jwt` | Expiry only (the cache headers of the keys, 5 minutes to 24 hours). A refreshed client document drops them on that process only; a signature with an unknown key fetches them again | Up to 24 hours: another server can still accept a key the app has withdrawn |
 | `LlmProviderService` | Decrypted provider settings; the provider list | Expiry only | 60 seconds: another server can still use a disabled provider that is chosen by name, or a replaced key, and list the old providers. The default provider is read on every call |
 | Password sign-in switch, API reference switch | One flag each | Expiry only | 5 seconds |
 | `CatalogListingCache` | Table listings of a connection | Key holds the connection's `updated_at`, and the connection row is read on every request: a changed connection has a new key and a deleted one answers 404 | Not late for a change of the connection; a change in the warehouse up to 5 minutes |
@@ -684,6 +685,20 @@ During a rolling update a server of the previous version does not raise `graph_v
 ### 5.9 Shared Request Limits
 
 Request limits, the lock of unknown sign-in emails and the one-time use of client assertions are counted in PostgreSQL (`common/shared-limits/`), because any request can reach any API process. `SharedLimitStore` is the one interface; a route's limit is a `RateLimiter(name, limit, windowMs)` (`oauth/rate-limiter.ts`) whose `await limiter.hit(key)` is one statement. The name keeps limits apart and must be unique and stable. A request fails when the store cannot be reached. Tables, keys and clean-up: [SECURITY-ARCHITECTURE.md](SECURITY-ARCHITECTURE.md#request-limits-unknown-email-locks-and-one-time-proofs). Limits that protect the memory of one process stay in that process.
+
+### 5.10 Before several servers serve real users
+
+**Several servers are not supported.** Epic #1401 made three things right for more than one process: the copies of an ontology (5.8), answers that finish before a process stops (5.7) and the shared limits (5.9). The list below is what is still missing. It may be incomplete: only the load and failure test can show that.
+
+| Missing | Today |
+|---|---|
+| Load balancer setup | The compose files run one `api` container, and `infra/deploy/knecta.conf` sends to one address. No setup or operator guide for several servers exists. A balancer needs: the health check on `GET /api/health/ready`; a server taken out within 10 seconds of a 503 (draining); `SHUTDOWN_DRAIN_SECONDS` above 0 (360 covers Deep research at its default limit), 0 by default; a stop grace period longer than it (`stop_grace_period: 390s` in the compose files); the long timeouts, unbuffered streams and body size limits of the provided Nginx configuration. No sticky sessions |
+| Neo4j recovery and readiness | A process does not start while Neo4j cannot be reached. `/api/health/ready` checks Neo4j, so while it is down every server answers 503 at once, and a balancer would take all of them out, also for work that needs no graph. Recovery of Neo4j under several servers is neither designed nor tested |
+| Load and failure test | None with the planned number of active users, and none that kills a server under load |
+| Warehouse sessions | Counted per server: `WAREHOUSE_POOL_MAX_PER_KEY` (default 4) for each connection and its parameters, so N servers can open N times as many on a warehouse |
+| Deep research "Answer now" | The run's handle is in the memory of the process that writes the answer (`data-agent/agent/research/run-registry.ts`); a request that reaches another server answers 409 `RESEARCH_NOT_RUNNING` (#1422). Stop works from any server |
+| Answer benchmarks | A process that starts resumes every live benchmark, and its runner records any trial marked `running` as interrupted, also one that another server is running (`benchmarks/runner/benchmarks.service.ts`). Two servers can then run one benchmark, with trials recorded as errors |
+| Device sign-in polling | The `slow_down` answer to a device that polls too often is decided in the memory of each process (`device-auth/device-auth.service.ts`), so it is looser with more servers |
 
 ---
 
