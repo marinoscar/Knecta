@@ -1429,3 +1429,54 @@ describe('OntologyDetailPage when a poll fails (#814)', () => {
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 });
+
+describe('OntologyDetailPage - a semantic model the reader has no access to (#1380)', () => {
+  // As the API answers: no `semanticModelId`, and no name or id of the model.
+  const { semanticModelId: _id, semanticModel: _model, ...rest } = mockReadyOntology;
+  const hidden: Ontology = { ...rest, semanticModel: { hidden: true } };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    permissions.write = true;
+    mockBusinessLayer();
+    vi.mocked(getOntology).mockResolvedValue(hidden);
+    vi.mocked(getOntologyGraph).mockResolvedValue(mockGraph);
+  });
+
+  afterEach(() => {
+    permissions.write = false;
+  });
+
+  const open = async () => {
+    const view = render(
+      <BrowserRouter>
+        <ConfirmProvider>
+          <OntologyDetailPage />
+        </ConfirmProvider>
+      </BrowserRouter>,
+    );
+    await screen.findByRole('heading', { level: 1, name: 'Test Ontology' });
+    return view;
+  };
+
+  it('is an ontology with a model it does not name or link, not one without data', async () => {
+    const { container } = await open();
+    expect(screen.getByText('Model: No access')).toBeInTheDocument();
+    expect(screen.getByText('Nodes: 5')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /doctor/i })).toBeInTheDocument();
+    expect(container).not.toHaveTextContent('Business concepts only');
+    expect(container).not.toHaveTextContent('No data connected');
+    expect(screen.queryByRole('button', { name: 'Connect data' })).not.toBeInTheDocument();
+    expect(container).not.toHaveTextContent('undefined');
+    expect(container.querySelector('a[href*="semantic-models"]')).toBeNull();
+  });
+
+  it('asks before a rebuild without naming the model', async () => {
+    await open();
+    fireEvent.click(screen.getByRole('button', { name: /^rebuild$/i }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('is deleted and loaded again from its semantic model, with its metrics and model context.');
+    expect(dialog).not.toHaveTextContent('Unknown');
+    expect(dialog).not.toHaveTextContent('undefined');
+  });
+});

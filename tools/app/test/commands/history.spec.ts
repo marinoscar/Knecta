@@ -223,6 +223,20 @@ describe('app history', () => {
       expect(stdout()).toContain('Data connected: Procurement');
     });
 
+    it('says that a model was connected, without a name, when the reader has no access to it (#1380)', async () => {
+      const hidden = { ...connected, semanticModel: { hidden: true } };
+      routes[ONTOLOGY_PATH] = () => ({ body: paged([hidden]) });
+      routes[`${ONTOLOGY_PATH}/44`] = () => ({ body: { ...detail([]), ...hidden } });
+      await run('list', '--ontology', ONTOLOGY);
+      expect(stdout()).toMatch(/44 .*Data connected: a semantic model you have no access to {2}/);
+      await run('show', '44', '--ontology', ONTOLOGY);
+      expect(stdout()).toContain('Version 44 · Data connected: a semantic model you have no access to');
+      expect(stdout()).not.toContain('undefined');
+      logs = [];
+      await run('list', '--ontology', ONTOLOGY, '--json');
+      expect(JSON.parse(stdout()).items[0].semanticModel).toEqual({ hidden: true });
+    });
+
     it('names the domains that an import renamed, on one line and without terminal codes', async () => {
       const domains = [{ from: 'Sa\u001b[31mles', to: 'Selling\nmore' }];
       const one = { ...imported, renamedDomains: { total: 1, domains } };
