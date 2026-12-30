@@ -173,6 +173,12 @@ Editing says what the form does not show and links to the YAML tab. Saving keeps
 
 Knecta suggests a table and fields for each concept and says why, and how sure it is. A person confirms each concept; what has no match stays without data. On a phone: the list, then one concept per screen.
 
+When no table fits, the concept offers three ways in words: choose a table, add the missing one to the semantic model and come back, or leave it. After the model changed, the same screen rebuilds the ontology and keeps the choices.
+
+<table>
+<tr><td align="center"><b>No table fits, desktop, dark</b><br><img src="ux/screenshots/web-ontology-connect-no-table-desktop-dark.png" width="420" alt="Three choices for a concept that no table looks like, desktop, dark"></td><td align="center"><b>The model changed, phone, dark</b><br><img src="ux/screenshots/web-ontology-connect-model-changed-phone-dark.png" width="200" alt="The notice that the semantic model changed, with Rebuild ontology, phone, dark"></td></tr>
+</table>
+
 <table>
 <tr><td align="center"><b>Desktop, dark</b><br><img src="ux/screenshots/web-ontology-connect-concepts-desktop-dark.png" width="420" alt="Connecting concepts to data, desktop, dark"></td><td align="center"><b>Phone, dark</b><br><img src="ux/screenshots/web-ontology-connect-concepts-phone-dark.png" width="200" alt="Connecting concepts to data, phone, dark"></td></tr>
 </table>

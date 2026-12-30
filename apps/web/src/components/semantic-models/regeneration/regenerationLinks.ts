@@ -5,7 +5,8 @@
  * `?addTables=<schema.table>` (repeated) the dialog that adds tables, with
  * `&source=<key>` in a model with several connections and `&database=<name>`
  * in one that covers several databases (#648), and `?changes=1` the Schema changes dialog. `?addDataset=1` opens "Add dataset"
- * (#623). A link only opens the dialog: a run
+ * (#623); `&forOntology=<id>&forConcept=<name>` with it say which concept
+ * needs the table (OSL.3). A link only opens the dialog: a run
  * starts when the user confirms it there. The params are dropped once read, so
  * a reload or Back does not open the dialog again.
  */
@@ -25,6 +26,17 @@ const withList = (path: string, key: string, values: string[], more: string[][] 
 /** #673: the Datasets tab with the editor of one dataset open on its query (`?edit=query`; `?edit=1` opens the editor alone). */
 export function editDatasetLink(modelId: string, dataset: string): string {
   return `/semantic-models/${modelId}/datasets?${new URLSearchParams([['dataset', dataset], ['edit', 'query']]).toString()}`;
+}
+
+/** The concept a table is added for, as the address says it: ids to read by, never text to show. */
+export interface ConceptOrigin {
+  ontologyId: string;
+  concept: string;
+}
+
+/** OSL.3: "Add dataset" for a concept of an ontology that found no table. */
+export function addDatasetForConceptLink(modelId: string, ontologyId: string, concept: string): string {
+  return `/semantic-models/${modelId}?${new URLSearchParams([['addDataset', '1'], ['forOntology', ontologyId], ['forConcept', concept]]).toString()}`;
 }
 
 export function regenerateLink(modelId: string, datasets: string[]): string {
@@ -77,7 +89,7 @@ export interface RegenerationLinkOptions {
   document?: unknown;
   start: (target: RegenerationTarget) => void;
   openChanges: () => void;
-  openAddDataset: () => void;
+  openAddDataset: (from?: ConceptOrigin) => void;
   /** Why nothing of this can be done now: said instead of opening anything. */
   refusal?: string;
   /** The link asks for a generation the reader may not start. */
@@ -103,13 +115,18 @@ export function useRegenerationLink({ ready, canGenerate, canWrite, sources, doc
       if (requests) start({ scope: 'new_tables', tables: requests });
       else openChanges();
     } else if (changes) openChanges();
-    else if (add && canWrite) openAddDataset();
+    else if (add && canWrite) {
+      const ontologyId = params.get('forOntology');
+      const concept = params.get('forConcept');
+      if (ontologyId && concept) openAddDataset({ ontologyId, concept });
+      else openAddDataset();
+    }
     else if (add) onRefused(READ_ONLY_MODEL);
     else onRefused('Regenerating or adding tables needs someone who may generate semantic models.');
     setParams(
       (cur) => {
         const next = new URLSearchParams(cur);
-        for (const key of ['regenerate', 'addTables', 'changes', 'addDataset', ...(tables.length > 0 ? ['source', 'database'] : [])]) next.delete(key);
+        for (const key of ['regenerate', 'addTables', 'changes', 'addDataset', 'forOntology', 'forConcept', ...(tables.length > 0 ? ['source', 'database'] : [])]) next.delete(key);
         return next;
       },
       { replace: true },

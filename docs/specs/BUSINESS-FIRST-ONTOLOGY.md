@@ -99,6 +99,8 @@ The sample story is Supplier management at a company that buys goods and service
 
 <img src="../ux/screenshots/web-ontology-connect-concepts-desktop-dark.png" alt="The Connect concepts to data page matching Supplier to vendor_master, with field suggestions marked Strong match, Check this one or No match" width="900">
 
+When no table fits, the person chooses one themselves, adds the missing table to the semantic model (and comes back to the concept), or leaves the concept without data. A changed semantic model is taken in by rebuilding the ontology from the same page; the choices made so far are kept.
+
 *Each suggestion says why. "Risk level" has no field and stays "No data yet". A relationship uses a join the semantic model already declares.*
 
 ### Watch the model come to life

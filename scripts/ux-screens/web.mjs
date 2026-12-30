@@ -4983,6 +4983,33 @@ const SHOTS = [
   // OSL.2 (#1505): the table of a concept is chosen in a panel with search, connections and a preview.
   { name: 'ontology-connect-choose-table', path: '/ontologies/o-supply/connect?concept=Supplier', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, respond: CONNECT_DATA.respond('ready'), action: chooseTable },
   { name: 'ontology-connect-table-preview', path: '/ontologies/o-supply/connect?concept=Supplier', viewports: ['phone'], modes: ['light', 'dark'], settle: 1500, respond: CONNECT_DATA.respond('ready'), action: previewTable },
+  // OSL.3 (#1506): no table fits, the semantic model changed, and the rebuild seen on the same page.
+  { name: 'ontology-connect-no-table', path: '/ontologies/o-supply/connect?concept=RiskAssessment', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, tall: 'phone', respond: CONNECT_DATA.respond('ready') },
+  { name: 'ontology-connect-model-changed', path: '/ontologies/o-supply/connect?concept=RiskAssessment', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, tall: 'phone', respond: CONNECT_DATA.respond('changed') },
+  { name: 'ontology-connect-rebuilding', path: '/ontologies/o-supply/connect', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2000, respond: CONNECT_DATA.respond('building') },
+  { name: 'ontology-connect-rebuild-failed', path: '/ontologies/o-supply/connect', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2000, respond: CONNECT_DATA.respond('failed') },
+  ...[
+    { name: 'semantic-model-add-for-concept', action: (p) => p.getByText('You need this for the concept Risk assessment').waitFor() },
+    { name: 'semantic-model-back-to-concept', action: async (p) => { await sma5Picker(p); await sma5Editor(p); await p.getByRole('button', { name: /^Save( table|$)/ }).click(); await p.getByRole('link', { name: 'Go back to Risk assessment' }).waitFor(); await p.waitForTimeout(800); } },
+  ].map((scene) => ({ ...scene, saved: { done: false } })).map((shot) => ({
+    path: '/semantic-models/m-1?addDataset=1&forOntology=o-supply&forConcept=RiskAssessment', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, ...shot,
+    respond: (method, path) => {
+      const p = path.split('?')[0];
+      if (/\/ontologies\/o-supply$/.test(p)) return { ...ontologies[0], id: 'o-supply', name: 'Supplier management', semanticModelId: 'm-1' };
+      if (/\/ontologies\/o-supply\/business\/concepts\/RiskAssessment$/.test(p)) return { name: 'RiskAssessment', displayName: 'Risk assessment' };
+      if (method === 'POST' && /\/semantic-models\/m-1\/elements$/.test(p)) {
+        shot.saved.done = true;
+        return { modelVersion: 9, element: { id: 'el-returns', kind: 'dataset', key: 'returns', name: 'returns', datasetName: 'returns', reviewStatus: 'needs_review', checkStatus: 'passed', inModel: true } };
+      }
+      // Once saved, the model holds the new table.
+      if (method === 'GET' && /\/semantic-models\/m-1$/.test(p) && shot.saved?.done) {
+        const model = sma5Model();
+        model.model.semantic_model[0].datasets.push(SMA5_DATASET);
+        return model;
+      }
+      return sma5Respond(() => SMA5_CHECKS[0])(method, path);
+    },
+  })),
   { name: 'ontology-connect-field', path: '/ontologies/o-supply/connect?concept=Supplier', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: CONNECT_DATA.respond('ready'), action: async (p) => { await p.getByRole('combobox', { name: 'Field for Country' }).click(); await p.waitForTimeout(700); } },
   {
     name: 'ontology-connect-changed', path: '/ontologies/o-supply/connect', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: CONNECT_DATA.respond('ready'), action: connectAll,
