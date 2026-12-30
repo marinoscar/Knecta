@@ -7,7 +7,7 @@
  * whoever needs the text reads it when it needs it.
  */
 import { useSyncExternalStore } from 'react';
-import type { ContextFileFacts, ContextPartInput, ContextPartWrite } from '../../../services/semanticModelSuggestions';
+import type { ContextFileFacts, ContextPartInput, ContextPartWrite, GenerationContext } from '../../../services/semanticModelSuggestions';
 import type { SizedContext } from './useContextMeasure';
 
 /** A part to start from: a stored one, or one of a retried run. */
@@ -225,6 +225,9 @@ export function createContextDraft(source: readonly DraftSource[] = [], { joinsA
 
 /** A draft of one text, such as the context of a run from before the parts. */
 export const draftOfText = (text: string | null | undefined): ContextDraft => createContextDraft(text ? [{ kind: 'text', title: '', text }] : []);
+
+/** The draft that edits a stored context. */
+export const draftOfContext = ({ parts, context }: Pick<GenerationContext, 'parts' | 'context'>): ContextDraft => (parts?.length ? createContextDraft(parts) : draftOfText(context));
 
 /** The parts next to the main text; typing does not render the component. */
 export const useAddedParts = (draft: ContextDraft): readonly AddedPart[] => useSyncExternalStore(draft.subscribe, draft.added);

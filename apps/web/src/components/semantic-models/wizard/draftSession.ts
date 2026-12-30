@@ -79,7 +79,8 @@ let signedInRound = 0;
 const same = (a: readonly unknown[], b: readonly unknown[]) => a === b || (a.length === b.length && a.every((v, i) => v === b[i]));
 
 /** Column counts that a listing gave since are no change. */
-const sameTables = (a: readonly SelectedTable[], b: readonly SelectedTable[]) => a === b || same(a.map(tableKey), b.map(tableKey));
+const sameTables = (a: readonly SelectedTable[], b: readonly SelectedTable[]) =>
+  a === b || (a.length === b.length && a.every((t, i) => t === b[i] || (tableKey(t) === tableKey(b[i]) && t.via === b[i].via && t.q === b[i].q)));
 
 const sameChoices = (a: Readonly<Record<string, boolean>>, b: Readonly<Record<string, boolean>>) => a === b || (Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((id) => a[id] === b[id]));
 
@@ -132,7 +133,7 @@ function openSession(draft: ModelDraft, stored: DraftContext): DraftSession {
       ...(has('queryHistory') ? { queryHistory: { ...fields.queryHistory } } : {}),
       // Together: the API refuses a table, or a choice, of a connection that is not in the list
       ...(has('connectionIds', 'selection', 'queryHistory')
-        ? { connectionIds: [...fields.connectionIds], selection: fields.selection.map(({ connectionId, database, schema, table }) => ({ connectionId, database, schema, table })) }
+        ? { connectionIds: [...fields.connectionIds], selection: fields.selection.map(({ columnCount: _, ...table }) => table) }
         : {}),
     };
     if (Object.keys(body).length === 0) return;

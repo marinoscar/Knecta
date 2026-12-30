@@ -6,12 +6,19 @@
  */
 import type { TableReference } from '../types';
 import { api, ApiError } from './api';
+import type { CatalogPartial, CatalogTableType } from './catalog';
 import { DRAFT_LIMIT } from './errorCodes';
 import type { ContextPartWrite, GenerationContext } from './semanticModelSuggestions';
 
 /** The steps of the wizard, in order. */
 export const WIZARD_STEP_KEYS = ['name', 'context', 'connections', 'tables', 'generate'] as const;
 export type WizardStepKey = (typeof WIZARD_STEP_KEYS)[number];
+
+/** How a table came into the selection, with the words of a search. Without `via` it was picked by itself. */
+export interface AddedWay {
+  via?: 'schema' | 'search' | 'documents';
+  q?: string;
+}
 
 /** What a draft holds besides its context. */
 export interface ModelDraftFields {
@@ -20,7 +27,7 @@ export interface ModelDraftFields {
   step: WizardStepKey;
   connectionIds: string[];
   /** Only tables of `connectionIds`: the API refuses any other. */
-  selection: TableReference[];
+  selection: (TableReference & AddedWay)[];
   /** Per chosen connection, whether the run reads its query history (#1349). One left out follows its own setting. */
   queryHistory: Record<string, boolean>;
 }
@@ -77,6 +84,32 @@ export function getDraftContext(id: string): Promise<DraftContext> {
 /** Replaces the whole context of a draft. */
 export function saveDraftContext(id: string, parts: ContextPartWrite[]): Promise<DraftContext> {
   return api.put<DraftContext>(`${pathOf(id)}/context`, { parts });
+}
+
+/** A table of the draft's connections that its documents name. */
+export interface DocumentTable extends TableReference {
+  connectionName: string;
+  dbType: string;
+  type: CatalogTableType;
+  /** Sections of the documents that name it. */
+  sections: number;
+}
+
+export interface DocumentTablesPage {
+  items: DocumentTable[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+  partial: CatalogPartial[];
+  /** Words that were looked up: not how many names the documents hold. */
+  namesRead: number;
+  /** The documents name more tables than were looked up. */
+  namesCut: boolean;
+}
+
+export function listTablesInDocuments(id: string, { page, pageSize }: { page: number; pageSize: number }, signal?: AbortSignal): Promise<DocumentTablesPage> {
+  return api.get<DocumentTablesPage>(`${pathOf(id)}/tables-in-documents?page=${page}&pageSize=${pageSize}`, { signal });
 }
 
 /** Why no further draft can be made, or null for any other error. */

@@ -5,6 +5,7 @@ import { isRunLive } from '../../../services/semanticModelRuns';
 import type { SemanticModelRun } from '../../../types';
 import type { JobProgressStep } from '../../../types/jobProgress';
 import { CATCHES_UP, type JobStatusCompactProps } from '../../../ui';
+import { providerFaultText } from '../../../utils/providerFault';
 import { BUDGET_STOP_STATUS, BUDGET_STOP_TEXT, isBudgetStop } from '../../ai-usage/budgetText';
 import { shareText } from '../review/crossSourceProof';
 import { proofSentence } from '../review/relationshipEvidence';
@@ -32,8 +33,7 @@ const CODE_SENTENCE: Record<string, string> = {
   nothing_to_do: 'There was nothing to do in this step.',
   not_requested: 'This run was not asked to do this step.',
   no_tables_read: 'None of the tables could be read: check the connection and what it may read, then start again.',
-  no_tables_described: 'The AI model described none of the tables: check the AI provider, then start again.',
-  llm_error: 'The AI model did not answer as expected: check the AI provider, then start again.',
+  no_tables_described: 'The AI model answered, but no answer could be used. Try again or choose another model.',
   TOKEN_BUDGET_EXCEEDED: BUDGET_STOP_TEXT,
   model_invalid: 'The generated model has a problem that Knecta could not repair: start again.',
   merge_failed: 'The new version could not be put into the model: start again.',
@@ -47,12 +47,14 @@ const CODE_SENTENCE: Record<string, string> = {
 const known = <T,>(table: Record<string, T>, key: string | null | undefined): T | undefined =>
   key && Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined;
 
-/** One sentence with a next action. An unknown code gets a general sentence, never the code. */
-export const runErrorText = (code: string | null | undefined): string => known(CODE_SENTENCE, code) ?? CODE_SENTENCE.internal;
+/** What happened, with a next action. An unknown code gets a general sentence, never the code. `canOpenProviders`: `useCanOpenLlmProviders()`. */
+export const runErrorText = (code: string | null | undefined, canOpenProviders = false): string =>
+  providerFaultText(code, canOpenProviders) ?? known(CODE_SENTENCE, code) ?? CODE_SENTENCE.internal;
 
 /** What a step that failed in a run that was saved means: the model lacks it. */
 const lostStepText = (code: string | null): string => {
   if (isBudgetStop(code)) return `${BUDGET_STOP_TEXT} The rest of the model is saved.`;
+  // Here the code also stands for an answer that could not be used
   return code === 'llm_error' ? 'The AI model did not answer as expected. The rest of the model is saved.' : 'This step did not finish. The rest of the model is saved.';
 };
 
@@ -153,7 +155,7 @@ const keptText = (progress: RunProgress, canStartAgain: boolean): string => {
 };
 
 /** Under the title: the step while the run works, then the outcome. */
-export function cardStatus(progress: RunProgress, canStartAgain = false): string {
+export function cardStatus(progress: RunProgress, canStartAgain = false, canOpenProviders = false): string {
   switch (progress.status) {
     case 'queued':
       return 'Waiting to start';
@@ -163,7 +165,7 @@ export function cardStatus(progress: RunProgress, canStartAgain = false): string
     case 'failed':
       // Without its model there is nothing that was kept
       if (progress.errorCode === 'model_not_found') return runErrorText(progress.errorCode);
-      return `${isBudgetStop(progress.errorCode) ? BUDGET_STOP_STATUS : runErrorText(progress.errorCode)} ${keptText(progress, canStartAgain)}`;
+      return `${isBudgetStop(progress.errorCode) ? BUDGET_STOP_STATUS : runErrorText(progress.errorCode, canOpenProviders)} ${keptText(progress, canStartAgain)}`;
     case 'cancelled':
       return keptText(progress, canStartAgain);
     case 'partial':

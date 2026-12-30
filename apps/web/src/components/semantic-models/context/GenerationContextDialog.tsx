@@ -8,7 +8,8 @@
  *
  * - `purpose="model"` (the model header): Save writes the parts with
  *   `PUT /semantic-models/:id/context` and `If-Match`; a stale version shows
- *   the shared stale message. Files are uploaded while editing and read by the
+ *   the shared stale message. Before it writes, it says what the change affects
+ *   and asks what to do (#1341, `ContextImpactStep`). Files are uploaded while editing and read by the
  *   API (#1337); Save puts them into the context by their ids, and leaving
  *   without saving takes them back.
  * - `purpose="request"` (a suggestion or a regeneration): Edit offers "Use for
@@ -43,15 +44,20 @@ import { useBreakpoint, useDisplayTimeZone } from '../../../ui';
 import {
   contextAuthorLines,
   contextErrorMessage,
+  getContextImpact,
   getGenerationContext,
   isPlainContext,
   saveGenerationContext,
+  type ContextImpact,
   type ContextLimits,
   type GenerationContext,
 } from '../../../services/semanticModelSuggestions';
 import { modelContextFiles, type ContextFileOwner } from '../../../services/semanticModelContextFiles';
+import type { RegenerationRequest } from '../../../services/semanticModelRegeneration';
+import { ApiError } from '../../../services/api';
 import { isStaleVersion } from '../../../services/semanticModelElements';
-import { createContextDraft, draftOfText, joinParts, useAddedParts, useDraftTouched, useFilesUnderWay, type ContextDraft, type DraftSource } from './contextDraft';
+import { createContextDraft, draftOfContext, draftOfText, joinParts, useAddedParts, useDraftTouched, useFilesUnderWay, type ContextDraft, type DraftSource } from './contextDraft';
+import { ContextImpactStep, updateRequest, type ContextSaveChoice } from './ContextImpactStep';
 import { ContextSizeMeter } from './ContextSizeMeter';
 import { discardUploads } from './contextUploads';
 import { GenerationContextEditor } from './GenerationContextEditor';
@@ -80,10 +86,27 @@ export interface GenerationContextDialogProps {
   onClose: () => void;
   onApply?: (choice: ContextChoice) => void;
   /** After a `PUT`: the stored context and the new model version. */
-  onSaved?: (ctx: GenerationContext) => void;
+  onSaved?: (ctx: GenerationContext, before: GenerationContext | null) => void;
+  /** Model purpose: what a save can bring up to date. Without it a save only saves. */
+  update?: ContextUpdateOptions;
+  /** Model purpose: open in the editor, with files picked already. */
+  startInEdit?: boolean;
+  pickedFiles?: File[];
   /** Stale version: load the latest model. */
   onReload?: () => void;
 }
+
+export interface ContextUpdateOptions {
+  /** Every dataset of the model; empty when it has no document. */
+  datasets: string[];
+  /** `semantic_models:generate`. */
+  canGenerate: boolean;
+  /** After the save: the run that was chosen, and the version the save left. */
+  onUpdate: (request: RegenerationRequest, version: number) => void;
+}
+
+/** The reader has to change something first: saving as it is would be refused as well. */
+const refusesSave = (err: unknown) => err instanceof ApiError && err.status >= 400 && err.status < 500 && err.status !== 429 && err.status !== 408;
 
 const characters = (x: number) => `${x.toLocaleString('en-US')} ${x === 1 ? 'character' : 'characters'}`;
 
@@ -99,6 +122,9 @@ export function GenerationContextDialog({
   onClose,
   onApply,
   onSaved,
+  update,
+  startInEdit = false,
+  pickedFiles,
   onReload,
 }: GenerationContextDialogProps) {
   // The author lines hold a date in the display zone
@@ -115,12 +141,27 @@ export function GenerationContextDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
+  /** What the draft would change, while the person chooses what to do; null in the editor. */
+  const [impact, setImpact] = useState<ContextImpact | null>(null);
+  const [saveChoice, setSaveChoice] = useState<ContextSaveChoice>('save');
+  /** The impact could not be read: the draft can still be saved. */
+  const [impactFailed, setImpactFailed] = useState(false);
+  const picked = useRef<File[]>([]);
+  const takePicked = useCallback(() => picked.current.splice(0), []);
+  const opening = useRef({ startInEdit, pickedFiles });
+  opening.current = { startInEdit, pickedFiles };
 
   const load = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
     try {
-      setCtx(await getGenerationContext(modelId));
+      const read = await getGenerationContext(modelId);
+      setCtx(read);
+      if (opening.current.startInEdit) {
+        picked.current = [...(opening.current.pickedFiles ?? [])];
+        setDraft(draftOfContext(read));
+        setEditing(true);
+      }
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'The context could not be loaded');
     } finally {
@@ -135,6 +176,9 @@ export function GenerationContextDialog({
     setError(null);
     setStale(false);
     setBusy(false);
+    setImpact(null);
+    setImpactFailed(false);
+    if (opening.current.startInEdit) setCtx(null);
     void load();
   }, [open, load]);
 
@@ -153,7 +197,7 @@ export function GenerationContextDialog({
 
   const saved = ctx?.context ?? '';
   const shown = purpose === 'request' && override !== null ? override : saved;
-  const savedDraft = () => (ctx?.parts?.length ? createContextDraft(ctx.parts) : draftOfText(saved));
+  const savedDraft = () => (ctx ? draftOfContext(ctx) : draftOfText(''));
 
   const startEdit = () => {
     if (purpose === 'request' && override !== null) setDraft(applied.current?.text === override ? createContextDraft(applied.current.parts) : draftOfText(override));
@@ -169,7 +213,7 @@ export function GenerationContextDialog({
       const result = await saveGenerationContext(modelId, draft.writes(), modelVersion ?? ctx?.modelVersion ?? 0);
       savedWith.current = draft;
       setCtx(result);
-      onSaved?.(result);
+      onSaved?.(result, ctx);
       return result;
     } catch (err) {
       if (isStaleVersion(err)) setStale(true);
@@ -178,16 +222,56 @@ export function GenerationContextDialog({
     }
   };
 
+  const saveOnly = async () => {
+    setBusy(true);
+    const ok = await put();
+    setBusy(false);
+    if (!ok) return;
+    if (startInEdit || impact) onClose();
+    else setEditing(false);
+  };
+
+  /** Save in the editor: what the change affects, then the choice. Nothing is written yet. */
+  const askWhatChanges = async ({ datasets, canGenerate }: ContextUpdateOptions) => {
+    setBusy(true);
+    setImpactFailed(false);
+    let found: ContextImpact;
+    try {
+      found = await getContextImpact(modelId, draft.writes());
+    } catch (err) {
+      setBusy(false);
+      setImpactFailed(!refusesSave(err));
+      setError(refusesSave(err) ? contextErrorMessage(err) : `What your change affects could not be worked out. ${contextErrorMessage(err)}`);
+      return;
+    }
+    // The same text: the write says so, or stores what no step reads differently
+    if (found.unchanged) return void (await saveOnly());
+    setSaveChoice(canGenerate && datasets.length > 0 && found.datasets.length > 0 ? 'affected' : 'save');
+    setImpact(found);
+    setBusy(false);
+  };
+
+  const confirmSave = async () => {
+    if (busy || !impact || !update) return;
+    setError(null);
+    setStale(false);
+    const request = updateRequest(saveChoice, impact, update.datasets);
+    if (!request) return void (await saveOnly());
+    setBusy(true);
+    const result = await put();
+    setBusy(false);
+    if (!result) return;
+    onClose();
+    update.onUpdate(request, result.modelVersion);
+  };
+
   const submit = async () => {
     if (busy) return;
     setError(null);
     setStale(false);
     if (purpose === 'model') {
-      setBusy(true);
-      const ok = await put();
-      setBusy(false);
-      if (ok) setEditing(false);
-      return;
+      if (update) return void (await askWhatChanges(update));
+      return void (await saveOnly());
     }
     // A request: the saved text unchanged means "the model's context"
     if (choice === 'request' || !saveNow) {
@@ -203,7 +287,8 @@ export function GenerationContextDialog({
   };
 
   const authorLines = ctx ? contextAuthorLines(ctx) : [];
-  const subtitle = `${modelName ? `${modelName} · ` : ''}sent with generation runs and suggestions`;
+  const changing = purpose === 'model' && editing;
+  const subtitle = changing && modelName ? modelName : `${modelName ? `${modelName} · ` : ''}sent with generation runs and suggestions`;
   const confirmLabel =
     purpose === 'model' ? 'Save' : choice === 'save' ? (saveNow ? 'Save and use' : 'Save and use for this run') : 'Use for this request';
 
@@ -220,7 +305,7 @@ export function GenerationContextDialog({
       aria-labelledby="generation-context-title"
     >
       <DialogTitle id="generation-context-title" sx={{ pr: 7 }}>
-        Generation context
+        {!changing ? 'Generation context' : impact ? 'Save context' : 'Edit context'}
         <Typography variant="body2" color="text.secondary" component="span" sx={{ display: 'block' }}>
           {subtitle}
         </Typography>
@@ -288,6 +373,9 @@ export function GenerationContextDialog({
 
         {ctx && editing && (
           <>
+            {impact && update && (
+              <ContextImpactStep impact={impact} choice={saveChoice} onChoice={setSaveChoice} canGenerate={update.canGenerate} hasModel={update.datasets.length > 0} disabled={busy} />
+            )}
             {error && (
               <Alert
                 severity={stale ? 'warning' : 'error'}
@@ -297,26 +385,33 @@ export function GenerationContextDialog({
                     <Button color="inherit" size="small" onClick={onReload}>
                       Reload
                     </Button>
+                  ) : impactFailed ? (
+                    <Button color="inherit" size="small" disabled={busy || filesUnderWay > 0} onClick={() => void saveOnly()} sx={{ minHeight: 44, whiteSpace: 'nowrap' }}>
+                      Save only
+                    </Button>
                   ) : undefined
                 }
               >
                 {error}
               </Alert>
             )}
-            <EditContext
-              draft={draft}
-              owner={owner}
-              limits={ctx.limits}
-              purpose={purpose}
-              choice={choice}
-              onChoice={setChoice}
-              saveNow={saveNow}
-              savedPlain={isPlainContext(ctx)}
-              overridden={override !== null}
-              onReset={() => setDraft(savedDraft())}
-              disabled={busy}
-            />
-            {authorLines.map((l) => (
+            {!impact && (
+              <EditContext
+                takePicked={takePicked}
+                draft={draft}
+                owner={owner}
+                limits={ctx.limits}
+                purpose={purpose}
+                choice={choice}
+                onChoice={setChoice}
+                saveNow={saveNow}
+                savedPlain={isPlainContext(ctx)}
+                overridden={override !== null}
+                onReset={() => setDraft(savedDraft())}
+                disabled={busy}
+              />
+            )}
+            {!impact && authorLines.map((l) => (
               <Typography key={l} variant="caption" color="text.secondary" sx={{ display: 'block' }}>
                 {l}
               </Typography>
@@ -334,6 +429,24 @@ export function GenerationContextDialog({
               </Button>
             )}
           </>
+        ) : impact ? (
+          <>
+            <Button
+              variant="outlined"
+              onClick={() => {
+                setImpact(null);
+                setError(null);
+                setStale(false);
+              }}
+              disabled={busy}
+              sx={{ mr: { sm: 'auto' } }}
+            >
+              Back
+            </Button>
+            <Button variant="contained" onClick={() => void confirmSave()} disabled={busy} startIcon={busy ? <CircularProgress size={16} color="inherit" /> : undefined}>
+              {saveChoice === 'save' ? 'Save' : 'Save and update'}
+            </Button>
+          </>
         ) : (
           <>
             {filesUnderWay > 0 && (
@@ -341,7 +454,7 @@ export function GenerationContextDialog({
                 {filesUnderWay === 1 ? 'You can save when the file is read.' : `You can save when the ${filesUnderWay} files are read.`}
               </Typography>
             )}
-            <Button onClick={() => setEditing(false)} disabled={busy}>
+            <Button variant={changing ? 'outlined' : 'text'} onClick={() => (startInEdit ? onClose() : setEditing(false))} disabled={busy} sx={changing && filesUnderWay === 0 ? { mr: { sm: 'auto' } } : undefined}>
               Cancel
             </Button>
             <Button variant="contained" onClick={() => void submit()} disabled={busy || filesUnderWay > 0} aria-describedby={filesUnderWay > 0 ? 'context-files-under-way' : undefined} startIcon={busy ? <CircularProgress size={16} color="inherit" /> : undefined}>
@@ -355,6 +468,7 @@ export function GenerationContextDialog({
 }
 
 interface EditContextProps {
+  takePicked: () => File[];
   draft: ContextDraft;
   owner?: ContextFileOwner;
   limits?: ContextLimits;
@@ -371,7 +485,7 @@ interface EditContextProps {
 }
 
 /** Its own component: only it renders when a file is added or the size is known. */
-function EditContext({ draft, owner, limits, purpose, choice, onChoice, saveNow, savedPlain, overridden, onReset, disabled }: EditContextProps) {
+function EditContext({ takePicked, draft, owner, limits, purpose, choice, onChoice, saveNow, savedPlain, overridden, onReset, disabled }: EditContextProps) {
   const meter = useContextMeasure(draft);
   const added = useAddedParts(draft);
   const touched = useDraftTouched(draft);
@@ -383,7 +497,7 @@ function EditContext({ draft, owner, limits, purpose, choice, onChoice, saveNow,
 
   return (
     <>
-      <GenerationContextEditor draft={draft} owner={owner} limits={limits} marksNew label="Context" autoFocus disabled={disabled} maxHeight="45vh" />
+      <GenerationContextEditor draft={draft} owner={owner} limits={limits} marksNew label="Context" autoFocus disabled={disabled} maxHeight="45vh" takePicked={takePicked} />
       {purpose === 'request' && (touched || overridden) && (
         <Link component="button" type="button" variant="body2" onClick={onReset} sx={{ display: 'inline-flex', alignItems: 'center', alignSelf: 'flex-start', gap: 0.5, minHeight: 44 }}>
           <ResetIcon sx={{ fontSize: 16 }} aria-hidden /> Reset to the saved context

@@ -108,11 +108,27 @@ For some models Knecta does not know the limit. It then says so and blocks nothi
 
 ### Read and edit it
 
-Press **Context** in the model header.
+The model's **Overview** starts with the **Context** card: your notes, your files, and who edited them last. Press **Edit context**. With no context yet, press **Add context** or **Add files**. You can also press **Context** in the model header.
 
 <img src="../ux/screenshots/web-semantic-model-context-desktop-dark.png" alt="Generation context dialog showing the saved text, who saved and edited it, and a character count" width="100%">
 
-The dialog shows the text, who saved it, who last edited it and when. **Edit** lets you change it. If someone else changed the model in the meantime, press **Reload** and try again.
+The dialog shows the text, who saved it, who last edited it and when. **Edit** lets you change it (the card opens the editor at once). If someone else changed the model in the meantime, press **Reload** and try again.
+
+### After you change it
+
+When you press **Save**, Knecta first says what your change affects: which datasets and metrics. Nothing is saved yet. A changed note, or text that names no table, affects the whole model. Then choose:
+
+| Choice | What happens |
+|---|---|
+| **Update only what it affects** (recommended) | The context is saved and only those datasets are generated again |
+| **Save only** | The context is saved. Nothing is rebuilt now; the next run uses it |
+| **Rebuild the whole model** | The context is saved and every dataset, relationship and metric is generated again |
+
+What you accepted or edited is kept. Where Knecta now proposes something else, the card says how many items have a new version: compare each and keep the one you want. An update uses AI tokens, and needs the permission to generate semantic models.
+
+If the page says **The context is saved, but the update did not start**, press **Start the update**. The message is gone after you reload the page; you can then use **Regenerate**.
+
+A file counts as replaced only when the new one has the same name. **History** shows the change to the context and the update as two versions.
 
 **Edit** shows the files of the context as files, so you can add and remove them. **Save** keeps the text and the files.
 

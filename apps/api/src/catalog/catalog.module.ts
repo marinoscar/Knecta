@@ -11,5 +11,6 @@ import { CatalogUsageService } from './catalog-usage.service';
   imports: [PrismaModule, DiscoveryModule, CatalogCacheModule, QueryHistoryModule],
   controllers: [CatalogController],
   providers: [CatalogService, CatalogUsageService],
+  exports: [CatalogService],
 })
 export class CatalogModule {}

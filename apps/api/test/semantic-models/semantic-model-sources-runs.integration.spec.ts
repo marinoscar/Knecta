@@ -3,6 +3,7 @@
  * older one-connection body, and running it. The application runs with a
  * mocked Prisma; no warehouse and no model call.
  */
+import { BadRequestException } from '@nestjs/common';
 import request from 'supertest';
 import { randomBytes, randomUUID } from 'crypto';
 import { TestContext, createTestApp, closeTestApp } from '../helpers/test-app.helper';
@@ -11,6 +12,7 @@ import { setupBaseMocks } from '../fixtures/mock-setup.helper';
 import { createMockContributorUser, authHeader } from '../helpers/auth-mock.helper';
 import { createMockUserWithRelations } from '../fixtures/test-data.factory';
 import { AgentService } from '../../src/semantic-models/agent/agent.service';
+import { LlmService } from '../../src/llm/llm.service';
 
 interface FakeConnection {
   id: string;
@@ -48,6 +50,8 @@ describe('Semantic model runs over sources (#638)', () => {
   const storedRows = () => context.prismaMock.semanticModelRun.create.mock.calls.map((c: any[]) => c[0].data);
 
   beforeAll(async () => {
+    // A run starts only with a provider (#1370); no model is called
+    process.env.OPENAI_API_KEY = randomBytes(32).toString('base64');
     process.env.ENCRYPTION_KEY = randomBytes(32).toString('base64');
     context = await createTestApp({ useMockDatabase: true });
   });
@@ -105,6 +109,18 @@ describe('Semantic model runs over sources (#638)', () => {
   });
 
   describe('POST /api/semantic-models/runs', () => {
+    it('409 LLM_NOT_CONFIGURED without an AI provider, and writes nothing (#1370)', async () => {
+      const id = connection();
+      jest
+        .spyOn(context.module.get(LlmService, { strict: false }), 'getSemanticModelPhaseModels')
+        .mockRejectedValueOnce(new BadRequestException('OpenAI API key not configured'));
+      const refused = await post(legacy(id)).expect(409);
+      expect(refused.body.code).toBe('LLM_NOT_CONFIGURED');
+      expect(context.prismaMock.semanticModelRun.create).not.toHaveBeenCalled();
+      expect(context.prismaMock.auditEvent.create.mock.calls.filter((c: any[]) => c[0].data.action === 'semantic_models:run:create')).toEqual([]);
+      expect(parts).toEqual([]);
+    });
+
     it('stores the same row for the old body and for a selection naming one connection', async () => {
       const id = connection();
       await post(legacy(id)).expect(201);

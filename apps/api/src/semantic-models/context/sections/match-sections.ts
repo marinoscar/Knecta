@@ -85,6 +85,12 @@ function words(): Uint8Array {
 const startOf = (text: string, at: number, end: number) => (text.charCodeAt(at) * 31 + (at + 1 < end ? text.charCodeAt(at + 1) : 0)) & 0xffff;
 
 const lower = (text: string) => text.toLowerCase();
+/** A name as it is compared. */
+export const plain = (name: string) => lower(name).replace(/\s+/g, ' ').trim();
+/** Whether a name (`plain`) counts without a schema or a column beside it. */
+export const countsAlone = (name: string) => name.length >= MIN_NAME_CHARS && !COMMON_WORDS.has(name);
+/** Markdown writes `ORDER\_LINES`. */
+export const withoutEscapes = (text: string) => (text.includes('\\_') ? text.replaceAll('\\_', '_') : text);
 
 /** Written as no word of a sentence is: `order_lines`, `T001`, `OrderLines`, `ORDERS`. */
 const isIdentifier = (written: string) => /[_$\d]|\p{Ll}\p{Lu}/u.test(written) || (written !== lower(written) && written === written.toUpperCase());
@@ -112,7 +118,6 @@ function namesTheTable(text: string, start: number, end: number): boolean {
   const after = text.slice(end, end + AROUND_NAME);
   return AFTER_TABLE.test(before) || BEFORE_TABLE.test(after) || (LINE_STARTS.test(line) && NAME_ENDS.test(after));
 }
-const plain = (name: string) => lower(name).replace(/\s+/g, ' ').trim();
 
 interface IndexedName {
   /** What stands after its first word. */
@@ -152,7 +157,7 @@ class SectionMatcher {
 
   constructor(
     private readonly tables: SectionVocabulary,
-    private readonly generalShare: number,
+    private readonly generalShare: number = GENERAL_SHARE,
   ) {
     this.columns = tables.map(({ columns }) => {
       const byName = new Map<string, string>();
@@ -180,7 +185,7 @@ class SectionMatcher {
     const names = this.names.get(first) ?? [];
     let entry = names.find((n) => n.rest === rest);
     if (!entry) {
-      entry = { rest, alone: text.length >= MIN_NAME_CHARS && !COMMON_WORDS.has(text), tables: new Set(), bySchema: new Map() };
+      entry = { rest, alone: countsAlone(text), tables: new Set(), bySchema: new Map() };
       this.names.set(first, [...names, entry]);
       this.starts[startOf(first, 0, first.length)] = 1;
       this.longestWord = Math.max(this.longestWord, first.length);
@@ -189,8 +194,18 @@ class SectionMatcher {
     return entry;
   }
 
-  match({ heading, text, kind }: MatchableSection): SectionMatch {
-    if (kind === 'text' || this.tables.length === 0) return { scope: 'general', targets: [] };
+  match(section: MatchableSection): SectionMatch {
+    if (section.kind === 'text' || this.tables.length === 0) return { scope: 'general', targets: [] };
+    const found = this.find(section);
+    const inRun = [...found].filter(([table]) => !this.tables[table].notInRun);
+    if (inRun.length === 0) return { scope: 'general', targets: [], ...([...found.values()].some((what) => what.certain) ? { notInRun: true as const } : {}) };
+    const tooMany = found.size > 1 && found.size > this.tables.length * this.generalShare;
+    if (tooMany) return { scope: 'general', targets: [] };
+    return { scope: 'targeted', targets: inRun.sort(([a], [b]) => a - b).flatMap(([table, what]) => this.targetsOf(table, what)) };
+  }
+
+  /** The tables a section names, by place in the vocabulary, however many they are. */
+  find({ heading, text }: MatchableSection): Map<number, Found> {
     const found = new Map<number, Found>();
     this.read(text, found, false);
     if (heading) {
@@ -203,11 +218,7 @@ class SectionMatcher {
         else found.set(table, what);
       }
     }
-    const inRun = [...found].filter(([table]) => !this.tables[table].notInRun);
-    if (inRun.length === 0) return { scope: 'general', targets: [], ...([...found.values()].some((what) => what.certain) ? { notInRun: true as const } : {}) };
-    const tooMany = found.size > 1 && found.size > this.tables.length * this.generalShare;
-    if (tooMany) return { scope: 'general', targets: [] };
-    return { scope: 'targeted', targets: inRun.sort(([a], [b]) => a - b).flatMap(([table, what]) => this.targetsOf(table, what)) };
+    return found;
   }
 
   private targetsOf(at: number, { matches, columns }: Found): SectionTarget[] {
@@ -220,8 +231,7 @@ class SectionMatcher {
   }
 
   private read(source: string, found: Map<number, Found>, isHeading: boolean): void {
-    // Markdown writes `ORDER\_LINES`
-    const text = source.includes('\\_') ? source.replaceAll('\\_', '_') : source;
+    const text = withoutEscapes(source);
     // Once for the whole text; a few letters are longer in lower case, and then each word is lowered
     const all = lower(text);
     const lowered = all.length === text.length ? all : null;
@@ -348,6 +358,12 @@ class SectionMatcher {
 export function sectionMatcher(vocabulary: SectionVocabulary, { generalShare = GENERAL_SHARE }: { generalShare?: number } = {}): (section: MatchableSection) => SectionMatch {
   const matcher = new SectionMatcher(vocabulary, generalShare);
   return (section) => matcher.match(section);
+}
+
+/** The same by the names alone: the places in the vocabulary of the tables a section names, whatever it is about. */
+export function tablesNamedIn(vocabulary: SectionVocabulary): (section: MatchableSection) => Iterable<number> {
+  const matcher = new SectionMatcher(vocabulary);
+  return (section) => matcher.find(section).keys();
 }
 
 export const matchSections = (sections: readonly MatchableSection[], vocabulary: SectionVocabulary): SectionMatch[] => sections.map(sectionMatcher(vocabulary));

@@ -1,5 +1,6 @@
 /** #638: the selection of a generation run. */
 import {
+  normalizeDraftSelection,
   normalizeSelection,
   runSelectionColumns,
   selectionOfLegacyBody,
@@ -37,6 +38,30 @@ describe('run selection', () => {
       { connectionId: B, databaseName: 'x' },
       { connectionId: A, databaseName: 'one' },
     ]);
+  });
+
+  it('keeps how a table of a draft was added first, and the search text only with a search (#1343)', () => {
+    expect(
+      normalizeDraftSelection([
+        { ...ref(A.toUpperCase(), 'db', 's', 't'), via: 'search', q: 'ped' },
+        { ...ref(A, 'db', 's', 't'), via: 'schema' },
+        ref(A, 'db', 's', 'u'),
+        { ...ref(A, 'db', 's', 'u'), via: 'documents' },
+        { ...ref(A, 'db', 's', 'v'), via: 'schema', q: 'ped' },
+        { ...ref(A, 'db', 's', 'w'), q: 'ped' },
+        { ...ref(A, 'db', 's', 'x'), via: 'search', q: '' },
+      ]),
+    ).toStrictEqual([
+      { ...ref(A, 'db', 's', 't'), via: 'search', q: 'ped' },
+      ref(A, 'db', 's', 'u'),
+      { ...ref(A, 'db', 's', 'v'), via: 'schema' },
+      ref(A, 'db', 's', 'w'),
+      { ...ref(A, 'db', 's', 'x'), via: 'search' },
+    ]);
+  });
+
+  it('takes how a table was added out of the selection of a run', () => {
+    expect(normalizeSelection([{ ...ref(A, 'db', 's', 't'), via: 'search', q: 'ped' } as never])).toStrictEqual([ref(A, 'db', 's', 't')]);
   });
 
   it('fills the deprecated columns from the first source', () => {

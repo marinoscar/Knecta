@@ -12,7 +12,7 @@ import type { PromptContext } from './context-block';
 import type { MatchedSection } from './context-content';
 import type { ContextPartKind } from './context-parts';
 import type { RunContextPart } from './run-context.service';
-import { pacer } from './sections/context-sections.service';
+import { pacer } from '../../common/utils/yield-to-event-loop';
 import { sectionMatcher, type MatchableSection, type SectionTarget } from './sections/match-sections';
 import { selectionVocabulary, type SelectedTable } from './sections/section-vocabulary';
 

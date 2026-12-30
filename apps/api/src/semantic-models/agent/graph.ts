@@ -4,6 +4,7 @@ import { createReadContextNode, type RunContextReader } from './nodes/read-conte
 import { createProfileTablesNode } from './nodes/profile-tables';
 import { createCollectEvidenceNode, type RunEvidence } from './nodes/collect-evidence';
 import { createDescribeDatasetsNode } from './nodes/describe-datasets';
+import { describeFailure } from './describe/describe-failure';
 import { createDiscoverRelationshipsNode } from './nodes/discover-relationships';
 import { createGenerateRelationshipsNode } from './nodes/generate-relationships';
 import { createProveRelationshipsNode } from './nodes/prove-relationships';
@@ -183,6 +184,11 @@ export function routeAfterValidation(state: AgentStateType): 'persist_model' | '
   return 'persist_model';
 }
 
+/** Route after describing: without a dataset there is nothing to go on with (#1370). */
+export function routeAfterDescribe(state: AgentStateType): 'discover_relationships' | 'fail_run' {
+  return describeFailure(state) ? 'fail_run' : 'discover_relationships';
+}
+
 /** Route after the proof inside each source: the step across sources runs only when there are several (#644). */
 export function routeAfterProof(state: AgentStateType): 'cross_source_relationships' | 'suggest_domains' {
   return severalSources(state.sources ?? []) ? 'cross_source_relationships' : 'suggest_domains';
@@ -319,7 +325,7 @@ export function buildAgentGraph(
     .addEdge('read_context', 'profile_tables')
     .addEdge('profile_tables', 'collect_evidence')
     .addEdge('collect_evidence', 'describe_datasets')
-    .addEdge('describe_datasets', 'discover_relationships')
+    .addConditionalEdges('describe_datasets', routeAfterDescribe, ['discover_relationships', 'fail_run'])
     .addEdge('discover_relationships', 'generate_relationships')
     .addEdge('generate_relationships', 'prove_relationships')
     // SMQ.19 and SMQ.8 run after the proof: both see only the relationships that were kept

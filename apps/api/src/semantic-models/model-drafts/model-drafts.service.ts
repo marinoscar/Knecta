@@ -11,7 +11,7 @@ import { NO_FILE, RUN_CONTEXT_SELECT, RunContextService, toSource, type RunConte
 import { ContextSectionsService } from '../context/sections/context-sections.service';
 import type { CreateModelDraftBody, ModelDraftFields } from '../dto/model-draft.dto';
 import { plannedDescription } from '../sources/generation-plan';
-import { assertSelectionSize, normalizeSelection, selectionOfRun, type TableReference } from '../sources/run-selection';
+import { assertSelectionSize, normalizeDraftSelection, normalizeSelection, selectionOfRun, type DraftTable, type TableReference } from '../sources/run-selection';
 import { ProcessTurns } from '../../common/utils/process-turns';
 
 /** Drafts one person can have. */
@@ -32,8 +32,8 @@ const DRAFT_SELECT = {
 } as const satisfies Prisma.SemanticModelDraftSelect;
 type DraftRow = Prisma.SemanticModelDraftGetPayload<{ select: typeof DRAFT_SELECT }>;
 
-const asJson = (selection: TableReference[]) => selection as unknown as Prisma.InputJsonValue;
-const tablesOf = (row: Pick<DraftRow, 'selection'>) => row.selection as unknown as TableReference[];
+const asJson = (selection: DraftTable[]) => selection as unknown as Prisma.InputJsonValue;
+const tablesOf = (row: Pick<DraftRow, 'selection'>) => row.selection as unknown as DraftTable[];
 
 /** Whether a run reads the query history, by connection id. */
 export type HistoryChoice = Record<string, boolean>;
@@ -41,7 +41,7 @@ const choiceOf = (row: { queryHistory: Prisma.JsonValue }) => (row.queryHistory 
 
 /** `GET /api/semantic-models/drafts/:id`. */
 export interface ModelDraftView extends Omit<DraftRow, 'selection' | 'queryHistory'> {
-  selection: TableReference[];
+  selection: DraftTable[];
   queryHistory: HistoryChoice;
   /** When it is deleted unless it is changed before. */
   expiresAt: Date;
@@ -218,7 +218,8 @@ export class ModelDraftsService {
     return {
       name: draft.name,
       description: draft.description,
-      selection,
+      // Without how each table was added
+      selection: normalizeSelection(selection),
       queryHistory: choiceOf(draft),
       parts: draft.contextParts.map(toSource),
       handOver: async (tx, runId) => {
@@ -262,8 +263,8 @@ export class ModelDraftsService {
 const given = (fields: ModelDraftFields) => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as ModelDraftFields;
 
 /** Each table and connection once, within the limits of a run, and no table of a connection that is not chosen. */
-function checked<T extends ModelDraftFields>(fields: T): T & { selection: TableReference[]; connectionIds: string[]; queryHistory: HistoryChoice } {
-  const selection = normalizeSelection(fields.selection ?? []);
+function checked<T extends ModelDraftFields>(fields: T): T & { selection: DraftTable[]; connectionIds: string[]; queryHistory: HistoryChoice } {
+  const selection = normalizeDraftSelection(fields.selection ?? []);
   const connectionIds = [...new Set((fields.connectionIds ?? []).map((id) => id.toLowerCase()))];
   assertSelectionSize(selection, connectionIds);
   const chosen = new Set(connectionIds);

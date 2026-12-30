@@ -26,6 +26,8 @@ export type FailedTableReasonCode =
   | 'discovery_failed'
   /** The model call failed (provider error, timeout) */
   | 'llm_error'
+  /** The provider refused the key (#1370) */
+  | 'llm_key_refused'
   /** The model answered, but not with an answer that matches the output schema, after one retry (SMQ.6) */
   | 'invalid_response'
   | 'unknown_error';

@@ -90,7 +90,8 @@ describe('model Context button (mock 04)', () => {
 
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0]).toEqual({ body: { parts: [{ id: 'p-1', kind: 'text', title: '', text: 'New text' }] }, ifMatch: `"${VERSION}"` });
-    expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ modelVersion: VERSION + 1, context: 'New text' }));
+    // With what was stored before, so the page can mark what is new (#1341)
+    expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ modelVersion: VERSION + 1, context: 'New text' }), expect.objectContaining({ modelVersion: VERSION }));
     // Back to read mode with the stored text
     expect(await within(dialog).findByTestId('context-text')).toHaveTextContent('New text');
   });

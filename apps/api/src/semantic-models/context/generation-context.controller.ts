@@ -1,16 +1,17 @@
-import { Body, Controller, Get, Headers, Param, Put } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Param, Post, Put } from '@nestjs/common';
 import { ApiHeader, ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { AcceptsLargeBody, LARGE_BODY_413, LARGE_BODY_DESCRIPTION } from '../../common/body-limit/large-body';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
-import { UpdateGenerationContextDto } from '../dto/generation-context.dto';
+import { ContextImpactDto, UpdateGenerationContextDto } from '../dto/generation-context.dto';
 import { parseModelVersion } from '../elements/semantic-model-elements.service';
+import { CONTEXT_IMPACT_RATE_LIMIT, ContextImpactService } from './context-impact.service';
 import { GenerationContextService } from './generation-context.service';
 import { ApiTag } from '../../openapi/api-tags';
 import { ApiData } from '../../openapi/response-schema';
-import { ContextSectionSchema, GenerationContextSchema, GenerationContextUpdatedSchema } from '../semantic-models.responses';
+import { ContextImpactSchema, ContextSectionSchema, GenerationContextSchema, GenerationContextUpdatedSchema } from '../semantic-models.responses';
 import { RequestBudget } from '../../common/decorators/request-budget.decorator';
 
 const VIEW_DESCRIPTION =
@@ -20,7 +21,10 @@ const VIEW_DESCRIPTION =
 @ApiTag('MODEL_CONTEXT')
 @Controller('semantic-models/:id/context')
 export class GenerationContextController {
-  constructor(private readonly service: GenerationContextService) {}
+  constructor(
+    private readonly service: GenerationContextService,
+    private readonly impactService: ContextImpactService,
+  ) {}
 
   @Get()
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
@@ -89,5 +93,30 @@ export class GenerationContextController {
     @Headers('if-match') ifMatch?: string,
   ) {
     return this.service.put(id, body, parseModelVersion(ifMatch), userId);
+  }
+
+  @Post('impact')
+  @RequestBudget()
+  @AcceptsLargeBody()
+  @HttpCode(HttpStatus.OK)
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @ApiOperation({
+    summary: 'Preview what a changed context touches',
+    description:
+      'Body { parts } as `PUT` takes it. Compares the texts with the context as it is and names the datasets that the changed sections are about, ' +
+      'and the metrics whose formula uses one. `everything` when a note or a section about no table in particular changed: the lists then hold ' +
+      'every dataset and metric. White space, a page break or the same file again touches nothing, nor does a section about tables that the model ' +
+      'does not have. Writes nothing, calls no model, reads names of tables only and is not audited. ' +
+      `To save the context, use \`PUT\`; to update what it touches, start a run with the scope \`context_change\`. ${LARGE_BODY_DESCRIPTION}`,
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiData(ContextImpactSchema, { description: '{ changes: [{ kind, partId, title, everything, datasets, metrics }], everything, datasets, metrics, unchanged }' })
+  @ApiResponse({ status: 400, description: 'Invalid body, or a text that cannot be stored' })
+  @ApiResponse({ status: 404, description: 'Model not found, or CONTEXT_FILE_NOT_FOUND: an entry without a text names no part of the model and no file you uploaded' })
+  @ApiResponse({ status: 409, description: 'CONTEXT_FILE_READING: a file of the list is still being read; CONTEXT_FILE_LIMIT: over 50 files; SEMANTIC_MODEL_DELETING' })
+  @ApiResponse({ status: 413, description: LARGE_BODY_413 })
+  @ApiResponse({ status: 429, description: `TOO_MANY_REQUESTS: over ${CONTEXT_IMPACT_RATE_LIMIT} per user per minute (details.retryAfterSeconds)` })
+  async impact(@Param('id', ParseUUIDPipe) id: string, @Body() { parts }: ContextImpactDto, @CurrentUser('id') userId: string) {
+    return this.impactService.impact(id, parts, userId);
   }
 }

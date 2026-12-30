@@ -324,6 +324,31 @@ describe('PostgreSQL table search (#1342)', () => {
     expect(query.values).toEqual([['v'], null, 'public', 'orders', 'public', 11]);
   });
 
+  describe('names (#1343)', () => {
+    it('binds them as one list after the other values and compares without letter case', () => {
+      const names = ['pedidos', "o'brien", 'a_b%', 'x"; DROP TABLE y; --'];
+      const query = buildSearchTablesQuery({ names, limit: 10 });
+
+      expect(query.values.slice(1)).toEqual([null, null, null, null, 11, names]);
+      expect(query.text).toContain('AND lower(c.relname::text COLLATE "default") = ANY(SELECT lower(asked COLLATE "default") FROM unnest($7::text[]) AS asked)');
+      for (const name of names) expect(query.text).not.toContain(name);
+    });
+
+    it('leaves the statement as it was without names', () => {
+      const query = buildSearchTablesQuery({ q: 'a', limit: 10 });
+
+      expect(query.text).not.toContain('$7');
+      expect(query.values).toHaveLength(6);
+    });
+
+    it('still asks for nothing when the list is empty', () => {
+      const query = buildSearchTablesQuery({ names: [], limit: 10 });
+
+      expect(query.text).toContain('unnest($7::text[])');
+      expect(query.values[6]).toEqual([]);
+    });
+  });
+
   describe('searchTables', () => {
     beforeEach(() => {
       jest.clearAllMocks();

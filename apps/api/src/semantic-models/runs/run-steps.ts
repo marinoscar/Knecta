@@ -18,8 +18,14 @@ export const RUN_CODES = [
   /** Skipped: this regeneration was asked for without metrics. */
   'not_requested',
   'no_tables_read',
+  /** The tables were read, and no answer of the model could be used. */
   'no_tables_described',
+  /** The provider could not be reached, or answered with an error. */
   'llm_error',
+  /** The provider refused the key. */
+  'llm_key_refused',
+  /** There was no provider any more when the run started to work. */
+  'llm_not_configured',
   'model_invalid',
   /** The regenerated part does not fit the model any more; the model is unchanged. */
   'merge_failed',
@@ -186,7 +192,9 @@ function settled(row: RunProgressRow, stored: Stored): { status: JobStatus; step
       return { status: ended.some((step) => step.state === 'failed') ? 'partial' : 'completed', steps: ended, errorCode };
     }
     case 'failed': {
-      const code = (errorCode ?? 'internal') as RunCode;
+      // Until the worker writes the code, that of a table step that found nothing: the run failed because of it
+      const tableStep = (['profile_tables', 'describe_datasets'] as const).map((key) => stepOf(steps, key)).find((step) => step?.state === 'failed');
+      const code = (errorCode ?? tableStep?.errorCode ?? 'internal') as RunCode;
       const open = steps.some((step) => step.state === 'running') || !steps.some((step) => step.state === 'failed');
       return { status: 'failed', steps: open ? interruptSteps(steps, code) : steps, errorCode: code };
     }
