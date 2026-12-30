@@ -10,7 +10,11 @@
  * stand-in embeddings of the sample data's ontology build.
  *
  * To hold a job in the middle, the stack locks one table of the API's database
- * (`POST /__e2e/lock`): reading the elements of a model then waits.
+ * (`POST /__e2e/lock`): reading the elements of a model then waits. Each read
+ * that waits keeps one connection of the API's pool, also after the page that
+ * sent it is gone, and the pool has only five on a machine with two cores
+ * (Prisma: two per core and one). So a page is loaded to the end before the
+ * lock (`openModel`): its reads are not among those that wait (#1462).
  */
 import { expect, test, type APIRequestContext, type Download, type Locator, type Page } from '@playwright/test';
 import ExcelJS from 'exceljs';
@@ -176,9 +180,18 @@ async function expectInGraph(page: Page, ontology: string, centre: { name: strin
   await expect(page.getByText(`Centred on ${centre.displayName}`)).toBeVisible();
 }
 
+/** Opens the model and waits for the two reads of its elements, which can end after the heading shows. */
 async function openModel(page: Page): Promise<void> {
+  const elementReads = Promise.all(
+    ['elements/summary', 'elements'].map(async (path) => {
+      const response = await page.waitForResponse((r) => new URL(r.url()).pathname === `/api/semantic-models/${MODEL}/${path}`);
+      expect(response.status(), path).toBe(200);
+      await response.finished();
+    }),
+  );
   await page.goto(`/semantic-models/${MODEL}`);
   await expect(page.getByRole('heading', { name: MODEL_NAME })).toBeVisible();
+  await elementReads;
 }
 
 // ─── 1 and 2. A semantic model through a workbook ────────────────────────────
