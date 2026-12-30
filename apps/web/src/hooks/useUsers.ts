@@ -87,10 +87,12 @@ export function useUsers(): UseUsersResult {
     async (id: string, roles: string[]) => {
       setError(null);
       try {
-        const updatedUser = await updateUserRolesApi(id, roles);
-        // Update the user in the list
+        const { roles: newRoles, updatedAt } = await updateUserRolesApi(id, roles);
+        // The answer is not a full list row: keep the row, take what changed
         setUsers((prevUsers) =>
-          prevUsers.map((user) => (user.id === id ? updatedUser : user)),
+          prevUsers.map((user) =>
+            user.id === id ? { ...user, roles: newRoles, updatedAt } : user,
+          ),
         );
       } catch (err) {
         const message =

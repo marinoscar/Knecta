@@ -174,20 +174,28 @@ export const handlers = [
     return HttpResponse.json({ message: 'Not found' }, { status: 404 });
   }),
 
+  // As the API answers it: `{ roleNames }` in, a user detail (not a list row) out
   http.put(`${API_BASE}/users/:id/roles`, async ({ params, request }) => {
+    const { roleNames } = (await request.json()) as { roleNames?: unknown };
+    if (!Array.isArray(roleNames) || roleNames.length === 0) {
+      return HttpResponse.json({ message: 'At least one role is required' }, { status: 400 });
+    }
     if (params.id === mockUser.id) {
-      const body = (await request.json()) as { roles: string[] };
       return HttpResponse.json({
-        id: mockUser.id,
-        email: mockUser.email,
-        displayName: mockUser.displayName,
-        providerDisplayName: 'Test User (Provider)',
-        profileImageUrl: mockUser.profileImageUrl,
-        providerProfileImageUrl: null,
-        isActive: mockUser.isActive,
-        roles: body.roles,
-        createdAt: mockUser.createdAt,
-        updatedAt: new Date().toISOString(),
+        data: {
+          id: mockUser.id,
+          email: mockUser.email,
+          displayName: mockUser.displayName,
+          providerDisplayName: 'Test User (Provider)',
+          profileImageUrl: mockUser.profileImageUrl,
+          providerProfileImageUrl: null,
+          isActive: mockUser.isActive,
+          dailyTokenCap: null,
+          roles: roleNames,
+          identities: [],
+          createdAt: mockUser.createdAt,
+          updatedAt: new Date().toISOString(),
+        },
       });
     }
     return HttpResponse.json({ message: 'Not found' }, { status: 404 });

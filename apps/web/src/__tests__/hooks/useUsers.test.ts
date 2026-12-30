@@ -53,6 +53,40 @@ const mockUsersResponse: UsersResponse = {
   totalPages: 1,
 };
 
+const ROLES_UPDATED_AT = new Date('2024-02-01').toISOString();
+
+/** PUT /users/:id/roles as the API answers it: only `{ roleNames }`, and a user detail, not a list row. */
+function rolesHandler(requestBodies: unknown[] = []) {
+  return http.put('*/api/users/:id/roles', async ({ params, request }) => {
+    const body = (await request.json()) as { roleNames?: unknown };
+    requestBodies.push(body);
+    const { roleNames } = body;
+    if (!Array.isArray(roleNames) || roleNames.length === 0) {
+      return HttpResponse.json({ message: 'At least one role is required' }, { status: 400 });
+    }
+    const user = [mockUser1, mockUser2, mockUser3].find((u) => u.id === params.id);
+    if (!user) {
+      return HttpResponse.json({ message: 'Not found' }, { status: 404 });
+    }
+    return HttpResponse.json({
+      data: {
+        id: user.id,
+        email: user.email,
+        displayName: user.displayName,
+        providerDisplayName: user.providerDisplayName,
+        profileImageUrl: user.profileImageUrl,
+        providerProfileImageUrl: user.providerProfileImageUrl,
+        isActive: user.isActive,
+        dailyTokenCap: null,
+        roles: roleNames,
+        identities: [],
+        createdAt: user.createdAt,
+        updatedAt: ROLES_UPDATED_AT,
+      },
+    });
+  });
+}
+
 describe('useUsers', () => {
   beforeEach(() => {
     // Reset to default successful handlers
@@ -588,20 +622,12 @@ describe('useUsers', () => {
 
   describe('updateUserRoles - Role Assignment', () => {
     it('should update user roles successfully', async () => {
+      const requestBodies: unknown[] = [];
       server.use(
         http.get('*/api/users', () => {
           return HttpResponse.json(mockUsersResponse);
         }),
-        http.put('*/api/users/:id/roles', async ({ params, request }) => {
-          if (params.id === 'user-1') {
-            const body = await request.json() as { roles: string[] };
-            return HttpResponse.json({
-              ...mockUser1,
-              roles: body.roles,
-            });
-          }
-          return HttpResponse.json({ message: 'Not found' }, { status: 404 });
-        })
+        rolesHandler(requestBodies)
       );
 
       const { result } = renderHook(() => useUsers());
@@ -616,8 +642,43 @@ describe('useUsers', () => {
         await result.current.updateUserRoles('user-1', ['Admin', 'Contributor']);
       });
 
+      expect(requestBodies).toStrictEqual([{ roleNames: ['Admin', 'Contributor'] }]);
       expect(result.current.users[0].roles).toEqual(['Admin', 'Contributor']);
       expect(result.current.error).toBeNull();
+    });
+
+    it('should keep the list-row fields the answer does not have', async () => {
+      const row: UserListItem = {
+        ...mockUser1,
+        signInMethods: [{ provider: 'google', email: 'user1@example.com' }],
+        passwordStatus: 'set',
+        status: 'active',
+        lockedUntil: new Date('2024-03-01').toISOString(),
+        ownedItemCount: 3,
+      };
+      server.use(
+        http.get('*/api/users', () => {
+          return HttpResponse.json({ ...mockUsersResponse, items: [row, mockUser2] });
+        }),
+        rolesHandler()
+      );
+
+      const { result } = renderHook(() => useUsers());
+
+      await act(async () => {
+        await result.current.fetchUsers();
+      });
+
+      await act(async () => {
+        await result.current.updateUserRoles('user-1', ['Admin']);
+      });
+
+      expect(result.current.users[0]).toStrictEqual({
+        ...row,
+        roles: ['Admin'],
+        updatedAt: ROLES_UPDATED_AT,
+      });
+      expect(result.current.users[1]).toStrictEqual(mockUser2);
     });
 
     it('should handle role update error', async () => {
@@ -678,19 +739,12 @@ describe('useUsers', () => {
     });
 
     it('should update roles for the correct user', async () => {
+      const requestBodies: unknown[] = [];
       server.use(
         http.get('*/api/users', () => {
           return HttpResponse.json(mockUsersResponse);
         }),
-        http.put('*/api/users/:id/roles', ({ params }) => {
-          if (params.id === 'user-2') {
-            return HttpResponse.json({
-              ...mockUser2,
-              roles: ['Admin'],
-            });
-          }
-          return HttpResponse.json({ message: 'Not found' }, { status: 404 });
-        })
+        rolesHandler(requestBodies)
       );
 
       const { result } = renderHook(() => useUsers());
@@ -703,6 +757,8 @@ describe('useUsers', () => {
         await result.current.updateUserRoles('user-2', ['Admin']);
       });
 
+      expect(requestBodies).toStrictEqual([{ roleNames: ['Admin'] }]);
+
       // First user roles should remain unchanged
       expect(result.current.users[0].roles).toEqual(['Viewer']);
 
@@ -710,20 +766,13 @@ describe('useUsers', () => {
       expect(result.current.users[1].roles).toEqual(['Admin']);
     });
 
-    it('should handle removing all roles', async () => {
+    it('should reject removing all roles and leave the row unchanged', async () => {
+      const requestBodies: unknown[] = [];
       server.use(
         http.get('*/api/users', () => {
           return HttpResponse.json(mockUsersResponse);
         }),
-        http.put('*/api/users/:id/roles', ({ params }) => {
-          if (params.id === 'user-1') {
-            return HttpResponse.json({
-              ...mockUser1,
-              roles: [],
-            });
-          }
-          return HttpResponse.json({ message: 'Not found' }, { status: 404 });
-        })
+        rolesHandler(requestBodies)
       );
 
       const { result } = renderHook(() => useUsers());
@@ -733,10 +782,14 @@ describe('useUsers', () => {
       });
 
       await act(async () => {
-        await result.current.updateUserRoles('user-1', []);
+        await expect(result.current.updateUserRoles('user-1', [])).rejects.toThrow(
+          'At least one role is required'
+        );
       });
 
-      expect(result.current.users[0].roles).toEqual([]);
+      expect(requestBodies).toStrictEqual([{ roleNames: [] }]);
+      expect(result.current.users[0].roles).toEqual(['Viewer']);
+      expect(result.current.error).toBe('At least one role is required');
     });
   });
 
@@ -932,16 +985,12 @@ describe('useUsers', () => {
     });
 
     it('should not set loading state during role update operations', async () => {
+      const requestBodies: unknown[] = [];
       server.use(
         http.get('*/api/users', () => {
           return HttpResponse.json(mockUsersResponse);
         }),
-        http.put('*/api/users/:id/roles', () => {
-          return HttpResponse.json({
-            ...mockUser1,
-            roles: ['Admin'],
-          });
-        })
+        rolesHandler(requestBodies)
       );
 
       const { result } = renderHook(() => useUsers());
@@ -956,6 +1005,7 @@ describe('useUsers', () => {
         await result.current.updateUserRoles('user-1', ['Admin']);
       });
 
+      expect(requestBodies).toStrictEqual([{ roleNames: ['Admin'] }]);
       expect(result.current.isLoading).toBe(false);
     });
   });
@@ -1042,6 +1092,7 @@ describe('useUsers', () => {
     });
 
     it('should clear error before role update operation', async () => {
+      const requestBodies: unknown[] = [];
       server.use(
         http.get('*/api/users', () => {
           return HttpResponse.json(mockUsersResponse);
@@ -1072,18 +1123,14 @@ describe('useUsers', () => {
 
       // Now make role update succeed (which clears error via setError(null))
       server.use(
-        http.put('*/api/users/:id/roles', () => {
-          return HttpResponse.json({
-            ...mockUser1,
-            roles: ['Admin'],
-          });
-        })
+        rolesHandler(requestBodies)
       );
 
       await act(async () => {
         await result.current.updateUserRoles('user-1', ['Admin']);
       });
 
+      expect(requestBodies).toStrictEqual([{ roleNames: ['Admin'] }]);
       // Error should be cleared
       expect(result.current.error).toBeNull();
     });
@@ -1224,6 +1271,7 @@ describe('useUsers', () => {
 
   describe('State Consistency', () => {
     it('should maintain state consistency after multiple operations', async () => {
+      const requestBodies: unknown[] = [];
       server.use(
         http.get('*/api/users', () => {
           return HttpResponse.json(mockUsersResponse);
@@ -1237,16 +1285,7 @@ describe('useUsers', () => {
           }
           return HttpResponse.json({ message: 'Not found' }, { status: 404 });
         }),
-        http.put('*/api/users/:id/roles', ({ params }) => {
-          if (params.id === 'user-1') {
-            return HttpResponse.json({
-              ...mockUser1,
-              isActive: false,
-              roles: ['Admin'],
-            });
-          }
-          return HttpResponse.json({ message: 'Not found' }, { status: 404 });
-        })
+        rolesHandler(requestBodies)
       );
 
       const { result } = renderHook(() => useUsers());
@@ -1270,6 +1309,7 @@ describe('useUsers', () => {
         await result.current.updateUserRoles('user-1', ['Admin']);
       });
 
+      expect(requestBodies).toStrictEqual([{ roleNames: ['Admin'] }]);
       expect(result.current.users[0].roles).toEqual(['Admin']);
       expect(result.current.users.length).toBe(2); // Length should still be 2
       expect(result.current.error).toBeNull();
