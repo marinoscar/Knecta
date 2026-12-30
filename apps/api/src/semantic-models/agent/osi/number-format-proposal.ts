@@ -24,6 +24,16 @@ export const NumberFormatProposalSchema = z
   .nullable()
   .describe('How the number is written; null unless the evidence is clear');
 
+/**
+ * `number_format` as an answer schema holds it: the same shape is sent to the
+ * provider, but reading an answer never fails on it. The OpenAI client parses a
+ * strict reply with the schema it was given and throws, so a missing or wrong
+ * value passes through as it is, for `acceptProposedFormat` to judge.
+ */
+export const NumberFormatAnswerSchema = NumberFormatProposalSchema.catch(({ input }) => input as never);
+// A `catch` counts as optional, which would take the key out of `required` in the schema of a tool call
+NumberFormatAnswerSchema.isOptional = () => false;
+
 export interface FormatEvidence {
   /** The generation context the call was given. */
   context: string;

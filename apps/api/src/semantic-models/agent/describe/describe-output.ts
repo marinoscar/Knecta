@@ -7,7 +7,7 @@
 import { z } from 'zod';
 import type { OSIAIContext, OSIDataset, OSIField } from '../osi/types';
 import { setKnectaValues } from '../osi/knecta-extensions';
-import { NumberFormatProposalSchema } from '../osi/number-format-proposal';
+import { NumberFormatAnswerSchema } from '../osi/number-format-proposal';
 import { NUMBER_FORMAT_VALUE, StoredNumberFormat } from '../osi/number-format-value';
 import { formatDatasetSource } from '../../sources/dataset-source';
 import type { ColumnProfile, TableProfile } from '../profile/table-profile';
@@ -32,7 +32,7 @@ export const DescribeFieldSchema = z.object({
     .array(z.string())
     .max(MAX_SYNONYMS)
     .describe('0-5 words a business user would type for this column (alternate terms, expanded abbreviation, domain words); empty when the meaning is unknown'),
-  number_format: NumberFormatProposalSchema,
+  number_format: NumberFormatAnswerSchema,
 });
 
 export const DescribeOutputSchema = z.object({

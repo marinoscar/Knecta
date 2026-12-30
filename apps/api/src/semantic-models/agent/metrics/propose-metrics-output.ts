@@ -4,7 +4,7 @@
  */
 import { z } from 'zod';
 import type { ProposedMetric } from './metric-checks';
-import { NumberFormatProposalSchema } from '../osi/number-format-proposal';
+import { NumberFormatAnswerSchema } from '../osi/number-format-proposal';
 import type { StoredNumberFormat } from '../osi/number-format-value';
 
 export const MAX_METRIC_SYNONYMS = 10;
@@ -21,7 +21,7 @@ export const ProposedMetricSchema = z.object({
   question: z.string().min(1).max(500).describe('The business question this metric answers'),
   datasets: z.array(z.string()).describe('Names of the datasets the expression uses'),
   synonyms: z.array(z.string()).max(MAX_METRIC_SYNONYMS).describe('Other names people use for it; empty when none'),
-  number_format: NumberFormatProposalSchema,
+  number_format: NumberFormatAnswerSchema,
 });
 
 /** How an entry is read: an absent or wrong number format never drops the metric. */
