@@ -13,6 +13,7 @@ import { validateOssieDocument } from '../osi/ossie-schema-validator';
 import { readKnectaExtension } from '../osi/knecta-extensions';
 import { buildAgentGraph, DEFAULT_GENERATION_SETTINGS } from '../graph';
 import { COLUMNS, stubDiscovery, stubLlm, stubPrisma } from './helpers/generation-stubs';
+import { asAdmin } from '../../../../test/helpers/people';
 
 const CONNECTIONS = [
   { id: 'conn-a', name: 'Ventas', dbType: 'postgresql' },
@@ -229,7 +230,7 @@ describe('generation over two connections', () => {
     const discovery = { validateQuery: jest.fn(), executeQuery: jest.fn() };
     const settings = { getSettings: async () => ({}) };
 
-    const checked = await new MetricRecheckService(prisma as any, discovery as any, settings as any).recheck('m1', 'e1', 1, 'user-1');
+    const checked = await new MetricRecheckService(prisma as any, discovery as any, settings as any).recheck('m1', 'e1', 1, asAdmin('user-1'));
 
     expect(discovery.validateQuery).not.toHaveBeenCalled();
     expect(discovery.executeQuery).not.toHaveBeenCalled();

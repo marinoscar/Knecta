@@ -54,7 +54,7 @@ async function setup(opts: { rows?: unknown[]; sources?: unknown[] } = {}) {
   const row = () => prisma.elements.find((e: any) => e.kind === 'relationship');
   const stored = () => prisma.models[0].model;
   const relationship = () => stored().semantic_model[0].relationships[0];
-  const recheck = () => recheckService.recheck(model.id, row().id, prisma.models[0].modelVersion, USER);
+  const recheck = () => recheckService.recheck(model.id, row().id, prisma.models[0].modelVersion, asAdmin(USER));
   return { prisma, warehouse, elements, settings, id: model.id as string, row, stored, relationship, recheck };
 }
 

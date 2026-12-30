@@ -27,7 +27,7 @@ export class FieldRemapController {
 
   @Get(':elementId/columns')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'List the columns behind a dataset',
     description:
@@ -41,7 +41,7 @@ export class FieldRemapController {
   @ApiParam({ name: 'elementId', type: String, format: 'uuid', description: 'A dataset element' })
   @ApiData(DatasetColumnsSchema, { description: '{ modelVersion, dataset, sourceKind: table|query, columns: [{ name, dataType }], cached }' })
   @ApiResponse({ status: 400, description: 'NOT_A_DATASET' })
-  @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED, for a query dataset while datasets from a query are switched off' })
+  @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED, for a query dataset while datasets from a query are switched off; or CONNECTION_ACCESS_REQUIRED (details.sourceKeys): you may not use a connection it needs' })
   @ApiResponse({ status: 404, description: 'Model not found, or ELEMENT_NOT_FOUND' })
   @ApiResponse({ status: 409, description: 'ELEMENT_NOT_IN_MODEL' })
   @ApiResponse({ status: 429, description: 'RATE_LIMITED' })
@@ -51,13 +51,13 @@ export class FieldRemapController {
     @Param('elementId', ParseUUIDPipe) elementId: string,
     @CurrentUser() user: RequestUser,
   ) {
-    return this.columns.ofElement(id, elementId, () => this.queryChecks.checkRateLimit(user.id));
+    return this.columns.ofElement(id, elementId, user, () => this.queryChecks.checkRateLimit(user.id));
   }
 
   @Post(':elementId/remap')
   @RequestBudget()
   @HttpCode(HttpStatus.OK)
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Point a field at another column of its table',
     description:
@@ -92,6 +92,7 @@ export class FieldRemapController {
   ) {
     return this.service.remap(id, elementId, body as any, parseModelVersion(ifMatch), {
       id: user.id,
+      roles: user.roles,
       canReadOntologies: user.permissions.includes(PERMISSIONS.ONTOLOGIES_READ),
     });
   }

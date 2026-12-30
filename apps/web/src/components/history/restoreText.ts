@@ -172,6 +172,8 @@ export function refusalText({ code, message, details = {} }: RestoreRefusal, { l
       return 'The query of the dataset does not run on the data source now.';
     case 'PRIMARY_KEY_REQUIRED':
       return 'The dataset comes from a query and had no primary key, which it needs now.';
+    case 'CONNECTION_ACCESS_REQUIRED':
+      return 'It changes more than texts, and you have no access to a connection it reads.';
     case 'ONTOLOGY_BUILDING':
       return 'The ontology is being built. Try again when the build has ended.';
     case 'ONTOLOGY_DELETING':
@@ -186,7 +188,7 @@ export function refusalText({ code, message, details = {} }: RestoreRefusal, { l
 const REFUSALS: readonly string[] = [
   'RESTORE_PARENT_MISSING', 'RESTORE_REFERENCE_MISSING', 'RESTORE_COLUMN_MISSING', 'RESTORE_NAME_TAKEN', 'RESTORE_SOURCE_MISSING', 'RESTORE_INVALID', 'RESTORE_ELEMENT_ABSENT',
   'RESTORE_NOTHING_TO_CHANGE', HISTORY_UNREADABLE, 'QUERY_DATASETS_DISABLED', 'QUERY_NOT_READ_ONLY', 'QUERY_TABLE_NOT_FOUND', 'QUERY_TOO_LONG', 'QUERY_FAILS', 'PRIMARY_KEY_REQUIRED',
-  'ONTOLOGY_BUILDING', 'ONTOLOGY_DELETING', 'RUN_IN_PROGRESS',
+  'ONTOLOGY_BUILDING', 'ONTOLOGY_DELETING', 'RUN_IN_PROGRESS', 'CONNECTION_ACCESS_REQUIRED',
 ];
 /** The restore itself answers a refusal as an error; null for any other error. */
 export function refusalOfError(err: unknown): RestoreRefusal | null {

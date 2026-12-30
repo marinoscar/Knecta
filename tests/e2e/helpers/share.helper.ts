@@ -6,7 +6,7 @@
 import { expect, type APIRequestContext } from '@playwright/test';
 
 /** Where the Share routes of each item live. */
-export type SharedItem = 'ontologies' | 'semantic-models';
+export type SharedItem = 'ontologies' | 'semantic-models' | 'connections';
 
 /**
  * Gives `email` the `level` on an item, as the person whose web session token is

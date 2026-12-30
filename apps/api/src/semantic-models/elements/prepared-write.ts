@@ -6,7 +6,7 @@
  * the element, its review state and its check are one version.
  */
 import type { Prisma } from '@prisma/client';
-import type { ChangeMeta } from '../../change-history/change-types';
+import type { ModelChangeMeta } from '../../change-history/model-history';
 import type { CheckedOssieDocument } from '../agent/osi/ossie-document';
 import type { ElementKind } from './element-document';
 import type { ReplaceDependent } from './element-replace';
@@ -22,7 +22,7 @@ export interface PlannedWrite {
 
 export interface PreparedWrite {
   /** Of the version that records the write. */
-  history: ChangeMeta;
+  history: ModelChangeMeta;
   /** The audit row in place of the usual one: ids, codes and counts only. `elementId` is the row of the element, null without one. */
   audit: { action: string; meta: (elementId: string | null) => Record<string, unknown> };
   /** Document to store in place of the planned one: the same elements, with the outcome of a check. */

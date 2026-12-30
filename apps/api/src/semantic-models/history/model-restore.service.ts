@@ -1,13 +1,14 @@
 import { HttpException, HttpStatus, Injectable, Logger, Optional } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
+import type { PersonActor } from '../../access/access-actor';
 import { versionsAfter } from '../../change-history/change-reads';
 import { loadState } from '../../change-history/change-store';
 import type { ChangeMeta, HistoryState } from '../../change-history/change-types';
 import { diffStatesYielding } from '../../change-history/diff';
 import { answered } from '../../change-history/history-read.service';
 import { versionViewOf, type HistoryVersionView } from '../../change-history/history-view';
-import { openModelHistory, readModelState, withModelHistory } from '../../change-history/model-history';
+import { openModelHistory, readModelState, withModelHistory, type ModelChangeMeta } from '../../change-history/model-history';
 import { documentFromState } from '../../change-history/model-state';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { RateLimiter } from '../../oauth/rate-limiter';
@@ -15,9 +16,12 @@ import { countsOf, type RestoreCounts } from '../../ontologies/business/business
 import { readUsersOfChange, type ElementUsers } from '../../ontologies/field-dependents';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
+import { ModelConnections } from '../access/model-connections';
+import type { ModelSide } from '../access/model-structure';
 import type { CheckedOssieDocument } from '../agent/osi/ossie-document';
 import { assertModelNotDeleting } from '../deletion/model-deletion-guard';
 import { chunked, CREATE_CHUNK_SIZE, groupByData, runBulkTransaction } from '../elements/element-batch';
+import type { ElementProposal } from '../elements/element-document';
 import { SemanticModelElementsService, requireModelVersion, throwStaleModelVersion } from '../elements/semantic-model-elements.service';
 import { checkChangedQueries } from '../interchange/import-queries';
 import { announceModelChange } from '../semantic-model-events';
@@ -25,6 +29,7 @@ import { assertNoLiveRun } from '../semantic-model-removal';
 import { MODEL_SOURCES_INCLUDE, sourcesToRead, type ModelSource } from '../sources/source-rows';
 import { ontologiesOutOfDate, type OutOfDateOntology } from '../utils/ontologies-out-of-date';
 import { goalOf, peopleOf, returningLineages, rowWritesOf, touchedOf, type RowWrites } from './model-restore-plan';
+import { NONE_HIDDEN, visibleUsers, type HiddenImpact } from './restore-impact';
 import { missingSourcesOf, refusal, refusalException, refusalOf, refusalsOfQueries, type RestoreRefusal } from './restore-refusals';
 
 /** Restores per user per minute, dry runs included. */
@@ -39,6 +44,8 @@ export interface ModelRestoreImpact {
   verifiedQueries: ElementUsers['verifiedQueries'];
   concepts: (ElementUsers['concepts'][number] & { effect: 'not_connected' })[];
   ontologiesOutOfDate: OutOfDateOntology[];
+  /** Those of ontologies the person does not reach. */
+  hidden: HiddenImpact;
   warnings: { code: 'CHECK_NOT_RUN' | 'MAPPING_TARGET_MISSING'; message: string; details: Record<string, number> }[];
 }
 
@@ -71,8 +78,14 @@ interface Plan {
 const refused = (why: RestoreRefusal): Plan => ({
   refusals: [why],
   counts: {},
-  impact: { check: null, dependents: [], verifiedQueries: [], concepts: [], ontologiesOutOfDate: [], warnings: [] },
+  impact: { check: null, dependents: [], verifiedQueries: [], concepts: [], ontologiesOutOfDate: [], hidden: NONE_HIDDEN, warnings: [] },
   write: null,
+});
+
+/** A state as the comparison of the structure reads it. */
+const sideOf = (document: unknown, state: HistoryState): ModelSide => ({
+  document,
+  rejected: [...state.items.values()].flatMap(({ side: { row } }) => (row && !row.inModel && row.proposal ? [row.proposal as unknown as ElementProposal] : [])),
 });
 
 /** The refusal that an error stands for; one that is none is thrown on. */
@@ -98,21 +111,26 @@ function refusalFrom(error: unknown): RestoreRefusal {
 export class ModelRestoreService {
   private readonly logger = new Logger(ModelRestoreService.name);
   private readonly limiter = new RateLimiter('semantic-model.restore.model', RESTORES_PER_MINUTE, 60_000);
+  private readonly connections: ModelConnections;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly elements: SemanticModelElementsService,
     private readonly systemSettings: SystemSettingsService,
     @Optional() private readonly events?: EventEmitter2,
-  ) {}
+    @Optional() connections?: ModelConnections,
+  ) {
+    this.connections = connections ?? new ModelConnections(prisma);
+  }
 
   async restore(
     id: string,
     from: number,
     { dryRun = false, reason }: { dryRun?: boolean; reason?: string },
     expectedVersion: number | undefined,
-    userId: string,
+    person: PersonActor,
   ): Promise<ModelRestorePreview | RestoredModel> {
+    const { id: userId } = person;
     await this.checkRateLimit(userId);
     const model = await this.elements.ensureRows(id);
     assertModelNotDeleting(model);
@@ -121,7 +139,7 @@ export class ModelRestoreService {
     // As the read routes do: a model without history gets its first version
     await openModelHistory(this.prisma, id);
 
-    const { refusals, counts, impact, write } = await this.plan(id, from, model);
+    const { refusals, counts, impact, write } = await this.plan(id, from, model, person);
     if (dryRun) {
       const undone = await versionsAfter(this.prisma, { semanticModelId: id }, from, MAX_UNDONE);
       return {
@@ -136,7 +154,7 @@ export class ModelRestoreService {
       };
     }
     if (!write) throw refusalException(refusals[0]);
-    const meta: ChangeMeta = { action: 'restored', actorUserId: userId, restoredFromVersion: from, reason: reason?.trim() || null, lineages: write.lineages };
+    const meta: ModelChangeMeta = { guard: this.connections.guard(person), action: 'restored', actorUserId: userId, restoredFromVersion: from, reason: reason?.trim() || null, lineages: write.lineages };
     const version = await this.store(id, model.modelVersion, meta, write, counts);
     this.logger.log(`Model ${id}: restored to version ${from} (version ${version})`);
     return { version, counts, impact };
@@ -151,7 +169,7 @@ export class ModelRestoreService {
     );
   }
 
-  private async plan(id: string, from: number, model: { model: unknown; modelVersion: number }): Promise<Plan> {
+  private async plan(id: string, from: number, model: { model: unknown; modelVersion: number }, person: PersonActor): Promise<Plan> {
     let target: HistoryState;
     try {
       target = await answered(loadState(this.prisma, { semanticModelId: id }, from));
@@ -182,6 +200,9 @@ export class ModelRestoreService {
       // The tables that a query reads are not looked up: that is a statement on the data source
       ...refusalsOfQueries(checkChangedQueries(document, { sources, enabled, maxQueryLength, stored: model.model }).problems),
     );
+    await this.connections
+      .assertMayChange(person, sources, sideOf(model.model, now.state), sideOf(document, goal))
+      .catch((error: unknown) => refusals.push(refusalFrom(error)));
     let checked: CheckedOssieDocument | null = null;
     try {
       checked = this.elements.checkForStore(id, document, 'this restore');
@@ -191,7 +212,7 @@ export class ModelRestoreService {
     return {
       refusals,
       counts: countsOf(diff),
-      impact: await this.impactOf(id, from, { sources, model: model.model, after: checked?.document ?? document, touched: touchedOf(diff) }),
+      impact: await this.impactOf(id, from, { sources, model: model.model, after: checked?.document ?? document, touched: touchedOf(diff) }, person),
       write: checked && refusals.length === 0 ? { checked, rows: rowWritesOf(now.state, goal), lineages: returningLineages(now.state, goal) } : null,
     };
   }
@@ -200,11 +221,14 @@ export class ModelRestoreService {
     semanticModelId: string,
     from: number,
     { sources, model, after, touched }: { sources: ModelSource[]; model: unknown; after: unknown; touched: ReturnType<typeof touchedOf> },
+    person: PersonActor,
   ): Promise<ModelRestoreImpact> {
+    const { access } = this.connections;
     const [users, outOfDate] = await Promise.all([
       readUsersOfChange(this.prisma, { semanticModelId, model, sources }, { after, touched }),
-      ontologiesOutOfDate(this.prisma, semanticModelId, after),
+      ontologiesOutOfDate(this.prisma, semanticModelId, after, { person, access }),
     ]);
+    const visible = await visibleUsers(access, person, users);
     const warnings: ModelRestoreImpact['warnings'] = [
       { code: 'CHECK_NOT_RUN', message: 'Nothing is checked against the data source: the check results are those of the older version', details: { fromVersion: from } },
     ];
@@ -218,15 +242,16 @@ export class ModelRestoreService {
     return {
       check: null,
       dependents: [],
-      verifiedQueries: users.verifiedQueries,
-      concepts: users.concepts.map((c) => ({ ...c, effect: 'not_connected' as const })),
-      ontologiesOutOfDate: outOfDate,
+      verifiedQueries: visible.verifiedQueries,
+      concepts: visible.concepts.map((c) => ({ ...c, effect: 'not_connected' as const })),
+      ontologiesOutOfDate: outOfDate.ontologies,
+      hidden: { ...visible.hidden, ontologiesOutOfDate: outOfDate.hidden },
       warnings,
     };
   }
 
   /** The document, the element rows, the version and the audit row, or none of them. */
-  private async store(id: string, version: number, meta: ChangeMeta, { checked, rows }: NonNullable<Plan['write']>, counts: RestoreCounts): Promise<number> {
+  private async store(id: string, version: number, meta: ModelChangeMeta, { checked, rows }: NonNullable<Plan['write']>, counts: RestoreCounts): Promise<number> {
     await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, id, meta, async () => {
       // A run can have started since the plan
       await assertNoLiveRun(tx, id);

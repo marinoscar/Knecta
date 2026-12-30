@@ -21,7 +21,7 @@ export class AuthoringTablesController {
 
   @Get('tables/available')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'List the tables that are not in the semantic model',
     description:
@@ -38,7 +38,7 @@ export class AuthoringTablesController {
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
   @ApiData(AvailableTablesSchema, { description: '{ schemas: [{ name, inModel }], schema, items: [{ schema, table, type: TABLE|VIEW, rowCountEstimate? }], total, page, pageSize, totalPages, database, databaseFixed }' })
   @ApiResponse({ status: 400, description: 'Invalid query, UNKNOWN_SOURCE (details.keys), or a connection type without schema discovery' })
-  @ApiResponse({ status: 403, description: 'Missing semantic_models:write, or connections:read with connectionId' })
+  @ApiResponse({ status: 403, description: 'Missing semantic_models:write, or connections:read with connectionId; or CONNECTION_ACCESS_REQUIRED (details.sourceKeys): you may not use a connection it needs' })
   @ApiResponse({ status: 422, description: 'SOURCE_NOT_DISCOVERABLE (details: { connectionId, reason }) for a connection the model does not have' })
   @ApiResponse({ status: 404, description: 'Model not found, SCHEMA_NOT_FOUND, or a connectionId that does not exist or that you have no access to' })
   @ApiResponse({ status: 409, description: 'MODEL_EMPTY' })
@@ -57,7 +57,7 @@ export class AuthoringTablesController {
   @Post('elements/from-table')
   @RequestBudget()
   @HttpCode(HttpStatus.OK)
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Build the dataset of a table without saving it',
     description:
@@ -69,7 +69,7 @@ export class AuthoringTablesController {
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(DatasetFromTableSchema, { description: '{ fragment, warnings: [{ code, message }], relationships: [{ fragment, source: "foreign_key" }] }' })
   @ApiResponse({ status: 400, description: 'Invalid body, UNKNOWN_SOURCE (details.keys), or a connection type without schema discovery' })
-  @ApiResponse({ status: 403, description: 'Missing semantic_models:write, or connections:read with connectionId' })
+  @ApiResponse({ status: 403, description: 'Missing semantic_models:write, or connections:read with connectionId; or CONNECTION_ACCESS_REQUIRED (details.sourceKeys): you may not use a connection it needs' })
   @ApiResponse({ status: 422, description: 'SOURCE_NOT_DISCOVERABLE (details: { connectionId, reason }) for a connection the model does not have' })
   @ApiResponse({ status: 404, description: 'Model not found, TABLE_NOT_FOUND, or a connectionId that does not exist or that you have no access to' })
   @ApiResponse({ status: 409, description: 'TABLE_IN_MODEL or MODEL_EMPTY' })

@@ -17,6 +17,7 @@ import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { errorKind } from '../../common/utils/error-kind';
 import { classifyDeletionError } from '../../ontologies/deletion/deletion-error-code';
 import { PrismaService } from '../../prisma/prisma.service';
+import type { OntologyReader } from '../utils/reachable-ontologies';
 import { isSemanticModelDeleting } from './model-deletion-guard';
 import { countStepRows, deleteStepRows } from './model-deletion-rows';
 import { MODEL_DELETION_STEPS, type ModelDeletionCode, type ModelDeletionStepKey } from './model-deletion-steps';
@@ -112,8 +113,8 @@ export class SemanticModelDeletionService implements OnApplicationBootstrap, OnM
    * deletes in the background. 404; 409 `SEMANTIC_MODEL_IN_USE`,
    * `RUN_IN_PROGRESS`, `SEMANTIC_MODEL_DELETING`: nothing is deleted.
    */
-  async removeSemanticModel<T>(id: string, userId: string, answer: () => Promise<T>): Promise<T> {
-    return this.answerThenRun(await this.store.claim(id, userId), answer);
+  async removeSemanticModel<T>(id: string, reader: OntologyReader, answer: () => Promise<T>): Promise<T> {
+    return this.answerThenRun(await this.store.claim(id, reader.person.id, reader.person.id, reader), answer);
   }
 
   /** The same for a deletion that stopped: it goes on at its first step that is not done. */

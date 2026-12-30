@@ -6,6 +6,7 @@ import { syncElements } from '../element-sync';
 import { createFakePrisma } from './fake-prisma';
 import { expr, shopModel } from './fixtures';
 import { RelationshipRecheckController } from '../relationship-recheck.controller';
+import { asAdmin } from '../../../../test/helpers/people';
 
 const USER = '00000000-0000-4000-8000-000000000001';
 const FILTERED = "COUNT(DISTINCT orders.order_id) FILTER (WHERE orders.customer_id = 'SECRET')";
@@ -53,7 +54,7 @@ describe('metrics that do not run on the warehouse (#563)', () => {
   it('check again stores the portable formula that passed and keeps the decision', async () => {
     const t = await setup();
     t.fail('secret_orders').reviewStatus = 'accepted';
-    const r = await t.service.recheck(t.id, t.row('secret_orders').id, 1, USER);
+    const r = await t.service.recheck(t.id, t.row('secret_orders').id, 1, asAdmin(USER));
     expect(r).toMatchObject({ modelVersion: 2, element: { checkStatus: 'passed', reasonCode: null, reviewStatus: 'accepted', summary: { expression: PORTABLE }, evidence: { repaired: true } } });
     expect(t.formula('secret_orders')).toBe(PORTABLE);
     expect(t.prisma.audits[0].action).toBe('semantic_model.metric_rechecked');
@@ -67,7 +68,7 @@ describe('metrics that do not run on the warehouse (#563)', () => {
     for (const status of ['accepted', 'needs_review'] as const) {
       expect(await refusal(t.elements.review(t.id, id, status, 2, USER))).toMatchObject({ status: 409, code: 'METRIC_DOES_NOT_RUN', details: { keys: ['secret_orders'] } });
     }
-    await t.service.recheck(t.id, id, 2, USER);
+    await t.service.recheck(t.id, id, 2, asAdmin(USER));
     expect(t.row('secret_orders')).toMatchObject({ reviewStatus: 'rejected', inModel: false, checkStatus: 'passed' });
     await t.elements.review(t.id, id, 'accepted', 3, USER);
     expect(t.formula('secret_orders')).toBe(PORTABLE);
@@ -76,12 +77,12 @@ describe('metrics that do not run on the warehouse (#563)', () => {
   it('a recorded failure is lifted only by a dry run that ran', async () => {
     const off = await setup({ dryRun: false });
     off.fail('secret_orders');
-    const r = await off.service.recheck(off.id, off.row('secret_orders').id, 1, USER);
+    const r = await off.service.recheck(off.id, off.row('secret_orders').id, 1, asAdmin(USER));
     expect(r.element).toMatchObject({ checkStatus: 'failed', reasonCode: 'dry_run_failed', evidence: { dryRun: { reason: 'dry_run_disabled' }, earlierDryRunFailed: true } });
     expect(off.formula('secret_orders')).toBe(FILTERED);
 
     const refused = await setup({ refuse: () => 'no such SECRET function' });
-    const f = await refused.service.recheck(refused.id, refused.row('order_count').id, 1, USER);
+    const f = await refused.service.recheck(refused.id, refused.row('order_count').id, 1, asAdmin(USER));
     expect(f.element).toMatchObject({ checkStatus: 'failed', reasonCode: 'dry_run_failed', reviewStatus: 'needs_review', inModel: true });
     expect(JSON.stringify([refused.prisma.audits, f.element.evidence, logs])).not.toMatch(/SECRET/);
   });
@@ -91,9 +92,9 @@ describe('metrics that do not run on the warehouse (#563)', () => {
     const id = t.fail('secret_orders').id;
     const ids = [id, t.row('order_count').id];
     const byFilter = { action: 'accept', kind: ['metric'], filter: {}, includeFailedChecks: true, dryRun: true } as any;
-    expect(await t.elements.bulk(t.id, byFilter, 1, USER)).toMatchObject({ counts: { metric: 3 }, excluded: { failedChecks: 1 } });
+    expect(await t.elements.bulk(t.id, byFilter, 1, asAdmin(USER))).toMatchObject({ counts: { metric: 3 }, excluded: { failedChecks: 1 } });
     for (const dryRun of [true, false]) {
-      expect(await refusal(t.elements.bulk(t.id, { action: 'accept', ids, dryRun } as any, 1, USER))).toMatchObject({ code: 'METRIC_DOES_NOT_RUN' });
+      expect(await refusal(t.elements.bulk(t.id, { action: 'accept', ids, dryRun } as any, 1, asAdmin(USER)))).toMatchObject({ code: 'METRIC_DOES_NOT_RUN' });
     }
     expect(t.row('order_count').reviewStatus).toBe('needs_review');
     await t.elements.review(t.id, id, 'rejected', 1, USER);
@@ -131,7 +132,7 @@ describe('the accept paths of a metric (#563)', () => {
     const t = await setup();
     t.fail('secret_orders');
     Object.assign(t.row('order_count'), { checkStatus: 'failed', reasonCode: 'returns_null' });
-    const r: any = await t.elements.bulk(t.id, { action: 'accept', kind: ['metric'], filter: {}, includeFailedChecks: true } as any, 1, USER);
+    const r: any = await t.elements.bulk(t.id, { action: 'accept', kind: ['metric'], filter: {}, includeFailedChecks: true } as any, 1, asAdmin(USER));
     expect(r).toMatchObject({ counts: { metric: 3 }, excluded: { failedChecks: 1 } });
     expect(r.keys).toContain('order_count');
     expect(r.keys).not.toContain('secret_orders');
@@ -149,7 +150,7 @@ describe('the accept paths of a metric (#563)', () => {
   it('can be accepted after a passing check, with the CASE formula in the document', async () => {
     const t = await setup();
     const id = t.fail('secret_orders').id;
-    await t.service.recheck(t.id, id, 1, USER);
+    await t.service.recheck(t.id, id, 1, asAdmin(USER));
     await t.elements.review(t.id, id, 'accepted', 2, USER);
     expect(t.row('secret_orders')).toMatchObject({ reviewStatus: 'accepted', inModel: true, checkStatus: 'passed' });
     expect(t.formula('secret_orders')).toBe(PORTABLE);
@@ -163,7 +164,7 @@ describe('check again: what it refuses and what it keeps (#563)', () => {
   it('a timeout is inconclusive and does not lift dry_run_failed', async () => {
     const t = await setup({ refuse: () => 'statement timeout' });
     const id = t.fail('secret_orders').id;
-    const r = await t.service.recheck(t.id, id, 1, USER);
+    const r = await t.service.recheck(t.id, id, 1, asAdmin(USER));
     expect(r.element).toMatchObject({ checkStatus: 'failed', reasonCode: 'dry_run_failed', evidence: { earlierDryRunFailed: true, dryRun: { outcome: 'inconclusive' } } });
     expect(t.formula('secret_orders')).toBe(FILTERED);
     expect(await refusal(t.elements.review(t.id, id, 'accepted', 2, USER))).toMatchObject({ code: 'METRIC_DOES_NOT_RUN' });
@@ -172,8 +173,8 @@ describe('check again: what it refuses and what it keeps (#563)', () => {
   it('needs the current model version', async () => {
     const t = await setup();
     const id = t.row('secret_orders').id;
-    expect(await refusal(t.service.recheck(t.id, id, undefined, USER))).toMatchObject({ status: 428 });
-    expect(await refusal(t.service.recheck(t.id, id, 7, USER))).toMatchObject({ status: 409, code: 'MODEL_VERSION_STALE' });
+    expect(await refusal(t.service.recheck(t.id, id, undefined, asAdmin(USER)))).toMatchObject({ status: 428 });
+    expect(await refusal(t.service.recheck(t.id, id, 7, asAdmin(USER)))).toMatchObject({ status: 409, code: 'MODEL_VERSION_STALE' });
     expect(t.discovery.validateQuery).not.toHaveBeenCalled();
     expect(t.prisma.audits).toHaveLength(0);
   });
@@ -184,7 +185,7 @@ describe('check again: what it refuses and what it keeps (#563)', () => {
     const controller = new RelationshipRecheckController(relationships, t.service);
     for (const kind of ['dataset', 'field']) {
       const row = t.prisma.elements.find((e: any) => e.kind === kind);
-      expect(await refusal(controller.recheck(t.id, row.id, '1', USER))).toMatchObject({ status: 400, code: 'NOT_A_RELATIONSHIP' });
+      expect(await refusal(controller.recheck(t.id, row.id, '1', asAdmin(USER) as never))).toMatchObject({ status: 400, code: 'NOT_A_RELATIONSHIP' });
     }
     expect(t.prisma.models[0].modelVersion).toBe(1);
   });
@@ -201,7 +202,7 @@ describe('Check again of a plain aggregate (#620)', () => {
     Object.assign(t.row('total_revenue'), patch);
     // MAX: a plain aggregate that no other rule objects to (the fixture's columns are text)
     t.prisma.models[0].model.semantic_model[0].metrics[0].expression = expr('MAX(orders.amount)');
-    const r = await t.service.recheck(t.id, t.row('total_revenue').id, 1, USER);
+    const r = await t.service.recheck(t.id, t.row('total_revenue').id, 1, asAdmin(USER));
     expect(r.element.checkStatus).toBe(expected);
     const evidence = r.element.evidence as any;
     expect(evidence.checks.not_plain_aggregate).toBe(expected === 'passed' ? 'warning' : 'failed');
@@ -229,7 +230,7 @@ describe('a metric checked again counts rows too (#1345)', () => {
       data: { columns: [], rows: [sql.includes('AS value_1') ? value : sql.includes('AS joined_1') ? fanOut : [3]], rowCount: 1 },
       timings: { elapsedMs: 1, connectMs: 0, reused: true },
     }));
-    const r: any = await t.service.recheck(t.id, t.row('secret_orders').id, 1, USER);
+    const r: any = await t.service.recheck(t.id, t.row('secret_orders').id, 1, asAdmin(USER));
     expect(r.element).toMatchObject(expected);
     expect(JSON.stringify([r.element.evidence, t.prisma.audits])).not.toContain('ZZ-SECRET');
   });

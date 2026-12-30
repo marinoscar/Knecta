@@ -94,7 +94,7 @@ describe('routes that read each dataset on its own source', () => {
     prisma.ontology = { findMany: jest.fn(async () => []) };
     const service = new FieldRemapService(prisma, discovery as any, elements);
     const field = prisma.elements.find((e: any) => e.kind === 'field' && e.key === 'ops_orders.amount');
-    const out = await service.remap(id, field.id, { toColumn: 'fresh', dryRun: true } as any, 1, { id: 'u1', canReadOntologies: false });
+    const out = await service.remap(id, field.id, { toColumn: 'fresh', dryRun: true } as any, 1, { ...asAdmin('u1'), canReadOntologies: false });
     expect(out).toMatchObject({ from: 'amount', to: 'fresh' });
     expect([...connectionsRead(discovery)]).toEqual(['conn-2']);
   });
@@ -107,7 +107,7 @@ describe('routes that read each dataset on its own source', () => {
     }));
     prisma.semanticModelRun = { findMany: jest.fn(async () => []) };
     const service = new SemanticModelRegenerationService(prisma, discovery as any, {} as never, {} as never, {} as never);
-    const drift: any = await service.drift(id);
+    const drift: any = await service.drift(id, asAdmin('u1'));
     expect(drift.removedTables.map((t: any) => t.dataset)).toEqual(['orders']);
     expect(drift.removedTables[0].sourceKey).toBe('ventas');
     expect(drift.inconclusiveTables).toEqual([]);

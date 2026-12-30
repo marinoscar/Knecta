@@ -316,7 +316,7 @@ describeIf('A dataset from a query on a new connection, on PostgreSQL (#1325)', 
     await fromQuery();
     const interchange = new SemanticModelInterchangeService(service(), discovery, undefined, settings);
     const document = JSON.parse(JSON.stringify((await stored()).model));
-    const importIt = async () => interchange.importDocument(modelId, { document: JSON.stringify(document), format: 'json', mode: 'replace' }, await version(), userId);
+    const importIt = async () => interchange.importDocument(modelId, { document: JSON.stringify(document), format: 'json', mode: 'replace' }, await version(), asAdmin(userId));
     const [def] = document.semantic_model;
     const other = def.datasets.find((d: any) => d.name === 'crm_customers');
     def.datasets = def.datasets.filter((d: any) => d !== other);
@@ -343,7 +343,7 @@ describeIf('A dataset from a query on a new connection, on PostgreSQL (#1325)', 
       expect(statedSourceKeys(items.get(lineageId)!.side.fragment)).toEqual([]);
       const at = await row('dataset', 'order_totals');
       await elements.review(modelId, at!.id, 'rejected', await version(), userId);
-      await elements.bulk(modelId, { action: 'delete_rejected' } as any, await version(), userId);
+      await elements.bulk(modelId, { action: 'delete_rejected' } as any, await version(), asAdmin(userId));
       expect(await dataset('order_totals')).toBeUndefined();
       return { from, lineageId };
     }
@@ -352,11 +352,11 @@ describeIf('A dataset from a query on a new connection, on PostgreSQL (#1325)', 
       const { from, lineageId } = await removed();
       await fromQuery();
       const before = await state();
-      const seen: any = await restoring().restore(modelId, from, lineageId, { dryRun: true }, await version(), userId);
+      const seen: any = await restoring().restore(modelId, from, lineageId, { dryRun: true }, await version(), asAdmin(userId));
       // `orders` is only in the first database: a check in the other one could not pass
       expect(seen).toMatchObject({ canRestore: true, refusals: [], impact: { check: { type: 'dataset_query', status: 'passed' } } });
       expect(await state()).toBe(before);
-      await restoring().restore(modelId, from, lineageId, {}, await version(), userId);
+      await restoring().restore(modelId, from, lineageId, {}, await version(), asAdmin(userId));
       const back = await dataset('order_totals');
       expect(back.source).toBe(OLD_SQL);
       expect(statedSourceKeys(back)).toEqual(['shop']);
@@ -370,7 +370,7 @@ describeIf('A dataset from a query on a new connection, on PostgreSQL (#1325)', 
         await warehouse.query('CREATE TABLE orders (id int PRIMARY KEY, customer_id int, amount numeric); INSERT INTO orders VALUES (1, 1, 5)');
         const { from, lineageId } = await removed();
         await fromQuery({ name: 'crm_totals', sql: OLD_SQL, primaryKey: ['customer_id'] });
-        await restoring().restore(modelId, from, lineageId, {}, await version(), userId);
+        await restoring().restore(modelId, from, lineageId, {}, await version(), asAdmin(userId));
         const crmKey = (await sourceRows())[1].key;
         expect(statedSourceKeys(await dataset('order_totals'))).toEqual(['shop']);
         expect(statedSourceKeys(await dataset('crm_totals'))).toEqual([crmKey]);
@@ -379,7 +379,7 @@ describeIf('A dataset from a query on a new connection, on PostgreSQL (#1325)', 
         const again = await removed();
         await fromQuery({ name: 'order_totals', sql: OLD_SQL, primaryKey: ['customer_id'] });
         expect(statedSourceKeys(await dataset('order_totals'))).not.toEqual(['shop']);
-        await restoring().restore(modelId, again.from, again.lineageId, {}, await version(), userId);
+        await restoring().restore(modelId, again.from, again.lineageId, {}, await version(), asAdmin(userId));
         expect(statedSourceKeys(await dataset('order_totals'))).toEqual(['shop']);
       } finally {
         await warehouse.query('DROP TABLE orders');
@@ -396,9 +396,9 @@ describeIf('A dataset from a query on a new connection, on PostgreSQL (#1325)', 
       await prisma.semanticModel.update({ where: { id: modelId }, data: { model } });
       const { from, lineageId } = await removed();
       const before = await state();
-      const seen: any = await restoring().restore(modelId, from, lineageId, { dryRun: true }, await version(), userId);
+      const seen: any = await restoring().restore(modelId, from, lineageId, { dryRun: true }, await version(), asAdmin(userId));
       expect(seen).toMatchObject({ canRestore: false, refusals: [{ code: 'RESTORE_SOURCE_MISSING', message: expect.stringContaining('does not say which connection') }] });
-      expect(await refusal(restoring().restore(modelId, from, lineageId, {}, await version(), userId))).toMatchObject({ status: 422, code: 'RESTORE_SOURCE_MISSING' });
+      expect(await refusal(restoring().restore(modelId, from, lineageId, {}, await version(), asAdmin(userId)))).toMatchObject({ status: 422, code: 'RESTORE_SOURCE_MISSING' });
       expect(await state()).toBe(before);
     });
   });
@@ -467,7 +467,7 @@ describeIf('A dataset from a query on a new connection, on PostgreSQL (#1325)', 
 
     await fromQuery({ name: 'customers' });
     const saved = await authoring.create(modelId, createElementSchema.parse({ kind: 'relationship', fragment: relationship }), await version(), asAdmin(userId));
-    await new RelationshipRecheckService(service(), discovery, settings).recheck(modelId, saved.element.id, await version(), userId);
+    await new RelationshipRecheckService(service(), discovery, settings).recheck(modelId, saved.element.id, await version(), asAdmin(userId));
     expect(await row('relationship', 'orders_to_crm')).toMatchObject({ checkStatus: 'passed', evidence: { matchedKeys: 20 } });
   });
 
@@ -507,7 +507,7 @@ describeIf('A dataset from a query on a new connection, on PostgreSQL (#1325)', 
     for (const secret of [ownConnection, crmConnection, `CRM #${modelId}`, `Own #${modelId}`, pgSettings.host]) expect(file).not.toContain(secret);
 
     const interchange = new SemanticModelInterchangeService(service(), discovery, undefined, settings);
-    const out = await interchange.importDocument(modelId, { document: file, mode: 'replace' }, before.modelVersion, userId);
+    const out = await interchange.importDocument(modelId, { document: file, mode: 'replace' }, before.modelVersion, asAdmin(userId));
     expect(out.valid).toBe(true);
     const imported = await dataset('crm_customers');
     expect(imported.source).toBe(SQL);

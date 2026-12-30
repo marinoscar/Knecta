@@ -9,6 +9,7 @@ import { commitWithinBudget } from '../../common/request-budget';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
+import { ModelConnections } from '../access/model-connections';
 import { SemanticModelsService } from '../semantic-models.service';
 import { definitionOf } from '../elements/element-document';
 import { LIVE_RUN_STATUSES } from '../agent/run-cancellation';
@@ -88,6 +89,8 @@ export const DRIFT_RATE_LIMIT = 20;
 export class SemanticModelRegenerationService {
   private readonly logger = new Logger(SemanticModelRegenerationService.name);
 
+  private readonly connections: ModelConnections;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly discovery: DiscoveryService,
@@ -97,7 +100,10 @@ export class SemanticModelRegenerationService {
     @Optional() private readonly systemSettings?: SystemSettingsService,
     @Optional() private readonly contextCheck?: RunContextCheckService,
     @Optional() private readonly runContext?: RunContextService,
-  ) {}
+    @Optional() connections?: ModelConnections,
+  ) {
+    this.connections = connections ?? new ModelConnections(prisma);
+  }
 
   /** `semanticModel.queryDatasets`: the time limit of a read of a stored query. Reading one needs no switch. */
   private async queryDatasetLimits() {
@@ -148,6 +154,8 @@ export class SemanticModelRegenerationService {
     }
 
     const sources: SourceRef[] = sourcesToRead(model);
+    // Joins are looked for, and proven, between a table of the run and every dataset of the model: it reads all of its connections
+    await this.connections.assertMayRead(person, sources);
     // Before the scope, whose refusals would tell something of a connection the person does not reach
     await this.semanticModels.connectionsToUse((body.tables ?? []).flatMap((t) => (typeof t !== 'string' && 'connectionId' in t ? [t.connectionId] : [])), person);
     const { datasets, selection, queryDatasets } = await this.resolveScope(modelId, model.model, body, sources);
@@ -372,7 +380,7 @@ export class SemanticModelRegenerationService {
    * model, no model call. A listing that fails is `inconclusive` with a reason
    * code, and a source that cannot be read `unavailable`, never "no drift".
    */
-  async drift(modelId: string) {
+  async drift(modelId: string, person: PersonActor) {
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: modelId },
       select: { id: true, model: true, modelVersion: true, sources: MODEL_SOURCES_INCLUDE },
@@ -383,6 +391,7 @@ export class SemanticModelRegenerationService {
     }
 
     const sources = sourcesToRead(model);
+    await this.connections.assertMayRead(person, sources);
     const runs = await this.prisma.semanticModelRun.findMany({
       where: { semanticModelId: modelId },
       select: { selection: true, connectionId: true, databaseName: true, selectedSchemas: true },

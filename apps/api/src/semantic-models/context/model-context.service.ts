@@ -1,8 +1,10 @@
 import { Injectable, Optional } from '@nestjs/common';
+import type { PersonActor } from '../../access/access-actor';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { requestBudgetSignal } from '../../common/request-budget';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
+import { ModelConnections } from '../access/model-connections';
 import type { SourceRef } from '../sources/dataset-source';
 import { SemanticModelSourcesService } from '../sources/semantic-model-sources.service';
 import type { PromptContext } from './context-block';
@@ -37,6 +39,8 @@ export interface ContextRequest {
   contextUsed: RequestContextSource;
   /** Of the model that answers; null when not known. */
   windowTokens: number | null;
+  /** Whose request it is: only their connections are asked for the names of other tables. */
+  person: PersonActor;
   /** The name of that model, for the most it writes. */
   model?: string | null;
 }
@@ -73,6 +77,7 @@ export class ModelContextService {
   private readonly sections: ContextSectionsService;
   private readonly sources: SemanticModelSourcesService;
   private readonly parts: RunContextService;
+  private readonly connections: ModelConnections;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -81,14 +86,16 @@ export class ModelContextService {
     @Optional() sources?: SemanticModelSourcesService,
     @Optional() parts?: RunContextService,
     @Optional() private readonly schemaTables?: SchemaTablesService,
+    @Optional() connections?: ModelConnections,
   ) {
+    this.connections = connections ?? new ModelConnections(prisma);
     this.sections = sections ?? new ContextSectionsService(prisma);
     this.sources = sources ?? new SemanticModelSourcesService(prisma);
     this.parts = parts ?? new RunContextService(prisma);
   }
 
   /** 422 `CONTEXT_EXCEEDS_MODEL_WINDOW` when what goes to every call does not fit one. */
-  async open({ semanticModelId, context, contextUsed, windowTokens, model }: ContextRequest): Promise<OpenedContext> {
+  async open({ semanticModelId, context, contextUsed, windowTokens, model, person }: ContextRequest): Promise<OpenedContext> {
     if (!context) return always(null);
     const { context: shares, llm } = resolveSemanticModelSettings((await this.systemSettingsService.getSettings())?.semanticModel);
     const plan = contextPlan(estimateContextTokens(context.length), windowTokens, shares, outputAllowance(model, llm.maxOutputTokens));
@@ -112,7 +119,7 @@ export class ModelContextService {
     const { notes } = contextContent(typed);
     const all = await this.sectionsOf(files);
     let general = all.filter((section) => section.scope === 'general');
-    if (!generalFits(plan, notes.length, general)) general = await this.withoutOtherTables(semanticModelId, general);
+    if (!generalFits(plan, notes.length, general)) general = await this.withoutOtherTables(semanticModelId, general, person);
     assertGeneralFits(plan, notes.length, general);
     const texts = await this.textsOf(general);
     const prefix = selectedPrefix(notes, general, ({ id }) => texts.get(id) ?? '');
@@ -136,13 +143,13 @@ export class ModelContextService {
    * stored sections know the tables of the model alone, and a data dictionary
    * of a whole schema would else refuse every call.
    */
-  private async withoutOtherTables(semanticModelId: string, general: ContextSection[]): Promise<ContextSection[]> {
+  private async withoutOtherTables(semanticModelId: string, general: ContextSection[], person: PersonActor): Promise<ContextSection[]> {
     const model = await this.prisma.semanticModel.findUnique({ where: { id: semanticModelId }, select: { model: true } });
     if (!model || !this.schemaTables) return general;
     const sources = await this.sources.sourcesOf(semanticModelId);
     const vocabulary = modelVocabulary(model.model, sources);
     const signal = requestBudgetSignal();
-    const { tables } = await this.schemaTables.othersThan(placesOf(vocabulary, sources), { waitMs: NAMES_WAIT_IN_REQUEST_MS, signal });
+    const { tables } = await this.schemaTables.othersThan(await this.connections.usable(person, placesOf(vocabulary, sources)), { waitMs: NAMES_WAIT_IN_REQUEST_MS, signal });
     if (tables.length === 0) return general;
     const match = sectionMatcher([...vocabulary, ...tables]);
     const pause = pacer();

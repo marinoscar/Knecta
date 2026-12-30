@@ -481,14 +481,14 @@ export class GeneratedSemanticsService {
         { trustedConnections: true, allowTakenName: true, partOfJob: true },
       );
       const runEnded = new AbortController();
-      const following = this.followRun(run.id, userId, job, runEnded.signal);
+      const following = this.followRun(run.id, person, job, runEnded.signal);
       let result: Awaited<typeof ended>;
       try {
         await this.prisma.benchmarkSuiteInstall.update({ where: { id: row.id }, data: { generatedRunId: run.id } });
         result = await ended;
       } catch (error) {
         // Nobody would find the model of this run
-        await this.stopRun(run.id, userId);
+        await this.stopRun(run.id, person);
         throw error;
       } finally {
         runEnded.abort();
@@ -630,11 +630,11 @@ export class GeneratedSemanticsService {
    * that of `generate_model`, and stops the run when this job is stopped.
    * Never rejects.
    */
-  private async followRun(runId: string, userId: string, job: SuiteJob, ended: AbortSignal): Promise<void> {
+  private async followRun(runId: string, person: PersonActor, job: SuiteJob, ended: AbortSignal): Promise<void> {
     const wake = AbortSignal.any([ended, job.signal]);
     while (!ended.aborted) {
       if (job.signal.aborted) {
-        if (await this.stopRun(runId, userId)) return;
+        if (await this.stopRun(runId, person)) return;
         await delay(RUN_POLL_MS, undefined, { signal: ended, ref: false }).catch(() => undefined);
         continue;
       }
@@ -647,9 +647,9 @@ export class GeneratedSemanticsService {
   }
 
   /** False when it could not be told: the run may still go on. */
-  private async stopRun(runId: string, userId: string): Promise<boolean> {
+  private async stopRun(runId: string, person: PersonActor): Promise<boolean> {
     try {
-      await this.semanticModels.cancelRun(runId, userId);
+      await this.semanticModels.cancelRun(runId, person);
       return true;
     } catch (error) {
       // It ended by itself meanwhile, or is gone

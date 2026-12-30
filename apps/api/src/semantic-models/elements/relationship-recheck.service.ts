@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
+import type { PersonActor } from '../../access/access-actor';
 import { itemNotFound } from '../../access/access-items';
 import { withModelHistory } from '../../change-history/model-history';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -9,6 +10,7 @@ import { resolveSemanticModelSettings } from '../../common/schemas/settings.sche
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import type { CrossSourceProofRunner } from '../agent/relationships/cross-source/prove-across-sources';
 import { proveBetween } from '../agent/relationships/cross-source/prove-between';
+import { ModelConnections } from '../access/model-connections';
 import { announceModelChange } from '../semantic-model-events';
 import { runBulkTransaction } from './element-batch';
 import { ElementProposal, extractElements, definitionOf } from './element-document';
@@ -40,20 +42,25 @@ type Obj = Record<string, any>;
 @Injectable()
 export class RelationshipRecheckService {
   private readonly logger = new Logger(RelationshipRecheckService.name);
+  private readonly connections: ModelConnections;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly discovery: DiscoveryService,
     private readonly systemSettings: SystemSettingsService,
     @Optional() private readonly events?: EventEmitter2,
-  ) {}
+    @Optional() connections?: ModelConnections,
+  ) {
+    this.connections = connections ?? new ModelConnections(prisma);
+  }
 
   /** Seam for tests: the proof runner (the discovery service). */
   protected runner(): CrossSourceProofRunner {
     return this.discovery;
   }
 
-  async recheck(semanticModelId: string, elementId: string, expectedVersion: number | undefined, userId: string) {
+  async recheck(semanticModelId: string, elementId: string, expectedVersion: number | undefined, person: PersonActor) {
+    const { id: userId } = person;
     if (expectedVersion === undefined) {
       throw new HttpException(
         { code: 'PRECONDITION_REQUIRED', message: 'If-Match with the model version is required' },
@@ -87,6 +94,7 @@ export class RelationshipRecheckService {
     if (sources.length === 0) {
       throw new ConflictException({ code: 'MODEL_SOURCE_MISSING', message: 'The semantic model has no connection to read from' });
     }
+    await this.connections.assertMayReadElement(person, sources, model.model, { kind: 'relationship', key: row.key, fragment });
     const { crossSource } = resolveSemanticModelSettings((await this.systemSettings.getSettings())?.semanticModel);
     const proof = await proveBetween(proposed, sources, { datasets, profiles: [], sampleKeys: crossSource.sampleKeys }, this.runner());
     const now = new Date();
@@ -109,7 +117,7 @@ export class RelationshipRecheckService {
     }
 
     // Not once the budget of the request has ended: the 504 said that nothing was changed (#828)
-    const newVersion = await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, { action: 'relationship_checked', actorUserId: userId }, async () => {
+    const newVersion = await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, { action: 'relationship_checked', actorUserId: userId, guard: this.connections.guard(person) }, async () => {
       const bumped = await tx.semanticModel.updateMany({
         where: { id: semanticModelId, modelVersion: expectedVersion },
         data: { modelVersion: { increment: 1 }, ...(nextDocument ? { model: nextDocument as Prisma.InputJsonValue } : {}) },

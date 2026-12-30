@@ -379,7 +379,7 @@ export class SuiteInstallService {
     if (removeGenerated) await this.assertOnlyOwnOntology(row.generatedSemanticModelId, row.generatedOntologyId);
     const steps = removeGenerated ? undefined : INSTALL_STEP_KEYS;
     const { row: claimed, job, progress } = await this.claim('restore', user.id, key, row, 'restoring', ['ready', 'failed'], undefined, steps);
-    this.launch(key, 'restore', user.id, claimed.id, job, () => this.runRestore(suite, claimed, user.id, job, removeGenerated));
+    this.launch(key, 'restore', user.id, claimed.id, job, () => this.runRestore(suite, claimed, user, job, removeGenerated));
     return this.statusView(claimed, progress);
   }
 
@@ -485,7 +485,7 @@ export class SuiteInstallService {
     const benchmarkUser = await this.ensureBenchmarkUser();
     const semanticModelId = await this.ensureGoldModel(suite, rowId, connections, benchmarkUser, userId);
     await this.prisma.benchmarkSuiteInstall.update({ where: { id: rowId }, data: { semanticModelId } });
-    await this.proveCrossingRelationships(suite, semanticModelId, userId);
+    await this.proveCrossingRelationships(suite, semanticModelId, person);
     await job.stepEnded('create_model', 'done');
 
     // 4. Ontology through OntologiesService (graph + embeddings), switched off at once
@@ -534,10 +534,11 @@ export class SuiteInstallService {
   private async runRestore(
     suite: LoadedSuite,
     row: BenchmarkSuiteInstall,
-    userId: string,
+    person: PersonActor,
     job: SuiteJob,
     removeGenerated: boolean,
   ): Promise<void> {
+    const { id: userId } = person;
     const { manifest } = suite;
     const ontologyId = row.ontologyId!;
     const semanticModelId = row.semanticModelId!;
@@ -553,7 +554,7 @@ export class SuiteInstallService {
     // Stored as a conforming Ossie document (SMQ.4); the hash and the
     // factory comparison do not see the normalization.
     const checked = this.checkGold(manifest.key, gold);
-    await this.prisma.$transaction(async (tx) => withModelHistory(tx, semanticModelId, { action: 'suite_reinstalled', actorUserId: userId }, async () => {
+    await this.prisma.$transaction(async (tx) => withModelHistory(tx, semanticModelId, { action: 'suite_reinstalled', actorUserId: userId, guard: 'system' }, async () => {
       const previous = await tx.semanticModel.findUnique({ where: { id: semanticModelId }, select: { model: true } });
       await tx.semanticModel.update({
         where: { id: semanticModelId },
@@ -570,7 +571,7 @@ export class SuiteInstallService {
       await syncElements(tx, semanticModelId, previous?.model ?? null, checked.document, { origin: 'imported' });
     }), BULK_TRANSACTION_OPTIONS);
     announceModelChange(this.events, semanticModelId, userId);
-    await this.proveCrossingRelationships(suite, semanticModelId, userId);
+    await this.proveCrossingRelationships(suite, semanticModelId, person);
     await job.stepEnded('create_model', 'done');
 
     // Ontology rebuilt in place: same id, availability switch untouched
@@ -752,7 +753,7 @@ export class SuiteInstallService {
    * agent joins connections only on a relationship that passed it, so one that
    * does not pass fails the operation.
    */
-  private async proveCrossingRelationships(suite: LoadedSuite, semanticModelId: string, userId: string): Promise<void> {
+  private async proveCrossingRelationships(suite: LoadedSuite, semanticModelId: string, person: PersonActor): Promise<void> {
     const names = suite.manifest.sources?.crossingRelationships ?? [];
     if (names.length === 0) return;
     const recheck = this.moduleRef.get(RelationshipRecheckService, { strict: false });
@@ -761,7 +762,7 @@ export class SuiteInstallService {
       const element = await this.prisma.semanticModelElement.findFirst({ where, select: { id: true } });
       const model = await this.prisma.semanticModel.findUnique({ where: { id: semanticModelId }, select: { modelVersion: true } });
       if (!element || !model) throw new Error(`The gold model has no relationship ${name}`);
-      await recheck.recheck(semanticModelId, element.id, model.modelVersion, userId);
+      await recheck.recheck(semanticModelId, element.id, model.modelVersion, person);
       const after = await this.prisma.semanticModelElement.findFirst({ where, select: { checkStatus: true, reasonCode: true } });
       if (after?.checkStatus !== 'passed') {
         throw new SuiteStepError(
@@ -842,7 +843,7 @@ export class SuiteInstallService {
     if (row?.semanticModelId) {
       const existing = await this.prisma.semanticModel.findUnique({ where: { id: row.semanticModelId }, select: { id: true, model: true } });
       if (existing) {
-        await this.prisma.$transaction(async (tx) => withModelHistory(tx, existing.id, { action: 'suite_reinstalled', actorUserId: userId }, async () => {
+        await this.prisma.$transaction(async (tx) => withModelHistory(tx, existing.id, { action: 'suite_reinstalled', actorUserId: userId, guard: 'system' }, async () => {
           await tx.semanticModel.update({ where: { id: existing.id }, data: { ...data, modelVersion: { increment: 1 } } });
           if (keyed.length > 0) {
             await clearModelSources(tx, existing.id);
