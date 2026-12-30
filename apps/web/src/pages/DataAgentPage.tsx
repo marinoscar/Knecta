@@ -28,6 +28,7 @@ import { useAiBudget } from '../hooks/useAiBudget';
 import { useDataAgent } from '../hooks/useDataAgent';
 import { useDataChat } from '../hooks/useDataChat';
 import { useDataAgentFeatures } from '../hooks/useDataAgentFeatures';
+import { useOwnChatLink } from '../hooks/useOwnChatLink';
 import type { AgentMode } from '../types';
 import { useAgentPreferences } from '../hooks/useAgentPreferences';
 import { useLlmProviders } from '../hooks/useLlmProviders';
@@ -116,6 +117,9 @@ export default function DataAgentPage() {
   // `benchmarkId` comes with the chat from the API but is not on the web type.
   const diagnosticsEnabled =
     diagnosticsFeatureEnabled && Boolean(chat) && !(chat as (typeof chat & { benchmarkId?: string | null }) | null)?.benchmarkId;
+  // Public links (ACC.8): the API says who can make one now; a link made before can always be revoked.
+  const canMakeLink = features?.publicLinks?.enabled === true && chat?.ontologyAccess !== 'none';
+  const hasLink = useOwnChatLink(chat?.id, features?.publicLinks !== undefined && !canMakeLink && !shareDialogOpen);
 
   const {
     preferences,
@@ -487,7 +491,7 @@ export default function DataAgentPage() {
               onClarificationAnswer={handleClarificationAnswer}
               onProceedWithAssumptions={handleProceedWithAssumptions}
               onOpenPreferences={() => setPreferencesDialogOpen(true)}
-              onShare={() => setShareDialogOpen(true)}
+              onShare={canMakeLink || hasLink ? () => setShareDialogOpen(true) : undefined}
               onFollowUp={noQuestions ? undefined : (question) => sendMessage(question)}
               onInvestigateFurther={noQuestions ? undefined : handleInvestigateFurther}
               onAnswerNow={answerNow}
@@ -612,6 +616,7 @@ export default function DataAgentPage() {
           onClose={() => setShareDialogOpen(false)}
           chatId={chat.id}
           chatName={chat.name}
+          canCreate={canMakeLink}
         />
       )}
 

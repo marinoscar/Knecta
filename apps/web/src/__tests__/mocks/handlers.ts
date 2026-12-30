@@ -272,6 +272,7 @@ export const handlers = [
         page: 1,
         pageSize: 20,
         totalPages: 1,
+        canCreate: true,
       },
     });
   }),
