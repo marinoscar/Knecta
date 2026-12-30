@@ -31,7 +31,7 @@ No data for a process yet? Describe the business first and connect the data when
 - **Measure** accuracy, cost and speed with benchmarks inside the product.
 - **Control AI use**: see the tokens each person, feature and model used, set a daily token budget per person and download the figures.
 - **Control access** (planned): share each connection, semantic model and ontology with the people who need it. See [planned access control](#planned-access-control-for-connections-semantic-models-and-ontologies).
-- **Choose the model** (planned): pick which AI model answers a question. See [planned model selection](#planned-model-selection).
+- **Choose the model**: an administrator registers AI models and who may use each; people pick one for each question. See [choose the model](#choose-the-model).
 
 ---
 
@@ -323,23 +323,25 @@ Knecta calls AI models for answers, research, semantic models and ontologies. It
 
 Details: [the administrator guide](docs/guides/AI-USAGE.md) and [the specification](docs/specs/AI-USAGE.md).
 
-## Planned: model selection
+## Choose the model
 
-This is planned and not built yet. Today there is one model per provider and one provider of each type.
+An administrator decides which AI models answer questions and who may use each one. People with several pick one for each question.
 
-- An administrator registers models under each provider, tests them, sets a default and chooses who may use each.
-- People pick a model from the plus menu in the question box, next to Standard or Deep research. With one model there is nothing to choose.
-- Every answer shows its model.
+- Several providers, also of one type, each with its own models. A model must pass a test (connection, structured output, tool calling) before it can be switched on.
+- One default model that everyone may use. A new model is for administrators until it is shared with people or groups. Sharing is done through the API for now; there is no screen for it yet.
+- The plus menu in the question box holds Standard or Deep research and the model. With one model there is nothing to choose.
+- Every answer shows its model. A model taken away never stops a question: another one the person may use answers, and the chat says so.
 - Models inside the company's network can be used through an OpenAI-compatible server.
+- Benchmarks compare registered models, those that are off too.
 
 <p align="center">
-  <a href="docs/ux/mocks/model-selection/README.md"><img src="docs/ux/mocks/model-selection/01-providers-and-models.png" alt="Planned design: LLM providers, each with its models, the default and who can use each one" width="49%"></a>
-  <a href="docs/ux/mocks/model-selection/README.md"><img src="docs/ux/mocks/model-selection/08-model-list-open.png" alt="Planned design: the model list opened from the plus menu of the question box, grouped by provider" width="49%"></a>
+  <a href="docs/guides/AI-MODELS.md"><img src="docs/ux/screenshots/web-admin-llm-providers-desktop-dark.png" alt="LLM providers, each with its models, who can use them and the default" width="49%"></a>
+  <a href="docs/guides/AI-MODELS.md"><img src="docs/ux/screenshots/web-ask-models-desktop-dark.png" alt="The list of models opened from the plus menu of the question box, grouped by provider" width="49%"></a>
   <br>
-  <sub>Planned: models per provider, and picking one for a question (approved design, sample data).</sub>
+  <sub>Models per provider, and picking one for a question (sample data).</sub>
 </p>
 
-Details: [epic #1373](https://github.com/marinoscar/knecta/issues/1373) and [the approved mocks](docs/ux/mocks/model-selection/README.md).
+Details: [the AI models guide](docs/guides/AI-MODELS.md) and [docs/specs/LLM-PROVIDERS.md](docs/specs/LLM-PROVIDERS.md).
 
 ## Use Knecta from AI apps (MCP)
 
@@ -514,7 +516,7 @@ cd apps/web && npm test
 
 - [Development](docs/DEVELOPMENT.md), [Architecture](docs/ARCHITECTURE.md), [API](docs/API.md), [Testing](docs/TESTING.md)
 - [Security architecture](docs/SECURITY-ARCHITECTURE.md), [Password sign-in](docs/guides/PASSWORD-SIGN-IN.md), [Device authorization](docs/DEVICE-AUTH.md), [Service access](docs/SERVICE-ACCESS.md)
-- [AI clients (MCP)](docs/MCP-CLIENTS.md), [Ontology experience](docs/ONTOLOGY-EXPERIENCE.md), [Business-first ontology](docs/guides/BUSINESS-FIRST-ONTOLOGY.md), [Reviewing a semantic model](docs/guides/SEMANTIC-MODEL-REVIEW.md), [Adding to a semantic model by hand](docs/guides/SEMANTIC-MODEL-AUTHORING.md), [Semantic models across several connections](docs/guides/SEMANTIC-MODELS-ACROSS-CONNECTIONS.md), [Ontology Doctor](docs/guides/ONTOLOGY-DOCTOR.md), [AI usage and daily token caps](docs/guides/AI-USAGE.md), [Change history](docs/guides/CHANGE-HISTORY.md), [Excel workbooks](docs/guides/EXCEL-WORKBOOKS.md)
+- [AI clients (MCP)](docs/MCP-CLIENTS.md), [Ontology experience](docs/ONTOLOGY-EXPERIENCE.md), [Business-first ontology](docs/guides/BUSINESS-FIRST-ONTOLOGY.md), [Reviewing a semantic model](docs/guides/SEMANTIC-MODEL-REVIEW.md), [Adding to a semantic model by hand](docs/guides/SEMANTIC-MODEL-AUTHORING.md), [Semantic models across several connections](docs/guides/SEMANTIC-MODELS-ACROSS-CONNECTIONS.md), [Ontology Doctor](docs/guides/ONTOLOGY-DOCTOR.md), [AI usage and daily token caps](docs/guides/AI-USAGE.md), [Change history](docs/guides/CHANGE-HISTORY.md), [Excel workbooks](docs/guides/EXCEL-WORKBOOKS.md), [AI models](docs/guides/AI-MODELS.md)
 - [Snowflake key pair setup](docs/guides/SNOWFLAKE-KEY-PAIR-SETUP.md), [Databricks OAuth setup](docs/guides/DATABRICKS-OAUTH-M2M-SETUP.md), [Models in your own network](docs/guides/PRIVATE-MODELS.md)
 
 **Research** (records of why, not of current behaviour)

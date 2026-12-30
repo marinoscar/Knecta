@@ -2,7 +2,9 @@
 
 Connect Knecta to a model server that you run yourself, so that questions, schema names and query results are sent to no outside AI service. The server must follow the OpenAI API format.
 
-For developers: [the specification](../specs/LLM-PROVIDERS.md#openai-compatible-server) and [the API](../API.md#llm-providers).
+For developers: [the specification](../specs/LLM-PROVIDERS.md#openai-compatible-server) and [the API](../API.md#llm-providers). Testing models, sharing them and the default model: [AI models](AI-MODELS.md).
+
+Only questions that run on a model of this server stay with it. A person who may use a model of another provider can choose it. To keep everything inside, offer no other model, and give no other provider to semantic model generation.
 
 **Knecta does not ship a model server.** You run it, and you choose the model.
 
@@ -14,7 +16,7 @@ For developers: [the specification](../specs/LLM-PROVIDERS.md#openai-compatible-
 |---|---|
 | `POST <address>/chat/completions`, plain and streamed (`stream: true`) | Every answer |
 | A structured reply: `response_format` with `json_schema`, or a forced tool call, or `response_format` with `json_object` | The Data Agent and semantic model generation |
-| Function tools (`tools`, `tool_choice`) | Deep research |
+| Function tools (`tools`, `tool_choice`) | Deep research, and switching a model on |
 | `GET <address>/models` | Only the test without a model |
 
 Only Chat Completions is used. The model also needs a context window that holds your schema: a question sends up to about 30,000 tokens of schema (`dataAgent.grounding.schemaTokenBudget`), and semantic model generation can send more. Knecta cannot know this window, nor a price: set both on the registered model, under **Advanced settings** of its dialog.
@@ -36,6 +38,10 @@ Add a provider of the type **OpenAI-compatible (your own server)** in **Administ
 
 The address is called from the Knecta API container, not from your browser. `localhost` there is the container itself.
 
+## Add its models
+
+Press **Add model** in the provider's card and enter each name exactly as your server has it. A model can be switched on only after all three checks pass. Semantic model generation and suggestions on this provider use its default model, else its first model that is on, so add at least one.
+
 ## Test it
 
 The test runs three checks. Without a model it only reads the list of models of the server.
@@ -54,7 +60,7 @@ The test runs three checks. Without a model it only reads the list of models of 
 | The address answers, but not in the OpenAI API format | Another service, or a sign-in page, answers there |
 | Structured reply failed, "It works with …" | Choose the proposed way |
 | Structured reply failed in every way | The model cannot be used for the Data Agent or semantic models. Choose another model |
-| Function tools failed | Standard answers work. Deep research needs tools: turn on tool calling at the server, or choose another model |
+| Function tools failed | A model cannot be switched on for the Data Agent without them: turn on tool calling at the server, or choose another model |
 | A check is "skipped" | The test ran out of its 45 seconds. A model that is still loading is slow: test again |
 
 The message holds the status and a reason in Knecta's words. What the server wrote is left out, because it can quote a key or a prompt. Look at the log of the server for it.

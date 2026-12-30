@@ -24,6 +24,7 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 | `web-admin-answer` | screenshot (ux-screens) | desktop dark | no | added |
 | `web-admin-answers` | screenshot (ux-screens) | desktop dark | no | added |
 | `web-admin-answers-insights` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-admin-llm-providers` | screenshot (ux-screens) | desktop dark | no | added |
 | `web-admin-users` | screenshot (ux-screens) | desktop dark | no | regenerated |
 | `web-agent-activity-log` | screenshot (ux-screens) | desktop dark | yes | unchanged |
 | `web-agent-answer-card` | screenshot (ux-screens) | desktop dark, phone dark | yes | unchanged |
@@ -31,6 +32,7 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 | `web-agent-evidence` | screenshot (ux-screens) | desktop dark | no | regenerated |
 | `web-agent-research-report` | screenshot (ux-screens) | desktop dark, phone dark | no | unchanged |
 | `web-agent-research-running` | screenshot (ux-screens) | desktop dark | yes | regenerated |
+| `web-ask-models` | screenshot (ux-screens) | desktop dark | no | added |
 | `web-benchmarks-compare` | screenshot (ux-screens) | desktop dark | no | regenerated |
 | `web-benchmarks-detail` | screenshot (ux-screens) | desktop dark | no | regenerated |
 | `web-home` | screenshot (ux-screens) | desktop dark, phone dark | no | unchanged |

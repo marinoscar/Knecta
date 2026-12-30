@@ -23,7 +23,7 @@ The Settings feature provides a flexible, type-safe configuration framework for 
 
 ### Core Capabilities
 
-- **User Settings**: Per-user preferences (theme, profile, default LLM provider)
+- **User Settings**: Per-user preferences (theme, profile, default AI model)
 - **System Settings**: Global application configuration (web search switch, UI overrides, Data Agent provider config)
 - **Optimistic Concurrency**: Version-based conflict detection with 409 responses
 - **Deep Partial Updates**: PATCH endpoints support nested object merging
@@ -34,7 +34,7 @@ The Settings feature provides a flexible, type-safe configuration framework for 
 
 ### Use Cases
 
-1. **User Customization**: Users set theme preference, profile image, and default LLM provider
+1. **User Customization**: Users set theme preference, profile image, and default AI model
 2. **Admin Control**: Admins configure web search and global UI settings
 3. **Data Agent Configuration**: Admins configure per-provider LLM model settings (temperature, reasoning level)
 4. **Graceful Defaults**: Missing settings keys use default values from Zod schemas
@@ -293,7 +293,7 @@ Initial system settings row created during seed:
 
 ### Data Agent Provider Configuration
 
-Admins can configure LLM model settings per provider (Administration > Agent configuration). They are used by the Data Agent when executing its phases. A provider's entry applies to every answer that runs on that provider, also when the chat names none and so runs on the default provider (#1093); it is looked up under the provider type as given, then under its alias (`azure` is `azure_openai`).
+Admins can configure LLM model settings per provider (Administration > Agent configuration). They are used by the Data Agent when executing its phases. A type's entry applies to every answer that runs on a provider of that type, whether a registered model or the environment answers; it is looked up under the provider type as given, then under its alias (`azure` is `azure_openai`).
 
 #### Reasoning Level Mapping
 
@@ -1641,7 +1641,7 @@ The Settings feature provides a production-ready, type-safe configuration framew
 - **Concurrency Control**: Version-based optimistic locking prevents lost updates
 - **Audit Trail**: System settings changes logged for compliance and debugging
 - **Deep Partial Updates**: PATCH endpoints support nested object merging
-- **User Preferences**: Theme, profile, and LLM provider defaults
+- **User Preferences**: Theme, profile, and default AI model
 - **Admin Control**: Web search, UI overrides, and Data Agent configuration
 - **Data Integrity**: Display name synced between settings and users table
 
