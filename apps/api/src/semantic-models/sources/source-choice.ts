@@ -12,6 +12,7 @@ import { SemanticModelsService } from '../semantic-models.service';
 import { isQueryDataset, setQuerySources, setSourceKey, sourceOfDataset, statedSourceKey, statedSourceKeys, type SourceRef } from './dataset-source';
 import { normalizeSelection } from './run-selection';
 import { RunSource, runScope, severalSources, withSourceKeys } from './run-sources';
+import { sourceRequired } from './semantic-model-sources.service';
 
 export type SourceChoice = { sourceKey: string } | { connectionId: string; database: string };
 
@@ -47,15 +48,6 @@ export function assertMayNameConnection(user: Pick<RequestUser, 'permissions'>, 
 /** 400 `UNKNOWN_SOURCE`: the model has no source with the key. */
 export function unknownSource(key: string): BadRequestException {
   return new BadRequestException({ code: 'UNKNOWN_SOURCE', message: 'The model has no such source', details: { keys: [key] } });
-}
-
-/** 422 `SOURCE_REQUIRED`: which connection the dataset is in cannot be told. */
-export function sourceRequired(dataset: string): UnprocessableEntityException {
-  return new UnprocessableEntityException({
-    code: 'SOURCE_REQUIRED',
-    message: `The model does not tell which of its connections the dataset ${dataset} belongs to`,
-    details: { dataset },
-  });
 }
 
 /**

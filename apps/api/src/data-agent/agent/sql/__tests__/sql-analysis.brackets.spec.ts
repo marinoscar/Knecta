@@ -4,7 +4,7 @@
  * brackets goes through the declared-join check like any other.
  */
 import { checkAllQueryJoins } from '../../utils/join-check';
-import { analyzeSql, tableKey, type SqlDialect } from '../sql-analysis';
+import { analyzeSql, tableKey, type SqlDialect } from '../../../../common/sql/sql-analysis';
 import type { JoinPlanArtifact, QuerySpec } from '../../types';
 
 const read = (sql: string, dialect: SqlDialect = 'postgresql') => {

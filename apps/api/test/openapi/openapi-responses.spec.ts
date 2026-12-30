@@ -139,7 +139,7 @@ describe('Responses in the API reference', () => {
   // (src/common/utils/paging.ts). There is no list of exceptions: a new route has the fields from the start.
   it('answers items, total, page, pageSize and totalPages to every operation with a page parameter', () => {
     const resolve = (schema: any): any => (schema?.$ref ? resolve(schemas()[schema.$ref.split('/').pop()]) : schema);
-    const isNumber = (schema: any) => ['number', 'integer'].includes(schema?.type) && !schema.nullable;
+    const isNumber = (schema: any, orNull = false) => ['number', 'integer'].includes(schema?.type) && (orNull || !schema.nullable);
     let checked = 0;
     const problems = operations.flatMap(({ where, path, responses }) => {
       const op = (document.paths[path] as any)[where.split(' ')[0].toLowerCase()];
@@ -148,10 +148,13 @@ describe('Responses in the API reference', () => {
       checked += 1;
       const data = resolve(resolve(responses['200']?.content?.['application/json']?.schema)?.properties?.data);
       const field = (name: string) => resolve(data?.properties?.[name]);
+      // A search whose end may not have been read (`searchPageOf`) may send `total` and `totalPages` as null:
+      // only where it always says whether there is a next page and whether the total is exact.
+      const unknownEnd = ['hasMore', 'totalIsExact'].every((name) => field(name)?.type === 'boolean' && data.required?.includes(name));
       return [
         ...(parameters.includes('pageSize') ? [] : ['the pageSize parameter']),
         ...(field('items')?.type === 'array' ? [] : ['items']),
-        ...['total', 'page', 'pageSize', 'totalPages'].filter((name) => !isNumber(field(name))),
+        ...['total', 'page', 'pageSize', 'totalPages'].filter((name) => !isNumber(field(name), unknownEnd && name.startsWith('total'))),
         ...['items', 'total', 'page', 'pageSize', 'totalPages'].filter((name) => field(name) && !data.required?.includes(name)).map((name) => `${name} always sent`),
       ].map((name) => `${where}: ${name}`);
     });
@@ -166,6 +169,8 @@ describe('Responses in the API reference', () => {
         .map(([field, { description }]) => `${name}.${field}: ${description}`),
     );
     expect(deprecated.sort()).toEqual([
+      'CatalogTree.databases: Use `items`.',
+      'CatalogTree.schemas: Use `items`.',
       'DeviceSessionPage.limit: Use `pageSize`.',
       'DeviceSessionPage.sessions: Use `items`.',
       'SemanticModelRunPage.runs: Use `items`.',

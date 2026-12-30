@@ -13,7 +13,8 @@
  * 4. Write the element rows: the run's rows for what it produced, the new
  *    version as a proposal on accepted or edited elements, and flags
  *    (`no_longer_generated`, `column_missing`) in the evidence.
- * 5. Complete the run with its report, including the merge counts and the
+ * 5. Replace the evidence from SQL about the tables of the run (#1347).
+ * 6. Complete the run with its report, including the merge counts and the
  *    ontologies the change makes out of date. No ontology is rebuilt.
  *
  * Logs and audit meta hold ids, keys, counts and reason codes only.
@@ -33,6 +34,7 @@ import { inlineKnectaDocument } from '../agent/osi/knecta-extensions';
 import { computeModelStats } from '../utils/compute-model-stats';
 import { hashSemanticModel } from '../utils/semantic-model-hash';
 import { buildGenerationRows, writeGenerationRows } from '../elements/generation-elements';
+import { withProvenance } from '../elements/provenance';
 import { withMetricOutcomes } from '../elements/metric-elements';
 import { withReviewFindings } from '../elements/review-elements';
 import { syncElements } from '../elements/element-sync';
@@ -44,6 +46,9 @@ import { ModelSource, addModelSources, readModelSources } from '../sources/sourc
 import { MergeResult, mergeCounts, mergeRegeneration, queryColumnsKey } from './merge-regeneration';
 import { MergeRow, RegenerationContext } from './regeneration-types';
 import { isSemanticModelDeleting } from '../deletion/model-deletion-guard';
+import type { EvidenceStore } from '../evidence/evidence-store';
+import { allViewsListed } from '../evidence/collect-run-evidence';
+import { evidenceTableId, profiledTables } from '../evidence/run-tables';
 
 const logger = new Logger('PersistRegeneration');
 
@@ -160,9 +165,13 @@ export function regenerationReport(ctx: RegenerationContext, merge: MergeResult,
   };
 }
 
-/** `onMerged` is called after the merge is committed; it must not throw. */
+/**
+ * `onMerged` is called after the merge is committed; it must not throw. The
+ * node takes the evidence store, which puts what the run learned from SQL in
+ * the place of what it read again; absent, nothing was collected.
+ */
 export function createRegenerationPersistNode(prisma: PrismaService, onMerged?: (semanticModelId: string) => void) {
-  return async (state: AgentStateType) => {
+  return async (state: AgentStateType, evidence?: Pick<EvidenceStore, 'mergeRunIntoModel'>) => {
     const ctx = state.regeneration!;
     const modelId = ctx.semanticModelId;
     const runId = state.runId;
@@ -179,7 +188,7 @@ export function createRegenerationPersistNode(prisma: PrismaService, onMerged?: 
 
     for (let attempt = 1; ; attempt++) {
       try {
-        const out = await prisma.$transaction(async (tx) => withModelHistory(tx, modelId, { action: 'regenerated', actorUserId: state.userId || null, runId }, async () => {
+        const out = await prisma.$transaction(async (tx) => withModelHistory(tx, modelId, { action: 'regenerated', actorUserId: state.userId || null, runId, regenerationScope: ctx.scope }, async () => {
           const model = await tx.semanticModel.findUnique({ where: { id: modelId }, select: { model: true, modelVersion: true } });
           if (!model || !model.model) throw new MergeInvalidError(['The semantic model no longer exists or has no document']);
           const rows = await tx.semanticModelElement.findMany({
@@ -239,7 +248,7 @@ export function createRegenerationPersistNode(prisma: PrismaService, onMerged?: 
             // A relationship or metric this run proposed and its checks rejected: a new rejected proposal
             return r.inModel === false && ownRejectedProposals.has(id) && !rowOf.has(id);
           });
-          await writeGenerationRows(tx, modelId, runId, generationRows);
+          await writeGenerationRows(tx, modelId, runId, withProvenance(generationRows, document, state));
 
           const flag = async (id: string, status: string, extra: Prisma.SemanticModelElementUpdateInput = {}) => {
             const row = rowOf.get(id);
@@ -281,6 +290,7 @@ export function createRegenerationPersistNode(prisma: PrismaService, onMerged?: 
           }
           // Anything else the document gained gets a row
           await syncElements(tx, modelId, model.model, document, { origin: 'generated', runId });
+          await evidence?.mergeRunIntoModel(tx, runId, modelId, new Set(profiledTables(state).map(evidenceTableId)), allViewsListed(state.evidence), state.historyReads);
 
           const ontologies = await tx.ontology.findMany({
             where: { semanticModelId: modelId },

@@ -165,7 +165,7 @@ export class DatasetQueryCheckService {
       return { status: 'failed', reasonCode: QUERY_REASON.columnMissing, evidence: { ...evidence, missingColumns: key.missing } };
     }
 
-    const statements = keyStatements(datasetRelationSql(dataset, context.dialect, 'q', context.sources), key.columns);
+    const statements = keyStatements(datasetRelationSql(dataset, context.dialect, 'q', context.sources), key.columns, context.dialect);
     // Nulls first: two rows without a key also count as a key held twice, and the null is the cause
     for (const [step, sql, reasonCode] of [
       ['key_not_null', statements.nulls, QUERY_REASON.keyHasNulls],

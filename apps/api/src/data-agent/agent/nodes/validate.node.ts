@@ -14,7 +14,7 @@ import { checkSimpleQuery, SimpleCheckDataset, SimpleCheckResult } from '../util
 import { buildDatasetNameResolver, GroundingDatasetSource, GroundingJoinResolver, joinPathsFromSteps } from './grounding.node';
 import { normalizeRouterQuery, planFromRouterQuery, QUERY_ASSUMPTION, RouterQuerySchema } from './router.node';
 import { formatNameSuggestions, suggestRepairNames } from '../utils/name-suggestions';
-import { sqlDialectOf } from '../sql/sql-analysis';
+import { sqlDialectOf } from '../../../common/sql/sql-analysis';
 import { findPlaceholders, placeholderError, UNFILLED_PLACEHOLDER } from '../sql/step-values';
 import { errorCodeOf } from '../utils/validated-query';
 import { neededByStatements, type SourceChangeGuard } from '../utils/source-changes';
@@ -22,6 +22,7 @@ import type { SqlErrorLog, SqlFailure } from '../../diagnostics/sql-error-log';
 import type { DiscoveryService } from '../../../discovery/discovery.service';
 import { buildRequirementsReport, checkRequirements, unmetRequirementViolations } from '../utils/question-requirements';
 import { queryDatasetFields } from '../utils/dataset-queries';
+import { traceErrorText } from '../../../llm/credential-redaction';
 
 /**
  * Simple tier checks (fast path, DA2.13; epic #108 section 6.3 VALIDATE).
@@ -304,7 +305,7 @@ export function createValidateNode(
             recordFailure('final');
             throw err;
           }
-          repairError = messageOf(err);
+          repairError = traceErrorText(err);
         }
         repairs = 1;
         recordFailure(repaired ? 'first' : 'final');
@@ -421,7 +422,7 @@ export function createValidateNode(
       };
     } catch (error) {
       // Topology or schema load failed: the analytical tier reports its own grounding error.
-      return escalate(`the query could not be checked (${messageOf(error)})`, {});
+      return escalate(`the query could not be checked (${traceErrorText(error)})`, {});
     }
   };
 }

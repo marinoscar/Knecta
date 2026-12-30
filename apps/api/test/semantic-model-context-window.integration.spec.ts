@@ -24,6 +24,7 @@ import { JobRunner } from '../src/common/jobs/job-runner';
 import { SuggestionsService } from '../src/semantic-models/suggestions/suggestions.service';
 import { SYNONYM_JOB } from '../src/semantic-models/suggestions/synonym-jobs.service';
 import { fakeSuggestLlm } from '../src/semantic-models/suggestions/__tests__/fake-suggest-llm';
+import { ModelContextService } from '../src/semantic-models/context/model-context.service';
 
 const MODEL_ID = '123e4567-e89b-12d3-a456-4266141740ee';
 /** About 150,000 tokens: over the 128,000 of gpt-4o, within the 1,047,576 of gpt-4.1. */
@@ -129,8 +130,7 @@ describe('Generation context and the model window (Integration, SMC.7)', () => {
   const expectRefused = (res: request.Response, details: Record<string, unknown>) => {
     expect(res.status).toBe(422);
     expect(res.body.code).toBe('CONTEXT_EXCEEDS_MODEL_WINDOW');
-    expect(res.body.details).toMatchObject({ contextTokens: CONTEXT_TOKENS, ...details });
-    expect(res.body.details.promptTokens).toBeGreaterThan(CONTEXT_TOKENS);
+    expect(res.body.details).toEqual(details);
     expect(JSON.stringify(res.body)).not.toMatch(/CTXSECRET|xxxxxxxx/);
     expect(audits()).toHaveLength(0);
     expect(logged()).not.toMatch(/CTXSECRET|xxxxxxxx/);
@@ -139,7 +139,8 @@ describe('Generation context and the model window (Integration, SMC.7)', () => {
   describe.each(ROUTES)('%s', (name, phase, route) => {
     it('422 before any call for a model whose window is too small: no trace, no audit', async () => {
       const [url, body] = route();
-      expectRefused(await post(url, body), { phase, model: 'gpt-4o', modelWindowTokens: 128_000, refusedByProvider: false });
+      // Typed text goes to every call: over 0.40 of the window of gpt-4o (SCE.5)
+      expectRefused(await post(url, body), { generalTokens: CONTEXT_TOKENS, budgetTokens: 51_200, window: 128_000 });
       expect(fake.prompts).toHaveLength(0);
       expect(traces).toHaveLength(0);
     });
@@ -151,7 +152,14 @@ describe('Generation context and the model window (Integration, SMC.7)', () => {
       modelName = 'own-model';
       refusal = new Error('prompt is too long: 250000 tokens > 200000 maximum');
       const [url, body] = route();
-      expectRefused(await post(url, body), { phase, model: 'own-model', modelWindowTokens: null, refusedByProvider: true });
+      expectRefused(await post(url, body), {
+        phase,
+        model: 'own-model',
+        contextTokens: CONTEXT_TOKENS,
+        promptTokens: expect.any(Number),
+        modelWindowTokens: null,
+        refusedByProvider: true,
+      });
       expect(fake.prompts.length).toBeGreaterThan(0);
       // The domain suggestion keeps no trace rows, and sends a system message first
       // (its user message is checked in context-graph.spec.ts)
@@ -179,6 +187,137 @@ describe('Generation context and the model window (Integration, SMC.7)', () => {
     expect(audits()).toHaveLength(1);
     expect(audits()[0].meta).toMatchObject({ outcome: 'failed', errorCode: 'context_exceeds_model_window', count: 0 });
     expect(JSON.stringify(audits()) + logged()).not.toMatch(/CTXSECRET|xxxxxxxx/);
+  });
+
+  // SCE.5 (#1339): each route asks for the context of the datasets of its call
+  describe('the context of each call', () => {
+    let asked: string[][];
+    let opened: unknown[];
+    /** SCE.20: the size of a prompt each request for a context came with. */
+    let sizes: Array<number | undefined>;
+    /** The last message of each call: a domain suggestion sends a system message first. */
+    let prompts: string[];
+    beforeEach(() => {
+      asked = [];
+      opened = [];
+      prompts = [];
+      sizes = [];
+      jest.spyOn(context.app.get(LlmService) as any, 'getChatModel').mockImplementation(async () => ({
+        withStructuredOutput: (schema: unknown, options?: { name?: string }) => {
+          const inner = fake.llm.withStructuredOutput(schema, options);
+          return {
+            invoke: (messages: Array<{ content: string }>) => {
+              prompts.push(String(messages[messages.length - 1].content));
+              return inner.invoke([messages[messages.length - 1]]);
+            },
+          };
+        },
+      }));
+      const mark = (datasets: readonly any[]) => {
+        const names = datasets.map((d) => d.name as string).sort();
+        asked.push(names);
+        return { prefix: 'PREFIX_MARK\n\n', targeted: `TARGETED_MARK ${names.join(',')}\n\n` };
+      };
+      jest.spyOn(context.app.get(ModelContextService), 'open').mockImplementation(async (request) => {
+        opened.push(request);
+        return {
+          forTables: async (tables, promptCharacters) => {
+            sizes.push(promptCharacters);
+            return mark(tables.map((t) => ({ name: t.table })));
+          },
+          forDatasets: async (datasets, of) => {
+            sizes.push(of?.promptCharacters);
+            return mark(datasets as any[]);
+          },
+        };
+      });
+    });
+
+    /** A prompt without the context block it starts with. */
+    const own = (prompt: string) => prompt.length - (prompt.indexOf('## Task\n') + '## Task\n'.length);
+
+    const expectSent = () => {
+      expect(opened[0]).toMatchObject({ semanticModelId: MODEL_ID, context: CONTEXT, contextUsed: 'model', windowTokens: 128_000 });
+      expect(prompts.length).toBeGreaterThan(0);
+      for (const prompt of prompts) {
+        expect(prompt).toMatch(/PREFIX_MARK\n\nTARGETED_MARK [a-z_,]*\n\n## Task\n/);
+        expect(prompt).not.toContain('CTXSECRET');
+      }
+    };
+
+    it.each<[string, () => [string, Record<string, unknown>], string[]]>([
+      ['a suggestion for a field', () => [`${base}/elements/${row('field', 'customers.region').id}/suggestions`, { target: 'synonyms' }], ['customers']],
+      ['a suggestion for a dataset', () => [`${base}/elements/${row('dataset', 'orders').id}/suggestions`, { target: 'description' }], ['orders']],
+      [
+        'a suggestion for a relationship',
+        () => [`${base}/elements/${store.elements.find((e: any) => e.kind === 'relationship').id}/suggestions`, { target: 'description' }],
+        ['customers', 'orders'],
+      ],
+      ['a dataset draft', () => [`${base}/elements/draft`, { kind: 'dataset', elementId: row('dataset', 'orders').id }], ['orders']],
+      ['domain suggestions', () => [`${base}/domains/suggest`, {}], []],
+    ])('%s', async (_name, route, datasets) => {
+      const [url, body] = route();
+      await post(url, body);
+      expect(asked).toEqual([datasets]);
+      expectSent();
+      // SCE.20: the model, for what it writes; a domain suggestion chooses no section and names none
+      if (datasets.length > 0) expect(opened[0]).toMatchObject({ model: 'gpt-4o' });
+      // SCE.20: a call about no table has no section to choose, so it gives no size
+      expect(sizes).toEqual([datasets.length > 0 ? own(prompts[0]) : undefined]);
+    });
+
+    it.each<[string, Record<string, unknown>, string[]]>([
+      ['a relationship draft from one dataset', { kind: 'relationship', dataset: 'notes' }, ['notes']],
+      ['a metric draft', { kind: 'metric', request: 'revenue per order' }, []],
+    ])('%s', async (_name, body, must) => {
+      await post(`${base}/elements/draft`, body);
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toEqual(expect.arrayContaining(must));
+      // The datasets its prompt shows, and those only
+      const shown = [...prompts[0].matchAll(/^(?:### |Dataset |- )?\b(customers|orders|notes)\b/gm)].map((m) => m[1]);
+      expect(asked[0].every((name) => prompts[0].includes(name))).toBe(true);
+      expect(shown.every((name) => asked[0].includes(name))).toBe(true);
+      expectSent();
+      expect(opened[0]).toMatchObject({ model: 'gpt-4o' });
+      expect(sizes).toEqual([own(prompts[0])]);
+    });
+
+    it('a dataset draft of several batches is sized by the largest one (SCE.20)', async () => {
+      semanticSettings = { describe: { columnsPerCall: 5 } };
+      // Twelve columns: three calls; the middle one has the long names
+      const fields = Array.from({ length: 12 }, (_, i) => {
+        const name = i >= 5 && i < 10 ? `column_with_a_much_longer_name_than_the_others_${i}` : `c${i}`;
+        return { name, expression: { dialects: [{ dialect: 'ANSI_SQL', expression: name }] } };
+      });
+      // The fake model's answer is not a dataset draft: only what was asked is read
+      await post(`${base}/elements/draft`, {
+        kind: 'dataset',
+        elementId: row('dataset', 'orders').id,
+        fragment: { name: 'orders', source: 'db.public.orders', fields },
+      });
+      const lengths = prompts.map(own);
+      expect(lengths).toHaveLength(3);
+      expect(new Set(lengths).size).toBeGreaterThan(1);
+      expect(sizes).toEqual([Math.max(...lengths)]);
+    });
+
+    it('bulk synonyms: each batch asks for its own dataset, after the check of what every call gets', async () => {
+      const user = await createMockContributorUser(context);
+      const url = `${base}/suggestions/synonyms`;
+      const { jobId } = (await request(server()).post(url).set(authHeader(user.accessToken)).send({}).expect(202)).body.data;
+      await context.app.get(JobRunner).held(SYNONYM_JOB).get(jobId)?.run?.done;
+      expect(asked[0]).toEqual([]);
+      const batches = asked.slice(1);
+      expect(batches.length).toBe(prompts.length);
+      expect(batches.every((names) => names.length === 1)).toBe(true);
+      // SCE.20: each batch with the size of its own prompt; the check before has none
+      expect(sizes[0]).toBeUndefined();
+      expect(sizes.slice(1).sort()).toEqual(prompts.map(own).sort());
+      for (const prompt of prompts) {
+        const [, dataset] = prompt.match(/TARGETED_MARK ([a-z_]+)\n/)!;
+        expect(prompt).toContain(`dataset "${dataset}"`);
+      }
+    });
   });
 
   describe('POST context/measure', () => {
@@ -210,6 +349,8 @@ describe('Generation context and the model window (Integration, SMC.7)', () => {
         modelWindowTokens: 128_000,
         share: expect.any(Number),
         fitsOneCall: true,
+        mode: 'whole',
+        limits: { windowTokens: 128_000, windowKnown: true, wholeTokens: 32_000, callTokens: 51_200 },
         perRunCalls: expect.any(Number),
         perRunTokensEstimate: data.perRunCalls * Math.ceil(characters / 4),
       });
@@ -220,6 +361,27 @@ describe('Generation context and the model window (Integration, SMC.7)', () => {
       expect(context.prismaMock.semanticModel.updateMany).not.toHaveBeenCalled();
       expect(context.prismaMock.semanticModelContextPart.createMany).not.toHaveBeenCalled();
       expect(logged()).not.toContain('CTXSECRET');
+    });
+
+    it('says whether the calls read all of it, by the window of each phase (SCE.5)', async () => {
+      // 150,010 tokens: whole for a quarter of 1,047,576, selected for a quarter of 128,000
+      modelName = 'gpt-4.1';
+      expect(await measure({ text: CONTEXT, tables: 2, columns: 20 })).toMatchObject({
+        mode: 'whole',
+        limits: { windowTokens: 1_047_576, windowKnown: true, wholeTokens: 261_894, callTokens: 419_030 },
+        perRunTokensEstimate: 7 * CONTEXT_TOKENS,
+      });
+      // One phase that selects is enough; its calls get at most its budget, the others all of it
+      phaseModels = { verifier: 'gpt-4o' };
+      expect(await measure({ text: CONTEXT, tables: 2, columns: 20 })).toMatchObject({
+        mode: 'selected',
+        limits: { windowTokens: 128_000, windowKnown: true, wholeTokens: 32_000, callTokens: 51_200 },
+        perRunCalls: 7,
+        perRunTokensEstimate: 6 * CONTEXT_TOKENS + 51_200,
+      });
+      // The limits are the settings
+      semanticSettings = { context: { wholeShare: 0.2, callShare: 0.3 } };
+      expect((await measure({ text: CONTEXT })).limits).toEqual({ windowTokens: 128_000, windowKnown: true, wholeTokens: 25_600, callTokens: 38_400 });
     });
 
     it('counts one call per table batch and one per other phase that is on', async () => {
@@ -244,7 +406,14 @@ describe('Generation context and the model window (Integration, SMC.7)', () => {
 
     it('does not say that it fits when a window is not known', async () => {
       modelName = 'own-model';
-      expect(await measure({ text: CONTEXT })).toMatchObject({ modelWindowTokens: null, share: null, fitsOneCall: null });
+      // No window: no mode, and the limits are those of the 120,000 that are assumed
+      expect(await measure({ text: CONTEXT })).toMatchObject({
+        modelWindowTokens: null,
+        share: null,
+        fitsOneCall: null,
+        mode: null,
+        limits: { windowTokens: 120_000, windowKnown: false, wholeTokens: 30_000, callTokens: 48_000 },
+      });
       phaseModels = { verifier: 'gpt-4.1' };
       expect(await measure({ text: CONTEXT })).toMatchObject({ modelWindowTokens: 1_047_576, fitsOneCall: null });
       phaseModels = { verifier: 'gpt-4o' };

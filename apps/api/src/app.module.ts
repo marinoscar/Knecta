@@ -25,6 +25,7 @@ import { AllowlistModule } from './allowlist/allowlist.module';
 import { DeviceAuthModule } from './device-auth/device-auth.module';
 import { StorageModule } from './storage/storage.module';
 import { ConnectionsModule } from './connections/connections.module';
+import { QueryHistoryModule } from './connections/query-history/query-history.module';
 import { DiscoveryModule } from './discovery/discovery.module';
 import { CatalogModule } from './catalog/catalog.module';
 import { LlmModule } from './llm/llm.module';
@@ -93,6 +94,7 @@ import configuration from './config/configuration';
     DeviceAuthModule,
     StorageModule,
     ConnectionsModule,
+    QueryHistoryModule,
     DiscoveryModule,
     CatalogModule,
     LlmModule,

@@ -109,7 +109,7 @@ function escapeRe(s: string): string {
 }
 
 /** A metric expression names one of the datasets (`dataset.` in any dialect). */
-function metricTouches(metric: Obj, datasets: Set<string>): boolean {
+export function metricTouches(metric: Obj, datasets: ReadonlySet<string>): boolean {
   const dialects = isObj(metric.expression) && Array.isArray(metric.expression.dialects) ? metric.expression.dialects : [];
   const text = dialects
     .filter((d: Obj) => isObj(d) && typeof d.expression === 'string')

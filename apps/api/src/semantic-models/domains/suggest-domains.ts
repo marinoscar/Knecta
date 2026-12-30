@@ -8,6 +8,7 @@
  * the schema candidates of step 1 and is recorded (`fallback`). Nothing is
  * logged here; the report holds counts and reason codes only.
  */
+import type { PromptContext } from '../context/context-block';
 import { SystemMessage } from '@langchain/core/messages';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { candidateFromRaw } from '../agent/describe/describe-table';
@@ -27,8 +28,8 @@ export interface SuggestDomainsInput {
   datasets: DomainDatasetInfo[];
   /** Proven relationships as pairs. */
   relationships: Array<{ from: string; to: string }>;
-  /** The generation context (and run instructions), whole. */
-  instructions?: string | null;
+  /** The generation context (and run instructions) of a call about no table. */
+  instructions?: PromptContext;
   /** The model of the `domains` phase and its context window. */
   window?: PhaseWindow;
   /** `semanticModel.domains.max`. */

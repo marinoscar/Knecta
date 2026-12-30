@@ -1,4 +1,4 @@
-import { SqlDialect } from '../../../data-agent/agent/sql/sql-analysis';
+import { SqlDialect } from '../../../common/sql/sql-analysis';
 import {
   VerifiedQueryCatalog,
   VerifiedQueryCheckInput,

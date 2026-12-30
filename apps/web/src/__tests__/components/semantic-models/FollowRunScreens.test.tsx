@@ -50,7 +50,7 @@ function Address() {
 }
 
 function openWizard(route = '/semantic-models/new?run=r1') {
-  const log = serveCatalog();
+  const log = serveCatalog({ fromRun: { name: 'Ventas', selection: [ref('orders')], connectionIds: ['wh'] } });
   render(
     <StrictMode>
       <NewSemanticModelPage />
@@ -75,15 +75,17 @@ describe('the wizard and ?run=', () => {
     expect(screen.getByTestId('address')).toHaveTextContent('/semantic-models/new?run=r1');
     expect(screen.queryByText(/You can leave this page/)).not.toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: 'Start again' }));
-    await screen.findByRole('heading', { name: 'Review and Generate' });
-    expect(screen.getByTestId('address').textContent).toBe('/semantic-models/new');
+    await screen.findByRole('region', { name: 'Summary' });
+    // One draft of the run, also though effects run twice here
+    expect(log.made).toEqual([{ fromRunId: 'r1' }]);
+    expect(screen.getByTestId('address').textContent).toBe('/semantic-models/new?draft=d-new-1');
     expect(log.runs).toHaveLength(0);
 
     server.use(
       http.get('*/api/semantic-models/runs/run-new', () => HttpResponse.json({ data: { ...run, id: 'run-new', status: 'executing' } })),
       http.post('*/api/semantic-models/runs/run-new/stream', () => new Promise<Response>(() => {})),
     );
-    const start = screen.getByRole('button', { name: 'Start Agent' });
+    const start = screen.getByRole('button', { name: 'Generate' });
     await waitFor(() => expect(start).toBeEnabled());
     fireEvent.click(start);
     await waitFor(() => expect(screen.getByTestId('address')).toHaveTextContent('?run=run-new'));
@@ -111,7 +113,7 @@ describe('the wizard and ?run=', () => {
     getStatus = 500;
     const log = openWizard();
     const retry = await screen.findByRole('button', { name: 'Try again' });
-    expect(screen.queryByRole('button', { name: 'Start Agent' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^(Generate|Next: context)$/ })).not.toBeInTheDocument();
     getStatus = 200;
     fireEvent.click(retry);
     expect(await screen.findByRole('list', { name: 'Steps of the run' })).toBeInTheDocument();
@@ -124,7 +126,7 @@ describe('the wizard and ?run=', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('This run does not exist. It may have been deleted.');
     expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Start a new model' }));
-    expect(await screen.findByRole('button', { name: 'Next: name and context' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Next: context' })).toBeInTheDocument();
     expect(screen.getByTestId('address').textContent).toBe('/semantic-models/new');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(log.runs).toHaveLength(0);
@@ -396,7 +398,7 @@ describe('the Runs list', () => {
     run = stoppedRun('failed', { at: 'prove_relationships', errorCode: 'llm_error' }, { id: 'r1' });
     await advance(3100);
     expect(list).toHaveTextContent('Run stoppedStopped at step 3 of 6');
-    expect(list).toHaveTextContent('The AI model did not answer as expected');
+    expect(list).toHaveTextContent('The AI provider could not be reached or did not answer. Ask an administrator to test it, then try again.');
   });
 
   it('is read again only while a run is live', async () => {

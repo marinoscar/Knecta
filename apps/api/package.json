@@ -87,6 +87,7 @@
     "passport-azure-ad": "^4.3.5",
     "passport-google-oauth20": "^2.0.0",
     "passport-jwt": "^4.0.1",
+    "pdfjs-dist": "6.5.438",
     "pg": "^8.18.0",
     "pino": "^9.14.0",
     "pino-opentelemetry-transport": "^1.1.0",

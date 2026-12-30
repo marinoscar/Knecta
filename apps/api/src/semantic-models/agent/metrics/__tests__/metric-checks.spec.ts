@@ -217,8 +217,11 @@ describe('check_metrics: one failing and one passing expression per check (SMQ.8
   it('dry-runs only metrics that passed every other check', async () => {
     const runner = jest.fn(okRunner);
     await checkMetrics(MOCK1_METRICS, ctx, { dryRunEnabled: true, dryRun: runner });
-    expect(runner).toHaveBeenCalledTimes(5);
-    for (const [sql] of runner.mock.calls) expect(sql).toMatch(/^SELECT \(.+\) AS metric_value FROM /);
+    const sent = runner.mock.calls.map(([sql]) => sql);
+    expect(sent).toHaveLength(6);
+    expect(sent.filter((sql) => /^SELECT \(.+\) AS metric_value FROM /.test(sql))).toHaveLength(5);
+    // #1345: one of them joins two datasets, so its rows are counted too
+    expect(sent.filter((sql) => /AS joined_1, /.test(sql))).toHaveLength(1);
   });
 });
 

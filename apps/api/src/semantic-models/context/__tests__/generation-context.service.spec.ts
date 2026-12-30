@@ -11,6 +11,7 @@ import { GenerationContextService } from '../generation-context.service';
 import { storedRuns } from '../../runs/__tests__/helpers/stored-runs';
 import { SemanticModelRegenerationService } from '../../regeneration/regeneration.service';
 import { createPersistNode } from '../../agent/nodes/persist-model';
+import { RunContextService } from '../run-context.service';
 
 const MODEL_ID = '123e4567-e89b-12d3-a456-4266141740aa';
 const USER = '11111111-1111-4111-8111-111111111111';
@@ -56,6 +57,7 @@ describe('GenerationContextService', () => {
     const { service } = setup();
     expect(await service.get(MODEL_ID)).toEqual({
       semanticModelId: MODEL_ID, context: null, parts: [], length: 0, createdBy: null, updatedBy: null, updatedAt: null, modelVersion: 1,
+      limits: { maxPdfMb: 50, maxPages: 1000, maxFiles: 50 },
     });
   });
 
@@ -294,18 +296,24 @@ describe('regeneration runs read the generation context', () => {
 });
 
 describe('the wizard stores the run instructions as the model context', () => {
-  function persist(instructions: string | null, run: Record<string, unknown> = {}, runId: string | null = null) {
+  function persist(instructions: string | null, run: Record<string, unknown> = {}, runId: string | null = null, rows: Record<string, unknown>[] = []) {
     const create = jest.fn(async ({ data }: any) => ({ id: 'model-1', ...data }));
     const history = createdModelReads(create);
     const tx = {
       ...history.tables,
       semanticModelRun: { findUnique: jest.fn().mockResolvedValue({ status: 'executing' }), update: jest.fn() },
       semanticModel: { create, ...history.reads },
-      semanticModelContextPart: { findMany: jest.fn().mockResolvedValue([]), createMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      semanticModelContextPart: {
+        findMany: jest.fn().mockResolvedValue([]),
+        createMany: jest.fn().mockResolvedValue({ count: 1 }),
+        updateMany: jest.fn().mockResolvedValue({ count: rows.length }),
+      },
       semanticModelElement: { findMany: jest.fn().mockResolvedValue([]), createMany: jest.fn().mockResolvedValue({ count: 0 }), update: jest.fn() },
     };
     const prisma = {
       semanticModelRun: { findUnique: jest.fn().mockResolvedValue({ report: null, ...run }) },
+      // The parts the run owns
+      semanticModelContextPart: { findMany: jest.fn().mockResolvedValue(rows) },
       $transaction: jest.fn(async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx)),
     };
     const state: any = {
@@ -317,14 +325,14 @@ describe('the wizard stores the run instructions as the model context', () => {
       instructions,
       semanticModel: { semantic_model: [{ name: 'm', datasets: [] }] },
     };
-    return { run: () => createPersistNode(prisma as any)(state), create: tx.semanticModel.create, createParts: tx.semanticModelContextPart.createMany };
+    return { run: () => createPersistNode(prisma as any)(state), create: tx.semanticModel.create, createParts: tx.semanticModelContextPart.createMany, moveParts: tx.semanticModelContextPart.updateMany };
   }
 
   it('saves the instructions and their author', async () => {
     const { run, create, createParts } = persist(`  ${SECRET_TEXT} `);
     await run();
     expect(createParts).toHaveBeenCalledWith({
-      data: [{ kind: 'text', title: '', text: `  ${SECRET_TEXT} `, semanticModelId: 'model-1', position: 0, addedById: USER }],
+      data: [{ kind: 'text', isSql: false, title: '', text: `  ${SECRET_TEXT} `, semanticModelId: 'model-1', position: 0, addedById: USER }],
     });
     expect(create.mock.calls[0][0].data).toMatchObject({
       createdByUserId: USER,
@@ -351,9 +359,22 @@ describe('the wizard stores the run instructions as the model context', () => {
     const { run, create, createParts } = persist('ignored here', { contextParts }, 'run-1');
     await run();
     expect(create.mock.calls[0][0].data.generationContext).toBe('### File: a.md\n first \n\nsecond');
-    expect(createParts.mock.calls[0][0].data).toEqual(
-      contextParts.map((p, position) => ({ ...p, position, semanticModelId: 'model-1', addedById: USER })),
-    );
+    // With the ids the run read them by, which the evidence of a file names
+    const read = await new RunContextService({ semanticModelContextPart: { findMany: async () => [] } } as never)
+      .partsOf({ id: 'run-1', semanticModelId: null, plan: null, contextParts, instructions: null });
+    expect(createParts.mock.calls[0][0].data).toEqual(contextParts.map((p, position) => ({ ...p, isSql: false, position, semanticModelId: 'model-1', addedById: USER, id: read[position].id })));
+  });
+
+  it('moves the part rows of the run to the model, and keeps a file that could not be read', async () => {
+    const rows = [
+      { id: 'p-1', kind: 'file', title: 'a.md', text: 'first', fileName: 'a.md', readStatus: 'read' },
+      { id: 'p-2', kind: 'file', title: 'b.pdf', text: '', fileName: 'b.pdf', readStatus: 'unreadable', readCode: 'NO_TEXT' },
+    ];
+    const { run, create, createParts, moveParts } = persist('ignored here', {}, 'run-1', rows);
+    await run();
+    expect(moveParts).toHaveBeenCalledWith({ where: { runId: 'run-1' }, data: { runId: null, semanticModelId: 'model-1' } });
+    expect(createParts).not.toHaveBeenCalled();
+    expect(create.mock.calls[0][0].data.generationContext).toBe('### File: a.md\nfirst');
   });
 
   it('stores no context without instructions', async () => {

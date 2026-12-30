@@ -68,6 +68,28 @@ describe('SemanticModelSettingsPage', () => {
     await waitFor(() => expect(updateSettings).toHaveBeenCalledWith({ semanticModel: { traces: { retentionDays: 180 } } }));
   });
 
+  it('loads and saves learning from existing SQL (#1347)', async () => {
+    const user = userEvent.setup();
+    const updateSettings = setup(['system_settings:read', 'system_settings:write'], { evidence: { enabled: false, views: { enabled: true } } });
+    const learn = screen.getByLabelText('Learn from existing SQL');
+    expect(learn).not.toBeChecked();
+    await user.click(learn);
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledWith({ semanticModel: { evidence: { enabled: true } } }));
+  });
+
+  it('loads the shares of a large context and saves only the one that changed (#1339)', async () => {
+    const user = userEvent.setup();
+    const updateSettings = setup(['system_settings:read', 'system_settings:write'], { context: { wholeShare: 0.2, callShare: 0.6 } });
+    expect(screen.getByLabelText('Read all of a context up to (%)')).toHaveValue(20);
+    const call = screen.getByLabelText('Most context in one call (%)');
+    expect(call).toHaveValue(60);
+    await user.clear(call);
+    await user.type(call, '50');
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(updateSettings).toHaveBeenCalledWith({ semanticModel: { context: { callShare: 0.5 } } }));
+  });
+
   it('loads and saves the time limit of a model call (#828)', async () => {
     const user = userEvent.setup();
     const updateSettings = setup(['system_settings:read', 'system_settings:write'], { llm: { callTimeoutSeconds: 60 } });

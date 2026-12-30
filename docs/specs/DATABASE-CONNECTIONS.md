@@ -29,7 +29,7 @@ The Database Connections feature enables users to configure, store, manage, and 
 - **Snowflake** (default port: 443)
 - **Amazon S3** and **Azure Blob Storage** (file connections, see [CLOUD-STORAGE-CONNECTIONS.md](CLOUD-STORAGE-CONNECTIONS.md))
 
-PostgreSQL, Snowflake, S3 and Azure Blob can list their schemas and tables; MySQL, SQL Server and Databricks can only be tested.
+PostgreSQL, Snowflake, S3 and Azure Blob can list their schemas and tables; MySQL, SQL Server and Databricks can only be tested. Discovery for Databricks is written and [switched off](#databricks-discovery-switched-off).
 
 ### Core Capabilities
 
@@ -306,7 +306,7 @@ GET /api/connections
 "capabilities": { "discovery": true }
 ```
 
-`discovery` says whether the driver can list databases, schemas, tables and columns: `true` for `postgresql`, `snowflake`, `s3` and `azure_blob`; `false` for `mysql`, `sqlserver` and `databricks`, whose discovery routes answer 400. The New semantic model wizard lists every connection and opens only those that can be discovered.
+`discovery` says whether the driver can list databases, schemas, tables and columns: `true` for `postgresql`, `snowflake`, `s3` and `azure_blob`; `false` for `mysql`, `sqlserver` and `databricks`, whose discovery routes answer 400 (`databricks` has a driver that is [switched off](#databricks-discovery-switched-off)). The New semantic model wizard lists every connection and opens only those that can be discovered.
 
 ---
 
@@ -629,7 +629,8 @@ Known false rejections: a bare column named like a write keyword (`update`, `int
 | PostgreSQL | The session sets `default_transaction_read_only = on`, and each query also runs in `BEGIN TRANSACTION READ ONLY`; the statement is sent over the extended query protocol (as a `DECLARE ... CURSOR FOR <sql>`), which accepts one statement only | `SET statement_timeout = 30000` (30 s), set when the session opens, or the caller's `statementTimeoutMs` (1 s to 1 h). The client gives up 5 seconds later |
 | Snowflake | No read-only session or transaction mode exists. The statement is sent with `MULTI_STATEMENT_COUNT = 1`, so Snowflake refuses a second statement. The connection's role is the boundary: use a read-only role | `ALTER SESSION SET STATEMENT_TIMEOUT_IN_SECONDS = 30`, or the caller's `statementTimeoutMs` rounded up to seconds (1 s to 1 h) |
 | S3 / Azure Blob (DuckDB) | In-memory session (no database file to open read-only). Before agent SQL runs: `disabled_filesystems = 'LocalFileSystem'` (no server files can be read or written), extension auto-install and auto-load off, `lock_configuration = true` (no statement can undo it). The lock is applied once when the session opens and lasts for the session's life, so a pooled session stays locked. A second statement is refused by the validator | 120 s (`LAKE_STATEMENT_TIMEOUT_MS`), or the caller's `statementTimeoutMs`. DuckDB has no statement timeout setting, so the session's process is killed at the limit ("DuckDB time limit" below). The row cap bounds what is read |
-| MySQL, SQL Server, Databricks | No agent SQL path: these drivers implement only the connection test, and schema discovery (`getDiscoveryDriver`) refuses them. When discovery is added, the driver must call `validateReadOnly` and add: MySQL `START TRANSACTION READ ONLY` and `max_execution_time`; SQL Server no session-level read-only mode (use a read-only login, `db_datareader`), a request timeout; Databricks no read-only session mode (grant `SELECT` only), `SET STATEMENT_TIMEOUT = 30` | n/a |
+| MySQL, SQL Server | No agent SQL path: these drivers implement only the connection test, and schema discovery (`getDiscoveryDriver`) refuses them. When discovery is added, the driver must call `validateReadOnly` and add: MySQL `START TRANSACTION READ ONLY` and `max_execution_time`; SQL Server no session-level read-only mode (use a read-only login, `db_datareader`), a request timeout | n/a |
+| Databricks ([switched off](#databricks-discovery-switched-off): no agent SQL path while it is) | No read-only session or transaction mode exists. One statement per call. The validator also refuses [a list of functions, file reads and ambiguous text](#databricks-discovery-switched-off). The grants of the token's owner or service principal are the boundary | `SET STATEMENT_TIMEOUT = 30`, or the caller's `statementTimeoutMs` rounded up to seconds (1 s to 1 h) |
 
 **When a request runs out of time (#828).** At the end of the 50 s of a request ([ARCHITECTURE.md](../ARCHITECTURE.md#request-flow)) the driver stops the statement that is running:
 
@@ -639,7 +640,7 @@ Known false rejections: a bare column named like a write keyword (`update`, `int
 | Snowflake | `statement.cancel()`; the connection is closed |
 | S3 / Azure Blob (DuckDB) | The process of the session is killed ("DuckDB time limit" below) |
 | SQL Server (connection test only) | `request.cancel()`. The connection and the statement also have 10 s each |
-| Databricks (connection test only) | `operation.cancel()`, once the server has given the handle of the statement; a session that opens too late sends none |
+| Databricks | `operation.cancel()`, once the server has given the handle of the statement; a session that opens too late sends none |
 | MySQL (connection test only) | Not cancelled: that takes `KILL QUERY` from a second login. The statement carries `MAX_EXECUTION_TIME(10000)`, so the server stops it after 10 s (MariaDB ignores the hint), and the connection is closed |
 
 The validator runs before every pooled execution and every dry run as well: `DiscoveryService` calls it before it takes a session from the pool, and each session method calls it again before sending the statement.
@@ -673,7 +674,7 @@ Every driver with an agent SQL path (`getDiscoveryDriver`: PostgreSQL, Snowflake
 
 The statement is never rewritten for the cap, so a query's own `ORDER BY` and `LIMIT` keep their meaning. Statements that cannot be dry-run (`EXPLAIN`, `SHOW`, `DESCRIBE`; `EXPLAIN SHOW` is invalid) return `{ ok: true, skipped: true }`. MySQL, SQL Server and Databricks have no agent SQL path (see above), so they have no dry run either; when one is added it uses `EXPLAIN` (MySQL, Databricks), `sp_describe_first_result_set` or `SET SHOWPLAN_XML ON` (SQL Server), or the fallback `SELECT * FROM (<sql>) AS q WHERE 1 = 0`.
 
-**Connection pool.** `WarehouseConnectionPool` (`apps/api/src/connections/pool/`) keeps sessions open between agent queries. `DiscoveryService.executeQuery` and `DiscoveryService.validateQuery` run on pooled sessions, and so does table profiling, in a lane of its own (below); schema discovery calls and relationship proofs still open and close their own connection.
+**Connection pool.** `WarehouseConnectionPool` (`apps/api/src/connections/pool/`) keeps sessions open between agent queries. `DiscoveryService.executeQuery` and `DiscoveryService.validateQuery` run on pooled sessions, and so does table profiling, in a lane of its own (below), and schema discovery and the catalog search, in the [`catalog` lane](#catalog-sessions); relationship proofs still open and close their own connection.
 
 - Key: connection id plus a SHA-256 hash of the database type and the resolved parameters, database included. A changed credential gives a new key.
 - At most `WAREHOUSE_POOL_MAX_PER_KEY` sessions per key (default 4); a query waits up to `WAREHOUSE_POOL_ACQUIRE_TIMEOUT_MS` (default 60 s) for a free one.
@@ -914,7 +915,8 @@ A driver builds SQL itself for sample data, column statistics, value overlap and
 - **One name per argument.** A caller passes the schema, the table and the column apart. `public.orders` passed as a table is the table with that dot in its name.
 - **Refused, not read.** A name that would not reach the engine unchanged is an error that names the table (`Cannot read table "s1"."...": the name ... is empty`), before the driver connects: an empty name, one with a NUL character, one that is not valid Unicode text, and on PostgreSQL one longer than 63 bytes in UTF-8, which the server would cut without an error.
 - **Where a name is a value** (`information_schema`, `pg_class`), it is a bound parameter and is not quoted.
-- MySQL, SQL Server and Databricks build no SQL with names: they have only the connection test.
+- Databricks reads a text in double quotes as a value, so its driver quotes names in backticks (`quoteBacktickIdentifier`, `quoteBacktickAddress`).
+- MySQL and SQL Server build no SQL with names: they have only the connection test.
 
 `apps/api/test/driver-names.pg.integration.spec.ts` checks it on a real PostgreSQL, with decoy tables beside each odd name (`docs/TESTING.md`).
 
@@ -927,14 +929,15 @@ A driver builds SQL itself for sample data, column statistics, value overlap and
 | Databases | `SHOW DATABASES` (the `SNOWFLAKE` database is left out) | No |
 | Schemas | `SHOW SCHEMAS IN DATABASE "<db>"` (`INFORMATION_SCHEMA` is left out) | No |
 | Tables and views | `SHOW TABLES IN SCHEMA "<db>"."<schema>"` and `SHOW VIEWS IN SCHEMA "<db>"."<schema>"`, on one connection | No |
-| Columns | A query on `INFORMATION_SCHEMA.COLUMNS`, then `SHOW PRIMARY KEYS` | Yes |
+| Columns | A query on `"<db>".INFORMATION_SCHEMA.COLUMNS`, then `SHOW PRIMARY KEYS` | Yes |
+| Search and table counts | [How a search is run](#how-a-search-is-run) | No, but for counting a very large database |
 
 - `SHOW` does not depend on the session's current database, because the schema name is fully qualified.
 - The list holds every kind of table and view, including external tables and materialized views.
 - Every statement quotes names exactly as given ([Names in the SQL a driver builds](#names-in-the-sql-a-driver-builds)).
 - Row counts come from the `rows` column of `SHOW TABLES`. Views have none.
 
-**Known limit.** Snowflake returns at most 10,000 rows per `SHOW` statement. A schema with more than 10,000 tables, or more than 10,000 views, is listed in part.
+**Known limit.** Snowflake returns at most 10,000 rows per `SHOW` statement. A table listing of a schema with more than 10,000 tables, or more than 10,000 views, is in part, without a sign. The catalog search reports it (`too_many_matches`).
 
 ### Schema discovery without a database
 
@@ -957,12 +960,12 @@ This holds for discovery, profiling, relationship proofs, metric dry runs, the v
 
 ### Troubleshooting: the table step is empty for a Snowflake database
 
-Step 1 of the new semantic model wizard says what is missing, on the Databases and Tables screens:
+Step **Tables** of the new semantic model wizard says what is missing, under **browse**:
 
 | Message (start) | Cause |
 |---|---|
-| No database is visible | The connection's role can read no database |
-| No tables here. The connection's role can read no table here | The role lacks `USAGE` on the schemas or `SELECT` on the tables and views, or there are none |
+| No databases are visible | The connection's role can read no database |
+| No schemas are visible, or There is nothing to choose in this schema | The role lacks `USAGE` on the schemas or `SELECT` on the tables and views, or there are none |
 
 A database or schema that cannot be read says why and offers **Try again**.
 
@@ -992,68 +995,244 @@ GRANT SELECT ON FUTURE EXTERNAL TABLES IN DATABASE <database> TO ROLE <read_only
 
 ---
 
+### Databricks discovery (switched off)
+
+`DatabricksDriver` (`apps/api/src/connections/drivers/databricks.driver.ts`) has every method of a discovery driver, the catalog search and agent SQL included. **It is not offered and was never run on a real workspace.** `databricks` is in `NOT_OFFERED` (`apps/api/src/connections/drivers/index.ts`), so for Knecta a Databricks connection has a connection test only: `capabilities.discovery` is `false`, the discovery routes answer 400, and no statement of a model or an agent is sent to it.
+
+What it does once offered:
+
+- **Unity Catalog only.** A catalog is the database, a schema the schema. All catalogs are read from `system.information_schema`, one catalog from its own `information_schema`. `system`, `__databricks_internal`, `hive_metastore` and `spark_catalog` are never listed. A workspace or catalog outside Unity Catalog is `unity_catalog_required`.
+- **Search and counts.** One statement with `ILIKE`, paged by name, over all catalogs or one; one grouped statement for the table counts.
+- **A SQL warehouse must run** for every statement, `information_schema` included. One that cannot start or is stopping is `no_warehouse`.
+- **Keys** are informational in Databricks: a primary key column carries `isKeyEnforced: false`, no unique constraint is reported, and foreign keys (same catalog only) are candidates to prove.
+
+**Known limits:**
+
+- No read-only session: the validator and the role's grants are the boundary. Grant `USE CATALOG`, `USE SCHEMA` and `SELECT` only.
+- On top of its rules for every dialect, the validator (`read-only-sql.ts`) refuses:
+  - calls, quoted or not, of `reflect`, `try_reflect`, `java_method`, `secret`, `try_secret`, `list_secrets`, `ai_*`, `try_ai_*`, `cloud_files_state`, `vector_search`, `http_request`, `remote_query`, `identifier` and `read_files`, `read_kafka`, `read_kinesis`, `read_pubsub`, `read_pulsar`, `read_statestore`, `read_state_metadata`;
+  - files read by their path, such as ``csv.`/x` `` (also `avro`, `binaryFile`, `delta`, `excel`, `image`, `json`, `libsvm`, `orc`, `parquet`, `text`, `xml`), also after `LATERAL`, `STREAM` and `DESCRIBE`;
+  - a non-ASCII space in code; a raw text (`r'...'`) in a statement that has a backslash before a quote; a `--` comment that ends in a backslash with text after it; a hint (`/*+ ... */`) that holds a text or a comment.
+- Text between `$$` is read both as a literal and as code, and must pass both.
+- The scan is a deny list. A user-defined function in Unity Catalog passes it, whatever it does, so the login's grants matter: grant no `EXECUTE` it does not need.
+- The refused spellings are inferred from the Databricks grammar and are not verified on a workspace.
+- A `DECIMAL` value is read as a JavaScript number and loses digits beyond about 15.
+- Result columns with the same name collapse into one value.
+- A key Databricks does not enforce is never proof that a column is unique.
+- Catalogs the login cannot see, and those named above, are absent without a sign.
+- A session that does not open in 15 seconds reads as `no_warehouse`, also when a stopped warehouse is only slow to start.
+
+**To switch it on**, someone with a workspace verifies, with a login that has `SELECT` only:
+
+- [ ] Every statement of the driver runs on the engine: each listing, the search with a second page, the counts, columns and keys, the sample, profile, proof and metric dry-run SQL (also over names with spaces or backticks), and the queries of the Data Agent. A model is generated end to end.
+- [ ] A stopped SQL warehouse gives `no_warehouse`. Its error texts are not documented and are matched by pattern (`isWarehouseStopped`).
+- [ ] A workspace or catalog without Unity Catalog gives `unity_catalog_required` (also matched by text).
+- [ ] `EXPLAIN` of a statement that cannot be planned returns the error as the plan text (`Error occurred during query planning:`) and does not fail, or fails.
+- [ ] A metric view is listed as a view.
+- [ ] Discovery works with `oauth_m2m` as well as with a token.
+
+Then, in one change:
+
+- Take `databricks` out of `NOT_OFFERED`. It is the only switch: the web and dataset queries follow it.
+- Update the tests that expect no Databricks discovery: the `databricks` case of `apps/api/src/ontologies/doctor/__tests__/query-datasets.adversarial.spec.ts` (and `NO_AGENT_SQL_DRIVERS` in `read-only-drivers.spec.ts`, if it still lists it).
+- Update this section and the other documents that say it is off.
+
+---
+
 ## Catalog
 
-`/api/catalog` (`apps/api/src/catalog/`) lists and searches the tables of all connections. Routes, shapes and codes: [API.md](../API.md#catalog). It reads through the discovery drivers and the listing functions of `semantic-models/catalog/catalog-listing.ts`. It reads catalog metadata only, never a data value.
+`/api/catalog` (`apps/api/src/catalog/`) lists and searches the tables of all connections. Routes, shapes and codes: [API.md](../API.md#catalog). It reads through the discovery drivers and the listing functions of `semantic-models/catalog/catalog-listing.ts`. It reads catalog metadata only, never a data value, and writes nothing of a catalog to Knecta's database.
 
-![The New semantic model wizard showing the tables of one database by schema](../ux/screenshots/web-semantic-model-wizard-tables-desktop-dark.png)
-*The catalog as the New semantic model wizard shows it.*
+![The table step of the New semantic model wizard: search, results, databases, schemas and the selection](../ux/mocks/semantic-model-context-and-evidence/04-tables.png)
+*The catalog as the New semantic model wizard shows it (design mock).*
 
-**What a table listing gives**
+**What a table listing or search gives**
 
 | Type | Row estimate | Column count | Comment |
 |---|---|---|---|
 | PostgreSQL | Yes, where known | Yes: columns the login has a privilege on | Yes |
-| Snowflake | Tables only | No | Yes |
+| Snowflake | Tables only | No | Tables. Views: in a schema listing, not in search results |
 | S3, Azure Blob | No | No | No |
+
+### How a search is run
+
+PostgreSQL and Snowflake run the search and the counts on their own catalog (#1342), through two optional driver methods, `searchTables` and `countTables`. S3 and Azure Blob have neither: Knecta lists their databases schema by schema and filters the names.
+
+`q` matches the name of a table, its schema or its database as "contains", ignoring case. A name the search is already limited to is not searched.
+
+**PostgreSQL**
+
+- One statement per database, whatever the number of schemas. It reads `pg_class` and `pg_namespace`, with the privilege rules of `information_schema.tables` written out. Joining that view back to `pg_class` took 1,252 ms over 20,000 tables; the statement as built takes 33 ms.
+- `%`, `_` and `\` in `q` are escaped in the `ILIKE` pattern.
+- Order: `lower(name)`, then name, then schema, in the C collation, the same on every server. The cursor is the last name and schema, so no page skips or repeats a table. The text is compared in the database's collation, so that letters outside ASCII match in either case.
+- The statement also counts all matches.
+- Table counts are one grouped statement with the same privilege rules.
+
+**Snowflake**
+
+The statements are written from Snowflake's documentation and checked only against the text the driver generates. **They are not verified on a Snowflake account:** their results, case rules and behaviour at 10,000 rows are not confirmed.
+
+- `SHOW TABLES` and `SHOW TERSE VIEWS`, with `LIKE '%q%'`, `IN ACCOUNT` or `IN DATABASE "<db>"`, `LIMIT 10000`. They need no running warehouse. Views are read in the short form, which leaves out their SQL and their comment.
+- `LIKE` compares the object's own name. So the databases and schemas whose name holds `q` are looked up first (`SHOW TERSE DATABASES`, `SHOW TERSE SCHEMAS`) and listed whole; more than 10 of them are found in one listing of everything.
+- `SHOW` takes no bound value and no `ESCAPE`, so `\`, `'`, `%` and control characters in the pattern become `_` (any one character). The names are compared again in Knecta.
+- All matches are read at once. There is no paging with `LIMIT ... FROM '<name>'`: a table name repeats across schemas, so a page could skip rows without a sign.
+- A statement that gives 10,000 rows has left some out. The connection is then in `partial` with `too_many_matches`.
+- Table counts: `SHOW TERSE TABLES` and `SHOW TERSE VIEWS IN DATABASE`. A database with 10,000 or more of either is counted in `"<db>".INFORMATION_SCHEMA.TABLES`, which needs a running warehouse; without one, `tableCount` is null with `no_warehouse`.
+
+**Fallback.** When the engine refuses the first search statement of a database (for Snowflake, of the account), for any reason but a lost connection or the time limit, Knecta lists that connection schema by schema as before and logs a warning. The same holds for a refused count. A timeout or a lost connection is reported (`partial`, or `tableCount: null`), not retried this way. A statement that fails after the first leaves what was read, with the reason.
+
+**Pages.** The route pages by number, the driver by cursor. Knecta reads 500 matches per statement, then twice as many each time (at most 4,000), until it has the page asked for; several databases and connections are merged by name. `sort=rows` is not an order the engine gives: up to 10,000 matches of a database are read and sorted, and more is `too_many_matches`.
+
+### View definitions (#1347)
+
+A generation run reads the queries of the views in the schemas of its tables, through the optional driver method `listViewDefinitions(params, database, schemas, limit)`, and `DiscoveryService.listViewDefinitions`, which answers `data: null` for a type without it. The text is parsed in memory: never stored, logged or audited. Only the number of definitions is logged. What the run makes of them: [SEMANTIC-CONTEXT-AND-EVIDENCE.md](SEMANTIC-CONTEXT-AND-EVIDENCE.md#55-the-run).
+
+| Type | Read | Privilege |
+|---|---|---|
+| PostgreSQL | Views and materialized views from `pg_class`, with `pg_get_viewdef`, in a `READ ONLY` transaction with `search_path` set to `pg_catalog`, so that names keep their schema. Temporary views are left out | A definition is read only for a view the login may select from (`USAGE` on the schema, `SELECT` on the view). The others are counted as `permission_denied` |
+| Snowflake | `"<db>".INFORMATION_SCHEMA.VIEWS`; needs a running warehouse (`no_warehouse` without one). **Not verified on a Snowflake account** | Snowflake leaves the definition out for a role that does not own the view; those are counted as `permission_denied` |
+| S3, Azure Blob, Databricks, others | No method: `not_supported` | |
+
+### Catalog sessions
+
+Discovery calls (the catalog, the [schema discovery routes](../API.md#schema-discovery-table-listing) and everything else that lists a catalog) run on pooled sessions of the `catalog` lane, not on a new connection each. S3 and Azure Blob open their own, as before.
+
+| Point | Value |
+|---|---|
+| Sessions | 4 per connection (PostgreSQL: per database), apart from those of the Data Agent and of profiling |
+| Closed after | 60 s idle |
+| Wait for a free session | 5 minutes |
+| Statement time limit | 30 s |
+| Lost session | Replaced once: the calls only read |
+| Dropped login (PostgreSQL) | Checked before each reuse (`SELECT session_user`), and the session replaced. A session outlives its login: after a login is dropped and created again under the same name, the old session lists nothing, without an error. Changed grants need no new session: PostgreSQL applies them at once |
+
+A PostgreSQL listing of the databases of a connection with no saved database uses a session on the login's default database, or `postgres`. Agent SQL never does.
 
 **Which databases are read**
 
 | Question | Databases |
 |---|---|
 | The tree route, and any route with a `database` | Every one the login can read. The saved one is marked `default` |
-| Search with no `database` (the wizard's search in every source) | The saved one, or every one when none is saved. A search over up to 20 connections must not read every database of each |
-| `tableCountEstimate` | Same as a search with no `database` |
+| Search with no `database`, Snowflake | Every one the login can read: one `SHOW` reaches the whole account |
+| Search with no `database`, other types | The saved one, or every one when none is saved. A search over up to 20 connections must not read every database of each |
+| `tableCountEstimate` | The saved one, or every one when none is saved |
+
+A search says in `scope` which of these it did.
 
 - A named database is matched in the listing: exactly, or else ignoring case. PostgreSQL, S3 and Azure Blob can hold two that differ only in letter case.
 - The saved database, written as it is saved, is read without the listing. It works when the databases cannot be listed. Snowflake is the exception: its listing is always asked, to get the stored letter case.
 - When the databases cannot be listed, the tree answers the saved one alone with `listing: { status: "saved_only", reason }`, or 503 when none is saved.
 - A search over several connections for a named database is 404 `DATABASE_NOT_FOUND` only when every connection was listed and none has it.
 
-A catalog listing holds one table per name. In a data lake, `orders.parquet` next to a folder `orders` is one `orders`. MySQL, SQL Server and Databricks cannot list tables (422 `SOURCE_NOT_DISCOVERABLE`).
+A catalog listing holds one table per name. In a data lake, `orders.parquet` next to a folder `orders` is one `orders`. MySQL, SQL Server and Databricks ([switched off](#databricks-discovery-switched-off)) cannot list tables (422 `SOURCE_NOT_DISCOVERABLE`).
 
 **Time limits**
 
 | Request | Limit |
 |---|---|
-| Search and resolve | 8 s per connection |
-| Tree, table counts of the schemas | 8 s for all schemas together |
+| Search and resolve | 15 s, the connections side by side |
+| Tree, table counts of the schemas | 15 s for all schemas together |
 | Tree, databases and schemas | 30 s |
 | Columns | 30 s |
+| One catalog statement in the warehouse (PostgreSQL, Snowflake) | 30 s |
 
-A read that does not finish in time has the reason `timeout`. A read that fails has `permission_denied` when the driver's message says so, else `discovery_failed`. The driver's text is not returned. In a search, a connection with a reason is listed in `partial` and the tables read of it are kept. In a tree, a schema that could not be counted has `tableCount: null` and the reason.
+A read that does not finish in time has the reason `timeout`. A read that fails has `no_warehouse` or `unity_catalog_required` when the driver says so (Databricks), else `permission_denied` when its message says so, else `discovery_failed`. The driver's text is not returned. In a search, a connection with a reason is listed in `partial` and the tables read of it are kept. In a tree, a schema that could not be counted has `tableCount: null` and the reason. The routes also keep the 50 s [request budget](../API.md#requests-that-take-too-long).
 
 **Cache** (`CatalogListingCache`, `apps/api/src/connections/catalog-cache/`)
 
-- Database, schema and table listings are kept in memory for 5 minutes, per API process. Columns and failures are not kept.
-- A listing is keyed by the connection, its `updatedAt` and the database and schema. Updating or deleting a connection drops its listings. A connection test changes `updatedAt`, so older listings are no longer served.
-- Bound: 200,000, counting each name held plus 10 per listing. The least recently used listings go first. A listing larger than the bound is not kept.
-- Callers asking for the same listing share one read.
+- Database, schema and table listings, search results and table counts are kept in memory for 5 minutes, per API process. Columns and failures are not kept.
+- An entry is keyed by the connection, its `updatedAt` and what was asked: the database and schema, or the search (its text included, never logged). Updating or deleting a connection drops its entries. A connection test changes `updatedAt`, so older entries are no longer served.
+- Bound: 200,000, counting each name held plus 10 per entry. The least recently used entries go first. An entry larger than the bound is not kept.
+- Callers asking for the same thing share one read.
 - A connection has at most 4 reads running, over all requests. Others wait in a queue.
 - A running driver call cannot be cancelled. When a caller's time runs out, the read goes on and fills the cache for the next request. A queued read that nobody waits for is dropped.
 - A read that has not ended after 60 s gives its slot back, and its result is ignored.
-- `refresh=true` (tree and search) does not use a listing in memory.
-- Only `/api/catalog` reads through the cache.
+- `refresh=true` (tree and search) does not use an entry in memory, and answers `readAt`.
+- `notBefore` (tree, search and resolve; the `readAt` of a refresh) does not use an entry whose read began before it, nor joins such a read while it runs. So a refresh on one server holds on every other one ([API.md](../API.md#after-a-refresh)). Without it, another server can answer from a listing up to 5 minutes old.
+- `/api/catalog` reads through the cache, and so does the matching of context sections to table names (`semantic-models/context/schema-tables.service.ts`). Nothing else does.
 
 **Known limits**
 
-- Snowflake, S3 and Azure Blob table listings have no time limit of their own. Snowflake limits only the connect (15 s). After 60 s the slot is free, but the driver call may still be running.
-- Tables added after a connection was listed (for example by a data import or a benchmark data load) show after up to 5 minutes, or at once with `refresh=true`.
-- A PostgreSQL host that does not answer may show as `timeout` or `discovery_failed`: the connect limit (10 s) is longer than the 8 s of a search.
+- S3 and Azure Blob table listings have no time limit of their own. After 60 s the slot is free, but the driver call may still be running.
+- Tables added after a connection was read (for example by a data import or a benchmark data load) show after up to 5 minutes, or at once with `refresh=true` and then `notBefore`.
 - The nginx access log leaves out query strings. The nginx error log, whose format is fixed, prints the full URL (search text included) when the API cannot be reached.
-- The Snowflake limit of 10,000 rows per `SHOW` statement applies ([above](#snowflake-schema-discovery)).
+- The Snowflake limit of 10,000 rows per `SHOW` statement applies ([above](#how-a-search-is-run)).
+- Snowflake search and counts are not verified on an account ([above](#how-a-search-is-run)).
 
 ---
+
+## Query history (#1349)
+
+A generation run can learn from what people queried on a connection: how tables are joined, filtered, grouped and calculated. What a run does with it: [SEMANTIC-CONTEXT-AND-EVIDENCE.md](SEMANTIC-CONTEXT-AND-EVIDENCE.md#51-sources). Routes: [API.md](../API.md#get-connectionsidquery-history) (`apps/api/src/connections/query-history/`). **Snowflake only. Off by default. Not verified on a Snowflake account.**
+
+`GET /catalog/usage` counts the tables of those queries for the step Tables of the model wizard: the filter "Queried in 90 days" and the use on a row ([how](SEMANTIC-CONTEXT-AND-EVIDENCE.md#64-usage-and-documents-filters)).
+
+### Switches
+
+| Switch | Where | Default |
+|---|---|---|
+| `semanticModel.evidence.queryHistory.enabled` | System setting | off |
+| The connection's `enabled` (with `days`, 7-365, and `excludeLogins`, at most 100) | `connection_query_history`; the edit dialog of a connection, or a card of the model wizard | off (no row) |
+
+With the system setting off no data source is asked, no history is read and no connection can be switched on. A run reads both switches from the database before and after each connection, on whichever server it runs; a change during a read throws that read away ([details](SEMANTIC-CONTEXT-AND-EVIDENCE.md#51-sources)). A new connection has no history settings; they are in the edit dialog.
+
+### Sources in Snowflake
+
+| Source | Read | Window | Delay allowed for |
+|---|---|---|---|
+| `account` | View `SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY`, when the login may read it | 365 days | A read ends 2 hours before now |
+| `recent` | Table function `INFORMATION_SCHEMA.QUERY_HISTORY` of the connection's saved database, else | 7 days | A read ends 60 seconds before now |
+
+A statement that appears in the source only after the read has passed its end time is never read.
+
+The function gives at most 10,000 rows per call, own and failed statements included. A run calls it again for older rows; the count on a card covers only the newest 10,000. It needs a saved database on the connection. A role sees other people's statements there only on warehouses it may monitor: a login that sees none counts as `needs_permission`.
+
+The grant for the view, shown by Knecta and never run by it:
+
+```sql
+USE ROLE ACCOUNTADMIN;
+GRANT DATABASE ROLE SNOWFLAKE.GOVERNANCE_VIEWER TO ROLE <role of the connection>;
+```
+
+### What is read
+
+Only statements that succeeded, of query type `SELECT`, ending in the window. Left out:
+
+- statements with the query tag `knecta`;
+- statements of the login of the connection (`CURRENT_USER()` and the saved user name);
+- statements of an excluded login, which is the Snowflake **user name**, without letter case;
+- for a run, statements whose session database (`DATABASE_NAME`) is not a database of the run's tables. A statement that reads such a database from a session in another one is missed. The count on a card and the usage route do not filter by database.
+
+A text over the length limit of the reader (50,000 characters) stays in Snowflake; it counts as `too_long`.
+
+| Limit | Run | Card count | `GET /catalog/usage` |
+|---|---|---|---|
+| Statements | `maxStatements` (50,000), newest first | A count statement | 20,000 |
+| Characters | 256,000,000 | | 100,000,000 |
+| Time | 10 minutes per connection | 25 s | 28 s |
+| Kept | Claims ([storage](SEMANTIC-CONTEXT-AND-EVIDENCE.md#54-storage)) | Memory 15 minutes | Memory 15 minutes |
+
+Statements over the limit of a run are counted as left out and are **not read later**. Memory is per API process. An answer in it belongs to the stored version of the connection and its history settings, so a change of either counts at once on every server; a change in the data source, such as a permission taken back, within 15 minutes.
+
+### Limits to know
+
+- **Delay.** The account view is read up to 2 hours before now, so a statement just run is learned by a later run.
+- **The excluded login is the Snowflake user name** (`USER_NAME`), not a display name or an email, unless the two are the same.
+- **A usage answer can be up to 15 minutes old**, and so can the counts on a card: they are kept in the memory of the API process.
+
+### The query tag
+
+Only while the system setting is on, each new Snowflake session of Knecta is tagged `knecta` (`session-tag.ts`): `SHOW PARAMETERS LIKE 'QUERY_TAG' IN SESSION`, then `ALTER SESSION SET QUERY_TAG`. A tag already set stays. A failure, or no answer within 5 seconds, changes nothing. A change of the setting applies at once in the process that made it and within 30 seconds in another. Sessions opened before stay untagged; the connection's login is left out anyway.
+
+### Not verified
+
+All of it was written from the engine's documentation and tested against stubs:
+
+- the columns and values filtered on (`EXECUTION_STATUS`, `QUERY_TYPE`, `QUERY_TAG`, `USER_NAME`, `DATABASE_NAME`, `SCHEMA_NAME`, `END_TIME`);
+- the arguments of the table function, its row limit, whether the end of its range is included, and what a role sees there;
+- the grant, the error class of a missing one, and the delay of the view;
+- the two session statements of the tag;
+- streaming a large result of the view.
 
 ## Frontend Components
 
@@ -1117,7 +1296,7 @@ File: `apps/web/src/pages/NewConnectionPage.tsx`, route `/connections/new`
 
 The only way to create a connection. It needs `connections:write`. Without it the page says so.
 
-1. Press **New connection** on the Connections page. In the New semantic model wizard it is the last card of the sources.
+1. Press **New connection** on the Connections page. In the New semantic model wizard it is under the cards of step **Connections**.
 2. Fill the form. The fields depend on **Database Type**.
 3. Press **Test connection** (with `connections:test`). Nothing is stored.
 4. Press **Save**.
@@ -1127,9 +1306,9 @@ After **Save**, where you land depends on where you came from:
 | Came from | Back link and **Cancel** go to | Primary button | After saving |
 |---|---|---|---|
 | The Connections page, or the address | Connections | **Save** | `/connections?connection=<id>`, with the new connection marked |
-| The New semantic model wizard | The wizard | **Save and choose tables** | The wizard, on the new connection's databases, or on its tables when it has one |
+| The New semantic model wizard | The draft of the wizard | **Save and go back** | Step **Connections** of the draft, with the new connection picked |
 
-From the wizard, the page says that the selection is kept, with its number of tables and sources. The wizard's draft stays in memory, never in browser storage, so a full page reload loses it. A saved connection is tested before the wizard opens it. A failed test, or a type that cannot list tables, lands on the sources, where its card says why.
+From the wizard, the page says that the selection is kept, with its number of tables and sources; it is in the [draft](SEMANTIC-MODELS.md#drafts-of-the-wizard) on the server. A saved connection is tested before the wizard returns.
 
 ### 3. ConnectionForm
 

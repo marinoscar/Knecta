@@ -38,7 +38,7 @@ const FK_SUFFIXES = ['_id', '_code', '_key', '_ref', '_num', '_no', '_fk', 'id']
 /**
  * Common abbreviations mapping to full table names
  */
-const ABBREVIATIONS: Record<string, string[]> = {
+export const ABBREVIATIONS: Record<string, string[]> = {
   cust: ['customer', 'customers'],
   prod: ['product', 'products'],
   cat: ['category', 'categories'],
@@ -251,7 +251,7 @@ export function areTypesCompatible(type1: string, type2: string): boolean {
 /**
  * Get data type from field
  */
-function getFieldDataType(field: OSIField): string | null {
+export function getFieldDataType(field: OSIField): string | null {
   const v = knectaValue(field, 'data_type');
   return typeof v === 'string' && v ? v : null;
 }

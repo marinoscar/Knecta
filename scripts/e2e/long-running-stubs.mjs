@@ -192,7 +192,8 @@ function answerChat(body, research, unexpected) {
     const properties = schema.properties ?? {};
     let value;
     let gate = `llm:${name}`;
-    if (name === 'describe_dataset') value = describeAnswer(prompt);
+    // A suite may say more of a table from what the call read (#1351)
+    if (name === 'describe_dataset') value = research.describe ? research.describe(prompt, describeAnswer(prompt)) : describeAnswer(prompt);
     // A suite may script the draft of a dataset query (#1324)
     else if (name === 'draft_dataset_query' && research.queryDraft) value = { ...sample(schema), ...research.queryDraft };
     // Keep every candidate; the null fields are how OpenAI says "nothing" (#946)

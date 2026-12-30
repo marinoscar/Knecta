@@ -843,7 +843,7 @@ interface SubstitutedMeasure {
 
 ### SqlAnalysis (from #336)
 
-`Evidence` is derived from this type. It is produced by the pure module `apps/api/src/data-agent/agent/sql/sql-analysis.ts`.
+`Evidence` is derived from this type. It is produced by the pure module `apps/api/src/common/sql/sql-analysis.ts`.
 
 ```ts
 type SqlDialect = 'postgresql' | 'snowflake' | 'mysql' | 'sqlserver' | 'databricks' | 'duckdb';

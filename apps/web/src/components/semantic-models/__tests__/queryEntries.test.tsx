@@ -75,7 +75,7 @@ describe('failures that are not all tables', () => {
 describe('the reasons of a query dataset', () => {
   const CODES = [
     'query_not_read_only', 'query_table_missing', 'query_column_missing', 'query_fails', 'timeout', 'permission_denied', 'connection_unavailable',
-    'multi_source_not_supported', 'query_table_not_in_model', 'source_unresolved', 'engine_not_supported', 'not_supported',
+    'multi_source_not_supported', 'query_table_not_in_model', 'source_unresolved', 'engine_not_supported', 'not_supported', 'no_warehouse', 'unity_catalog_required',
   ];
 
   it.each(CODES)('says what was not checked and why: %s', (code) => {

@@ -13,11 +13,17 @@
 import { Logger } from '@nestjs/common';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { RunSource, connectionOfDataset, fallbackModelName, promptConnection, severalSources } from '../../sources/run-sources';
+import { contextText } from '../../context/context-block';
 import { PhaseWindow, endsAllCalls } from '../../context/context-window';
+import { promptOfCall } from '../../context/run-call-context';
+import { tablesOfDatasets } from '../../context/sections/section-vocabulary';
 import type { RunProgress } from '../run-progress';
 import type { AgentStateType } from '../state';
 import { buildCrossSourceRelationshipsPrompt } from '../prompts/cross-source-relationships-prompt';
 import { CrossSourceCandidate, SourceDataset, codeCandidates, proposalOf, sourceDatasets } from '../relationships/cross-source/candidates';
+import { joinsToTry } from '../../evidence/observed-usage';
+import { callTablesOf, givenCall } from '../../context/given-context';
+import { DEFAULT_MIN_FINGERPRINTS } from '../../../common/schemas/settings.schema';
 import { CrossSourceProofRunner, proveAcrossSources } from '../relationships/cross-source/prove-across-sources';
 import { CrossSourceSelection, CrossSourceSelectionSchema, selectCandidates } from '../relationships/cross-source/selection';
 import { RelationshipOutcome, countChecks, outcomeOf } from '../relationships/relationship-outcome';
@@ -33,6 +39,8 @@ const logger = new Logger('CrossSourceRelationships');
 export interface CrossSourceOptions {
   /** `semanticModel.crossSource`. */
   enabled: boolean;
+  /** `semanticModel.evidence.minFingerprints` (#1348) */
+  minFingerprints?: number;
   sampleKeys: number;
   maxCandidates: number;
   /** The model of the `relationships` phase and its context window. */
@@ -54,15 +62,18 @@ export function createCrossSourceRelationshipsNode(
   const select = async (state: AgentStateType, datasets: SourceDataset[], found: CrossSourceCandidate[]) => {
     const tokensUsed: Tokens = { ...state.tokensUsed };
     let answer: CrossSourceSelection | null = null;
-    const prompt = buildCrossSourceRelationshipsPrompt({
+    // One call shows the datasets of every connection
+    const shown = new Set(datasets.map((d) => d.name));
+    const tables = tablesOfDatasets(state.datasets.filter((d) => shown.has(d.name)), state.sources);
+    const { prompt, context } = promptOfCall(state, { step: 'cross_source_relationships', phase: 'relationships', tables }, (instructions) => buildCrossSourceRelationshipsPrompt({
       modelName: state.modelName || fallbackModelName(state.sources),
       datasets: datasets.map((d) => ({ ...d, connection: promptConnection(d.sourceKey, state.sources) })),
       candidates: found.slice(0, options.maxCandidates),
       max: options.maxCandidates,
-      instructions: state.instructions ?? undefined,
-    });
+      instructions,
+    }));
     try {
-      const call = { phase: 'relationships', ...options.window, context: state.instructions };
+      const call = { phase: 'relationships', ...options.window, context };
       const { candidate, raw } = await invokeStructured(llm, CrossSourceSelectionSchema, 'cross_source_relationships', prompt, call);
       const usage = extractTokenUsage(raw ?? {});
       for (const key of ['prompt', 'completion', 'total'] as const) tokensUsed[key] += usage[key];
@@ -74,7 +85,7 @@ export function createCrossSourceRelationshipsNode(
       logger.warn(`The call for relationships between connections failed in run ${runId} (${(err as Error)?.name ?? 'error'})`);
     }
     emitProgress({ type: 'token_update', tokensUsed });
-    return { answer, tokensUsed };
+    return { answer, context, tokensUsed };
   };
 
   return async (state: AgentStateType, config?: { signal?: AbortSignal }) => {
@@ -85,12 +96,12 @@ export function createCrossSourceRelationshipsNode(
     if (!datasets.some((d) => d.inRun) || new Set(datasets.map((d) => d.sourceKey)).size < 2) return {};
     const signal = config?.signal;
 
-    const found = codeCandidates(datasets);
-    const { answer, tokensUsed } = await select(state, datasets, found);
+    const found = codeCandidates(datasets, joinsToTry(state.usage ?? [], options.minFingerprints ?? DEFAULT_MIN_FINGERPRINTS), sources);
+    const { answer, context, tokensUsed } = await select(state, datasets, found);
     signal?.throwIfAborted();
     const { candidates, excluded, dropped, overLimit } = selectCandidates(answer, found, {
       datasets,
-      context: state.instructions,
+      context: contextText(context) || null,
       max: options.maxCandidates,
     });
     emitProgress({
@@ -143,6 +154,7 @@ export function createCrossSourceRelationshipsNode(
 
     const bySource = (source: string) => candidates.filter((c) => c.source === source).length;
     return {
+      calls: [givenCall(state, 'cross_source_relationships', callTablesOf(datasets.map((d) => d.dataset), sources), context)],
       relationships: [...(state.relationships ?? []), ...outcomes.filter((o) => o.inModel).map((o) => o.fragment)],
       relationshipOutcomes: [...(state.relationshipOutcomes ?? []), ...outcomes],
       rejectedRelationshipCandidates: (state.rejectedRelationshipCandidates ?? 0) + checks.failed,
@@ -151,7 +163,7 @@ export function createCrossSourceRelationshipsNode(
       relationshipDetail: {
         crossSource: {
           candidates: candidates.length,
-          fromCode: bySource('naming_pattern'),
+          fromCode: bySource('naming_pattern') + bySource('query_join'),
           fromContext: bySource('context_link'),
           modelProposed: candidates.filter((c) => c.origin === 'model_suggested').length,
           dropped,

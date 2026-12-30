@@ -14,6 +14,8 @@
  * | `not_plain_aggregate`| `plain_aggregate`                   |
  * | `not_duplicate`      | `duplicate`                         |
  * | `dry_run`            | `dry_run_failed`, `returns_null`    |
+ * | `fan_out`            | `fan_out`                           |
+ * | `filter_values`      | `filter_value_unknown`              |
  *
  * For a metric a person wrote or edited, a plain aggregate is a warning
  * (`plainAggregate: 'warn'`, #620): `SUM(orders.amount)` is a valid metric when
@@ -24,6 +26,19 @@
  * validated path (`runValidatedQuery`: read-only validator, EXPLAIN, then one
  * row). A dry run that cannot run (switched off, no connection, a timeout or
  * a permission error) is `inconclusive`, never `passed`.
+ *
+ * After a dry run that passed, two checks count rows on the warehouse (#1345),
+ * each with one statement through the same path:
+ * - `fan_out`, for a formula over several datasets: joined from the dataset
+ *   the formula measures, without dropping a row, there must be no more rows
+ *   than the dataset has, or its rows are added up more than once. More rows
+ *   fail the metric, with both counts as evidence.
+ * - `filter_values`: the text values the formula filters on must occur in
+ *   their columns. A value that does not is not proof of a mistake (the data
+ *   may not hold it yet), so the metric stays, `inconclusive`. When the dry
+ *   run returned no value, it is given as the reason. Evidence holds the
+ *   number of such values and their columns, never a value.
+ * One that cannot run is `inconclusive`, and so is the metric.
  *
  * A metric over a query dataset (#673) is checked the same way: its columns
  * are the fields of the dataset, its join path the relationships of the model,
@@ -48,7 +63,16 @@ import type { OSIDataset, OSIMetric, OSIRelationship } from '../osi/types';
 import { knectaValue, readKnectaExtension, setKnectaValues } from '../osi/knecta-extensions';
 import type { TableProfile, ColumnProfile } from '../profile/table-profile';
 import type { ForeignKeyInfo } from '../../../connections/drivers/driver.interface';
-import { buildMetricSql, type MetricByGroup } from '../../../benchmarks/generated/semantic-model-score';
+import {
+  buildFanOutSql,
+  buildFilterValuesSql,
+  buildMetricSql,
+  type ColumnValue,
+  type MetricByGroup,
+  type MetricSql,
+  type MetricSqlOptions,
+} from '../../../benchmarks/generated/semantic-model-score';
+import { sqlDialectOf } from '../../../common/sql/sql-analysis';
 import { runValidatedQuery } from '../../../data-agent/agent/utils/validated-query';
 import {
   QUERY_DATASET_NOT_SUPPORTED_YET,
@@ -74,7 +98,7 @@ import { INPUT_TOO_LARGE, INPUT_TYPE_NOT_SUPPORTED } from '../../sources/dataset
 import type { CrossSourceDiscovery } from '../../sources/cross-source-relation';
 import { QUERY_DATASET_INPUT_TOO_LARGE, QUERY_DATASET_INPUT_TYPE_NOT_SUPPORTED, QueryDatasets, datasetRelationName, isDatasetStatementRefused } from '../../sources/dataset-statement';
 import { rememberingFailure, withQueryDatasets, type CrossSourceStatementOptions } from '../../sources/dataset-statement-discovery';
-import { engineOfDataset, type RunSource } from '../../sources/run-sources';
+import { engineOfDataset, formulaEngineOfDataset, type RunSource } from '../../sources/run-sources';
 import { queryDatasetObstacle } from '../relationships/prove-relationship';
 import type { DiscoveryService } from '../../../discovery/discovery.service';
 import {
@@ -86,6 +110,8 @@ import {
   tryParseMetricExpression,
 } from './metric-expression';
 import { portableMetricExpression } from './portable-expression';
+import { filterValuesOf, measuredDatasets } from './metric-data-reads';
+import { compileDenyPatterns } from '../../../ontologies/value-index/deny-patterns';
 import { dryRunErrorKind } from './dry-run-error-kind';
 
 export const METRIC_CHECKS = [
@@ -97,8 +123,12 @@ export const METRIC_CHECKS = [
   'not_plain_aggregate',
   'not_duplicate',
   'dry_run',
+  'fan_out',
+  'filter_values',
 ] as const;
 export type MetricCheckName = (typeof METRIC_CHECKS)[number];
+/** The checks that read the warehouse; the others read the model. */
+type DataCheckName = 'dry_run' | 'fan_out' | 'filter_values';
 
 export type MetricReasonCode =
   | 'parse_error'
@@ -109,7 +139,14 @@ export type MetricReasonCode =
   | 'plain_aggregate'
   | 'duplicate'
   | 'dry_run_failed'
-  | 'returns_null';
+  | 'returns_null'
+  /** #1345: the join repeats rows of the dataset the formula measures. */
+  | 'fan_out'
+  /** #1345: the formula filters on a value its column does not hold. */
+  | 'filter_value_unknown';
+
+/** Reason of a metric whose counting check could not run (#1345); why is in its evidence. */
+export type DataCheckNotRunReason = 'fan_out_not_checked' | 'filter_values_not_checked';
 
 /** Reason of an `inconclusive` dry run (recorded in evidence and as the element's reason code). */
 export type DryRunInconclusiveReason =
@@ -131,7 +168,7 @@ export type DryRunInconclusiveReason =
 /** Reason of a metric that no check can run: its datasets are in several sources (#644). */
 export const CROSS_SOURCE_METRIC = 'cross_source_metric';
 
-export const CHECK_REASON: Record<Exclude<MetricCheckName, 'dry_run'>, MetricReasonCode> = {
+export const CHECK_REASON: Record<Exclude<MetricCheckName, DataCheckName>, MetricReasonCode> = {
   parses: 'parse_error',
   columns_exist: 'column_missing',
   join_path: 'no_join_path',
@@ -195,6 +232,27 @@ export interface MetricEvidence {
     /** #676: the table the reason is about (`input_too_large`): its source key and name, never a value. */
     input?: { sourceKey: string; table: string };
   };
+  /** #1345: the rows of the measured dataset, and how many they are once joined, none dropped. */
+  fanOut?: {
+    outcome: CheckOutcome;
+    reason?: DryRunInconclusiveReason;
+    dataset?: string;
+    measuredRows?: number;
+    joinedRows?: number;
+    ms?: number;
+  };
+  /** #1345: how many of the values the formula filters on its columns hold; never a value. */
+  filterValues?: {
+    outcome: CheckOutcome;
+    reason?: DryRunInconclusiveReason;
+    checked: number;
+    unknown: number;
+    /** The `dataset.field` of each value that was not found. */
+    fields?: string[];
+    /** Values that were not looked up: a protected column, one that is not text, a query dataset. */
+    notChecked?: number;
+    ms?: number;
+  };
   renamedFrom?: string;
   /**
    * #563: `true` when the formula that passed is not the one that was written
@@ -209,7 +267,7 @@ export interface MetricOutcome {
   kept: boolean;
   /** `passed`, `inconclusive` or (across sources) `not_checked` for a kept metric, `failed` for a rejected one. */
   checkStatus: 'passed' | 'inconclusive' | 'not_checked' | 'failed';
-  reasonCode?: MetricReasonCode | DryRunInconclusiveReason | typeof CROSS_SOURCE_METRIC;
+  reasonCode?: MetricReasonCode | DryRunInconclusiveReason | DataCheckNotRunReason | typeof CROSS_SOURCE_METRIC;
   evidence: MetricEvidence;
   /** The Ossie fragment (in the model when kept, the proposal when rejected). */
   metric: OSIMetric;
@@ -253,8 +311,9 @@ export type MetricDryRunResult =
       input?: { sourceKey: string; table: string };
     };
 
-/** `datasets` are the names of those the SQL reads, all of one source. */
-export type MetricDryRunner = (sql: string, datasets: string[]) => Promise<MetricDryRunResult>;
+/** `datasets` are the names of those the SQL reads, all of one source; `onRow` gets the values of the one row, for a statement that only counts. */
+export type MetricDryRunner = (sql: string, datasets: string[], onRow?: MetricRowReader) => Promise<MetricDryRunResult>;
+export type MetricRowReader = (values: readonly unknown[]) => void;
 
 export interface CheckMetricsOptions {
   dryRunEnabled: boolean;
@@ -276,6 +335,11 @@ export interface CheckMetricsOptions {
    * the kind and the code of the error alone (`dryRunErrorKind`).
    */
   onQueryFailed?: (metricName: string, error: string) => void;
+  /**
+   * `dataAgent.valueIndex.denyPatterns`: no value of a column they name is looked up (#1345).
+   * Absent: no value of any column is.
+   */
+  denyPatterns?: readonly string[];
   /** Default `fail`. */
   plainAggregate?: PlainAggregateRule;
   /** `dryRunMetric` runs this statement over the groups in place of the formula (#883, Ontology Doctor). */
@@ -515,7 +579,7 @@ export function checkMetricStatic(
   const evidence: MetricEvidence = { checks, datasetsUsed: [] };
   if (p.renamedFrom) evidence.renamedFrom = p.renamedFrom;
   const first = (): MetricReasonCode | undefined => {
-    for (const c of METRIC_CHECKS) if (c !== 'dry_run' && checks[c] === 'failed') return CHECK_REASON[c];
+    for (const c of Object.keys(CHECK_REASON) as (keyof typeof CHECK_REASON)[]) if (checks[c] === 'failed') return CHECK_REASON[c];
     return undefined;
   };
 
@@ -666,16 +730,41 @@ export async function checkMetric(
   const dry = await dryRunMetric(metric, ctx, opts, evidence.datasetsUsed);
   evidence.checks.dry_run = dry.outcome;
   evidence.dryRun = dry;
-  if (dry.outcome === 'failed') {
-    return failed(dry.reason === 'returns_null' || dry.reason === 'no_rows' ? 'returns_null' : 'dry_run_failed');
+  const noValue = dry.reason === 'returns_null' || dry.reason === 'no_rows';
+  if (dry.outcome === 'failed' && !noValue) return failed('dry_run_failed');
+
+  const parsed = tryParseMetricExpression(p.expression);
+  const ran = dry.outcome === 'passed' || noValue;
+  const used = evidence.datasetsUsed;
+  if (ran && !('error' in parsed)) {
+    const values = await checkFilterValues(parsed.ast, ctx, opts, used);
+    if (values) evidence.filterValues = values;
+    evidence.checks.filter_values = values?.outcome ?? 'passed';
+    if (dry.outcome === 'passed') {
+      if (used.length > 1) evidence.fanOut = await checkFanOut(parsed.ast, metric, ctx, opts, used);
+      evidence.checks.fan_out = evidence.fanOut?.outcome ?? 'passed';
+    }
   }
-  const inconclusive = dry.outcome !== 'passed';
-  if (!inconclusive && p.expression !== proposed.expression) evidence.repaired = true;
+  const unknownValue = (evidence.filterValues?.unknown ?? 0) > 0;
+  if (noValue) return failed(unknownValue ? 'filter_value_unknown' : 'returns_null');
+  if (evidence.checks.fan_out === 'failed') return failed('fan_out');
+
+  const reason: MetricOutcome['reasonCode'] =
+    dry.outcome !== 'passed'
+      ? ((dry.reason as DryRunInconclusiveReason) ?? 'dry_run_error')
+      : unknownValue
+        ? 'filter_value_unknown'
+        : evidence.checks.fan_out === 'inconclusive'
+          ? 'fan_out_not_checked'
+          : evidence.checks.filter_values === 'inconclusive'
+            ? 'filter_values_not_checked'
+            : undefined;
+  if (dry.outcome === 'passed' && p.expression !== proposed.expression) evidence.repaired = true;
   return {
     name: p.name,
     kept: true,
-    checkStatus: inconclusive ? 'inconclusive' : 'passed',
-    ...(inconclusive ? { reasonCode: (dry.reason as DryRunInconclusiveReason) ?? 'dry_run_error' } : {}),
+    checkStatus: reason ? 'inconclusive' : 'passed',
+    ...(reason ? { reasonCode: reason } : {}),
     evidence,
     metric,
     normalised,
@@ -705,18 +794,16 @@ export async function checkMetrics(
 }
 
 /**
- * The dry run alone, on the formula as the fragment has it: no portable form
- * and no static check (the Ontology Doctor runs it on the stored formula).
+ * A statement over the datasets of a metric and the runner it goes to, or why
+ * there is none. Every statement of a metric check is built here.
  */
-export async function dryRunMetric(
-  metric: OSIMetric,
+function metricStatement(
   ctx: MetricCheckContext,
   opts: CheckMetricsOptions,
-  /** The datasets the formula uses, for a runner that chooses the source. */
-  datasetsUsed: string[] = [],
-): Promise<NonNullable<MetricEvidence['dryRun']>> {
-  if (!opts.dryRunEnabled) return { outcome: 'inconclusive', reason: 'dry_run_disabled' };
-  if (!opts.dryRun) return { outcome: 'inconclusive', reason: 'dry_run_unavailable' };
+  /** The datasets the metric uses. */
+  used: readonly string[],
+  build: (model: unknown, relationOf: NonNullable<MetricSqlOptions['relationOf']>, dialect: string | undefined) => MetricSql,
+): { sql: string; run: MetricDryRunner; readsQuery: boolean } | { reason: DryRunInconclusiveReason } {
   const model = {
     semantic_model: [{ name: 'check', datasets: ctx.datasets, relationships: ctx.relationships ?? [], metrics: [] }],
   };
@@ -753,19 +840,125 @@ export async function dryRunMetric(
     }
     return checkedDatasetRef({ dataset, sources: sources! }, dialect);
   };
-  let built: ReturnType<typeof buildMetricSql>;
+  // The first dataset tells the engine: a statement reads one connection, or DuckDB
+  const first = ctx.datasets.find((d) => d.name === used[0]) ?? ctx.datasets[0];
+  const dialect = sources && first ? (sqlDialectOf(formulaEngineOfDataset(first, sources)) ?? undefined) : undefined;
+  let built: MetricSql;
   try {
-    built = buildMetricSql(model, metric, { relationOf }, opts.byGroup);
+    built = build(model, relationOf, dialect);
   } catch {
-    return { outcome: 'inconclusive', reason: QUERY_NOT_READ_ONLY, stage: 'build' };
+    return { reason: QUERY_NOT_READ_ONLY };
   }
-  if (obstacles.length > 0) return { outcome: 'inconclusive', reason: obstacles[0], stage: 'build' };
-  if ('error' in built) return { outcome: 'inconclusive', reason: 'dry_run_not_built', stage: 'build' };
+  if (obstacles.length > 0) return { reason: obstacles[0] };
+  if ('error' in built) return { reason: 'dry_run_not_built' };
   // One statement reads no warehouse table next to a dataset that runs in DuckDB
-  if (inEngine > 0 && onConnection > 0) return { outcome: 'inconclusive', reason: QUERY_DATASET_NOT_SUPPORTED_YET, stage: 'build' };
+  if (inEngine > 0 && onConnection > 0) return { reason: QUERY_DATASET_NOT_SUPPORTED_YET };
+  return { sql: built.sql, run: inEngine > 0 ? opts.dryRunInEngine! : opts.dryRun!, readsQuery };
+}
+
+/** The one row of whole numbers a counting statement returns, or why it could not be read. */
+async function readCounts(
+  built: ReturnType<typeof metricStatement>,
+  datasets: string[],
+  expected: number,
+): Promise<{ counts: number[]; ms: number } | { reason: DryRunInconclusiveReason }> {
+  if ('reason' in built) return built;
+  let counts: number[] = [];
   let res: MetricDryRunResult;
   try {
-    res = await (inEngine > 0 ? opts.dryRunInEngine! : opts.dryRun)(built.sql, datasetsUsed);
+    res = await built.run(built.sql, datasets, (values) => (counts = values.map((v) => (v === null || v === undefined ? NaN : Number(v)))));
+  } catch {
+    return { reason: 'dry_run_error' };
+  }
+  if (!res.ok) return { reason: res.reason ?? 'dry_run_error' };
+  return counts.length === expected && counts.every(Number.isFinite) ? { counts, ms: res.ms } : { reason: 'dry_run_error' };
+}
+
+/** Most different values of one metric that are looked up. */
+export const MAX_FILTER_VALUES_CHECKED = 40;
+
+/**
+ * Whether the values a formula filters on occur in their columns (#1345). The
+ * whole table is read, never a sample, so a value that is not there is not
+ * there. A column the value index may not hold (`denyPatterns`), one that is
+ * not text and one of a query dataset are not looked up: `notChecked`.
+ */
+async function checkFilterValues(ast: MetricAst, ctx: MetricCheckContext, opts: CheckMetricsOptions, used: string[]): Promise<MetricEvidence['filterValues'] | null> {
+  const found = filterValuesOf(ast);
+  if (found.length === 0) return null;
+  const index = new ModelIndex(ctx);
+  const deny = opts.denyPatterns ? compileDenyPatterns(opts.denyPatterns) : null;
+  const wanted = new Map<string, ColumnValue>();
+  const skipped = new Set<string>();
+  for (const { parts, wrappers, value } of found) {
+    const r = index.resolve(parts);
+    if (!r) continue;
+    const id = JSON.stringify([r.dataset.name, r.field, wrappers, value]);
+    // A backslash is an escape on some warehouses and a character on others
+    const readable = deny && !deny.name(r.field) && !isQueryDataset(r.dataset) && TEXT_TYPE.test(index.dataType(r)) && !value.includes('\\');
+    if (readable && (wanted.has(id) || wanted.size < MAX_FILTER_VALUES_CHECKED)) wanted.set(id, { dataset: r.dataset.name, column: r.field, wrappers, value });
+    else skipped.add(id);
+  }
+  const notChecked = skipped.size > 0 ? { notChecked: skipped.size } : {};
+  const values = [...wanted.values()];
+  if (values.length === 0) return { outcome: 'not_run', checked: 0, unknown: 0, ...notChecked };
+  const read = await readCounts(metricStatement(ctx, opts, used, (model, _relationOf, dialect) => buildFilterValuesSql(model, values, dialect)), used, values.length);
+  if ('reason' in read) return { outcome: 'inconclusive', reason: read.reason, checked: 0, unknown: 0, notChecked: values.length + skipped.size };
+  const unknown = values.filter((_, i) => read.counts[i] === 0);
+  return {
+    outcome: unknown.length > 0 ? 'inconclusive' : 'passed',
+    checked: values.length,
+    unknown: unknown.length,
+    ...(unknown.length > 0 ? { fields: [...new Set(unknown.map((v) => `${v.dataset}.${v.column}`))] } : {}),
+    ...notChecked,
+    ms: read.ms,
+  };
+}
+
+/**
+ * Whether the joins of a formula repeat the rows it adds up (#1345): joined
+ * from the measured dataset, without dropping a row, there are more rows than
+ * the dataset has. An aggregate over columns of several datasets is right when
+ * one of them is not repeated: that one gives the rows the formula is about.
+ * An aggregate a repeated row does not change (`COUNT(DISTINCT ...)`, `MIN`,
+ * `MAX`) is left out, and with no other nothing is sent.
+ */
+async function checkFanOut(ast: MetricAst, metric: OSIMetric, ctx: MetricCheckContext, opts: CheckMetricsOptions, used: string[]): Promise<MetricEvidence['fanOut']> {
+  const index = new ModelIndex(ctx);
+  const groups = measuredDatasets(ast, (parts) => index.resolve(parts)?.dataset.name ?? null, used);
+  if (groups.length === 0) return { outcome: 'passed' };
+  const measured = [...new Set(groups.flat())];
+  const read = await readCounts(metricStatement(ctx, opts, used, (model, relationOf, dialect) => buildFanOutSql(model, metric, measured, { relationOf }, dialect)), used, measured.length * 2);
+  if ('reason' in read) return { outcome: 'inconclusive', reason: read.reason };
+  const counted = (dataset: string) => {
+    const at = measured.indexOf(dataset) * 2;
+    return { dataset, joinedRows: read.counts[at], measuredRows: read.counts[at + 1] };
+  };
+  const repeat = (c: ReturnType<typeof counted>) => c.joinedRows / Math.max(1, c.measuredRows);
+  // The least repeated dataset of each aggregate; of those, the one repeated most is told
+  const [worst] = groups.map((g) => g.map(counted).reduce((a, b) => (repeat(b) < repeat(a) ? b : a))).sort((a, b) => repeat(b) - repeat(a));
+  return { outcome: worst.joinedRows > worst.measuredRows ? 'failed' : 'passed', ...worst, ms: read.ms };
+}
+
+/**
+ * The dry run alone, on the formula as the fragment has it: no portable form
+ * and no static check (the Ontology Doctor runs it on the stored formula).
+ */
+export async function dryRunMetric(
+  metric: OSIMetric,
+  ctx: MetricCheckContext,
+  opts: CheckMetricsOptions,
+  /** The datasets the formula uses, for a runner that chooses the source. */
+  datasetsUsed: string[] = [],
+): Promise<NonNullable<MetricEvidence['dryRun']>> {
+  if (!opts.dryRunEnabled) return { outcome: 'inconclusive', reason: 'dry_run_disabled' };
+  if (!opts.dryRun) return { outcome: 'inconclusive', reason: 'dry_run_unavailable' };
+  const built = metricStatement(ctx, opts, datasetsUsed, (model, relationOf, dialect) => buildMetricSql(model, metric, { relationOf }, opts.byGroup, dialect));
+  if ('reason' in built) return { outcome: 'inconclusive', reason: built.reason, stage: 'build' };
+  const { readsQuery } = built;
+  let res: MetricDryRunResult;
+  try {
+    res = await built.run(built.sql, datasetsUsed);
   } catch {
     return { outcome: 'inconclusive', reason: 'dry_run_error' };
   }
@@ -795,7 +988,7 @@ export function createValidatedMetricDryRunner(
   connectionId: string,
   databaseName?: string,
   /** Gets the values of the one row: for a caller whose statement returns counts only (#883). */
-  onRow?: (values: readonly unknown[]) => void,
+  onRow?: MetricRowReader,
 ): (sql: string) => Promise<MetricDryRunResult> {
   return async (sql: string) => {
     const started = Date.now();
@@ -838,7 +1031,7 @@ export function createEngineMetricDryRunner(
   model: unknown,
   sources: readonly RunSource[],
   options: CrossSourceStatementOptions = {},
-  onRow?: (values: readonly unknown[]) => void,
+  onRow?: MetricRowReader,
 ): (sql: string) => Promise<MetricDryRunResult> {
   return async (sql: string) => {
     /** What the wrapped service threw last says why nothing judged the formula. */

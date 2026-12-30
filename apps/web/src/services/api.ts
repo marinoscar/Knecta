@@ -418,10 +418,6 @@ export async function createSemanticModelRun(data: CreateRunPayload): Promise<Se
   return api.post<SemanticModelRun>('/semantic-models/runs', data);
 }
 
-export async function getSemanticModelRun(runId: string): Promise<SemanticModelRun> {
-  return api.get<SemanticModelRun>(`/semantic-models/runs/${runId}`);
-}
-
 export async function cancelSemanticModelRun(runId: string): Promise<SemanticModelRun> {
   return api.post<SemanticModelRun>(`/semantic-models/runs/${runId}/cancel`);
 }

@@ -19,7 +19,7 @@
    "You are finalizing an OSI semantic model: choose which relationships between datasets belong in it, and write model-level metadata. Do not propose metrics: a later step does that.\n\n## Model: knecta_fixture_generated\nDatabase: fixture\n\n## Datasets in the model\n[\n  {\n    \"name\": \"regions\",\n    \"source\": \"fixture.knecta_bench.regions\",\n    \"primaryKey\": [\n      \"region_id\"\n    ],\n    \"columns\": [\n      \"region_id\",\n      \"region_name\"\n    ]\n  },\n  {\n    \"name\": \"states\",\n    \"source\": \"fixture.knecta_bench.states\",\n    \"primaryKey\": [\n      \"state_code\"\n    ],\n    \"columns\": [\n      \"state_code\",\n      \"state_name\",\n      \"region_id\"\n    ]\n  },\n  {\n    \"name\": \"categories\",\n    \"source\": \"fixture.knecta_bench.categories\",\n    \"primaryKey\": [\n      \"category_id\"\n    ],\n    \"columns\": [\n      \"category_id\",\n      \"category_name\"\n    ]\n  },\n  {\n    \"name\": \"products\",\n    \"source\": \"fixture.knecta_bench.products\",\n    \"primaryKey\": [\n      \"product_id\"\n    ],\n    \"columns\": [\n      \"product_id\",\n      \"product_name\",\n      \"category_id\",\n      \"unit_price\",\n      \"unit_cost\",\n      \"is_active\"\n    ]\n  },\n  {\n    \"name\": \"promotions\",\n    \"source\": \"fixture.knecta_bench.promotions\",\n    \"primaryKey\": [\n      \"promotion_id\"\n    ],\n    \"columns\": [\n      \"promotion_id\",\n      \"promotion_name\",\n      \"promo_code\",\n      \"discount_pct\",\n      \"start_date\",\n      \"end_date\"\n    ]\n  },\n  {\n    \"name\": \"product_promotions\",\n    \"source\": \"fixture.knecta_bench.product_promotions\",\n    \"primaryKey\": [\n      \"product_id\",\n      \"promotion_id\"\n    ],\n    \"columns\": [\n      \"product_id\",\n      \"promotion_id\"\n    ]\n  },\n  {\n    \"name\": \"dim_date\",\n    \"source\": \"fixture.knecta_bench.dim_date\",\n    \"primaryKey\": [\n      \"date_key\"\n    ],\n    \"columns\": [\n      \"date_key\",\n      \"calendar_year\",\n      \"calendar_quarter\",\n      \"month_number\",\n      \"month_name\",\n      \"day_name\",\n      \"is_weekend\"\n    ]\n  },\n  {\n    \"name\": \"stores\",\n    \"source\": \"fixture.knecta_bench.stores\",\n    \"primaryKey\": [\n      \"store_id\"\n    ],\n    \"columns\": [\n      \"store_id\",\n      \"store_name\",\n      \"state_code\",\n      \"opened_date\",\n      \"manager_id\"\n    ]\n  },\n  {\n    \"name\": \"employees\",\n    \"source\": \"fixture.knecta_bench.employees\",\n    \"primaryKey\": [\n      \"employee_id\"\n    ],\n    \"columns\": [\n      \"employee_id\",\n      \"employee_name\",\n      \"store_id\",\n      \"job_title\",\n      \"hire_date\"\n    ]\n  },\n  {\n    \"name\": \"customers\",\n    \"source\": \"fixture.knecta_bench.customers\",\n    \"primaryKey\": [\n      \"customer_id\"\n    ],\n    \"columns\": [\n      \"customer_id\",\n      \"customer_name\",\n      \"email\",\n      \"state_code\",\n      \"city\",\n      \"postal_code\",\n      \"segment\",\n      \"signup_date\"\n    ]\n  },\n  {\n    \"name\": \"orders\",\n    \"source\": \"fixture.knecta_bench.orders\",\n    \"primaryKey\": [\n      \"order_id\"\n    ],\n    \"columns\": [\n      \"order_id\",\n      \"customer_id\",\n      \"store_id\",\n      \"employee_id\",\n      \"order_date\",\n      \"ship_date\",\n      \"status\",\n      \"shipping_cost\"\n    ]\n  },\n  {\n    \"name\": \"order_items\",\n    \"source\": \"fixture.knecta_bench.order_items\",\n    \"primaryKey\": [\n      \"order_item_id\"\n    ],\n    \"columns\": [\n      \"order_item_id\",\n      \"order_id\",\n      \"product_id\",\n      \"quantity\",\n      \"unit_price\",\n      \"discount_pct\",\n      \"line_total\"\n    ]\n  },\n  {\n    \"name\": \"inventory\",\n    \"source\": \"fixture.knecta_bench.inventory\",\n    \"primaryKey\": [\n      \"inventory_id\"\n    ],\n    \"columns\": [\n      \"inventory_id\",\n      \"product_id\",\n      \"store_id\",\n      \"snapshot_date\",\n      \"units_on_hand\"\n    ]\n  }\n]\n\n## Relationship candidates\n\nEach candidate was found in code (database foreign keys, column names and types). Every relationship you keep is checked against the data afterwards; one that fails the check is left out of the model.\n\n- c1: states.region_id → regions.region_id — declared foreign key (always kept; no need to pick it)\n- c2: products.category_id → categories.category_id — declared foreign key (always kept; no need to pick it)\n- c3: product_promotions.product_id → products.product_id — declared foreign key (always kept; no need to pick it)\n- c4: product_promotions.promotion_id → promotions.promotion_id — declared foreign key (always kept; no need to pick it)\n- c5: stores.state_code → states.state_code — declared foreign key (always kept; no need to pick it)\n- c6: employees.store_id → stores.store_id — declared foreign key (always kept; no need to pick it)\n- c7: customers.state_code → states.state_code — declared foreign key (always kept; no need to pick it)\n- c8: orders.customer_id → customers.customer_id — declared foreign key (always kept; no need to pick it)\n- c9: orders.store_id → stores.store_id — declared foreign key (always kept; no need to pick it)\n- c10: orders.employee_id → employees.employee_id — declared foreign key (always kept; no need to pick it)\n- c11: orders.order_date → dim_date.date_key — declared foreign key (always kept; no need to pick it)\n- c12: orders.ship_date → dim_date.date_key — declared foreign key (always kept; no need to pick it)\n- c13: order_items.order_id → orders.order_id — declared foreign key (always kept; no need to pick it)\n- c14: order_items.product_id → products.product_id — declared foreign key (always kept; no need to pick it)\n- c15: inventory.product_id → products.product_id — declared foreign key (always kept; no need to pick it)\n- c16: inventory.store_id → stores.store_id — declared foreign key (always kept; no need to pick it)\n- c17: inventory.snapshot_date → dim_date.date_key — declared foreign key (always kept; no need to pick it)\n- c18: promotions.promo_code → states.state_code — key-like column name and a compatible type only (weak)\n- c19: stores.manager_id → regions.region_id — key-like column name and a compatible type only (weak)\n- c20: stores.manager_id → categories.category_id — key-like column name and a compatible type only (weak)\n- c21: stores.manager_id → products.product_id — key-like column name and a compatible type only (weak)\n- c22: stores.manager_id → promotions.promotion_id — key-like column name and a compatible type only (weak)\n- c23: stores.manager_id → employees.employee_id — key-like column name and a compatible type only (weak)\n- c24: stores.manager_id → customers.customer_id — key-like column name and a compatible type only (weak)\n- c25: stores.manager_id → orders.order_id — key-like column name and a compatible type only (weak)\n- c26: stores.manager_id → order_items.order_item_id — key-like column name and a compatible type only (weak)\n- c27: stores.manager_id → inventory.inventory_id — key-like column name and a compatible type only (weak)\n- c28: customers.postal_code → states.state_code — key-like column name and a compatible type only (weak)\n\nJunction (bridge) datasets: product_promotions, stores, orders, inventory. A junction is modelled as its two many-to-one relationships to the datasets it links; never as a many-to-many relationship.\n\n\n## Your Task\n\n### 1. selected_candidate_ids (Array of strings)\nThe ids (for example \"c3\") of the candidates that are real relationships: the `from` column refers to the row of `to` that it identifies. Declared foreign keys are always kept; you do not need to list them.\nDo not guess. When you are unsure about a candidate, leave it out. An empty list is a valid answer.\n\n### 2. proposed_relationships (Array)\nOnly for a relationship that is clearly missing from the candidates. Use the exact dataset names and field names listed above:\n  - **from**: the dataset that holds the referring column(s) (the many side)\n  - **from_columns**: its column names\n  - **to**: the dataset being referred to (the one side)\n  - **to_columns**: the referenced column names, in the same order\nDo not invent names; a pair with a name that does not exist is dropped. Return an empty list when unsure.\n\n### 3. model_ai_context (Object)\n- **instructions**: Brief description of what this semantic model represents and how to use it\n- **synonyms**: At least 5 domain-related terms for this database/model\n\nOutput ONLY a valid JSON object:\n{\n  \"selected_candidate_ids\": [\"c1\", ...],\n  \"proposed_relationships\": [],\n  \"model_ai_context\": { \"instructions\": \"...\", \"synonyms\": [...] }\n}\n\nIMPORTANT: Output ONLY the raw JSON object. Do not include any text, explanation, or commentary before or after the JSON. Do not wrap in markdown code blocks. Your entire response must be parseable by JSON.parse()."
   ],
   "propose_metrics": [
-   "You propose business metrics for the semantic model \"knecta_fixture_generated\".\n\nA metric is a business measure that someone would ask for by name: revenue, average order value, return rate, active customers. Propose at most 15. Fewer is better than padding: **returning zero metrics is a valid and good answer** when the data holds no clear business measure.\n\n## Datasets\n### regions (Regions)\nSales regions that group states.\n- regions.region_id \"Region Id\": integer, primary key, foreign key, unique\n- regions.region_name \"Region Name\": varchar, unique\n\n### states (States)\nUS states with their region. state_code is the two-letter code used by customers and stores.\n- states.state_code \"State Code\": varchar, primary key, foreign key, unique\n- states.state_name \"State Name\": varchar, unique\n- states.region_id \"Region Id\": integer, foreign key\n\n### categories (Categories)\nProduct categories.\n- categories.category_id \"Category Id\": integer, primary key, foreign key, unique\n- categories.category_name \"Category Name\": varchar, unique\n\n### products (Products)\nProducts sold by the stores.\n- products.product_id \"Product Id\": integer, primary key, foreign key, unique\n- products.product_name \"Product Name\": varchar, unique\n- products.category_id \"Category Id\": integer, foreign key\n- products.unit_price \"Unit Price\": decimal(10,2), unique\n- products.unit_cost \"Unit Cost\": decimal(10,2), unique\n- products.is_active \"Is Active\": boolean\n\n### promotions (Promotions)\nMarketing promotions with a discount and a date window.\n- promotions.promotion_id \"Promotion Id\": integer, primary key, foreign key, unique\n- promotions.promotion_name \"Promotion Name\": varchar, unique\n- promotions.promo_code \"Promo Code\": varchar, unique\n- promotions.discount_pct \"Discount Pct\": decimal(5,2), unique\n- promotions.start_date \"Start Date\": date, unique, time\n- promotions.end_date \"End Date\": date, unique, time\n\n### product_promotions (Product Promotions)\nBridge table: which products are part of which promotion (many to many).\n- product_promotions.product_id \"Product Id\": integer, primary key, foreign key\n- product_promotions.promotion_id \"Promotion Id\": integer, primary key, foreign key\n\n### dim_date (Dim Date)\nCalendar dimension, one row per day. Orders reference it twice: by order date and by ship date.\n- dim_date.date_key \"Date Key\": date, primary key, unique, time\n- dim_date.calendar_year \"Calendar Year\": integer\n- dim_date.calendar_quarter \"Calendar Quarter\": integer\n- dim_date.month_number \"Month Number\": integer\n- dim_date.month_name \"Month Name\": varchar\n- dim_date.day_name \"Day Name\": varchar\n- dim_date.is_weekend \"Is Weekend\": boolean\n\n### stores (Stores)\nRetail stores. manager_id is the employee who manages the store.\n- stores.store_id \"Store Id\": integer, primary key, foreign key, unique\n- stores.store_name \"Store Name\": varchar, unique\n- stores.state_code \"State Code\": varchar, foreign key, unique\n- stores.opened_date \"Opened Date\": date, unique, time\n- stores.manager_id \"Manager Id\": integer, foreign key, unique\n\n### employees (Employees)\nStore employees. store_id is the store where the employee works.\n- employees.employee_id \"Employee Id\": integer, primary key, foreign key, unique\n- employees.employee_name \"Employee Name\": varchar\n- employees.store_id \"Store Id\": integer, foreign key\n- employees.job_title \"Job Title\": varchar\n- employees.hire_date \"Hire Date\": date, unique, time\n\n### customers (Customers)\nCustomers who place orders.\n- customers.customer_id \"Customer Id\": integer, primary key, foreign key, unique\n- customers.customer_name \"Customer Name\": varchar\n- customers.email \"Email\": varchar, unique\n- customers.state_code \"State Code\": varchar, foreign key\n- customers.city \"City\": varchar\n- customers.postal_code \"Postal Code\": varchar\n- customers.segment \"Segment\": varchar\n- customers.signup_date \"Signup Date\": date, time\n\n### orders (Orders)\nOne row per customer order (header). Has two date relationships to dim_date: order_date and ship_date. Cancelled orders have no ship date.\n- orders.order_id \"Order Id\": integer, primary key, foreign key, unique\n- orders.customer_id \"Customer Id\": integer, foreign key\n- orders.store_id \"Store Id\": integer, foreign key\n- orders.employee_id \"Employee Id\": integer, foreign key\n- orders.order_date \"Order Date\": date, foreign key, time\n- orders.ship_date \"Ship Date\": date, foreign key, time\n- orders.status \"Status\": varchar\n- orders.shipping_cost \"Shipping Cost\": decimal(8,2)\n\n### order_items (Order Items)\nFact table: one row per product line in an order. line_total is quantity x unit_price after discount.\n- order_items.order_item_id \"Order Item Id\": integer, primary key, unique\n- order_items.order_id \"Order Id\": integer, foreign key\n- order_items.product_id \"Product Id\": integer, foreign key\n- order_items.quantity \"Quantity\": integer\n- order_items.unit_price \"Unit Price\": decimal(10,2)\n- order_items.discount_pct \"Discount Pct\": decimal(5,2)\n- order_items.line_total \"Line Total\": decimal(12,2)\n\n### inventory (Inventory)\nFact table: stock on hand per product and store at two snapshot dates.\n- inventory.inventory_id \"Inventory Id\": integer, primary key, unique\n- inventory.product_id \"Product Id\": integer, foreign key\n- inventory.store_id \"Store Id\": integer, foreign key\n- inventory.snapshot_date \"Snapshot Date\": date, foreign key, time\n- inventory.units_on_hand \"Units On Hand\": integer\n\n## Relationships (the only joins allowed)\n- states.region_id -> regions.region_id\n- products.category_id -> categories.category_id\n- product_promotions.product_id -> products.product_id\n- product_promotions.promotion_id -> promotions.promotion_id\n- stores.state_code -> states.state_code\n- employees.store_id -> stores.store_id\n- customers.state_code -> states.state_code\n- orders.customer_id -> customers.customer_id\n- orders.store_id -> stores.store_id\n- orders.employee_id -> employees.employee_id\n- orders.order_date -> dim_date.date_key\n- orders.ship_date -> dim_date.date_key\n- order_items.order_id -> orders.order_id\n- order_items.product_id -> products.product_id\n- inventory.product_id -> products.product_id\n- inventory.store_id -> stores.store_id\n- inventory.snapshot_date -> dim_date.date_key\n- stores.manager_id -> employees.employee_id\n\n## Rules\n1. One SQL aggregate expression per metric that the source database runs. Prefer plain standard SQL. Name every column fully qualified as `dataset.field`, with the dataset and field names exactly as listed above. No SELECT, FROM, WHERE, subquery, window function or GROUP BY.\n2. A metric may use several datasets only when the relationships above connect them.\n3. Never SUM or AVG a key, an identifier, a foreign key or a code (postcode, phone number, year, *_id, *_code). Counting distinct keys (number of customers) is fine.\n4. No plain single-column aggregate such as `SUM(orders.tax_amount)` or `AVG(products.price)`: that is the column's default aggregation, not a metric. A metric combines columns, filters, or divides.\n5. A ratio states its numerator and denominator in the description and guards the denominator with NULLIF(..., 0).\n6. `question` is the business question the metric answers, in plain words. A metric without a real question is not a metric.\n7. Never propose two metrics with the same formula.\n8. Never use `FILTER (WHERE ...)`. Put a condition inside the aggregate: `SUM(CASE WHEN <condition> THEN <value> END)`.\n\n## Examples\nGood:\n- total_revenue: `SUM(order_lines.quantity * order_lines.unit_price)`, question \"What was revenue last quarter?\"\n- average_order_value: `SUM(order_lines.quantity * order_lines.unit_price) / NULLIF(COUNT(DISTINCT orders.order_id), 0)`, question \"How much does a customer spend per order?\" (numerator: revenue; denominator: orders)\n- return_rate: `COUNT(DISTINCT CASE WHEN orders.status = 'returned' THEN orders.order_id END) * 1.0 / NULLIF(COUNT(DISTINCT orders.order_id), 0)`, question \"What share of orders is returned?\"\nBad:\n- `SUM(orders.store_id)`: sums a foreign key.\n- `AVG(customers.postal_code)`: averages a code.\n- `SUM(orders.tax_amount)`: a plain single-column sum.\n- `COUNT(DISTINCT orders.order_id)` twice under two names: a duplicate.\n\nAnswer with the metrics list only (it may be empty)."
+   "You propose business metrics for the semantic model \"knecta_fixture_generated\".\n\nA metric is a business measure that someone would ask for by name: revenue, average order value, return rate, active customers. Propose at most 15. Fewer is better than padding: **returning zero metrics is a valid and good answer** when the data holds no clear business measure.\n\n## Datasets\n### regions (Regions)\nSales regions that group states.\n- regions.region_id \"Region Id\": integer, primary key, foreign key, unique\n- regions.region_name \"Region Name\": varchar, unique\n\n### states (States)\nUS states with their region. state_code is the two-letter code used by customers and stores.\n- states.state_code \"State Code\": varchar, primary key, foreign key, unique\n- states.state_name \"State Name\": varchar, unique\n- states.region_id \"Region Id\": integer, foreign key\n\n### categories (Categories)\nProduct categories.\n- categories.category_id \"Category Id\": integer, primary key, foreign key, unique\n- categories.category_name \"Category Name\": varchar, unique\n\n### products (Products)\nProducts sold by the stores.\n- products.product_id \"Product Id\": integer, primary key, foreign key, unique\n- products.product_name \"Product Name\": varchar, unique\n- products.category_id \"Category Id\": integer, foreign key\n- products.unit_price \"Unit Price\": decimal(10,2), unique\n- products.unit_cost \"Unit Cost\": decimal(10,2), unique\n- products.is_active \"Is Active\": boolean\n\n### promotions (Promotions)\nMarketing promotions with a discount and a date window.\n- promotions.promotion_id \"Promotion Id\": integer, primary key, foreign key, unique\n- promotions.promotion_name \"Promotion Name\": varchar, unique\n- promotions.promo_code \"Promo Code\": varchar, unique\n- promotions.discount_pct \"Discount Pct\": decimal(5,2), unique\n- promotions.start_date \"Start Date\": date, unique, time\n- promotions.end_date \"End Date\": date, unique, time\n\n### product_promotions (Product Promotions)\nBridge table: which products are part of which promotion (many to many).\n- product_promotions.product_id \"Product Id\": integer, primary key, foreign key\n- product_promotions.promotion_id \"Promotion Id\": integer, primary key, foreign key\n\n### dim_date (Dim Date)\nCalendar dimension, one row per day. Orders reference it twice: by order date and by ship date.\n- dim_date.date_key \"Date Key\": date, primary key, unique, time\n- dim_date.calendar_year \"Calendar Year\": integer\n- dim_date.calendar_quarter \"Calendar Quarter\": integer\n- dim_date.month_number \"Month Number\": integer\n- dim_date.month_name \"Month Name\": varchar; values include 'January', 'August', 'December', 'July', 'March'\n- dim_date.day_name \"Day Name\": varchar; values include 'Friday', 'Monday', 'Sunday', 'Thursday', 'Tuesday'\n- dim_date.is_weekend \"Is Weekend\": boolean\n\n### stores (Stores)\nRetail stores. manager_id is the employee who manages the store.\n- stores.store_id \"Store Id\": integer, primary key, foreign key, unique\n- stores.store_name \"Store Name\": varchar, unique\n- stores.state_code \"State Code\": varchar, foreign key, unique\n- stores.opened_date \"Opened Date\": date, unique, time\n- stores.manager_id \"Manager Id\": integer, foreign key, unique\n\n### employees (Employees)\nStore employees. store_id is the store where the employee works.\n- employees.employee_id \"Employee Id\": integer, primary key, foreign key, unique\n- employees.employee_name \"Employee Name\": varchar\n- employees.store_id \"Store Id\": integer, foreign key\n- employees.job_title \"Job Title\": varchar; values include 'Cashier', 'Sales Associate', 'Store Manager'\n- employees.hire_date \"Hire Date\": date, unique, time\n\n### customers (Customers)\nCustomers who place orders.\n- customers.customer_id \"Customer Id\": integer, primary key, foreign key, unique\n- customers.customer_name \"Customer Name\": varchar\n- customers.email \"Email\": varchar, unique\n- customers.state_code \"State Code\": varchar, foreign key; values include 'NY', 'CA', 'IL', 'TX', 'FL'\n- customers.city \"City\": varchar; values include 'New York City', 'Savannah', 'Austin', 'San Jose', 'Buffalo'\n- customers.postal_code \"Postal Code\": varchar; values include '10001', '31401', '78701', '95113', '14202'\n- customers.segment \"Segment\": varchar; values include 'Consumer', 'Corporate', 'Home Office'\n- customers.signup_date \"Signup Date\": date, time\n\n### orders (Orders)\nOne row per customer order (header). Has two date relationships to dim_date: order_date and ship_date. Cancelled orders have no ship date.\n- orders.order_id \"Order Id\": integer, primary key, foreign key, unique\n- orders.customer_id \"Customer Id\": integer, foreign key\n- orders.store_id \"Store Id\": integer, foreign key\n- orders.employee_id \"Employee Id\": integer, foreign key\n- orders.order_date \"Order Date\": date, foreign key, time\n- orders.ship_date \"Ship Date\": date, foreign key, time\n- orders.status \"Status\": varchar; values include 'Completed', 'Shipped', 'Cancelled'\n- orders.shipping_cost \"Shipping Cost\": decimal(8,2)\n\n### order_items (Order Items)\nFact table: one row per product line in an order. line_total is quantity x unit_price after discount.\n- order_items.order_item_id \"Order Item Id\": integer, primary key, unique\n- order_items.order_id \"Order Id\": integer, foreign key\n- order_items.product_id \"Product Id\": integer, foreign key\n- order_items.quantity \"Quantity\": integer\n- order_items.unit_price \"Unit Price\": decimal(10,2)\n- order_items.discount_pct \"Discount Pct\": decimal(5,2)\n- order_items.line_total \"Line Total\": decimal(12,2)\n\n### inventory (Inventory)\nFact table: stock on hand per product and store at two snapshot dates.\n- inventory.inventory_id \"Inventory Id\": integer, primary key, unique\n- inventory.product_id \"Product Id\": integer, foreign key\n- inventory.store_id \"Store Id\": integer, foreign key\n- inventory.snapshot_date \"Snapshot Date\": date, foreign key, time\n- inventory.units_on_hand \"Units On Hand\": integer\n\n## Relationships (the only joins allowed)\n- states.region_id -> regions.region_id\n- products.category_id -> categories.category_id\n- product_promotions.product_id -> products.product_id\n- product_promotions.promotion_id -> promotions.promotion_id\n- stores.state_code -> states.state_code\n- employees.store_id -> stores.store_id\n- customers.state_code -> states.state_code\n- orders.customer_id -> customers.customer_id\n- orders.store_id -> stores.store_id\n- orders.employee_id -> employees.employee_id\n- orders.order_date -> dim_date.date_key\n- orders.ship_date -> dim_date.date_key\n- order_items.order_id -> orders.order_id\n- order_items.product_id -> products.product_id\n- inventory.product_id -> products.product_id\n- inventory.store_id -> stores.store_id\n- inventory.snapshot_date -> dim_date.date_key\n- stores.manager_id -> employees.employee_id\n\n## Rules\n1. One SQL aggregate expression per metric that the source database runs. Prefer plain standard SQL. Name every column fully qualified as `dataset.field`, with the dataset and field names exactly as listed above. No SELECT, FROM, WHERE, subquery, window function or GROUP BY.\n2. A metric may use several datasets only when the relationships above connect them.\n3. Never SUM or AVG a key, an identifier, a foreign key or a code (postcode, phone number, year, *_id, *_code). Counting distinct keys (number of customers) is fine.\n4. No plain single-column aggregate such as `SUM(orders.tax_amount)` or `AVG(products.price)`: that is the column's default aggregation, not a metric. A metric combines columns, filters, or divides.\n5. A ratio states its numerator and denominator in the description and guards the denominator with NULLIF(..., 0).\n6. `question` is the business question the metric answers, in plain words. A metric without a real question is not a metric.\n7. Never propose two metrics with the same formula.\n8. Never use `FILTER (WHERE ...)`. Put a condition inside the aggregate: `SUM(CASE WHEN <condition> THEN <value> END)`.\n9. When a condition compares a column with a text, take the text from the values listed for that column, spelled exactly the same. The list may not be complete, but never guess a value: use one that is not listed only when the business context names it.\n\n## Examples\nGood:\n- total_revenue: `SUM(order_lines.quantity * order_lines.unit_price)`, question \"What was revenue last quarter?\"\n- average_order_value: `SUM(order_lines.quantity * order_lines.unit_price) / NULLIF(COUNT(DISTINCT orders.order_id), 0)`, question \"How much does a customer spend per order?\" (numerator: revenue; denominator: orders)\n- return_rate: `COUNT(DISTINCT CASE WHEN orders.status = 'returned' THEN orders.order_id END) * 1.0 / NULLIF(COUNT(DISTINCT orders.order_id), 0)`, question \"What share of orders is returned?\"\nBad:\n- `SUM(orders.store_id)`: sums a foreign key.\n- `AVG(customers.postal_code)`: averages a code.\n- `SUM(orders.tax_amount)`: a plain single-column sum.\n- `COUNT(DISTINCT orders.order_id)` twice under two names: a duplicate.\n\nAnswer with the metrics list only (it may be empty)."
   ],
   "suggest_domains": [
    "You group the datasets of a semantic model into business domains.\n\nA business domain is an area of the business that people name when they ask a question: Sales, Purchasing, Human resources, Production, Finance. It is not a technical grouping. You only group datasets; you never describe, rename or invent one. Answer with the structured output only.\nSuggest business domains for the semantic model \"knecta_fixture_generated\".\n\n## Datasets (13)\n- regions | \"Regions\" | schema: knecta_bench | schema domain: none\n  Sales regions that group states.\n- states | \"States\" | schema: knecta_bench | schema domain: none\n  US states with their region.\n- categories | \"Categories\" | schema: knecta_bench | schema domain: none\n  Product categories.\n- products | \"Products\" | schema: knecta_bench | schema domain: none\n  Products sold by the stores.\n- promotions | \"Promotions\" | schema: knecta_bench | schema domain: none\n  Marketing promotions with a discount and a date window.\n- product_promotions | \"Product Promotions\" | schema: knecta_bench | schema domain: none\n  Bridge table: which products are part of which promotion (many to many).\n- dim_date | \"Dim Date\" | schema: knecta_bench | schema domain: none\n  Calendar dimension, one row per day.\n- stores | \"Stores\" | schema: knecta_bench | schema domain: none\n  Retail stores.\n- employees | \"Employees\" | schema: knecta_bench | schema domain: none\n  Store employees.\n- customers | \"Customers\" | schema: knecta_bench | schema domain: none\n  Customers who place orders.\n- orders | \"Orders\" | schema: knecta_bench | schema domain: none\n  One row per customer order (header).\n- order_items | \"Order Items\" | schema: knecta_bench | schema domain: none\n  Fact table: one row per product line in an order.\n- inventory | \"Inventory\" | schema: knecta_bench | schema domain: none\n  Fact table: stock on hand per product and store at two snapshot dates.\n\n## Proven relationships (from -> to)\n- states -> regions\n- products -> categories\n- product_promotions -> products\n- product_promotions -> promotions\n- stores -> states\n- employees -> stores\n- customers -> states\n- orders -> customers\n- orders -> stores\n- orders -> employees\n- orders -> dim_date\n- order_items -> orders\n- order_items -> products\n- inventory -> products\n- inventory -> stores\n- inventory -> dim_date\n- stores -> employees\n\n## Domains from the database schemas\nNone: the datasets are in one schema, so group them by meaning.\n\n## Rules\n1. Keep a schema domain when its datasets belong together. Give it a business name when the schema name is not one.\n2. Split a large schema domain by meaning when its datasets form clearly separate groups. Datasets joined by relationships usually belong together.\n3. Merge a tiny domain (one or two datasets) into the domain it is closest to.\n4. Between 2 and 12 domains. Fewer, clearer domains are better than many small ones.\n5. Every dataset goes in exactly one domain, or in `unassigned`. Never list a dataset twice.\n6. Give one short sentence per dataset saying why it belongs to its domain.\n7. Leave a dataset unassigned when unsure.\n8. Technical tables (logs, audit, migrations, version stamps) stay unassigned.\n9. Never invent a dataset name: use the names exactly as listed above.\n10. A domain name has 1 to 3 words, in the language of the dataset labels. Its description is one sentence.\n\nAnswer with the domains and the unassigned list."
@@ -2341,6 +2341,11 @@
    "key": "regions",
    "kind": "dataset",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2361,6 +2366,11 @@
    "key": "regions.region_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2381,6 +2391,11 @@
    "key": "regions.region_name",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2398,6 +2413,11 @@
    "key": "states",
    "kind": "dataset",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2418,6 +2438,11 @@
    "key": "states.state_code",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2438,6 +2463,11 @@
    "key": "states.state_name",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2458,6 +2488,11 @@
    "key": "states.region_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2475,6 +2510,11 @@
    "key": "categories",
    "kind": "dataset",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2495,6 +2535,11 @@
    "key": "categories.category_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2515,6 +2560,11 @@
    "key": "categories.category_name",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2532,6 +2582,11 @@
    "key": "products",
    "kind": "dataset",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2552,6 +2607,11 @@
    "key": "products.product_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2583,6 +2643,11 @@
    "key": "products.product_name",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": "review_description_repeats_name",
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2603,6 +2668,11 @@
    "key": "products.category_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2623,6 +2693,11 @@
    "key": "products.unit_price",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2643,6 +2718,11 @@
    "key": "products.unit_cost",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2663,6 +2743,11 @@
    "key": "products.is_active",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2687,6 +2772,11 @@
    "key": "promotions",
    "kind": "dataset",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2707,6 +2797,11 @@
    "key": "promotions.promotion_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2727,6 +2822,11 @@
    "key": "promotions.promotion_name",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2747,6 +2847,11 @@
    "key": "promotions.promo_code",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2767,6 +2872,11 @@
    "key": "promotions.discount_pct",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2787,6 +2897,11 @@
    "key": "promotions.start_date",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2807,6 +2922,11 @@
    "key": "promotions.end_date",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2824,6 +2944,11 @@
    "key": "product_promotions",
    "kind": "dataset",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2844,6 +2969,11 @@
    "key": "product_promotions.product_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2864,6 +2994,11 @@
    "key": "product_promotions.promotion_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2881,6 +3016,11 @@
    "key": "dim_date",
    "kind": "dataset",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2901,6 +3041,11 @@
    "key": "dim_date.date_key",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2921,6 +3066,11 @@
    "key": "dim_date.calendar_year",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2941,6 +3091,11 @@
    "key": "dim_date.calendar_quarter",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2961,6 +3116,11 @@
    "key": "dim_date.month_number",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2981,6 +3141,11 @@
    "key": "dim_date.month_name",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3001,6 +3166,11 @@
    "key": "dim_date.day_name",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3021,6 +3191,11 @@
    "key": "dim_date.is_weekend",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3038,6 +3213,11 @@
    "key": "stores",
    "kind": "dataset",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3058,6 +3238,11 @@
    "key": "stores.store_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3089,6 +3274,11 @@
    "key": "stores.store_name",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": "review_description_repeats_name",
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3109,6 +3299,11 @@
    "key": "stores.state_code",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3129,6 +3324,11 @@
    "key": "stores.opened_date",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3149,6 +3349,11 @@
    "key": "stores.manager_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3166,6 +3371,11 @@
    "key": "employees",
    "kind": "dataset",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3186,6 +3396,11 @@
    "key": "employees.employee_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3206,6 +3421,11 @@
    "key": "employees.employee_name",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3226,6 +3446,11 @@
    "key": "employees.store_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3246,6 +3471,11 @@
    "key": "employees.job_title",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3266,6 +3496,11 @@
    "key": "employees.hire_date",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3290,6 +3525,11 @@
    "key": "customers",
    "kind": "dataset",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3310,6 +3550,11 @@
    "key": "customers.customer_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3330,6 +3575,11 @@
    "key": "customers.customer_name",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3350,6 +3600,11 @@
    "key": "customers.email",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3370,6 +3625,11 @@
    "key": "customers.state_code",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3390,6 +3650,11 @@
    "key": "customers.city",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3410,6 +3675,11 @@
    "key": "customers.postal_code",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3430,6 +3700,11 @@
    "key": "customers.segment",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3450,6 +3725,11 @@
    "key": "customers.signup_date",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3467,6 +3747,11 @@
    "key": "orders",
    "kind": "dataset",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3487,6 +3772,11 @@
    "key": "orders.order_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3507,6 +3797,11 @@
    "key": "orders.customer_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3527,6 +3822,11 @@
    "key": "orders.store_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3547,6 +3847,11 @@
    "key": "orders.employee_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3567,6 +3872,11 @@
    "key": "orders.order_date",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3587,6 +3897,11 @@
    "key": "orders.ship_date",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3607,6 +3922,11 @@
    "key": "orders.status",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3627,6 +3947,11 @@
    "key": "orders.shipping_cost",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3644,6 +3969,11 @@
    "key": "order_items",
    "kind": "dataset",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3664,6 +3994,11 @@
    "key": "order_items.order_item_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3684,6 +4019,11 @@
    "key": "order_items.order_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3704,6 +4044,11 @@
    "key": "order_items.product_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3724,6 +4069,11 @@
    "key": "order_items.quantity",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3744,6 +4094,11 @@
    "key": "order_items.unit_price",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3764,6 +4119,11 @@
    "key": "order_items.discount_pct",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3784,6 +4144,11 @@
    "key": "order_items.line_total",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3801,6 +4166,11 @@
    "key": "inventory",
    "kind": "dataset",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3821,6 +4191,11 @@
    "key": "inventory.inventory_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3841,6 +4216,11 @@
    "key": "inventory.product_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3861,6 +4241,11 @@
    "key": "inventory.store_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3881,6 +4266,11 @@
    "key": "inventory.snapshot_date",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3901,6 +4291,11 @@
    "key": "inventory.units_on_hand",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3949,6 +4344,11 @@
    "key": "states_to_regions",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -3997,6 +4397,11 @@
    "key": "products_to_categories",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4046,6 +4451,11 @@
    "key": "product_promotions_to_products",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4094,6 +4504,11 @@
    "key": "product_promotions_to_promotions",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4141,6 +4556,11 @@
    "key": "stores_to_states",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4190,6 +4610,11 @@
    "key": "employees_to_stores",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4237,6 +4662,11 @@
    "key": "customers_to_states",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4285,6 +4715,11 @@
    "key": "orders_to_customers",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4334,6 +4769,11 @@
    "key": "orders_to_stores",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4383,6 +4823,11 @@
    "key": "orders_to_employees",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4429,6 +4874,11 @@
    "key": "orders_to_dim_date",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4475,6 +4925,11 @@
    "key": "orders_ship_date_to_dim_date",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4524,6 +4979,11 @@
    "key": "order_items_to_orders",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4573,6 +5033,11 @@
    "key": "order_items_to_products",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4622,6 +5087,11 @@
    "key": "inventory_to_products",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4671,6 +5141,11 @@
    "key": "inventory_to_stores",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4717,6 +5192,11 @@
    "key": "inventory_to_dim_date",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4777,6 +5257,8 @@
     "checks": {
      "columns_exist": "passed",
      "dry_run": "passed",
+     "fan_out": "passed",
+     "filter_values": "passed",
      "join_path": "passed",
      "not_code": "passed",
      "not_duplicate": "passed",
@@ -4792,6 +5274,19 @@
      "ms": "<ms>",
      "outcome": "passed",
      "rows": 1
+    },
+    "fanOut": {
+     "dataset": "order_items",
+     "joinedRows": 1511,
+     "measuredRows": 1511,
+     "ms": "<ms>",
+     "outcome": "passed"
+    },
+    "filterValues": {
+     "checked": 1,
+     "ms": "<ms>",
+     "outcome": "passed",
+     "unknown": 0
     }
    },
    "inModel": true,
@@ -4809,6 +5304,8 @@
     "checks": {
      "columns_exist": "passed",
      "dry_run": "passed",
+     "fan_out": "passed",
+     "filter_values": "passed",
      "join_path": "passed",
      "not_code": "passed",
      "not_duplicate": "passed",
@@ -4840,6 +5337,8 @@
     "checks": {
      "columns_exist": "passed",
      "dry_run": "passed",
+     "fan_out": "passed",
+     "filter_values": "passed",
      "join_path": "passed",
      "not_code": "passed",
      "not_duplicate": "passed",
@@ -4855,6 +5354,19 @@
      "ms": "<ms>",
      "outcome": "passed",
      "rows": 1
+    },
+    "fanOut": {
+     "dataset": "order_items",
+     "joinedRows": 1511,
+     "measuredRows": 1511,
+     "ms": "<ms>",
+     "outcome": "passed"
+    },
+    "filterValues": {
+     "checked": 1,
+     "ms": "<ms>",
+     "outcome": "passed",
+     "unknown": 0
     }
    },
    "inModel": true,
@@ -4872,6 +5384,8 @@
     "checks": {
      "columns_exist": "passed",
      "dry_run": "passed",
+     "fan_out": "passed",
+     "filter_values": "passed",
      "join_path": "passed",
      "not_code": "passed",
      "not_duplicate": "passed",
@@ -4888,6 +5402,19 @@
      "ms": "<ms>",
      "outcome": "passed",
      "rows": 1
+    },
+    "fanOut": {
+     "dataset": "order_items",
+     "joinedRows": 1511,
+     "measuredRows": 1511,
+     "ms": "<ms>",
+     "outcome": "passed"
+    },
+    "filterValues": {
+     "checked": 1,
+     "ms": "<ms>",
+     "outcome": "passed",
+     "unknown": 0
     }
    },
    "inModel": true,
@@ -4905,6 +5432,8 @@
     "checks": {
      "columns_exist": "passed",
      "dry_run": "passed",
+     "fan_out": "passed",
+     "filter_values": "passed",
      "join_path": "passed",
      "not_code": "passed",
      "not_duplicate": "passed",
@@ -4936,6 +5465,8 @@
     "checks": {
      "columns_exist": "passed",
      "dry_run": "not_run",
+     "fan_out": "not_run",
+     "filter_values": "not_run",
      "join_path": "passed",
      "not_code": "passed",
      "not_duplicate": "passed",
@@ -4992,6 +5523,8 @@
     "checks": {
      "columns_exist": "passed",
      "dry_run": "not_run",
+     "fan_out": "not_run",
+     "filter_values": "not_run",
      "join_path": "passed",
      "not_code": "passed",
      "not_duplicate": "passed",
@@ -5047,6 +5580,8 @@
     "checks": {
      "columns_exist": "passed",
      "dry_run": "not_run",
+     "fan_out": "not_run",
+     "filter_values": "not_run",
      "join_path": "passed",
      "not_code": "passed",
      "not_duplicate": "passed",
@@ -5102,6 +5637,8 @@
     "checks": {
      "columns_exist": "passed",
      "dry_run": "not_run",
+     "fan_out": "not_run",
+     "filter_values": "not_run",
      "join_path": "passed",
      "not_code": "passed",
      "not_duplicate": "failed",
@@ -5152,6 +5689,8 @@
     "checks": {
      "columns_exist": "passed",
      "dry_run": "not_run",
+     "fan_out": "not_run",
+     "filter_values": "not_run",
      "join_path": "passed",
      "not_code": "passed",
      "not_duplicate": "passed",
@@ -5204,6 +5743,8 @@
     "checks": {
      "columns_exist": "passed",
      "dry_run": "not_run",
+     "fan_out": "not_run",
+     "filter_values": "not_run",
      "join_path": "passed",
      "not_code": "passed",
      "not_duplicate": "passed",
@@ -5280,6 +5821,12 @@
    },
    "metrics": {
     "answer": "proposed",
+    "checks": {
+     "failed": 6,
+     "inconclusive": 0,
+     "notChecked": 0,
+     "passed": 5
+    },
     "defaultAggregations": [
      "order_items.line_total",
      "order_items.quantity",
@@ -5355,6 +5902,7 @@
     ],
     "kept": 5,
     "proposed": 11,
+    "ran": 5,
     "rejected": 6,
     "rejectedByReason": {
      "duplicate": 1,
@@ -5368,10 +5916,28 @@
      "completionTokens": 0,
      "llmCalls": 0,
      "ms": "<ms>",
+     "name": "read_context",
+     "promptTokens": 0,
+     "status": "skipped",
+     "warehouseQueries": 0
+    },
+    {
+     "completionTokens": 0,
+     "llmCalls": 0,
+     "ms": "<ms>",
      "name": "profile_tables",
      "promptTokens": 0,
      "status": "done",
      "warehouseQueries": 64
+    },
+    {
+     "completionTokens": 0,
+     "llmCalls": 0,
+     "ms": "<ms>",
+     "name": "collect_evidence",
+     "promptTokens": 0,
+     "status": "skipped",
+     "warehouseQueries": 0
     },
     {
      "completionTokens": 0,
@@ -5434,7 +6000,7 @@
      "name": "check_metrics",
      "promptTokens": 0,
      "status": "done",
-     "warehouseQueries": 10
+     "warehouseQueries": 22
     },
     {
      "completionTokens": 0,
@@ -5466,6 +6032,7 @@
       "hasComment": false,
       "inconclusiveColumns": 0,
       "rowCountEstimate": 4,
+      "sampleKind": "first_rows",
       "sampledRows": 4,
       "status": "profiled",
       "table": "knecta_bench.regions",
@@ -5483,6 +6050,7 @@
       "hasComment": false,
       "inconclusiveColumns": 0,
       "rowCountEstimate": 10,
+      "sampleKind": "first_rows",
       "sampledRows": 10,
       "status": "profiled",
       "table": "knecta_bench.states",
@@ -5500,6 +6068,7 @@
       "hasComment": false,
       "inconclusiveColumns": 0,
       "rowCountEstimate": 6,
+      "sampleKind": "first_rows",
       "sampledRows": 6,
       "status": "profiled",
       "table": "knecta_bench.categories",
@@ -5517,6 +6086,7 @@
       "hasComment": false,
       "inconclusiveColumns": 0,
       "rowCountEstimate": 36,
+      "sampleKind": "first_rows",
       "sampledRows": 36,
       "status": "profiled",
       "table": "knecta_bench.products",
@@ -5536,6 +6106,7 @@
       "hasComment": false,
       "inconclusiveColumns": 0,
       "rowCountEstimate": 4,
+      "sampleKind": "first_rows",
       "sampledRows": 4,
       "status": "profiled",
       "table": "knecta_bench.promotions",
@@ -5564,6 +6135,7 @@
       "hasComment": false,
       "inconclusiveColumns": 0,
       "rowCountEstimate": 39,
+      "sampleKind": "first_rows",
       "sampledRows": 39,
       "status": "profiled",
       "table": "knecta_bench.product_promotions",
@@ -5578,6 +6150,7 @@
       "hasComment": false,
       "inconclusiveColumns": 0,
       "rowCountEstimate": 762,
+      "sampleKind": "first_rows",
       "sampledRows": 762,
       "status": "profiled",
       "table": "knecta_bench.dim_date",
@@ -5594,6 +6167,7 @@
       "hasComment": false,
       "inconclusiveColumns": 0,
       "rowCountEstimate": 8,
+      "sampleKind": "first_rows",
       "sampledRows": 8,
       "status": "profiled",
       "table": "knecta_bench.stores",
@@ -5614,6 +6188,7 @@
       "hasComment": false,
       "inconclusiveColumns": 0,
       "rowCountEstimate": 24,
+      "sampleKind": "first_rows",
       "sampledRows": 24,
       "status": "profiled",
       "table": "knecta_bench.employees",
@@ -5631,6 +6206,7 @@
       "hasComment": false,
       "inconclusiveColumns": 0,
       "rowCountEstimate": 120,
+      "sampleKind": "first_rows",
       "sampledRows": 120,
       "status": "profiled",
       "table": "knecta_bench.customers",
@@ -5655,6 +6231,7 @@
       "hasComment": false,
       "inconclusiveColumns": 0,
       "rowCountEstimate": 600,
+      "sampleKind": "first_rows",
       "sampledRows": 600,
       "status": "profiled",
       "table": "knecta_bench.orders",
@@ -5671,6 +6248,7 @@
       "hasComment": false,
       "inconclusiveColumns": 0,
       "rowCountEstimate": 1511,
+      "sampleKind": "first_rows",
       "sampledRows": 1000,
       "status": "profiled",
       "table": "knecta_bench.order_items",
@@ -5687,6 +6265,7 @@
       "hasComment": false,
       "inconclusiveColumns": 0,
       "rowCountEstimate": 576,
+      "sampleKind": "first_rows",
       "sampledRows": 576,
       "status": "profiled",
       "table": "knecta_bench.inventory",
@@ -9136,6 +9715,11 @@
     "kind": "dataset",
     "origin": "generated",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -9154,6 +9738,11 @@
     "kind": "field",
     "origin": "generated",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -9172,6 +9761,11 @@
     "kind": "field",
     "origin": "generated",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -9190,6 +9784,11 @@
     "kind": "field",
     "origin": "generated",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -9208,6 +9807,11 @@
     "kind": "field",
     "origin": "generated",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -9226,6 +9830,11 @@
     "kind": "field",
     "origin": "generated",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -9244,6 +9853,11 @@
     "kind": "field",
     "origin": "generated",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -9262,6 +9876,11 @@
     "kind": "field",
     "origin": "generated",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -9742,6 +10361,11 @@
     "kind": "relationship",
     "origin": "declared",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "catalog"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "accepted",
     "runId": "regen-run",
@@ -9797,6 +10421,11 @@
     "kind": "relationship",
     "origin": "declared",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "catalog"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "accepted",
     "runId": "regen-run",
@@ -9852,6 +10481,11 @@
     "kind": "relationship",
     "origin": "declared",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "catalog"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "accepted",
     "runId": "regen-run",
@@ -9904,6 +10538,11 @@
     "kind": "relationship",
     "origin": "declared",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "catalog"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "accepted",
     "runId": "regen-run",
@@ -9956,6 +10595,11 @@
     "kind": "relationship",
     "origin": "declared",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "catalog"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "accepted",
     "runId": "regen-run",
@@ -10011,6 +10655,11 @@
     "kind": "relationship",
     "origin": "declared",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "catalog"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "accepted",
     "runId": "regen-run",
@@ -10117,6 +10766,8 @@
      "checks": {
       "columns_exist": "passed",
       "dry_run": "passed",
+      "fan_out": "passed",
+      "filter_values": "passed",
       "join_path": "passed",
       "not_code": "passed",
       "not_duplicate": "passed",
@@ -10132,6 +10783,19 @@
       "ms": "<ms>",
       "outcome": "passed",
       "rows": 1
+     },
+     "fanOut": {
+      "dataset": "order_items",
+      "joinedRows": 1511,
+      "measuredRows": 1511,
+      "ms": "<ms>",
+      "outcome": "passed"
+     },
+     "filterValues": {
+      "checked": 1,
+      "ms": "<ms>",
+      "outcome": "passed",
+      "unknown": 0
      }
     },
     "inModel": true,
@@ -10139,6 +10803,7 @@
     "kind": "metric",
     "origin": "generated",
     "proposal": null,
+    "provenance": null,
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -10155,6 +10820,8 @@
      "checks": {
       "columns_exist": "passed",
       "dry_run": "passed",
+      "fan_out": "passed",
+      "filter_values": "passed",
       "join_path": "passed",
       "not_code": "passed",
       "not_duplicate": "passed",
@@ -10176,6 +10843,7 @@
     "kind": "metric",
     "origin": "generated",
     "proposal": null,
+    "provenance": null,
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -10192,6 +10860,8 @@
      "checks": {
       "columns_exist": "passed",
       "dry_run": "passed",
+      "fan_out": "passed",
+      "filter_values": "passed",
       "join_path": "passed",
       "not_code": "passed",
       "not_duplicate": "passed",
@@ -10207,6 +10877,19 @@
       "ms": "<ms>",
       "outcome": "passed",
       "rows": 1
+     },
+     "fanOut": {
+      "dataset": "order_items",
+      "joinedRows": 1511,
+      "measuredRows": 1511,
+      "ms": "<ms>",
+      "outcome": "passed"
+     },
+     "filterValues": {
+      "checked": 1,
+      "ms": "<ms>",
+      "outcome": "passed",
+      "unknown": 0
      }
     },
     "inModel": true,
@@ -10214,6 +10897,7 @@
     "kind": "metric",
     "origin": "generated",
     "proposal": null,
+    "provenance": null,
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -10230,6 +10914,8 @@
      "checks": {
       "columns_exist": "passed",
       "dry_run": "passed",
+      "fan_out": "passed",
+      "filter_values": "passed",
       "join_path": "passed",
       "not_code": "passed",
       "not_duplicate": "passed",
@@ -10246,6 +10932,19 @@
       "ms": "<ms>",
       "outcome": "passed",
       "rows": 1
+     },
+     "fanOut": {
+      "dataset": "order_items",
+      "joinedRows": 1511,
+      "measuredRows": 1511,
+      "ms": "<ms>",
+      "outcome": "passed"
+     },
+     "filterValues": {
+      "checked": 1,
+      "ms": "<ms>",
+      "outcome": "passed",
+      "unknown": 0
      }
     },
     "inModel": true,
@@ -10253,6 +10952,7 @@
     "kind": "metric",
     "origin": "generated",
     "proposal": null,
+    "provenance": null,
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -10269,6 +10969,8 @@
      "checks": {
       "columns_exist": "passed",
       "dry_run": "passed",
+      "fan_out": "passed",
+      "filter_values": "passed",
       "join_path": "passed",
       "not_code": "passed",
       "not_duplicate": "passed",
@@ -10290,6 +10992,7 @@
     "kind": "metric",
     "origin": "generated",
     "proposal": null,
+    "provenance": null,
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -10306,6 +11009,8 @@
      "checks": {
       "columns_exist": "passed",
       "dry_run": "not_run",
+      "fan_out": "not_run",
+      "filter_values": "not_run",
       "join_path": "passed",
       "not_code": "passed",
       "not_duplicate": "passed",
@@ -10367,6 +11072,8 @@
      "checks": {
       "columns_exist": "passed",
       "dry_run": "not_run",
+      "fan_out": "not_run",
+      "filter_values": "not_run",
       "join_path": "passed",
       "not_code": "passed",
       "not_duplicate": "passed",
@@ -10427,6 +11134,8 @@
      "checks": {
       "columns_exist": "passed",
       "dry_run": "not_run",
+      "fan_out": "not_run",
+      "filter_values": "not_run",
       "join_path": "passed",
       "not_code": "passed",
       "not_duplicate": "passed",
@@ -10487,6 +11196,8 @@
      "checks": {
       "columns_exist": "passed",
       "dry_run": "not_run",
+      "fan_out": "not_run",
+      "filter_values": "not_run",
       "join_path": "passed",
       "not_code": "passed",
       "not_duplicate": "failed",
@@ -10542,6 +11253,8 @@
      "checks": {
       "columns_exist": "passed",
       "dry_run": "not_run",
+      "fan_out": "not_run",
+      "filter_values": "not_run",
       "join_path": "passed",
       "not_code": "passed",
       "not_duplicate": "passed",
@@ -10599,6 +11312,8 @@
      "checks": {
       "columns_exist": "passed",
       "dry_run": "not_run",
+      "fan_out": "not_run",
+      "filter_values": "not_run",
       "join_path": "passed",
       "not_code": "passed",
       "not_duplicate": "passed",
@@ -10659,7 +11374,7 @@
     "You are finalizing an OSI semantic model: choose which relationships between datasets belong in it, and write model-level metadata. Do not propose metrics: a later step does that.\n\n## Model: knecta_fixture_generated\nDatabase: fixture\n\n## Datasets in the model\n[\n  {\n    \"name\": \"orders\",\n    \"source\": \"fixture.knecta_bench.orders\",\n    \"primaryKey\": [\n      \"order_id\"\n    ],\n    \"columns\": [\n      \"order_id\",\n      \"customer_id\",\n      \"store_id\",\n      \"employee_id\",\n      \"order_date\",\n      \"ship_date\",\n      \"status\",\n      \"shipping_cost\"\n    ]\n  },\n  {\n    \"name\": \"regions\",\n    \"source\": \"fixture.knecta_bench.regions\",\n    \"primaryKey\": [\n      \"region_id\"\n    ],\n    \"columns\": [\n      \"region_id\",\n      \"region_name\"\n    ]\n  },\n  {\n    \"name\": \"states\",\n    \"source\": \"fixture.knecta_bench.states\",\n    \"primaryKey\": [\n      \"state_code\"\n    ],\n    \"columns\": [\n      \"state_code\",\n      \"state_name\",\n      \"region_id\"\n    ]\n  },\n  {\n    \"name\": \"categories\",\n    \"source\": \"fixture.knecta_bench.categories\",\n    \"primaryKey\": [\n      \"category_id\"\n    ],\n    \"columns\": [\n      \"category_id\",\n      \"category_name\"\n    ]\n  },\n  {\n    \"name\": \"products\",\n    \"source\": \"fixture.knecta_bench.products\",\n    \"primaryKey\": [\n      \"product_id\"\n    ],\n    \"columns\": [\n      \"product_id\",\n      \"product_name\",\n      \"category_id\",\n      \"unit_price\",\n      \"unit_cost\",\n      \"is_active\"\n    ]\n  },\n  {\n    \"name\": \"promotions\",\n    \"source\": \"fixture.knecta_bench.promotions\",\n    \"primaryKey\": [\n      \"promotion_id\"\n    ],\n    \"columns\": [\n      \"promotion_id\",\n      \"promotion_name\",\n      \"promo_code\",\n      \"discount_pct\",\n      \"start_date\",\n      \"end_date\"\n    ]\n  },\n  {\n    \"name\": \"product_promotions\",\n    \"source\": \"fixture.knecta_bench.product_promotions\",\n    \"primaryKey\": [\n      \"product_id\",\n      \"promotion_id\"\n    ],\n    \"columns\": [\n      \"product_id\",\n      \"promotion_id\"\n    ]\n  },\n  {\n    \"name\": \"dim_date\",\n    \"source\": \"fixture.knecta_bench.dim_date\",\n    \"primaryKey\": [\n      \"date_key\"\n    ],\n    \"columns\": [\n      \"date_key\",\n      \"calendar_year\",\n      \"calendar_quarter\",\n      \"month_number\",\n      \"month_name\",\n      \"day_name\",\n      \"is_weekend\"\n    ]\n  },\n  {\n    \"name\": \"stores\",\n    \"source\": \"fixture.knecta_bench.stores\",\n    \"primaryKey\": [\n      \"store_id\"\n    ],\n    \"columns\": [\n      \"store_id\",\n      \"store_name\",\n      \"state_code\",\n      \"opened_date\",\n      \"manager_id\"\n    ]\n  },\n  {\n    \"name\": \"employees\",\n    \"source\": \"fixture.knecta_bench.employees\",\n    \"primaryKey\": [\n      \"employee_id\"\n    ],\n    \"columns\": [\n      \"employee_id\",\n      \"employee_name\",\n      \"store_id\",\n      \"job_title\",\n      \"hire_date\"\n    ]\n  },\n  {\n    \"name\": \"customers\",\n    \"source\": \"fixture.knecta_bench.customers\",\n    \"primaryKey\": [\n      \"customer_id\"\n    ],\n    \"columns\": [\n      \"customer_id\",\n      \"customer_name\",\n      \"email\",\n      \"state_code\",\n      \"city\",\n      \"postal_code\",\n      \"segment\",\n      \"signup_date\"\n    ]\n  },\n  {\n    \"name\": \"order_items\",\n    \"source\": \"fixture.knecta_bench.order_items\",\n    \"primaryKey\": [\n      \"order_item_id\"\n    ],\n    \"columns\": [\n      \"order_item_id\",\n      \"order_id\",\n      \"product_id\",\n      \"quantity\",\n      \"unit_price\",\n      \"discount_pct\",\n      \"line_total\"\n    ]\n  },\n  {\n    \"name\": \"inventory\",\n    \"source\": \"fixture.knecta_bench.inventory\",\n    \"primaryKey\": [\n      \"inventory_id\"\n    ],\n    \"columns\": [\n      \"inventory_id\",\n      \"product_id\",\n      \"store_id\",\n      \"snapshot_date\",\n      \"units_on_hand\"\n    ]\n  }\n]\n\n## Relationship candidates\n\nEach candidate was found in code (database foreign keys, column names and types). Every relationship you keep is checked against the data afterwards; one that fails the check is left out of the model.\n\n- c1: orders.customer_id → customers.customer_id — declared foreign key (always kept; no need to pick it)\n- c2: orders.store_id → stores.store_id — declared foreign key (always kept; no need to pick it)\n- c3: orders.employee_id → employees.employee_id — declared foreign key (always kept; no need to pick it)\n- c4: orders.order_date → dim_date.date_key — declared foreign key (always kept; no need to pick it)\n- c5: orders.ship_date → dim_date.date_key — declared foreign key (always kept; no need to pick it)\n- c6: order_items.order_id → orders.order_id — declared foreign key (always kept; no need to pick it)\n- c7: stores.manager_id → orders.order_id — key-like column name and a compatible type only (weak)\n\nJunction (bridge) datasets: orders, product_promotions, stores, inventory. A junction is modelled as its two many-to-one relationships to the datasets it links; never as a many-to-many relationship.\n\n\n## Your Task\n\n### 1. selected_candidate_ids (Array of strings)\nThe ids (for example \"c3\") of the candidates that are real relationships: the `from` column refers to the row of `to` that it identifies. Declared foreign keys are always kept; you do not need to list them.\nDo not guess. When you are unsure about a candidate, leave it out. An empty list is a valid answer.\n\n### 2. proposed_relationships (Array)\nOnly for a relationship that is clearly missing from the candidates. Use the exact dataset names and field names listed above:\n  - **from**: the dataset that holds the referring column(s) (the many side)\n  - **from_columns**: its column names\n  - **to**: the dataset being referred to (the one side)\n  - **to_columns**: the referenced column names, in the same order\nDo not invent names; a pair with a name that does not exist is dropped. Return an empty list when unsure.\n\n### 3. model_ai_context (Object)\n- **instructions**: Brief description of what this semantic model represents and how to use it\n- **synonyms**: At least 5 domain-related terms for this database/model\n\nOutput ONLY a valid JSON object:\n{\n  \"selected_candidate_ids\": [\"c1\", ...],\n  \"proposed_relationships\": [],\n  \"model_ai_context\": { \"instructions\": \"...\", \"synonyms\": [...] }\n}\n\nIMPORTANT: Output ONLY the raw JSON object. Do not include any text, explanation, or commentary before or after the JSON. Do not wrap in markdown code blocks. Your entire response must be parseable by JSON.parse()."
    ],
    "propose_metrics": [
-    "You propose business metrics for the semantic model \"knecta_fixture_generated\".\n\nA metric is a business measure that someone would ask for by name: revenue, average order value, return rate, active customers. Propose at most 15. Fewer is better than padding: **returning zero metrics is a valid and good answer** when the data holds no clear business measure.\n\n## Datasets\n### orders (Orders)\nOne row per customer order (header). Has two date relationships to dim_date: order_date and ship_date. Cancelled orders have no ship date.\n- orders.order_id \"Order Id\": integer, primary key, foreign key, unique\n- orders.customer_id \"Customer Id\": integer, foreign key\n- orders.store_id \"Store Id\": integer, foreign key\n- orders.employee_id \"Employee Id\": integer, foreign key\n- orders.order_date \"Order Date\": date, foreign key, time\n- orders.ship_date \"Ship Date\": date, foreign key, time\n- orders.status \"Status\": varchar\n- orders.shipping_cost \"Shipping Cost\": decimal(8,2)\n\n### regions (Regions)\nSales regions that group states.\n- regions.region_id \"Region Id\": integer, primary key\n- regions.region_name \"Region Name\": varchar\n\n### states (States)\nUS states with their region. state_code is the two-letter code used by customers and stores.\n- states.state_code \"State Code\": varchar, primary key\n- states.state_name \"State Name\": varchar\n- states.region_id \"Region Id\": integer, foreign key\n\n### categories (Categories)\nProduct categories.\n- categories.category_id \"Category Id\": integer, primary key\n- categories.category_name \"Category Name\": varchar\n\n### products (Products)\nProducts sold by the stores.\n- products.product_id \"Product Id\": integer, primary key\n- products.product_name \"Product Name\": varchar\n- products.category_id \"Category Id\": integer, foreign key\n- products.unit_price \"Unit Price\": decimal(10,2)\n- products.unit_cost \"Unit Cost\": decimal(10,2)\n- products.is_active \"Is Active\": boolean\n\n### promotions (Promotions)\nMarketing promotions with a discount and a date window.\n- promotions.promotion_id \"Promotion Id\": integer, primary key\n- promotions.promotion_name \"Promotion Name\": varchar\n- promotions.promo_code \"Promo Code\": varchar\n- promotions.discount_pct \"Discount Pct\": decimal(5,2)\n- promotions.start_date \"Start Date\": date, time\n- promotions.end_date \"End Date\": date, time\n\n### product_promotions (Product Promotions)\nBridge table: which products are part of which promotion (many to many).\n- product_promotions.product_id \"Product Id\": integer, primary key, foreign key\n- product_promotions.promotion_id \"Promotion Id\": integer, primary key, foreign key\n\n### dim_date (Dim Date)\nCalendar dimension, one row per day. Orders reference it twice: by order date and by ship date.\n- dim_date.date_key \"Date Key\": date, primary key, time\n- dim_date.calendar_year \"Calendar Year\": integer\n- dim_date.calendar_quarter \"Calendar Quarter\": integer\n- dim_date.month_number \"Month Number\": integer\n- dim_date.month_name \"Month Name\": varchar\n- dim_date.day_name \"Day Name\": varchar\n- dim_date.is_weekend \"Is Weekend\": boolean\n\n### stores (Stores)\nRetail stores. manager_id is the employee who manages the store.\n- stores.store_id \"Store Id\": integer, primary key\n- stores.store_name \"Store Name\": varchar\n- stores.state_code \"State Code\": varchar, foreign key\n- stores.opened_date \"Opened Date\": date, time\n- stores.manager_id \"Manager Id\": integer, foreign key\n\n### employees (Employees)\nStore employees. store_id is the store where the employee works.\n- employees.employee_id \"Employee Id\": integer, primary key\n- employees.employee_name \"Employee Name\": varchar\n- employees.store_id \"Store Id\": integer, foreign key\n- employees.job_title \"Job Title\": varchar\n- employees.hire_date \"Hire Date\": date, time\n\n### customers (Customers)\nCustomers who place orders.\n- customers.customer_id \"Customer Id\": integer, primary key\n- customers.customer_name \"Customer Name\": varchar\n- customers.email \"Email\": varchar\n- customers.state_code \"State Code\": varchar, foreign key\n- customers.city \"City\": varchar\n- customers.postal_code \"Postal Code\": varchar\n- customers.segment \"Segment\": varchar\n- customers.signup_date \"Signup Date\": date, time\n\n### order_items (Order Items)\nFact table: one row per product line in an order. line_total is quantity x unit_price after discount.\n- order_items.order_item_id \"Order Item Id\": integer, primary key\n- order_items.order_id \"Order Id\": integer, foreign key\n- order_items.product_id \"Product Id\": integer, foreign key\n- order_items.quantity \"Quantity\": integer\n- order_items.unit_price \"Unit Price\": decimal(10,2)\n- order_items.discount_pct \"Discount Pct\": decimal(5,2)\n- order_items.line_total \"Line Total\": decimal(12,2)\n\n### inventory (Inventory)\nFact table: stock on hand per product and store at two snapshot dates.\n- inventory.inventory_id \"Inventory Id\": integer, primary key\n- inventory.product_id \"Product Id\": integer, foreign key\n- inventory.store_id \"Store Id\": integer, foreign key\n- inventory.snapshot_date \"Snapshot Date\": date, foreign key, time\n- inventory.units_on_hand \"Units On Hand\": integer\n\n## Relationships (the only joins allowed)\n- orders.customer_id -> customers.customer_id\n- orders.store_id -> stores.store_id\n- orders.employee_id -> employees.employee_id\n- orders.order_date -> dim_date.date_key\n- orders.ship_date -> dim_date.date_key\n- order_items.order_id -> orders.order_id\n- states.region_id -> regions.region_id\n- products.category_id -> categories.category_id\n- product_promotions.product_id -> products.product_id\n- product_promotions.promotion_id -> promotions.promotion_id\n- stores.state_code -> states.state_code\n- employees.store_id -> stores.store_id\n- customers.state_code -> states.state_code\n- order_items.product_id -> products.product_id\n- inventory.product_id -> products.product_id\n- inventory.store_id -> stores.store_id\n- inventory.snapshot_date -> dim_date.date_key\n- stores.manager_id -> employees.employee_id\n\n## Rules\n1. One SQL aggregate expression per metric that the source database runs. Prefer plain standard SQL. Name every column fully qualified as `dataset.field`, with the dataset and field names exactly as listed above. No SELECT, FROM, WHERE, subquery, window function or GROUP BY.\n2. A metric may use several datasets only when the relationships above connect them.\n3. Never SUM or AVG a key, an identifier, a foreign key or a code (postcode, phone number, year, *_id, *_code). Counting distinct keys (number of customers) is fine.\n4. No plain single-column aggregate such as `SUM(orders.tax_amount)` or `AVG(products.price)`: that is the column's default aggregation, not a metric. A metric combines columns, filters, or divides.\n5. A ratio states its numerator and denominator in the description and guards the denominator with NULLIF(..., 0).\n6. `question` is the business question the metric answers, in plain words. A metric without a real question is not a metric.\n7. Never propose two metrics with the same formula.\n8. Never use `FILTER (WHERE ...)`. Put a condition inside the aggregate: `SUM(CASE WHEN <condition> THEN <value> END)`.\n\n## Examples\nGood:\n- total_revenue: `SUM(order_lines.quantity * order_lines.unit_price)`, question \"What was revenue last quarter?\"\n- average_order_value: `SUM(order_lines.quantity * order_lines.unit_price) / NULLIF(COUNT(DISTINCT orders.order_id), 0)`, question \"How much does a customer spend per order?\" (numerator: revenue; denominator: orders)\n- return_rate: `COUNT(DISTINCT CASE WHEN orders.status = 'returned' THEN orders.order_id END) * 1.0 / NULLIF(COUNT(DISTINCT orders.order_id), 0)`, question \"What share of orders is returned?\"\nBad:\n- `SUM(orders.store_id)`: sums a foreign key.\n- `AVG(customers.postal_code)`: averages a code.\n- `SUM(orders.tax_amount)`: a plain single-column sum.\n- `COUNT(DISTINCT orders.order_id)` twice under two names: a duplicate.\n\nAnswer with the metrics list only (it may be empty)."
+    "You propose business metrics for the semantic model \"knecta_fixture_generated\".\n\nA metric is a business measure that someone would ask for by name: revenue, average order value, return rate, active customers. Propose at most 15. Fewer is better than padding: **returning zero metrics is a valid and good answer** when the data holds no clear business measure.\n\n## Datasets\n### orders (Orders)\nOne row per customer order (header). Has two date relationships to dim_date: order_date and ship_date. Cancelled orders have no ship date.\n- orders.order_id \"Order Id\": integer, primary key, foreign key, unique\n- orders.customer_id \"Customer Id\": integer, foreign key\n- orders.store_id \"Store Id\": integer, foreign key\n- orders.employee_id \"Employee Id\": integer, foreign key\n- orders.order_date \"Order Date\": date, foreign key, time\n- orders.ship_date \"Ship Date\": date, foreign key, time\n- orders.status \"Status\": varchar; values include 'Completed', 'Shipped', 'Cancelled'\n- orders.shipping_cost \"Shipping Cost\": decimal(8,2)\n\n### regions (Regions)\nSales regions that group states.\n- regions.region_id \"Region Id\": integer, primary key\n- regions.region_name \"Region Name\": varchar\n\n### states (States)\nUS states with their region. state_code is the two-letter code used by customers and stores.\n- states.state_code \"State Code\": varchar, primary key\n- states.state_name \"State Name\": varchar\n- states.region_id \"Region Id\": integer, foreign key\n\n### categories (Categories)\nProduct categories.\n- categories.category_id \"Category Id\": integer, primary key\n- categories.category_name \"Category Name\": varchar\n\n### products (Products)\nProducts sold by the stores.\n- products.product_id \"Product Id\": integer, primary key\n- products.product_name \"Product Name\": varchar\n- products.category_id \"Category Id\": integer, foreign key\n- products.unit_price \"Unit Price\": decimal(10,2)\n- products.unit_cost \"Unit Cost\": decimal(10,2)\n- products.is_active \"Is Active\": boolean\n\n### promotions (Promotions)\nMarketing promotions with a discount and a date window.\n- promotions.promotion_id \"Promotion Id\": integer, primary key\n- promotions.promotion_name \"Promotion Name\": varchar\n- promotions.promo_code \"Promo Code\": varchar\n- promotions.discount_pct \"Discount Pct\": decimal(5,2)\n- promotions.start_date \"Start Date\": date, time\n- promotions.end_date \"End Date\": date, time\n\n### product_promotions (Product Promotions)\nBridge table: which products are part of which promotion (many to many).\n- product_promotions.product_id \"Product Id\": integer, primary key, foreign key\n- product_promotions.promotion_id \"Promotion Id\": integer, primary key, foreign key\n\n### dim_date (Dim Date)\nCalendar dimension, one row per day. Orders reference it twice: by order date and by ship date.\n- dim_date.date_key \"Date Key\": date, primary key, time\n- dim_date.calendar_year \"Calendar Year\": integer\n- dim_date.calendar_quarter \"Calendar Quarter\": integer\n- dim_date.month_number \"Month Number\": integer\n- dim_date.month_name \"Month Name\": varchar\n- dim_date.day_name \"Day Name\": varchar\n- dim_date.is_weekend \"Is Weekend\": boolean\n\n### stores (Stores)\nRetail stores. manager_id is the employee who manages the store.\n- stores.store_id \"Store Id\": integer, primary key\n- stores.store_name \"Store Name\": varchar\n- stores.state_code \"State Code\": varchar, foreign key\n- stores.opened_date \"Opened Date\": date, time\n- stores.manager_id \"Manager Id\": integer, foreign key\n\n### employees (Employees)\nStore employees. store_id is the store where the employee works.\n- employees.employee_id \"Employee Id\": integer, primary key\n- employees.employee_name \"Employee Name\": varchar\n- employees.store_id \"Store Id\": integer, foreign key\n- employees.job_title \"Job Title\": varchar\n- employees.hire_date \"Hire Date\": date, time\n\n### customers (Customers)\nCustomers who place orders.\n- customers.customer_id \"Customer Id\": integer, primary key\n- customers.customer_name \"Customer Name\": varchar\n- customers.email \"Email\": varchar\n- customers.state_code \"State Code\": varchar, foreign key\n- customers.city \"City\": varchar\n- customers.postal_code \"Postal Code\": varchar\n- customers.segment \"Segment\": varchar\n- customers.signup_date \"Signup Date\": date, time\n\n### order_items (Order Items)\nFact table: one row per product line in an order. line_total is quantity x unit_price after discount.\n- order_items.order_item_id \"Order Item Id\": integer, primary key\n- order_items.order_id \"Order Id\": integer, foreign key\n- order_items.product_id \"Product Id\": integer, foreign key\n- order_items.quantity \"Quantity\": integer\n- order_items.unit_price \"Unit Price\": decimal(10,2)\n- order_items.discount_pct \"Discount Pct\": decimal(5,2)\n- order_items.line_total \"Line Total\": decimal(12,2)\n\n### inventory (Inventory)\nFact table: stock on hand per product and store at two snapshot dates.\n- inventory.inventory_id \"Inventory Id\": integer, primary key\n- inventory.product_id \"Product Id\": integer, foreign key\n- inventory.store_id \"Store Id\": integer, foreign key\n- inventory.snapshot_date \"Snapshot Date\": date, foreign key, time\n- inventory.units_on_hand \"Units On Hand\": integer\n\n## Relationships (the only joins allowed)\n- orders.customer_id -> customers.customer_id\n- orders.store_id -> stores.store_id\n- orders.employee_id -> employees.employee_id\n- orders.order_date -> dim_date.date_key\n- orders.ship_date -> dim_date.date_key\n- order_items.order_id -> orders.order_id\n- states.region_id -> regions.region_id\n- products.category_id -> categories.category_id\n- product_promotions.product_id -> products.product_id\n- product_promotions.promotion_id -> promotions.promotion_id\n- stores.state_code -> states.state_code\n- employees.store_id -> stores.store_id\n- customers.state_code -> states.state_code\n- order_items.product_id -> products.product_id\n- inventory.product_id -> products.product_id\n- inventory.store_id -> stores.store_id\n- inventory.snapshot_date -> dim_date.date_key\n- stores.manager_id -> employees.employee_id\n\n## Rules\n1. One SQL aggregate expression per metric that the source database runs. Prefer plain standard SQL. Name every column fully qualified as `dataset.field`, with the dataset and field names exactly as listed above. No SELECT, FROM, WHERE, subquery, window function or GROUP BY.\n2. A metric may use several datasets only when the relationships above connect them.\n3. Never SUM or AVG a key, an identifier, a foreign key or a code (postcode, phone number, year, *_id, *_code). Counting distinct keys (number of customers) is fine.\n4. No plain single-column aggregate such as `SUM(orders.tax_amount)` or `AVG(products.price)`: that is the column's default aggregation, not a metric. A metric combines columns, filters, or divides.\n5. A ratio states its numerator and denominator in the description and guards the denominator with NULLIF(..., 0).\n6. `question` is the business question the metric answers, in plain words. A metric without a real question is not a metric.\n7. Never propose two metrics with the same formula.\n8. Never use `FILTER (WHERE ...)`. Put a condition inside the aggregate: `SUM(CASE WHEN <condition> THEN <value> END)`.\n9. When a condition compares a column with a text, take the text from the values listed for that column, spelled exactly the same. The list may not be complete, but never guess a value: use one that is not listed only when the business context names it.\n\n## Examples\nGood:\n- total_revenue: `SUM(order_lines.quantity * order_lines.unit_price)`, question \"What was revenue last quarter?\"\n- average_order_value: `SUM(order_lines.quantity * order_lines.unit_price) / NULLIF(COUNT(DISTINCT orders.order_id), 0)`, question \"How much does a customer spend per order?\" (numerator: revenue; denominator: orders)\n- return_rate: `COUNT(DISTINCT CASE WHEN orders.status = 'returned' THEN orders.order_id END) * 1.0 / NULLIF(COUNT(DISTINCT orders.order_id), 0)`, question \"What share of orders is returned?\"\nBad:\n- `SUM(orders.store_id)`: sums a foreign key.\n- `AVG(customers.postal_code)`: averages a code.\n- `SUM(orders.tax_amount)`: a plain single-column sum.\n- `COUNT(DISTINCT orders.order_id)` twice under two names: a duplicate.\n\nAnswer with the metrics list only (it may be empty)."
    ],
    "verify_model": [
     "You review a semantic model before it is saved. Structural checks have already passed.\n\nModel: knecta_fixture_generated\n\n## Model (compact view)\nEvery dataset, field, relationship and metric has a \"key\". Use exactly these keys.\n\n```json\n{\"datasets\":[{\"key\":\"regions\",\"label\":\"Regions\",\"description\":\"Sales regions that group states.\",\"primary_key\":[\"region_id\"],\"fields\":[{\"key\":\"regions.region_id\",\"label\":\"Region Id\",\"description\":\"Region identifier.\",\"data_type\":\"integer\"},{\"key\":\"regions.region_name\",\"label\":\"Region Name\",\"description\":\"Region name: West, East, Central or South.\",\"data_type\":\"varchar\",\"synonyms\":[\"area\"]}]},{\"key\":\"states\",\"label\":\"States\",\"description\":\"US states with their region. state_code is the two-letter code used by customers and stores.\",\"primary_key\":[\"state_code\"],\"fields\":[{\"key\":\"states.state_code\",\"label\":\"State Code\",\"description\":\"Two-letter state code, for example CA.\",\"data_type\":\"varchar\",\"synonyms\":[\"state abbreviation\"]},{\"key\":\"states.state_name\",\"label\":\"State Name\",\"description\":\"Full state name, for example California.\",\"data_type\":\"varchar\",\"synonyms\":[\"state\"]},{\"key\":\"states.region_id\",\"label\":\"Region Id\",\"description\":\"Region the state belongs to.\",\"data_type\":\"integer\"}]},{\"key\":\"categories\",\"label\":\"Categories\",\"description\":\"Product categories.\",\"primary_key\":[\"category_id\"],\"fields\":[{\"key\":\"categories.category_id\",\"label\":\"Category Id\",\"description\":\"Category identifier.\",\"data_type\":\"integer\"},{\"key\":\"categories.category_name\",\"label\":\"Category Name\",\"description\":\"Category name, for example Home & Kitchen.\",\"data_type\":\"varchar\",\"synonyms\":[\"department\",\"product group\"]}]},{\"key\":\"products\",\"label\":\"Products\",\"description\":\"Products sold by the stores.\",\"synonyms\":[\"items\",\"merchandise\"],\"primary_key\":[\"product_id\"],\"fields\":[{\"key\":\"products.product_id\",\"label\":\"Product Id\",\"description\":\"Product identifier.\",\"data_type\":\"integer\"},{\"key\":\"products.product_name\",\"label\":\"Product Name\",\"description\":\"Product name.\",\"data_type\":\"varchar\",\"synonyms\":[\"item\",\"sku name\"]},{\"key\":\"products.category_id\",\"label\":\"Category Id\",\"description\":\"Category of the product.\",\"data_type\":\"integer\"},{\"key\":\"products.unit_price\",\"label\":\"Unit Price\",\"description\":\"Current list price of one unit.\",\"data_type\":\"decimal(10,2)\",\"synonyms\":[\"list price\",\"price\"]},{\"key\":\"products.unit_cost\",\"label\":\"Unit Cost\",\"description\":\"Cost to the company of one unit.\",\"data_type\":\"decimal(10,2)\",\"synonyms\":[\"cost\"]},{\"key\":\"products.is_active\",\"label\":\"Is Active\",\"description\":\"True while the product is sold; false when discontinued.\",\"data_type\":\"boolean\",\"synonyms\":[\"discontinued\",\"active\"]}]},{\"key\":\"promotions\",\"label\":\"Promotions\",\"description\":\"Marketing promotions with a discount and a date window.\",\"synonyms\":[\"campaigns\"],\"primary_key\":[\"promotion_id\"],\"fields\":[{\"key\":\"promotions.promotion_id\",\"label\":\"Promotion Id\",\"description\":\"Promotion identifier.\",\"data_type\":\"integer\"},{\"key\":\"promotions.promotion_name\",\"label\":\"Promotion Name\",\"description\":\"Promotion name, for example Summer Sale.\",\"data_type\":\"varchar\",\"synonyms\":[\"campaign\",\"sale\"]},{\"key\":\"promotions.promo_code\",\"label\":\"Promo Code\",\"description\":\"Code customers enter at checkout to get the promotion.\",\"data_type\":\"varchar\",\"synonyms\":[\"promotion code\",\"coupon code\"]},{\"key\":\"promotions.discount_pct\",\"label\":\"Discount Pct\",\"description\":\"Advertised discount in percent.\",\"data_type\":\"decimal(5,2)\"},{\"key\":\"promotions.start_date\",\"label\":\"Start Date\",\"description\":\"First day of the promotion.\",\"data_type\":\"date\",\"is_time\":true},{\"key\":\"promotions.end_date\",\"label\":\"End Date\",\"description\":\"Last day of the promotion.\",\"data_type\":\"date\",\"is_time\":true}]},{\"key\":\"product_promotions\",\"label\":\"Product Promotions\",\"description\":\"Bridge table: which products are part of which promotion (many to many).\",\"primary_key\":[\"product_id\",\"promotion_id\"],\"fields\":[{\"key\":\"product_promotions.product_id\",\"label\":\"Product Id\",\"description\":\"Product in the promotion.\",\"data_type\":\"integer\"},{\"key\":\"product_promotions.promotion_id\",\"label\":\"Promotion Id\",\"description\":\"Promotion the product is part of.\",\"data_type\":\"integer\"}]},{\"key\":\"dim_date\",\"label\":\"Dim Date\",\"description\":\"Calendar dimension, one row per day. Orders reference it twice: by order date and by ship date.\",\"synonyms\":[\"calendar\",\"dates\"],\"primary_key\":[\"date_key\"],\"fields\":[{\"key\":\"dim_date.date_key\",\"label\":\"Date Key\",\"description\":\"The calendar day.\",\"data_type\":\"date\",\"is_time\":true,\"synonyms\":[\"date\"]},{\"key\":\"dim_date.calendar_year\",\"label\":\"Calendar Year\",\"description\":\"Four-digit year.\",\"data_type\":\"integer\",\"synonyms\":[\"year\"]},{\"key\":\"dim_date.calendar_quarter\",\"label\":\"Calendar Quarter\",\"description\":\"Quarter of the year, 1 to 4.\",\"data_type\":\"integer\",\"synonyms\":[\"quarter\"]},{\"key\":\"dim_date.month_number\",\"label\":\"Month Number\",\"description\":\"Month of the year, 1 to 12.\",\"data_type\":\"integer\",\"synonyms\":[\"month\"]},{\"key\":\"dim_date.month_name\",\"label\":\"Month Name\",\"description\":\"Month name, for example March.\",\"data_type\":\"varchar\"},{\"key\":\"dim_date.day_name\",\"label\":\"Day Name\",\"description\":\"Day of week name, for example Monday.\",\"data_type\":\"varchar\",\"synonyms\":[\"weekday\"]},{\"key\":\"dim_date.is_weekend\",\"label\":\"Is Weekend\",\"description\":\"True for Saturday and Sunday.\",\"data_type\":\"boolean\",\"synonyms\":[\"weekend\"]}]},{\"key\":\"stores\",\"label\":\"Stores\",\"description\":\"Retail stores. manager_id is the employee who manages the store.\",\"synonyms\":[\"shops\",\"locations\"],\"primary_key\":[\"store_id\"],\"fields\":[{\"key\":\"stores.store_id\",\"label\":\"Store Id\",\"description\":\"Store identifier.\",\"data_type\":\"integer\"},{\"key\":\"stores.store_name\",\"label\":\"Store Name\",\"description\":\"Store name.\",\"data_type\":\"varchar\",\"synonyms\":[\"shop\",\"location\"]},{\"key\":\"stores.state_code\",\"label\":\"State Code\",\"description\":\"State where the store is located.\",\"data_type\":\"varchar\"},{\"key\":\"stores.opened_date\",\"label\":\"Opened Date\",\"description\":\"Date the store opened.\",\"data_type\":\"date\",\"is_time\":true},{\"key\":\"stores.manager_id\",\"label\":\"Manager Id\",\"description\":\"Employee who manages this store (employees.employee_id).\",\"data_type\":\"integer\",\"synonyms\":[\"store manager\"]}]},{\"key\":\"employees\",\"label\":\"Employees\",\"description\":\"Store employees. store_id is the store where the employee works.\",\"synonyms\":[\"staff\"],\"primary_key\":[\"employee_id\"],\"fields\":[{\"key\":\"employees.employee_id\",\"label\":\"Employee Id\",\"description\":\"Employee identifier.\",\"data_type\":\"integer\"},{\"key\":\"employees.employee_name\",\"label\":\"Employee Name\",\"description\":\"Full name of the employee.\",\"data_type\":\"varchar\",\"synonyms\":[\"staff member\",\"associate\"]},{\"key\":\"employees.store_id\",\"label\":\"Store Id\",\"description\":\"Store where the employee works.\",\"data_type\":\"integer\",\"synonyms\":[\"works at\"]},{\"key\":\"employees.job_title\",\"label\":\"Job Title\",\"description\":\"Job title: Store Manager, Sales Associate or Cashier.\",\"data_type\":\"varchar\",\"synonyms\":[\"role\",\"position\"]},{\"key\":\"employees.hire_date\",\"label\":\"Hire Date\",\"description\":\"Date the employee was hired.\",\"data_type\":\"date\",\"is_time\":true}]},{\"key\":\"customers\",\"label\":\"Customers\",\"description\":\"Customers who place orders.\",\"synonyms\":[\"clients\",\"buyers\"],\"primary_key\":[\"customer_id\"],\"fields\":[{\"key\":\"customers.customer_id\",\"label\":\"Customer Id\",\"description\":\"Customer identifier.\",\"data_type\":\"integer\"},{\"key\":\"customers.customer_name\",\"label\":\"Customer Name\",\"description\":\"Full name of the customer.\",\"data_type\":\"varchar\",\"synonyms\":[\"client\",\"buyer\"]},{\"key\":\"customers.email\",\"label\":\"Email\",\"description\":\"Email address.\",\"data_type\":\"varchar\"},{\"key\":\"customers.state_code\",\"label\":\"State Code\",\"description\":\"Two-letter code of the customer's state (for example CA, NY). Join states for the full name.\",\"data_type\":\"varchar\",\"synonyms\":[\"state\"]},{\"key\":\"customers.city\",\"label\":\"City\",\"description\":\"City of the customer.\",\"data_type\":\"varchar\"},{\"key\":\"customers.postal_code\",\"label\":\"Postal Code\",\"description\":\"Postal (ZIP) code of the customer.\",\"data_type\":\"varchar\",\"synonyms\":[\"zip code\",\"zip\"]},{\"key\":\"customers.segment\",\"label\":\"Segment\",\"description\":\"Customer segment: Consumer, Corporate or Home Office.\",\"data_type\":\"varchar\",\"synonyms\":[\"customer type\"]},{\"key\":\"customers.signup_date\",\"label\":\"Signup Date\",\"description\":\"Date the customer registered.\",\"data_type\":\"date\",\"is_time\":true,\"synonyms\":[\"joined\"]}]},{\"key\":\"orders\",\"label\":\"Orders\",\"description\":\"One row per customer order (header). Has two date relationships to dim_date: order_date and ship_date. Cancelled orders have no ship date.\",\"synonyms\":[\"sales orders\",\"purchases\"],\"primary_key\":[\"order_id\"],\"fields\":[{\"key\":\"orders.order_id\",\"label\":\"Order Id\",\"description\":\"Order identifier.\",\"data_type\":\"integer\"},{\"key\":\"orders.customer_id\",\"label\":\"Customer Id\",\"description\":\"Customer who placed the order.\",\"data_type\":\"integer\"},{\"key\":\"orders.store_id\",\"label\":\"Store Id\",\"description\":\"Store that sold the order.\",\"data_type\":\"integer\"},{\"key\":\"orders.employee_id\",\"label\":\"Employee Id\",\"description\":\"Employee who handled the order.\",\"data_type\":\"integer\",\"synonyms\":[\"sold by\"]},{\"key\":\"orders.order_date\",\"label\":\"Order Date\",\"description\":\"Date the order was placed.\",\"data_type\":\"date\",\"is_time\":true,\"synonyms\":[\"purchase date\",\"ordered on\"]},{\"key\":\"orders.ship_date\",\"label\":\"Ship Date\",\"description\":\"Date the order was shipped; null for cancelled orders.\",\"data_type\":\"date\",\"is_time\":true,\"synonyms\":[\"shipped on\",\"delivery date\"]},{\"key\":\"orders.status\",\"label\":\"Status\",\"description\":\"Order status: Completed, Shipped or Cancelled.\",\"data_type\":\"varchar\",\"synonyms\":[\"state of order\"]}]},{\"key\":\"order_items\",\"label\":\"Order Items\",\"description\":\"Fact table: one row per product line in an order. line_total is quantity x unit_price after discount.\",\"synonyms\":[\"order lines\",\"sales\",\"line items\"],\"primary_key\":[\"order_item_id\"],\"fields\":[{\"key\":\"order_items.order_item_id\",\"label\":\"Order Item Id\",\"description\":\"Order line identifier.\",\"data_type\":\"integer\"},{\"key\":\"order_items.order_id\",\"label\":\"Order Id\",\"description\":\"Order the line belongs to.\",\"data_type\":\"integer\"},{\"key\":\"order_items.product_id\",\"label\":\"Product Id\",\"description\":\"Product sold on the line.\",\"data_type\":\"integer\"},{\"key\":\"order_items.quantity\",\"label\":\"Quantity\",\"description\":\"Units sold on the line.\",\"data_type\":\"integer\",\"synonyms\":[\"units\",\"qty\"]},{\"key\":\"order_items.unit_price\",\"label\":\"Unit Price\",\"description\":\"Price per unit at the time of sale.\",\"data_type\":\"decimal(10,2)\"},{\"key\":\"order_items.discount_pct\",\"label\":\"Discount Pct\",\"description\":\"Discount applied to the line, in percent.\",\"data_type\":\"decimal(5,2)\"},{\"key\":\"order_items.line_total\",\"label\":\"Line Total\",\"description\":\"Line amount after discount.\",\"data_type\":\"decimal(12,2)\",\"synonyms\":[\"sales amount\",\"line amount\"]}]},{\"key\":\"inventory\",\"label\":\"Inventory\",\"description\":\"Fact table: stock on hand per product and store at two snapshot dates.\",\"synonyms\":[\"stock\",\"stock levels\"],\"primary_key\":[\"inventory_id\"],\"fields\":[{\"key\":\"inventory.inventory_id\",\"label\":\"Inventory Id\",\"description\":\"Inventory row identifier.\",\"data_type\":\"integer\"},{\"key\":\"inventory.product_id\",\"label\":\"Product Id\",\"description\":\"Product in stock.\",\"data_type\":\"integer\"},{\"key\":\"inventory.store_id\",\"label\":\"Store Id\",\"description\":\"Store holding the stock.\",\"data_type\":\"integer\"},{\"key\":\"inventory.snapshot_date\",\"label\":\"Snapshot Date\",\"description\":\"Date of the stock count (2024-06-30 or 2024-12-31).\",\"data_type\":\"date\",\"is_time\":true,\"synonyms\":[\"as of\"]},{\"key\":\"inventory.units_on_hand\",\"label\":\"Units On Hand\",\"description\":\"Units in stock at the snapshot date.\",\"data_type\":\"integer\",\"synonyms\":[\"stock\",\"on hand\"]}]}],\"relationships\":[{\"key\":\"states_to_regions\",\"from\":\"states\",\"to\":\"regions\",\"from_columns\":[\"region_id\"],\"to_columns\":[\"region_id\"]},{\"key\":\"products_to_categories\",\"from\":\"products\",\"to\":\"categories\",\"from_columns\":[\"category_id\"],\"to_columns\":[\"category_id\"]},{\"key\":\"product_promotions_to_products\",\"from\":\"product_promotions\",\"to\":\"products\",\"from_columns\":[\"product_id\"],\"to_columns\":[\"product_id\"]},{\"key\":\"product_promotions_to_promotions\",\"from\":\"product_promotions\",\"to\":\"promotions\",\"from_columns\":[\"promotion_id\"],\"to_columns\":[\"promotion_id\"]},{\"key\":\"stores_to_states\",\"from\":\"stores\",\"to\":\"states\",\"from_columns\":[\"state_code\"],\"to_columns\":[\"state_code\"]},{\"key\":\"employees_to_stores\",\"from\":\"employees\",\"to\":\"stores\",\"from_columns\":[\"store_id\"],\"to_columns\":[\"store_id\"]},{\"key\":\"customers_to_states\",\"from\":\"customers\",\"to\":\"states\",\"from_columns\":[\"state_code\"],\"to_columns\":[\"state_code\"]},{\"key\":\"orders_to_customers\",\"from\":\"orders\",\"to\":\"customers\",\"from_columns\":[\"customer_id\"],\"to_columns\":[\"customer_id\"]},{\"key\":\"orders_to_stores\",\"from\":\"orders\",\"to\":\"stores\",\"from_columns\":[\"store_id\"],\"to_columns\":[\"store_id\"]},{\"key\":\"orders_to_employees\",\"from\":\"orders\",\"to\":\"employees\",\"from_columns\":[\"employee_id\"],\"to_columns\":[\"employee_id\"]},{\"key\":\"orders_to_dim_date\",\"from\":\"orders\",\"to\":\"dim_date\",\"from_columns\":[\"order_date\"],\"to_columns\":[\"date_key\"]},{\"key\":\"orders_ship_date_to_dim_date\",\"from\":\"orders\",\"to\":\"dim_date\",\"from_columns\":[\"ship_date\"],\"to_columns\":[\"date_key\"]},{\"key\":\"order_items_to_orders\",\"from\":\"order_items\",\"to\":\"orders\",\"from_columns\":[\"order_id\"],\"to_columns\":[\"order_id\"]},{\"key\":\"order_items_to_products\",\"from\":\"order_items\",\"to\":\"products\",\"from_columns\":[\"product_id\"],\"to_columns\":[\"product_id\"]},{\"key\":\"inventory_to_products\",\"from\":\"inventory\",\"to\":\"products\",\"from_columns\":[\"product_id\"],\"to_columns\":[\"product_id\"]},{\"key\":\"inventory_to_stores\",\"from\":\"inventory\",\"to\":\"stores\",\"from_columns\":[\"store_id\"],\"to_columns\":[\"store_id\"]},{\"key\":\"inventory_to_dim_date\",\"from\":\"inventory\",\"to\":\"dim_date\",\"from_columns\":[\"snapshot_date\"],\"to_columns\":[\"date_key\"]},{\"key\":\"stores_to_employees\",\"from\":\"stores\",\"to\":\"employees\",\"from_columns\":[\"manager_id\"],\"to_columns\":[\"employee_id\"]}],\"metrics\":[{\"key\":\"net_revenue\",\"description\":\"Sum of order line totals for orders that are not cancelled.\",\"expression\":\"SUM(CASE WHEN orders.status <> 'Cancelled' THEN order_items.line_total ELSE 0 END)\",\"synonyms\":[\"net sales\"]},{\"key\":\"order_count\",\"description\":\"Number of orders, all statuses.\",\"expression\":\"COUNT(DISTINCT orders.order_id)\",\"synonyms\":[\"number of orders\"]},{\"key\":\"average_order_value\",\"description\":\"Net revenue (numerator) divided by the number of orders that are not cancelled (denominator).\",\"expression\":\"SUM(CASE WHEN orders.status <> 'Cancelled' THEN order_items.line_total ELSE 0 END) / NULLIF(COUNT(DISTINCT CASE WHEN orders.status <> 'Cancelled' THEN orders.order_id END), 0)\",\"synonyms\":[\"AOV\",\"average basket\"]},{\"key\":\"gross_margin\",\"description\":\"Net revenue minus product cost (quantity times unit cost) for orders that are not cancelled.\",\"expression\":\"SUM(CASE WHEN orders.status <> 'Cancelled' THEN order_items.line_total - order_items.quantity * products.unit_cost ELSE 0 END)\",\"synonyms\":[\"profit\",\"margin\"]},{\"key\":\"customer_count\",\"description\":\"Number of distinct customers who placed an order.\",\"expression\":\"COUNT(DISTINCT orders.customer_id)\",\"synonyms\":[\"buyers\",\"active customers\"]}]}\n```\n\n## Issues already found by code\n- products.product_name (description_repeats_name): The field description only repeats its name\n- stores.store_name (description_repeats_name): The field description only repeats its name\n\n## What to look for\n- wrong_description: a description that is wrong for the element, empty, or only repeats the name.\n- ambiguous_name: a label or synonyms that would confuse a reader with another element.\n- wrong_time_dimension: a field flagged as time that is not a date or time, or a date field not flagged.\n- missing_instruction: a dataset or metric that needs a usage instruction (a filter that must always apply, units, a grain) and has none.\n- other: anything else a business user would be misled by.\n\n## Rules\n- Report only real problems. An empty list is a valid answer.\n- Tie every finding to one exact key from the view. You cannot add or remove elements.\n- suggestedFix says how to fix it by changing only the description, label, synonyms, instructions or is_time. Never suggest changing a name, a key, a relationship, an expression or a data type; use null when no such fix applies.\n- You may add a suggestedFix for an issue already found by code by reporting a finding on the same key.\n- Answer with JSON: {\"findings\":[{\"elementKey\":\"...\",\"kind\":\"...\",\"message\":\"...\",\"suggestedFix\":\"...\" or null}]}"
@@ -10690,6 +11405,12 @@
    },
    "metrics": {
     "answer": "proposed",
+    "checks": {
+     "failed": 6,
+     "inconclusive": 0,
+     "notChecked": 0,
+     "passed": 5
+    },
     "defaultAggregations": [
      "order_items.line_total",
      "order_items.quantity",
@@ -10765,6 +11486,7 @@
     ],
     "kept": 5,
     "proposed": 11,
+    "ran": 5,
     "rejected": 6,
     "rejectedByReason": {
      "duplicate": 1,
@@ -10778,10 +11500,28 @@
      "completionTokens": 0,
      "llmCalls": 0,
      "ms": "<ms>",
+     "name": "read_context",
+     "promptTokens": 0,
+     "status": "skipped",
+     "warehouseQueries": 0
+    },
+    {
+     "completionTokens": 0,
+     "llmCalls": 0,
+     "ms": "<ms>",
      "name": "profile_tables",
      "promptTokens": 0,
      "status": "done",
      "warehouseQueries": 7
+    },
+    {
+     "completionTokens": 0,
+     "llmCalls": 0,
+     "ms": "<ms>",
+     "name": "collect_evidence",
+     "promptTokens": 0,
+     "status": "skipped",
+     "warehouseQueries": 0
     },
     {
      "completionTokens": 0,
@@ -10844,7 +11584,7 @@
      "name": "check_metrics",
      "promptTokens": 0,
      "status": "done",
-     "warehouseQueries": 10
+     "warehouseQueries": 22
     },
     {
      "completionTokens": 0,
@@ -10876,6 +11616,7 @@
       "hasComment": false,
       "inconclusiveColumns": 0,
       "rowCountEstimate": 600,
+      "sampleKind": "first_rows",
       "sampledRows": 600,
       "status": "profiled",
       "table": "knecta_bench.orders",
@@ -15008,6 +15749,11 @@
     "kind": "dataset",
     "origin": "generated",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -15026,6 +15772,11 @@
     "kind": "field",
     "origin": "generated",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -15056,6 +15807,11 @@
     "kind": "field",
     "origin": "generated",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": "review_description_repeats_name",
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -15074,6 +15830,11 @@
     "kind": "field",
     "origin": "generated",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -15092,6 +15853,11 @@
     "kind": "field",
     "origin": "generated",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -15110,6 +15876,11 @@
     "kind": "field",
     "origin": "generated",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -15163,6 +15934,11 @@
     "kind": "relationship",
     "origin": "declared",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "catalog"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "accepted",
     "runId": "regen-run",
@@ -15218,6 +15994,11 @@
     "kind": "relationship",
     "origin": "declared",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "catalog"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "accepted",
     "runId": "regen-run",
@@ -15273,6 +16054,11 @@
     "kind": "relationship",
     "origin": "declared",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "catalog"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "accepted",
     "runId": "regen-run",
@@ -15328,6 +16114,11 @@
     "kind": "relationship",
     "origin": "declared",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "catalog"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "accepted",
     "runId": "regen-run",
@@ -15373,6 +16164,12 @@
    "metrics": {
     "answer": "skipped",
     "answerReason": "not_in_scope",
+    "checks": {
+     "failed": 0,
+     "inconclusive": 0,
+     "notChecked": 0,
+     "passed": 0
+    },
     "defaultAggregations": [],
     "dropped": 0,
     "dryRunEnabled": true,
@@ -15380,6 +16177,7 @@
     "items": [],
     "kept": 0,
     "proposed": 0,
+    "ran": 0,
     "rejected": 0,
     "rejectedByReason": {},
     "truncated": 0
@@ -15390,10 +16188,28 @@
      "completionTokens": 0,
      "llmCalls": 0,
      "ms": "<ms>",
+     "name": "read_context",
+     "promptTokens": 0,
+     "status": "skipped",
+     "warehouseQueries": 0
+    },
+    {
+     "completionTokens": 0,
+     "llmCalls": 0,
+     "ms": "<ms>",
      "name": "profile_tables",
      "promptTokens": 0,
      "status": "done",
      "warehouseQueries": 7
+    },
+    {
+     "completionTokens": 0,
+     "llmCalls": 0,
+     "ms": "<ms>",
+     "name": "collect_evidence",
+     "promptTokens": 0,
+     "status": "skipped",
+     "warehouseQueries": 0
     },
     {
      "completionTokens": 0,
@@ -15488,6 +16304,7 @@
       "hasComment": false,
       "inconclusiveColumns": 0,
       "rowCountEstimate": 8,
+      "sampleKind": "first_rows",
       "sampledRows": 8,
       "status": "profiled",
       "table": "knecta_bench.stores",
@@ -15853,6 +16670,11 @@
     "key": "orders",
     "kind": "dataset",
     "origin": "generated",
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "run-1",
@@ -15873,6 +16695,11 @@
     "key": "orders.id",
     "kind": "field",
     "origin": "generated",
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "run-1",
@@ -15893,6 +16720,11 @@
     "key": "orders.customer_id",
     "kind": "field",
     "origin": "generated",
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "run-1",
@@ -15913,6 +16745,11 @@
     "key": "orders.status",
     "kind": "field",
     "origin": "generated",
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "run-1",
@@ -15933,6 +16770,11 @@
     "key": "orders.amount",
     "kind": "field",
     "origin": "generated",
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "run-1",
@@ -15950,6 +16792,11 @@
     "key": "customers",
     "kind": "dataset",
     "origin": "generated",
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "run-1",
@@ -15970,6 +16817,11 @@
     "key": "customers.id",
     "kind": "field",
     "origin": "generated",
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "run-1",
@@ -15990,6 +16842,11 @@
     "key": "customers.name",
     "kind": "field",
     "origin": "generated",
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "run-1",
@@ -16038,6 +16895,11 @@
     "key": "orders_to_customers",
     "kind": "relationship",
     "origin": "declared",
+    "provenance": [
+     {
+      "kind": "catalog"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "accepted",
     "runId": "run-1",
@@ -16049,6 +16911,8 @@
      "checks": {
       "columns_exist": "passed",
       "dry_run": "passed",
+      "fan_out": "passed",
+      "filter_values": "passed",
       "join_path": "passed",
       "not_code": "passed",
       "not_duplicate": "passed",
@@ -16085,7 +16949,7 @@
     "You are finalizing an OSI semantic model: choose which relationships between datasets belong in it, and write model-level metadata. Do not propose metrics: a later step does that.\n\n## Model: Shop\nDatabase: shop\n\n## Datasets in the model\n[\n  {\n    \"name\": \"orders\",\n    \"source\": \"shop.public.orders\",\n    \"primaryKey\": [\n      \"id\"\n    ],\n    \"columns\": [\n      \"id\",\n      \"customer_id\",\n      \"status\",\n      \"amount\"\n    ]\n  },\n  {\n    \"name\": \"customers\",\n    \"source\": \"shop.public.customers\",\n    \"primaryKey\": [\n      \"id\"\n    ],\n    \"columns\": [\n      \"id\",\n      \"name\"\n    ]\n  }\n]\n\n## Relationship candidates\n\nEach candidate was found in code (database foreign keys, column names and types). Every relationship you keep is checked against the data afterwards; one that fails the check is left out of the model.\n\n- c1: orders.customer_id → customers.id — declared foreign key (always kept; no need to pick it)\n\n\n## Your Task\n\n### 1. selected_candidate_ids (Array of strings)\nThe ids (for example \"c3\") of the candidates that are real relationships: the `from` column refers to the row of `to` that it identifies. Declared foreign keys are always kept; you do not need to list them.\nDo not guess. When you are unsure about a candidate, leave it out. An empty list is a valid answer.\n\n### 2. proposed_relationships (Array)\nOnly for a relationship that is clearly missing from the candidates. Use the exact dataset names and field names listed above:\n  - **from**: the dataset that holds the referring column(s) (the many side)\n  - **from_columns**: its column names\n  - **to**: the dataset being referred to (the one side)\n  - **to_columns**: the referenced column names, in the same order\nDo not invent names; a pair with a name that does not exist is dropped. Return an empty list when unsure.\n\n### 3. model_ai_context (Object)\n- **instructions**: Brief description of what this semantic model represents and how to use it\n- **synonyms**: At least 5 domain-related terms for this database/model\n\nOutput ONLY a valid JSON object:\n{\n  \"selected_candidate_ids\": [\"c1\", ...],\n  \"proposed_relationships\": [],\n  \"model_ai_context\": { \"instructions\": \"...\", \"synonyms\": [...] }\n}\n\nIMPORTANT: Output ONLY the raw JSON object. Do not include any text, explanation, or commentary before or after the JSON. Do not wrap in markdown code blocks. Your entire response must be parseable by JSON.parse()."
    ],
    "propose_metrics": [
-    "You propose business metrics for the semantic model \"Shop\". Its data is in PostgreSQL.\n\nA metric is a business measure that someone would ask for by name: revenue, average order value, return rate, active customers. Propose at most 15. Fewer is better than padding: **returning zero metrics is a valid and good answer** when the data holds no clear business measure.\n\n## Datasets\n### orders (Customer Orders)\nThe orders table\n- orders.id: integer, primary key, unique\n- orders.customer_id \"customer id\": integer, foreign key\n- orders.status: character varying\n- orders.amount: numeric, unique\n\n### customers (Customers)\nThe customers table\n- customers.id: integer, primary key, unique\n- customers.name: character varying, unique\n\n## Relationships (the only joins allowed)\n- orders.customer_id -> customers.id\n\n## Rules\n1. One SQL aggregate expression per metric that PostgreSQL runs. Prefer plain standard SQL. Name every column fully qualified as `dataset.field`, with the dataset and field names exactly as listed above. No SELECT, FROM, WHERE, subquery, window function or GROUP BY.\n2. A metric may use several datasets only when the relationships above connect them.\n3. Never SUM or AVG a key, an identifier, a foreign key or a code (postcode, phone number, year, *_id, *_code). Counting distinct keys (number of customers) is fine.\n4. No plain single-column aggregate such as `SUM(orders.tax_amount)` or `AVG(products.price)`: that is the column's default aggregation, not a metric. A metric combines columns, filters, or divides.\n5. A ratio states its numerator and denominator in the description and guards the denominator with NULLIF(..., 0).\n6. `question` is the business question the metric answers, in plain words. A metric without a real question is not a metric.\n7. Never propose two metrics with the same formula.\n8. Never use `FILTER (WHERE ...)`. Put a condition inside the aggregate: `SUM(CASE WHEN <condition> THEN <value> END)`.\n\n## Examples\nGood:\n- total_revenue: `SUM(order_lines.quantity * order_lines.unit_price)`, question \"What was revenue last quarter?\"\n- average_order_value: `SUM(order_lines.quantity * order_lines.unit_price) / NULLIF(COUNT(DISTINCT orders.order_id), 0)`, question \"How much does a customer spend per order?\" (numerator: revenue; denominator: orders)\n- return_rate: `COUNT(DISTINCT CASE WHEN orders.status = 'returned' THEN orders.order_id END) * 1.0 / NULLIF(COUNT(DISTINCT orders.order_id), 0)`, question \"What share of orders is returned?\"\nBad:\n- `SUM(orders.store_id)`: sums a foreign key.\n- `AVG(customers.postal_code)`: averages a code.\n- `SUM(orders.tax_amount)`: a plain single-column sum.\n- `COUNT(DISTINCT orders.order_id)` twice under two names: a duplicate.\n\nAnswer with the metrics list only (it may be empty)."
+    "You propose business metrics for the semantic model \"Shop\". Its data is in PostgreSQL.\n\nA metric is a business measure that someone would ask for by name: revenue, average order value, return rate, active customers. Propose at most 15. Fewer is better than padding: **returning zero metrics is a valid and good answer** when the data holds no clear business measure.\n\n## Datasets\n### orders (Customer Orders)\nThe orders table\n- orders.id: integer, primary key, unique\n- orders.customer_id \"customer id\": integer, foreign key\n- orders.status: character varying; values include 'open'\n- orders.amount: numeric, unique\n\n### customers (Customers)\nThe customers table\n- customers.id: integer, primary key, unique\n- customers.name: character varying, unique\n\n## Relationships (the only joins allowed)\n- orders.customer_id -> customers.id\n\n## Rules\n1. One SQL aggregate expression per metric that PostgreSQL runs. Prefer plain standard SQL. Name every column fully qualified as `dataset.field`, with the dataset and field names exactly as listed above. No SELECT, FROM, WHERE, subquery, window function or GROUP BY.\n2. A metric may use several datasets only when the relationships above connect them.\n3. Never SUM or AVG a key, an identifier, a foreign key or a code (postcode, phone number, year, *_id, *_code). Counting distinct keys (number of customers) is fine.\n4. No plain single-column aggregate such as `SUM(orders.tax_amount)` or `AVG(products.price)`: that is the column's default aggregation, not a metric. A metric combines columns, filters, or divides.\n5. A ratio states its numerator and denominator in the description and guards the denominator with NULLIF(..., 0).\n6. `question` is the business question the metric answers, in plain words. A metric without a real question is not a metric.\n7. Never propose two metrics with the same formula.\n8. Never use `FILTER (WHERE ...)`. Put a condition inside the aggregate: `SUM(CASE WHEN <condition> THEN <value> END)`.\n9. When a condition compares a column with a text, take the text from the values listed for that column, spelled exactly the same. The list may not be complete, but never guess a value: use one that is not listed only when the business context names it.\n\n## Examples\nGood:\n- total_revenue: `SUM(order_lines.quantity * order_lines.unit_price)`, question \"What was revenue last quarter?\"\n- average_order_value: `SUM(order_lines.quantity * order_lines.unit_price) / NULLIF(COUNT(DISTINCT orders.order_id), 0)`, question \"How much does a customer spend per order?\" (numerator: revenue; denominator: orders)\n- return_rate: `COUNT(DISTINCT CASE WHEN orders.status = 'returned' THEN orders.order_id END) * 1.0 / NULLIF(COUNT(DISTINCT orders.order_id), 0)`, question \"What share of orders is returned?\"\nBad:\n- `SUM(orders.store_id)`: sums a foreign key.\n- `AVG(customers.postal_code)`: averages a code.\n- `SUM(orders.tax_amount)`: a plain single-column sum.\n- `COUNT(DISTINCT orders.order_id)` twice under two names: a duplicate.\n\nAnswer with the metrics list only (it may be empty)."
    ],
    "suggest_domains": [
     "You group the datasets of a semantic model into business domains.\n\nA business domain is an area of the business that people name when they ask a question: Sales, Purchasing, Human resources, Production, Finance. It is not a technical grouping. You only group datasets; you never describe, rename or invent one. Answer with the structured output only.\nSuggest business domains for the semantic model \"Shop\".\n\n## Datasets (2)\n- orders | \"Customer Orders\" | schema: public | schema domain: none\n  The orders table\n- customers | \"Customers\" | schema: public | schema domain: none\n  The customers table\n\n## Proven relationships (from -> to)\n- orders -> customers\n\n## Domains from the database schemas\nNone: the datasets are in one schema, so group them by meaning.\n\n## Rules\n1. Keep a schema domain when its datasets belong together. Give it a business name when the schema name is not one.\n2. Split a large schema domain by meaning when its datasets form clearly separate groups. Datasets joined by relationships usually belong together.\n3. Merge a tiny domain (one or two datasets) into the domain it is closest to.\n4. Between 2 and 12 domains. Fewer, clearer domains are better than many small ones.\n5. Every dataset goes in exactly one domain, or in `unassigned`. Never list a dataset twice.\n6. Give one short sentence per dataset saying why it belongs to its domain.\n7. Leave a dataset unassigned when unsure.\n8. Technical tables (logs, audit, migrations, version stamps) stay unassigned.\n9. Never invent a dataset name: use the names exactly as listed above.\n10. A domain name has 1 to 3 words, in the language of the dataset labels. Its description is one sentence.\n\nAnswer with the domains and the unassigned list."
@@ -16118,6 +16982,12 @@
    },
    "metrics": {
     "answer": "proposed",
+    "checks": {
+     "failed": 0,
+     "inconclusive": 0,
+     "notChecked": 0,
+     "passed": 1
+    },
     "defaultAggregations": [],
     "dropped": 0,
     "dryRunEnabled": true,
@@ -16131,6 +17001,7 @@
     ],
     "kept": 1,
     "proposed": 1,
+    "ran": 1,
     "rejected": 0,
     "rejectedByReason": {},
     "truncated": 0
@@ -16141,10 +17012,28 @@
      "completionTokens": 0,
      "llmCalls": 0,
      "ms": "<ms>",
+     "name": "read_context",
+     "promptTokens": 0,
+     "status": "skipped",
+     "warehouseQueries": 0
+    },
+    {
+     "completionTokens": 0,
+     "llmCalls": 0,
+     "ms": "<ms>",
      "name": "profile_tables",
      "promptTokens": 0,
      "status": "done",
      "warehouseQueries": 12
+    },
+    {
+     "completionTokens": 0,
+     "llmCalls": 0,
+     "ms": "<ms>",
+     "name": "collect_evidence",
+     "promptTokens": 0,
+     "status": "skipped",
+     "warehouseQueries": 0
     },
     {
      "completionTokens": 0,
@@ -16239,6 +17128,7 @@
       "hasComment": false,
       "inconclusiveColumns": 0,
       "rowCountEstimate": 10,
+      "sampleKind": "first_rows",
       "sampledRows": 10,
       "status": "profiled",
       "table": "public.orders",
@@ -16256,6 +17146,7 @@
       "hasComment": false,
       "inconclusiveColumns": 0,
       "rowCountEstimate": 3,
+      "sampleKind": "first_rows",
       "sampledRows": 3,
       "status": "profiled",
       "table": "public.customers",

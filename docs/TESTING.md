@@ -23,9 +23,10 @@ This document describes the testing strategy, frameworks, and conventions used i
 17. [Ontology Doctor Tests](#ontology-doctor-tests-epic-565)
 18. [Semantic Model Authoring Tests](#semantic-model-authoring-tests-epic-618)
 19. [Long-running Work](#long-running-work)
-20. [Business-First Safety Net](#business-first-safety-net-epic-1226)
-21. [Test Configuration](#test-configuration)
-22. [Best Practices](#best-practices)
+20. [Semantic Context Checks](#semantic-context-checks-epic-1334)
+21. [Business-First Safety Net](#business-first-safety-net-epic-1226)
+22. [Test Configuration](#test-configuration)
+23. [Best Practices](#best-practices)
 
 ## Testing Framework Overview
 
@@ -621,11 +622,11 @@ Jobs marked `*` are the database and browser end-to-end jobs: on a pull request 
 | API Tests (1/2 and 2/2) | `apps/api/**` and the same root files | Prisma generate, API Jest tests in 2 shards |
 | Benchmarks End to End (fake model) `*` | `apps/api/**` and the same root files | The benchmarks end-to-end test on PostgreSQL 16 and Neo4j 5 service containers (see "End-to-end test (fake model)") |
 | Long-running Work on PostgreSQL `*` | `apps/api/**` and the same root files | Every long-running process over real API processes, on PostgreSQL 16 and Neo4j 5 service containers (see "Long-running Work") |
-| Dataset Query Integration `*` | `apps/api/**` and the same root files | Opt-in PostgreSQL specs: datasets from a query, the datasets-only rule, relationship proofs, profile values, driver name quoting and the S3 and Azure credential specs |
+| Dataset Query Integration `*` | `apps/api/**` and the same root files | Opt-in PostgreSQL specs: datasets from a query, the datasets-only rule, relationship proofs, profile values, driver name quoting, the S3 and Azure credential specs and the semantic context component checks |
 | Ontology Doctor End to End (1/3 to 3/3) `*` | On a pull request, the paths of the `doctor` filter; on a push to `main`, `apps/api/**` and the same root files | The Doctor specs on PostgreSQL and Neo4j, in 3 shards |
-| Semantic Model and Ontology Integration (1/2 and 2/2) `*` | `apps/api/**` and the same root files | The other opt-in specs on PostgreSQL and Neo4j, in 2 parts: part 1 runs data import runs, semantic model authoring, business reads and ontology builds, value index refreshes, interrupted work and synonym jobs; part 2 runs deletions, work in progress, answer usage and Answers |
+| Semantic Model and Ontology Integration (1/2 and 2/2) `*` | `apps/api/**` and the same root files | The other opt-in specs on PostgreSQL and Neo4j, in 2 parts: part 1 runs data import runs, semantic model authoring, business reads and ontology builds, value index refreshes, interrupted work, synonym jobs, element review, regeneration and run traces; part 2 runs deletions, work in progress, answer usage, Answers and context files |
 | Password Sign-in End to End `*` | `apps/api/**`, `apps/web/**` and the same root files | The password API lifecycle and trace retention tests on PostgreSQL, then the browser end-to-end test, headful under a virtual display |
-| Long-running Work in the Browser (1/2 and 2/2) `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A dropped network and a reload in the middle of five processes, headful under a virtual display, in 2 parts; part 1 also runs the question usage test and part 2 the change history test (see "Long-running Work") |
+| Long-running Work in the Browser (1/2 and 2/2) `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A dropped network and a reload in the middle of five processes, headful under a virtual display, in 2 parts; part 1 also runs the question usage test, and part 2 the change history test and the semantic context journey (see "Long-running Work") |
 | Time Zones in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | The time zone journey in a headful browser set to `America/Bogota`, under a virtual display, on PostgreSQL (see "Time zones") |
 | Business-first Ontology in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | The business-first journey, from a described business to answers with data, headful under a virtual display, on PostgreSQL and Neo4j (see "In the browser: business-first journey") |
 | Ontology Start in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | New ontologies from a file and domains, headful under a virtual display, through nginx, on PostgreSQL and Neo4j (see "In the browser: ontology start and domains") |
@@ -1558,7 +1559,7 @@ Headful only (`AGENTS.md`, "Never a headless browser"); no trace is recorded.
 
 **Files:** `scripts/e2e/long-running.mjs` (stack and run), `scripts/e2e/long-running-stubs.mjs`, `scripts/e2e/api-outbound-guard.cjs`, `tests/e2e/playwright.long-running.config.ts`, `tests/e2e/specs/long-running.spec.ts`.
 
-**CI:** the `long-running-e2e` job of `.github/workflows/ci.yml`, on the pushes and pull requests that get `full` (see [Continuous Integration](#continuous-integration)) and touch the API, the web app or these files. It runs in two parts, "Long-running Work in the Browser (1/2)" and "(2/2)", each with its own service containers and its own throwaway stack: the tests cannot share a stack in parallel, because the network cut drops every open connection of the stack. Part 1 runs the semantic model generation and data import tests (`-g "semantic model generation|data import"`), then the question usage test. Part 2 runs every other test of the spec (`--grep-invert` on the same pattern), so a test added later runs there with no workflow change, then the change history test. Each part builds both apps and takes less time than the whole.
+**CI:** the `long-running-e2e` job of `.github/workflows/ci.yml`, on the pushes and pull requests that get `full` (see [Continuous Integration](#continuous-integration)) and touch the API, the web app or these files. It runs in two parts, "Long-running Work in the Browser (1/2)" and "(2/2)", each with its own service containers and its own throwaway stack: the tests cannot share a stack in parallel, because the network cut drops every open connection of the stack. Part 1 runs the semantic model generation and data import tests (`-g "semantic model generation|data import"`), then the question usage test. Part 2 runs every other test of the spec (`--grep-invert` on the same pattern), so a test added later runs there with no workflow change, then the change history test and the [semantic context journey](#in-the-browser-semantic-context-journey-1351). Each part builds both apps and takes less time than the whole.
 
 ### In the browser: question usage (#1060, epic #1051)
 
@@ -1784,6 +1785,130 @@ The spec (`tests/e2e/specs/time-zones.spec.ts`) checks that:
 ```bash
 cd apps/api && ACCESS_CONTROL_IT=1 npx jest --config ./test/jest.config.js -w 1 'test/access-.*\.pg'
 ```
+
+### In the browser: semantic context journey (#1351)
+
+`tests/e2e/specs/semantic-context.spec.ts` is the journey of [SEMANTIC-CONTEXT-AND-EVIDENCE.md](specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md) as one headful test, on the same kind of throwaway stack, with the same needs, ports and `E2E_*` variables as "Long-running Work":
+
+```bash
+xvfb-run -a node scripts/e2e/long-running.mjs --suite semantic-context
+E2E_CPU_THROTTLE=4 xvfb-run -a node scripts/e2e/long-running.mjs --suite semantic-context   # the browser four times slower
+```
+
+`scripts/e2e/semantic-context-setup.mjs` loads the hard test schema (15 tables, schema `semantic_hard`) and one table in a second schema (`freight_reference.holiday_calendar`), and makes the tested connection "Freight warehouse". The stand-in model describes each table and says whether the call read a sentence that a later file adds. The data is invented, and no model is called.
+
+The journey:
+
+1. A name, notes, a text file and a PDF, the connection, one table by search and a whole schema (16 tables).
+2. The generation, and the run report of the model that opens.
+3. An edit of the context that adds a file about one table. The impact step names one dataset.
+4. **Update only what it affects**: one describe call, and only `invoices` changes.
+5. "Where this comes from" on that dataset.
+
+`E2E_CPU_THROTTLE` slows the browser through the DevTools protocol, to show timing faults that a fast machine hides.
+
+**CI:** part 2 of the `long-running-e2e` job.
+
+## Semantic Context Checks (epic #1334)
+
+Checks that show whether a change made generation better, with no model key ([`SEMANTIC-CONTEXT-AND-EVIDENCE.md`](specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md#9-measurement-without-a-model-key), which also holds the "before" figures).
+
+### Component checks
+
+`apps/api/test/semantic-context-checks/` runs the code of a generation run on the hard test schema (`apps/api/test/fixtures/semantic-hard/`). No chat model is called. Each check prints a table of expected against found.
+
+The specs named `*.pg.integration.spec.ts` run only when `SEMANTIC_CHECKS_IT_DATABASE` names a throwaway database on the server of the `POSTGRES_*` variables. Each spec creates and drops a schema of its own.
+
+```bash
+cd apps/api
+SEMANTIC_CHECKS_IT_DATABASE=sce_checks POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
+  POSTGRES_USER=postgres POSTGRES_PASSWORD=postgres \
+  npx jest --config ./test/jest.config.js semantic-context-checks
+```
+
+CI runs them in the job **Dataset Query Integration** (`dataset-query-integration`), on pull requests to `main` or labelled `full-ci`.
+
+`section-matching.spec.ts` (#1338) needs no database and always runs. It splits the fixed documents of `section-matching/` (the PDF is built from `manual.pdf.json`) and matches them to the tables of `tables.json`, against the sections, pages and tables of `expected.json`. It prints precision and recall, pinned in `baseline.ts` (20 of 24 sections right, precision 87.0%, recall 95.2%; [spec section 9](specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md#section-matching-sce4)).
+
+```bash
+cd apps/api && npx jest --config ./test/jest.config.js section-matching
+```
+
+`relationship-candidates.pg.integration.spec.ts` runs twice, without SQL and with a SQL file that joins the two pairs no name tells, and pins both figures (kept after the proof: 13 relationships, 12 in gold, recall 86%, precision 92%; with SQL 15, 14, 100%, 93%; [spec 5.6](specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md#56-how-claims-are-used)). It also checks that wrong joins in SQL are proven like any other. `evidence-run.pg.integration.spec.ts` checks what a run with a stub model records: the counts in its prompts and the provenance of its elements.
+
+Two of the specs cover evidence from SQL ([spec section 5](specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md#5-evidence-from-sql)):
+
+| Spec | What it checks |
+|---|---|
+| `evidence-claims.spec.ts` | The exact claims of 45 fixed statements in three dialects (`evidence-claims/*.json`). Code only: it needs no database and also runs without the variable |
+| `evidence-store.pg.integration.spec.ts` | Storing, merging and deleting claims and reads. It creates, migrates and drops a database of its own on the server of the `AUTH_E2E_PG_*` variables (default `postgres`/`postgres` on 127.0.0.1:5432); the user needs `CREATEDB` |
+
+To add a check:
+
+1. Write one spec file in the folder, named `*.pg.integration.spec.ts`. `hard-schema.harness.ts` gives the opt-in `describeIfDb` and the loaded schema (`openHardSchema`, with a schema name of its own).
+2. Print what was expected and found with `printTable` (`print-table.ts`).
+3. Pin the figures in `baseline.ts`. An issue that improves generation raises them there and in the spec.
+
+### Semantic context scale check
+
+`scripts/semantic-context-scale-check.mjs` builds a large generated catalog and times the catalog search of the API's own service, without HTTP. Schemas of one PostgreSQL database stand in for the databases of a warehouse.
+
+It needs `apps/api` built (`cd apps/api && npm run build`) and `POSTGRES_HOST` and `POSTGRES_DB` naming a **throwaway** database. No migrations, Neo4j or model.
+
+```bash
+cd apps/api && npm run build && cd ../..
+POSTGRES_HOST=127.0.0.1 POSTGRES_PASSWORD=postgres POSTGRES_DB=knecta_scale \
+  node scripts/semantic-context-scale-check.mjs --databases 200 --schemas 50 --tables 20 --yes-throwaway-database
+```
+
+| Option | Meaning |
+|---|---|
+| `--databases N` | Databases of the generated catalog (default 20) |
+| `--schemas N` | Schemas per database (default 10) |
+| `--tables N` | Tables per schema (default 20) |
+| `--workers N` | Sessions that build and remove the catalog (default 4) |
+| `--max-seconds N` | Longest a search may take before it is given up (default 900) |
+| `--keep` | Leave the catalog in the database; a later run of the same size uses it |
+| `--yes-throwaway-database` | Required. Without it the script does nothing |
+
+It times the first page of a search for "invoice" from an empty cache, the same page again, page 100, and a search of one schema.
+
+The checks, both on that first page (#1342):
+
+| Check | Target |
+|---|---|
+| Time | Under 3 s on 200 databases × 50 schemas × 20 tables |
+| Count | The total is every matching table, and no connection is left unread |
+
+Figures for "invoice" over 200,000 tables, on a local PostgreSQL 16 shared with other work, the service call without HTTP:
+
+| Search | Before (SCE.2) | After (SCE.8) |
+|---|---|---|
+| First page, empty cache | 8.15 s, 1,244 of 20,000 found, timeout | 0.20 s, 20,000 of 20,000 |
+| The same page again | 8.10 s | under 0.01 s |
+| Page 100 | not measured | 0.68 s |
+| Every match | 82.54 s, with no time limit | counted by the first page |
+| One schema | 0.04 s | 0.10 s |
+
+The one-schema search asks the database and no longer reads a listing of the schema.
+
+Exit codes: 0 every check met, 1 a check missed, 2 not run or not cleaned up, 130 interrupted.
+
+It is **not run in CI**: it is too slow at the size of the epic. The pure parts are in `scripts/lib/semantic-context-scale.mjs`, tested by `npm run test:scripts`, which CI runs.
+
+### Held-back relationships
+
+`apps/api/test/held-back-relationships.pg.integration.spec.ts` (#1345) runs on a real PostgreSQL and a real Neo4j. It proves that a relationship whose check was inconclusive is in the graph with the mark `heldBack`, that no join path uses it until a person accepts it (an accepted status without a person's decision is not enough), that rejecting it takes it out again, and that two join path resolvers see each decision without a rebuild of the graph.
+
+It runs only when `BUSINESS_IT_DATABASE` names a database with the migrations applied, on the server of the `POSTGRES_*` variables, and `GRAPH_NEO4J_URL` is set (`GRAPH_NEO4J_USER` defaults to `neo4j`). It deletes what it creates, in both databases.
+
+```bash
+cd apps/api
+BUSINESS_IT_DATABASE=appdb GRAPH_NEO4J_URL=bolt://localhost:7687 GRAPH_NEO4J_PASSWORD=... \
+  npx jest --config ./test/jest.config.js held-back-relationships.pg
+```
+
+CI runs it in the full run (job `model-integration`, step "Run the business reads and ontology build specs"). The normal test run skips it.
 
 ## Business-First Safety Net (epic #1226)
 

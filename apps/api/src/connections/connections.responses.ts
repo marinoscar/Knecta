@@ -83,6 +83,7 @@ export const ColumnInfoSchema = component(
     nativeType: z.string(),
     isNullable: z.boolean(),
     isPrimaryKey: z.boolean(),
+    isKeyEnforced: z.literal(false).optional().describe('Only on a primary key the engine records and does not enforce: its values can repeat.'),
     defaultValue: z.string().optional(),
     maxLength: z.number().optional(),
     numericPrecision: z.number().optional(),

@@ -26,6 +26,8 @@ import {
   mergeOntologyDoctorSettings,
   mergeSemanticModelSettings,
   writeDoctorSchedule,
+  contextSharesInOrder,
+  CONTEXT_SHARES_MESSAGE,
   doctorScheduleInputSchema,
   type AiUsageSettings,
   type ChangeHistorySettings,
@@ -400,6 +402,8 @@ export class SystemSettingsService {
     // Semantic model generation block (SMQ.6): merged per sub-block
     if (dto.semanticModel) {
       merged.semanticModel = mergeSemanticModelSettings(current.semanticModel, dto.semanticModel);
+      // A patch can name one of the two shares only: they are compared once merged
+      if (!contextSharesInOrder(merged.semanticModel.context)) throw new BadRequestException(CONTEXT_SHARES_MESSAGE);
     } else if (current.semanticModel) {
       merged.semanticModel = current.semanticModel;
     }

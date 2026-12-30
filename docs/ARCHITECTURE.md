@@ -542,6 +542,8 @@ Work runs inside the API process; there is no job queue or worker container.
 | Ontology deletion (resumed after a restart) | After the request returns | `ontologies/deletion/` |
 | Semantic model deletion (resumed after a restart) | After the request returns | `semantic-models/deletion/` |
 | Bulk synonym suggestions (interrupted, not resumed, after a restart); their rows are deleted hourly, 24 hours after they ended | After the request returns | `semantic-models/suggestions/` |
+| Reading an uploaded context file, in a forked process of its own (`common/documents/`); a read lost to a restart ends as unreadable; unsaved files and ended jobs are deleted hourly after 24 hours | After the request returns | `semantic-models/context/`, `common/jobs/` |
+| Drafts of new semantic models, deleted 7 days after their last change | Hourly | `semantic-models/model-drafts/` |
 | Clean-up of the shared request limits (ended windows and proofs, old unknown-email locks) | Every 15 minutes, in every process | `common/shared-limits/` |
 | Excel export, check and import of workbooks (interrupted after a restart); their rows, files and reports are deleted hourly, 24 hours after they ended. Exports, checks and imports of a semantic model and of an ontology start one, as do the check and the creation of a new semantic model from a workbook (`docs/specs/EXCEL-WORKBOOKS.md` §7) | After the request returns | `excel-jobs/` |
 | Ontology Doctor check-ups (a background job with named steps; one without a sign of life for 2 minutes is ended by any process) | On request, on a schedule (every 15 minutes), after a rebuild or model change | `ontologies/doctor/`, `common/jobs/` |
@@ -557,6 +559,10 @@ Work runs inside the API process; there is no job queue or worker container.
 | Change history retention | Daily | `change-history/retention/` |
 | Question usage retention, and rebuilds that ended 30 days ago | Daily | `data-agent/usage/` |
 
+#### Readers in a process of their own
+
+Files from a person are parsed outside the API process: data import files (`data-imports/`), Excel workbooks (`common/excel/`, `WorkbookProcess`) and context documents (`common/documents/`, `DocumentProcess`). The last two share the turns (`common/utils/process-turns.ts`): two at a time per API process, one per person.
+
 #### The job module
 
 `common/jobs/` holds what long-running work shares (#820, epic #812). It stores nothing: each process keeps its own table and its own step keys.
@@ -570,7 +576,7 @@ Work runs inside the API process; there is no job queue or worker container.
 | `job-runner.ts` | `JobRunner`: starts the work outside the request, cancels it, gives its rows back on shutdown |
 | `my-jobs.ts` | What a type gives as `mine` in its registration, so that `GET /api/jobs/mine` (`src/jobs/`, #830) lists a person's own jobs of it |
 
-In the table above, everything runs on it except Data Agent answers, answer benchmarks, and the cleanup, expiry and retention timers. Ontology builds and deletions, semantic model runs and deletions, data imports, synonym suggestions, question usage rebuilds, value index refreshes, Excel jobs, Ontology Doctor check-ups, the suite, pack and check operations of the benchmarks and the sample data install and removal all start through `JobRunner.start`. A Data Agent answer is still written inside its stream request; answers and import runs register through `live-rows.ts` (#819) for the sign of life, the sweep and the shutdown. Answer benchmarks have their own runner.
+In the table above, everything runs on it except Data Agent answers, answer benchmarks, and the cleanup, expiry and retention timers. Ontology builds and deletions, semantic model runs and deletions, data imports, synonym suggestions, question usage rebuilds, value index refreshes, context file reads, Excel jobs, Ontology Doctor check-ups, the suite, pack and check operations of the benchmarks and the sample data install and removal all start through `JobRunner.start`. A Data Agent answer is still written inside its stream request; answers and import runs register through `live-rows.ts` (#819) for the sign of life, the sweep and the shutdown. Answer benchmarks have their own runner.
 
 `test/architecture/background-jobs.spec.ts` lets background work start only through `JobRunner.start`. It lists the few small promises that are no job, each with its reason. It reads code without types, so it misses a promise that is neither awaited, marked `void` nor followed by `.then`, `.catch` or `.finally`.
 
@@ -666,7 +672,7 @@ API processes share PostgreSQL, Neo4j and file storage, and nothing tells one pr
 | Copy | Kept | How it becomes current on another server | How late it can be |
 |---|---|---|---|
 | `GroundingService.catalogCache` | Names of datasets, fields, metrics; which nodes have a vector | `graph_version`, checked before use | Not late |
-| `JoinPathResolverService.cache` | Datasets and declared relationships | `graph_version`, checked before use | Not late |
+| `JoinPathResolverService.cache` | Datasets and declared relationships, with the ones held back because their check was inconclusive | `graph_version`, checked before use. Whether a held-back one may be joined after all (a person accepted it, or a later check proved it) is not kept: it is read from `semantic_model_elements` on every use, so such a decision raises no `graph_version` | Not late |
 | `BusinessSlicesService.cache` | Index, summary and overview of the business layer | Key: layer version, `graph_version` and a per-process generation, all read before the load; nothing is kept while `projection_stale` | Not late |
 | `BusinessProjectionService.queues`, `generations`, `isRefreshing` | Order of the refreshes of this process | Not copies of data. Across processes: the lock and the layer version above, and `projection_stale`. `isRefreshing` does not see another process, which the stale mark and `graph_version` cover | Not late |
 | `StarterQuestionsService.templateCache` | Starter questions built from names | Key: built model hash, the model's update time, layer version and deny patterns, read on every call | Not late |
@@ -675,8 +681,14 @@ API processes share PostgreSQL, Neo4j and file storage, and nothing tells one pr
 | `ClientMetadataDocumentsService.jwksCache` | Public keys of an AI app that signs in with `private_key_jwt` | Expiry only (the cache headers of the keys, 5 minutes to 24 hours). A refreshed client document drops them on that process only; a signature with an unknown key fetches them again | Up to 24 hours: another server can still accept a key the app has withdrawn |
 | `LlmProviderService` | Decrypted provider settings; the provider list | Expiry only | 60 seconds: another server can still use a disabled provider that is chosen by name, or a replaced key, and list the old providers. The default provider is read on every call |
 | Password sign-in switch, API reference switch | One flag each | Expiry only | 5 seconds |
-| `CatalogListingCache` | Table listings of a connection | Key holds the connection's `updated_at`, and the connection row is read on every request: a changed connection has a new key and a deleted one answers 404 | Not late for a change of the connection; a change in the warehouse up to 5 minutes |
+| `CatalogListingCache` | Listings, search results and table counts of a connection; the names a context section is matched to come from it too | Key holds the connection's `updated_at`, and the connection row is read on every request: a changed connection has a new key and a deleted one answers 404. After a refresh the web sends its `readAt` as `notBefore`, and no server uses a listing whose read began earlier | Not late for a change of the connection; a change in the warehouse up to 5 minutes, or after a refresh the difference between the servers' clocks |
+| `CatalogUsageService.answers`, `QueryHistoryService.accesses` and `summaries` | From the query history of a connection: tables used with counts, that it may be read, counts of queries and people. Never a text or a person | Key: the update times of the connection and of its history settings, read on every call with the switches. A missing permission and an error are not kept | Not late for a change of the connection, its settings or a switch; new queries and a permission taken away in the warehouse up to 15 minutes |
+| `SessionTagSwitch.kept` | Whether the query history is switched on, which decides if a new warehouse session is marked as Knecta's | Expiry only | 30 seconds: a session opened then on another server is not marked. The history leaves out the login of the connection all the same |
+| Row limit of a dataset query over several connections (`DiscoveryService`) | One number of the settings | Expiry only. All other settings of the semantic model area are read for each request or run | 30 seconds |
+| `credential-redaction.inUse` | Credentials this process built a model with, to hide them in error texts | Not a copy that can be old: each process adds the ones it uses itself | Not applicable |
 | `WarehouseConnectionPool` | Open sessions | Key holds a hash of the connection settings, credentials included, read on every call | A changed or deleted connection is never reused; its old sessions close when idle |
+
+The turns of the file readers (`ProcessTurns`: workbooks and context files, two at a time) protect the memory of their own process and are not shared; how a job goes is in its row. What the semantic model context and evidence keep: [SEMANTIC-CONTEXT-AND-EVIDENCE.md](specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md#17-several-servers).
 
 Request limits, unknown-email locks and one-time proofs are counted in PostgreSQL (5.9). The "Answer now" handle of a Deep research answer is still in one process (#1422).
 
@@ -815,7 +827,7 @@ The diagram covers the core tables only (columns are a selection). The other tab
 |---|---|
 | Sign-in and clients | `user_credentials`, `personal_access_tokens`, `oauth_clients`, `oauth_pending_authorizations`, `oauth_authorization_codes`, `oauth_grants`, `oauth_refresh_tokens`, `mcp_sessions` |
 | Connections and imports | `data_connections`, `data_imports`, `data_import_runs` |
-| Semantic models | `semantic_models`, `semantic_model_sources`, `semantic_model_runs`, `semantic_model_context_parts`, `semantic_model_elements` |
+| Semantic models | `semantic_models`, `semantic_model_sources`, `semantic_model_runs`, `semantic_model_drafts`, `semantic_model_context_parts`, `semantic_model_context_sections`, `semantic_model_context_file_jobs`, `semantic_model_elements`, `semantic_model_evidence_claims`, `semantic_model_evidence_reads`, `semantic_model_history_watermarks`, `connection_query_history` |
 | Change history | `change_versions`, `change_items`, `change_snapshots`, `change_blobs` |
 | Ontologies | `ontologies`, `ontology_builds`, `ontology_deletions`, `ontology_field_values`, `ontology_field_value_stats`, `ontology_business_models`, `ontology_concepts`, `ontology_concept_relationships`, `ontology_concept_mappings`, `ontology_doctor_runs`, `ontology_doctor_findings`, `ontology_doctor_acknowledgements`, `ontology_doctor_schedules` |
 | Data Agent and LLM | `data_chats`, `data_chat_messages`, `data_chat_shares`, `data_agent_preferences`, `data_agent_verified_queries`, `data_agent_answer_feedback`, `data_agent_answer_reviews`, `data_agent_answer_usage`, `data_agent_answer_usage_elements`, `data_agent_query_suggestion_dismissals`, `data_agent_usage_rebuilds`, `llm_traces`, `llm_providers` |

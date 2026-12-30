@@ -21,7 +21,7 @@
 import type { QueryColumn, QueryResult, SessionOptions, WarehouseSession } from '../../connections/drivers/driver.interface';
 import { validateReadOnly } from '../../connections/drivers/read-only-sql';
 import { classifyThrownDryRunError, classifyWarehouseError } from '../../connections/drivers/warehouse-error';
-import type { SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
+import type { SqlDialect } from '../../common/sql/sql-analysis';
 import { analyzeDatasetQuery, datasetRelationSql, type DatasetQueryRead } from './dataset-query';
 import {
   isCrossSourceError,
@@ -284,5 +284,6 @@ export function relationFailureInput(error: unknown): { sourceKey: string; table
 /** True for the codes of `relationFailureCode` that say the query itself is at fault. */
 export const isQueryFault = (code: string): boolean => code.startsWith('query_');
 
-/** `"col"`, as PostgreSQL, Snowflake and DuckDB quote a name. */
-export const quoteColumn = (name: string): string => `"${name.replace(/"/g, '""')}"`;
+/** `"col"`, as PostgreSQL, Snowflake and DuckDB quote a name; in backticks for Databricks. */
+export const quoteColumn = (name: string, dialect?: SqlDialect): string =>
+  dialect === 'databricks' ? `\`${name.replace(/`/g, '``')}\`` : `"${name.replace(/"/g, '""')}"`;

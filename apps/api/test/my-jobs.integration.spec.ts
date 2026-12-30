@@ -31,6 +31,7 @@ const TABLES = {
   doctor_check_up: 'ontologyDoctorRun',
   semantic_model_run: 'semanticModelRun',
   synonym_suggestions: 'semanticModelSuggestionJob',
+  context_file: 'semanticModelContextFileJob',
   data_import_run: 'dataImportRun',
   semantic_model_deletion: 'semanticModelDeletion',
   benchmark_suite: 'benchmarkSuiteJob',
