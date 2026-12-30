@@ -835,7 +835,7 @@ At the daily cap every route that calls a model, or starts a job that does, answ
 
 ### Health
 - `GET /api/health/live` - Liveness check
-- `GET /api/health/ready` - Readiness check (includes DB)
+- `GET /api/health/ready` - Readiness check (includes DB); 503 with `details.shutdown` while a process told to stop finishes its answers (#1405)
 
 ## RBAC Model
 
@@ -908,7 +908,7 @@ At the daily cap every route that calls a model, or starts a job that does, answ
 - `ontology_doctor_acknowledgements` - A finding snoozed by a person, by ontology and fingerprint, with its end time (cascade with the ontology)
 - `ontology_doctor_schedules` - Per-ontology check-up switches: quick, full, on change, email (a missing row means the defaults: quick and on change on, full and email off; cascade with the ontology)
 - `data_chats` - Data Agent chat conversations (owner, ontology, LLM provider; `benchmark_id` marks a benchmark trial chat, never listed)
-- `data_chat_messages` - Chat messages with metadata (phase artifacts, clarification; `activity` also while the answer is written). Status `generating|complete|failed|clarification_needed|cancelled` (`cancelled`: the owner stopped it, #817); `heartbeat_at` of the process writing the answer (#819); `stop_requested_at`, the stored stop request (#817)
+- `data_chat_messages` - Chat messages with metadata (phase artifacts, clarification; `activity` also while the answer is written). Status `generating|complete|failed|clarification_needed|cancelled` (`cancelled`: the owner stopped it, #817); `heartbeat_at` of the process writing the answer (#819), every 5 s with `heartbeat_fast` set, so that a silent one is ended after 20 s (#1405); `stop_requested_at`, the stored stop request (#817)
 - `data_agent_preferences` - Per-user agent preferences (global and ontology-scoped)
 - `data_agent_verified_queries` - Approved question and SQL pairs per ontology (embedding, status, last validation, `source_key` when the SQL alone does not tell the connection)
 - `data_agent_answer_feedback` - A user's rating of one assistant message (`up`/`down`, reason, comment ≤ 1,000, review requested, review status `none|open|resolved|dismissed`, resolved by/at; unique per message and user; cascade with message, chat, ontology and user)
@@ -1312,6 +1312,9 @@ Both OAuth variables are passed to the API container by `infra/compose/base.comp
 - `AZURE_OPENAI_API_KEY` / `AZURE_OPENAI_ENDPOINT` / `AZURE_OPENAI_DEPLOYMENT` / `AZURE_OPENAI_API_VERSION` - Azure OpenAI configuration (env var fallback)
 
 Note: Snowflake Cortex and Databricks providers are DB-only (no env var fallback).
+
+**Stopping (#1405):**
+- `SHUTDOWN_DRAIN_SECONDS` - Longest time a process told to stop (SIGTERM, SIGINT) takes to finish the Data Agent answers it is writing (web and MCP `ask_question`, both modes) before it exits (default: 0, which ends them at once and exits within 3 s; a whole number, anything else is 0). Above 0: `/api/health/ready` answers 503 at once, other background jobs are given back at once, and the process waits at least 10 s. Keep 0 with one server; 360 covers Deep research at its default limit. The platform's time before it kills the container must be longer (`stop_grace_period`, 390s in both compose files). Passed to the API container by `base.compose.yml` and `infra/deploy/compose.yml`
 
 **Warehouse connection pool (Data Agent queries):**
 - `WAREHOUSE_POOL_MAX_PER_KEY` - Sessions per connection (default: 4)

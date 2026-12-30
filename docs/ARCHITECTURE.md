@@ -563,9 +563,9 @@ Work runs inside the API process; there is no job queue or worker container.
 | File | Does |
 |---|---|
 | `job-steps.ts` | Typed steps, the weighted percentage and the view `JobProgressView` |
-| `job-claim.ts` | The claim: a token in the row, a heartbeat every 20 s, stale after 2 minutes |
+| `job-claim.ts` | The claim: a token in the row, a heartbeat every 20 s, stale after 2 minutes (answers: every 5 s, 20 s) |
 | `job-recorder.ts` | Writes progress (at most once a second, and on every step change) and the end of the job |
-| `job-sweep.ts` | One timer, at start-up and every 30 s: asks each registered job type to end or resume its abandoned rows |
+| `job-sweep.ts` | At start-up and every 30 s (answers: every 5 s, `sweepEveryMs`): asks each registered job type to end or resume its abandoned rows |
 | `job-runner.ts` | `JobRunner`: starts the work outside the request, cancels it, gives its rows back on shutdown |
 | `my-jobs.ts` | What a type gives as `mine` in its registration, so that `GET /api/jobs/mine` (`src/jobs/`, #830) lists a person's own jobs of it |
 
@@ -587,7 +587,8 @@ To cancel, the route writes a flag into the row (202) and calls `jobs.cancel(typ
 #### Restart and shutdown
 
 - **Shutdown.** On SIGTERM or SIGINT, `main.ts` calls `JobRunner.shutdown()`: each held job stops and its type's `release` gives back or ends its rows, within 3 s (`common/shutdown.ts`).
-- **Crash.** A `running` row with no token, or no sign of life for 2 minutes, is abandoned. The sweep of any API process takes it, by a conditional write, so only one wins.
+- **Shutdown with a drain (#1405).** With `SHUTDOWN_DRAIN_SECONDS` above 0 (default 0), in this order: `GET /api/health/ready` answers 503 (`/live` stays 200); requests are still served; `JobRunner.beginDrain()` gives back the jobs of every type except those marked `drains` (Data Agent answers) and stops every sweep, and no scheduled or triggered check-up starts; the process waits until no answer is being written and every response that carries one (web stream, MCP `ask_question`) is sent, at least 10 s and at most the limit, answers started meanwhile included and benchmark trials not waited for; then `JobRunner.shutdown()` ends what is left as `interrupted`, within 3 s, and the process exits. A second signal changes nothing. A job that a request starts on a draining process runs until that last step. The platform's time before it kills the process must be longer than the limit plus 3 s (`stop_grace_period`).
+- **Crash.** A `running` row with no token, or no sign of life for 2 minutes, is abandoned. The sweep of any API process takes it, by a conditional write, so only one wins. A Data Agent answer has its own timing, so that a person who waits learns of it within 30 s: a sign of life every 5 s, stale after 20 s, a sweep every 5 s (`job-timing.ts`). Both are written and compared in the database's time, and only a row marked `heartbeat_fast` has the short limit: the version that runs beside this one during an update keeps 2 minutes. A living process can be stalled for about 15 s before an answer is taken for dead; its own end is then refused.
 - **Interrupt or resume.** `onAbandoned: 'interrupt'` ends the work with the code `interrupted` (ontology builds and the #819 rows). `'resume'` takes it over and goes on, for steps that can be repeated (ontology deletions).
 - A maintenance command without an HTTP server sweeps nothing.
 

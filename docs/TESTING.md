@@ -1496,6 +1496,8 @@ The PostgreSQL user must be able to create databases and roles. It takes about 3
 
 A new long-running process gets a row in `processes.ts`: how it is started and read, the gate that holds it, and how it ends after a restart.
 
+`long-running.pg.drain.integration.spec.ts` (#1405) uses the same processes with a stop signal: with `SHUTDOWN_DRAIN_SECONDS` an answer (Standard, Deep research, MCP `ask_question`) is finished before the process exits, one over the limit ends `interrupted`, background jobs are given back at the signal, without the variable the process exits within 3 s, the answer of a killed process is interrupted within 30 s, and a process whose event loop is blocked for 12 s loses none. The command above runs both files (about 3 more minutes).
+
 ### Two servers: the graph in memory (#1404)
 
 `graph-version.pg.integration.spec.ts` uses the same harness with two API processes, A and B, on one PostgreSQL and one Neo4j. A rebuilds (also a failed build and a retry), connects a semantic model and deletes; B's next context pack and join path must be the new ones. It holds a load on B across a rebuild, and a write of the business projection on A across a newer one on B. It takes about 1 minute, and runs in the same CI job.

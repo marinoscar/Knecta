@@ -14,6 +14,7 @@
 import { ConflictException, Inject, Injectable, Logger, Optional, type OnModuleDestroy } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import { OnEvent } from '@nestjs/event-emitter';
+import { isStopping } from '../../common/shutdown';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SEMANTIC_MODEL_CHANGED_EVENT, type SemanticModelChangedEvent } from '../../semantic-models/semantic-model-events';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
@@ -105,7 +106,7 @@ export class DoctorTriggerService implements OnModuleDestroy {
   }
 
   private async decide(ontologyId: string, trigger: DoctorChangeTrigger, userId: string | null): Promise<Decision> {
-    if (this.stopping || !servesRequests(this.host) || this.deciding.has(ontologyId)) return {};
+    if (this.stopping || isStopping() || !servesRequests(this.host) || this.deciding.has(ontologyId)) return {};
     const decision = this.startUnlessExamined(ontologyId, trigger, userId);
     this.deciding.set(ontologyId, decision);
     try {

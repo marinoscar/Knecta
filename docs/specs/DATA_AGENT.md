@@ -1075,12 +1075,12 @@ Every Data Agent model call has a maximum number of output tokens, `dataAgent.ll
 
 ### Interrupted answers (#819)
 
-The process that writes an answer (web stream, MCP `ask_question`, benchmark trial) renews `data_chat_messages.heartbeat_at` every 20 s. Every API process sweeps at start-up and every 30 s and ends a `generating` message as `failed`:
+The process that writes an answer (web stream, MCP `ask_question`, benchmark trial) renews `data_chat_messages.heartbeat_at` every 5 s and sets `heartbeat_fast` (#1405), both in the database's time. Every API process sweeps the answers at start-up and every 5 s and ends a `generating` message as `failed`:
 
-- `interrupted`: claimed and without a heartbeat for 2 minutes. A row with no heartbeat at all (from an earlier version) ends 60 minutes after its creation.
+- `interrupted`: marked `heartbeat_fast` and without a heartbeat for 20 s, so the answer of a process that died shows as interrupted within 30 s. A living process that stalls (a busy event loop, an unreachable database) for up to about 15 s loses nothing. A row without the mark (claimed and not yet started, or written by an earlier version, which may run beside this one during an update) ends after 2 minutes; one with no heartbeat at all, 60 minutes after its creation.
 - `abandoned`: no stream request claimed it within 10 minutes (not benchmark trials).
 
-The content is the sentence for the code, and the metadata holds `error` (the code) and `mode` when the message had one. On SIGTERM or SIGINT a process ends its own answers as `interrupted` at once. A maintenance command, which has no server, sweeps nothing. An answer that has ended is not overwritten: a worker that was only slow stores nothing, and its open stream sends `message_error` with `code: 'interrupted'`. Each one is audited as `data_agent.answer_interrupted` with no actor (`messageId`, `chatId`, `ontologyId`, `code`), not for benchmark trials. The user asks again; the work is not resumed.
+The content is the sentence for the code, and the metadata holds `error` (the code) and `mode` when the message had one. On SIGTERM or SIGINT a process ends its own answers as `interrupted` at once, unless `SHUTDOWN_DRAIN_SECONDS` is above 0: then it first finishes them, web stream and MCP `ask_question`, both modes, those started while it waits included, and ends as `interrupted` only what still runs at the limit (benchmark trials are not waited for; `docs/ARCHITECTURE.md`, "Restart and shutdown"). A maintenance command, which has no server, sweeps nothing. An answer that has ended is not overwritten: a worker that was only slow stores nothing, and its open stream sends `message_error` with `code: 'interrupted'`. Each one is audited as `data_agent.answer_interrupted` with no actor (`messageId`, `chatId`, `ontologyId`, `code`), not for benchmark trials. The user asks again; the work is not resumed.
 
 ### Ending, stopping and catching up (#817)
 

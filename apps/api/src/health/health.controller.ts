@@ -1,4 +1,5 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
+import { isDraining } from '../common/shutdown';
 import { ApiOperation, ApiResponse } from '@nestjs/swagger';
 import {
   HealthCheck,
@@ -43,8 +44,16 @@ export class HealthController {
     description: 'Checks if the application is ready to receive traffic. Includes database connectivity check.',
   })
   @ApiData(HealthReportSchema, { description: 'Application is ready' })
-  @ApiResponse({ status: 503, description: 'Application is not ready; `details` names the dependencies' })
+  @ApiResponse({
+    status: 503,
+    description:
+      'Application is not ready; `details` names the dependencies, or `shutdown` while a process that was told to stop finishes its answers',
+  })
   async readiness(): Promise<HealthCheckResult & { timestamp: string }> {
+    // A load balancer sends new requests elsewhere (#1405)
+    if (isDraining()) {
+      throw new ServiceUnavailableException({ message: 'The server is stopping', details: { shutdown: { status: 'down' } } });
+    }
     const result = await this.health.check([
       () => this.db.isHealthy('database'),
       () => this.neo4j.isHealthy('neo4j'),

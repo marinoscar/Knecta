@@ -131,9 +131,9 @@ export class World {
     );
   }
 
-  async start(name: string): Promise<ApiProcess> {
+  async start(name: string, env: NodeJS.ProcessEnv = {}): Promise<ApiProcess> {
     const api = await ApiProcess.start({
-      env: this.env,
+      env: { ...this.env, ...env },
       token: this.token,
       logFile: path.join(this.dir, `api-${name}.log`),
     });
@@ -151,6 +151,28 @@ export class World {
         `UPDATE "${table_name}" SET heartbeat_at = heartbeat_at - interval '3 minutes' WHERE heartbeat_at IS NOT NULL`
       );
     }
+  }
+
+  /** An MCP access token of a new client of the signed-in administrator, as the token endpoint would issue it. */
+  async mcpToken(): Promise<string> {
+    const scopes = ['ontologies:read', 'data_agent:write'];
+    const client = await this.db.oAuthClient.create({
+      data: {
+        clientId: `long-running-${randomUUID()}`,
+        name: 'Long-running',
+        type: 'public',
+        source: 'admin',
+        redirectUris: ['https://example.com/callback'],
+      },
+    });
+    const grant = await this.db.oAuthGrant.create({
+      data: { userId: this.userId, oauthClientId: client.id, scopes },
+    });
+    const appUrl = this.env.APP_URL!;
+    return new JwtService({ secret: this.env.JWT_SECRET! }).sign(
+      { sub: this.userId, gid: grant.id, client_id: client.clientId, token_use: 'mcp', scope: scopes.join(' ') },
+      { expiresIn: '1h', issuer: appUrl, audience: `${appUrl}/api/data-agent/mcp` }
+    );
   }
 
   /** Takes the fixture suite's objects for the work of the other processes. */

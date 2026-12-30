@@ -353,7 +353,8 @@ jobs:
           MANAGED_DATABASE_IT: '1'
 
   # Every long-running process over real API processes: a dropped
-  # connection, a SIGKILL and a restart, and two processes at once (#832).
+  # connection, a SIGKILL and a restart, and two processes at once (#832), and
+  # stop signals while answers are written (#1405).
   # It empties its database, so it has its own; `prisma migrate deploy`
   # creates it. Its own job, so it does not wait for the benchmarks test.
   long-running-pg:
