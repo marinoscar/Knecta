@@ -3,6 +3,7 @@
  * older one-connection body, and running it. The application runs with a
  * mocked Prisma; no warehouse and no model call.
  */
+import { BadRequestException } from '@nestjs/common';
 import request from 'supertest';
 import { randomBytes, randomUUID } from 'crypto';
 import { TestContext, createTestApp, closeTestApp } from '../helpers/test-app.helper';
@@ -11,6 +12,7 @@ import { setupBaseMocks } from '../fixtures/mock-setup.helper';
 import { createMockContributorUser, authHeader } from '../helpers/auth-mock.helper';
 import { createMockUserWithRelations } from '../fixtures/test-data.factory';
 import { AgentService } from '../../src/semantic-models/agent/agent.service';
+import { LlmService } from '../../src/llm/llm.service';
 
 interface FakeConnection {
   id: string;
@@ -25,6 +27,8 @@ describe('Semantic model runs over sources (#638)', () => {
   let userId: string;
   let connections: Map<string, FakeConnection>;
   let runs: Map<string, any>;
+  /** The context part rows of the runs (#1340). */
+  let parts: any[];
 
   const connection = (over: Partial<FakeConnection> = {}): string => {
     const value = { id: randomUUID(), dbType: 'postgresql', lastTestResult: true, ...over };
@@ -46,6 +50,8 @@ describe('Semantic model runs over sources (#638)', () => {
   const storedRows = () => context.prismaMock.semanticModelRun.create.mock.calls.map((c: any[]) => c[0].data);
 
   beforeAll(async () => {
+    // A run starts only with a provider (#1370); no model is called
+    process.env.OPENAI_API_KEY = randomBytes(32).toString('base64');
     process.env.ENCRYPTION_KEY = randomBytes(32).toString('base64');
     context = await createTestApp({ useMockDatabase: true });
   });
@@ -64,6 +70,7 @@ describe('Semantic model runs over sources (#638)', () => {
     setupBaseMocks();
     connections = new Map();
     runs = new Map();
+    parts = [];
     const user = await createMockContributorUser(context);
     token = user.accessToken;
     userId = user.id;
@@ -77,6 +84,13 @@ describe('Semantic model runs over sources (#638)', () => {
     prisma.semanticModelSource.findMany.mockResolvedValue([]);
     prisma.dataImport.findFirst.mockResolvedValue(null);
     prisma.auditEvent.create.mockResolvedValue({});
+    prisma.semanticModelContextPart.createMany.mockImplementation(async ({ data }: any) => {
+      parts.push(...data.map((part: any) => ({ id: randomUUID(), ...part })));
+      return { count: data.length };
+    });
+    prisma.semanticModelContextPart.findMany.mockImplementation(async ({ where }: any) => parts.filter((p) => p.runId === where.runId));
+    // The sections of the parts (#1338) are no matter of this spec
+    prisma.semanticModelContextPart.updateMany.mockResolvedValue({ count: 0 });
     prisma.semanticModelRun.create.mockImplementation(async ({ data }: any) => {
       const run = { id: randomUUID(), semanticModelId: null, createdAt: new Date(), updatedAt: new Date(), ...data };
       runs.set(run.id, run);
@@ -95,6 +109,18 @@ describe('Semantic model runs over sources (#638)', () => {
   });
 
   describe('POST /api/semantic-models/runs', () => {
+    it('409 LLM_NOT_CONFIGURED without an AI provider, and writes nothing (#1370)', async () => {
+      const id = connection();
+      jest
+        .spyOn(context.module.get(LlmService, { strict: false }), 'getSemanticModelPhaseModels')
+        .mockRejectedValueOnce(new BadRequestException('OpenAI API key not configured'));
+      const refused = await post(legacy(id)).expect(409);
+      expect(refused.body.code).toBe('LLM_NOT_CONFIGURED');
+      expect(context.prismaMock.semanticModelRun.create).not.toHaveBeenCalled();
+      expect(context.prismaMock.auditEvent.create.mock.calls.filter((c: any[]) => c[0].data.action === 'semantic_models:run:create')).toEqual([]);
+      expect(parts).toEqual([]);
+    });
+
     it('stores the same row for the old body and for a selection naming one connection', async () => {
       const id = connection();
       await post(legacy(id)).expect(201);
@@ -177,7 +203,8 @@ describe('Semantic model runs over sources (#638)', () => {
 
       const [row] = storedRows();
       expect(row.selection).toEqual(selection);
-      expect(row.contextParts).toEqual(contextParts);
+      expect(row).not.toHaveProperty('contextParts');
+      expect(parts).toEqual(contextParts.map((part, position) => expect.objectContaining({ ...part, position, addedById: userId })));
       expect(row.instructions).toBe(`### File: glossary.md\n${contextParts[0].text}\n\n${contextParts[1].text}`);
     });
 
@@ -243,7 +270,9 @@ describe('Semantic model runs over sources (#638)', () => {
 
       const created = (await post({ name: 'n', selection, contextParts }).expect(201)).body.data;
       expect(created).not.toHaveProperty('contextParts');
-      expect((await get(`runs/${created.id}`).expect(200)).body.data.contextParts).toEqual(contextParts);
+      expect((await get(`runs/${created.id}`).expect(200)).body.data.contextParts).toEqual(
+        contextParts.map((part) => expect.objectContaining({ ...part, id: expect.any(String) })),
+      );
 
       const plain = (await post({ name: 'n', selection }).expect(201)).body.data;
       expect((await get(`runs/${plain.id}`).expect(200)).body.data.contextParts).toBeNull();
@@ -390,8 +419,9 @@ describe('Semantic model runs over sources (#638)', () => {
       expect(context.prismaMock.semanticModelRun.create).not.toHaveBeenCalled();
     });
 
-    it('answers 422 no_discovery for an engine whose tables cannot be listed', async () => {
-      const id = connection({ dbType: 'mysql' });
+    // Databricks has a driver that is switched off (SCE.10)
+    it.each(['mysql', 'databricks'])('answers 422 no_discovery for %s, whose tables cannot be listed', async (dbType) => {
+      const id = connection({ dbType });
       const response = await post(legacy(id)).expect(422);
       expect(response.body.code).toBe('SOURCE_NOT_DISCOVERABLE');
       expect(response.body.details).toEqual({ connectionId: id, reason: 'no_discovery' });

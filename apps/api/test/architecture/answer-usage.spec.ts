@@ -108,7 +108,7 @@ describe('answer usage (architecture)', () => {
     expect(reachesUsage(file("import { x } from '../utils/token-usage';"))).toBe(false);
     expect(callsModel(file("import { LlmModule } from '../../llm/llm.module';"))).toBe(true);
     expect(callsModel(file("import { OAuthService } from '../../oauth/oauth.service';"))).toBe(true);
-    expect(callsModel(file("import { InMemoryRateLimiter } from '../../oauth/rate-limiter';"))).toBe(false);
+    expect(callsModel(file("import { RateLimiter } from '../../oauth/rate-limiter';"))).toBe(false);
     expect(touchesVerifiedQueries(file("import { x } from '../../ontologies/verified-queries/verified-queries.service';"))).toBe(true);
   });
 });

@@ -1,5 +1,6 @@
 /** Runs and reports of the run report tests (and the screenshot script's shapes). Names and counts only. */
 import type { RunProgress } from '../../../../services/semanticModelRunProgress';
+import type { EvidenceSourceReport, RunEvidenceReport } from '../../../../services/semanticModelEvidence';
 import type { JobProgressStep } from '../../../../types/jobProgress';
 import type { RunWithReport, SemanticModelRunReport } from '../../../../services/semanticModelRuns';
 
@@ -77,6 +78,22 @@ export const ACROSS_REPORT: SemanticModelRunReport = {
     { sourceKey: 'ops', tables: 2, failedTables: 1, durationMs: 41000 },
   ],
   phases: [...CLEAN_REPORT.phases.slice(0, 5), { ...CLEAN_REPORT.phases[4], name: 'cross_source_relationships' }, ...CLEAN_REPORT.phases.slice(5)],
+};
+
+/** #1347: a run over two connections that read views and two SQL files. */
+export const evidenceSource = (over: Partial<EvidenceSourceReport>): EvidenceSourceReport => ({
+  sourceKind: 'view', sourceKey: null, partId: null, status: 'read', code: null, read: 0, parsed: 0, failed: {}, claims: {}, claimsLeftOut: 0, unreadable: 0, leftOut: 0, databasesFailed: 0, durationMs: 900, ...over,
+});
+export const EVIDENCE: RunEvidenceReport = {
+  statementsRead: 30,
+  statementsParsed: 25,
+  claims: { table_use: 11, join: 9, filter: 6, expression: 1 },
+  sources: [
+    evidenceSource({ sourceKey: 'sales', status: 'partial', code: 'permission_denied', read: 12, parsed: 9, failed: { no_known_table: 3 }, unreadable: 2 }),
+    evidenceSource({ sourceKey: 'ops', status: 'failed', code: 'no_warehouse', databasesFailed: 1 }),
+    evidenceSource({ sourceKind: 'sql_file', partId: 'part-1', read: 16, parsed: 14, failed: { parse_failed: 1, not_a_query: 1 } }),
+    evidenceSource({ sourceKind: 'sql_file', partId: 'part-2', read: 2, parsed: 2 }),
+  ],
 };
 
 export const FAILED_REPORT: SemanticModelRunReport = {

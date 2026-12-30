@@ -21,6 +21,9 @@
 // `--suite query-connection` runs tests/e2e/specs/query-connection.spec.ts
 // (#1324): a dataset from a query on a connection the model does not read, with
 // three databases of its own, through nginx too.
+// `--suite semantic-context` runs tests/e2e/specs/semantic-context.spec.ts
+// (#1351): a model from notes, files and the tables of the hard test schema, then
+// an update of what a changed context affects.
 //
 // Arguments after `--` go to Playwright (`-- -g "data import"`). `--serve` runs
 // no test: it keeps the stack up for a person to look at, until Ctrl+C.
@@ -91,7 +94,7 @@ const apiLogFile = join(work, 'api.log');
 const refusedFile = join(work, 'refused-hosts.log');
 
 const log = (message) => console.log(`[e2e-long] ${message}`);
-const research = { subQuestions: [], answers: scripted, queryDraft: setup?.queryDraft };
+const research = { subQuestions: [], answers: scripted, queryDraft: setup?.queryDraft, describe: setup?.describe };
 let apiProcess = null;
 let webServer = null;
 let nginxProcess = null;
@@ -401,7 +404,8 @@ async function installSample() {
 
   const { data: connection } = await api('GET', `/connections/${connectionId}`);
   const { data: ontology } = await api('GET', `/ontologies/${ontologyId}`);
-  const schema = /^[^.]+\.([^.]+)\./.exec(osi.datasets[0].source)?.[1] ?? 'public';
+  // A source is `schema.table`, with or without the database in front
+  const schema = osi.datasets[0].source.split('.').at(-2);
   return {
     E2E_CONNECTION_NAME: connection.name,
     E2E_DATABASE: connection.databaseName,

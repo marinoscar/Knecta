@@ -184,6 +184,8 @@ describeIfDb('Catalog listings (PostgreSQL integration, #640)', () => {
       jest.spyOn(discovery, 'listDatabases'),
       jest.spyOn(discovery, 'listSchemas'),
       jest.spyOn(discovery, 'listTables'),
+      jest.spyOn(discovery, 'countTables'),
+      jest.spyOn(discovery, 'searchTables'),
     ];
     const calls = () => reads.map((r) => r.mock.calls.length);
     const timed = async <T>(label: string, fn: () => Promise<T>): Promise<T> => {
@@ -191,8 +193,10 @@ describeIfDb('Catalog listings (PostgreSQL integration, #640)', () => {
       const started = performance.now();
       const result = await fn();
       const ms = Math.round(performance.now() - started);
-      const [databases, schemas, tables] = calls().map((n, i) => n - before[i]);
-      process.stdout.write(`[#640] ${label}: ${ms} ms, discovery calls: databases ${databases}, schemas ${schemas}, tables ${tables}\n`);
+      const [databases, schemas, tables, counts, searches] = calls().map((n, i) => n - before[i]);
+      process.stdout.write(
+        `[#640] ${label}: ${ms} ms, discovery calls: databases ${databases}, schemas ${schemas}, tables ${tables}, counts ${counts}, searches ${searches}\n`,
+      );
       return result;
     };
 
@@ -201,15 +205,16 @@ describeIfDb('Catalog listings (PostgreSQL integration, #640)', () => {
     );
     const schemas = (tree as { schemas: { name: string; tableCount: number | null }[] }).schemas;
     expect(schemas.find((s) => s.name === BIG_SCHEMA)?.tableCount).toBe(BIG_TABLES);
-    expect(calls()).toEqual([0, 1, schemas.length]);
+    // The warehouse counts every schema in one statement: no table is listed (#1342)
+    expect(calls()).toEqual([0, 1, 0, 1, 0]);
     await timed('tree of the database, warm', () => service.tree(connection.id, { database: database!, refresh: false }));
-    expect(calls()).toEqual([0, 1, schemas.length]);
+    expect(calls()).toEqual([0, 1, 0, 1, 0]);
 
     const query = (input: Record<string, unknown>) => catalogTablesQuerySchema.parse({ connectionIds: [connection.id], ...input });
     const cold = await timed('search in 1,000 tables, refreshed', () =>
       service.listTables(query({ schema: BIG_SCHEMA, q: 'table_', refresh: 'true' })),
     );
-    expect(cold).toMatchObject({ total: BIG_TABLES, partial: [] });
+    expect(cold).toMatchObject({ total: BIG_TABLES, totalIsExact: true, hasMore: true, partial: [] });
     expect(cold.items).toHaveLength(50);
     expect(cold.items[0]).toMatchObject({ name: 'table_0001', type: 'table', columnCount: 3 });
     const after = calls();
@@ -217,7 +222,13 @@ describeIfDb('Catalog listings (PostgreSQL integration, #640)', () => {
       service.listTables(query({ schema: BIG_SCHEMA, q: 'table_', page: 20 })),
     );
     expect(last.items[49].name).toBe('table_1000');
-    expect(calls()).toEqual(after);
+    expect(last.hasMore).toBe(false);
+    // Page 20 reads on behind the first chunk, from its cursor; asked again, nothing is read
+    const read = calls();
+    expect(read[2]).toBe(0);
+    expect(read[4]).toBeGreaterThan(after[4]);
+    await timed('page 20 again', () => service.listTables(query({ schema: BIG_SCHEMA, q: 'table_', page: 20 })));
+    expect(calls()).toEqual(read);
     jest.restoreAllMocks();
   });
 });
@@ -278,9 +289,9 @@ describeIfDb('A database other than the saved one (PostgreSQL integration, #892)
   });
 
   it('reads the schemas, tables and columns of the other one', async () => {
-    await expect(service.tree(id, { database: OTHER, refresh: false })).resolves.toEqual({
+    await expect(service.tree(id, { database: OTHER, refresh: false })).resolves.toMatchObject({
       database: OTHER,
-      schemas: expect.arrayContaining([{ name: 'tienda', tableCount: 2 }]),
+      items: expect.arrayContaining([{ name: 'tienda', tableCount: 2 }]),
     });
     const filter = { connectionIds: [id], database: OTHER, schema: 'tienda' };
     expect((await service.listTables(catalogTablesQuerySchema.parse(filter))).items.map((t) => [t.database, t.name, t.columnCount])).toEqual([
@@ -348,5 +359,192 @@ describeIfDb('A database other than the saved one (PostgreSQL integration, #892)
     } finally {
       await pool.onModuleDestroy();
     }
+  });
+});
+
+/**
+ * #1342: the search PostgreSQL runs on its own catalog: what a person types is
+ * text and not a pattern, the number of matches is exact, and the cursor walks
+ * over every match once.
+ */
+describeIfDb('Table search (PostgreSQL integration, #1342)', () => {
+  jest.setTimeout(180_000);
+
+  const suffix = randomBytes(4).toString('hex');
+  const DB = `knecta_it1342_${suffix}`;
+  const LOGIN = `knecta_it1342_lector_${suffix}`;
+  const PASSWORD = randomUUID();
+  const NAMES = ['ord%x', 'ordzx', 'ord_y', 'ordzy', 'ord\\z', 'ordz', "o'brien", 'obrien'];
+  const driver = new PostgreSQLDriver();
+  const login = (username: string, password: string) => ({ host: pg.host, port: pg.port, username, password, databaseName: DB, useSsl: false });
+  const quoted = (name: string) => `"${name.replace(/"/g, '""')}"`;
+
+  beforeAll(async () => {
+    await sql(`CREATE DATABASE ${DB}`);
+    await sql(`CREATE ROLE ${LOGIN} LOGIN PASSWORD '${PASSWORD}'`);
+    // 30 names in three schemas, the same in each and some differing by letter case only
+    const walk = ['beta', 'gamma', 'alfa'].flatMap((schema) =>
+      Array.from({ length: 10 }, (_, i) => `CREATE TABLE walk_${schema}.${quoted(`${i % 2 ? 'Paso' : 'paso'}_${Math.floor(i / 2)}`)} (id int)`),
+    );
+    await sql(
+      [
+        'CREATE SCHEMA lit',
+        ...NAMES.map((name) => `CREATE TABLE lit.${quoted(name)} (id int)`),
+        ...['beta', 'gamma', 'alfa'].map((s) => `CREATE SCHEMA walk_${s}`),
+        ...walk,
+        `GRANT USAGE ON SCHEMA lit, walk_alfa TO ${LOGIN}`,
+        `GRANT SELECT ON lit.ordz TO ${LOGIN}`,
+        `GRANT SELECT ON walk_alfa.paso_0, walk_beta.paso_0 TO ${LOGIN}`,
+      ].join('; '),
+      DB,
+    );
+  });
+
+  afterAll(async () => {
+    await sql(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`);
+    await sql(`DROP ROLE IF EXISTS ${LOGIN}`);
+  });
+
+  const search = (input: Partial<Parameters<PostgreSQLDriver['searchTables']>[1]>, params = login(pg.user, pg.password)) =>
+    driver.searchTables(params, { database: DB, limit: 100, ...input });
+  const names = async (q: string) => (await search({ q, schema: 'lit' })).items.map((t) => t.name).sort();
+
+  it.each([
+    ['d%x', ['ord%x']],
+    ['d_y', ['ord_y']],
+    ['d\\z', ['ord\\z']],
+    ["o'b", ["o'brien"]],
+    ["' OR '1'='1", []],
+    ['%', ['ord%x']],
+    ['_', ['ord_y']],
+  ])('reads %j literally', async (q, expected) => {
+    expect(await names(q)).toEqual(expected);
+  });
+
+  it('matches without letter case, and a schema name too when no schema is named', async () => {
+    expect((await search({ q: 'PASO_0' })).total).toBe(6);
+    expect((await search({ q: 'walk_al' })).total).toBe(10);
+  });
+
+  it.each([1, 4, 7, 30])('walks every match once with the cursor, %i at a time', async (limit) => {
+    const whole = await search({ q: 'walk_' });
+    const walked: string[] = [];
+    let after: string | undefined;
+    do {
+      const page = await search({ q: 'walk_', limit, after });
+      expect(page.items.length === 0 ? whole.total : page.total).toBe(30);
+      walked.push(...page.items.map((t) => `${t.schema}.${t.name}`));
+      after = page.next ?? undefined;
+    } while (after !== undefined);
+
+    expect(walked).toHaveLength(30);
+    expect(new Set(walked).size).toBe(30);
+    expect(walked).toEqual(whole.items.map((t) => `${t.schema}.${t.name}`));
+  });
+
+  it('finds the tables of some names exactly, without letter case, whatever the name holds (#1343)', async () => {
+    const found = async (asked: string[], params?: ReturnType<typeof login>) =>
+      (await search({ names: asked }, params)).items.map((t) => `${t.schema}.${t.name}`).sort();
+
+    await expect(found(['ORD%X', 'ord_y', 'ord\\z', "o'brien", "x'); DROP SCHEMA lit CASCADE; --"])).resolves.toEqual(
+      ["lit.o'brien", 'lit.ord%x', 'lit.ord\\z', 'lit.ord_y'],
+    );
+    // Not a part of a name, and not the schema
+    await expect(found(['ord', 'lit', 'walk_alfa'])).resolves.toEqual([]);
+    await expect(found([])).resolves.toEqual([]);
+    expect((await search({ names: ['paso_0'] })).total).toBe(6);
+    await expect(found(['ordz', 'ordzx', 'paso_0'], login(LOGIN, PASSWORD))).resolves.toEqual(['lit.ordz', 'walk_alfa.paso_0']);
+  });
+
+  it('finds, counts and totals only what a restricted login may see', async () => {
+    const reader = login(LOGIN, PASSWORD);
+
+    const found = await search({ q: 'o' }, reader);
+
+    // walk_beta is not in it: a table privilege without USAGE on the schema shows nothing
+    expect(found.items.map((t) => `${t.schema}.${t.name}`)).toEqual(['lit.ordz', 'walk_alfa.paso_0']);
+    expect(found.total).toBe(2);
+    await expect(driver.countTables(reader, DB)).resolves.toEqual({
+      schemas: [{ schema: 'lit', tables: 1 }, { schema: 'walk_alfa', tables: 1 }],
+    });
+  });
+});
+
+/**
+ * #1342: listings reuse sessions, and a PostgreSQL session outlives its login.
+ * One left by a login that was dropped lists nothing and raises no error.
+ */
+describeIfDb('A login that changes between two listings (PostgreSQL integration, #1342)', () => {
+  jest.setTimeout(180_000);
+
+  const suffix = randomBytes(4).toString('hex');
+  const DB = `knecta_it1342_login_${suffix}`;
+  const LOGIN = `knecta_it1342_cambia_${suffix}`;
+  const PASSWORD = randomUUID();
+  const READ = `GRANT USAGE ON SCHEMA tienda TO ${LOGIN}; GRANT SELECT ON tienda.facturas TO ${LOGIN};`;
+  const CREATE = `CREATE ROLE ${LOGIN} LOGIN PASSWORD '${PASSWORD}'; ${READ}`;
+  const DROP = `DROP OWNED BY ${LOGIN}; DROP ROLE ${LOGIN};`;
+  let id: string;
+  let pool: WarehouseConnectionPool;
+  let discovery: DiscoveryService;
+
+  /** What each listing of the catalog says of the one table. */
+  const listings = async () => {
+    const names = (list: { data: { name: string }[] }) => list.data.map((e) => e.name);
+    return {
+      schemas: names(await discovery.listSchemas(id, DB)).filter((n) => n === 'tienda'),
+      tables: names(await discovery.listTables(id, DB, 'tienda')),
+      columns: names(await discovery.listColumns(id, DB, 'tienda', 'facturas')),
+      found: (await discovery.searchTables(id, { database: DB, q: 'factura', limit: 10 })).data.items.map((t) => t.name),
+      counted: (await discovery.countTables(id, DB)).data?.schemas,
+    };
+  };
+  const ALL = { schemas: ['tienda'], tables: ['facturas'], columns: ['id'], found: ['facturas'], counted: [{ schema: 'tienda', tables: 1 }] };
+
+  beforeEach(async () => {
+    jest.spyOn(Logger.prototype, 'log').mockImplementation();
+    await sql(`CREATE DATABASE ${DB}`);
+    await sql(`CREATE SCHEMA tienda; CREATE TABLE tienda.facturas (id int); ${CREATE}`, DB);
+    const over = catalogOver(DB, LOGIN, PASSWORD);
+    ({ discovery } = over);
+    id = over.connection.id;
+    pool = new WarehouseConnectionPool();
+    Object.assign(discovery, { warehousePool: pool });
+  });
+
+  afterEach(async () => {
+    await pool.onModuleDestroy();
+    await sql(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`);
+    await sql(`DROP ROLE IF EXISTS ${LOGIN}`);
+    jest.restoreAllMocks();
+  });
+
+  it('lists everything again when the login was dropped and created again, on every session it left', async () => {
+    // Three at a time, so that more than one session stays open
+    await Promise.all([listings(), listings(), listings()]);
+    expect(pool.stats(id).idle).toBeGreaterThan(1);
+    await sql(`${DROP} ${CREATE}`, DB);
+
+    expect(await listings()).toEqual(ALL);
+    expect(pool.stats(id).idle).toBe(1);
+  });
+
+  it('fails, and never lists nothing, when the login was dropped', async () => {
+    expect(await listings()).toEqual(ALL);
+    await sql(DROP, DB);
+
+    await expect(discovery.listSchemas(id, DB)).rejects.toMatchObject({ code: '28P01' });
+  });
+
+  it('follows changed privileges at once, on the same session', async () => {
+    expect(await listings()).toEqual(ALL);
+    const opened = jest.spyOn(PostgreSQLDriver.prototype, 'openSession');
+
+    await sql(`REVOKE USAGE ON SCHEMA tienda FROM ${LOGIN}`, DB);
+    expect(await listings()).toMatchObject({ schemas: [], found: [], counted: [] });
+    await sql(READ, DB);
+
+    expect(await listings()).toEqual(ALL);
+    expect(opened).not.toHaveBeenCalled();
   });
 });

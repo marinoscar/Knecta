@@ -31,6 +31,10 @@ const WRITE = new RegExp(`\\bsemanticModel(Element|Source|ContextPart|Run|Sugges
 const LOCKING: Record<string, { outside?: string[] }> = {
   'benchmarks/suites/suite-install.service.ts': {},
   'ontologies/ontologies.service.ts': {},
+  'semantic-models/context/context-files.service.ts': {
+    // The hourly removal of uploaded files that nobody saved
+    outside: ['semanticModelContextPart.deleteMany('],
+  },
   'semantic-models/context/generation-context.service.ts': {},
   'semantic-models/domains/semantic-model-domains.service.ts': {},
   'semantic-models/elements/element-authoring.service.ts': {},
@@ -46,30 +50,33 @@ const LOCKING: Record<string, { outside?: string[] }> = {
     // The state of a live run: a model with one is not deleted
     outside: ['semanticModelRun.updateMany(', 'semanticModelRun.updateMany('],
   },
-  'semantic-models/semantic-models.service.ts': {
-    // The removal of an ended run
-    outside: ['semanticModelRun.delete('],
-  },
+  'semantic-models/semantic-models.service.ts': {},
   'semantic-models/utils/backfill-extensions.ts': {},
 };
 
 /** They write without the lock, for the reason given. */
 const EXCEPTIONS: Record<string, string> = {
   'connections/connection-removal.ts': 'deletes ended runs only',
+  'semantic-models/runs/remove-ended-run.ts': 'deletes one ended run, under the lock of the run',
   'semantic-models/agent/nodes/persist-model.ts': 'creates a new model, which nobody can be deleting',
   'semantic-models/agent/run-cancellation.ts': 'changes the state of a live run, and a model with one is not deleted',
   'semantic-models/interchange/model-from-file.service.ts': 'creates a new model, which nobody can be deleting',
   'semantic-models/deletion/model-deletion-rows.ts': 'the deletion',
   'semantic-models/deletion/semantic-model-deletion.store.ts': 'the deletion',
   'semantic-models/suggestions/synonym-jobs.service.ts': 'adds a job under the lock (below); its other writes end, stop or delete one',
+  // Parts that no model owns: of a draft, or of a run that has not made its model (#1340)
+  'semantic-models/model-drafts/model-drafts.service.ts': 'parts of a draft; a run that starts takes them in the transaction that creates it',
+  'semantic-models/context/sections/context-sections.service.ts': 'the sections of a part, made from its text under the lock of the part: nothing is added to one that is gone (#1338)',
   // Helpers that take the client of their caller's transaction
+  'semantic-models/context/context-part-rows.ts': 'helper',
+  'semantic-models/context/run-context.service.ts': 'helper: the parts of a new run',
   'semantic-models/elements/element-sync.ts': 'helper',
   'semantic-models/elements/rejected-rows.ts': 'helper',
   'semantic-models/elements/generation-elements.ts': 'helper',
   'semantic-models/sources/run-sources.ts': 'helper',
   'semantic-models/sources/source-rows.ts': 'helper',
 };
-const HELPERS = /\b(syncElements|applyReconcilePlan|writeGenerationRows|addRunSources|addModelSources|clearModelSources|setFirstSource)\(\s*(\w+(?:\.\w+)*)/g;
+const HELPERS = /\b(syncElements|applyReconcilePlan|writeGenerationRows|addRunSources|addModelSources|clearModelSources|setFirstSource|replaceContextParts|addRunParts)\(\s*(\w+(?:\.\w+)*)/g;
 
 /** The bodies of the transactions of a file, by matching their parentheses. `recorded`: the body is the write that `withModelHistory` runs. */
 function transactions(text: string): { start: number; end: number; body: string; recorded: boolean }[] {
@@ -134,6 +141,17 @@ describe('deletion of a semantic model (architecture)', () => {
     expect([...text.matchAll(/semanticModelSuggestionJob\.create\(/g)]).toHaveLength(1);
     expect(adding).toHaveLength(1);
     expect(firstOf(adding[0].body)).toMatch(/^await holdModelUnlessDeleting\(tx, /);
+  });
+
+  it('a draft and its context are changed under the lock of the draft (#1340)', () => {
+    const context = textOf('semantic-models/context/draft-context.service.ts');
+    expect(transactions(context)).toHaveLength(1);
+    expect(firstOf(transactions(context)[0].body)).toMatch(/^const last = await lockDraft\(tx, draftId, userId\);/);
+    const drafts = textOf('semantic-models/model-drafts/model-drafts.service.ts');
+    const bodies = transactions(drafts).map(({ body }) => firstOf(body));
+    // The first is the creation, which counts the drafts of the person under a lock of its own
+    expect(bodies.map((body) => /^(const last = )?await (lockDraft\(tx, id, userId\)|tx\.\$executeRaw`SELECT pg_advisory_xact_lock)/.test(body))).toEqual([true, true, true]);
+    expect(drafts).toMatch(/handOver: async \(tx, runId\) => \{\s*const last = await lockDraft\(tx, id, userId\);/);
   });
 
   it('the helpers that write rows run in a transaction', () => {

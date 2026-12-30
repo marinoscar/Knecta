@@ -1,5 +1,6 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
+import { MAX_HISTORY_DAYS, MIN_HISTORY_DAYS } from '../../connections/query-history/query-history.dto';
 
 /** Connections in one search. */
 export const CATALOG_MAX_CONNECTIONS = 20;
@@ -22,6 +23,14 @@ const refresh = z
   .default('false')
   .transform((v) => v === 'true');
 
+/** The `readAt` of an earlier answer: what the server read before it is read again. */
+const notBefore = z.string().datetime({ offset: true }).optional();
+
+const paging = {
+  page: z.coerce.number().int().min(1).default(1),
+  pageSize: z.coerce.number().int().min(1).max(CATALOG_MAX_PAGE_SIZE).default(CATALOG_PAGE_SIZE),
+};
+
 /** The parameter repeated: one value arrives as a string, several as an array. Repeats of one id count once. */
 const connectionIds = z.preprocess(
   (v) => (v === undefined ? [] : [...new Set((Array.isArray(v) ? v : [v]).map((x) => (typeof x === 'string' ? x.toLowerCase() : x)))]),
@@ -35,7 +44,7 @@ const filterFields = {
   connectionIds,
   database: optionalName,
   schema: optionalName,
-  /** Text in the table name, without letter case. */
+  /** Text in the name of the table, its schema or its database, without letter case. */
   q: searchText,
   type: z.enum(CATALOG_TABLE_TYPES).optional(),
 };
@@ -48,22 +57,31 @@ export const catalogConnectionsQuerySchema = z.object({
   kind: z.enum(['warehouse', 'files']).optional(),
 });
 
-export const catalogTreeQuerySchema = z.object({ database: optionalName, refresh });
+export const catalogTreeQuerySchema = z.object({ database: optionalName, q: searchText, ...paging, refresh, notBefore });
 
 export const catalogTablesQuerySchema = z
   .object({
     ...filterFields,
     /** `name` ascending; `rows` descending, unknown last, then by name. */
     sort: z.enum(['name', 'rows']).default('name'),
-    page: z.coerce.number().int().min(1).default(1),
-    pageSize: z.coerce.number().int().min(1).max(CATALOG_MAX_PAGE_SIZE).default(CATALOG_PAGE_SIZE),
+    ...paging,
     refresh,
+    notBefore,
   })
   .refine(isBounded, UNBOUNDED);
 
 export const resolveTablesSchema = z.object({ filter: z.object(filterFields).strict().refine(isBounded, UNBOUNDED) }).strict();
 
+/** In the query, not in the body: the version before this one refuses a body with a field it does not know. */
+export const resolveTablesQuerySchema = z.object({ notBefore });
+
 export const catalogColumnsQuerySchema = z.object({ connectionId: z.string().uuid(), database: name, schema: name, table: name });
+
+/** `GET /api/catalog/usage` (#1349); without `days` those of the connection. */
+export const catalogUsageQuerySchema = z.object({
+  connectionId: z.string().uuid(),
+  days: z.coerce.number().int().min(MIN_HISTORY_DAYS).max(MAX_HISTORY_DAYS).optional(),
+});
 
 export type CatalogConnectionsQuery = z.infer<typeof catalogConnectionsQuerySchema>;
 export type CatalogTreeQuery = z.infer<typeof catalogTreeQuerySchema>;
@@ -71,8 +89,10 @@ export type CatalogTablesQuery = z.infer<typeof catalogTablesQuerySchema>;
 export type CatalogTableFilter = z.infer<typeof resolveTablesSchema>['filter'];
 export type CatalogColumnsQuery = z.infer<typeof catalogColumnsQuerySchema>;
 
+export class CatalogUsageQueryDto extends createZodDto(catalogUsageQuerySchema) {}
 export class CatalogConnectionsQueryDto extends createZodDto(catalogConnectionsQuerySchema) {}
 export class CatalogTreeQueryDto extends createZodDto(catalogTreeQuerySchema) {}
 export class CatalogTablesQueryDto extends createZodDto(catalogTablesQuerySchema) {}
 export class ResolveTablesDto extends createZodDto(resolveTablesSchema) {}
+export class ResolveTablesQueryDto extends createZodDto(resolveTablesQuerySchema) {}
 export class CatalogColumnsQueryDto extends createZodDto(catalogColumnsQuerySchema) {}

@@ -1,5 +1,7 @@
 # New semantic model: choose tables, source by source
 
+**Replaced.** The step Tables these mocks drew was replaced by #1343 (epic #1334): a search-first picker, drawn in [04-tables](../semantic-model-context-and-evidence/04-tables.png). The text below is kept as the record of epic #890.
+
 Design mocks (dark theme) for the table picker, epic #890, approved by the owner. One source file, `source/wizard.html`, holds every screen: open it in a browser, choose a screen in the "Screen" list at the top, and click through. Each screen is clickable and carries on from the state shown. `?screen=<id>` opens one screen (the id is the image name without `.png`), `?bare` hides the list. Regenerate the images with `xvfb-run -a node source/capture.mjs` (headful Chromium, never headless; pass screen ids to render only those).
 
 Every connection, database, schema and table name in the mocks is sample data.

@@ -8,9 +8,9 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
-import { Button } from '@mui/material';
+import { Box, Button } from '@mui/material';
 import { OpenInNew as OpenIcon } from '@mui/icons-material';
-import { getRun, retryRunState, runReportPathOf, type RunWithReport } from '../services/semanticModelRuns';
+import { fromRunState, getRun, runReportPathOf, type RunWithReport } from '../services/semanticModelRuns';
 import { usePermissions } from '../hooks/usePermissions';
 import { leftBehindText } from '../utils/leftBehind';
 import { CardSkeleton, ErrorBanner, PageContainer, PageHeader } from '../ui';
@@ -109,14 +109,18 @@ export default function SemanticModelRunPage() {
         onEnded={onEnded}
         statusLine={false}
         // The wizard would make another model of a regeneration: that one is started again on its model
-        onStartAgain={canGenerate && !isRegeneration(progress) ? () => navigate('/semantic-models/new', { state: retryRunState(run) }) : undefined}
+        onStartAgain={canGenerate && !isRegeneration(progress) ? () => navigate('/semantic-models/new', { state: fromRunState(run.id) }) : undefined}
         endActions={
           <Button key="back" variant="outlined" component={RouterLink} to={BACK.to}>
             Back to Semantic models
           </Button>
         }
       />
-      {hasReport(run) && <RunReportView run={run} modelId={run.semanticModelId} isLatest={false} canWrite={canWrite} />}
+      {hasReport(run) && (
+        <Box sx={{ mt: { xs: 3, sm: 4 } }}>
+          <RunReportView run={run} modelId={run.semanticModelId} isLatest={false} canWrite={canWrite} />
+        </Box>
+      )}
     </PageContainer>
   );
 }

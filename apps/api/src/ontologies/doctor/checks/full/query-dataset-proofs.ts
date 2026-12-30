@@ -134,7 +134,7 @@ export async function runQueryDatasetProofs(ctx: FullCheckContext, input: QueryD
             await session.sampleRows(QUERY_ROW_SAMPLE);
             rowsRead = true;
             if (!provable) return null;
-            const statements = keyStatements(session.relation(), key.columns);
+            const statements = keyStatements(session.relation(), key.columns, session.dialect);
             const duplicates = (await session.query(statements.duplicates, 1)).rowCount > 0;
             const nulls = (await session.query(statements.nulls, 1)).rowCount > 0;
             return { duplicates, nulls };

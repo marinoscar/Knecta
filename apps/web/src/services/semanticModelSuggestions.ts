@@ -21,10 +21,41 @@ export interface ContextUser {
   name: string | null;
 }
 
-export type ContextPartKind = 'text' | 'file';
+export type ContextPartKind = 'text' | 'file' | 'sql';
 
-/** One stored part of a generation context. */
-export interface ContextPart {
+export type ContextReadStatus = 'read' | 'partial' | 'unreadable';
+
+/** Why nothing, or not all, of a file could be read (#1337). */
+export type ContextReadCode =
+  | 'NO_TEXT'
+  | 'ENCRYPTED'
+  | 'TOO_LARGE'
+  | 'TOO_MANY_PAGES'
+  | 'READ_TOO_SLOW'
+  | 'READER_STOPPED'
+  | 'UNSUPPORTED_TYPE'
+  | 'NOT_TEXT';
+
+/** What Knecta knows of a file it read; all null for a typed text and for a part from before #1337. */
+export interface ContextFileFacts {
+  fileName: string | null;
+  mime: string | null;
+  bytes: number | null;
+  /** Of a PDF. */
+  pages: number | null;
+  pagesWithoutText: number | null;
+  /** Characters of its text. */
+  chars: number | null;
+  /** Words of its text; null when they were not counted. */
+  words: number | null;
+  /** Null while it is being read. */
+  readStatus: ContextReadStatus | null;
+  /** A code this version does not know may come from a newer API. */
+  readCode: ContextReadCode | (string & {}) | null;
+}
+
+/** One stored part of a generation context. An older API leaves the facts of a file out. */
+export interface ContextPart extends Partial<ContextFileFacts> {
   id: string;
   kind: ContextPartKind;
   /** The file name, or empty. */
@@ -42,6 +73,20 @@ export interface ContextPartInput {
   text: string;
 }
 
+/**
+ * A part of a `PUT`. With an id and no text the part stays as it is stored:
+ * so a file travels, whose text is never sent back, and so an uploaded file
+ * that waits (`staged`) is saved.
+ */
+export type ContextPartWrite = ContextPartInput | { id: string };
+
+/** What the API takes as files of a context; an administrator can change it. */
+export interface ContextLimits {
+  maxPdfMb: number;
+  maxPages: number;
+  maxFiles: number;
+}
+
 /** `GET`/`PUT /semantic-models/:id/context`. */
 export interface GenerationContext {
   semanticModelId: string;
@@ -54,6 +99,8 @@ export interface GenerationContext {
   updatedBy: ContextUser | null;
   updatedAt: string | null;
   modelVersion: number;
+  /** An older API leaves it out. */
+  limits?: ContextLimits;
   /** PUT only: false when the text was already stored. */
   changed?: boolean;
 }
@@ -62,10 +109,59 @@ export function getGenerationContext(modelId: string): Promise<GenerationContext
   return api.get<GenerationContext>(`/semantic-models/${modelId}/context`);
 }
 
+/** One passage of the context (#1348): a part's text is split into sections. */
+export interface ContextSection {
+  id: string;
+  partId: string;
+  title: string;
+  fileName: string | null;
+  kind: ContextPartKind;
+  heading: string | null;
+  /** Of a PDF. */
+  pageFrom: number | null;
+  pageTo: number | null;
+  text: string;
+}
+
+/** `GET /semantic-models/:id/context/sections/:sectionId`; 404 `CONTEXT_SECTION_NOT_FOUND` once the text was changed or removed. */
+export function getContextSection(modelId: string, sectionId: string): Promise<ContextSection> {
+  return api.get<ContextSection>(`/semantic-models/${modelId}/context/sections/${sectionId}`);
+}
+
 /** Replaces the whole context: a string is one text part (`""` clears), an array is the new list of parts (`[]` clears). */
-export function saveGenerationContext(modelId: string, context: string | ContextPartInput[], modelVersion: number): Promise<GenerationContext> {
+export function saveGenerationContext(modelId: string, context: string | ContextPartWrite[], modelVersion: number): Promise<GenerationContext> {
   const body = typeof context === 'string' ? { context } : { parts: context };
   return api.put<GenerationContext>(`/semantic-models/${modelId}/context`, body, { headers: { 'If-Match': `"${modelVersion}"` } });
+}
+
+export type ContextChangeKind = 'note_added' | 'note_changed' | 'note_removed' | 'file_added' | 'file_removed' | 'file_replaced';
+
+/** One difference between the stored context and the one a person is about to save. */
+export interface ContextChange {
+  kind: ContextChangeKind;
+  /** The stored part; null for an added one. */
+  partId: string | null;
+  /** The name of the file or note, or empty. */
+  title: string;
+  /** Every step reads it, so it is about the whole model; the lists then hold all of it. */
+  everything: boolean;
+  datasets: string[];
+  metrics: string[];
+}
+
+/** `POST /semantic-models/:id/context/impact` (#1341). */
+export interface ContextImpact {
+  changes: ContextChange[];
+  everything: boolean;
+  datasets: string[];
+  metrics: string[];
+  /** The stored context says the same. */
+  unchanged: boolean;
+}
+
+/** What saving these parts would affect. Writes nothing, calls no model. */
+export function getContextImpact(modelId: string, parts: ContextPartWrite[]): Promise<ContextImpact> {
+  return api.post<ContextImpact>(`/semantic-models/${modelId}/context/impact`, { parts });
 }
 
 /** True when saving the context as one text loses nothing: no part, or one untitled text part. */
@@ -94,6 +190,16 @@ export interface ContextMeasure {
   fitsOneCall: boolean | null;
   perRunCalls: number | null;
   perRunTokensEstimate: number | null;
+  /**
+   * #1339: `whole`: every step reads all of it. `selected`: it is large, so each step reads the notes, the general
+   * parts and the parts about its tables. Null when that cannot be said; absent on an older API, which always sent all of it.
+   */
+  mode?: 'whole' | 'selected' | null;
+  /**
+   * In tokens: up to `wholeTokens` every step reads all of the context; `callTokens` is the most of it one call reads,
+   * and what every step reads must fit in it. `windowKnown` false: worked out from an assumed window. Absent on an older API.
+   */
+  limits?: { windowTokens: number; windowKnown: boolean; wholeTokens: number; callTokens: number };
 }
 
 /** `POST /semantic-models/context/measure`: the size of a context. Stores nothing, calls no model. */
@@ -110,9 +216,14 @@ export function contextSizeMessage(err: unknown): string | null {
   if (!(err instanceof ApiError)) return null;
   if (err.status === 413) return 'The text is too large to send in one request (the limit is 20 MB), so nothing was saved or started. Shorten the context, then try again.';
   if (err.code !== 'CONTEXT_EXCEEDS_MODEL_WINDOW') return null;
-  const window = (err.details as { modelWindowTokens?: unknown } | undefined)?.modelWindowTokens;
-  const reads = typeof window === 'number' ? `, which reads at most ${window.toLocaleString('en-US')} tokens in one call` : '';
-  return `The context does not fit the AI model${reads}. Knecta never cuts it, so nothing was sent. Shorten the context, or ask an administrator for a model that reads more.`;
+  const { generalTokens, budgetTokens, window, modelWindowTokens } = (err.details ?? {}) as Record<string, unknown>;
+  // #1339: what every call reads is over the part of the window a context may take
+  if (typeof generalTokens === 'number' && typeof budgetTokens === 'number') {
+    const of = typeof window === 'number' ? ` of the ${window.toLocaleString('en-US')} the AI model reads in one call` : ' in one call to the AI model';
+    return `Your notes and the general parts of your files are too large: about ${generalTokens.toLocaleString('en-US')} tokens, and they may take ${budgetTokens.toLocaleString('en-US')}${of}. Every step needs them, so nothing was sent. Shorten the notes or remove a file, or ask an administrator for a model that reads more.`;
+  }
+  const reads = typeof modelWindowTokens === 'number' ? `, which reads at most ${modelWindowTokens.toLocaleString('en-US')} tokens in one call` : '';
+  return `The context does not fit the AI model${reads}, so nothing was sent. Shorten the context, or ask an administrator for a model that reads more.`;
 }
 
 export type SuggestionTarget = 'synonyms' | 'description';
@@ -176,6 +287,7 @@ export function suggestionErrorMessage(err: unknown): string {
 /** Words for a failed context write. */
 export function contextErrorMessage(err: unknown): string {
   if (isStaleVersion(err)) return STALE_VERSION_MESSAGE;
+  if (err instanceof ApiError && err.code === 'CONTEXT_FILE_READING') return 'A file is still being read, so nothing was saved. Try again when it is read.';
   return contextSizeMessage(err) ?? (err instanceof Error ? err.message : 'The context could not be saved');
 }
 

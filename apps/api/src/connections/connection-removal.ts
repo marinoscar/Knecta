@@ -1,6 +1,7 @@
 import { ConflictException } from '@nestjs/common';
 import { RunStatus } from '@prisma/client';
 import { isForeignKeyViolation } from '../common/utils/foreign-key-violation';
+import { runEvidenceDeletes } from '../semantic-models/evidence/evidence-rows';
 import type { PrismaService } from '../prisma/prisma.service';
 import { modelsOnConnection } from '../semantic-models/sources/source-rows';
 import { selectionNames } from '../semantic-models/sources/run-selection';
@@ -84,11 +85,11 @@ export async function assertConnectionNotInUse(
  */
 export async function removeConnection(prisma: PrismaService, connectionId: string): Promise<void> {
   await assertConnectionNotInUse(prisma, connectionId);
+  const endedRuns = { connectionId, semanticModelId: null, status: { notIn: LIVE_RUN_STATUSES } };
   try {
     await prisma.$transaction([
-      prisma.semanticModelRun.deleteMany({
-        where: { connectionId, semanticModelId: null, status: { notIn: LIVE_RUN_STATUSES } },
-      }),
+      ...runEvidenceDeletes(prisma, endedRuns),
+      prisma.semanticModelRun.deleteMany({ where: endedRuns }),
       prisma.dataConnection.delete({ where: { id: connectionId } }),
     ]);
   } catch (error) {

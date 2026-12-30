@@ -166,7 +166,7 @@ describe('regeneration flow', () => {
     await user.click(screen.getByRole('button', { name: 'open' }));
     const dialog = await screen.findByRole('dialog', { name: 'Regenerate orders' });
     await user.click(within(dialog).getByRole('button', { name: 'Regenerate' }));
-    expect(await within(dialog).findByRole('alert')).toHaveTextContent('The context does not fit the AI model. Knecta never cuts it, so nothing was sent.');
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('The context does not fit the AI model, so nothing was sent. Shorten the context, or ask an administrator for a model that reads more.');
     expect(screen.queryByTestId('run-view')).not.toBeInTheDocument();
   });
 });

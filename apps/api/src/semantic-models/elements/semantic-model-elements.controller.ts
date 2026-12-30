@@ -8,6 +8,9 @@ import {
   BulkElementsDto,
   CHECK_STATUS_VALUES,
   ELEMENT_KIND_VALUES,
+  ELEMENT_ORIGIN_VALUES,
+  ELEMENT_SORT_VALUES,
+  ELEMENT_SOURCE_VALUES,
   ElementQueryDto,
   REVIEW_STATUS_VALUES,
   ResolveProposalDto,
@@ -38,12 +41,15 @@ export class SemanticModelElementsController {
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
   @ApiOperation({
     summary: 'List the elements of a semantic model with their review state',
-    description: 'Paged (50, at most 100). Each row has the element summary a list needs (name, expression or columns, first line of the description), review and check status, origin and evidence (counts and ratios only). Requires `semantic_models:read`.',
+    description: 'Paged (50, at most 100). Each row has the element summary a list needs (name, expression or columns, first line of the description), review and check status, origin and evidence (counts and ratios only), and `review`: how much it needs a review, why, and how often SQL that people wrote shows it. Requires `semantic_models:read`.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiQuery({ name: 'kind', required: false, enum: ELEMENT_KIND_VALUES })
   @ApiQuery({ name: 'status', required: false, enum: REVIEW_STATUS_VALUES })
   @ApiQuery({ name: 'check', required: false, enum: CHECK_STATUS_VALUES })
+  @ApiQuery({ name: 'origin', required: false, enum: ELEMENT_ORIGIN_VALUES, description: 'One or several, separated by commas' })
+  @ApiQuery({ name: 'source', required: false, enum: ELEMENT_SOURCE_VALUES, description: '`names_only`: elements with no provenance, or only of the kinds `catalog` and `profile`; never one a person added, nor a relationship the database declares' })
+  @ApiQuery({ name: 'sort', required: false, enum: ELEMENT_SORT_VALUES, description: '`review`: elements that need a review first, then the riskiest, then the most used, then by key. `name`, the default: by kind, then key' })
   @ApiQuery({ name: 'q', required: false, type: String, description: 'Text in the element key' })
   @ApiQuery({ name: 'dataset', required: false, type: String, description: 'Elements of one dataset (its fields, metrics and relationships)' })
   @ApiQuery({ name: 'page', required: false, type: Number })

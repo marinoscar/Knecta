@@ -8,6 +8,9 @@
  * The report holds counts, names, reason codes and short messages. It never
  * holds a prompt, SQL text or a warehouse value.
  */
+import type { RunContextReport } from '../../context/run-call-context';
+import type { RunEvidenceReport } from '../../evidence/collect-run-evidence';
+import type { MetricOutcome } from '../metrics/metric-checks';
 import type { AgentStateType } from '../state';
 import { summarizeTableProfile, TableProfileSummary } from '../profile/table-profile';
 import { severalSources } from '../../sources/run-sources';
@@ -24,6 +27,8 @@ export type FailedTableReasonCode =
   | 'discovery_failed'
   /** The model call failed (provider error, timeout) */
   | 'llm_error'
+  /** The provider refused the key (#1370) */
+  | 'llm_key_refused'
   /** The model answered, but not with an answer that matches the output schema, after one retry (SMQ.6) */
   | 'invalid_response'
   | 'unknown_error';
@@ -216,6 +221,9 @@ export interface RunMetricsReport {
   /** Kept metrics over several sources, which nothing can check (#644). Absent when there are none. */
   notChecked?: number;
   dryRunEnabled?: boolean;
+  /** #1350: all checked metrics by check status, kept or not, and how many of them the warehouse ran or refused. */
+  checks?: { passed: number; inconclusive: number; failed: number; notChecked: number };
+  ran?: number;
   /** #563: metrics sent to the one repair call, and how many it repaired; absent without a call. */
   repairAttempted?: number;
   repaired?: number;
@@ -246,6 +254,10 @@ export interface SemanticModelRunReport {
   repairs?: RunRepairsReport;
   /** SMQ.19: the domain suggestion */
   domains?: RunDomainsReport;
+  /** SCE.5: how the calls read the context; absent without one */
+  context?: RunContextReport;
+  /** SCE.13: views, SQL files and query history (SCE.15) read; absent when the step was skipped */
+  evidence?: RunEvidenceReport;
 }
 
 /** Review skip reasons (`review.skippedReason`). */
@@ -362,6 +374,8 @@ export function buildRunReport(state: AgentStateType, opts: { failed?: boolean }
     ...profileAndDescribe(state),
     ...(state.repairs ? { repairs: capRepairs(state.repairs) } : {}),
     ...(state.domainProposal ? { domains: { ...state.domainProposal.report } } : {}),
+    ...(state.context ? { context: state.context.report() } : {}),
+    ...(state.evidence ? { evidence: state.evidence } : {}),
   };
 }
 
@@ -396,6 +410,7 @@ function metricsSection(state: AgentStateType): RunMetricsReport {
   const rejectedByReason: Record<string, number> = {};
   for (const o of outcomes) if (!o.kept && o.reasonCode) rejectedByReason[o.reasonCode] = (rejectedByReason[o.reasonCode] ?? 0) + 1;
   const notChecked = outcomes.filter((o) => o.kept && o.checkStatus === 'not_checked').length;
+  const having = (status: MetricOutcome['checkStatus']) => outcomes.filter((o) => o.checkStatus === status).length;
   const defaults = outcomes
     .filter((o) => o.reasonCode === 'plain_aggregate' && o.evidence.defaultAggregation?.aggregation)
     .map((o) => o.evidence.defaultAggregation!.field);
@@ -410,6 +425,8 @@ function metricsSection(state: AgentStateType): RunMetricsReport {
     ...(notChecked > 0 ? { notChecked } : {}),
     ...(proposal.dryRunEnabled !== undefined ? { dryRunEnabled: proposal.dryRunEnabled } : {}),
     ...(proposal.repairAttempted !== undefined ? { repairAttempted: proposal.repairAttempted, repaired: proposal.repaired ?? 0 } : {}),
+    checks: { passed: having('passed'), inconclusive: having('inconclusive'), failed: having('failed'), notChecked: having('not_checked') },
+    ran: outcomes.filter((o) => ['passed', 'failed'].includes(o.evidence.checks.dry_run ?? '')).length,
     rejectedByReason,
     defaultAggregations: [...new Set(defaults)],
     items: outcomes.slice(0, MAX_REPORT_LIST).map((o) => ({

@@ -10,8 +10,20 @@
  * Plain functions over `DiscoveryService`, so that `semantic-models` and
  * `ontologies` share them without a module cycle.
  */
-import { ServiceUnavailableException } from '@nestjs/common';
-import type { ColumnInfo, DatabaseInfo, SchemaInfo, TableAccess, TableColumn, TableInfo } from '../../connections/drivers/driver.interface';
+import { HttpException, ServiceUnavailableException } from '@nestjs/common';
+import type {
+  ColumnInfo,
+  DatabaseInfo,
+  SchemaInfo,
+  SchemaTableCounts,
+  TableAccess,
+  TableColumn,
+  TableInfo,
+  TableSearch,
+  TableSearchResult,
+} from '../../connections/drivers/driver.interface';
+import { NoWarehouseError, UnityCatalogRequiredError } from '../../connections/drivers/warehouse-error';
+import { sourceNotDiscoverable } from '../../connections/source-discoverable';
 import { definitionOf } from '../elements/element-document';
 import { datasetTable, tableKey } from '../sources/dataset-source';
 import type { CatalogRead, LiveColumn } from '../regeneration/schema-drift';
@@ -26,13 +38,28 @@ export const CATALOG_CONCURRENCY = 4;
  */
 export const COLUMN_BATCH_TABLES = 500;
 
-/** Why one schema or table could not be read. */
-export type CatalogReadReason = 'permission_denied' | 'discovery_failed';
+/**
+ * Why one schema or table could not be read. `no_warehouse`: the engine reads
+ * its catalog with a warehouse, and none runs. `unity_catalog_required`: the
+ * workspace, or the catalog asked for, is not in Unity Catalog (Databricks).
+ */
+export type CatalogReadReason = 'permission_denied' | 'discovery_failed' | 'no_warehouse' | 'unity_catalog_required';
+
+/** The reason an error of a catalog call gives; its text is not kept. */
+function catalogReadReason(error: unknown): CatalogReadReason {
+  if (error instanceof NoWarehouseError) return 'no_warehouse';
+  if (error instanceof UnityCatalogRequiredError) return 'unity_catalog_required';
+  return /permission|denied|not authorized/i.test((error as Error)?.message ?? '') ? 'permission_denied' : 'discovery_failed';
+}
 
 /** The discovery calls behind browsing a data source (`DiscoveryService`). */
 export interface CatalogBrowser extends CatalogDiscovery {
   listDatabases(connectionId: string): Promise<{ data: DatabaseInfo[] }>;
   listSchemas(connectionId: string, database: string): Promise<{ data: SchemaInfo[] }>;
+  /** Only for an engine that searches its own catalog (`tableSearchReach`). */
+  searchTables?(connectionId: string, search: TableSearch): Promise<{ data: TableSearchResult }>;
+  /** Null: the engine counts nothing at once, and the tables are listed schema by schema. */
+  countTables?(connectionId: string, database: string): Promise<{ data: SchemaTableCounts | null }>;
 }
 
 /** The discovery calls the listing of a model needs (`DiscoveryService`). */
@@ -122,9 +149,7 @@ export async function readCatalog<T>(fn: () => Promise<{ data: T[] }>, options: 
   } catch (err) {
     // A cancelled read is not a finding about the warehouse
     options.signal?.throwIfAborted();
-    const reasonCode: CatalogReadReason = /permission|denied|not authorized/i.test((err as Error)?.message ?? '')
-      ? 'permission_denied'
-      : 'discovery_failed';
+    const reasonCode = catalogReadReason(err);
     options.onReadFailed?.((err as Error)?.name ?? 'Error', reasonCode);
     return { status: 'inconclusive', reasonCode };
   }
@@ -176,6 +201,17 @@ export function catalogUnavailable(reason: string): ServiceUnavailableException 
     message: 'The catalog of the data source could not be read',
     details: { reason },
   });
+}
+
+/** What a request answers when a read it needs failed: 422 when the connection has no catalog Knecta reads, else `catalogUnavailable`. */
+export function catalogReadFailed(connectionId: string, reason: string): HttpException {
+  return reason === 'unity_catalog_required' ? sourceNotDiscoverable(connectionId, reason) : catalogUnavailable(reason);
+}
+
+/** The same for the error of a discovery call; any other error stays what it is. */
+export function catalogCallError(connectionId: string, error: unknown): unknown {
+  if (!(error instanceof NoWarehouseError || error instanceof UnityCatalogRequiredError)) return error;
+  return catalogReadFailed(connectionId, catalogReadReason(error));
 }
 
 /**

@@ -18,7 +18,7 @@ import {
   CatalogReadOptions,
   CatalogTarget,
   catalogSchemas,
-  catalogUnavailable,
+  catalogReadFailed,
   matchName,
   readCatalog,
   readSchemas,
@@ -118,7 +118,7 @@ export class AuthoringTablesService {
   async listAvailable(modelId: string, query: AvailableTablesQuery): Promise<AvailableTablesResponse> {
     const model = await this.loadModel(modelId, sourceChoiceOf(query));
     const modelSchemas = catalogSchemas(model.model, [], model.notRead);
-    const names = this.itemsOf(await this.readSchemas(model)).map((s) => s.name);
+    const names = this.itemsOf(model, await this.readSchemas(model)).map((s) => s.name);
     const schemas = names.map((name) => ({ name, inModel: modelSchemas.has(name.toLowerCase()) }));
 
     const schema = query.schema ? matchName(names, query.schema) : this.defaultSchema(names, modelSchemas);
@@ -136,7 +136,7 @@ export class AuthoringTablesService {
 
     const inModel = modelTableKeys(model);
     const q = query.q?.toLowerCase();
-    const tables = this.itemsOf(await this.readTables(model, schema)).filter(
+    const tables = this.itemsOf(model, await this.readTables(model, schema)).filter(
       (t) => !inModel.has(tableKey({ schema, table: t.name })) && (!q || t.name.toLowerCase().includes(q)),
     );
     const start = (page - 1) * pageSize;
@@ -169,9 +169,9 @@ export class AuthoringTablesService {
       readCatalog(() => this.discovery.listUniqueConstraints(...place), this.readOptions(modelId)),
       this.readForeignKeys(model, source.schema),
     ]);
-    const columns = this.itemsOf(columnsRead);
+    const columns = this.itemsOf(model, columnsRead);
     // A table always has columns: an empty listing means this login may not see them
-    if (columns.length === 0) this.unavailable('columns_not_listed');
+    if (columns.length === 0) this.unavailable(model, 'columns_not_listed');
     if (comment.status !== 'checked') {
       warnings.push({ code: 'table_comment_unreadable', message: 'The comment of the table could not be read' });
     }
@@ -251,9 +251,9 @@ export class AuthoringTablesService {
   private async findTable(model: LoadedModel, asked: string): Promise<{ schema: string; table: string }> {
     const dot = asked.indexOf('.');
     // The engines answer an unknown schema differently (an error or no table), so it is looked up first
-    const schema = matchName(this.itemsOf(await this.readSchemas(model)).map((s) => s.name), asked.slice(0, dot));
+    const schema = matchName(this.itemsOf(model, await this.readSchemas(model)).map((s) => s.name), asked.slice(0, dot));
     if (!schema) this.tableNotFound();
-    const table = matchName(this.itemsOf(await this.readTables(model, schema)).map((t) => t.name), asked.slice(dot + 1));
+    const table = matchName(this.itemsOf(model, await this.readTables(model, schema)).map((t) => t.name), asked.slice(dot + 1));
     if (!table) this.tableNotFound();
     return { schema, table };
   }
@@ -292,14 +292,14 @@ export class AuthoringTablesService {
     };
   }
 
-  /** The items of a read; 503 when it failed. */
-  private itemsOf<T>(read: CatalogRead<T>): T[] {
-    if (read.status !== 'checked') this.unavailable(read.reasonCode);
+  /** The items of a read; 503 when it failed, 422 when the connection has no catalog Knecta reads. */
+  private itemsOf<T>(model: LoadedModel, read: CatalogRead<T>): T[] {
+    if (read.status !== 'checked') this.unavailable(model, read.reasonCode);
     return read.items;
   }
 
-  private unavailable(reason: string): never {
-    throw catalogUnavailable(reason);
+  private unavailable(model: LoadedModel, reason: string): never {
+    throw catalogReadFailed(model.at.connectionId, reason);
   }
 
   private schemaNotFound(): never {

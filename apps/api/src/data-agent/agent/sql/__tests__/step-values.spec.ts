@@ -10,7 +10,7 @@ import {
 } from '../../../../connections/drivers/read-only-sql';
 import type { StepResultData } from '../../types';
 import { fillStepRefs, findPlaceholders, findStepRefs, MAX_STEP_VALUES, neutraliseStepRefs } from '../step-values';
-import type { SqlDialect } from '../sql-analysis';
+import type { SqlDialect } from '../../../../common/sql/sql-analysis';
 
 const DIALECTS: SqlDialect[] = ['postgresql', 'snowflake', 'mysql', 'databricks', 'duckdb', 'sqlserver'];
 

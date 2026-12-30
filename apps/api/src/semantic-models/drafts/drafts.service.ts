@@ -7,12 +7,14 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import type { Prisma } from '@prisma/client';
 import type { ZodTypeAny } from 'zod';
 import { resolveDataAgentSettings, resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { LlmService, type PhaseModelInfo } from '../../llm/llm.service';
+import { modelWindowTokens } from '../../llm/model-windows';
 import { SUGGEST_CREATIVE_TEMPERATURE_BOOST } from '../../llm/phase-defaults';
 import { RateLimiter } from '../../oauth/rate-limiter';
 import { startAiUsage } from '../../ai-usage/ai-usage-context';
@@ -22,6 +24,8 @@ import { AgentService } from '../agent/agent.service';
 import { DescribeOutputSchema } from '../agent/describe/describe-output';
 import { warehouseEngineName } from '../agent/metrics/warehouse-engine';
 import { batchColumns } from '../agent/prompts/describe-dataset-prompt';
+import type { PromptContext } from '../context/context-block';
+import { ModelContextService, typedContext } from '../context/model-context.service';
 import { resolveRequestContext } from '../context/generation-context';
 import { definitionOf, extractElements, splitChildKey, summarizeFragment } from '../elements/element-document';
 import { fieldsOf } from '../suggestions/suggestion-input';
@@ -95,8 +99,9 @@ interface DraftJob {
   stored: StoredElement | null;
   /** The form state, else the stored fragment. */
   form: Fragment | null;
-  context: string | null;
-  call: (schema: ZodTypeAny, prompt: string, callIndex?: number) => Promise<StructuredCallResult>;
+  /** What the calls about these datasets read of the context. */
+  contextFor: (datasets: readonly unknown[], of: { sources: readonly RunSource[]; promptCharacters: number }) => Promise<PromptContext>;
+  call: (schema: ZodTypeAny, prompt: string, context: PromptContext, callIndex?: number) => Promise<StructuredCallResult>;
 }
 
 interface DraftResult {
@@ -137,6 +142,7 @@ export class DraftsService {
     private readonly agentService: AgentService,
     private readonly systemSettingsService: SystemSettingsService,
     private readonly sources: SemanticModelSourcesService,
+    @Optional() private readonly modelContext?: ModelContextService,
   ) {}
 
   /** Counts one draft request for the user; 429 over the limit. */
@@ -171,15 +177,20 @@ export class DraftsService {
 
     // Built on the first call, so a request that names a missing dataset answers 404 with or without a provider
     let chatModel: Promise<ChatModel> | undefined;
+    const chat = () => (chatModel ??= this.phaseModel(req.kind, req.mode));
     let calls = 0;
     const job: DraftJob = {
       model,
       req,
       stored,
       form,
-      context,
-      call: async (schema, prompt, callIndex = 0) => {
-        const { llm, provider, info } = await (chatModel ??= this.phaseModel(req.kind, req.mode));
+      contextFor: async (datasets, of) => {
+        const { provider, info } = await chat();
+        const request = { semanticModelId: modelId, context, contextUsed, windowTokens: modelWindowTokens(provider, info?.model), model: info?.model };
+        return (this.modelContext ? await this.modelContext.open(request) : typedContext(request)).forDatasets(datasets, of);
+      },
+      call: async (schema, prompt, context, callIndex = 0) => {
+        const { llm, provider, info } = await chat();
         calls += 1;
         return tracedStructuredCall(this.prisma, this.logger, {
           modelId,
@@ -242,21 +253,26 @@ export class DraftsService {
     });
     const at = connectionOfDataset(dataset, model.sources);
     const batches = batchColumns(profile.columns, describe.columnsPerCall);
-
-    const run = async (i: number) => {
-      const batch = batches[i];
-      const columns = batch.columns.map((c) => c.name);
-      const prompt = buildDatasetDraftPrompt({
+    const promptOf = (batch: (typeof batches)[number], context: PromptContext) =>
+      buildDatasetDraftPrompt({
         profile,
         databaseName: at?.database ?? '',
         connection: promptConnectionOfDataset(dataset, model.sources),
         modelName: model.name,
         batch,
         mode: req.mode,
-        context: job.context,
+        context,
         request: text(req.request),
       });
-      const call = await job.call(DescribeOutputSchema, prompt, i);
+    // Every batch gets the same context
+    const promptCharacters = Math.max(...batches.map((batch) => promptOf(batch, null).length));
+    const context = await job.contextFor([dataset], { sources: model.sources, promptCharacters });
+
+    const run = async (i: number) => {
+      const batch = batches[i];
+      const columns = batch.columns.map((c) => c.name);
+      const prompt = promptOf(batch, context);
+      const call = await job.call(DescribeOutputSchema, prompt, context, i);
       return { call, columns, answer: call.error ? null : readDescribeAnswer(call.candidate, dataset.name, columns) };
     };
     const results: Array<Awaited<ReturnType<typeof run>>> = [];
@@ -308,7 +324,7 @@ export class DraftsService {
     const exclude = (req.exclude ?? []).map(joinOf).filter((j) => j !== null);
     const shown = new Set(datasets.map((d) => d.name));
 
-    const prompt = buildRelationshipDraftPrompt({
+    const promptWith = (context: PromptContext) => buildRelationshipDraftPrompt({
       modelName: model.name,
       datasets,
       scope,
@@ -316,12 +332,17 @@ export class DraftsService {
       known: [...existing, ...exclude].filter((j) => shown.has(j.from) && shown.has(j.to)),
       form: { name: text(form?.name), join: joinOf(form), description: text(summarizeFragment('relationship', form).note) },
       mode: req.mode,
-      context: job.context,
+      context,
       request: text(req.request),
     });
+    const context = await job.contextFor(
+      [...shown].map((name) => resolveDataset(doc, name)),
+      { sources: model.sources, promptCharacters: promptWith(null).length },
+    );
+    const prompt = promptWith(context);
     const editorNames = (req.exclude ?? []).map((r) => text(r.name)).filter(Boolean);
     const takenNames = [...(await this.takenNames(model, 'relationship', stored?.key ?? null)), ...editorNames];
-    const call = await job.call(DraftRelationshipsOutputSchema, prompt);
+    const call = await job.call(DraftRelationshipsOutputSchema, prompt, context);
     const result = this.read(call, (candidate) =>
       finalizeRelationshipDrafts(candidate, {
         doc,
@@ -361,19 +382,24 @@ export class DraftsService {
     const request = text(req.request);
     const { datasets, relationships, omitted } = metricPromptScope(model.model, { dataset, request, budget: DRAFT_DATASETS_TOKEN_BUDGET, connectionOf });
 
-    const prompt = buildMetricDraftPrompt({
+    const promptWith = (context: PromptContext) => buildMetricDraftPrompt({
       modelName: model.name,
       engine: warehouseEngineName(engine),
       datasets,
       relationships,
       mode: req.mode,
-      context: job.context,
+      context,
       request,
       dataset,
       form: metricFormState(form, databaseType),
     });
+    const context = await job.contextFor(
+      datasets.map((d) => resolveDataset(model.model, d.name)),
+      { sources, promptCharacters: promptWith(null).length },
+    );
+    const prompt = promptWith(context);
     const takenNames = await this.takenNames(model, 'metric', stored?.key ?? null);
-    const call = await job.call(DraftMetricsOutputSchema, prompt);
+    const call = await job.call(DraftMetricsOutputSchema, prompt, context);
     const result = this.read(call, (candidate) =>
       finalizeMetricDraft(candidate, { doc: model.model, form, takenNames, declaredOn: stored?.dataset }),
     );

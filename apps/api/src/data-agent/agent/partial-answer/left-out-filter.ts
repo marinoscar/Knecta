@@ -21,7 +21,7 @@ import { load } from 'js-yaml';
 import type { ContextPack } from '../../../ontologies/grounding/grounding.types';
 import { normalizeText, questionTerms, tokenize } from '../../../ontologies/grounding/lexical';
 import type { TopologyEdge } from '../../../ontologies/join-paths/join-path-resolver';
-import { datasetOfTable, type DatasetTableRef, ident, parseSelect, readStatement, type SqlDialect, subqueryAst } from '../sql/sql-analysis';
+import { datasetOfTable, type DatasetTableRef, ident, parseSelect, readStatement, type SqlDialect, subqueryAst } from '../../../common/sql/sql-analysis';
 import { evaluateDate } from '../utils/date-expression';
 import { meaningfulTokens } from '../utils/filter-probe';
 import { namesPeriod } from '../utils/question-period';

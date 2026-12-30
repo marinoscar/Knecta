@@ -11,6 +11,7 @@ import {
   parseUniqueColumnsRow,
   profileDialectFor,
   profileTableRef,
+  randomSampleOf,
   quoteIdent,
 } from '../table-profile-sql';
 
@@ -168,5 +169,61 @@ describe('table profiling SQL (SMQ.6)', () => {
     });
     // SUM over an empty sample is NULL: zero empty rows
     expect(parseColumnStatsRow(['0', '0', null, null, null], 1).columns[0].emptyCount).toBe(0);
+  });
+});
+
+describe('the random sample of a profile (#1345)', () => {
+  const columns = [{ name: 'id', kind: 'numeric' as const }];
+  const statements = (random: ReturnType<typeof randomSampleOf>) => [
+    buildColumnStatsSql('"s"."t"', columns, 1000, random),
+    buildTopValuesSql('"s"."t"', 'status', 1000, 5, random),
+    buildTopValuesOfColumnsSql('"s"."t"', ['status'], 1000, 5, random),
+  ];
+
+  it('samples a small PostgreSQL table by row and a large one by page, with a fixed seed and a row cap', () => {
+    expect(randomSampleOf('postgresql', 1000, 6000)).toEqual({ clause: 'TABLESAMPLE BERNOULLI (16.666667) REPEATABLE (1345)', maxRows: 3000, leastRows: 500 });
+    expect(randomSampleOf('postgresql', 1000, 100_000)!.clause).toMatch(/BERNOULLI \(1\.000000\)/);
+    expect(randomSampleOf('postgresql', 1000, 2_000_000)!.clause).toBe('TABLESAMPLE SYSTEM (0.050000) REPEATABLE (1345)');
+  });
+
+  it('writes the clause of Snowflake and of DuckDB', () => {
+    expect(randomSampleOf('snowflake', 1000, 10_000)).toEqual({ clause: 'SAMPLE BERNOULLI (10.000000) SEED (1345)', maxRows: 3000, leastRows: 500 });
+    const duck = { clause: 'TABLESAMPLE reservoir(1000 ROWS) REPEATABLE (1345)', maxRows: null, leastRows: 0 };
+    expect(randomSampleOf('duckdb', 1000, 10_000)).toEqual(duck);
+    // A file has no row estimate and needs none
+    expect(randomSampleOf('duckdb', 1000, null)).toEqual(duck);
+  });
+
+  it('never writes an exponent for the share of a huge table', () => {
+    expect(randomSampleOf('postgresql', 10, 1e15)!.clause).toContain('(0.000001)');
+    expect(randomSampleOf('snowflake', 10, 1e15)!.clause).toContain('(0.000001)');
+  });
+
+  it('takes none without a row estimate (a view, a table never analysed) or of a table no larger than the sample', () => {
+    expect(randomSampleOf('postgresql', 1000, null)).toBeNull();
+    expect(randomSampleOf('snowflake', 1000, null)).toBeNull();
+    for (const dialect of ['postgresql', 'snowflake', 'duckdb'] as const) {
+      expect(randomSampleOf(dialect, 1000, 1000)).toBeNull();
+      expect(randomSampleOf(dialect, 1000, 0)).toBeNull();
+    }
+  });
+
+  it.each(['postgresql', 'snowflake', 'duckdb'] as const)('builds read-only statements over the %s sample', (dialect) => {
+    const random = randomSampleOf(dialect, 1000, 6000)!;
+    for (const sql of statements(random)) {
+      expect(sql).toContain(`"s"."t" ${random.clause}`);
+      expect(() => validateReadOnly(sql, { dialect })).not.toThrow();
+    }
+  });
+
+  it('limits the rows drawn, after the condition of the column', () => {
+    const [stats, top] = statements(randomSampleOf('postgresql', 1000, 6000));
+    expect(stats).toContain('REPEATABLE (1345) LIMIT 3000)');
+    expect(top).toContain('REPEATABLE (1345) WHERE "status" IS NOT NULL LIMIT 3000)');
+    expect(statements(randomSampleOf('duckdb', 1000, 6000))[0]).toContain('reservoir(1000 ROWS) REPEATABLE (1345)) "knecta_sample"');
+  });
+
+  it('is left out of the statements of the first rows', () => {
+    for (const sql of statements(null)) expect(sql).not.toMatch(/SAMPLE|reservoir/);
   });
 });

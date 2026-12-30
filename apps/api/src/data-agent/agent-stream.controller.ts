@@ -29,6 +29,7 @@ import { LlmModelConfig } from '../llm/llm.service';
 import { ApiTag } from '../openapi/api-tags';
 import { ApiData } from '../openapi/response-schema';
 import { AnswerNowResultSchema, StopAnswerResultSchema } from './data-agent.responses';
+import { traceErrorText } from '../llm/credential-redaction';
 
 /**
  * Agent Stream Controller
@@ -177,8 +178,8 @@ export class AgentStreamController {
       }
       // No exit leaves the message `generating` (#817); one that has ended already is left as it is
       await this.dataAgentService.failAnswer(messageId, error instanceof NoUserMessageError ? 'no_user_message' : 'setup_failed');
-      const errorMessage = error instanceof Error ? error.message : 'An error occurred';
-      const errorStack = error instanceof Error ? error.stack : undefined;
+      const errorMessage = error instanceof Error ? traceErrorText(error) : 'An error occurred';
+      const errorStack = error instanceof Error && error.stack ? traceErrorText(error.stack) : undefined;
       this.logger.error(`Stream error: ${errorMessage}`, errorStack);
       emit({ type: 'message_error', message: errorMessage });
     } finally {

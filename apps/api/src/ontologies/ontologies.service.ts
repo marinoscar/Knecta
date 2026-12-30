@@ -30,6 +30,7 @@ import { UpdateOntologyDto } from './dto/update-ontology.dto';
 import { exportGraphToTurtle } from './utils/rdf-exporter.util';
 import { hashSemanticModel } from '../semantic-models/utils/semantic-model-hash';
 import { isForeignKeyViolation } from '../common/utils/foreign-key-violation';
+import { UNPROVEN_RELATIONSHIPS_INCLUDE, heldBackRelationships } from './sources/held-back-relationships';
 import { MODEL_SOURCES_INCLUDE, toModelSources, type ModelSource } from '../semantic-models/sources/source-rows';
 import { BusinessProjectionService } from './business/business-projection.service';
 import { buildErrorCode, errorClass, type BuildErrorCode } from './build/build-error-code';
@@ -101,7 +102,7 @@ export function benchmarkSuiteKeyOf(ontology: {
 }
 
 /** What `load_graph` gave: the counts, or the error that ends the build. */
-type GraphLoad = { nodeCount: number; relationshipCount: number } | { error: unknown };
+type GraphLoad = { nodeCount: number; relationshipCount: number; heldBackCount?: number } | { error: unknown };
 
 /** What a graph is built from: the document of the semantic model and its connections. */
 interface ModelToBuild {
@@ -111,6 +112,8 @@ interface ModelToBuild {
   /** The version of the model that has this document, read with it: a later edit of the model does not change it. */
   modelVersion: number;
   sources: readonly ModelSource[];
+  /** Names of the relationships no answer joins on (#1345), read with the document. */
+  heldBack: ReadonlySet<string>;
 }
 
 /** A claimed rebuild or retry, ready to run. */
@@ -134,6 +137,10 @@ const buildUsage = (ontologyId: string, userId: string): AiUsageContext => ({
   sourceType: 'ontology_build',
   sourceId: ontologyId,
 });
+
+/** The part of a build's report the loaded graph gives; undefined when no relationship was held back. */
+const heldBackReport = (load: GraphLoad): BuildReport | undefined =>
+  'error' in load || !load.heldBackCount ? undefined : { relationships: { heldBack: load.heldBackCount } };
 
 /** The outcome of a build in audit meta: keys and codes only. */
 function buildAuditFields({ status, steps }: Pick<BuildSnapshot, 'status' | 'steps'>) {
@@ -408,13 +415,13 @@ export class OntologiesService {
   private async modelToBuild(semanticModelId: string, missing: () => Error): Promise<ModelToBuild> {
     const semanticModel = await this.prisma.semanticModel.findUnique({
       where: { id: semanticModelId },
-      include: { sources: MODEL_SOURCES_INCLUDE },
+      include: { sources: MODEL_SOURCES_INCLUDE, elements: UNPROVEN_RELATIONSHIPS_INCLUDE },
     });
     if (!semanticModel) throw missing();
     assertModelNotDeleting(semanticModel);
     if (semanticModel.status !== 'ready') throw new BadRequestException('Semantic model must be in ready status');
     if (!semanticModel.model) throw new BadRequestException('Semantic model has no data');
-    return { semanticModelId, modelName: semanticModel.name, model: semanticModel.model, modelVersion: semanticModel.modelVersion, sources: toModelSources(semanticModel.sources) };
+    return { semanticModelId, modelName: semanticModel.name, model: semanticModel.model, modelVersion: semanticModel.modelVersion, sources: toModelSources(semanticModel.sources), heldBack: heldBackRelationships(semanticModel.elements) };
   }
 
   /**
@@ -429,9 +436,9 @@ export class OntologiesService {
     recorder: OntologyBuildRecorder,
   ) {
     const id: string = created.id;
-    const { model, sources } = toBuild;
+    const { model, sources, heldBack } = toBuild;
     let businessSeed: CreationSeedResult | undefined;
-    const load = await this.loadGraph(recorder, id, model, { sources });
+    const load = await this.loadGraph(recorder, id, model, { sources, heldBack });
     if (!('error' in load)) {
       await this.runLaterSteps(recorder, id, model, {
         seedConcepts: async (seeder) => {
@@ -444,7 +451,7 @@ export class OntologiesService {
         },
       });
     }
-    const ontology = await this.endBuild(recorder, id, toBuild, load);
+    const ontology = await this.endBuild(recorder, id, toBuild, load, heldBackReport(load));
     if (ontology.status === 'ready') this.logger.log(`Ontology ${ontology.name} created by user ${userId}`);
 
     // Create audit event
@@ -504,7 +511,7 @@ export class OntologiesService {
     recorder: OntologyBuildRecorder,
     id: string,
     model: any,
-    options: { sources: readonly ModelSource[]; replaceGraph?: boolean },
+    options: Pick<ModelToBuild, 'sources' | 'heldBack'> & { replaceGraph?: boolean },
   ): Promise<GraphLoad> {
     const { take, hooks } = this.graphWrites(recorder, id);
     await recorder.stepStarted('load_graph', 0);
@@ -513,6 +520,7 @@ export class OntologiesService {
       if (options.replaceGraph) await this.neoOntologyService.deleteGraph(id, hooks);
       const load = await this.neoOntologyService.loadGraph(id, model, {
         sources: options.sources,
+        heldBack: options.heldBack,
         onProgress: (done, total) => recorder.advance('load_graph', done, total),
         ...hooks,
       });
@@ -840,10 +848,10 @@ export class OntologiesService {
 
   /** All five steps of a rebuild or a retry, and everything that follows a new graph. */
   private async runFullBuild(job: BuildJob): Promise<any> {
-    const { recorder, ontology: existing, model, sources, userId } = job;
+    const { recorder, ontology: existing, model, sources, heldBack, userId } = job;
     const { id } = existing;
-    const report: BuildReport = {};
-    const load = await this.loadGraph(recorder, id, model, { sources, replaceGraph: true });
+    const load = await this.loadGraph(recorder, id, model, { sources, heldBack, replaceGraph: true });
+    const report: BuildReport = { ...heldBackReport(load) };
     if (!('error' in load)) {
       await this.runLaterSteps(recorder, id, model, { seedConcepts: this.checkConcepts(recorder, id, userId, report) });
 
@@ -885,6 +893,7 @@ export class OntologiesService {
       ...(report.concepts
         ? { businessConcepts: report.concepts.checked, businessConceptsWithGaps: report.concepts.gaps }
         : {}),
+      ...(report.relationships ? { relationshipsHeldBack: report.relationships.heldBack } : {}),
     });
     if (ontology.build.kind === 'retry') await this.auditRetry(id, userId, 'load_graph', ontology.build);
 
@@ -908,7 +917,7 @@ export class OntologiesService {
       await bumpGraphVersion(tx, id);
       return true;
     };
-    const raised = await recorder.finish('completed', report.concepts || report.verifiedQueries ? report : undefined, raise);
+    const raised = await recorder.finish('completed', report.concepts || report.verifiedQueries || report.relationships ? report : undefined, raise);
     if (!raised) await recorder.writeAlone(raise);
     this.groundingService?.invalidate(id);
     await this.auditRetry(id, userId, from, recorder.snapshot());

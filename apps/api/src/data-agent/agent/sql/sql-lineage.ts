@@ -1,6 +1,6 @@
 import type { DataLineage, JoinPlanArtifact, PlanArtifact, QuerySpec, StepResult } from '../types';
-import { analyzeSql, datasetOfTable, datasetsIn, sqlDialectOf, tableKey, tableRef } from './sql-analysis';
-import type { DatasetTableRef, SqlAnalysis } from './sql-analysis';
+import { analyzeSql, datasetOfTable, datasetsIn, sqlDialectOf, tableKey, tableRef } from '../../../common/sql/sql-analysis';
+import type { DatasetTableRef, SqlAnalysis } from '../../../common/sql/sql-analysis';
 
 /**
  * Data lineage of an answer (DA4.3): datasets, joins and filters from the

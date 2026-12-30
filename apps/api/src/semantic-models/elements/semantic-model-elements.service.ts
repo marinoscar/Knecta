@@ -18,6 +18,7 @@ import { checkOssieDocument, CheckedOssieDocument, ossieSpecColumns } from '../a
 import { BulkElementsBody, ElementQuery } from '../dto/elements.dto';
 import { announceModelChange } from '../semantic-model-events';
 import {
+  DocElement,
   ElementDocumentError,
   ElementKind,
   ElementProposal,
@@ -32,6 +33,9 @@ import {
   splitChildKey,
   summarizeFragment,
 } from './element-document';
+import { documentOfRows, relationshipsOfDataset, reviewPage } from './review-order';
+import { namesOnlyWhere, reviewOf } from './review-score';
+import { unusedElements } from './unused-elements';
 import { MAX_SYNONYMS, MAX_SYNONYM_LENGTH, synonymKey } from '../agent/describe/describe-output';
 import { createFirstRows, syncElements } from './element-sync';
 import { bulkTimeout, chunked, groupByData, isTransactionTimeout, runBulkTransaction } from './element-batch';
@@ -259,20 +263,16 @@ export class SemanticModelElementsService {
   }
 
   async list(semanticModelId: string, query: ElementQuery) {
-    const model = await this.ensureRows(semanticModelId);
-    const where = this.whereFor(semanticModelId, model.model, query.kind, query);
-    const skip = (query.page - 1) * query.pageSize;
+    const { doc, modelVersion } = await this.listStart(semanticModelId, query);
+    const where = this.listWhere(semanticModelId, doc, query);
     const [rows, total] = await Promise.all([
-      this.prisma.semanticModelElement.findMany({
-        where,
-        orderBy: [{ kind: 'asc' }, { key: 'asc' }],
-        skip,
-        take: query.pageSize,
-      }),
+      query.sort === 'review' ? this.rowsByReview(where, query) : this.rowsByName(where, query),
       this.prisma.semanticModelElement.count({ where }),
     ]);
-    const byKey = new Map(extractElements(model.model).map((e) => [`${e.kind}:${e.key}`, e]));
+    const model = await documentOfRows(this.prisma, semanticModelId, rows);
+    const byKey = new Map(extractElements(model).map((e) => [`${e.kind}:${e.key}`, e]));
     const reviewCounts = await this.datasetReviewCounts(semanticModelId, rows);
+    const unused = await unusedElements(this.prisma, semanticModelId, model, rows, (r) => byKey.get(`${r.kind}:${r.key}`)?.fragment ?? null);
     return {
       items: rows.map((r) => {
         const el = byKey.get(`${r.kind}:${r.key}`);
@@ -290,6 +290,8 @@ export class SemanticModelElementsService {
           checkStatus: r.checkStatus,
           reasonCode: r.reasonCode,
           evidence: r.evidence,
+          provenance: r.provenance,
+          review: reviewOf(r, unused.has(r.id)),
           inModel: r.inModel,
           editedByUser: r.editedByUser,
           decidedByUserId: r.decidedByUserId,
@@ -308,8 +310,46 @@ export class SemanticModelElementsService {
       page: query.page,
       pageSize: query.pageSize,
       totalPages: totalPagesOf(total, query.pageSize),
-      modelVersion: model.modelVersion,
+      modelVersion,
     };
+  }
+
+  private listWhere(semanticModelId: string, doc: unknown, query: ElementQuery): Prisma.SemanticModelElementWhereInput {
+    const where = this.whereFor(semanticModelId, doc, query.kind, query);
+    return query.source === 'names_only' ? { AND: [where, namesOnlyWhere()] } : where;
+  }
+
+  /**
+   * What a filter looks up in the document, and the version, read before the
+   * rows: a write in between makes the version stale, never the rows. Only a
+   * search needs the whole document, which takes a second for a large model.
+   */
+  private async listStart(semanticModelId: string, query: ElementQuery): Promise<{ doc: unknown; modelVersion: number }> {
+    if (!query.q) {
+      const [model, first] = await Promise.all([
+        this.prisma.semanticModel.findUnique({ where: { id: semanticModelId }, select: { modelVersion: true } }),
+        this.prisma.semanticModelElement.findFirst({ where: { semanticModelId }, select: { id: true } }),
+      ]);
+      if (model && first) return { doc: query.dataset ? await relationshipsOfDataset(this.prisma, semanticModelId, query.dataset) : null, modelVersion: model.modelVersion };
+    }
+    const { model: doc, modelVersion } = await this.ensureRows(semanticModelId);
+    return { doc, modelVersion };
+  }
+
+  private rowsByName(where: Prisma.SemanticModelElementWhereInput, query: ElementQuery) {
+    return this.prisma.semanticModelElement.findMany({
+      where,
+      orderBy: [{ kind: 'asc' }, { key: 'asc' }],
+      skip: (query.page - 1) * query.pageSize,
+      take: query.pageSize,
+    });
+  }
+
+  /** #1350: what to review first. A row that was deleted in between is left out. */
+  private async rowsByReview(where: Prisma.SemanticModelElementWhereInput, query: ElementQuery) {
+    const ids = await reviewPage(this.prisma, where, query);
+    const byId = new Map((await this.prisma.semanticModelElement.findMany({ where: { id: { in: ids } } })).map((r) => [r.id, r]));
+    return ids.flatMap((id) => byId.get(id) ?? []);
   }
 
   async summary(semanticModelId: string) {
@@ -367,6 +407,7 @@ export class SemanticModelElementsService {
     const row = await this.prisma.semanticModelElement.findFirst({ where: { id: elementId, semanticModelId } });
     if (!row) throw new NotFoundException(`Element ${elementId} not found in semantic model ${semanticModelId}`);
     const el = extractElements(model.model).find((e) => e.kind === row.kind && e.key === row.key);
+    const unused = await unusedElements(this.prisma, semanticModelId, model.model, [row], () => el?.fragment ?? null);
     const regenerated = regenerationProposalOf(row);
     const proposal = row.proposal as unknown as ElementProposal | null;
     return {
@@ -378,6 +419,8 @@ export class SemanticModelElementsService {
       checkStatus: row.checkStatus,
       reasonCode: row.reasonCode,
       evidence: row.evidence,
+      provenance: row.provenance,
+      review: reviewOf(row, unused.has(row.id)),
       inModel: row.inModel,
       editedByUser: row.editedByUser,
       decidedByUserId: row.decidedByUserId,
@@ -471,6 +514,8 @@ export class SemanticModelElementsService {
                 reviewStatus: 'accepted' as const,
                 editedByUser: false,
                 origin: 'generated' as const,
+                // #1348: it was of the version that this one replaces
+                provenance: Prisma.DbNull,
                 decidedAt: new Date(),
                 decidedByUser: { connect: { id: userId } },
               }
@@ -1131,10 +1176,10 @@ export class SemanticModelElementsService {
    * synonyms contain the search text. A field that matches also finds its
    * dataset, so the dataset list answers "search over datasets and fields".
    */
-  private contentMatches(doc: unknown, q: string): { datasets: string[]; fields: string[] } {
+  private contentMatches(elements: DocElement[], q: string): { datasets: string[]; fields: string[] } {
     const datasets = new Set<string>();
     const fields: string[] = [];
-    for (const e of extractElements(doc)) {
+    for (const e of elements) {
       if (e.kind !== 'dataset' && e.kind !== 'field') continue;
       const f = e.fragment as Record<string, any>;
       const ctx = f.ai_context && typeof f.ai_context === 'object' ? f.ai_context : null;
@@ -1179,19 +1224,20 @@ export class SemanticModelElementsService {
     if (filter.q) {
       // The key, or (SMQ.11) the question a metric in the document answers
       const q = filter.q.toLowerCase();
-      const byQuestion = extractElements(doc)
+      const elements = extractElements(doc);
+      const byQuestion = elements
         .filter((e) => e.kind === 'metric' && hasKind('metric'))
         .filter((e) => metricContext(e.fragment).question?.toLowerCase().includes(q))
         .map((e) => e.key);
       // SMQ.13: a relationship by the datasets and columns it joins
-      const byJoin = extractElements(doc)
+      const byJoin = elements
         .filter((e) => e.kind === 'relationship' && hasKind('relationship'))
         .filter((e) =>
           [e.fragment.from, e.fragment.to, ...(Array.isArray(e.fragment.from_columns) ? e.fragment.from_columns : []), ...(Array.isArray(e.fragment.to_columns) ? e.fragment.to_columns : [])]
             .some((v) => typeof v === 'string' && v.toLowerCase().includes(q)),
         )
         .map((e) => e.key);
-      const content = this.contentMatches(doc, q);
+      const content = this.contentMatches(elements, q);
       and.push({
         OR: [
           { key: { contains: filter.q, mode: 'insensitive' } },

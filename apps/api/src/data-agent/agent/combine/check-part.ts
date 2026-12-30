@@ -1,4 +1,4 @@
-import { analyzeSql, datasetOfTable, parseSelect, type DatasetTableRef, type SqlDialect } from '../sql/sql-analysis';
+import { analyzeSql, datasetOfTable, parseSelect, type DatasetTableRef, type SqlDialect } from '../../../common/sql/sql-analysis';
 import { selectShape, type ColumnKind, type ShapeColumn } from './select-shape';
 import type { CombineLink, CombineLinkSide } from './types';
 

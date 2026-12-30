@@ -47,6 +47,8 @@ model User {
   semanticModelRuns         SemanticModelRun[] @relation("UserSemanticModelRuns")
   semanticModelContextPartsAdded SemanticModelContextPart[] @relation("UserSemanticModelContextParts")
   semanticModelSuggestionJobs SemanticModelSuggestionJob[] @relation("UserSemanticModelSuggestionJobs")
+  semanticModelContextFileJobs SemanticModelContextFileJob[] @relation("UserSemanticModelContextFileJobs")
+  semanticModelDrafts         SemanticModelDraft[] @relation("UserSemanticModelDrafts")
   excelJobs                   ExcelJob[]                   @relation("UserExcelJobs")
   decidedSemanticModelElements SemanticModelElement[] @relation("UserDecidedSemanticModelElements")
   ontologies                Ontology[]       @relation("UserOntologies")
@@ -94,6 +96,7 @@ model User {
   dismissedQuerySuggestions   DataAgentQuerySuggestionDismissal[] @relation("UserQuerySuggestionDismissals")
   changeVersions              ChangeVersion[]               @relation("UserChangeVersions")
   pinnedChangeVersions        ChangeVersion[]               @relation("UserPinnedChangeVersions")
+  queryHistorySettings ConnectionQueryHistory[] @relation("UserQueryHistorySettings")
 
   @@map("users")
 }
@@ -525,6 +528,13 @@ enum SemanticContextPartKind {
   file
 }
 
+// SCE.3 (#1337): what the server could read of a context file
+enum SemanticContextReadStatus {
+  read
+  partial
+  unreadable
+}
+
 enum SemanticElementKind {
   dataset
   field
@@ -552,6 +562,28 @@ enum SemanticElementCheckStatus {
   failed
   inconclusive
   not_checked
+}
+
+// SCE.12: facts read from SQL (views, SQL files, query history)
+enum SemanticEvidenceClaimKind {
+  table_use
+  join
+  filter
+  grouping
+  expression
+}
+
+enum SemanticEvidenceSourceKind {
+  view
+  sql_file
+  query_history
+}
+
+enum SemanticEvidenceReadStatus {
+  read
+  partial
+  failed
+  skipped
 }
 
 enum RunStatus {
@@ -642,10 +674,51 @@ model DataConnection {
   dataImports       DataImport[]       @relation("ImportConnection")
   benchmarkSuiteInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallConnection")
   sampleDataInstalls SampleDataInstall[] @relation("SampleDataConnection")
+  queryHistory         ConnectionQueryHistory?
+  historyWatermarks    SemanticModelHistoryWatermark[]
 
   @@index([createdByUserId])
   @@index([dbType])
   @@map("data_connections")
+}
+
+// SCE.15 (#1349): whether and how the query history of a connection is read. No row
+// means off.
+model ConnectionQueryHistory {
+  connectionId  String   @id @map("connection_id") @db.Uuid
+  enabled       Boolean  @default(false)
+  days          Int      @default(90)
+  // Login names of the source whose statements are left out: never logged or audited
+  excludeLogins String[] @default([]) @map("exclude_logins")
+  changedById   String?  @map("changed_by_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  connection DataConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  changedBy  User?          @relation("UserQueryHistorySettings", fields: [changedById], references: [id], onDelete: SetNull)
+
+  @@map("connection_query_history")
+}
+
+// SCE.15: up to when the query history of a connection has been read for a model
+model SemanticModelHistoryWatermark {
+  semanticModelId String   @map("semantic_model_id") @db.Uuid
+  connectionId    String   @map("connection_id") @db.Uuid
+  readUntil       DateTime @map("read_until") @db.Timestamptz
+  /// `connection_query_history.updated_at` as the read found it. Compared by equality alone: the clocks of the servers differ
+  settingsAt      DateTime @map("settings_at") @db.Timestamptz
+  /// How far back the read could reach
+  windowDays      Int      @map("window_days")
+  /// The tables it looked for (`tableId`); any other is read over the whole window
+  tables          String[]
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  semanticModel SemanticModel  @relation(fields: [semanticModelId], references: [id], onDelete: Cascade)
+  connection    DataConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@id([semanticModelId, connectionId])
+  @@index([connectionId])
+  @@map("semantic_model_history_watermarks")
 }
 
 // =============================================================================
@@ -693,9 +766,13 @@ model SemanticModel {
   elements      SemanticModelElement[]
   sources       SemanticModelSource[]
   llmTraces     LlmTrace[]       @relation("SemanticModelTraces")
-  contextParts  SemanticModelContextPart[]
+  contextParts  SemanticModelContextPart[] @relation("ContextPartSemanticModel")
+  stagedContextParts SemanticModelContextPart[] @relation("ContextPartStagedModel")
+  evidenceClaims SemanticModelEvidenceClaim[]
+  evidenceReads  SemanticModelEvidenceRead[]
   deletion      SemanticModelDeletion?
   suggestionJobs SemanticModelSuggestionJob[]
+  contextFileJobs SemanticModelContextFileJob[]
   excelJobs      ExcelJob[]
   ontologies    Ontology[]       @relation("SemanticModelOntologies")
   benchmarkSuiteInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallSemanticModel")
@@ -703,6 +780,7 @@ model SemanticModel {
   sampleDataInstalls SampleDataInstall[] @relation("SampleDataSemanticModel")
   changeVersions ChangeVersion[] @relation("SemanticModelChangeVersions")
   changeBlobs    ChangeBlob[]    @relation("SemanticModelChangeBlobs")
+  historyWatermarks SemanticModelHistoryWatermark[]
 
   @@index([createdByUserId])
   @@index([connectionId])
@@ -742,22 +820,95 @@ model SemanticModelDeletion {
 
 // SMC.7: the generation context of a model as ordered parts, with no length limit.
 // The text is never logged or audited: ids and lengths only.
+// SCE.3 (#1337): a file read on the server is a part too, with the outcome of
+// the read; its bytes are not kept and its name is never logged or audited. A
+// file that cannot be read is a part with an empty text, so that it can be
+// named. A part with `stagedAt` set is read but not yet saved into the context
+// by a person, and is not part of it: every read of the context leaves it out.
+// SCE.6 (#1340): a part has exactly one owner, a model, a draft or a run that has
+// not saved its model yet; an upload to a model that waits to be saved is owned
+// by stagedModelId instead (#1430), and never has a semanticModelId. The
+// migrations add by hand (Prisma cannot declare them) the CHECKs for both and the
+// unique indexes ..._draft_position_key on (draft_id, position) and
+// ..._run_position_key on (run_id, position), each WHERE staged_at IS NULL.
 model SemanticModelContextPart {
   id              String                  @id @default(uuid()) @db.Uuid
-  semanticModelId String                  @map("semantic_model_id") @db.Uuid
+  semanticModelId String?                 @map("semantic_model_id") @db.Uuid
+  draftId         String?                 @map("draft_id") @db.Uuid
+  runId           String?                 @map("run_id") @db.Uuid
+  // The model of an upload that waits to be saved; it has no semanticModelId, so
+  // that the previous version does not see it. Saving moves it there.
+  stagedModelId   String?                 @map("staged_model_id") @db.Uuid
   position        Int
   kind            SemanticContextPartKind @default(text)
   title           String                  @default("") // file name, or empty
+  // A SQL file: stored as `file`, so that the previous version can read it
+  isSql           Boolean                 @default(false) @map("is_sql")
   text            String                  @db.Text
   addedById       String?                 @map("added_by_id") @db.Uuid
   addedAt         DateTime                @default(now()) @map("added_at") @db.Timestamptz
+  // Set for a file read on the server only; null for a typed or earlier part
+  fileName         String?                    @map("file_name")
+  mime             String?                    @db.VarChar(100)
+  bytes            Int?
+  pages            Int?
+  sha256           String?                    @db.VarChar(64)
+  readStatus       SemanticContextReadStatus? @map("read_status")
+  readCode         String?                    @map("read_code") @db.VarChar(40)
+  pagesWithoutText Int?                       @map("pages_without_text")
+  chars            Int?
+  // PDF only: the character offset in `text` where each page starts, in page order
+  pageStarts       Json?                      @map("page_starts") @db.JsonB
+  stagedAt         DateTime?                  @map("staged_at") @db.Timestamptz
+  // SCE.4: the splitter version that made the sections of this text; null until
+  // it is split. Tells a part not yet split from one whose text gives no section.
+  sectionsSplitterVersion Int? @map("sections_splitter_version")
 
-  semanticModel SemanticModel @relation(fields: [semanticModelId], references: [id], onDelete: Cascade)
+  semanticModel SemanticModel?      @relation("ContextPartSemanticModel", fields: [semanticModelId], references: [id], onDelete: Cascade)
+  stagedModel   SemanticModel?      @relation("ContextPartStagedModel", fields: [stagedModelId], references: [id], onDelete: Cascade)
+  draft         SemanticModelDraft? @relation(fields: [draftId], references: [id], onDelete: Cascade)
+  run           SemanticModelRun?   @relation(fields: [runId], references: [id], onDelete: Cascade)
   addedBy       User?         @relation("UserSemanticModelContextParts", fields: [addedById], references: [id], onDelete: SetNull)
+  fileJobs      SemanticModelContextFileJob[]
+  sections      SemanticModelContextSection[]
 
   @@unique([semanticModelId, position])
+  @@index([stagedModelId, stagedAt])
+  @@index([draftId, stagedAt])
+  @@index([runId, stagedAt])
   @@index([addedById])
   @@map("semantic_model_context_parts")
+}
+
+enum SemanticContextSectionScope {
+  general
+  targeted
+}
+
+// SCE.4 (#1338): a part's text split into sections, and the tables each one is
+// about. A section belongs to its part only; its owner is the part's. The
+// heading and text are content: never logged or audited.
+model SemanticModelContextSection {
+  id          String                      @id @default(uuid()) @db.Uuid
+  partId      String                      @map("part_id") @db.Uuid
+  position    Int // order within the part
+  heading     String?                     @db.Text
+  pageFrom    Int?                        @map("page_from") // PDF only
+  pageTo      Int?                        @map("page_to")
+  text        String                      @db.Text
+  chars       Int
+  contentHash String                      @map("content_hash") @db.VarChar(64)
+  scope       SemanticContextSectionScope @default(general)
+  // [{ sourceKey, schema, table, column? }]
+  targets     Json                        @default("[]") @db.JsonB
+  // Model version the stored match was made at; null when nothing was matched
+  matchedAtModelVersion Int? @map("matched_at_model_version")
+
+  part SemanticModelContextPart @relation(fields: [partId], references: [id], onDelete: Cascade)
+
+  @@unique([partId, position])
+  @@index([partId, scope])
+  @@map("semantic_model_context_sections")
 }
 
 // #827: synonym suggestions for many fields, asked for by a person and made in
@@ -800,6 +951,90 @@ model SemanticModelSuggestionJob {
   @@index([semanticModelId, userId, startedAt(sort: Desc)])
   @@index([finishedAt])
   @@map("semantic_model_suggestion_jobs")
+}
+
+// SCE.3 (#1337): reading one context file in the background. Ids, codes, counts
+// and times only: never a file name or text. At most one running job per person
+// is kept in code. A job belongs to exactly one of a model and a draft (SCE.6):
+// a CHECK in the migration.
+enum SemanticModelContextFileJobStatus {
+  running
+  completed
+  failed
+  cancelled
+}
+
+model SemanticModelContextFileJob {
+  id                String                            @id @default(uuid()) @db.Uuid
+  semanticModelId   String?                           @map("semantic_model_id") @db.Uuid
+  draftId           String?                           @map("draft_id") @db.Uuid
+  // The part the file is read into; null once that part is removed
+  partId            String?                           @map("part_id") @db.Uuid
+  // True when the part is staged: a person still has to save it into the context
+  staged            Boolean                           @default(false)
+  userId            String                            @map("user_id") @db.Uuid
+  status            SemanticModelContextFileJobStatus @default(running)
+  // { key, state, done, total, errorCode } each: codes and counts only
+  steps             Json                              @db.JsonB
+  counts            Json                              @default("{}") @db.JsonB
+  errorCode         String?                           @map("error_code") @db.VarChar(40)
+  cancelRequestedAt DateTime?                         @map("cancel_requested_at") @db.Timestamptz
+  heartbeatAt       DateTime                          @default(now()) @map("heartbeat_at") @db.Timestamptz
+  // The worker that holds the job; a running row without a token is abandoned
+  claimToken        String?                           @map("claim_token") @db.Uuid
+  startedAt         DateTime                          @default(now()) @map("started_at") @db.Timestamptz
+  finishedAt        DateTime?                         @map("finished_at") @db.Timestamptz
+  updatedAt         DateTime                          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  semanticModel SemanticModel?            @relation(fields: [semanticModelId], references: [id], onDelete: Cascade)
+  draft         SemanticModelDraft?       @relation(fields: [draftId], references: [id], onDelete: Cascade)
+  part          SemanticModelContextPart? @relation(fields: [partId], references: [id], onDelete: SetNull)
+  user          User                      @relation("UserSemanticModelContextFileJobs", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([semanticModelId, userId, startedAt(sort: Desc)])
+  @@index([draftId, userId, startedAt(sort: Desc)])
+  @@index([userId, status])
+  @@index([status, heartbeatAt])
+  @@index([partId])
+  @@index([finishedAt])
+  @@map("semantic_model_context_file_jobs")
+}
+
+// SCE.6 (#1340): the New semantic model wizard saved on the server, one person's
+// own. Its context parts and file jobs hang on it. A draft is deleted when a run
+// starts from it, and by a task 7 days after `updatedAt`. The limit of 10 drafts
+// per person, 20 connections and 2,000 tables is kept in code. Name and
+// description are never logged or audited.
+enum SemanticModelDraftStep {
+  name
+  context
+  connections
+  tables
+  generate
+}
+
+model SemanticModelDraft {
+  id            String                 @id @default(uuid()) @db.Uuid
+  ownerId       String                 @map("owner_id") @db.Uuid
+  name          String                 @default("")
+  description   String                 @default("") @db.Text
+  step          SemanticModelDraftStep @default(name)
+  connectionIds String[]               @default([]) @map("connection_ids") @db.Uuid
+  // [{ connectionId, database, schema, table }]
+  selection     Json                   @default("[]") @db.JsonB
+  // SCE.15: { "<connectionId>": boolean }, whether the run reads that connection's
+  // query history. Null, or a connection left out: the connection's own setting
+  queryHistory  Json?                  @map("query_history") @db.JsonB
+  createdAt     DateTime               @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime               @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  owner        User                          @relation("UserSemanticModelDrafts", fields: [ownerId], references: [id], onDelete: Cascade)
+  contextParts SemanticModelContextPart[]
+  fileJobs     SemanticModelContextFileJob[]
+
+  @@index([ownerId, updatedAt(sort: Desc)])
+  @@index([updatedAt])
+  @@map("semantic_model_drafts")
 }
 
 // #1260 (epic #1257): a background job of the Excel workbooks. Exactly one of
@@ -911,6 +1146,10 @@ model SemanticModelElement {
   reasonCode      String?                     @map("reason_code") @db.VarChar(100)
   // Counts, ratios and check outcomes; never a warehouse value
   evidence        Json                        @default("{}")
+  /// Where the meaning of this element comes from, at most 10 entries, written
+  /// by code; ids, names of views, counts and dates only, never text. Display
+  /// data: never in the model document, its hash, an export or the graph.
+  provenance      Json?
   // false: a rejected proposal, absent from the Ossie document
   inModel         Boolean                     @default(true) @map("in_model")
   // Ossie fragment of a rejected element so that accepting restores it
@@ -971,6 +1210,9 @@ model SemanticModelRun {
   // SMC.7: context parts of a run whose model does not exist yet; persist copies them
   // into semantic_model_context_parts
   contextParts    Json?      @map("context_parts")
+  // SCE.15: the choice the run was started with, { "<connectionId>": boolean }. Null,
+  // or a connection left out: the connection's own setting
+  queryHistory    Json?      @map("query_history") @db.JsonB
   startedAt       DateTime?  @map("started_at") @db.Timestamptz
   completedAt     DateTime?  @map("completed_at") @db.Timestamptz
   createdByUserId String?    @map("created_by_user_id") @db.Uuid
@@ -987,13 +1229,93 @@ model SemanticModelRun {
   connection    DataConnection? @relation("ConnectionSemanticModelRuns", fields: [connectionId], references: [id], onDelete: Restrict)
   benchmarkGeneratedInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallGeneratedRun")
   elements      SemanticModelElement[]
+  evidenceClaims SemanticModelEvidenceClaim[]
+  evidenceReads  SemanticModelEvidenceRead[]
   llmTraces     LlmTrace[]     @relation("SemanticModelRunTraces")
+  // SCE.6: context parts the run holds until its model exists (`contextParts` is
+  // the older JSON column)
+  ownedContextParts SemanticModelContextPart[]
 
   @@index([createdByUserId])
   @@index([semanticModelId])
   @@index([connectionId])
   @@index([status])
   @@map("semantic_model_runs")
+}
+
+// SCE.12: one claim code extracted from SQL statements. Expressions have their
+// literals made safe; no statement text and no login is stored. Never logged.
+model SemanticModelEvidenceClaim {
+  id              String                     @id @default(uuid()) @db.Uuid
+  // Null: the run builds a new model, which does not exist until it persists
+  semanticModelId String?                    @map("semantic_model_id") @db.Uuid
+  runId           String?                    @map("run_id") @db.Uuid
+  kind            SemanticEvidenceClaimKind
+  // { sourceKey, schema, table, columns }
+  subject         Json
+  subjectHash     String                     @map("subject_hash") @db.VarChar(64)
+  expression      String?                    @db.Text
+  // Empty when there is no expression, so that the unique keys work
+  expressionHash  String                     @default("") @map("expression_hash") @db.VarChar(64)
+  alias           String?
+  // Literal-safe filters of the statement of an expression
+  filters         Json?
+  sourceKind      SemanticEvidenceSourceKind @map("source_kind")
+  // Context part id or view name; empty for query history
+  sourceRef       String                     @default("") @map("source_ref")
+  sourceKey       String?                    @map("source_key")
+  statements      Int                        @default(0)
+  fingerprints    Int                        @default(0)
+  logins          Int                        @default(0)
+  // Hashes only (16 hex), to merge distinct counts across reads: at most 500 and 200
+  fingerprintHashes String[]                 @default([]) @map("fingerprint_hashes")
+  loginHashes     String[]                   @default([]) @map("login_hashes")
+  firstSeen       DateTime?                  @map("first_seen") @db.Timestamptz
+  lastSeen        DateTime?                  @map("last_seen") @db.Timestamptz
+  // A higher parser version reads the source again
+  parserVersion   Int                        @map("parser_version")
+  createdAt       DateTime                   @default(now()) @map("created_at") @db.Timestamptz
+
+  semanticModel SemanticModel?    @relation(fields: [semanticModelId], references: [id], onDelete: Cascade)
+  run           SemanticModelRun? @relation(fields: [runId], references: [id], onDelete: SetNull)
+
+  // The migration also adds by hand a partial unique index on the same columns
+  // with run_id in place of semantic_model_id, WHERE semantic_model_id IS NULL.
+  @@unique([semanticModelId, kind, subjectHash, expressionHash, sourceKind, sourceRef], map: "semantic_model_evidence_claims_model_claim_key")
+  @@index([runId])
+  @@map("semantic_model_evidence_claims")
+}
+
+// SCE.12: one read of one evidence source: counts and codes, never text.
+model SemanticModelEvidenceRead {
+  id               String                     @id @default(uuid()) @db.Uuid
+  semanticModelId  String?                    @map("semantic_model_id") @db.Uuid
+  runId            String?                    @map("run_id") @db.Uuid
+  sourceKind       SemanticEvidenceSourceKind @map("source_kind")
+  sourceKey        String?                    @map("source_key")
+  sourceRef        String                     @default("") @map("source_ref")
+  // No foreign key: a record of what was read
+  connectionId     String?                    @map("connection_id") @db.Uuid
+  status           SemanticEvidenceReadStatus
+  code             String?
+  statementsRead   Int                        @default(0) @map("statements_read")
+  statementsParsed Int                        @default(0) @map("statements_parsed")
+  // reason code -> count
+  failed           Json                       @default("{}")
+  // claim kind -> count
+  claims           Json                       @default("{}")
+  // Query history: how far it has been read
+  watermark        DateTime?                  @db.Timestamptz
+  windowDays       Int?                       @map("window_days")
+  durationMs       Int                        @default(0) @map("duration_ms")
+  createdAt        DateTime                   @default(now()) @map("created_at") @db.Timestamptz
+
+  semanticModel SemanticModel?    @relation(fields: [semanticModelId], references: [id], onDelete: Cascade)
+  run           SemanticModelRun? @relation(fields: [runId], references: [id], onDelete: SetNull)
+
+  @@index([semanticModelId, sourceKind, createdAt], map: "semantic_model_evidence_reads_model_source_idx")
+  @@index([runId])
+  @@map("semantic_model_evidence_reads")
 }
 
 // =============================================================================

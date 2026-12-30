@@ -13,9 +13,12 @@ import { Link as RouterLink } from 'react-router-dom';
 import { Box, Button, Chip, Paper, Typography } from '@mui/material';
 import { DoneAll as AcceptAllIcon, Edit as EditIcon, Refresh as RegenerateIcon, Replay as RetryIcon, VerifiedOutlined as ProvenIcon } from '@mui/icons-material';
 import { ElementHistoryLink } from '../../history/ElementHistoryLink';
+import { useCanOpenLlmProviders } from '../../../hooks/useCanOpenLlmProviders';
 import type { ModelElement } from '../../../services/semanticModelElements';
 import { CodeText, PanelField, ReopenButton, ReviewStatusChip } from './ReviewParts';
+import { ProviderPageLink } from '../runs/ProviderPageLink';
 import { queryReasonSentence, reasonSentence } from './reasonSentences';
+import { WhereFrom } from './WhereFrom';
 import { datasetView, domainsTabPath, findDataset, uniqueKeyBasis } from './datasetDocument';
 import { QueryChip, ReadsChips } from '../authoring/dataset/query/QueryParts';
 import { isQueryDataset, tablesNamedIn, uncheckedSince } from '../authoring/dataset/query/queryDataset';
@@ -114,6 +117,7 @@ export function DatasetDetail({
   errorSlot,
   modelId,
 }: DatasetDetailProps) {
+  const canOpenProviders = useCanOpenLlmProviders();
   const fragment = findDataset(document, datasetKey);
   const view = datasetView(fragment, datasetKey);
   /** The source is a query (#672): shown as the tables it reads, not as a long text. */
@@ -122,7 +126,13 @@ export function DatasetDetail({
   const reads = ofQuery ? tablesNamedIn(view.source) : [];
   const reopen = canWrite && element && onReopen ? <ReopenButton reviewStatus={element.reviewStatus} onClick={onReopen} disabled={reopening} /> : null;
   // A failed table can have the row of another dataset selected
-  const history = modelId && element?.key === datasetKey ? <ElementHistoryLink modelId={modelId} element={element} /> : null;
+  const own = modelId && element?.key === datasetKey ? { modelId, element } : null;
+  const history = own && <ElementHistoryLink {...own} />;
+  const whereFrom = own?.element.provenance?.length ? (
+    <Box sx={{ mt: 2 }}>
+      <WhereFrom {...own} />
+    </Box>
+  ) : null;
   const edit = (
     <Button variant="outlined" startIcon={<EditIcon aria-hidden />} onClick={onEdit} sx={{ minHeight: 44 }}>
       Edit
@@ -148,19 +158,26 @@ export function DatasetDetail({
         </Box>
         {errorSlot && <Box sx={{ mb: 1.5 }}>{errorSlot}</Box>}
         <Typography variant="body2" color="text.secondary">
-          {failed
-            ? queryDatasetOf(failed) !== null
-              ? `A generation run could not describe this dataset from its query. ${queryReasonSentence(failed.reasonCode) ?? ''}`
-              : `A generation run could not build this table. ${reasonSentence(failed.reasonCode) ?? ''}`
-            : element && !element.inModel
-              ? `This dataset was rejected, so it is not in the model. Its fields left with it.${canWrite && onReopen ? ' Reopen it to put it back.' : ''}`
-              : 'This dataset is not in the model.'}
+          {failed ? (
+            <ProviderPageLink
+              text={
+                queryDatasetOf(failed) !== null
+                  ? `A generation run could not describe this dataset from its query. ${queryReasonSentence(failed.reasonCode, { canOpenProviders }) ?? ''}`
+                  : `A generation run could not build this table. ${reasonSentence(failed.reasonCode, { canOpenProviders }) ?? ''}`
+              }
+            />
+          ) : element && !element.inModel ? (
+            `This dataset was rejected, so it is not in the model. Its fields left with it.${canWrite && onReopen ? ' Reopen it to put it back.' : ''}`
+          ) : (
+            'This dataset is not in the model.'
+          )}
         </Typography>
         {connection && (
           <Box sx={{ mt: 1.5 }}>
             <Connection name={connection} />
           </Box>
         )}
+        {whereFrom}
       </Paper>
     );
   }
@@ -189,7 +206,8 @@ export function DatasetDetail({
                 to={domainsTabPath(modelId, view.domain)}
                 label={`Domain: ${view.domain}`}
                 title="Open the Domains tab on this domain"
-                sx={{ maxWidth: '100%' }}
+                // A finger needs more than the height of a chip
+                sx={{ maxWidth: '100%', position: 'relative', '&::after': { content: '""', position: 'absolute', inset: '-10px 0' } }}
               />
             ) : (
               <Chip size="small" variant="outlined" label={`Domain: ${view.domain}`} sx={{ maxWidth: '100%' }} />
@@ -230,9 +248,13 @@ export function DatasetDetail({
 
       {failed && (
         <Typography variant="body2" color="error.main" sx={{ mb: 1.5 }}>
-          {queryDatasetOf(failed) !== null
-            ? `The last generation run could not describe this dataset again from its query. ${queryReasonSentence(failed.reasonCode) ?? ''}`
-            : `The last generation run could not rebuild this table. ${reasonSentence(failed.reasonCode) ?? ''}`}
+          <ProviderPageLink
+            text={
+              queryDatasetOf(failed) !== null
+                ? `The last generation run could not describe this dataset again from its query. ${queryReasonSentence(failed.reasonCode, { canOpenProviders }) ?? ''}`
+                : `The last generation run could not rebuild this table. ${reasonSentence(failed.reasonCode, { canOpenProviders }) ?? ''}`
+            }
+          />
         </Typography>
       )}
 
@@ -301,6 +323,7 @@ export function DatasetDetail({
           </Typography>
         </PanelField>
       </Box>
+      {whereFrom}
     </Paper>
   );
 }

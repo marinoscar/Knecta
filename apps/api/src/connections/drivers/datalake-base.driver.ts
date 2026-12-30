@@ -22,7 +22,7 @@ import { errorMessage, isDryRunnable, quoteAddress, quoteIdentifier, statementEr
 import { DuckDBSession, DuckDBSessionOptions, ViewLocation, validateReadOnly, mapDuckDBType } from './duckdb.util';
 import { isStatementTimeout, timeLimited, withinTimeLimit, type TimeLimitedSession } from './duckdb-tables';
 import { catalogOf, hasReservedName, mayNameOwnTables, withoutReservedNames, withRealNames } from './reserved-lake-names';
-import { analyzeSql } from '../../data-agent/agent/sql/sql-analysis';
+import { analyzeSql } from '../../common/sql/sql-analysis';
 import { createConcurrencyLimiter } from '../../semantic-models/agent/utils/concurrency';
 import { AsyncResource } from 'async_hooks';
 

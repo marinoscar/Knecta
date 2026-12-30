@@ -10,6 +10,7 @@
  * said.
  */
 import type { ColumnInfo } from '../../connections/drivers/driver.interface';
+import type { SqlDialect } from '../../common/sql/sql-analysis';
 import { columnKind } from '../../discovery/table-profile-sql';
 import { buildDataset } from '../agent/describe/describe-output';
 import { knectaValue, moveKnectaDataToExtensions } from '../agent/osi/knecta-extensions';
@@ -17,6 +18,7 @@ import type { OSIDataset } from '../agent/osi/types';
 import { injectFieldDataTypes } from '../agent/utils/inject-field-data-types';
 import { classifyTypeChange } from '../catalog/type-compatibility';
 import { sourceColumnOf, sourceColumnsOf } from '../elements/source-columns';
+import { quoteColumn } from '../sources/dataset-relation-session';
 import { setDatasetQuery } from '../sources/dataset-source';
 import type { DatasetQueryTestCheck, DatasetQueryTestProblem, DatasetQueryTestStatus } from './dataset-query-test';
 
@@ -162,16 +164,13 @@ export function primaryKeyColumns(
   };
 }
 
-/** A result column in SQL. PostgreSQL, Snowflake and DuckDB all quote with `"`; the name is the result's own. */
-const quoted = (name: string) => `"${name.split('"').join('""')}"`;
-
 /**
  * The two statements that prove a primary key over the relation of a dataset
  * (`datasetRelationSql`, alias included): one row when two rows share a key,
  * one row when a key column holds a null. Each reads at most one row.
  */
-export function keyStatements(relation: string, keyColumns: readonly string[]): { duplicates: string; nulls: string } {
-  const key = keyColumns.map(quoted);
+export function keyStatements(relation: string, keyColumns: readonly string[], dialect?: SqlDialect): { duplicates: string; nulls: string } {
+  const key = keyColumns.map((name) => quoteColumn(name, dialect));
   return {
     duplicates: `SELECT 1 AS n FROM ${relation} GROUP BY ${key.join(', ')} HAVING COUNT(*) > 1 LIMIT 1`,
     nulls: `SELECT 1 AS n FROM ${relation} WHERE ${key.map((k) => `${k} IS NULL`).join(' OR ')} LIMIT 1`,

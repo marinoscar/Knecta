@@ -249,8 +249,11 @@ A metric whose datasets cannot be resolved is still loaded, with `unresolved: tr
   yaml: string;              // Full OSI YAML for this relationship
   aiContext: string;         // v2: relationship ai_context, flattened
   crossSource?: boolean;     // The two datasets are in two sources; absent when the source of one is unknown
+  heldBack?: true;           // No answer joins on it until a person accepts it (#1345); absent otherwise
 }
 ```
+
+<a id="held-back-relationships-1345"></a>**Held-back relationships (#1345).** A build marks `heldBack` on a relationship whose proof was `inconclusive` and that no person accepted (`sources/held-back-relationships.ts`). The edge is still in the graph and is still shown: `GET graph` and `GET graph/datasets/:name` return the property, and `overview` does not. Only the join path resolver leaves it out ([Join Path Resolution](#join-path-resolution)). A relationship never checked (an older model, an import, one written by hand) is not held back. A relationship between two sources is not marked: the [rules for answers across connections](DATA_AGENT.md#which-relationships-can-join-an-answer) decide it. A graph built before this has no mark, so it changes only when rebuilt.
 
 `sourceKey` and `crossSource` (#648) are written when a graph is built, so an existing graph has them only after a rebuild. `GET /api/ontologies/:id/graph` returns them with the other properties. A relationship with `crossSource: true` is a declared relationship like any other. A dataset whose query [reads several connections](SEMANTIC-MODELS.md#several-connections-676) is on none of them, so a relationship between it and a dataset on a connection has `crossSource: true` (#676).
 
@@ -404,6 +407,8 @@ A relationship is never inferred in code from column names: only relationships t
 `JoinPathResolverService` (`apps/api/src/ontologies/join-paths/`) answers one question deterministically, without an LLM: *which declared relationships connect these datasets?* The Data Agent uses it to give the model a join tree that comes from the ontology instead of letting the model guess joins (epic #108, section 6.4).
 
 **Topology and cache.** `getTopology(ontologyId)` loads every `Dataset` name and every `RELATES_TO` edge (`name`, from, to, `fromColumns`, `toColumns`, and `aiContext` when present) in one Cypher query. The result is kept in memory per ontology, bounded to 50 ontologies (least recently used evicted). An entry is kept with `ontologies.graph_version` as read before its load and used only while that is the stored version, so a change made by any API process is seen on the next read (#1404, [ARCHITECTURE](../ARCHITECTURE.md#58-copies-in-memory-and-several-servers)). `invalidate(ontologyId)`, called by a rebuild and a deletion, frees memory at once on that process. An empty topology or a failed load is not cached.
+
+**Held-back edges (#1345).** `getTopology` leaves out an edge marked `heldBack`, unless since the build a person accepted the relationship or a proof of it passed (and it was not rejected). This is read from the element rows on each call, so it counts at once and needs no rebuild. The reverse needs a rebuild: an edge written without the mark stays usable when its relationship is later reopened or a later proof is inconclusive.
 
 **`resolve(ontologyId, requiredDatasets, { maxDepth = 6, maxAlternatives = 5 })`** returns:
 
@@ -1020,10 +1025,10 @@ Then, once each:
 - re-validates the verified queries (DA2.15, see [Verified queries and connections](#verified-queries-and-connections)), when the graph was loaded
 - sets status `ready` with new `nodeCount` / `relationshipCount`, or `failed` with `errorMessage`, in one transaction with the end of the build and its `report`
 - invalidates the join path resolver's cached topology (`JoinPathResolverService.invalidate`) and the grounding catalog (`GroundingService.invalidate`), whether the rebuild worked or not
-- creates audit event `ontology.rebuilt` (meta: `name`, `semanticModelId`, `status`, `buildStatus`, `failedStep`, `failedStepCode`, `nodeCount`, `relationshipCount`, and `verifiedQueriesChecked`, `verifiedQueriesDisabled`, `verifiedQueriesNotChecked`, `businessConcepts`, `businessConceptsWithGaps` when they were checked)
+- creates audit event `ontology.rebuilt` (meta: `name`, `semanticModelId`, `status`, `buildStatus`, `failedStep`, `failedStepCode`, `nodeCount`, `relationshipCount`, and `verifiedQueriesChecked`, `verifiedQueriesDisabled`, `verifiedQueriesNotChecked`, `businessConcepts`, `businessConceptsWithGaps` when they were checked, and `relationshipsHeldBack` when there are any)
 - when `ready`: refreshes the value index and emits the rebuild event the Ontology Doctor listens to
 
-**`build.report`** (`BuildReport`, `build/build-steps.ts`): `{ verifiedQueries?: { checked, disabled: [ids], notChecked?: [ids] }, concepts?: { checked, gaps: [concept names], descriptionsBehind? } }` (`descriptionsBehind`: see [Rebuild and the business layer](#rebuild-and-the-business-layer)). It never holds a question, SQL or an error message.
+**`build.report`** (`BuildReport`, `build/build-steps.ts`): `{ verifiedQueries?: { checked, disabled: [ids], notChecked?: [ids] }, concepts?: { checked, gaps: [concept names], descriptionsBehind? }, relationships?: { heldBack } }` (`relationships`: the [held-back relationships](#held-back-relationships-1345) of the graph, absent when there are none, also in a first build's report) (`descriptionsBehind`: see [Rebuild and the business layer](#rebuild-and-the-business-layer)). It never holds a question, SQL or an error message.
 
 **Response (400):** linked semantic model missing, not ready or empty · **(403)** missing `ontologies:write` · **(404)** ontology not found · **(409)** `ONTOLOGY_BUILDING`
 

@@ -77,6 +77,7 @@ import type { AnswerSources } from '../../ontologies/sources/answer-sources';
 import { queryDatasetFields } from './utils/dataset-queries';
 import { QueryDatasets } from '../../semantic-models/sources/dataset-statement';
 import { withQueryDatasets } from '../../semantic-models/sources/dataset-statement-discovery';
+import { traceErrorText } from '../../llm/credential-redaction';
 
 /** Adds `diagnostics` to the metadata a run stores (DIAG.1, #515); returns the metadata unchanged when it cannot be built. */
 type WithDiagnostics = <M extends object>(metadata: M, status: AnswerEndStatus, traces?: CollectedTrace[]) => M;
@@ -358,6 +359,7 @@ export class DataAgentAgentService {
           llm: this.llmService,
           messages: this.dataAgentService,
           logger: this.logger,
+          errorText: traceErrorText,
         },
       });
     }
@@ -982,8 +984,8 @@ export class DataAgentAgentService {
         await this.failOnTimeout(messageId, onEvent, timedOut, tracer, startedAt, withFailure);
         return;
       }
-      const errorMessage = error instanceof Error ? error.message : 'Agent execution failed';
-      const errorStack = error instanceof Error ? error.stack : undefined;
+      const errorMessage = error instanceof Error ? traceErrorText(error) : 'Agent execution failed';
+      const errorStack = error instanceof Error && error.stack ? traceErrorText(error.stack) : undefined;
       this.logger.error(`Agent execution failed: ${errorMessage}`, errorStack);
 
       // Persist any traces collected before the error
@@ -1291,7 +1293,7 @@ export class DataAgentAgentService {
         await this.failOnTimeout(messageId, onEvent, timedOut, tracer, startedAt, withFailure, undefined, { mode: 'deep_research' });
         return;
       }
-      const errorMessage = error instanceof Error ? error.message : 'Research run failed';
+      const errorMessage = error instanceof Error ? traceErrorText(error) : 'Research run failed';
       this.logger.error(`Research run failed for message ${messageId}: ${error instanceof Error ? error.name : 'error'}`);
       const errorTraces = persistTraces();
       await this.dataAgentService.updateAssistantMessage(
