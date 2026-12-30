@@ -2787,6 +2787,35 @@ async function fillNewConnection(p) {
 }
 const testConnectionOk = (method, path) => (method === 'POST' && /\/connections\/test$/.test(path.split('?')[0]) ? { success: true, message: 'Connection successful', latencyMs: 84 } : undefined);
 /** Step 1's screens are taken at the tablet the owner used (#890), not the 768px one of other shots. */
+const MODEL_YAML = `version: 0.1.1
+semantic_model:
+  - name: sales_and_customers
+    description: Sales and customers across 18 tables
+    datasets:
+      - name: orders
+        source: retail.public.orders
+        primary_key: [order_id]
+        fields:
+          - name: status
+            description: Status of the order. TEST orders are left out of sales.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: status
+    relationships:
+      - name: orders_to_stores
+        from: orders
+        to: stores
+        from_columns: [store_code]
+        to_columns: [code]
+    metrics:
+      - name: net_sales
+        description: Sales without returns and test orders.
+        expression:
+          dialects:
+            - dialect: ANSI_SQL
+              expression: SUM(orders.total_amount)
+`;
 const WIZARD_SIZES = { tablet: { width: 900, height: 1180 } };
 const wizardShot = (name, extra) => ({ name, path: '/semantic-models/new?draft=d-tables', viewports: ['desktop', 'tablet', 'phone'], modes: ['light', 'dark'], sizes: WIZARD_SIZES, settle: 1000, ...extra });
 /** #1343: the step "Tables"; `answer` changes what a search answers. */
@@ -2945,19 +2974,20 @@ const CARD_NOTES = `Net sales exclude returns and orders with STATUS = 'TEST'.
 Fiscal year starts on October 1.
 An "order" is a customer order. A "purchase order" is what we send a supplier.`;
 const CARD_NEW_NOTE = 'A customer is active when it has an order in the last 12 months.';
-const CARD_POLICY = 'Política de devoluciones v2.pdf';
+/** Uploaded again: a file replaces the one of its own name. */
+const CARD_POLICY = 'Política de devoluciones.pdf';
 const cardContext = (parts, over = {}) => {
   const context = parts.map((x) => x.text).filter(Boolean).join('\n\n') || null;
   return { ...SMS_CONTEXT, createdBy: { id: 'u-2', name: 'María López' }, updatedBy: { id: 'u-2', name: 'María López' }, updatedAt: ago(200), context, length: context?.length ?? 0, parts, ...over };
 };
-const cardParts = (notes, policy) => [
+const cardParts = (notes, { newPolicy = false } = {}) => [
   { id: 'cp-1', kind: 'text', title: '', text: notes, addedBy: { id: 'u-2', name: 'María López' }, addedAt: ago(200) },
   contextFile('cp-2', 'Glosario de ventas.md', { mime: 'text/markdown', bytes: 112_000, words: 18_400 }),
   contextFile('cp-3', 'Diccionario de datos ERP.pdf', { pages: 214, chars: 610_000 }),
-  policy === CARD_POLICY ? contextFile('cf-10', CARD_POLICY, { pages: 61 }) : contextFile('cp-4', policy, { pages: 58 }),
+  newPolicy ? contextFile('cf-10', CARD_POLICY, { pages: 61 }) : contextFile('cp-4', CARD_POLICY, { pages: 58 }),
 ];
-const CARD_BEFORE = cardContext(cardParts(CARD_NOTES, 'Política de devoluciones.pdf'));
-const CARD_AFTER = cardContext(cardParts(`${CARD_NOTES}\n${CARD_NEW_NOTE}`, CARD_POLICY), { updatedAt: ago(0), modelVersion: 8 });
+const CARD_BEFORE = cardContext(cardParts(CARD_NOTES));
+const CARD_AFTER = cardContext(cardParts(`${CARD_NOTES}\n${CARD_NEW_NOTE}`, { newPolicy: true }), { updatedAt: ago(0), modelVersion: 8 });
 const CARD_EMPTY = cardContext([], { createdBy: null, updatedBy: null, updatedAt: null });
 const CARD_IMPACT = {
   changes: [
@@ -3018,7 +3048,8 @@ const cardEdit = async (p) => {
   await p.getByRole('textbox', { name: 'Context' }).pressSequentially(`\n${CARD_NEW_NOTE}`);
   await p.getByLabel('Files to add', { exact: true }).setInputFiles({ name: CARD_POLICY, mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7') });
   await p.getByText('New', { exact: true }).waitFor();
-  await p.getByRole('button', { name: 'Remove Política de devoluciones.pdf' }).click();
+  // The stored one: the new one is under it
+  await p.getByRole('button', { name: `Remove ${CARD_POLICY}` }).first().click();
   await p.waitForTimeout(900);
 };
 const cardImpact = async (p) => {
@@ -3519,7 +3550,7 @@ function respond(method, path) {
     [/^\/catalog\/connections\/([^/]+)\/tree$/, (m) => catalogTree(m[1], q)],
     [/^\/catalog\/tables$/, () => catalogTables(q)],
     [/^\/catalog\/tables\/columns$/, () => catalogColumns(q)],
-    [/^\/semantic-models\/([^/]+)\/yaml$/, () => ({ yaml: 'semantic_model:\n  - name: Sales and customers\n', name: 'sales' })],
+    [/^\/semantic-models\/([^/]+)\/yaml$/, () => ({ yaml: MODEL_YAML, name: 'sales' })],
     [/^\/semantic-models\/([^/]+)\/elements\/summary$/, () => SM_SUMMARY],
     [/^\/semantic-models\/([^/]+)\/elements$/, () => smElements(q)],
     [/^\/semantic-models\/([^/]+)\/elements\/([^/]+)$/, (m) => smElementDetail(m[2])],
@@ -4450,6 +4481,8 @@ const SHOTS = [
   { name: 'semantic-model-review-order-datasets', path: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: sm1350Respond },
   { name: 'semantic-model-review-order-fields', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['phone'], modes: ['light'], tall: true, settle: 1200, respond: sm1350Respond },
   { name: 'semantic-model-run-report-blocks', path: '/semantic-models/m-1/run-report', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500, respond: sm1350RunRespond },
+  // Mock 14: the YAML tab, which holds neither the context nor what was learned from the SQL
+  { name: 'semantic-model-yaml', path: '/semantic-models/m-1/yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
   // #1348: where an element comes from, in the panels, in the run report, and the passage a line opens
   { name: 'semantic-model-relationship-source', path: '/semantic-models/m-1/relationships', sizes: { desktop: { width: 1440, height: 1300 }, phone: { width: 390, height: 844 } }, viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: provenanceRespond, action: async (p) => { await p.getByText('orders.store_code → stores.code', { exact: true }).first().click(); await toWhereFrom(p); } },
   { name: 'semantic-model-metric-source', path: '/semantic-models/m-1/metrics', sizes: { desktop: { width: 1440, height: 1300 }, phone: { width: 390, height: 844 } }, viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: provenanceRespond, action: async (p) => { await p.getByText('total_revenue', { exact: true }).first().click(); await toWhereFrom(p); } },
