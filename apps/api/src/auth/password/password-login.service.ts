@@ -50,6 +50,9 @@ export function accountLocked(lockedUntil: Date, now: Date): HttpException {
   );
 }
 
+/** Stands for "no user" in the credential read, so that every email pays for it. */
+const NO_USER_ID = '00000000-0000-0000-0000-000000000000';
+
 const USER_WITH_ROLES = {
   userRoles: {
     include: {
@@ -69,7 +72,9 @@ const USER_WITH_ROLES = {
  * INVALID_CREDENTIALS, and every path that reaches the password check runs
  * one Argon2 verification (a dummy one when there is no hash), so neither
  * the answer nor its timing reveals whether an account exists. A lock is a
- * 423 for known and unknown emails alike.
+ * 423 for known and unknown emails alike. The lock and the count are in
+ * PostgreSQL for both, so they hold across API processes (#1406), and both
+ * paths read and write about the same amount there.
  *
  * Never logs or audits the password, the hash or the email: logs and audit
  * meta hold the user id (when there is one) and a reason code.
@@ -100,11 +105,14 @@ export class PasswordLoginService {
       where: { email: { equals: email, mode: 'insensitive' } },
       include: USER_WITH_ROLES,
     });
-    const credential = user ? await this.credentials.getForVerification(user.id) : null;
+    // Both reads run for every email, known or not, so both cost the same.
+    const credential = await this.credentials.getForVerification(user?.id ?? NO_USER_ID);
+    const unknown = await this.unknownAttempts.get(email);
+    const allowed = await this.isAllowed(email);
 
-    // 1. Lock: a credential row for a user with a password, the in-process
-    //    map for every other email (same threshold and duration).
-    const lockState = credential ?? this.unknownAttempts.get(email);
+    // 1. Lock: a credential row for a user with a password, the row of the
+    //    unknown emails for every other one (same threshold and duration).
+    const lockState = credential ?? unknown;
     if (lockState && isLocked(lockState, now)) {
       throw accountLocked(lockState.lockedUntil!, now);
     }
@@ -117,7 +125,7 @@ export class PasswordLoginService {
     let reason: PasswordLoginFailureReason | null = null;
     if (!user) {
       reason = 'unknown_email';
-    } else if (!(await this.isAllowed(email))) {
+    } else if (!allowed) {
       reason = 'not_allowlisted';
     } else if (!user.isActive) {
       reason = 'disabled';
@@ -161,7 +169,7 @@ export class PasswordLoginService {
       lockedNow = result.lockedNow;
       failedAttempts = result.failedAttempts;
     } else {
-      const result = this.unknownAttempts.recordFailure(email, settings, now);
+      const result = await this.unknownAttempts.recordFailure(email, settings, now);
       lockedNow = result.lockedNow;
       failedAttempts = result.state.failedAttempts;
     }

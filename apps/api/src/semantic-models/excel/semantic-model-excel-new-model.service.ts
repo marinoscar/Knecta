@@ -70,8 +70,8 @@ interface Rows {
 
 @Injectable()
 export class SemanticModelExcelNewModelService {
-  private readonly checks = new ExcelRateLimit();
-  private readonly imports = new ExcelRateLimit();
+  private readonly checks = new ExcelRateLimit('excel.new-model.check');
+  private readonly imports = new ExcelRateLimit('excel.new-model.import');
 
   constructor(
     private readonly jobs: ExcelJobsService,
@@ -80,8 +80,8 @@ export class SemanticModelExcelNewModelService {
   ) {}
 
   /** Counts a check against the limit of its person, before the upload is read. */
-  assertMayCheck(userId: string): void {
-    this.checks.assert(userId);
+  async assertMayCheck(userId: string): Promise<void> {
+    await this.checks.assert(userId);
   }
 
   /**
@@ -111,7 +111,7 @@ export class SemanticModelExcelNewModelService {
    * `EXCEL_JOB_RUNNING`, 429.
    */
   async import(body: { checkJobId: string } & Partial<NewModelChoices>, userId: string, create: NewModelCreator) {
-    this.imports.assert(userId);
+    await this.imports.assert(userId);
     const report = await this.requireCheck(body.checkJobId, userId);
     if (!report.valid || !report.choices) {
       throw new ConflictException({

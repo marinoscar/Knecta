@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { OAuthClient } from '@prisma/client';
+import { SharedLimitStore } from '../common/shared-limits/shared-limit-store';
 import { createLocalJWKSet, decodeProtectedHeader, errors as joseErrors, jwtVerify } from 'jose';
 import { ClientMetadataDocumentsService } from './client-metadata.service';
 import { OAuthTokensService } from './oauth-tokens.service';
@@ -12,6 +13,8 @@ export const CLIENT_ASSERTION_ALGORITHMS = ['RS256', 'ES256'];
 /** An assertion may not be valid for longer than this (contract §10.3). */
 const MAX_ASSERTION_LIFETIME_S = 5 * 60;
 const CLOCK_TOLERANCE_S = 30;
+/** A used proof is kept this much longer, so that a database clock ahead of a server frees none early. */
+const CLOCK_MARGIN_S = 60;
 /** A forced JWKS refresh (unknown key id) at most this often per client. */
 const FORCED_REFRESH_INTERVAL_MS = 60 * 1000;
 
@@ -19,18 +22,18 @@ const FORCED_REFRESH_INTERVAL_MS = 60 * 1000;
  * `private_key_jwt` client authentication (RFC 7523) for metadata-document
  * clients (contract §10.3). Checks the signature (RS256 or ES256) against the
  * document's keys, `iss` = `sub` = client_id, `aud` = the token endpoint or the
- * issuer, `exp` within 5 minutes, and that `jti` is used once.
+ * issuer, `exp` within 5 minutes, and that `jti` is used once, on any API
+ * process.
  */
 @Injectable()
 export class ClientAssertionService {
   private readonly logger = new Logger(ClientAssertionService.name);
-  /** jti → expiry (ms). Kept until the assertion expires. */
-  private readonly seenJti = new Map<string, number>();
   private readonly lastForcedRefresh = new Map<string, number>();
 
   constructor(
     private readonly metadataDocs: ClientMetadataDocumentsService,
     private readonly tokens: OAuthTokensService,
+    private readonly limits: SharedLimitStore,
   ) {}
 
   get tokenEndpoint(): string {
@@ -92,10 +95,9 @@ export class ClientAssertionService {
     const jti = payload.jti;
     if (typeof jti !== 'string' || !jti || jti.length > 256) fail('missing jti');
 
-    this.pruneJti();
-    const key = `${client.clientId}\u0000${jti}`;
-    if (this.seenJti.has(key)) fail('jti replay');
-    this.seenJti.set(key, (exp + CLOCK_TOLERANCE_S) * 1000);
+    // One statement in PostgreSQL: of two processes with the same proof, one is refused (#1406).
+    const keptUntil = new Date((exp + CLOCK_TOLERANCE_S + CLOCK_MARGIN_S) * 1000);
+    if (!(await this.limits.useProof(`${client.clientId}\u0000${jti}`, keptUntil))) fail('jti replay');
   }
 
   private mayForceRefresh(clientId: string): boolean {
@@ -103,13 +105,6 @@ export class ClientAssertionService {
     if (Date.now() - last < FORCED_REFRESH_INTERVAL_MS) return false;
     this.lastForcedRefresh.set(clientId, Date.now());
     return true;
-  }
-
-  private pruneJti(): void {
-    const now = Date.now();
-    for (const [key, expiresAt] of this.seenJti) {
-      if (expiresAt <= now) this.seenJti.delete(key);
-    }
   }
 }
 

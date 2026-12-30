@@ -69,7 +69,7 @@ export class SuggestionsController {
     @Body() body: SuggestionsRequestDto,
     @CurrentUser('id') userId: string,
   ) {
-    this.service.checkRateLimit(userId);
+    await this.service.checkRateLimit(userId);
     return this.service.suggestForElement(id, elementId, body, userId);
   }
 
@@ -106,7 +106,7 @@ export class SuggestionsController {
     @Body() body: BulkSynonymSuggestionsDto,
     @CurrentUser('id') userId: string,
   ) {
-    this.service.checkBulkRateLimit(userId);
+    await this.service.checkBulkRateLimit(userId);
     // A model saved before element rows existed gets them now (ids in the answer)
     await this.elements.ensureRows(id);
     return this.jobs.start(id, body as any, userId);

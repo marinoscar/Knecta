@@ -6,7 +6,7 @@ import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
-import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { RateLimiter } from '../../oauth/rate-limiter';
 import { DiagnosticsExportService } from './diagnostics-export.service';
 import { countDiagnosticsDownload, DIAGNOSTICS_LEVEL_NOTE as LEVEL_NOTE, sendDiagnosticsFile } from './diagnostics-http';
 import { DIAGNOSTIC_BUNDLE_LEVELS } from './bundle.types';
@@ -31,7 +31,7 @@ export const DIAGNOSTICS_RATE_WINDOW_MS = 60 * 1000;
 @Controller('data-agent')
 export class DiagnosticsController {
   /** 20 downloads per user per minute, across both routes. */
-  readonly limiter = new InMemoryRateLimiter(DIAGNOSTICS_RATE_LIMIT, DIAGNOSTICS_RATE_WINDOW_MS);
+  readonly limiter = new RateLimiter('diagnostics.own', DIAGNOSTICS_RATE_LIMIT, DIAGNOSTICS_RATE_WINDOW_MS);
 
   constructor(private readonly exportService: DiagnosticsExportService) {}
 
@@ -63,7 +63,7 @@ export class DiagnosticsController {
     @Res() res: FastifyReply,
   ) {
     await this.exportService.assertEnabled();
-    countDiagnosticsDownload(this.limiter, userId, res);
+    await countDiagnosticsDownload(this.limiter, userId, res);
     const file = await this.exportService.exportMessage(chatId, messageId, userId, query.format, query.level);
     return sendDiagnosticsFile(res, file);
   }
@@ -94,7 +94,7 @@ export class DiagnosticsController {
     @Res() res: FastifyReply,
   ) {
     await this.exportService.assertEnabled();
-    countDiagnosticsDownload(this.limiter, userId, res);
+    await countDiagnosticsDownload(this.limiter, userId, res);
     const file = await this.exportService.exportChat(chatId, userId, query.format, query.level);
     return sendDiagnosticsFile(res, file);
   }

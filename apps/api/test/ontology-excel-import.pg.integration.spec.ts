@@ -195,12 +195,8 @@ describeIfDb('Ontology workbook import (PostgreSQL, #1265)', () => {
   });
 
   // Checks, imports and exports are limited to ten per person and minute: every test starts anew
-  beforeEach(() => {
-    const { OntologyExcelImportService } = require('../src/ontologies/business/excel/ontology-excel-import.service');
-    const { OntologyExcelService } = require('../src/ontologies/business/excel/ontology-excel.service');
-    const { ExcelRateLimit } = require('../src/excel-jobs/excel-rate-limit');
-    Object.assign(real.module.get(OntologyExcelImportService, { strict: false }), { checks: new ExcelRateLimit(), imports: new ExcelRateLimit() });
-    Object.assign(real.module.get(OntologyExcelService, { strict: false }), { exports: new ExcelRateLimit() });
+  beforeEach(async () => {
+    await db.rateLimitWindow.deleteMany();
   });
 
   afterAll(async () => {

@@ -4,7 +4,7 @@ import { throwIfBudgetEnded } from '../../../common/request-budget';
 import { totalPagesOf } from '../../../common/utils/paging';
 import { runYielding, type Steps } from '../../../common/utils/yield-to-event-loop';
 import { NeoGraphService } from '../../../neo-graph/neo-graph.service';
-import { InMemoryRateLimiter } from '../../../oauth/rate-limiter';
+import { RateLimiter } from '../../../oauth/rate-limiter';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { assertHasSemanticModel } from '../../no-semantic-model';
 import { BusinessOntologyReadService, type BusinessLayer } from '../business-ontology-read.service';
@@ -24,7 +24,7 @@ export interface MappingSuggestionPage {
   totalPages: number;
 }
 
-/** Requests per user per window (in memory, per process), as the restores of one element. */
+/** Requests per user per window (counted over all API processes), as the restores of one element. */
 export const MAPPING_SUGGESTION_RATE_LIMIT = 30;
 const RATE_WINDOW_MS = 60 * 1000;
 
@@ -65,7 +65,7 @@ export const MAPPING_SIMILARITY_CYPHER = {
 @Injectable()
 export class MappingSuggestionService {
   private readonly logger = new Logger(MappingSuggestionService.name);
-  readonly limiter = new InMemoryRateLimiter(MAPPING_SUGGESTION_RATE_LIMIT, RATE_WINDOW_MS);
+  readonly limiter = new RateLimiter('business.mapping-suggestions', MAPPING_SUGGESTION_RATE_LIMIT, RATE_WINDOW_MS);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -74,8 +74,8 @@ export class MappingSuggestionService {
   ) {}
 
   /** Counts one request of the user; 429 (`details.retryAfterSeconds`) over the limit. */
-  checkRateLimit(userId: string): void {
-    const { allowed, retryAfterSeconds } = this.limiter.hit(userId);
+  async checkRateLimit(userId: string): Promise<void> {
+    const { allowed, retryAfterSeconds } = await this.limiter.hit(userId);
     if (allowed) return;
     throw new HttpException(
       { code: 'TOO_MANY_REQUESTS', message: 'Too many suggestions at once. Wait a moment and try again', details: { retryAfterSeconds } },

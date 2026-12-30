@@ -1,40 +1,31 @@
+import { sharedLimitStore } from '../common/shared-limits/shared-limit-store';
 import { isPublicIpAddress } from './ssrf/ip-address.util';
 
 /**
- * Fixed-window in-memory rate limiter (one process). Used for dynamic client
- * registration: 20 per IP per hour (contract §5).
+ * Fixed-window rate limiter, counted in PostgreSQL for every API process
+ * together (#1406). The window of a key starts at its first hit; a refused hit
+ * is counted and does not extend it.
+ *
+ * `name` identifies the counter in the database: unique and stable
+ * (`apps/api/test/architecture/shared-limits.spec.ts`). Keys are stored as
+ * keyed hashes. `hit` throws (503) when the count cannot be made.
  */
-export class InMemoryRateLimiter {
-  private readonly windows = new Map<string, { start: number; count: number }>();
-
+export class RateLimiter {
   constructor(
+    readonly name: string,
     private readonly limit: number,
     private readonly windowMs: number,
-    private readonly now: () => number = Date.now,
   ) {}
 
   /** Counts one hit; false when the key is over its limit for this window. */
-  hit(key: string): { allowed: boolean; retryAfterSeconds: number } {
-    const now = this.now();
-    if (this.windows.size > 10_000) this.prune(now);
-    let w = this.windows.get(key);
-    if (!w || now - w.start >= this.windowMs) {
-      w = { start: now, count: 0 };
-      this.windows.set(key, w);
-    }
-    w.count++;
-    const retryAfterSeconds = Math.max(1, Math.ceil((w.start + this.windowMs - now) / 1000));
-    return { allowed: w.count <= this.limit, retryAfterSeconds };
+  async hit(key: string): Promise<{ allowed: boolean; retryAfterSeconds: number }> {
+    const { hits, msLeft } = await sharedLimitStore().hit(this.name, key, this.windowMs);
+    return { allowed: hits <= this.limit, retryAfterSeconds: Math.max(1, Math.ceil(msLeft / 1000)) };
   }
 
-  reset(): void {
-    this.windows.clear();
-  }
-
-  private prune(now: number): void {
-    for (const [key, w] of this.windows) {
-      if (now - w.start >= this.windowMs) this.windows.delete(key);
-    }
+  /** Forgets every count of this limiter (tests). */
+  async reset(): Promise<void> {
+    await sharedLimitStore().resetLimiter(this.name);
   }
 }
 

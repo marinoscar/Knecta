@@ -1,16 +1,37 @@
-import { InMemoryRateLimiter, clientIpOf } from './rate-limiter';
+import { bindSharedLimitStore } from '../common/shared-limits/shared-limit-store';
+import { MemorySharedLimitStore } from '../../test/helpers/memory-limit-store';
+import { RateLimiter, clientIpOf } from './rate-limiter';
 
-describe('InMemoryRateLimiter', () => {
-  it('allows `limit` hits per window per key, then refuses until the window ends', () => {
-    let now = 0;
-    const limiter = new InMemoryRateLimiter(20, 3600_000, () => now);
-    for (let i = 0; i < 20; i++) expect(limiter.hit('1.2.3.4').allowed).toBe(true);
-    const refused = limiter.hit('1.2.3.4');
+describe('RateLimiter', () => {
+  const store = new MemorySharedLimitStore();
+  let now = 0;
+  beforeEach(() => {
+    now = 0;
+    store.now = () => now;
+    bindSharedLimitStore(store);
+  });
+
+  it('allows `limit` hits per window per key, then refuses until the window ends', async () => {
+    const limiter = new RateLimiter('spec', 20, 3600_000);
+    for (let i = 0; i < 20; i++) expect((await limiter.hit('1.2.3.4')).allowed).toBe(true);
+    const refused = await limiter.hit('1.2.3.4');
     expect(refused.allowed).toBe(false);
     expect(refused.retryAfterSeconds).toBe(3600);
-    expect(limiter.hit('5.6.7.8').allowed).toBe(true);
+    expect((await limiter.hit('5.6.7.8')).allowed).toBe(true);
     now = 3600_000;
-    expect(limiter.hit('1.2.3.4').allowed).toBe(true);
+    expect((await limiter.hit('1.2.3.4')).allowed).toBe(true);
+  });
+
+  it('counts limiters of different names apart, and two of one name together', async () => {
+    const a = new RateLimiter('a', 1, 60_000);
+    expect((await a.hit('u')).allowed).toBe(true);
+    expect((await new RateLimiter('b', 1, 60_000).hit('u')).allowed).toBe(true);
+    expect((await new RateLimiter('a', 1, 60_000).hit('u')).allowed).toBe(false);
+  });
+
+  it('fails when the store cannot count: nothing is let through', async () => {
+    jest.spyOn(store, 'hit').mockRejectedValueOnce(new Error('down'));
+    await expect(new RateLimiter('spec', 20, 60_000).hit('u')).rejects.toThrow('down');
   });
 });
 
