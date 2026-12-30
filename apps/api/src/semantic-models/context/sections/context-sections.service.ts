@@ -34,7 +34,7 @@ const BATCH_ROWS = 250;
 const SLICE_MS = 50;
 
 /** Call between two pieces of work; it waits only when the slice is used up. */
-function pacer(): () => Promise<void> {
+export function pacer(): () => Promise<void> {
   let since = performance.now();
   return async () => {
     if (performance.now() - since < SLICE_MS) return;

@@ -5,7 +5,7 @@
  * types of the datasets, and profile counts where they are stored; never a
  * sample value. Pure.
  */
-import { contextBlock } from '../../context/context-block';
+import { contextBlock, type PromptContext } from '../../context/context-block';
 import type { DraftMode } from '../draft-types';
 
 export interface RelationshipPromptField {
@@ -48,7 +48,7 @@ export interface RelationshipDraftPromptParams {
   /** The relationship in the editor, when there is one. */
   form: { name: string; join: RelationshipPromptJoin | null; description: string };
   mode: DraftMode;
-  context: string | null;
+  context: PromptContext;
   request: string;
 }
 

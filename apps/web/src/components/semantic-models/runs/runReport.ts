@@ -39,6 +39,8 @@ export function plural(count: number, one: string, many: string): string {
 
 /** The steps a person reads, each made of the graph nodes (phases) of the report. */
 export const STEP_GROUPS: { key: string; label: string; phases: string[]; optional?: boolean }[] = [
+  // #1339: runs before it never had the step
+  { key: 'context', label: 'Read your context', phases: ['read_context'], optional: true },
   { key: 'profile', label: 'Profile the tables', phases: ['profile_tables'] },
   // #1347: runs before it never had the step
   { key: 'evidence', label: 'Learn from how the data is used', phases: ['collect_evidence'], optional: true },

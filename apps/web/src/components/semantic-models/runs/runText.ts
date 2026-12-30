@@ -12,8 +12,10 @@ import { n, plural } from './runReport';
 
 const ACROSS = 'cross_source_relationships';
 const EVIDENCE = 'collect_evidence';
+const CONTEXT = 'read_context';
 
 const STEP_WORDS: Record<string, { title: string; description: string; missing: string }> = {
+  [CONTEXT]: { title: 'Read your context', description: 'Your notes and files, matched to the tables of the run', missing: 'your context was not read' },
   profile_tables: { title: 'Profile the tables', description: 'Row counts, keys and sample values of each table', missing: 'some tables were not read' },
   [EVIDENCE]: { title: 'Learn from how the data is used', description: 'Joins, filters and calculations in your views and SQL files', missing: 'views and SQL files were not used' },
   describe_datasets: { title: 'Describe tables and fields', description: 'Names, descriptions and synonyms written with the AI model', missing: 'some tables have no description' },
@@ -36,7 +38,7 @@ const CODE_SENTENCE: Record<string, string> = {
   model_invalid: 'The generated model has a problem that Knecta could not repair: start again.',
   merge_failed: 'The new version could not be put into the model: start again.',
   model_not_found: 'The semantic model was deleted while the run worked.',
-  context_exceeds_model_window: 'The generation context does not fit the AI model: shorten it, or choose a model with a larger window, then start again.',
+  context_exceeds_model_window: 'Your notes and the general parts of your files do not fit the AI model: shorten them, or choose a model with a larger window, then start again.',
   interrupted: 'Knecta restarted while the run worked: start again.',
   abandoned: 'The run was asked for but never started: start again.',
   internal: 'Something went wrong on the server: start again, and tell your administrator if it happens again.',
@@ -70,15 +72,22 @@ function failedOf(step: JobProgressStep, progress: RunProgress): number {
   return step.key === 'describe_datasets' || (step.key === 'profile_tables' && step.state !== 'done') ? failed : 0;
 }
 
+/** What a step counts, where a bare number would not say it. */
+const COUNTED: Record<string, string> = { [EVIDENCE]: ' queries', [CONTEXT]: ' sources' };
+
 /** "46 of 120, 2 failed"; null while nothing is counted. */
 export function countText(step: JobProgressStep, progress: RunProgress): string | null {
-  return step.total ? `${n(step.done ?? 0)} of ${n(step.total)}${step.key === EVIDENCE ? ' queries' : ''}${failedText(failedOf(step, progress))}` : null;
+  return step.total ? `${n(step.done ?? 0)} of ${n(step.total)}${known(COUNTED, step.key) ?? ''}${failedText(failedOf(step, progress))}` : null;
 }
 
 /** "120 tables", "118 tables, 2 failed", "14 checked": what a finished step did. */
 function doneText(step: JobProgressStep, progress: RunProgress): string | null {
   if (!step.total) return null;
   if (step.key === EVIDENCE) return `${plural(step.total, 'query', 'queries')} read`;
+  if (step.key === CONTEXT) {
+    const read = step.done ?? step.total;
+    return read < step.total ? `${n(read)} of ${n(step.total)} sources read` : `${plural(step.total, 'source', 'sources')} read`;
+  }
   if (step.key !== 'profile_tables' && step.key !== 'describe_datasets') return `${n(step.total)} checked`;
   const failed = failedOf(step, progress);
   return `${plural(Math.max(0, step.total - failed), 'table', 'tables')}${failedText(failed)}`;
@@ -104,7 +113,7 @@ export function stepStateText(step: JobProgressStep, progress: RunProgress): str
 
 /** The line under the title of a step: what it does, why it was skipped, or what the model lacks. */
 export function stepDetail(step: JobProgressStep, progress: RunProgress): string | null {
-  if (step.state === 'skipped') return runErrorText(step.errorCode);
+  if (step.state === 'skipped') return step.key === CONTEXT && step.errorCode === 'nothing_to_do' ? 'This run has no context.' : runErrorText(step.errorCode);
   // The reason of a failed run is under the card's title
   if (step.state === 'failed') return progress.status === 'failed' ? null : lostStepText(step.errorCode);
   return known(STEP_WORDS, step.key)?.description ?? null;

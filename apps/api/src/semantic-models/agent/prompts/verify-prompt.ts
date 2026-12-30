@@ -6,7 +6,7 @@
  * synonyms, instructions and `is_time`.
  */
 
-import { contextBlock } from '../../context/context-block';
+import { contextBlock, type PromptContext } from '../../context/context-block';
 
 export interface PromptFinding {
   elementKey: string;
@@ -22,8 +22,8 @@ export function buildVerifierPrompt(params: {
   severalConnections?: boolean;
   /** Deterministic findings on elements of this view. */
   knownIssues: PromptFinding[];
-  /** The generation context (and run instructions): first in the prompt, whole. */
-  instructions?: string;
+  /** The generation context (and run instructions): first in the prompt. */
+  instructions?: PromptContext;
 }): string {
   const known = params.knownIssues.length
     ? params.knownIssues.map((f) => `- ${f.elementKey} (${f.kind}): ${f.message}`).join('\n')
@@ -64,7 +64,7 @@ export interface RepairPromptElement {
   findings: PromptFinding[];
 }
 
-export function buildRepairPrompt(params: { modelName: string; elements: RepairPromptElement[]; instructions?: string }): string {
+export function buildRepairPrompt(params: { modelName: string; elements: RepairPromptElement[]; instructions?: PromptContext }): string {
   const blocks = params.elements
     .map(
       (e) =>

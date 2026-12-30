@@ -105,6 +105,33 @@ describe('matchSections', () => {
     expect(named('two returns today', tables)).toEqual(['returns']);
   });
 
+  describe('a table of the schema that is not in the run (SCE.5)', () => {
+    const tables: SectionVocabulary = [...vocabulary, table('salaries', { notInRun: true, columns: [] }), table('customers', { notInRun: true, columns: [] })];
+    const general = { scope: 'general', targets: [] };
+
+    it.each([
+      ['written as an identifier', 'The amounts of SALARIES are monthly.'],
+      ['with its schema', 'see sales.salaries for the rest'],
+      ['in quotes', 'the `salaries` of a person'],
+      ['as a heading', '## salaries\n\nOne row per person.'],
+      ['as a cell', '| salaries | amount | monthly |'],
+      ['called a table', 'the table salaries is closed'],
+    ])('a section that names only it, %s, is not for this run', (_how, text) => {
+      expect(match(text, tables)).toEqual({ ...general, notInRun: true });
+    });
+
+    it('a word of a sentence that happens to be its name leaves the section general', () => {
+      expect(match('We never discuss salaries with customers.', tables)).toEqual(general);
+    });
+
+    it('a section that also names a table of the run is about that one only', () => {
+      const both = match('ORDER_LINES and SALARIES', tables);
+      expect(both.notInRun).toBeUndefined();
+      expect(both).toMatchObject({ scope: 'targeted', targets: [{ table: 'order_lines' }] });
+      expect(both.targets).toHaveLength(1);
+    });
+  });
+
   it('5,000 sections against 2,000 tables are matched in little time', () => {
     const many = Array.from({ length: 2_000 }, (_, i) => table(`tabla_${i}`));
     const sections = Array.from({ length: 5_000 }, (_, i) => ({ heading: null, text: `${'relleno de texto '.repeat(60)}tabla_${i % 2_000}.status` }));

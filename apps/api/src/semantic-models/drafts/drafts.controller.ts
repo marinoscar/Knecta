@@ -51,7 +51,7 @@ export class DraftsController {
   @ApiResponse({ status: 404, description: 'Model or element not found, or DATASET_NOT_FOUND' })
   @ApiResponse({ status: 409, description: 'LLM_NOT_CONFIGURED, MODEL_EMPTY, or ELEMENT_NOT_IN_MODEL (a rejected element without a fragment)' })
   @ApiResponse({ status: 413, description: LARGE_BODY_413 })
-  @ApiResponse({ status: 422, description: 'CONTEXT_EXCEEDS_MODEL_WINDOW: the context does not fit the configured model (details.contextTokens, promptTokens, modelWindowTokens, phase, model)' })
+  @ApiResponse({ status: 422, description: 'CONTEXT_EXCEEDS_MODEL_WINDOW: what a call reads of the context does not fit the configured model (details.contextTokens, promptTokens, modelWindowTokens, phase, model), or the typed text and the sections of the files that name no table are too large for every call (details.generalTokens, budgetTokens, window)' })
   @ApiResponse({ status: 429, description: `Over ${DRAFTS_RATE_LIMIT} requests per minute (details.retryAfterSeconds). ${TOKEN_BUDGET_429}` })
   @ApiResponse({ status: 502, description: 'DRAFT_FAILED (the model call failed) or DRAFT_INVALID_RESPONSE (the answer could not be read)' })
   async draft(@Param('id', ParseUUIDPipe) id: string, @Body() body: DraftRequestDto, @CurrentUser('id') userId: string) {

@@ -1,26 +1,30 @@
 /**
- * SMC.7 (#642): a run whose generation context does not fit the model of a
- * phase fails before its first model call, with the numbers.
+ * SMC.7 (#642), SCE.5 (#1339): a run whose generation context does not fit the
+ * model of a phase fails before its first model call, with the numbers.
  *
- * Two looks: `checkContextAlone` before anything is read from the warehouse,
- * and `checkRunPrompts` once the tables are profiled, with the size of each
- * phase's prompt. The describe prompts are exact. The later ones are built
+ * `read_context` looks at what goes to every call, before anything is read
+ * from the warehouse. `checkRunPrompts` looks again once the tables are
+ * profiled, with the size of each phase's prompt and the context its calls
+ * get. The describe prompts are exact. The later ones are built
  * from names and types, so they are a lower bound; `runWithContext` checks
  * each of them again when it is sent. Models with an unknown window are not
  * checked.
  */
 import type { SemanticModelPhaseKey } from '../../llm/llm.service';
-import { PhaseWindow, assertContextFits } from '../context/context-window';
+import type { PromptContext } from '../context/context-block';
+import type { CallTable } from '../context/context-selection';
+import type { PhaseWindows } from '../context/phase-windows';
+import { assertContextFits } from '../context/context-window';
 import type { AgentStateType } from './state';
 import type { TableProfile } from './profile/table-profile';
 import { batchColumns, buildDescribeDatasetPrompt } from './prompts/describe-dataset-prompt';
 import { buildGenerateRelationshipsPrompt } from './prompts/generate-relationships-prompt';
 import { buildProposeMetricsPrompt } from './prompts/propose-metrics-prompt';
 import { buildSuggestDomainsPrompt } from '../domains/suggest-domains-prompt';
-import { databaseOfProfile, databasesLabel, fallbackModelName, promptConnection } from '../sources/run-sources';
+import { databaseOfProfile, databasesLabel, fallbackModelName, promptConnection, tableOfProfile } from '../sources/run-sources';
 import { METRICS_PROMPT_TOKEN_BUDGET } from './nodes/propose-metrics';
 
-export type PhaseWindows = Partial<Record<SemanticModelPhaseKey, PhaseWindow>>;
+export type { PhaseWindows };
 
 /** The settings that switch a phase on or off. */
 export interface PhaseSwitches {
@@ -46,9 +50,11 @@ export function phasesOn(s: PhaseSwitches, run: RunShape): SemanticModelPhaseKey
   return phases;
 }
 
-export function checkContextAlone(context: string | null | undefined, s: ContextCheckSettings, run: RunShape): void {
-  for (const phase of phasesOn(s, run)) assertContextFits({ phase, ...s.windows[phase] }, context, 0);
-}
+export const runShape = (state: AgentStateType): RunShape => ({
+  tables: state.tables.length,
+  includeMetrics: !state.regeneration || state.regeneration.includeMetrics,
+  isRegeneration: !!state.regeneration,
+});
 
 function describeCharacters(profile: TableProfile, state: AgentStateType, columnsPerCall: number): number {
   const modelName = state.modelName || fallbackModelName(state.sources);
@@ -90,18 +96,23 @@ export function checkRunPrompts(state: AgentStateType, s: ContextCheckSettings):
     relationships: [],
     max: 2,
   }).length;
-  const characters: Partial<Record<SemanticModelPhaseKey, number>> = {
-    describe: Math.max(...profiles.map((p) => describeCharacters(p, state, s.columnsPerCall))),
-    relationships,
-    domains,
-    // Above their budgets these two are sent in groups
+  const contextOf = (phase: SemanticModelPhaseKey, tables: readonly CallTable[]): PromptContext =>
+    state.context ? state.context.previewFor({ phase, tables }) : state.instructions;
+  const check = (phase: SemanticModelPhaseKey, tables: readonly CallTable[], characters: number) =>
+    assertContextFits({ phase, ...s.windows[phase] }, contextOf(phase, tables), characters);
+  // Above their budgets these two are sent in groups, each with the context of its tables: a lower bound
+  const inGroups: Partial<Record<SemanticModelPhaseKey, number>> = {
     metrics: Math.min(metrics, METRICS_PROMPT_TOKEN_BUDGET * 4),
     verifier: Math.min(metrics, s.verifierTokenBudget * 4),
+    domains,
   };
-  const run = {
-    tables: profiles.length,
-    includeMetrics: !state.regeneration || state.regeneration.includeMetrics,
-    isRegeneration: !!state.regeneration,
-  };
-  for (const phase of phasesOn(s, run)) assertContextFits({ phase, ...s.windows[phase] }, state.instructions, characters[phase] ?? 0);
+  for (const phase of phasesOn(s, { ...runShape(state), tables: profiles.length })) {
+    if (phase === 'describe') {
+      for (const profile of profiles) {
+        const at = tableOfProfile(profile, state.tables);
+        check(phase, state.tables.slice(at, at + 1), describeCharacters(profile, state, s.columnsPerCall));
+      }
+    } else if (phase === 'relationships') check(phase, state.tables, relationships);
+    else check(phase, [], inGroups[phase] ?? 0);
+  }
 }

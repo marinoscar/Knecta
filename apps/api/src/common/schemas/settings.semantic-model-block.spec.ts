@@ -21,7 +21,7 @@ describe('semanticModel settings block (SMQ.6)', () => {
       crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 },
       traces: { retentionDays: 90 },
       llm: { callTimeoutSeconds: 120, maxOutputTokens: 16000 },
-      context: { files: { maxPdfMb: 50, maxPages: 1000 } },
+      context: { wholeShare: 0.25, callShare: 0.4, files: { maxPdfMb: 50, maxPages: 1000 } },
       evidence: { enabled: true, views: { enabled: true } },
     });
     expect(resolveSemanticModelSettings({ profiling: { sampleRows: 200 } }).profiling).toEqual({ sampleRows: 200, maxSampleValues: 5, randomSample: true });
@@ -52,7 +52,7 @@ describe('semanticModel settings block (SMQ.6)', () => {
       crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 },
       traces: { retentionDays: 90 },
       llm: { callTimeoutSeconds: 120, maxOutputTokens: 16000 },
-      context: { files: { maxPdfMb: 50, maxPages: 1000 } },
+      context: { wholeShare: 0.25, callShare: 0.4, files: { maxPdfMb: 50, maxPages: 1000 } },
       evidence: { enabled: true, views: { enabled: true } },
     });
   });
@@ -80,8 +80,8 @@ describe('semanticModel settings block (SMQ.6)', () => {
     const current = resolveSemanticModelSettings({ context: { files: { maxPdfMb: 10, maxPages: 200 } } });
     const merged = (patch: unknown) => mergeSemanticModelSettings(current, semanticModelSettingsPatchSchema.parse(patch)).context;
 
-    expect(merged({ context: { files: { maxPages: 300 } } })).toEqual({ files: { maxPdfMb: 10, maxPages: 300 } });
-    expect(merged({ context: { files: { maxPdfMb: 5 } } })).toEqual({ files: { maxPdfMb: 5, maxPages: 200 } });
+    expect(merged({ context: { files: { maxPages: 300 } } })).toEqual({ wholeShare: 0.25, callShare: 0.4, files: { maxPdfMb: 10, maxPages: 300 } });
+    expect(merged({ context: { files: { maxPdfMb: 5 } } })).toEqual({ wholeShare: 0.25, callShare: 0.4, files: { maxPdfMb: 5, maxPages: 200 } });
     expect(merged({ context: {} })).toEqual(current.context);
     expect(merged({ llm: { callTimeoutSeconds: 60 } })).toEqual(current.context);
   });
@@ -101,7 +101,7 @@ describe('semanticModel settings block (SMQ.6)', () => {
       crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 },
       traces: { retentionDays: 90 },
       llm: { callTimeoutSeconds: 120, maxOutputTokens: 16000 },
-      context: { files: { maxPdfMb: 50, maxPages: 1000 } },
+      context: { wholeShare: 0.25, callShare: 0.4, files: { maxPdfMb: 50, maxPages: 1000 } },
       evidence: { enabled: true, views: { enabled: true } },
     });
   });
@@ -191,5 +191,28 @@ describe('semanticModel settings block (SMQ.6)', () => {
     // A patch leaves the other blocks alone, and a row stored before the block reads with the defaults
     expect(mergeSemanticModelSettings(current, off).domains).toEqual({ enabled: true, max: 12 });
     expect(resolveSemanticModelSettings({ domains: { max: 5 } }).queryDatasets).toEqual(QUERY_DATASETS_DEFAULTS);
+  });
+
+  it('bounds the shares of the context, and never lets a call get less than a whole context (SCE.5, #1339)', () => {
+    for (const [context, ok] of [
+      [{ wholeShare: 0.05 }, true], [{ wholeShare: 0.04 }, false], [{ wholeShare: 0.9 }, true], [{ wholeShare: 0.91 }, false],
+      [{ callShare: 0.1 }, true], [{ callShare: 0.09 }, false], [{ callShare: 0.9 }, true], [{ callShare: 0.91 }, false],
+    ] as const) {
+      expect([context, semanticModelSettingsPatchSchema.safeParse({ context }).success]).toEqual([context, ok]);
+    }
+    // The stored block has both, so the pair is checked there
+    expect(semanticModelSettingsSchema.safeParse({ context: { wholeShare: 0.4, callShare: 0.4 } }).success).toBe(true);
+    for (const context of [{ wholeShare: 0.5, callShare: 0.4 }, { wholeShare: 0.41 }, { callShare: 0.2 }]) {
+      const parsed = semanticModelSettingsSchema.safeParse({ context });
+      expect([context, parsed.success]).toEqual([context, false]);
+      expect(parsed.error!.issues).toEqual([expect.objectContaining({ path: ['context', 'callShare'] })]);
+    }
+    // A patch holds one of the two at times: it is checked once merged
+    expect(semanticModelSettingsPatchSchema.safeParse({ context: { wholeShare: 0.8 } }).success).toBe(true);
+    const current = resolveSemanticModelSettings({ context: { wholeShare: 0.3, callShare: 0.5 } });
+    const patch = semanticModelSettingsPatchSchema.parse({ context: { callShare: 0.6 } });
+    expect(mergeSemanticModelSettings(current, patch).context).toEqual({ wholeShare: 0.3, callShare: 0.6, files: { maxPdfMb: 50, maxPages: 1000 } });
+    // An invalid stored pair reads as the defaults
+    expect(resolveSemanticModelSettings({ context: { wholeShare: 0.8, callShare: 0.2 } }).context).toMatchObject({ wholeShare: 0.25, callShare: 0.4 });
   });
 });
