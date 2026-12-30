@@ -360,11 +360,15 @@ A change to anything else in the document counts for all sources.
 | A run without a model yet | The person who started it, and administrators |
 | Unknown run, or a run of a model you have no access to | The same 404 |
 
+The stored report of a regeneration has every ontology it left out of date. An answer names those the reader reaches in `report.regeneration.outOfDateOntologies` and counts the others, and those deleted since, in `outOfDateOntologiesHidden`: in the run lists, one run, the answers to starting and cancelling one, and the last event of its stream. When access cannot be read, none is named (`apps/api/src/semantic-models/runs/report-ontologies.ts`).
+
 The `sources` of a run name the connections of its model to everyone who reads it, and of a run without a model all of them. A connection that the model does not have, of a run that should have added it, has its name and type for those with `use` on it; for others they are `null`.
 
 A run that ended by an unexpected error reads `The run ended because of an unexpected error; the log of the server names its kind`, in `errorMessage` and the report, also for a run stored earlier.
 
 ### Background work
+
+**Synonym suggestions** of another person are read and stopped with `semantic_models:write` and `edit` on the model. For anyone else the job is unknown (404 `SUGGESTIONS_NOT_FOUND`). The person who started it keeps their own.
 
 Jobs run with the rights checked when they started: a regeneration already running when access is removed finishes. One exception: a workbook import is judged again when it writes, so it ends `import_refused` if access to a connection went away.
 
@@ -640,6 +644,7 @@ And one thing is added: Viewers can ask questions. Release notes say all of this
 - **Public links stay on after an upgrade.** On a new installation they are off until an administrator turns them on.
 - A link stops opening when the person who made it no longer has access to the ontology or their account is disabled.
 - `access.contributorsCreateConnections` is off after an upgrade too: only administrators create connections until one turns it on. Contributors import files as before.
+- During a rolling upgrade, an item that a server of the earlier release creates has no owner and no grant: only administrators reach it until they set an owner (Change owner).
 - During a rolling upgrade, a server that still runs the earlier release does not know the switches. They hold once every server runs the new one.
 
 ## 18. Status

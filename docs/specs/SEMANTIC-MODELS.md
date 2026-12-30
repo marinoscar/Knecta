@@ -3263,9 +3263,9 @@ The Datasets tab offers synonyms for every field that has none, in one review di
 | Method | Path | Permission | Notes |
 |---|---|---|---|
 | POST | `/api/semantic-models/:id/suggestions/synonyms` | `semantic_models:write` | Body `{ elementIds?: uuid[] (1-200), datasets?: string[] (1-200), mode?: grounded\|creative (default grounded), context? (any length), countPerField? (1-8, default 5) }`. 202 `{ jobId, progress }` |
-| GET | `/api/semantic-models/:id/suggestions/synonyms/:jobId` | `semantic_models:read`; own job, or `semantic_models:write` | `{ jobId, mode, progress, result }` |
+| GET | `/api/semantic-models/:id/suggestions/synonyms/:jobId` | `semantic_models:read`; own job, or `semantic_models:write` and level `edit` | `{ jobId, mode, progress, result }` |
 | GET | `/api/semantic-models/:id/suggestions/synonyms/latest` | `semantic_models:read` | The caller's latest job on the model, same shape |
-| POST | `/api/semantic-models/:id/suggestions/synonyms/:jobId/cancel` | `semantic_models:read`; own job, or `semantic_models:write` | 202 `{ jobId, progress }` |
+| POST | `/api/semantic-models/:id/suggestions/synonyms/:jobId/cancel` | `semantic_models:read`; own job, or `semantic_models:write` and level `edit` | 202 `{ jobId, progress }` |
 | POST | `/api/semantic-models/:id/elements/bulk` | `semantic_models:write` | Action `add_synonyms`: `{ action: "add_synonyms", items: [{ elementId, synonyms: string[] }] }` with `If-Match` |
 
 **The job** (`SynonymJobsService`, table `semantic_model_suggestion_jobs`, on the shared job module `common/jobs`). `POST` checks what can be refused at once (400, 404, 409 `MODEL_EMPTY`, 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`), then answers 202. The job goes on when the client leaves; the client polls it.
@@ -3381,7 +3381,7 @@ A dataset proposal holds the dataset's own properties only; its fields are merge
 
 ### Run report
 
-A regeneration run's report adds a `regeneration` block: `semanticModelId`, `scope`, `datasets`, `tables`, `includeMetrics`, `baseModelVersion`, `modelVersion` (after the merge), `merge` (counts: `replaced`, `unchanged`, `added`, `keptProtected`, `proposals`, `keptRejected`, `noLongerGenerated`, `columnMissing`, `notRegenerated`, `renamed`), `items` (element ids `kind:key` per outcome, capped like the other report lists), `renamed` and `outOfDateOntologies: [{ id, name }]`. `relationships.kept` and `metrics.kept` count what the run produced. The merge is audited `semantic_models:run:merge` with ids and counts only.
+A regeneration run's report adds a `regeneration` block: `semanticModelId`, `scope`, `datasets`, `tables`, `includeMetrics`, `baseModelVersion`, `modelVersion` (after the merge), `merge` (counts: `replaced`, `unchanged`, `added`, `keptProtected`, `proposals`, `keptRejected`, `noLongerGenerated`, `columnMissing`, `notRegenerated`, `renamed`), `items` (element ids `kind:key` per outcome, capped like the other report lists), `renamed` and `outOfDateOntologies: [{ id, name }]`. The stored report names every such ontology; an answer names those its reader has access to and counts the others in `outOfDateOntologiesHidden` (`runs/report-ontologies.ts`). `relationships.kept` and `metrics.kept` count what the run produced. The merge is audited `semantic_models:run:merge` with ids and counts only.
 
 **Ontologies.** An ontology built from the model (`source_model_hash` set) whose hash no longer matches the merged model is out of date; the report names it. Rebuild it with `POST /api/ontologies/:id/rebuild`.
 
