@@ -16,7 +16,7 @@ import { collectRunEvidence, withSources } from '../../evidence/collect-run-evid
 import type { EvidenceStore } from '../../evidence/evidence-store';
 import { observedUsage } from '../../evidence/observed-usage';
 import type { RunHistoryService } from '../../evidence/run-history.service';
-import { modelTablesOf, namedTables, otherModelTables, profiledTables } from '../../evidence/run-tables';
+import { namedTables, otherModelTables, profiledTables } from '../../evidence/run-tables';
 import type { RunProgress } from '../run-progress';
 import type { AgentStateType } from '../state';
 
@@ -25,7 +25,8 @@ const logger = new Logger('CollectEvidence');
 export interface CollectEvidenceSettings {
   enabled: boolean;
   views: { enabled: boolean };
-  queryHistory: { enabled: boolean; maxStatements: number };
+  /** Whether it is read is asked at the time (`RunHistoryService`). */
+  queryHistory: { maxStatements: number };
   denyPatterns: string[];
   maxValuesPerField: number;
 }
@@ -66,9 +67,9 @@ export function createCollectEvidenceNode(
     const claims = written ? await evidence.store.readClaims({ runId }) : [];
     const before = written?.statementsRead ?? 0;
     const history =
-      settings.queryHistory.enabled && evidence.history
+      evidence.history
         ? await collectRunHistory(
-            { ...about, semanticModelId: state.regeneration?.semanticModelId ?? null, modelTables: modelTablesOf(state), maxStatements: settings.queryHistory.maxStatements },
+            { ...about, semanticModelId: state.regeneration?.semanticModelId ?? null, maxStatements: settings.queryHistory.maxStatements },
             {
               discovery,
               store: evidence.store,

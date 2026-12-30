@@ -21,6 +21,9 @@ export interface HistoryRead {
   fresh: FreshTables;
   /** The settings of the connection it was read with: after another change of them, the next run reads everything again. */
   settingsAt: Date;
+  windowDays: number;
+  /** The tables it looked for (`tableId`). */
+  tables: string[];
 }
 
 export const namesTable = (claim: { subject: ClaimSubject }, tables: ReadonlySet<string>): boolean => claim.subject.tables.some((t) => tables.has(tableId(t)));

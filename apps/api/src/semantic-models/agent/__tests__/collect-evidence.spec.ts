@@ -6,7 +6,7 @@ import { withProvenance } from '../../elements/provenance';
 import { joinsToTry } from '../../evidence/observed-usage';
 import { shopDataset } from '../../evidence/__tests__/usage-fixtures';
 
-const settings = { enabled: true, views: { enabled: true }, queryHistory: { enabled: false, maxStatements: 50000 }, denyPatterns: [], maxValuesPerField: 1000 };
+const settings = { enabled: true, views: { enabled: true }, queryHistory: { maxStatements: 50000 }, denyPatterns: [], maxValuesPerField: 1000 };
 const state = () => ({ ...oneSource(['public.orders']), tableProfiles: [], datasets: [], regeneration: null }) as never;
 
 describe('collect_evidence node (#1347)', () => {
@@ -29,12 +29,13 @@ describe('collect_evidence node (#1347)', () => {
     expect(phaseStatus('collect_evidence', state(), { evidence: null })).toBe('skipped');
   });
 
-  it('asks no query history while the system has it off (#1349)', async () => {
-    const history = { connectionsOf: jest.fn(), storedOf: jest.fn(), datasetsSince: jest.fn() };
+  it('asks at the time of the read whether a query history is on, and no data source when it is off (#1349)', async () => {
+    const history = { connectionOf: jest.fn(async () => null), storedOf: jest.fn() };
     const node = createCollectEvidenceNode(discovery, NO_PROGRESS, 'run-1', settings, { ...evidence, history } as never);
+    const tableProfiles = [{ table: 'public.orders', schema: 'public', name: 'orders', columns: [] }];
 
-    await expect(node(state())).resolves.toMatchObject({ historyReads: [] });
-    expect(history.connectionsOf).not.toHaveBeenCalled();
+    await expect(node({ ...(state() as object), tableProfiles } as never)).resolves.toMatchObject({ historyReads: [] });
+    expect(history.connectionOf).toHaveBeenCalledTimes(1);
     expect(discovery.queryHistoryAccess).not.toHaveBeenCalled();
   });
 
@@ -67,11 +68,10 @@ describe('collect_evidence node (#1347)', () => {
       yield page;
     });
     const history = {
-      connectionsOf: jest.fn(async () => [{ connectionId: 'conn-1', days: 30, excludeLogins: [], settingsAt: at }]),
+      connectionOf: jest.fn(async () => ({ connectionId: 'conn-1', days: 30, excludeLogins: [], settingsAt: at })),
       storedOf: jest.fn(),
-      datasetsSince: jest.fn(),
     };
-    const on = { ...settings, views: { enabled: false }, queryHistory: { enabled: true, maxStatements: 1000 } };
+    const on = { ...settings, views: { enabled: false }, queryHistory: { maxStatements: 1000 } };
     const node = createCollectEvidenceNode(discovery, NO_PROGRESS, 'run-1', on, { ...evidence, history } as never);
     const columns = (...names: string[]) => names.map((name) => ({ name, kind: 'text', distinctCount: 2 }));
     const tableProfiles = [

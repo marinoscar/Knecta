@@ -33,6 +33,8 @@ export const EVIDENCE_READ_CODES = [
   'not_supported',
   /** More views than one run reads. */
   'limit_reached',
+  /** Query history: its settings changed during the read, or it was switched off. */
+  'settings_changed',
   'timeout',
   'connection_failed',
   'query_failed',

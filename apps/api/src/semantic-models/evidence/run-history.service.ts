@@ -1,5 +1,7 @@
 import { Injectable } from '@nestjs/common';
+import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { PrismaService } from '../../prisma/prisma.service';
+import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import type { EvidenceClaim } from './claims';
 import { EvidenceStore } from './evidence-store';
 
@@ -9,17 +11,18 @@ export interface HistoryConnection {
   days: number;
   /** Names of people: never logged, reported or put into an error. */
   excludeLogins: string[];
-  /** The last change of these settings. */
+  /** The last change of these settings. It names a version: another server's clock wrote it, so it is never compared as a time. */
   settingsAt: Date;
 }
 
 /** What the model of a run has from earlier reads of one connection. */
 export interface StoredHistory {
+  /** None when they were read with other settings: they may count a login that is left out now. */
   claims: EvidenceClaim[];
   /** Read to here with the settings of now; null when everything is to be read again. */
   readUntil: Date | null;
-  /** When that was stored. */
-  readAt: Date | null;
+  /** The tables that were looked for (`tableId`). */
+  tables: string[];
 }
 
 /** What a run finds in the database before it reads a query history (#1349). It writes nothing. */
@@ -28,43 +31,42 @@ export class RunHistoryService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly store: EvidenceStore,
+    private readonly systemSettings: SystemSettingsService,
   ) {}
 
-  /** Of the connections of a run, those whose history it reads. The choice of the run can only leave one out. */
-  async connectionsOf(runId: string, connectionIds: readonly string[]): Promise<HistoryConnection[]> {
-    const [run, rows] = await Promise.all([
+  /**
+   * How a run reads the history of a connection; null when it does not. Both
+   * switches are read from the database each time: a run that is on its way
+   * stops at a change on any server. The choice of the run can only leave a
+   * connection out.
+   */
+  async connectionOf(runId: string, connectionId: string): Promise<HistoryConnection | null> {
+    const [system, run, own] = await Promise.all([
+      this.systemSettings.getSettings(),
       this.prisma.semanticModelRun.findUnique({ where: { id: runId }, select: { queryHistory: true } }),
-      this.prisma.connectionQueryHistory.findMany({ where: { connectionId: { in: [...connectionIds] }, enabled: true }, orderBy: { connectionId: 'asc' } }),
+      this.prisma.connectionQueryHistory.findUnique({ where: { connectionId } }),
     ]);
+    const { evidence } = resolveSemanticModelSettings(system?.semanticModel);
     const choice = (run?.queryHistory ?? {}) as Record<string, unknown>;
-    return rows
-      .filter((row) => choice[row.connectionId] !== false)
-      .map(({ connectionId, days, excludeLogins, updatedAt }) => ({ connectionId, days, excludeLogins, settingsAt: updatedAt }));
+    if (!evidence.enabled || !evidence.queryHistory.enabled || !own?.enabled || choice[connectionId] === false) return null;
+    return { connectionId, days: own.days, excludeLogins: own.excludeLogins, settingsAt: own.updatedAt };
   }
 
   /**
    * The history claims of the model and whether they can be added to: not
-   * when the settings changed since, when an older parser made them, or when
-   * the last read reached less far back than `windowDays`.
+   * when they were read with other settings, when an older parser made them,
+   * or when the last read reached less far back than `windowDays`.
    */
   async storedOf(semanticModelId: string, { connectionId, settingsAt }: HistoryConnection, sourceKeys: readonly string[], windowDays: number | null): Promise<StoredHistory> {
     const owner = { semanticModelId };
-    const scope = { sourceKind: 'query_history' as const, sourceKeys };
-    const [all, watermark, isOld, last] = await Promise.all([
+    const [all, watermark, isOld] = await Promise.all([
       this.store.readClaims(owner, { sourceKinds: ['query_history'] }),
       this.prisma.semanticModelHistoryWatermark.findUnique({ where: { semanticModelId_connectionId: { semanticModelId, connectionId } } }),
-      this.store.needsFullRead(owner, scope),
-      this.store.lastRead(owner, { sourceKind: 'query_history', connectionId }),
+      this.store.needsFullRead(owner, { sourceKind: 'query_history', sourceKeys }),
     ]);
+    if (watermark?.settingsAt.getTime() !== settingsAt.getTime()) return { claims: [], readUntil: null, tables: [] };
     const claims = all.filter((c) => sourceKeys.includes(c.sourceKey));
-    const isValid = !!watermark && !isOld && settingsAt <= watermark.updatedAt && (last?.windowDays ?? 0) >= (windowDays ?? 0);
-    return { claims, readUntil: isValid ? watermark.readUntil : null, readAt: isValid ? watermark.updatedAt : null };
-  }
-
-  /** The datasets of a model that were added after a time, by name: what was read before says nothing of their tables. */
-  async datasetsSince(semanticModelId: string, since: Date): Promise<string[]> {
-    const rows = await this.prisma.semanticModelElement.findMany({ where: { semanticModelId, kind: 'dataset', createdAt: { gt: since } }, select: { key: true } });
-    return rows.map((row) => row.key);
+    const isValid = !isOld && watermark.windowDays >= (windowDays ?? 0);
+    return { claims, readUntil: isValid ? watermark.readUntil : null, tables: watermark.tables };
   }
 }
-

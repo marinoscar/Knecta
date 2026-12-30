@@ -1813,7 +1813,7 @@ export const EvidenceSummarySchema = component(
             .string()
             .nullable()
             .describe(
-              'Why it was not read, or not all of it: `permission_denied`, `no_warehouse`, `not_supported`, `limit_reached`, `timeout`, `connection_failed` or `query_failed`.',
+              'Why it was not read, or not all of it: `permission_denied`, `no_warehouse`, `not_supported`, `limit_reached`, `timeout`, `connection_failed`, `query_failed` or, for a query history whose settings changed during the read, `settings_changed`.',
             ),
           statementsRead: z.number(),
           statementsParsed: z.number(),

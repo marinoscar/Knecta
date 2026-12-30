@@ -37,6 +37,8 @@ function historyNotRead(code: string | null, connection: string, partly: boolean
   switch (code) {
     case 'not_supported':
       return { text: `Query history is not available for ${connection} yet. Add SQL files your team uses to the context instead.`, warning: false };
+    case 'settings_changed':
+      return { text: `The query history of ${connection} was not used: it was switched off, or its settings changed, while it was read. Generate again to use it with the new settings.`, warning: false };
     case 'needs_permission':
     case 'permission_denied':
       return warn('the login may not see it', 'Open the connection to see what to ask your administrator for, then generate again.');

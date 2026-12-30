@@ -6,7 +6,6 @@
 import type { AgentStateType } from '../agent/state';
 import type { OSIDataset } from '../agent/osi/types';
 import type { ColumnProfile, TableProfile } from '../agent/profile/table-profile';
-import { definitionOf } from '../elements/element-document';
 import { sourceColumnOf } from '../elements/source-columns';
 import { contextDatasets } from '../regeneration/regeneration-graph';
 import { datasetTable } from '../sources/dataset-source';
@@ -71,17 +70,6 @@ export function namedTables(state: RunState): SelectedTable[] {
 }
 
 export const evidenceTableId = (t: Pick<EvidenceTableInput, 'sourceKey' | 'database' | 'schema' | 'name'>): string => tableId({ ...t, table: t.name });
-
-/** Of a regeneration: the tables of its model when the run started, by dataset. */
-export function modelTablesOf(state: Pick<RunState, 'regeneration' | 'sources'>): Map<string, string> {
-  const datasets = (definitionOf(state.regeneration?.base)?.datasets ?? []) as OSIDataset[];
-  return new Map(
-    datasets.flatMap((dataset): Array<[string, string]> => {
-      const table = evidenceTableOf(dataset, state.sources);
-      return table ? [[dataset.name, evidenceTableId(table)]] : [];
-    }),
-  );
-}
 
 /** `evidenceTableId` of the tables behind datasets. */
 export const tableIdsOf = (datasets: readonly OSIDataset[], sources: readonly RunSource[]): Set<string> =>

@@ -8,7 +8,11 @@
  * Read are the statements that ended after the last run read, and up to where
  * the source surely holds them all: each is read once. Everything is read
  * again when the settings or the parser changed, and for the tables that the
- * model did not have then.
+ * last read did not look for.
+ *
+ * The switches are read from the database before each connection and again
+ * after it: another server may have changed them. When they changed, what was
+ * read is thrown away.
  *
  * A connection that cannot be read is recorded with a code, and what the model
  * knows of it stays. An abort is no failure: it ends the step.
@@ -43,8 +47,6 @@ export interface CollectHistoryInput {
   tables: EvidenceTableInput[];
   /** The other tables of the model. */
   otherTables: EvidenceTableInput[];
-  /** The tables of the model when the run started, by dataset (`evidenceTableId`). */
-  modelTables: ReadonlyMap<string, string>;
   maxStatements: number;
   denyPatterns: string[];
   maxValuesPerField: number;
@@ -53,7 +55,7 @@ export interface CollectHistoryInput {
 export interface CollectHistoryDeps {
   discovery: Pick<DiscoveryService, 'queryHistoryAccess' | 'countQueryHistory' | 'readQueryHistory'>;
   store: Pick<EvidenceStore, 'replaceClaims' | 'recordRead'>;
-  history: Pick<RunHistoryService, 'connectionsOf' | 'storedOf' | 'datasetsSince'>;
+  history: Pick<RunHistoryService, 'connectionOf' | 'storedOf'>;
   signal?: AbortSignal;
   /** Statements read so far, of all there are. */
   onProgress?: (done: number, total: number) => void;
@@ -82,10 +84,12 @@ export async function collectRunHistory(input: CollectHistoryInput, deps: Collec
   for (const s of bySource.values()) byConnection.set(s.connectionId, [...(byConnection.get(s.connectionId) ?? []), s]);
   const wanted = [...byConnection].filter(([, sources]) => sources.some((s) => ownKeys.has(s.key))).map(([id]) => id);
 
-  for (const connection of await history.connectionsOf(runId, wanted)) {
+  for (const connectionId of wanted) {
     signal?.throwIfAborted();
+    const connection = await history.connectionOf(runId, connectionId);
+    if (!connection) continue;
     const started = Date.now();
-    const sources = byConnection.get(connection.connectionId)!;
+    const sources = byConnection.get(connectionId)!;
     const sourceKeys = sources.map((s) => s.key);
     const end = (
       part: Pick<EvidenceSourceReport, 'status' | 'code'> & Partial<Pick<EvidenceSourceReport, 'leftOut' | 'people' | 'since' | 'until'>>,
@@ -101,10 +105,10 @@ export async function collectRunHistory(input: CollectHistoryInput, deps: Collec
       durationMs: Date.now() - started,
       ...part,
     });
-    let stored: StoredHistory = { claims: [], readUntil: null, readAt: null };
+    let stored: StoredHistory = { claims: [], readUntil: null, tables: [] };
     const notRead = async (status: 'failed' | 'skipped', code: EvidenceReadCode) => {
       const source = end({ status, code });
-      await store.recordRead({ runId }, historyRecord(source, connection.connectionId, null, null));
+      await store.recordRead({ runId }, historyRecord(source, connectionId, null, null));
       collected.sources.push(source);
       collected.claims.push(...stored.claims);
     };
@@ -112,7 +116,7 @@ export async function collectRunHistory(input: CollectHistoryInput, deps: Collec
     try {
       if (input.semanticModelId) stored = await history.storedOf(input.semanticModelId, connection, sourceKeys, null);
       const dialect = sqlDialectOf(sources[0].dbType);
-      const access = dialect ? await deps.discovery.queryHistoryAccess(connection.connectionId, { signal, timeoutMs: ACCESS_TIMEOUT_MS }) : null;
+      const access = dialect ? await deps.discovery.queryHistoryAccess(connectionId, { signal, timeoutMs: ACCESS_TIMEOUT_MS }) : null;
       if (!dialect || access?.access === 'not_supported') {
         await notRead('skipped', 'not_supported');
         continue;
@@ -123,13 +127,21 @@ export async function collectRunHistory(input: CollectHistoryInput, deps: Collec
       }
       const windowDays = Math.min(connection.days, access.windowDays);
       if (input.semanticModelId) stored = await history.storedOf(input.semanticModelId, connection, sourceKeys, windowDays);
-      const { fresh, from } = await whatIsNew(input, stored, sourceKeys, windowDays, history);
-      const result = await readConnection({ input, deps, connection, sourceKeys, dialect, access, windowDays, fresh, from });
+      const tables = [...new Map([...input.otherTables, ...input.tables].map((t) => [evidenceTableId(t), t])).values()].filter((t) => sourceKeys.includes(t.sourceKey));
+      const { fresh, from } = whatIsNew(stored, tables, windowDays);
+      const result = await readConnection({ input, deps, connection, tables, dialect, access, windowDays, fresh, from });
+      const now = await history.connectionOf(runId, connectionId);
+      if (now?.settingsAt.getTime() !== connection.settingsAt.getTime()) {
+        // What the model has was read with settings that no longer hold, too
+        stored = { ...stored, claims: [] };
+        await notRead('skipped', 'settings_changed');
+        continue;
+      }
       const { claims, summary, people, leftOut, since, until } = result;
       const source = end({ status: leftOut > 0 ? 'partial' : 'read', code: null, leftOut, people, since: since.toISOString(), until: until.toISOString() }, summary);
-      await store.replaceClaims({ runId }, { sourceKind: 'query_history', sourceKeys }, claims, historyRecord(source, connection.connectionId, until, windowDays));
+      await store.replaceClaims({ runId }, { sourceKind: 'query_history', sourceKeys }, claims, historyRecord(source, connectionId, until, windowDays));
       collected.sources.push(source);
-      collected.reads.push({ connectionId: connection.connectionId, sourceKeys, from, until, fresh, settingsAt: connection.settingsAt });
+      collected.reads.push({ connectionId, sourceKeys, from, until, fresh, settingsAt: connection.settingsAt, windowDays, tables: tables.map(evidenceTableId) });
       collected.claims.push(...mergeHistoryClaims(stored.claims, claims, fresh));
     } catch (error) {
       signal?.throwIfAborted();
@@ -142,27 +154,19 @@ export async function collectRunHistory(input: CollectHistoryInput, deps: Collec
 }
 
 /** Where a read goes on from, and the tables for which it starts again. */
-async function whatIsNew(
-  input: CollectHistoryInput,
-  stored: StoredHistory,
-  sourceKeys: readonly string[],
-  windowDays: number,
-  history: CollectHistoryDeps['history'],
-): Promise<{ from: Date | null; fresh: FreshTables }> {
-  const { readUntil, readAt } = stored;
+function whatIsNew({ readUntil, tables: read }: StoredHistory, tables: readonly EvidenceTableInput[], windowDays: number): { from: Date | null; fresh: FreshTables } {
   // Older than the window: what lies between was never read
-  if (!input.semanticModelId || !readUntil || !readAt || readUntil.getTime() < Date.now() - windowDays * DAY_MS) return { from: null, fresh: 'all' };
-  const added = new Set(await history.datasetsSince(input.semanticModelId, readAt));
-  const known = new Set([...input.modelTables].filter(([dataset]) => !added.has(dataset)).map(([, table]) => table));
-  const all = [...input.tables, ...input.otherTables].filter((t) => sourceKeys.includes(t.sourceKey)).map(evidenceTableId);
-  return { from: readUntil, fresh: new Set(all.filter((table) => !known.has(table))) };
+  if (!readUntil || readUntil.getTime() < Date.now() - windowDays * DAY_MS) return { from: null, fresh: 'all' };
+  const known = new Set(read);
+  return { from: readUntil, fresh: new Set(tables.map(evidenceTableId).filter((table) => !known.has(table))) };
 }
 
 interface ReadInput {
   input: CollectHistoryInput;
   deps: CollectHistoryDeps;
   connection: HistoryConnection;
-  sourceKeys: string[];
+  /** The tables of the run and of its model on this connection. */
+  tables: EvidenceTableInput[];
   dialect: SqlDialect;
   access: Readable;
   windowDays: number;
@@ -171,7 +175,7 @@ interface ReadInput {
 }
 
 /** The claims of the statements of one connection: all of what is newer than `from`, and of what is older those about the fresh tables. */
-async function readConnection({ input, deps, connection, sourceKeys, dialect, access, windowDays, from, fresh }: ReadInput) {
+async function readConnection({ input, deps, connection, tables, dialect, access, windowDays, from, fresh }: ReadInput) {
   const { discovery, signal, onProgress } = deps;
   const now = Date.now();
   const until = new Date(Math.max(now - access.settleMs, from?.getTime() ?? 0));
@@ -179,7 +183,6 @@ async function readConnection({ input, deps, connection, sourceKeys, dialect, ac
   const since = from && fresh !== 'all' && fresh.size === 0 ? from : start;
   if (since >= until) return { claims: [], summary: NOTHING_READ, people: 0, leftOut: 0, since, until };
 
-  const tables = [...new Map([...input.otherTables, ...input.tables].map((t) => [evidenceTableId(t), t])).values()].filter((t) => sourceKeys.includes(t.sourceKey));
   const databases = [...new Set(tables.flatMap((t) => t.database ?? []))].sort();
   const window = { source: access.source, since, until, databases, excludeLogins: connection.excludeLogins };
   const { queries: total } = await discovery.countQueryHistory(connection.connectionId, window, { signal, timeoutMs: COUNT_TIMEOUT_MS });

@@ -61,7 +61,7 @@ export interface GenerationSettings {
   /** SMC.10: `semanticModel.crossSource` */
   crossSource: { enabled: boolean; sampleKeys: number; maxCandidates: number };
   /** SCE.13: `semanticModel.evidence`, with `dataAgent.valueIndex.maxValuesPerField` */
-  evidence: { enabled: boolean; views: { enabled: boolean }; queryHistory: { enabled: boolean; maxStatements: number }; minFingerprints: number; maxValuesPerField: number };
+  evidence: { enabled: boolean; views: { enabled: boolean }; queryHistory: { maxStatements: number }; minFingerprints: number; maxValuesPerField: number };
   /** SMC.7: the model of each phase and its context window; an absent or unknown one is not checked */
   windows: PhaseWindows;
   /** SCE.5: `semanticModel.context.wholeShare` and `callShare` */

@@ -143,16 +143,17 @@ export class EvidenceStore {
   }
 
   /** In the transaction that stores the claims. Without it, after a change of the settings, the next run reads everything. */
-  private async moveWatermark(tx: Prisma.TransactionClient, semanticModelId: string, { connectionId, until, settingsAt }: HistoryRead): Promise<void> {
+  private async moveWatermark(tx: Prisma.TransactionClient, semanticModelId: string, { connectionId, until, settingsAt, windowDays, tables }: HistoryRead): Promise<void> {
     const settings = await tx.connectionQueryHistory.findUnique({ where: { connectionId }, select: { updatedAt: true } });
     if (settings?.updatedAt.getTime() !== settingsAt.getTime()) {
       await tx.semanticModelHistoryWatermark.deleteMany({ where: { semanticModelId, connectionId } });
       return;
     }
+    const data = { readUntil: until, settingsAt, windowDays, tables };
     await tx.semanticModelHistoryWatermark.upsert({
       where: { semanticModelId_connectionId: { semanticModelId, connectionId } },
-      create: { semanticModelId, connectionId, readUntil: until },
-      update: { readUntil: until },
+      create: { semanticModelId, connectionId, ...data },
+      update: data,
     });
   }
 

@@ -706,6 +706,12 @@ model SemanticModelHistoryWatermark {
   semanticModelId String   @map("semantic_model_id") @db.Uuid
   connectionId    String   @map("connection_id") @db.Uuid
   readUntil       DateTime @map("read_until") @db.Timestamptz
+  /// `connection_query_history.updated_at` as the read found it. Compared by equality alone: the clocks of the servers differ
+  settingsAt      DateTime @map("settings_at") @db.Timestamptz
+  /// How far back the read could reach
+  windowDays      Int      @map("window_days")
+  /// The tables it looked for (`tableId`); any other is read over the whole window
+  tables          String[]
   updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
 
   semanticModel SemanticModel  @relation(fields: [semanticModelId], references: [id], onDelete: Cascade)

@@ -57,6 +57,12 @@ describe('evidenceText for a query history', () => {
     ]);
   });
 
+  it('says that a change of the settings kept it from being used, without a warning', () => {
+    expect(notes({ status: 'skipped', code: 'settings_changed', read: 0, parsed: 0 })).toEqual([
+      { text: 'The query history of Ventas was not used: it was switched off, or its settings changed, while it was read. Generate again to use it with the new settings.', warning: false },
+    ]);
+  });
+
   it('says how many older queries were left out at the limit', () => {
     const limit = 'left out: a run reads only so many. An administrator can change the limit.';
     const only = (over: object) => notes({ people: null, since: null, ...over }).map((n) => n.text);

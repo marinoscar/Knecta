@@ -1171,7 +1171,7 @@ A generation run can learn from what people queried on a connection: how tables 
 | `semanticModel.evidence.queryHistory.enabled` | System setting | off |
 | The connection's `enabled` (with `days`, 7-365, and `excludeLogins`, at most 100) | `connection_query_history`; the edit dialog of a connection, or a card of the model wizard | off (no row) |
 
-With the system setting off no data source is asked, no history is read and no connection can be switched on. A new connection has no history settings; they are in the edit dialog.
+With the system setting off no data source is asked, no history is read and no connection can be switched on. A run reads both switches from the database before and after each connection, on whichever server it runs; a change during a read throws that read away ([details](SEMANTIC-CONTEXT-AND-EVIDENCE.md#51-sources)). A new connection has no history settings; they are in the edit dialog.
 
 ### Sources in Snowflake
 

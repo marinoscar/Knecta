@@ -22,6 +22,9 @@ CREATE TABLE "semantic_model_history_watermarks" (
     "semantic_model_id" UUID NOT NULL,
     "connection_id" UUID NOT NULL,
     "read_until" TIMESTAMPTZ NOT NULL,
+    "settings_at" TIMESTAMPTZ NOT NULL,
+    "window_days" INTEGER NOT NULL,
+    "tables" TEXT[],
     "updated_at" TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "semantic_model_history_watermarks_pkey" PRIMARY KEY ("semantic_model_id","connection_id")

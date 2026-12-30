@@ -7,9 +7,9 @@
  * account. The run reads its tables from PostgreSQL. The chat model is a stub.
  *
  * Opt-in like the other component checks (SEMANTIC_CHECKS_IT_DATABASE). It
- * creates, migrates and drops two databases of its own on the server of the
- * AUTH_E2E_PG_* variables (default postgres/postgres on 127.0.0.1:5432); the
- * user needs CREATEDB.
+ * creates, migrates and drops two databases of its own, named after that
+ * variable, on the server of the AUTH_E2E_PG_* variables (default
+ * postgres/postgres on 127.0.0.1:5432); the user needs CREATEDB.
  */
 import { randomBytes, randomUUID } from 'crypto';
 import type { PrismaClient } from '@prisma/client';
@@ -27,18 +27,20 @@ import {
 } from '../helpers/auth-pg.helper';
 import { textReads, warehouse, type Past } from '../helpers/fake-query-history';
 import { openClient, prismaFor } from '../helpers/semantic-sources-pg.helper';
-import { describeIfDb } from './hard-schema.harness';
+import { database, describeIfDb } from './hard-schema.harness';
 
 jest.mock('snowflake-sdk', () => require('../helpers/fake-query-history').fakeSnowflakeSdk);
 
-const DB = 'knecta_sce_query_history';
-const WDB = 'knecta_sce_query_history_wh';
+const DB = `${database}_history`;
+const WDB = `${database}_history_wh`;
 const DAY = 86_400_000;
 const MIN = 60_000;
 /** Texts, logins and values that are in the history and may be nowhere else. */
 const MARK = /zzTextMark|MARA_QUIROS|TOMAS_SOLIS|MARK_ERROR_TEXT/i;
 /** A login a person leaves out: stored in the settings of the connection, and only there. */
 const LEFT_OUT = 'ETL_NOCHE';
+/** Left out later, by another server. */
+const LEFT_OUT_LATER = 'ANA_BRENES';
 
 describeIfDb('Query history (#1349)', () => {
   jest.setTimeout(240_000);
@@ -98,9 +100,11 @@ describeIfDb('Query history (#1349)', () => {
       CREATE TABLE pedidos (id int primary key, cliente int, canal text, monto numeric, urgente boolean);
       CREATE TABLE clientes (codigo int primary key, email text);
       CREATE TABLE pagos (id int primary key, pedido int);
+      CREATE TABLE envios (id int primary key, pedido int);
       INSERT INTO clientes SELECT g, 'c' || g FROM generate_series(1,20) g;
       INSERT INTO pedidos SELECT g, 1+g%20, CASE WHEN g%2=0 THEN 'web' ELSE 'tienda' END, g, g%3=0 FROM generate_series(1,200) g;
-      INSERT INTO pagos SELECT g, g FROM generate_series(1,100) g;`);
+      INSERT INTO pagos SELECT g, g FROM generate_series(1,100) g;
+      INSERT INTO envios SELECT g, g FROM generate_series(1,100) g;`);
     await tables.end();
     real = await bootRealApp();
     db = prismaFor(DB);
@@ -252,11 +256,15 @@ describeIfDb('Query history (#1349)', () => {
   });
 
   describe('a generation run', () => {
-    const ON = { queryHistory: { enabled: true } };
     const prompts: string[] = [];
     const events: object[] = [];
     let modelId: string;
     const restore: Array<() => void> = [];
+    /** Runs once, at the first call of the chat model: after the history was read. */
+    let onModel: null | (() => Promise<unknown>) = null;
+    /** What a run gets from its server; the first one is the application. */
+    type Server = { store: unknown; history: unknown };
+    let second: Server & { db: PrismaClient };
 
     /** Describes what it is shown and finds nothing else. */
     const llm = () => ({
@@ -265,6 +273,9 @@ describeIfDb('Query history (#1349)', () => {
         invoke: async (messages: Array<{ content: unknown }>) => {
           const prompt = messages.map((m) => String(m.content)).join('\n');
           prompts.push(prompt);
+          const before = onModel;
+          onModel = null;
+          await before?.();
           const raw = { content: '', usage_metadata: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } };
           if (options?.name === 'describe_dataset') {
             const table = /Table: (?:[\w]+\.)?"?(\w+)/.exec(prompt)![1];
@@ -289,7 +300,7 @@ describeIfDb('Query history (#1349)', () => {
       }),
     });
 
-    async function execute(runId: string, evidence: object, signal?: AbortSignal) {
+    async function execute(runId: string, { evidence = {}, signal, server }: { evidence?: object; signal?: AbortSignal; server?: Server } = {}) {
       const { AgentService } = require('../../src/semantic-models/agent/agent.service');
       const { NO_PROGRESS } = require('../../src/semantic-models/agent/run-progress');
       const { selectionOfRun } = require('../../src/semantic-models/sources/run-selection');
@@ -302,9 +313,9 @@ describeIfDb('Query history (#1349)', () => {
         { getSettings: async () => ({ semanticModel: { evidence } }) } as never,
         { getSpecText: async () => '' } as never,
         undefined,
-        get('semantic-models/evidence/evidence-store', 'EvidenceStore') as never,
+        (server?.store ?? get('semantic-models/evidence/evidence-store', 'EvidenceStore')) as never,
         get('semantic-models/context/run-context.service', 'RunContextService') as never,
-        get('semantic-models/evidence/run-history.service', 'RunHistoryService') as never,
+        (server?.history ?? get('semantic-models/evidence/run-history.service', 'RunHistoryService')) as never,
       );
       const run = await db.semanticModelRun.findUniqueOrThrow({ where: { id: runId } });
       const regeneration = run.semanticModelId ? await loadRegenerationContext(db, run) : null;
@@ -367,6 +378,12 @@ describeIfDb('Query history (#1349)', () => {
         proto[method] = (p: object, ...rest: unknown[]) => driver[method](asSnowflake(p), ...rest);
         restore.push(() => delete proto[method]);
       }
+      const { EvidenceStore } = require('../../src/semantic-models/evidence/evidence-store');
+      const { RunHistoryService } = require('../../src/semantic-models/evidence/run-history.service');
+      const { SystemSettingsService } = require('../../src/settings/system-settings/system-settings.service');
+      const other = prismaFor(DB);
+      const store = new EvidenceStore(other);
+      second = { db: other, store, history: new RunHistoryService(other, store, new SystemSettingsService(other)) };
       await db.connectionQueryHistory.create({ data: { connectionId: postgres, enabled: true, days: 30, excludeLogins: [LEFT_OUT] } });
       warehouse.past = [
         past(DAY, 'MARA_QUIROS', join(1)),
@@ -381,7 +398,10 @@ describeIfDb('Query history (#1349)', () => {
         past(DAY, 'MARA_QUIROS', join(8) + ' '.repeat(50_001)),
       ];
     });
-    afterAll(() => restore.forEach((undo) => undo()));
+    afterAll(async () => {
+      restore.forEach((undo) => undo());
+      await second?.db.$disconnect();
+    });
 
     it('keeps the choice of a draft for the chosen connections only, and gives it to the run and its copy', async () => {
       const draft = await draftOf('Elecciones', { [postgres]: false, [randomUUID()]: true });
@@ -399,16 +419,17 @@ describeIfDb('Query history (#1349)', () => {
     });
 
     it('reads nothing with the system switch off, nor for a run that leaves the connection out', async () => {
-      const off = await execute(await create('Apagado', {}), {});
+      const off = await execute(await create('Apagado', {}));
       expect(historyOf(off)).toBeUndefined();
+      await system({ enabled: true });
 
-      const out = await execute(await create('Sin historia', { [postgres]: false }), ON);
+      const out = await execute(await create('Sin historia', { [postgres]: false }));
       expect(historyOf(out)).toBeUndefined();
       expect(warehouse.sent).toEqual([]);
     });
 
     it('reads once, and stores the claims and the end of what was read with the model', async () => {
-      const run = await execute(await create('Ventas', { [postgres]: true }), ON);
+      const run = await execute(await create('Ventas', { [postgres]: true }));
       modelId = run.semanticModelId!;
 
       expect(historyOf(run)).toMatchObject({ status: 'read', code: null, read: 5, parsed: 3, failed: { parse_failed: 1, too_long: 1 }, leftOut: 0, people: 2 });
@@ -450,11 +471,11 @@ describeIfDb('Query history (#1349)', () => {
         { ...past(0, 'MARA_QUIROS', join(10)), endedAt: watermark.readUntil.getTime() - shift - 1 },
       );
 
-      const run = await execute(await regenerate(['pedidos']), ON);
+      const run = await execute(await regenerate(['pedidos']));
       expect(historyOf(run)).toMatchObject({ status: 'read', read: 1 });
       expect((await claims('join'))[0]).toMatchObject({ statements: 3, fingerprints: 1, logins: 2 });
 
-      const again = await execute(await regenerate(['pedidos']), ON);
+      const again = await execute(await regenerate(['pedidos']));
       expect(historyOf(again)).toMatchObject({ read: 0 });
       expect((await claims('join'))[0].statements).toBe(3);
     });
@@ -471,33 +492,33 @@ describeIfDb('Query history (#1349)', () => {
       for (const [change, code] of [[{ noGrant: true }, 'permission_denied'], [{ down: true }, 'connection_failed']] as const) {
         const runId = await regenerate(['pedidos']);
         Object.assign(warehouse, change);
-        await unchanged(await execute(runId, ON), code);
+        await unchanged(await execute(runId), code);
         warehouse.reset();
       }
       // Changed settings: everything is read again, and the read breaks after two rows
       await db.connectionQueryHistory.update({ where: { connectionId: postgres }, data: { days: 29 } });
       const runId = await regenerate(['pedidos']);
       warehouse.breakAfter = 2;
-      await unchanged(await execute(runId, ON), 'connection_failed');
+      await unchanged(await execute(runId), 'connection_failed');
     });
 
     it('reads everything again after the settings changed, up to the limit of statements', async () => {
       const limited = { queryHistory: { enabled: true, maxStatements: 1000 } };
-      expect(historyOf(await execute(await regenerate(['pedidos']), limited)).read).toBe(7);
+      expect(historyOf(await execute(await regenerate(['pedidos']), { evidence: limited })).read).toBe(7);
 
       warehouse.past.push(...Array.from({ length: 1500 }, (_, i) => past(5 * DAY + i, 'TOMAS_SOLIS', 'SELECT count(*) FROM clientes')));
       await db.connectionQueryHistory.update({ where: { connectionId: postgres }, data: { days: 28 } });
-      const cut = await execute(await regenerate(['pedidos']), limited);
+      const cut = await execute(await regenerate(['pedidos']), { evidence: limited });
       expect(historyOf(cut)).toMatchObject({ status: 'partial', code: null, read: 1000, leftOut: 507 });
     });
 
     it('a table that is new in the model gets the older statements about it, and the others are not counted again', async () => {
       await db.connectionQueryHistory.update({ where: { connectionId: postgres }, data: { days: 27 } });
-      await execute(await regenerate(['pedidos']), ON);
+      await execute(await regenerate(['pedidos']));
       const before = await claims('join');
       expect(before).toHaveLength(1);
 
-      await execute(await regenerate([], { scope: 'new_tables', tables: ['public.pagos'] }), ON);
+      await execute(await regenerate([], { scope: 'new_tables', tables: ['public.pagos'] }));
 
       const after = await claims('join');
       expect(after).toHaveLength(2);
@@ -515,7 +536,7 @@ describeIfDb('Query history (#1349)', () => {
       const stop = new AbortController();
       const stopped = await regenerate(['pedidos']);
       warehouse.onRead = async () => stop.abort(new Error('stopped'));
-      await expect(execute(stopped, ON, stop.signal)).rejects.toThrow();
+      await expect(execute(stopped, { signal: stop.signal })).rejects.toThrow();
       expect((await watermarks())[0].readUntil).toEqual(behind.readUntil);
       expect(await shape()).toBe(was);
       await db.semanticModelRun.updateMany({ where: { id: stopped }, data: { status: 'cancelled' } });
@@ -525,7 +546,7 @@ describeIfDb('Query history (#1349)', () => {
       warehouse.onRead = async () => {
         await db.semanticModelHistoryWatermark.updateMany({ where: { semanticModelId: modelId }, data: { readUntil: other } });
       };
-      await execute(second, ON);
+      await execute(second);
       expect((await watermarks())[0].readUntil).toEqual(other);
       expect(await shape()).toBe(was);
 
@@ -533,10 +554,80 @@ describeIfDb('Query history (#1349)', () => {
       warehouse.onRead = async () => {
         await db.connectionQueryHistory.update({ where: { connectionId: postgres }, data: { days: 26 } });
       };
-      await execute(third, ON);
+      expect(historyOf(await execute(third))).toMatchObject({ status: 'skipped', code: 'settings_changed', read: 0 });
+      expect((await watermarks())[0].readUntil).toEqual(other);
+      expect(await shape()).toBe(was);
+
+      // After the read, while the run goes on: the claims are the model's, and the next run reads everything
+      const fourth = await regenerate(['pedidos']);
+      onModel = () => db.connectionQueryHistory.update({ where: { connectionId: postgres }, data: { days: 25 } });
+      expect(historyOf(await execute(fourth))).toMatchObject({ code: null });
       expect(await watermarks()).toEqual([]);
-      await execute(await regenerate(['pedidos']), ON);
-      expect(await watermarks()).toHaveLength(1);
+      await execute(await regenerate(['pedidos']));
+      const { updatedAt } = await db.connectionQueryHistory.findUniqueOrThrow({ where: { connectionId: postgres } });
+      expect(await watermarks()).toEqual([expect.objectContaining({ settingsAt: updatedAt, windowDays: 25, tables: expect.arrayContaining([expect.stringContaining('pagos')]) })]);
+    });
+
+    describe('with two servers', () => {
+      const joinOf = async (table: string) => (await claims('join')).find((c) => JSON.stringify(c.subject).includes(`"${table}"`));
+      const leaveOut = (excludeLogins: string[]) => second.db.connectionQueryHistory.update({ where: { connectionId: postgres }, data: { excludeLogins } });
+
+      it('counts a login no more that is left out on one, although the clock of the other is ahead', async () => {
+        const before = await joinOf('clientes');
+        warehouse.past.push(past(DAY, LEFT_OUT_LATER, join(11)));
+        await second.db.connectionQueryHistory.update({ where: { connectionId: postgres }, data: { days: 24 } });
+        await execute(await regenerate(['pedidos']));
+        expect(await joinOf('clientes')).toMatchObject({ statements: before.statements + 1, logins: before.logins + 1 });
+        // The first server, ten minutes ahead, stored this
+        await db.$executeRaw`UPDATE semantic_model_history_watermarks SET updated_at = now() + interval '10 minutes' WHERE semantic_model_id = ${modelId}::uuid`;
+
+        const { updatedAt } = await leaveOut([LEFT_OUT, LEFT_OUT_LATER]);
+        expect(updatedAt.getTime()).toBeLessThan((await watermarks())[0].updatedAt.getTime());
+        await execute(await regenerate(['pedidos']), { server: second });
+
+        expect(await joinOf('clientes')).toMatchObject({ statements: before.statements, logins: before.logins });
+        expect((await watermarks())[0].settingsAt).toEqual(updatedAt);
+      });
+
+      it('reads the older statements about a table that the other added, although its clock is behind', async () => {
+        warehouse.past.push(past(2 * DAY, 'TOMAS_SOLIS', 'SELECT e.id FROM envios e JOIN pedidos p ON p.id = e.pedido'));
+        const added = await regenerate([], { scope: 'new_tables', tables: ['public.envios'] });
+        await db.semanticModelRun.update({ where: { id: added }, data: { queryHistory: { [postgres]: false } } });
+        expect(historyOf(await execute(added))).toBeUndefined();
+        await db.$executeRaw`UPDATE semantic_model_elements SET created_at = created_at - interval '10 minutes' WHERE semantic_model_id = ${modelId}::uuid AND key = 'envios'`;
+        expect(await joinOf('envios')).toBeUndefined();
+        const before = await joinOf('clientes');
+
+        await execute(await regenerate(['pedidos']), { server: second });
+
+        expect(await joinOf('envios')).toMatchObject({ statements: 1, logins: 1 });
+        expect((await joinOf('clientes')).statements).toBe(before.statements);
+      });
+
+      it.each([
+        ['a login is left out', () => leaveOut([LEFT_OUT, LEFT_OUT_LATER, 'nadie'])],
+        ['the connection is switched off', () => second.db.connectionQueryHistory.update({ where: { connectionId: postgres }, data: { enabled: false } })],
+        ['the system is switched off', () => system({ enabled: false })],
+      ] as Array<[string, () => Promise<unknown>]>)('throws a read away when %s on the other during it', async (what, change) => {
+        const [watermark] = await watermarks();
+        const stored = await claims();
+        const reads = textReads().length;
+        const runId = await regenerate(['pedidos']);
+        warehouse.onRead = async () => void (await change());
+
+        const run = await execute(runId, { server: second });
+
+        expect(textReads().length).toBe(reads + 1);
+        expect(historyOf(run)).toMatchObject({ status: 'skipped', code: 'settings_changed', read: 0 });
+        expect(await watermarks()).toEqual([watermark]);
+        expect(await claims()).toEqual(stored);
+        // The next run follows what holds now
+        expect(historyOf(await execute(await regenerate(['pedidos'])))?.status).toBe(what.endsWith('switched off') ? undefined : 'read');
+
+        await system({ enabled: true });
+        await db.connectionQueryHistory.update({ where: { connectionId: postgres }, data: { enabled: true } });
+        await execute(await regenerate(['pedidos']));
+      });
     });
 
     it('keeps no statement text, login or value in any table, log, event or prompt', async () => {
@@ -548,11 +639,12 @@ describeIfDb('Query history (#1349)', () => {
       expect(rows['llm_traces']).toBeDefined();
       expect(rows['audit_events']).toContain('connection.query_history_changed');
       expect(Object.entries(rows).filter(([, text]) => MARK.test(text)).map(([table]) => table)).toEqual([]);
-      // The login a person typed is in the settings of the connection and nowhere else
-      expect(Object.entries(rows).filter(([, text]) => new RegExp(LEFT_OUT, 'i').test(text)).map(([table]) => table)).toEqual(['connection_query_history']);
+      // The logins a person typed are in the settings of the connection and nowhere else
+      const leftOut = new RegExp(`${LEFT_OUT}|${LEFT_OUT_LATER}`, 'i');
+      expect(Object.entries(rows).filter(([, text]) => leftOut.test(text)).map(([table]) => table)).toEqual(['connection_query_history']);
       expect(real.output.text.length).toBeGreaterThan(1000);
       expect(real.output.text).not.toMatch(MARK);
-      expect(real.output.text).not.toMatch(new RegExp(LEFT_OUT, 'i'));
+      expect(real.output.text).not.toMatch(leftOut);
       expect(prompts.length).toBeGreaterThan(5);
       expect(events.length).toBeGreaterThan(0);
       expect(JSON.stringify([events, prompts])).not.toMatch(MARK);
