@@ -31,7 +31,7 @@ export class CachedDiscovery implements CatalogBrowser {
     private readonly discovery: CatalogBrowser,
     private readonly cache: CatalogListingCache,
     private readonly connection: CatalogConnection,
-    private readonly options: { signal?: AbortSignal; refresh?: boolean } = {},
+    private readonly options: Pick<CatalogCacheReadOptions, 'signal' | 'refresh' | 'notBefore'> = {},
   ) {}
 
   async listDatabases(): Promise<{ data: DatabaseInfo[] }> {

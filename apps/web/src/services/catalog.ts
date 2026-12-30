@@ -90,6 +90,8 @@ export interface CatalogTablesPage {
   partial: CatalogPartial[];
   /** What was searched on each connection: all its databases, the one asked for, or only the saved one. */
   scope?: { connectionId: string; searched: 'account' | 'database' | 'saved_database' }[];
+  /** Only for a refresh: when the tables were read again. */
+  readAt?: string;
 }
 
 /** What `tables` and `resolve` select by. One of `q`, `database` and `schema` is required. */
@@ -129,13 +131,33 @@ interface TreePage<T> {
   schemas?: T[];
   totalPages?: number;
   listing?: CatalogListing;
+  readAt?: string;
 }
+
+/**
+ * When each connection was last read again (`readAt` of the answer to a
+ * refresh). Sent with what is asked next: another server of the API may still
+ * hold an older listing.
+ */
+const readAgainAt = new Map<string, string>();
+
+function readAgain(connectionIds: readonly string[], readAt: string | undefined): void {
+  // An older API does not say it; of two refreshes, the later one counts
+  if (readAt) for (const id of connectionIds) if (readAt > (readAgainAt.get(id) ?? '')) readAgainAt.set(id, readAt);
+}
+
+/** The latest of the connections asked about; ISO instants sort as text. */
+const notBefore = (connectionIds: readonly string[]): string | undefined =>
+  connectionIds.flatMap((id) => readAgainAt.get(id) ?? []).sort().pop();
 
 /** Every entry of a level, on all its pages. Past the API's memory for the first page is past it for all. */
 async function readTreeLevel<T>(connectionId: string, database: string | undefined, refresh: boolean): Promise<{ items: T[]; listing?: CatalogListing }> {
-  const read = (page: number) =>
-    api.get<TreePage<T>>(`/catalog/connections/${connectionId}/tree?${queryOf({ database, page, pageSize: TREE_PAGE_SIZE, refresh: refresh && page === 1 })}`);
-  const first = await read(1);
+  const read = (page: number, again = false) =>
+    api.get<TreePage<T>>(
+      `/catalog/connections/${connectionId}/tree?${queryOf({ database, page, pageSize: TREE_PAGE_SIZE, refresh: again, notBefore: notBefore([connectionId]) })}`,
+    );
+  const first = await read(1, refresh);
+  readAgain([connectionId], first.readAt);
   const others = await Promise.all(Array.from({ length: (first.totalPages ?? 1) - 1 }, (_, i) => read(i + 2)));
   return { listing: first.listing, items: [first, ...others].flatMap((p) => p.items ?? p.databases ?? p.schemas ?? []) };
 }
@@ -150,16 +172,19 @@ export async function listCatalogSchemas(connectionId: string, database: string,
   return (await readTreeLevel<CatalogSchema>(connectionId, database, refresh)).items;
 }
 
-export function searchCatalogTables(filter: CatalogFilter, options: { sort: CatalogSort; page: number; refresh?: boolean }): Promise<CatalogTablesPage> {
+export async function searchCatalogTables(filter: CatalogFilter, options: { sort: CatalogSort; page: number; refresh?: boolean }): Promise<CatalogTablesPage> {
   const { connectionIds, ...rest } = filter;
-  const params = queryOf({ ...rest, ...options, pageSize: CATALOG_PAGE_SIZE });
+  const params = queryOf({ ...rest, ...options, pageSize: CATALOG_PAGE_SIZE, notBefore: notBefore(connectionIds) });
   for (const id of connectionIds) params.append('connectionIds', id);
-  return api.get<CatalogTablesPage>(`/catalog/tables?${params}`);
+  const page = await api.get<CatalogTablesPage>(`/catalog/tables?${params}`);
+  readAgain(connectionIds, page.readAt);
+  return page;
 }
 
 /** Every table the filter matches, for "Select all". Writes nothing. */
 export function resolveCatalogTables(filter: CatalogFilter): Promise<{ items: ResolvedTable[]; total: number; partial: CatalogPartial[] }> {
-  return api.post('/catalog/tables/resolve', { filter });
+  const since = notBefore(filter.connectionIds);
+  return api.post(`/catalog/tables/resolve${since ? `?${queryOf({ notBefore: since })}` : ''}`, { filter });
 }
 
 export function listCatalogColumns(table: TableReference): Promise<ColumnInfo[]> {

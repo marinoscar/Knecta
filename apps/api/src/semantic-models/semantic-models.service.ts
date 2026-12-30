@@ -69,7 +69,7 @@ import {
   sourcesOfSelection,
   StoredRun,
 } from './sources/run-selection';
-import { runEvidenceDeletes } from './evidence/evidence-rows';
+import { removeEndedRun } from './runs/remove-ended-run';
 import { commitWithinBudget } from '../common/request-budget';
 import { totalPagesOf } from '../common/utils/paging';
 
@@ -934,18 +934,7 @@ export class SemanticModelsService {
    * Delete a semantic model run (only failed or cancelled)
    */
   async deleteRun(runId: string, userId: string) {
-    const run = await this.prisma.semanticModelRun.findUnique({
-      where: { id: runId },
-    });
-    if (!run) {
-      throw new NotFoundException('Run not found');
-    }
-    if (!['failed', 'cancelled'].includes(run.status)) {
-      throw new BadRequestException('Only failed or cancelled runs can be deleted');
-    }
-    // The evidence of a run that made no model would stay with no owner
-    await Promise.all(runEvidenceDeletes(this.prisma, { id: runId }));
-    await this.prisma.semanticModelRun.delete({ where: { id: runId } });
+    const status = await removeEndedRun(this.prisma, runId);
 
     // Create audit event
     await this.createAuditEvent(
@@ -953,7 +942,7 @@ export class SemanticModelsService {
       'semantic_models:run:delete',
       'semantic_model_run',
       runId,
-      { status: run.status },
+      { status },
     );
 
     this.logger.log(`Semantic model run ${runId} deleted by user ${userId}`);

@@ -7,6 +7,7 @@ import { ConflictException, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { CONTEXT_FILE_SELECT, factsOf, MAX_CONTEXT_FILES, sameFile, toFileColumns, type ContextFileColumns, type ContextFileFacts } from './context-file-facts';
+import { CONTEXT_KIND_SELECT, toKindColumns } from './context-part-kind';
 import { isBlank, type ContextPartContent, type ContextPartWrite } from './context-parts';
 
 /** A user as the context response shows them. */
@@ -21,7 +22,7 @@ export type ContextPartInput = ContextPartContent & { id?: string; file?: Contex
 export const PART_SELECT = {
   id: true,
   position: true,
-  kind: true,
+  ...CONTEXT_KIND_SELECT,
   title: true,
   text: true,
   addedById: true,
@@ -29,7 +30,8 @@ export const PART_SELECT = {
   ...CONTEXT_FILE_SELECT,
 } as const satisfies Prisma.SemanticModelContextPartSelect;
 
-export type StoredPart = ContextPartContent & ContextFileColumns & { id: string; position: number; addedById: string | null; addedAt: Date };
+/** A row of `PART_SELECT` after `withKind`, which takes `isSql` away. */
+export type StoredPart = ContextPartContent & ContextFileColumns & { id: string; position: number; addedById: string | null; addedAt: Date; isSql?: never };
 /** What a write stores of one part. `stored`: the row that stays, with its id and who added it. */
 export type NextPart = ContextPartContent & { stored?: StoredPart; file: ContextFileFacts | null };
 
@@ -44,6 +46,13 @@ export const contextFileLimit = () =>
     message: `A semantic model can have at most ${MAX_CONTEXT_FILES} context files`,
     details: { maxFiles: MAX_CONTEXT_FILES },
   });
+
+/** Counted for the limit; a file that could not be read is one too. */
+export const fileCount = (parts: readonly ContextPartContent[]): number => parts.filter(({ kind }) => kind !== 'text').length;
+
+/** Uploads to a model that join its context by themselves once they are read: their place is kept for them. */
+export const joiningFiles = (modelId: string) =>
+  ({ stagedModelId: modelId, fileJobs: { some: { staged: false, status: 'running' } } }) satisfies Prisma.SemanticModelContextPartWhereInput;
 
 export const contextFileReading = (message: string) => new ConflictException({ code: 'CONTEXT_FILE_READING', message });
 
@@ -76,8 +85,9 @@ export type PartOwnerColumns = { semanticModelId: string } | { draftId: string }
 /**
  * Makes the saved parts of the owner this list. Rows that stay are changed in
  * place: a file keeps its id, and its text is not written again. `staged`: the
- * uploaded files of a model that this write saves. The sections of what changed
- * are made by the `splitPending` that the caller runs next.
+ * uploaded files of a model that this write saves; each gets its model and its
+ * position in one statement. The sections of what changed are made by the
+ * `splitPending` that the caller runs next.
  */
 export async function replaceContextParts(
   tx: Prisma.TransactionClient,
@@ -89,21 +99,22 @@ export async function replaceContextParts(
   const stays = new Set(parts.map((p) => p.stored?.id));
   const removed = current.filter((p) => !stays.has(p.id)).map((p) => p.id);
   if (removed.length > 0) await tx.semanticModelContextPart.deleteMany({ where: { id: { in: removed } } });
-  await tx.semanticModelContextPart.updateMany({ where: { ...owner, stagedAt: null }, data: { position: { increment: OUT_OF_THE_WAY } } });
+  await tx.semanticModelContextPart.updateMany({ where: owner, data: { position: { increment: OUT_OF_THE_WAY } } });
   const added: Prisma.SemanticModelContextPartCreateManyInput[] = [];
   for (const [position, { stored, kind, title, text, file }] of parts.entries()) {
     if (!stored) {
-      added.push({ ...owner, position, kind, title, text, ...toFileColumns(file), addedById: userId, addedAt: now });
+      added.push({ ...owner, position, ...toKindColumns(kind), title, text, ...toFileColumns(file), addedById: userId, addedAt: now });
       continue;
     }
     const sameFacts = sameFile(file, factsOf(stored));
     const splitAgain = text !== stored.text || title !== stored.title || kind !== stored.kind || !sameFacts;
+    const saved = 'semanticModelId' in owner && staged?.has(stored.id) ? owner : null;
     const { count } = await tx.semanticModelContextPart.updateMany({
-      where: { id: stored.id, ...owner, ...(staged?.has(stored.id) ? { stagedAt: { not: null } } : {}) },
+      where: { id: stored.id, ...(saved ? { stagedModelId: saved.semanticModelId } : owner) },
       data: {
         position,
-        stagedAt: null,
-        ...(kind === stored.kind ? {} : { kind }),
+        ...(saved ? { ...saved, stagedModelId: null, stagedAt: null } : {}),
+        ...(kind === stored.kind ? {} : toKindColumns(kind)),
         ...(title === stored.title ? {} : { title }),
         ...(text === stored.text ? {} : { text }),
         ...(sameFacts ? {} : toFileColumns(file)),

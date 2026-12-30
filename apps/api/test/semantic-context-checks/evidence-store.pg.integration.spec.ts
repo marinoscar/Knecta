@@ -195,6 +195,19 @@ describeIfDb('EvidenceStore (PostgreSQL, #1346)', () => {
     expect(await db.semanticModelEvidenceClaim.count({ where: { semanticModelId } })).toBe(0);
   });
 
+  it('without a model and a run it is removed, and nothing else (#1430)', async () => {
+    const [semanticModelId, runId, lost] = [await model(), await run(), await run()];
+    const { claims, summary } = found([JOIN]);
+    for (const owner of [{ semanticModelId }, { runId }, { runId: lost }]) await store.replaceClaims(owner, history, claims, record(summary));
+    // As the version before this one deletes a run
+    await db.semanticModelRun.delete({ where: { id: lost } });
+
+    expect(await store.removeOwnerless()).toBe(claims.length + 1);
+
+    expect(await store.removeOwnerless()).toBe(0);
+    expect([await rows({ semanticModelId }), await rows({ runId })]).toEqual([claims.length + 1, claims.length + 1]);
+  });
+
   it('is deleted with a run that is deleted and made no model', async () => {
     const runId = await run();
     const { claims, summary } = found([JOIN]);
@@ -247,7 +260,7 @@ describeIfDb('EvidenceStore (PostgreSQL, #1346)', () => {
       return { semanticModelId, fileId: await file(semanticModelId, 0) };
     };
     const file = async (semanticModelId: string, position: number) =>
-      (await db.semanticModelContextPart.create({ data: { semanticModelId, position, kind: 'sql', title: `m${position}.sql`, text: 'SELECT 1' }, select: { id: true } })).id;
+      (await db.semanticModelContextPart.create({ data: { semanticModelId, position, kind: 'file', isSql: true, title: `m${position}.sql`, text: 'SELECT 1' }, select: { id: true } })).id;
 
     /** Store what one source said, for a model or a run that has not merged yet. */
     async function read(

@@ -217,7 +217,7 @@ describeIfDb('A generation run learns from views and SQL files (#1347)', () => {
     beforeAll(async () => {
       result = await generate('Freight');
       modelId = result.run.semanticModelId!;
-      fileId = (await prisma.semanticModelContextPart.findFirstOrThrow({ where: { semanticModelId: modelId, kind: 'sql' } })).id;
+      fileId = (await prisma.semanticModelContextPart.findFirstOrThrow({ where: { semanticModelId: modelId, isSql: true } })).id;
     });
 
     it('completes, with what it read of each source in its report', () => {

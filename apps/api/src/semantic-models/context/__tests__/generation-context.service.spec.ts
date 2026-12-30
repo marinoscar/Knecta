@@ -332,7 +332,7 @@ describe('the wizard stores the run instructions as the model context', () => {
     const { run, create, createParts } = persist(`  ${SECRET_TEXT} `);
     await run();
     expect(createParts).toHaveBeenCalledWith({
-      data: [{ kind: 'text', title: '', text: `  ${SECRET_TEXT} `, semanticModelId: 'model-1', position: 0, addedById: USER }],
+      data: [{ kind: 'text', isSql: false, title: '', text: `  ${SECRET_TEXT} `, semanticModelId: 'model-1', position: 0, addedById: USER }],
     });
     expect(create.mock.calls[0][0].data).toMatchObject({
       generationContext: `  ${SECRET_TEXT} `,
@@ -360,7 +360,7 @@ describe('the wizard stores the run instructions as the model context', () => {
     // With the ids the run read them by, which the evidence of a file names
     const read = await new RunContextService({ semanticModelContextPart: { findMany: async () => [] } } as never)
       .partsOf({ id: 'run-1', semanticModelId: null, plan: null, contextParts, instructions: null });
-    expect(createParts.mock.calls[0][0].data).toEqual(contextParts.map((p, position) => ({ ...p, position, semanticModelId: 'model-1', addedById: USER, id: read[position].id })));
+    expect(createParts.mock.calls[0][0].data).toEqual(contextParts.map((p, position) => ({ ...p, isSql: false, position, semanticModelId: 'model-1', addedById: USER, id: read[position].id })));
   });
 
   it('moves the part rows of the run to the model, and keeps a file that could not be read', async () => {

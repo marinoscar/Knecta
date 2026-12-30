@@ -19,6 +19,7 @@ import request from 'supertest';
 import { bootRealApp, createFreshDatabase, dropDatabase, migrateDatabase, seedDatabase, useEnvironment, type RealApp } from './helpers/auth-pg.helper';
 import { prismaFor } from './helpers/semantic-sources-pg.helper';
 import { pdfOf } from './helpers/pdf.fixture';
+import { kindOf } from '../src/semantic-models/context/context-part-kind';
 
 const database = process.env.CONTEXT_FILES_IT_DATABASE && `${process.env.CONTEXT_FILES_IT_DATABASE}_drafts`;
 const describeIfDb = database ? describe : describe.skip;
@@ -436,7 +437,7 @@ describeIfDb('Drafts of the wizard (PostgreSQL, #1340)', () => {
         .expect(201);
       for (const [response, kind] of [[bySelection, 'sql'], [byLegacy, 'text']] as const) {
         const parts = await partsOf({ runId: response.body.data.id });
-        expect(parts.map((p) => p.kind)).toEqual([kind]);
+        expect(parts.map(kindOf)).toEqual([kind]);
         const row = await db.semanticModelRun.findUniqueOrThrow({ where: { id: response.body.data.id } });
         expect(row.contextParts).toBeNull();
       }

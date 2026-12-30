@@ -2055,6 +2055,16 @@ The connections tables can be picked from, by name. Reads no data source.
 
 `tableCountEstimate` is present only when all the tables of the connection were counted or listed and that is in memory (with no saved database, the list of databases too). It counts tables, views and file datasets, of the saved database only when the connection has one.
 
+#### After a refresh
+
+A listing is kept for 5 minutes in the memory of the API server that read it, so another server may still hold an older one. An answer to `refresh=true` has `readAt`, the instant it was read again:
+
+```json
+{ "data": { "items": [], "readAt": "2026-12-30T10:00:00.000Z" } }
+```
+
+Send it as `notBefore` with the next pages, searches and `POST /catalog/tables/resolve` over the same connections. No server then answers from a listing whose reading began before it. Do not send `refresh=true` again for them: that reads the data source each time. An instant in the future counts as now; text that is no instant is 400. The clocks of the servers must agree: a listing can be older than the refresh by the difference between them.
+
 #### GET /catalog/connections/:id/tree
 
 One page of one level of a connection, in name order.
@@ -2065,7 +2075,8 @@ One page of one level of a connection, in name order.
 | `q` | string | - | 200 chars | Text in the name of the database, or with `database` of the schema, ignoring case |
 | `page` | number | 1 | - | 1-indexed |
 | `pageSize` | number | 50 | 100 | |
-| `refresh` | `true` \| `false` | `false` | - | Read again what is in memory |
+| `refresh` | `true` \| `false` | `false` | - | Read again what is in memory. The answer then has `readAt` |
+| `notBefore` | ISO 8601 instant | - | - | The `readAt` of an earlier answer. What was read before it is read again ([after a refresh](#after-a-refresh)) |
 
 Both levels answer `items`, `total`, `page`, `pageSize` and `totalPages`. `total` counts the names that match `q`. The data source gives all names of a level; Knecta filters and pages them.
 
@@ -2131,7 +2142,8 @@ One sorted, paged list of the tables of one or more connections.
 | `sort` | enum | `name` | - | `name`: ascending, ignoring case. `rows`: most first, unknown last, then by name |
 | `page` | number | 1 | - | 1-indexed |
 | `pageSize` | number | 50 | 100 | |
-| `refresh` | `true` \| `false` | `false` | - | Read again what is in memory |
+| `refresh` | `true` \| `false` | `false` | - | Read again what is in memory. The answer then has `readAt` |
+| `notBefore` | ISO 8601 instant | - | - | The `readAt` of an earlier answer. What was read before it is read again ([after a refresh](#after-a-refresh)) |
 
 At least one of `q`, `database` and `schema` is required (400). There is no unbounded listing. A schema that a connection does not have gives no tables from it, and is no error.
 
@@ -2190,7 +2202,7 @@ A connection that does not have the named database gives no tables. When no conn
 
 Every table a filter matches, for "Select all". Writes nothing and answers 200.
 
-**Request body:** the filter of `GET /catalog/tables`, with no other field.
+**Request body:** the filter of `GET /catalog/tables`, with no other field. `notBefore` ([after a refresh](#after-a-refresh)) goes in the query string: `?notBefore=2026-12-30T10:00:00.000Z`.
 
 ```json
 { "filter": { "connectionIds": ["uuid"], "database": "sales", "schema": "public", "q": "order", "type": "table" } }
@@ -3468,7 +3480,7 @@ A file added to a model's context is read by the API, in a process of its own, a
 
 **`POST /semantic-models/:id/context/files`** (`semantic_models:write`; `multipart/form-data`, one field `file`).
 
-- `?staged=false` (default): when the file is read it joins the context, at the end, and the model version goes up (audited `semantic_model.context_file_added`: ids, kind, counts and codes, never the name or text). This also happens for a file that cannot be read: it is listed with its reason and adds no text.
+- `?staged=false` (default): when the file is read it joins the context, at the end, and the model version goes up (audited `semantic_model.context_file_added`: ids, kind, counts and codes, never the name or text). This also happens for a file that cannot be read: it is listed with its reason and adds no text. When the context was filled while the file was read, the job ends `failed` with `context_file_limit`: the text is kept, `staged` stays `true`, and the person who uploaded it saves it with a `PUT` after removing another file, within 24 hours.
 - `?staged=true`: it joins only when a `PUT .../context` names its `fileId` (the screen's Save). `DELETE` takes it back. Not saved, it is deleted after 24 hours.
 
 | Accepted | Limit |
@@ -3482,7 +3494,7 @@ A file added to a model's context is read by the API, in a process of its own, a
 |---|---|---|
 | 400 | | No multipart body, no file in the field `file`, the file did not arrive whole, or a bad `staged` |
 | 404 | | Unknown model |
-| 409 | `CONTEXT_FILE_LIMIT` | The model already has 50 files, your unsaved uploads included (`details.maxFiles`) |
+| 409 | `CONTEXT_FILE_LIMIT` | The model already has 50 files (`details.maxFiles`). The limit counts the saved files and those still read that will join by themselves, of anybody; at an upload also your own files that wait to be saved, never those of others. |
 | 409 | `SEMANTIC_MODEL_DELETING` | The model is being deleted |
 | 413 | `PAYLOAD_TOO_LARGE` | Over the limit of its type (`details.maxMb`) |
 | 422 | `UNSUPPORTED_TYPE` | Not an accepted type, or a `.pdf` file that is no PDF |
@@ -7070,7 +7082,7 @@ The common codes; routes with their own codes list them in their sections.
 | `FILE_SIZE_MISMATCH` | 400 | A completed resumable upload does not have the declared size |
 | `CONTEXT_EXCEEDS_MODEL_WINDOW` | 422 | What a call reads of a semantic model's generation context does not fit the model |
 | `CONTEXT_FILE_NOT_FOUND` | 404 | No such [context file](#context-files), or another person's unsaved one |
-| `CONTEXT_FILE_LIMIT` | 409 | A model takes at most 50 context files |
+| `CONTEXT_FILE_LIMIT` | 409 | A model takes at most 50 context files; a `PUT` counts again when it saves |
 | `CONTEXT_FILE_READING` | 409 | `PUT .../context` or `POST .../context/impact` of a model names a file that is still being read, or a run is started from a draft with such a file |
 | `DRAFT_NOT_FOUND` | 404 | No such [draft](#drafts-of-new-models), or another person's |
 | `DRAFT_LIMIT` | 409 | A person keeps at most 10 drafts |

@@ -1147,13 +1147,14 @@ A read that does not finish in time has the reason `timeout`. A read that fails 
 - A connection has at most 4 reads running, over all requests. Others wait in a queue.
 - A running driver call cannot be cancelled. When a caller's time runs out, the read goes on and fills the cache for the next request. A queued read that nobody waits for is dropped.
 - A read that has not ended after 60 s gives its slot back, and its result is ignored.
-- `refresh=true` (tree and search) does not use an entry in memory.
+- `refresh=true` (tree and search) does not use an entry in memory, and answers `readAt`.
+- `notBefore` (tree, search and resolve; the `readAt` of a refresh) does not use an entry whose read began before it, nor joins such a read while it runs. So a refresh on one server holds on every other one ([API.md](../API.md#after-a-refresh)). Without it, another server can answer from a listing up to 5 minutes old.
 - Only `/api/catalog` reads through the cache.
 
 **Known limits**
 
 - S3 and Azure Blob table listings have no time limit of their own. After 60 s the slot is free, but the driver call may still be running.
-- Tables added after a connection was read (for example by a data import or a benchmark data load) show after up to 5 minutes, or at once with `refresh=true`.
+- Tables added after a connection was read (for example by a data import or a benchmark data load) show after up to 5 minutes, or at once with `refresh=true` and then `notBefore`.
 - The nginx access log leaves out query strings. The nginx error log, whose format is fixed, prints the full URL (search text included) when the API cannot be reached.
 - The Snowflake limit of 10,000 rows per `SHOW` statement applies ([above](#how-a-search-is-run)).
 - Snowflake search and counts are not verified on an account ([above](#how-a-search-is-run)).

@@ -12,6 +12,7 @@ import { modelSourcesOf } from '../../sources/source-rows';
 import { fallbackModelName } from '../../sources/run-sources';
 import { plannedDescription } from '../../sources/generation-plan';
 import { withReviewFindings } from '../../elements/review-elements';
+import { toKindColumns } from '../../context/context-part-kind';
 import { joinContextParts, textAsParts, type ContextPartContent } from '../../context/context-parts';
 import { RUN_CONTEXT_SELECT, RunContextService } from '../../context/run-context.service';
 import type { EvidenceStore } from '../../evidence/evidence-store';
@@ -126,7 +127,7 @@ export function createPersistNode(prisma: PrismaService, evidence?: Pick<Evidenc
           await tx.semanticModelContextPart.updateMany({ where: { runId: state.runId }, data: { runId: null, semanticModelId: created.id } });
         } else if (contextParts.length > 0) {
           await tx.semanticModelContextPart.createMany({
-            data: contextParts.map(({ id, kind, title, text }, position) => ({ ...(id ? { id } : {}), kind, title, text, semanticModelId: created.id, position, addedById: state.userId || null })),
+            data: contextParts.map(({ id, kind, title, text }, position) => ({ ...(id ? { id } : {}), ...toKindColumns(kind), title, text, semanticModelId: created.id, position, addedById: state.userId || null })),
           });
         }
         // Parts that were moved keep their sections

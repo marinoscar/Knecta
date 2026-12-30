@@ -58,6 +58,8 @@ Where a mock and this text differ in layout or words, the mock wins. For data, c
 14. [Tests](#14-tests)
 15. [Open points](#15-open-points)
 16. [What changes in other documents](#16-what-changes-in-other-documents)
+17. [Several servers](#17-several-servers)
+18. [Updating with old and new servers side by side](#18-updating-with-old-and-new-servers-side-by-side)
 
 ## 1. Principles
 
@@ -171,15 +173,15 @@ As built in SCE.3 ([#1337](https://github.com/marinoscar/knecta/issues/1337)). D
 
 **The job.** `context_file`, through `JobRunner.start`, table `semantic_model_context_file_jobs`, steps `read_file`, `save_text` and `split_sections` (SCE.4), registered with `mine` so that it shows in "Work in progress". Job rows hold ids, codes, counts and times; never a file name or text.
 
-A `.sql` file is both a context source (its comments are text) and an evidence source ([section 5](#5-evidence-from-sql)); in SCE.3 it is stored as a part of kind `sql`.
+A `.sql` file is both a context source (its comments are text) and an evidence source ([section 5](#5-evidence-from-sql)); it is a part of kind `sql` ([how it is stored](#33-storage)).
 
 A context change of a model is a write of the model: it follows the change history rules (`withModelHistory`) and raises `modelVersion`.
 
 ### 3.3 Storage
 
-As built in SCE.3. `semantic_model_context_parts` gained `file_name`, `mime`, `bytes`, `pages`, `page_starts`, `pages_without_text`, `chars`, `sha256`, `read_status`, `read_code` and `staged_at`; `kind` gained `sql`. The position is unique among saved parts only, by a partial index written by hand in the migration. The job table is above. **The original file bytes are not kept**: the text is what is used.
+As built in SCE.3. `semantic_model_context_parts` gained `file_name`, `mime`, `bytes`, `pages`, `page_starts`, `pages_without_text`, `chars`, `sha256`, `read_status`, `read_code` and `staged_at`. A SQL file is stored as kind `file` with `is_sql` (SCE.21): the version before it knows `text` and `file` only and fails on another value. The API, the web, the change history and all code above the rows say `sql`; only `S/context/context-part-kind.ts` knows both. The job table is above. **The original file bytes are not kept**: the text is what is used.
 
-**Owners (SCE.6).** A part has exactly one of three owners: a model (`semantic_model_id`), a draft (`draft_id`) or a run that makes a new model and has not saved it yet (`run_id`), by a check constraint written by hand; positions are unique among the saved parts of each owner, and all three cascade. A run started from a draft takes its parts in the transaction that creates the run; saving the model moves them to the model, with their ids, file facts and sections. A run started with the old body makes parts owned by the run too. `semantic_model_runs.context_parts` is no longer written and is read for older runs only. One reader serves them all: `RunContextService.partsOf` (`S/context/run-context.service.ts`). A file job belongs to a model or to a draft.
+**Owners (SCE.6, SCE.21).** A part has exactly one of four owners: a model (`semantic_model_id`), a model whose person has not saved the file yet (`staged_model_id`, with `staged_at`), a draft (`draft_id`) or a run that makes a new model and has not saved it yet (`run_id`), by check constraints written by hand. Saving an uploaded file sets its model, its position and clears `staged_model_id` and `staged_at` in one statement. Positions are unique per model, draft and run, and all four cascade. A run started from a draft takes its parts in the transaction that creates the run; saving the model moves them to the model, with their ids, file facts and sections. A run started with the old body makes parts owned by the run too. `semantic_model_runs.context_parts` is no longer written and is read for older runs only. One reader serves them all: `RunContextService.partsOf` (`S/context/run-context.service.ts`). A file job belongs to a model or to a draft.
 
 `semantic_model_context_sections`, built in SCE.4 ([#1338](https://github.com/marinoscar/knecta/issues/1338)). A section belongs to its part only, and its owner is the part's: there is no model or draft column.
 
@@ -518,7 +520,7 @@ New table `semantic_model_evidence_claims`:
 
 | Column | Notes |
 |---|---|
-| `id`, `semantic_model_id` (cascade), `run_id` | The model id is null while the run builds a model that does not exist yet. Such rows are deleted before their run is |
+| `id`, `semantic_model_id` (cascade), `run_id` | The model id is null while the run builds a model that does not exist yet. Such rows are deleted with their run, in one transaction under the lock of the run (SCE.21). An hourly task (`ContextFileRetentionTask`) deletes rows that have neither, as the version before leaves them |
 | `kind` | The five claim kinds |
 | `subject`, `subject_hash` | JSONB: the tables, each with `sourceKey`, database, schema, table and columns |
 | `expression`, `expression_hash` | Literal-safe text, nullable |
@@ -651,7 +653,7 @@ The route pages by number over the driver's cursor: it reads 500 matches, then t
 
 | Data | Where | For how long |
 |---|---|---|
-| Catalog listings | Memory of the API process | 5 minutes, as today |
+| Catalog listings | Memory of the API process | 5 minutes, as today; less after a refresh ([several servers](#17-several-servers)) |
 | Usage counts of a draft (used table names and counts) | Memory | The draft's life |
 | The selection (at most 2,000 tables) | The draft, then the run | As the draft and run are |
 | A copy or search index of a warehouse catalog | **Nowhere** | |
@@ -974,7 +976,7 @@ Migrations only add.
 | Table | New or changed | Columns |
 |---|---|---|
 | `semantic_model_drafts` | New, built (SCE.6) | id, owner, name, description, step, connection ids, `selection` JSONB, timestamps; the query history choice comes with SCE.15 |
-| `semantic_model_context_parts` | Changed | Built (SCE.3): `file_name`, `mime`, `bytes`, `pages`, `page_starts`, `sha256`, `read_status`, `read_code`, `pages_without_text`, `chars`, `staged_at`; `kind` gains `sql`. Built (SCE.4): `sections_splitter_version`. Built (SCE.6): `draft_id`, `run_id`, `semantic_model_id` nullable; exactly one of the three |
+| `semantic_model_context_parts` | Changed | Built (SCE.3): `file_name`, `mime`, `bytes`, `pages`, `page_starts`, `sha256`, `read_status`, `read_code`, `pages_without_text`, `chars`, `staged_at`. Built (SCE.4): `sections_splitter_version`. Built (SCE.6): `draft_id`, `run_id`, `semantic_model_id` nullable. Built (SCE.21): `is_sql` in place of the kind `sql`, `staged_model_id`; exactly one of the four owners |
 | `semantic_model_context_file_jobs` | Built (SCE.3) | The reading of a file: status, steps, counts, error code, claim token, heartbeat; ids, codes, counts and times only. Built (SCE.6): `draft_id`, exactly one of model and draft |
 | `semantic_model_context_sections` | New, built (SCE.4) | See [3.3](#33-storage) |
 | `semantic_model_evidence_claims` | New, built (SCE.12) | See [5.4](#54-storage) |
@@ -1075,3 +1077,42 @@ Each issue updates what it changes, in its own PR.
 | [`DATA_AGENT.md`](DATA_AGENT.md) | An unproven join is not used | SCE.11 |
 | [`SETTINGS.md`](SETTINGS.md) | The keys of section 10 | Each |
 | [`docs/UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md) | Any new pattern of the wizard or the card | SCE.6, SCE.7, SCE.9 |
+
+## 17. Several servers
+
+Knecta is built to run as several identical API processes on one database (`AGENTS.md`, "Multi-server rules"). This is what this area keeps in the memory of one process, and how it becomes current on another. Built in SCE.21 ([#1430](https://github.com/marinoscar/knecta/issues/1430)).
+
+| Kept in memory | How it becomes current on another server | How late it can be |
+|---|---|---|
+| Catalog listings: databases, schemas, tables, counts and search results (`CatalogListingCache`) | The key holds the connection's `updated_at`, read from the database for each request, so a changed connection is never answered from before. A change in the data source is seen when the entry ends or a person refreshes. The answer to a refresh has `readAt`, which the web sends as `notBefore` with what it asks next; no server then uses a listing whose reading began before it | A change of the connection: at once. A new or removed table: 5 minutes. After a refresh: the difference between the clocks of the servers |
+| Schema and table names a section is matched to (`S/context/schema-tables.service.ts`) | The same cache and the same key | 5 minutes |
+| Open warehouse sessions (`WarehouseConnectionPool`) | The key holds a hash of the connection's parameters with its credentials, which are read from the database for each use. An older session is not used again and closes when it has been idle | At once |
+| Turns of the file reader (`DocumentProcess`: two files at a time, one per person) | Not shared: it protects the memory of its own process. How the reading goes is in `semantic_model_context_file_jobs`, which any server answers and any server can cancel | Not applicable |
+| The uploaded bytes, in a temporary file until they are read | Not shared. When the process stops, another server ends the job: the file is `unreadable` with `READER_STOPPED` and is uploaded again | Until the job is found without a sign of life |
+| Settings | Read from the database for each request or run. One is kept: the most rows a table of a query over several connections may have | 30 seconds for that one, at once for the others |
+| Requests per person and minute (`InMemoryRateLimiter`) | Not shared: with n servers a person can make up to n times as many. [#1401](https://github.com/marinoscar/knecta/issues/1401) moves it to a shared store | Not applicable |
+
+Kept in the database, so the same on every server:
+
+- **Context, drafts, uploads and their jobs.** Saving, joining and the limit of 50 files are decided under the lock of the model or draft. The limit counts the saved files and those still read that will join by themselves, of anybody; at an upload also the person's own files that wait to be saved, never those of others. A `PUT` and a file that joins count again. A file that finds the context full keeps its text and waits for its person (job code `context_file_limit`).
+- **Sections.** Their matches carry the model version they were made at (`matched_at_model_version`). A server that reads an older one matches again, and an older match never replaces a newer one.
+- **Evidence.** Replaced per source in one transaction, and deleted with its run or model.
+
+The hourly clean-up runs on every server. It deletes by age and by missing owner, so a second one finds nothing left to delete.
+
+## 18. Updating with old and new servers side by side
+
+During an update, servers of the version before epic [#1334](https://github.com/marinoscar/knecta/issues/1334) and new ones work on the same database. The migrations only add, and what the version before reads stays readable to it:
+
+- It never meets a kind it does not know: a SQL file is `file` with `is_sql`.
+- It never takes an unsaved upload for a part of the context: that has no `semantic_model_id`.
+- A new web page with an older API: no `readAt` comes back, so no `notBefore` is sent; an older API ignores the parameter.
+
+**Accepted limits**, for the release notes. They last until every server runs the new version:
+
+- **Files lose their file data when the context is saved through the version before.** It writes the list again without the columns it does not know: the file name, type, pages and page starts, and the mark of a SQL file, which is then an ordinary file and gives no evidence. The text is never lost. Upload the file again to have them back.
+- **New settings go back to their defaults when settings are saved through the version before**, because it keeps only the keys it knows. Set `semanticModel.context.*` and `semanticModel.evidence.*` after the update, or check them then.
+- **The version before joins on a relationship that the new one holds back** because it is not proven: it ignores the `heldBack` mark in the graph.
+- **Evidence of a run deleted through the version before** stays without an owner until the next hourly clean-up of a new server.
+
+Text for the release notes: "Update all servers before you change settings or edit the context of a semantic model. Until then, saving either through a server that is not updated yet can reset new settings to their defaults, and files in a context keep their text but lose their page numbers and file details."

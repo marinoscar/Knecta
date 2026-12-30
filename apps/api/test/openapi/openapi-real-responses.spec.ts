@@ -419,7 +419,8 @@ describe('Real responses match the API reference', () => {
           id: ID, semanticModelId: ID, partId: OTHER, userId: admin.id, staged: true, status: 'completed',
           steps: [step('read_file', 'done', 3, 3), step('save_text', 'done'), step('split_sections', 'done')], counts: { pages: 3 }, finishedAt: new Date(), cancelRequestedAt: null, ...values,
         });
-      const part = (values = {}) => prismaRow('SemanticModelContextPart', { id: OTHER, semanticModelId: ID, kind: 'file', title: 'manual.pdf', text: 'Hola mundo.', stagedAt: new Date(), ...facts, fileJobs: [fileJob()], ...values });
+      const part = (values = {}) => prismaRow('SemanticModelContextPart', { id: OTHER, semanticModelId: null, stagedModelId: ID, kind: 'file', isSql: false, title: 'manual.pdf', text: 'Hola mundo.', stagedAt: new Date(), ...facts, fileJobs: [fileJob()], ...values });
+      const saved = { semanticModelId: ID, stagedModelId: null, stagedAt: null };
       const params = { id: ID, fileId: OTHER };
       const path = '/api/semantic-models/{id}/context/files';
 
@@ -432,7 +433,7 @@ describe('Real responses match the API reference', () => {
       db.semanticModel.findUnique.mockResolvedValue({
         id: ID, status: 'ready', modelVersion: 2, generationContext: 'Hola mundo.', generationContextCreatedBy: null,
         generationContextUpdatedBy: null, generationContextUpdatedAt: new Date(),
-        contextParts: [part({ stagedAt: null, addedBy: null }), part({ id: ID, title: 'scan.pdf', stagedAt: null, addedBy: null, ...unread, text: '' })],
+        contextParts: [part({ ...saved, addedBy: null }), part({ ...saved, id: ID, title: 'scan.pdf', addedBy: null, ...unread, text: '' })],
       });
       db.semanticModelContextSection.groupBy.mockResolvedValue([
         { partId: OTHER, scope: 'general', _count: { _all: 1 } },
@@ -577,8 +578,8 @@ describe('Real responses match the API reference', () => {
     };
     const unread = { ...facts, readStatus: 'unreadable', readCode: 'NO_TEXT', pagesWithoutText: null, chars: 0, pageStarts: null };
     const rows = () => [
-      prismaRow('SemanticModelContextPart', { id: ID, draftId: ID, semanticModelId: null, position: 0, kind: 'file', title: 'manual.pdf', text: 'Hola mundo.', stagedAt: null, addedById: null, ...facts, fileJobs: [] }),
-      prismaRow('SemanticModelContextPart', { id: OTHER, draftId: ID, semanticModelId: null, position: 1, kind: 'file', title: 'scan.pdf', text: '', stagedAt: null, addedById: null, ...unread, fileJobs: [] }),
+      prismaRow('SemanticModelContextPart', { id: ID, draftId: ID, semanticModelId: null, stagedModelId: null, position: 0, kind: 'file', isSql: false, title: 'manual.pdf', text: 'Hola mundo.', stagedAt: null, addedById: null, ...facts, fileJobs: [] }),
+      prismaRow('SemanticModelContextPart', { id: OTHER, draftId: ID, semanticModelId: null, stagedModelId: null, position: 1, kind: 'file', isSql: false, title: 'scan.pdf', text: '', stagedAt: null, addedById: null, ...unread, fileJobs: [] }),
     ];
     // Without the owner: the service asks the database for the columns it sends
     const draft = (values = {}) => {
