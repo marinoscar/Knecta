@@ -182,6 +182,32 @@ describe('research report node (DA4.14)', () => {
 
   const chunks = () => events.filter((e) => e.type === 'message_chunk').map((e) => e.content as string);
 
+  it('writes each slot in the format of the column of the step that returned the rows (NF.8)', async () => {
+    const formatted = raw('f1', BRIEF.subQuestions[0], {
+      stepResults: [
+        {
+          stepId: 1,
+          description: 'Revenue by year',
+          strategy: 'sql',
+          sqlResult: { rowCount: 2, columns: ['order_year', 'revenue'], data: '' },
+          columns: [
+            { name: 'order_year', label: 'order_year', type: 'number', format: { kind: 'year', source: 'sql' } },
+            { name: 'revenue', label: 'revenue', type: 'number', format: { kind: 'amount', decimals: 2, currency: 'USD', source: 'model' } },
+          ],
+        },
+      ],
+      resultData: { 1: { columns: ['order_year', 'revenue'], rows: [[2023, 100], [2024, 12480350.75]], rowCount: 2, truncated: false } },
+    });
+    const llm = { stream: jest.fn(async () => streamOf('[f1] In {{f1.r2.order_year}} revenue was {{f1.r2.revenue}}.')), invoke: jest.fn(), bindTools: jest.fn() };
+
+    const out = await createResearchReportNode({ llm, emit, tracer, now: () => 1000 })(input({ findings: [F1], findingsRaw: [formatted] }));
+
+    expect(out.report.answer).toContain('In 2024 revenue was $12,480,350.75.');
+    const prompt = (llm.stream.mock.calls[0] as any[])[0][0].content as string;
+    expect(prompt).toContain('{{f1.r1.order_year}} = 2023');
+    expect(prompt).not.toContain('{{f1.order_year.sum}}');
+  });
+
   it('places every figure from the rows and writes each finding statement', async () => {
     const llm = { stream: jest.fn(async () => streamOf(GOOD)), invoke: jest.fn(), bindTools: jest.fn() };
     const node = createResearchReportNode({ llm, emit, tracer, now: () => 1000 });
