@@ -51,6 +51,9 @@ const entryOf = (event: StreamEvent): ActivityEntry | null => {
   }
 };
 
+/** The API names a step "Describing Datasets"; in text a person reads, a dataset is a table (design system §10.2). */
+const readLabel = (label: string) => label.replace('Datasets', 'Tables');
+
 /** The sections after `event`; the same array when it adds nothing. */
 export function addActivity(sections: ActivitySection[], event: StreamEvent, time: string): ActivitySection[] {
   if (event.type === 'run_progress') {
@@ -61,7 +64,7 @@ export function addActivity(sections: ActivitySection[], event: StreamEvent, tim
   }
   if (event.type === 'step_start') {
     const told = sections.filter((s) => s.step !== null || s.entries.length > 0);
-    return [...told.map((s) => ({ ...s, isActive: false })), { step: event.step, label: event.label, startTime: time, entries: [], isActive: true }];
+    return [...told.map((s) => ({ ...s, isActive: false })), { step: event.step, label: readLabel(event.label), startTime: time, entries: [], isActive: true }];
   }
   if (event.type === 'step_end') return sections.map((s) => (s.step === event.step ? { ...s, isActive: false } : s));
   const entry = entryOf(event);

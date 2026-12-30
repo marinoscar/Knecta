@@ -36,7 +36,7 @@ const write = (sql: string) => fireEvent.change(editor(), { target: { value: sql
 async function toQueryStep(user: ReturnType<typeof setup>) {
   await user.click(await screen.findByRole('radio', { name: /From a query/ }));
   await user.click(button('Continue'));
-  await screen.findByRole('heading', { name: 'New dataset from a query' });
+  await screen.findByRole('heading', { name: 'New table from a query' });
 }
 
 const settings = (queryDatasets: object): Route => () => ok({ semanticModel: { queryDatasets } });
@@ -71,22 +71,22 @@ describe('Step 1: the query', () => {
     const api = serve({ 'POST dataset-queries/test': () => ok(passed()) });
     open();
     await toQueryStep(user);
-    expect(button('Continue to the dataset')).toBeDisabled();
+    expect(button('Continue to the table')).toBeDisabled();
     expect(button('Test query')).toBeDisabled();
 
     write(SQL);
-    expect(button('Continue to the dataset')).toBeDisabled();
+    expect(button('Continue to the table')).toBeDisabled();
     await user.click(button('Test query'));
-    await waitFor(() => expect(button('Continue to the dataset')).toBeEnabled());
+    await waitFor(() => expect(button('Continue to the table')).toBeEnabled());
     expect(api.to('POST dataset-queries/test')[0].body).toEqual({ sql: SQL });
     expect(screen.getByText('Test passed')).toBeInTheDocument();
 
     // Any edit: the test is no longer about this text
     write(`${SQL} WHERE c.id > 10`);
-    expect(button('Continue to the dataset')).toBeDisabled();
+    expect(button('Continue to the table')).toBeDisabled();
     // The text that passed is the text that passed
     write(SQL);
-    expect(button('Continue to the dataset')).toBeEnabled();
+    expect(button('Continue to the table')).toBeEnabled();
     expect(api.writes()).toEqual([]);
   });
 
@@ -123,12 +123,12 @@ describe('Step 1: the query', () => {
     expect(screen.getAllByText('Blocked').length).toBeGreaterThan(0);
     expect(screen.queryByRole('table', { name: 'First rows of the result' })).not.toBeInTheDocument();
     expect(button('Test query')).toBeDisabled();
-    expect(button('Continue to the dataset')).toBeDisabled();
+    expect(button('Continue to the table')).toBeDisabled();
 
     // Once the text changes it can be tested again
     write('SELECT id FROM public.customers');
     expect(button('Test query')).toBeEnabled();
-    expect(button('Continue to the dataset')).toBeDisabled();
+    expect(button('Continue to the table')).toBeDisabled();
   });
 
   it('says so when datasets from a query are switched off, and turns the test off', async () => {
@@ -138,7 +138,7 @@ describe('Step 1: the query', () => {
     await toQueryStep(user);
     write(SQL);
     await user.click(button('Test query'));
-    expect(await screen.findByText(/Datasets from a query are switched off/)).toBeInTheDocument();
+    expect(await screen.findByText(/Tables from a query are switched off/)).toBeInTheDocument();
     expect(button('Test query')).toBeDisabled();
   });
 
@@ -177,7 +177,7 @@ describe('Step 1: Ask AI', () => {
     expect(screen.getByText('In the editor')).toBeInTheDocument();
     expect(api.to('POST dataset-queries/draft')[0].body).toEqual({ request: 'customers with their segment' });
     // A draft is not a tested query
-    expect(button('Continue to the dataset')).toBeDisabled();
+    expect(button('Continue to the table')).toBeDisabled();
 
     await ask('only those with a segment');
     await waitFor(() => expect(editor().value).toContain('IS NOT NULL'));
@@ -251,9 +251,9 @@ describe('Step 2: the dataset', () => {
     await toQueryStep(user);
     write(SQL);
     await user.click(button('Test query'));
-    await waitFor(() => expect(button('Continue to the dataset')).toBeEnabled());
-    await user.click(button('Continue to the dataset'));
-    await screen.findByRole('heading', { name: 'New dataset' });
+    await waitFor(() => expect(button('Continue to the table')).toBeEnabled());
+    await user.click(button('Continue to the table'));
+    await screen.findByRole('heading', { name: 'New table' });
   }
 
   it('shows the query as the source, a field per column with its table, and needs a name and a primary key', async () => {
@@ -270,7 +270,7 @@ describe('Step 2: the dataset', () => {
     expect(screen.getByText('Query tested')).toBeInTheDocument();
     expect(screen.getByText(/A query declares no key/)).toBeInTheDocument();
 
-    const fields = within(screen.getByRole('table', { name: 'Fields of the dataset' }));
+    const fields = within(screen.getByRole('table', { name: 'Fields of the table' }));
     expect(fields.getByRole('columnheader', { name: 'From' })).toBeInTheDocument();
     expect(fields.getByText('customer_details')).toBeInTheDocument();
     // A column of the query cannot be removed here: the API makes a field of each
@@ -324,7 +324,7 @@ describe('Step 2: the dataset', () => {
     fireEvent.change(top().getByLabelText(/^Name/), { target: { value: 'orders' } });
     await pick(user, /Primary key/, 'id');
     await user.click(button('Save'));
-    expect(await screen.findByText(/already has an element with this name, or a dataset with the same query/)).toBeInTheDocument();
+    expect(await screen.findByText(/already has an element with this name, or a table with the same query/)).toBeInTheDocument();
     expect(spies.onSaved).not.toHaveBeenCalled();
   });
 
@@ -337,15 +337,15 @@ describe('Step 2: the dataset', () => {
     fireEvent.change(top().getByLabelText(/^Name/), { target: { value: 'customers_360' } });
     await user.click(button('Edit query'));
 
-    await screen.findByRole('heading', { name: 'New dataset from a query' });
+    await screen.findByRole('heading', { name: 'New table from a query' });
     expect(editor().value).toBe(SQL);
     // The text passed its test, so the person can go on; the rows of that test are gone
-    expect(button('Continue to the dataset')).toBeEnabled();
+    expect(button('Continue to the table')).toBeEnabled();
     expect(screen.queryByText('ROW-VALUE-GOLD')).not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain('ROW-VALUE');
 
-    await user.click(button('Continue to the dataset'));
-    await screen.findByRole('heading', { name: 'New dataset' });
+    await user.click(button('Continue to the table'));
+    await screen.findByRole('heading', { name: 'New table' });
     expect((top().getByLabelText(/^Name/) as HTMLInputElement).value).toBe('customers_360');
 
     // Nothing of a test is kept in the browser's storage

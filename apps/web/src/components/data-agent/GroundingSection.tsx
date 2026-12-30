@@ -11,9 +11,9 @@ const MAX_HITS = 10;
 const STATUS_LABELS: Record<GroundedStepData['status'], string> = {
   ok: 'join tree',
   ambiguous: 'alternatives',
-  single: 'one dataset',
+  single: 'one table',
   not_connected: 'not connected',
-  no_datasets: 'no dataset',
+  no_datasets: 'no table',
   not_resolved: 'no SQL',
 };
 
@@ -70,7 +70,7 @@ function StepGrounding({ step }: { step: GroundedStepData }) {
       </Box>
       {step.datasets.length > 0 && (
         <Typography variant="caption" component="div">
-          Datasets: {step.datasets.join(', ')}
+          Tables: {step.datasets.join(', ')}
         </Typography>
       )}
       {step.bridgeDatasets.length > 0 && (

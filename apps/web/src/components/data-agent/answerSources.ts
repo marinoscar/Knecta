@@ -147,8 +147,8 @@ export const SOURCE_REFUSAL_TEXT: Record<SourceRefusalReason, { title: string; w
     words: 'the results of several connections could not be joined correctly',
   },
   dataset_query_refused: {
-    title: 'A query dataset cannot be read',
-    words: 'a dataset it needs is built from a query that can no longer be read, so nothing was run',
+    title: 'A table from a query cannot be read',
+    words: 'a table it needs is built from a query that can no longer be read, so nothing was run',
   },
 };
 
@@ -168,10 +168,10 @@ export function datasetQueryRefusalText(cannotAnswer: { reason?: string | null; 
   const names = unique((cannotAnswer.missingDatasets ?? []).map((n) => (typeof n === 'string' ? n.trim() : '')));
   const which =
     names.length === 0
-      ? 'the query behind a dataset this question needs is'
+      ? 'the query behind a table this question needs is'
       : names.length === 1
-        ? `the query behind the dataset ${names[0]} is`
-        : `the queries behind the datasets ${names.join(', ')} are`;
+        ? `the query behind the table ${names[0]} is`
+        : `the queries behind the tables ${names.join(', ')} are`;
   const fix = names.length > 1 ? 'them' : 'it';
   return `Cannot answer: ${which} not read-only any more, or cannot run as written. Nothing was run. Someone with edit rights must fix ${fix} in the semantic model.`;
 }

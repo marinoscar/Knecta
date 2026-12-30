@@ -73,6 +73,7 @@ import {
   type PageAction,
   RelativeTime,
 } from '../ui';
+import { FLOW, flowSubtitle } from '../components/shell/flowText';
 
 const STATUS_OPTIONS: SemanticModelStatus[] = ['draft', 'generating', 'ready', 'failed', 'deleting'];
 
@@ -580,7 +581,7 @@ export default function SemanticModelsPage() {
     <PageContainer width="wide">
       <PageHeader
         title="Semantic Models"
-        subtitle="Generate and manage semantic models for natural language queries"
+        subtitle={flowSubtitle(FLOW.semanticModel)}
         actions={[fromFile]}
         primary={{
           key: 'new',
@@ -641,7 +642,7 @@ export default function SemanticModelsPage() {
             <EmptyState
               Icon={AccountTreeIcon}
               title="No semantic models found"
-              body="A semantic model describes your database so the Data Agent can answer questions about it."
+              body={`${flowSubtitle(FLOW.semanticModel)} ${FLOW.semanticModel.next}`}
               action={{
                 key: 'new',
                 label: 'New semantic model',

@@ -166,7 +166,7 @@ function NodeDetails({
             </IconButton>
           )}
           <Chip
-            label={node.label}
+            label={isDataset ? 'Table' : node.label}
             color={isDataset ? 'primary' : isMetric ? 'info' : 'success'}
             size="small"
           />
@@ -192,7 +192,7 @@ function NodeDetails({
       )}
       {detail?.truncated && isDataset && (
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          This dataset is very large: only a part of its fields, relationships and metrics was loaded. Some fields or join columns are missing here.
+          This table is very large: only a part of its fields, relationships and metrics was loaded. Some fields or join columns are missing here.
         </Typography>
       )}
 
@@ -258,7 +258,7 @@ function NodeDetails({
               {node.properties.datasetName ? (
                 <Box>
                   <Typography variant="caption" color="text.secondary">
-                    Dataset
+                    Table
                   </Typography>
                   <Typography variant="body2">
                     {asString(node.properties.datasetName)}
@@ -329,9 +329,9 @@ function NodeDetails({
       {isDataset && related.length > 0 ? (
         <Box sx={{ mb: 3 }}>
           <Typography variant="subtitle1" gutterBottom sx={{ fontWeight: 600 }}>
-            Related datasets
+            Related tables
           </Typography>
-          <List dense aria-label="Related datasets" disablePadding>
+          <List dense aria-label="Related tables" disablePadding>
             {related.map((r) => (
               <ListItemButton key={`${r.edgeId}:${r.node.id}`} onClick={() => onSelectRelated?.(r.node)} disabled={!onSelectRelated}>
                 <ListItemText
@@ -445,7 +445,7 @@ function MetricProperties({ node }: { node: GraphNode }) {
       ) : null}
       {node.properties.unresolved === true ? (
         <Box>
-          <Chip label="Datasets not resolved from the expression" color="warning" size="small" variant="outlined" />
+          <Chip label="Tables not resolved from the expression" color="warning" size="small" variant="outlined" />
         </Box>
       ) : null}
     </>

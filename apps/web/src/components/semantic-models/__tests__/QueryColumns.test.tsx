@@ -98,13 +98,13 @@ describe('AddColumnsDialog on a dataset from a query', () => {
 
   it('asks to save a new query dataset first, and reads nothing', () => {
     render(<AddColumnsDialog source={SOURCE} dataset={DATASET} onAdd={vi.fn()} onClose={vi.fn()} />);
-    expect(screen.getByText('Save the dataset first. Its columns are those its stored query returns.')).toBeInTheDocument();
+    expect(screen.getByText('Save the table first. Its columns are those its stored query returns.')).toBeInTheDocument();
     expect(columnReads).toEqual([]);
     expect(catalogReads).toBe(0);
   });
 
   it.each([
-    [403, 'QUERY_DATASETS_DISABLED', undefined, /Datasets from a query are switched off/],
+    [403, 'QUERY_DATASETS_DISABLED', undefined, /Tables from a query are switched off/],
     [429, 'RATE_LIMITED', { retryAfterSeconds: 12 }, /Too many query runs\. Try again in 12 seconds\./],
     [503, 'CATALOG_UNAVAILABLE', { reason: 'query_column_missing' }, /could not be read\. The query names a column that no longer exists\./],
   ])('says a refusal in words: %i %s', async (status, code, details, words) => {
@@ -163,7 +163,7 @@ describe('RemapFieldDialog on a dataset from a query', () => {
     expect(columnReads).toEqual(['d-1']);
     expect(catalogReads).toBe(0);
     expect(screen.getByText('The query no longer returns this column.')).toBeInTheDocument();
-    expect(screen.getByText('This dataset reads a query: the columns to choose from are those the query returns.')).toBeInTheDocument();
+    expect(screen.getByText('This table reads a query: the columns to choose from are those the query returns.')).toBeInTheDocument();
   });
 
   it('says why the columns could not be read, with a way to try again', async () => {

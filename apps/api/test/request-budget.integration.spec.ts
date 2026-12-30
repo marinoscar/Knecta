@@ -147,6 +147,8 @@ describe('Request budget over HTTP (#828)', () => {
     RequestBudgetInterceptor.limitMs = limit;
     resetPrismaMock();
     setupBaseMocks();
+    // The import reads the ontologies on the model (OSL.9); these models have none
+    context.prismaMock.ontology.findMany.mockResolvedValue([]);
     jest.restoreAllMocks();
     invoke.mockClear();
     hung = [];

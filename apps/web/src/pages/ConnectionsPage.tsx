@@ -50,6 +50,7 @@ import {
   type Column,
   RelativeTime,
 } from '../ui';
+import { FLOW, flowSubtitle } from '../components/shell/flowText';
 
 const DB_TYPE_CONFIG: Record<
   DatabaseType,
@@ -354,7 +355,7 @@ export default function ConnectionsPage() {
     <PageContainer width="wide">
       <PageHeader
         title="Database Connections"
-        subtitle="Manage your database connection configurations"
+        subtitle={flowSubtitle(FLOW.connection)}
         primary={{ key: 'new', label: 'New connection', Icon: AddIcon, to: '/connections/new', hidden: !mayCreate }}
       />
 
@@ -401,7 +402,7 @@ export default function ConnectionsPage() {
         <EmptyState
           Icon={StorageIcon}
           title="No connections found"
-          body={mayCreate ? 'Connect a database or storage account to build semantic models and import data.' : 'An administrator can add one or share one with you.'}
+          body={`${flowSubtitle(FLOW.connection)} ${mayCreate ? FLOW.connection.next : 'An administrator can add one or share one with you.'}`}
           action={{ key: 'new', label: 'New connection', Icon: AddIcon, to: '/connections/new', hidden: !mayCreate }}
         />
       )}

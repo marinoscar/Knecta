@@ -35,9 +35,9 @@ const stepOf = (event: DataAgentStreamEvent) => {
 
 describe('the steps in the activity log', () => {
   it.each<[string, DataAgentActivityKind, Record<string, unknown> | undefined, [string, string | undefined]]>([
-    ['datasets added', 'retrieve_done', { datasetsAdded: 2 }, ['Looked for more data', '2 datasets added']],
-    ['one dataset', 'retrieve_done', { datasetsAdded: 1 }, ['Looked for more data', '1 dataset added']],
-    ['nothing new', 'retrieve_done', { datasetsAdded: 0 }, ['Looked for more data', 'no new datasets']],
+    ['tables added', 'retrieve_done', { datasetsAdded: 2 }, ['Looked for more data', '2 tables added']],
+    ['one table', 'retrieve_done', { datasetsAdded: 1 }, ['Looked for more data', '1 table added']],
+    ['nothing new', 'retrieve_done', { datasetsAdded: 0 }, ['Looked for more data', 'no new tables']],
     ['a probe', 'probe_done', { rowCount: 37 }, ['Checked a sample', '37 rows']],
     ['a probe with no result', 'probe_done', { rowCount: null }, ['Checked a sample', 'no result']],
     ['accepted', 'submit_checked', { accepted: true }, ['Statement accepted', undefined]],

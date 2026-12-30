@@ -1302,7 +1302,7 @@ POST /api/semantic-models/:id/validate    (semantic_models:write)
 GET  /api/semantic-models/:id/export      (semantic_models:read; audited semantic_model.exported)
 ```
 
-**Code.** `apps/api/src/semantic-models/interchange/`: `import-document.ts` is pure (parse, locate problems, map sources, merge, diff) and `semantic-model-interchange.service.ts` reads and writes. Export stays in `SemanticModelsService.exportDocument`; `GET /:id/yaml` delegates to it.
+**Code.** `apps/api/src/semantic-models/interchange/`: `import-document.ts` is pure (parse, locate problems, map sources, merge, diff), `import-impact.ts` reads what the file takes from ontologies, and `semantic-model-interchange.service.ts` reads and writes. Export stays in `SemanticModelsService.exportDocument`; `GET /:id/yaml` delegates to it.
 
 **Import pipeline.**
 1. **Parse.** Text is read as YAML with the core schema (a date-like value stays a string) or, with `format: json`, as strict JSON; an object is taken as is. A parse error gives a line and column, never a snippet. A document that expands past 200,000 values (YAML aliases) is refused. A root `version` other than `0.1.1` or `0.3.0.dev0` is refused with `OSSIE_VERSION_UNSUPPORTED`; a 0.3 document is first [read as 0.1.1](#ossie-03-import).
@@ -1312,6 +1312,18 @@ GET  /api/semantic-models/:id/export      (semantic_models:read; audited semanti
 4. **Diff.** Per kind (`dataset`, `field`, `relationship`, `metric`) the added, changed and removed element keys, with the same keys and content comparison as the element rows (SMQ.5; Knecta values compared in one shape, key order ignored), plus `modelChanged` (model-level properties) and `documentChanged`.
 5. **Source check.** Each dataset `source` is looked up on the connection of its own source through the discovery service (catalog listing, read-only, one call per database and schema, at most 20 for each source, sources in parallel). The result is `sources`, in a dry run too. Missing: warning `SOURCE_NOT_FOUND`. A lookup that cannot run: `inconclusive`, never passed.
 6. **Apply** (not on a dry run; `If-Match` required). In one transaction the version is compared and set (409 when another write came first), the document, stats and Ossie columns are stored, and `syncElements` reconciles the rows (origin `imported` for new rows; renames keep their row). Rows of added and changed elements are then reset to `origin: imported`, `needs_review`, `not_checked`, with evidence and decision cleared. A no-op import writes nothing and keeps the version.
+
+#### Impact on the ontologies (OSL.9)
+
+Issue [#1512](https://github.com/marinoscar/knecta/issues/1512). Every import answer, dry run or applied, has `impact`: what the file takes from the ontologies on the model ([shape](../API.md#post-semantic-modelsidimport)). It is read in code (`interchange/import-impact.ts`) before anything is written, so a dry run and the apply of the same file say the same. A workbook's report has the [same field](EXCEL-WORKBOOKS.md#the-report-of-a-check).
+
+- **Concepts** are those whose mapping names a dataset or field that the model has now and would not have after the import, by the rules a restore uses (`readUsersOfChange`, `ontologies/field-dependents.ts`; names compared without case; a removed query dataset counts like a table). Each is listed once, with the first of `table_removed`, `table_renamed`, `field_removed`, `field_renamed` that holds for it, sorted by ontology and display name, at most 200. `table` is the dataset's name now.
+- **A rename is known only from a workbook**, by the hidden ID of its row: then `renamedTo` is the new name of the dataset or field. In YAML and JSON a new name is a removal; nothing is guessed from similar names.
+- **`verifiedQueries`** counts the active verified queries that use a dataset or field that goes (changed types or expressions are not counted). **`ontologiesToRebuild`** are the ontologies whose graph would no longer match the model (`ontologiesOutOfDate`), also one that was out of date already.
+- **Access:** names are of ontologies the person reaches (`visibleUsers`); the rest is counted in `hidden`.
+- **Empty** (no concepts, zeros) when the import changes nothing or cannot be applied. `merge` removes nothing, so it takes no data from a concept.
+- **Nothing is changed in an ontology**: no mapping is rewritten. After a rebuild a person links the concept to its data again.
+- Names are in the answer only, never in a log line or the audit.
 
 **Validate.** Without a body the stored model is checked and its Ossie columns (`spec_*`) are updated; with a document, that document is checked and nothing is stored. The answer separates `ossie` (the schema of the document's version) and `knecta` (structural and reference checks and the sources), and lists in `lossy` what an import of a 0.3 document would leave out.
 

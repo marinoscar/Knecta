@@ -230,7 +230,7 @@ function sharedMessage(err: ApiError, chosen: boolean): string | null {
   if (own) return own;
   switch (err.code) {
     case 'QUERY_DATASETS_DISABLED':
-      return 'Datasets from a query are switched off. An administrator can switch them on under Administration, Semantic models.';
+      return 'Tables from a query are switched off. An administrator can switch them on under Administration, Semantic models.';
     case 'QUERY_TOO_LONG':
       return 'The query is too long. An administrator sets the longest query under Administration, Semantic models.';
     case 'MULTI_SOURCE_NOT_SUPPORTED':
@@ -294,7 +294,7 @@ export function queryReasonSentence(code: string | null | undefined): string | n
     case 'QUERY_TYPE_MISMATCH':
       return 'The data type of a field does not fit its column in the result of the query.';
     case 'PRIMARY_KEY_REQUIRED':
-      return 'A dataset from a query needs a primary key.';
+      return 'A table from a query needs a primary key.';
     default:
       return null;
   }
@@ -309,13 +309,13 @@ export function queryCreateErrorMessage(err: unknown, chosen = false): string | 
   if (err.status === 429) return `${tooMany(err, 'query tests')} Nothing was saved.`;
   switch (err.code) {
     case 'ELEMENT_EXISTS':
-      return 'The model already has an element with this name, or a dataset with the same query. Nothing was saved. Choose another name, or open that dataset.';
+      return 'The model already has an element with this name, or a table with the same query. Nothing was saved. Choose another name, or open that table.';
     case 'PRIMARY_KEY_REQUIRED': {
       const unknown = (err.details as { unknownColumns?: unknown } | undefined)?.unknownColumns;
       const names = Array.isArray(unknown) ? unknown.filter((n): n is string => typeof n === 'string') : [];
       return names.length > 0
         ? `The primary key names ${names.join(', ')}, which the result of the query does not have. Nothing was saved. Choose fields that are columns of the query.`
-        : 'A dataset from a query needs a primary key. Nothing was saved.';
+        : 'A table from a query needs a primary key. Nothing was saved.';
     }
     case 'QUERY_NOT_READ_ONLY':
     case 'QUERY_TABLE_NOT_FOUND':
@@ -326,7 +326,7 @@ export function queryCreateErrorMessage(err: unknown, chosen = false): string | 
     case 'QUERY_DROPS_FIELDS': {
       const fields = (err.details as { fields?: unknown } | undefined)?.fields;
       const names = Array.isArray(fields) ? fields.filter((n): n is string => typeof n === 'string') : [];
-      return `The new query no longer returns the ${names.length === 1 ? 'column' : 'columns'} of ${names.length > 0 ? names.join(', ') : 'some stored fields'}. Nothing was saved. Remove ${names.length === 1 ? 'that field' : 'those fields'} from the dataset, or keep the columns in the query.`;
+      return `The new query no longer returns the ${names.length === 1 ? 'column' : 'columns'} of ${names.length > 0 ? names.join(', ') : 'some stored fields'}. Nothing was saved. Remove ${names.length === 1 ? 'that field' : 'those fields'} from the table, or keep the columns in the query.`;
     }
     default:
       return sharedMessage(err, chosen);

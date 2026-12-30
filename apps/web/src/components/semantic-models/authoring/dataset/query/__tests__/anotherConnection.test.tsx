@@ -68,8 +68,8 @@ function open(props: Partial<AddDatasetFlowProps> = {}) {
 
 const editor = () => top().getAllByTestId('code')[0] as HTMLTextAreaElement;
 const write = (sql: string) => fireEvent.change(editor(), { target: { value: sql } });
-const next = () => button('Continue to the dataset');
-const queryStep = () => screen.findByRole('heading', { name: 'New dataset from a query' });
+const next = () => button('Continue to the table');
+const queryStep = () => screen.findByRole('heading', { name: 'New table from a query' });
 const sourceStep = () => screen.findByRole('dialog', { name: 'Which connection does the query read?' });
 
 async function toSourceStep(user: User) {
@@ -103,7 +103,7 @@ async function ask(user: User, text: string) {
 
 async function toDataset(user: User, name = 'shipments_360') {
   await user.click(next());
-  await screen.findByRole('heading', { name: 'New dataset' });
+  await screen.findByRole('heading', { name: 'New table' });
   fireEvent.change(top().getByLabelText(/^Name/), { target: { value: name } });
   await pick(user, /Primary key/, 'id');
 }
@@ -393,7 +393,7 @@ describe('back, and another connection', () => {
     expect(next()).toBeDisabled();
     await test(user);
     await user.click(next());
-    await screen.findByRole('heading', { name: 'New dataset' });
+    await screen.findByRole('heading', { name: 'New table' });
     expect(top().getByLabelText(/^Name/)).toHaveValue('typed_name');
     await user.click(button('Check'));
     await waitFor(() => expect(api.to('POST elements/check')).toHaveLength(1));
@@ -505,7 +505,7 @@ describe('on a phone (390 px)', () => {
     await toSourceStep(user);
     expect((await sourceStep()).className).toContain('MuiDialog-paperFullScreen');
     await chooseOther(user);
-    const dialog = screen.getByRole('dialog', { name: 'New dataset from a query' });
+    const dialog = screen.getByRole('dialog', { name: 'New table from a query' });
     expect(dialog.className).toContain('MuiDialog-paperFullScreen');
     expect(within(dialog).getByRole('button', { name: 'Back' })).toHaveStyle({ minHeight: '44px' });
   }, 20000);

@@ -85,7 +85,7 @@ describe('inside the dataset dialog', () => {
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'orders' })).not.toBeInTheDocument());
     expect(onClose).not.toHaveBeenCalled();
-    expect(screen.getByRole('dialog', { name: 'Add dataset from a table' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Add a table from the database' })).toBeInTheDocument();
 
     await user.keyboard('{Escape}');
     expect(onClose).toHaveBeenCalledTimes(1);

@@ -47,6 +47,7 @@ import {
   stepOf,
   totals,
 } from './excelText';
+import { affectLabel, ImportImpactNotice } from '../semantic-models/interchange/ImportImpact';
 import { AddedByDomain, ConceptReport, ConnectedWarnings, isAllNew, splitConnected } from './ConceptReport';
 import { OutdatedNotice, ProblemList, ReportChanges, ReportFile, ReportTotals, problemsTitle } from './ExcelReport';
 import type { ExcelSubject } from './excelSubject';
@@ -184,6 +185,7 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
   const version = outdated?.currentVersion ?? currentVersion;
   const rowErrors = report ? errorsOf(job!).filter((p) => !(asks && isSeveral(p))) : [];
   const rowErrorsTotal = (report?.problemsTotal ?? problems.length) - warnings.length - (report ? errorsOf(job!).length - rowErrors.length : 0);
+  const impact = invalid || nothing ? undefined : report?.impact;
   const sourceNote = report?.sources ? sourceCheckSentence(report.sources) : null;
 
   const runImport = async () => {
@@ -354,7 +356,7 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
             {asks && report.severalDatabases?.length ? <ProblemList problems={errorsOf(job!).filter(isSeveral)} total={errorsOf(job!).filter(isSeveral).length} label="Sources over several databases" /> : null}
             {asks && newSubject?.sources}
             {(report.databasesChanged ?? []).map(({ from, to, datasets }) => (
-              <Alert key={`${from}>${to}`} severity="info">{`${plural(datasets, 'dataset')} will read the database ${to} in place of ${from}.`}</Alert>
+              <Alert key={`${from}>${to}`} severity="info">{`${plural(datasets, 'table')} will read the database ${to} in place of ${from}.`}</Alert>
             ))}
             {invalid ? (
               rowErrors.length > 0 || !asks ? (
@@ -379,6 +381,7 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
                   <>
                     <ReportTotals totals={sum} />
                     <ReportChanges changes={report.changes ?? []} total={report.changesTotal ?? report.changes?.length ?? 0} />
+                    <ImportImpactNotice key={job!.jobId} impact={impact} onNavigate={onClose} />
                   </>
                 )}
               </>
@@ -458,7 +461,7 @@ export function ExcelImportDialog({ open, subject, check, importJob, fresh, curr
               </Button>
             )}
             <Button variant="contained" disabled={invalid || busy || (!!outdated && !accepted)} onClick={() => void runImport()}>
-              {invalid ? 'Import' : allNew ? 'Import everything' : `Import ${plural(sum.total, 'change')}`}
+              {invalid ? 'Import' : allNew ? 'Import everything' : affectLabel(impact) ?? `Import ${plural(sum.total, 'change')}`}
             </Button>
           </>
         )}

@@ -55,8 +55,8 @@ export function fillSentence(result: Pick<DomainFillResult, 'filled' | 'alreadyA
   const filled =
     result.filled === 0
       ? 'No concept took a domain from the semantic model.'
-      : `${plural(result.filled, 'concept', 'concepts')} took the domain of ${result.filled === 1 ? 'its' : 'their'} dataset.`;
-  return `${filled} ${plural(result.alreadyAssigned, 'concept', 'concepts')} already had a domain. ${plural(result.noDatasetDomain, 'concept has', 'concepts have')} no dataset domain.`;
+      : `${plural(result.filled, 'concept', 'concepts')} took the domain of ${result.filled === 1 ? 'its' : 'their'} table.`;
+  return `${filled} ${plural(result.alreadyAssigned, 'concept', 'concepts')} already had a domain. ${plural(result.noDatasetDomain, 'concept has', 'concepts have')} no table domain.`;
 }
 
 export interface DomainEditingOptions {
@@ -232,7 +232,7 @@ export function useDomainEditing({ ontologyId, canWrite = false, semanticModelId
   const fillFromModel = async () => {
     const ok = await confirm({
       title: "Use the semantic model's domains?",
-      body: 'Each concept without a domain takes the domain of its dataset in the semantic model. A concept that has a domain does not change. No AI is used.',
+      body: 'Each concept without a domain takes the domain of its table in the semantic model. A concept that has a domain does not change. No AI is used.',
       confirmLabel: 'Use these domains',
     });
     if (!ok) return;

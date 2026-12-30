@@ -69,7 +69,7 @@ export function AskAiPanel({ turns, loading, error, hasQuery, onAsk, onUndo, onC
       <Box role="log" aria-label="Conversation with the AI" sx={{ flex: '1 1 0', minHeight: 120, overflowY: 'auto', p: 2, display: 'flex', flexDirection: 'column', gap: 1.5 }}>
         {turns.length === 0 && !loading && (
           <Typography variant="body2" color="text.secondary">
-            {hasQuery ? 'Say what to change in the query, in your own words.' : 'Say what the dataset should hold, in your own words. For example: customers with their details in one dataset.'}
+            {hasQuery ? 'Say what to change in the query, in your own words.' : 'Say what the table should hold, in your own words. For example: customers with their details in one table.'}
           </Typography>
         )}
         {turns.map((t) => (

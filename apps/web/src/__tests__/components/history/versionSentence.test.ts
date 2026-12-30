@@ -16,7 +16,7 @@ const nothing = { labels: [], counts: {}, elementCount: 0 };
 /** One usual version of every action, with its sentence. A new code does not compile until it is here. */
 const EVERY_ACTION: Record<ChangeAction, [Partial<HistoryVersion>, string, HistoryLayer?]> = {
   baseline: [nothing, 'History starts here'],
-  created: [{ labels: [label('dataset', 'orders')], counts: { dataset: counts({ added: 18 }), field: counts({ added: 214 }), relationship: counts({ added: 22 }) }, elementCount: 254 }, 'Created the model with 18 datasets and 22 relationships'],
+  created: [{ labels: [label('dataset', 'orders')], counts: { dataset: counts({ added: 18 }), field: counts({ added: 214 }), relationship: counts({ added: 22 }) }, elementCount: 254 }, 'Created the model with 18 tables and 22 relationships'],
   element_added: [one('relationship', 'orders_to_stores', 'added'), 'Added the relationship orders_to_stores'],
   element_edited: [one('metric', 'net_revenue', 'changed', ['expression', 'description']), 'Edited the formula and description of the metric net_revenue'],
   element_reviewed: [one('field', 'orders.status', 'changed', ['review_status']), 'Reviewed the field orders.status'],
@@ -118,13 +118,13 @@ describe('versionSentence', () => {
   it('leaves out a review or check status that only follows from the edit', () => {
     expect(say(one('metric', 'net_revenue', 'changed', ['expression', 'check_status']))).toBe('Edited the formula of the metric net_revenue');
     expect(say(one('relationship', 'orders_to_customers', 'changed', ['from_columns', 'to_columns']))).toBe('Edited the join columns of the relationship orders_to_customers');
-    expect(say(one('dataset', 'orders', 'changed', ['source', 'description', 'synonyms', 'primary_key']))).toBe('Edited several properties of the dataset orders');
+    expect(say(one('dataset', 'orders', 'changed', ['source', 'description', 'synonyms', 'primary_key']))).toBe('Edited several properties of the table orders');
   });
 
   it('counts the fields and joins of an added dataset', () => {
     expect(
       say({ action: 'element_added', labels: [label('dataset', 'stores')], counts: { dataset: counts({ added: 1 }), field: counts({ added: 9 }), relationship: counts({ added: 1 }) }, elementCount: 11 }),
-    ).toBe('Added the dataset stores with 9 fields and 1 relationship');
+    ).toBe('Added the table stores with 9 fields and 1 relationship');
   });
 
   it('names the file of a new model, and the version of a whole restore', () => {

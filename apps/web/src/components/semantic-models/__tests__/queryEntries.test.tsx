@@ -59,8 +59,8 @@ describe('the name of a query dataset', () => {
 describe('failures that are not all tables', () => {
   it('counts tables and datasets from a query apart, and names what a retry is about', () => {
     expect(failedCountWords([TABLE])).toBe('1 table');
-    expect(failedCountWords([QUERY])).toBe('1 dataset from a query');
-    expect(failedCountWords(['public.a', 'public.b', '(query).order_names'])).toBe('2 tables and 1 dataset from a query');
+    expect(failedCountWords([QUERY])).toBe('1 table from a query');
+    expect(failedCountWords(['public.a', 'public.b', '(query).order_names'])).toBe('2 tables and 1 table from a query');
     expect(failedCountWords([])).toBe('0 tables');
     expect(failedNoun([TABLE, TABLE])).toBe('tables');
     expect(failedNoun([QUERY])).toBe('queries');
@@ -107,7 +107,7 @@ describe('the reasons of a query dataset', () => {
 
 describe('the regeneration screens', () => {
   it('lists a failed query dataset by its name on the Overview card', () => {
-    expect(failedHeading([TABLE, QUERY])).toBe('1 table and 1 dataset from a query could not be generated');
+    expect(failedHeading([TABLE, QUERY])).toBe('1 table and 1 table from a query could not be generated');
     expect(failedHeading([TABLE, TABLE])).toBe('2 tables could not be generated');
     render(<KeepUpToDateCard failedTables={[TABLE, QUERY]} canGenerate onRegenerate={vi.fn()} onCheckDrift={vi.fn()} />);
     const card = screen.getByRole('region', { name: 'Keep the model up to date' });

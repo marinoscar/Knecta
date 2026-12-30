@@ -161,7 +161,7 @@ function tiles(report: SemanticModelRunReport, spec: RunReportViewProps['spec'])
     : [specVersion ? `Version ${specVersion}` : null, plural(fatal, 'error', 'errors'), plural(warnings, 'warning', 'warnings')].filter(Boolean).join(', ');
   return [
     {
-      label: 'Datasets',
+      label: 'Tables',
       value: `${n(report.datasets.generated)} of ${n(report.datasets.selected)}`,
       sub: failed > 0 ? `${failedCountWords(report.datasets.failed)} failed` : 'Every selected table was generated',
       subTone: (failed > 0 ? 'warning' : 'secondary') as Tone,
@@ -292,14 +292,14 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
             text={
               queryDatasetOf(t) === null
                 ? `${reasonSentence(t.reasonCode, { canOpenProviders }) ?? ''}${report.outcome === 'failed' ? '' : ' The model is saved without this table.'}`.trim()
-                : `${queryReasonSentence(t.reasonCode, { canOpenProviders }) ?? ''} The dataset stays in the model as it was.`.trim()
+                : `${queryReasonSentence(t.reasonCode, { canOpenProviders }) ?? ''} The table stays in the model as it was.`.trim()
             }
           />
         }
         action={
           retryable(t) ? (
             <Button variant="outlined" startIcon={<RetryIcon aria-hidden />} onClick={() => (t.sourceKey || t.database ? onRetryTable?.(t.table, { sourceKey: t.sourceKey, database: t.database }) : onRetryTable?.(t.table))}>
-              {queryDatasetOf(t) === null ? 'Retry this table' : 'Retry this dataset'}
+              Retry this table
             </Button>
           ) : undefined
         }
@@ -525,7 +525,7 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
                         ['Suggested', n(domains.suggested)],
                         ['From the database schema', n(domains.fromSchema)],
                         ['Suggested by AI', n(domains.fromAi)],
-                        ['Datasets left unassigned', n(domains.unassignedDatasets)],
+                        ['Tables left unassigned', n(domains.unassignedDatasets)],
                       ] as const
                     ).map(([k, v]) => (
                       <Box key={k} sx={{ display: 'contents' }}>

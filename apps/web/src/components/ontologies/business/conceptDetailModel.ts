@@ -124,9 +124,9 @@ export const REASON_TEXT: Record<MappingStatusReason, string> = {
   no_object_mapping: 'No mapping says which records of the data are this concept.',
   no_link_mapping: 'No mapping fills this in from the data.',
   unmapped_members: 'Some of its attributes or relationships have no data.',
-  unknown_dataset: 'The mapping names a dataset the semantic model does not have.',
-  unknown_field: 'The mapping names a field its dataset does not have.',
-  several_sources: 'Several datasets hold these records and none is marked as the preferred source.',
+  unknown_dataset: 'The mapping names a table the semantic model does not have.',
+  unknown_field: 'The mapping names a field its table does not have.',
+  several_sources: 'Several tables hold these records and none is marked as the preferred source.',
 };
 
 export function reasonText(status: MappingStatus | null | undefined, reason: MappingStatusReason | null | undefined): string | null {

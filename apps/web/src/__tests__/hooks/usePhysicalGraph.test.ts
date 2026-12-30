@@ -68,7 +68,7 @@ describe('usePhysicalGraph', () => {
   it('retries the whole graph without asking for the overview again', async () => {
     api.getOntologyGraph.mockRejectedValueOnce(new Error(''));
     const { result } = render(options({ physical: true }));
-    await waitFor(() => expect(result.current.error).toBe('Failed to load the dataset graph'));
+    await waitFor(() => expect(result.current.error).toBe('Failed to load the table graph'));
     act(() => result.current.retry());
     await waitFor(() => expect(result.current.graph).not.toBeNull());
     expect(api.getOntologyGraphOverview).toHaveBeenCalledTimes(1);

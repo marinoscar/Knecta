@@ -411,7 +411,7 @@ describe('SemanticModelSettingsForm: datasets from a query (#672)', () => {
 
   it('shows the defaults when the API returns none', () => {
     renderForm(undefined);
-    expect(screen.getByLabelText('Allow datasets from a query')).toBeChecked();
+    expect(screen.getByLabelText('Allow tables from a query')).toBeChecked();
     expect(screen.getByLabelText('Ask AI to draft the query')).toBeChecked();
     expect(screen.getByLabelText('Longest query, in characters')).toHaveValue(20000);
     expect(screen.getByLabelText('Rows a test shows')).toHaveValue(50);
@@ -443,7 +443,7 @@ describe('SemanticModelSettingsForm: datasets from a query (#672)', () => {
 
   it('has no query card where the page gives no way to save it', () => {
     render(<SemanticModelSettingsForm domains={undefined} onSave={onSave} />, { wrapperOptions: { user: mockAdminUser } });
-    expect(screen.queryByText('Datasets from a query')).not.toBeInTheDocument();
+    expect(screen.queryByText('Tables from a query')).not.toBeInTheDocument();
   });
 });
 

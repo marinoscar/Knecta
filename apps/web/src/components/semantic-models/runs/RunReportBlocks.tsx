@@ -40,7 +40,7 @@ export function builtRows(report: SemanticModelRunReport): [string, string][] {
       ? [`${n(metrics.kept)} kept`, ...some(metrics.rejected, 'rejected')]
       : [`${n(metrics.ran)} run on the warehouse`, ...some(metrics.checks.failed, 'failed'), ...some(metrics.checks.inconclusive, 'not certain'), ...some(metrics.checks.notChecked, 'not checked')];
   return [
-    ['Datasets', [`${n(datasets.generated)} described`, ...some(datasets.failed.length, 'failed')].join(' · ')],
+    ['Tables', [`${n(datasets.generated)} described`, ...some(datasets.failed.length, 'failed')].join(' · ')],
     ['Relationships', [...relationshipParts, ...some(relationships.rejected, 'rejected')].join(' · ')],
     ['Metrics', metrics.answer === 'failed' ? 'No usable answer from the model' : metricParts.join(' · ')],
   ];

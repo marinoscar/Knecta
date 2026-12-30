@@ -13,7 +13,7 @@ export type SentencePart = string | { name: string };
 export const SUBJECT_NOUN: Record<HistoryLayer, string> = { model: 'model', business: 'business ontology' };
 
 const KIND_NOUN: Record<HistoryKind, readonly [one: string, many: string]> = {
-  dataset: ['dataset', 'datasets'],
+  dataset: ['table', 'tables'],
   field: ['field', 'fields'],
   relationship: ['relationship', 'relationships'],
   metric: ['metric', 'metrics'],
@@ -146,7 +146,7 @@ function added(v: HistoryVersion): SentencePart[] {
   const dataset = v.counts.dataset?.added === 1 ? leading(v, 'dataset') : undefined;
   if (!dataset || touched(v) === 1) return about(v, 'Added', 'Added an element');
   const rest = (['field', 'relationship'] as const).map((kind) => [v.counts[kind]?.added ?? 0, kind] as const).filter(([n]) => n > 0);
-  return ['Added the dataset ', { name: dataset.key }, ...(rest.length > 0 ? [` with ${joined(rest.map(([n, kind]) => `${num(n)} ${kindNoun(kind, n)}`)).join('')}`] : [])];
+  return ['Added the table ', { name: dataset.key }, ...(rest.length > 0 ? [` with ${joined(rest.map(([n, kind]) => `${num(n)} ${kindNoun(kind, n)}`)).join('')}`] : [])];
 }
 
 function mapped(v: HistoryVersion): SentencePart[] {

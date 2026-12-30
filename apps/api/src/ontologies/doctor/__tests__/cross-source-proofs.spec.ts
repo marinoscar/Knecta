@@ -178,7 +178,7 @@ describe('Ontology Doctor: relationships between two sources', () => {
     expect(result.findings).toHaveLength(1);
     expect(result.findings[0]).toMatchObject({ code: 'relationship_orphan_rows', severity: 'degraded', evidence: { sampledKeys: 100, matchedKeys: 96, matchRate: 0.96 } });
     expect(textOf(result.findings[0])).toBe(
-      '4% of the sampled keys (4 of 100) have no match on the other side, so answers that join these datasets may miss what belongs to them.',
+      '4% of the sampled keys (4 of 100) have no match on the other side, so answers that join these tables may miss what belongs to them.',
     );
   });
 

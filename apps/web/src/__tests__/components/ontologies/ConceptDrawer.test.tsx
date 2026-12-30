@@ -297,8 +297,8 @@ describe('ConceptDrawer Data', () => {
     expect(self).toHaveTextContent('Some of its attributes or relationships have no data.');
 
     expect(row('Unique well identifier')).toHaveTextContent('Mapped');
-    expect(row('Spud date')).toHaveTextContent('The mapping names a field its dataset does not have.');
-    expect(row('Depth')).toHaveTextContent('The mapping names a dataset the semantic model does not have.');
+    expect(row('Spud date')).toHaveTextContent('The mapping names a field its table does not have.');
+    expect(row('Depth')).toHaveTextContent('The mapping names a table the semantic model does not have.');
     expect(row('Is offshore')).toHaveTextContent('No data yet');
     expect(row('Is offshore')).toHaveTextContent('No mapping fills this in from the data.');
     expect(row('belongs to Field')).toHaveTextContent('well_master.field_id');

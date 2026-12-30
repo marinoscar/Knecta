@@ -20,7 +20,7 @@ const SENTENCES: Record<string, string | ((detail: string | undefined) => string
   datatype_opaque: 'The type "Opaque", which names no type. The field is stored without one.',
   metric_datatype_dropped: 'The type of a metric.',
   extension_value_kept: (d) => `A ${PROPERTY[d ?? ''] ?? 'value'} that differs from the one in the document's Knecta extension. The one in the extension is kept.`,
-  dataset_metric_dropped: 'Metrics of a dataset. Only metrics of the whole model are stored.',
+  dataset_metric_dropped: 'Metrics of a table. Only metrics of the whole model are stored.',
   metric_agg_dropped: 'Metrics that use another metric with AGG(...). The whole metric is left out.',
   hidden_dropped: 'The "hidden" mark. The element is stored and shown.',
   group_labels_dropped: 'Group labels.',

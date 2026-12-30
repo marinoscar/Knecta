@@ -46,7 +46,7 @@ export function RelationshipCandidates({ scope, loading, error, result, current,
       <Box aria-live="polite" sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
         {scope.length === 0 ? (
           <Typography variant="body2" color="text.secondary">
-            Choose at least one dataset first. With one, the AI proposes up to 5 relationships that touch it; with two, one between them.
+            Choose at least one table first. With one, the AI proposes up to 5 relationships that touch it; with two, one between them.
           </Typography>
         ) : loading ? (
           <Typography variant="body2" color="text.secondary" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>

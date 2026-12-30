@@ -74,7 +74,7 @@ describe('SchemaDriftDialog', () => {
     const user = userEvent.setup();
     const { onRegenerate } = open();
     const cols = await screen.findByRole('region', { name: 'Column changes' });
-    await user.click(within(cols).getByRole('button', { name: 'Regenerate 2 datasets' }));
+    await user.click(within(cols).getByRole('button', { name: 'Regenerate 2 tables' }));
     expect(onRegenerate).toHaveBeenCalledWith({ scope: 'datasets', datasets: ['customers', 'orders'] });
   });
 

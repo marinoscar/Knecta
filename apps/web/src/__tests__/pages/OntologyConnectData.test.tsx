@@ -174,7 +174,7 @@ describe('Connect data', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Use Procurement' }));
     await waitFor(() => expect(sent).toEqual(['m-1']));
     now = ready;
-    expect(await screen.findByText('Model: Procurement', undefined, { timeout: 8000 })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'Procurement' }, { timeout: 8000 })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('link', { name: 'Connect data' })).toHaveAttribute('href', '/ontologies/o-b/connect'), { timeout: 8000 });
     expect(screen.queryByText('The matches')).not.toBeInTheDocument();
   }, 20_000);
@@ -188,7 +188,7 @@ describe('Connect data', () => {
     now = ready;
     await user.click(within(dialog).getByRole('button', { name: 'Use Finance' }));
     expect(await screen.findByText('Someone else already connected a semantic model to this ontology.')).toBeInTheDocument();
-    expect(await screen.findByText('Model: Procurement')).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'Procurement' })).toBeInTheDocument();
   });
 
   it('keeps the dialog open for another error', async () => {

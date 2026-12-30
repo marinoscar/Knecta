@@ -70,7 +70,7 @@ export function SourceRefusalNote({ metadata, checkModelId }: SourceRefusalNoteP
           startIcon={<EditIcon />}
           sx={{ mt: 1, minHeight: 44 }}
         >
-          Open the dataset
+          Open the table
         </Button>
       )}
     </Alert>

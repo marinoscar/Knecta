@@ -53,6 +53,7 @@ const DRY: ImportResult = {
   documentChanged: true,
   sources: { status: 'checked', checked: 2, missing: [{ dataset: 'products', source: 'public.products', pointer: '/semantic_model/0/datasets/1/source' }], unchecked: [] },
   specVersion: '0.1.1',
+  impact: { concepts: [], verifiedQueries: 0, ontologiesToRebuild: [], hidden: { concepts: 0, verifiedQueries: 0, ontologies: 0 } },
   modelVersion: 4,
 };
 
@@ -85,6 +86,24 @@ describe('ImportModelDialog (SMQ.15)', () => {
     );
   }
 
+  it('says which concepts lose their data before the import, and on the button (#1512)', async () => {
+    serve({
+      ...DRY,
+      impact: {
+        ...DRY.impact,
+        concepts: [{ ontologyId: 'o-1', ontologyName: 'Retail', name: 'note', displayName: 'Note', reason: 'table_removed', table: 'notes' }],
+      },
+    });
+    setup();
+    const user = userEvent.setup();
+    await paste(user);
+    await user.click(screen.getByRole('button', { name: 'Dry run' }));
+    expect(await screen.findByRole('region', { name: 'Concepts that lose their data' })).toHaveTextContent('1 concept loses its data in the ontology Retail.');
+    expect(screen.queryByRole('button', { name: 'Apply import' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Import and affect 1 concept' }));
+    await waitFor(() => expect(requests.map((r) => r.body.dryRun)).toEqual([true, false]));
+  });
+
   it('explains that merge never removes, and applies only after a dry run', async () => {
     setup();
     expect(screen.getByRole('radio', { name: /Merge never removes an element/ })).toBeChecked();
@@ -108,18 +127,18 @@ describe('ImportModelDialog (SMQ.15)', () => {
     expect(preview).toHaveTextContent('1 element added, 2 changed, 1 removed');
 
     const table = within(preview).getByRole('table', { name: 'Changes per kind' });
-    const datasets = within(table).getByRole('row', { name: /Datasets/ });
+    const datasets = within(table).getByRole('row', { name: /Tables/ });
     expect(within(datasets).getAllByRole('cell').map((c) => c.textContent)).toEqual(['1', '1', '1']);
     expect(within(preview).getByText('notes')).toBeInTheDocument();
     expect(within(preview).getByText('orders.amount')).toBeInTheDocument();
 
     // A missing source is a warning, located in the pasted text
-    expect(within(preview).getByTestId('import-source-check')).toHaveTextContent('1 dataset source not found on the connection.');
+    expect(within(preview).getByTestId('import-source-check')).toHaveTextContent('1 table source not found on the connection.');
     const warnings = within(preview).getByRole('list', { name: 'Import warnings' });
     expect(within(warnings).getByText('line 7')).toBeInTheDocument();
     // products would be added by the import: no jump to it
     expect(within(warnings).queryByRole('link')).not.toBeInTheDocument();
-    expect(within(warnings).getByText('(dataset products)')).toBeInTheDocument();
+    expect(within(warnings).getByText('(table products)')).toBeInTheDocument();
 
     expect(screen.getByRole('button', { name: 'Apply import' })).toBeEnabled();
   });
@@ -374,7 +393,7 @@ describe('ImportModelDialog, several connections', () => {
     await paste(user, OTHER_DOC);
     await user.click(screen.getByRole('button', { name: 'Dry run' }));
     const step = await screen.findByRole('region', { name: 'Which connection is each source?' });
-    expect(step).toHaveTextContent('2 datasets: orders, products');
+    expect(step).toHaveTextContent('2 tables: orders, products');
     expect(within(step).getAllByRole('combobox')).toHaveLength(2);
     expect(screen.getByRole('button', { name: 'Dry run' })).toBeDisabled();
 
@@ -388,9 +407,9 @@ describe('ImportModelDialog, several connections', () => {
     const preview = await screen.findByTestId('import-preview');
     const sourceMap = { old_retail: 'sales', finance: 'ops' };
     expect(bodies[1]).toMatchObject({ dryRun: true, sourceMap });
-    const counts = within(preview).getByRole('region', { name: 'Datasets per connection' });
-    expect(counts).toHaveTextContent('Sales Postgres: 2 datasets');
-    expect(counts).toHaveTextContent('Operations Snowflake: 1 dataset');
+    const counts = within(preview).getByRole('region', { name: 'Tables per connection' });
+    expect(counts).toHaveTextContent('Sales Postgres: 2 tables');
+    expect(counts).toHaveTextContent('Operations Snowflake: 1 table');
     const check = within(preview).getByTestId('import-source-check');
     expect(check).toHaveTextContent('Sales PostgresNot found: products');
     expect(check).toHaveTextContent('Operations SnowflakeNot looked up, the tables of the schema could not be listed: ledger');
@@ -422,7 +441,7 @@ describe('ImportModelDialog, several connections', () => {
     await paste(user, OTHER_DOC);
     await user.click(screen.getByRole('button', { name: 'Dry run' }));
     const step = await screen.findByRole('region', { name: 'Which connection is each source?' });
-    expect(step).toHaveTextContent('Dataset loose. Its source names no database');
+    expect(step).toHaveTextContent('Table loose. Its source names no database');
     expect(within(step).queryByRole('combobox')).not.toBeInTheDocument();
   });
 
@@ -433,7 +452,7 @@ describe('ImportModelDialog, several connections', () => {
     await paste(user);
     await user.click(screen.getByRole('button', { name: 'Dry run' }));
     const preview = await screen.findByTestId('import-preview');
-    expect(within(preview).queryByRole('region', { name: 'Datasets per connection' })).not.toBeInTheDocument();
-    expect(within(preview).getByTestId('import-source-check')).toHaveTextContent(/^1 dataset source not found on the connection\.$/);
+    expect(within(preview).queryByRole('region', { name: 'Tables per connection' })).not.toBeInTheDocument();
+    expect(within(preview).getByTestId('import-source-check')).toHaveTextContent(/^1 table source not found on the connection\.$/);
   });
 });

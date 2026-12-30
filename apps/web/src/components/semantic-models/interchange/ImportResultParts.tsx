@@ -19,14 +19,14 @@ export function lineInDocument(text: string, format: InterchangeFormat, p: Locat
 export function DatasetsPerConnection({ items }: { items: { key: string; label: string; count: number }[] }) {
   if (items.length === 0) return null;
   return (
-    <Box component="section" aria-label="Datasets per connection">
+    <Box component="section" aria-label="Tables per connection">
       <Typography variant="subtitle2" component="h4">
-        Datasets per connection
+        Tables per connection
       </Typography>
       <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
         {items.map((s) => (
           <Typography key={s.key} component="li" variant="body2" sx={{ overflowWrap: 'anywhere' }}>
-            {s.label}: {plural(s.count, 'dataset')}
+            {s.label}: {plural(s.count, 'table')}
           </Typography>
         ))}
       </Box>

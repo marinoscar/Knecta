@@ -281,7 +281,7 @@ export function tablesErrorMessage(err: unknown): string {
     if (err.code === 'CATALOG_UNAVAILABLE') return 'The tables could not be read from the data source. Check the connection, then try again.';
     if (err.code === 'SCHEMA_NOT_FOUND') return 'The data source has no such schema any more, or the connection may not read it. Choose another one.';
     if (err.code === 'TABLE_NOT_FOUND') return 'The data source has no such table any more, or the connection may not read it.';
-    if (err.code === 'TABLE_IN_MODEL') return 'This table is already a dataset of the model.';
+    if (err.code === 'TABLE_IN_MODEL') return 'This table of the database is already a table of the semantic model.';
   }
   return err instanceof Error && err.message ? err.message : 'The tables could not be read';
 }

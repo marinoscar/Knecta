@@ -77,8 +77,8 @@ export const REASON_SENTENCES: Record<string, Sentence> = {
       : 'A column it names does not exist.',
   no_join_path: (p) =>
     p.datasets && p.datasets.length > 0
-      ? `No relationship of the model joins ${list(p.datasets)} to the other datasets it uses.`
-      : 'The datasets it uses are not joined by relationships of the model.',
+      ? `No relationship of the model joins ${list(p.datasets)} to the other tables it uses.`
+      : 'The tables it uses are not joined by relationships of the model.',
   aggregates_key: (p) => {
     if (!p.field) return 'It sums a key. The total has no meaning.';
     const why = p.basis && KEY_BASIS[p.basis] ? ` (${KEY_BASIS[p.basis]})` : '';
@@ -130,10 +130,10 @@ export const REASON_SENTENCES: Record<string, Sentence> = {
   no_decoy_columns: 'The target has no other column of the same type to compare against, and neither a declared key nor the column names support the join.',
   unsupported_engine: 'The proof cannot run on this type of database.',
   // A relationship proof or a metric dry run that touches a dataset from a query (epic #666): not run, never a pass
-  [QUERY_DATASET_NOT_SUPPORTED_YET]: 'Not checked yet: one of its datasets comes from a query. Knecta cannot prove this yet.',
+  [QUERY_DATASET_NOT_SUPPORTED_YET]: 'Not checked yet: one of its tables comes from a query. Knecta cannot prove this yet.',
   // A draft relationship of a dataset that is not stored yet (#624)
-  no_table: 'The source of the new dataset does not name a table.',
-  SOURCE_NOT_FOUND: 'The table of the new dataset was not found on the data source.',
+  no_table: 'The source of the new table does not name a table of the database.',
+  SOURCE_NOT_FOUND: 'The table of the database behind the new table was not found on the data source.',
   // Profiling and failed tables (SMQ.2, SMQ.6)
   no_rows: 'The table has no rows, so nothing could be checked.',
   query_failed: 'A query on the warehouse failed, so the check could not run.',
@@ -154,12 +154,12 @@ export const REASON_SENTENCES: Record<string, Sentence> = {
   not_described: 'The model gave no description for this column.',
   // Domain suggestion (SMQ.19): why the step did not run; `llm_error` and `invalid_response` above are its fallback reasons
   domains_disabled: 'Domain suggestions are switched off in the settings.',
-  fewer_than_two_datasets: 'The model has fewer than two datasets, so there is nothing to group.',
-  nothing_to_assign: 'Every dataset of the run already had a domain.',
-  model_has_no_domains: 'The model has no domains yet, so the new datasets were left unassigned.',
+  fewer_than_two_datasets: 'The model has fewer than two tables, so there is nothing to group.',
+  nothing_to_assign: 'Every table of the run already had a domain.',
+  model_has_no_domains: 'The model has no domains yet, so the new tables were left unassigned.',
   // A model over several connections (#645, #647)
   cross_source_metric: 'Uses tables of several connections, so it cannot be tested.',
-  source_unknown: 'The model does not say which of its connections this dataset is in, so it could not be checked.',
+  source_unknown: 'The model does not say which of its connections this table is in, so it could not be checked.',
   other_source: 'The table is on another connection, so it was not checked.',
   // A dataset whose source is a query, read by a proof, a dry run, a regeneration or the value index (#673)
   QUERY_NOT_READ_ONLY: 'Not checked: the stored query is not read-only. Edit the query.',
@@ -169,17 +169,17 @@ export const REASON_SENTENCES: Record<string, Sentence> = {
   query_fails: 'The database refused the query.',
   query_table_not_in_model: 'The query reads a table outside the connections of the model, so nothing was sent to the database.',
   query_not_read: 'The query could not be read.',
-  query_not_supported: 'This type of connection runs no dataset query.',
+  query_not_supported: 'This type of connection runs no table query.',
   multi_source_not_supported: 'The query reads tables of several connections, which Knecta cannot run yet.',
   source_unresolved: 'The connection of the query is not one of the connections of the model.',
-  engine_not_supported: 'This type of connection runs no dataset query.',
+  engine_not_supported: 'This type of connection runs no table query.',
   not_supported: 'The connection cannot run the query.',
   connection_unavailable: 'The connection did not answer.',
   connection_access_required: 'Not checked: you have no access to its connection.',
   // #676: a proof or a dry run over a dataset whose query reads several connections; nothing ran over a part of the rows or an inexact copy
-  input_too_large: 'A dataset it uses has a query over several connections, and a table that query reads has more rows than Knecta reads. Nothing ran, so it was not checked.',
+  input_too_large: 'A table it uses has a query over several connections, and a table that query reads has more rows than Knecta reads. Nothing ran, so it was not checked.',
   input_type_not_supported:
-    'A dataset it uses has a query over several connections, and a column of a table that query reads has a type or a value that Knecta cannot carry exactly into the join. Nothing was joined, so it was not checked. Leave the column out of the query, or create a view in that database that casts it.',
+    'A table it uses has a query over several connections, and a column of a table that query reads has a type or a value that Knecta cannot carry exactly into the join. Nothing was joined, so it was not checked. Leave the column out of the query, or create a view in that database that casts it.',
   // Review
   referenced: 'Other elements of the model use it.',
 };
