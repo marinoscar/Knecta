@@ -1,3 +1,5 @@
+import { createReadContextNode } from '../nodes/read-context';
+import { NO_PROGRESS } from '../run-progress';
 import { ConfigService } from '@nestjs/config';
 import { LlmService } from '../../../llm/llm.service';
 import type { RegisteredModelFacts } from '../../../llm/registered-model-facts';
@@ -103,29 +105,43 @@ describe('AgentService LLM settings (SMQ.3)', () => {
     expect(info.verifier).toMatchObject({ model: 'gpt-5.5', reasoningEffort: 'low' });
   });
 
-  it('SMC.7: a context too large for the model of a phase fails before the graph is built', async () => {
+  it('SMC.7, SCE.5: the graph gets the windows and shares that `read_context` refuses a context by', async () => {
     settings.agentConfigs = { semanticModel: { openai: { phases: { verifier: { model: 'gpt-4o' } } } } };
-    // 600,000 characters are about 150,000 tokens: within 400,000 (gpt-5.2), over 128,000 (gpt-4o)
+    settings.semanticModel = { context: { wholeShare: 0.3, callShare: 0.5 } };
+    // 600,000 characters are about 150,000 tokens: within half of 400,000 (gpt-5.2), over half of 128,000 (gpt-4o)
     const context = 'x'.repeat(600_000);
-    const run = service.createAgentGraph(
-      SELECTION, 'user', 'run-1', {} as any, () => undefined, undefined, undefined, context,
-    );
-    await expect(run).rejects.toMatchObject({
+    const { initialState } = await service.createAgentGraph(SELECTION, 'user', 'run-1', {} as any, () => undefined, undefined, undefined, context);
+    expect(initialState.instructions).toBe(context);
+    const generation = (buildAgentGraph as jest.Mock).mock.calls[0][6];
+    expect(generation.context).toEqual({ wholeShare: 0.3, callShare: 0.5, files: { maxPdfMb: 50, maxPages: 1000 } });
+    expect(generation.windows.verifier).toEqual({ phase: 'verifier', model: 'gpt-4o', windowTokens: 128_000, outputTokens: 16_000 });
+
+    const read = createReadContextNode(NO_PROGRESS, 'run-1', generation);
+    await expect(read(initialState as any)).rejects.toMatchObject({
       code: 'CONTEXT_EXCEEDS_MODEL_WINDOW',
-      details: { phase: 'verifier', model: 'gpt-4o', contextTokens: 150_000, modelWindowTokens: 128_000, refusedByProvider: false },
+      details: { generalTokens: 150_000, budgetTokens: 64_000, window: 128_000 },
     });
-    expect(buildAgentGraph).not.toHaveBeenCalled();
   });
 
   it('a stated context window wins over the built-in one, for its model only, with one read per run (#1390)', async () => {
-    const refused = (context: string) =>
-      service.createAgentGraph(SELECTION, 'user', 'run-1', {} as any, () => undefined, undefined, undefined, context).then(() => null, (error) => error.details);
     const context = 'x'.repeat(600_000);
+    /** What the run knows of its windows, and why `read_context` refuses the context. */
+    const run = async () => {
+      (buildAgentGraph as jest.Mock).mockClear();
+      const { initialState } = await service.createAgentGraph(SELECTION, 'user', 'run-1', {} as any, () => undefined, undefined, undefined, context);
+      const generation = (buildAgentGraph as jest.Mock).mock.calls[0][6];
+      const refusal = await createReadContextNode(NO_PROGRESS, 'run-1', generation)(initialState as any).then(() => null, (error) => error.details);
+      return { windows: generation.windows, refusal };
+    };
     facts = [{ provider: 'openai', model: 'another', contextWindow: 1000, prices: null }];
-    expect(await refused(context)).toBeNull();
+    expect(await run()).toMatchObject({ windows: { describe: { windowTokens: 400_000 } }, refusal: null });
     facts = [{ provider: 'openai', model: 'gpt-5.2', contextWindow: 100_000, prices: null }];
     providerService.getModelFacts.mockClear();
-    expect(await refused(context)).toMatchObject({ model: 'gpt-5.2', modelWindowTokens: 100_000 });
+    const { windows, refusal } = await run();
+    for (const phase of ['describe', 'relationships', 'verifier', 'metrics', 'repair', 'domains']) {
+      expect(windows[phase]).toMatchObject({ model: 'gpt-5.2', windowTokens: 100_000, outputTokens: 16_000 });
+    }
+    expect(refusal).toEqual({ generalTokens: 150_000, budgetTokens: 40_000, window: 100_000 });
     expect(providerService.getModelFacts).toHaveBeenCalledTimes(1);
     expect(providerService.getModelFacts).toHaveBeenCalledWith('openai');
   });

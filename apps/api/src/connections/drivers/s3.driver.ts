@@ -13,6 +13,7 @@ import {
   TableInfo,
 } from './driver.interface';
 import { DuckDBSessionOptions } from './duckdb.util';
+import { lakeRootKey, lakeSchemaKey, lakeSecretScope, lakeTableKey, lakeTableUri } from './lake-path';
 
 /**
  * S3Driver implements schema discovery and query execution for Amazon S3
@@ -30,8 +31,8 @@ import { DuckDBSessionOptions } from './duckdb.util';
  *   params.host              = AWS region (fallback when options.region absent)
  *   params.options.region    = AWS region (preferred)
  *   params.options.bucket    = restrict discovery to a single bucket (optional)
- *   params.options.pathPrefix = path prefix inside the bucket to scope all
- *                               listing operations (optional, no leading slash)
+ *   params.options.pathPrefix = the one folder of the bucket the connection may
+ *                               read (optional; enforced in lake-path.ts)
  *   params.options.endpointUrl = custom S3-compatible endpoint URL (optional)
  */
 export class S3Driver extends DataLakeBaseDriver {
@@ -53,18 +54,7 @@ export class S3Driver extends DataLakeBaseDriver {
     schema: string,
     table: string,
   ): string {
-    const pathPrefix = (params.options?.pathPrefix as string) || '';
-    const folderSegment = pathPrefix ? `${pathPrefix}/${schema}` : schema;
-
-    // _root schema means files live directly under the bucket (or pathPrefix)
-    if (schema === '_root') {
-      const rootSegment = pathPrefix || '';
-      return rootSegment
-        ? `s3://${database}/${rootSegment}/${table}.parquet`
-        : `s3://${database}/${table}.parquet`;
-    }
-
-    return `s3://${database}/${folderSegment}/${table}.parquet`;
+    return lakeTableUri('s3', params, database, schema, table, false);
   }
 
   protected buildPartitionedUri(
@@ -73,17 +63,7 @@ export class S3Driver extends DataLakeBaseDriver {
     schema: string,
     table: string,
   ): string {
-    const pathPrefix = (params.options?.pathPrefix as string) || '';
-    const folderSegment = pathPrefix ? `${pathPrefix}/${schema}` : schema;
-
-    if (schema === '_root') {
-      const rootSegment = pathPrefix || '';
-      return rootSegment
-        ? `s3://${database}/${rootSegment}/${table}/**/*.parquet`
-        : `s3://${database}/${table}/**/*.parquet`;
-    }
-
-    return `s3://${database}/${folderSegment}/${table}/**/*.parquet`;
+    return lakeTableUri('s3', params, database, schema, table, true);
   }
 
   // ----------------------------------------
@@ -99,6 +79,7 @@ export class S3Driver extends DataLakeBaseDriver {
         secretAccessKey: params.password || '',
         endpointUrl: params.options?.endpointUrl as string | undefined,
       },
+      scope: lakeSecretScope('s3', params),
     };
   }
 
@@ -112,17 +93,9 @@ export class S3Driver extends DataLakeBaseDriver {
     schema: string,
     table: string,
   ): Promise<boolean> {
+    // Outside the `try`: a name that is refused is no single file
+    const prefix = `${lakeTableKey('s3', params, database, schema, table)}/`;
     const client = this.buildS3Client(params);
-    const pathPrefix = (params.options?.pathPrefix as string) || '';
-
-    let prefix: string;
-    if (schema === '_root') {
-      prefix = pathPrefix ? `${pathPrefix}/${table}/` : `${table}/`;
-    } else {
-      prefix = pathPrefix
-        ? `${pathPrefix}/${schema}/${table}/`
-        : `${schema}/${table}/`;
-    }
 
     try {
       const response = await client.send(
@@ -145,8 +118,8 @@ export class S3Driver extends DataLakeBaseDriver {
     schema: string,
     tables: readonly string[],
   ): Promise<Map<string, boolean>> {
+    const prefix = lakeSchemaKey('s3', params, database, schema);
     const client = this.buildS3Client(params);
-    const prefix = this.folderPrefix(params, schema);
     const folders = new Set<string>();
     let continuationToken: string | undefined;
     do {
@@ -166,13 +139,6 @@ export class S3Driver extends DataLakeBaseDriver {
 
     // A name with a slash is not a folder of this level: `listColumns` reads it
     return new Map(tables.filter((t) => !t.includes('/')).map((t) => [t, folders.has(t)]));
-  }
-
-  /** The key prefix of a folder; `_root` is the bucket (or pathPrefix) itself. */
-  private folderPrefix(params: ConnectionParams, schema: string): string {
-    const pathPrefix = (params.options?.pathPrefix as string) || '';
-    if (schema === '_root') return pathPrefix ? `${pathPrefix}/` : '';
-    return pathPrefix ? `${pathPrefix}/${schema}/` : `${schema}/`;
   }
 
   // ----------------------------------------
@@ -231,9 +197,8 @@ export class S3Driver extends DataLakeBaseDriver {
   // ----------------------------------------
 
   async listSchemas(params: ConnectionParams, database: string): Promise<SchemaInfo[]> {
+    const listPrefix = lakeRootKey('s3', params, database);
     const client = this.buildS3Client(params);
-    const pathPrefix = (params.options?.pathPrefix as string) || '';
-    const listPrefix = pathPrefix ? `${pathPrefix}/` : '';
 
     // Collect all common prefixes (folders) via paginated listing
     const schemas: SchemaInfo[] = [];
@@ -252,11 +217,8 @@ export class S3Driver extends DataLakeBaseDriver {
       for (const prefix of response.CommonPrefixes ?? []) {
         if (!prefix.Prefix) continue;
 
-        // Strip trailing slash and optional path prefix
-        let name = prefix.Prefix.replace(/\/$/, '');
-        if (pathPrefix) {
-          name = name.replace(new RegExp(`^${escapeRegExp(pathPrefix)}/`), '');
-        }
+        // Without the folder of the connection and the trailing slash
+        const name = prefix.Prefix.slice(listPrefix.length).replace(/\/$/, '');
         if (name) {
           schemas.push({ name, database });
         }
@@ -288,15 +250,8 @@ export class S3Driver extends DataLakeBaseDriver {
     database: string,
     schema: string,
   ): Promise<TableInfo[]> {
+    const listPrefix = lakeSchemaKey('s3', params, database, schema);
     const client = this.buildS3Client(params);
-    const pathPrefix = (params.options?.pathPrefix as string) || '';
-
-    let listPrefix: string;
-    if (schema === '_root') {
-      listPrefix = pathPrefix ? `${pathPrefix}/` : '';
-    } else {
-      listPrefix = pathPrefix ? `${pathPrefix}/${schema}/` : `${schema}/`;
-    }
 
     const tables: TableInfo[] = [];
     let continuationToken: string | undefined;
@@ -403,16 +358,4 @@ export class S3Driver extends DataLakeBaseDriver {
         : {}),
     });
   }
-}
-
-// ==========================================
-// Helpers
-// ==========================================
-
-/**
- * Escapes special regex metacharacters in a literal string so it can be
- * safely embedded in a RegExp pattern.
- */
-function escapeRegExp(str: string): string {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }

@@ -23,7 +23,7 @@
  * name every relation, and all are allowed, it is sent and the outcome is
  * `inconclusive`: every relation was checked, by one reading.
  */
-import { readStatement, type SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
+import { readStatement, type SqlDialect } from '../../common/sql/sql-analysis';
 import { foldName } from './dataset-query';
 import type { NamePart, RelationToken } from './relation-tokens';
 

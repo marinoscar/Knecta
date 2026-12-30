@@ -8,9 +8,11 @@
  * names, counts and timings: never a warehouse value.
  *
  *   evidence.checks            { parses | columns_exist | join_path | not_key | not_code |
- *                                not_plain_aggregate | not_duplicate | dry_run: passed | failed | inconclusive | not_run | warning }
+ *                                not_plain_aggregate | not_duplicate | dry_run | fan_out | filter_values: passed | failed | inconclusive | not_run | warning }
  *                              `warning` (#620): a plain aggregate a person wrote; it counts as passed and is said
  *   evidence.dryRun            { outcome, reason?, stage?, rows?, ms? }
+ *   evidence.fanOut            { outcome, reason?, dataset?, measuredRows?, joinedRows?, ms? } (#1345)
+ *   evidence.filterValues      { outcome, reason?, checked, unknown, fields?, notChecked?, ms? }: counts, never a value (#1345)
  *   evidence.missingColumns    names a column_missing failure found
  *   evidence.disconnected      datasets no relationship joins (no_join_path)
  *   evidence.field, .basis     the field a key or code check failed on, and why
@@ -55,6 +57,8 @@ export const METRIC_CHECK_LABELS: Record<string, string> = {
   not_plain_aggregate: 'Not a plain aggregate of one column',
   not_duplicate: 'Not a duplicate',
   dry_run: 'Dry run on the warehouse',
+  fan_out: 'Joins repeat no rows',
+  filter_values: 'Filter values exist in the data',
 };
 const ORDER = Object.keys(METRIC_CHECK_LABELS);
 
@@ -69,7 +73,11 @@ export const CHECK_REASON: Record<string, string> = {
   not_code: 'aggregates_code',
   not_plain_aggregate: 'plain_aggregate',
   not_duplicate: 'duplicate',
+  fan_out: 'fan_out',
 };
+
+/** The reason code of a check that ended `inconclusive` (#1345). */
+const INCONCLUSIVE_REASON: Record<string, string> = { fan_out: 'fan_out_not_checked', filter_values: 'filter_values_not_checked' };
 
 /** `passed`, `failed` and `inconclusive` as written; `not_run`, missing or unknown is "not checked". */
 function asStatus(v: unknown): CheckStatus {
@@ -145,7 +153,8 @@ export function metricChecks(evidence: ModelElement['evidence']): MetricCheck[] 
     if (status !== 'failed' && status !== 'inconclusive') return null;
     if (given) return given;
     if (id === 'dry_run') return metricDryRun(evidence)?.reasonCode ?? (status === 'failed' ? 'dry_run_failed' : null);
-    return status === 'failed' ? CHECK_REASON[id] ?? null : null;
+    if (id === 'filter_values' && metricFilterFields(evidence).length > 0) return 'filter_value_unknown';
+    return (status === 'failed' ? CHECK_REASON : INCONCLUSIVE_REASON)[id] ?? null;
   };
   if (Array.isArray(raw)) {
     for (const c of raw) {
@@ -207,6 +216,15 @@ export function metricCheckDetail(check: MetricCheck, evidence: ModelElement['ev
       const time = ms === null ? '' : ms < 1000 ? ` in ${ms.toLocaleString('en-US')} ms` : ` in ${(ms / 1000).toLocaleString('en-US', { maximumFractionDigits: 1 })} s`;
       return `Ran read-only${time}. The result is not shown.`;
     }
+    case 'fan_out':
+      if (used.length === 1) return 'One dataset, so no row is repeated.';
+      return used.length > 1 ? `The joins repeat no row of ${str(isObj(evidence) && isObj(evidence.fanOut) ? evidence.fanOut.dataset : null) ?? 'the data it measures'}.` : null;
+    case 'filter_values': {
+      const found = isObj(evidence) && isObj(evidence.filterValues) ? evidence.filterValues : null;
+      if (!found) return 'It filters on no text value.';
+      const left = num(found.notChecked) ?? 0;
+      return `Every value it filters on is in the data${left > 0 ? `, except ${left} not looked up` : ''}.`;
+    }
     default:
       return null;
   }
@@ -218,6 +236,8 @@ export function metricReasonParams(element: Pick<ModelElement, 'evidence'>): Rea
   const agg = isObj(e.defaultAggregation) ? e.defaultAggregation : {};
   const columns = strings(e.missingColumns);
   const datasets = strings(e.disconnected);
+  const fanOut = isObj(e.fanOut) ? e.fanOut : {};
+  const filterFields = metricFilterFields(e);
   return {
     other: str(e.duplicateOf) ?? undefined,
     field: str(agg.field) ?? str(e.field) ?? str(e.defaultAggregationField) ?? undefined,
@@ -226,6 +246,10 @@ export function metricReasonParams(element: Pick<ModelElement, 'evidence'>): Rea
     columns: columns.length > 0 ? columns : undefined,
     datasets: datasets.length > 0 ? datasets : undefined,
     detail: str(e.parseReason) ?? undefined,
+    dataset: str(fanOut.dataset) ?? undefined,
+    measuredRows: num(fanOut.measuredRows) ?? undefined,
+    joinedRows: num(fanOut.joinedRows) ?? undefined,
+    filterFields: filterFields.length > 0 ? filterFields : undefined,
   };
 }
 
@@ -233,6 +257,12 @@ export function metricReasonParams(element: Pick<ModelElement, 'evidence'>): Rea
 export function dryRunText(dry: DryRun): string {
   const what = dry.rows === null || dry.rows === 1 ? 'Returned one value' : `Returned ${dry.rows.toLocaleString('en-US')} rows`;
   return dry.ms === null ? what : `${what} in ${dry.ms.toLocaleString('en-US')} ms`;
+}
+
+/** The columns that do not hold a value the formula filters on (`dataset.field`). */
+export function metricFilterFields(evidence: unknown): string[] {
+  const found = isObj(evidence) && isObj(evidence.filterValues) ? evidence.filterValues : {};
+  return strings(found.fields);
 }
 
 /** The reason code that explains the metric's check status: the row's own, else the first check that did not pass. */

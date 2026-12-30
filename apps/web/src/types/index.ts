@@ -318,14 +318,38 @@ export interface SemanticModelLlmSettings {
   maxOutputTokens: number;
 }
 
+/** `semanticModel.context.files` (#1337): the largest PDF (1-50 MB) and the most pages (10-5000) that are read. */
+export interface SemanticModelContextFilesSettings {
+  maxPdfMb: number;
+  maxPages: number;
+}
+
+/** `semanticModel.evidence.queryHistory` (#1349): query history for all connections; each has its own switch besides. */
+export interface QueryHistorySystemSettings {
+  enabled: boolean;
+  /** 7-365: what a connection starts with. */
+  defaultDays: number;
+  /** 1,000-500,000: read per connection in a run. */
+  maxStatements: number;
+}
+
 export interface SemanticModelSystemSettings {
   domains?: SemanticModelDomainsSettings;
   queryDatasets?: Partial<Omit<SemanticModelQueryDatasetsSettings, 'ai'>> & { ai?: { enabled?: boolean } };
   describe?: { columnsPerCall: number };
   crossSource?: SemanticModelCrossSourceSettings;
   traces?: SemanticModelTracesSettings;
+  /** `randomSample` (#1345): random rows are profiled where the data source can give them; an older API does not know it. */
+  profiling?: { randomSample?: boolean };
   /** A limit an older API does not know is absent. */
   llm?: Partial<SemanticModelLlmSettings>;
+  /**
+   * `wholeShare` and `callShare` (#1339): parts of the model's window. Up to the first, every step reads the whole
+   * context; the second is the most of it one call reads. An older API does not know them.
+   */
+  context?: { files?: Partial<SemanticModelContextFilesSettings>; wholeShare?: number; callShare?: number };
+  /** #1347, #1348: learning from view definitions and SQL files; an older API does not know it, or not every key. */
+  evidence?: { enabled?: boolean; views?: { enabled?: boolean }; minFingerprints?: number; queryHistory?: Partial<QueryHistorySystemSettings> };
   [key: string]: unknown;
 }
 
@@ -514,26 +538,30 @@ export interface DataConnection {
   name: string;
   description: string | null;
   dbType: DatabaseType;
-  host: string;
-  port: number;
+  // The optional fields are there only with access level `owner`
+  host?: string;
+  port?: number;
   databaseName: string | null;
-  username: string | null;
-  hasCredential: boolean;
-  useSsl: boolean;
-  options: Record<string, unknown> | null;
-  lastTestedAt: string | null;
-  lastTestResult: boolean | null;
-  lastTestMessage: string | null;
+  username?: string | null;
+  hasCredential?: boolean;
+  useSsl?: boolean;
+  options?: Record<string, unknown> | null;
+  lastTestedAt?: string | null;
+  lastTestResult?: boolean | null;
+  lastTestMessage?: string | null;
   /** What Knecta can do with this connection type; `discovery` false: it cannot list databases and tables. */
   capabilities?: { discovery: boolean };
-  createdByUserId: string | null;
-  createdAt: string;
-  updatedAt: string;
+  createdByUserId?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 /** `details` of the 409 `CONNECTION_IN_USE` that refuses a delete. */
 export interface ConnectionInUseDetails {
+  /** Those the person has access to. */
   semanticModels: { id: string; name: string }[];
+  /** Models that use the connection and that the person has no access to. */
+  hidden?: number;
   /** Live generation runs on the connection that have no semantic model yet. */
   activeRuns: number;
 }
@@ -756,14 +784,8 @@ export interface TableReference {
 }
 
 export interface CreateRunPayload {
-  name: string;
-  /** 1 to 2,000 tables of at most 20 connections. */
-  selection: TableReference[];
-  /** At most 1,000 characters; without one the generated description is stored. */
-  description?: string;
-  /** The generation context, in order; no length limit. */
-  contextParts?: ContextPartInput[];
-  dataImportId?: string;
+  /** Its name, tables and context become those of the run; the draft is deleted when the run starts. */
+  draftId: string;
 }
 
 // ==========================================
@@ -1005,6 +1027,8 @@ export interface OntologyBuildReport {
   verifiedQueries?: { checked?: number; disabled?: string[]; notChecked?: string[] };
   /** `gaps`: names of the concepts mapped to a table or field the semantic model no longer has. */
   concepts?: { checked?: number; gaps?: string[] };
+  /** `heldBack`: relationships left out of answers because their check could not tell (#1345). Absent when there is none. */
+  relationships?: { heldBack?: number };
 }
 
 /** The five steps of a deletion, in order (#744). */

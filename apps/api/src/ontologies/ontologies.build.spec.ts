@@ -893,3 +893,35 @@ describe('OntologiesService: a build of a model with a query dataset (#674, #690
     expect(out).not.toContain(MARKER);
   });
 });
+
+describe('OntologiesService: held-back relationships in a build (#1345)', () => {
+  beforeEach(() => {
+    for (const level of ['log', 'warn', 'error'] as const) jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  const elements = [{ key: 'orders_customer', checkStatus: 'inconclusive', reviewStatus: 'needs_review', decidedAt: null }];
+  const withUnproven = () => {
+    const t = setup();
+    t.prisma.semanticModel.findUnique.mockResolvedValue({ id: 'sm-1', status: 'ready', model, elements });
+    t.neo.loadGraph.mockResolvedValue({ nodeCount: 30, relationshipCount: 20, heldBackCount: 1 } as never);
+    return t;
+  };
+
+  it.each(['create', 'rebuild'] as const)('%s: hands the names to the graph and reports how many there are', async (kind) => {
+    const t = withUnproven();
+    await t[kind]();
+    await t.idle();
+    expect((t.neo.loadGraph.mock.calls[0][2] as { heldBack: Set<string> }).heldBack).toEqual(new Set(['orders_customer']));
+    expect(t.buildRow.report).toMatchObject({ relationships: { heldBack: 1 } });
+    if (kind === 'rebuild') expect(t.audit()[0].meta).toMatchObject({ relationshipsHeldBack: 1 });
+  });
+
+  it('says nothing when there is none', async () => {
+    const t = setup();
+    await t.rebuild();
+    await t.idle();
+    expect(t.buildRow.report?.relationships).toBeUndefined();
+    expect(t.audit()[0].meta).not.toHaveProperty('relationshipsHeldBack');
+  });
+});

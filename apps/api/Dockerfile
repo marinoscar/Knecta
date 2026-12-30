@@ -21,7 +21,9 @@ COPY package*.json ./
 # Using npm install since this is a workspace package without its own lock file.
 # Installed before prisma/ and scripts/ are copied, so a schema or script change
 # keeps this layer cached (the install is the slow part of the build).
+# The PDF library brings a native canvas to draw pages (35 MB): Knecta only reads text.
 RUN npm install --ignore-scripts && \
+    rm -rf node_modules/@napi-rs/canvas* && \
     npm rebuild duckdb
 COPY prisma ./prisma/
 COPY scripts ./scripts/

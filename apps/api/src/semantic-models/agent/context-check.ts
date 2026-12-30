@@ -1,26 +1,34 @@
 /**
- * SMC.7 (#642): a run whose generation context does not fit the model of a
- * phase fails before its first model call, with the numbers.
+ * SMC.7 (#642), SCE.5 (#1339): a run whose generation context does not fit the
+ * model of a phase fails before its first model call, with the numbers.
  *
- * Two looks: `checkContextAlone` before anything is read from the warehouse,
- * and `checkRunPrompts` once the tables are profiled, with the size of each
- * phase's prompt. The describe prompts are exact. The later ones are built
+ * `read_context` looks at what goes to every call, before anything is read
+ * from the warehouse. `checkRunPrompts` looks again once the tables are
+ * profiled, with the size of each phase's prompt and the context its calls
+ * get. The describe prompts are exact. The later ones are built
  * from names and types, so they are a lower bound; `runWithContext` checks
  * each of them again when it is sent. Models with an unknown window are not
  * checked.
  */
 import type { SemanticModelPhaseKey } from '../../llm/llm.service';
-import { PhaseWindow, assertContextFits } from '../context/context-window';
+import type { PromptContext } from '../context/context-block';
+import { promptBudgetTokens, type CallTable } from '../context/context-selection';
+import type { PhaseWindows } from '../context/phase-windows';
+import { assertContextFits } from '../context/context-window';
 import type { AgentStateType } from './state';
 import type { TableProfile } from './profile/table-profile';
 import { batchColumns, buildDescribeDatasetPrompt } from './prompts/describe-dataset-prompt';
 import { buildGenerateRelationshipsPrompt } from './prompts/generate-relationships-prompt';
 import { buildProposeMetricsPrompt } from './prompts/propose-metrics-prompt';
 import { buildSuggestDomainsPrompt } from '../domains/suggest-domains-prompt';
-import { databaseOfProfile, databasesLabel, fallbackModelName, promptConnection } from '../sources/run-sources';
+import { tableId } from '../evidence/claims';
+import { usageByTable, type TableUsage } from '../evidence/observed-usage';
+import { evidenceTableId, profiledTables } from '../evidence/run-tables';
+import { describeUsageBlock, metricUsageBlock } from './prompts/observed-usage-block';
+import { databaseOfProfile, databasesLabel, fallbackModelName, promptConnection, tableOfProfile } from '../sources/run-sources';
 import { METRICS_PROMPT_TOKEN_BUDGET } from './nodes/propose-metrics';
 
-export type PhaseWindows = Partial<Record<SemanticModelPhaseKey, PhaseWindow>>;
+export type { PhaseWindows };
 
 /** The settings that switch a phase on or off. */
 export interface PhaseSwitches {
@@ -46,12 +54,17 @@ export function phasesOn(s: PhaseSwitches, run: RunShape): SemanticModelPhaseKey
   return phases;
 }
 
-export function checkContextAlone(context: string | null | undefined, s: ContextCheckSettings, run: RunShape): void {
-  for (const phase of phasesOn(s, run)) assertContextFits({ phase, ...s.windows[phase] }, context, 0);
-}
+export const runShape = (state: AgentStateType): RunShape => ({
+  tables: state.tables.length,
+  includeMetrics: !state.regeneration || state.regeneration.includeMetrics,
+  isRegeneration: !!state.regeneration,
+});
 
-function describeCharacters(profile: TableProfile, state: AgentStateType, columnsPerCall: number): number {
+/** Size of the largest describe prompt of a table, without the context: every call about the table gets the same context. */
+export function describeCharacters(profile: TableProfile, state: AgentStateType, columnsPerCall: number, used: Map<string, TableUsage>): number {
   const modelName = state.modelName || fallbackModelName(state.sources);
+  const table = profile.queryDataset ? undefined : state.tables[tableOfProfile(profile, state.tables)];
+  const usage = table && used.get(tableId(table));
   return Math.max(
     ...batchColumns(profile.columns, columnsPerCall).map(
       (batch) =>
@@ -61,6 +74,7 @@ function describeCharacters(profile: TableProfile, state: AgentStateType, column
           connection: promptConnection(profile.sourceKey, state.sources),
           modelName,
           batch,
+          usage: describeUsageBlock(usage, batch.columns.map((c) => c.name)),
         }).length,
     ),
   );
@@ -78,30 +92,42 @@ export function checkRunPrompts(state: AgentStateType, s: ContextCheckSettings):
     candidates: [],
     osiSpecText: state.osiSpecText || undefined,
   }).length;
-  const metrics = buildProposeMetricsPrompt({
+  const metricsOf = (shown: readonly TableProfile[]) => buildProposeMetricsPrompt({
     modelName,
-    datasets: profiles.map((p) => ({ name: p.name, fields: p.columns.map((c) => ({ name: c.name, dataType: c.dataType, flags: [] })) })),
+    datasets: shown.map((p) => ({ name: p.name, fields: p.columns.map((c) => ({ name: c.name, dataType: c.dataType, flags: [] })) })),
     relationships: [],
     maxMetrics: s.metricsMaxPerModel,
+    usage: metricUsageBlock(state.usage ?? [], new Set(profiledTables({ tableProfiles: [...shown], tables: state.tables }).map(evidenceTableId))),
   }).length;
+  const metrics = metricsOf(profiles);
   const domains = buildSuggestDomainsPrompt({
     modelName,
     datasets: profiles.map((p) => ({ name: p.name })),
     relationships: [],
     max: 2,
   }).length;
-  const characters: Partial<Record<SemanticModelPhaseKey, number>> = {
-    describe: Math.max(...profiles.map((p) => describeCharacters(p, state, s.columnsPerCall))),
-    relationships,
+  const used = usageByTable(state.usage ?? []);
+  const contextOf = (phase: SemanticModelPhaseKey, tables: readonly CallTable[], characters = 0): PromptContext =>
+    state.context ? state.context.previewFor({ phase, tables, promptCharacters: () => characters }) : state.instructions;
+  const check = (phase: SemanticModelPhaseKey, tables: readonly CallTable[], characters: number) =>
+    assertContextFits({ phase, ...s.windows[phase] }, contextOf(phase, tables, characters), characters);
+  // Above their budgets these two are sent in groups, each with the context of its tables: at least the largest table alone
+  const groupCharacters = (phase: 'metrics' | 'verifier', limit: number) =>
+    metrics <= promptBudgetTokens(limit, { phase, ...s.windows[phase] }, contextOf(phase, [])) * 4
+      ? metrics
+      : Math.min(limit * 4, Math.max(...profiles.map((p) => metricsOf([p]))));
+  const inGroups: Partial<Record<SemanticModelPhaseKey, number>> = {
+    metrics: groupCharacters('metrics', METRICS_PROMPT_TOKEN_BUDGET),
+    verifier: groupCharacters('verifier', s.verifierTokenBudget),
     domains,
-    // Above their budgets these two are sent in groups
-    metrics: Math.min(metrics, METRICS_PROMPT_TOKEN_BUDGET * 4),
-    verifier: Math.min(metrics, s.verifierTokenBudget * 4),
   };
-  const run = {
-    tables: profiles.length,
-    includeMetrics: !state.regeneration || state.regeneration.includeMetrics,
-    isRegeneration: !!state.regeneration,
-  };
-  for (const phase of phasesOn(s, run)) assertContextFits({ phase, ...s.windows[phase] }, state.instructions, characters[phase] ?? 0);
+  for (const phase of phasesOn(s, { ...runShape(state), tables: profiles.length })) {
+    if (phase === 'describe') {
+      for (const profile of profiles) {
+        const at = tableOfProfile(profile, state.tables);
+        check(phase, state.tables.slice(at, at + 1), describeCharacters(profile, state, s.columnsPerCall, used));
+      }
+    } else if (phase === 'relationships') check(phase, state.tables, relationships);
+    else check(phase, [], inGroups[phase] ?? 0);
+  }
 }

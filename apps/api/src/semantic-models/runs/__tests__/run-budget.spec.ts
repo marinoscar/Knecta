@@ -12,6 +12,7 @@ import { NO_PROGRESS } from '../../agent/run-progress';
 import { createRegenerationRunSchema } from '../../dto/create-regeneration-run.dto';
 import { SemanticModelRegenerationService } from '../../regeneration/regeneration.service';
 import { startedRun } from './helpers/run-store';
+import { asAdmin } from '../../../../test/helpers/people';
 
 describe('generation runs at the daily cap', () => {
   afterEach(() => setAiBudgetGate(null));
@@ -31,7 +32,7 @@ describe('generation runs at the daily cap', () => {
     // Any other access would fail
     const service = new SemanticModelRegenerationService({} as any, {} as any, {} as any, context as any, jobs as any);
     const input = createRegenerationRunSchema.parse({ scope: 'datasets', datasets: ['orders'], contextMode: 'override', context: 'x', saveContext: true });
-    await expect((service.createRun as any)('model-1', input, 'u1')).rejects.toBeInstanceOf(TokenBudgetExceededException);
+    await expect((service.createRun as any)('model-1', input, asAdmin('u1'))).rejects.toBeInstanceOf(TokenBudgetExceededException);
     expect(context.saveFromRun).not.toHaveBeenCalled();
     expect(jobs.start).not.toHaveBeenCalled();
   });

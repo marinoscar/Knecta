@@ -35,6 +35,7 @@ describe('ConnectionsService pool eviction', () => {
     prisma = createMockPrismaService();
     prisma.dataConnection.findUnique.mockResolvedValue(row as any);
     prisma.dataConnection.update.mockResolvedValue(row as any);
+    prisma.$transaction.mockImplementation((async (work: any) => (typeof work === 'function' ? work(prisma) : Promise.all(work))) as any);
     prisma.semanticModel.findMany.mockResolvedValue([]);
     prisma.semanticModelRun.count.mockResolvedValue(0);
     prisma.dataConnection.delete.mockResolvedValue(row as any);
@@ -44,7 +45,7 @@ describe('ConnectionsService pool eviction', () => {
   });
 
   it('evicts on update (including a credential change)', async () => {
-    await service.update('conn-1', { password: 'rotated' } as any, 'user-1');
+    await service.update('conn-1', { password: 'rotated' } as any, { id: 'user-1', roles: ['admin'] });
     expect(pool.evict).toHaveBeenCalledWith('conn-1');
   });
 

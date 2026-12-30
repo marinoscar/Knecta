@@ -28,6 +28,22 @@ export interface WarehouseFailure {
   engineCode?: string;
 }
 
+/** The SQL warehouse of the connection does not run, so no statement can: it says nothing about the catalog. */
+export class NoWarehouseError extends Error {
+  constructor(message = 'The SQL warehouse of the connection is not running') {
+    super(message);
+    this.name = 'NoWarehouseError';
+  }
+}
+
+/** The workspace, or the catalog asked for, is not in Unity Catalog, the only catalog Knecta reads in Databricks. */
+export class UnityCatalogRequiredError extends Error {
+  constructor() {
+    super('Unity Catalog is needed to list the tables of a Databricks connection');
+    this.name = 'UnityCatalogRequiredError';
+  }
+}
+
 const NETWORK_CODE = /^(?:ECONN\w*|EPIPE|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|EHOSTDOWN|ENETUNREACH|ENETDOWN|ETIMEDOUT|ESOCKET\w*|ERR_(?:SSL|TLS)_\w+)$/;
 const SQLSTATE = /^[0-9A-Z]{5}$/;
 const ENGINE_NUMBER = /^\d{1,6}$/;
@@ -76,8 +92,40 @@ export function classifyThrownDryRunError(error: unknown): WarehouseFailure {
   return failure.class === 'sql' ? { ...failure, class: 'connection' } : failure;
 }
 
+/** What is said of a statement that was not judged; `classifyWarehouseError` reads each back as its class. */
+const NOT_JUDGED: Record<Exclude<WarehouseErrorClass, 'sql' | 'read_only'>, string> = {
+  connection: 'the connection failed',
+  permission: 'permission denied',
+  timeout: 'the statement timed out',
+  unsupported: 'the statement is not supported for this kind of database',
+  unavailable: 'the database is temporarily unavailable',
+};
+/** The sentences Knecta writes in place of a driver's text, here and in `dataset-statement-discovery.ts`. */
+const OWN_SENTENCE = /^The database (?:did not judge|refused) the statement: /;
+const ADDRESS = /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'`]+/gi;
+
+/**
+ * The text of a warehouse error for a person or a prompt. The writer of a
+ * statement needs what the database says about it (a missing column); any other
+ * text is about the connection and can name its host, login or storage, which a
+ * person who may only use the connection does not see. `opening`: thrown by a
+ * dry run (see `classifyThrownDryRunError`).
+ */
+export function shownWarehouseError(error: unknown, options: { opening?: boolean } = {}): string {
+  const text = (error as { message?: unknown } | null | undefined)?.message;
+  const message = typeof text === 'string' ? text : String(error);
+  // An answer of the application (no such connection): its text is ours
+  if (typeof (error as { getStatus?: unknown } | null | undefined)?.getStatus === 'function' || OWN_SENTENCE.test(message)) return message;
+  const { class: kind } = options.opening ? classifyThrownDryRunError(error) : classifyWarehouseError(error);
+  if (kind === 'read_only') return message;
+  if (kind === 'sql') return message.replace(ADDRESS, '(address not shown)');
+  return `The database did not judge the statement: ${NOT_JUDGED[kind]}.`;
+}
+
 export function classifyWarehouseError(error: unknown): WarehouseFailure {
   if (isReadOnlyViolation(error)) return { class: 'read_only' };
+  if (error instanceof NoWarehouseError) return { class: 'unavailable' };
+  if (error instanceof UnityCatalogRequiredError) return { class: 'unsupported' };
   const raw = (error as { code?: unknown } | null | undefined)?.code;
   const code = typeof raw === 'string' || typeof raw === 'number' ? String(raw) : '';
   // Before the message: a refused connection to a name with two addresses has an empty one

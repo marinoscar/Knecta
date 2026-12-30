@@ -6,6 +6,7 @@ import { fakeSuggestLlm, type FakeSuggestLlm } from '../../suggestions/__tests__
 import { DRAFT_CATALOG_TOKEN_BUDGET } from '../dataset-query-draft.catalog';
 import { MAX_REFUSED_SQL_IN_RETRY } from '../dataset-query-draft.prompt';
 import { DatasetQueryDraftService } from '../dataset-query-draft.service';
+import { asAdmin } from '../../../../test/helpers/people';
 
 /**
  * QDS.5 (#671): what a draft does at its limits. A catalog read that fails, a
@@ -63,7 +64,7 @@ describe('DatasetQueryDraftService at its limits (QDS.5)', () => {
     const agentService: any = { resolveAgentConfig: jest.fn(async () => ({ provider: 'openai', agentConfig: undefined })) };
     const settings: any = { getSettings: jest.fn(async () => ({})) };
     const sources: any = { sourcesOf: jest.fn(async () => [source]) };
-    service = new DatasetQueryDraftService(store, llmService, agentService, settings, discovery, sources, new SourceChoiceService(store, { assertNewSources: async () => undefined } as never));
+    service = new DatasetQueryDraftService(store, llmService, agentService, settings, discovery, sources, new SourceChoiceService(store, { connectionsToUse: async () => [], assertNewSources: async () => undefined } as never));
     answers(reply('SELECT c.id FROM public.customers c'));
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
@@ -71,7 +72,7 @@ describe('DatasetQueryDraftService at its limits (QDS.5)', () => {
 
   afterEach(() => jest.restoreAllMocks());
 
-  const draft = (body: Record<string, unknown> = {}) => service.draft(MODEL_ID, { request: 'customers', ...body } as any, USER_ID);
+  const draft = (body: Record<string, unknown> = {}) => service.draft(MODEL_ID, { request: 'customers', ...body } as any, asAdmin(USER_ID));
   const blocks = (prompt: string) => (prompt.match(/^\S+ \((?:table|view)\)/gm) ?? []).map((b) => b.split(' ')[0]);
   const audits = () => store.auditEvent.rows as any[];
 
@@ -230,7 +231,7 @@ describe('DatasetQueryDraftService at its limits (QDS.5)', () => {
     });
 
     it('a model that is not found is not audited', async () => {
-      await expect(service.draft('m-unknown', { request: 'customers' } as any, USER_ID)).rejects.toMatchObject({ status: 404 });
+      await expect(service.draft('m-unknown', { request: 'customers' } as any, asAdmin(USER_ID))).rejects.toMatchObject({ status: 404 });
       expect(audits()).toEqual([]);
     });
 

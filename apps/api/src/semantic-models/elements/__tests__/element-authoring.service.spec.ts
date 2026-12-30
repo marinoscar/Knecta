@@ -8,6 +8,7 @@ import { SemanticModelElementsService } from '../semantic-model-elements.service
 import { createFakePrisma } from './fake-prisma';
 import { authoringDocument, returnsDataset, returnsToOrders, typed } from './authoring-fixtures';
 import { expr } from './fixtures';
+import { asAdmin } from '../../../../test/helpers/people';
 
 const USER = '00000000-0000-4000-8000-000000000001';
 const FRESH = {
@@ -40,7 +41,7 @@ async function setup() {
   const version = () => prisma.models[0].modelVersion as number;
   const def = () => prisma.models[0].model.semantic_model[0];
   const row = (kind: string, key: string) => prisma.elements.find((e: any) => e.kind === kind && e.key === key);
-  const create = (body: unknown, expected: number | undefined = version()) => service.create(id, createElementSchema.parse(body), expected, USER);
+  const create = (body: unknown, expected: number | undefined = version()) => service.create(id, createElementSchema.parse(body), expected, asAdmin(USER));
   const put = (kind: string, key: string, fragment: unknown, dryRun = false, expected: number | undefined = version()) =>
     service.replace(id, row(kind, key).id, replaceElementSchema.parse({ fragment, dryRun }), expected, USER);
   const snapshot = () => JSON.stringify([prisma.models, prisma.elements, prisma.audits]);
@@ -122,7 +123,7 @@ describe('ElementAuthoringService.create (#620)', () => {
   it('refuses with the code of each case, and writes nothing', async () => {
     const t = await setup();
     const before = t.snapshot();
-    expect(await refusal(t.service.create(t.id, createElementSchema.parse({ kind: 'metric', fragment: metric() }), undefined, USER))).toMatchObject({ status: 428, code: 'PRECONDITION_REQUIRED' });
+    expect(await refusal(t.service.create(t.id, createElementSchema.parse({ kind: 'metric', fragment: metric() }), undefined, asAdmin(USER)))).toMatchObject({ status: 428, code: 'PRECONDITION_REQUIRED' });
     expect(await refusal(t.create({ kind: 'metric', fragment: metric() }, 9))).toMatchObject({ status: 409, code: 'MODEL_VERSION_STALE', details: { modelVersion: 1 } });
     expect(await refusal(t.create({ kind: 'metric', dataset: 'orders', fragment: metric() }))).toMatchObject({ status: 400, code: 'METRIC_SCOPE_NOT_SUPPORTED' });
     expect(await refusal(t.create({ kind: 'field', dataset: 'nope', fragment: typed('x') }))).toMatchObject({ status: 404, code: 'DATASET_NOT_FOUND' });
@@ -141,10 +142,11 @@ describe('ElementAuthoringService.create (#620)', () => {
     const t = await setup();
     const old = t.row('metric', 'total_revenue');
     await t.elements.review(t.id, old.id, 'rejected', t.version(), USER);
-    Object.assign(t.row('metric', 'total_revenue'), { origin: 'generated', checkStatus: 'failed', reasonCode: 'dry_run_failed', evidence: { a: 1 }, editedByUser: true, runId: 'run' });
+    Object.assign(t.row('metric', 'total_revenue'), { origin: 'generated', checkStatus: 'failed', reasonCode: 'dry_run_failed', evidence: { a: 1 }, editedByUser: true, runId: 'run', provenance: [{ kind: 'profile' }] });
     const r = await t.create({ kind: 'metric', fragment: metric('total_revenue') });
     expect(r.element.id).toBe(old.id);
-    expect(t.row('metric', 'total_revenue')).toMatchObject(FRESH);
+    // #1348: what was known of the old one is not of the one a person wrote
+    expect(t.row('metric', 'total_revenue')).toMatchObject({ ...FRESH, provenance: null });
   });
 
   it('a re-created dataset resets its fields and drops the orphans nothing can restore', async () => {

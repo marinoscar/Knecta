@@ -5,6 +5,7 @@
  * dataset; until then it has only the key it would get.
  */
 import { BadRequestException, ForbiddenException, Injectable, UnprocessableEntityException } from '@nestjs/common';
+import type { PersonActor } from '../../access/access-actor';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -12,6 +13,7 @@ import { SemanticModelsService } from '../semantic-models.service';
 import { isQueryDataset, setQuerySources, setSourceKey, sourceOfDataset, statedSourceKey, statedSourceKeys, type SourceRef } from './dataset-source';
 import { normalizeSelection } from './run-selection';
 import { RunSource, runScope, severalSources, withSourceKeys } from './run-sources';
+import { sourceRequired } from './semantic-model-sources.service';
 
 export type SourceChoice = { sourceKey: string } | { connectionId: string; database: string };
 
@@ -47,15 +49,6 @@ export function assertMayNameConnection(user: Pick<RequestUser, 'permissions'>, 
 /** 400 `UNKNOWN_SOURCE`: the model has no source with the key. */
 export function unknownSource(key: string): BadRequestException {
   return new BadRequestException({ code: 'UNKNOWN_SOURCE', message: 'The model has no such source', details: { keys: [key] } });
-}
-
-/** 422 `SOURCE_REQUIRED`: which connection the dataset is in cannot be told. */
-export function sourceRequired(dataset: string): UnprocessableEntityException {
-  return new UnprocessableEntityException({
-    code: 'SOURCE_REQUIRED',
-    message: `The model does not tell which of its connections the dataset ${dataset} belongs to`,
-    details: { dataset },
-  });
 }
 
 /**
@@ -115,17 +108,22 @@ export class SourceChoiceService {
     private readonly semanticModels: SemanticModelsService,
   ) {}
 
-  /** 400 `UNKNOWN_SOURCE`; for a connection the model does not read yet also 404 and 422 `SOURCE_NOT_DISCOVERABLE`. */
-  async choose(sources: readonly RunSource[], choice: SourceChoice): Promise<ChosenSource> {
+  /**
+   * 400 `UNKNOWN_SOURCE`; 404 for a connection the person does not reach, also
+   * one the model already reads (#1378); and for one it does not read yet 422
+   * `SOURCE_NOT_DISCOVERABLE`.
+   */
+  async choose(sources: readonly RunSource[], choice: SourceChoice, person: PersonActor): Promise<ChosenSource> {
     if ('sourceKey' in choice) {
       const source = sources.find((s) => s.key === choice.sourceKey);
       if (!source) throw unknownSource(choice.sourceKey);
       return { source, database: source.databaseName ?? '', sources: [...sources], added: [] };
     }
     const [table] = normalizeSelection([{ ...choice, schema: '', table: '' }]);
+    await this.semanticModels.connectionsToUse([table.connectionId], person);
     const scope = runScope([table], [], sources);
     if (scope.added.length === 0) return chosen(scope, choice.database);
-    await this.semanticModels.assertNewSources([table.connectionId]);
+    await this.semanticModels.assertNewSources([table.connectionId], person);
     const connections = await this.prisma.dataConnection.findMany({
       where: { id: table.connectionId },
       select: { id: true, name: true, dbType: true },

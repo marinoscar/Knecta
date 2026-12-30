@@ -7,7 +7,7 @@ import { buildRouterPrompt } from '../prompts/router.prompt';
 import { buildPlannerPrompt } from '../prompts/planner.prompt';
 import { buildSqlBuilderPrompt } from '../prompts/sql-builder.prompt';
 import { buildConversationalPrompt } from '../prompts/explainer.prompt';
-import { datasetOfTable, tableRef, type DatasetTableRef } from '../sql/sql-analysis';
+import { datasetOfTable, tableRef, type DatasetTableRef } from '../../../common/sql/sql-analysis';
 import { checkAllQueryJoins } from '../utils/join-check';
 import { findInlinedQueryTables } from '../utils/simple-query-check';
 import { datasetSourceLine, datasetQueryRefusal, queryDatasetFields } from '../utils/dataset-queries';

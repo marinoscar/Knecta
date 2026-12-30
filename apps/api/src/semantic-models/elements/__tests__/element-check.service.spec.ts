@@ -8,6 +8,7 @@ import { SemanticModelElementsService } from '../semantic-model-elements.service
 import { createFakePrisma } from './fake-prisma';
 import { authoringDocument, returnsDataset, returnsToOrders, typed } from './authoring-fixtures';
 import { expr } from './fixtures';
+import { asAdmin } from '../../../../test/helpers/people';
 
 const USER = '00000000-0000-4000-8000-000000000001';
 
@@ -62,7 +63,7 @@ async function setup(opts: { dryRun?: boolean } = {}) {
   const id = model.id as string;
   const row = (kind: string, key: string) => prisma.elements.find((e: any) => e.kind === kind && e.key === key);
   const def = () => prisma.models[0].model.semantic_model[0];
-  const check = (body: unknown, version?: number) => service.check(id, checkElementSchema.parse(body), version, USER);
+  const check = (body: unknown, version?: number) => service.check(id, checkElementSchema.parse(body), version, asAdmin(USER));
   /** Model and element rows: what a check must leave as it was. */
   const snapshot = () => JSON.stringify([prisma.models, prisma.elements]);
   const statements = () => Object.values(discovery).reduce((n, fn) => n + fn.mock.calls.length, 0);
@@ -196,8 +197,8 @@ describe('ElementCheckService (#620)', () => {
       const readKeys = jest.fn(async (..._at: unknown[]) => Promise.reject(new Error('timeout')));
       const settings: any = { getSettings: async () => ({}) };
       const discovery = Object.assign(t.discovery, { readKeys });
-      const service = new ElementCheckService(t.prisma, discovery as any, settings, new SourceChoiceService(t.prisma, { assertNewSources } as never));
-      const check = (body: unknown) => service.check(t.id, checkElementSchema.parse(body), undefined, USER);
+      const service = new ElementCheckService(t.prisma, discovery as any, settings, new SourceChoiceService(t.prisma, { connectionsToUse: async () => [], assertNewSources } as never));
+      const check = (body: unknown) => service.check(t.id, checkElementSchema.parse(body), undefined, asAdmin(USER));
       return { ...t, check, readKeys, assertNewSources };
     }
 
@@ -206,7 +207,7 @@ describe('ElementCheckService (#620)', () => {
       const before = t.snapshot();
       const r = await t.check(candidate(returnsDataset({ source: 'lake.public.returns' }), { datasetSource: { connectionId: LAKE, database: 'lake' } }));
       expect(r).toMatchObject({ valid: true, check: { status: 'inconclusive', evidence: { kind: 'cross_source' } } });
-      expect(t.assertNewSources).toHaveBeenCalledWith([LAKE]);
+      expect(t.assertNewSources).toHaveBeenCalledWith([LAKE], asAdmin(USER));
       expect(t.discovery.listTables.mock.calls).toEqual([[LAKE, 'lake', 'public']]);
       // The proof samples the keys of `returns` first; no statement joins it on the connection of the model
       expect(t.readKeys.mock.calls[0].slice(0, 2)).toEqual([LAKE, 'lake']);
@@ -326,13 +327,42 @@ describe('ElementCheckService (#620)', () => {
   it('429 after 30 checks a minute, per user', async () => {
     const t = await setup();
     const body = checkElementSchema.parse({ ...metric('MAX(orders.amount)'), run: false });
-    for (let i = 0; i < 30; i++) await t.service.check(t.id, body, undefined, USER);
-    expect(await refusal(t.service.check(t.id, body, undefined, USER))).toMatchObject({
+    for (let i = 0; i < 30; i++) await t.service.check(t.id, body, undefined, asAdmin(USER));
+    expect(await refusal(t.service.check(t.id, body, undefined, asAdmin(USER)))).toMatchObject({
       status: 429,
       code: 'TOO_MANY_REQUESTS',
       details: { retryAfterSeconds: expect.any(Number) },
     });
-    await t.service.check(t.id, body, undefined, 'someone-else');
+    await t.service.check(t.id, body, undefined, asAdmin('someone-else'));
     expect(t.prisma.audits).toHaveLength(31);
+  });
+});
+
+describe('ElementCheckService: the checks that count rows (#1345)', () => {
+  beforeEach(() => {
+    for (const l of ['log', 'warn', 'error', 'debug'] as const) jest.spyOn(Logger.prototype, l).mockImplementation(() => undefined);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  const formula = "COUNT(CASE WHEN orders.customer_id = 'ZZ-SECRET' THEN customers.name END)";
+
+  it('metric: counts the filter values and the rows the joins repeat, without keeping a value', async () => {
+    const t = await setup();
+    const timings = { elapsedMs: 1, connectMs: 0, reused: true };
+    t.discovery.executeQuery.mockImplementation((async (_c: string, sql: string) => {
+      const rows = sql.includes('AS value_1') ? [[0]] : sql.includes('AS joined_1') ? [[9, 3]] : [[3]];
+      return { data: { columns: [], rows, rowCount: 1 }, timings };
+    }) as never);
+    const result: any = await t.check(metric(formula, 'm'));
+    expect(result.check).toMatchObject({
+      status: 'failed',
+      reasonCode: 'fan_out',
+      evidence: {
+        checks: { fan_out: 'failed', filter_values: 'inconclusive' },
+        fanOut: { joinedRows: 9, measuredRows: 3 },
+        filterValues: { unknown: 1, fields: ['orders.customer_id'] },
+      },
+    });
+    expect(JSON.stringify([result.check, t.prisma.audits])).not.toContain('ZZ-SECRET');
   });
 });

@@ -16,10 +16,13 @@ import { fallbackModelName } from '../../sources/run-sources';
 import { AgentStateType } from '../state';
 import { extractTokenUsage } from '../utils';
 import { PhaseWindow, endsAllCalls } from '../../context/context-window';
+import { promptOfCall } from '../../context/run-call-context';
+import { tablesOfDatasets } from '../../context/sections/section-vocabulary';
 import { invokeStructured } from './verify-model';
 import { buildRepairPrompt, RepairPromptElement } from '../prompts/verify-prompt';
 import { RepairOutputSchema, RepairRecord, applyRepairEdits, markRepaired } from '../verify/repair-edits';
 import { VerifyFinding, buildElementIndex, isRepairable } from '../verify/verify-findings';
+import { datasetsOfElements } from '../../elements/element-datasets';
 import type { RunRepairsReport } from '../report/run-report';
 import { datasetLabel } from '../osi/knecta-extensions';
 
@@ -88,12 +91,15 @@ export function createRepairModelNode(
     let report: RunRepairsReport;
     let semanticModel = state.semanticModel;
     let updated = findings;
+    const tables = tablesOfDatasets(datasetsOfElements(doc, elements.map(({ kind, elementKey }) => ({ kind, key: elementKey }))), state.sources ?? []);
     try {
-      const prompt = buildRepairPrompt({ modelName: state.modelName || fallbackModelName(state.sources), elements, instructions: state.instructions || undefined });
+      const { prompt, context } = promptOfCall(state, { step: 'verify_and_save', phase: 'repair', tables }, (instructions) =>
+        buildRepairPrompt({ modelName: state.modelName || fallbackModelName(state.sources), elements, instructions }),
+      );
       const { candidate, raw } = await invokeStructured(llm, RepairOutputSchema, 'repair_model', prompt, {
         phase: 'repair',
         ...window,
-        context: state.instructions,
+        context,
       });
       const usage = extractTokenUsage(raw ?? {});
       tokensUsed = {

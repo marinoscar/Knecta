@@ -109,7 +109,7 @@ describe('executed queries: Standard answer (DA4.20)', () => {
     const { node, emit } = setup(failing);
     const r2 = await node(makeState(SQL));
     expect(r2.executedQueries).toHaveLength(1);
-    expect(r2.executedQueries![0]).toMatchObject({ sql: SQL, kind: 'answer', rowCount: null, error: 'statement timeout' });
+    expect(r2.executedQueries![0]).toMatchObject({ sql: SQL, kind: 'answer', rowCount: null, error: 'The database did not judge the statement: the statement timed out.' });
     const err = emit.mock.calls.map((c) => c[0]).find((e) => e.type === 'tool_error' && e.name === 'query_database' && e.queryId);
     expect(err.queryId).toBe('q1');
   });

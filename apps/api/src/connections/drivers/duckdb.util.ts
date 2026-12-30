@@ -30,6 +30,8 @@ export interface AzureBlobCredentials {
 export interface DuckDBSessionOptions {
   storageType: 's3' | 'azure_blob';
   credentials: S3Credentials | AzureBlobCredentials;
+  /** The addresses the credentials are for: DuckDB signs nothing outside them. Absent: every address of the store. */
+  scope?: string;
 }
 
 export interface DuckDBSessionPlace {
@@ -107,7 +109,7 @@ const SECRET_ERROR_KIND = /^(?:Parser|Syntax|Binder|Catalog|Invalid Input|Invali
  * (AWS, TLS). A custom endpoint is addressed by path, with TLS unless its URL
  * is `http://`, as the listing client does (`S3Driver.buildS3Client`).
  */
-export function s3SecretSql(creds: S3Credentials): string {
+export function s3SecretSql(creds: S3Credentials, scope?: string): string {
   const options = [
     'TYPE S3',
     'PROVIDER CONFIG',
@@ -120,6 +122,7 @@ export function s3SecretSql(creds: S3Credentials): string {
     const { host, protocol } = new URL(creds.endpointUrl);
     options.push(`ENDPOINT ${sqlString(host)}`, `URL_STYLE 'path'`, `USE_SSL ${protocol !== 'http:'}`);
   }
+  if (scope) options.push(`SCOPE ${sqlString(scope)}`);
   return `CREATE SECRET s3_secret (${options.join(', ')});`;
 }
 
@@ -135,7 +138,7 @@ export function s3SecretSql(creds: S3Credentials): string {
  * the settings of a connection string and has no escape, so a value that holds
  * one is refused: it would add a setting, such as another endpoint.
  */
-export function azureSecretSql(creds: AzureBlobCredentials): string {
+export function azureSecretSql(creds: AzureBlobCredentials, scope?: string): string {
   const parts: Array<[string, string]> = [
     ['account URL', creds.accountUrl],
     ['storage account name', creds.accountName],
@@ -146,7 +149,7 @@ export function azureSecretSql(creds: AzureBlobCredentials): string {
     if (value.includes(';')) throw new Error(`Could not connect to the storage: the ${what} of the connection holds a semicolon, which it cannot have`);
   }
   const signIn = creds.sasToken ? `SharedAccessSignature=${creds.sasToken}` : `AccountName=${creds.accountName};AccountKey=${creds.accountKey ?? ''}`;
-  return `CREATE SECRET azure_secret (TYPE AZURE, CONNECTION_STRING ${sqlString(`BlobEndpoint=${creds.accountUrl};${signIn}`)});`;
+  return `CREATE SECRET azure_secret (TYPE AZURE, ${scope ? `SCOPE ${sqlString(scope)}, ` : ''}CONNECTION_STRING ${sqlString(`BlobEndpoint=${creds.accountUrl};${signIn}`)});`;
 }
 
 // ==========================================
@@ -344,14 +347,14 @@ export class DuckDBSession {
       await this.exec('LOAD httpfs;');
       // A failure fails the session: it must not go on with the API's keys in its settings
       for (const name of S3_KEY_SETTINGS) await this.exec(`RESET ${name};`);
-      await this.createSecret(s3SecretSql(creds));
+      await this.createSecret(s3SecretSql(creds, options.scope));
     } else {
       // azure_blob
       const creds = options.credentials as AzureBlobCredentials;
 
       await this.exec('INSTALL azure;');
       await this.exec('LOAD azure;');
-      await this.createSecret(azureSecretSql(creds));
+      await this.createSecret(azureSecretSql(creds, options.scope));
     }
   }
 

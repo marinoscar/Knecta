@@ -1,4 +1,4 @@
-import { useState, useEffect, type ReactNode } from 'react';
+import { useState, useEffect, useRef, type ReactNode } from 'react';
 import {
   TextField,
   Alert,
@@ -18,6 +18,8 @@ import type {
   ConnectionTestResult,
   DatabaseType,
 } from '../../types';
+import { ApiError } from '../../services/api';
+import { editedSettings, newSettings, optionFieldsOf, type OptionFields } from './connectionSettings';
 
 export interface ConnectionFormParts {
   /** The fields and, under them, the result of the test. */
@@ -68,6 +70,9 @@ const DATABASE_HINTS: Partial<Record<DatabaseType, string>> = {
 
 /** Types that use cloud storage semantics (no port/DB/SSL fields) */
 const CLOUD_STORAGE_TYPES: DatabaseType[] = ['s3', 'azure_blob'];
+
+const SETTINGS_RESTRICTED_TEXT =
+  'Only an administrator can change where or how this connection signs in. You can change its name and description.';
 
 /** Fields that sit side by side, and under each other on a phone. */
 const ROW_SX = { display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, gap: 2, '& > *': { minWidth: 0 } } as const;
@@ -121,6 +126,14 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
   const [error, setError] = useState<string | null>(null);
   const [testResult, setTestResult] = useState<ConnectionTestResult | null>(null);
   const [portManuallySet, setPortManuallySet] = useState(false);
+  // The changed settings need the password (or key, or token) again
+  const [secretNeeded, setSecretNeeded] = useState(false);
+  const secretRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
+
+  // After the save: the field is disabled while it runs
+  useEffect(() => {
+    if (secretNeeded && !isSubmitting) secretRef.current?.focus();
+  }, [secretNeeded, isSubmitting]);
 
   // Reset form to defaults
   const resetForm = () => {
@@ -161,91 +174,60 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
       setName(connection.name);
       setDescription(connection.description || '');
       setDbType(connection.dbType);
-      setHost(connection.host);
-      setPort(connection.port);
+      setHost(connection.host ?? '');
+      setPort(connection.port ?? 5432);
       setDatabaseName(connection.databaseName || '');
       setUsername(connection.username || '');
       setPassword('');
-      setUseSsl(connection.useSsl);
+      setUseSsl(connection.useSsl ?? false);
 
-      const opts = (connection.options as Record<string, unknown>) || {};
-      setHttpPath((opts.httpPath as string) || '');
-      setAccount((opts.account as string) || '');
-      setWarehouse((opts.warehouse as string) || '');
-      setRole((opts.role as string) || '');
-      setSchema((opts.schema as string) || '');
-      setInstanceName((opts.instanceName as string) || '');
-      setEncrypt((opts.encrypt as boolean) || false);
-      setTrustServerCertificate((opts.trustServerCertificate as boolean) ?? true);
-
-      // S3 options
-      if (opts.region) setRegion(opts.region as string);
-      if (opts.bucket) setBucket(opts.bucket as string);
-      if (opts.pathPrefix) setPathPrefix(opts.pathPrefix as string);
-      if (opts.endpointUrl) setEndpointUrl(opts.endpointUrl as string);
-
-      // Azure Blob options
-      if (opts.containerName) setContainerName(opts.containerName as string);
-      if (opts.authMethod && connection.dbType === 'azure_blob') setAuthMethod(opts.authMethod as 'key' | 'sas');
-
-      // Snowflake auth method (private key is never sent back from server)
-      if (connection.dbType === 'snowflake') {
-        setSnowflakeAuthMethod((opts.authMethod as 'password' | 'key_pair') || 'password');
-      }
-
-      // Databricks auth method
-      if (connection.dbType === 'databricks') {
-        setDatabricksAuthMethod((opts.authMethod as 'token' | 'oauth_m2m') || 'token');
-        if (opts.oauthClientId) setOauthClientId(opts.oauthClientId as string);
-      }
+      const stored = optionFieldsOf(connection);
+      setHttpPath(stored.httpPath);
+      setAccount(stored.account);
+      setWarehouse(stored.warehouse);
+      setRole(stored.role);
+      setSchema(stored.schema);
+      setInstanceName(stored.instanceName);
+      setEncrypt(stored.encrypt);
+      setTrustServerCertificate(stored.trustServerCertificate);
+      setRegion(stored.region);
+      setBucket(stored.bucket);
+      setPathPrefix(stored.pathPrefix);
+      setEndpointUrl(stored.endpointUrl);
+      setContainerName(stored.containerName);
+      setAuthMethod(stored.authMethod);
+      // The private key is never sent back from the server
+      setSnowflakeAuthMethod(stored.snowflakeAuthMethod);
+      setDatabricksAuthMethod(stored.databricksAuthMethod);
+      setOauthClientId(stored.oauthClientId);
     } else {
       resetForm();
     }
     setTestResult(null);
     setError(null);
+    setSecretNeeded(false);
   }, [connection, resetKey]);
 
-  // Build options object from type-specific fields
-  const buildOptions = (): Record<string, unknown> | undefined => {
-    const opts: Record<string, unknown> = {};
-
-    switch (dbType) {
-      case 'databricks':
-        opts.authMethod = databricksAuthMethod;
-        if (httpPath) opts.httpPath = httpPath;
-        if (databricksAuthMethod === 'oauth_m2m' && oauthClientId) opts.oauthClientId = oauthClientId;
-        break;
-      case 'snowflake':
-        opts.authMethod = snowflakeAuthMethod;
-        if (account) opts.account = account;
-        if (warehouse) opts.warehouse = warehouse;
-        if (role) opts.role = role;
-        if (schema) opts.schema = schema;
-        break;
-      case 'sqlserver':
-        if (instanceName) opts.instanceName = instanceName;
-        opts.encrypt = encrypt;
-        opts.trustServerCertificate = trustServerCertificate;
-        break;
-      case 'postgresql':
-      case 'mysql':
-        if (schema) opts.schema = schema;
-        break;
-      case 's3':
-        if (region) opts.region = region;
-        if (bucket) opts.bucket = bucket;
-        if (pathPrefix) opts.pathPrefix = pathPrefix;
-        if (endpointUrl) opts.endpointUrl = endpointUrl;
-        break;
-      case 'azure_blob':
-        if (containerName) opts.containerName = containerName;
-        if (pathPrefix) opts.pathPrefix = pathPrefix;
-        opts.authMethod = authMethod;
-        break;
-    }
-
-    return Object.keys(opts).length > 0 ? opts : undefined;
+  const optionFields: OptionFields = {
+    httpPath,
+    account,
+    warehouse,
+    role,
+    schema,
+    instanceName,
+    encrypt,
+    trustServerCertificate,
+    region,
+    bucket,
+    pathPrefix,
+    endpointUrl,
+    containerName,
+    authMethod,
+    snowflakeAuthMethod,
+    databricksAuthMethod,
+    oauthClientId,
   };
+  const settings = { dbType, host, port, databaseName, username, useSsl };
 
   // Handle database type change
   const handleDbTypeChange = (newType: DatabaseType) => {
@@ -278,30 +260,21 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
     return null;
   };
 
-  // Derive the effective host for S3 (region doubles as host for backend validation)
-  // Snowflake uses Account instead of Host — send account as host for backend DTO validation
-  const effectiveHost = dbType === 's3' ? region : dbType === 'snowflake' ? (account || 'snowflake') : host;
-
   // What a test sends
   const testPayload = (): TestConnectionPayload => ({
-    dbType,
-    host: effectiveHost.trim(),
-    port,
-    databaseName: databaseName.trim() || undefined,
-    username: username.trim() || undefined,
+    ...newSettings(settings, optionFields),
     password:
       dbType === 'snowflake' && snowflakeAuthMethod === 'key_pair'
         ? privateKey
           ? JSON.stringify({ privateKey, ...(passphrase ? { passphrase } : {}) })
           : undefined
         : password || undefined,
-    useSsl,
-    options: buildOptions(),
   });
 
   // Handle submit
   const handleSubmit = async () => {
     setError(null);
+    setSecretNeeded(false);
 
     const validationError = validateForm();
     if (validationError) {
@@ -316,13 +289,7 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
       const data: any = {
         name: name.trim(),
         description: description.trim() || empty,
-        dbType,
-        host: effectiveHost.trim(),
-        port,
-        databaseName: databaseName.trim() || empty,
-        username: username.trim() || empty,
-        useSsl,
-        options: buildOptions(),
+        ...(connection ? editedSettings(connection, settings, optionFields) : newSettings(settings, optionFields)),
       };
 
       // Build credential payload
@@ -339,7 +306,10 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
 
       await onSave(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save connection');
+      const code = err instanceof ApiError ? err.code : undefined;
+      if (connection && code === 'CONNECTION_PASSWORD_REQUIRED') setSecretNeeded(true);
+      else if (connection && code === 'CONNECTION_CREATION_RESTRICTED') setError(SETTINGS_RESTRICTED_TEXT);
+      else setError(err instanceof Error ? err.message : 'Failed to save connection');
     } finally {
       setIsSubmitting(false);
     }
@@ -385,6 +355,10 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
             ? 'Client Secret'
             : 'Access Token'
           : 'Password';
+
+  const usesPrivateKey = dbType === 'snowflake' && snowflakeAuthMethod === 'key_pair';
+  const secretName = usesPrivateKey ? 'Private Key' : passwordLabel === 'Password' ? 'password' : passwordLabel;
+  const secretNeededText = `Enter the ${secretName} again to change where or how Knecta connects.`;
 
   // Read-only guidance: the agents send LLM-written SQL through this connection.
   const readOnlyHint =
@@ -501,17 +475,22 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
             disabled={isSubmitting}
           />
         )}
-        {!(dbType === 'snowflake' && snowflakeAuthMethod === 'key_pair') && (
+        {!usesPrivateKey && (
           <TextField
             label={passwordLabel}
             type="password"
             value={password}
             // The browser must not fill in the person's own Knecta password
             autoComplete="new-password"
-            onChange={(e) => setPassword(e.target.value)}
+            onChange={(e) => {
+              setPassword(e.target.value);
+              setSecretNeeded(false);
+            }}
+            inputRef={secretRef}
+            error={secretNeeded}
             sx={{ flex: { sm: 1 } }}
             disabled={isSubmitting}
-            helperText={connection ? 'Leave blank to keep existing' : undefined}
+            helperText={secretNeeded ? secretNeededText : connection ? 'Leave blank to keep existing' : undefined}
           />
         )}
       </Box>
@@ -623,9 +602,14 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
                 multiline
                 rows={4}
                 value={privateKey}
-                onChange={(e) => setPrivateKey(e.target.value)}
+                onChange={(e) => {
+                  setPrivateKey(e.target.value);
+                  setSecretNeeded(false);
+                }}
+                inputRef={secretRef}
+                error={secretNeeded}
                 disabled={isSubmitting}
-                helperText={connection ? 'Leave blank to keep existing' : 'Paste RSA private key in PEM format'}
+                helperText={secretNeeded ? secretNeededText : connection ? 'Leave blank to keep existing' : 'Paste RSA private key in PEM format'}
                 placeholder={'-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----'}
               />
               <TextField

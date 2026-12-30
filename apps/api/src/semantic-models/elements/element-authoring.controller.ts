@@ -54,7 +54,7 @@ export class ElementAuthoringController {
   @ApiData(CreatedElementSchema, { status: 201, description: '{ modelVersion, element, fields, relationships }; the lists only for a dataset' })
   @ApiResponse({ status: 400, description: 'Invalid body, METRIC_SCOPE_NOT_SUPPORTED or UNKNOWN_SOURCE (details.keys)' })
   @ApiResponse({ status: 403, description: 'Missing semantic_models:write, or connections:read when datasetSource names a connection' })
-  @ApiResponse({ status: 404, description: 'Model not found, DATASET_NOT_FOUND, or a new connection that does not exist' })
+  @ApiResponse({ status: 404, description: 'Model not found, DATASET_NOT_FOUND, or a connection of datasetSource that does not exist or that you have no access to' })
   @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE, MODEL_EMPTY, or ELEMENT_EXISTS: the name is taken, or a dataset already uses the table, or the same query on the same source' })
   @ApiResponse({
     status: 422,
@@ -70,7 +70,7 @@ export class ElementAuthoringController {
     @CurrentUser() user: RequestUser,
   ) {
     assertMayNameConnection(user, namesConnection(body));
-    return this.authoring.create(id, body, parseModelVersion(ifMatch), user.id);
+    return this.authoring.create(id, body, parseModelVersion(ifMatch), user);
   }
 
   @Post('from-query')
@@ -96,7 +96,7 @@ export class ElementAuthoringController {
   @ApiData(CreatedQueryDatasetSchema, { status: 201, description: '{ modelVersion, element, fields, relationships: [], fragment, warnings: [{ code, message }], check: { status, reasonCode, evidence } }' })
   @ApiResponse({ status: 400, description: 'Invalid body (also `sourceKeys` and `datasetSource` together), or UNKNOWN_SOURCE (details.keys): `datasetSource` names a key the model does not have' })
   @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED, no `semantic_models:write`, or no `connections:read` when `datasetSource` names a connection' })
-  @ApiResponse({ status: 404, description: 'Model not found, or a new connection that does not exist' })
+  @ApiResponse({ status: 404, description: 'Model not found, or a connection of datasetSource that does not exist or that you have no access to' })
   @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE, MODEL_EMPTY, MODEL_SOURCE_MISSING (the model has datasets and no source), or ELEMENT_EXISTS: the name is taken, or a query dataset has the same query on the same source (comments and white space aside; the same query on another connection is another dataset)' })
   @ApiResponse({
     status: 422,
@@ -115,7 +115,7 @@ export class ElementAuthoringController {
   ) {
     assertMayNameConnection(user, namesConnection(body));
     await this.queryChecks.checkRateLimit(user.id);
-    return this.authoring.createFromQuery(id, body, parseModelVersion(ifMatch), user.id);
+    return this.authoring.createFromQuery(id, body, parseModelVersion(ifMatch), user);
   }
 
   @Post('check')
@@ -128,6 +128,7 @@ export class ElementAuthoringController {
       'Puts the fragment into a copy of the model (`elementId` when it replaces a stored element) and returns its problems, as 200 with `valid: false`. ' +
       'When it is valid and `run` is not false, the read-only check of its kind runs: the table and columns of a dataset or field in the live catalog, the proof of a relationship ' +
       '(`datasetFragment` gives a side that is not saved yet), or the checks and dry run of a metric. A check that cannot run is `inconclusive`. ' +
+      'After a dry run that passed, rows are counted: a join that repeats rows of the dataset the metric measures is `failed` with `fan_out`, and a text the formula filters on that its column does not hold is `inconclusive` with `filter_value_unknown`. ' +
       'It runs on the connection of the dataset; `datasetSource` names it for a dataset that is not stored yet (the `fragment` of a new dataset, or the `datasetFragment` of a relationship), as in the create body, and stores nothing. ' +
       'For a query dataset it is the one source its query reads, also a connection the model does not have yet; a fragment that states another in `source_keys` is 422 QUERY_DATASET_SOURCE_NOT_ALLOWED. ' +
       'Where the model reads every database of that connection, the query names the database asked for in front of every table (`database.schema.table`): otherwise the check, or the proof of the relationship, is not run on it (`database_unknown`, QUERY_TABLE_NOT_FOUND). ' +
@@ -145,7 +146,7 @@ export class ElementAuthoringController {
   @ApiData(ElementCheckResultSchema, { description: '{ valid, problems, documentProblems, warnings, check: { status, reasonCode, evidence } | null }' })
   @ApiResponse({ status: 400, description: 'Invalid body (also datasetSource without an unsaved dataset) or UNKNOWN_SOURCE (details.keys)' })
   @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED for a query dataset, missing semantic_models:write, or connections:read when datasetSource names a connection' })
-  @ApiResponse({ status: 404, description: 'Model not found, ELEMENT_NOT_FOUND, DATASET_NOT_FOUND, or a new connection that does not exist' })
+  @ApiResponse({ status: 404, description: 'Model not found, ELEMENT_NOT_FOUND, DATASET_NOT_FOUND, or a connection of datasetSource that does not exist or that you have no access to' })
   @ApiResponse({ status: 422, description: 'SOURCE_REQUIRED (details.dataset): the unsaved dataset names a source the model does not have, or none can be told, and there is no datasetSource; SOURCE_NOT_DISCOVERABLE (details: { connectionId, reason }); or QUERY_DATASET_SOURCE_NOT_ALLOWED' })
   @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE, MODEL_EMPTY or ELEMENT_NOT_IN_MODEL' })
   @ApiResponse({ status: 429, description: 'TOO_MANY_REQUESTS' })
@@ -156,7 +157,7 @@ export class ElementAuthoringController {
     @CurrentUser() user: RequestUser,
   ) {
     assertMayNameConnection(user, namesConnection(body));
-    return this.checks.check(id, body, parseModelVersion(ifMatch), user.id);
+    return this.checks.check(id, body, parseModelVersion(ifMatch), user);
   }
 
   @Put(':elementId')

@@ -448,6 +448,9 @@ function withoutStrings(sql: string): string {
   return sql.replace(/'(?:[^']|'')*'/g, "''");
 }
 
+/** A text in Databricks SQL: in single or double quotes, with backslash escapes. */
+const DATABRICKS_TEXT = /('(?:[^'\\]|\\[\s\S])*'|"(?:[^"\\]|\\[\s\S])*")/;
+
 /**
  * Rewrite the column references of an expression to `<dataset alias>.<column>`
  * and list the datasets they name, in order of appearance. A qualifier is
@@ -457,16 +460,18 @@ function withoutStrings(sql: string): string {
  * become `orders.status` (the agent writes `schema.table.column`, and
  * PostgreSQL only accepts the alias once a table is aliased). String
  * literals are left as they are; a qualifier that names no dataset is kept.
+ * `dialect`: the engine the expression is for, where Databricks differs.
  */
-export function rewriteReferences(expression: string, datasets: readonly OSIDataset[]): { expression: string; used: string[] } {
+export function rewriteReferences(expression: string, datasets: readonly OSIDataset[], dialect?: string): { expression: string; used: string[] } {
   const byName = new Map(datasets.map((d) => [d.name.toLowerCase(), d]));
   const byTable = new Map<string, OSIDataset>();
   for (const d of datasets) if (!byTable.has(tableOf(d))) byTable.set(tableOf(d), d);
   const used: string[] = [];
-  const part = '(?:"(?:[^"]|"")+"|[A-Za-z_][A-Za-z0-9_$]*)';
+  // Backticks quote a name in Databricks SQL and stand in no expression of the other engines
+  const part = '(?:"(?:[^"]|"")+"|`(?:[^`]|``)+`|[A-Za-z_][A-Za-z0-9_$]*)';
   const chain = new RegExp(`${part}(?:\\s*\\.\\s*${part})+`, 'g');
   const rewritten = expression
-    .split(/('(?:[^']|'')*')/)
+    .split(dialect === 'databricks' ? DATABRICKS_TEXT : /('(?:[^']|'')*')/)
     .map((segment, i) => {
       if (i % 2 === 1) return segment; // a string literal
       return segment.replace(chain, (match) => {
@@ -476,7 +481,7 @@ export function rewriteReferences(expression: string, datasets: readonly OSIData
         const d = byName.get(qualifier) ?? byTable.get(qualifier);
         if (!d) return match;
         if (!used.includes(d.name)) used.push(d.name);
-        return `${ident(d.name)}.${column}`;
+        return `${ident(d.name, dialect)}.${column}`;
       });
     })
     .join('');
@@ -504,13 +509,19 @@ function fieldNames(d: OSIDataset): Set<string> {
   return new Set([...(d.fields ?? []).map((f) => f?.name?.toLowerCase()), ...(d.primary_key ?? []).map(col)].filter(Boolean) as string[]);
 }
 
-function ident(name: string): string {
-  return /^[a-z_][a-z0-9_]*$/.test(name) ? name : `"${name.replace(/"/g, '""')}"`;
+function ident(name: string, dialect?: string): string {
+  if (/^[a-z_][a-z0-9_]*$/.test(name)) return name;
+  return dialect === 'databricks' ? `\`${name.replace(/`/g, '``')}\`` : `"${name.replace(/"/g, '""')}"`;
 }
 
-/** `schema.table` of a dataset source (last two parts), each part quoted when needed. */
-function sourceRef(d: OSIDataset): string {
-  return (sourceNames(d.source) ?? [d.name]).slice(-2).map(ident).join('.');
+/** A value as a text literal. Databricks reads a backslash in one as an escape, and that is how it writes a quote. */
+function textLiteral(value: string, dialect?: string): string {
+  return dialect === 'databricks' ? `'${value.replace(/[\\']/g, '\\$&')}'` : `'${value.replace(/'/g, "''")}'`;
+}
+
+/** `schema.table` of a dataset source (last two parts; with its catalog in Databricks), each part quoted when needed. */
+function sourceRef(d: OSIDataset, dialect?: string): string {
+  return (sourceNames(d.source) ?? [d.name]).slice(dialect === 'databricks' ? -3 : -2).map((name) => ident(name, dialect)).join('.');
 }
 
 export type MetricSql = { sql: string } | { error: string };
@@ -543,14 +554,98 @@ export interface MetricByGroup {
  * the values of one column instead. An error when the datasets cannot be found
  * or connected.
  */
-export function buildMetricSql(model: unknown, metric: OSIMetric, options: MetricSqlOptions = {}, byGroup?: MetricByGroup): MetricSql {
+export function buildMetricSql(
+  model: unknown,
+  metric: OSIMetric,
+  options: MetricSqlOptions = {},
+  byGroup?: MetricByGroup,
+  /** The engine the statement runs on, where it writes names, tables or texts in its own way (Databricks). So in the builders below. */
+  dialect?: string,
+): MetricSql {
+  const parts = metricFrom(model, metric, options, byGroup, dialect);
+  if ('error' in parts) return parts;
+  const { from, datasets, expression } = parts;
+  if (byGroup) {
+    const column = `${ident(byGroup.dataset, dialect)}.${ident(byGroup.column, dialect)}`;
+    const values = byGroup.expressions.map((e, i) => `(${rewriteReferences(e, datasets, dialect).expression}) AS v${i + 1}`);
+    return { sql: `SELECT ${byGroup.select} FROM (SELECT ${values.join(', ')} FROM ${from} WHERE ${column} IS NOT NULL GROUP BY ${column}) AS metric_groups` };
+  }
+  return { sql: `SELECT (${expression}) AS metric_value FROM ${from}` };
+}
+
+/**
+ * The SELECT of one row that tells whether the joins of `metric` repeat rows
+ * (#1345): for each of `measured` (names of its datasets), the rows of that
+ * dataset once the others are joined to it along the joins the metric is
+ * evaluated on, and then its own rows. The joins of this count are left joins
+ * from the measured dataset, so a row without a match stays: the first number
+ * is larger than the second exactly when a row is repeated, however many rows
+ * the inner joins of the metric drop.
+ */
+export function buildFanOutSql(model: unknown, metric: OSIMetric, measured: readonly string[], options: MetricSqlOptions = {}, dialect?: string): MetricSql {
+  const parts = metricFrom(model, metric, options, undefined, dialect);
+  if ('error' in parts) return parts;
+  if (measured.some((d) => !parts.relations.has(d))) return { error: 'measured_dataset_not_joined' };
+  const relation = (name: string) => `${parts.relations.get(name)} AS ${ident(name, dialect)}`;
+  const counts = measured.flatMap((start, i) => {
+    let from = relation(start);
+    const joined = new Set([start]);
+    const left = [...parts.joins];
+    // The joins form a tree, so from any of its datasets one of them always reaches a new one
+    while (left.length > 0) {
+      const at = left.findIndex((j) => joined.has(j.rel.from) !== joined.has(j.rel.to));
+      if (at < 0) break;
+      const [{ rel, on }] = left.splice(at, 1);
+      const next = joined.has(rel.from) ? rel.to : rel.from;
+      joined.add(next);
+      from += ` LEFT JOIN ${relation(next)} ON ${on}`;
+    }
+    return [`(SELECT COUNT(*) FROM ${from}) AS joined_${i + 1}`, `(SELECT COUNT(*) FROM ${relation(start)}) AS measured_${i + 1}`];
+  });
+  return { sql: `SELECT ${counts.join(', ')}` };
+}
+
+/** A text value a metric compares a column with; `wrappers` are functions around the column, outermost first. */
+export interface ColumnValue {
+  dataset: string;
+  column: string;
+  wrappers: readonly string[];
+  value: string;
+}
+
+/** The SELECT of one row that counts, for each value, the rows of its dataset that hold it (#1345). */
+export function buildFilterValuesSql(model: unknown, values: readonly ColumnValue[], dialect?: string): MetricSql {
+  const byName = new Map(datasetsOf(model).map((d) => [d.name, d]));
+  const counts: string[] = [];
+  for (const [i, v] of values.entries()) {
+    const dataset = byName.get(v.dataset);
+    if (!dataset || isQueryDataset(dataset)) return { error: `not_a_table: ${v.dataset}` };
+    const column = v.wrappers.reduceRight((inner, fn) => `${fn.toUpperCase()}(${inner})`, ident(v.column, dialect));
+    counts.push(`(SELECT COUNT(*) FROM ${sourceRef(dataset, dialect)} WHERE ${column} = ${textLiteral(v.value, dialect)}) AS value_${i + 1}`);
+  }
+  return counts.length > 0 ? { sql: `SELECT ${counts.join(', ')}` } : { error: 'no_values' };
+}
+
+interface MetricFrom {
+  /** What stands after FROM: the datasets of the metric, joined. */
+  from: string;
+  /** What each of them is read from, by its name. */
+  relations: Map<string, string>;
+  /** The joins of `from`: a tree over its datasets. */
+  joins: Array<{ rel: OSIRelationship; on: string }>;
+  datasets: OSIDataset[];
+  /** The formula with the names of the datasets as aliases. */
+  expression: string;
+}
+
+function metricFrom(model: unknown, metric: OSIMetric, options: MetricSqlOptions, byGroup?: MetricByGroup, dialect?: string): MetricFrom | { error: string } {
   const original = metricExpression(metric);
   if (!original) return { error: 'no_expression' };
   if (original.includes(';')) return { error: 'not_a_single_expression' };
   const defs = definitions(model);
   const datasets = datasetsOf(model);
   const relationships = defs.flatMap((d) => (d.relationships ?? []) as OSIRelationship[]).filter((r) => r?.from && r?.to);
-  const rewritten = rewriteReferences(original, datasets);
+  const rewritten = rewriteReferences(original, datasets, dialect);
   const expression = rewritten.expression;
   let used = rewritten.used;
   if (used.length === 0) {
@@ -564,6 +659,7 @@ export function buildMetricSql(model: unknown, metric: OSIMetric, options: Metri
     if (!byName.has(byGroup.dataset)) return { error: 'unknown_group_dataset' };
     used = [...used, byGroup.dataset];
   }
+  const name = (id: string) => ident(id, dialect);
   const root = used[0];
 
   // Breadth-first search over the relationships, undirected
@@ -596,27 +692,24 @@ export function buildMetricSql(model: unknown, metric: OSIMetric, options: Metri
       joins.push(p);
     }
   }
-  const inTreeDatasets = [root, ...joins.map((j) => j.name)].map((name) => byName.get(name)!);
+  const inTreeDatasets = [root, ...joins.map((j) => j.name)].map((n) => byName.get(n)!);
   const relations = new Map<string, string>();
   for (const d of inTreeDatasets) {
     const relation = options.relationOf?.(d) ?? null;
     if (relation === null && isQueryDataset(d)) return { error: `query_dataset: ${d.name}` };
-    relations.set(d.name, relation ?? sourceRef(d));
+    relations.set(d.name, relation ?? sourceRef(d, dialect));
   }
-  let from = `${relations.get(root)} AS ${ident(root)}`;
+  let from = `${relations.get(root)} AS ${name(root)}`;
+  const conditions: MetricFrom['joins'] = [];
   for (const j of joins) {
     const on = j.rel.from_columns
-      .map((c, i) => `${ident(j.rel.from)}.${ident(stripQuotes(c))} = ${ident(j.rel.to)}.${ident(stripQuotes(j.rel.to_columns[i] ?? ''))}`)
+      .map((c, i) => `${name(j.rel.from)}.${name(stripQuotes(c))} = ${name(j.rel.to)}.${name(stripQuotes(j.rel.to_columns[i] ?? ''))}`)
       .join(' AND ');
     if (!on) return { error: `relationship_without_columns: ${j.rel.name}` };
-    from += ` JOIN ${relations.get(j.name)} AS ${ident(j.name)} ON ${on}`;
+    from += ` JOIN ${relations.get(j.name)} AS ${name(j.name)} ON ${on}`;
+    conditions.push({ rel: j.rel, on });
   }
-  if (byGroup) {
-    const column = `${ident(byGroup.dataset)}.${ident(byGroup.column)}`;
-    const values = byGroup.expressions.map((e, i) => `(${rewriteReferences(e, datasets).expression}) AS v${i + 1}`);
-    return { sql: `SELECT ${byGroup.select} FROM (SELECT ${values.join(', ')} FROM ${from} WHERE ${column} IS NOT NULL GROUP BY ${column}) AS metric_groups` };
-  }
-  return { sql: `SELECT (${expression}) AS metric_value FROM ${from}` };
+  return { from, relations, joins: conditions, datasets, expression };
 }
 
 /**

@@ -4,7 +4,8 @@
  * log or audit it.
  */
 import type { Prisma } from '@prisma/client';
-import type { ChangeAction, ChangeCounts, ChangedField, ChangeItemData, ChangeSummary, ConnectedModel, ElementSide, HistoryItemKind, RenamedDomains } from './change-types';
+import type { RegenerationScope } from '../semantic-models/regeneration/regeneration-types';
+import type { ChangeAction, ChangeCounts, ChangedField, ChangeItemData, ChangeSummary, ConnectedModel, ContextChangeCounts, ElementSide, HistoryItemKind, RenamedDomains } from './change-types';
 import { isAffectedOnly } from './diff';
 
 const PERSON_SELECT = { select: { id: true, displayName: true, providerDisplayName: true } } as const;
@@ -85,6 +86,10 @@ export interface HistoryVersionView {
   actor: HistoryPerson | null;
   counts: ChangeSummary['counts'];
   labels: ChangeSummary['labels'];
+  /** Absent when the context did not change, and in versions stored before it was counted. */
+  contextChange?: ContextChangeCounts;
+  /** Absent when no run made the version, and in versions stored before it was recorded. */
+  regenerationScope?: RegenerationScope;
   /** Added, changed and removed elements; without those only affected. */
   elementCount: number;
   reason: string | null;
@@ -103,7 +108,7 @@ export const changedIn = (counts: ChangeSummary['counts']): number =>
   Object.values(counts).reduce((sum, c: ChangeCounts) => sum + c.added + c.changed + c.removed, 0);
 
 export function versionViewOf(row: VersionRow, currentVersion: number): HistoryVersionView {
-  const { counts, labels, semanticModel, renamedDomains } = row.summary as unknown as ChangeSummary;
+  const { counts, labels, contextChange, regenerationScope, semanticModel, renamedDomains } = row.summary as unknown as ChangeSummary;
   const elementCount = changedIn(counts);
   return {
     version: row.version,
@@ -113,6 +118,8 @@ export function versionViewOf(row: VersionRow, currentVersion: number): HistoryV
     counts,
     // Changed elements come first: one that was only affected is named when nothing was changed
     labels: elementCount > 0 ? labels.slice(0, elementCount) : labels,
+    ...(contextChange ? { contextChange } : {}),
+    ...(regenerationScope ? { regenerationScope } : {}),
     elementCount,
     reason: row.reason,
     fileName: row.fileName,

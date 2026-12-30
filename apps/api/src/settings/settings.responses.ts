@@ -249,6 +249,7 @@ export const SystemSettingsSchema = component(
       profiling: z.object({
         sampleRows: z.number(),
         maxSampleValues: z.number(),
+        randomSample: z.boolean(),
       }),
       describe: z.object({
         columnsPerCall: z.number(),
@@ -290,6 +291,26 @@ export const SystemSettingsSchema = component(
       }),
       traces: z.object({
         retentionDays: z.number(),
+      }),
+      context: z.object({
+        files: z.object({
+          maxPdfMb: z.number().describe('Largest PDF that can be added as context, in MB.'),
+          maxPages: z.number().describe('Most pages of such a PDF.'),
+        }),
+        wholeShare: z.number().describe('Up to this part of the window of a model, the context goes whole into every call.'),
+        callShare: z.number().describe('The most of the window that the context of one call takes when it does not go whole.'),
+      }),
+      evidence: z.object({
+        enabled: z.boolean().describe('A run also learns from the SQL people wrote: views, SQL files and, when switched on, query history.'),
+        views: z.object({
+          enabled: z.boolean().describe('Read the definitions of the views in the schemas of the tables.'),
+        }),
+        minFingerprints: z.number().describe('Distinct queries that must join two columns before the join is tried as a relationship. One join in a view or a SQL file is enough.'),
+        queryHistory: z.object({
+          enabled: z.boolean().describe('Query history can be read, for the connections that have it switched on. Off: none is read.'),
+          defaultDays: z.number().describe('Days a connection starts with.'),
+          maxStatements: z.number().describe('Most past queries a run reads of one connection.'),
+        }),
       }),
     }),
     ontologyDoctor: z.object({

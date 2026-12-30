@@ -68,7 +68,7 @@ import { DatasetsReviewTab } from '../components/semantic-models/review/Datasets
 import { RelationshipsReviewTab } from '../components/semantic-models/review/RelationshipsReviewTab';
 import { RestorableHistory, modelHistoryPaths } from '../components/history';
 import { DomainsTab } from '../components/semantic-models/domains/DomainsTab';
-import { modelDomainCounts } from '../components/semantic-models/review/datasetDocument';
+import { datasetsOf, modelDomainCounts } from '../components/semantic-models/review/datasetDocument';
 import { useRegenerationFlow } from '../components/semantic-models/regeneration/useRegenerationFlow';
 import { SemanticModelDeletionCard } from '../components/semantic-models/deletion/SemanticModelDeletionCard';
 import {
@@ -87,7 +87,11 @@ import { AddDatasetFlow, type ModelSource } from '../components/semantic-models/
 import { failedTableRequest, severalSources, tableId } from '../components/semantic-models/modelSources';
 import { editDatasetLink, useRegenerationLink } from '../components/semantic-models/regeneration/regenerationLinks';
 import { SchemaDriftDialog } from '../components/semantic-models/regeneration/SchemaDriftDialog';
+import { ContextCard } from '../components/semantic-models/context/ContextCard';
+import { useContextUpdate } from '../components/semantic-models/context/useContextUpdate';
+import type { ContextUpdateOptions } from '../components/semantic-models/context/GenerationContextDialog';
 import { AiInstructionsCard } from '../components/semantic-models/overview/AiInstructionsCard';
+import { ReviewFirstCard } from '../components/semantic-models/overview/ReviewFirstCard';
 import { KeepUpToDateCard } from '../components/semantic-models/regeneration/KeepUpToDateCard';
 import type { EntryScope, OutstandingFailedTable } from '../services/semanticModelRegeneration';
 import { CardSkeleton, ConnectionNotice, ErrorBanner, PageContainer, PageHeader, StatusChip, DateTime, useDisplayTimeZone } from '../ui';
@@ -396,6 +400,19 @@ export default function SemanticModelDetailPage() {
     },
   });
 
+  // #1341: a context saved on this page, what it was before, and the update that was asked for with it
+  const [contextBefore, setContextBefore] = useState<{ modelId: string; ctx: GenerationContext | null } | null>(null);
+  const contextUpdate = useContextUpdate(model?.modelVersion ?? 0, regeneration.startNow, refresh);
+  const contextUpdateOptions: ContextUpdateOptions = useMemo(
+    () => ({ datasets: datasetsOf(model?.model).flatMap((d) => (typeof d.name === 'string' ? d.name : [])), canGenerate, onUpdate: contextUpdate.begin }),
+    [model?.model, canGenerate, contextUpdate.begin],
+  );
+  const onContextEdited = (ctx: GenerationContext, before: GenerationContext | null) => {
+    onContextSaved(ctx);
+    if (ctx.changed !== false) setContextBefore({ modelId: ctx.semanticModelId, ctx: before });
+    setSnackbar({ open: true, message: ctx.changed === false ? 'The context was already saved' : 'Context saved', severity: 'success' });
+  };
+
   const openChanges = useCallback(() => setDriftOpen(true), []);
   const onLinkRefused = useCallback((message: string) => setSnackbar({ open: true, message, severity: 'warning' }), []);
   // A link can open the regenerate or the Schema changes dialog (the Ontology Doctor's treatments).
@@ -650,16 +667,15 @@ export default function SemanticModelDetailPage() {
             modelName={model.name}
             modelVersion={model.modelVersion}
             canWrite={canWrite}
-            onSaved={(ctx) => {
-              onContextSaved(ctx);
-              setSnackbar({ open: true, message: ctx.changed === false ? 'The context was already saved' : 'Context saved', severity: 'success' });
-            }}
+            update={contextUpdateOptions}
+            onSaved={onContextEdited}
             onReload={() => void refresh()}
           />
         </OssieChips>
         <ModelSourcesLine sources={sourcesOfModel(model)} />
       </PageHeader>
 
+      {contextUpdate.notice}
       {regeneration.status}
       {excel.status}
       <ReviewProgressCard summary={summary} lastRun={model.lastRun} error={summaryError} />
@@ -693,6 +709,22 @@ export default function SemanticModelDetailPage() {
       <Box role="tabpanel" aria-label={TAB_LABEL[tab]}>
         {tab === 'overview' && (
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <ContextCard
+              key={`context-${model.id}`}
+              modelId={model.id}
+              modelName={model.name}
+              modelVersion={model.modelVersion}
+              canWrite={canWrite}
+              update={contextUpdateOptions}
+              before={contextBefore?.modelId === model.id ? contextBefore.ctx : null}
+              onSaved={onContextEdited}
+              onReload={refresh}
+              onMessage={(message) => {
+                setSnackbar({ open: true, message, severity: 'success' });
+                void refresh();
+              }}
+              historyPath={modelTabPath(model.id, 'history')}
+            />
             {model.model && (
               <AiInstructionsCard
                 key={model.id}
@@ -705,6 +737,7 @@ export default function SemanticModelDetailPage() {
                 onReload={refresh}
               />
             )}
+            {model.model && <ReviewFirstCard key={`review:${model.id}`} modelId={model.id} modelVersion={model.modelVersion} />}
             <OverviewTab model={model} />
             {model.model && (
               <KeepUpToDateCard

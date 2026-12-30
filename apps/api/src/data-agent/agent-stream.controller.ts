@@ -31,6 +31,7 @@ import { SystemSettingsService } from '../settings/system-settings/system-settin
 import { ApiTag } from '../openapi/api-tags';
 import { ApiData } from '../openapi/response-schema';
 import { AnswerNowResultSchema, StopAnswerResultSchema } from './data-agent.responses';
+import { traceErrorText } from '../llm/credential-redaction';
 
 /**
  * Agent Stream Controller
@@ -181,8 +182,8 @@ export class AgentStreamController {
         emit({ type: 'message_error', message: SETUP_FAILURE_MESSAGE.provider_not_available, code: 'provider_not_available' });
         return;
       }
-      const errorMessage = error instanceof Error ? error.message : 'An error occurred';
-      const errorStack = error instanceof Error ? error.stack : undefined;
+      const errorMessage = error instanceof Error ? traceErrorText(error) : 'An error occurred';
+      const errorStack = error instanceof Error && error.stack ? traceErrorText(error.stack) : undefined;
       this.logger.error(`Stream error: ${errorMessage}`, errorStack);
       emit({ type: 'message_error', message: errorMessage });
     } finally {

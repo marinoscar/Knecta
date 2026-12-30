@@ -94,6 +94,8 @@ export interface BusinessOnlyAnswer {
     llm: Pick<LlmService, 'resolveModelName'>;
     messages: Pick<DataAgentService, 'updateAssistantMessage' | 'persistTraces' | 'storeActivity'>;
     logger: Pick<Logger, 'log' | 'warn' | 'error'>;
+    /** The message of an error without credentials: it is stored and sent. */
+    errorText: (error: Error) => string;
   };
 }
 
@@ -298,7 +300,7 @@ export async function answerBusinessOnly(answer: BusinessOnlyAnswer): Promise<vo
   } catch (error) {
     // A stop, a deleted chat and an answer that has ended are the service's to finish
     if (signal.aborted || error instanceof AnswerEndedError || error instanceof ChatDeletedError) throw error;
-    const message = error instanceof Error ? error.message : 'Agent execution failed';
+    const message = error instanceof Error ? deps.errorText(error) : 'Agent execution failed';
     deps.logger.error(`Business-only answer failed for message ${messageId} (${error instanceof Error ? error.name : 'unknown'})`);
     const traces = tracer.getTraces();
     await persistTraces(traces);

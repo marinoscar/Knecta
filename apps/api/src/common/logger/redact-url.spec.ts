@@ -104,6 +104,10 @@ describe('redactUrl (#640)', () => {
     );
   });
 
+  it.each(['/api/catalog/connections/abc/tree', '/api/catalog/connections/abc/tree/'])('redacts q of the tree %s (#1342)', (path) => {
+    expect(redactUrl(`${path}?database=ventas&q=nomina&page=2`)).toBe(`${path}?database=ventas&q=${REDACTED}&page=2`);
+  });
+
   it('leaves the other catalog routes unchanged', () => {
     const url = '/api/catalog/tables/columns?connectionId=abc&database=db&schema=s&table=t';
     expect(redactUrl(url)).toBe(url);

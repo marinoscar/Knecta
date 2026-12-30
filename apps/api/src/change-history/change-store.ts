@@ -273,6 +273,7 @@ export async function insertVersion(tx: HistoryDb, subject: HistorySubject, inpu
       restoredFromVersion: meta.restoredFromVersion ?? null,
       summary: {
         ...diff.summary,
+        ...(meta.regenerationScope ? { regenerationScope: meta.regenerationScope } : {}),
         ...(meta.semanticModel ? { semanticModel: meta.semanticModel } : {}),
         ...(meta.renamedDomains ? { renamedDomains: meta.renamedDomains } : {}),
       } as unknown as Prisma.InputJsonValue,

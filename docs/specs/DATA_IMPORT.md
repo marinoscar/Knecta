@@ -173,11 +173,11 @@ The keys are also the run statuses while it runs (`status`, `currentPhase`). The
 
 ### Errors
 
-- **Converting** is isolated per table: a failure emits `table_error`, the other tables continue, and the step ends `failed` with `tables_failed`.
+- **Converting** is isolated per table: a failure emits `table_error` (its `error` is always "This table could not be converted."), the other tables continue, and the step ends `failed` with `tables_failed`.
 - When no table at all could be converted, or nothing in the file or the chosen sheets has data, the run and the import fail with `no_table_converted`; the message says which.
 - When the reader process runs out of memory or stops, the run fails with `file_too_complex` or `file_reader_stopped`.
 - When the reader of a run works on its file for more than 30 minutes, the run and the import fail with `file_read_too_slow`, also during conversion (it is not a `table_error`), and the next waiting run starts. The `errorMessage` says: "Reading this file took more than 30 minutes, so the import was stopped. Split it into smaller files and import each one."
-- Any other failure fails the run and the import with `import_failed`.
+- Any other failure fails the run and the import with `import_failed`. The `errorMessage` is one of Knecta's own sentences, never the text of the storage, DuckDB, the file system or the reading library: the missing sheet (`Sheet '<name>' not found in workbook`), "This file could not be read…", "The result of the import could not be saved. Try again.", or else "The import stopped because of a problem on the server. Try again." The log holds ids and the kind of error.
 
 ### Reading Files (a process of its own)
 
@@ -188,7 +188,7 @@ SheetJS is synchronous, so every file is read in a child process (`child_process
 - **Time:** the look into a file at upload and a sheet preview take at most 40 seconds, waiting for their turn included, because the proxy ends a request after 60. Over it the reader is killed (`file_read_too_slow`). The reader of a run may work on its file for 30 minutes (not a setting), counted as the time it takes to answer: loading the file, then each batch of rows. Waiting for its turn, the download of the source file, and the Parquet writes and uploads in between do not count. Over it the reader is killed too.
 - **End:** the reader is killed (SIGKILL) when its work is done, its time is over (40 seconds for a look, 30 minutes for a run), the run is cancelled, the client of a sheet preview leaves, or the API stops. Only when the API itself is killed does it finish what it is reading first, at most the current sheet of a run or the whole file of a preview.
 - **Client gone during an upload:** before the file is stored in S3, nothing is kept. From then on the import is recorded and stays: the look into the file goes on and its result is stored, whether the client is there or not. `parseResult` is `null` until then, and stays `null` when the API stops in between; the import can run without it.
-- **Failures:** out of memory is `file_too_complex`, whether V8 aborts (SIGABRT, exit code 134) or the kernel kills (SIGKILL, 137); any other end is `file_reader_stopped`. A sheet preview answers 422 `FILE_TOO_COMPLEX`, `FILE_READER_STOPPED` or `FILE_READ_TOO_SLOW`.
+- **Failures:** out of memory is `file_too_complex`, whether V8 aborts (SIGABRT, exit code 134) or the kernel kills (SIGKILL, 137); any other end is `file_reader_stopped`. A sheet preview answers 422 `FILE_TOO_COMPLEX`, `FILE_READER_STOPPED` or `FILE_READ_TOO_SLOW`; a content the reader cannot read is 422 `FILE_UNREADABLE`, a sheet the file does not have 422 `SHEET_NOT_FOUND`.
 - **An upload that cannot be read** still answers 201 with the import; its `parseResult` is `{ type, error, errorCode }` (older imports have no `errorCode`):
 
 | `errorCode` | Meaning | What the person can do |
@@ -338,7 +338,7 @@ Each selected sheet produces one Parquet file, `data-imports/{importId}/tables/{
 | `phase_complete` | `phase` and a count | The step ended |
 | `table_start` | `tableName`, `index`, `total` | Conversion of a table starts |
 | `table_complete` | `tableName`, `rowCount`, `index`, `total`, `percentComplete` | Table converted |
-| `table_error` | `tableName`, `error` | Table failed; others continue |
+| `table_error` | `tableName`, `error` (a fixed sentence) | Table failed; others continue |
 | `run_complete` | `importId`, `runId`, `status`, `totalTables`, `totalRows`, `totalBytes` | The run completed; last event |
 | `run_error` | `code`, `message` | The run failed or was cancelled; last event |
 
@@ -348,7 +348,7 @@ Each selected sheet produces one Parquet file, `data-imports/{importId}/tables/{
 
 | `code` | Meaning |
 |--------|---------|
-| `import_failed` | A step of the pipeline failed; `message` says why |
+| `import_failed` | A step of the pipeline failed; `message` is one of the sentences of [Errors](#errors) |
 | `no_table_converted` | None of the tables could be converted, or there is no data to import |
 | `file_too_complex` | Reading the file needs more memory than its reader may use |
 | `file_reader_stopped` | The reader process stopped unexpectedly |
@@ -470,7 +470,7 @@ At most one run of an import is live (`pending` or in a step). `POST /runs` lock
 
 ## API Endpoints
 
-All endpoints require a valid JWT Bearer token. RBAC is enforced per endpoint. Responses are wrapped as `{ "data": ... }`; the examples below show the content of `data`.
+All endpoints require a valid JWT Bearer token. RBAC is enforced per endpoint, and every route on an import or a run answers only its [creator and administrators](#ownership-scoping). Responses are wrapped as `{ "data": ... }`; the examples below show the content of `data`.
 
 ### Base URL
 
@@ -526,7 +526,7 @@ The name is taken from the file name; change it with `PATCH`.
 
 ### GET /api/data-imports
 
-List imports. The list is not filtered by user: everyone with `data_imports:read` sees all imports.
+List imports: your own; an administrator sees all.
 
 **Permission required**: `data_imports:read`
 
@@ -584,7 +584,7 @@ Parse one sheet and range of an Excel import and return a preview (400 for a CSV
 }
 ```
 
-`limit` is 1-200 (default 50). 422 `FILE_TOO_COMPLEX` or `FILE_READER_STOPPED` when the [reader process](#reading-files-a-process-of-its-own) fails, `FILE_READ_TOO_SLOW` after 40 seconds.
+`limit` is 1-200 (default 50). 422 `FILE_TOO_COMPLEX` or `FILE_READER_STOPPED` when the [reader process](#reading-files-a-process-of-its-own) fails, `FILE_READ_TOO_SLOW` after 40 seconds. 422 `FILE_UNREADABLE` when the file is not a workbook that can be read, and 422 `SHEET_NOT_FOUND` when it has no such sheet.
 
 **Response**: `201 Created` with `columns` (`name`, `detectedType`), `rows`, `totalRows` and `detectedTypes`. The types are guessed from every row of the sheet or range, not only from the `limit` rows returned.
 
@@ -619,7 +619,7 @@ Update the import name or parsing configuration. Any `config` sets the import st
 
 ### DELETE /api/data-imports/:id
 
-Delete an import, its runs and its S3 files; a live run is stopped. Its connection is deleted too, unless a semantic model uses it.
+Delete an import, its runs and its S3 files; a live run is stopped. Its connection is deleted too when you own it (administrators own every connection) and no semantic model uses it. A connection with another owner stays.
 
 **Permission required**: `data_imports:delete`
 
@@ -726,7 +726,16 @@ Optional live view of a run as Server-Sent Events. It starts nothing. 404 for an
 
 ### Ownership Scoping
 
-None, by design. Data imports are system-level, shared by everyone with the `data_imports` permissions, like connections and semantic models: a role's permissions apply to every import and run, whoever created it. `createdByUserId` records the creator and does not restrict access.
+An import, its preview and its runs are visible to the person who created the import (`createdByUserId`) and to administrators, on every route. Anyone else gets the 404 of an unknown id, also for a run id, and the list leaves it out. The `data_imports` permissions are needed as well. An import is not a shared item and cannot be shared. The routes declare no `access`: `data-imports.service.ts` checks it.
+
+What a run makes is shared through its **connection**, not through the import:
+
+- A new connection is owned by the person who ran the import and is private. An existing one keeps its owner.
+- Others reach the data by a grant on that connection ([ACCESS-CONTROL](ACCESS-CONTROL.md#data-imports)).
+- `connectionId` and `connection` of an import are `null`, and `outputTables[].connectionId` is left out, for a caller who has no access to the connection any more.
+- `connection.options` is `null` except for administrators: the connection signs in to Knecta's own storage, so only administrators see its host, account and options or change its settings.
+
+The connection a data import made signs in to Knecta's own storage: only administrators change its settings ([DATABASE-CONNECTIONS.md](DATABASE-CONNECTIONS.md#changing-settings)). Its name and description stay open.
 
 ---
 
@@ -846,7 +855,7 @@ The connection written in the last step stores the S3 secret access key encrypte
 
 - All endpoints require a valid JWT Bearer token (`Authorization: Bearer <token>`)
 - RBAC is enforced at the NestJS guard layer using the `@Auth({ permissions: [...] })` decorator
-- Imports are shared by design, with no ownership scoping (see [Ownership Scoping](#ownership-scoping))
+- An import is visible to its creator and administrators only (see [Ownership Scoping](#ownership-scoping))
 
 ### Rate Limiting
 

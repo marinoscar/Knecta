@@ -175,6 +175,31 @@ describeS3('S3 credentials as a DuckDB secret (#741)', () => {
     expect(rows).toEqual([[1, 'north'], [2, 'south'], [3, 'north']]);
   });
 
+  it('a connection with a pathPrefix reads nothing beside its folder (#1378)', async () => {
+    const mine = { ...params, options: { ...params.options, pathPrefix: folder } } as ConnectionParams;
+    const beside = { ...params, options: { ...params.options, pathPrefix: `${folder}/other` } } as ConnectionParams;
+    expect((await driver.executeReadOnlyQuery(mine, 'SELECT count(*)::int AS n FROM orders', 10)).rows).toEqual([[3]]);
+
+    const file = `s3://${bucket}/${key}`;
+    // Without a folder the statement reads the file
+    expect((await driver.executeReadOnlyQuery(params, `SELECT count(*)::int AS n FROM read_parquet('${file}')`, 10)).rows).toEqual([[3]]);
+    for (const sql of [`SELECT * FROM read_parquet('${file}')`, `SELECT * FROM '${file}'`, `FROM "${file}"`, `SELECT * FROM glob('s3://${bucket}/**')`]) {
+      await expect(driver.executeReadOnlyQuery(beside, sql, 10)).rejects.toThrow(/does not read that/);
+    }
+    await expect(driver.getSampleData(beside, bucket, '..', 'orders')).rejects.toThrow(/does not read that/);
+    await expect(driver.getSampleData(beside, `${bucket}/${key}?b=c`, '_root', 'x')).rejects.toThrow(/does not read that/);
+
+    // Behind those checks: the key of the session is good for the folder only
+    const scoped = await DuckDBSession.create({ storageType: 's3', credentials, scope: `s3://${bucket}/${folder}/other/` });
+    try {
+      const secrets = await scoped.query('SELECT scope FROM duckdb_secrets()');
+      expect(JSON.stringify(secrets.rows)).toContain(`${folder}/other/`);
+      await expect(scoped.query(`SELECT * FROM read_parquet('${file}')`)).rejects.toThrow();
+    } finally {
+      await scoped.close();
+    }
+  });
+
   it('refuses a statement that reads settings or secrets before it reaches the session', async () => {
     for (const sql of ["SELECT current_setting('s3_secret_access_key')", 'SELECT * FROM duckdb_settings()', 'SELECT * FROM duckdb_secrets()']) {
       await expect(driver.executeReadOnlyQuery(params, sql, 10)).rejects.toThrow(/^read-only: /);

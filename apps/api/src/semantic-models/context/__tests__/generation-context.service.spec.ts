@@ -11,6 +11,8 @@ import { GenerationContextService } from '../generation-context.service';
 import { storedRuns } from '../../runs/__tests__/helpers/stored-runs';
 import { SemanticModelRegenerationService } from '../../regeneration/regeneration.service';
 import { createPersistNode } from '../../agent/nodes/persist-model';
+import { RunContextService } from '../run-context.service';
+import { asAdmin } from '../../../../test/helpers/people';
 
 const MODEL_ID = '123e4567-e89b-12d3-a456-4266141740aa';
 const USER = '11111111-1111-4111-8111-111111111111';
@@ -56,6 +58,7 @@ describe('GenerationContextService', () => {
     const { service } = setup();
     expect(await service.get(MODEL_ID)).toEqual({
       semanticModelId: MODEL_ID, context: null, parts: [], length: 0, createdBy: null, updatedBy: null, updatedAt: null, modelVersion: 1,
+      limits: { maxPdfMb: 50, maxPages: 1000, maxFiles: 50 },
     });
   });
 
@@ -234,7 +237,7 @@ describe('regeneration runs read the generation context', () => {
 
   function regeneration(extra: Record<string, unknown> = {}) {
     const ctx = setup(extra);
-    const models = { getRun: jest.fn(async (id: string) => ctx.store.semanticModelRun.rows.find((r: any) => r.id === id)) };
+    const models = { connectionsToUse: async () => [], getRun: jest.fn(async (id: string) => ctx.store.semanticModelRun.rows.find((r: any) => r.id === id)) };
     const service = new SemanticModelRegenerationService(ctx.store, {} as any, models as any, ctx.service, storedRuns(ctx.store));
     const run = () => ctx.store.semanticModelRun.rows[0];
     const runAudit = () => ctx.audits().find((a: any) => a.action === 'semantic_models:run:create');
@@ -244,14 +247,14 @@ describe('regeneration runs read the generation context', () => {
 
   it('without a context, stores the one-off instructions unchanged', async () => {
     const { regen, run, runAudit } = regeneration();
-    await regen.createRun(MODEL_ID, body({ instructions: 'Keep labels short' }), USER);
+    await regen.createRun(MODEL_ID, body({ instructions: 'Keep labels short' }), asAdmin(USER));
     expect(run().instructions).toBe('Keep labels short');
     expect(runAudit().meta).toMatchObject({ contextMode: 'model', contextLength: 0, contextSaved: false });
   });
 
   it('by default uses the saved context, before the one-off instructions', async () => {
     const { regen, run, runAudit, model } = regeneration({ generationContext: SECRET_TEXT });
-    await regen.createRun(MODEL_ID, body({ instructions: 'Keep labels short' }), USER);
+    await regen.createRun(MODEL_ID, body({ instructions: 'Keep labels short' }), asAdmin(USER));
     expect(run().instructions).toBe(`${SECRET_TEXT}\n\nKeep labels short`);
     expect(model().modelVersion).toBe(1);
     expect(runAudit().meta).toMatchObject({ contextMode: 'model', contextLength: SECRET_TEXT.length });
@@ -260,7 +263,7 @@ describe('regeneration runs read the generation context', () => {
 
   it('override uses the given text for this run only', async () => {
     const { regen, run, model, audits } = regeneration({ generationContext: SECRET_TEXT });
-    await regen.createRun(MODEL_ID, body({ contextMode: 'override', context: 'Amounts are in cents.' }), USER);
+    await regen.createRun(MODEL_ID, body({ contextMode: 'override', context: 'Amounts are in cents.' }), asAdmin(USER));
     expect(run().instructions).toBe('Amounts are in cents.');
     expect(model().generationContext).toBe(SECRET_TEXT);
     expect(model().modelVersion).toBe(1);
@@ -269,13 +272,13 @@ describe('regeneration runs read the generation context', () => {
 
   it('override with an empty context runs without one', async () => {
     const { regen, run } = regeneration({ generationContext: SECRET_TEXT });
-    await regen.createRun(MODEL_ID, body({ contextMode: 'override', context: '' }), USER);
+    await regen.createRun(MODEL_ID, body({ contextMode: 'override', context: '' }), asAdmin(USER));
     expect(run().instructions ?? undefined).toBeUndefined();
   });
 
   it('saveContext also saves the override to the model, audited, and the plan names the new version', async () => {
     const { regen, run, model, audits } = regeneration({ generationContext: SECRET_TEXT });
-    await regen.createRun(MODEL_ID, body({ contextMode: 'override', context: 'Amounts are in cents.', saveContext: true }), USER, 1);
+    await regen.createRun(MODEL_ID, body({ contextMode: 'override', context: 'Amounts are in cents.', saveContext: true }), asAdmin(USER), 1);
     expect(run().instructions).toBe('Amounts are in cents.');
     expect(model()).toMatchObject({ generationContext: 'Amounts are in cents.', generationContextUpdatedById: USER, modelVersion: 2 });
     expect(run().plan.baseModelVersion).toBe(2);
@@ -287,25 +290,31 @@ describe('regeneration runs read the generation context', () => {
   it('a stale If-Match saves nothing', async () => {
     const { regen, model } = regeneration({ generationContext: SECRET_TEXT });
     expect(
-      await errorOf(regen.createRun(MODEL_ID, body({ contextMode: 'override', context: 'x', saveContext: true }), USER, 5)),
+      await errorOf(regen.createRun(MODEL_ID, body({ contextMode: 'override', context: 'x', saveContext: true }), asAdmin(USER), 5)),
     ).toMatchObject({ status: 409, body: { code: 'MODEL_VERSION_STALE' } });
     expect(model().generationContext).toBe(SECRET_TEXT);
   });
 });
 
 describe('the wizard stores the run instructions as the model context', () => {
-  function persist(instructions: string | null, run: Record<string, unknown> = {}, runId: string | null = null) {
+  function persist(instructions: string | null, run: Record<string, unknown> = {}, runId: string | null = null, rows: Record<string, unknown>[] = []) {
     const create = jest.fn(async ({ data }: any) => ({ id: 'model-1', ...data }));
     const history = createdModelReads(create);
     const tx = {
       ...history.tables,
       semanticModelRun: { findUnique: jest.fn().mockResolvedValue({ status: 'executing' }), update: jest.fn() },
       semanticModel: { create, ...history.reads },
-      semanticModelContextPart: { findMany: jest.fn().mockResolvedValue([]), createMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      semanticModelContextPart: {
+        findMany: jest.fn().mockResolvedValue([]),
+        createMany: jest.fn().mockResolvedValue({ count: 1 }),
+        updateMany: jest.fn().mockResolvedValue({ count: rows.length }),
+      },
       semanticModelElement: { findMany: jest.fn().mockResolvedValue([]), createMany: jest.fn().mockResolvedValue({ count: 0 }), update: jest.fn() },
     };
     const prisma = {
       semanticModelRun: { findUnique: jest.fn().mockResolvedValue({ report: null, ...run }) },
+      // The parts the run owns
+      semanticModelContextPart: { findMany: jest.fn().mockResolvedValue(rows) },
       $transaction: jest.fn(async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx)),
     };
     const state: any = {
@@ -317,14 +326,14 @@ describe('the wizard stores the run instructions as the model context', () => {
       instructions,
       semanticModel: { semantic_model: [{ name: 'm', datasets: [] }] },
     };
-    return { run: () => createPersistNode(prisma as any)(state), create: tx.semanticModel.create, createParts: tx.semanticModelContextPart.createMany };
+    return { run: () => createPersistNode(prisma as any)(state), create: tx.semanticModel.create, createParts: tx.semanticModelContextPart.createMany, moveParts: tx.semanticModelContextPart.updateMany };
   }
 
   it('saves the instructions and their author', async () => {
     const { run, create, createParts } = persist(`  ${SECRET_TEXT} `);
     await run();
     expect(createParts).toHaveBeenCalledWith({
-      data: [{ kind: 'text', title: '', text: `  ${SECRET_TEXT} `, semanticModelId: 'model-1', position: 0, addedById: USER }],
+      data: [{ kind: 'text', isSql: false, title: '', text: `  ${SECRET_TEXT} `, semanticModelId: 'model-1', position: 0, addedById: USER }],
     });
     expect(create.mock.calls[0][0].data).toMatchObject({
       createdByUserId: USER,
@@ -351,9 +360,22 @@ describe('the wizard stores the run instructions as the model context', () => {
     const { run, create, createParts } = persist('ignored here', { contextParts }, 'run-1');
     await run();
     expect(create.mock.calls[0][0].data.generationContext).toBe('### File: a.md\n first \n\nsecond');
-    expect(createParts.mock.calls[0][0].data).toEqual(
-      contextParts.map((p, position) => ({ ...p, position, semanticModelId: 'model-1', addedById: USER })),
-    );
+    // With the ids the run read them by, which the evidence of a file names
+    const read = await new RunContextService({ semanticModelContextPart: { findMany: async () => [] } } as never)
+      .partsOf({ id: 'run-1', semanticModelId: null, plan: null, contextParts, instructions: null });
+    expect(createParts.mock.calls[0][0].data).toEqual(contextParts.map((p, position) => ({ ...p, isSql: false, position, semanticModelId: 'model-1', addedById: USER, id: read[position].id })));
+  });
+
+  it('moves the part rows of the run to the model, and keeps a file that could not be read', async () => {
+    const rows = [
+      { id: 'p-1', kind: 'file', title: 'a.md', text: 'first', fileName: 'a.md', readStatus: 'read' },
+      { id: 'p-2', kind: 'file', title: 'b.pdf', text: '', fileName: 'b.pdf', readStatus: 'unreadable', readCode: 'NO_TEXT' },
+    ];
+    const { run, create, createParts, moveParts } = persist('ignored here', {}, 'run-1', rows);
+    await run();
+    expect(moveParts).toHaveBeenCalledWith({ where: { runId: 'run-1' }, data: { runId: null, semanticModelId: 'model-1' } });
+    expect(createParts).not.toHaveBeenCalled();
+    expect(create.mock.calls[0][0].data.generationContext).toBe('### File: a.md\nfirst');
   });
 
   it('stores no context without instructions', async () => {

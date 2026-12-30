@@ -6,6 +6,7 @@ import { setDatasetQuery } from '../../sources/dataset-source';
 import { fakeSuggestLlm, type FakeSuggestLlm } from '../../suggestions/__tests__/fake-suggest-llm';
 import { DatasetQueryDraftService } from '../dataset-query-draft.service';
 import { QUERY_DRAFT_RATE_LIMIT } from '../dataset-query-draft.types';
+import { asAdmin } from '../../../../test/helpers/people';
 
 /**
  * QDS.5 (#671): the dataset query draft with a model stand-in. No live model
@@ -145,13 +146,13 @@ describe('DatasetQueryDraftService (QDS.5)', () => {
     };
     agentService = { resolveAgentConfig: jest.fn(async () => ({ provider: 'openai', agentConfig: { temperature: 0.2 } })) };
     const systemSettings: any = { getSettings: jest.fn(async () => settings) };
-    service = new DatasetQueryDraftService(store, llmService, agentService, systemSettings, discovery, sources, new SourceChoiceService(store, { assertNewSources: async () => undefined } as never));
+    service = new DatasetQueryDraftService(store, llmService, agentService, systemSettings, discovery, sources, new SourceChoiceService(store, { connectionsToUse: async () => [], assertNewSources: async () => undefined } as never));
     answers(answer(GOOD_SQL));
   });
 
   afterEach(() => jest.restoreAllMocks());
 
-  const draft = (body: Record<string, unknown> = {}) => service.draft(MODEL_ID, { request: REQUEST, ...body } as any, USER_ID);
+  const draft = (body: Record<string, unknown> = {}) => service.draft(MODEL_ID, { request: REQUEST, ...body } as any, asAdmin(USER_ID));
   const rejection = async (promise: Promise<unknown>) => {
     const err: any = await promise.then(
       () => null,
@@ -162,6 +163,15 @@ describe('DatasetQueryDraftService (QDS.5)', () => {
   };
 
   describe('a draft', () => {
+    it('chooses its context for the stated window of the model (#1389)', async () => {
+      const facts = [{ provider: 'openai', model: 'gpt-test', contextWindow: 48_000, prices: null }];
+      agentService.resolveAgentConfig.mockResolvedValue({ provider: 'openai', agentConfig: undefined, facts });
+      const open = jest.fn(async () => ({ forTables: async () => null, forDatasets: async () => null }));
+      (service as any).modelContext = { open };
+      await draft();
+      expect(open).toHaveBeenCalledWith(expect.objectContaining({ semanticModelId: MODEL_ID, model: 'gpt-test', windowTokens: 48_000 }));
+    });
+
     it('returns a query that passes the dataset query rules, with the tables it reads and an explanation', async () => {
       const res = await draft();
 
@@ -238,6 +248,23 @@ describe('DatasetQueryDraftService (QDS.5)', () => {
       expect(prompt).toContain('    account_manager_id integer');
       expect(prompt).toContain('public.employees (table)');
       expect(prompt).toContain('    full_name text');
+    });
+
+    it('asks for the context of the tables the catalog block shows, and starts the prompt with what it gets (SCE.5)', async () => {
+      const forTables = jest.fn(async () => ({ prefix: 'PREFIX_MARK\n\n', targeted: 'TARGETED_MARK\n\n' }));
+      const open = jest.fn(async () => ({ forTables, forDatasets: jest.fn() }));
+      const sources_ = new SourceChoiceService(store, { assertNewSources: async () => undefined } as never);
+      service = new DatasetQueryDraftService(store, llmService, agentService, { getSettings: async () => settings } as any, discovery, sources, sources_, {
+        open,
+      } as any);
+      await service.draft(MODEL_ID, { request: REQUEST }, asAdmin(USER_ID));
+      expect(open).toHaveBeenCalledWith({ semanticModelId: MODEL_ID, context: CONTEXT, contextUsed: 'model', windowTokens: null, model: 'gpt-test' });
+      expect(forTables).toHaveBeenCalledTimes(1);
+      const asked = (forTables.mock.calls[0] as any[])[0];
+      expect(asked.map((t: any) => `${t.sourceKey} ${t.schema}.${t.table}`).sort()).toEqual(tables.map((t) => `${SOURCE.key} public.${t}`).sort());
+      expect(fake.prompts[0].startsWith('PREFIX_MARK\n\nTARGETED_MARK\n\n## Task\n')).toBe(true);
+      // SCE.20: with the size of the prompt that is sent, without its context
+      expect((forTables.mock.calls[0] as any[])[1]).toBe(fake.prompts[0].length - 'PREFIX_MARK\n\nTARGETED_MARK\n\n## Task\n'.length);
     });
 
     it('holds no data value of the fixture', async () => {
@@ -452,7 +479,7 @@ describe('DatasetQueryDraftService (QDS.5)', () => {
     });
 
     it('answers 404 for a model that does not exist', async () => {
-      expect(await rejection(service.draft('missing', { request: REQUEST }, USER_ID))).toMatchObject({ status: 404 });
+      expect(await rejection(service.draft('missing', { request: REQUEST }, asAdmin(USER_ID)))).toMatchObject({ status: 404 });
     });
 
     it('answers 409 without an LLM provider, before the catalog is read', async () => {

@@ -11,7 +11,7 @@ import { MetricRecheckService } from '../../elements/metric-recheck.service';
 import { createFakePrisma } from '../../elements/__tests__/fake-prisma';
 import { validateOssieDocument } from '../osi/ossie-schema-validator';
 import { readKnectaExtension } from '../osi/knecta-extensions';
-import { buildAgentGraph } from '../graph';
+import { buildAgentGraph, DEFAULT_GENERATION_SETTINGS } from '../graph';
 import { COLUMNS, stubDiscovery, stubLlm, stubPrisma } from './helpers/generation-stubs';
 
 const CONNECTIONS = [
@@ -39,6 +39,8 @@ const METRICS = {
 interface Options {
   unreachable?: string[];
   refuseOpsOnce?: boolean;
+  /** A file of the context, with a window of 30,000 tokens for every phase (SCE.5). */
+  file?: string;
 }
 
 /** The stubbed discovery, with the connection of every call recorded; `unreachable` connections throw. */
@@ -94,7 +96,24 @@ async function run(opts: Options = {}) {
   const { discovery, calls } = discoveryFor(opts);
   const { llm, prompts } = llmFor();
   const events: any[] = [];
-  const graph = buildAgentGraph(llm as any, discovery as any, prisma as any, NO_PROGRESS, 'run-1', (e: object) => events.push(e));
+  const windows = Object.fromEntries(
+    ['describe', 'relationships', 'domains', 'metrics', 'verifier', 'repair'].map((phase) => [phase, { phase, model: 'm', windowTokens: 30_000 }]),
+  );
+  const parts = { sourcesOfRun: async () => [{ id: 'f1', kind: 'file', title: 'dictionary.md', text: opts.file! }] as any };
+  // Other tables of the schema, so that a name both connections have is not "most of the tables"
+  const filler = Array.from({ length: 10 }, (_, i) => ({ sourceKey: null, database: 'shop', schema: 'public', table: `filler_${i}`, columns: [], notInRun: true }));
+  const graph = buildAgentGraph(
+    llm as any,
+    discovery as any,
+    prisma as any,
+    NO_PROGRESS,
+    'run-1',
+    (e: object) => events.push(e),
+    opts.file ? { ...DEFAULT_GENERATION_SETTINGS, windows } : undefined,
+    undefined,
+    undefined,
+    opts.file ? { parts, schemaTables: { othersThan: async () => ({ tables: filler, code: null }) } } : undefined,
+  );
   const final = await graph.invoke({
     ...scope,
     selectedTables: scope.tables.map(runTableName),
@@ -215,6 +234,26 @@ describe('generation over two connections', () => {
     expect(discovery.validateQuery).not.toHaveBeenCalled();
     expect(discovery.executeQuery).not.toHaveBeenCalled();
     expect(checked.element).toMatchObject({ checkStatus: 'not_checked', reasonCode: 'cross_source_metric' });
+  });
+});
+
+describe('a large context over two connections (SCE.5)', () => {
+  it('gives the call across connections the sections about the datasets of both, and each other call those of its own', async () => {
+    const section = (name: string, mark: string) => `## ${name}\n\nThe table ${name}: ${mark}. ${'z'.repeat(7_000)}\n\n`;
+    const file = ['# How we work\n\nGENERAL_MARK\n\n', section('shop.public.orders', 'MARK_orders'), section('shop.public.customers', 'MARK_customers')].join('') +
+      `## Other\n\n${'Nothing about a table. '.repeat(100)}\n`;
+    const { prompts, final } = await run({ file: file + section('shop.public.orders', 'MARK_more').repeat(5) });
+    expect(final.context!.report().mode).toBe('selected');
+    expect(prompts.cross_source_relationships).toHaveLength(1);
+    const [cross] = prompts.cross_source_relationships;
+    expect(cross).toContain('MARK_orders');
+    expect(cross).toContain('MARK_customers');
+    const describeCustomers = prompts.describe_dataset.filter((p) => p.includes('Table: public.customers'));
+    expect(describeCustomers).toHaveLength(2);
+    for (const prompt of describeCustomers) {
+      expect(prompt).toContain('MARK_customers');
+      expect(prompt).not.toMatch(/MARK_orders|MARK_more/);
+    }
   });
 });
 

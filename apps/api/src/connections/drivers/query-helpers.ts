@@ -130,16 +130,11 @@ export interface TableAddress {
 const partsOf = (at: TableAddress) => [at.database, at.schema, at.table].filter((p): p is string => p !== undefined);
 
 /**
- * One identifier in double quotes, exactly as given: each double quote inside
- * it is doubled and nothing is removed or rewritten, so a read of one table is
- * never a read of another (#740). `at` names the table in the error.
- *
  * Throws for a name that would not reach the engine as it is: an empty one, one
  * with a NUL character or half a surrogate pair, and, with `maxBytes`, one
- * longer than the engine keeps. PostgreSQL cuts such a name without an error,
- * and the rest can be the name of another table.
+ * longer than the engine keeps. `at` names the table in the error.
  */
-export function quoteIdentifier(name: string, at: TableAddress, maxBytes?: number): string {
+function assertQuotable(name: string, at: TableAddress, maxBytes?: number): void {
   const problem =
     typeof name !== 'string' || name === ''
       ? 'is empty'
@@ -157,6 +152,19 @@ export function quoteIdentifier(name: string, at: TableAddress, maxBytes?: numbe
     const what = at.table !== undefined ? 'table' : at.schema !== undefined ? 'schema' : 'database';
     throw new Error(`Cannot read ${what} ${address}: the name ${JSON.stringify(name)} ${problem}`);
   }
+}
+
+/**
+ * One identifier in double quotes, exactly as given: each double quote inside
+ * it is doubled and nothing is removed or rewritten, so a read of one table is
+ * never a read of another (#740). `at` names the table in the error.
+ *
+ * Throws for a name that would not reach the engine as it is (`assertQuotable`).
+ * PostgreSQL cuts a name longer than `maxBytes` without an error, and the rest
+ * can be the name of another table.
+ */
+export function quoteIdentifier(name: string, at: TableAddress, maxBytes?: number): string {
+  assertQuotable(name, at, maxBytes);
   return `"${name.replace(/"/g, '""')}"`;
 }
 
@@ -164,5 +172,22 @@ export function quoteIdentifier(name: string, at: TableAddress, maxBytes?: numbe
 export function quoteAddress(at: TableAddress, maxBytes?: number): string {
   return partsOf(at)
     .map((part) => quoteIdentifier(part, at, maxBytes))
+    .join('.');
+}
+
+/**
+ * `quoteIdentifier` for Databricks, whose identifiers stand in backticks:
+ * double quotes hold a text there, so a name written in them would be read as
+ * a value without an error.
+ */
+export function quoteBacktickIdentifier(name: string, at: TableAddress): string {
+  assertQuotable(name, at);
+  return `\`${name.replace(/`/g, '``')}\``;
+}
+
+/** `quoteAddress` with every part quoted by `quoteBacktickIdentifier`. */
+export function quoteBacktickAddress(at: TableAddress): string {
+  return partsOf(at)
+    .map((part) => quoteBacktickIdentifier(part, at))
     .join('.');
 }

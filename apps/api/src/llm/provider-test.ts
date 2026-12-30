@@ -5,8 +5,8 @@ import { z } from 'zod';
 import type { ToolCallingModel } from './llm.service';
 import { isOutputLimitError, outputLimitReached } from './output-limit';
 import { isToolCallShapeError } from './tool-calling-errors';
+import { credentialsOf, hideSecrets } from './credential-redaction';
 import type { StructuredOutputWay } from './own-server/config';
-import { secretTexts } from './provider-secrets';
 import type { ProviderType } from './types/provider-config.types';
 
 /**
@@ -212,16 +212,8 @@ function failureMessage(error: unknown, redact: (text: string) => string): strin
   return redact(text.slice(0, 20 * MAX_MESSAGE_LENGTH)).slice(0, MAX_MESSAGE_LENGTH) || 'The provider returned an error without a message.';
 }
 
-/**
- * Takes the provider's credentials out of a text (#849): each secret of its
- * config, as stored, trimmed or URL-encoded, and the shortened key some
- * providers quote back (`sk-ab***wxyz`).
- */
+/** Takes the credentials of a provider's config out of a text (#849), as `hideSecrets` does. */
 export function credentialRedactor(type: ProviderType, config: Record<string, unknown>): (text: string) => string {
-  const secrets = secretTexts(type, config)
-    .flatMap((value) => [value, value.trim(), encodeURIComponent(value.trim())])
-    // Longest first, so that no part of a longer form is left
-    .sort((a, b) => b.length - a.length);
-  return (text) =>
-    secrets.reduce((redacted, secret) => redacted.split(secret).join('[hidden]'), text).replace(/[\w-]*\*{3,}[\w-]*/g, '[hidden]');
+  const secrets = credentialsOf(type, config);
+  return (text) => hideSecrets(text, secrets);
 }

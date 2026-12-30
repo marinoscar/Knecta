@@ -5,6 +5,7 @@
 import { Logger } from '@nestjs/common';
 import { AgentStreamController } from './agent-stream.controller';
 import { ContextExceedsModelWindowError } from './context/context-window';
+import { INTERNAL_FAILURE } from './runs/run-steps';
 import { startedRun, type AgentCall } from './runs/__tests__/helpers/run-store';
 
 const call = (input: number, output: number) => ({
@@ -72,7 +73,7 @@ describe('the token usage of a run', () => {
       await twoCalls(t);
       throw new Error('model refused');
     });
-    expect(row).toMatchObject({ status: 'failed', errorMessage: 'model refused', promptTokens: 150, llmCalls: 2 });
+    expect(row).toMatchObject({ status: 'failed', errorMessage: INTERNAL_FAILURE, promptTokens: 150, llmCalls: 2 });
   });
 });
 

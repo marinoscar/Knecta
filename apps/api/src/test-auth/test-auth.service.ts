@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import { createHash, randomBytes } from 'crypto';
@@ -83,7 +83,7 @@ export class TestAuthService {
     });
 
     if (!targetRole) {
-      throw new Error(`Role ${dto.role} not found`);
+      throw new BadRequestException(`Role ${dto.role} not found`);
     }
 
     // Remove all existing roles and assign the specified role

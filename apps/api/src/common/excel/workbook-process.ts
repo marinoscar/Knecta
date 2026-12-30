@@ -7,9 +7,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { fork, type ChildProcess } from 'child_process';
 import { extname, join } from 'path';
-import { createConcurrencyLimiter } from '../../semantic-models/agent/utils/concurrency';
 import { orAborted } from '../../semantic-models/catalog/catalog-listing';
 import { outOfMemory, readerHeapMb, workerEnvironment } from '../utils/child-process';
+import { ProcessTurns } from '../utils/process-turns';
 import type { WorkbookReply, WorkbookRequest, WorkbookResults } from './workbook.worker';
 import {
   MAX_FILE_BYTES,
@@ -31,22 +31,7 @@ const WORKER_FILE = join(__dirname, `workbook.worker${EXTENSION}`);
 const WORKER_ARGV = EXTENSION === '.ts' ? ['-r', 'ts-node/register/transpile-only'] : [];
 
 /** Of the whole API process, however many services there are. */
-const turn = createConcurrencyLimiter(2);
-
-/** One person's work waits here, not in the line for the two processes (#1286); an entry lives while it has work. */
-const owners = new Map<string, { turn: ReturnType<typeof createConcurrencyLimiter>; calls: number }>();
-
-async function inTurnOf<T>(owner: string | undefined, work: () => Promise<T>): Promise<T> {
-  if (owner === undefined) return turn(work);
-  const own = owners.get(owner) ?? { turn: createConcurrencyLimiter(1), calls: 0 };
-  owners.set(owner, own);
-  own.calls++;
-  try {
-    return await own.turn(() => turn(work));
-  } finally {
-    if (--own.calls === 0) owners.delete(owner);
-  }
-}
+const turns = new ProcessTurns(2);
 
 /** The processes that work now. They end with the API. */
 const running = new Set<ChildProcess>();
@@ -76,7 +61,7 @@ export class WorkbookProcess {
 
   private run<R extends WorkbookRequest>(request: R, signal?: AbortSignal, owner?: string): Promise<WorkbookResults[R['type']]> {
     // `async`: a throw must reject, or the limiter loses the turn
-    const work = inTurnOf(owner, async () => {
+    const work = turns.run(owner, async () => {
       signal?.throwIfAborted();
       return this.ask(request, signal);
     });

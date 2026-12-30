@@ -47,7 +47,7 @@ describe('profile_tables node (SMQ.6)', () => {
     expect(out.failedTableDetails).toEqual([{ table: 'public.broken', reasonCode: 'discovery_failed', message: expect.any(String) }]);
     expect(out.foreignKeys).toEqual([]);
     expect(events.some((e) => e.type === 'table_error' && e.tableName === 'public.broken')).toBe(true);
-    expect(discovery.profileColumnStats).toHaveBeenCalledWith('conn-1', 'db', 'public', 'ok', [{ name: 'id', kind: 'numeric' }], 100);
+    expect(discovery.profileColumnStats).toHaveBeenCalledWith('conn-1', 'db', 'public', 'ok', [{ name: 'id', kind: 'numeric' }], 100, { rowCountEstimate: null });
   });
 
   describe('progress while profiling (#755)', () => {

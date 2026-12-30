@@ -16,6 +16,8 @@ import { mkdir, writeFile, readFile, access, rename, rm } from 'fs/promises';
 import { join } from 'path';
 import { Readable } from 'stream';
 import { pipeline } from 'stream/promises';
+import { isAdministrator, type PersonActor } from '../access/access-actor';
+import { AccessService } from '../access/access.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   STORAGE_PROVIDER,
@@ -28,8 +30,8 @@ import { encrypt, getEncryptionKey } from '../common/utils/encryption.util';
 import { errorKind } from '../common/utils/error-kind';
 import { writeParquetBatches } from '../common/utils/duckdb-writer';
 import { JOB_STARTER_SELECT } from '../common/jobs/job-steps';
-import { csvTableName, plannedTables } from './data-imports.parser';
-import { ImportFileReader, ImportFileReadError } from './import-file-reader.service';
+import { csvTableName, plannedTables, sheetNotFound } from './data-imports.parser';
+import { ImportFileContentError, ImportFileReader, ImportFileReadError } from './import-file-reader.service';
 import { CANCELLED_MESSAGE, finalEvent, publicRun, type PublicImportRun } from './import-run-view';
 import {
   LIVE_IMPORT_RUN,
@@ -74,6 +76,23 @@ class ImportRunFailure extends Error {
   }
 }
 
+const IMPORT_FAILED_MESSAGE = 'The import stopped because of a problem on the server. Try again.';
+const TABLE_FAILED_MESSAGE = 'This table could not be converted.';
+
+/**
+ * What a person is told of a failed run. Only Knecta's own sentences: the text
+ * of the storage, DuckDB, the file system or the library that reads the file
+ * can hold an address, a path or a cell.
+ */
+function runFailure(error: unknown, config: ImportConfig | null): { errorCode: ImportRunErrorCode; errorMessage: string } {
+  if (error instanceof ImportRunFailure || error instanceof ImportFileReadError) return { errorCode: error.code, errorMessage: error.message };
+  if (error instanceof ImportFileContentError) {
+    const missing = config?.sheets?.some(({ sheetName }) => error.message === sheetNotFound(sheetName));
+    return { errorCode: 'import_failed', errorMessage: missing ? error.message : new ImportFileReadError('file_unreadable').message };
+  }
+  return { errorCode: 'import_failed', errorMessage: IMPORT_FAILED_MESSAGE };
+}
+
 /** How often the live view of a run looks at its row: for runs of another process, and for counts. */
 const WATCH_INTERVAL_MS = 2000;
 
@@ -104,10 +123,24 @@ interface ConvertedTable {
 /** The Parquet files of one run: each has its own folder, so a run never touches the files of another. */
 const tablesPrefix = (importId: string, runId: string) => `data-imports/${importId}/tables/${runId}`;
 
+/**
+ * The imports a person may see and change (#1378): their own, and for an
+ * administrator all. An import has no grants; other people reach its data by a
+ * grant on its connection. Every read below takes it, so another person's
+ * import is as one that does not exist.
+ */
+const importsOf = (person: PersonActor): { createdByUserId?: string } => {
+  if (isAdministrator(person)) return {};
+  // Prisma leaves `undefined` out of a filter: without an id it would match every import
+  if (!person.id) throw new Error('Data imports were asked for a person without an id');
+  return { createdByUserId: person.id };
+};
+
 @Injectable()
 export class DataImportsService {
   private readonly logger = new Logger(DataImportsService.name);
   private readonly encryptionKey: Buffer;
+  private readonly access: AccessService;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -116,7 +149,9 @@ export class DataImportsService {
     private readonly reader: ImportFileReader,
     private readonly liveRuns: LiveImportRunsService,
     @Optional() private readonly catalogCache?: CatalogListingCache,
+    @Optional() access?: AccessService,
   ) {
+    this.access = access ?? new AccessService(prisma);
     this.encryptionKey = getEncryptionKey();
   }
 
@@ -144,7 +179,7 @@ export class DataImportsService {
 
     // Validate MIME type (permissive — extension is the primary guard)
     if (!ALLOWED_MIME_TYPES.has(mimetype)) {
-      this.logger.warn(`Unexpected MIME type '${mimetype}' for file '${filename}'`);
+      this.logger.warn(`An uploaded ${ext} file has an unexpected MIME type`);
     }
 
     // Validate size
@@ -195,7 +230,7 @@ export class DataImportsService {
       data: { parseResult: parseResult as object },
     });
 
-    this.logger.log(`Import ${importId} created from file '${filename}'`);
+    this.logger.log(`Import ${importId} created from a ${fileType} file`);
     return this.serializeImport(dataImport);
   }
 
@@ -213,9 +248,9 @@ export class DataImportsService {
   // ─── Retrieval ────────────────────────────────────────────────────────────
 
   /** The import, with its live run (or null): a page opened during a run shows it. */
-  async getById(id: string) {
+  async getById(id: string, person: PersonActor) {
     const item = await this.prisma.dataImport.findUnique({
-      where: { id },
+      where: { id, ...importsOf(person) },
       include: {
         _count: { select: { runs: true } },
         connection: { select: { id: true, name: true, dbType: true, options: true } },
@@ -227,25 +262,26 @@ export class DataImportsService {
       throw new NotFoundException(`DataImport '${id}' not found`);
     }
 
-    return this.withLiveRun(item);
+    return (await this.asSeenBy(person, [this.withLiveRun(item)]))[0];
   }
 
-  async list(query: ImportQueryDto) {
+  async list(query: ImportQueryDto, person: PersonActor) {
     const { page, pageSize, search, status, sortBy, sortOrder } = query;
     const skip = (page - 1) * pageSize;
 
-    const where: Record<string, unknown> = {};
+    const filters: Prisma.DataImportWhereInput = {};
 
     if (search) {
-      where.OR = [
+      filters.OR = [
         { name: { contains: search, mode: 'insensitive' } },
         { sourceFileName: { contains: search, mode: 'insensitive' } },
       ];
     }
 
     if (status) {
-      where.status = status;
+      filters.status = status;
     }
+    const where = { AND: [filters, importsOf(person)] };
 
     const [items, total] = await Promise.all([
       this.prisma.dataImport.findMany({
@@ -263,7 +299,7 @@ export class DataImportsService {
     ]);
 
     return {
-      items: items.map((item) => this.withLiveRun(item)),
+      items: await this.asSeenBy(person, items.map((item) => this.withLiveRun(item))),
       total,
       page,
       pageSize,
@@ -276,8 +312,8 @@ export class DataImportsService {
   /**
    * Return the auto-detected parse result stored during upload.
    */
-  async getPreview(id: string) {
-    const item = await this.getById(id);
+  async getPreview(id: string, person: PersonActor) {
+    const item = await this.getById(id, person);
     return item.parseResult;
   }
 
@@ -285,8 +321,8 @@ export class DataImportsService {
    * Parse a specific Excel sheet range on demand.
    * Reads the source file from local cache or downloads from S3.
    */
-  async getSheetPreview(id: string, dto: PreviewRequestDto, signal?: AbortSignal) {
-    const item = await this.getById(id);
+  async getSheetPreview(id: string, dto: PreviewRequestDto, person: PersonActor, signal?: AbortSignal) {
+    const item = await this.getById(id, person);
 
     if (item.sourceFileType !== 'excel') {
       throw new BadRequestException('Sheet preview is only available for Excel files');
@@ -307,14 +343,20 @@ export class DataImportsService {
       if (error instanceof ImportFileReadError) {
         throw new UnprocessableEntityException({ code: error.code.toUpperCase(), message: error.message });
       }
+      if (error instanceof ImportFileContentError) {
+        const { code, message } = new ImportFileReadError('file_unreadable');
+        throw new UnprocessableEntityException(
+          error.message === sheetNotFound(dto.sheetName) ? { code: 'SHEET_NOT_FOUND', message: error.message } : { code: code.toUpperCase(), message },
+        );
+      }
       throw error;
     }
   }
 
   // ─── Update ───────────────────────────────────────────────────────────────
 
-  async update(id: string, dto: UpdateImportDto) {
-    await this.getById(id); // ensure exists
+  async update(id: string, dto: UpdateImportDto, person: PersonActor) {
+    await this.getById(id, person); // ensure exists
 
     const updateData: Record<string, unknown> = {};
     if (dto.name !== undefined) updateData.name = dto.name;
@@ -329,43 +371,55 @@ export class DataImportsService {
       data: updateData,
     });
 
-    return this.serializeImport(updated);
+    return (await this.asSeenBy(person, [this.serializeImport(updated)]))[0];
   }
 
   // ─── Delete ───────────────────────────────────────────────────────────────
 
-  async delete(id: string) {
-    const item = await this.getById(id);
-    if (item.liveRun) this.liveRuns.stop(item.liveRun.id);
+  /**
+   * The import, its files and its connections. A connection that belongs to
+   * someone else by now stays: only its owner deletes it.
+   */
+  async delete(id: string, person: PersonActor) {
+    const seen = await this.getById(id, person);
+    // As stored: the answer leaves out a connection the person does not reach
+    const item = await this.prisma.dataImport.findUnique({ where: { id, ...importsOf(person) }, select: { connectionId: true, outputTables: true } });
+    if (!item) throw new NotFoundException(`DataImport '${id}' not found`);
+    if (seen.liveRun) this.liveRuns.stop(seen.liveRun.id);
+    const tables = (item.outputTables ?? []) as unknown as OutputTable[];
+    const levels = await this.access.levelsOf(person, 'connection', [
+      ...new Set([item.connectionId, ...tables.map((table) => table.connectionId)].filter((cid): cid is string => !!cid)),
+    ]);
 
     // Delete all S3 objects for this import
     try {
       const deleted = await this.storageProvider.deleteByPrefix(`data-imports/${id}/`);
       this.logger.log(`Deleted ${deleted} S3 objects for import ${id}`);
     } catch (err) {
-      this.logger.warn(`Failed to delete S3 objects for import ${id}: ${String(err)}`);
+      this.logger.warn(`Failed to delete S3 objects for import ${id} (${errorKind(err)})`);
     }
 
     // Delete auto-created connections (derived from outputTables, legacy per-table pattern)
-    const outputTables = item.outputTables as OutputTable[] | null;
-    if (outputTables && outputTables.length > 0) {
-      const connectionIds = outputTables
+    if (tables.length > 0) {
+      const connectionIds = tables
         .map((t) => t.connectionId)
-        .filter((cid): cid is string => !!cid && cid !== (item as any).connectionId);
+        .filter((cid): cid is string => !!cid && cid !== item.connectionId && levels.get(cid) === 'owner');
 
       for (const connectionId of connectionIds) {
         try {
           await removeConnection(this.prisma, connectionId);
           this.logger.log(`Deleted legacy per-table connection ${connectionId} for import ${id}`);
         } catch (err) {
-          this.logger.warn(`Failed to delete legacy connection ${connectionId}: ${String(err)}`);
+          this.logger.warn(`Failed to delete legacy connection ${connectionId} (${errorKind(err)})`);
         }
       }
     }
 
     // Delete import-level connection (if not referenced by semantic models)
-    const importConnectionId = (item as any).connectionId as string | null | undefined;
-    if (importConnectionId) {
+    const importConnectionId = item.connectionId;
+    if (importConnectionId && levels.get(importConnectionId) !== 'owner') {
+      this.logger.log(`Keeping connection ${importConnectionId} of import ${id}: it has another owner`);
+    } else if (importConnectionId) {
       const smCount = await this.prisma.semanticModel.count({
         where: modelsOnConnection(importConnectionId),
       });
@@ -374,7 +428,7 @@ export class DataImportsService {
           await removeConnection(this.prisma, importConnectionId);
           this.logger.log(`Deleted import connection ${importConnectionId} for import ${id}`);
         } catch (err) {
-          this.logger.warn(`Failed to delete import connection ${importConnectionId}: ${String(err)}`);
+          this.logger.warn(`Failed to delete import connection ${importConnectionId} (${errorKind(err)})`);
         }
       } else {
         this.logger.log(
@@ -395,14 +449,18 @@ export class DataImportsService {
    * One live run per import (#818): the import row is locked while its runs are
    * checked and the new one is created, so of two requests at once one wins.
    * The import keeps the result of the run before, and its files and connection
-   * stay as they are, until the new run has one of its own.
+   * stay as they are, until the new run has one of its own. A connection the
+   * import has keeps its owner; a new one belongs to the person who runs it.
    */
-  async createRun(dto: CreateImportRunDto, userId: string): Promise<PublicImportRun> {
+  async createRun(dto: CreateImportRunDto, person: PersonActor): Promise<PublicImportRun> {
     const { importId } = dto;
+    const { id: userId } = person;
+    const mine = importsOf(person);
     const creation = this.liveRuns.creation();
     const { run, before, replacedRunIds } = await this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT 1 FROM data_imports WHERE id = ${importId}::uuid FOR UPDATE`;
-      const before = await tx.dataImport.findUnique({ where: { id: importId } });
+      // Only an own import is waited for: the time of the 404 says nothing about another person's
+      await tx.$executeRaw`SELECT 1 FROM data_imports WHERE id = ${importId}::uuid AND (${isAdministrator(person)}::boolean OR created_by_user_id = ${userId}::uuid) FOR UPDATE`;
+      const before = await tx.dataImport.findUnique({ where: { id: importId, ...mine } });
       if (!before) throw new NotFoundException(`DataImport '${importId}' not found`);
 
       const live = await tx.dataImportRun.findFirst({ where: { importId, status: { in: LIVE_IMPORT_RUN } }, select: { id: true } });
@@ -429,16 +487,16 @@ export class DataImportsService {
     return publicRun(run);
   }
 
-  async getRun(runId: string): Promise<PublicImportRun> {
-    const run = await this.findRun(runId);
+  async getRun(runId: string, person: PersonActor): Promise<PublicImportRun> {
+    const run = await this.findRun(runId, person);
     if (!run) {
       throw new NotFoundException(`DataImportRun '${runId}' not found`);
     }
     return run;
   }
 
-  private async findRun(runId: string): Promise<PublicImportRun | null> {
-    const run = await this.prisma.dataImportRun.findUnique({ where: { id: runId }, include: { createdByUser: JOB_STARTER_SELECT } });
+  private async findRun(runId: string, person: PersonActor): Promise<PublicImportRun | null> {
+    const run = await this.prisma.dataImportRun.findUnique({ where: { id: runId, import: importsOf(person) }, include: { createdByUser: JOB_STARTER_SELECT } });
     return run && publicRun(run);
   }
 
@@ -447,7 +505,7 @@ export class DataImportsService {
    * then its events, then how it ended. Returns after that, or when `signal` is
    * aborted. The run does not notice; one that has ended sends only its end.
    */
-  async watchRun(runId: string, send: (event: DataImportStreamEvent) => void, signal: AbortSignal): Promise<void> {
+  async watchRun(runId: string, person: PersonActor, send: (event: DataImportStreamEvent) => void, signal: AbortSignal): Promise<void> {
     let wake = () => {};
     const onAbort = () => wake();
     /** The state sent last. */
@@ -462,7 +520,7 @@ export class DataImportsService {
       while (!signal.aborted) {
         // Before the read: a change during it is not missed
         const changed = new Promise<void>((resolve) => (wake = resolve));
-        const run = await this.findRun(runId);
+        const run = await this.findRun(runId, person);
         if (signal.aborted) return;
         const live = run !== null && LIVE_IMPORT_RUN.includes(run.status);
         if (!live) {
@@ -485,9 +543,9 @@ export class DataImportsService {
     }
   }
 
-  async listRuns(importId: string, query: RunQueryDto) {
+  async listRuns(importId: string, query: RunQueryDto, person: PersonActor) {
     // Ensure import exists
-    await this.getById(importId);
+    await this.getById(importId, person);
 
     const { page, pageSize, status } = query;
     const skip = (page - 1) * pageSize;
@@ -520,8 +578,8 @@ export class DataImportsService {
    * worker in this process stops now, also while it reads the file; one in
    * another process finds out with its next write or sign of life.
    */
-  async cancelRun(runId: string) {
-    const run = await this.getRun(runId); // ensure exists
+  async cancelRun(runId: string, person: PersonActor) {
+    const run = await this.getRun(runId, person); // ensure exists
     const notLive = () =>
       new ConflictException({ code: 'IMPORT_RUN_NOT_LIVE', message: 'This import run has already ended.' });
     if (!LIVE_IMPORT_RUN.includes(run.status)) throw notLive();
@@ -548,8 +606,8 @@ export class DataImportsService {
     }
   }
 
-  async deleteRun(runId: string) {
-    const run = await this.getRun(runId);
+  async deleteRun(runId: string, person: PersonActor) {
+    const run = await this.getRun(runId, person);
     const deletableStatuses: DataImportRunStatus[] = [
       DataImportRunStatus.failed,
       DataImportRunStatus.cancelled,
@@ -610,7 +668,7 @@ export class DataImportsService {
     } catch (error) {
       // Whoever ended the run ended its import too, which may have a new run by now
       if (job.stopReason) throw error;
-      await this.failRun(job, importId, error);
+      await this.failRun(job, before, error);
     } finally {
       await rm(localDir, { recursive: true, force: true }).catch(() => undefined);
       if (uploading) await this.discardFiles(importId, runId);
@@ -658,9 +716,8 @@ export class DataImportsService {
           } catch (error) {
             // Without its reader, no table can be read any more
             if (job.stopReason || error instanceof ImportFileReadError) throw error;
-            const message = error instanceof Error ? error.message : String(error);
-            this.logger.error(`Failed converting table '${tableName}': ${message}`);
-            emit('table_error', { tableName, error: message });
+            this.logger.error(`Import ${dataImport.id}: table ${index + 1} of ${tables.length} could not be converted (${errorKind(error)})`);
+            emit('table_error', { tableName, error: TABLE_FAILED_MESSAGE });
             // The other tables are still imported (partial import)
             continue;
           }
@@ -754,17 +811,15 @@ export class DataImportsService {
         await tx.dataImportRun.update({ where: { id: runId }, data });
         await tx.dataImport.updateMany({ where: { id: before.id }, data: { status: DataImportStatus.failed, errorMessage } });
       });
-      throw new Error(errorMessage);
+      throw new ImportRunFailure('import_failed', errorMessage);
     }
     this.catalogCache?.evict(connectionId);
     return connectionId;
   }
 
-  private async failRun(job: ImportJob, importId: string, error: unknown): Promise<void> {
-    const errorMessage = error instanceof Error ? error.message : String(error);
-    const errorCode: ImportRunErrorCode =
-      error instanceof ImportRunFailure || error instanceof ImportFileReadError ? error.code : 'import_failed';
-    this.logger.error(`Import run ${job.id} failed: ${errorMessage}`);
+  private async failRun(job: ImportJob, { id: importId, config }: Pick<DataImport, 'id' | 'config'>, error: unknown): Promise<void> {
+    const { errorCode, errorMessage } = runFailure(error, config as ImportConfig | null);
+    this.logger.error(`Import run ${job.id} failed: ${errorCode} (${errorKind(error)})`);
     await job.end('failed', {
       errorCode,
       set: { errorMessage },
@@ -806,7 +861,7 @@ export class DataImportsService {
       try {
         await removeConnection(this.prisma, id);
       } catch (err) {
-        this.logger.warn(`Failed to delete legacy connection ${id}: ${String(err)}`);
+        this.logger.warn(`Failed to delete legacy connection ${id} (${errorKind(err)})`);
       }
     }
 
@@ -827,7 +882,7 @@ export class DataImportsService {
       await access(localPath);
       return localPath;
     } catch {
-      this.logger.log(`Cache miss for ${localPath}, downloading from S3`);
+      this.logger.log(`The file of import ${importId} is not in the local cache, downloading it`);
     }
 
     await mkdir(dir, { recursive: true });
@@ -841,6 +896,31 @@ export class DataImportsService {
       throw error;
     }
     return localPath;
+  }
+
+  /**
+   * Imports as their reader may see them. The options of the connection name
+   * the bucket of Knecta's own storage: for administrators only. The creator
+   * can lose the connection of an import (it was given to another owner): the
+   * answer then says nothing of it.
+   */
+  private async asSeenBy(person: PersonActor, items: any[]): Promise<any[]> {
+    if (isAdministrator(person)) return items;
+    const connectionsOf = (item: any): string[] =>
+      [item.connectionId, ...((item.outputTables ?? []) as OutputTable[]).map((table) => table.connectionId)].filter(Boolean);
+    const ids = [...new Set(items.flatMap(connectionsOf))];
+    if (ids.length === 0) return items;
+    const levels = await this.access.levelsOf(person, 'connection', ids);
+    return items.map((item) => {
+      const reached = levels.has(item.connectionId);
+      return {
+        ...item,
+        connectionId: reached ? item.connectionId : null,
+        ...('connection' in item ? { connection: reached && item.connection ? { ...item.connection, options: null } : null } : {}),
+        outputTables:
+          item.outputTables?.map(({ connectionId, ...table }: OutputTable) => (connectionId && levels.has(connectionId) ? { ...table, connectionId } : table)) ?? null,
+      };
+    });
   }
 
   /** An import with its live run, or null. */

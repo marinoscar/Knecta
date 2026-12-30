@@ -7,6 +7,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import type { PersonActor } from '../../access/access-actor';
 import { itemNotFound } from '../../access/access-items';
 import type { ForeignKeyInfo, TableInfo } from '../../connections/drivers/driver.interface';
 import { DiscoveryService } from '../../discovery/discovery.service';
@@ -19,7 +20,7 @@ import {
   CatalogReadOptions,
   CatalogTarget,
   catalogSchemas,
-  catalogUnavailable,
+  catalogReadFailed,
   matchName,
   readCatalog,
   readSchemas,
@@ -116,10 +117,10 @@ export class AuthoringTablesService {
   }
 
   /** `GET /api/semantic-models/:id/tables/available`. */
-  async listAvailable(modelId: string, query: AvailableTablesQuery): Promise<AvailableTablesResponse> {
-    const model = await this.loadModel(modelId, sourceChoiceOf(query));
+  async listAvailable(modelId: string, query: AvailableTablesQuery, person: PersonActor): Promise<AvailableTablesResponse> {
+    const model = await this.loadModel(modelId, sourceChoiceOf(query), person);
     const modelSchemas = catalogSchemas(model.model, [], model.notRead);
-    const names = this.itemsOf(await this.readSchemas(model)).map((s) => s.name);
+    const names = this.itemsOf(model, await this.readSchemas(model)).map((s) => s.name);
     const schemas = names.map((name) => ({ name, inModel: modelSchemas.has(name.toLowerCase()) }));
 
     const schema = query.schema ? matchName(names, query.schema) : this.defaultSchema(names, modelSchemas);
@@ -137,7 +138,7 @@ export class AuthoringTablesService {
 
     const inModel = modelTableKeys(model);
     const q = query.q?.toLowerCase();
-    const tables = this.itemsOf(await this.readTables(model, schema)).filter(
+    const tables = this.itemsOf(model, await this.readTables(model, schema)).filter(
       (t) => !inModel.has(tableKey({ schema, table: t.name })) && (!q || t.name.toLowerCase().includes(q)),
     );
     const start = (page - 1) * pageSize;
@@ -155,8 +156,8 @@ export class AuthoringTablesService {
   }
 
   /** `POST /api/semantic-models/:id/elements/from-table`; `table` is `schema.table`. */
-  async datasetFromTable(modelId: string, { table, ...at }: DatasetFromTableBody): Promise<DatasetFromTableResponse> {
-    const model = await this.loadModel(modelId, sourceChoiceOf(at));
+  async datasetFromTable(modelId: string, { table, ...at }: DatasetFromTableBody, person: PersonActor): Promise<DatasetFromTableResponse> {
+    const model = await this.loadModel(modelId, sourceChoiceOf(at), person);
     if (modelTableKeys(model).has(table.trim().toLowerCase())) {
       throw new ConflictException({ code: 'TABLE_IN_MODEL', message: 'The table is already a dataset of the semantic model' });
     }
@@ -170,9 +171,9 @@ export class AuthoringTablesService {
       readCatalog(() => this.discovery.listUniqueConstraints(...place), this.readOptions(modelId)),
       this.readForeignKeys(model, source.schema),
     ]);
-    const columns = this.itemsOf(columnsRead);
+    const columns = this.itemsOf(model, columnsRead);
     // A table always has columns: an empty listing means this login may not see them
-    if (columns.length === 0) this.unavailable('columns_not_listed');
+    if (columns.length === 0) this.unavailable(model, 'columns_not_listed');
     if (comment.status !== 'checked') {
       warnings.push({ code: 'table_comment_unreadable', message: 'The comment of the table could not be read' });
     }
@@ -206,7 +207,7 @@ export class AuthoringTablesService {
   }
 
   /** The model and the source to read; without a choice, its first source. */
-  private async loadModel(id: string, choice: SourceChoice | undefined): Promise<LoadedModel> {
+  private async loadModel(id: string, choice: SourceChoice | undefined, person: PersonActor): Promise<LoadedModel> {
     const model = await this.prisma.semanticModel.findUnique({
       where: { id },
       select: { id: true, model: true, sources: MODEL_SOURCES_INCLUDE },
@@ -216,7 +217,7 @@ export class AuthoringTablesService {
     if (!def) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
     const stored = sourcesToRead(model);
     const { source, database, sources }: Omit<ChosenSource, 'added'> = choice
-      ? await this.sourceChoice.choose(stored, choice)
+      ? await this.sourceChoice.choose(stored, choice, person)
       : { source: stored[0], database: stored[0].databaseName ?? '', sources: stored };
     if (!(await this.discovery.supportsCatalog(source.connectionId))) {
       throw new BadRequestException(`Schema discovery not yet implemented for ${source.dbType}`);
@@ -252,9 +253,9 @@ export class AuthoringTablesService {
   private async findTable(model: LoadedModel, asked: string): Promise<{ schema: string; table: string }> {
     const dot = asked.indexOf('.');
     // The engines answer an unknown schema differently (an error or no table), so it is looked up first
-    const schema = matchName(this.itemsOf(await this.readSchemas(model)).map((s) => s.name), asked.slice(0, dot));
+    const schema = matchName(this.itemsOf(model, await this.readSchemas(model)).map((s) => s.name), asked.slice(0, dot));
     if (!schema) this.tableNotFound();
-    const table = matchName(this.itemsOf(await this.readTables(model, schema)).map((t) => t.name), asked.slice(dot + 1));
+    const table = matchName(this.itemsOf(model, await this.readTables(model, schema)).map((t) => t.name), asked.slice(dot + 1));
     if (!table) this.tableNotFound();
     return { schema, table };
   }
@@ -293,14 +294,14 @@ export class AuthoringTablesService {
     };
   }
 
-  /** The items of a read; 503 when it failed. */
-  private itemsOf<T>(read: CatalogRead<T>): T[] {
-    if (read.status !== 'checked') this.unavailable(read.reasonCode);
+  /** The items of a read; 503 when it failed, 422 when the connection has no catalog Knecta reads. */
+  private itemsOf<T>(model: LoadedModel, read: CatalogRead<T>): T[] {
+    if (read.status !== 'checked') this.unavailable(model, read.reasonCode);
     return read.items;
   }
 
-  private unavailable(reason: string): never {
-    throw catalogUnavailable(reason);
+  private unavailable(model: LoadedModel, reason: string): never {
+    throw catalogReadFailed(model.at.connectionId, reason);
   }
 
   private schemaNotFound(): never {

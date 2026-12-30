@@ -9,7 +9,7 @@ import { TABLE_STATEMENT_TIMEOUT_MS, isStatementTimeout, withLockedTables, type 
 import { checkPart, sidesOf } from '../../data-agent/agent/combine/check-part';
 import { runLinkedCombine, type CombinePart } from '../../data-agent/agent/combine/linked-combine';
 import type { ExecutedQuery } from '../../data-agent/agent/executed-queries/types';
-import { datasetsIn, sqlDialectOf, tableRef } from '../../data-agent/agent/sql/sql-analysis';
+import { datasetsIn, sqlDialectOf, tableRef } from '../../common/sql/sql-analysis';
 import type { GroundedStep, JoinPlanArtifact, QuerySpec } from '../../data-agent/agent/types';
 import type { ColumnTypeMap } from '../generated/semantic-model-score';
 import type { PackSource } from '../suites/suite.types';

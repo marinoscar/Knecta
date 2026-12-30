@@ -1,5 +1,6 @@
 import type { DiscoveryService } from '../../../discovery/discovery.service';
 import type { QueryResult } from '../../../connections/drivers';
+import { shownWarehouseError } from '../../../connections/drivers/warehouse-error';
 import { FULL_QUERY_ROW_CAP } from './result-caveats';
 import { findPlaceholders, placeholderError, UNFILLED_PLACEHOLDER } from '../sql/step-values';
 import type { CannotAnswerArtifact } from '../types';
@@ -236,6 +237,10 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
 
   /** The driver's code of the last failed dry run. */
   let dryRunCode: string | number | undefined;
+  /** The driver's text of it, for `onFailure` only: the error log keeps codes and names of the model, never text. */
+  let dryRunText: string | undefined;
+  /** What a dry run threw: there was no session to ask. */
+  let unsent: unknown;
 
   /** SQL with a placeholder nothing fills is a failed validation (#558): it never reaches the warehouse. */
   const checkPlaceholders = (sql: string): string | null => {
@@ -247,6 +252,7 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
 
   /** Dry run; returns the error text or null. Throws on a connection failure. */
   const dryRun = async (sql: string): Promise<string | null> => {
+    dryRunText = undefined;
     const placeholders = checkPlaceholders(sql);
     if (placeholders !== null) return placeholders;
     const started = Date.now();
@@ -259,11 +265,13 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
         return null;
       }
       dryRunCode = errorCodeOf(data);
-      return data.error;
+      dryRunText = data.error;
+      return shownWarehouseError({ code: data.code, message: data.error });
     } catch (err) {
       metrics.validateMs += Date.now() - started;
       dryRunCode = undefined;
       if ((err as { code?: string })?.code === 'READ_ONLY_VIOLATION') return messageOf(err);
+      unsent = err;
       throw err;
     }
   };
@@ -279,10 +287,11 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
     const firstError = opts.skipDryRun ? checkPlaceholders(sql) : await dryRun(sql);
     if (firstError !== null) {
       const firstCode = dryRunCode;
+      const firstText = dryRunText ?? firstError;
       opts.onValidationError?.(firstError, sql);
       const stop = await refused(sql, firstError);
       if (stop.refused) {
-        fail('final', 'validate', firstError, firstCode);
+        fail('final', 'validate', firstText, firstCode);
         return { ok: false, sql, error: firstError, stage: 'validate', repaired, metrics, ...stop };
       }
       let fixed: string | null = null;
@@ -292,25 +301,26 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
         fixed = null;
       }
       if (!fixed || !fixed.trim()) {
-        fail('final', 'validate', firstError, firstCode);
+        fail('final', 'validate', firstText, firstCode);
         return { ok: false, sql, error: firstError, stage: 'validate', repaired, metrics };
       }
       const stopRepaired = await refused(fixed.trim(), null);
       if (stopRepaired.refused) {
-        fail('final', 'validate', firstError, firstCode);
+        fail('final', 'validate', firstText, firstCode);
         return { ok: false, sql, error: firstError, stage: 'validate', repaired, metrics, ...stopRepaired };
       }
       const repairedElsewhere = notRouted(fixed.trim());
       if (repairedElsewhere) return stopAt(repairedElsewhere);
-      fail('first', 'validate', firstError, firstCode);
+      fail('first', 'validate', firstText, firstCode);
       sql = fixed.trim();
       repaired = true;
       metrics.repaired = true;
       const secondError = await dryRun(sql);
       if (secondError !== null) {
         const code = dryRunCode;
+        const text = dryRunText ?? secondError;
         const stopSecond = await refused(sql, secondError);
-        fail('final', 'validate', secondError, code);
+        fail('final', 'validate', text, code);
         return { ok: false, sql, error: secondError, stage: 'validate', repaired, metrics, ...stopSecond };
       }
     } else if (opts.conformance) {
@@ -346,8 +356,9 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
   } catch (err) {
     // A query dataset the statement names cannot be read: nothing was sent, and no repair changes that
     if (isDatasetStatementRefused(err)) return stopAt(datasetQueryRefusal(err));
+    const error = shownWarehouseError(err, { opening: err === unsent });
     fail('final', 'execute', messageOf(err), errorCodeOf(err));
-    return { ok: false, sql, error: messageOf(err), stage: 'execute', repaired, metrics };
+    return { ok: false, sql, error, stage: 'execute', repaired, metrics };
   }
 
   const started = Date.now();
@@ -381,10 +392,11 @@ export async function runValidatedQuery(opts: RunValidatedQueryOptions): Promise
       return stopAt(stopped);
     }
     const sent = datasetsOf(err);
+    const error = shownWarehouseError(err);
     metrics.executeMs = Date.now() - started;
-    report({ ok: false, rowCount: null, truncated: false, durationMs: metrics.executeMs, error: messageOf(err), ...sent });
+    report({ ok: false, rowCount: null, truncated: false, durationMs: metrics.executeMs, error, ...sent });
     fail('final', 'execute', messageOf(err), errorCodeOf(err));
-    return { ok: false, sql, error: messageOf(err), stage: 'execute', repaired, metrics, ...sent, ...(await refused(sql, messageOf(err))) };
+    return { ok: false, sql, error, stage: 'execute', repaired, metrics, ...sent, ...(await refused(sql, error)) };
   }
 }
 

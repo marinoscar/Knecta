@@ -42,7 +42,7 @@ import {
   isReadOnlyViolation,
   type SqlTokenSpan,
 } from '../../connections/drivers/read-only-sql';
-import { ident, parseSelect, subqueryAst, type SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
+import { ident, parseSelect, subqueryAst, type SqlDialect } from '../../common/sql/sql-analysis';
 import { namesInExpression, type DenyMatcher } from '../../ontologies/value-index/deny-patterns';
 import { datasetTable, formatDatasetSource, parseDatasetSource, sourceCovering, type SourceRef } from './dataset-source';
 import { readRelationTokens, type TokenReading } from './relation-tokens';
@@ -1347,7 +1347,7 @@ function tableReference(table: { database: string | null; schema: string; table:
   const q = (name: string) => quoteName(name, dialect);
   // Data lake files are registered as views with simple names
   if (dialect === 'duckdb') return q(table.table);
-  if (dialect === 'snowflake' && table.database) return `${q(table.database)}.${q(table.schema)}.${q(table.table)}`;
+  if ((dialect === 'snowflake' || dialect === 'databricks') && table.database) return `${q(table.database)}.${q(table.schema)}.${q(table.table)}`;
   return `${q(table.schema)}.${q(table.table)}`;
 }
 

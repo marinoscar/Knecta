@@ -7,7 +7,7 @@
  * the parsed statement, never from its text; a statement no grammar reads is
  * not ordered. Pure: no I/O, no logging (the SQL can hold filter literals).
  */
-import { parseSelect, SQL_PARSER_GRAMMARS, type SqlDialect } from '../../sql/sql-analysis';
+import { parseSelect, SQL_PARSER_GRAMMARS, type SqlDialect } from '../../../../common/sql/sql-analysis';
 
 const hasItems = (v: unknown): boolean => Array.isArray(v) && v.length > 0;
 

@@ -204,7 +204,7 @@ export default function ConnectionsPage() {
   };
 
   const getStatusChip = (connection: DataConnection) => {
-    if (connection.lastTestResult === null) {
+    if (connection.lastTestResult == null) {
       return <Chip label="Untested" size="small" />;
     }
     if (connection.lastTestResult) {
@@ -225,7 +225,7 @@ export default function ConnectionsPage() {
     />
   );
 
-  const formatLastTested = (lastTestedAt: string | null) => (lastTestedAt ? <RelativeTime value={lastTestedAt} /> : '-');
+  const formatLastTested = (lastTestedAt: string | null | undefined) => (lastTestedAt ? <RelativeTime value={lastTestedAt} /> : '-');
 
   const rowActions = (connection: DataConnection) => (
     <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end' }}>

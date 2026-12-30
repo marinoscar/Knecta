@@ -23,6 +23,7 @@ import {
   structuredFragmentOf,
   summarizeField,
 } from './activity';
+import { traceErrorText } from '../../../llm/credential-redaction';
 import { isOutputLimitError, outputLimitReached } from '../../../llm/output-limit';
 import { currentSubQuestionId } from './sub-question-context';
 
@@ -619,7 +620,7 @@ export class DataAgentTracer {
     extra: Partial<CollectedTrace> = {},
   ): unknown {
     const completedAt = Date.now();
-    const errorMsg = error instanceof Error ? error.message : String(error);
+    const errorMsg = traceErrorText(error);
     const trace: CollectedTrace = {
       ...base,
       responseContent,

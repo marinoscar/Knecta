@@ -1,12 +1,12 @@
 /**
  * The Relationships tab of a semantic model (SMQ.13, mock 3): how each join
  * was found and the proof behind it. Filters with counts (All, Declared in
- * the database, Inferred, Not proven) and a search by dataset or column; one
- * page of 50 at a time from `GET /elements?kind=relationship`. Rejected
+ * the database, Inferred, Not proven; kept in the address) and a search by
+ * dataset or column; one page of 50 at a time from `GET /elements?kind=relationship`. Rejected
  * proposals are listed too, as "Rejected by checks", and can be accepted.
  * In a model over several connections, the relationships between two of them
  * carry a chip and have a filter of their own (#646).
- * Selecting a relationship opens its panel beside the list (from `md` up) or
+ * Selecting a relationship opens its panel beside the list (from `lg` up) or
  * in a drawer (full screen on a phone).
  *
  * Writes (`semantic_models:write` only) send `If-Match` with the model
@@ -33,6 +33,8 @@ import {
   ToggleButton,
   ToggleButtonGroup,
   Typography,
+  useMediaQuery,
+  useTheme,
 } from '@mui/material';
 import { Add as AddIcon, Search as SearchIcon, Hub as RelationshipIcon } from '@mui/icons-material';
 import { ElementHistoryLink } from '../../history/ElementHistoryLink';
@@ -61,7 +63,11 @@ import { findRelationship } from './relationshipDocument';
 import { AcrossConnectionsChip } from '../AcrossConnectionsChip';
 import { acrossConnectionsOf } from './acrossConnections';
 import { listElementsWhere } from './filterElements';
-import { cardinalityLabel, joinText, originLabel, proofSentence } from './relationshipEvidence';
+import { cardinalityLabel, foundLabel, joinText, proofSentence } from './relationshipEvidence';
+import { NamesOnlyFilter, SortSelect, SourceLine } from './ReviewOrderControls';
+import { useContextPartNames } from './useContextPartNames';
+import { useAddressFilter, type AddressFilter } from './useAddressFilter';
+import { useReviewOrder } from './useReviewOrder';
 import { useElementLink } from './useElementLink';
 
 export type RelationshipFilter = 'all' | 'declared' | 'inferred' | 'across' | 'not_proven';
@@ -71,12 +77,13 @@ interface OriginCounts {
   inferred: number;
 }
 
-const FILTERS: { value: RelationshipFilter; label: string; query: Partial<ElementQuery> }[] = [
+/** `address`: how a link names the filter. Each check status that is not a proof opens "Not proven", which shows them together. */
+const FILTERS: (AddressFilter<RelationshipFilter> & { label: string; query: Partial<ElementQuery> })[] = [
   { value: 'all', label: 'All', query: {} },
-  { value: 'declared', label: 'Declared in the database', query: { origin: ['declared'] } },
-  { value: 'inferred', label: 'Inferred', query: { origin: ['inferred', 'model_suggested'] } },
-  { value: 'across', label: 'Across connections', query: {} },
-  { value: 'not_proven', label: 'Not proven', query: { check: ['inconclusive', 'failed', 'not_checked'] } },
+  { value: 'declared', label: 'Declared in the database', address: { origin: ['declared'] }, query: { origin: ['declared'] } },
+  { value: 'inferred', label: 'Inferred', address: { origin: ['inferred'] }, query: { origin: ['inferred', 'model_suggested'] } },
+  { value: 'across', label: 'Across connections', address: { origin: ['across'] }, query: {} },
+  { value: 'not_proven', label: 'Not proven', address: { check: ['inconclusive', 'failed', 'not_checked'] }, query: { check: ['inconclusive', 'failed', 'not_checked'] } },
 ];
 
 function filterCount(f: RelationshipFilter, counts: ElementCounts | null, origins: OriginCounts | null, across: number | null): number | null {
@@ -110,12 +117,16 @@ const plural = (n: number, one: string, many: string) => `${n.toLocaleString('en
 
 export function RelationshipsReviewTab({ modelId, document, sources, modelVersion, counts, canWrite, onChanged, onReload }: RelationshipsReviewTabProps) {
   const { isPhone, isDesktop } = useBreakpoint();
+  /** The panel fits beside the list; below, it is a drawer, as in the Datasets tab. */
+  const isWide = !useMediaQuery(useTheme().breakpoints.down('lg'));
   const confirm = useConfirm();
   const panelHeadingId = useId();
-  const [filter, setFilter] = useState<RelationshipFilter>('all');
   const [search, setSearch] = useState('');
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
+  const { several, isAcross } = useMemo(() => acrossConnectionsOf(document, sources), [document, sources]);
+  const filters = useMemo(() => FILTERS.filter((f) => several || f.value !== 'across'), [several]);
+  const [filter, setFilter] = useAddressFilter(filters, () => setPage(1));
   const [data, setData] = useState<ElementPage | null>(null);
   const [origins, setOrigins] = useState<OriginCounts | null>(null);
   const [loading, setLoading] = useState(true);
@@ -128,8 +139,9 @@ export function RelationshipsReviewTab({ modelId, document, sources, modelVersio
   const [toast, setToast] = useState<{ text: string; severity: 'success' | 'info' | 'warning' } | null>(null);
   /** The open editor: a stored relationship with its fragment, or a new one. */
   const [editing, setEditing] = useState<{ element: ModelElement | null; fragment?: Fragment } | null>(null);
+  const order = useReviewOrder(useCallback(() => setPage(1), []));
+  const partNames = useContextPartNames(modelId, useMemo(() => (data?.items ?? []).flatMap((i) => i.provenance ?? []), [data]));
   const request = useRef(0);
-  const { several, isAcross } = useMemo(() => acrossConnectionsOf(document, sources), [document, sources]);
   const joinLabel = (r: ModelElement) => (several ? breakAtDots(joinText(r)) : joinText(r));
   // The list follows the model version, not each new document object
   const isAcrossRef = useRef(isAcross);
@@ -141,26 +153,27 @@ export function RelationshipsReviewTab({ modelId, document, sources, modelVersio
   useElementLink({ modelId, kind: 'relationship', onFound: setSelected, onMissing: (text) => setToast({ text, severity: 'info' }) });
 
   useEffect(() => {
+    if (search.trim() === q) return; // nothing new to search: the page stays
     const t = setTimeout(() => {
       setQ(search.trim());
       setPage(1);
     }, SEARCH_DELAY_MS);
     return () => clearTimeout(t);
-  }, [search]);
+  }, [search, q]);
 
   const query = useMemo<ElementQuery>(
-    () => ({ kind: 'relationship', ...FILTERS.find((f) => f.value === filter)!.query, ...(q.length > 0 ? { q } : {}), page }),
-    [filter, q, page],
+    () => ({ kind: 'relationship', ...FILTERS.find((f) => f.value === filter)!.query, ...(q.length > 0 ? { q } : {}), ...order.query, page }),
+    [filter, q, order.query, page],
   );
 
   useEffect(() => {
     const id = ++request.current;
     setLoading(true);
     setLoadError(null);
-    (filter === 'across' ? listElementsWhere(modelId, { kind: 'relationship', ...(q ? { q } : {}) }, isAcrossRef.current, page) : listElements(modelId, query))
+    (filter === 'across' ? listElementsWhere(modelId, { kind: 'relationship', ...(q ? { q } : {}), ...order.query }, isAcrossRef.current, page) : listElements(modelId, query))
       .then((result) => {
         if (id !== request.current) return;
-        if (filter === 'across' && q === '') setAcrossCount(result.total);
+        if (filter === 'across' && q === '' && !order.query.source) setAcrossCount(result.total);
         setData(result);
         setSelected((s) => (s ? result.items.find((i) => i.id === s.id) ?? s : s));
       })
@@ -170,7 +183,7 @@ export function RelationshipsReviewTab({ modelId, document, sources, modelVersio
       .finally(() => {
         if (id === request.current) setLoading(false);
       });
-  }, [modelId, query, filter, q, page, reloadKey, modelVersion]);
+  }, [modelId, query, filter, q, order.query, page, reloadKey, modelVersion]);
 
   // Counts by origin: two one-row requests (the summary counts by status only)
   useEffect(() => {
@@ -267,15 +280,18 @@ export function RelationshipsReviewTab({ modelId, document, sources, modelVersio
 
   const proofColor = (r: ModelElement) => (r.checkStatus === 'failed' ? 'error.main' : 'text.secondary');
 
-  const columns: Column<ModelElement>[] = [
+  // Beside the panel the table is too narrow for the two columns the panel shows itself
+  const beside = isWide && selected !== null;
+  const allColumns: Column<ModelElement>[] = [
     {
       key: 'join',
       header: 'From and to',
       render: (r) => (
         <>
-          <Typography variant="body2" sx={{ minWidth: 160, fontFamily: 'monospace', fontWeight: 500, color: 'primary.main', overflowWrap: 'anywhere', whiteSpace: 'normal' }}>
+          <Typography variant="body2" sx={{ minWidth: 130, fontFamily: 'monospace', fontWeight: 500, color: 'primary.main', overflowWrap: 'anywhere', whiteSpace: 'normal' }}>
             {joinLabel(r)}
           </Typography>
+          <SourceLine element={r} names={partNames} />
           {isAcross(r) && (
             <Box sx={{ mt: 0.5 }}>
               <AcrossConnectionsChip />
@@ -287,13 +303,13 @@ export function RelationshipsReviewTab({ modelId, document, sources, modelVersio
     { key: 'cardinality', header: 'Cardinality', render: (r) => <Typography variant="body2" sx={{ whiteSpace: 'normal', minWidth: 64 }}>{cardinalityLabel(r)}</Typography> },
     {
       key: 'origin',
-      // The header wraps like its cells, so the panel and five columns fit beside each other
+      // The header wraps like its cells
       header: (
         <Box component="span" sx={{ display: 'block', whiteSpace: 'normal', minWidth: 84 }}>
           How it was found
         </Box>
       ),
-      render: (r) => <Typography variant="body2" sx={{ whiteSpace: 'normal', minWidth: 84 }}>{originLabel(r.origin)}</Typography>,
+      render: (r) => <Typography variant="body2" sx={{ whiteSpace: 'normal', minWidth: 84 }}>{foundLabel(r)}</Typography>,
     },
     {
       key: 'proof',
@@ -315,12 +331,13 @@ export function RelationshipsReviewTab({ modelId, document, sources, modelVersio
       ),
     },
   ];
+  const columns = beside ? allColumns.filter((c) => c.key !== 'cardinality' && c.key !== 'origin') : allColumns;
 
   const renderCard = (r: ModelElement) => (
     <Card variant="outlined" sx={{ borderColor: selected?.id === r.id ? 'primary.main' : undefined }}>
       <CardActionArea onClick={() => setSelected(r)} aria-label={`Open ${relationshipTitle(r)}`} sx={{ minHeight: 44 }}>
         <CardContent sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
-          <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, alignItems: 'flex-start' }}>
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 1, alignItems: 'flex-start' }}>
             <Box sx={{ minWidth: 0 }}>
               <CodeText>{joinLabel(r)}</CodeText>
             </Box>
@@ -337,11 +354,12 @@ export function RelationshipsReviewTab({ modelId, document, sources, modelVersio
             </Box>
           )}
           <Typography variant="body2" color="text.secondary">
-            {`${cardinalityLabel(r)} · ${originLabel(r.origin)}`}
+            {`${cardinalityLabel(r)} · ${foundLabel(r)}`}
           </Typography>
           <Typography variant="body2" sx={{ color: proofColor(r) }}>
             {proofSentence(r)}
           </Typography>
+          <SourceLine element={r} names={partNames} />
         </CardContent>
       </CardActionArea>
     </Card>
@@ -349,6 +367,7 @@ export function RelationshipsReviewTab({ modelId, document, sources, modelVersio
 
   const panel = selected ? (
     <RelationshipPanel
+      modelId={modelId}
       relationship={selected}
       acrossConnections={isAcross(selected)}
       canWrite={canWrite}
@@ -369,7 +388,7 @@ export function RelationshipsReviewTab({ modelId, document, sources, modelVersio
   ) : null;
 
   const items = data?.items ?? [];
-  const searching = q.length > 0 || filter !== 'all';
+  const searching = q.length > 0 || filter !== 'all' || order.namesOnly;
 
   return (
     <Box>
@@ -381,10 +400,7 @@ export function RelationshipsReviewTab({ modelId, document, sources, modelVersio
           value={filter}
           aria-label="Filter relationships"
           onChange={(_e, v: RelationshipFilter | null) => {
-            if (v) {
-              setFilter(v);
-              setPage(1);
-            }
+            if (v) setFilter(v);
           }}
           sx={{
             flexWrap: 'wrap',
@@ -401,7 +417,7 @@ export function RelationshipsReviewTab({ modelId, document, sources, modelVersio
             '& .MuiToggleButtonGroup-grouped.Mui-selected': { borderColor: 'primary.main' },
           }}
         >
-          {FILTERS.filter((f) => several || f.value !== 'across').map((f) => {
+          {filters.map((f) => {
             const n = filterCount(f.value, counts, origins, acrossCount);
             return (
               <ToggleButton key={f.value} value={f.value}>
@@ -422,22 +438,26 @@ export function RelationshipsReviewTab({ modelId, document, sources, modelVersio
         )}
       </Box>
 
-      <TextField
-        type="search"
-        size="small"
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-        placeholder="Search by dataset or column"
-        inputProps={{ 'aria-label': 'Search relationships by dataset or column' }}
-        InputProps={{
-          startAdornment: (
-            <InputAdornment position="start">
-              <SearchIcon fontSize="small" aria-hidden />
-            </InputAdornment>
-          ),
-        }}
-        sx={{ mb: 2, width: { xs: '100%', sm: 360 }, '& .MuiInputBase-root': { minHeight: 44 } }}
-      />
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 2, rowGap: 1.5, mb: 2 }}>
+        <TextField
+          type="search"
+          size="small"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search by dataset or column"
+          inputProps={{ 'aria-label': 'Search relationships by dataset or column' }}
+          InputProps={{
+            startAdornment: (
+              <InputAdornment position="start">
+                <SearchIcon fontSize="small" aria-hidden />
+              </InputAdornment>
+            ),
+          }}
+          sx={{ width: { xs: '100%', sm: 360 }, '& .MuiInputBase-root': { minHeight: 44 } }}
+        />
+        <SortSelect order={order} />
+        <NamesOnlyFilter order={order} />
+      </Box>
 
       {writeError && (
         <Alert
@@ -478,7 +498,7 @@ export function RelationshipsReviewTab({ modelId, document, sources, modelVersio
               body={searching ? 'Try another filter or search.' : 'Relationships appear here when the model is generated or a person adds them.'}
             />
           ) : (
-            <Paper variant="outlined" sx={{ overflow: 'hidden', border: isDesktop ? undefined : 0, bgcolor: isDesktop ? undefined : 'transparent' }}>
+            <Paper variant="outlined" sx={{ overflow: 'hidden', border: isDesktop ? undefined : 0, bgcolor: isDesktop ? undefined : 'transparent', '& .MuiTableCell-root': beside ? { px: 1 } : undefined }}>
               <ResponsiveList
                 aria-label="Relationships"
                 items={items}
@@ -500,14 +520,14 @@ export function RelationshipsReviewTab({ modelId, document, sources, modelVersio
             </Paper>
           )}
         </Box>
-        {isDesktop && panel && (
+        {isWide && panel && (
           <Paper variant="outlined" component="aside" aria-labelledby={panelHeadingId} sx={{ flex: `0 0 ${PANEL_WIDTH}px`, maxWidth: PANEL_WIDTH, position: 'sticky', top: 16 }}>
             {panel}
           </Paper>
         )}
       </Box>
 
-      {!isDesktop && (
+      {!isWide && (
         <Drawer
           anchor="right"
           open={panel !== null}
