@@ -94,7 +94,7 @@ export function SelectedPanel({ picker, onClose, children }: SelectedPanelProps)
             <Box key={group.id}>
               {broken && (
                 <Alert severity="error" sx={{ mb: 1 }}>
-                  {picker.connectionOf(group.id) ? 'Knecta cannot list the tables of this type of connection yet. Remove them to go on.' : 'This connection no longer exists. Remove its tables to go on.'}
+                  {picker.connectionOf(group.id) ? 'Knecta cannot list the tables of this type of connection yet. Remove them to go on.' : 'This connection was deleted, or you have no access to it any more. Remove its tables to go on.'}
                 </Alert>
               )}
               {picker.needsTest(group.id) && (
@@ -102,7 +102,7 @@ export function SelectedPanel({ picker, onClose, children }: SelectedPanelProps)
                   severity={test?.state === 'failed' ? 'error' : 'warning'}
                   sx={{ mb: 1, flexWrap: 'wrap', overflowWrap: 'anywhere' }}
                   action={
-                    picker.canTest ? (
+                    picker.canTest(group.id) ? (
                       <Button color="inherit" size="small" disabled={test?.state === 'testing'} onClick={() => void picker.test(group.id)} sx={{ minHeight: { xs: 44, md: 32 }, whiteSpace: 'nowrap' }}>
                         {test?.state === 'testing' ? 'Testing...' : 'Test it'}
                       </Button>

@@ -11,13 +11,13 @@ import { LinkOutlined as ConnectIcon, TaskAltOutlined as DoneIcon } from '@mui/i
 import { Alert, Box, Button, Typography } from '@mui/material';
 import { useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom';
 
+import { useItemAccess } from '../components/access/useItemAccess';
 import { ConceptList } from '../components/ontologies/connect/ConceptList';
 import { ConceptMatch } from '../components/ontologies/connect/ConceptMatch';
 import { countOf, leftOutText } from '../components/ontologies/connect/connectText';
 import { isBusinessOnly } from '../components/ontologies/businessOnly';
 import { useAuth } from '../contexts/AuthContext';
 import { useConnectData } from '../hooks/useConnectData';
-import { usePermissions } from '../hooks/usePermissions';
 import { getOntology } from '../services/api';
 import { APPLY_MAX } from '../services/connectData';
 import type { Ontology } from '../types';
@@ -44,9 +44,8 @@ export default function ConnectDataPage() {
 function ConnectDataScreen({ id, userId }: { id: string; userId: string }) {
   const navigate = useNavigate();
   const { isDesktop } = useBreakpoint();
-  const { hasPermission } = usePermissions();
-  const canWrite = hasPermission('ontologies:write');
   const [ontology, setOntology] = useState<Ontology | null>(null);
+  const canWrite = useItemAccess('ontology', ontology).canEdit;
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [params, setParams] = useSearchParams();
@@ -147,8 +146,8 @@ function ConnectDataScreen({ id, userId }: { id: string; userId: string }) {
   const left = data ? data.total - ready : 0;
   const leftOut = leftOutText(views);
 
-  const body = !canWrite ? (
-    <Alert severity="info">You need permission to edit ontologies to connect concepts to data.</Alert>
+  const body = ontology && !canWrite ? (
+    <Alert severity="info">You need permission to edit this ontology to connect concepts to data.</Alert>
   ) : error ? (
     <ErrorBanner error={error} onRetry={() => setAttempt((n) => n + 1)} />
   ) : stop ? (

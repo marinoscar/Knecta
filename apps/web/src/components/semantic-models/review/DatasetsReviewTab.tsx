@@ -108,6 +108,8 @@ import { FieldPanel } from './FieldPanel';
 import { datasetDomain, datasetsOf, fieldSourceColumn, findDataset, findField, isKeyField } from './datasetDocument';
 import { RemapFieldDialog } from '../RemapFieldDialog';
 import { datasetOfTable, datasetSourceLabel, failedTableRequest, scopeLabel, severalSources, sourceKeysOfDataset, sourceLabel, tableId } from '../modelSources';
+import { WarehouseAction, useWarehouseAccess } from '../../access/WarehouseAccess';
+import { READ_ONLY_MODEL } from '../../access/useItemAccess';
 import { failedNoun, queryDatasetOf } from '../queryEntries';
 import { ProposalChip, ProposalNotice } from '../regeneration/ProposalCompare';
 import type { RegenerationTarget } from '../regeneration/RegenerateDialog';
@@ -249,6 +251,7 @@ export function DatasetsReviewTab({
   const order = useReviewOrder(useCallback(() => { setDsPage(1); setFieldPage(1); }, []));
   const fieldOrder = useReviewOrder(useCallback(() => setFieldPage(1), []), 'fieldSource');
   const partNames = useContextPartNames(modelId, useMemo(() => [...(datasets?.items ?? []), ...(fields?.items ?? [])].flatMap((i) => i.provenance ?? []), [datasets, fields]));
+  const warehouse = useWarehouseAccess();
   const dirty = useRef(false);
   const dsRequest = useRef(0);
   const fieldRequest = useRef(0);
@@ -494,6 +497,8 @@ export function DatasetsReviewTab({
   /** The connection of a dataset in words; null with one source. */
   const sourceOf = (key: string) => datasetSourceLabel(findDataset(document, key), sources);
   const editorSource = several && editingDataset ? modelSourceOfDataset(editingDataset.fragment, sources) : source;
+  /** What asks the connection of the open dataset is off without access to it. */
+  const datasetBlocked = warehouse.blocks(datasetFragment);
   const fieldColumns: Column<ModelElement>[] = [
     {
       key: 'field',
@@ -552,10 +557,13 @@ export function DatasetsReviewTab({
             render: (f: ModelElement) => {
               const column = remapColumn(f);
               return column === null ? null : (
-                <Tooltip title="Change source column">
-                  <IconButton aria-label={`Change source column of ${f.name}`} onClick={() => void openRemap(f, column)} sx={{ width: 44, height: 44, my: -0.75, mx: -1 }}>
-                    <RemapIcon fontSize="small" />
-                  </IconButton>
+                <Tooltip title={datasetBlocked ? warehouse.reason : 'Change source column'}>
+                  {/* A disabled button fires no pointer events: the span has the tooltip */}
+                  <Box component="span" sx={{ display: 'inline-flex', my: -0.75, mx: -1 }}>
+                    <IconButton aria-label={`Change source column of ${f.name}`} disabled={datasetBlocked} onClick={() => void openRemap(f, column)} sx={{ width: 44, height: 44 }}>
+                      <RemapIcon fontSize="small" />
+                    </IconButton>
+                  </Box>
                 </Tooltip>
               );
             },
@@ -594,15 +602,17 @@ export function DatasetsReviewTab({
         </CardActionArea>
         {column !== null && (
           <CardActions sx={{ pt: 0 }}>
-            <Button
-              size="small"
-              startIcon={<RemapIcon aria-hidden />}
-              aria-label={`Change source column of ${f.name}`}
-              onClick={() => void openRemap(f, column)}
-              sx={{ minHeight: 44 }}
-            >
-              Change source column
-            </Button>
+            <WarehouseAction blocked={datasetBlocked}>
+              <Button
+                size="small"
+                startIcon={<RemapIcon aria-hidden />}
+                aria-label={`Change source column of ${f.name}`}
+                onClick={() => void openRemap(f, column)}
+                sx={{ minHeight: 44 }}
+              >
+                Change source column
+              </Button>
+            </WarehouseAction>
           </CardActions>
         )}
       </Card>
@@ -695,9 +705,13 @@ export function DatasetsReviewTab({
   const listColumn = (
     <Paper variant="outlined" component="nav" aria-label="Datasets" sx={{ p: 1.5 }}>
       {canWrite && onAddDataset && (
-        <Button fullWidth variant="outlined" startIcon={<AddIcon aria-hidden />} onClick={() => void openEditor(onAddDataset)} sx={{ minHeight: 44, mb: 1.5 }}>
-          Add dataset
-        </Button>
+        <Box sx={{ mb: 1.5 }}>
+          <WarehouseAction fullWidth>
+            <Button fullWidth variant="outlined" startIcon={<AddIcon aria-hidden />} onClick={() => void openEditor(onAddDataset)} sx={{ minHeight: 44 }}>
+              Add dataset
+            </Button>
+          </WarehouseAction>
+        </Box>
       )}
       {acceptAllButton}
       <TextField
@@ -820,19 +834,23 @@ export function DatasetsReviewTab({
         </>
       )}
       {canGenerate && onRegenerate && failedTables.length > 0 && (
-        <Button
-          fullWidth
-          variant="outlined"
-          startIcon={<RetryIcon aria-hidden />}
-          onClick={() => onRegenerate({ scope: 'failed_tables' })}
-          sx={{ mt: 1, minHeight: 44 }}
-        >
-          {failedTables.length === 1
-            ? queryDatasetOf(failedTables[0]) !== null
-              ? `Retry ${queryDatasetOf(failedTables[0])}`
-              : 'Retry the failed table'
-            : `Retry ${failedTables.length.toLocaleString('en-US')} failed ${failedNoun(failedTables)}`}
-        </Button>
+        <Box sx={{ mt: 1 }}>
+          <WarehouseAction fullWidth>
+            <Button
+              fullWidth
+              variant="outlined"
+              startIcon={<RetryIcon aria-hidden />}
+              onClick={() => onRegenerate({ scope: 'failed_tables' })}
+              sx={{ minHeight: 44 }}
+            >
+              {failedTables.length === 1
+                ? queryDatasetOf(failedTables[0]) !== null
+                  ? `Retry ${queryDatasetOf(failedTables[0])}`
+                  : 'Retry the failed table'
+                : `Retry ${failedTables.length.toLocaleString('en-US')} failed ${failedNoun(failedTables)}`}
+            </Button>
+          </WarehouseAction>
+        </Box>
       )}
     </Paper>
   );
@@ -842,9 +860,11 @@ export function DatasetsReviewTab({
       <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', p: { xs: 0, md: 1 }, pl: { md: 2 }, pb: { xs: 1, md: 1 } }}>
         <NamesOnlyFilter order={fieldOrder} of="fields" />
         {canWrite && (
-          <Button size="small" startIcon={<AddIcon aria-hidden />} onClick={() => void openEditor(() => setAddingField(true))} sx={{ minHeight: { xs: 44, md: 36 } }}>
-            Add field
-          </Button>
+          <WarehouseAction blocked={datasetBlocked}>
+            <Button size="small" startIcon={<AddIcon aria-hidden />} onClick={() => void openEditor(() => setAddingField(true))} sx={{ minHeight: { xs: 44, md: 36 } }}>
+              Add field
+            </Button>
+          </WarehouseAction>
         )}
       </Box>
       {fieldsError ? (
@@ -955,6 +975,7 @@ export function DatasetsReviewTab({
       onClose={() => void closePanel()}
       onDirtyChange={setDirty}
       onRemap={panelColumn !== null ? () => void openRemap(selectedField, panelColumn) : undefined}
+      textsOnly={datasetBlocked}
       headingId={panelHeadingId}
     />
   ) : null;
@@ -963,7 +984,7 @@ export function DatasetsReviewTab({
     <Box>
       {!canWrite && (
         <Alert severity="info" sx={{ mb: 2 }}>
-          You can read this model. Editing needs the semantic model write permission.
+          {READ_ONLY_MODEL}
         </Alert>
       )}
       {synonymBanner}

@@ -24,7 +24,7 @@ export function WayChips({ picker }: { picker: TablePicker }) {
   const list = useRef<HTMLUListElement>(null);
   const names = picker.tree.connections;
   // A selection holds up to 2,000 tables: read once per change, not on every key typed
-  const ways = useMemo(() => selectionWays(tables.values(), (id) => names.find((c) => c.id === id)?.name ?? 'Deleted connection'), [tables, names]);
+  const ways = useMemo(() => selectionWays(tables.values(), (id) => names.find((c) => c.id === id)?.name ?? 'Connection not available'), [tables, names]);
   if (ways.length === 0) return null;
 
   const remove = (key: string, at: number) => {

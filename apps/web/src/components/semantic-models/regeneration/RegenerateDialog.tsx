@@ -155,7 +155,7 @@ export function RegenerateDialog({ modelId, target, failedTables = [], sources, 
     try {
       await onConfirm(request);
     } catch (err) {
-      setError(regenerationErrorMessage(err, canOpenProviders));
+      setError(regenerationErrorMessage(err, canOpenProviders, sources));
       setBusy(false);
     }
   };

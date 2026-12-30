@@ -36,6 +36,7 @@ import { lineOfPointer } from '../../ontologies/business/yamlPointer';
 import { isOwnFragmentProblem } from '../review/ossieProblems';
 import { ReviewStatusChip } from '../review/ReviewParts';
 import { problemLines } from './draftProblems';
+import { READ_ONLY_MODEL } from '../../access/useItemAccess';
 import { AiButton, AiDraftNote, CheckChip, type AiButtonProps } from './EditorParts';
 import type { EditorTab, ElementEditor } from './useElementEditor';
 
@@ -91,6 +92,7 @@ function hintOf<R extends CheckElementResult>(e: ElementEditor<R>, notCheckedHin
   if (e.applyLabel) return { text: 'Nothing is stored until you save.', tone: 'info' };
   // PUT keeps the review status, so only a waiting element "stays" Needs review
   const keeps = !e.element || e.element.reviewStatus === 'needs_review' ? 'Save keeps it as Needs review.' : 'Save keeps its review status.';
+  if (e.textsOnly) return { text: `You can change the name, descriptions and synonyms. The rest: ${e.textsOnly.charAt(0).toLowerCase()}${e.textsOnly.slice(1)}. ${keeps}`, tone: 'info' };
   const status = e.result?.check?.status;
   if (status === 'passed' && !e.dirty && e.element?.reviewStatus === 'accepted') return { text: `The check passed. This ${e.kind} is already accepted, and nothing changed.`, tone: 'passed' };
   if (status === 'passed') return { text: `The check passed on this draft. ${keeps}`, tone: 'passed' };
@@ -226,7 +228,7 @@ export function ElementEditorDialog<R extends CheckElementResult = CheckElementR
       {panel('form', form)}
       {panel(
         'yaml',
-        e.canWrite ? (
+        e.canWrite && !e.textsOnly ? (
           <YamlDocumentEditor
             key={e.yaml.key}
             embedded
@@ -252,7 +254,7 @@ export function ElementEditorDialog<R extends CheckElementResult = CheckElementR
   const hint = hintOf(e, notCheckedHint);
   const HintIcon = HINT_ICON[hint.tone];
   const spinner = <CircularProgress size={16} color="inherit" />;
-  const checkButton = (
+  const checkButton = e.textsOnly ? null : (
     <Button variant="outlined" startIcon={e.busy === 'check' ? spinner : <CheckIcon aria-hidden />} onClick={() => void e.check()} disabled={!e.canCheck}>
       Check
     </Button>
@@ -261,7 +263,7 @@ export function ElementEditorDialog<R extends CheckElementResult = CheckElementR
     <Button variant="contained" onClick={e.apply} disabled={!e.canSave} aria-describedby={e.canSave ? undefined : hintId}>
       {e.applyLabel}
     </Button>
-  ) : (
+  ) : e.textsOnly ? null : (
     <Button
       variant="contained"
       startIcon={e.busy === 'accept' ? spinner : <AcceptIcon aria-hidden />}
@@ -273,7 +275,7 @@ export function ElementEditorDialog<R extends CheckElementResult = CheckElementR
     </Button>
   );
   const saveButton = e.applyLabel ? null : (
-    <Button variant="outlined" startIcon={e.busy === 'save' ? spinner : undefined} onClick={() => void e.save(false)} disabled={!e.canSave}>
+    <Button variant={e.textsOnly ? 'contained' : 'outlined'} startIcon={e.busy === 'save' ? spinner : undefined} onClick={() => void e.save(false)} disabled={!e.canSave}>
       {saveLabel}
     </Button>
   );
@@ -353,7 +355,7 @@ export function ElementEditorDialog<R extends CheckElementResult = CheckElementR
         <Box id={hintId} aria-live="polite" sx={{ flex: '1 1 0', minWidth: 0 }}>
           {!e.canWrite ? (
             <Typography variant="body2" color="text.secondary">
-              You can read this {e.kind}. Changing it needs the semantic model write permission.
+              {READ_ONLY_MODEL}
             </Typography>
           ) : (
             footerHint ?? (

@@ -10,7 +10,7 @@ import { Link as RouterLink } from 'react-router-dom';
 
 import { ApiError, validateVerifiedQuery } from '../../services/api';
 import type { RestoreImpact } from '../../services/changeHistory';
-import { OutOfDateOntologyNotice } from '../ontologies/build/OutOfDateOntologyNotice';
+import { HiddenOutOfDate, OutOfDateOntologyNotice } from '../ontologies/build/OutOfDateOntologyNotice';
 import { sourceRefusalOf } from '../ontologies/verifiedQuerySource';
 import type { HistoryPaths } from './historyPaths';
 import { TouchList } from './RestoreFrame';
@@ -165,6 +165,7 @@ export function RestoredNotice({ outcome, paths, canWriteOntologies, onUndo, onC
       {impact.ontologiesOutOfDate.map((o) => (
         <OutOfDateOntologyNotice key={o.id} ontology={o} waitingFor={`${thing} as it is in version ${version}`} canWrite={canWriteOntologies} />
       ))}
+      <HiddenOutOfDate count={impact.hidden?.ontologiesOutOfDate} waitingFor={`${thing} as it is in version ${version}`} />
       {impact.verifiedQueries.length > 0 && <VerifiedQueries queries={impact.verifiedQueries} canWrite={canWriteOntologies} />}
     </Box>
   );

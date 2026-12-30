@@ -5,6 +5,7 @@
  * `If-Match`, so a preview of an older model is refused too.
  */
 import { api, ApiError } from './api';
+import { accessSentence } from './errorCodes';
 import { NO_WAREHOUSE_SENTENCE, UNITY_CATALOG_SENTENCE } from './catalogFailure';
 import { STALE_VERSION_MESSAGE, isStaleVersion } from './semanticModelElements';
 
@@ -103,7 +104,7 @@ export function remapErrorMessage(err: unknown, toColumn: string): string {
     case 'OSSIE_SCHEMA_INVALID':
       return 'The model would not be valid with this change, so nothing was changed.';
     default:
-      if (err.status === 403) return 'You need the semantic model write permission to remap a field.';
+      if (err.status === 403) return accessSentence(err.code) ?? 'You need the semantic model write permission to remap a field.';
       return err.message;
   }
 }

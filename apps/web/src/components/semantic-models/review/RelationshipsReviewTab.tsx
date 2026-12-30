@@ -55,6 +55,7 @@ import {
 import type { SemanticModelSource } from '../../../types';
 import type { Fragment } from '../../../services/semanticModelAuthoring';
 import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, useBreakpoint, useConfirm, type Column } from '../../../ui';
+import { WarehouseAction, blocksDatasets, useWarehouseAccess } from '../../access/WarehouseAccess';
 import { CodeText, breakAtDots, decisionMessage } from './ReviewParts';
 import { RelationshipPanel, RelationshipStatusChip, relationshipTitle } from './RelationshipPanel';
 import { ProposalChip, ProposalNotice } from '../regeneration/ProposalCompare';
@@ -116,6 +117,7 @@ export interface RelationshipsReviewTabProps {
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 
 export function RelationshipsReviewTab({ modelId, document, sources, modelVersion, counts, canWrite, onChanged, onReload }: RelationshipsReviewTabProps) {
+  const warehouse = useWarehouseAccess();
   const { isPhone, isDesktop } = useBreakpoint();
   /** The panel fits beside the list; below, it is a drawer, as in the Datasets tab. */
   const isWide = !useMediaQuery(useTheme().breakpoints.down('lg'));
@@ -379,6 +381,7 @@ export function RelationshipsReviewTab({ modelId, document, sources, modelVersio
       onReopen={() => void decide(selected, 'needs_review')}
       onEdit={() => openEditor(selected)}
       onRecheck={() => void recheck(selected)}
+      recheckBlocked={blocksDatasets(warehouse, document, [selected.summary.from, selected.summary.to].filter((n): n is string => !!n))}
       onClose={() => setSelected(null)}
       historySlot={<ElementHistoryLink modelId={modelId} element={selected} />}
       proposalSlot={
@@ -428,9 +431,11 @@ export function RelationshipsReviewTab({ modelId, document, sources, modelVersio
         </ToggleButtonGroup>
         {canWrite && (
           <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, '& .MuiButton-root': { minHeight: 44 } }}>
-            <Button variant="outlined" startIcon={<AddIcon />} onClick={() => setEditing({ element: null })} disabled={busy || rechecking || !document}>
-              Add relationship
-            </Button>
+            <WarehouseAction>
+              <Button variant="outlined" startIcon={<AddIcon />} onClick={() => setEditing({ element: null })} disabled={busy || rechecking || !document}>
+                Add relationship
+              </Button>
+            </WarehouseAction>
             <Button variant="contained" onClick={() => void acceptAllProven()} disabled={busy || rechecking}>
               Accept all proven
             </Button>

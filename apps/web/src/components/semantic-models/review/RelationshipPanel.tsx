@@ -21,6 +21,7 @@ import {
 } from '@mui/icons-material';
 import type { CheckStatus, ModelElement, ReviewStatus } from '../../../services/semanticModelElements';
 import { AcrossConnectionsChip } from '../AcrossConnectionsChip';
+import { WarehouseAction } from '../../access/WarehouseAccess';
 import { isCrossSource } from './crossSourceProof';
 import { CheckOutcome, CodeText, PanelField, PanelStatus, ReopenButton } from './ReviewParts';
 import { cardinalityLabel, foundLabel, joinConditions, proofSteps, relationshipStatus, relationshipVerdict, relationshipEvidence } from './relationshipEvidence';
@@ -40,6 +41,8 @@ export interface RelationshipPanelProps {
   onReopen?: () => void;
   onEdit: () => void;
   onRecheck: () => void;
+  /** The proof cannot run: no access to a connection of the two datasets. */
+  recheckBlocked?: boolean;
   onClose: () => void;
   headingId?: string;
   /** The two datasets are in different connections (#646). */
@@ -75,7 +78,7 @@ export function relationshipTitle(r: Pick<ModelElement, 'summary' | 'name'>): st
   return r.summary.from && r.summary.to ? `${r.summary.from} to ${r.summary.to}` : r.name;
 }
 
-export function RelationshipPanel({ modelId, relationship: r, canWrite, busy = false, rechecking = false, onAccept, onReject, onReopen, onEdit, onRecheck, onClose, headingId, acrossConnections = false, proposalSlot, historySlot }: RelationshipPanelProps) {
+export function RelationshipPanel({ modelId, relationship: r, canWrite, busy = false, rechecking = false, onAccept, onReject, onReopen, onEdit, onRecheck, recheckBlocked = false, onClose, headingId, acrossConnections = false, proposalSlot, historySlot }: RelationshipPanelProps) {
   const steps = proofSteps(r);
   const ev = relationshipEvidence(r);
   const notInModel = !r.inModel;
@@ -177,14 +180,16 @@ export function RelationshipPanel({ modelId, relationship: r, canWrite, busy = f
             </Button>
           )}
           {onReopen && <ReopenButton reviewStatus={r.reviewStatus} onClick={onReopen} disabled={busy || rechecking} />}
-          <Button
-            variant="outlined"
-            onClick={onRecheck}
-            disabled={busy || rechecking}
-            startIcon={rechecking ? <CircularProgress size={16} aria-hidden /> : undefined}
-          >
-            {rechecking ? 'Running the proof…' : 'Run the proof again'}
-          </Button>
+          <WarehouseAction blocked={recheckBlocked}>
+            <Button
+              variant="outlined"
+              onClick={onRecheck}
+              disabled={busy || rechecking}
+              startIcon={rechecking ? <CircularProgress size={16} aria-hidden /> : undefined}
+            >
+              {rechecking ? 'Running the proof…' : 'Run the proof again'}
+            </Button>
+          </WarehouseAction>
           <Tooltip title={notInModel ? 'A rejected relationship is not in the model. Reopen it before editing.' : ''}>
             <span>
               <Button variant="outlined" onClick={onEdit} disabled={busy || rechecking || notInModel}>

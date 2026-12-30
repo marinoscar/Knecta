@@ -2,6 +2,7 @@ import { useRef, useEffect, useState, useCallback } from 'react';
 import type { Ref } from 'react';
 import { Box, Typography, IconButton, Fade, Button, useTheme } from '@mui/material';
 import { KeyboardArrowDown as ArrowDownIcon, TravelExplore as ResearchIcon } from '@mui/icons-material';
+import { useReadAccess } from '../access/useReadAccess';
 import { ChatMessage } from './ChatMessage';
 import { ChatHeader, ShowChatListButton } from './ChatHeader';
 import { CHAT_COLUMN_MAX_WIDTH, CHAT_COLUMN_PX } from './layout';
@@ -105,8 +106,8 @@ export function ChatView({
 }: ChatViewProps) {
   const theme = useTheme();
   const { hasPermission } = usePermissions();
-  // Verified queries change answers for everyone on the ontology: ontologies:write only (DA2.15)
-  const canVerify = hasPermission('ontologies:write');
+  // Verified queries change answers for everyone on the ontology: ontologies:write and "Can edit" on it only (DA2.15)
+  const canVerify = useReadAccess('ontology', chat?.ontologyId, hasPermission('ontologies:write')).canEdit;
   // A research report links to the ontology's business view only for a user who can open it (#508)
   const canOpenOntology = hasPermission('ontologies:read');
   // An unconfirmed relationship is checked in the semantic model by someone who may write there (#649)

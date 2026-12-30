@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { Box, Button, Skeleton, Stack, Typography } from '@mui/material';
+import { useCanCreateConnections } from '../components/access/useItemAccess';
 import { useAuth } from '../contexts/AuthContext';
 import { createDataChat } from '../services/api';
 import { TOKEN_BUDGET_EXCEEDED, hasErrorCode } from '../services/errorCodes';
@@ -126,6 +127,8 @@ export default function HomePage() {
   const timeZone = useDisplayTimeZone();
   const greetingLine = name ? `${greeting(timeZone)}, ${name}` : greeting(timeZone);
   const retry = () => void refresh();
+
+  const { mayCreate: canAddConnections } = useCanCreateConnections();
 
   // --- First run or setup (epic #397 §3.3) -----------------------------------
   if (summary && summary.state !== 'ready') {
@@ -305,7 +308,7 @@ export default function HomePage() {
                   counts={summary.counts}
                   failed={failed('counts')}
                   onRetry={retry}
-                  canAddData={hasPermission('connections:write')}
+                  canAddData={canAddConnections}
                 />
               </>
             )

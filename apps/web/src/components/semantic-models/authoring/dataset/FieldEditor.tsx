@@ -47,6 +47,8 @@ export interface FieldEditorProps {
   /** Why the name cannot change now. */
   nameLocked?: string | null;
   canWrite: boolean;
+  /** Why only the name and the texts can change (no access to the connection of the dataset). */
+  textsOnly?: string | null;
   onSaved?: (outcome: SaveOutcome) => void;
   onClose: () => void;
   onReload: () => void;
@@ -66,7 +68,7 @@ export function fieldResult(result: CheckElementResult, index: number, field: Fr
   return { ...own, check: result.check };
 }
 
-export function FieldEditor({ modelId, modelVersion, dataset, takenNames, draft, stored: opened, nameLocked = null, canWrite, onSaved, onClose, onReload }: FieldEditorProps) {
+export function FieldEditor({ modelId, modelVersion, dataset, takenNames, draft, stored: opened, nameLocked = null, canWrite, textsOnly = null, onSaved, onClose, onReload }: FieldEditorProps) {
   const confirm = useConfirm();
   const [start] = useState<Fragment>(() => (draft && draft.index !== null ? fieldsOf(draft.dataset)[draft.index] : emptyField()));
   /** The name the field has before this edit, as last read; null for a new one. */
@@ -79,6 +81,7 @@ export function FieldEditor({ modelId, modelVersion, dataset, takenNames, draft,
     element: opened?.element ?? null,
     initialFragment: opened?.fragment ?? start,
     canWrite,
+    textsOnly,
     fallbackName: 'the new field',
     missing: (f, stored) => {
       const name = nameOf(f).trim();
@@ -120,7 +123,7 @@ export function FieldEditor({ modelId, modelVersion, dataset, takenNames, draft,
       editor={editor}
       title={own === null ? 'New field' : `Edit ${own}`}
       subtitle={`Dataset ${dataset || 'without a name yet'}`}
-      form={<FieldForm fragment={editor.fragment} onChange={editor.update} nameLocked={nameLocked} isNew={own === null} readOnly={editor.readOnly} fieldProps={editor.fieldProps} />}
+      form={<FieldForm fragment={editor.fragment} onChange={editor.update} nameLocked={nameLocked} isNew={own === null} readOnly={editor.readOnly} textsOnly={textsOnly !== null} fieldProps={editor.fieldProps} />}
       checkView={editor.result?.check ? <FieldCheckView check={editor.result.check} column={fieldSourceColumn(editor.fragment)} /> : null}
       ai={null}
       notCheckedHint="Check looks for the column on the connection."

@@ -69,15 +69,17 @@ export interface ContextImpactStepProps {
   choice: ContextSaveChoice;
   onChoice: (choice: ContextSaveChoice) => void;
   canGenerate: boolean;
+  /** Why the model cannot be updated although the person may (no access to a connection); null when it can. */
+  blocked?: string | null;
   /** The model has datasets that can be generated again. */
   hasModel: boolean;
   disabled?: boolean;
 }
 
-export function ContextImpactStep({ impact, choice, onChoice, canGenerate, hasModel, disabled }: ContextImpactStepProps) {
+export function ContextImpactStep({ impact, choice, onChoice, canGenerate, blocked = null, hasModel, disabled }: ContextImpactStepProps) {
   const [all, setAll] = useState(false);
   const shown = all ? impact.changes : impact.changes.slice(0, FIRST_CHANGES);
-  const canUpdate = canGenerate && hasModel;
+  const canUpdate = canGenerate && !blocked && hasModel;
   const options: { value: ContextSaveChoice; label: string; help: string }[] = [
     ...(canUpdate && impact.datasets.length > 0
       ? [
@@ -135,6 +137,7 @@ export function ContextImpactStep({ impact, choice, onChoice, canGenerate, hasMo
         ))}
       </RadioGroup>
       {!canGenerate && hasModel && <Alert severity="info">You can save the context. Updating the model with it needs the permission to generate semantic models.</Alert>}
+      {canGenerate && blocked && hasModel && <Alert severity="info">You can save the context. Updating the model with it: {blocked.charAt(0).toLowerCase() + blocked.slice(1)}.</Alert>}
       {canUpdate && (
         <Typography variant="body2" color="text.secondary">
           What you accepted or edited is kept: a new version waits for you to compare. An update calls the AI model and uses tokens.

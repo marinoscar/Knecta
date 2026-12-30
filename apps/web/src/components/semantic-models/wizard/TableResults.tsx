@@ -202,7 +202,7 @@ const incompleteText = (partial: readonly CatalogPartial[], { nameOf }: TablePic
 function documentsErrorMessage(err: unknown): string {
   if (hasErrorCode(err, DRAFT_NOT_FOUND)) return DRAFT_GONE;
   if (hasErrorCode(err, 'SOURCE_NOT_DISCOVERABLE')) return 'Knecta cannot list the tables of one of the chosen connections. Go back to Connections and take it out.';
-  if (err instanceof ApiError && err.status === 404) return 'One of the chosen connections no longer exists. Go back to Connections and take it out.';
+  if (err instanceof ApiError && err.status === 404) return 'One of the chosen connections was deleted, or you have no access to it any more. Go back to Connections and take it out.';
   return catalogErrorMessage(err);
 }
 
