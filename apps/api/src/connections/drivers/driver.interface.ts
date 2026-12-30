@@ -280,6 +280,65 @@ export interface TableAccess {
   unreadableColumns: string[];
 }
 
+/** Where the history of an engine is read from, when it has two places: the whole account, or the last days only (#1349). */
+export type QueryHistorySource = 'account' | 'recent';
+
+/** What the login may read of the engine's query history (#1349). */
+export type QueryHistoryAccess =
+  | {
+      access: 'yes';
+      source: QueryHistorySource;
+      /** Days the source keeps. */
+      windowDays: number;
+      /** A statement shows this long after it ended at the latest: a read ends that long before now. */
+      settleMs: number;
+    }
+  | { access: 'needs_permission' | 'not_supported' };
+
+/** Statements that ended from `since` to before `until`. */
+export interface QueryHistoryWindow {
+  source: QueryHistorySource;
+  since: Date;
+  until: Date;
+  /** Databases the statements ran in; none: every database. */
+  databases: readonly string[];
+  /** The login of the connection is always left out besides. */
+  excludeLogins: readonly string[];
+}
+
+export interface QueryHistoryRequest extends QueryHistoryWindow {
+  /** Most statements. */
+  limit: number;
+  /** A longer text is not read: the statement comes with `text: null`. */
+  maxTextLength: number;
+  /** Most characters of all texts together. */
+  maxCharacters: number;
+}
+
+export interface QueryHistoryOptions {
+  /** Cancels the statement that runs, and ends the read with the reason of the signal. */
+  signal?: AbortSignal;
+  /** For the whole call. A read ends there with what it has; a count or a question about access fails. */
+  timeoutMs: number;
+}
+
+/** One past statement. `text` is content: parsed in memory and dropped, never stored, logged or returned by a route. */
+export interface QueryHistoryStatement {
+  endedAt: Date;
+  database: string | null;
+  schema: string | null;
+  /** Keyed hash: a login does not leave the driver. */
+  loginHash: string | null;
+  text: string | null;
+}
+
+export interface QueryHistoryCount {
+  queries: number;
+  people: number;
+  /** False when the engine counted only the newest statements. */
+  isExact: boolean;
+}
+
 export interface DiscoveryDriver extends DatabaseDriver {
   /**
    * What one session of the connection pool can list (#1342): the whole
@@ -300,6 +359,18 @@ export interface DiscoveryDriver extends DatabaseDriver {
   countTables?(params: ConnectionParams, database: string, session?: WarehouseSession): Promise<SchemaTableCounts>;
   /** Reads the queries of the views of some schemas, at most `limit` (#1347). Absent: the engine tells none. */
   listViewDefinitions?(params: ConnectionParams, database: string, schemas: readonly string[], limit: number, session?: WarehouseSession): Promise<ViewDefinitionsResult>;
+  /** Whether the login may read the query history (#1349), and where. A driver without it has none: `not_supported`. */
+  queryHistoryAccess?(params: ConnectionParams, options: QueryHistoryOptions): Promise<QueryHistoryAccess>;
+  /** Counts what `readQueryHistory` would read, in one statement. */
+  countQueryHistory?(params: ConnectionParams, window: QueryHistoryWindow, options: QueryHistoryOptions): Promise<QueryHistoryCount>;
+  /**
+   * The statements people ran that read data and ended well, newest first, in
+   * pages. It ends early, without a sign, at the limits of the request and at
+   * its time: the caller compares with the count.
+   */
+  readQueryHistory?(params: ConnectionParams, request: QueryHistoryRequest, options: QueryHistoryOptions): AsyncGenerator<QueryHistoryStatement[], void, undefined>;
+  /** What an administrator runs to let the login read it. Shown, never run. */
+  queryHistoryGrant?(params: ConnectionParams): string;
   getSampleData(params: ConnectionParams, database: string, schema: string, table: string, limit?: number): Promise<SampleDataResult>;
   getColumnStats(params: ConnectionParams, database: string, schema: string, table: string, column: string): Promise<ColumnStatsResult>;
   getColumnValueOverlap(

@@ -13,9 +13,10 @@ import {
   sanitiseSelection,
 } from '../relationships/relationship-proposals';
 import { extractJson, extractTokenUsage } from '../utils';
-import { contextOfCall } from '../../context/run-call-context';
+import { promptOfCall } from '../../context/run-call-context';
 import { ContextCall, PhaseWindow, endsAllCalls, runWithContext } from '../../context/context-window';
 import { extractTextContent } from '../../../data-agent/agent/utils/content-extractor';
+import { callTablesOf, givenCall } from '../../context/given-context';
 import { Logger } from '@nestjs/common';
 
 const logger = new Logger('GenerateRelationships');
@@ -95,27 +96,23 @@ export function createGenerateRelationshipsNode(
       .map((d) => d.name);
 
     // One call shows every dataset
-    const context = contextOfCall(state, {
-      step: 'prove_relationships',
-      phase: 'relationships',
-      tables: tablesOfDatasets(state.datasets, state.sources ?? []),
-    });
-    const prompt = buildGenerateRelationshipsPrompt({
+    const call = { step: 'prove_relationships', phase: 'relationships', tables: tablesOfDatasets(state.datasets, state.sources ?? []) } as const;
+    const { prompt, context } = promptOfCall(state, call, (instructions) => buildGenerateRelationshipsPrompt({
       modelName: state.modelName || fallbackModelName(state.sources),
       databaseName: databasesLabel(state.sources),
       datasetSummaries,
       candidates: numbered,
       junctionDatasets,
-      instructions: context,
+      instructions,
       osiSpecText: state.osiSpecText || undefined,
-    });
+    }));
 
-    const call: ContextCall = { phase: 'relationships', ...window, context };
+    const contextCall: ContextCall = { phase: 'relationships', ...window, context };
     let selectionFailed = false;
     let parsed: z.infer<typeof RelationshipOutputSchema> | null = null;
     let rawResponse: any = null;
     try {
-      ({ parsed, rawResponse } = await invokeAndParse(llm, prompt, call));
+      ({ parsed, rawResponse } = await invokeAndParse(llm, prompt, contextCall));
     } catch (err) {
       if (endsAllCalls(err)) throw err;
       logger.warn(`Relationship selection call failed (${(err as Error)?.name ?? 'error'})`);
@@ -146,7 +143,7 @@ export function createGenerateRelationshipsNode(
 
       try {
         const retryLlm = (llm as any).bind({ temperature: 0.2 });
-        const retryResult = await invokeAndParse(retryLlm, prompt, call);
+        const retryResult = await invokeAndParse(retryLlm, prompt, contextCall);
         const retryTokens = extractTokenUsage(retryResult.rawResponse);
         tokensUsed.prompt += retryTokens.prompt;
         tokensUsed.completion += retryTokens.completion;
@@ -186,6 +183,7 @@ export function createGenerateRelationshipsNode(
       // Metrics come only from propose_metrics (SMQ.8)
       relationshipProposals: selection.relationships,
       modelAiContext,
+      calls: [givenCall(state, 'generate_relationships', callTablesOf(state.datasets, state.sources ?? []), context)],
       tokensUsed,
       relationshipDetail: {
         candidates: numbered.length,

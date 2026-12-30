@@ -1,6 +1,5 @@
 import { Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { createHash } from 'crypto';
 import { transactionLimits } from '../../../common/request-budget';
 import { pacer } from '../../../common/utils/yield-to-event-loop';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -9,7 +8,7 @@ import { CONTEXT_KIND_SELECT, withKind } from '../context-part-kind';
 import type { ContextPartKind } from '../context-parts';
 import { sectionMatcher, type MatchableSection, type SectionMatch } from './match-sections';
 import { modelVocabulary } from './section-vocabulary';
-import { SECTIONS_SPLITTER_VERSION, splitSections } from './split-sections';
+import { SECTIONS_SPLITTER_VERSION, sectionHash, sectionIdOf, splitSections } from './split-sections';
 
 /** How many sections of a part there are, and how many are about some table. */
 export interface SectionCounts {
@@ -85,8 +84,8 @@ export class ContextSectionsService {
     };
     const pause = pacer();
     for (const section of splitSections({ ...part, pageStarts: Array.isArray(part.pageStarts) ? (part.pageStarts as number[]) : null })) {
-      const contentHash = createHash('sha256').update(section.text, 'utf8').digest('hex');
-      rows.push({ ...section, partId: part.id, position: position++, chars: section.text.length, contentHash });
+      const contentHash = sectionHash(section.text);
+      rows.push({ ...section, id: sectionIdOf(part.id, position, contentHash), partId: part.id, position: position++, chars: section.text.length, contentHash });
       if (rows.length >= BATCH_ROWS) await store();
       await pause();
     }
@@ -114,6 +113,16 @@ export class ContextSectionsService {
     const pending = await this.prisma.semanticModelContextPart.findMany({ where: { semanticModelId, ...NOT_SPLIT }, select: { id: true } });
     for (const { id } of pending) await this.splitPart(id);
     await this.matchModel(semanticModelId);
+  }
+
+  /** One section of the saved context of a model, by its id; null when there is none. */
+  async sectionOf(semanticModelId: string, id: string) {
+    await this.refresh(semanticModelId);
+    const section = await this.prisma.semanticModelContextSection.findFirst({
+      where: { id, part: { semanticModelId } },
+      select: { id: true, heading: true, pageFrom: true, pageTo: true, text: true, part: { select: { id: true, title: true, fileName: true, ...CONTEXT_KIND_SELECT } } },
+    });
+    return section && { ...section, part: withKind(section.part) };
   }
 
   /**

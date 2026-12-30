@@ -47,6 +47,9 @@ function heldRow(model: Parameters<typeof prismaRow>[0], values: Record<string, 
  * field, an extra one or another type fails. The rows of the mocked database
  * hold every column, so a column that a service lets out shows up here.
  */
+import { SECTIONS_SPLITTER_VERSION } from '../../src/semantic-models/context/sections/split-sections';
+import { createFakePrisma } from '../../src/semantic-models/elements/__tests__/fake-prisma';
+
 describe('Real responses match the API reference', () => {
   let context: TestContext;
   let schemas: ResponseSchemas;
@@ -203,6 +206,65 @@ describe('Real responses match the API reference', () => {
     });
   });
 
+  describe('query history (#1349)', () => {
+    const row = () =>
+      prismaRow('DataConnection', {
+        id: ID,
+        dbType: 'snowflake',
+        updatedAt: new Date(),
+        queryHistory: prismaRow('ConnectionQueryHistory', { connectionId: ID, enabled: true, days: 30, excludeLogins: ['ETL_NOCHE'], updatedAt: new Date() }),
+      });
+    const access = { access: 'yes' as const, source: 'account' as const, windowDays: 365, settleMs: 0 };
+
+    beforeEach(() => {
+      const discovery = context.app.get(DiscoveryService, { strict: false });
+      jest.spyOn(discovery, 'queryHistoryAccess').mockResolvedValue(access);
+      jest.spyOn(discovery, 'countQueryHistory').mockResolvedValue({ queries: 4, people: 2, isExact: true });
+      jest.spyOn(discovery, 'queryHistoryGrant').mockResolvedValue('GRANT ...;');
+      jest.spyOn(discovery, 'readQueryHistory').mockImplementation(async function* () {
+        yield [{ endedAt: new Date(), database: 'SALES', schema: 'PUBLIC', loginHash: 'a', text: 'SELECT 1 FROM orders' }];
+      });
+      db.systemSettings.findUnique.mockResolvedValue(
+        prismaRow('SystemSettings', { value: { ...DEFAULT_SYSTEM_SETTINGS, semanticModel: { evidence: { queryHistory: { enabled: true } } } } }),
+      );
+      db.dataConnection.findUnique.mockImplementation(async () => row());
+      db.connectionQueryHistory.upsert.mockResolvedValue({});
+      db.auditEvent.create.mockResolvedValue({});
+      mockPrismaTransaction();
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    it('the switch of a connection, read and changed', async () => {
+      const path = '/api/connections/{id}/query-history';
+      const read = (await matches('get', path, 200, { params: { id: ID } })).data;
+      expect(read).toMatchObject({ access: 'yes', enabled: true, summary: { queries: 4, people: 2, days: 30 }, grantSql: null });
+      const changed = await matches('put', path, 200, { params: { id: ID }, body: { enabled: true, days: 30, excludeLogins: [] } });
+      expect(changed.data.excludeLogins).toEqual(['ETL_NOCHE']);
+
+      jest.spyOn(context.app.get(DiscoveryService, { strict: false }), 'queryHistoryAccess').mockResolvedValue({ access: 'needs_permission' });
+      expect((await matches('get', path, 200, { params: { id: ID } })).data).toMatchObject({ access: 'needs_permission', grantSql: 'GRANT ...;', summary: null, windowDays: null });
+
+      db.systemSettings.findUnique.mockResolvedValue(prismaRow('SystemSettings', { value: DEFAULT_SYSTEM_SETTINGS }));
+      expect((await matches('get', path, 200, { params: { id: ID } })).data).toMatchObject({ access: 'unknown', available: false });
+      await matches('put', path, 409, { params: { id: ID }, body: { enabled: true, days: 30, excludeLogins: [] } });
+      db.dataConnection.findUnique.mockResolvedValue(connection({ queryHistory: null }));
+      await matches('put', path, 422, { params: { id: ID }, body: { enabled: false, days: 30, excludeLogins: [] } });
+      db.dataConnection.findUnique.mockResolvedValue(null);
+      await matches('get', path, 404, { params: { id: OTHER } });
+    });
+
+    it('the usage of the tables of a connection', async () => {
+      const query = `?connectionId=${ID}`;
+      const { data } = await matches('get', '/api/catalog/usage', 200, { query });
+      expect(data.tables).toEqual([{ database: 'SALES', schema: 'PUBLIC', table: 'ORDERS', queries: 1, people: 1 }]);
+      db.dataConnection.findUnique.mockResolvedValue(connection({ queryHistory: null }));
+      expect((await matches('get', '/api/catalog/usage', 200, { query })).data.status).toBe('not_supported');
+      await matches('get', '/api/catalog/usage', 400, { query: '?connectionId=x' });
+      db.dataConnection.findUnique.mockResolvedValue(null);
+      await matches('get', '/api/catalog/usage', 404, { query });
+    });
+  });
+
   describe('semantic models', () => {
     it('list', async () => {
       db.semanticModel.findMany.mockResolvedValue([model()]);
@@ -241,6 +303,38 @@ describe('Real responses match the API reference', () => {
       db.semanticModel.findMany.mockResolvedValue([{ name: ' ventas ' }]);
       expect((await matches('post', path, 409, { body: { ...body, dryRun: true } })).code).toBe('SEMANTIC_MODEL_NAME_TAKEN');
       listTables.mockRestore();
+    });
+
+    it('elements with where they come from: list and one, of every kind of source and of none', async () => {
+      const store = createFakePrisma();
+      const doc = { version: '0.1.1', semantic_model: [{ name: 'ventas', datasets: [{ name: 'orders', source: 'sales.public.orders', fields: [{ name: 'id', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'id' }] } }] }] }] };
+      await store.semanticModel.create({ data: { id: ID, name: 'ventas', model: doc, modelVersion: 1 } });
+      for (const table of ['semanticModel', 'semanticModelElement', 'semanticModelRun'] as const) {
+        for (const op of ['findUnique', 'findFirst', 'findMany', 'count', 'create', 'createMany', 'update', 'updateMany', 'groupBy']) {
+          if (db[table][op]) db[table][op].mockImplementation((args: any) => store[table][op](args));
+        }
+      }
+      db.$queryRaw.mockImplementation((sql: any, id?: string) => store.$queryRaw(sql, id));
+      const base = '/api/semantic-models/{id}/elements';
+      // The first read makes the rows; in the database an unset column is null
+      await request(context.app.getHttpServer()).get(`/api/semantic-models/${ID}/elements`).set(authHeader(admin.accessToken)).expect(200);
+      for (const element of store.elements) element.provenance = null;
+      const provenance = [
+        { kind: 'note', partId: 'p1', sectionId: 's1' },
+        { kind: 'document', partId: 'p2', sectionId: 's2', pageFrom: 1, pageTo: 2 },
+        { kind: 'view', viewName: 'public.v_orders' },
+        { kind: 'sql_file', partId: 'p3', statements: 2, fingerprints: 1 },
+        { kind: 'query_history', statements: 3, fingerprints: 2, lastSeen: '2026-03-02T00:00:00.000Z' },
+        { kind: 'catalog' },
+        { kind: 'profile' },
+      ];
+      const stored = store.elements.find((e: any) => e.kind === 'field');
+      stored.provenance = provenance;
+
+      const items = (await matches('get', base, 200, { params: { id: ID } })).data.items;
+      expect(items.map((i: any) => [i.kind, i.provenance])).toEqual(expect.arrayContaining([['field', provenance], ['dataset', null]]));
+      const one = await matches('get', `${base}/{elementId}`, 200, { params: { id: ID, elementId: stored.id } });
+      expect(one.data.provenance).toEqual(provenance);
     });
 
     it('one that is being deleted: list, get, update, delete and continue', async () => {
@@ -319,7 +413,7 @@ describe('Real responses match the API reference', () => {
     });
 
     it('what it learned from views and SQL files (#1347)', async () => {
-      db.semanticModel.findUnique.mockResolvedValue({ id: ID, contextParts: [{ id: OTHER, title: 'ventas.sql' }] });
+      db.semanticModel.findUnique.mockResolvedValue({ id: ID, sources: [{ key: 'warehouse', connectionId: ID }], contextParts: [{ id: OTHER, title: 'ventas.sql' }] });
       const read = (values: object) => prismaRow('SemanticModelEvidenceRead', { semanticModelId: ID, runId: OTHER, status: 'read', failed: { parse_failed: 1 }, claims: {}, ...values });
       db.semanticModelEvidenceRead.findMany.mockResolvedValue([
         read({ sourceKind: 'view', sourceKey: 'warehouse', sourceRef: '', connectionId: ID, status: 'partial', code: 'permission_denied' }),
@@ -332,6 +426,36 @@ describe('Real responses match the API reference', () => {
       expect(data.sources.map((s: any) => [s.sourceKind, s.title, s.claims])).toEqual([['view', null, { join: 2 }], ['sql_file', 'ventas.sql', { filter: 1 }]]);
       db.semanticModel.findUnique.mockResolvedValue(null);
       await matches('get', '/api/semantic-models/{id}/evidence/summary', 404, { params: { id: ID } });
+    });
+
+    it('elements to review, in the list and one of them (#1350)', async () => {
+      const element = (values: object) => prismaRow('SemanticModelElement', { semanticModelId: ID, runId: OTHER, evidence: {}, provenance: null, proposal: null, reasonCode: null, editedByUser: false, inModel: true, ...values });
+      const rows = [
+        element({ id: ID, kind: 'relationship', key: 'orders_to_customers', origin: 'model_suggested', checkStatus: 'failed', reasonCode: 'fan_out' }),
+        element({ id: OTHER, kind: 'dataset', key: 'orders', provenance: [{ kind: 'view', viewName: 'public.v_orders' }] }),
+      ];
+      const dataset = { name: 'orders', source: 'sales.public.orders', fields: [] };
+      const relationship = { name: 'orders_to_customers', from: 'orders', to: 'orders', from_columns: ['id'], to_columns: ['id'] };
+      db.semanticModel.findUnique.mockResolvedValue({ ...model(), model: { semantic_model: [{ datasets: [dataset], relationships: [relationship] }] } });
+      db.semanticModelElement.findFirst.mockResolvedValue(rows[0]);
+      db.semanticModelElement.findMany.mockResolvedValue(rows);
+      db.semanticModelElement.count.mockResolvedValue(2);
+      // The ids of the page in order, then the lists of the document
+      db.$queryRaw.mockResolvedValueOnce(rows.map(({ id }: any) => ({ id }))).mockResolvedValueOnce([{ datasets: [dataset], relationships: [relationship], metrics: [] }]);
+      db.semanticModelEvidenceRead.findMany.mockResolvedValue([{ runId: OTHER, sourceKey: null }]);
+
+      const { data } = await matches('get', '/api/semantic-models/{id}/elements', 200, { params: { id: ID }, query: '?sort=review&source=names_only' });
+      expect(data.items.map((i: any) => i.review)).toEqual([
+        { rank: 'high', reasons: ['check_failed', 'fan_out', 'model_suggested', 'names_only'], uses: 0 },
+        { rank: 'low', reasons: [], uses: 1 },
+      ]);
+      const one = await matches('get', '/api/semantic-models/{id}/elements/{elementId}', 200, { params: { id: ID, elementId: ID } });
+      expect(one.data.review).toEqual(data.items[0].review);
+      // Without statements read, its use is not known
+      db.semanticModelEvidenceRead.findMany.mockResolvedValue([]);
+      const unknown = await matches('get', '/api/semantic-models/{id}/elements/{elementId}', 200, { params: { id: ID, elementId: ID } });
+      expect(unknown.data.review.uses).toBeNull();
+      for (const query of ['?sort=risk', '?source=names']) await matches('get', '/api/semantic-models/{id}/elements', 400, { params: { id: ID }, query });
     });
 
     it('synonym suggestion jobs', async () => {
@@ -443,6 +567,17 @@ describe('Real responses match the API reference', () => {
       const listed = (await matches('get', '/api/semantic-models/{id}/context', 200, { params: { id: ID } })).data.parts;
       expect(listed.map((p: any) => [p.words, p.pages])).toEqual([[2, 3], [null, 96]]);
       expect(listed.map((p: any) => p.sections)).toEqual([{ total: 3, general: 1, targeted: 2 }, { total: 0, general: 0, targeted: 0 }]);
+
+      // One section of it, which the provenance of an element names (#1348)
+      const section = { params: { id: ID, sectionId: OTHER } };
+      db.semanticModel.count.mockResolvedValue(1);
+      db.semanticModelContextPart.findMany.mockResolvedValue([]);
+      db.semanticModelContextSection.findFirst.mockResolvedValue({ id: OTHER, heading: null, pageFrom: 1, pageTo: 2, text: 'Hola mundo.', part: { id: ID, title: 'manual.pdf', fileName: 'manual.pdf', kind: 'file', isSql: false } });
+      expect((await matches('get', '/api/semantic-models/{id}/context/sections/{sectionId}', 200, section)).data).toEqual({
+        id: OTHER, partId: ID, title: 'manual.pdf', fileName: 'manual.pdf', kind: 'file', heading: null, pageFrom: 1, pageTo: 2, text: 'Hola mundo.',
+      });
+      db.semanticModelContextSection.findFirst.mockResolvedValue(null);
+      expect((await matches('get', '/api/semantic-models/{id}/context/sections/{sectionId}', 404, section)).code).toBe('CONTEXT_SECTION_NOT_FOUND');
 
       mockPrismaTransaction();
       db.$queryRaw.mockResolvedValue([{ status: 'ready' }]);
@@ -626,7 +761,7 @@ describe('Real responses match the API reference', () => {
       db.semanticModelDraft.findFirst.mockResolvedValue(draft({ selection }));
       expect((await matches('get', `${DRAFTS}/{id}`, 200, { params: { id: ID } })).data.selection).toEqual(selection);
 
-      db.semanticModelContextPart.findMany.mockResolvedValue([{ id: ID, sectionsSplitterVersion: 1 }]);
+      db.semanticModelContextPart.findMany.mockResolvedValue([{ id: ID, sectionsSplitterVersion: SECTIONS_SPLITTER_VERSION }]);
       db.semanticModelContextSection.findMany.mockResolvedValue([{ heading: null, text: 'The orders table', position: 0 }]);
       const named = jest.spyOn(context.module.get(CatalogService, { strict: false }), 'tablesNamed').mockResolvedValue({
         tables: [{ connectionId: ID, connectionName: 'Sales', dbType: 'postgresql', database: 'sales', schema: 'public', name: 'orders', type: 'table' }],

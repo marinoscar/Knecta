@@ -16,6 +16,7 @@ import { candidateEnds, type CandidateSource, type RelationshipCandidate } from 
 import { TableKeys, datasetTable, isQueryDataset, type TableRef } from '../../sources/dataset-source';
 import { extractFKSuffix, matchTableName } from '../utils/naming-heuristics';
 import { knectaValue } from '../osi/knecta-extensions';
+import { byUsage } from '../../evidence/observed-usage';
 import { nullAsDefault } from '../../../common/schemas/null-as-default';
 
 export type RelationshipOrigin = 'declared' | 'inferred' | 'model_suggested';
@@ -91,7 +92,10 @@ export function tableOfDataset(dataset: (Pick<OSIDataset, 'source'> & { name?: s
   return datasetTable(dataset) ?? { schema: '', table: String(dataset?.source ?? name) };
 }
 
-/** Number the candidates that sit between two selected datasets: `c1`, `c2`, ... in input order. */
+/**
+ * Number the candidates that sit between two selected datasets: `c1`, `c2`, ...,
+ * those that SQL joins most first (#1348), the others in input order.
+ */
 export function numberCandidates(candidates: RelationshipCandidate[], datasets: OSIDataset[]): NumberedCandidate[] {
   const out: NumberedCandidate[] = [];
   const keys = new TableKeys(datasets);
@@ -99,7 +103,7 @@ export function numberCandidates(candidates: RelationshipCandidate[], datasets: 
     const key = keys.of(end);
     return key ? datasets.find((d) => keys.ofDataset(d) === key) : undefined;
   };
-  for (const c of candidates) {
+  for (const c of [...candidates].sort((a, b) => byUsage(a.usage, b.usage))) {
     if (c.isJunctionRelationship) continue; // never a many-to-many relationship (SMQ.7)
     const [from, to] = candidateEnds(c).map(datasetAt);
     if (!from || !to) continue;
@@ -109,7 +113,7 @@ export function numberCandidates(candidates: RelationshipCandidate[], datasets: 
 }
 
 /**
- * The column names support the join: a declared key, or a `from` column whose
+ * The column names support the join (that SQL joins them says nothing of the names): a declared key, or a `from` column whose
  * name, without its key suffix, names the target table (`customer_id` →
  * `customers`), or a naming candidate with a table-name match, or one onto a
  * proven unique column of the same name.

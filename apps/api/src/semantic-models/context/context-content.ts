@@ -6,12 +6,12 @@
  */
 import type { ContextPlan, ContextSection, ContextShares, TextOf } from './context-selection';
 import { assertGeneralFits, contextPlan } from './context-selection';
-import { isBlank, joinContextParts, type ContextPartContent } from './context-parts';
+import { isBlank, joinContextParts, type ContextPartContent, type ContextPartKind } from './context-parts';
 import { estimateContextTokens, type PhaseWindow } from './context-window';
 import type { OtherTables, SchemaNamesCode } from './schema-tables.service';
 import { pacer } from '../../common/utils/yield-to-event-loop';
 import { sectionMatcher, type SectionVocabulary } from './sections/match-sections';
-import { splitSections } from './sections/split-sections';
+import { sectionHash, sectionIdOf, splitSections } from './sections/split-sections';
 
 /** A part as it is read from a run, a model or a draft. */
 export interface ContextSource extends ContextPartContent {
@@ -51,12 +51,20 @@ export function contextContent(sources: readonly ContextSource[], own?: string |
   };
 }
 
+/** A section with what the provenance of an element says of it. */
+export interface MatchedSection extends ContextSection {
+  kind: ContextPartKind;
+  /** Of a PDF. */
+  pageFrom: number | null;
+  pageTo: number | null;
+}
+
 /** The sections of a context with the tables each is about; the text of one by `textOf`. */
 export interface MatchedSections {
-  general: ContextSection[];
-  targeted: ContextSection[];
+  general: MatchedSection[];
+  targeted: MatchedSection[];
   /** Those that name only tables of the schemas of the run that are not in it: no call gets one. */
-  notInRun: ContextSection[];
+  notInRun: MatchedSection[];
   /** Why the names of those tables are not all known: a section about another one is then in `general`. */
   namesCode: SchemaNamesCode | null;
   textOf: TextOf;
@@ -70,22 +78,25 @@ export async function matchedSections(
 ): Promise<MatchedSections> {
   const match = sectionMatcher([...vocabulary, ...(others?.tables ?? [])]);
   const texts = new Map<string, string>();
-  const general: ContextSection[] = [];
-  const targeted: ContextSection[] = [];
-  const notInRun: ContextSection[] = [];
+  const general: MatchedSection[] = [];
+  const targeted: MatchedSection[] = [];
+  const notInRun: MatchedSection[] = [];
   const pause = pacer();
   for (const [part, { id: partId, kind, title, text, pageStarts }] of documents.entries()) {
     let position = 0;
     for (const section of splitSections({ kind, title, text, pageStarts: pageStarts ?? null })) {
-      const id = `${partId}:${position}`;
+      const id = sectionIdOf(partId, position, sectionHash(section.text));
       const { notInRun: elsewhere, ...matched } = match(section);
       texts.set(id, section.text);
       (elsewhere ? notInRun : matched.scope === 'general' ? general : targeted).push({
         id,
         partId,
+        kind,
         title,
         order: [part, position++],
         heading: section.heading,
+        pageFrom: section.pageFrom,
+        pageTo: section.pageTo,
         chars: section.text.length,
         ...matched,
       });
@@ -101,7 +112,7 @@ export type PhasePlans = Partial<Record<string, ContextPlan>>;
 /** How each phase reads a context of this size, by the window of its model. */
 export function phasePlans(characters: number, phases: readonly string[], windows: Partial<Record<string, PhaseWindow>>, shares: ContextShares): PhasePlans {
   const tokens = estimateContextTokens(characters);
-  return Object.fromEntries(phases.map((phase) => [phase, contextPlan(tokens, windows[phase]?.windowTokens, shares)]));
+  return Object.fromEntries(phases.map((phase) => [phase, contextPlan(tokens, windows[phase]?.windowTokens, shares, windows[phase]?.outputTokens)]));
 }
 
 /** 422 for the first phase whose calls cannot take the notes and the general sections. */

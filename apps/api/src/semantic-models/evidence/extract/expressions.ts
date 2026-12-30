@@ -30,7 +30,7 @@ export function extractExpressions(statement: StatementReading, vocabulary: Evid
     return items.flatMap((item): StatementClaim[] => {
       const alias = aliasOf(item, statement);
       if (!alias || !aggregates(item.expr)) return [];
-      const rendered = renderExpression(item.expr, select, statement);
+      const rendered = renderExpression(item.expr, select, statement, vocabulary.keepsValues);
       if (!rendered || !holdsOnly(rendered.text, [])) return [];
       const tables = rendered.columns.length > 0 ? usedTables(rendered.columns) : readTables(select);
       if (tables.length === 0) return [];
@@ -41,7 +41,8 @@ export function extractExpressions(statement: StatementReading, vocabulary: Evid
 
 const inOrder = (tables: ClaimTable[]): ClaimTable[] => tables.sort((a, b) => byText(tableId(a), tableId(b)));
 
-function usedTables(columns: TracedColumn[]): ClaimTable[] {
+/** The tables of the columns of an expression, as the subject of its claim. */
+export function usedTables(columns: TracedColumn[]): ClaimTable[] {
   const byTable = new Map<TracedColumn['table'], string[]>();
   for (const c of columns) byTable.set(c.table, [...(byTable.get(c.table) ?? []), c.column.name]);
   return inOrder([...byTable].map(([table, names]) => claimTable(table, names.sort(byText))));

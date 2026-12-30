@@ -2,6 +2,8 @@ import { Box, Button, CircularProgress, Dialog, DialogActions, DialogContent, Di
 import type { ConnectionTestResult, DataConnection, TestConnectionPayload, UpdateConnectionPayload } from '../../types';
 import { useBreakpoint } from '../../ui';
 import { ConnectionForm } from './ConnectionForm';
+import { QueryHistorySection } from './QueryHistorySection';
+import { useQueryHistoryForm } from './useQueryHistoryForm';
 
 interface ConnectionDialogProps {
   open: boolean;
@@ -12,9 +14,10 @@ interface ConnectionDialogProps {
   connection: DataConnection | null;
 }
 
-/** `ConnectionForm` in a dialog, to edit a connection. A new one has its own page (`NewConnectionPage`). */
+/** `ConnectionForm` and the query history settings (#1349) in a dialog, to edit a connection. A new one has its own page (`NewConnectionPage`). */
 export function ConnectionDialog({ open, onClose, onSave, onTestNew, connection }: ConnectionDialogProps) {
   const { isPhone } = useBreakpoint();
+  const history = useQueryHistoryForm(open && connection ? connection.id : null);
 
   return (
     <ConnectionForm
@@ -22,7 +25,9 @@ export function ConnectionDialog({ open, onClose, onSave, onTestNew, connection 
       resetKey={open}
       onTestNew={onTestNew}
       onSave={async (data) => {
+        if (history.invalid) throw new Error('Correct the query history settings, then save again.');
         await onSave(data);
+        await history.save();
         onClose();
       }}
     >
@@ -33,6 +38,7 @@ export function ConnectionDialog({ open, onClose, onSave, onTestNew, connection 
             <Box display="flex" flexDirection="column" gap={2} mt={1}>
               {error}
               {fields}
+              {connection && <QueryHistorySection form={history} connectionName={connection.name} disabled={isSubmitting} />}
             </Box>
           </DialogContent>
           <DialogActions>

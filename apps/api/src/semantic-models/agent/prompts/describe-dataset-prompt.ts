@@ -31,6 +31,8 @@ export interface DescribePromptParams {
   batch: DescribeBatch;
   /** The generation context (and run instructions): first in the prompt. */
   context?: PromptContext;
+  /** `describeUsageBlock`: after the context, before the rest. */
+  usage?: string;
   /** Notes for this call only (a draft request). */
   instructions?: string;
   /** Validation error of the previous answer, for the one retry */
@@ -116,7 +118,7 @@ export function buildDescribeDatasetPrompt(params: DescribePromptParams): string
     ? `\n\nThis table is wide and is described in ${batch.count} parts. This is part ${batch.index} of ${batch.count}: describe only the ${batch.columns.length} columns listed below. All column names of the table, for context: ${profile.columns.map((c) => c.name).join(', ')}`
     : '';
 
-  return `${contextBlock(params.context)}You describe one ${query ? 'dataset, the result of a query,' : 'database table'} for a semantic model, from the evidence below.${
+  return `${contextBlock(params.context)}${params.usage ?? ''}You describe one ${query ? 'dataset, the result of a query,' : 'database table'} for a semantic model, from the evidence below.${
     query ? ' Its columns are the columns of the result; describe it as you would a table.' : ''
   }
 

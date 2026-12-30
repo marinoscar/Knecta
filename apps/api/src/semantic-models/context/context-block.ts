@@ -24,6 +24,8 @@ export interface CallContext {
   readonly prefix: string;
   /** The parts about the tables of this call. */
   readonly targeted: string;
+  /** Ids of the sections it holds, those about the tables of the call first; absent when it holds every document whole. */
+  readonly sections?: readonly string[];
   /** Called once for each model call that is made with it. */
   readonly onCall?: () => void;
 }

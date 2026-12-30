@@ -300,9 +300,15 @@ export const SystemSettingsSchema = component(
         callShare: z.number().describe('The most of the window that the context of one call takes when it does not go whole.'),
       }),
       evidence: z.object({
-        enabled: z.boolean().describe('A run also learns from the SQL people wrote: views and SQL files.'),
+        enabled: z.boolean().describe('A run also learns from the SQL people wrote: views, SQL files and, when switched on, query history.'),
         views: z.object({
           enabled: z.boolean().describe('Read the definitions of the views in the schemas of the tables.'),
+        }),
+        minFingerprints: z.number().describe('Distinct queries that must join two columns before the join is tried as a relationship. One join in a view or a SQL file is enough.'),
+        queryHistory: z.object({
+          enabled: z.boolean().describe('Query history can be read, for the connections that have it switched on. Off: none is read.'),
+          defaultDays: z.number().describe('Days a connection starts with.'),
+          maxStatements: z.number().describe('Most past queries a run reads of one connection.'),
         }),
       }),
     }),

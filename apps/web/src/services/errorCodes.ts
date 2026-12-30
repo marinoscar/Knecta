@@ -58,6 +58,11 @@ export const CONTEXT_FILE_NOT_FOUND = 'CONTEXT_FILE_NOT_FOUND';
 /** 409 on a new model with the name of another one. */
 export const SEMANTIC_MODEL_NAME_TAKEN = 'SEMANTIC_MODEL_NAME_TAKEN';
 
+/** 409 on switching query history on for a connection while an administrator has it off for all (#1349). */
+export const QUERY_HISTORY_DISABLED = 'QUERY_HISTORY_DISABLED';
+/** 422 on the query history of a type of connection that Knecta cannot read it from. */
+export const QUERY_HISTORY_NOT_SUPPORTED = 'QUERY_HISTORY_NOT_SUPPORTED';
+
 /** True when `err` is an HTTP answer with this status. */
 export function hasErrorStatus(err: unknown, status: number): boolean {
   return typeof err === 'object' && err !== null && (err as { status?: unknown }).status === status;

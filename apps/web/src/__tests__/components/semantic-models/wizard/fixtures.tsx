@@ -363,6 +363,10 @@ export function serveCatalog(options: FakeOptions = {}): CatalogLog {
         scope: p.getAll('connectionIds').map((connectionId) => ({ connectionId, searched: 'database' })),
       });
     }),
+    // No connection keeps one, unless a test says otherwise
+    http.get('*/api/connections/:id/query-history', () =>
+      ok({ supported: false, access: 'not_supported', windowDays: null, available: false, enabled: false, days: 90, excludeLogins: null, grantSql: null, summary: null }),
+    ),
     http.post('*/api/catalog/tables/resolve', async ({ request }) => {
       const body = (await request.json()) as { filter: { connectionIds: string[]; database?: string; schema?: string; q?: string; type?: string } };
       log.resolve.push(body);

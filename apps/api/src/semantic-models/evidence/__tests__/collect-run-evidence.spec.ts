@@ -163,6 +163,31 @@ describe('collectRunEvidence (#1347)', () => {
     expect(w.store.replaceClaims).toHaveBeenCalledWith({ runId: 'run-1' }, { sourceKind: 'sql_file', sourceRefs: ['p1'] }, expect.anything(), expect.objectContaining({ sourceRef: 'p1', connectionId: null }));
   });
 
+  it('says of each SQL file that was read which connections its tables are on (#1350)', async () => {
+    const w = world(undefined, {
+      readViews: false,
+      sources: [source('shop'), source('support')],
+      tables: [table('shop', 'orders'), table('support', 'tickets')],
+      parts: [part('both', 'SELECT id FROM tickets;\nSELECT id FROM orders;\nSELECT amount FROM orders'), part('one', 'SELECT id FROM tickets'), part('none', 'SELECT id FROM suppliers')],
+    });
+
+    const report = await w.collect();
+
+    expect(report!.sources.map((s) => [s.partId, s.sourceKeys])).toEqual([
+      ['both', ['shop', 'support']],
+      ['one', ['support']],
+      ['none', []],
+    ]);
+  });
+
+  it('gives no sourceKeys for a view source or a file that was not read (#1350)', async () => {
+    const w = world(undefined, { sources: [source('lake', 'unknown-type')], tables: [table('lake', 'orders')], parts: [part('p1', 'SELECT id FROM orders')] });
+
+    const report = await w.collect();
+
+    expect(report!.sources.map((s) => 'sourceKeys' in s)).toEqual([false, false]);
+  });
+
   it('records a file as skipped when no connection says how its SQL is written', async () => {
     const w = world(undefined, { sources: [source('lake', 'unknown-type')], tables: [table('lake', 'orders')], parts: [part('p1', 'SELECT id FROM orders')] });
 

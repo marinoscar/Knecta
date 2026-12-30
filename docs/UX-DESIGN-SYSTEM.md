@@ -1322,7 +1322,11 @@ When a new thing can start in two ways, the dialog asks first, with two radio ca
 - **Stale or refused save:** the typed text stays. A stale version offers **Reload**; a refused document lists its problems.
 - **After a save:** "Saved as version N", and per out-of-date ontology the same notice as after a history restore, with **Rebuild ontology** (`components/ontologies/build/OutOfDateOntologyNotice.tsx`). When the API could not tell, a warning says so.
 
+**Review order** (semantic model, #1350). **Review first** on the Overview tab (`components/semantic-models/overview/ReviewFirstCard.tsx`) lists at most five elements that need review, each a link with one line of where it comes from and why, then **Start the review**. The Datasets, Relationships and Metrics tabs have an **Order** select (Review first, the default, or Name), a **No source beyond names** checkbox and, in each row, a caption that says where the element comes from. The words are in `review/reviewReasons.ts`; a reason code gets its phrase there, never in a screen. Controls are 44 px high.
+
 **Context button** (semantic models). Text that the AI reads for an action is opened by a small outlined pill labelled **Context** (32 px high, 44 px on a phone) placed next to that action: the page header, a suggestion panel, a confirm dialog. A copper dot, also said in the accessible name, means the text was changed for this request only. Its dialog reads first and edits on **Edit**, and asks whether an edit is for this request or saved for everyone. Reuse `ContextButton`; do not build another. See `docs/guides/SEMANTIC-MODEL-REVIEW.md`.
+
+**Where this comes from** (semantic model element panels, #1348; `components/semantic-models/review/WhereFrom.tsx`, words in `provenanceText.ts`). A labelled block in the dataset detail and in the field, relationship and metric panels: one line per source, each a small secondary-coloured icon and plain words (a note, a document and its pages, a view, a SQL file or past queries with "seen in N", the database's declaration, the data). Skeleton lines while the names load; no block when nothing is known. A line that can be opened is a text button, 44 px high below `md`; a source that was removed says so and opens nothing. It opens a read-only **section dialog** (`ContextSectionDialog`): the line as title, the section heading, the text as plain text with its line breaks (never Markdown or HTML), **Close**; full screen on a phone, the scroll area focusable; a gone section is an information message, a failed read an `ErrorBanner` with Retry. In a list, say it in one short secondary line, as the run report does.
 
 **Context card** (semantic model, Overview tab, first card, #1341; mocks `semantic-model-context-and-evidence/07-model-with-context.png` and `08-model-without-context.png`; `components/semantic-models/context/ContextCard.tsx`). A card headed **Context**, with a copper outline and a light petrol tint from the theme, and **Edit context** as its button.
 
@@ -1333,7 +1337,7 @@ When a new thing can start in two ways, the dialog asks first, with two radio ca
 
 **Impact step** (the context dialog's step between the editor and the save, #1341; mock `10-what-the-change-affects.png`; `ContextImpactStep.tsx`). Title **Save context**. A heading says what the change affects and takes the focus; a card lists each change (kind, file name, the datasets and metrics by name, five changes and twelve names before "more"); then three radio cards, **Update only what it affects** (default), **Save only**, **Rebuild the whole model**, offering only those that can be done; a line on what is kept and that an update uses tokens; **Back**, and **Save** or **Save and update**. Use this shape when a save can rebuild other things: say what is affected before anything is written.
 
-**Context read by a run** (#1339; mock `semantic-model-context-and-evidence/13-run-report.png`; `components/semantic-models/runs/EvidenceReport.tsx`). The run report has one card **What the agent read** (tables, notes, files, parts of files, then a sentence saying whether every step read all of it) followed in the same card by the views and SQL files, and one card **What it could not use** (one sentence each: files not read with the reason, in the warning colour; parts that did not fit, per step; parts about tables that are not in the run; and, when Knecta could not list the other tables, that every step may have read parts about them, with the reason). Counts only; a file that cannot be named is "A file". The run's first step is **Read your context**. The size meter of a context says what will happen: every step reads all of it, or, for a large one, each step reads the notes, the general parts and the parts about its tables; a typed text too large for one call of a known window is an `ErrorBanner`, and the wizard cannot go past the step Context or start; with an unknown window a long typed text only shows a warning `Alert`. Administration > Semantic models shows the two shares as percentages.
+**Context read by a run** (#1339; mock `semantic-model-context-and-evidence/13-run-report.png`; `components/semantic-models/runs/EvidenceReport.tsx`). The run report has one card **What the agent read** (tables, notes, files, parts of files, then a sentence saying whether every step read all of it) followed in the same card by the query history of each connection (#1349), the views and the SQL files, and one card **What it could not use** (of the context, one sentence each: files not read with the reason, in the warning colour; parts that did not fit, per step; parts about tables that are not in the run; and, when Knecta could not list the other tables, that every step may have read parts about them, with the reason; then the views and SQL files, each with its reasons). Between them, **What it built and checked** (#1350, `RunReportBlocks.tsx`). Counts only; a file that cannot be named is "A file". The run's first step is **Read your context**. The size meter of a context says what will happen: every step reads all of it, or, for a large one, each step reads the notes, the general parts and the parts about its tables; a typed text too large for one call of a known window is an `ErrorBanner`, and the wizard cannot go past the step Context or start; with an unknown window a long typed text only shows a warning `Alert`. Administration > Semantic models shows the two shares as percentages.
 
 **Your files** (the context editor, mocks `semantic-model-context-and-evidence/02-context.png` and `09-edit-context.png`). Under **Your notes**, a section titled **Your files** with **Add files** on the heading line; files can be dropped on the section (on a phone, tap only, and no drop hint). One row per file: file icon, name in bold, then size (pages for a PDF, else words, else bytes) and, not on a phone, who added it. State: while under way a live line ("Waiting to upload", "Uploading N%", "Waiting to be read", "Reading page n of m"); then a `StatusChip` **Read**, **Read in part** (with how many pages hold no text), **Cannot be read** (with one plain sentence per reason) or **Not uploaded** (with the error and **Try again** when retrying can help). A file newly added to a saved context carries a copper **New** chip. **Remove** is a word button, on a phone a close icon, 44 px. Save is disabled while a file is under way and says so.
 
@@ -1658,13 +1662,13 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 
 **The table picker** (step Tables, #1343; `docs/specs/SEMANTIC-MODELS.md`) is the pattern for choosing many things from a list too long to walk:
 
-- **Search first.** One search box, then scope buttons that show their value ("Database Any of 196") and open a menu or a filterable, paged list; a filter that is on or off is a toggle chip.
+- **Search first.** One search box, then scope buttons that show their value ("Database Any of 196") and open a menu or a filterable, paged list; a filter that is on or off is a toggle chip. A filter that cannot work for what is chosen (no query history) is not shown.
 - **Results a page at a time**, with checkboxes and one action for all of them. When it is not offered, its place says why ("Narrow the search to select all"). A count is shown only when it is exact; a partial answer says so with the reason and **Try again**.
 - **Or browse one level at a time:** two columns, each with a filter box and "Showing n of total", stacked on a phone. A level can be taken whole or opened into the results.
 - **A selection tray** under the lists: the total against the limit with a bar, one removable chip per way the selection was built (not per item), undo, and "See the n tables" for the list. On a phone it is a bar stuck above the navigation that opens a bottom sheet. Targets are 44 px.
 
 ![The table picker as designed: search, scope, results, browse and the selection tray](ux/mocks/semantic-model-context-and-evidence/04-tables.png)
-*The approved mock. "Queried in 90 days" and use counts are not built yet (SCE.15).*
+*The approved mock. As built, the Type control is hidden while "Queried in 90 days" is on, and databases are listed by name.*
 
 ### 9.4 Settings and administration pages
 
@@ -2591,6 +2595,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `home-first-run` | `/` (first-run summary fixture) | desktop, phone | light, dark |
 | `home-first-run-connect` | `/` (nothing connected yet) | desktop, phone | dark |
 | `connections` | `/connections` | desktop, phone | light, dark |
+| `connection-query-history` | `/connections` (the edit dialog, "Query history") | desktop, phone | dark |
 | `semantic-models` | `/semantic-models` (with live runs) | desktop, phone | light, dark |
 | `semantic-model-detail` | `/semantic-models/m-1` | desktop | light, dark |
 | `semantic-model-metrics` | `/semantic-models/m-1/metrics` | desktop, phone | light, dark |
@@ -2625,6 +2630,9 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-wizard-name` | `/semantic-models/new` (step Name) | desktop, tablet, phone | light, dark |
 | `semantic-model-wizard-name-taken` | `/semantic-models/new` (a name that is taken) | desktop, tablet, phone | light, dark |
 | `semantic-model-wizard-connections` | `/semantic-models/new` (step Connections) | desktop, tablet, phone | light, dark |
+| `semantic-model-wizard-query-history` | `/semantic-models/new` (step Connections, the query history of each card) | desktop, tablet, phone | dark |
+| `semantic-model-wizard-query-history-ask` | `/semantic-models/new` (what to ask for, SQL files added, a source that did not answer) | desktop, phone | dark |
+| `semantic-model-wizard-query-history-off` | `/semantic-models/new` (a login that looks back 7 days; switched off on the connection) | desktop, phone | dark |
 | `semantic-model-wizard-generate` | `/semantic-models/new` (step Generate) | desktop, tablet, phone | light, dark |
 | `semantic-model-wizard-generate-reading` | `/semantic-models/new` (a file still being read) | desktop, phone | light, dark |
 | `semantic-model-wizard-resume` | `/semantic-models/new` (the offer of an unfinished draft) | desktop, phone | light, dark |
@@ -2648,6 +2656,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-run-connections` | `/semantic-models/new` (a run over two connections) | desktop, phone | light, dark |
 | `semantic-model-runs-connections` | `/semantic-models` (the Runs tab) | desktop, phone | light, dark |
 | `semantic-model-run-report-connections` | `/semantic-models/m-1/run-report` (with what the agent read and could not use) | desktop, phone | light, dark |
+| `semantic-model-run-report-query-history` | `/semantic-models/m-1/run-report` (query history read and not supported) | desktop, phone | dark |
 | `semantic-model-overview-connections` | `/semantic-models/m-1` | desktop, phone | light, dark |
 | `semantic-model-ai-instructions-edit` | `/semantic-models/m-1` ("Instructions for AI" in edit mode) | desktop, phone | light, dark |
 | `semantic-model-ai-instructions-saved` | `/semantic-models/m-1` (after a save, with the out-of-date ontology) | desktop, phone | light, dark |
@@ -2972,6 +2981,12 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-context-editor` | `/semantic-models/m-1` | desktop, phone | light, dark |
 | `semantic-model-context-editor-selected` | `/semantic-models/m-1` (a model that reads less: the context is read in parts) | desktop, phone | light, dark |
 | `semantic-model-context-edit` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | desktop, phone | light, dark |
+| `semantic-model-relationship-source` | `/semantic-models/m-1/relationships` | desktop, phone | dark |
+| `semantic-model-metric-source` | `/semantic-models/m-1/metrics` | desktop, phone | dark |
+| `semantic-model-field-source` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | desktop, phone | dark |
+| `semantic-model-dataset-source` | `/semantic-models/m-1/datasets?dataset=orders` | desktop, phone | dark |
+| `semantic-model-run-report-source` | `/semantic-models/m-1/run-report` | desktop, phone | dark |
+| `semantic-model-context-section` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | desktop, phone | dark |
 | `semantic-model-regenerate-context` | `/semantic-models/m-1/datasets?dataset=orders` | desktop, phone | light, dark |
 | `semantic-model-regenerate-context-override` | `/semantic-models/m-1/datasets?dataset=orders` | desktop, phone | light, dark |
 | `semantic-model-in-use` | `/semantic-models/m-1` | desktop, phone | light, dark |

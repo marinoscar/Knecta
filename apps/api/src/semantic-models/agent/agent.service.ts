@@ -16,11 +16,11 @@ import { loadRunScope, queryRunTables, runTableName, severalSources, withSourceK
 import type { TableReference } from '../sources/run-selection';
 import type { RegenerationContext } from '../regeneration/regeneration-types';
 import { resolveSemanticModelAgentConfig } from '../domains/domains-llm';
-import { modelWindowTokens } from '../../llm/model-windows';
 import { EvidenceStore } from '../evidence/evidence-store';
 import { RunContextService } from '../context/run-context.service';
+import { RunHistoryService } from '../evidence/run-history.service';
 import { SchemaTablesService } from '../context/schema-tables.service';
-import type { PhaseWindows } from '../context/phase-windows';
+import { phaseWindow, type PhaseWindows } from '../context/phase-windows';
 
 @Injectable()
 export class AgentService {
@@ -33,6 +33,7 @@ export class AgentService {
     @Optional() private readonly events?: EventEmitter2,
     @Optional() private readonly evidenceStore?: EvidenceStore,
     @Optional() private readonly runContext?: RunContextService,
+    @Optional() private readonly runHistory?: RunHistoryService,
     @Optional() private readonly schemaTables?: SchemaTablesService,
   ) {}
 
@@ -70,7 +71,7 @@ export class AgentService {
   private async phaseModels(llmProvider?: string) {
     const { provider, agentConfig, client } = await this.resolveAgentConfig(llmProvider);
     try {
-      return { provider, ...(await this.llmService.getSemanticModelPhaseModels(provider, agentConfig, { ...client, timeoutMs: undefined })) };
+      return { provider, maxOutputTokens: client.maxOutputTokens, ...(await this.llmService.getSemanticModelPhaseModels(provider, agentConfig, { ...client, timeoutMs: undefined })) };
     } catch (error) {
       // What `LlmService` throws for a provider that is missing or lacks a setting
       if (error instanceof BadRequestException) throw new LlmNotConfiguredException('semantic model generation');
@@ -105,7 +106,7 @@ export class AgentService {
     }
     const selectedTables = tables.map(runTableName);
 
-    const { provider, models, info } = await this.phaseModels(llmProvider);
+    const { provider, models, info, maxOutputTokens } = await this.phaseModels(llmProvider);
 
     // One llm_traces row per LLM call of the run, written as each call ends.
     const tracer = new SemanticModelTracer(runId, provider, info, (row) =>
@@ -116,7 +117,7 @@ export class AgentService {
     const systemSettings = await this.systemSettingsService.getSettings();
     const semanticModelSettings = resolveSemanticModelSettings(systemSettings?.semanticModel);
     const windows = Object.fromEntries(
-      Object.entries(info ?? {}).map(([phase, i]) => [phase, { phase, model: i.model, windowTokens: modelWindowTokens(provider, i.model) }]),
+      Object.entries(info ?? {}).map(([phase, i]) => [phase, phaseWindow(phase, provider, i.model, maxOutputTokens)]),
     ) as PhaseWindows;
     const { denyPatterns, maxValuesPerField } = resolveDataAgentSettings(systemSettings?.dataAgent).valueIndex;
     const generationSettings = {
@@ -138,7 +139,7 @@ export class AgentService {
       domainsMax: semanticModelSettings.domains.max,
       // SMC.10: relationships between connections
       crossSource: semanticModelSettings.crossSource,
-      // SCE.13: what the run learns from views and SQL files
+      // SCE.13: what the run learns from views, SQL files and query history
       evidence: { ...semanticModelSettings.evidence, maxValuesPerField },
       // SMC.7: checked before the first model call and at each call
       windows,
@@ -157,7 +158,7 @@ export class AgentService {
       runId,
       emitProgress,
       generationSettings,
-      this.evidenceStore && this.runContext ? { store: this.evidenceStore, context: this.runContext } : undefined,
+      this.evidenceStore && this.runContext ? { store: this.evidenceStore, context: this.runContext, history: this.runHistory } : undefined,
       (semanticModelId) => announceModelChange(this.events, semanticModelId, userId),
       this.runContext && { parts: this.runContext, schemaTables: this.schemaTables },
     );

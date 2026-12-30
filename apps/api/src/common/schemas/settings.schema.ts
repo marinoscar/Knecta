@@ -319,7 +319,14 @@ export const MAX_OUTPUT_TOKENS_DEFAULT = 16000;
  *   reasoning included. 0 = no limit; otherwise 1,000-128,000.
  * - `evidence` (SCE.13, #1347): a run also learns from SQL people wrote: view
  *   definitions and the SQL files of its context. `enabled` off: nothing is
- *   read. `views.enabled` off: no view definition is read.
+ *   read. `views.enabled` off: no view definition is read. `minFingerprints`
+ *   (SCE.14, #1348): distinct statements of a query history from which a join
+ *   is tried as a relationship; one in a view or a file is enough.
+ *   `queryHistory` (SCE.15, #1349): what people queried, from the data source's
+ *   own history. `enabled` is off by default: no history is read and none can
+ *   be switched on for a connection. `defaultDays`: the window a connection
+ *   starts with. `maxStatements`: the most statements a run reads of one
+ *   connection.
  */
 export const semanticModelProfilingSettingsSchema = z.object({
   sampleRows: z.number().int().min(10).max(100000).default(1000),
@@ -421,10 +428,26 @@ export const semanticModelContextSettingsSchema = z
   })
   .refine(contextSharesInOrder, { message: CONTEXT_SHARES_MESSAGE, path: ['callShare'] });
 
-/** SCE.13 (#1347): what a run learns from the SQL people wrote. */
+/** Distinct statements that must join two columns before a query history proposes the join. */
+export const DEFAULT_MIN_FINGERPRINTS = 3;
+
+/** SCE.15 (#1349): the query history of a connection. Off until it was seen to work on a real account. */
+export const semanticModelQueryHistorySettingsSchema = z.object({
+  enabled: z.boolean().default(false),
+  defaultDays: z.number().int().min(7).max(365).default(90),
+  maxStatements: z.number().int().min(1000).max(500000).default(50000),
+});
+
+/**
+ * SCE.13 (#1347): what a run learns from the SQL people wrote. SCE.14 (#1348):
+ * a join of a view or a SQL file is always tried as a relationship; one that
+ * only other queries show, from `minFingerprints` distinct statements on.
+ */
 export const semanticModelEvidenceSettingsSchema = z.object({
   enabled: z.boolean().default(true),
   views: z.object({ enabled: z.boolean().default(true) }).default({}),
+  minFingerprints: z.number().int().min(1).max(100).default(DEFAULT_MIN_FINGERPRINTS),
+  queryHistory: semanticModelQueryHistorySettingsSchema.default({}),
 });
 
 export const semanticModelSettingsSchema = z.object({
@@ -499,7 +522,20 @@ export const semanticModelSettingsPatchSchema = z.object({
       callShare: contextCallShareSchema.optional(),
     })
     .optional(),
-  evidence: z.object({ enabled: z.boolean().optional(), views: z.object({ enabled: z.boolean() }).optional() }).optional(),
+  evidence: z
+    .object({
+      enabled: z.boolean().optional(),
+      views: z.object({ enabled: z.boolean() }).optional(),
+      minFingerprints: z.number().int().min(1).max(100).optional(),
+      queryHistory: z
+        .object({
+          enabled: z.boolean().optional(),
+          defaultDays: semanticModelQueryHistorySettingsSchema.shape.defaultDays.removeDefault().optional(),
+          maxStatements: semanticModelQueryHistorySettingsSchema.shape.maxStatements.removeDefault().optional(),
+        })
+        .optional(),
+    })
+    .optional(),
 });
 
 export type SemanticModelSettingsPatch = z.infer<typeof semanticModelSettingsPatchSchema>;
@@ -520,8 +556,11 @@ export function mergeSemanticModelSettings(
     if (value === undefined) continue;
     merged[key] = { ...(current as Record<string, object>)[key], ...value };
   }
-  // The one block with two keys below a key: a patch of one keeps the other
+  // The blocks with several keys below a key: a patch of one keeps the others
   if (patch?.context?.files) merged.context = { ...(merged.context as object), files: { ...current.context?.files, ...patch.context.files } };
+  if (patch?.evidence?.queryHistory) {
+    merged.evidence = { ...(merged.evidence as object), queryHistory: { ...current.evidence?.queryHistory, ...patch.evidence.queryHistory } };
+  }
   return merged as SemanticModelSettings;
 }
 

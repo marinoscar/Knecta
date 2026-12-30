@@ -427,7 +427,7 @@ describe('a write that raises the model version announces the change (OD.13)', (
     const llm: any = { getSemanticModelPhaseModels: async () => ({ models: {}, info: {} }) };
     const settings: any = { getSettings: async () => ({}) };
     const service = new AgentService({} as any, prisma, llm, settings, { getSpecText: async () => '' } as any, events);
-    jest.spyOn(service, 'resolveAgentConfig').mockResolvedValue({ provider: 'openai', agentConfig: {} } as any);
+    jest.spyOn(service, 'resolveAgentConfig').mockResolvedValue({ provider: 'openai', agentConfig: {}, client: {} } as any);
 
     await service.createAgentGraph([{ connectionId: 'conn', database: 'db', schema: 'public', table: 'orders' }], USER, 'run-1', {} as any, () => undefined);
     expect(listener).not.toHaveBeenCalled();

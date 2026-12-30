@@ -13,6 +13,9 @@ import type { RegenerationContext } from '../regeneration/regeneration-types';
 import type { RunSource, RunTable } from '../sources/run-sources';
 import type { SourceScope } from '../sources/dataset-source';
 import type { RunEvidenceReport } from '../evidence/collect-run-evidence';
+import type { HistoryRead } from '../evidence/history-claims';
+import type { ObservedUsage } from '../evidence/observed-usage';
+import type { GivenCall, GivenSection } from '../context/given-context';
 import type { RunCallContext } from '../context/run-call-context';
 import type { DomainProposal } from './nodes/suggest-domains';
 
@@ -223,10 +226,33 @@ export const AgentState = Annotation.Root({
     default: () => ({}),
   }),
 
-  // SCE.13: what the run read from views and SQL files, in counts; null when the step was skipped
+  // SCE.13: what the run read from views, SQL files and query history, in counts; null when the step was skipped
   evidence: Annotation<RunEvidenceReport | null>({
     reducer: (_, next) => next,
     default: () => null,
+  }),
+
+  // SCE.15: how what the run read of the query histories joins its model (ids, table names and times)
+  historyReads: Annotation<HistoryRead[]>({
+    reducer: (_, next) => next,
+    default: () => [],
+  }),
+
+  // SCE.14: the claims of the run, for candidates, prompts and provenance. Content: never logged or written to the report
+  usage: Annotation<ObservedUsage[]>({
+    reducer: (_, next) => next,
+    default: () => [],
+  }),
+  // SCE.14: the context of the run and the tables each part names (ids and names, no text), for the provenance
+  contextGiven: Annotation<GivenSection[]>({
+    reducer: (_, next) => next,
+    default: () => [],
+  }),
+
+  // SCE.14: what each model call that makes elements was given of it
+  calls: Annotation<GivenCall[]>({
+    reducer: (prev, next) => [...(prev ?? []), ...(next ?? [])],
+    default: () => [],
   }),
 
   // SMQ.2: one entry per finished phase (appended by the phase wrapper in graph.ts)

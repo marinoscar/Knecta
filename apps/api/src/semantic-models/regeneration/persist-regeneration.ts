@@ -34,6 +34,7 @@ import { inlineKnectaDocument } from '../agent/osi/knecta-extensions';
 import { computeModelStats } from '../utils/compute-model-stats';
 import { hashSemanticModel } from '../utils/semantic-model-hash';
 import { buildGenerationRows, writeGenerationRows } from '../elements/generation-elements';
+import { withProvenance } from '../elements/provenance';
 import { withMetricOutcomes } from '../elements/metric-elements';
 import { withReviewFindings } from '../elements/review-elements';
 import { syncElements } from '../elements/element-sync';
@@ -247,7 +248,7 @@ export function createRegenerationPersistNode(prisma: PrismaService, onMerged?: 
             // A relationship or metric this run proposed and its checks rejected: a new rejected proposal
             return r.inModel === false && ownRejectedProposals.has(id) && !rowOf.has(id);
           });
-          await writeGenerationRows(tx, modelId, runId, generationRows);
+          await writeGenerationRows(tx, modelId, runId, withProvenance(generationRows, document, state));
 
           const flag = async (id: string, status: string, extra: Prisma.SemanticModelElementUpdateInput = {}) => {
             const row = rowOf.get(id);
@@ -289,7 +290,7 @@ export function createRegenerationPersistNode(prisma: PrismaService, onMerged?: 
           }
           // Anything else the document gained gets a row
           await syncElements(tx, modelId, model.model, document, { origin: 'generated', runId });
-          await evidence?.mergeRunIntoModel(tx, runId, modelId, new Set(profiledTables(state).map(evidenceTableId)), allViewsListed(state.evidence));
+          await evidence?.mergeRunIntoModel(tx, runId, modelId, new Set(profiledTables(state).map(evidenceTableId)), allViewsListed(state.evidence), state.historyReads);
 
           const ontologies = await tx.ontology.findMany({
             where: { semanticModelId: modelId },

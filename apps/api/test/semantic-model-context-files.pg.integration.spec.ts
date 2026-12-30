@@ -588,6 +588,38 @@ describeIfDb('Context files of a semantic model (PostgreSQL, #1337)', () => {
       expect(before).not.toContain(rows[0].id);
     });
 
+    it('are read one at a time by the id a run gives them: only of the saved context of the model (#1348)', async () => {
+      const [id, other] = [await makeModel(), await makeModel()];
+      const file = await added(ana, id, 'manual.pdf', pdfOf([['Tabla de pedidos']]));
+      const staged = await added(ana, id, 'espera.md', 'Texto sin guardar', '?staged=true');
+      const path = (modelId: string, sectionId: string) => `/semantic-models/${modelId}/context/sections/${sectionId}`;
+      // As a run splits it, in memory
+      const { contextContent, matchedSections } = require('../src/semantic-models/context/context-content');
+      const { RunContextService } = require('../src/semantic-models/context/run-context.service');
+      const sources = await real.module.get(RunContextService, { strict: false }).sourcesOfModel(id);
+      const { general } = await matchedSections(contextContent(sources).documents, []);
+      const [{ id: sectionId }] = general;
+
+      const section = (await api(viewer, 'get', path(id, sectionId)).expect(200)).body.data;
+      expect(section).toEqual({
+        id: sectionId, partId: file.fileId, title: 'manual.pdf', fileName: 'manual.pdf', kind: 'file', heading: null, pageFrom: 1, pageTo: 1, text: 'Tabla de pedidos',
+      });
+      expect((await rowsOf(id)).map((r) => r.id)).toContain(sectionId);
+
+      const { contentId } = require('../src/semantic-models/context/content-id');
+      const [waiting] = await db.semanticModelContextSection.findMany({ where: { partId: staged.fileId } });
+      expect(waiting).toBeDefined();
+      for (const wrong of [path(other, sectionId), path(id, waiting.id), path(id, contentId('none'))]) {
+        expect((await api(ana, 'get', wrong).expect(404)).body.code).toBe('CONTEXT_SECTION_NOT_FOUND');
+      }
+      await api(ana, 'get', path(randomUUID(), sectionId)).expect(404);
+      await api(ana, 'get', path(id, 'x')).expect(400);
+      await api(null, 'get', path(id, sectionId)).expect(401);
+
+      await api(ana, 'delete', `${files(id)}/${file.fileId}`);
+      expect((await api(ana, 'get', path(id, sectionId)).expect(404)).body.code).toBe('CONTEXT_SECTION_NOT_FOUND');
+    });
+
     it('go with their part, and with the model', async () => {
       const id = await makeModel();
       const first = await added(ana, id, 'uno.md', FILE);

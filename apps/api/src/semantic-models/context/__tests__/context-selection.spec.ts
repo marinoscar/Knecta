@@ -6,9 +6,11 @@ import {
   ASSUMED_WINDOW_TOKENS,
   SectionIndex,
   assertGeneralFits,
+  callBudgetTokens,
   chooseSections,
   contextPlan,
   generalFits,
+  promptBudgetTokens,
   selectedPrefix,
   targetedBlock,
   wholeContext,
@@ -25,7 +27,8 @@ import {
   splitAfterContext,
   type PromptContext,
 } from '../context-block';
-import { contextContent } from '../context-content';
+import { contextContent, phasePlans } from '../context-content';
+import { outputAllowance, phaseWindow } from '../phase-windows';
 
 const SHARES = { wholeShare: 0.25, callShare: 0.4 };
 
@@ -54,6 +57,69 @@ describe('how the calls of a phase read a context (contextPlan)', () => {
     expect(ASSUMED_WINDOW_TOKENS).toBe(120_000);
     expect(contextPlan(30_001, window, SHARES)).toEqual({ mode: 'selected', window: 120_000, windowKnown: false, wholeTokens: 30_000, budgetTokens: 48_000 });
     expect(contextPlan(30_000, window, SHARES).mode).toBe('whole');
+  });
+});
+
+describe('SCE.20: the room the prompt and the answer leave in the window', () => {
+  const window = { phase: 'relationships', model: 'm', windowTokens: 100_000, outputTokens: 16_000 };
+  // The share of a call is 40,000 tokens
+  const plan = contextPlan(90_000, 100_000, SHARES, 16_000);
+
+  it('keeps for the answer the limit sent to the model, and the default one when there is none', () => {
+    expect(outputAllowance('gpt-5.2', 32_000)).toBe(32_000);
+    expect(outputAllowance('gpt-5.2', 0)).toBe(16_000);
+    expect(outputAllowance(null, undefined)).toBe(16_000);
+    // A model that writes less than the setting keeps less
+    expect(outputAllowance('gpt-4o', 32_000)).toBe(16_384);
+    expect(phaseWindow('verifier', 'openai', 'gpt-4o', 0)).toEqual({ phase: 'verifier', model: 'gpt-4o', windowTokens: 128_000, outputTokens: 16_000 });
+    expect(phasePlans(400_000, ['verifier'], { verifier: window }, SHARES).verifier!.outputTokens).toBe(16_000);
+  });
+
+  it('gives a call its share until the prompt and the answer leave less (callBudgetTokens)', () => {
+    // 100,000 - 16,000 - 40,000: a prompt of 44,000 tokens is the last one that leaves the whole share
+    expect(callBudgetTokens(plan, 0)).toBe(40_000);
+    expect(callBudgetTokens(plan, 176_000)).toBe(40_000);
+    expect(callBudgetTokens(plan, 176_001)).toBe(39_999);
+    expect(callBudgetTokens(plan, 320_000)).toBe(4_000);
+    expect(callBudgetTokens(plan, 336_000)).toBe(0);
+    expect(callBudgetTokens(plan, 400_000)).toBe(-16_000);
+    // A plan without an answer allowance counts the prompt alone
+    expect(callBudgetTokens(contextPlan(90_000, 100_000, SHARES), 320_000)).toBe(20_000);
+  });
+
+  it('takes the share of the assumed window while the window is not known, whatever the prompt', () => {
+    const unknown = contextPlan(90_000, null, SHARES, 16_000);
+    expect(callBudgetTokens(unknown, 0)).toBe(48_000);
+    expect(callBudgetTokens(unknown, 10_000_000)).toBe(48_000);
+  });
+
+  it('sends no section below 0, and leaves the notes and general sections as they are', () => {
+    const prefix = 'n'.repeat(100_000);
+    const { sent, heldBack } = chooseSections([section('a', 10)], callBudgetTokens(plan, 400_000), prefix.length);
+    expect([sent, ids(heldBack)]).toEqual([[], ['a']]);
+    expect(targetedBlock(sent, textOf)).toBe('');
+    expect(prefix).toHaveLength(100_000);
+  });
+
+  it('splits a prompt before what every call carries leaves it no room (promptBudgetTokens)', () => {
+    const typed = 'n'.repeat(40_000);
+    expect(promptBudgetTokens(30_000, window, typed)).toBe(30_000);
+    // 100,000 - 16,000 - 10,000
+    expect(promptBudgetTokens(80_000, window, typed)).toBe(74_000);
+    expect(promptBudgetTokens(80_000, { ...window, outputTokens: undefined }, typed)).toBe(80_000);
+    expect(promptBudgetTokens(95_000, { ...window, outputTokens: undefined }, typed)).toBe(90_000);
+    // Only the part that every call carries counts, not the sections of one call
+    expect(promptBudgetTokens(80_000, window, { prefix: typed, targeted: 't'.repeat(400_000) })).toBe(74_000);
+    expect(promptBudgetTokens(30_000, window, 'n'.repeat(400_000))).toBe(0);
+  });
+
+  it('keeps the limit without a context and with a window that is not known', () => {
+    for (const context of [null, undefined, '', { prefix: '', targeted: 't'.repeat(400_000) }]) {
+      expect(promptBudgetTokens(95_000, window, context)).toBe(95_000);
+    }
+    for (const unknown of [undefined, { ...window, windowTokens: null }]) {
+      expect(promptBudgetTokens(95_000, unknown, 'n'.repeat(400_000))).toBe(95_000);
+    }
   });
 });
 

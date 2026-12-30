@@ -23,9 +23,11 @@ import type { CheckStatus, ModelElement, ReviewStatus } from '../../../services/
 import { AcrossConnectionsChip } from '../AcrossConnectionsChip';
 import { isCrossSource } from './crossSourceProof';
 import { CheckOutcome, CodeText, PanelField, ReopenButton } from './ReviewParts';
-import { cardinalityLabel, joinConditions, originLabel, proofSteps, relationshipStatus, relationshipVerdict, relationshipEvidence } from './relationshipEvidence';
+import { cardinalityLabel, foundLabel, joinConditions, proofSteps, relationshipStatus, relationshipVerdict, relationshipEvidence } from './relationshipEvidence';
+import { WhereFrom } from './WhereFrom';
 
 export interface RelationshipPanelProps {
+  modelId: string;
   relationship: ModelElement;
   canWrite: boolean;
   /** A write is in flight: the buttons wait. */
@@ -73,7 +75,7 @@ export function relationshipTitle(r: Pick<ModelElement, 'summary' | 'name'>): st
   return r.summary.from && r.summary.to ? `${r.summary.from} to ${r.summary.to}` : r.name;
 }
 
-export function RelationshipPanel({ relationship: r, canWrite, busy = false, rechecking = false, onAccept, onReject, onReopen, onEdit, onRecheck, onClose, headingId, acrossConnections = false, proposalSlot, historySlot }: RelationshipPanelProps) {
+export function RelationshipPanel({ modelId, relationship: r, canWrite, busy = false, rechecking = false, onAccept, onReject, onReopen, onEdit, onRecheck, onClose, headingId, acrossConnections = false, proposalSlot, historySlot }: RelationshipPanelProps) {
   const steps = proofSteps(r);
   const ev = relationshipEvidence(r);
   const notInModel = !r.inModel;
@@ -112,7 +114,7 @@ export function RelationshipPanel({ relationship: r, canWrite, busy = false, rec
           <Typography variant="body2">{cardinalityLabel(r)}</Typography>
         </PanelField>
         <PanelField label="How it was found">
-          <Typography variant="body2">{originLabel(r.origin)}</Typography>
+          <Typography variant="body2">{foundLabel(r)}</Typography>
         </PanelField>
       </Box>
 
@@ -157,6 +159,8 @@ export function RelationshipPanel({ relationship: r, canWrite, busy = false, rec
           {r.summary.note ?? 'None'}
         </Typography>
       </PanelField>
+
+      <WhereFrom modelId={modelId} element={r} />
 
       {canWrite && (
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, '& .MuiButton-root': { minHeight: 44 } }}>

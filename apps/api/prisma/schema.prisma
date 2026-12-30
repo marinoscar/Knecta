@@ -96,6 +96,7 @@ model User {
   dismissedQuerySuggestions   DataAgentQuerySuggestionDismissal[] @relation("UserQuerySuggestionDismissals")
   changeVersions              ChangeVersion[]               @relation("UserChangeVersions")
   pinnedChangeVersions        ChangeVersion[]               @relation("UserPinnedChangeVersions")
+  queryHistorySettings ConnectionQueryHistory[] @relation("UserQueryHistorySettings")
 
   @@map("users")
 }
@@ -673,10 +674,51 @@ model DataConnection {
   dataImports       DataImport[]       @relation("ImportConnection")
   benchmarkSuiteInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallConnection")
   sampleDataInstalls SampleDataInstall[] @relation("SampleDataConnection")
+  queryHistory         ConnectionQueryHistory?
+  historyWatermarks    SemanticModelHistoryWatermark[]
 
   @@index([createdByUserId])
   @@index([dbType])
   @@map("data_connections")
+}
+
+// SCE.15 (#1349): whether and how the query history of a connection is read. No row
+// means off.
+model ConnectionQueryHistory {
+  connectionId  String   @id @map("connection_id") @db.Uuid
+  enabled       Boolean  @default(false)
+  days          Int      @default(90)
+  // Login names of the source whose statements are left out: never logged or audited
+  excludeLogins String[] @default([]) @map("exclude_logins")
+  changedById   String?  @map("changed_by_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  connection DataConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  changedBy  User?          @relation("UserQueryHistorySettings", fields: [changedById], references: [id], onDelete: SetNull)
+
+  @@map("connection_query_history")
+}
+
+// SCE.15: up to when the query history of a connection has been read for a model
+model SemanticModelHistoryWatermark {
+  semanticModelId String   @map("semantic_model_id") @db.Uuid
+  connectionId    String   @map("connection_id") @db.Uuid
+  readUntil       DateTime @map("read_until") @db.Timestamptz
+  /// `connection_query_history.updated_at` as the read found it. Compared by equality alone: the clocks of the servers differ
+  settingsAt      DateTime @map("settings_at") @db.Timestamptz
+  /// How far back the read could reach
+  windowDays      Int      @map("window_days")
+  /// The tables it looked for (`tableId`); any other is read over the whole window
+  tables          String[]
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  semanticModel SemanticModel  @relation(fields: [semanticModelId], references: [id], onDelete: Cascade)
+  connection    DataConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@id([semanticModelId, connectionId])
+  @@index([connectionId])
+  @@map("semantic_model_history_watermarks")
 }
 
 // =============================================================================
@@ -738,6 +780,7 @@ model SemanticModel {
   sampleDataInstalls SampleDataInstall[] @relation("SampleDataSemanticModel")
   changeVersions ChangeVersion[] @relation("SemanticModelChangeVersions")
   changeBlobs    ChangeBlob[]    @relation("SemanticModelChangeBlobs")
+  historyWatermarks SemanticModelHistoryWatermark[]
 
   @@index([createdByUserId])
   @@index([connectionId])
@@ -979,6 +1022,9 @@ model SemanticModelDraft {
   connectionIds String[]               @default([]) @map("connection_ids") @db.Uuid
   // [{ connectionId, database, schema, table }]
   selection     Json                   @default("[]") @db.JsonB
+  // SCE.15: { "<connectionId>": boolean }, whether the run reads that connection's
+  // query history. Null, or a connection left out: the connection's own setting
+  queryHistory  Json?                  @map("query_history") @db.JsonB
   createdAt     DateTime               @default(now()) @map("created_at") @db.Timestamptz
   updatedAt     DateTime               @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
 
@@ -1100,6 +1146,10 @@ model SemanticModelElement {
   reasonCode      String?                     @map("reason_code") @db.VarChar(100)
   // Counts, ratios and check outcomes; never a warehouse value
   evidence        Json                        @default("{}")
+  /// Where the meaning of this element comes from, at most 10 entries, written
+  /// by code; ids, names of views, counts and dates only, never text. Display
+  /// data: never in the model document, its hash, an export or the graph.
+  provenance      Json?
   // false: a rejected proposal, absent from the Ossie document
   inModel         Boolean                     @default(true) @map("in_model")
   // Ossie fragment of a rejected element so that accepting restores it
@@ -1160,6 +1210,9 @@ model SemanticModelRun {
   // SMC.7: context parts of a run whose model does not exist yet; persist copies them
   // into semantic_model_context_parts
   contextParts    Json?      @map("context_parts")
+  // SCE.15: the choice the run was started with, { "<connectionId>": boolean }. Null,
+  // or a connection left out: the connection's own setting
+  queryHistory    Json?      @map("query_history") @db.JsonB
   startedAt       DateTime?  @map("started_at") @db.Timestamptz
   completedAt     DateTime?  @map("completed_at") @db.Timestamptz
   createdByUserId String?    @map("created_by_user_id") @db.Uuid

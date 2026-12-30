@@ -20,6 +20,7 @@ import { SchemaTablesService } from '../src/semantic-models/context/schema-table
 
 /** Every phase answers with a window of 30,000 tokens: whole up to 7,500, at most 12,000 per call above it. */
 jest.mock('../src/semantic-models/context/phase-windows', () => ({
+  ...jest.requireActual('../src/semantic-models/context/phase-windows'),
   readPhaseWindows: async () =>
     Object.fromEntries(['describe', 'relationships', 'domains', 'metrics', 'verifier', 'repair'].map((phase) => [phase, { phase, model: 'm', windowTokens: 30_000 }])),
 }));
@@ -171,6 +172,35 @@ describeIfDb('Context selection on stored data (PostgreSQL, #1339)', () => {
       await expect(open(service(), id, 30_000, 'w'.repeat(60_000), 'override')).rejects.toMatchObject({
         details: { generalTokens: 15_000, budgetTokens: 12_000, window: 30_000 },
       });
+    });
+
+    // SCE.20 (#1418): 30,000 tokens less 16,000 for the answer leave 14,000 for the prompt and the context
+    it('gives a call with a large prompt fewer sections, and none when the prompt leaves no room; notes and general ones stay', async () => {
+      const file = HOW + Array.from({ length: 60 }, (_, i) => about('pedidos', i)).join('');
+      const id = await storedModel([notes, { kind: 'file', title: 'dict.md', text: file }]);
+      const opened = await open(service(), id, 30_000);
+      const sent = (context: CallContext) => context.targeted.match(/MARK_pedidos_\d+ /g)?.length ?? 0;
+      const tables = [{ sourceKey: 'ventas', schema: 'public', table: 'pedidos' }];
+      const whole = (await opened.forDatasets([dataset('pedidos')])) as CallContext;
+      // 2,000 tokens of prompt still leave the share of 12,000
+      expect(await opened.forDatasets([dataset('pedidos')], { promptCharacters: 8_000 })).toEqual(whole);
+      expect(await opened.forTables(tables)).toEqual(whole);
+      for (const smaller of [
+        await opened.forDatasets([dataset('pedidos')], { promptCharacters: 32_000 }),
+        await opened.forTables(tables, 32_000),
+      ] as CallContext[]) {
+        expect(smaller.prefix).toBe(whole.prefix);
+        expect(sent(smaller)).toBeGreaterThan(0);
+        expect(sent(smaller)).toBeLessThan(sent(whole));
+        // 14,000 less the 8,000 of the prompt
+        expect(Math.ceil((smaller.prefix.length + smaller.targeted.length) / 4)).toBeLessThanOrEqual(6_000);
+      }
+      for (const none of [
+        await opened.forDatasets([dataset('pedidos')], { promptCharacters: 100_000 }),
+        await opened.forTables(tables, 100_000),
+      ]) {
+        expect(none).toEqual({ prefix: whole.prefix, targeted: '' });
+      }
     });
 
     it('lists the schema only when the general sections do not fit: a dictionary of the whole schema is then read', async () => {

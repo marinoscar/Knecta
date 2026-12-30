@@ -120,6 +120,10 @@ export interface SemanticModelRunReport {
     inconclusive?: number;
     /** #644: kept metrics over several sources, which nothing can check. */
     notChecked?: number;
+    /** #1350: every metric of the run by its check, rejected ones included. */
+    checks?: { passed: number; inconclusive: number; failed: number; notChecked: number };
+    /** #1350: metrics whose dry run ran on the warehouse, passed or failed. */
+    ran?: number;
     rejectedByReason?: Record<string, number>;
     items?: { name: string; status: 'kept' | 'rejected'; checkStatus: string; reasonCode?: string }[];
   };
@@ -134,7 +138,7 @@ export interface SemanticModelRunReport {
   profile?: { sampleRows: number; tables: { sampledRows: number | null; sampleKind?: 'random' | 'first_rows' }[] };
   /** SMQ.19: how the domain suggestion of the run went; absent on runs before it. */
   domains?: DomainsReport;
-  /** #1347: what the run learned from views and SQL files; absent when the step was skipped or had nothing to read. */
+  /** #1347: what the run learned from views, SQL files and query history (#1349); absent when the step was skipped or had nothing to read. */
   evidence?: RunEvidenceReport | null;
   /** #1339: what was read of the context; absent without one and on older runs. */
   context?: RunContextReport | null;

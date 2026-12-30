@@ -28,21 +28,32 @@ describe('the run report', () => {
     expect(await within(section).findByText('SQL file compras.sql')).toBeInTheDocument();
     const rows = within(within(section).getByRole('list', { name: 'Views and SQL files' })).getAllByRole('listitem');
     expect(rows.map((r) => r.textContent)).toEqual([
-      'Views of Almacén de ventas9 of 12 views used' +
-        'The login may not see the SQL of 2 views of Almacén de ventas. Ask for permission to read view definitions, then generate again.' +
-        '3 views read none of the tables of this run. To learn from such SQL, add its tables to the model.',
-      'Views of Operaciones ERPNot readThe views of Operaciones ERP were not read: no warehouse was running. Start one that this connection may use, then generate again.',
-      'SQL file compras.sql14 of 16 statements used1 statement is written in a way Knecta cannot read yet.1 statement is not a query.',
+      'Views of Almacén de ventas9 of 12 views used',
+      'Views of Operaciones ERPNot read',
+      'SQL file compras.sql14 of 16 statements used',
       'SQL file 22 statements',
     ]);
     expect(section).toHaveTextContent('Tables in use11Joins9Filters6Calculations1');
     expect(section).not.toHaveTextContent('Groupings');
+
+    // Why the rest was not read is in its own block
+    const notUsed = within(screen.getByRole('region', { name: 'What it could not use' })).getByRole('list', { name: 'Views and SQL files that were not used' });
+    expect(within(notUsed).getAllByRole('listitem').map((r) => r.textContent)).toEqual([
+      'Views of Almacén de ventas' +
+        'The login may not see the SQL of 2 views of Almacén de ventas. Ask for permission to read view definitions, then generate again.' +
+        '3 views read none of the tables of this run. To learn from such SQL, add its tables to the model.',
+      'Views of Operaciones ERPThe views of Operaciones ERP were not read: no warehouse was running. Start one that this connection may use, then generate again.',
+      'SQL file compras.sql1 statement is written in a way Knecta cannot read yet.1 statement is not a query.',
+    ]);
   });
 
   it('numbers the files when their names cannot be read', () => {
     serveSummary(() => HttpResponse.json({}, { status: 500 }));
     show();
-    expect(screen.getByText('SQL file 1')).toBeInTheDocument();
+    const read = within(screen.getByRole('list', { name: 'Views and SQL files' }));
+    expect(read.getByText('SQL file 1')).toBeInTheDocument();
+    const notUsed = within(screen.getByRole('list', { name: 'Views and SQL files that were not used' }));
+    expect(notUsed.getByText('SQL file 1')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 
@@ -55,11 +66,15 @@ describe('the run report', () => {
     expect(rows[0]).toHaveTextContent('SQL file 12');
     expect(rows[10]).toHaveTextContent('2 more sources are not listed.');
     expect(screen.getByText('Nothing about the tables of this run was found in this SQL.')).toBeInTheDocument();
+    const notUsed = within(screen.getByRole('list', { name: 'Views and SQL files that were not used' })).getAllByRole('listitem');
+    expect(notUsed.map((r) => r.textContent)).toEqual(['SQL file 121 statement is over 50,000 characters. Split long SQL into shorter queries to use it.']);
   });
 
-  it('shows nothing new for a run without evidence', () => {
+  it('shows only the tables for a run without evidence', () => {
     render(<RunReportView run={run({ report: CLEAN_REPORT })} modelId="model-1" isLatest={false} canWrite />, { wrapperOptions: { user } });
-    expect(screen.queryByRole('region', { name: 'What the agent read' })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'What the agent read' })).toHaveTextContent(/^What the agent readTables5$/);
+    expect(screen.queryByRole('list', { name: /Views and SQL files/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'What it could not use' })).not.toBeInTheDocument();
     expect(screen.queryByText('Learn from how the data is used')).not.toBeInTheDocument();
   });
 
@@ -107,6 +122,31 @@ describe('the progress of a run', () => {
     expect(stepTitle(step.key, [])).toBe('Learn from how the data is used');
     expect(stepStateText(step, p)).toBe('31 of 48 queries');
     expect(stepStateText({ ...step, state: 'done', done: 48 }, p)).toBe('Done · 48 queries read');
-    expect(stepDetail(step, p)).toBe('Joins, filters and calculations in your views and SQL files');
+    expect(stepDetail(step, p)).toBe('Joins, filters and calculations in the SQL people already wrote');
+  });
+});
+
+describe('the relationships not proven (#1348)', () => {
+  const report = { ...CLEAN_REPORT, relationships: { kept: 4, rejected: 0, proofEnabled: true, checks: { passed: 2, inconclusive: 2, failed: 0, notChecked: 0 } } };
+  const item = (id: string, provenance?: unknown) => ({ id, name: id, summary: {}, reasonCode: null, provenance, evidence: {}, origin: 'inferred' });
+  const serve = (items: unknown[], context: () => Response) =>
+    server.use(
+      http.get('*/api/semantic-models/model-1/elements', () => HttpResponse.json({ data: { items, total: items.length, page: 1, pageSize: 3, totalPages: 1 } })),
+      http.get('*/api/semantic-models/model-1/context', context),
+    );
+  const showLatest = () => render(<RunReportView run={run({ report })} modelId="model-1" isLatest canWrite />, { wrapperOptions: { user } });
+
+  it('says under each where it was seen, and nothing where nothing is known', async () => {
+    serve(
+      [item('orders_to_stores', [{ kind: 'sql_file', partId: 'p1', statements: 2 }, { kind: 'view', viewName: 'sales.v' }]), item('plain', null)],
+      () => HttpResponse.json({ data: { parts: [{ id: 'p1', fileName: 'compras.sql', title: 'compras' }] } }),
+    );
+    showLatest();
+
+    const line = await screen.findByText('Seen in 2 statements of compras.sql · used in the view sales.v');
+    expect(line.closest('li')).toHaveTextContent('orders_to_stores');
+    // The one of nothing known has its sentence alone
+    const plain = within(line.closest('ul')!).getByText('plain').closest('li')!;
+    expect(plain.textContent).toBe('plain: the proof could not run.');
   });
 });

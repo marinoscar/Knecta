@@ -490,6 +490,68 @@ describe('SemanticModelSettingsForm, context files (#1337)', () => {
   });
 });
 
+describe('SemanticModelSettingsForm, statements before a join is suggested (#1348)', () => {
+  const onSave = vi.fn();
+  beforeEach(() => {
+    vi.clearAllMocks();
+    onSave.mockResolvedValue(undefined);
+  });
+  const renderForm = (props: Partial<React.ComponentProps<typeof SemanticModelSettingsForm>> = {}) =>
+    render(<SemanticModelSettingsForm domains={{ enabled: true, max: 12 }} onSave={onSave} {...props} />, { wrapperOptions: { user: mockAdminUser } });
+  const field = () => screen.getByLabelText('Statements that must show the same join before it is suggested');
+  const save = () => screen.getByRole('button', { name: 'Save Changes' });
+  const stored = (minFingerprints: number, enabled = true) => ({ evidence: { enabled, views: { enabled: true }, minFingerprints } });
+
+  it('loads the stored number, and 3 when the API returns none', () => {
+    const { unmount } = renderForm(stored(7));
+    expect(field()).toHaveValue(7);
+    expect(save()).toBeDisabled();
+    unmount();
+    renderForm();
+    expect(field()).toHaveValue(3);
+  });
+
+  it.each(['1', '100'])('saves %s, and only that key', async (text) => {
+    const user = userEvent.setup();
+    renderForm(stored(3));
+    await user.clear(field());
+    await user.type(field(), text);
+    await user.click(save());
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ evidence: { minFingerprints: Number(text) } }));
+  });
+
+  it.each(['', '0', '101', '2.5'])('refuses "%s": message, no save', async (text) => {
+    const user = userEvent.setup();
+    renderForm(stored(3));
+    await user.clear(field());
+    if (text) await user.type(field(), text);
+    expect(screen.getByText('A whole number from 1 to 100')).toBeInTheDocument();
+    expect(save()).toBeDisabled();
+  });
+
+  it('is disabled with "Learn from existing SQL" off, and a number out of range there does not block the save', async () => {
+    const user = userEvent.setup();
+    renderForm(stored(3));
+    await user.clear(field());
+    await user.type(field(), '500');
+    expect(save()).toBeDisabled();
+    await user.click(screen.getByLabelText('Learn from existing SQL'));
+
+    expect(field()).toBeDisabled();
+    expect(field()).toHaveValue(3);
+    await user.click(save());
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ evidence: { enabled: false } }));
+  });
+
+  it('is disabled when the form is, and when evidence is stored off', () => {
+    const { unmount } = renderForm({ ...stored(3), disabled: true });
+    expect(field()).toBeDisabled();
+    unmount();
+    renderForm(stored(3, false));
+    expect(field()).toBeDisabled();
+  });
+});
+
 describe('SemanticModelSettingsForm, large contexts (#1339)', () => {
   const onSave = vi.fn();
   beforeEach(() => {

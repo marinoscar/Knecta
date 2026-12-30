@@ -1770,6 +1770,8 @@ CI runs them in the job **Dataset Query Integration** (`dataset-query-integratio
 cd apps/api && npx jest --config ./test/jest.config.js section-matching
 ```
 
+`relationship-candidates.pg.integration.spec.ts` runs twice, without SQL and with a SQL file that joins the two pairs no name tells, and pins both figures (kept after the proof: 13 relationships, 12 in gold, recall 86%, precision 92%; with SQL 15, 14, 100%, 93%; [spec 5.6](specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md#56-how-claims-are-used)). It also checks that wrong joins in SQL are proven like any other. `evidence-run.pg.integration.spec.ts` checks what a run with a stub model records: the counts in its prompts and the provenance of its elements.
+
 Two of the specs cover evidence from SQL ([spec section 5](specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md#5-evidence-from-sql)):
 
 | Spec | What it checks |

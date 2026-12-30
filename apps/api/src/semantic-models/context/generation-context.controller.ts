@@ -11,7 +11,7 @@ import { CONTEXT_IMPACT_RATE_LIMIT, ContextImpactService } from './context-impac
 import { GenerationContextService } from './generation-context.service';
 import { ApiTag } from '../../openapi/api-tags';
 import { ApiData } from '../../openapi/response-schema';
-import { ContextImpactSchema, GenerationContextSchema, GenerationContextUpdatedSchema } from '../semantic-models.responses';
+import { ContextImpactSchema, ContextSectionSchema, GenerationContextSchema, GenerationContextUpdatedSchema } from '../semantic-models.responses';
 import { RequestBudget } from '../../common/decorators/request-budget.decorator';
 
 const VIEW_DESCRIPTION =
@@ -41,6 +41,22 @@ export class GenerationContextController {
   @ApiResponse({ status: 404, description: 'Model not found' })
   async get(@Param('id', ParseUUIDPipe) id: string) {
     return this.service.get(id);
+  }
+
+  @Get('sections/:sectionId')
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @ApiOperation({
+    summary: 'Get one section of the generation context',
+    description:
+      'The text of the section that the `provenance` of an element names (`sectionId`), with its heading and, of a PDF, its pages. ' +
+      'Only of the saved context of this model: a file that is not saved is not found.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiParam({ name: 'sectionId', type: String, format: 'uuid' })
+  @ApiData(ContextSectionSchema, { description: 'The section' })
+  @ApiResponse({ status: 404, description: 'Model not found, or CONTEXT_SECTION_NOT_FOUND: the text was changed or removed since' })
+  async section(@Param('id', ParseUUIDPipe) id: string, @Param('sectionId', ParseUUIDPipe) sectionId: string) {
+    return this.service.section(id, sectionId);
   }
 
   @Put()

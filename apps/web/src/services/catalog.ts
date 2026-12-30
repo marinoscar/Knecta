@@ -217,6 +217,29 @@ export function listCatalogColumns(table: TableReference): Promise<ColumnInfo[]>
   return api.get<ColumnInfo[]>(`/catalog/tables/columns?${queryOf({ connectionId, database, schema, table: name })}`);
 }
 
+/** How often people queried a table, from the query history of its connection (#1349). Counts only. */
+export interface CatalogTableUsage {
+  database: string;
+  schema: string;
+  table: string;
+  queries: number;
+  people: number;
+}
+
+export interface CatalogUsage {
+  /** Any other than `ok` comes with no tables: the picker then says nothing of use. */
+  status: 'ok' | 'off' | 'needs_permission' | 'not_supported' | 'unavailable';
+  days: number;
+  /** The most queried first, at most 5,000. */
+  tables: CatalogTableUsage[];
+  truncated: boolean;
+}
+
+/** The tables of a connection that people query. Without `days` those of the connection's own setting. The API takes 10 a minute. */
+export function getCatalogUsage(connectionId: string, days?: number): Promise<CatalogUsage> {
+  return api.get<CatalogUsage>(`/catalog/usage?${queryOf({ connectionId, days })}`);
+}
+
 // ------------------------------------------------------------------ words
 
 const DB_TYPE_LABELS: Record<string, string> = {

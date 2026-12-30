@@ -18,6 +18,12 @@ import {
   ColumnStatsResult,
   ColumnValueOverlapResult,
   QueryColumn,
+  QueryHistoryAccess,
+  QueryHistoryCount,
+  QueryHistoryOptions,
+  QueryHistoryRequest,
+  QueryHistoryStatement,
+  QueryHistoryWindow,
   QueryResult,
   QueryValidationResult,
   SessionOptions,
@@ -27,6 +33,25 @@ import {
 import { onBudgetEnd, throwIfBudgetEnded } from '../../common/request-budget';
 import { validateReadOnly } from './read-only-sql';
 import { validationFailure, isDryRunnable, quoteAddress, quoteIdentifier } from './query-helpers';
+import { loginHasher } from './login-hash';
+import {
+  ACCOUNT_HISTORY_DAYS,
+  ACCOUNT_HISTORY_SETTLE_MS,
+  accountCount,
+  accountProbe,
+  accountRead,
+  historyGrant,
+  historyStatement,
+  KNECTA_QUERY_TAG,
+  RECENT_HISTORY_CALL_LIMIT,
+  RECENT_HISTORY_DAYS,
+  RECENT_HISTORY_SETTLE_MS,
+  recentCount,
+  recentRead,
+  type HistoryStatement,
+} from './snowflake-query-history';
+import { sessionsAreTagged } from './session-tag';
+import { classifyWarehouseError, NoWarehouseError } from './warehouse-error';
 
 export type SnowflakeConnection = {
   connect(callback: (err: Error | null, conn: SnowflakeConnection) => void): void;
@@ -97,6 +122,12 @@ async function stopConnection(connection: SnowflakeConnection): Promise<void> {
   });
 }
 
+/** How long a new session may take to be marked as Knecta's. */
+const TAG_TIMEOUT_MS = 5000;
+
+/** Statements of the query history handed on at once. */
+const HISTORY_PAGE = 500;
+
 /** Statement timeout for agent SQL, in seconds. */
 export const SNOWFLAKE_STATEMENT_TIMEOUT_SECONDS = 30;
 
@@ -148,6 +179,20 @@ function bySearchOrder(a: TableInfo, b: TableInfo): number {
 function isWithoutWarehouse(error: unknown): boolean {
   const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown };
   return Number(code) === 606 || /no active warehouse/i.test(String(message ?? ''));
+}
+
+/** Cancels the statement of a session when the signal is aborted, until the returned function is called. */
+function cancelOnAbort(session: SnowflakeSession, signal: AbortSignal | undefined): () => void {
+  const stop = () => void session.cancel();
+  signal?.addEventListener('abort', stop, { once: true });
+  return () => signal?.removeEventListener('abort', stop);
+}
+
+/** A database whose INFORMATION_SCHEMA answers; the function tells of the whole account in any of them. */
+function historyDatabase(params: ConnectionParams, window: QueryHistoryWindow): string {
+  const database = params.databaseName || window.databases[0];
+  if (!database) throw new Error('A database is needed to read the recent query history');
+  return database;
 }
 
 export class SnowflakeDriver implements DiscoveryDriver {
@@ -262,7 +307,28 @@ export class SnowflakeDriver implements DiscoveryDriver {
     const keep = onBudgetEnd(() => void stopConnection(opened));
     if (keep) budgetStops.set(opened, keep);
     throwIfBudgetEnded();
+    if (await sessionsAreTagged()) await this.tagSession(opened);
     return opened;
+  }
+
+  /**
+   * Marks the session as Knecta's, so that reading the query history leaves
+   * its statements out (#1349): only while the system reads query history. Two statements after the connection is open,
+   * and not a property of the login: one that is refused, or not answered in
+   * time, changes nothing. A tag that is there already stays, because an
+   * account may tell its costs by it; the login of the connection is left out
+   * of its history all the same.
+   */
+  private async tagSession(connection: SnowflakeConnection): Promise<void> {
+    let timer: NodeJS.Timeout | undefined;
+    const tag = async () => {
+      const { rows } = await this.exec(connection, "SHOW PARAMETERS LIKE 'QUERY_TAG' IN SESSION");
+      if (rows.some((row) => typeof row['value'] === 'string' && row['value'] !== '')) return;
+      await this.exec(connection, `ALTER SESSION SET QUERY_TAG = '${KNECTA_QUERY_TAG}'`);
+    };
+    const tagged = tag().catch(() => undefined);
+    await Promise.race([tagged, new Promise<void>((resolve) => (timer = setTimeout(resolve, TAG_TIMEOUT_MS)))]);
+    clearTimeout(timer);
   }
 
   private async exec(
@@ -993,6 +1059,164 @@ export class SnowflakeDriver implements DiscoveryDriver {
     }
   }
 
+  // ==========================================
+  // Query history (#1349). NOT VERIFIED on a real account
+  // ==========================================
+
+  async queryHistoryAccess(params: ConnectionParams, options: QueryHistoryOptions): Promise<QueryHistoryAccess> {
+    return this.onHistory(params, options, async (first) => {
+      try {
+        await first(accountProbe());
+        return { access: 'yes', source: 'account', windowDays: ACCOUNT_HISTORY_DAYS, settleMs: ACCOUNT_HISTORY_SETTLE_MS };
+      } catch (error) {
+        if (classifyWarehouseError(error).class !== 'permission') throw error;
+      }
+      if (!params.databaseName) return { access: 'needs_permission' };
+      // The function answers any role, with its own statements: only those of others show that it may see them
+      const until = Date.now();
+      const window: QueryHistoryWindow = { source: 'recent', since: new Date(until - RECENT_HISTORY_DAYS * 86_400_000), until: new Date(until), databases: [], excludeLogins: [] };
+      try {
+        const row = await first(recentCount(params.databaseName, window, params.username));
+        if (Number(row?.['queries'] ?? 0) === 0) return { access: 'needs_permission' };
+        return { access: 'yes', source: 'recent', windowDays: RECENT_HISTORY_DAYS, settleMs: RECENT_HISTORY_SETTLE_MS };
+      } catch (error) {
+        if (classifyWarehouseError(error).class !== 'permission') throw error;
+        return { access: 'needs_permission' };
+      }
+    });
+  }
+
+  async countQueryHistory(params: ConnectionParams, window: QueryHistoryWindow, options: QueryHistoryOptions): Promise<QueryHistoryCount> {
+    const statement = window.source === 'account' ? accountCount(window, params.username) : recentCount(historyDatabase(params, window), window, params.username);
+    const row = await this.onHistory(params, options, (first) => first(statement));
+    return {
+      queries: Number(row?.['queries'] ?? 0),
+      people: Number(row?.['people'] ?? 0),
+      isExact: window.source === 'account' || Number(row?.['seen'] ?? 0) < RECENT_HISTORY_CALL_LIMIT,
+    };
+  }
+
+  /**
+   * One statement per call of `account`, whose result is streamed: every page
+   * is of the same moment, and none is sorted again. `recent` is called again
+   * for what is older than its last answer when that was cut at its limit.
+   */
+  async *readQueryHistory(params: ConnectionParams, request: QueryHistoryRequest, options: QueryHistoryOptions): AsyncGenerator<QueryHistoryStatement[], void, undefined> {
+    const { signal, timeoutMs } = options;
+    const { since, limit, maxTextLength, maxCharacters } = request;
+    const endsAt = Date.now() + timeoutMs;
+    const hash = loginHasher();
+    const session = await this.openHistorySession(params, options);
+    const goOn = cancelOnAbort(session, signal);
+    let page: QueryHistoryStatement[] = [];
+    let read = 0;
+    let characters = 0;
+    let isDone = false;
+    try {
+      let until = request.until.getTime();
+      while (!isDone) {
+        signal?.throwIfAborted();
+        const isAccount = request.source === 'account';
+        const { sql, binds } = isAccount
+          ? accountRead(request, params.username, limit, maxTextLength)
+          : recentRead(historyDatabase(params, request), request, params.username, until, maxTextLength);
+        let seen = 0;
+        let oldest = until;
+        // Of the oldest millisecond of a full answer some statements can be missing: the next call has them all
+        let held: QueryHistoryStatement[] = [];
+        for await (const row of session.streamRows(sql, binds, isAccount ? limit : RECENT_HISTORY_CALL_LIMIT)) {
+          signal?.throwIfAborted();
+          if (Date.now() >= endsAt) {
+            isDone = true;
+            break;
+          }
+          seen++;
+          const endedAt = Number(row['endedAt']);
+          // Whether the function takes the end of its range as part of it is not documented
+          if (endedAt >= until || endedAt < since.getTime()) continue;
+          if (endedAt < oldest) {
+            page.push(...held);
+            held = [];
+            oldest = endedAt;
+          }
+          if (row['wanted'] === true) {
+            const statement = historyStatement(row, hash);
+            characters += statement.text?.length ?? 0;
+            if (characters > maxCharacters) {
+              isDone = true;
+              break;
+            }
+            held.push(statement);
+            if (++read >= limit) {
+              isDone = true;
+              break;
+            }
+          }
+          if (page.length >= HISTORY_PAGE) {
+            yield page;
+            page = [];
+          }
+        }
+        if (!isDone && !isAccount && seen >= RECENT_HISTORY_CALL_LIMIT && oldest + 1 < until) {
+          read -= held.length;
+          until = oldest + 1;
+        } else {
+          page.push(...held);
+          isDone = true;
+        }
+      }
+      if (page.length > 0) yield page;
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (isWithoutWarehouse(error)) throw new NoWarehouseError();
+      throw error;
+    } finally {
+      goOn();
+      await session.close();
+    }
+  }
+
+  queryHistoryGrant(params: ConnectionParams): string {
+    return historyGrant((params.options?.role as string | undefined)?.trim() || undefined);
+  }
+
+  /** A session that is open for the history alone; aborted, it is closed again. */
+  private async openHistorySession(params: ConnectionParams, { signal, timeoutMs }: QueryHistoryOptions): Promise<SnowflakeSession> {
+    signal?.throwIfAborted();
+    const session = await this.openSession(params, { statementTimeoutMs: timeoutMs });
+    if (signal?.aborted) {
+      await session.close();
+      signal.throwIfAborted();
+    }
+    return session as SnowflakeSession;
+  }
+
+  /** Runs statements that answer with one row. */
+  private async onHistory<T>(
+    params: ConnectionParams,
+    options: QueryHistoryOptions,
+    work: (first: (statement: HistoryStatement) => Promise<Record<string, unknown> | undefined>) => Promise<T>,
+  ): Promise<T> {
+    const { signal, timeoutMs } = options;
+    const session = await this.openHistorySession(params, options);
+    const late = AbortSignal.timeout(timeoutMs);
+    const goOn = cancelOnAbort(session, signal ? AbortSignal.any([signal, late]) : late);
+    try {
+      return await work(async ({ sql, binds }) => {
+        for await (const row of session.streamRows(sql, binds, 1)) return row;
+        return undefined;
+      });
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (late.aborted) throw new Error('Reading the query history timed out');
+      if (isWithoutWarehouse(error)) throw new NoWarehouseError();
+      throw error;
+    } finally {
+      goOn();
+      await session.close();
+    }
+  }
+
   async openSession(params: ConnectionParams, options: SessionOptions = {}): Promise<WarehouseSession> {
     const connection = await this.createConnection(params);
     const asked = options.statementTimeoutMs;
@@ -1095,6 +1319,30 @@ export class SnowflakeSession implements WarehouseSession {
     const truncated = rawRows.length > cap || (total !== undefined && total > cap);
     const rows = rawRows.slice(0, cap).map((row) => columns.map((col) => row[col]));
     return { columns, rows, rowCount: rows.length, truncated };
+  }
+
+  /**
+   * The rows of a statement of `snowflake-query-history.ts`, one by one as
+   * they arrive, at most `maxRows`. Checked as read-only like agent SQL; what
+   * a person typed is a bind.
+   */
+  async *streamRows(sql: string, binds: string[], maxRows: number): AsyncGenerator<Record<string, unknown>, void, undefined> {
+    validateReadOnly(sql, { dialect: 'snowflake' });
+    const { stmt, buffered } = await new Promise<{ stmt: SnowflakeStatement; buffered: Record<string, unknown>[] | undefined }>((resolve, reject) => {
+      execute(this.connection, {
+        sqlText: sql,
+        ...(binds.length > 0 ? { binds } : {}),
+        parameters: { MULTI_STATEMENT_COUNT: 1 },
+        streamResult: true,
+        complete: (err, statement, rows) => (err ? reject(err) : resolve({ stmt: statement, buffered: rows })),
+      });
+    });
+    const total = typeof stmt.getNumRows === 'function' ? stmt.getNumRows() : undefined;
+    const last = Math.min(maxRows, total ?? maxRows) - 1;
+    if (last < 0) return;
+    // Leaving the loop early destroys the stream
+    const rows = typeof stmt.streamRows === 'function' ? (stmt.streamRows({ start: 0, end: last }) as AsyncIterable<unknown>) : (buffered ?? []).slice(0, last + 1);
+    for await (const row of rows) yield row as Record<string, unknown>;
   }
 
   async validate(sql: string): Promise<QueryValidationResult> {

@@ -55,6 +55,7 @@ import { AuthoringTablesController } from './authoring-tables/authoring-tables.c
 import { AuthoringTablesService } from './authoring-tables/authoring-tables.service';
 import { EvidenceController } from './evidence/evidence.controller';
 import { EvidenceStore } from './evidence/evidence-store';
+import { RunHistoryService } from './evidence/run-history.service';
 import { EvidenceSummaryService } from './evidence/evidence-summary.service';
 import { SchemaTablesService } from './context/schema-tables.service';
 import { CatalogCacheModule } from '../connections/catalog-cache/catalog-cache.module';
@@ -152,6 +153,7 @@ import { SemanticModelExcelNewModelService } from './excel/semantic-model-excel-
     TimeFlagFixService,
     SemanticModelSourcesService,
     EvidenceStore,
+    RunHistoryService,
     EvidenceSummaryService,
     RunContextCheckService,
     SchemaTablesService,

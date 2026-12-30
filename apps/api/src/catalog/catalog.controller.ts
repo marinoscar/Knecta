@@ -5,18 +5,20 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 import { CatalogService } from './catalog.service';
+import { CatalogUsageService } from './catalog-usage.service';
 import {
   CATALOG_TABLE_TYPES,
   CatalogColumnsQueryDto,
   CatalogConnectionsQueryDto,
   CatalogTablesQueryDto,
   CatalogTreeQueryDto,
+  CatalogUsageQueryDto,
   ResolveTablesDto,
   ResolveTablesQueryDto,
 } from './dto/catalog.dto';
 import { ApiTag } from '../openapi/api-tags';
 import { ApiData } from '../openapi/response-schema';
-import { CatalogConnectionItemSchema, CatalogTablesPageSchema, CatalogTreeSchema, ResolvedTablesSchema } from './catalog.responses';
+import { CatalogConnectionItemSchema, CatalogTablesPageSchema, CatalogTreeSchema, CatalogUsageSchema, ResolvedTablesSchema } from './catalog.responses';
 import { ColumnInfoSchema } from '../connections/connections.responses';
 import { RequestBudget } from '../common/decorators/request-budget.decorator';
 
@@ -37,7 +39,10 @@ const UNAVAILABLE = { status: 503, description: 'CATALOG_UNAVAILABLE (details.re
 @ApiTag('CATALOG')
 @Controller('catalog')
 export class CatalogController {
-  constructor(private readonly service: CatalogService) {}
+  constructor(
+    private readonly service: CatalogService,
+    private readonly usageService: CatalogUsageService,
+  ) {}
 
   @Get('connections')
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ] })
@@ -150,5 +155,24 @@ export class CatalogController {
   async columns(@Query() query: CatalogColumnsQueryDto, @CurrentUser('id') userId: string) {
     this.service.checkRateLimit(userId);
     return this.service.listColumns(query as any);
+  }
+
+  @Get('usage')
+  @RequestBudget()
+  @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ] })
+  @ApiOperation({
+    summary: 'List the tables of a connection that people query',
+    description:
+      'From the query history of the data source, for a connection that has it switched on: names of tables and counts, most queried first, never a query or a person. The newest 20,000 queries of the period are counted at most, and an answer is kept in memory for 15 minutes. Any status other than `ok` comes with no tables. 10 requests per user per minute; not audited.',
+  })
+  @ApiQuery({ name: 'connectionId', type: String, format: 'uuid', required: true })
+  @ApiQuery({ name: 'days', required: false, type: Number, description: '7-365; the days of the connection when absent' })
+  @ApiData(CatalogUsageSchema, { description: '{ status, days, tables: [{ database, schema, table, queries, people }], truncated }' })
+  @ApiResponse({ status: 400, description: 'Invalid query' })
+  @ApiResponse({ status: 404, description: 'Connection not found' })
+  @ApiResponse(TOO_MANY)
+  async usage(@Query() query: CatalogUsageQueryDto, @CurrentUser('id') userId: string) {
+    this.usageService.checkRateLimit(userId);
+    return this.usageService.usage(query.connectionId, query.days);
   }
 }

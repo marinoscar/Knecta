@@ -26,12 +26,17 @@ import { createConcurrencyLimiter } from '../utils/concurrency';
 import { injectFieldDataTypes } from '../utils/inject-field-data-types';
 import { FailedTable, RunDescribeReport, truncateMessage } from '../report/run-report';
 import { describeTable, DescribeTableResult } from '../describe/describe-table';
+import { describeUsageBlock } from '../prompts/observed-usage-block';
+import { givenCall, type GivenCall } from '../../context/given-context';
+import { tableId } from '../../evidence/claims';
+import { usageByTable } from '../../evidence/observed-usage';
 import { countFieldsWithoutSynonyms } from '../describe/describe-output';
 import { tableConcurrency } from '../utils/source-reads';
 import type { ColumnInfo } from '../../../connections/drivers/driver.interface';
 import type { TableProfile } from '../profile/table-profile';
 import { contextOfCall } from '../../context/run-call-context';
 import { endsAllCalls, PhaseWindow, usesMarkedCache } from '../../context/context-window';
+import { describeCharacters } from '../context-check';
 
 const logger = new Logger('DescribeDatasets');
 
@@ -79,11 +84,18 @@ export function createDescribeDatasetsNode(
     // A table that could not be profiled counts as done here
     progress.counted('describe_datasets', completed, totalTables);
 
+    const usage = usageByTable(state.usage ?? []);
+    const calls: GivenCall[] = [];
     let refusal: Error | null = null;
     // The provider keeps the context for the next calls once the first one has
     // answered: describe one table, then the others at the same time
     const contextOf = (i: number) =>
-      contextOfCall(state, { step: 'describe_datasets', phase: 'describe', tables: state.tables.slice(positions[i], positions[i] + 1) });
+      contextOfCall(state, {
+        step: 'describe_datasets',
+        phase: 'describe',
+        tables: state.tables.slice(positions[i], positions[i] + 1),
+        promptCharacters: () => describeCharacters(profiles[i], state, settings.columnsPerCall, usage),
+      });
     // Its first part is the same for every table
     const cacheContext = profiles.length > 1 && usesMarkedCache(llm, contextOf(0));
     let cacheWritten: Promise<unknown> | null = null;
@@ -105,6 +117,9 @@ export function createDescribeDatasetsNode(
             phase: 'generate',
           });
 
+          const table = state.tables[positions[i]];
+          const used = profile.queryDataset || !table ? undefined : usage.get(tableId(table));
+          const context = contextOf(i);
           let result: DescribeTableResult;
           try {
             result = await describeTable(llm, profile, {
@@ -112,7 +127,8 @@ export function createDescribeDatasetsNode(
               connection: promptConnection(profile.sourceKey, sources),
               datasetName: names[i],
               modelName,
-              instructions: contextOf(i),
+              instructions: context,
+              ...(used ? { usageOf: (columns: string[]) => describeUsageBlock(used, columns) } : {}),
               columnsPerCall: settings.columnsPerCall,
               window: settings.window,
               cacheContext,
@@ -153,6 +169,7 @@ export function createDescribeDatasetsNode(
               keepDatasetQuery(result.dataset, stored.find((d) => (d as { name?: unknown } | null)?.name === profile.queryDataset));
             } else if (named.sourceKey) setSourceKey(result.dataset, named.sourceKey);
             results[i] = result.dataset;
+            if (table) calls.push(givenCall(state, 'describe_datasets', [table], context));
             report.needsReview.push(...result.needsReview);
             report.fieldsWithoutSynonyms = (report.fieldsWithoutSynonyms ?? 0) + countFieldsWithoutSynonyms(result.dataset);
             emitProgress({
@@ -194,6 +211,7 @@ export function createDescribeDatasetsNode(
       failedTables,
       failedTableDetails,
       describeReport: report,
+      calls,
       tokensUsed,
     };
   };

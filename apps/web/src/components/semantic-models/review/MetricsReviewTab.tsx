@@ -59,6 +59,9 @@ import type { StoredElement } from '../authoring/storedElement';
 import type { EditorTab } from '../authoring/useElementEditor';
 import { findMetric } from './metricDocument';
 import { metricEvidenceText, recheckMessage } from './metricEvidence';
+import { NamesOnlyFilter, SortSelect, SourceLine } from './ReviewOrderControls';
+import { useContextPartNames } from './useContextPartNames';
+import { useReviewOrder } from './useReviewOrder';
 import { useElementLink } from './useElementLink';
 
 export type MetricFilter = 'all' | 'needs_review' | 'rejected_by_checks' | 'accepted';
@@ -112,6 +115,8 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
   const [toast, setToast] = useState<{ text: string; severity: 'success' | 'info' | 'warning' } | null>(null);
   /** The open editor: a stored metric with its fragment, or a new one. */
   const [editor, setEditor] = useState<{ opened: StoredElement | null; tab: EditorTab } | null>(null);
+  const order = useReviewOrder(useCallback(() => setPage(1), []));
+  const partNames = useContextPartNames(modelId, useMemo(() => (data?.items ?? []).flatMap((i) => i.provenance ?? []), [data]));
   const request = useRef(0);
 
   useElementLink({ modelId, kind: 'metric', onFound: setSelected, onMissing: (text) => setToast({ text, severity: 'info' }) });
@@ -126,8 +131,8 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
   }, [search]);
 
   const query = useMemo<ElementQuery>(
-    () => ({ kind: 'metric', ...FILTERS.find((f) => f.value === filter)!.query, ...(q.length > 0 ? { q } : {}), page }),
-    [filter, q, page],
+    () => ({ kind: 'metric', ...FILTERS.find((f) => f.value === filter)!.query, ...(q.length > 0 ? { q } : {}), ...order.query, page }),
+    [filter, q, order.query, page],
   );
 
   useEffect(() => {
@@ -282,9 +287,12 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
       header: 'Evidence',
       width: '28%',
       render: (m) => (
-        <Typography variant="body2" sx={{ whiteSpace: 'normal', color: m.checkStatus === 'failed' ? 'error.main' : 'text.secondary' }}>
-          {metricEvidenceText(m)}
-        </Typography>
+        <>
+          <Typography variant="body2" sx={{ whiteSpace: 'normal', color: m.checkStatus === 'failed' ? 'error.main' : 'text.secondary' }}>
+            {metricEvidenceText(m)}
+          </Typography>
+          <SourceLine element={m} names={partNames} />
+        </>
       ),
     },
     {
@@ -324,6 +332,7 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
           <Typography variant="body2" sx={{ color: m.checkStatus === 'failed' ? 'error.main' : 'text.secondary' }}>
             {metricEvidenceText(m)}
           </Typography>
+          <SourceLine element={m} names={partNames} />
         </CardContent>
       </CardActionArea>
     </Card>
@@ -331,6 +340,7 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
 
   const panel = selected ? (
     <MetricPanel
+      modelId={modelId}
       metric={selected}
       canWrite={canWrite}
       busy={busy || recheckingId !== null}
@@ -351,7 +361,7 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
   ) : null;
 
   const items = data?.items ?? [];
-  const searching = q.length > 0 || filter !== 'all';
+  const searching = q.length > 0 || filter !== 'all' || order.namesOnly;
   const addMetric = () => setEditor({ opened: null, tab: 'form' });
 
   return (
@@ -406,22 +416,26 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
         )}
       </Box>
 
-      <TextField
-        type="search"
-        size="small"
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-        placeholder="Search by name or question"
-        inputProps={{ 'aria-label': 'Search metrics by name or question' }}
-        InputProps={{
-          startAdornment: (
-            <InputAdornment position="start">
-              <SearchIcon fontSize="small" aria-hidden />
-            </InputAdornment>
-          ),
-        }}
-        sx={{ mb: 2, width: { xs: '100%', sm: 360 }, '& .MuiInputBase-root': { minHeight: 44 } }}
-      />
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 2, rowGap: 1.5, mb: 2 }}>
+        <TextField
+          type="search"
+          size="small"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search by name or question"
+          inputProps={{ 'aria-label': 'Search metrics by name or question' }}
+          InputProps={{
+            startAdornment: (
+              <InputAdornment position="start">
+                <SearchIcon fontSize="small" aria-hidden />
+              </InputAdornment>
+            ),
+          }}
+          sx={{ width: { xs: '100%', sm: 360 }, '& .MuiInputBase-root': { minHeight: 44 } }}
+        />
+        <SortSelect order={order} />
+        <NamesOnlyFilter order={order} />
+      </Box>
 
       {writeError && (
         <Alert

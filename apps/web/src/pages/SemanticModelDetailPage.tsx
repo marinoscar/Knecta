@@ -91,6 +91,7 @@ import { ContextCard } from '../components/semantic-models/context/ContextCard';
 import { useContextUpdate } from '../components/semantic-models/context/useContextUpdate';
 import type { ContextUpdateOptions } from '../components/semantic-models/context/GenerationContextDialog';
 import { AiInstructionsCard } from '../components/semantic-models/overview/AiInstructionsCard';
+import { ReviewFirstCard } from '../components/semantic-models/overview/ReviewFirstCard';
 import { KeepUpToDateCard } from '../components/semantic-models/regeneration/KeepUpToDateCard';
 import type { EntryScope, OutstandingFailedTable } from '../services/semanticModelRegeneration';
 import { CardSkeleton, ConnectionNotice, ErrorBanner, PageContainer, PageHeader, StatusChip, DateTime, useDisplayTimeZone } from '../ui';
@@ -736,6 +737,7 @@ export default function SemanticModelDetailPage() {
                 onReload={refresh}
               />
             )}
+            {model.model && <ReviewFirstCard key={`review:${model.id}`} modelId={model.id} modelVersion={model.modelVersion} />}
             <OverviewTab model={model} />
             {model.model && (
               <KeepUpToDateCard
