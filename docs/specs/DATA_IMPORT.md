@@ -173,11 +173,11 @@ The keys are also the run statuses while it runs (`status`, `currentPhase`). The
 
 ### Errors
 
-- **Converting** is isolated per table: a failure emits `table_error`, the other tables continue, and the step ends `failed` with `tables_failed`.
+- **Converting** is isolated per table: a failure emits `table_error` (its `error` is always "This table could not be converted."), the other tables continue, and the step ends `failed` with `tables_failed`.
 - When no table at all could be converted, or nothing in the file or the chosen sheets has data, the run and the import fail with `no_table_converted`; the message says which.
 - When the reader process runs out of memory or stops, the run fails with `file_too_complex` or `file_reader_stopped`.
 - When the reader of a run works on its file for more than 30 minutes, the run and the import fail with `file_read_too_slow`, also during conversion (it is not a `table_error`), and the next waiting run starts. The `errorMessage` says: "Reading this file took more than 30 minutes, so the import was stopped. Split it into smaller files and import each one."
-- Any other failure fails the run and the import with `import_failed`.
+- Any other failure fails the run and the import with `import_failed`. The `errorMessage` is one of Knecta's own sentences, never the text of the storage, DuckDB, the file system or the reading library: the missing sheet (`Sheet '<name>' not found in workbook`), "This file could not be read…", "The result of the import could not be saved. Try again.", or else "The import stopped because of a problem on the server. Try again." The log holds ids and the kind of error.
 
 ### Reading Files (a process of its own)
 
@@ -338,7 +338,7 @@ Each selected sheet produces one Parquet file, `data-imports/{importId}/tables/{
 | `phase_complete` | `phase` and a count | The step ended |
 | `table_start` | `tableName`, `index`, `total` | Conversion of a table starts |
 | `table_complete` | `tableName`, `rowCount`, `index`, `total`, `percentComplete` | Table converted |
-| `table_error` | `tableName`, `error` | Table failed; others continue |
+| `table_error` | `tableName`, `error` (a fixed sentence) | Table failed; others continue |
 | `run_complete` | `importId`, `runId`, `status`, `totalTables`, `totalRows`, `totalBytes` | The run completed; last event |
 | `run_error` | `code`, `message` | The run failed or was cancelled; last event |
 
@@ -348,7 +348,7 @@ Each selected sheet produces one Parquet file, `data-imports/{importId}/tables/{
 
 | `code` | Meaning |
 |--------|---------|
-| `import_failed` | A step of the pipeline failed; `message` says why |
+| `import_failed` | A step of the pipeline failed; `message` is one of the sentences of [Errors](#errors) |
 | `no_table_converted` | None of the tables could be converted, or there is no data to import |
 | `file_too_complex` | Reading the file needs more memory than its reader may use |
 | `file_reader_stopped` | The reader process stopped unexpectedly |
