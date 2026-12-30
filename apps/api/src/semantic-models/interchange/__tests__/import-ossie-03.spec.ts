@@ -39,7 +39,10 @@ function sourcesOf(model: any): Source[] {
 const sourceRefs = (sources: Source[]) => rowsOf(sources).map(({ connection: _c, ...s }) => s);
 
 async function dryRun(stored: any, document: unknown, sources: Source[], mode: 'replace' | 'merge' = 'replace') {
-  const prisma = { semanticModel: { findUnique: jest.fn().mockResolvedValue({ id: 'm', modelVersion: 1, model: stored, sources: rowsOf(sources) }) } };
+  const prisma = {
+    semanticModel: { findUnique: jest.fn().mockResolvedValue({ id: 'm', modelVersion: 1, model: stored, sources: rowsOf(sources) }) },
+    ontology: { findMany: jest.fn().mockResolvedValue([]) },
+  };
   const service = new SemanticModelInterchangeService(prisma as never);
   return service.importDocument('m', { document: document as any, mode, dryRun: true }, undefined, asAdmin('u'));
 }

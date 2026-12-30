@@ -21,6 +21,7 @@ import { assertModelNotDeleting, holdModelUnlessDeleting } from '../deletion/mod
 import { elementId, type ElementKind } from '../elements/element-document';
 import { SemanticModelElementsService } from '../elements/semantic-model-elements.service';
 import { SemanticModelInterchangeService, type WorkbookImportResult } from '../interchange/semantic-model-interchange.service';
+import { NO_IMPACT } from '../interchange/import-impact';
 import { formulaEngineOfDataset } from '../sources/run-sources';
 import { SemanticModelSourcesService } from '../sources/semantic-model-sources.service';
 import {
@@ -48,6 +49,7 @@ interface ReadModel {
 /** What a check and an import both do with the file: read it, and lay it over the model. */
 interface Laid {
   model: ReadModel;
+  sources: Awaited<ReturnType<SemanticModelSourcesService['sourcesOf']>>;
   overlay: ModelOverlayResult;
   file: ModelWorkbookReport['file'];
   /** The version the file was exported from, when it is of this model and older. */
@@ -159,7 +161,7 @@ export class SemanticModelExcelImportService {
     const { result } = await this.importWorkbook(job, semanticModelId, laid, person, true);
 
     await job.stepStarted('compare');
-    const report = await this.report(semanticModelId, laid, result, mode);
+    const report = await this.report(semanticModelId, laid, result, mode, person);
     job.record({ counts: { changes: report.changesTotal, problems: report.problemsTotal } });
     await job.storeReport(report);
     await job.stepEnded('compare', 'done');
@@ -179,8 +181,8 @@ export class SemanticModelExcelImportService {
     await job.stepEnded('read_file', 'done');
     if (laid.overlay.problems.some((p) => p.severity === 'error')) throw new ExcelJobError('import_refused');
 
-    // Before the write: the history it reads is that of the version the check saw
-    const before = await this.report(semanticModelId, laid, null, mode);
+    // Before the write: the history it reads is that of the version the check saw, and the impact that of the model as it was
+    const before = await this.report(semanticModelId, laid, null, mode, person);
     const { result, warnings } = await this.importWorkbook(job, semanticModelId, laid, person, false);
     const report: ModelWorkbookReport = {
       ...before,
@@ -242,6 +244,7 @@ export class SemanticModelExcelImportService {
     });
     return {
       model,
+      sources,
       overlay,
       file: {
         name: file.name,
@@ -302,9 +305,10 @@ export class SemanticModelExcelImportService {
 
   private async report(
     semanticModelId: string,
-    { model, overlay, file, olderVersion, foreign }: Laid,
+    { model, sources, overlay, file, olderVersion, foreign }: Laid,
     result: WorkbookImportResult | null,
     mode: ExcelJobMode,
+    person: PersonActor,
   ): Promise<ModelWorkbookReport> {
     const since = olderVersion === null ? null : await changedSince(this.prisma, semanticModelId, olderVersion, model.version);
     const changes: ReportChange[] = overlay.changes.map((change) => ({ ...change, changedSince: since?.touches(change) ?? false }));
@@ -324,10 +328,16 @@ export class SemanticModelExcelImportService {
       ...overlay.problems,
       ...(result ? placeProblems([...result.errors, ...result.warnings], overlay) : []),
     ]);
+    const valid = !problems.some((p) => p.severity === 'error');
+    // Of a file that cannot be imported, or that says what the model holds, nothing is lost
+    const impact = valid && changes.length > 0
+      ? await this.interchange.impactOfImport(person, { semanticModelId, sources, before: model.document, after: overlay.document, renames: overlay.renames })
+      : NO_IMPACT;
     return {
       kind: 'semantic_model',
       mode,
-      valid: !problems.some((p) => p.severity === 'error'),
+      valid,
+      impact,
       file,
       outdated: since?.outdated ?? null,
       counts: countChanges(model.document, changes),
