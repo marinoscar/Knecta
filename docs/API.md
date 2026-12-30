@@ -1074,7 +1074,7 @@ Search the active people and the groups an item can be shared with. Needs **one 
 
 `detail` is the email (a string) of a user and the member count (a number) of a group. `name` is the email for a person without a name. Names that start with the text come first, then the others, each by name. Disabled users and pending invitations are left out.
 
-**Error Cases:** 400 invalid query; 403; 429 `RATE_LIMITED` over 60 searches per user per minute (`details.retryAfterSeconds`)
+**Error Cases:** 400 invalid query; 403; 429 `RATE_LIMITED` over 60 searches per user per minute, counted over all API processes (`details.retryAfterSeconds`)
 
 ---
 
@@ -1150,7 +1150,7 @@ One row for **each way** each active person got to each item, administrators lef
 - Text is never a formula: in CSV a cell that starts like one gets a `'` in front, in Excel every cell is text.
 - Audited `access.review_exported` (`format`, `count`, `total`, `truncated`; no filter, id or name).
 
-**Error Cases:** 400; 403; 429 `TOO_MANY_REQUESTS` over 10 exports per user per minute, with `Retry-After`
+**Error Cases:** 400; 403; 429 `TOO_MANY_REQUESTS` over 10 exports per user per minute, counted over all API processes, with `Retry-After` and `details.retryAfterSeconds`
 
 ---
 
@@ -7648,7 +7648,7 @@ A route that waits for a data source or a model has 50 seconds. After that it an
 
 > **Note:** There is no global rate limiter in the application; only the routes below (and those whose sections state a limit) are limited. Consider adding `@nestjs/throttler` or Nginx rate limiting before production deployment.
 
-Routes limited in the API process today include `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour), `GET /api/benchmarks/:id/export` (20 per user per minute) the two owner diagnostics downloads (20 per user per minute, shared), the administrator diagnostics export and the two Answers downloads (10 per user per minute, one shared count), the administrator single-answer download (20 per user per minute), the Answers list and summary (120 per user per minute each) and one answer on the Answers routes (20 per user per minute); these answer 429 with `Retry-After`. The catalog and the [change history](#change-history-ch5) routes (120 per user per minute, a comparison 60, a restore of one element 30, of a whole model or layer 10), the Ontology Doctor export (20), business search (60), the search for people and groups (`GET /api/access/subjects`, 60 per user per minute), the access review export (10 per user per minute) and several semantic model AI, test, check, drift and catalog routes are limited too; see their sections. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
+Limits are counted over all API processes. Limited routes include `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour), `GET /api/benchmarks/:id/export` (20 per user per minute) the two owner diagnostics downloads (20 per user per minute, shared), the administrator diagnostics export and the two Answers downloads (10 per user per minute, one shared count), the administrator single-answer download (20 per user per minute), the Answers list and summary (120 per user per minute each) and one answer on the Answers routes (20 per user per minute); these answer 429 with `Retry-After`. The catalog and the [change history](#change-history-ch5) routes (120 per user per minute, a comparison 60, a restore of one element 30, of a whole model or layer 10), the Ontology Doctor export (20), business search (60), the search for people and groups (`GET /api/access/subjects`, 60 per user per minute), the access review export (10 per user per minute) and several semantic model AI, test, check, drift and catalog routes are limited too; see their sections. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
 
 **Recommended limits:**
 
