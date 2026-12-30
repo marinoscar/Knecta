@@ -1129,6 +1129,38 @@ export interface SemanticModelInUseDetails {
   hidden?: number;
 }
 
+/** Whether the graph of an ontology is the one of its stored semantic model. `unknown`: no model, or no hash recorded. */
+export type GraphState = 'current' | 'out_of_date' | 'unknown';
+
+/** `GET /ontologies/:id/data-link` (#1504): the semantic model of an ontology and where each table lives. */
+export interface OntologyDataLink {
+  semanticModel: null | HiddenSemanticModel | { hidden?: undefined; id: string; name: string; version: number; canEdit: boolean };
+  graph: GraphState;
+  /** Empty when the model is hidden. */
+  sources: { key: string; connectionName: string | null; dbType: string; databaseName: string | null }[];
+  /** `sourceKey` is null when it cannot be told, or the model is hidden (then these are the tables of the graph). */
+  tables: { name: string; kind: 'table' | 'query'; sourceKey: string | null; fieldCount: number; inGraph: boolean }[];
+  notInGraph: number;
+  truncated: boolean;
+}
+
+/** `GET /semantic-models/:id/ontologies` (#1504). */
+export interface SemanticModelOntologies {
+  items: {
+    id: string;
+    name: string;
+    status: OntologyStatus;
+    graph: GraphState;
+    canEdit: boolean;
+    dataAgentEnabled: boolean;
+    concepts: { total: number; withData: number };
+  }[];
+  /** Ontologies the person cannot reach: a count, never a name. */
+  hidden: number;
+  /** Every dataset of the stored model; empty without `ontologies:read`. */
+  tables: { dataset: string; concepts: { ontologyId: string; name: string; displayName: string }[] }[];
+}
+
 /** A semantic model the reader has no access to: there is one, and nothing else is said (#1380). */
 export interface HiddenSemanticModel {
   hidden: true;

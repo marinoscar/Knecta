@@ -7,6 +7,10 @@ import { OntologiesService } from './ontologies.service';
 import { NeoOntologyService } from './neo-ontology.service';
 import { GraphSlicesController } from './graph-slices.controller';
 import { GraphSlicesService } from './graph-slices.service';
+import { DataLinkService } from './data-link.service';
+import { OntologyDataLinkController } from './data-link.controller';
+import { ModelOntologiesController } from './model-ontologies.controller';
+import { SemanticModelSourcesService } from '../semantic-models/sources/semantic-model-sources.service';
 import { JoinPathResolverService } from './join-paths/join-path-resolver.service';
 import { GroundingService } from './grounding/grounding.service';
 import { BusinessTermsReader } from './grounding/business-terms.reader';
@@ -50,11 +54,13 @@ import { BusinessHistoryService } from './business/history/business-history.serv
 // MappingSuggestionService (BF.9) likewise: only the business controller reaches it. It calls no model.
 @Module({
   imports: [PrismaModule, SettingsModule, DiscoveryModule, LlmModule, ExcelJobsModule],
-  controllers: [OntologiesController, GraphSlicesController, VerifiedQueriesController, BusinessOntologyController, OntologyExcelTemplateController, BusinessHistoryController, DeletionPreviewController],
+  controllers: [OntologiesController, GraphSlicesController, VerifiedQueriesController, BusinessOntologyController, OntologyExcelTemplateController, BusinessHistoryController, DeletionPreviewController, OntologyDataLinkController, ModelOntologiesController],
   providers: [
     OntologiesService,
     NeoOntologyService,
     GraphSlicesService,
+    DataLinkService,
+    SemanticModelSourcesService,
     JoinPathResolverService,
     GroundingService,
     BusinessTermsReader,
