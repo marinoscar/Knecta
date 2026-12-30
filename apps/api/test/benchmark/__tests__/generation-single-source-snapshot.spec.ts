@@ -16,6 +16,8 @@
  * - #1348: element rows have `provenance` (`profile` and `catalog` only, the
  *   replay has no context and no SQL). Prompts, documents, hashes and reports
  *   are the same.
+ * - #1350: the run report counts how many metrics ran and how their checks ended
+ *   (`metrics.ran`, `metrics.checks`). Nothing else differs.
  *
  * Covers a full run on the fixture suite (recorded answers, DuckDB), a
  * regeneration of one dataset, a retry of a failed table and a small run on a
