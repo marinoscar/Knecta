@@ -1680,9 +1680,9 @@ xvfb-run -a node scripts/e2e/long-running.mjs --suite model-selection
 |---|---|
 | An administrator adds the second server in the interface | The test of the provider only reads the list of models |
 | Adds two models, tests them, switches them on | Three checks each, at the second server with the name at the provider; a model is added switched off |
-| Shares one with a group, through the API (the web app has no Share dialog for a model) | The card says "Some people" for it and "Admins only" for the other |
+| Shares one with a group in the Share dialog | The card says "Some people" for it and "Admins only" for the other, without a reload |
 | A person of the group chooses it in the plus menu and asks, also on a phone (bottom sheet) | Only the second server is asked, with that model's name; the answer names the model; the other model is not offered |
-| The grant is removed with the chat open, and they ask again | Only the first server is asked, with the default model's name; the screen says the model is no longer available; the model choice is gone |
+| The administrator removes the group in the dialog while the chat is open, and they ask again | Only the first server is asked, with the default model's name; the screen says the model is no longer available; the model choice is gone |
 | A person with one model | No "Model" row in the plus menu and no model name in the box |
 
 At the end the runner prints every address the API connected to and fails on any other than PostgreSQL, the S3 stand-in and the two servers, or if one of the two was never used (`E2E_CONTACTED_FILE` of `api-outbound-guard.cjs`; Prisma's own engine connects outside Node.js and is not in the list). The API gets no provider from its environment, so nothing goes to a public address. Neo4j is stood in (`stub-neo4j.cjs`), also in CI: the journey looks at no graph. A person's choice of a model is not a measure of an answer: no real model answers.

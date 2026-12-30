@@ -64,7 +64,7 @@ export async function prepare({ api }) {
   return {
     E2E_ONTOLOGY_ID: ontology.id,
     E2E_ONTOLOGY_NAME: 'Sales glossary',
-    E2E_GROUP_ID: group.id,
+    E2E_GROUP_NAME: group.name,
     E2E_PRIMARY_URL: primary.url,
     E2E_PRIVATE_URL: other.url,
     E2E_PRIMARY_MODEL: PRIMARY_MODEL,

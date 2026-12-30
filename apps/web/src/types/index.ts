@@ -542,8 +542,10 @@ export interface DeviceAuthorizationResponse {
 // =============================================================================
 
 /** The three things a person owns and shares (docs/specs/ACCESS-CONTROL.md). */
-export type SharedItemType = 'connection' | 'semantic_model' | 'ontology';
-/** What an owner gives; a connection takes `use` only. */
+export type OwnedItemType = 'connection' | 'semantic_model' | 'ontology';
+/** What can be shared: those, and an LLM model, which has no owner (administrators share it). */
+export type SharedItemType = OwnedItemType | 'ai_model';
+/** What an owner gives; a connection and an LLM model take `use` only. */
 export type GrantLevel = 'use' | 'edit';
 /** What the reader may do with an item, each level with the ones before it. */
 export type AccessLevel = GrantLevel | 'owner';

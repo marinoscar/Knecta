@@ -16,6 +16,7 @@ import type {
   AdminLlmModel,
   CreateLlmModelRequest,
   UpdateLlmModelRequest,
+  LlmModelSharedWith,
   LlmModelTestResult,
   LLMProviderDetail,
   CreateLlmProviderRequest,
@@ -38,6 +39,8 @@ interface UseLlmProvidersCrudReturn {
   /** Tests a saved model; the result is stored. */
   testModel: (providerId: string, modelId: string) => Promise<LlmModelTestResult>;
   makeDefault: (modelId: string) => Promise<AdminLlmModel>;
+  /** Shows whom a model is shared with after the Share dialog saved it; asks the server nothing. */
+  showSharedWith: (modelId: string, sharedWith: LlmModelSharedWith) => void;
 }
 
 /** Every provider with its models, and the changes an administrator makes to them. */
@@ -122,5 +125,7 @@ export function useLlmProvidersCrud(): UseLlmProvidersCrudReturn {
     removeModel: (providerId, modelId) => thenRefresh(deleteLlmModel(providerId, modelId)),
     testModel: (providerId, modelId) => thenRefresh(testLlmModel(providerId, modelId)),
     makeDefault: (modelId) => thenRefresh(setDefaultLlmModel(modelId)),
+    showSharedWith: (modelId, sharedWith) =>
+      setProviders((all) => all.map((p) => ({ ...p, models: p.models.map((m) => (m.id === modelId ? { ...m, sharedWith } : m)) }))),
   };
 }

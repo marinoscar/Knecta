@@ -30,12 +30,16 @@ import { SubjectSearch } from './SubjectSearch';
 
 interface Kind {
   title: string;
+  /** The title of the dialog, when it is not "Share <kind> <name>". */
+  heading?: (name: string) => string;
   /** What a person or group can be given; with one level there is nothing to choose. */
   levels: readonly GrantLevel[];
   /** Whether such an item has an owner, who has a row of their own. */
   owned: boolean;
   /** What people who get access will see: the texts are approved (docs/ux/mocks/access-control). */
   note: string;
+  /** The question before it is shared with everyone, when "see" is not the word. */
+  everyoneQuestion?: string;
 }
 
 /** Everything that differs between the kinds of items that are shared. */
@@ -58,6 +62,14 @@ export const KINDS: Record<SharedItemType, Kind> = {
     owned: true,
     note: 'Can use: view it and ask questions. Can edit: also change it. People see its datasets and fields, and answers can include any data this ontology reaches. They don’t need access to the connection.',
   },
+  ai_model: {
+    title: 'model',
+    heading: (name) => `Who can use ${name}?`,
+    levels: ['use'],
+    owned: false,
+    note: 'Admins can always use every model.',
+    everyoneQuestion: 'Everyone who can sign in to this Knecta can then use it for their questions.',
+  },
 };
 
 /** Room for the longest level, so the selects of the dialog line up. */
@@ -78,7 +90,7 @@ export interface ShareDialogProps {
 }
 
 /**
- * Who can reach a connection, semantic model or ontology, and what they may
+ * Who can reach a connection, semantic model, ontology or LLM model, and what they may
  * do. Each change is saved at once; "Done" only closes. Mounted while open.
  */
 export function ShareDialog({ type, id, name, onClose, onChanged }: ShareDialogProps) {
@@ -103,7 +115,7 @@ export function ShareDialog({ type, id, name, onClose, onChanged }: ShareDialogP
   const pending = useRef(0);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
 
-  const { title, levels, owned, note } = KINDS[type];
+  const { title, heading, levels, owned, note, everyoneQuestion = 'Everyone who can sign in to this Knecta will see it.' } = KINDS[type];
   const several = levels.length > 1;
 
   const load = useCallback(async () => {
@@ -190,7 +202,7 @@ export function ShareDialog({ type, id, name, onClose, onChanged }: ShareDialogP
     }
     if (
       !sharing?.everyone &&
-      !(await confirm({ title: 'Share with everyone?', body: 'Everyone who can sign in to this Knecta will see it.', confirmLabel: 'Share with everyone' }))
+      !(await confirm({ title: 'Share with everyone?', body: everyoneQuestion, confirmLabel: 'Share with everyone' }))
     ) {
       return false;
     }
@@ -271,6 +283,11 @@ export function ShareDialog({ type, id, name, onClose, onChanged }: ShareDialogP
     <Alert severity="info">You can no longer share this {title}.</Alert>
   ) : (
     <>
+      {sharing.isDefault && (
+        <Alert severity="info" role="note" sx={{ mb: 1.5 }}>
+          This is the default model, so everyone can use it now. What you set here counts once another model is the default.
+        </Alert>
+      )}
       {/* The top padding keeps the field's label inside the scrolling content. */}
       <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, gap: { xs: 1.5, sm: 1 }, pt: 1 }}>
         <SubjectSearch
@@ -345,7 +362,7 @@ export function ShareDialog({ type, id, name, onClose, onChanged }: ShareDialogP
   return (
     <Dialog open onClose={onClose} fullWidth maxWidth="sm" fullScreen={isPhone} aria-labelledby={titleId}>
       <DialogTitle id={titleId} sx={{ overflowWrap: 'anywhere' }}>
-        Share {title} “{name}”
+        {heading ? heading(name) : `Share ${title} “${name}”`}
       </DialogTitle>
       <DialogContent>{loadError ? <ErrorBanner error={loadError} onRetry={() => void load()} /> : content}</DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>

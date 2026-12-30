@@ -2225,6 +2225,18 @@ const openModelList = async (p) => {
 };
 const modelRemoved = (method, path) => (method === 'GET' && /\/data-agent\/chats\/ch-6$/.test(path) ? { ...insightsChatDetail, model: { id: 'lm-1', name: 'Claude Sonnet' }, modelNotice: { code: 'model_unavailable', from: 'Claude Opus', to: 'Claude Sonnet' } } : undefined);
 const noModelYet = { status: 'skipped', message: 'Not run: the provider has no model yet.' };
+/** Who can use a model: a group and a person; the default model (lm-1) is everyone's. */
+const modelAccess = (method, path) => {
+  const id = /\/llm\/models\/([^/]+)\/access$/.exec(path)?.[1];
+  if (method !== 'GET' || !id) return undefined;
+  return {
+    owner: null, myLevel: 'owner', canShare: true, isDefault: id === 'lm-1', everyone: null, everyoneGrantId: null,
+    grants: [
+      { id: 'mg-1', subject: { kind: 'group', id: 'g-modelers', name: 'Data modelers', detail: 2 }, level: 'use' },
+      { id: 'mg-2', subject: { kind: 'user', id: 'u-javier', name: 'Javier Castillo', detail: 'javier.castillo@example.com' }, level: 'use' },
+    ],
+  };
+};
 /** Answers for the tests and refusals of the page. */
 const llmAdminReplies = (method, path) => {
   if (method === 'POST' && /\/llm\/providers\/test$/.test(path)) return { success: true, message: 'The server answers and offers 3 models.', checks: { connection: { status: 'passed', message: 'The server answers and offers 3 models.' }, structuredOutput: noModelYet, toolCalling: noModelYet } };
@@ -5221,6 +5233,8 @@ const SHOTS = [
   { name: 'admin-llm-model-steps', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], dialog: true, respond: llmAdminReplies, action: async (p) => { await fillModel(p); await p.getByRole('button', { name: /Step settings/ }).click(); await p.waitForTimeout(400); await p.getByRole('combobox', { name: 'Planner model' }).click(); await p.getByRole('option', { name: 'House large' }).click(); await p.waitForTimeout(400); } },
   { name: 'admin-llm-model-steps-fine', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], dialog: true, respond: (m, p) => (m === 'GET' && /\/llm\/providers$/.test(p) ? { providers: [adminLlmProviders[0]] } : undefined), action: async (p) => { await p.getByRole('button', { name: 'Edit Claude Sonnet' }).click(); await p.getByRole('button', { name: /Step settings/ }).click(); await p.waitForTimeout(400); await p.getByLabel('Set effort and temperature too').click(); await p.waitForTimeout(400); } },
   { name: 'admin-llm-model-default', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Make Claude Opus the default' }).click(); await p.waitForTimeout(500); } },
+  // Who can use a model (#1392): the Share dialog of the access screens. Mock 05-model-access.png.
+  { name: 'admin-llm-model-access', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['dark'], dialog: true, respond: modelAccess, action: async (p) => { await p.getByRole('button', { name: 'Who can use Claude Opus', exact: true }).click(); await p.getByText('Everyone else').waitFor(); await p.mouse.move(2, 2); await p.waitForTimeout(500); } },
   { name: 'admin-llm-model-refused', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], mock: (m, p) => (m === 'PATCH' && /\/models\/lm-6$/.test(p) ? { status: 409, json: { statusCode: 409, code: 'MODEL_NOT_TESTED', message: 'Not tested' } } : undefined), action: async (p) => { await p.getByLabel('House small enabled').click(); await p.getByText(/must pass its test first/).waitFor(); await p.getByText(/must pass its test first/).evaluate((el) => el.scrollIntoView({ block: 'center' })); await p.waitForTimeout(400); } },
   // Deep research card and the research phases in Agent configuration (DRD.1, #447).
   { name: 'admin-semantic-models', path: '/admin/settings/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },

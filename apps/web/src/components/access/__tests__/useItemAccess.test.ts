@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import type { AccessLevel, SharedItemType } from '../../../types';
+import type { AccessLevel, OwnedItemType } from '../../../types';
 import { rightsOf } from '../useItemAccess';
 
 const ME = 'maria';
 const all = () => true;
 const item = (level: AccessLevel, ownerId = 'javier') => ({ access: { level, owner: { id: ownerId, displayName: 'Javier Castillo' } } });
-const summary = (type: SharedItemType, level: AccessLevel, hasPermission: (p: string) => boolean = all) => {
+const summary = (type: OwnedItemType, level: AccessLevel, hasPermission: (p: string) => boolean = all) => {
   const { canEdit, canDelete, canGenerate, canTest, canShare } = rightsOf(type, item(level), hasPermission, ME);
   return Object.entries({ canEdit, canDelete, canGenerate, canTest, canShare })
     .filter(([, yes]) => yes)

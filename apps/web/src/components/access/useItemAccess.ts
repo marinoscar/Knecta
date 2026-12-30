@@ -3,7 +3,7 @@ import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { AuthContext } from '../../contexts/AuthContext';
 import { usePermissions } from '../../hooks/usePermissions';
 import { getConnections } from '../../services/api';
-import type { AccessLevel, ItemAccess, SharedItemType } from '../../types';
+import type { AccessLevel, ItemAccess, OwnedItemType } from '../../types';
 
 /**
  * What a person may do with one connection, semantic model or ontology. Two
@@ -27,11 +27,11 @@ export interface ItemRights {
   can: (permission: string) => boolean;
 }
 
-const AREA: Record<SharedItemType, string> = { connection: 'connections', semantic_model: 'semantic_models', ontology: 'ontologies' };
+const AREA: Record<OwnedItemType, string> = { connection: 'connections', semantic_model: 'semantic_models', ontology: 'ontologies' };
 const RANK: Record<AccessLevel, number> = { use: 1, edit: 2, owner: 3 };
 
 /** The level each permission of an item's area needs. */
-const LEVEL_NEEDED: Record<SharedItemType, Record<string, AccessLevel>> = {
+const LEVEL_NEEDED: Record<OwnedItemType, Record<string, AccessLevel>> = {
   // A connection has no `edit`: who may use it never changes it
   connection: { read: 'use', write: 'owner', test: 'owner', delete: 'owner' },
   semantic_model: { read: 'use', write: 'edit', generate: 'edit', delete: 'owner' },
@@ -40,7 +40,7 @@ const LEVEL_NEEDED: Record<SharedItemType, Record<string, AccessLevel>> = {
 
 type Shared = { access?: ItemAccess } | null | undefined;
 
-export function rightsOf(type: SharedItemType, item: Shared, hasPermission: (permission: string) => boolean, userId: string | undefined): ItemRights {
+export function rightsOf(type: OwnedItemType, item: Shared, hasPermission: (permission: string) => boolean, userId: string | undefined): ItemRights {
   const access = item?.access ?? null;
   // An answer without `access` decides nothing here: the API refuses what is not allowed
   const rank = !item ? 0 : access ? RANK[access.level] : RANK.owner;
@@ -66,7 +66,7 @@ export function rightsOf(type: SharedItemType, item: Shared, hasPermission: (per
 export const useMyId = (): string | undefined => useContext(AuthContext)?.user?.id;
 
 /** For a list: the rights on each of its items. */
-export function useItemRights(type: SharedItemType): (item: Shared) => ItemRights {
+export function useItemRights(type: OwnedItemType): (item: Shared) => ItemRights {
   const { hasPermission, permissions } = usePermissions();
   const userId = useMyId();
   // `permissions` changes when what `hasPermission` answers changes
@@ -75,7 +75,7 @@ export function useItemRights(type: SharedItemType): (item: Shared) => ItemRight
 }
 
 /** The rights on one item; nothing is allowed while it is not loaded. */
-export function useItemAccess(type: SharedItemType, item: Shared): ItemRights {
+export function useItemAccess(type: OwnedItemType, item: Shared): ItemRights {
   const rights = useItemRights(type);
   return useMemo(() => rights(item), [rights, item]);
 }
