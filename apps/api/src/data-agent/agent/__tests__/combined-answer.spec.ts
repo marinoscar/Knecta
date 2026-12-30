@@ -40,6 +40,15 @@ describe('an answer over several connections (#649)', () => {
     for (const s of run.statements) expect(s.sql.includes('erp.') !== s.sql.includes('ops.')).toBe(true);
   });
 
+  it('gives the joined result its number formats, in the message and in step_result (NF.1)', async () => {
+    const run = await askAcross();
+    const formats = resultOf(run).columns.map((c: any) => c.format);
+    expect(formats[0]).toBeUndefined();
+    expect(formats[1]).toMatchObject({ kind: 'number' });
+    const event = run.events.find((e: any) => e.type === 'step_result' && e.stepId === 1);
+    expect(event.formats).toEqual([null, formats[1]]);
+  });
+
   it('records the connection of each query, the join and its counts; the parts are marked', async () => {
     const run = await askAcross();
     expect(run.state.stepResults.map((s: any) => [s.stepId, s.sourceKey, s.partOf])).toEqual([[2, 'ops', 1], [3, 'ventas', 1], [1, undefined, undefined]]);

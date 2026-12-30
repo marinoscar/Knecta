@@ -9,6 +9,7 @@
  * Labels are names, never values: nothing here is logged.
  */
 import * as yaml from 'js-yaml';
+import type { NumberFormat } from '../../../common/format/number-format';
 import type { ResultColumn } from '../types';
 import { toNumber } from '../charts/build-chart-spec';
 import { toCell, type StepResultCell } from './step-result-event';
@@ -68,20 +69,24 @@ export function inferColumnType(values: unknown[]): ResultColumn['type'] {
   return numeric ? 'number' : 'string';
 }
 
-/** The step's result columns with label and type, read from the rows held on the message. */
+/** The step's result columns with label, type (read from all returned rows) and number format (NF.1). */
 export function describeResultColumns(
   columns: string[],
   rows: unknown[][],
   labels: Map<string, string>,
+  /** By position (`column-formats.ts`); a column without one gets no `format`. */
+  formats?: Array<NumberFormat | null> | null,
 ): ResultColumn[] {
   return columns.map((name, i) => {
     const key = name.trim().toLowerCase();
     // `orders.amount` or `t.amount`: the label of the bare field
     const bare = key.includes('.') ? key.slice(key.lastIndexOf('.') + 1) : key;
+    const format = formats?.[i];
     return {
       name,
       label: labels.get(key) ?? labels.get(bare) ?? name,
       type: inferColumnType(rows.map((r) => (Array.isArray(r) ? r[i] : null))),
+      ...(format ? { format } : {}),
     };
   });
 }

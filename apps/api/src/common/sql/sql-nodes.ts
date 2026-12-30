@@ -1,6 +1,6 @@
-import { ident, isColumnRef, isSelect, subqueryAst } from '../../common/sql/sql-analysis';
+import { ident, isColumnRef, isSelect, subqueryAst } from './sql-analysis';
 
-/** Reading the nodes of a parsed statement (#1079). Pure; shared by the readers of a usage record. */
+/** Reading the nodes of a parsed statement (#1079). Pure; shared by the readers of a usage record and of result column formats (NF.1). */
 
 /** The nodes below one (itself included) that match, in reading order; with `own`, none inside a subquery. */
 export function nodesOf(root: any, matches: (node: any) => boolean, own = false): any[] {

@@ -1,5 +1,5 @@
 import { isColumnRef, isSelect, splitAnd, type StatementOutline } from '../../common/sql/sql-analysis';
-import { fromItems, isBareColumn, isWritten, nodesOf } from './sql-nodes';
+import { fromItems, isBareColumn, isWritten, nodesOf } from '../../common/sql/sql-nodes';
 
 /**
  * Whether a usage record can tell all that a statement does with its rows

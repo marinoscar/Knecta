@@ -7,7 +7,7 @@ import {
 } from '../combine/locked-combine';
 import type { EmitFn } from '../graph';
 import { executedSqlByStep } from '../sql/sql-lineage';
-import type { StepResultData } from '../types';
+import type { StepResultData, ResultColumn } from '../types';
 import type { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTokenUsage } from '../utils/token-tracker';
 import type { SqlErrorLog } from '../../diagnostics/sql-error-log';
@@ -64,6 +64,8 @@ export interface CombineDependency {
   sql: string;
   engine: 'warehouse' | 'duckdb';
   data: StepResultData;
+  /** The columns of that result with their number formats (NF.1). */
+  columns?: ResultColumn[];
 }
 
 /**
@@ -88,6 +90,7 @@ export function dependencyOf(raw: ResearchFindingRaw): CombineDependency | null 
     sql,
     engine,
     data: raw.resultData[last.stepId],
+    ...(last.columns ? { columns: last.columns } : {}),
   };
 }
 
