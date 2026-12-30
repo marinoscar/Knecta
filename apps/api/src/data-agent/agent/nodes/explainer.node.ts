@@ -3,7 +3,7 @@ import { Logger } from '@nestjs/common';
 import { DataAgentStateType } from '../state';
 import { ExplainerOutput, AnswerCheckMetadata } from '../types';
 import { EmitFn } from '../graph';
-import { buildExplainerPrompt, buildConversationalPrompt } from '../prompts/explainer.prompt';
+import { buildExplainerPrompt, buildConversationalPrompt, buildNumberFormatsSection } from '../prompts/explainer.prompt';
 import { SandboxService } from '../../../sandbox/sandbox.service';
 import { extractTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
@@ -141,7 +141,16 @@ export function createExplainerNode(
       let rewritten: string | null = null;
       try {
         const messages = [
-          new SystemMessage(buildAnswerRewritePrompt(state.userQuestion, state.plan!, steps, resultCaveats)),
+          new SystemMessage(
+            buildAnswerRewritePrompt(
+              state.userQuestion,
+              state.plan!,
+              steps,
+              resultCaveats,
+              // NF.8: the rewrite writes its numbers as the first answer was told to
+              buildNumberFormatsSection(answeringSteps(state.stepResults ?? [])),
+            ),
+          ),
           new HumanMessage('Provide the answer.'),
         ];
         const { response, trace } = await tracer.trace<any>(

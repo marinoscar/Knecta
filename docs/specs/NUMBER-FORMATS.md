@@ -1,6 +1,6 @@
 # Number formats of result columns
 
-Status: the format is worked out and sent (NF.1, #1485), and the web result table and live preview draw it (NF.2, #1486; epic #1484). Charts and the answer text do not yet: see "Not built yet".
+Status: the format is worked out and sent (NF.1, #1485), the web result table and live preview draw it (NF.2, #1486), and the answer text and the Deep research report write numbers in it (NF.8, #1492; epic #1484). Charts do not yet: see "Not built yet".
 
 An answer once showed the year 2023 as `2,023`. A number alone does not say what it is, so the API decides, for every numeric column of a result, what the number means. The web and later consumers only draw it.
 
@@ -102,6 +102,14 @@ A `year` from the SQL is refused when a value is not a whole number from 0 to 99
 
 Types and formats are worked out over all returned rows, not only the 100 stored. If working them out fails, the step goes on without a format.
 
+## In the text the API and the model write
+
+**Answer text.** The model that writes a data answer sees raw rows. When a column has a format whose `source` is not `default`, its prompt has the block **How to write the numbers**: one line per column (at most 30), by name, with a fixed description of the format and, for a percent, whether the values are fractions or already percents. An amount without a currency says not to add one. The block holds no value of the result, and without a line the prompt is unchanged. The rewrite after a failed answer numbers check gets the same block (`DATA_AGENT.md`, "The Explainer").
+
+**Deep research report.** Code writes every figure of the report: each value slot is formatted with `formatNumberValue` in `en-US`. A `year` or `code` column is a label: it is never summed, averaged or compared (`DATA_AGENT_RESEARCH.md`, "Report as built").
+
+The rows fallback of both (`column = value` lines) shows the raw values.
+
 ## Rules that must hold
 
 - A format is for display only. Stored rows, SQL, results, Copy and Download CSV keep the raw value; sorting uses the raw value.
@@ -121,4 +129,3 @@ Types and formats are worked out over all returned rows, not only the 100 stored
 - NF.5 (#1489): editors.
 - NF.6 (#1490): proposed at generation.
 - NF.7 (#1491): Excel.
-- NF.8 (#1492): the answer text and the research report.
