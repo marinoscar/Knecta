@@ -2,6 +2,7 @@ import { Controller, Headers, HttpCode, HttpStatus, Param, Post } from '@nestjs/
 import { ApiHeader, ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
 import { parseModelVersion } from './semantic-model-elements.service';
@@ -24,7 +25,7 @@ export class RelationshipRecheckController {
   @Post(':elementId/recheck')
   @RequestBudget()
   @HttpCode(HttpStatus.OK)
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Check one relationship or metric again',
     description:
@@ -41,6 +42,7 @@ export class RelationshipRecheckController {
   })
   @ApiData(RecheckResultSchema, { description: 'The element with its new evidence, and the new model version' })
   @ApiResponse({ status: 400, description: 'NOT_A_RELATIONSHIP: the element is a dataset or a field' })
+  @ApiResponse({ status: 403, description: 'CONNECTION_ACCESS_REQUIRED (details.sourceKeys): you may not use a connection it needs' })
   @ApiResponse({ status: 404, description: 'Model or element not found' })
   @ApiResponse({ status: 409, description: 'Stale model version, or the element is not in the document' })
   @ApiResponse({ status: 428, description: 'If-Match missing' })
@@ -49,10 +51,10 @@ export class RelationshipRecheckController {
     @Param('id', ParseUUIDPipe) id: string,
     @Param('elementId', ParseUUIDPipe) elementId: string,
     @Headers('if-match') ifMatch: string | undefined,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
     const version = parseModelVersion(ifMatch);
-    if (await this.metrics.isMetric(id, elementId)) return this.metrics.recheck(id, elementId, version, userId);
-    return this.service.recheck(id, elementId, version, userId);
+    if (await this.metrics.isMetric(id, elementId)) return this.metrics.recheck(id, elementId, version, user);
+    return this.service.recheck(id, elementId, version, user);
   }
 }

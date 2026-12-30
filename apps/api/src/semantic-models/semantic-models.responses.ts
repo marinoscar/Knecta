@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ItemAccessSchema } from '../access/access.responses';
+import { ItemAccessSchema, SemanticModelAccessSchema } from '../access/access.responses';
 import { PROVENANCE_KINDS } from './elements/provenance';
 import { REVIEW_RANKS, REVIEW_REASONS } from './elements/review-score';
 import { OutOfDateOntologySchema } from '../change-history/history.responses';
@@ -183,7 +183,7 @@ export const RunSourceSchema = component(
   'RunSource',
   z.object({
     key: z.string().nullable().describe("The key of the source of the run's model that reads this; null while the run has no model, or when the model has no such source (yet). Two databases read through a source that covers its whole connection share its key."),
-    connectionName: z.string().nullable().describe('Null, like `dbType`, when the connection no longer exists.'),
+    connectionName: z.string().nullable().describe('Null, like `dbType`, when the connection no longer exists, or when the model of the run does not have it and you may not use it.'),
     dbType: z.string().nullable(),
     connectionId: z.string(),
     databaseName: z.string().nullable().describe("Null: whatever database the dataset's source names."),
@@ -389,6 +389,7 @@ export const SemanticModelUpdatedSchema = component(
         'Ontologies on the model whose graph was not built from the document as it is now stored, by name: they need a rebuild. An ontology without a recorded hash is not listed. ' +
           'Only when the request had a model; empty when there are none. Also absent when the list could not be read: the model is saved all the same.',
       ),
+    ontologiesOutOfDateHidden: z.number().optional().describe('How many more there are that you have no access to. Present with `ontologiesOutOfDate`.'),
   }),
 );
 
@@ -428,7 +429,7 @@ export const SemanticModelDetailSchema = component(
       failedTables: z.array(FailedTableSchema),
       id: z.string(),
     }).nullable(),
-    access: ItemAccessSchema,
+    access: SemanticModelAccessSchema,
     failedTables: z.array(OutstandingFailedTableSchema),
     id: z.string(),
     name: z.string(),
@@ -459,6 +460,8 @@ export const SemanticModelDetailSchema = component(
   }),
 );
 
+/** The answer of a deletion that starts or goes on. */
+export const SemanticModelDeletingSchema = component('SemanticModelDeleting', SemanticModelDetailSchema.extend({ access: ItemAccessSchema }));
 const ProvenanceSchema = jsonColumn(
   z
     .array(
@@ -1038,7 +1041,7 @@ export const SourceCheckSchema = component(
       dataset: z.string(),
       source: z.string(),
       pointer: z.string(),
-      reason: z.enum(['limit', 'unparsed_source', 'source_unknown', 'listing_failed', 'query_not_read']),
+      reason: z.enum(['limit', 'unparsed_source', 'source_unknown', 'listing_failed', 'query_not_read', 'connection_access_required']),
       sourceKind: z.literal('query').optional(),
     })),
     reason: z.enum(['no_datasets', 'discovery_unavailable']).optional(),

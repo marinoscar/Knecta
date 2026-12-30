@@ -156,9 +156,8 @@ export class AccessService {
 
   private async addAccess<T extends { id: string }>(actor: AccessActor, type: AccessItemType, items: readonly T[]): Promise<(T & { access: ItemAccess })[]> {
     const access = await this.describe(actor, type, items.map((item) => item.id));
-    // Until ACC.4 to ACC.7 (#1378-#1381) put the check on the routes, an item can be
-    // shown to a person without access: it has no `access` then. Afterwards that is
-    // only an item deleted, or taken from the person, during the request.
+    // Every route has checked the level. Without `access`: an item deleted, or taken from
+    // the person, since then, as at the end of a short deletion that answers with its item
     return items.map((item) => {
       const own = access.get(item.id);
       return (own ? { ...item, access: own } : { ...item }) as T & { access: ItemAccess };

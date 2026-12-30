@@ -22,7 +22,7 @@ export interface SourceCheck {
     dataset: string;
     source: string;
     pointer: string;
-    reason: 'unparsed_source' | 'source_unknown' | 'listing_failed' | 'limit' | 'query_not_read';
+    reason: 'unparsed_source' | 'source_unknown' | 'listing_failed' | 'limit' | 'query_not_read' | 'connection_access_required';
     sourceKind?: 'query';
   }[];
   reason?: 'discovery_unavailable' | 'no_datasets';

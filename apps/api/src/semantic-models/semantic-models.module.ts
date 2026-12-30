@@ -57,6 +57,7 @@ import { EvidenceController } from './evidence/evidence.controller';
 import { EvidenceStore } from './evidence/evidence-store';
 import { RunHistoryService } from './evidence/run-history.service';
 import { EvidenceSummaryService } from './evidence/evidence-summary.service';
+import { ModelConnections } from './access/model-connections';
 import { SchemaTablesService } from './context/schema-tables.service';
 import { CatalogCacheModule } from '../connections/catalog-cache/catalog-cache.module';
 import { ModelContextService } from './context/model-context.service';
@@ -152,6 +153,7 @@ import { SemanticModelExcelNewModelService } from './excel/semantic-model-excel-
     DatasetColumnsService,
     TimeFlagFixService,
     SemanticModelSourcesService,
+    ModelConnections,
     EvidenceStore,
     RunHistoryService,
     EvidenceSummaryService,

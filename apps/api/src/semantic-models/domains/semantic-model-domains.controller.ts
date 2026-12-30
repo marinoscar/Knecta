@@ -4,6 +4,7 @@ import { TOKEN_BUDGET_429 } from '../../ai-usage/token-budget.exception';
 import { validate } from 'nestjs-zod';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
 import { PutDomainsDto, SuggestDomainsDto, suggestDomainsSchema } from '../dto/domains.dto';
@@ -24,7 +25,7 @@ export class SemanticModelDomainsController {
   constructor(private readonly service: SemanticModelDomainsService) {}
 
   @Get()
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: { type: 'semantic_model', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Get the business domains and the domain of each dataset',
     description:
@@ -41,7 +42,7 @@ export class SemanticModelDomainsController {
 
   @Put()
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Replace the business domains and dataset assignments',
     description:
@@ -68,15 +69,15 @@ export class SemanticModelDomainsController {
     @Param('id', ParseUUIDPipe) id: string,
     @Body() body: PutDomainsDto,
     @Headers('if-match') ifMatch: string | undefined,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.service.replace(id, body as any, parseModelVersion(ifMatch), userId);
+    return this.service.replace(id, body as any, parseModelVersion(ifMatch), user);
   }
 
   @Post('suggest')
   @RequestBudget()
   @HttpCode(HttpStatus.OK)
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Suggest business domains without saving them',
     description:
@@ -96,12 +97,12 @@ export class SemanticModelDomainsController {
   @ApiResponse({ status: 400, description: 'Invalid request body' })
   async suggest(
     @Param('id', ParseUUIDPipe) id: string,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
     // The body is optional (no body uses the default provider), so it is parsed here
     @Body() body?: unknown,
   ) {
     const input = validate(body ?? {}, suggestDomainsSchema);
-    await this.service.checkSuggestRateLimit(userId);
-    return this.service.suggest(id, input, userId);
+    await this.service.checkSuggestRateLimit(user.id);
+    return this.service.suggest(id, input, user);
   }
 }

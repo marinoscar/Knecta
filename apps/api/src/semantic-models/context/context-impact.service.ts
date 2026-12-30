@@ -1,8 +1,10 @@
 import { HttpException, HttpStatus, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import type { PersonActor } from '../../access/access-actor';
 import { requestBudgetSignal } from '../../common/request-budget';
 import { pacer, runYielding } from '../../common/utils/yield-to-event-loop';
 import { RateLimiter } from '../../oauth/rate-limiter';
 import { PrismaService } from '../../prisma/prisma.service';
+import { ModelConnections } from '../access/model-connections';
 import { SemanticModelSourcesService } from '../sources/semantic-model-sources.service';
 import type { ContextPartWrite } from './context-parts';
 import { differingSections, partChanges, TouchableModel, type ComparedPart, type ContextChangeKind, type Touched } from './context-impact';
@@ -39,17 +41,21 @@ export interface ContextImpact extends Touched {
 export class ContextImpactService {
   readonly limiter = new RateLimiter('semantic-model.context-impact', CONTEXT_IMPACT_RATE_LIMIT, RATE_WINDOW_MS);
   private readonly sources: SemanticModelSourcesService;
+  private readonly connections: ModelConnections;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly context: GenerationContextService,
     private readonly schemaTables: SchemaTablesService,
     @Optional() sources?: SemanticModelSourcesService,
+    @Optional() connections?: ModelConnections,
   ) {
+    this.connections = connections ?? new ModelConnections(prisma);
     this.sources = sources ?? new SemanticModelSourcesService(prisma);
   }
 
-  async impact(modelId: string, parts: ContextPartWrite[], userId: string): Promise<ContextImpact> {
+  async impact(modelId: string, parts: ContextPartWrite[], person: PersonActor): Promise<ContextImpact> {
+    const { id: userId } = person;
     await this.checkRateLimit(userId);
     const { current, next, unchanged } = await this.context.preview(modelId, parts, userId);
     const before = current.map((part): ComparedPart => ({ ...part, pageStarts: part.pageStarts as number[] | null }));
@@ -70,7 +76,7 @@ export class ContextImpactService {
     // As a run reads the sections: with the names of the tables beside those of the model
     let vocabulary = modelVocabulary(model.model, sources);
     if (differing.some((sections) => sections.some(({ kind }) => kind !== 'text'))) {
-      const { tables } = await this.schemaTables.othersThan(placesOf(vocabulary, sources), { waitMs: NAMES_WAIT_IN_REQUEST_MS, signal });
+      const { tables } = await this.schemaTables.othersThan(await this.connections.usable(person, placesOf(vocabulary, sources)), { waitMs: NAMES_WAIT_IN_REQUEST_MS, signal });
       vocabulary = [...vocabulary, ...tables];
     }
     const match = sectionMatcher(vocabulary);

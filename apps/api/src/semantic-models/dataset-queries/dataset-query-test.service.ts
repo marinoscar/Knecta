@@ -5,6 +5,7 @@ import {
   Injectable,
   Logger,
   UnprocessableEntityException,
+  Optional,
 } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import type { PersonActor } from '../../access/access-actor';
@@ -20,6 +21,7 @@ import { RateLimiter } from '../../oauth/rate-limiter';
 import { compileDenyPatterns } from '../../ontologies/value-index/deny-patterns';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
+import { ModelConnections } from '../access/model-connections';
 import type { DatasetQueryTestBody } from '../dto/dataset-query-test.dto';
 import { definitionOf } from '../elements/element-document';
 import {
@@ -159,13 +161,18 @@ export class DatasetQueryTestService {
   private readonly logger = new Logger(DatasetQueryTestService.name);
   readonly limiter = new RateLimiter('semantic-model.query-test', DATASET_QUERY_TEST_RATE_LIMIT, RATE_WINDOW_MS);
 
+  private readonly connections: ModelConnections;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly discovery: DiscoveryService,
     private readonly sources: SemanticModelSourcesService,
     private readonly systemSettingsService: SystemSettingsService,
     private readonly sourceChoice: SourceChoiceService,
-  ) {}
+    @Optional() connections?: ModelConnections,
+  ) {
+    this.connections = connections ?? new ModelConnections(prisma);
+  }
 
   /** Counts one test for the user; 429 `RATE_LIMITED` over 20 per minute. */
   async checkRateLimit(userId: string): Promise<void> {
@@ -219,7 +226,8 @@ export class DatasetQueryTestService {
   /**
    * #670: steps 1 to 3 of the test for the check of a query dataset: the
    * rules, the tables, and the columns by a zero-row run. No row is read and
-   * nothing is audited here: the caller audits what it does. The same refusals
+   * nothing is audited here: the caller audits what it does, and has checked
+   * that the person may use the connections. The same refusals
    * as the test (403 `QUERY_DATASETS_DISABLED`, 422 `QUERY_TOO_LONG` and the
    * source codes).
    */
@@ -305,6 +313,8 @@ export class DatasetQueryTestService {
     // A chosen source is the only one the query reads: it is never combined with others
     const cross = chosen ? null : this.sourcesOfCrossQuery(sources, body.sourceKeys);
     const source = chosen ? chosen.source : cross ? cross[0] : this.sourceOf(sources, body.sourceKeys);
+    // Without a person it is code that checks a dataset, and has asked already
+    if (person) await this.connections.assertMayRead(person, cross ?? [source]);
     for (const s of cross ?? [source]) {
       if (!s.dbType || !supportsDiscovery(s.dbType) || (cross && !datasetQueryDialect(s.dbType))) throw sourceNotDiscoverable(s.connectionId, 'no_discovery');
     }
