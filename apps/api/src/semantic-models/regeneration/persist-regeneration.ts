@@ -187,7 +187,7 @@ export function createRegenerationPersistNode(prisma: PrismaService, onMerged?: 
 
     for (let attempt = 1; ; attempt++) {
       try {
-        const out = await prisma.$transaction(async (tx) => withModelHistory(tx, modelId, { action: 'regenerated', actorUserId: state.userId || null, runId }, async () => {
+        const out = await prisma.$transaction(async (tx) => withModelHistory(tx, modelId, { action: 'regenerated', actorUserId: state.userId || null, runId, regenerationScope: ctx.scope }, async () => {
           const model = await tx.semanticModel.findUnique({ where: { id: modelId }, select: { model: true, modelVersion: true } });
           if (!model || !model.model) throw new MergeInvalidError(['The semantic model no longer exists or has no document']);
           const rows = await tx.semanticModelElement.findMany({

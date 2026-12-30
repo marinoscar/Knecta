@@ -29,6 +29,7 @@ const SCOPE_WORDS: Record<RegenerationReport['scope'], string> = {
   datasets: 'Regenerated datasets',
   failed_tables: 'Retried failed tables',
   new_tables: 'Added new tables',
+  context_change: 'Updated what the changed context affects',
 };
 
 /** `field:orders.status` → `orders.status (field)`. */
@@ -39,7 +40,7 @@ export function elementIdWords(id: string): string {
 }
 
 export function RegenerationSummary({ report }: { report: RegenerationReport }) {
-  const scopeList = report.scope === 'datasets' ? report.datasets : report.tables;
+  const scopeList = report.scope === 'datasets' || report.scope === 'context_change' ? report.datasets : report.tables;
   const attention = MERGE_OUTCOMES.filter((o) => o.attention && (report.merge[o.count] ?? 0) > 0);
   return (
     <Paper variant="outlined" component="section" aria-labelledby="regeneration-summary-title" sx={{ p: { xs: 2, sm: 2.5 }, display: 'flex', flexDirection: 'column', gap: 1.5 }}>

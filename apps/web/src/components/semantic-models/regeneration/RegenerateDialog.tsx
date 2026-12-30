@@ -43,9 +43,12 @@ import { ContextButton } from '../context/ContextButton';
 import { GenerationContextDialog } from '../context/GenerationContextDialog';
 import { useModelContextInfo } from '../context/modelContextInfo';
 
+/** Scopes a person confirms here; an update after a context change is chosen where the context is saved. */
+type ConfirmedScope = Exclude<RegenerationScope, 'context_change'>;
+
 /** What a caller asks to regenerate; the dialog adds instructions and metrics. */
 export interface RegenerationTarget {
-  scope: RegenerationScope;
+  scope: ConfirmedScope;
   datasets?: string[];
   tables?: TableRequest[];
 }
@@ -81,7 +84,7 @@ export function regenerationTitle(target: RegenerationTarget, sources?: readonly
   return t.length === 1 ? `Add ${requestLabel(t[0], sources)}` : `Add ${t.length} new tables`;
 }
 
-const CONFIRM_LABEL: Record<RegenerationScope, string> = {
+const CONFIRM_LABEL: Record<ConfirmedScope, string> = {
   datasets: 'Regenerate',
   failed_tables: 'Retry',
   new_tables: 'Add tables',

@@ -25,7 +25,7 @@ export interface RunPhaseReport {
 }
 
 /** What a regeneration run covers (SMQ.16). */
-export type RegenerationScope = 'datasets' | 'failed_tables' | 'new_tables';
+export type RegenerationScope = 'datasets' | 'failed_tables' | 'new_tables' | 'context_change';
 
 /** `report.regeneration` of a regeneration run (SMQ.16): scope, merge counts and element ids per outcome. */
 export interface RegenerationReport {

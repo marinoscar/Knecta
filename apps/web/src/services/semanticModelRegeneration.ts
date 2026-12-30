@@ -15,14 +15,14 @@ import { api, ApiError } from './api';
 import { catalogFailureMessage } from './catalogFailure';
 import type { SemanticModelRun, TableRequest } from '../types';
 import type { RegenerationReport, RegenerationScope, SemanticModelRunReport } from './semanticModelRuns';
-import type { ModelElement } from './semanticModelElements';
+import { listElements, type ElementKind, type ElementQuery, type ModelElement } from './semanticModelElements';
 import { contextSizeMessage } from './semanticModelSuggestions';
 
 export type { RegenerationScope } from './semanticModelRuns';
 
 export interface RegenerationRequest {
   scope: RegenerationScope;
-  /** Dataset names of the model (scope `datasets`). */
+  /** Dataset names of the model (scopes `datasets` and `context_change`). */
   datasets?: string[];
   /** Scope `new_tables`, optional for `failed_tables`. A model with several sources names the source of each. */
   tables?: TableRequest[];
@@ -148,6 +148,46 @@ export interface ProposalResult {
 
 export function resolveProposal(modelId: string, elementId: string, action: ProposalAction, modelVersion: number): Promise<ProposalResult> {
   return api.post<ProposalResult>(`/semantic-models/${modelId}/elements/${elementId}/proposal`, { action }, { headers: { 'If-Match': `"${modelVersion}"` } });
+}
+
+/** Elements asked for one by one; above it their list is read. */
+const FEW = 3;
+
+/**
+ * Which of the elements a run gave a new version (`report.regeneration.items.proposals`)
+ * still wait for a decision, in the order of the report. Fields are read by
+ * dataset, the others by kind, and no page after the last one that is needed.
+ */
+export async function getWaitingProposals(modelId: string, { items, datasets }: Pick<RegenerationReport, 'items' | 'datasets'>): Promise<ModelElement[]> {
+  const ids = (items.proposals ?? []).filter((id) => !id.startsWith('+'));
+  const wanted = new Set(ids);
+  const groups = new Map<string, { query: ElementQuery; keys: string[] }>();
+  for (const id of ids) {
+    const at = id.indexOf(':');
+    const [kind, key] = [id.slice(0, at) as ElementKind, id.slice(at + 1)];
+    const dataset = kind === 'field' ? datasets.find((d) => key.startsWith(`${d}.`)) : undefined;
+    const name = `${kind}:${dataset ?? ''}`;
+    const group = groups.get(name) ?? { query: { kind, dataset }, keys: [] };
+    group.keys.push(key);
+    groups.set(name, group);
+  }
+  const found = new Map<string, ModelElement>();
+  const read = async (query: ElementQuery) => {
+    const page = await listElements(modelId, { ...query, pageSize: 100 });
+    for (const el of page.items) if (wanted.has(`${el.kind}:${el.key}`)) found.set(`${el.kind}:${el.key}`, el);
+    return page.totalPages;
+  };
+  await Promise.all(
+    [...groups.values()].map(async ({ query, keys }) => {
+      if (keys.length <= FEW) {
+        for (const q of keys) await read({ ...query, q });
+        return;
+      }
+      const missing = () => keys.some((key) => !found.has(`${query.kind}:${key}`));
+      for (let page = 1, pages = 1; page <= pages && missing(); page += 1) pages = await read({ ...query, page });
+    }),
+  );
+  return ids.flatMap((id) => found.get(id) ?? []).filter((el) => el.regeneratedProposal);
 }
 
 // ---------------------------------------------------------------- run report

@@ -210,11 +210,12 @@ export async function compareVersions(
   db: HistoryReadDb,
   subject: HistorySubject,
   { from, to, ...query }: Page & { from: number; to: number },
-): Promise<ElementsPage & Pick<ChangeSummary, 'counts'>> {
+): Promise<ElementsPage & Pick<ChangeSummary, 'counts' | 'contextChange'>> {
   // One after the other: each state can be large
   const before = await loadState(db, subject, from);
   const { items, summary } = diffStates(before, from === to ? before : await loadState(db, subject, to));
-  return { ...pageOfItems(items, query), counts: summary.counts };
+  const { counts, contextChange } = summary;
+  return { ...pageOfItems(items, query), counts, ...(contextChange ? { contextChange } : {}) };
 }
 
 // ---------------------------------------------------------------- one element
