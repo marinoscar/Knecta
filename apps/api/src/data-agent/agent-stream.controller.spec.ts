@@ -244,15 +244,15 @@ describe('AgentStreamController', () => {
           : jest.fn().mockRejectedValue(new (require('@nestjs/common').NotFoundException)()),
         auditAnswerNow: jest.fn().mockResolvedValue(undefined),
       };
-      const agentService = { researchRuns: { answerNow: jest.fn().mockReturnValue(outcome) } };
-      const controller = new AgentStreamController(dataAgentService as any, agentService as any, {} as any, {} as any);
-      return { controller, dataAgentService, agentService };
+      const liveAnswers = { requestAnswerNow: jest.fn().mockResolvedValue(outcome) };
+      const controller = new AgentStreamController(dataAgentService as any, {} as any, {} as any, liveAnswers as any);
+      return { controller, dataAgentService, liveAnswers };
     }
 
     it('answers 202 stopping for a running research run and audits ids only', async () => {
-      const { controller, dataAgentService, agentService } = setup('stopping');
+      const { controller, dataAgentService, liveAnswers } = setup('stopping');
       await expect(controller.answerNow(chatId, messageId, 'user-1')).resolves.toEqual({ messageId, status: 'stopping' });
-      expect(agentService.researchRuns.answerNow).toHaveBeenCalledWith(messageId, chatId, 'user-1');
+      expect(liveAnswers.requestAnswerNow).toHaveBeenCalledWith(messageId, chatId);
       expect(dataAgentService.auditAnswerNow).toHaveBeenCalledWith('user-1', chatId, messageId, 'stopping');
     });
 
@@ -262,17 +262,18 @@ describe('AgentStreamController', () => {
     });
 
     it('answers 409 RESEARCH_NOT_RUNNING for a standard or finished message', async () => {
-      const { controller } = setup('not_running');
+      const { controller, dataAgentService } = setup('not_running');
       await expect(controller.answerNow(chatId, messageId, 'user-1')).rejects.toMatchObject({
         status: 409,
         response: { code: 'RESEARCH_NOT_RUNNING' },
       });
+      expect(dataAgentService.auditAnswerNow).toHaveBeenCalledWith('user-1', chatId, messageId, 'not_running');
     });
 
     it('answers 404 for a chat the user does not own', async () => {
-      const { controller, agentService } = setup('stopping', false);
+      const { controller, liveAnswers } = setup('stopping', false);
       await expect(controller.answerNow(chatId, messageId, 'user-1')).rejects.toMatchObject({ status: 404 });
-      expect(agentService.researchRuns.answerNow).not.toHaveBeenCalled();
+      expect(liveAnswers.requestAnswerNow).not.toHaveBeenCalled();
     });
   });
 

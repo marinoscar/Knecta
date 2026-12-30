@@ -18,7 +18,18 @@ import { AnswerUsageRecorder } from './usage/answer-usage.recorder';
 
 type Where = Prisma.DataChatMessageWhereInput;
 
-/** How often the process that writes an answer looks whether its owner asked, at another API process, to stop it (#817). */
+/** What "Answer now" did (#1422). */
+export type AnswerNowOutcome = 'stopping' | 'already_stopping' | 'not_running';
+
+/** What the owner can ask of an answer this process writes. */
+interface AnswerControls {
+  /** Ends the answer (#817). */
+  stop: AbortController;
+  /** Ends the investigation of a Deep research answer: its report is written from what it found (#1422). */
+  answerNow: AbortController;
+}
+
+/** How often the process that writes an answer looks whether its owner asked, at another API process, to stop it (#817) or for its report now (#1422). */
 export const STOP_CHECK_INTERVAL_MS = 2_000;
 /** How long the difference between this process's clock and the database's is kept. */
 const CLOCK_KEPT_MS = 30_000;
@@ -37,8 +48,8 @@ const UNCLAIMED: Where[] = [{ metadata: { equals: {} } }, { metadata: { equals: 
 @Injectable()
 export class LiveAnswersService extends LiveRows<Where> {
   protected readonly noun = 'Data Agent answers';
-  /** Stops the answers this process writes, by message id. */
-  private readonly stops = new Map<string, AbortController>();
+  /** The answers this process writes, by message id. */
+  private readonly controls = new Map<string, AnswerControls>();
   private clock = { offsetMs: 0, readAt: -Infinity };
 
   constructor(
@@ -50,22 +61,25 @@ export class LiveAnswersService extends LiveRows<Where> {
     super(prisma, host, jobs);
   }
 
-  /** Runs the work on an answer with signs of life. `signal` aborts when its owner stops it. */
-  async whileAnswering<T>(messageId: string, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  /**
+   * Runs the work on an answer with signs of life. `signal` aborts when its
+   * owner stops it, `answerNow` when the owner asks for the report now.
+   */
+  async whileAnswering<T>(messageId: string, work: (signal: AbortSignal, answerNow: AbortSignal) => Promise<T>): Promise<T> {
     this.hold(messageId);
-    const stop = new AbortController();
-    this.stops.set(messageId, stop);
-    const stopCheck = setInterval(() => void this.checkStop(messageId, stop), STOP_CHECK_INTERVAL_MS);
-    stopCheck.unref();
+    const controls: AnswerControls = { stop: new AbortController(), answerNow: new AbortController() };
+    this.controls.set(messageId, controls);
+    const requestCheck = setInterval(() => void this.checkRequests(messageId, controls), STOP_CHECK_INTERVAL_MS);
+    requestCheck.unref();
     try {
       // MCP and the web claimed it a moment ago; a benchmark trial claims nothing, so this is its first one
       const heartbeat = this.renew(messageId).catch(() => undefined);
-      // A stop stored between the claim and here: the work then begins with an aborted signal
-      await Promise.all([heartbeat, this.checkStop(messageId, stop)]);
-      return await work(stop.signal);
+      // A request stored between the claim and here: the work then begins with an aborted signal
+      await Promise.all([heartbeat, this.checkRequests(messageId, controls)]);
+      return await work(controls.stop.signal, controls.answerNow.signal);
     } finally {
-      clearInterval(stopCheck);
-      this.stops.delete(messageId);
+      clearInterval(requestCheck);
+      this.controls.delete(messageId);
       this.release(messageId);
     }
   }
@@ -87,8 +101,37 @@ export class LiveAnswersService extends LiveRows<Where> {
       data: { status: 'cancelled' },
     });
     if (notStarted.count > 0) await this.notStarted(messageId);
-    this.stops.get(messageId)?.abort();
+    this.controls.get(messageId)?.stop.abort();
     return true;
+  }
+
+  /**
+   * "Answer now" (#1422): asks a running Deep research answer to stop
+   * investigating and write its report. Stored like a stop, because another API
+   * process may write the answer. `not_running` for anything else: a Standard
+   * answer, one that no process started on or that has ended, a benchmark
+   * trial, or an ontology without a semantic model, which runs no research.
+   */
+  async requestAnswerNow(messageId: string, chatId: string): Promise<AnswerNowOutcome> {
+    const running: Where = {
+      ...liveAnswer(messageId),
+      chatId,
+      role: 'assistant',
+      // Both keys stay while it runs (`claimMessage`, `storeActivity`)
+      AND: [{ metadata: { path: ['claimed'], equals: true } }, { metadata: { path: ['mode'], equals: 'deep_research' } }],
+      chat: { benchmarkId: null, ontology: { semanticModelId: { not: null } } },
+    };
+    const { count } = await this.prisma.dataChatMessage.updateMany({
+      where: { ...running, answerNowRequestedAt: null },
+      data: { answerNowRequestedAt: new Date() },
+    });
+    if (count > 0) {
+      this.controls.get(messageId)?.answerNow.abort();
+      this.logger.log(`answer_now messageId=${messageId} chatId=${chatId}`);
+      return 'stopping';
+    }
+    const asked = await this.prisma.dataChatMessage.findFirst({ where: running, select: { id: true } });
+    return asked ? 'already_stopping' : 'not_running';
   }
 
   /** The audit event and the usage record of an answer that was stopped before any process started on it. Never throws: the answer has ended. */
@@ -120,16 +163,18 @@ export class LiveAnswersService extends LiveRows<Where> {
     }
   }
 
-  private async checkStop(messageId: string, stop: AbortController): Promise<void> {
+  /** Reads what the owner asked for, at any API process. A stop wins, and can still come after "Answer now". */
+  private async checkRequests(messageId: string, { stop, answerNow }: AnswerControls): Promise<void> {
     if (stop.signal.aborted) return;
     try {
       const asked = await this.prisma.dataChatMessage.findFirst({
-        where: { ...liveAnswer(messageId), stopRequestedAt: { not: null } },
-        select: { id: true },
+        where: { ...liveAnswer(messageId), OR: [{ stopRequestedAt: { not: null } }, { answerNowRequestedAt: { not: null } }] },
+        select: { stopRequestedAt: true, answerNowRequestedAt: true },
       });
-      if (asked) stop.abort();
+      if (asked?.stopRequestedAt) stop.abort();
+      else if (asked?.answerNowRequestedAt && !answerNow.signal.aborted) answerNow.abort();
     } catch (error) {
-      this.logger.warn(`Could not look for a stop request of answer ${messageId} (${errorKind(error)})`);
+      this.logger.warn(`Could not look for a request to stop or finish answer ${messageId} (${errorKind(error)})`);
     }
   }
 

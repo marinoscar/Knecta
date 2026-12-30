@@ -7,7 +7,7 @@ import { JOB_COLUMNS, withoutJobColumns } from '../../src/common/jobs/job-column
  * one must be listed. That each service uses it is proven on real responses
  * (`test/openapi/openapi-real-responses.spec.ts`).
  */
-const LOOKS_LIKE_ONE = /^(claimToken|heartbeat|(cancel|stop)Request)/;
+const LOOKS_LIKE_ONE = /^(claimToken|heartbeat|(cancel|stop|answerNow)Request)/;
 
 describe('job columns', () => {
   it('lists every one of the schema', () => {
@@ -17,7 +17,7 @@ describe('job columns', () => {
   });
 
   it('takes them out and leaves the rest, and the row itself, as they were', () => {
-    const row = { id: '1', status: 'running', claimToken: 't', heartbeatAt: new Date(), stopRequestedAt: null, cancelRequestedAt: null };
+    const row = { id: '1', status: 'running', claimToken: 't', heartbeatAt: new Date(), stopRequestedAt: null, answerNowRequestedAt: null, cancelRequestedAt: null };
     expect(withoutJobColumns(row)).toEqual({ id: '1', status: 'running' });
     expect(row.claimToken).toBe('t');
   });
