@@ -858,6 +858,7 @@ function GraphPanelBody({
       onDownload={handleDownload}
       modelName={model.exists ? model.name : null}
       hasSemanticModel={!!semanticModelId}
+      semanticModelId={semanticModelId}
       businessOnly={businessOnly}
       onConceptSaved={handleConceptSaved}
       onDirtyChange={handleDirtyChange}

@@ -1458,6 +1458,26 @@ const smModel = (m) => (m.id === 'm-1'
   ? { ...m, model: SM_DOCUMENT, modelVersion: 7, specVersion: '0.1.1', specValid: true, specProblems: [], lastRun: { id: 'r-1', outcome: 'completed_with_warnings', failedTables: [{ table: 'ANALYTICS.SALES.RETURNS_ARCHIVE', reasonCode: 'timeout', message: 'Timed out' }, { table: 'SALES.INVENTORY_SNAPSHOTS', reasonCode: 'timeout', message: 'Timed out' }] }, failedTables: [{ table: 'ANALYTICS.SALES.RETURNS_ARCHIVE', reasonCode: 'timeout', message: 'Timed out', runId: 'r-1' }, { table: 'SALES.INVENTORY_SNAPSHOTS', reasonCode: 'timeout', message: 'Timed out', runId: 'r-1' }] }
   : m);
 
+// #1509: the path of the data of o-1 (model m-1, two connections) and the ontologies on that model.
+const FLOW_SOURCES = [
+  { key: 'shop', connectionId: 'c-1', connectionName: 'Production warehouse', dbType: 'snowflake', databaseName: 'ANALYTICS' },
+  { key: 'crm', connectionId: 'c-2', connectionName: 'Operations Postgres', dbType: 'postgresql', databaseName: 'operations' },
+];
+const DATA_LINK = {
+  semanticModel: { id: 'm-1', name: 'Sales and customers', version: 7, canEdit: true },
+  graph: 'current',
+  sources: FLOW_SOURCES.map(({ connectionId, ...source }) => source),
+  tables: ['customers', 'crm_accounts', 'orders', 'order_items', 'products', 'returns', 'territories', 'sales_reps'].map((name, i) => ({ name, kind: 'table', sourceKey: name === 'crm_accounts' ? 'crm' : 'shop', fieldCount: 14 - i, inGraph: true })),
+  notInGraph: 0,
+  truncated: false,
+};
+const onModel = (id, name, graph, withData) => ({ id, name, status: 'ready', graph, canEdit: true, dataAgentEnabled: true, concepts: { total: 9, withData } });
+const MODEL_ONTOLOGIES = {
+  items: [onModel('o-1', 'Sales knowledge graph', 'out_of_date', 8), onModel('o-2', 'Customer service', 'current', 5)],
+  hidden: 1,
+  tables: [['customers', 'Customer'], ['orders', 'Order'], ['products', 'Product'], ['returns', 'Return']].map(([dataset, name]) => ({ dataset, concepts: [{ ontologyId: 'o-1', name, displayName: name }] })),
+};
+
 // #1173: the change history of the model m-1
 const HISTORY = historyFixtures({ ago, me, model: () => smModel(models[0]) });
 const BUSINESS_HISTORY = businessHistoryFixtures({ ago, me });
@@ -3736,6 +3756,9 @@ function respond(method, path) {
     // The Data Agent welcome screen asks for ready ontologies only (status=ready).
     [/^\/ontologies$/, () => page(q.get('dataAgentEnabled') && q.get('status') ? ontologies.filter((o) => o.status === q.get('status')) : ontologies)],
     [/^\/ontologies\/([^/]+)\/graph$/, () => graph],
+    // #1509: how connection, semantic model, ontology and Data Agent fit together.
+    [/^\/ontologies\/([^/]+)\/data-link$/, () => DATA_LINK],
+    [/^\/semantic-models\/m-1\/ontologies$/, () => MODEL_ONTOLOGIES],
     [/^\/ontologies\/([^/]+)\/graph\/overview$/, (m) => ({ ontologyId: m[1], ...graphOverview(graph) })],
     [/^\/ontologies\/([^/]+)\/business$/, () => BUSINESS_MODEL],
     [/^\/ontologies\/([^/]+)\/business\/summary$/, () => BUSINESS_SUMMARY],
@@ -4890,6 +4913,13 @@ const SHOTS = [
   { name: 'ontology-business-only-concept', path: '/ontologies/o-supply?entry=explore&concept=Contract&tab=data', viewports: ['desktop', 'phone'], modes: ['dark'], respond: BUSINESS_FIRST.respond, settle: 2500 },
   { name: 'ontology-detail', phoneScroll: true, path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
   // #1508: the semantic model of an ontology is one the reader may not open.
+  // #1509: the panel "How it fits together" closed by the person, and with a model they may not open; the path of a concept; a semantic model with its ontologies.
+  { name: 'ontology-detail-flow-hidden', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, storage: { 'knecta.dataFlow.u-1': 'closed' } },
+  { name: 'ontology-detail-flow', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500, tall: true, storage: { 'knecta.dataFlow.u-1': 'open' },
+    // The example concept of the small ontology, with its own definition and table.
+    respond: (method, path) => (method === 'GET' && /\/business\/concepts\/Order$/.test(path.split('?')[0]) ? { ...CONCEPT_DETAILS.Customer, name: 'Order', displayName: 'Order', document: { ...CONCEPT_DETAILS.Customer.document, name: 'Order', description: 'A confirmed purchase of one or more products by a customer.' }, sources: [{ dataset: 'orders', via: ['object'], known: true }] } : undefined) },
+  { name: 'ontology-concept-data-path', path: '/ontologies/o-1?entry=explore&concept=Customer&tab=data', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
+  { name: 'semantic-model-flow', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, respond: (method, path) => (method === 'GET' && /\/semantic-models\/m-1$/.test(path.split('?')[0]) ? { ...smModel(models[0]), sources: FLOW_SOURCES } : undefined) },
   { name: 'ontology-model-hidden', path: '/ontologies/o-1', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 2500, respond: (method, path) => (method === 'GET' && /\/ontologies\/o-1$/.test(path.split('?')[0]) ? { ...ontologies[0], semanticModelId: undefined, semanticModel: { hidden: true } } : undefined) },
   { name: 'ontology-business', phoneScroll: true, path: '/ontologies/o-1?entry=explore', viewports: ['phone'], modes: ['light', 'dark'], settle: 2500 },
   { name: 'ontology-mapping', phoneScroll: true, path: '/ontologies/o-1?view=mapping', phonePath: '/ontologies/o-1?view=mapping&entry=explore', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 2500 },
@@ -5503,6 +5533,7 @@ try {
           localStorage.setItem('knecta.railCollapsed', 'false');
           if (chatListHidden) localStorage.setItem('knecta.dataAgent.chatListCollapsed', 'true');
         }, [mode, Boolean(shot.chatListHidden)]);
+        if (shot.storage) await context.addInitScript((entries) => Object.entries(entries).forEach(([key, value]) => localStorage.setItem(key, value)), shot.storage);
         await context.route('**/api/**', async (route) => {
           const req = route.request();
           const path = new URL(req.url()).pathname + new URL(req.url()).search;
