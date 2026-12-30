@@ -44,7 +44,7 @@ The LLM Providers feature replaces the env-var-only approach to LLM configuratio
 
 ### Current Limitations
 
-- Only Data Agent answers use the registered models. Semantic model generation, suggestions and benchmark arms use the provider's config and `agentConfigs`. Of a registered model they read only the [stated context window and prices](#stated-context-window-and-prices).
+- Only Data Agent answers and benchmark arms that name one use the registered models. Semantic model generation, suggestions and benchmark arms that name a provider use the provider's config and `agentConfigs`. Of a registered model they read only the [stated context window and prices](#stated-context-window-and-prices).
 - The default model and its provider cannot be switched off or deleted, so the last one stays until another model takes the default.
 - A provider that is on can have no model that is on: one added while there is a default, or one whose last model was switched off or deleted. No Data Agent question runs on it; everything else that names it still uses its own config.
 - A request that names a type reaches one provider of it: the default one, else the oldest enabled one. A benchmark arm that gives a `providerId` is run by the provider's type, so it reaches that same one.
@@ -740,7 +740,7 @@ interface LlmModelConfig {
 
 An answer runs on one `AnswerModel` (`apps/api/src/llm/llm.service.ts`): the question's route makes it, and Standard, Deep research, an ontology without a semantic model and the benchmark's control arm pass it on as one value. `apps/api/src/data-agent/agent/answer-model.ts` is the only place that makes one.
 
-| Field | Registered model | Environment provider, or a benchmark arm |
+| Field | Registered model | Environment provider, or a benchmark arm that names a provider |
 |---|---|---|
 | `id` | the id in `llm_models` | null |
 | `name` | the model's display name | the model name |
@@ -771,7 +771,7 @@ In 2 to 4 a model the person can no longer use (off, deleted, or no longer share
 - **Twice.** It is decided when the question is stored, and the stored model is checked again when its answer starts. Nothing in the stream request names a model. One lost in between is replaced by the person's default, else the platform's, with the same notice; the question was accepted, so it is not refused then.
 - **Order of the checks of a question:** the chat (404), access to its ontology (403 `ONTOLOGY_ACCESS_REMOVED`), its switch (409 `ONTOLOGY_NOT_AVAILABLE`), the model (403 `MODEL_NOT_AVAILABLE`). The daily token cap (429) comes when the answer starts. MCP checks the ontology, the model and the cap before it creates the chat. So nobody learns about a model through an ontology that is closed to them, and a wrong model does not count as use.
 - **Several servers.** Who may use what is read from the database each time (`ModelAccessService`), so a change made on another server counts at once. Settings of the model (its steps, its key) are up to 60 seconds old ([caching](#caching)).
-- **Benchmarks** name the model of an arm; nothing here is asked for them.
+- **Benchmarks** name the model of an arm; nothing here is asked for them, and an arm can name a model that is off.
 
 **Where it is stored.** `data_chats.llm_model_id` with `last_model_name`, and `user_settings.default_model_id` with `default_model_name`. The keys are set null when the model is deleted; the names stay, for the notice. `data_chat_messages.model_choice` holds the decision for one answer. It is a column of its own because claiming, stopping and ending a pending answer compare its whole `metadata`, also in the version before. No response holds these columns: a chat has `model` and `modelNotice`, an answer `metadata.answerModel` and `metadata.modelNotice`.
 
@@ -784,7 +784,9 @@ In 2 to 4 a model the person can no longer use (off, deleted, or no longer share
 | is on without a model, and waits for the upgrade, or no model at all is the default | the provider itself, as before |
 | is off, or was deleted | lost; for a type, the environment while no model at all is the default |
 
-For a lost provider `from` is the model name the chat's last answer recorded, else the provider's name, else "The earlier model". The next question of a chat stores its model on it, so the provider is not read again. A `defaultProvider` still in the settings is newer than the model beside it, because choosing a model removes it. Requests that send `llmProvider` for a chat or `defaultProvider` are accepted for one release, and the value is ignored.
+For a lost provider `from` is the model name the chat's last answer recorded, else the provider's name, else "The earlier model". The next question of a chat stores its model on it, so the provider is not read again. A chat that names neither a model nor a provider follows the person's default, then the platform's; before models could be chosen it always ran on the platform's. A `defaultProvider` still in the settings is newer than the model beside it, because choosing a model removes it. Requests that send `llmProvider` for a chat or `defaultProvider` are accepted for one release, and the value is ignored.
+
+**Proof of the upgrade.** `apps/api/test/llm-models-upgrade-requests.pg.integration.spec.ts` (#1395) fills a database of the version before the epic, upgrades it, and compares every request with a table of what that version sent: address, model, and parameters.
 
 **Name, effort and temperature of a step of a registered model.**
 
@@ -795,7 +797,10 @@ For a lost provider `from` is the model name the chat's last answer recorded, el
 
 **Azure OpenAI.** The name of a registered model is a deployment, and one provider can have several. The address changes only by that deployment (`deployment`, for the whole answer or for one step), in every client: chat, structured, streaming, Responses and tool calling. A plain `model` never changes the address; it names a model to look up. A deployment is looked up by its `lookupModel`, else by the `model` of the provider when it is the provider's own deployment, else by its own name.
 
-**Benchmark arms** name a provider and a model and never read a registered model, so its settings per step do not reach a trial. Only the price can come from one of the same provider and name ([Stated context window and prices](#stated-context-window-and-prices)).
+**Benchmark arms** come in two forms ([`BENCHMARKS.md`](BENCHMARKS.md#arms-on-a-registered-model-1395)):
+
+- An arm with a `modelId` runs on that registered model as it was when the benchmark started: `LlmService.readModelToPin` reads it once, the benchmark keeps it in its settings snapshot, and `pinnedAnswerModel` makes the `AnswerModel` of each trial from that copy (`apps/api/src/llm/pinned-model.ts`). Only the provider's credentials are read when a trial runs.
+- An arm that names a provider and a model never reads a registered model, so its settings per step do not reach a trial. Only the price can come from one of the same provider and name ([Stated context window and prices](#stated-context-window-and-prices)).
 
 Traces, usage rows and `modelsByPhase` hold the provider's type and the model name, not the display names.
 
@@ -1008,7 +1013,7 @@ Models the table does not list (for example `gpt-5`, `gpt-5-mini`, `o3`, or Clau
 - **Provider**: the trace's provider type, lower-cased; the legacy `azure` alias resolves to `azure_openai`.
 - **Model pattern**: case-insensitive on the trimmed model name. A pattern without `*` matches that name exactly; `*` matches any run of characters. When several patterns match, an exact pattern wins over a wildcard, and among wildcards the one with the most literal characters wins. `gpt-5.4` therefore never prices `gpt-5.4-nano`.
 - **Effective date**: among the entries of the winning pattern, the latest `effectiveDate` on or before the call's start time applies. An entry without a date applies to any time and gives way to a dated entry once that one takes effect. Built-in entries have no `effectiveDate` because the price pages do not say when each price started.
-- **Unknown**: no matching entry means `known: false` and `usd: 0`.
+- **Unknown**: no matching entry means `known: false` and `usd: 0` from the functions below. What is stored or shown goes through `usdOrUnknown`: null when no call had a price, never 0; a lower bound when only some had one.
 
 ### Functions
 
@@ -1053,7 +1058,9 @@ An administrator can state `contextWindow` and `prices` on a registered model (`
 | `prices` | Benchmarks: estimate, trials, generated semantics; and the two above for an answer that names no registered model | `benchmarks.prices`, stated, built-in table |
 
 - `LlmService.modelFacts(provider)` reads the models of the one provider a run uses, once per run and not cached. Diagnostics use the provider of the model that answered (`modelFactsOfAnswer`), once per download; a deleted model states nothing.
-- A benchmark keeps the stated prices of its arms' providers at its start (`settings_snapshot.benchmarks.modelPrices`, absent without any).
+- A benchmark keeps the stated prices of its arms' providers at its start (`settings_snapshot.benchmarks.modelPrices`, absent without any). An arm on a registered model keeps those of its own provider with the model, so one name can have one price on each of two providers.
+- In benchmarks `benchmarks.prices` comes first because an administrator writes it for benchmarks; in the other uses the price stated on the model is the closer one. A stated price of 0 is a known price.
+- The price of a model a step names is the one stated on the registered model of that name, not that of the model the step belongs to. Without one its calls have no price.
 - An Azure OpenAI deployment goes by the name of its calls (`model` of the config, or `lookupModel` of a step). When two deployments share a name and differ in a value, that value is not used.
 
 ---
@@ -1328,6 +1335,8 @@ Cache invalidation is synchronous and in-process. In a multi-instance deployment
 | `apps/api/src/llm/provider-secrets.ts` | Masking, and the stored secrets behind a masked or left-out one |
 | `apps/api/src/llm/own-server/` | OpenAI-compatible server: address check, requests, client, errors, config |
 | `apps/api/src/llm/registered-model-facts.ts` | Stated context window and prices of a model |
+| `apps/api/src/llm/pinned-model.ts` | A registered model as it was at one moment, for a benchmark |
+| `apps/api/src/llm/model-names.service.ts` | Display names of models and providers for AI usage |
 | `apps/api/src/llm/llm-providers.controller.ts` | REST endpoints for CRUD + test |
 | `apps/api/src/llm/model-capabilities.ts`, `openai-chat-factory.ts` | OpenAI capability table and client |
 | `apps/api/src/llm/phase-defaults.ts`, `model-windows.ts` | Per-phase effort defaults; context windows |

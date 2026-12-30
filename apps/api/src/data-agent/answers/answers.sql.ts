@@ -209,6 +209,7 @@ export function answersInsightsSql(scope: Prisma.Sql, take: number): Prisma.Sql 
       m.metadata #> '{evidence,datasets}' AS "evidenceDatasets",
       m.metadata #> '{diagnostics,context,provider}' AS "provider",
       m.metadata #> '{diagnostics,context,modelsByPhase,default,model}' AS "model",
+      m.metadata #> '{answerModel,name}' AS "modelName",
       m.metadata -> 'durationMs' AS "durationMs",
       m.metadata #> '{tokensUsed,total}' AS "tokensTotal",
       ${USED_VERIFIED_QUERY_SQL} AS "usedVerifiedQuery",

@@ -269,7 +269,26 @@ Answer benchmarks and component checks (docs/specs/BENCHMARKS.md). Reading needs
 
 `install`, `restore`, `uninstall` and `checks` return once the work has started; with `--wait` they print one line per change, such as `Step 2 of 6: load data (12%)`, until it ends (not with `--json`). `checks --latest` shows the step of a running check.
 
-**`run` options:** `--suite <key>`, `--name`, `--arm <spec>` (repeatable: `provider[:model]`, or `provider=…,model=…,mode=ontology|schema_only,semantics=gold|generated,label=…`), `--control` (a schema-only twin per ontology arm, for the ontology lift), `--agent-mode standard|deep_research` (Data Agent mode of every ontology arm; control arms stay schema-only), `--category`, `--question`, `--trials`, `--budget`, `--timeout`, `--baseline`, `--wait` (poll every `--interval` seconds; exit 1 when the benchmark ends failed or cancelled).
+**`run` options:** `--suite <key>`, `--name`, `--arm <spec>` (repeatable; see below), `--control` (a schema-only twin per ontology arm, for the ontology lift), `--agent-mode standard|deep_research` (Data Agent mode of every ontology arm; control arms stay schema-only), `--category`, `--question`, `--trials`, `--budget`, `--timeout`, `--baseline`, `--wait` (poll every `--interval` seconds; exit 1 when the benchmark ends failed or cancelled).
+
+**What an arm can be:**
+
+| `--arm` | Meaning |
+|---|---|
+| `model:<id>` | The registered model with this id (Administration > AI providers), with its settings for each step |
+| `model:<display name>` | The same by its name; upper and lower case are the same |
+| `provider[:model]` | A provider type and a model name at it, for example `openai` or `anthropic:<model>`; a registered model's settings take no part |
+| `key=value,…` | `modelId`, or `provider` or `providerId` with `model`; also `mode=ontology\|schema_only`, `semantics=gold\|generated`, `label`, `ref` |
+
+`mode`, `semantics`, `label` and `ref` can also follow `model:…`, for example `--arm "model:Large,label=First"`.
+
+A name of several models, or of none, is refused with the list of models and their ids; nothing starts. With `llm_providers:write` every model is found, those that are off too. Without it, only the models you can ask with are; an id always works. A model that is off can be measured, one whose provider is off cannot.
+
+```bash
+app benchmarks run --arm "model:Large" --arm "model:Small" --control --estimate   # compare two registered models; starts nothing
+```
+
+A cost is shown as `unknown`, never as 0, when no price is known for the model (`docs/specs/BENCHMARKS.md`, "Cost"). The budget cannot stop such spend.
 
 `install`, `restore`, `uninstall` and `checks` also take `--wait` (exit 1 when the operation fails). Every command except `export` takes `--json`.
 

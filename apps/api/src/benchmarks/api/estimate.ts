@@ -14,8 +14,9 @@
  * - **Spend**: per arm, the profile's tokens priced with `costOfCall` for the
  *   arm's provider and model (overrides from `benchmarks.prices` first), split
  *   evenly over the profile's model calls (so a long-context tier applies per
- *   call, not to the sum). A model with no price adds 0 and makes the whole
- *   estimate `costKnown: false` (a lower bound), like the scorecard.
+ *   call, not to the sum). An arm whose model has no price has no spend (null,
+ *   never 0): the total is then a lower bound (`costKnown: false`), and null
+ *   when no arm has a price.
  * - **Time**: trials run one at a time, so trials × median (low) and
  *   trials × p90 (high) duration.
  * - **Deep research arms** (DRD.2, #448): priced from the research-arm trials
@@ -103,6 +104,15 @@ export interface EstimateArm {
   provider: string;
   /** The model the arm answers with; null when it could not be resolved (unpriced). */
   model: string | null;
+  /** The registered model of the arm and its display name (#1395). */
+  modelId?: string;
+  modelName?: string;
+  /** #1395, a registered model: the name its calls are priced by, when it is another one (Azure OpenAI). */
+  pricedAs?: string;
+  /** Models of its steps, by the names of their calls: one without a price makes the figures a lower bound. */
+  stepModels?: string[];
+  /** Its own price overrides, in place of those of the estimate: the same name on another provider can have another price. */
+  overrides?: readonly PriceOverride[];
   mode: 'ontology' | 'schema_only';
   /** Semantics of an ontology arm (BM.19); null for a schema-only arm. */
   semantics?: 'gold' | 'generated' | null;
@@ -193,24 +203,29 @@ export interface BenchmarkEstimateResult {
   trials: number;
   questions: number;
   trialsPerQuestion: number;
-  spendUsd: { low: number; high: number };
-  /** False when a model price is unknown: the range is a lower bound. */
+  /** Null: no arm has a price, so the spend is unknown. */
+  spendUsd: { low: number; high: number } | null;
+  /** False when a model price is unknown: the range is a lower bound, or there is none. */
   costKnown: boolean;
   durationSeconds: { low: number; high: number };
   budgetUsd: number;
-  /** The high end of the spend is above the budget: the run may stop early (`budget_reached`). */
-  mayExceedBudget: boolean;
+  /** The high end of the spend is above the budget: the run may stop early (`budget_reached`). Null: unknown, since the spend is a lower bound within the budget, or unknown. */
+  mayExceedBudget: boolean | null;
   perArm: Array<{
     ref: string;
     label: string;
     provider: string;
     model: string | null;
+    /** The registered model and its display name; null for an arm that names a provider. */
+    modelId: string | null;
+    modelName: string | null;
     mode: 'ontology' | 'schema_only';
     semantics: 'gold' | 'generated' | null;
     /** DRD.2: present only for a Deep research arm. */
     agentMode?: 'deep_research';
     trials: number;
-    spendUsd: { low: number; high: number };
+    /** Null when the arm's model has no price. */
+    spendUsd: { low: number; high: number } | null;
     priced: boolean;
   }>;
   basis: EstimateBasis;
@@ -253,6 +268,7 @@ export function estimateBenchmark(input: EstimateInput): BenchmarkEstimateResult
   let durLow = 0;
   let durHigh = 0;
   let costKnown = true;
+  let anyPriced = false;
   const perArm = input.arms.map((arm) => {
     const research = arm.agentMode === 'deep_research' && arm.mode !== 'schema_only' ? input.basis.research : undefined;
     const profile = research
@@ -262,10 +278,13 @@ export function estimateBenchmark(input: EstimateInput): BenchmarkEstimateResult
         : input.basis.profile;
     // A research run stops at its own budget: no trial is priced above it.
     const ceiling = (usd: number | null) => (usd !== null && research ? Math.min(usd, research.spendCeilingUsd) : usd);
-    const lowCost = ceiling(trialCost(arm, profile.median, input.overrides));
-    const highCost = ceiling(trialCost(arm, profile.p90, input.overrides));
+    const overrides = arm.overrides ?? input.overrides;
+    const costOf = (model: string | null, p: TrialProfile) => ceiling(trialCost({ provider: arm.provider, model }, p, overrides));
+    const lowCost = costOf(arm.pricedAs ?? arm.model, profile.median);
+    const highCost = costOf(arm.pricedAs ?? arm.model, profile.p90);
     const priced = lowCost !== null && highCost !== null;
-    if (!priced) costKnown = false;
+    if (!priced || arm.stepModels?.some((model) => costOf(model, profile.median) === null)) costKnown = false;
+    anyPriced ||= priced;
     const armLow = (lowCost ?? 0) * perArmTrials;
     const armHigh = (highCost ?? 0) * perArmTrials;
     low += armLow;
@@ -277,11 +296,13 @@ export function estimateBenchmark(input: EstimateInput): BenchmarkEstimateResult
       label: arm.label,
       provider: arm.provider,
       model: arm.model,
+      modelId: arm.modelId ?? null,
+      modelName: arm.modelName ?? null,
       mode: arm.mode,
       semantics: armSemantics(arm),
       ...(research ? { agentMode: 'deep_research' as const } : {}),
       trials: perArmTrials,
-      spendUsd: { low: round(armLow, 4), high: round(armHigh, 4) },
+      spendUsd: priced ? { low: round(armLow, 4), high: round(armHigh, 4) } : null,
       priced,
     };
   });
@@ -290,11 +311,11 @@ export function estimateBenchmark(input: EstimateInput): BenchmarkEstimateResult
     trials: perArmTrials * input.arms.length,
     questions: input.questions,
     trialsPerQuestion: input.trialsPerQuestion,
-    spendUsd: { low: round(low, 4), high: spendHigh },
+    spendUsd: anyPriced ? { low: round(low, 4), high: spendHigh } : null,
     costKnown,
     durationSeconds: { low: Math.round(durLow), high: Math.round(Math.max(durHigh, durLow)) },
     budgetUsd: input.budgetUsd,
-    mayExceedBudget: spendHigh > input.budgetUsd,
+    mayExceedBudget: spendHigh > input.budgetUsd || (costKnown ? false : null),
     perArm,
     basis: input.basis,
     generation: generationLine(input),

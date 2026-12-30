@@ -73,7 +73,16 @@ interface UsageFigures {
   totals: UsageTotals;
   previousTotalTokens: number;
   byFeature: Array<{ feature: string; calls: number; totalTokens: number; countsTowardCap: boolean }>;
-  byModel: Array<{ provider: string; model: string; kind: string; calls: number; totalTokens: number }>;
+  byModel: Array<{
+    provider: string;
+    model: string;
+    /** Names of the registered model and its provider; null when none, or more than one, matches. */
+    displayName?: string | null;
+    providerName?: string | null;
+    kind: string;
+    calls: number;
+    totalTokens: number;
+  }>;
 }
 
 interface MyUsage extends UsageFigures {
@@ -347,7 +356,7 @@ export async function showSummary(options: FilterOptions & { json?: boolean } = 
     section('By model');
     table(
       ['MODEL', 'PROVIDER', 'KIND', 'CALLS', 'TOKENS'],
-      summary.byModel.map((m) => [m.model, m.provider, m.kind, count(m.calls), count(m.totalTokens)]),
+      summary.byModel.map((m) => [m.displayName ?? m.model, m.providerName ?? m.provider, m.kind, count(m.calls), count(m.totalTokens)]),
       3
     );
   }

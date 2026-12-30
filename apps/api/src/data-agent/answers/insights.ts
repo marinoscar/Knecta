@@ -60,6 +60,8 @@ export interface InsightsAnswerRow {
   provider: unknown;
   /** `metadata.diagnostics.context.modelsByPhase.default.model` */
   model: unknown;
+  /** `metadata.answerModel.name`: the display name of the registered model, as it was then (#1388) */
+  modelName: unknown;
   /** `metadata.durationMs` */
   durationMs: unknown;
   /** `metadata.tokensUsed.total` */
@@ -108,6 +110,8 @@ export interface InsightsDataset {
 export interface InsightsModel {
   provider: string | null;
   model: string | null;
+  /** The display name of the registered model; null when the answers recorded none, or more than one. */
+  modelName: string | null;
   answers: number;
   rated: number;
   helpful: number;
@@ -345,7 +349,7 @@ export function buildInsights(rows: readonly InsightsAnswerRow[], options: Insig
   const weeks = new Map<number, { helpful: number; notRight: number }>();
   const reasons = new Map<AnswerFeedbackReason, number>(ANSWER_FEEDBACK_REASONS.map((r) => [r, 0]));
   const datasets = new Map<string, Tally>();
-  const models = new Map<string, { provider: string | null; model: string | null; tally: Tally }>();
+  const models = new Map<string, { provider: string | null; model: string | null; names: Set<string>; tally: Tally }>();
   const topics = new Map<string, { topic: string; kind: 'concept' | 'reason'; questions: number; people: Set<string> }>();
 
   for (const row of rows) {
@@ -369,7 +373,10 @@ export function buildInsights(rows: readonly InsightsAnswerRow[], options: Insig
     // Without a recorded model the provider says nothing: one row for all of them
     const model = text(row.model);
     const provider = model ? text(row.provider) : null;
-    entry(models, JSON.stringify([provider, model]), () => ({ provider, model, tally: new Tally() })).tally.add(row, rating);
+    const byModel = entry(models, JSON.stringify([provider, model]), () => ({ provider, model, names: new Set<string>(), tally: new Tally() }));
+    byModel.tally.add(row, rating);
+    const name = model ? text(row.modelName) : null;
+    if (name) byModel.names.add(name);
 
     if (outcome === 'cannot_answer') {
       for (const { topic, kind } of refusalTopics(row.cannotAnswer)) {
@@ -405,7 +412,14 @@ export function buildInsights(rows: readonly InsightsAnswerRow[], options: Insig
       }))
       .sort((a, b) => b.answers - a.answers || byText(a.dataset, b.dataset)),
     models: [...models.values()]
-      .map(({ provider, model, tally }) => ({ provider, model, ...tally.counts, ...tally.figures }))
+      .map(({ provider, model, names, tally }) => ({
+        provider,
+        model,
+        // Two names: renamed, or two registered models of one name at the provider. Neither is said for both
+        modelName: names.size === 1 ? [...names][0] : null,
+        ...tally.counts,
+        ...tally.figures,
+      }))
       .sort((a, b) => b.answers - a.answers || byText(a.model ?? '', b.model ?? '') || byText(a.provider ?? '', b.provider ?? '')),
     cannotAnswer: [...topics.values()]
       .map(({ topic, kind, questions, people }) => ({ topic, kind, questions, people: people.size }))

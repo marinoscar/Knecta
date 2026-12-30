@@ -16,14 +16,19 @@ export const startBenchmarkArmSchema = z.object({
     .regex(/^[A-Za-z0-9_.-]+$/, 'ref uses letters, digits, ".", "_" and "-"')
     .optional(),
   label: z.string().trim().min(1).max(255),
-  provider: z.string().trim().min(1).max(50),
+  /** Exactly one form: `provider` (and `model`), or `modelId` (#1395). */
+  provider: z.string().trim().min(1).max(50).optional(),
   model: z.string().trim().min(1).max(100).optional(),
+  modelId: z.string().uuid().optional(),
   mode: armModeSchema.default('ontology'),
   /** `gold` (default) or `generated` (BM.19; needs a current generated variant). */
   semantics: armSemanticsSchema.optional(),
   /** `standard` (default) or `deep_research` (DA4.15; ontology arms only). */
   agentMode: armAgentModeSchema.optional(),
   phases: armPhasesSchema.optional(),
+}).refine((arm) => (arm.modelId ? !arm.provider && !arm.model : !!arm.provider), {
+  message: 'An arm names either modelId, or provider and optionally model',
+  path: ['modelId'],
 });
 
 export const startBenchmarkSchema = z

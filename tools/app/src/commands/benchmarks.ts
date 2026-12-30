@@ -46,6 +46,9 @@ export interface BenchmarkArmSummary {
   label: string;
   provider?: string;
   model?: string | null;
+  /** The registered model of the arm and its display name at the start; null on an arm by provider. */
+  modelId?: string | null;
+  modelName?: string | null;
   mode: 'ontology' | 'schema_only';
   semantics?: 'gold' | 'generated' | null;
 }
@@ -90,7 +93,7 @@ export interface ScorecardArm {
   accuracy: { passes: number; fails: number; judged: number; rate: number | null; interval: Interval | null };
   allTrialsPass: { questions: number; of: number; share: number | null };
   reliabilityScore: number | null;
-  cost: { totalUsd: number; perCorrectUsd: number | null; atLeast: boolean };
+  cost: { totalUsd: number | null; perCorrectUsd: number | null; atLeast: boolean };
   latency: { medianMs: number | null; p90Ms: number | null };
   medianLlmCalls: number | null;
   ranking: { rank: number; tied: boolean; provisional: boolean };
@@ -194,6 +197,8 @@ const post = (body?: unknown): RequestInit => ({
 const pct = (v: number | null | undefined): string => (v == null ? '-' : `${(v * 100).toFixed(1)}%`);
 const usd = (v: number | null | undefined, atLeast = false): string =>
   v == null ? '-' : `${atLeast ? '≥ ' : ''}$${v.toFixed(v < 1 ? 4 : 2)}`;
+/** A cost that is null because no price is known: never shown as 0. */
+const cost = (v: number | null | undefined, atLeast = false): string => (v == null ? 'unknown' : usd(v, atLeast));
 const secs = (ms: number | null | undefined): string => (ms == null ? '-' : `${(ms / 1000).toFixed(1)}s`);
 
 /** A benchmark status in its colour. */
@@ -426,7 +431,7 @@ export async function listBenchmarks(options: { page?: number; limit?: number; j
   output.header('Benchmarks');
   output.blank();
   if (result.items.length === 0) {
-    output.info('No benchmarks yet. Start one with: app benchmarks run --arm <provider>');
+    output.info('No benchmarks yet. Start one with: app benchmarks run --arm model:<name>');
     return result;
   }
   const widths = [36, 22, 10, 12, 30];
@@ -444,6 +449,8 @@ export async function listBenchmarks(options: { page?: number; limit?: number; j
 
 /** One arm of `POST /api/benchmarks`. */
 export interface ArmInput {
+  /** A registered model, in place of provider and model. */
+  modelId?: string;
   provider?: string;
   providerId?: string;
   model?: string;
@@ -467,22 +474,35 @@ export function parseAgentMode(value: string): AgentMode {
   return mode as AgentMode;
 }
 
-const ARM_KEYS = new Set(['provider', 'providerId', 'model', 'mode', 'semantics', 'label', 'ref']);
+/** An arm as typed: `modelName` is a display name that `resolveArmModels` turns into `modelId`. */
+export type ParsedArm = ArmInput & { modelName?: string };
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** `model:<id or name>`, then settings of the arm. A name may hold any other comma or `=`. */
+const MODEL_ARM = /^model:(.*?)((?:,\s*(?:mode|semantics|label|ref)\s*=[^,]*)*)$/;
+
+const ARM_KEYS = new Set(['modelId', 'provider', 'providerId', 'model', 'mode', 'semantics', 'label', 'ref']);
 
 /**
- * Parse an `--arm` value: `provider[:model]` (an ontology arm), or
- * `key=value` pairs separated by commas: `provider=openai,model=gpt-5.5,mode=schema_only`.
+ * Parse an `--arm` value: `model:<id or display name>` (a registered model),
+ * `provider[:model]`, or `key=value` pairs separated by commas:
+ * `provider=openai,model=gpt-5.5,mode=schema_only`. Pairs may also follow `model:`.
  */
-export function parseArm(spec: string): ArmInput {
+export function parseArm(spec: string): ParsedArm {
   const text = spec.trim();
   if (!text) throw new Error('Empty --arm value');
   const arm: Record<string, string> = {};
-  if (!text.includes('=')) {
+  const registered = MODEL_ARM.exec(text);
+  const named = registered?.[1].trim();
+  if (registered && !named) throw new Error(`--arm "${spec}" names no model: use model:<id or display name>`);
+  const pairs = registered ? registered[2].replace(/^,/, '') : text;
+  if (named && UUID.test(named)) arm.modelId = named;
+  if (!registered && !text.includes('=')) {
     const [provider, ...rest] = text.split(':');
     arm.provider = provider;
     if (rest.length) arm.model = rest.join(':');
-  } else {
-    for (const part of text.split(',')) {
+  } else if (pairs) {
+    for (const part of pairs.split(',')) {
       const eq = part.indexOf('=');
       if (eq <= 0) throw new Error(`Invalid --arm part "${part}": use key=value`);
       const key = part.slice(0, eq).trim();
@@ -491,16 +511,61 @@ export function parseArm(spec: string): ArmInput {
       arm[key] = value;
     }
   }
-  if (!arm.provider && !arm.providerId) throw new Error(`--arm "${spec}" names no provider`);
+  if (arm.modelId && (arm.provider || arm.providerId || arm.model)) {
+    throw new Error(`--arm "${spec}": use either modelId, or a provider and a model`);
+  }
+  if (!registered && !arm.modelId && !arm.provider && !arm.providerId) throw new Error(`--arm "${spec}" names no provider`);
   const mode = arm.mode ?? 'ontology';
   if (mode !== 'ontology' && mode !== 'schema_only') throw new Error(`--arm mode must be ontology or schema_only, not "${mode}"`);
   if (arm.semantics && arm.semantics !== 'gold' && arm.semantics !== 'generated') {
     throw new Error(`--arm semantics must be gold or generated, not "${arm.semantics}"`);
   }
-  const result: ArmInput = { mode };
-  for (const key of ['provider', 'providerId', 'model', 'label', 'ref'] as const) if (arm[key]) result[key] = arm[key];
+  const result: ParsedArm = { mode };
+  if (named && !arm.modelId) result.modelName = named;
+  for (const key of ['modelId', 'provider', 'providerId', 'model', 'label', 'ref'] as const) if (arm[key]) result[key] = arm[key];
   if (arm.semantics) result.semantics = arm.semantics as ArmInput['semantics'];
   return result;
+}
+
+interface RegisteredModel {
+  id: string;
+  name: string;
+  provider: string;
+  enabled: boolean;
+}
+
+/**
+ * Every registered model, those that are off too (`llm_providers:write`); for
+ * anyone else the models they may ask with.
+ */
+async function registeredModels(): Promise<RegisteredModel[]> {
+  const response = await apiRequest('/llm/providers?scope=all');
+  if (response.ok) {
+    const { data } = (await response.json()) as { data: { providers: Array<{ name: string; models: Array<Omit<RegisteredModel, 'provider'>> }> } };
+    return data.providers.flatMap((p) => p.models.map(({ id, name, enabled }) => ({ id, name, enabled, provider: p.name })));
+  }
+  if (response.status !== 403) throw await failure(response, 'Failed to list the models');
+  const { models } = await call<{ models: Array<{ id: string; name: string; provider: { name: string } }> }>('/llm/models', 'Failed to list the models');
+  return models.map(({ id, name, provider }) => ({ id, name, provider: provider.name, enabled: true }));
+}
+
+const modelLine = (m: RegisteredModel): string => `  ${m.name} (${m.provider}${m.enabled ? '' : ', off'}): model:${m.id}`;
+
+/** Turns the display names of `model:<name>` arms into ids; a name of no model or of several is refused with the list. */
+export async function resolveArmModels(arms: ParsedArm[]): Promise<ArmInput[]> {
+  if (!arms.some((a) => a.modelName)) return arms;
+  const models = await registeredModels();
+  return arms.map(({ modelName, ...arm }) => {
+    if (!modelName) return arm;
+    const found = models.filter((m) => m.name.trim().toLowerCase() === modelName.toLowerCase());
+    if (found.length === 1) return { ...arm, modelId: found[0].id };
+    if (found.length > 1) throw new Error([`Several models are named "${modelName}". Use the id of one:`, ...found.map(modelLine)].join('\n'));
+    throw new Error(
+      models.length > 0
+        ? [`No model is named "${modelName}". The models are:`, ...models.map(modelLine)].join('\n')
+        : `No model is named "${modelName}": there is no model that you can see`
+    );
+  });
 }
 
 export interface RunOptions {
@@ -528,12 +593,14 @@ export interface RunOptions {
   sleep?: (ms: number) => Promise<void>;
 }
 
-export function buildStartBody(options: RunOptions): Record<string, unknown> {
-  if (!options.arms || options.arms.length === 0) throw new Error('At least one --arm is required (for example --arm openai)');
-  const arms = options.arms.map(parseArm);
+/** The body of a start or an estimate; `parsed` has the arms once their model names are resolved. */
+export function buildStartBody(options: RunOptions, parsed?: ArmInput[]): Record<string, unknown> {
+  if (!options.arms || options.arms.length === 0) throw new Error('At least one --arm is required (for example --arm openai, or --arm model:<name>)');
+  const arms: ArmInput[] = [...(parsed ?? options.arms.map(parseArm))];
   if (options.control) {
     for (const arm of arms.filter((a) => a.mode === 'ontology')) {
       arms.push({
+        ...(arm.modelId ? { modelId: arm.modelId } : {}),
         ...(arm.provider ? { provider: arm.provider } : {}),
         ...(arm.providerId ? { providerId: arm.providerId } : {}),
         ...(arm.model ? { model: arm.model } : {}),
@@ -567,22 +634,25 @@ interface Estimate {
   trials: number;
   questions: number;
   trialsPerQuestion: number;
-  spendUsd: { low: number; high: number };
+  /** Null when no price is known for any arm. */
+  spendUsd: { low: number; high: number } | null;
   costKnown: boolean;
   durationSeconds: { low: number; high: number };
   budgetUsd: number;
-  mayExceedBudget: boolean;
+  /** Null when the cost is not known. */
+  mayExceedBudget: boolean | null;
   basis: { description: string; research?: { description: string } };
 }
 
 function printEstimate(e: Estimate): void {
   output.header('Estimate');
   output.keyValue('Trials', `${e.trials} (${e.questions} questions × ${e.trialsPerQuestion})`);
-  output.keyValue('Spend', `${usd(e.spendUsd.low, !e.costKnown)} to ${usd(e.spendUsd.high, !e.costKnown)}`);
+  output.keyValue('Spend', e.spendUsd ? `${usd(e.spendUsd.low, !e.costKnown)} to ${usd(e.spendUsd.high, !e.costKnown)}` : 'unknown');
   output.keyValue('Time', `${Math.round(e.durationSeconds.low / 60)} to ${Math.round(e.durationSeconds.high / 60)} min`);
   output.keyValue('Budget', usd(e.budgetUsd));
   output.dim(e.basis.description);
   if (e.basis.research) output.dim(e.basis.research.description);
+  if (!e.costKnown) output.warn('A model has no price: what it spends is not known, and the budget does not count it.');
   if (e.mayExceedBudget) output.warn('The spend may reach the budget: the remaining trials are then skipped.');
 }
 
@@ -614,7 +684,7 @@ export function exitCodeFor(status: BenchmarkStatus): number {
  * when it failed or was cancelled.
  */
 export async function runBenchmark(options: RunOptions): Promise<{ benchmark: BenchmarkSummary | null; exitCode: number }> {
-  const body = buildStartBody(options);
+  const body = buildStartBody(options, await resolveArmModels(options.arms.map(parseArm)));
   if (options.estimate) {
     const estimate = await call<Estimate>('/benchmarks/estimate', 'Failed to estimate the benchmark', post(body));
     if (options.json) console.log(JSON.stringify(estimate, null, 2));
@@ -674,7 +744,7 @@ function printScorecard(card: Scorecard): void {
         accuracy,
         `${arm.allTrialsPass.questions}/${arm.allTrialsPass.of}`,
         arm.reliabilityScore == null ? '-' : arm.reliabilityScore.toFixed(2),
-        usd(arm.cost.perCorrectUsd, arm.cost.atLeast),
+        arm.cost.totalUsd == null ? 'unknown' : usd(arm.cost.perCorrectUsd, arm.cost.atLeast),
         secs(arm.latency.medianMs),
       ],
       widths
@@ -707,7 +777,7 @@ export async function showBenchmark(id: string, options: { json?: boolean } = {}
   output.keyValue('Status', statusText(benchmark.status));
   output.keyValue('Suite', `${benchmark.suiteKey} v${benchmark.suiteVersion}${benchmark.semanticsState ? ` (${benchmark.semanticsState})` : ''}`);
   output.keyValue('Progress', progressText(benchmark));
-  output.keyValue('Spend', `${usd(benchmark.spentUsd, !benchmark.costKnown)} of ${usd(benchmark.budgetUsd)}`);
+  output.keyValue('Spend', `${cost(benchmark.spentUsd, !benchmark.costKnown)} of ${usd(benchmark.budgetUsd)}`);
   output.keyValue('Commit', benchmark.commit ?? 'Not recorded');
   output.keyValue('Started', formatCliTime(benchmark.startedAt, time));
   if (benchmark.completedAt) output.keyValue('Ended', formatCliTime(benchmark.completedAt, time));
@@ -877,7 +947,7 @@ export function registerBenchmarkCommands(program: Command): void {
     .option('--name <name>', 'Benchmark name')
     .option(
       '--arm <spec>',
-      'An arm: provider[:model], or key=value pairs (provider, providerId, model, mode, semantics, label, ref). Repeat for more arms',
+      'An arm: model:<id or display name> of a registered model, provider[:model], or key=value pairs (modelId, provider, providerId, model, mode, semantics, label, ref). Repeat for more arms',
       collect,
       []
     )

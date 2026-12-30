@@ -9,7 +9,8 @@ import { BENCHMARK_SUITE_KEY_PATTERN } from '../../own-ontology/ontology-suite';
  * The start body is the runner's `startBenchmarkSchema` with the aliases the
  * web sends (`types/benchmarks.ts` `CreateBenchmarkBody`): `suite` for
  * `suiteKey`, an optional arm `label` (default "<provider> · <model>") and an
- * arm `providerId` (an `llm_providers` id) in place of `provider`. The
+ * arm `providerId` (an `llm_providers` id) in place of `provider`, or a
+ * `modelId` in place of provider and model (label: its display name). The
  * service turns it into the runner's input, which validates it again.
  */
 const optionalText = (max: number) =>
@@ -30,6 +31,11 @@ export const benchmarkArmBodySchema = z
     /** An `llm_providers` id; resolved to its type when `provider` is absent. */
     providerId: z.string().uuid().optional(),
     model: optionalText(100),
+    /**
+     * #1395: a registered model (`llm_models` id), on or off, in place of
+     * `provider` or `providerId` and `model`. Its provider must be on.
+     */
+    modelId: z.string().uuid().optional(),
     mode: armModeSchema.default('ontology'),
     phases: armPhasesSchema.optional(),
     /**
@@ -45,7 +51,11 @@ export const benchmarkArmBodySchema = z
     agentMode: armAgentModeSchema.optional(),
   })
   .strict()
-  .refine((a) => !!a.provider || !!a.providerId, { message: 'provider or providerId is required', path: ['provider'] })
+  .refine((a) => !!a.modelId || !!a.provider || !!a.providerId, { message: 'modelId, or provider or providerId, is required', path: ['provider'] })
+  .refine((a) => !a.modelId || (!a.provider && !a.providerId && !a.model), {
+    message: 'modelId takes the place of provider, providerId and model: send one form only',
+    path: ['modelId'],
+  })
   .refine((a) => !(a.mode === 'schema_only' && a.semantics === 'generated'), {
     message: 'a schema_only arm has no semantics, so it cannot use "generated"',
     path: ['semantics'],

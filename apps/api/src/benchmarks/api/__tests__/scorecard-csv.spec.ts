@@ -72,6 +72,14 @@ describe('scorecardToCsv', () => {
     );
   });
 
+  it('leaves an unknown cost empty, never 0 (#1395)', () => {
+    const card = computeScorecard({ arms: [{ ref: 'a1', label: 'A', mode: 'ontology' }], trials: [trial({ costUsd: null, costKnown: false })], healthMaxErrorRate: 0.05 });
+    const [header, line] = scorecardCsvRows(card).map((row) => row.split(','));
+    const costs = Object.fromEntries(header.flatMap((name, i) => (/usd|at_least/.test(name) ? [[name, line[i]]] : [])));
+    expect(Object.keys(costs).length).toBeGreaterThan(2);
+    expect(new Set(Object.entries(costs).map(([name, value]) => (/usd/.test(name) ? value : '')))).toEqual(new Set(['']));
+  });
+
   it('neutralises a formula in an arm label and ends lines with CRLF', () => {
     const csv = scorecardToCsv(scorecard);
     expect(csv).toContain(",'=evil,");
