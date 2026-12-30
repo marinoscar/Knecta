@@ -13,6 +13,7 @@ mkdirSync(out, { recursive: true });
 const SCREENS = [
   ['01-new-ontology-from-file', 'NewOntology'], ['02-check-the-file', 'CheckFile'], ['03-what-is-next', 'NoModelYet'],
   ['04-choose-semantic-model', 'ChooseModel'], ['05-choose-a-table', 'Main'], ['05-phone-choose-a-table', 'Phone'],
+  ['05b-table-from-a-query', 'Main', 'active_suppliers'], ['05c-table-from-a-query-chosen', 'Main', 'active_suppliers', 'Use this table'],
   ['06-no-table-fits', 'NothingFits'], ['07-add-the-table', 'AddTable'], ['08-rebuild-and-match', 'BackToMatch'],
   ['08b-rebuilt-table-found', 'BackToMatch', 'Rebuild ontology'],
   ['09-how-it-fits-together', 'HowItFits'], ['10-flow-on-semantic-model', 'FlowOnModel'], ['11-concept-and-its-data', 'ConceptPath'], ['12-ask-a-question', 'Ask'],
@@ -48,7 +49,7 @@ function runtime() {
 }
 const font = readFileSync(createRequire(import.meta.url).resolve('@fontsource/space-grotesk/files/space-grotesk-latin-700-normal.woff2')).toString('base64');
 const browser = await chromium.launch({ headless: false });
-for (const [name, file, click] of SCREENS) {
+for (const [name, file, ...clicks] of SCREENS) {
   const phone = file === 'Phone';
   const page = await browser.newPage({ viewport: { width: phone ? 390 : 1440, height: phone ? 844 : 1000 }, deviceScaleFactor: 2 });
   page.on('pageerror', (e) => { console.error(name, e.message); process.exitCode = 1; });
@@ -57,7 +58,7 @@ for (const [name, file, click] of SCREENS) {
   await page.addStyleTag({ content: `@font-face{font-family:'Space Grotesk';font-weight:700;src:url(data:font/woff2;base64,${font})}` });
   await page.evaluate(runtime);
   await page.evaluate(() => document.fonts.ready);
-  if (click) await page.getByRole('button', { name: click }).click();
+  for (const click of clicks) await page.getByRole('button', { name: click }).click();
   const wide = await page.evaluate(() => [document.documentElement.scrollWidth - innerWidth, document.documentElement.scrollHeight - innerHeight]);
   if (wide[0] > 0 || wide[1] > 0) console.log(name, 'overflow', wide);
   await page.screenshot({ path: join(out, `${name}-dark.png`) });
