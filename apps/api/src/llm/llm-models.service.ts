@@ -201,7 +201,7 @@ export class LlmModelsService {
     const { provider, config } = await this.provider(this.prisma, providerId);
     const stored = await this.model(this.prisma, providerId, modelId);
     const steps = withoutEmptySteps(stored.steps as ModelSteps | null);
-    const test = await this.run(provider, config, stored.model, steps, userId);
+    const test = await this.runModelTest(provider, config, stored.model, steps, userId);
     await this.write(async (tx) => {
       await this.model(tx, providerId, modelId);
       const updated = await tx.llmModel.update({ where: { id: modelId }, data: resultColumns(test) });
@@ -217,7 +217,7 @@ export class LlmModelsService {
     // Of the registered model with this name, when one is being edited: a name from the upgrade may stay in its steps
     const saved = await this.prisma.llmModel.findFirst({ where: { providerId, model: dto.model }, select: { steps: true } });
     await this.refuseSteps(this.prisma, provider, dto.model, steps, saved?.steps ?? null);
-    const test = await this.run(provider, config, dto.model, steps, userId);
+    const test = await this.runModelTest(provider, config, dto.model, steps, userId);
     await this.prisma.auditEvent.create({
       data: {
         actorUserId: userId,
@@ -303,7 +303,7 @@ export class LlmModelsService {
         ran: false,
       };
     }
-    return asked.test ? this.run(provider, config, model, steps, userId) : null;
+    return asked.test ? this.runModelTest(provider, config, model, steps, userId) : null;
   }
 
   /** Counts one model test of the user; 429 `RATE_LIMITED` over the limit. */
@@ -313,7 +313,7 @@ export class LlmModelsService {
   }
 
   /** The three checks with this model and these steps, whatever the provider's config names. */
-  private async run(
+  private async runModelTest(
     { id, type }: LlmProvider,
     stored: Record<string, unknown> | null,
     model: string,

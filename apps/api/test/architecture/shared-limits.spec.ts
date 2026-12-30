@@ -62,6 +62,7 @@ const ENTRY_POINTS = [
   'restore',
   'restoreElement',
   'restoreLayer',
+  'runModelTest',
 ];
 
 function sources(dir: string): string[] {
