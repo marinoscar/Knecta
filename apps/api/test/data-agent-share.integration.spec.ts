@@ -43,6 +43,7 @@ function createMockShare(overrides: Record<string, any> = {}): any {
     viewCount: 0,
     createdAt: new Date(),
     updatedAt: new Date(),
+    chat: { ontologyId: randomUUID(), owner: { id: randomUUID(), isActive: true, userRoles: [{ role: { name: 'contributor' } }] } },
     ...overrides,
   };
 }
@@ -88,6 +89,7 @@ describe('Chat Share Endpoints (Integration)', () => {
   beforeEach(() => {
     resetPrismaMock();
     setupBaseMocks();
+    context.prismaMock.systemSettings.findUnique.mockResolvedValue({ value: { access: { publicChatLinks: { enabled: true } } } } as any);
   });
 
   // ==========================================================================
@@ -231,6 +233,31 @@ describe('Chat Share Endpoints (Integration)', () => {
 
       const body = response.body.data ?? response.body;
       expect(body.expiresAt).toBeNull();
+    });
+
+    it('is not for a Viewer, who needs data_agent:share (ACC.8, #1382)', async () => {
+      const viewer = await createMockViewerUser(context);
+      await request(context.app.getHttpServer())
+        .post(`/api/data-agent/chats/${randomUUID()}/share`)
+        .set(authHeader(viewer.accessToken))
+        .send({})
+        .expect(403);
+      expect(context.prismaMock.dataChat.findFirst).not.toHaveBeenCalled();
+    });
+
+    it('is 403 PUBLIC_LINKS_DISABLED while they are switched off, and an existing link 410', async () => {
+      context.prismaMock.systemSettings.findUnique.mockResolvedValue({ value: {} } as any);
+      const contributor = await createMockContributorUser(context);
+      const chat = createMockChat({ ownerId: contributor.id });
+      context.prismaMock.dataChat.findFirst.mockResolvedValue(chat);
+      context.prismaMock.dataChatShare.findFirst.mockResolvedValue(createMockShare({ chatId: chat.id }));
+      const refused = await request(context.app.getHttpServer())
+        .post(`/api/data-agent/chats/${chat.id}/share`)
+        .set(authHeader(contributor.accessToken))
+        .send({})
+        .expect(403);
+      expect(refused.body.code).toBe('PUBLIC_LINKS_DISABLED');
+      await request(context.app.getHttpServer()).get('/api/data-agent/share/tok_old').expect(410);
     });
 
     it('should return 404 for a non-existent chat', async () => {
