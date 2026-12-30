@@ -1,7 +1,7 @@
 /** #1430: after a refresh, what is asked next says when it was, so that another server of the API does not answer from an older listing. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '../../services/api';
-import { listCatalogSchemas, resolveCatalogTables, searchCatalogTables } from '../../services/catalog';
+import { listCatalogDatabases, readCatalogLevel, resolveCatalogTables, searchCatalogTables } from '../../services/catalog';
 
 const FIRST = '2026-12-30T10:00:00.000Z';
 const SECOND = '2026-12-30T10:00:05.000Z';
@@ -37,19 +37,55 @@ describe('catalog after a refresh', () => {
     expect(post).toHaveBeenCalledWith('/catalog/tables/resolve', { filter });
   });
 
-  it('refreshes the first page of a level and sends its readAt with the others and with what follows', async () => {
+  it('sends the readAt of a refreshed page of a level with its next pages and with the searches that follow', async () => {
+    get.mockImplementation(async (url) => ({ items: [], total: 120, totalPages: 3, ...(sent(url as string).refresh ? { readAt: FIRST } : {}) }));
+    const { signal } = new AbortController();
+    const level = { connectionId: 'level', database: 'ventas' };
+
+    await readCatalogLevel({ ...level, page: 1, refresh: true }, signal);
+    await readCatalogLevel({ ...level, page: 2 }, signal);
+    await readCatalogLevel({ connectionId: 'level', q: 'ven', page: 1 }, signal);
+    await searchCatalogTables({ connectionIds: ['level'], q: 'orders' }, { sort: 'name', page: 1 }, signal);
+    await resolveCatalogTables({ connectionIds: ['level'], database: 'ventas' });
+
+    expect(urls()).toEqual([
+      { page: '1', refresh: 'true', notBefore: null },
+      { page: '2', refresh: null, notBefore: FIRST },
+      { page: '1', refresh: null, notBefore: FIRST },
+      { page: '1', refresh: null, notBefore: FIRST },
+    ]);
+    expect(get.mock.calls.map(([, options]) => options)).toEqual(Array(4).fill({ signal }));
+    expect(sent(post.mock.calls[0][0] as string).notBefore).toBe(FIRST);
+  });
+
+  it('refreshes the first page of the databases and sends its readAt with the others and with what follows', async () => {
     get.mockImplementation(async (url) => ({ items: [], totalPages: 3, ...(sent(url as string).refresh ? { readAt: FIRST } : {}) }));
 
-    await listCatalogSchemas('tree', 'ventas', true);
+    await listCatalogDatabases('tree', true);
     await searchCatalogTables({ connectionIds: ['tree'], q: 'orders' }, { sort: 'name', page: 1 });
-    await resolveCatalogTables({ connectionIds: ['tree'], database: 'ventas' });
+    await searchCatalogTables({ connectionIds: ['tree'], q: 'orders' }, { sort: 'name', page: 2 });
 
     expect(urls()).toEqual([
       { page: '1', refresh: 'true', notBefore: null },
       { page: '2', refresh: null, notBefore: FIRST },
       { page: '3', refresh: null, notBefore: FIRST },
       { page: '1', refresh: null, notBefore: FIRST },
+      { page: '2', refresh: null, notBefore: FIRST },
     ]);
+  });
+
+  it('sends the readAt of a refreshed table search with the next page, the levels and the resolve', async () => {
+    get.mockImplementation(async (url) => (sent(url as string).refresh ? page(FIRST) : page()));
+    const filter = { connectionIds: ['search'], q: 'orders' };
+    const { signal } = new AbortController();
+
+    await searchCatalogTables(filter, { sort: 'name', page: 1, refresh: true }, signal);
+    await searchCatalogTables(filter, { sort: 'name', page: 2 }, signal);
+    await readCatalogLevel({ connectionId: 'search', page: 1 }, signal);
+    await resolveCatalogTables(filter);
+
+    expect(urls().map((u) => u.notBefore)).toEqual([null, FIRST, FIRST]);
+    expect(get.mock.calls.map(([, options]) => options)).toEqual(Array(3).fill({ signal }));
     expect(sent(post.mock.calls[0][0] as string).notBefore).toBe(FIRST);
   });
 
