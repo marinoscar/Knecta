@@ -2,7 +2,7 @@
  * #736: a statement reads the datasets of its model and nothing else, per
  * dialect, with the forms that hide a relation from one of the two readings.
  */
-import type { SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
+import type { SqlDialect } from '../../common/sql/sql-analysis';
 import { checkDatasetsOnly, GENERATORS, type AllowedTable } from './datasets-only';
 
 const TABLES: AllowedTable[] = [

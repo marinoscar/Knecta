@@ -36,7 +36,7 @@ History is never rewritten. A restore adds a new version.
 | The Ossie document of a semantic model (datasets, fields, relationships, metrics, the root keys, custom extensions) | `semantic_models.model` | Yes |
 | The review state of its elements (origin, review status, check status, reason code, edited mark, the kept fragment of a rejected element, a waiting regenerated version) | `semantic_model_elements` | Yes |
 | Its business domains and dataset assignments | inside the document (Knecta extension) | Yes |
-| Its generation context (ordered parts) | `semantic_model_context_parts` | Yes, on its own (see below) |
+| Its generation context (ordered parts; of a file Knecta read, also its facts) | `semantic_model_context_parts` | Yes, on its own (see below); uploaded files not saved yet are not |
 | The business layer of an ontology: root record, concepts, their relationships and mappings, domain assignments | `ontology_business_models`, `ontology_concepts`, `ontology_concept_relationships`, `ontology_concept_mappings` | Yes |
 
 **Not versioned:**
@@ -202,7 +202,7 @@ interface ElementSide {
 - `model` is the document with `datasets`, `relationships`, `metrics` and the domains taken out: it holds every other key, so nothing of the document is lost.
 - `domains` is `{ domains, assignments: [{ dataset, domain, reason? }] }`: the stored domain list as it is, and one assignment per dataset that has one, sorted by dataset. The fragment of a dataset never has its domain. An assignment follows its dataset, so renaming or removing a dataset is not a change of the domains.
 - A document with a definition always has a `model` and a `domains` item, so a change of them is always `changed`.
-- `context` is one item per part: `{ kind, title, blob }`, where `blob` is the sha256 of the text. Its key is the title, or `Text` without one.
+- `context` is one item per saved part: `{ kind, title, blob }`, where `blob` is the sha256 of the text. Its key is the title, or `Text` without one. A part for a file Knecta read also has `file` (`fileName`, `mime`, `bytes`, `sha256` of the file, `readStatus`, `readCode`, `pages`, `pagesWithoutText`, `chars`, `pageStarts`); older states and typed or browser-read parts are unchanged, so their hashes are too.
 - A business `concept` is the concept document without `relationships`, plus `origin` and `reviewStatus`. Its `concept_relationship` items have the relationship's name as key and the concept as parent; its `mapping` has the concept's name as key and holds the whole concept mapping. The business `root` is the ontology document without `concepts`. The order lists are `concepts` and `relationships:<concept lineage id>`.
 
 **Order.** A state also has the order of each list: `datasets`, `relationships`, `metrics`, `context`, and for each dataset `fields:<lineage id>` and `metrics:<lineage id>` (metrics can be stored in a dataset). The lists hold lineage ids, so a rename does not change them. A list that the document does not have is absent, an empty one is `[]`. A change of position is in `list_order` and in the hash, but is no changed element.
@@ -298,7 +298,7 @@ The code is `change-history/business-history.ts`:
 | `model_edited` | `PATCH /semantic-models/:id` with `model` | caller |
 | `imported` | `POST :id/import`, business `import` | caller |
 | `domains_changed` | `PUT :id/domains` | caller |
-| `context_updated` | `PUT :id/context`, a run with `saveContext` | caller |
+| `context_updated` | `PUT :id/context`, a run with `saveContext`, a context file that joins when read, `DELETE :id/context/files/:fileId` of a saved file | caller |
 | `field_remapped` | `elements/:elementId/remap` | caller |
 | `relationship_checked`, `metric_checked` | `elements/:elementId/recheck` | caller |
 | `regenerated` | The merge of a regeneration run | the run's starter |
@@ -373,6 +373,13 @@ Answer: the paged fields (`items`, `total`, `page`, `pageSize`, `totalPages`), `
 
 `marks`: `before_import`, `before_restore`, `ontology_build`. `semanticModel` is `{ id, name }` for `data_connected`, else `null`. `renamedDomains` is `{ total, domains: [{ from, to }] }` for [renamed domains](#renamed-domains), else `null`. `actor` is `null` when no person did it. Never an email. The first read of a subject with no history creates its baseline. `elementCount` leaves out the affected elements. `currentVersion` is the live number, `historyStartsAt` the time of the oldest version after which none is missing (`null` without one; [retention](#retention) keeps single older ones), `retentionDays` the setting. `q` ignores letter case and also finds an old name; it does not find a baseline or a version with `detailOmitted`, which list no element. `labels` holds at most 3 elements. Errors: 404, 400. 120 per user per minute (429 `TOO_MANY_REQUESTS`). Not audited.
 
+Two fields are there only for some versions, and are left out otherwise (also in versions stored before #1341, whose `counts.context` says how many parts changed):
+
+- `contextChange`: `{ notesAdded, notesChanged, notesRemoved, filesAdded, filesReplaced, filesRemoved }` of a version that changed the generation context, a restore included. Counts only, never a title or a text. A file is replaced when its part changed, or when one was removed and one with the same file name (without case) added.
+- `regenerationScope`: the scope of the run that made a `regenerated` version. `context_change` is the update after a changed context.
+
+A changed context and the update that follows it are two versions: the `PUT` writes the first (`context_updated`), the merge of the run the second (`regenerated`).
+
 A `deleting` subject gets no baseline: it shows the versions it has. An ontology without a business layer has an empty list and `currentVersion` 0. Every read route has `@RequestBudget()`, because the first read can have to store a large baseline; one that takes too long is 503 `BULK_TIMEOUT` and stores nothing.
 
 `type` maps to actions: `edit` (`element_added`, `element_edited`, `synonyms_added`, `model_edited`, `domains_changed`, `context_updated`, `field_remapped`, `maintenance`, `concept_*`, `mapping_edited`, `data_connected`, `mappings_connected`, `domain_*`, `domains_filled`), `review` (`element_reviewed`, `bulk_reviewed`, `rejected_deleted`, `proposal_*`), `import` (`imported`), `generation` (`created`, `regenerated`, `seeded`, `suite_reinstalled`), `check` (`*_checked`), `restore` (`restored`); `pinned` means `pin` is set.
@@ -386,7 +393,7 @@ A `deleting` subject gets no baseline: it shows the versions it has. An ontology
 The item above plus `previousVersion` (the nearest older one that is kept; `null` for the oldest one), `restorableWhole` (false for the current version) and the elements as a paged list: `items: [{ lineageId, parentLineageId, elementId, kind, key, previousKey, change, fields, affectedOnly, before, after, usedBy }]`, `total`, `page`, `pageSize` (50, at most 200), `totalPages`. Changed elements come before affected ones, then by kind and key.
 
 - `before` and `after` are `{ fragment, row }`, `null` for an added or a removed element.
-- A **context part** has `text`, cut at 20,000 characters (`null` when it is not stored), `textLength` and `textTruncated`.
+- A **context part** has `kind`, `title`, `blob`, for a file Knecta read `file` (name, size, pages and how it was read), and `text`, cut at 20,000 characters (`null` when it is not stored), `textLength` and `textTruncated`.
 - `usedBy` is `{ verifiedQueries, concepts, metrics }`: how many use the element **today**, by its present name. Active verified queries only. For a metric: what reads the fields it reads, since a query or a concept names no metric. `null` when it is not known, never 0: a relationship, a removed element, an expression or a query that cannot be read and may name it. In a business layer only a concept has a number: `concepts`, the other concepts that name it.
 - With `detailOmitted`, the elements are computed from the two full copies. 409 `HISTORY_UNREADABLE` when one cannot be read back, or when the version just before it is not there.
 
@@ -394,7 +401,7 @@ The item above plus `previousVersion` (the nearest older one that is kept; `null
 
 ### `GET H/compare?from=&to=&page=&pageSize=`
 
-Both versions must exist and be retained (404 `HISTORY_VERSION_NOT_FOUND`). Answer: `{ from, to, counts, items, total, page, pageSize, totalPages }`, with elements of the shape above. `from` may be the newer one: the answer then reads backwards. 60 per user per minute. 409 `HISTORY_UNREADABLE`.
+Both versions must exist and be retained (404 `HISTORY_VERSION_NOT_FOUND`). Answer: `{ from, to, counts, contextChange?, items, total, page, pageSize, totalPages }`, with elements of the shape above and `contextChange` as in the list. `from` may be the newer one: the answer then reads backwards. 60 per user per minute. 409 `HISTORY_UNREADABLE`.
 
 ### `GET H/elements/{lineageId}`
 
@@ -508,7 +515,7 @@ As built ([#1167](https://github.com/marinoscar/knecta/issues/1167), `apps/api/s
 
 A dry run lists the refusals in its 200 answer. It answers with an error only when there is nothing to preview: 404 for an unknown model, version or element, 409 `HISTORY_UNREADABLE`, `MODEL_VERSION_STALE` or `SEMANTIC_MODEL_DELETING`, 429 and 503.
 
-A **context** restore replaces the whole context with the list of parts of that version. A part added later does the same, unless that version had no context at all (`RESTORE_ELEMENT_ABSENT`). The **domains** restore replaces domains and assignments; an assignment to a dataset that is gone is left out and listed as a warning. The **model** root restore replaces the root keys.
+A **context** restore replaces the whole context with the list of parts of that version, file facts included (the file itself was never kept). A part added later does the same, unless that version had no context at all (`RESTORE_ELEMENT_ABSENT`). The **domains** restore replaces domains and assignments; an assignment to a dataset that is gone is left out and listed as a warning. The **model** root restore replaces the root keys.
 
 ### Business layer
 
@@ -697,6 +704,8 @@ Before #1209 the accept added 2.5 to 2.8 s. Prisma's `createMany` took 1.4 s of 
 ## The screens
 
 Times are shown in the person's profile time zone (epic #1145, [`TIME-ZONES.md`](TIME-ZONES.md)) and stored in UTC. Pointing at a time shows both.
+
+A version that changed the context reads "Context changed: 1 note changed, 1 file replaced" (from `contextChange`; "Changed the generation context" without it). The update after it reads "Updated what a changed context affects, with AI" (`regenerationScope`).
 
 ### 1. The History tab of a semantic model
 

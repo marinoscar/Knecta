@@ -479,6 +479,26 @@ describeIfDb('Restoring a whole semantic model (PostgreSQL integration, #1168)',
     ]);
   });
 
+  it('keeps the sections of the context, and the next read matches them with the datasets that came back (#1338)', async () => {
+    const id = await newModel();
+    const from = await version(id);
+    await send(id, 'put', 'context', { parts: [{ kind: 'file', title: 'Manual.md', text: 'One row of customers per buyer.' }] });
+    const sections = async () => (await http.send('get', `/api/semantic-models/${id}/context`, { token })).body.data.parts[0].sections;
+    const rows = () => db.semanticModelContextSection.findMany({ where: { part: { semanticModelId: id } }, select: { id: true, text: true, scope: true } });
+    const document = (await stored(id)).model as any;
+    const definition = document.semantic_model[0];
+    definition.datasets = definition.datasets.filter((d: any) => d.name !== 'customers');
+    definition.relationships = [];
+    await send(id, 'post', 'import', { document, mode: 'replace' });
+    expect(await sections()).toEqual({ total: 1, general: 1, targeted: 0 });
+    const [before] = await rows();
+
+    await restore(id, from);
+
+    expect(await sections()).toEqual({ total: 1, general: 0, targeted: 1 });
+    expect(await rows()).toEqual([{ ...before, scope: 'targeted' }]);
+  });
+
   it('gives the datasets their source key, when the model got a second source since', async () => {
     const document = salesModel();
     // Named without a database, so that only the key can tell which source it is

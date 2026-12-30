@@ -36,14 +36,20 @@ export interface CatalogCacheReadOptions {
   signal?: AbortSignal;
   /** Read again even when a listing is in memory. */
   refresh?: boolean;
+  /** An instant (ms): a listing whose read began before it is not served, from memory or from a read in flight (#1430). */
+  notBefore?: number;
   /** False: share a read in flight, but keep nothing. */
   store?: boolean;
+  /** Names an answer holds, for the size bound; absent: one per item. */
+  namesIn?: (items: readonly unknown[]) => number;
 }
 
 interface Entry {
   connectionId: string;
   items: readonly unknown[];
   weight: number;
+  /** When its read began. */
+  readAt: number;
   expiresAt: number;
 }
 
@@ -52,7 +58,10 @@ interface Job {
   connectionId: string;
   load: () => Promise<readonly unknown[]>;
   store: boolean;
+  namesIn: NonNullable<CatalogCacheReadOptions['namesIn']>;
   waiting: number;
+  /** Set when it leaves the queue. */
+  startedAt?: number;
   promise: Promise<readonly unknown[]>;
   resolve: (items: readonly unknown[]) => void;
   reject: (error: unknown) => void;
@@ -68,8 +77,8 @@ interface Lane {
  * memory for five minutes, and the one gate through which `/api/catalog` reads
  * a data source (#640).
  *
- * A discovery call cannot be cancelled: it opens its own session and closes it
- * when it ends, at the latest on the driver's time limit. So a caller that
+ * A discovery call cannot be cancelled: it keeps its session until it ends, at
+ * the latest on the driver's time limit. So a caller that
  * gives up leaves the call running, and this class keeps that from piling up:
  * the same listing is read once however many callers ask, one connection has at
  * most `maxReadsPerConnection` reads running, a queued read nobody waits for
@@ -99,13 +108,16 @@ export class CatalogListingCache {
     const signal = options.signal ?? requestBudgetSignal();
     signal?.throwIfAborted();
     const key = keyOf(ref);
+    const notBefore = options.notBefore ?? 0;
     const cached = options.refresh ? undefined : this.fresh(key);
-    if (cached) {
+    if (cached && cached.readAt >= notBefore) {
       this.entries.delete(key);
       this.entries.set(key, cached);
       return cached.items as readonly T[];
     }
-    const job = this.inFlight.get(key) ?? this.enqueue(key, ref.connectionId, load, options.store ?? true);
+    const running = this.inFlight.get(key);
+    // One that began too early goes on for those who wait for it; the new read takes its place and is what is kept
+    const job = running && (running.startedAt ?? Infinity) >= notBefore ? running : this.enqueue(key, ref.connectionId, load, options);
     return this.wait(job, signal) as Promise<readonly T[]>;
   }
 
@@ -144,7 +156,7 @@ export class CatalogListingCache {
     return entry;
   }
 
-  private enqueue(key: string, connectionId: string, load: Job['load'], store: boolean): Job {
+  private enqueue(key: string, connectionId: string, load: Job['load'], { store = true, namesIn = (items) => items.length }: CatalogCacheReadOptions): Job {
     let resolve!: Job['resolve'];
     let reject!: Job['reject'];
     const promise = new Promise<readonly unknown[]>((res, rej) => {
@@ -153,7 +165,7 @@ export class CatalogListingCache {
     });
     // Everyone may have left by the time it fails
     promise.catch(() => undefined);
-    const job: Job = { key, connectionId, load, store, waiting: 0, promise, resolve, reject };
+    const job: Job = { key, connectionId, load, store, namesIn, waiting: 0, promise, resolve, reject };
     this.inFlight.set(key, job);
     let lane = this.lanes.get(connectionId);
     if (!lane) {
@@ -198,6 +210,8 @@ export class CatalogListingCache {
   }
 
   private run(job: Job, lane: Lane): void {
+    const startedAt = Date.now();
+    job.startedAt = startedAt;
     let ended = false;
     const end = (settle: () => void) => {
       if (ended) return;
@@ -217,19 +231,19 @@ export class CatalogListingCache {
     outsideRequestBudget(async () => job.load()).then(
       (items) =>
         end(() => {
-          // No longer in flight under its key: the connection changed while it was read
-          if (job.store && this.inFlight.get(job.key) === job) this.store(job, items);
+          // No longer in flight under its key: the connection changed while it was read, or a later read took its place
+          if (job.store && this.inFlight.get(job.key) === job) this.store(job, items, startedAt);
           job.resolve(items);
         }),
       (error) => end(() => job.reject(error)),
     );
   }
 
-  private store(job: Job, items: readonly unknown[]): void {
+  private store(job: Job, items: readonly unknown[], readAt: number): void {
     this.remove(job.key);
-    const weight = ENTRY_WEIGHT + items.length;
+    const weight = ENTRY_WEIGHT + job.namesIn(items);
     if (weight > this.options.maxWeight) return;
-    this.entries.set(job.key, { connectionId: job.connectionId, items, weight, expiresAt: Date.now() + this.options.ttlMs });
+    this.entries.set(job.key, { connectionId: job.connectionId, items, weight, readAt, expiresAt: Date.now() + this.options.ttlMs });
     this.weight += weight;
     for (const key of this.entries.keys()) {
       if (this.weight <= this.options.maxWeight) break;

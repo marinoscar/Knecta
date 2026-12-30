@@ -6,7 +6,7 @@ import {
   type SqlTokenSpan,
 } from '../../../connections/drivers/read-only-sql';
 import type { StepResultData } from '../types';
-import type { SqlDialect } from './sql-analysis';
+import type { SqlDialect } from '../../../common/sql/sql-analysis';
 
 /**
  * Values of earlier steps in SQL (#558). Every step's SQL is written before

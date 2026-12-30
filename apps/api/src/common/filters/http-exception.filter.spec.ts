@@ -296,7 +296,7 @@ describe('HttpExceptionFilter', () => {
         expect.objectContaining({
           statusCode: 500,
           code: 'INTERNAL_ERROR',
-          message: 'Something went wrong',
+          message: 'An unexpected error occurred',
           details: expect.stringContaining('Error: Something went wrong'),
         }),
       );
@@ -313,9 +313,24 @@ describe('HttpExceptionFilter', () => {
       filter.catch(error, mockHost);
 
       const response = mockResponse.send.mock.calls[0][0];
-      expect(response.details).toBeUndefined();
+      expect(response.message).toBe('An unexpected error occurred');
+      expect(JSON.stringify(response)).not.toContain('Something went wrong');
 
       process.env.NODE_ENV = originalEnv;
+    });
+
+    it('answers a refusal of Fastify with its status and text', () => {
+      filter.catch(Object.assign(new Error('request file too large'), { code: 'FST_REQ_FILE_TOO_LARGE', statusCode: 413 }), mockHost);
+
+      expect(mockResponse.code).toHaveBeenCalledWith(413);
+      expect(mockResponse.send).toHaveBeenCalledWith(expect.objectContaining({ code: 'PAYLOAD_TOO_LARGE', message: 'request file too large' }));
+    });
+
+    it('gives no other error the status it carries', () => {
+      filter.catch(Object.assign(new Error('of a data source'), { code: 'E_LOGIN', statusCode: 401 }), mockHost);
+
+      expect(mockResponse.code).toHaveBeenCalledWith(500);
+      expect(mockResponse.send).toHaveBeenCalledWith(expect.objectContaining({ message: 'An unexpected error occurred' }));
     });
 
     it('should handle unknown exception types', () => {

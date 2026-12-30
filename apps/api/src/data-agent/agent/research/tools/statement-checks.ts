@@ -11,7 +11,7 @@ import {
   type StatementRefusalCode,
 } from '../../../../semantic-models/sources/dataset-statement';
 import { reducedFailure, statementGuardOf, WrappedStatementError } from '../../../../semantic-models/sources/dataset-statement-discovery';
-import { datasetOfTable, datasetsIn, readStatement, analyzeSql, sqlDialectOf, tableRef, type SqlDialect } from '../../sql/sql-analysis';
+import { datasetOfTable, datasetsIn, readStatement, analyzeSql, sqlDialectOf, tableRef, type SqlDialect } from '../../../../common/sql/sql-analysis';
 import type { GroundedStep, QuerySpec } from '../../types';
 import { checkQueryJoinsDetailed } from '../../utils/join-check';
 import { runValidatedQuery, type QueryExecutionRecord, type RunValidatedQueryOptions, type ValidatedQueryOutcome } from '../../utils/validated-query';

@@ -5,15 +5,15 @@
  * over a query dataset `error` is the kind and the code of the error, never
  * the message (#673).
  */
-import { contextBlock } from '../../context/context-block';
+import { contextBlock, type PromptContext } from '../../context/context-block';
 
 export interface RepairMetricsPromptParams {
   /** The engine in plain words, or null when unknown. */
   engine: string | null;
   /** `engine` of a metric: with several sources, that of its own. */
   metrics: { name: string; expression: string; error: string; engine?: string | null }[];
-  /** The generation context (and run instructions): first in the prompt, whole. */
-  instructions?: string;
+  /** The generation context (and run instructions): first in the prompt. */
+  instructions?: PromptContext;
 }
 
 export function buildRepairMetricsPrompt(p: RepairMetricsPromptParams): string {

@@ -15,7 +15,7 @@ import { applyUsedJoins, joinCheckReport, QueryJoinCheck } from '../utils/join-c
 import { checkPart, sidesOf } from '../combine/check-part';
 import { databaseTypeOfStep, dialectOfStep, sharesConnection } from '../utils/step-engine';
 import { combineRefusal } from '../utils/source-routing';
-import { datasetsIn, sqlDialectOf, tableRef } from '../sql/sql-analysis';
+import { datasetsIn, sqlDialectOf, tableRef } from '../../../common/sql/sql-analysis';
 import { PLACEHOLDER_FEEDBACK, stepValueProblems } from '../sql/step-values';
 import { buildVerifiedExamplesSection } from '../prompts/verified-examples.prompt';
 import {
@@ -25,6 +25,7 @@ import {
   unmetRequirementViolations,
 } from '../utils/question-requirements';
 import { queryDatasetFields } from '../utils/dataset-queries';
+import { traceErrorText } from '../../../llm/credential-redaction';
 
 export const QuerySpecSchema = z.object({
   queries: z.array(z.object({
@@ -227,7 +228,7 @@ export function createSqlBuilderNode(
         } catch (invokeError) {
           // A model call past its time limit ends the answer (DA5.1)
           if (isLlmTimeoutError(invokeError)) throw invokeError;
-          lastFailure = invokeError instanceof Error ? invokeError.message : String(invokeError);
+          lastFailure = traceErrorText(invokeError);
           if (endsNodeRetries(invokeError)) break;
         }
       }
@@ -326,7 +327,7 @@ export function createSqlBuilderNode(
           if (isLlmTimeoutError(invokeError)) throw invokeError;
           violations = [
             ...violations,
-            `Regeneration failed: ${invokeError instanceof Error ? invokeError.message : String(invokeError)}`,
+            `Regeneration failed: ${traceErrorText(invokeError)}`,
           ];
         }
         if (regenerated.length > 0) {
@@ -417,7 +418,7 @@ export function createSqlBuilderNode(
         tokensUsed: nodeTokens,
       };
     } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
+      const msg = traceErrorText(error);
       return sqlGenerationFailed(msg, { prompt: 0, completion: 0, total: 0 });
     }
   };

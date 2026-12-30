@@ -10,6 +10,7 @@ import {
   Logger,
   UnauthorizedException,
   ForbiddenException,
+  HttpException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { DatabaseSeedException } from '../common/exceptions/database-seed.exception';
@@ -183,7 +184,8 @@ export class AuthController {
       this.logger.error('Error in OAuth callback', error);
     }
     const appUrl = this.configService.get<string>('appUrl');
-    const errorMessage = error instanceof Error
+    // Only a sentence of our own: another error can name a host or a login
+    const errorMessage = error instanceof HttpException
       ? encodeURIComponent(error.message.replace(/[\r\n]/g, ' ').substring(0, 200))
       : 'authentication_failed';
     res.redirect(`${appUrl}/auth/callback?error=${errorMessage}`);

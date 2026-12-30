@@ -17,6 +17,7 @@ import { CROSS_SOURCE_METRIC } from '../../semantic-models/agent/metrics/metric-
 import type { OntologyTopology, TopologyEdge, TopologyMarker } from '../join-paths/join-path-resolver';
 import { connectionOfDecision, decideQuerySource } from '../verified-queries/verified-query-source';
 import { CROSS_SOURCE_ENGINE, isCrossSourceQueryDataset } from '../../semantic-models/sources/dataset-relation';
+import { acceptedByPerson } from './held-back-relationships';
 
 /** Where one statement runs. */
 export interface QuerySource {
@@ -228,7 +229,7 @@ export class AnswerSources {
   private mayJoin(relationship: string): boolean {
     const element = this.input.elements.find((e) => e.kind === 'relationship' && e.key === relationship);
     if (!element || !element.inModel || element.reviewStatus === 'rejected') return false;
-    return element.checkStatus === 'passed' || (element.reviewStatus === 'accepted' && element.decidedAt !== null);
+    return element.checkStatus === 'passed' || acceptedByPerson(element);
   }
 }
 

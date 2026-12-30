@@ -3,20 +3,27 @@
  * table picker. Names, types, estimates and comments, never a data value.
  */
 import { ApiError, api } from './api';
+import { catalogFailureMessage } from './catalogFailure';
 import { hasErrorCode } from './errorCodes';
 import { retryAfterSeconds } from './semanticModelSuggestions';
 import type { ColumnInfo, TableReference } from '../types';
 
-/** Rows of one catalog page. */
-export const CATALOG_PAGE_SIZE = 50;
-/** Limits of one run, and of one search or "Select all" (design record, section 16). */
+/** Tables of one page of a search. */
+export const CATALOG_PAGE_SIZE = 25;
+/** Databases or schemas of one page of a list. */
+export const LEVEL_PAGE_SIZE = 50;
+/** Limits of one run; also of one search and of one "Select all" (design record, section 16). */
 export const MAX_RUN_TABLES = 2000;
 export const MAX_RUN_CONNECTIONS = 20;
-export const MAX_SEARCH_CONNECTIONS = 20;
 
 export type CatalogKind = 'warehouse' | 'files';
 export type CatalogTableType = 'table' | 'view' | 'files';
-export type CatalogReason = 'timeout' | 'permission_denied' | 'discovery_failed';
+/**
+ * `too_many_matches`: the data source gives only so many. `no_warehouse`: it
+ * needs one running, to count only (a schema's `reason`) or also to list and
+ * search. `unity_catalog_required`: Databricks tables outside Unity Catalog.
+ */
+export type CatalogReason = 'timeout' | 'permission_denied' | 'discovery_failed' | 'too_many_matches' | 'no_warehouse' | 'unity_catalog_required';
 
 export interface CatalogConnection {
   id: string;
@@ -26,7 +33,7 @@ export interface CatalogConnection {
   databaseName: string | null;
   capabilities: { discovery: boolean };
   lastTestedAt: string | null;
-  /** Only when every listing of the connection is in the API's memory. */
+  /** Only when all its tables were counted or listed and that is in the API's memory. */
   tableCountEstimate?: number;
 }
 
@@ -49,7 +56,7 @@ export interface CatalogDatabases {
 
 export interface CatalogSchema {
   name: string;
-  /** Null, with `reason`, when the schema could not be listed. */
+  /** Null, with `reason`, when its tables could not be counted. */
   tableCount: number | null;
   reason?: CatalogReason;
 }
@@ -74,11 +81,18 @@ export interface CatalogPartial {
 
 export interface CatalogTablesPage {
   items: CatalogTable[];
-  total: number;
+  /** Null while the number of matches is not known: `hasMore` then says whether there is another page. */
+  total: number | null;
+  totalIsExact?: boolean;
   page: number;
   pageSize: number;
-  totalPages: number;
+  totalPages: number | null;
+  hasMore?: boolean;
   partial: CatalogPartial[];
+  /** What was searched on each connection: all its databases, the one asked for, or only the saved one. */
+  scope?: { connectionId: string; searched: 'account' | 'database' | 'saved_database' }[];
+  /** Only for a refresh: when the tables were read again. */
+  readAt?: string;
 }
 
 /** What `tables` and `resolve` select by. One of `q`, `database` and `schema` is required. */
@@ -108,32 +122,122 @@ export function listCatalogConnections(): Promise<CatalogConnection[]> {
   return api.get<CatalogConnection[]>('/catalog/connections');
 }
 
-/** An API that says nothing of the listing answered a complete one. */
+/** Entries the API gives of a level of the tree at once. */
+const TREE_PAGE_SIZE = 100;
+
+interface TreePage {
+  items?: CatalogDatabase[];
+  /** What an older API calls `items`; it answers every entry at once. */
+  databases?: CatalogDatabase[];
+  totalPages?: number;
+  listing?: CatalogListing;
+  readAt?: string;
+}
+
+/**
+ * When each connection was last read again (`readAt` of the answer to a
+ * refresh). Sent with what is asked next: another server of the API may still
+ * hold an older listing.
+ */
+const readAgainAt = new Map<string, string>();
+
+function readAgain(connectionIds: readonly string[], readAt: string | undefined): void {
+  // An older API does not say it; of two refreshes, the later one counts
+  if (readAt) for (const id of connectionIds) if (readAt > (readAgainAt.get(id) ?? '')) readAgainAt.set(id, readAt);
+}
+
+/** The latest of the connections asked about; ISO instants sort as text. */
+const notBefore = (connectionIds: readonly string[]): string | undefined =>
+  connectionIds.flatMap((id) => readAgainAt.get(id) ?? []).sort().pop();
+
+/**
+ * Every database of a connection, on all its pages. Past the API's memory for
+ * the first page is past it for all. An API that says nothing of the listing
+ * answered a complete one.
+ */
 export async function listCatalogDatabases(connectionId: string, refresh = false): Promise<CatalogDatabases> {
-  const answer = await api.get<{ databases: CatalogDatabase[]; listing?: CatalogListing }>(`/catalog/connections/${connectionId}/tree?${queryOf({ refresh })}`);
-  return { databases: answer.databases, listing: answer.listing ?? { status: 'complete' } };
+  const read = (page: number) =>
+    api.get<TreePage>(
+      `/catalog/connections/${connectionId}/tree?${queryOf({ page, pageSize: TREE_PAGE_SIZE, refresh: refresh && page === 1, notBefore: notBefore([connectionId]) })}`,
+    );
+  const first = await read(1);
+  readAgain([connectionId], first.readAt);
+  const others = await Promise.all(Array.from({ length: (first.totalPages ?? 1) - 1 }, (_, i) => read(i + 2)));
+  return { databases: [first, ...others].flatMap((p) => p.items ?? p.databases ?? []), listing: first.listing ?? { status: 'complete' } };
 }
 
-export async function listCatalogSchemas(connectionId: string, database: string, refresh = false): Promise<CatalogSchema[]> {
-  const answer = await api.get<{ schemas: CatalogSchema[] }>(`/catalog/connections/${connectionId}/tree?${queryOf({ database, refresh })}`);
-  return answer.schemas;
+/** One page of the databases of a connection, or of the schemas of one of them: what a list shows that filters as the person types. */
+export interface CatalogLevelPage<T> {
+  items: T[];
+  total: number;
+  page: number;
+  totalPages: number;
+  /** Of the databases only. */
+  listing?: CatalogListing;
 }
 
-export function searchCatalogTables(filter: CatalogFilter, options: { sort: CatalogSort; page: number; refresh?: boolean }): Promise<CatalogTablesPage> {
+export interface CatalogLevelRequest {
+  connectionId: string;
+  /** Its schemas; without one, the databases of the connection. */
+  database?: string;
+  /** Text in the name. */
+  q?: string;
+  page: number;
+  refresh?: boolean;
+}
+
+export async function readCatalogLevel<T extends CatalogDatabase | CatalogSchema>({ connectionId, ...rest }: CatalogLevelRequest, signal?: AbortSignal): Promise<CatalogLevelPage<T>> {
+  const params = queryOf({ ...rest, pageSize: LEVEL_PAGE_SIZE, notBefore: notBefore([connectionId]) });
+  const level = await api.get<CatalogLevelPage<T> & { readAt?: string }>(`/catalog/connections/${connectionId}/tree?${params}`, { signal });
+  readAgain([connectionId], level.readAt);
+  return level;
+}
+
+export async function searchCatalogTables(
+  filter: CatalogFilter,
+  options: { sort: CatalogSort; page: number; refresh?: boolean },
+  signal?: AbortSignal,
+): Promise<CatalogTablesPage> {
   const { connectionIds, ...rest } = filter;
-  const params = queryOf({ ...rest, ...options, pageSize: CATALOG_PAGE_SIZE });
+  const params = queryOf({ ...rest, ...options, pageSize: CATALOG_PAGE_SIZE, notBefore: notBefore(connectionIds) });
   for (const id of connectionIds) params.append('connectionIds', id);
-  return api.get<CatalogTablesPage>(`/catalog/tables?${params}`);
+  const page = await api.get<CatalogTablesPage>(`/catalog/tables?${params}`, { signal });
+  readAgain(connectionIds, page.readAt);
+  return page;
 }
 
 /** Every table the filter matches, for "Select all". Writes nothing. */
 export function resolveCatalogTables(filter: CatalogFilter): Promise<{ items: ResolvedTable[]; total: number; partial: CatalogPartial[] }> {
-  return api.post('/catalog/tables/resolve', { filter });
+  const since = notBefore(filter.connectionIds);
+  return api.post(`/catalog/tables/resolve${since ? `?${queryOf({ notBefore: since })}` : ''}`, { filter });
 }
 
 export function listCatalogColumns(table: TableReference): Promise<ColumnInfo[]> {
   const { connectionId, database, schema, table: name } = table;
   return api.get<ColumnInfo[]>(`/catalog/tables/columns?${queryOf({ connectionId, database, schema, table: name })}`);
+}
+
+/** How often people queried a table, from the query history of its connection (#1349). Counts only. */
+export interface CatalogTableUsage {
+  database: string;
+  schema: string;
+  table: string;
+  queries: number;
+  people: number;
+}
+
+export interface CatalogUsage {
+  /** Any other than `ok` comes with no tables: the picker then says nothing of use. */
+  status: 'ok' | 'off' | 'needs_permission' | 'not_supported' | 'unavailable';
+  days: number;
+  /** The most queried first, at most 5,000. */
+  tables: CatalogTableUsage[];
+  truncated: boolean;
+}
+
+/** The tables of a connection that people query. Without `days` those of the connection's own setting. The API takes 10 a minute. */
+export function getCatalogUsage(connectionId: string, days?: number): Promise<CatalogUsage> {
+  return api.get<CatalogUsage>(`/catalog/usage?${queryOf({ connectionId, days })}`);
 }
 
 // ------------------------------------------------------------------ words
@@ -162,12 +266,16 @@ export function schemaLabel(schema: string): string {
 /** Why something could not be listed. A timeout and a failure read the same to a person. */
 export function catalogReasonText(reason: CatalogReason | 'no_discovery' | undefined): string {
   if (reason === 'no_discovery') return 'Knecta cannot list its tables yet';
+  if (reason === 'too_many_matches') return 'too many tables match, so type more of the name';
+  if (reason === 'no_warehouse') return 'its SQL warehouse is not running or did not answer, so start it or wait a few minutes, then try again';
+  if (reason === 'unity_catalog_required') return 'Knecta reads Databricks tables only from Unity Catalog, and these are not in it, so choose tables that are';
   return reason === 'permission_denied' ? 'the connection may not read it' : 'it could not be read in time or at all';
 }
 
 /** Why only the saved database of a connection is offered. */
 export function listingReasonText(reason: CatalogListing['reason']): string {
   if (reason === 'permission_denied') return 'its login may not list the others';
+  if (reason === 'no_warehouse') return 'the SQL warehouse is not running or did not answer, so start it or wait a few minutes, then try again';
   if (reason === 'not_supported') return 'Knecta reads only that one on this type of connection';
   return 'the others could not be read in time or at all';
 }
@@ -180,6 +288,8 @@ export function catalogErrorMessage(err: unknown): string {
       return `Too many requests. Try again in ${s ? `${s} ${s === 1 ? 'second' : 'seconds'}` : 'a minute'}.`;
     }
     if (err.status === 403) return 'You do not have permission to read connections.';
+    const failure = catalogFailureMessage(err);
+    if (failure) return failure;
     if (hasErrorCode(err, 'CATALOG_UNAVAILABLE')) {
       const reason = (err.details as { reason?: CatalogReason } | undefined)?.reason;
       return reason === 'permission_denied'

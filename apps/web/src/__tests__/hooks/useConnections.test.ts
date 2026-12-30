@@ -230,6 +230,20 @@ describe('useConnections', () => {
       expect(result.current.error).toBeTruthy();
     });
 
+    it.each([
+      ['CONNECTION_PASSWORD_REQUIRED', 400],
+      ['CONNECTION_CREATION_RESTRICTED', 403],
+    ])('should leave %s to the form', async (code, status) => {
+      server.use(http.patch('*/api/connections/:id', () => HttpResponse.json({ code, message: 'Refused' }, { status })));
+
+      const { result } = renderHook(() => useConnections());
+
+      await act(async () => {
+        await expect(result.current.updateConnection('conn-1', { host: 'db2.example.com' })).rejects.toMatchObject({ code });
+      });
+      expect(result.current.error).toBeNull();
+    });
+
     it('should refresh connections list after successful update', async () => {
       const { result } = renderHook(() => useConnections());
 

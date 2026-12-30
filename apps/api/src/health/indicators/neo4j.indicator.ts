@@ -34,7 +34,8 @@ export class Neo4jHealthIndicator extends HealthIndicator {
       throw new HealthCheckError(
         'Neo4j check failed',
         this.getStatus(key, false, {
-          message: error instanceof Error ? error.message : 'Unknown error',
+          // The route is public: the text of the error can name the host
+          message: 'The graph database did not answer',
           responseTime: `${responseTime}ms`,
         }),
       );

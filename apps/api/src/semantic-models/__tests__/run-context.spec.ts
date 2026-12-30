@@ -1,6 +1,6 @@
 /**
- * SMC.7 (#642): the three forms of the context of a run body, as stored on the
- * run, and nothing of the text in the audit row or the log.
+ * SMC.7 (#642): the three forms of the context of a run body, as the joined
+ * text of the run and its context part rows (#1340), and nothing of the text in the audit row or the log.
  */
 import { Logger } from '@nestjs/common';
 import { storedRuns } from '../runs/__tests__/helpers/stored-runs';
@@ -12,16 +12,21 @@ const body = { connectionId: CONNECTION, databaseName: 'db', selectedSchemas: ['
 function setup() {
   const create = jest.fn(async ({ data }: any) => ({ id: 'run-1', ...data }));
   const audit = jest.fn(async (_args: any) => ({}));
+  const createParts = jest.fn(async (_args: any) => ({ count: 1 }));
   const prisma = {
     dataConnection: { findUnique: jest.fn(async () => ({ id: CONNECTION, dbType: 'postgresql', lastTestResult: true })) },
     semanticModel: { findMany: jest.fn(async () => []) },
     semanticModelRun: { create },
+    semanticModelContextPart: { createMany: createParts, findMany: jest.fn(async () => []) },
     auditEvent: { create: audit },
   };
   return {
     service: new SemanticModelsService(prisma as any, undefined, undefined, undefined, storedRuns(prisma)),
     stored: () => create.mock.calls[0][0].data,
     audited: () => audit.mock.calls[0][0].data,
+    createParts,
+    /** The parts of the run, as its own rows (#1340). */
+    parts: () => createParts.mock.calls[0][0].data,
   };
 }
 
@@ -46,7 +51,8 @@ describe('the context of a new run (SMC.7)', () => {
     ];
     await t.service.createRun({ ...body, contextParts: parts }, 'u-1');
     const joined = `### File: a.md\n${long}\n\nRUNSECRET two`;
-    expect(t.stored().contextParts).toEqual([parts[0], parts[2]]);
+    expect(t.parts()).toEqual([parts[0], parts[2]].map((p, position) => ({ ...p, isSql: false, position, runId: 'run-1', addedById: 'u-1' })));
+    expect(t.stored()).not.toHaveProperty('contextParts');
     expect(t.stored().instructions).toBe(joined);
     expect(t.audited().meta).toMatchObject({ contextParts: 2, contextLength: joined.length });
     clean(t.audited());
@@ -56,7 +62,7 @@ describe('the context of a new run (SMC.7)', () => {
     const t = setup();
     await t.service.createRun({ ...body, [key]: long }, 'u-1');
     expect(t.stored().instructions).toBe(long);
-    expect(t.stored().contextParts).toEqual([{ kind: 'text', title: '', text: long }]);
+    expect(t.parts()).toEqual([{ kind: 'text', isSql: false, title: '', text: long, position: 0, runId: 'run-1', addedById: 'u-1' }]);
     expect(t.audited().meta).toMatchObject({ contextParts: 1, contextLength: long.length });
     clean(t.audited());
   });
@@ -66,6 +72,7 @@ describe('the context of a new run (SMC.7)', () => {
     await t.service.createRun({ ...body, ...extra }, 'u-1');
     expect(t.stored().instructions).toBeNull();
     expect(t.stored()).not.toHaveProperty('contextParts');
+    expect(t.createParts).not.toHaveBeenCalled();
     expect(t.audited().meta).toMatchObject({ contextParts: 0, contextLength: 0 });
   });
 });

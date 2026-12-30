@@ -1,0 +1,53 @@
+import { ModelDraftsService } from '../model-drafts.service';
+
+/**
+ * Requests that wait for a person's lock each hold a connection of the pool:
+ * with more of them than the pool has, the one that holds the lock stopped and
+ * the others answered 503 BULK_TIMEOUT (#1340). The service takes turns first.
+ */
+describe('ModelDraftsService: creations take turns before they open a transaction', () => {
+  function build() {
+    const open = { all: 0, most: 0, of: new Map<string, number>(), mostOfOne: 0 };
+    const prisma = {
+      $transaction: jest.fn(async (work: (tx: unknown) => Promise<unknown>) => {
+        let user = '';
+        open.most = Math.max(open.most, ++open.all);
+        try {
+          return await work({
+            $executeRaw: jest.fn(async (_sql: unknown, key: string) => {
+              user = key;
+              open.of.set(user, (open.of.get(user) ?? 0) + 1);
+              open.mostOfOne = Math.max(open.mostOfOne, open.of.get(user)!);
+              await new Promise((resolve) => setTimeout(resolve, 2));
+            }),
+            semanticModelDraft: {
+              findMany: jest.fn().mockResolvedValue([]),
+              create: jest.fn(async () => ({ id: 'd', selection: [], updatedAt: new Date(), createdAt: new Date() })),
+            },
+          });
+        } finally {
+          open.all--;
+          open.of.set(user, open.of.get(user)! - 1);
+        }
+      }),
+    };
+    return { service: new ModelDraftsService(prisma as never, {} as never), prisma, open };
+  }
+
+  it('one at a time of a person and two in all, and every one is made', async () => {
+    const { service, prisma, open } = build();
+
+    await Promise.all(['ana', 'luis', 'rosa'].flatMap((user) => Array.from({ length: 14 }, () => service.create({}, user))));
+
+    expect(prisma.$transaction).toHaveBeenCalledTimes(42);
+    expect(open).toMatchObject({ most: 2, mostOfOne: 1 });
+  });
+
+  it('a refused creation gives its turn back', async () => {
+    const { service, prisma } = build();
+    prisma.$transaction.mockRejectedValueOnce(new Error('refused'));
+
+    await expect(service.create({}, 'ana')).rejects.toThrow('refused');
+    await expect(service.create({}, 'ana')).resolves.toMatchObject({ id: 'd' });
+  });
+});

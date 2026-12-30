@@ -10,7 +10,7 @@
  * also asks for plausible business terms, tagged `creative`, and the reason
  * says that they are not shown by the evidence.
  */
-import { contextBlock } from '../context/context-block';
+import { contextBlock, type PromptContext } from '../context/context-block';
 import type { DatasetFacts, FieldFacts, MetricFacts, RelationshipFacts, SuggestionMode, SuggestionTarget } from './suggestion-types';
 import { QUERY_SOURCE_LABEL } from './suggestion-input';
 
@@ -79,7 +79,7 @@ export interface ElementPromptParams {
   field?: FieldFacts;
   /** Neighbouring field names of the dataset (the field itself left out). */
   neighbours: string[];
-  context: string | null;
+  context: PromptContext;
 }
 
 /** Prompt of one suggestion call for one dataset or field. Pure. */
@@ -120,7 +120,7 @@ interface JoinOrMetricPromptParams {
   target: SuggestionTarget;
   mode: SuggestionMode;
   count: number;
-  context: string | null;
+  context: PromptContext;
 }
 
 /** Prompt of the description suggestions of one relationship (SMA.4). Pure. */
@@ -180,7 +180,7 @@ export interface BulkSynonymPromptParams {
   count: number;
   dataset: DatasetFacts;
   fields: FieldFacts[];
-  context: string | null;
+  context: PromptContext;
 }
 
 /** Prompt of one bulk synonym call over several fields of one dataset (SMS.4). Pure. */

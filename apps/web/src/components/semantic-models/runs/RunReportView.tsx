@@ -1,7 +1,8 @@
 /**
  * The report of one ended generation run (SMQ.14, mock 4): header with the
  * run time, duration, tables selected and outcome; four tiles (Datasets,
- * Relationships, Metrics, Ossie schema); "Review these first"; "Rejected by
+ * Relationships, Metrics, Ossie schema); "Review these first"; what the agent
+ * read, what it built and checked and what it could not use (#1350); "Rejected by
  * checks"; the steps of the run; and its cost with the traces. Everything is
  * read from the stored report (SMQ.2); a run recorded before reports existed
  * shows an empty state that says so. A regeneration run (SMQ.16) adds its
@@ -14,17 +15,24 @@ import { Replay as RetryIcon } from '@mui/icons-material';
 import { Assessment as ReportIcon, Block as CancelledIcon } from '@mui/icons-material';
 import type { RunWithReport, SemanticModelRunReport } from '../../../services/semanticModelRuns';
 import { listElements, type ModelElement } from '../../../services/semanticModelElements';
+import { useCanOpenLlmProviders } from '../../../hooks/useCanOpenLlmProviders';
 import { usePermissions } from '../../../hooks/usePermissions';
 import { EmptyState, StatusChip, formatDateTime, useDisplayTimeZone } from '../../../ui';
 import type { SemanticModelSource } from '../../../types';
 import { leftBehindText } from '../../../utils/leftBehind';
 import { keyLabel, scopeLabel, tableId, type TableScope } from '../modelSources';
 import { EntryName, failedCountWords, queryDatasetOf } from '../queryEntries';
+import { provenanceInShort } from '../review/provenanceText';
+import { ProviderPageLink } from './ProviderPageLink';
 import { queryReasonSentence, reasonSentence } from '../review/reasonSentences';
 import { CodeText } from '../review/ReviewParts';
+import { useContextPartNames } from '../review/useContextPartNames';
 import { AcrossConnectionsReport } from './AcrossConnectionsReport';
+import { ContextNotUsed, EvidenceReport, evidenceRows, useContextFileNames, useFileNames } from './EvidenceReport';
+import { contextNotUsed, contextRows, readingSentence } from './evidenceText';
 import { RejectedByChecks } from './RejectedByChecks';
-import { keyedSourcesOfRun } from './runSources';
+import { EvidenceNotUsed, ReportRows, builtRows } from './RunReportBlocks';
+import { keyedSourcesOfRun, sourcesOfRun } from './runSources';
 import { RunTracesDialog } from './RunTracesDialog';
 import { RegenerationSummary } from '../regeneration/RegenerationSummary';
 import {
@@ -38,6 +46,7 @@ import {
   runDurationMs,
   relationshipChecks,
   runSteps,
+  sampleSentence,
 } from './runReport';
 
 export interface RunReportViewProps {
@@ -142,12 +151,14 @@ function tiles(report: SemanticModelRunReport, spec: RunReportViewProps['spec'])
   const fatal = report.validation.fatal.length;
   const warnings = report.validation.warnings.length;
   const specVersion = spec?.version ?? null;
-  const invalid = ossie.length > 0 || spec?.valid === false;
+  // A run that saved nothing says nothing about the schema unless its own check found a problem
   const notSaved = report.outcome === 'failed';
-  const ossieValue = invalid ? plural(Math.max(ossie.length, 1), 'problem', 'problems') : notSaved && fatal > 0 ? 'Not checked' : 'Valid';
-  const ossieSub = [specVersion ? `Version ${specVersion}` : null, plural(fatal, 'error', 'errors'), plural(warnings, 'warning', 'warnings')]
-    .filter(Boolean)
-    .join(', ');
+  const invalid = ossie.length > 0 || (!notSaved && spec?.valid === false);
+  const ossieValue = invalid ? plural(Math.max(ossie.length, 1), 'problem', 'problems') : notSaved ? 'Not checked' : 'Valid';
+  const nothingToSay = notSaved && !invalid && fatal === 0 && warnings === 0;
+  const ossieSub = nothingToSay
+    ? 'No model was saved'
+    : [specVersion ? `Version ${specVersion}` : null, plural(fatal, 'error', 'errors'), plural(warnings, 'warning', 'warnings')].filter(Boolean).join(', ');
   return [
     {
       label: 'Datasets',
@@ -199,13 +210,19 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
   useDisplayTimeZone();
   const sources = modelSources ?? keyedSourcesOfRun(run);
   const { hasPermission } = usePermissions();
+  const canOpenProviders = useCanOpenLlmProviders();
   const canReadTraces = hasPermission('semantic_models:read');
   const canRetry = Boolean(onRetryTable && modelId && hasPermission('semantic_models:generate'));
   const retryable = (entry: TableScope) => canRetry && (!retryableTables || retryableTables.includes(tableId(entry)));
   const [tracesOpen, setTracesOpen] = useState(false);
   const report = run.report ?? null;
   const unproven = (report && relationshipChecks(report)?.inconclusive) ?? 0;
+  // Absent on older runs, and on a run without a context
+  const context = report?.context ?? null;
+  const contextFiles = useContextFileNames(modelId, context);
   const unprovenItems = useUnprovenRelationships(modelId, isLatest && unproven > 0);
+  const partNames = useContextPartNames(modelId, unprovenItems.flatMap((e) => e.provenance ?? []));
+  const fileNames = useFileNames(modelId, report?.evidence);
 
   if (run.status === 'cancelled') {
     return (
@@ -235,8 +252,13 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
   const duration = runDurationMs(run);
   const steps = runSteps(report);
   const cost = runCost(run, report);
+  const sample = sampleSentence(report);
   const failed = report.datasets.failed;
   const metricsWait = metricsWaiting?.needsReview ?? 0;
+  const connections = new Set(sourcesOfRun(run).map((s) => s.connectionId)).size;
+  const evidence = report.evidence ? evidenceRows(report.evidence, fileNames, sources) : [];
+  const notUsed = evidence.filter((r) => r.notes.length > 0);
+  const contextNotes = context ? contextNotUsed(context, contextFiles) : [];
 
   const reviewRows: ReactNode[] = [];
   if (report.outcome === 'failed' && report.validation.fatal.length > 0) {
@@ -266,9 +288,13 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
           </>
         }
         body={
-          queryDatasetOf(t) === null
-            ? `${reasonSentence(t.reasonCode) ?? ''}${report.outcome === 'failed' ? '' : ' The model is saved without this table.'}`.trim()
-            : `${queryReasonSentence(t.reasonCode) ?? ''} The dataset stays in the model as it was.`.trim()
+          <ProviderPageLink
+            text={
+              queryDatasetOf(t) === null
+                ? `${reasonSentence(t.reasonCode, { canOpenProviders }) ?? ''}${report.outcome === 'failed' ? '' : ' The model is saved without this table.'}`.trim()
+                : `${queryReasonSentence(t.reasonCode, { canOpenProviders }) ?? ''} The dataset stays in the model as it was.`.trim()
+            }
+          />
         }
         action={
           retryable(t) ? (
@@ -288,12 +314,20 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
         body={
           unprovenItems.length > 0 ? (
             <Box component="ul" sx={{ m: 0, pl: 0, listStyle: 'none' }}>
-              {unprovenItems.map((e) => (
-                <li key={e.id}>
-                  <CodeText>{relName(e)}</CodeText>
-                  {`: ${(reasonSentence(e.reasonCode) ?? 'The proof could not run.').replace(/^./, (c) => c.toLowerCase())}`}
-                </li>
-              ))}
+              {unprovenItems.map((e) => {
+                const from = partNames === undefined ? null : provenanceInShort(e.provenance, partNames);
+                return (
+                  <li key={e.id}>
+                    <CodeText>{relName(e)}</CodeText>
+                    {`: ${(reasonSentence(e.reasonCode) ?? 'The proof could not run.').replace(/^./, (c) => c.toLowerCase())}`}
+                    {from && (
+                      <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+                        {from}
+                      </Typography>
+                    )}
+                  </li>
+                );
+              })}
             </Box>
           ) : (
             'They are in the model and wait for your decision.'
@@ -410,6 +444,31 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
               </Box>
             )}
           </Section>
+          <Section id="run-evidence" title="What the agent read">
+            <ReportRows rows={[['Tables', `${n(report.datasets.selected)}${connections > 1 ? `, on ${n(connections)} connections` : ''}`], ...(context ? contextRows(context) : [])]} />
+            {context && (
+              <Typography variant="body2" color="text.secondary" sx={{ mt: 1.5 }}>
+                {readingSentence(context)}
+              </Typography>
+            )}
+            {report.evidence && (
+              <>
+                <Divider sx={{ my: 2 }} />
+                <EvidenceReport evidence={report.evidence} rows={evidence} />
+              </>
+            )}
+          </Section>
+          <Section id="run-built" title="What it built and checked">
+            <ReportRows rows={builtRows(report)} />
+          </Section>
+          {(contextNotes.length > 0 || notUsed.length > 0) && (
+            <Section id="run-not-used" title="What it could not use">
+              <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+                {contextNotes.length > 0 && <ContextNotUsed notes={contextNotes} />}
+                {notUsed.length > 0 && <EvidenceNotUsed rows={notUsed} />}
+              </Box>
+            </Section>
+          )}
           {report.relationships.crossSource && (
             <Section id="run-across" title="Relationships across connections">
               <AcrossConnectionsReport found={report.relationships.crossSource} />
@@ -445,6 +504,11 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
                 </Box>
               ))}
             </Box>
+            {sample && (
+              <Typography variant="body2" color="text.secondary" sx={{ mt: 1 }}>
+                {sample}
+              </Typography>
+            )}
           </Section>
 
           {domains && (

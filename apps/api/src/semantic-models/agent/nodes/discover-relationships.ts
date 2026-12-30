@@ -4,6 +4,10 @@ import { ForeignKeyInfo } from '../../../connections/drivers/driver.interface';
 import { RelationshipCandidate, OverlapEvidence, candidateEnds } from '../types/relationship-candidate';
 import { SourceScope, TableKeys } from '../../sources/dataset-source';
 import { generateFKCandidates } from '../utils/naming-heuristics';
+import { provenUniqueCandidates } from '../utils/proven-unique-candidates';
+import { withQueryJoins } from '../utils/query-join-candidates';
+import { DEFAULT_MIN_FINGERPRINTS } from '../../../common/schemas/settings.schema';
+import { joinsToTry } from '../../evidence/observed-usage';
 import { SourceReads } from '../utils/source-reads';
 import { connectionOfDataset } from '../../sources/run-sources';
 import { Logger } from '@nestjs/common';
@@ -200,7 +204,7 @@ function targetDeclaredUnique(c: RelationshipCandidate, state: AgentStateType): 
 
 /** SMQ.7: confidence from the source alone (the proof replaces the overlap sample). */
 function confidenceFromSource(c: RelationshipCandidate): RelationshipCandidate {
-  c.confidence = c.source === 'database_constraint' ? 'high' : (c.namingScore ?? 0) >= 0.5 ? 'medium' : 'low';
+  c.confidence = c.source === 'database_constraint' ? 'high' : c.source === 'query_join' || (c.namingScore ?? 0) >= 0.5 ? 'medium' : 'low';
   return c;
 }
 
@@ -208,7 +212,7 @@ export function createDiscoverRelationshipsNode(
   discoveryService: DiscoveryService,
   emitProgress: (event: object) => void,
   /** SMQ.7: with the proof on, candidates are not filtered on a value-overlap sample (prove_relationships checks them) */
-  options: { proveRelationships?: boolean } = {},
+  options: { proveRelationships?: boolean; /** `semanticModel.evidence.minFingerprints` (#1348) */ minFingerprints?: number } = {},
 ) {
   const proveRelationships = options.proveRelationships ?? false;
   return async (state: AgentStateType) => {
@@ -228,26 +232,41 @@ export function createDiscoverRelationshipsNode(
     const namingCandidates = generateFKCandidates(state.datasets, state.foreignKeys);
     logger.log(`Found ${namingCandidates.length} naming-based candidates`);
 
-    // 1c. Deduplicate
-    const dedupedCandidates = deduplicateCandidates(explicitCandidates, namingCandidates, keys);
+    // 1c. #1345: onto columns proven unique, for tables that declare no key
+    const provenCandidates = provenUniqueCandidates(state.datasets, state.tableProfiles ?? []);
+    logger.log(`Found ${provenCandidates.length} candidates onto proven unique columns`);
 
-    // 1d. SMQ.7: drop type-only fallback candidates unless the target is a declared unique key
+    // 1d. Deduplicate: what a constraint or the name rules found stays as it is
+    const named = deduplicateCandidates(explicitCandidates, namingCandidates, keys);
+    const byName = deduplicateCandidates(named, provenCandidates, keys);
+
+    // #1348: joins in SQL that people wrote, which no name may tell
+    const dedupedCandidates = withQueryJoins(byName, joinsToTry(state.usage ?? [], options.minFingerprints ?? DEFAULT_MIN_FINGERPRINTS), state);
+    const queryJoins = dedupedCandidates.length - byName.length;
+    if (queryJoins > 0) logger.log(`Found ${queryJoins} candidates in SQL that people wrote`);
+
+    // 1e. SMQ.7: drop type-only fallback candidates unless the target is a declared unique key or SQL joins them
     const allCandidates = proveRelationships
-      ? dedupedCandidates.filter((c) => !c.typeOnly || targetDeclaredUnique(c, state))
+      ? dedupedCandidates.filter((c) => !c.typeOnly || c.usage || targetDeclaredUnique(c, state))
       : dedupedCandidates;
     const typeOnlyDropped = dedupedCandidates.length - allCandidates.length;
     logger.log(`After deduplication: ${allCandidates.length} total candidates (${typeOnlyDropped} type-only dropped)`);
 
     emitProgress({
       type: 'text',
-      content: `Found ${explicitCandidates.length} explicit FK constraints and ${namingCandidates.length} naming-based candidates`,
+      content: `Found ${explicitCandidates.length} explicit FK constraints, ${namingCandidates.length} naming-based candidates and ${provenCandidates.length} onto proven unique columns${queryJoins > 0 ? `, and ${queryJoins} in SQL that people wrote` : ''}`,
     });
 
     if (proveRelationships) {
       // SMQ.7: every candidate goes on; the model picks among them and
       // prove_relationships checks what it keeps against the whole table.
       const candidates = allCandidates.map(confidenceFromSource);
-      const junctionTables = detectJunctionTables(candidates, state);
+      // #1345: a table that others refer to is no bridge because it also refers to two small lookups
+      const referredTo = new Set(candidates.map((c) => keys.of(candidateEnds(c)[1])));
+      const junctionTables = detectJunctionTables(
+        candidates.filter((c) => (c.source !== 'proven_unique_column' && c.source !== 'query_join') || !referredTo.has(keys.of(candidateEnds(c)[0]))),
+        state,
+      );
       emitProgress({
         type: 'text',
         content: `Relationship candidates: ${candidates.length}${junctionTables.length > 0 ? ` (${junctionTables.length} junction tables)` : ''}`,

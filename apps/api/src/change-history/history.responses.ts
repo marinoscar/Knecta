@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import { HiddenSemanticModelSchema } from '../access/access.responses';
 import { component, dateTime, openObject, pageOf } from '../openapi/response-schema';
+import { REGENERATION_SCOPES } from '../semantic-models/regeneration/regeneration-types';
 import { BUSINESS_ITEM_KINDS, CHANGE_ACTIONS, CHANGED_FIELDS, MODEL_ITEM_KINDS } from './change-types';
 import { HISTORY_MARKS } from './history-view';
 
@@ -14,6 +15,20 @@ const CountsSchema = z
   .record(z.object({ added: z.number(), changed: z.number(), removed: z.number(), affected: z.number() }))
   .describe('Per kind of element. `affected`: only its check status changed; not in `changed`.');
 
+const ContextChangeSchema = component(
+  'HistoryContextChange',
+  z.object({
+    notesAdded: z.number(),
+    notesChanged: z.number(),
+    notesRemoved: z.number(),
+    filesAdded: z.number(),
+    filesReplaced: z.number().describe('Another content, or a new file with the name of a removed one, without case.'),
+    filesRemoved: z.number(),
+  }),
+)
+  .optional()
+  .describe('Notes and files of the generation context that changed. Absent when none did, and in versions stored before this field: `counts.context` counts their parts.');
+
 const PinSchema = z.object({ name: z.string(), by: PersonSchema.nullable().describe('Null when the person was deleted.'), at: dateTime() });
 
 const version = {
@@ -23,6 +38,11 @@ const version = {
   actor: PersonSchema.nullable().describe('Null when no person did it, or the person was deleted.'),
   counts: CountsSchema,
   labels: z.array(z.object({ kind, key: z.string(), fields })).describe('The first elements, at most 3.'),
+  contextChange: ContextChangeSchema,
+  regenerationScope: z
+    .enum(REGENERATION_SCOPES)
+    .optional()
+    .describe('Of `regenerated`: what the run was asked for; `context_change` updated what a changed context is about. Absent for other versions, and for those stored before this field.'),
   elementCount: z.number().describe('Added, changed and removed elements, without the affected ones.'),
   reason: z.string().nullable(),
   fileName: z.string().nullable(),
@@ -66,7 +86,7 @@ export const ElementSideSchema = component(
   'HistoryElementState',
   z.object({
     fragment: openObject(
-      'The element as Ossie writes it, without its own elements. A context part has `kind`, `title`, `blob`, and its `text` cut at 20,000 characters (null when it is not stored), `textLength` and `textTruncated`. Null when the element is not in the document.',
+      'The element as Ossie writes it, without its own elements. A context part has `kind`, `title`, `blob`, for a file Knecta read `file` (its name, size, pages and how it was read), and its `text` cut at 20,000 characters (null when it is not stored), `textLength` and `textTruncated`. Null when the element is not in the document.',
     ).nullable(),
     row: openObject('Its review state: origin, reviewStatus, checkStatus, reasonCode, inModel, editedByUser, proposal, evidence, decidedByUserId, decidedAt. Null for an element without one.').nullable(),
   }),
@@ -104,7 +124,7 @@ export const HistoryVersionDetailSchema = component(
 
 export const HistoryComparisonSchema = component(
   'HistoryComparison',
-  z.object({ from: z.number(), to: z.number(), counts: CountsSchema, ...pageOf(HistoryElementSchema) }),
+  z.object({ from: z.number(), to: z.number(), counts: CountsSchema, contextChange: ContextChangeSchema, ...pageOf(HistoryElementSchema) }),
 );
 
 export const HistoryTimelineSchema = component(

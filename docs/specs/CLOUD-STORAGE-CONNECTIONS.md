@@ -219,7 +219,7 @@ The `options` JSONB field stores cloud-specific parameters that do not map to th
 |-----|------|----------|-------------|
 | `region` | string | Yes | AWS region (e.g., `us-east-1`). Duplicate of `host` — stored in both for clarity. |
 | `bucket` | string | No | Default bucket for discovery. If omitted, the user picks during wizard. |
-| `pathPrefix` | string | No | Narrows listing to keys under this prefix (e.g., `prod/`). |
+| `pathPrefix` | string | No | The connection reads keys under this prefix only (e.g., `prod/`): [what it can read](#what-a-storage-connection-can-read). |
 | `endpointUrl` | string | No | Custom S3-compatible endpoint for non-AWS S3-compatible services. |
 
 #### Azure Blob
@@ -235,8 +235,28 @@ The `options` JSONB field stores cloud-specific parameters that do not map to th
 | Key | Type | Required | Description |
 |-----|------|----------|-------------|
 | `containerName` | string | No | Default container for discovery. If omitted, user picks during wizard. |
-| `pathPrefix` | string | No | Narrows listing to blobs under this prefix. |
+| `pathPrefix` | string | No | The connection reads blobs under this prefix only: [what it can read](#what-a-storage-connection-can-read). |
 | `authMethod` | `'key'` \| `'sas'` | No | Authentication method (default: `'key'`). `'sas'` stores the SAS token in `encryptedCredential`. |
+
+### What a storage connection can read
+
+`apps/api/src/connections/drivers/lake-path.ts` is the only place that turns a bucket or container, a folder and a table into an address, for both drivers. It applies to discovery, the catalog, column reads, samples, previews and queries.
+
+**Names, in every connection.** A database is one bucket or container, written plainly. An S3 access point ARN is not accepted as a bucket name; an access point alias is. A container name has no dot (`$root` and `$web` are accepted). A table address holds no `?`. The host and account are those of the connection.
+
+**With a `pathPrefix`** the prefix is a boundary, not only a listing filter:
+
+- A database must be the configured bucket or container, when one is set.
+- Schema and table names stay inside the folder: no empty part, `.`, `..` or control character.
+- An address holds no `*`, `?`, `[`, `]`, backslash, `%2e`, `%2f` or `%5c`.
+- A stored `pathPrefix` that is not a plain path is refused, never read as "no folder".
+- Every file a table manifest lists must be inside the folder.
+- The DuckDB secret is scoped to the folder, when a bucket is configured too.
+- SQL run on the connection is parsed first. A file name, or a table function that may read a file, is refused (`generate_series`, `unnest`, `range` and `generate_subscripts` are allowed).
+
+A name that is refused answers 404 on the discovery routes and `GET /api/catalog/tables/columns`.
+
+**Without a `pathPrefix`** the connection reads whatever its login may read, other buckets or containers included, and the session makes no file check. SQL the Data Agent writes is then kept from naming files by the [datasets-only guard](DATA_AGENT.md#20-datasets-only) (`dataAgent.guards.datasetsOnly.enabled`, on by default). Give the connection a login that can read only what its users may see, or set a `pathPrefix`.
 
 ### Credential Storage Convention
 
@@ -577,7 +597,7 @@ async listSchemas(params: ConnectionParams, database: string): Promise<SchemaInf
 }
 ```
 
-If `options.pathPrefix` is set, it is prepended to all listing calls to narrow the scope.
+If `options.pathPrefix` is set, every listing stays under it ([what a storage connection can read](#what-a-storage-connection-can-read)).
 
 ---
 
@@ -771,7 +791,7 @@ az://{container}/{pathPrefix}/{schema}/{table}.parquet       (Azure, single file
 az://{container}/{pathPrefix}/{schema}/{table}/**/*.parquet  (Azure, partitioned folder)
 ```
 
-`pathPrefix` is left out when not set. The schema `_root` adds no folder.
+`pathPrefix` is left out when not set. The schema `_root` adds no folder. `lake-path.ts` builds these addresses and refuses a name that leads elsewhere ([rules](#what-a-storage-connection-can-read)).
 
 ---
 
@@ -1073,29 +1093,25 @@ This is identical to the permission matrix for relational database connections. 
 
 The Semantic Model agent works with cloud storage connections through the existing `DiscoveryService` interface. The agent calls the same service methods regardless of the underlying connection type.
 
-![The New semantic model wizard with one card per source, warehouses and an S3 data lake](../ux/screenshots/web-semantic-model-wizard-sources-desktop-dark.png)
-*The wizard's sources: an S3 connection is a source like the warehouses.*
-
 ### Full Flow
 
 ```
 1. User opens the "New semantic model" wizard
-2. Choose tables: picks an S3 or Azure Blob source, then its bucket or container
-   (skipped when there is one)  GET /api/catalog/connections/:id/tree
+2. Names the model, adds context (optional) and ticks connections; step Tables then searches, or browses an S3 or Azure Blob source by bucket or container
+                                GET /api/catalog/connections/:id/tree
                                 → buckets / containers, then folders (`_root` reads "Top folder")
 3. Opens a folder, or searches, and ticks Parquet files and partitioned folders
                                 GET /api/catalog/tables
-4. Name and context
-5. Generate:                    POST /api/semantic-models/runs (with `selection`)
-6. Agent stream starts the run
-7. Agent - Per-table loop:
+4. Generate:                    POST /api/semantic-models/runs (with `draftId`)
+5. The run starts and works in the background
+6. Agent - Per-table loop:
    a. listColumns → DuckDB DESCRIBE on Parquet → ColumnInfo[]
    b. listForeignKeys → returns [] (no FKs in Parquet)
    c. getSampleData → DuckDB SELECT LIMIT 10
    d. getColumnStats → DuckDB aggregates per column
    e. LLM generates OSI table spec from column metadata + sample data + stats
-8. Agent - Relationship discovery:
-   a. No FK candidates from step 7b (empty)
+7. Agent - Relationship discovery:
+   a. No FK candidates from step 6b (empty)
    b. Heuristic naming analysis over column names (unchanged)
    c. Value-overlap validation via getColumnValueOverlap → DuckDB cross-table query
 9. Agent - Assemble, validate, persist OSI model
@@ -1166,7 +1182,7 @@ The flow is the same as for any connection ([DATA_AGENT.md](DATA_AGENT.md)): gro
 
 ### SQL Builder Dialect Mapping
 
-The SQL dialect is derived from the connection's `dbType` by `sqlDialectOf` (`apps/api/src/data-agent/agent/sql/sql-analysis.ts`): `s3` and `azure_blob` are `duckdb`; `postgresql`, `snowflake`, `mysql`, `sqlserver` and `databricks` keep their own name.
+The SQL dialect is derived from the connection's `dbType` by `sqlDialectOf` (`apps/api/src/common/sql/sql-analysis.ts`): `s3` and `azure_blob` are `duckdb`; `postgresql`, `snowflake`, `mysql`, `sqlserver` and `databricks` keep their own name.
 
 ### DuckDB Dialect Hints for SQL Builder
 
@@ -1526,7 +1542,7 @@ The table columns, pagination, search, and action buttons require no changes.
 
 ### 3. Semantic Model Wizard
 
-The wizard treats `s3` and `azure_blob` like other sources: their cards count buckets, and their folders are listed as schemas. See [SEMANTIC-MODELS.md](SEMANTIC-MODELS.md#2-newsemanticmodelpage).
+The wizard treats `s3` and `azure_blob` like other sources: its step Tables calls the two levels buckets (or containers) and folders. See [SEMANTIC-MODELS.md](SEMANTIC-MODELS.md#2-newsemanticmodelpage).
 
 ---
 

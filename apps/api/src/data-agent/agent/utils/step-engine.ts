@@ -1,5 +1,5 @@
 import type { AnswerSources } from '../../../ontologies/sources/answer-sources';
-import { sqlDialectOf, type SqlDialect } from '../sql/sql-analysis';
+import { sqlDialectOf, type SqlDialect } from '../../../common/sql/sql-analysis';
 import type { JoinPlanArtifact, PlanArtifact, StepResult } from '../types';
 
 /**

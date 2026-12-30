@@ -1,4 +1,4 @@
-import { isColumnRef, isSelect, splitAnd, type StatementOutline } from '../agent/sql/sql-analysis';
+import { isColumnRef, isSelect, splitAnd, type StatementOutline } from '../../common/sql/sql-analysis';
 import { fromItems, isBareColumn, isWritten, nodesOf } from './sql-nodes';
 
 /**

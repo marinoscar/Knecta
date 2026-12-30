@@ -243,7 +243,7 @@ export function YamlEditor({
         </Alert>
       )}
       {/* Toolbar */}
-      <Box sx={{ display: 'flex', gap: 1, mb: 2, alignItems: 'center', flexWrap: 'wrap' }}>
+      <Box sx={{ display: 'flex', gap: 1, mb: 2, alignItems: 'center', flexWrap: 'wrap', '& .MuiButton-root': { minHeight: { xs: 44, sm: 0 } } }}>
         {!readOnly && (
           <>
             <Button
@@ -272,7 +272,7 @@ export function YamlEditor({
             </Button>
           </>
         )}
-        <Box sx={{ flex: 1 }} />
+        <Box sx={{ flex: 1, display: { xs: 'none', sm: 'block' } }} />
         {readOnly && <Chip label="Read only" size="small" />}
         {isDirty && <Chip label="Unsaved changes" color="warning" size="small" />}
         <Button startIcon={<ContentCopyIcon />} variant="outlined" onClick={handleCopy}>

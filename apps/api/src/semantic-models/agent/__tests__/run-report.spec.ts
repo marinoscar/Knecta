@@ -58,6 +58,51 @@ describe('buildRunReport', () => {
   });
 });
 
+describe('the metric checks of a run (#1350)', () => {
+  const outcome = (name: string, kept: boolean, checkStatus: string, dryRun?: string) => ({
+    name,
+    kept,
+    checkStatus,
+    metric: { name },
+    evidence: { checks: dryRun ? { dry_run: dryRun } : {} },
+  });
+  const run = (metricOutcomes: unknown[], metricsProposal: unknown = { proposed: 7, answer: 'ok', dropped: 0, truncated: 0 }) =>
+    buildRunReport({ selectedTables: [], datasets: [], failedTables: [], failedTableDetails: [], tables: [], sources: [], semanticModel: null, metricOutcomes, metricsProposal } as any)
+      .metrics;
+
+  it('counts every checked metric by status, kept or not, and those the warehouse ran or refused', () => {
+    const metrics = run([
+      outcome('a', true, 'passed', 'passed'),
+      outcome('b', true, 'passed', 'passed'),
+      outcome('c', false, 'failed', 'failed'),
+      outcome('d', false, 'failed'),
+      outcome('e', true, 'inconclusive', 'inconclusive'),
+      outcome('f', true, 'not_checked'),
+      outcome('g', true, 'inconclusive', 'skipped'),
+    ]);
+    expect(metrics.checks).toEqual({ passed: 2, inconclusive: 2, failed: 2, notChecked: 1 });
+    expect(metrics.ran).toBe(3);
+  });
+
+  it('is all zero when the step proposed nothing', () => {
+    expect(run([])).toMatchObject({ checks: { passed: 0, inconclusive: 0, failed: 0, notChecked: 0 }, ran: 0 });
+  });
+
+  it('is absent when the metric step did not run', () => {
+    const metrics = run([], null);
+    expect(metrics).not.toHaveProperty('checks');
+    expect(metrics).not.toHaveProperty('ran');
+  });
+
+  it('keeps an older stored report without them readable, and a new report adds them', () => {
+    const older = { version: 1, outcome: 'completed', metrics: { kept: 2, rejected: 0 }, evidence: { sources: [{ sourceKind: 'sql_file', partId: 'p', sourceKey: null }] } };
+    expect(summarizeStoredReport(older)).toEqual({ outcome: 'completed', failedTables: [] });
+    const merged = mergeRunReport(older, buildErrorRunReport({ selectedTables: 1 }));
+    expect(merged.evidence).toEqual(older.evidence);
+    expect(merged.metrics).toEqual({ kept: 0, rejected: 0 });
+  });
+});
+
 describe('capList', () => {
   it('keeps short lists and counts the rest of long ones', () => {
     expect(capList(['a'], 2)).toEqual(['a']);

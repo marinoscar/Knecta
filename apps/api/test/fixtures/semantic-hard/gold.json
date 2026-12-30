@@ -1,0 +1,376 @@
+{
+  "keys": [
+    {
+      "table": "regions",
+      "columns": [
+        "code"
+      ]
+    },
+    {
+      "table": "industries",
+      "columns": [
+        "code"
+      ]
+    },
+    {
+      "table": "carriers",
+      "columns": [
+        "code"
+      ]
+    },
+    {
+      "table": "status_lookup",
+      "columns": [
+        "status_code"
+      ]
+    },
+    {
+      "table": "locations",
+      "columns": [
+        "location_id"
+      ]
+    },
+    {
+      "table": "employees",
+      "columns": [
+        "badge"
+      ]
+    },
+    {
+      "table": "CustomerAccounts",
+      "columns": [
+        "AccountNo"
+      ]
+    },
+    {
+      "table": "product_history",
+      "columns": [
+        "product_sk"
+      ]
+    },
+    {
+      "table": "product_history",
+      "columns": [
+        "product_no",
+        "valid_from"
+      ]
+    },
+    {
+      "table": "price_list",
+      "columns": [
+        "product_no",
+        "region_code"
+      ]
+    },
+    {
+      "table": "shipments",
+      "columns": [
+        "shipment_id"
+      ]
+    },
+    {
+      "table": "shipments",
+      "columns": [
+        "shipment_no"
+      ]
+    },
+    {
+      "table": "shipment_lines",
+      "columns": [
+        "shipment_id",
+        "line_no"
+      ]
+    },
+    {
+      "table": "invoices",
+      "columns": [
+        "invoice_no"
+      ]
+    },
+    {
+      "table": "shipment_telemetry",
+      "columns": [
+        "reading_no"
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "from": {
+        "table": "shipments",
+        "columns": [
+          "origin_location_id"
+        ]
+      },
+      "to": {
+        "table": "locations",
+        "columns": [
+          "location_id"
+        ]
+      },
+      "role": "origin"
+    },
+    {
+      "from": {
+        "table": "shipments",
+        "columns": [
+          "destination_location_id"
+        ]
+      },
+      "to": {
+        "table": "locations",
+        "columns": [
+          "location_id"
+        ]
+      },
+      "role": "destination"
+    },
+    {
+      "from": {
+        "table": "shipments",
+        "columns": [
+          "carrier_code"
+        ]
+      },
+      "to": {
+        "table": "carriers",
+        "columns": [
+          "code"
+        ]
+      }
+    },
+    {
+      "from": {
+        "table": "shipments",
+        "columns": [
+          "status_code"
+        ]
+      },
+      "to": {
+        "table": "status_lookup",
+        "columns": [
+          "status_code"
+        ]
+      }
+    },
+    {
+      "from": {
+        "table": "shipments",
+        "columns": [
+          "bill_to"
+        ]
+      },
+      "to": {
+        "table": "CustomerAccounts",
+        "columns": [
+          "AccountNo"
+        ]
+      },
+      "role": "billed account",
+      "discoverableBy": "sql"
+    },
+    {
+      "from": {
+        "table": "shipments",
+        "columns": [
+          "booked_by"
+        ]
+      },
+      "to": {
+        "table": "employees",
+        "columns": [
+          "badge"
+        ]
+      },
+      "role": "booking employee",
+      "discoverableBy": "sql"
+    },
+    {
+      "from": {
+        "table": "shipment_lines",
+        "columns": [
+          "shipment_id"
+        ]
+      },
+      "to": {
+        "table": "shipments",
+        "columns": [
+          "shipment_id"
+        ]
+      }
+    },
+    {
+      "from": {
+        "table": "shipment_lines",
+        "columns": [
+          "product_sk"
+        ]
+      },
+      "to": {
+        "table": "product_history",
+        "columns": [
+          "product_sk"
+        ]
+      }
+    },
+    {
+      "from": {
+        "table": "invoices",
+        "columns": [
+          "shipment_no"
+        ]
+      },
+      "to": {
+        "table": "shipments",
+        "columns": [
+          "shipment_no"
+        ]
+      }
+    },
+    {
+      "from": {
+        "table": "invoices",
+        "columns": [
+          "account_no"
+        ]
+      },
+      "to": {
+        "table": "CustomerAccounts",
+        "columns": [
+          "AccountNo"
+        ]
+      }
+    },
+    {
+      "from": {
+        "table": "employees",
+        "columns": [
+          "region_code"
+        ]
+      },
+      "to": {
+        "table": "regions",
+        "columns": [
+          "code"
+        ]
+      }
+    },
+    {
+      "from": {
+        "table": "price_list",
+        "columns": [
+          "region_code"
+        ]
+      },
+      "to": {
+        "table": "regions",
+        "columns": [
+          "code"
+        ]
+      }
+    },
+    {
+      "from": {
+        "table": "CustomerAccounts",
+        "columns": [
+          "RegionCode"
+        ]
+      },
+      "to": {
+        "table": "regions",
+        "columns": [
+          "code"
+        ]
+      }
+    },
+    {
+      "from": {
+        "table": "shipment_telemetry",
+        "columns": [
+          "shipment_id"
+        ]
+      },
+      "to": {
+        "table": "shipments",
+        "columns": [
+          "shipment_id"
+        ]
+      }
+    }
+  ],
+  "conditionalRelationships": [
+    {
+      "from": {
+        "table": "price_list",
+        "columns": [
+          "product_no"
+        ]
+      },
+      "to": {
+        "table": "product_history",
+        "columns": [
+          "product_no"
+        ]
+      },
+      "condition": "t.is_current"
+    }
+  ],
+  "archiveTables": [
+    {
+      "table": "CustomerAccounts_old",
+      "copyOf": "CustomerAccounts"
+    },
+    {
+      "table": "shipments_2024",
+      "copyOf": "shipments"
+    }
+  ],
+  "metrics": [
+    {
+      "name": "delivered_freight_revenue",
+      "expression": "SUM(s.freight_amount)",
+      "from": "shipments s",
+      "filter": "s.status_code = 3",
+      "fanOut": {
+        "from": "shipments s JOIN shipment_lines l ON l.shipment_id = s.shipment_id"
+      }
+    },
+    {
+      "name": "on_time_delivery_rate",
+      "expression": "AVG(CASE WHEN s.delivered_on <= s.promised_on THEN 1.0 ELSE 0.0 END)",
+      "from": "shipments s",
+      "filter": "s.status_code = 3"
+    },
+    {
+      "name": "shipped_weight_kg",
+      "expression": "SUM(l.quantity * p.unit_weight_kg)",
+      "from": "shipment_lines l JOIN product_history p ON p.product_sk = l.product_sk JOIN shipments s ON s.shipment_id = l.shipment_id",
+      "filter": "s.status_code <> 4"
+    },
+    {
+      "name": "web_bookings",
+      "expression": "COUNT(*)",
+      "from": "shipments s",
+      "filter": "s.booking_channel = 'web' AND s.status_code <> 4",
+      "wrongFilterValue": {
+        "table": "shipments",
+        "column": "booking_channel",
+        "value": "online",
+        "knownValues": [
+          "counter",
+          "phone",
+          "web"
+        ]
+      }
+    },
+    {
+      "name": "invoiced_freight_amount",
+      "expression": "SUM(i.amount)",
+      "from": "invoices i",
+      "filter": "i.invoice_kind = 'freight'",
+      "fanOut": {
+        "from": "invoices i JOIN shipments s ON s.shipment_no = i.shipment_no JOIN shipment_lines l ON l.shipment_id = s.shipment_id"
+      }
+    }
+  ]
+}

@@ -11,11 +11,13 @@ import { Alert, Box, Button, Chip, CircularProgress, IconButton, Stack, Tooltip,
 import { Close as CloseIcon } from '@mui/icons-material';
 import type { ModelElement } from '../../../services/semanticModelElements';
 import { MetricCheckList } from './MetricCheckList';
-import { CheckOutcome, CodeText, PanelField, ReopenButton, ReviewStatusChip } from './ReviewParts';
+import { CheckOutcome, CodeText, PanelField, PanelStatus, ReopenButton, ReviewStatusChip } from './ReviewParts';
 import { dryRunText, dryRunWaitsForQuery, metricChecks, metricDoesNotRun, metricDryRun, metricReasonCode, metricRepaired, metricVerdictSentence, REPAIRED_TEXT } from './metricEvidence';
 import { QUERY_DATASET_NOT_SUPPORTED_YET, reasonSentence } from './reasonSentences';
+import { WhereFrom } from './WhereFrom';
 
 export interface MetricPanelProps {
+  modelId: string;
   metric: ModelElement;
   canWrite: boolean;
   /** A write is in flight: the buttons wait. */
@@ -79,7 +81,7 @@ function DryRunText({ metric }: { metric: ModelElement }) {
   );
 }
 
-export function MetricPanel({ metric, canWrite, busy = false, rechecking = false, onAccept, onReject, onReopen, onEdit, onRecheck, onViewYaml, onClose, headingId, proposalSlot, historySlot }: MetricPanelProps) {
+export function MetricPanel({ modelId, metric, canWrite, busy = false, rechecking = false, onAccept, onReject, onReopen, onEdit, onRecheck, onViewYaml, onClose, headingId, proposalSlot, historySlot }: MetricPanelProps) {
   const checks = metricChecks(metric.evidence);
   const verdict = metricVerdictSentence(metric);
   const synonyms = metric.summary.synonyms ?? [];
@@ -100,8 +102,8 @@ export function MetricPanel({ metric, canWrite, busy = false, rechecking = false
 
   return (
     <Stack spacing={2} sx={{ p: { xs: 2, sm: 2.5 }, minWidth: 0 }} aria-busy={rechecking}>
-      <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start' }}>
-        <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+      <Box sx={{ display: 'flex', flexWrap: { xs: 'wrap', sm: 'nowrap' }, gap: 1, alignItems: 'flex-start' }}>
+        <Box sx={{ flex: '1 1 0', minWidth: 0 }}>
           <Typography id={headingId} variant="h6" component="h2" sx={{ fontFamily: 'monospace', overflowWrap: 'anywhere' }}>
             {metric.name}
           </Typography>
@@ -109,7 +111,9 @@ export function MetricPanel({ metric, canWrite, busy = false, rechecking = false
             {metricScope(metric)}
           </Typography>
         </Box>
-        <ReviewStatusChip reviewStatus={metric.reviewStatus} checkStatus={metric.checkStatus} />
+        <PanelStatus>
+          <ReviewStatusChip reviewStatus={metric.reviewStatus} checkStatus={metric.checkStatus} />
+        </PanelStatus>
         <IconButton aria-label="Close" onClick={onClose} sx={{ width: 44, height: 44, mt: -1, mr: -1 }}>
           <CloseIcon />
         </IconButton>
@@ -171,6 +175,8 @@ export function MetricPanel({ metric, canWrite, busy = false, rechecking = false
           </Box>
         )}
       </PanelField>
+
+      <WhereFrom modelId={modelId} element={metric} />
 
       {doesNotRun && warning && (
         <Alert severity="warning" role="note" id={reasonId} aria-label="This metric does not run">

@@ -64,7 +64,7 @@ describe('DatabaseHealthIndicator', () => {
         expect(healthCheckError.causes).toEqual({
           database: {
             status: 'down',
-            message: 'Connection timeout',
+            message: 'The database did not answer',
             responseTime: expect.stringMatching(/^\d+ms$/),
           },
         });
@@ -116,7 +116,7 @@ describe('DatabaseHealthIndicator', () => {
         fail('Should have thrown HealthCheckError');
       } catch (e) {
         const healthCheckError = e as HealthCheckError;
-        expect(healthCheckError.causes.database.message).toBe('Unknown error');
+        expect(healthCheckError.causes.database.message).toBe('The database did not answer');
       }
     });
 
@@ -128,7 +128,7 @@ describe('DatabaseHealthIndicator', () => {
         fail('Should have thrown HealthCheckError');
       } catch (e) {
         const healthCheckError = e as HealthCheckError;
-        expect(healthCheckError.causes.database.message).toBe('Unknown error');
+        expect(healthCheckError.causes.database.message).toBe('The database did not answer');
       }
     });
 

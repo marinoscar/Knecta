@@ -90,7 +90,7 @@ export class SemanticModelDomainsController {
   @ApiData(DomainSuggestionsSchema, { description: 'The suggestion' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   @ApiResponse({ status: 409, description: 'LLM_NOT_CONFIGURED or MODEL_EMPTY' })
-  @ApiResponse({ status: 422, description: 'CONTEXT_EXCEEDS_MODEL_WINDOW: the context does not fit the configured model (details.contextTokens, promptTokens, modelWindowTokens, phase, model)' })
+  @ApiResponse({ status: 422, description: 'CONTEXT_EXCEEDS_MODEL_WINDOW: what a call reads of the context does not fit the configured model (details.contextTokens, promptTokens, modelWindowTokens, phase, model), or the typed text and the sections of the files that name no table are too large for every call (details.generalTokens, budgetTokens, window)' })
   @ApiResponse({ status: 429, description: `Too many suggestions (details.retryAfterSeconds). ${TOKEN_BUDGET_429}` })
   @ApiBody({ type: SuggestDomainsDto, required: false })
   @ApiResponse({ status: 400, description: 'Invalid request body' })

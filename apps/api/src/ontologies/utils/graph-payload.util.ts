@@ -73,6 +73,8 @@ export interface GraphRelationshipRow {
   aiContext: string;
   /** Its datasets are in two sources (#648); null, and then no property, when the source of one cannot be told. */
   crossSource: boolean | null;
+  /** Its check was inconclusive and no person accepted it: no answer joins on it (#1345); null, and then no property, otherwise. */
+  heldBack: true | null;
 }
 
 export interface GraphMetricRow {
@@ -128,8 +130,11 @@ function definitionOf(model: unknown): OSISemanticModel['semantic_model'][number
 /**
  * The rows of a semantic model's physical graph. Pure: the model is not
  * changed. Throws `BadRequestException` for a model without datasets.
+ *
+ * `heldBack`: names of the relationships that are shown but join no answer. One
+ * between two sources is never marked: `AnswerSources` decides on it.
  */
-export function graphRows(model: unknown, sources: readonly SourceRef[] = []): GraphRows {
+export function graphRows(model: unknown, sources: readonly SourceRef[] = [], heldBack: ReadonlySet<string> = new Set()): GraphRows {
   const definition = definitionOf(model);
   const datasets = definition.datasets;
   const metrics = (Array.isArray(definition.metrics) ? definition.metrics : []).filter((m) => m && m.name);
@@ -212,6 +217,7 @@ export function graphRows(model: unknown, sources: readonly SourceRef[] = []): G
 
     for (const raw of definition.relationships || []) {
       const rel = withKnectaInline(raw, 'relationship');
+      const crossSource = isCrossSource(rel.from, rel.to);
       yield {
         name: rel.name || '',
         fromDataset: rel.from || '',
@@ -222,7 +228,8 @@ export function graphRows(model: unknown, sources: readonly SourceRef[] = []): G
         from: rel.from || '',
         to: rel.to || '',
         aiContext: flattenAiContext(rel.ai_context),
-        crossSource: isCrossSource(rel.from, rel.to),
+        crossSource,
+        heldBack: crossSource !== true && heldBack.has(rel.name) ? true : null,
       };
     }
   }

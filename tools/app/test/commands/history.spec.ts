@@ -42,6 +42,8 @@ const edited = {
   restoredFromVersion: null,
   semanticModel: null,
   renamedDomains: null,
+  contextChange: null,
+  regenerationScope: undefined,
   current: true,
   pin: null,
   marks: [],
@@ -251,6 +253,37 @@ describe('app history', () => {
       logs = [];
       await run('show', '47', '--ontology', ONTOLOGY);
       expect(stdout()).toContain('Imported; renamed the domain Sales to Selling more');
+    });
+
+    it('says what changed of the context and what a regeneration was asked for', async () => {
+      const zero = { notesAdded: 0, notesChanged: 0, notesRemoved: 0, filesAdded: 0, filesReplaced: 0, filesRemoved: 0 };
+      const context = { ...edited, action: 'context_updated', counts: {}, labels: [], elementCount: 0 };
+      const some = { ...context, contextChange: { ...zero, notesAdded: 1, filesReplaced: 2 } };
+      const all = {
+        ...context,
+        version: 47,
+        contextChange: { notesAdded: 2, notesChanged: 1, notesRemoved: 3, filesAdded: 1, filesReplaced: 1, filesRemoved: 2 },
+      };
+      const empty = { ...context, version: 46, contextChange: zero };
+      const older = { ...context, version: 45, contextChange: undefined };
+      const scoped = { ...edited, version: 44, action: 'regenerated', regenerationScope: 'context_change' };
+      const other = { ...edited, version: 43, action: 'regenerated', regenerationScope: 'datasets' };
+      routes[MODEL_PATH] = () => ({ body: paged([some, all, empty, older, scoped, other]) });
+      routes[`${MODEL_PATH}/48`] = () => ({ body: { ...detail([]), ...some } });
+      routes[`${MODEL_PATH}/44`] = () => ({ body: { ...detail([]), ...scoped } });
+      await run('list', '--model', MODEL);
+      expect(stdout()).toMatch(/48 .*Context updated: 1 note added, 2 files replaced {2}/);
+      expect(stdout()).toMatch(/47 .*Context updated: 2 notes added, 1 note changed, 3 notes removed, 1 file added, 1 file replaced, 2 files removed {2}/);
+      expect(stdout()).toMatch(/46 .*Context updated {2}/);
+      expect(stdout()).toMatch(/45 .*Context updated {2}/);
+      expect(stdout()).toMatch(/44 .*Regenerated: what a changed context affects {2}/);
+      expect(stdout()).toMatch(/43 .*Regenerated {2}/);
+      logs = [];
+      await run('show', '48', '--model', MODEL);
+      expect(stdout()).toContain('Version 48 · Context updated: 1 note added, 2 files replaced');
+      logs = [];
+      await run('show', '44', '--model', MODEL);
+      expect(stdout()).toContain('Version 44 · Regenerated: what a changed context affects');
     });
 
     it('prints the versions of a semantic model with UTC times', async () => {

@@ -22,13 +22,14 @@ export class ContextMeasureController {
   @ApiOperation({
     summary: 'Measure a generation context',
     description:
-      'Body { parts: [{ kind: text|file, title, text }] } or { text }, with provider? (default: the default provider), tables? and columns? (of the ' +
+      'Body { parts: [{ kind: text|file|sql, title, text }] } or { text }, with provider? (default: the default provider), tables? and columns? (of the ' +
       'run to be started). Counts the joined text the AI would read. Tokens are an estimate: characters divided by 4. `modelWindowTokens` is the ' +
       'smallest known context window among the models of the phases that are on; it, `share` and `fitsOneCall` are null when it is not known, and ' +
-      'nothing is blocked then. `perRunCalls` (describe calls plus one per other phase that is on) and `perRunTokensEstimate` (the context part of ' +
+      'nothing is blocked then. `mode` says whether every call reads the whole context or a part of it (null when no window is known), and `limits` has the ' +
+      'sizes behind that choice, for a caller that adds files to the measured size itself. `perRunCalls` (describe calls plus one per other phase that is on) and `perRunTokensEstimate` (the context part of ' +
       `a run) are answered only with tables and columns. Stores nothing, calls no model and is not audited. ${LARGE_BODY_DESCRIPTION}`,
   })
-  @ApiData(ContextMeasureSchema, { description: '{ characters, tokensEstimate, estimateMethod: "characters_per_4", modelWindowTokens, share, fitsOneCall, perRunCalls, perRunTokensEstimate }' })
+  @ApiData(ContextMeasureSchema, { description: '{ characters, tokensEstimate, estimateMethod: "characters_per_4", modelWindowTokens, share, fitsOneCall, mode, limits: { windowTokens, windowKnown, wholeTokens, callTokens }, perRunCalls, perRunTokensEstimate }' })
   @ApiResponse({ status: 400, description: 'Neither or both of parts and text, or an invalid number' })
   @ApiResponse({ status: 413, description: LARGE_BODY_413 })
   async measure(@Body() body: MeasureContextDto) {

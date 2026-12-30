@@ -174,6 +174,12 @@ describe('RemapFieldDialog', () => {
     expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
   });
 
+  it('says what to do when the warehouse is not running', async () => {
+    server.use(http.get('*/api/connections/c-1/databases/*', () => HttpResponse.json({ code: 'CATALOG_UNAVAILABLE', message: 'raw', details: { reason: 'no_warehouse' } }, { status: 503 })));
+    open();
+    expect(await screen.findByText(/^The columns of the table could not be read\. The SQL warehouse of the connection is not running or did not answer\. Start it/)).toBeInTheDocument();
+  });
+
   it('says what keeps the old column even when nothing is left to edit', async () => {
     server.use(
       http.post('*/api/semantic-models/m-1/elements/f-1/remap', () =>
@@ -212,6 +218,8 @@ describe('remapErrorMessage', () => {
     [428, 'PRECONDITION_REQUIRED', undefined, /Reload and try again/],
     [503, 'CATALOG_UNAVAILABLE', { reason: 'permission_denied' }, /may not read the columns/],
     [503, 'CATALOG_UNAVAILABLE', { reason: 'discovery_failed' }, /could not be read from the data source/],
+    [503, 'CATALOG_UNAVAILABLE', { reason: 'no_warehouse' }, /nothing was changed\. The SQL warehouse of the connection is not running/],
+    [503, 'CATALOG_UNAVAILABLE', { reason: 'unity_catalog_required' }, /nothing was changed\. Knecta reads Databricks tables only from Unity Catalog/],
     [503, 'BULK_TIMEOUT', undefined, /took too long/],
   ])('%i %s', (status, code, details, words) => {
     expect(remapErrorMessage(new ApiError('raw', status, code, details), 'sales_region')).toMatch(words);

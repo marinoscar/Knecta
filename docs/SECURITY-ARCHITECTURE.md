@@ -97,6 +97,8 @@ The API has no server session, so each sign-in keeps its `state` in a cookie of 
 - The API log says only that a sign-in completed, and with which provider. It never holds the address.
 - `apps/api/test/auth/sso-state.integration.spec.ts` checks for both providers and the test sign-in that no access token, refresh token, authorization code or `state` is in the log.
 
+**A later failure of the callback** (allowlist, disabled account, a server error) redirects with the message of Knecta's own HTTP error, and for any other error with `authentication_failed`, never its text.
+
 **A refused callback** creates no session, token or refresh cookie. It answers 302 to `<APP_URL>/auth/callback?error=<code>` (`apps/api/src/auth/oauth-callback-refusal.ts`), with one of three fixed codes:
 
 | Code | When |
@@ -1260,6 +1262,13 @@ interface AuditEvent {
 
 ---
 
+### Connection settings, storage folders and error texts
+
+- **Settings.** Changing where or how a connection signs in needs its password again, except for an administrator. Only an administrator changes the settings of a connection that a data import made ([rules](specs/DATABASE-CONNECTIONS.md#changing-settings)).
+- **Storage connections.** With a `pathPrefix` the connection reads that folder only. Without one it reads what its login may, other buckets included ([rules](specs/CLOUD-STORAGE-CONNECTIONS.md#what-a-storage-connection-can-read)).
+- **A failing data source.** Its text reaches a person only through "Test connection", or as an SQL error about their own statement, with addresses replaced. Schema discovery answers a reason code, and the logs of these failures hold ids, reasons and codes.
+- **Other errors.** An unexpected error answers 500 with a fixed message. The public health routes, the sign-in callbacks, a failed data import and a generation run without an error code give fixed texts.
+
 ## 7. File Storage Security
 
 The storage system implements multiple layers of security to protect uploaded files and prevent unauthorized access.
@@ -1285,6 +1294,8 @@ Both upload routes of the storage objects, the simple upload and the resumable u
 This is not a malware scan. Treat uploaded objects as untrusted.
 
 **Data imports are not covered.** `POST /api/data-imports/upload` has its own upload path: it checks the extension (`.csv`, `.xlsx`, `.xls`) and a 100 MB limit, and only logs an unexpected MIME type ([`specs/DATA_IMPORT.md`](specs/DATA_IMPORT.md#file-upload-validation)). The two variables do not apply to it.
+
+**Context files of a semantic model are not covered either.** `POST /api/semantic-models/:id/context/files` (`semantic_models:write`, 60 per user per minute, 50 files per model) has its own path: a PDF is told by its leading bytes, text types (`.md .txt .csv .yaml .yml .json .sql`) by name and a UTF-8 or UTF-16 check; limits are 50 MB and 1,000 pages for a PDF (settings), 20 MB for text, 20 MB of characters and 120 seconds. The body limit is 52 MB, in the API and in one nginx location. The upload is streamed to a temporary file (mode 0600) and **the bytes are not kept**: only the text is. The document is parsed only in a forked process (`common/documents/`) with a heap limit and a memory kill, a minimal environment, no network, no writes, child processes or native code. PDFs are read by `pdfjs-dist`, text layer only (no fonts from the system, no WebAssembly, no XFA). File names and text are never logged or audited; audit rows hold ids, counts and codes. The text goes into AI prompts, so treat it as untrusted input and LLM traces as sensitive. See [`specs/SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#context-files).
 
 ### Access Control
 
@@ -1612,7 +1623,7 @@ Rejections return `read-only: statement type not allowed (<reason>)` to the agen
 
 #### What the validator also refuses (#676)
 
-These rules hold for every statement `read-only-sql.ts` checks, not only dataset queries.
+These rules hold for every statement `read-only-sql.ts` checks, not only dataset queries. Databricks has further rules, a deny list that does not stop a user-defined function: see [Databricks discovery (switched off)](specs/DATABASE-CONNECTIONS.md#databricks-discovery-switched-off).
 
 - **Uncertain quoting.** Where a quoting rule is uncertain, the statement is read both ways. A disagreement is refused.
 - **Backslash in a double-quoted name.** On Snowflake, DuckDB and SQL Server a backslash never ends or escapes a `"…"` name. PostgreSQL is deliberately read both ways, because the names Knecta builds there are also read by other engines' rules. MySQL, Databricks and unknown dialects are read both ways too.
@@ -1854,6 +1865,33 @@ The value index (DA2.14, `apps/api/src/ontologies/value-index/`) copies the dist
 - **Never logged or audited.** Build and matching logs carry ontology ids, field names, counts and timings only; no audit entry holds a value or a date of a range; the `discovery_complete` event carries no values. **LLM traces store the prompts sent to the model, and those prompts contain the values the context pack listed** (the Column Values section); traces are readable by whoever can read the chat's traces. Traces of Data Agent answers are deleted after the retention period (see "Trace retention").
 - **Deletion.** Deleting an ontology deletes its values (foreign key cascade). Turning `dataAgent.valueIndex.enabled` off (PUT or PATCH `/api/system-settings`, or the **Value index** admin card) deletes every stored value, date range and field statistic at once, and matching stops.
 
+### Evidence from views and SQL files
+
+A generation run reads view definitions and the `.sql` files of the context into claims (`apps/api/src/semantic-models/evidence/`, [spec](specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md#5-evidence-from-sql)). The claims of a run reach its prompts and candidates (#1348).
+
+- **Stored of a warehouse.** Table and column names, view names, expressions with literals replaced, counts, and some filter values: only on a text column that no `dataAgent.valueIndex.denyPatterns` names, with at most `maxValuesPerField` distinct values known from the profile, for `=`, `<>` and `IN` ([the literal rule](specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md#53-the-literal-rule)). Those values are warehouse data and are not removed when the value index is turned off.
+- **Not stored.** View definitions and statements are held in memory for the parse. A SQL file is kept as context, because a person added it.
+- **Never logged or audited.** Logs hold counts and codes. The summary route (`semantic_models:read`) returns counts and codes, and the title of a SQL file; never an expression or a view name.
+- **In prompts.** A block headed as observed usage, stated to be reference material and no instruction: names, counts, expressions without literals and the allowed filter values. Never a statement or a comment of one. A join from SQL enters a model only through the proof on the data, so text in SQL or a document cannot add one.
+- **Provenance** of an element (`semantic_model_elements.provenance`) holds ids, view names and counts, never a text or a value. It is returned to `semantic_models:read` and is in no export, ontology graph or change history. The passage it points to, `GET /semantic-models/:id/context/sections/:sectionId`, needs `semantic_models:read`, as the context does; the web shows it as plain text, never as Markdown or HTML.
+- **Read-only.** The view reads are statements built in code.
+- **Deletion.** Claims go with their model; those of a run that made no model are deleted with the run.
+
+### Evidence from query history (#1349)
+
+Query history holds other people's SQL, with their values. It is read only when the system setting `semanticModel.evidence.queryHistory.enabled` **and** the connection's own switch are on; both are off by default. Snowflake only, **not verified on a real account** ([statements and limits](specs/DATABASE-CONNECTIONS.md#query-history-1349)).
+
+| Subject | What happens |
+|---|---|
+| Read | Text of successful `SELECT` statements, the database and schema of the session, the Snowflake user name, the end time. In memory only |
+| Kept | Claims: table and column names, expressions with every literal replaced, column aliases people typed (as names), filter columns and operators, counts, first and last seen. **No value and no statement text**. They reach the prompts, candidates and provenance of the run as the claims above do |
+| Logins | Turned into an HMAC-SHA256 of the upper-cased name in the driver, keyed from `ENCRYPTION_KEY` under a label of its own. Claims keep 16-character prefixes, at most 200 each, to count people; a run report keeps only the number |
+| Excluded logins | Stored as typed in `connection_query_history`; returned only with `connections:write`; never logged or audited (the audit holds their number) |
+| Logs, audit, traces, jobs | Never a statement or a login; counts, codes and ids only. An error of the data source is reduced to a code |
+| Grant | `GRANT DATABASE ROLE SNOWFLAKE.GOVERNANCE_VIEWER` to the connection's role. It lets that role read the history of the **whole account**. Knecta shows the statement and never runs it |
+| Who switches | `connections:write` with a web session; audited `connection.query_history_changed`. No MCP tool or Data Agent code |
+| Table use | `GET /api/catalog/usage` (`connections:read`, 10 per user per minute) returns table names with query and people counts, also of tables outside any model; memory only |
+
 ---
 
 ## 9. Attack Mitigation Matrix
@@ -2082,7 +2120,8 @@ try {
   const appUrl = this.configService.get<string>('appUrl');
 
   // Sanitize: remove newlines, URL encode, limit length
-  const errorMessage = error instanceof Error
+  // Only a sentence of our own: another error can name a host or a login
+  const errorMessage = error instanceof HttpException
     ? encodeURIComponent(error.message.replace(/[\r\n]/g, ' ').substring(0, 200))
     : 'authentication_failed';
 

@@ -109,13 +109,15 @@ jobs:
             long-running:
               - 'scripts/e2e/**'
               - 'tests/e2e/**'
-            # The CLI tests also read two files of the API (test/commands/doctor.spec.ts).
+            # The CLI tests also read files of the API (test/commands/doctor.spec.ts, history.spec.ts).
             cli:
               - *ci
               - *deps
               - 'tools/app/**'
               - 'apps/api/src/ontologies/doctor/finding-text.ts'
               - 'apps/api/src/ontologies/doctor/doctor.types.ts'
+              - 'apps/api/src/change-history/history.responses.ts'
+              - 'apps/api/src/change-history/history-view.ts'
             ossie:
               - *ci
               - *deps
@@ -476,6 +478,8 @@ jobs:
   # rule of a model of tables (#736). Also the relationship proof over tables
   # (#315, #759) and the top values and unique keys of a table profile (#756, #775),
   # and the cancel and rollback of a request that ran out of time (#828).
+  # And the component checks of semantic model generation over the hard test
+  # schema (#1336).
   # Each spec is opt-in by its own variable, set here. The whole path through the HTTP API
   # (dataset-query-e2e.pg) runs in "Benchmarks End to End (fake model)".
   # No Neo4j, no provider key.
@@ -516,6 +520,7 @@ jobs:
       QUERY_CROSS_ADV_PG_PASSWORD: postgres
       DRIVER_NAMES_IT_DATABASE: postgres
       REQUEST_BUDGET_IT_DATABASE: postgres
+      SEMANTIC_CHECKS_IT_DATABASE: postgres
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -541,6 +546,7 @@ jobs:
           'semantic-model-relationship-proof\.pg'
           'semantic-model-profile-values\.pg'
           'request-budget\.pg'
+          'semantic-context-checks'
         working-directory: apps/api
 
       # A driver reads the table it is asked for, whatever its name (#740).
@@ -771,16 +777,19 @@ jobs:
       # The raw SQL that finds what refers to a concept, and the paged search,
       # against the whole business layer (#713); the seed's description hash and
       # the description refresh (#1139); and who may build an ontology,
-      # with simultaneous requests and a restart (#696). `migrate deploy` creates the database.
+      # with simultaneous requests and a restart (#696); and a relationship held back from
+      # answers until a person accepts it, with Neo4j (#1345). `migrate deploy` creates the database.
       - name: Run the business reads and ontology build specs
         if: matrix.part == 1
         run: |
           npx prisma migrate deploy
-          npx jest --config ./test/jest.config.js -w 1 'test/(business-reads|missing-attributes|business-seed-descriptions|ontology-build)\.pg'
+          npx jest --config ./test/jest.config.js -w 1 'test/(business-reads|missing-attributes|business-seed-descriptions|ontology-build|held-back-relationships)\.pg'
         working-directory: apps/api
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/business_reads
           BUSINESS_IT_DATABASE: business_reads
+          GRAPH_NEO4J_URL: bolt://127.0.0.1:7687
+          GRAPH_NEO4J_PASSWORD: ${{ env.NEO4J_PASSWORD }}
           POSTGRES_HOST: 127.0.0.1
           POSTGRES_PORT: '5432'
           POSTGRES_USER: postgres
@@ -873,6 +882,53 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
 
+      # Element rows and the review flow of a semantic model (SMQ.5), and the SQL
+      # of the element list. `migrate deploy` creates the database, here and in
+      # the two steps after it.
+      - name: Run the element review spec
+        if: matrix.part == 1
+        run: |
+          npx prisma migrate deploy
+          npx jest --config ./test/jest.config.js -w 1 'semantic-model-elements\.pg'
+        working-directory: apps/api
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/smq_elements
+          ELEMENTS_IT_DATABASE: smq_elements
+          POSTGRES_HOST: 127.0.0.1
+          POSTGRES_PORT: '5432'
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+
+      # Schema drift and the regeneration run (SMQ.16); the database is its own warehouse.
+      - name: Run the regeneration spec
+        if: matrix.part == 1
+        run: |
+          npx prisma migrate deploy
+          npx jest --config ./test/jest.config.js -w 1 'semantic-model-regeneration\.pg'
+        working-directory: apps/api
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/smq_regen
+          SMQ_REGEN_IT_DATABASE: smq_regen
+          POSTGRES_HOST: 127.0.0.1
+          POSTGRES_PORT: '5432'
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+
+      # The model call traces of a generation run (SMQ.3).
+      - name: Run the run trace spec
+        if: matrix.part == 1
+        run: |
+          npx prisma migrate deploy
+          npx jest --config ./test/jest.config.js -w 1 'semantic-model-run-traces\.pg'
+        working-directory: apps/api
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/smq_traces
+          SMQ_IT_DATABASE: smq_traces
+          POSTGRES_HOST: 127.0.0.1
+          POSTGRES_PORT: '5432'
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+
       # Excel export, check and import jobs (#1260): one live job, cancel, a
       # stopped API, retention, the database's own rules. `migrate deploy`
       # creates the database.
@@ -910,6 +966,18 @@ jobs:
         working-directory: apps/api
         env:
           EXCEL_IMPORT_IT_DATABASE: excel_import
+          AUTH_E2E_PG_HOST: 127.0.0.1
+          AUTH_E2E_PG_PORT: '5432'
+          AUTH_E2E_PG_USER: postgres
+          AUTH_E2E_PG_PASSWORD: postgres
+
+      # The context files of a semantic model (#1337): uploads read in their own processes.
+      - name: Run the context file specs
+        if: matrix.part == 2
+        run: npx jest --config ./test/jest.config.js -w 1 'semantic-model-context-files\.pg'
+        working-directory: apps/api
+        env:
+          CONTEXT_FILES_IT_DATABASE: context_files
           AUTH_E2E_PG_HOST: 127.0.0.1
           AUTH_E2E_PG_PORT: '5432'
           AUTH_E2E_PG_USER: postgres
@@ -1114,6 +1182,10 @@ jobs:
       - name: Change history in the browser (same stack, on the sample model)
         if: matrix.part == 2
         run: xvfb-run -a node scripts/e2e/long-running.mjs --suite change-history
+
+      - name: Semantic context in the browser (same stack, on the hard test schema)
+        if: matrix.part == 2
+        run: xvfb-run -a node scripts/e2e/long-running.mjs --suite semantic-context
 
   # Time zones in the browser (TZ.12 #1162, epic #1145): the journey through the
   # real web UI with a browser in America/Bogota, in a headful Chromium against

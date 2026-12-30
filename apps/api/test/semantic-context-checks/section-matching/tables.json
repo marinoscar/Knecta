@@ -1,0 +1,14 @@
+[
+  {"sourceKey": "shop", "database": "SHOP", "schema": "SALES", "table": "ORDERS", "columns": [{"name": "ORDER_ID"}, {"name": "CUSTOMER_ID"}, {"name": "STORE_ID"}, {"name": "STATUS"}, {"name": "ORDER_DATE"}, {"name": "NET_AMOUNT"}], "aliases": []},
+  {"sourceKey": "shop", "database": "SHOP", "schema": "SALES", "table": "ORDER_LINES", "columns": [{"name": "ORDER_ID"}, {"name": "LINE_NO"}, {"name": "SKU"}, {"name": "QUANTITY"}], "aliases": []},
+  {"sourceKey": "shop", "database": "SHOP", "schema": "SALES", "table": "RETURNS", "columns": [{"name": "RETURN_ID"}, {"name": "ORDER_ID"}, {"name": "REASON"}], "aliases": []},
+  {"sourceKey": "shop", "database": "SHOP", "schema": "SALES", "table": "CUSTOMERS", "columns": [{"name": "CUSTOMER_ID"}, {"name": "EMAIL"}, {"name": "REGION"}], "aliases": []},
+  {"sourceKey": "shop", "database": "SHOP", "schema": "SALES", "table": "STORES", "columns": [{"name": "STORE_ID"}, {"name": "CITY"}], "aliases": []},
+  {"sourceKey": "shop", "database": "SHOP", "schema": "SALES", "table": "DATE", "columns": [{"name": "DATE_KEY"}, {"name": "FISCAL_WEEK"}], "aliases": []},
+  {"sourceKey": "shop", "database": "SHOP", "schema": "SALES", "table": "REF", "columns": [{"name": "REF_ID"}, {"name": "NAME"}], "aliases": []},
+  {"sourceKey": "shop", "database": "SHOP", "schema": "STOCK", "table": "INVENTORY", "columns": [{"name": "SKU"}, {"name": "STORE_ID"}, {"name": "ON_HAND"}], "aliases": []},
+  {"sourceKey": "shop", "database": "SHOP", "schema": "STOCK", "table": "SHIPMENTS", "columns": [{"name": "SHIPMENT_ID"}, {"name": "ORDER_ID"}, {"name": "SHIPPED_AT"}], "aliases": []},
+  {"sourceKey": "shop", "database": "SHOP", "schema": "STOCK", "table": "ITEM_MASTER", "columns": [{"name": "SKU"}, {"name": "CATEGORY"}], "aliases": ["Articles"]},
+  {"sourceKey": "shop", "database": "SHOP", "schema": "ARCHIVE", "table": "ORDERS", "columns": [{"name": "ORDER_ID"}, {"name": "CUSTOMER_ID"}, {"name": "STATUS"}], "aliases": []},
+  {"sourceKey": "shop", "database": "SHOP", "schema": "FINANCE", "table": "GL_ENTRIES", "columns": [{"name": "ENTRY_ID"}, {"name": "ACCOUNT"}, {"name": "AMOUNT"}], "aliases": []}
+]

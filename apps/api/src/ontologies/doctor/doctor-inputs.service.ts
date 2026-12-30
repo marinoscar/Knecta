@@ -1,7 +1,7 @@
 import { ConflictException, Injectable } from '@nestjs/common';
 import { itemNotFound } from '../../access/access-items';
 import { PrismaService } from '../../prisma/prisma.service';
-import { SqlDialect, sqlDialectOf } from '../../data-agent/agent/sql/sql-analysis';
+import { SqlDialect, sqlDialectOf } from '../../common/sql/sql-analysis';
 import type { OSISemanticModel } from '../../semantic-models/agent/osi/types';
 import { BusinessOntologyReadService } from '../business/business-ontology-read.service';
 import { mappingFieldRefs } from '../business/business-seed';
