@@ -1538,7 +1538,7 @@ GRAPH_VERSION_IT_DATABASE=graph_version_it POSTGRES_HOST=127.0.0.1 POSTGRES_PORT
 
 ### Two servers as one (#1407)
 
-`multi-server.pg.integration.spec.ts` checks with two API processes, A and B, that what one did or counted holds on the other: after A rebuilds an ontology, the next Data Agent answer of B is written on the new graph; a stop request sent to the process that does not write an answer ends it `cancelled`; a request limit is used up by both processes together (429 on both); and a `private_key_jwt` proof accepted by one is refused by the other. It takes less than a minute, and runs in the same CI job.
+`multi-server.pg.integration.spec.ts` checks with two API processes, A and B, that what one did or counted holds on the other: after A rebuilds an ontology, the next Data Agent answer of B is written on the new graph; a stop request sent to the process that does not write an answer ends it `cancelled`; "Answer now" sent to the process that does not write a Deep research answer has its report written; a request limit is used up by both processes together (429 on both); and a `private_key_jwt` proof accepted by one is refused by the other. It takes less than a minute, and runs in the same CI job.
 
 ```bash
 # A database of its own: the test EMPTIES it. migrate deploy creates it.
