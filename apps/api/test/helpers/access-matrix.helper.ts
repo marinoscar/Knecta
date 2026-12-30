@@ -546,7 +546,7 @@ export async function bootMatrix(database: string): Promise<MatrixApp> {
     .filter((name) => !NOT_ITEM_DATA.includes(name));
   const fingerprintSql = tables
     .map((t) => `SELECT '${t}' || ' ' || count(*) || ' ' || md5(coalesce(string_agg(x::text, '|' ORDER BY x::text), '')) AS line FROM "${t}" x`)
-    .join(' UNION ALL ');
+    .join(' UNION ALL ') + ' ORDER BY 1';
 
   async function mcp(who: Person): Promise<McpClient> {
     const clientId = `client-${randomUUID()}`;
