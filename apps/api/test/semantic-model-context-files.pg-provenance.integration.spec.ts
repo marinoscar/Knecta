@@ -200,7 +200,6 @@ describeIfDb('Where an element of a large context comes from (PostgreSQL, #1348)
     `);
     await warehouse.end();
     real = await bootRealApp({ multipart: true });
-    await real.app.listen(0, '127.0.0.1');
     db = prismaFor(database!);
 
     const { LlmService } = require('../src/llm/llm.service');

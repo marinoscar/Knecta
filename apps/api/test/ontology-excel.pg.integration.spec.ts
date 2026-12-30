@@ -156,7 +156,6 @@ describeIfDb('Ontology workbook export (PostgreSQL, #1264)', () => {
     migrateDatabase(database!);
     seedDatabase(database!);
     real = await bootRealApp({ providers: emptyGraph() });
-    await real.app.listen(0, '127.0.0.1');
     base = (await real.app.getUrl()).replace('[::1]', '127.0.0.1');
     db = prismaFor(database!);
     const role = await db.role.findUniqueOrThrow({ where: { name: 'admin' } });

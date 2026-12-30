@@ -108,8 +108,6 @@ describeIfDb('Drafts of the wizard (PostgreSQL, #1340)', () => {
     migrateDatabase(database!);
     seedDatabase(database!);
     real = await bootRealApp({ multipart: true });
-    // Listening once: supertest would otherwise start and stop the server around requests made at the same time
-    await real.app.listen(0, '127.0.0.1');
     db = prismaFor(database!);
     ana = await userWith('contributor', 'ana.morales@example.com');
     luis = await userWith('contributor', 'luis.herrera@example.com');
