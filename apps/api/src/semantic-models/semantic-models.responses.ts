@@ -1476,6 +1476,7 @@ const draftFields = {
   description: z.string(),
   step: z.enum(DRAFT_STEPS).describe('The step of the wizard the person was at.'),
   connectionIds: z.array(z.string()),
+  unavailableConnections: z.number().describe('Chosen connections that no longer exist or that you have no access to any more: left out, with their tables. A run from the draft answers 404 until they are taken out.'),
 };
 const draftTimes = {
   createdAt: dateTime(),
@@ -1496,7 +1497,7 @@ export const ModelDraftSchema = component(
   z.object({
     ...draftFields,
     selection: z.array(DraftTableSchema),
-    queryHistory: z.record(z.string(), z.boolean()).describe('Whether the run reads the query history, by connection id. A connection that is absent follows its own switch.'),
+    queryHistory: z.record(z.string(), z.boolean()).describe('Whether the run reads the query history, by connection id. A connection that is absent follows its own switch; one the person cannot use is left out.'),
     ...draftTimes,
   }),
 );

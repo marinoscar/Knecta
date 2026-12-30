@@ -22,6 +22,8 @@ import { loadRegenerationContext } from '../load-context';
 import { NO_PROGRESS } from '../../agent/run-progress';
 import { storedRuns } from '../../runs/__tests__/helpers/stored-runs';
 import { SemanticModelRegenerationService } from '../regeneration.service';
+import { openAccess } from '../../../../test/helpers/open-access';
+import { asAdmin } from '../../../../test/helpers/people';
 
 const SHOP = '11111111-1111-4111-8111-111111111111';
 const MODEL = 'model-1';
@@ -54,7 +56,7 @@ async function storedModel() {
   const connections = [{ id: SHOP, name: 'Shop', dbType: 'postgresql', lastTestResult: true }];
   prisma.dataConnection = {
     findUnique: async ({ where }: any) => connections.find((c) => c.id === where.id) ?? null,
-    findMany: async ({ where }: any) => connections.filter((c) => where.id.in.includes(c.id)),
+    findMany: async ({ where }: any) => connections.filter((c) => (where.AND ? where.AND[0] : where).id.in.includes(c.id)),
   };
   prisma.dataImport = { findFirst: async () => null };
   prisma.ontology = { findMany: async () => [] };
@@ -74,6 +76,7 @@ async function storedModel() {
 function servicesFor(prisma: any) {
   const semanticModels = Object.assign(Object.create(SemanticModelsService.prototype), {
     prisma,
+    access: openAccess(prisma),
     getRun: async (id: string) => prisma.runs.find((r: any) => r.id === id),
   });
   return new SemanticModelRegenerationService(prisma, {} as any, semanticModels, { saveFromRun: jest.fn() } as any, storedRuns(prisma));
@@ -157,7 +160,7 @@ const datasetOf = (model: any, name: string) => model.model.semantic_model[0].da
 describe('regenerating a query dataset (#673)', () => {
   it('scope datasets takes it: the run names it, and its stored selection holds no table', async () => {
     const prisma = await storedModel();
-    const run: any = await servicesFor(prisma).createRun(MODEL, body({ scope: 'datasets', datasets: ['order_totals'] }), 'user-1');
+    const run: any = await servicesFor(prisma).createRun(MODEL, body({ scope: 'datasets', datasets: ['order_totals'] }), asAdmin('user-1'));
     expect(run.plan).toMatchObject({ scope: 'datasets', datasets: ['order_totals'], queryDatasets: ['order_totals'], tables: [queryTableName('order_totals')] });
     expect(selectionOfRun(run)).toEqual([]);
     // Neither the plan nor the run holds the query
@@ -167,7 +170,7 @@ describe('regenerating a query dataset (#673)', () => {
   it('describes the fields from the profile of the relation and leaves the source byte for byte', async () => {
     const prisma = await storedModel();
     const before = JSON.stringify(datasetOf(prisma.models[0], 'order_totals').custom_extensions);
-    const run = await servicesFor(prisma).createRun(MODEL, body({ scope: 'datasets', datasets: ['order_totals'] }), 'user-1');
+    const run = await servicesFor(prisma).createRun(MODEL, body({ scope: 'datasets', datasets: ['order_totals'] }), asAdmin('user-1'));
     const session = sessionSpy();
     const { prompts, discovery, stored, run: ended } = await execute(prisma, run, session);
 
@@ -204,7 +207,7 @@ describe('regenerating a query dataset (#673)', () => {
 
   it('the time limit of its statements is semanticModel.queryDatasets.testTimeoutSeconds', async () => {
     const prisma = await storedModel();
-    const run = await servicesFor(prisma).createRun(MODEL, body({ scope: 'datasets', datasets: ['order_totals'] }), 'user-1');
+    const run = await servicesFor(prisma).createRun(MODEL, body({ scope: 'datasets', datasets: ['order_totals'] }), asAdmin('user-1'));
     const session = sessionSpy();
     await execute(prisma, run, session, { semanticModel: { queryDatasets: { testTimeoutSeconds: 7 } } });
     expect(session.open).toHaveBeenCalledWith(SHOP, 'shop', expect.objectContaining({ statementTimeoutMs: 7_000 }));
@@ -213,7 +216,7 @@ describe('regenerating a query dataset (#673)', () => {
   it('a query that fails is a failed entry with a reason, and failed_tables takes it again', async () => {
     const prisma = await storedModel();
     const service = servicesFor(prisma);
-    const run = await service.createRun(MODEL, body({ scope: 'datasets', datasets: ['order_totals'] }), 'user-1');
+    const run = await service.createRun(MODEL, body({ scope: 'datasets', datasets: ['order_totals'] }), asAdmin('user-1'));
     const { stored, run: ended } = await execute(prisma, run, sessionSpy('column "status" does not exist'));
 
     const failed = ended.report.datasets.failed;
@@ -224,14 +227,14 @@ describe('regenerating a query dataset (#673)', () => {
 
     const outstanding = outstandingFailedTables(stored.model, [{ id: ended.id, report: ended.report, plan: ended.plan }]);
     expect(outstanding).toEqual([expect.objectContaining({ sourceKind: 'query', dataset: 'order_totals', reasonCode: 'query_column_missing' })]);
-    const retry: any = await service.createRun(MODEL, body({ scope: 'failed_tables' }), 'user-1');
+    const retry: any = await service.createRun(MODEL, body({ scope: 'failed_tables' }), asAdmin('user-1'));
     expect(retry.plan).toMatchObject({ scope: 'failed_tables', queryDatasets: ['order_totals'] });
   });
 
   it('a stored query that no longer passes the rules is failed with nothing sent', async () => {
     const prisma = await storedModel();
     setDatasetQuery(datasetOf(prisma.models[0], 'order_totals'), `DELETE FROM public.orders WHERE status = '${QUERY_MARKER}'`, ['shop']);
-    const run = await servicesFor(prisma).createRun(MODEL, body({ scope: 'datasets', datasets: ['order_totals'] }), 'user-1');
+    const run = await servicesFor(prisma).createRun(MODEL, body({ scope: 'datasets', datasets: ['order_totals'] }), asAdmin('user-1'));
     const session = sessionSpy();
     const { run: ended } = await execute(prisma, run, session);
     expect(session.open).not.toHaveBeenCalled();
@@ -246,13 +249,13 @@ describe('regenerating a query dataset (#673)', () => {
     model.relationships = [];
     prisma.elements = [];
     const service = servicesFor(prisma);
-    const run: any = await service.createRun(MODEL, body({ scope: 'new_tables', tables: ['public.orders'] }), 'user-1');
+    const run: any = await service.createRun(MODEL, body({ scope: 'new_tables', tables: ['public.orders'] }), asAdmin('user-1'));
     expect(run.plan).toMatchObject({ scope: 'new_tables', tables: ['public.orders'] });
     expect(run.plan.queryDatasets).toBeUndefined();
   });
 
   it('an unknown dataset is still refused', async () => {
     const prisma = await storedModel();
-    await expect(servicesFor(prisma).createRun(MODEL, body({ scope: 'datasets', datasets: ['nope'] }), 'user-1')).rejects.toBeInstanceOf(BadRequestException);
+    await expect(servicesFor(prisma).createRun(MODEL, body({ scope: 'datasets', datasets: ['nope'] }), asAdmin('user-1'))).rejects.toBeInstanceOf(BadRequestException);
   });
 });

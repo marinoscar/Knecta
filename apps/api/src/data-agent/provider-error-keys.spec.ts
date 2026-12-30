@@ -14,6 +14,7 @@ import { traceErrorText } from '../llm/credential-redaction';
 import { AgentStreamController } from './agent-stream.controller';
 import { shop, silenceAndFix, wire, type Case } from './agent/__tests__/business-first-unchanged.fixture';
 import { ask } from './agent/business-only/__tests__/purchasing.fixture';
+import { asAdmin } from '../../test/helpers/people';
 
 const KEY = `sk-proj-${randomBytes(24).toString('hex')}`;
 const refused = () => Object.assign(new Error(`401 Incorrect API key provided: ${KEY}.`), { status: 401 });
@@ -129,7 +130,7 @@ describe('the other places a provider error ends up', () => {
     const written: string[] = [];
     const raw = { writableEnded: false, writeHead: jest.fn(), write: (chunk: string) => written.push(chunk), end: jest.fn() };
 
-    await controller.streamResponse('chat-1', 'msg-1', { id: 'user-1', roles: ['viewer'] } as never, { hijack: jest.fn(), raw } as never);
+    await controller.streamResponse('chat-1', 'msg-1', asAdmin('user-1') as never, { hijack: jest.fn(), raw } as never);
 
     expect(written.join('')).toContain(HIDDEN);
     expectHidden(written, logs());

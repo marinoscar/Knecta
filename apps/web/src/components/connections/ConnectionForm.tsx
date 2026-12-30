@@ -174,12 +174,12 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
       setName(connection.name);
       setDescription(connection.description || '');
       setDbType(connection.dbType);
-      setHost(connection.host);
-      setPort(connection.port);
+      setHost(connection.host ?? '');
+      setPort(connection.port ?? 5432);
       setDatabaseName(connection.databaseName || '');
       setUsername(connection.username || '');
       setPassword('');
-      setUseSsl(connection.useSsl);
+      setUseSsl(connection.useSsl ?? false);
 
       const stored = optionFieldsOf(connection);
       setHttpPath(stored.httpPath);

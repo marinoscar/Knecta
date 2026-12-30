@@ -95,7 +95,7 @@ describe('GeneratedSemanticsService', () => {
 
     expect(semanticModels.startRun).toHaveBeenCalledWith(
       expect.objectContaining({ connectionId: 'c1', databaseName: 'knecta_benchmark' }),
-      admin.id,
+      admin,
       { trustedConnections: true, allowTakenName: true, partOfJob: true },
     );
   });

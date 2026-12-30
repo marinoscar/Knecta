@@ -470,7 +470,7 @@ At most one run of an import is live (`pending` or in a step). `POST /runs` lock
 
 ## API Endpoints
 
-All endpoints require a valid JWT Bearer token. RBAC is enforced per endpoint. Responses are wrapped as `{ "data": ... }`; the examples below show the content of `data`.
+All endpoints require a valid JWT Bearer token. RBAC is enforced per endpoint, and every route on an import or a run answers only its [creator and administrators](#ownership-scoping). Responses are wrapped as `{ "data": ... }`; the examples below show the content of `data`.
 
 ### Base URL
 
@@ -526,7 +526,7 @@ The name is taken from the file name; change it with `PATCH`.
 
 ### GET /api/data-imports
 
-List imports. The list is not filtered by user: everyone with `data_imports:read` sees all imports.
+List imports: your own; an administrator sees all.
 
 **Permission required**: `data_imports:read`
 
@@ -619,7 +619,7 @@ Update the import name or parsing configuration. Any `config` sets the import st
 
 ### DELETE /api/data-imports/:id
 
-Delete an import, its runs and its S3 files; a live run is stopped. Its connection is deleted too, unless a semantic model uses it.
+Delete an import, its runs and its S3 files; a live run is stopped. Its connection is deleted too when you own it (administrators own every connection) and no semantic model uses it. A connection with another owner stays.
 
 **Permission required**: `data_imports:delete`
 
@@ -726,7 +726,14 @@ Optional live view of a run as Server-Sent Events. It starts nothing. 404 for an
 
 ### Ownership Scoping
 
-None, by design. Data imports are system-level, shared by everyone with the `data_imports` permissions, like connections and semantic models: a role's permissions apply to every import and run, whoever created it. `createdByUserId` records the creator and does not restrict access.
+An import, its preview and its runs are visible to the person who created the import (`createdByUserId`) and to administrators, on every route. Anyone else gets the 404 of an unknown id, also for a run id, and the list leaves it out. The `data_imports` permissions are needed as well. An import is not a shared item and cannot be shared. The routes declare no `access`: `data-imports.service.ts` checks it.
+
+What a run makes is shared through its **connection**, not through the import:
+
+- A new connection is owned by the person who ran the import and is private. An existing one keeps its owner.
+- Others reach the data by a grant on that connection ([ACCESS-CONTROL](ACCESS-CONTROL.md#data-imports)).
+- `connectionId` and `connection` of an import are `null`, and `outputTables[].connectionId` is left out, for a caller who has no access to the connection any more.
+- `connection.options` is `null` except for administrators: the connection signs in to Knecta's own storage, so only administrators see its host, account and options or change its settings.
 
 The connection a data import made signs in to Knecta's own storage: only administrators change its settings ([DATABASE-CONNECTIONS.md](DATABASE-CONNECTIONS.md#changing-settings)). Its name and description stay open.
 
@@ -848,7 +855,7 @@ The connection written in the last step stores the S3 secret access key encrypte
 
 - All endpoints require a valid JWT Bearer token (`Authorization: Bearer <token>`)
 - RBAC is enforced at the NestJS guard layer using the `@Auth({ permissions: [...] })` decorator
-- Imports are shared by design, with no ownership scoping (see [Ownership Scoping](#ownership-scoping))
+- An import is visible to its creator and administrators only (see [Ownership Scoping](#ownership-scoping))
 
 ### Rate Limiting
 

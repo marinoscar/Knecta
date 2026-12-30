@@ -1,6 +1,7 @@
 import { importConnections, assertCredentialStays, changedSettings, type StoredSettings } from '../connection-settings';
+import { mayChangeConnectionSettings } from '../connection-creation.guard';
 
-/** Who changes the settings of a connection, and with which credential (#1443). */
+/** Who changes the settings of a connection, and with which credential (#1378). */
 const stored: StoredSettings = {
   dbType: 's3',
   host: 's3.us-east-1.amazonaws.com',
@@ -42,6 +43,22 @@ describe('changedSettings', () => {
 
   it('clearing a password that is not stored is no change', () => {
     expect(changes({ password: '' }, { ...stored, encryptedCredential: null })).toEqual([]);
+  });
+});
+
+describe('who may change them', () => {
+  it('an administrator, and nobody else yet', async () => {
+    for (const madeByImport of [false, true]) {
+      expect(await mayChangeConnectionSettings(admin, { madeByImport })).toBe(true);
+      expect(await mayChangeConnectionSettings(contributor, { madeByImport })).toBe(false);
+    }
+  });
+
+  it('a switch that lets others create connections (ACC.8) opens theirs, never the one of an import', async () => {
+    const on = async () => true;
+    expect(await mayChangeConnectionSettings(contributor, { madeByImport: false }, on)).toBe(true);
+    expect(await mayChangeConnectionSettings(contributor, { madeByImport: true }, on)).toBe(false);
+    expect(await mayChangeConnectionSettings(admin, { madeByImport: true }, on)).toBe(true);
   });
 });
 

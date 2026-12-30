@@ -174,6 +174,7 @@ describeIfDb('Two servers on one database (PostgreSQL, #1430)', () => {
     luis = await userWith('contributor', 'luis.herrera@example.com');
     admin = await userWith('admin', 'jorge.diaz@example.com');
     connectionId = await warehouseConnection();
+    await db.accessGrant.create({ data: { subject: 'everyone', level: 'use', connectionId } });
     folder = mkdtempSync(join(tmpdir(), 'two-servers-it-'));
     writeFileSync(join(folder, 'held.js'), `process.on('message', () => setInterval(() => {}, 1000));`);
     const { Logger } = require('@nestjs/common') as typeof import('@nestjs/common');
@@ -377,15 +378,16 @@ describeIfDb('Two servers on one database (PostgreSQL, #1430)', () => {
       for (let i = 0; i < times; i++) statuses.push((await send(i % 2 ? b : a)).status);
       return statuses;
     };
-    const cases: Array<[string, number, (server: Server) => PromiseLike<{ status: number }>]> = [
+    const cases: Array<[string, number, (server: Server) => PromiseLike<{ status: number }>, number?]> = [
       ['semantic-model.context-files', 60, (server) => api(server, ana, 'post', files(unknown))],
       ['semantic-model.context-impact', 30, (server) => api(server, ana, 'post', `/semantic-models/${unknown}/context/impact`).send({ parts: [] })],
       ['semantic-model.draft-document-tables', 30, (server) => api(server, ana, 'get', `${DRAFTS}/${unknown}/tables-in-documents`)],
-      ['catalog.usage', 10, (server) => api(server, admin, 'get', '/catalog/usage').query({ connectionId: unknown })],
+      // An unknown connection is refused before it is counted
+      ['catalog.usage', 10, (server) => api(server, admin, 'get', '/catalog/usage').query({ connectionId }), 200],
     ];
-    for (const [limiter, limit, send] of cases) {
+    for (const [limiter, limit, send, status = 404] of cases) {
       await db.rateLimitWindow.deleteMany({ where: { limiter } });
-      expect([limiter, await alternate(limit, send)]).toEqual([limiter, Array(limit).fill(404)]);
+      expect([limiter, await alternate(limit, send)]).toEqual([limiter, Array(limit).fill(status)]);
       expect([limiter, await alternate(2, send)]).toEqual([limiter, [429, 429]]);
       expect(await db.rateLimitWindow.findMany({ where: { limiter }, select: { hits: true } })).toEqual([{ hits: limit + 2 }]);
     }

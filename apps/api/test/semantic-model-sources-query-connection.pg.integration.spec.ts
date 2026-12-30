@@ -37,6 +37,7 @@ import { sourceOfDataset, statedSourceKey, statedSourceKeys } from '../src/seman
 import { SemanticModelSourcesService } from '../src/semantic-models/sources/semantic-model-sources.service';
 import { SourceChoiceService } from '../src/semantic-models/sources/source-choice';
 import type { PrismaService } from '../src/prisma/prisma.service';
+import { asAdmin } from './helpers/people';
 
 const describeIf = process.env.ELEMENT_AUTHORING_IT === '1' ? describe : describe.skip;
 const APP = 'knecta_query_connection_app';
@@ -103,10 +104,10 @@ describeIf('A dataset from a query on a new connection, on PostgreSQL (#1325)', 
       await prisma.changeVersion.count({ where: { semanticModelId: modelId } }),
     ]);
   const crm = () => ({ connectionId: crmConnection, database: CRM });
-  const testQuery = (body: unknown) => tester.test(modelId, datasetQueryTestSchema.parse(body), userId);
+  const testQuery = (body: unknown) => tester.test(modelId, datasetQueryTestSchema.parse(body), asAdmin(userId));
   const fromQuery = async (body: Record<string, unknown> = {}, expected?: number) =>
-    authoring.createFromQuery(modelId, datasetFromQuerySchema.parse({ sql: SQL, name: 'crm_customers', primaryKey: ['id'], datasetSource: crm(), ...body }), expected ?? (await version()), userId);
-  const check = (body: unknown) => checks.check(modelId, checkElementSchema.parse(body), undefined, userId);
+    authoring.createFromQuery(modelId, datasetFromQuerySchema.parse({ sql: SQL, name: 'crm_customers', primaryKey: ['id'], datasetSource: crm(), ...body }), expected ?? (await version()), asAdmin(userId));
+  const check = (body: unknown) => checks.check(modelId, checkElementSchema.parse(body), undefined, asAdmin(userId));
   const refusal = (p: Promise<unknown>) =>
     p.then(
       () => null,
@@ -255,7 +256,7 @@ describeIf('A dataset from a query on a new connection, on PostgreSQL (#1325)', 
 
     // The old query dataset is still read in the first database, where `orders` is
     const old = await dataset('order_totals');
-    expect((await tester.test(modelId, { sql: old.source, sourceKeys: statedSourceKeys(old) }, userId)).status).toBe('passed');
+    expect((await tester.test(modelId, { sql: old.source, sourceKeys: statedSourceKeys(old) }, asAdmin(userId))).status).toBe('passed');
   });
 
   it('the same query on both databases is two datasets, each with its own rows; on the same database it is refused', async () => {
@@ -431,7 +432,7 @@ describeIf('A dataset from a query on a new connection, on PostgreSQL (#1325)', 
     // The audit row of the create, the last write of its transaction, does not go in
     await prisma.$executeRawUnsafe(`ALTER TABLE audit_events ADD CONSTRAINT no_create CHECK (action <> 'semantic_model.element_created') NOT VALID`);
     try {
-      await expect(authoring.createFromQuery(modelId, body, 1, userId)).rejects.toThrow();
+      await expect(authoring.createFromQuery(modelId, body, 1, asAdmin(userId))).rejects.toThrow();
     } finally {
       await prisma.$executeRawUnsafe('ALTER TABLE audit_events DROP CONSTRAINT no_create');
     }
@@ -439,10 +440,11 @@ describeIf('A dataset from a query on a new connection, on PostgreSQL (#1325)', 
 
     // Another write lands while the query runs
     const overtaking = {
+      connectionsToUse: async () => [],
       assertNewSources: async () => void (await prisma.semanticModel.update({ where: { id: modelId }, data: { modelVersion: { increment: 1 } } })),
     };
     const late = services(new SourceChoiceService(service(), overtaking as never)).authoring;
-    expect(await refusal(late.createFromQuery(modelId, body, 1, userId))).toMatchObject({ status: 409, code: 'MODEL_VERSION_STALE' });
+    expect(await refusal(late.createFromQuery(modelId, body, 1, asAdmin(userId)))).toMatchObject({ status: 409, code: 'MODEL_VERSION_STALE' });
     expect(await sourceRows()).toHaveLength(1);
     expect((await def()).datasets).toHaveLength(2);
   });
@@ -464,7 +466,7 @@ describeIf('A dataset from a query on a new connection, on PostgreSQL (#1325)', 
     expect(await state()).toBe(before);
 
     await fromQuery({ name: 'customers' });
-    const saved = await authoring.create(modelId, createElementSchema.parse({ kind: 'relationship', fragment: relationship }), await version(), userId);
+    const saved = await authoring.create(modelId, createElementSchema.parse({ kind: 'relationship', fragment: relationship }), await version(), asAdmin(userId));
     await new RelationshipRecheckService(service(), discovery, settings).recheck(modelId, saved.element.id, await version(), userId);
     expect(await row('relationship', 'orders_to_crm')).toMatchObject({ checkStatus: 'passed', evidence: { matchedKeys: 20 } });
   });

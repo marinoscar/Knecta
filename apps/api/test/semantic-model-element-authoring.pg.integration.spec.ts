@@ -28,6 +28,7 @@ import { RelationshipRecheckService } from '../src/semantic-models/elements/rela
 import { MetricRecheckService } from '../src/semantic-models/elements/metric-recheck.service';
 import { checkElementSchema, createElementSchema, replaceElementSchema } from '../src/semantic-models/dto/elements.dto';
 import type { PrismaService } from '../src/prisma/prisma.service';
+import { asAdmin } from './helpers/people';
 
 const describeIf = process.env.ELEMENT_AUTHORING_IT === '1' ? describe : describe.skip;
 const APP = 'knecta_authoring_app';
@@ -86,10 +87,10 @@ describeIf('Element authoring on PostgreSQL (#620)', () => {
   const version = async () => (await prisma.semanticModel.findUniqueOrThrow({ where: { id: modelId } })).modelVersion;
   const def = async () => ((await prisma.semanticModel.findUniqueOrThrow({ where: { id: modelId } })).model as any).semantic_model[0];
   const row = (kind: string, key: string) => prisma.semanticModelElement.findFirst({ where: { semanticModelId: modelId, kind: kind as any, key } });
-  const create = async (body: unknown) => authoring.create(modelId, createElementSchema.parse(body), await version(), userId);
+  const create = async (body: unknown) => authoring.create(modelId, createElementSchema.parse(body), await version(), asAdmin(userId));
   const put = async (kind: string, key: string, fragment: unknown, dryRun = false) =>
     authoring.replace(modelId, (await row(kind, key))!.id, replaceElementSchema.parse({ fragment, dryRun }), await version(), userId);
-  const check = (body: unknown) => checks.check(modelId, checkElementSchema.parse(body), undefined, userId);
+  const check = (body: unknown) => checks.check(modelId, checkElementSchema.parse(body), undefined, asAdmin(userId));
   const refusal = (p: Promise<unknown>) =>
     p.then(
       () => null,
@@ -109,7 +110,7 @@ describeIf('Element authoring on PostgreSQL (#620)', () => {
       } as any,
     });
   /** New connections are vetted by `assertNewSources`, which has its own specs. */
-  const choice = () => new SourceChoiceService(service(), { assertNewSources: async () => undefined } as never);
+  const choice = () => new SourceChoiceService(service(), { connectionsToUse: async () => [], assertNewSources: async () => undefined } as never);
 
   beforeAll(async () => {
     process.env.ENCRYPTION_KEY = randomBytes(16).toString('hex');
@@ -309,17 +310,18 @@ describeIf('Element authoring on PostgreSQL (#620)', () => {
     const before = await state();
 
     // The audit row, the last write, refers to a user that does not exist
-    await expect(authoring.create(modelId, body, 1, randomUUID())).rejects.toThrow();
+    await expect(authoring.create(modelId, body, 1, asAdmin(randomUUID()))).rejects.toThrow();
     expect(await state()).toEqual(before);
 
     // Another write lands after the version was read and before this one stores
     const overtaking = new SourceChoiceService(service(), {
+      connectionsToUse: async () => [],
       assertNewSources: async () => {
         await prisma.semanticModel.update({ where: { id: modelId }, data: { modelVersion: { increment: 1 } } });
       },
     } as never);
     const late = new ElementAuthoringService(service(), elements, new SemanticModelSourcesService(service()), overtaking);
-    expect(await refusal(late.create(modelId, body, 1, userId))).toMatchObject({ status: 409, code: 'MODEL_VERSION_STALE' });
+    expect(await refusal(late.create(modelId, body, 1, asAdmin(userId)))).toMatchObject({ status: 409, code: 'MODEL_VERSION_STALE' });
     expect(await state()).toEqual([2, ...before.slice(1)]);
   });
 

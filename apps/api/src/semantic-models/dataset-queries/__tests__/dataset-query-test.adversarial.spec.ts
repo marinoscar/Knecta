@@ -17,6 +17,7 @@ import {
   type SentStatement,
 } from '../dataset-query-test';
 import { DatasetQueryTestService } from '../dataset-query-test.service';
+import { asAdmin } from '../../../../test/helpers/people';
 
 const NAMES = ['read_only', 'tables_exist', 'runs', 'column_names'] as const;
 const OUTCOMES: DatasetQueryCheckOutcome[] = ['passed', 'failed', 'not_run', 'inconclusive'];
@@ -159,11 +160,11 @@ describe('DatasetQueryTestService, adversarial (#669)', () => {
   afterEach(() => jest.restoreAllMocks());
 
   it('takes the deny patterns from dataAgent.valueIndex.denyPatterns', async () => {
-    const custom = await harness({ denyPatterns: ['^customer_id$'] }).service.test('m1', { sql: SQL }, 'u1');
+    const custom = await harness({ denyPatterns: ['^customer_id$'] }).service.test('m1', { sql: SQL }, asAdmin('u1'));
     expect(custom.rows).toEqual([['[hidden]', 'a@x.example']]);
     expect(custom.columns.map((c) => c.hidden)).toEqual([true, undefined]);
 
-    const none = await harness({ denyPatterns: [] }).service.test('m1', { sql: SQL }, 'u1');
+    const none = await harness({ denyPatterns: [] }).service.test('m1', { sql: SQL }, asAdmin('u1'));
     expect(none.rows).toEqual([[1, 'a@x.example']]);
   });
 
@@ -186,7 +187,7 @@ describe('DatasetQueryTestService, adversarial (#669)', () => {
       if (sql.startsWith('SELECT COUNT(*)')) throw error;
       return rows(sql, max);
     });
-    const response = await h.service.test('m1', { sql: SQL }, 'u1');
+    const response = await h.service.test('m1', { sql: SQL }, asAdmin('u1'));
 
     expect(response).toMatchObject({ status: 'passed', rowCount: null, rowCountReason: reason });
     expect(response.rows).toHaveLength(1);
@@ -196,7 +197,7 @@ describe('DatasetQueryTestService, adversarial (#669)', () => {
   it('answers inconclusive, with no rows, when the zero-row run does not finish', async () => {
     const h = harness();
     h.session.describe.mockRejectedValue(new Error('Query read timeout'));
-    const response = await h.service.test('m1', { sql: SQL }, 'u1');
+    const response = await h.service.test('m1', { sql: SQL }, asAdmin('u1'));
 
     expect(response.status).toBe('inconclusive');
     expect(response.checks[2]).toEqual({ name: 'runs', outcome: 'inconclusive', code: 'timeout' });
@@ -213,7 +214,7 @@ describe('DatasetQueryTestService, adversarial (#669)', () => {
         detail: 'row_value_9f',
       }),
     );
-    const response = await h.service.test('m1', { sql: 'SELECT c.emial FROM public.customers c' }, 'u1');
+    const response = await h.service.test('m1', { sql: 'SELECT c.emial FROM public.customers c' }, asAdmin('u1'));
 
     expect(response.problems).toEqual([{ code: 'unknown_column', columnName: 'emial', suggestion: 'email' }]);
     expect(JSON.stringify(response)).not.toContain('row_value_9f');

@@ -4,9 +4,12 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import type { PersonActor } from '../access/access-actor';
 import { itemNotFound } from '../access/access-items';
+import { AccessService } from '../access/access.service';
 import { CatalogListingCache, type CatalogCacheReadOptions } from '../connections/catalog-cache/catalog-listing-cache.service';
 import { supportsDiscovery, tableSearchReach } from '../connections/drivers';
 import type { ColumnInfo, TableInfo, TableSearch } from '../connections/drivers/driver.interface';
@@ -218,6 +221,7 @@ interface ConnectionSearch {
 @Injectable()
 export class CatalogService {
   private readonly logger = new Logger(CatalogService.name);
+  private readonly access: AccessService;
   readonly limiter = new RateLimiter('catalog', CATALOG_RATE_LIMIT, RATE_WINDOW_MS);
 
   /** Milliseconds: a search, whose connections are read side by side (and the counts of a tree level), and a single listing. */
@@ -227,7 +231,10 @@ export class CatalogService {
     private readonly prisma: PrismaService,
     private readonly discovery: DiscoveryService,
     private readonly cache: CatalogListingCache,
-  ) {}
+    @Optional() access?: AccessService,
+  ) {
+    this.access = access ?? new AccessService(prisma);
+  }
 
   /** Counts one catalog request of the user; 429 (details.retryAfterSeconds) over 120 per minute. */
   async checkRateLimit(userId: string): Promise<void> {
@@ -244,9 +251,10 @@ export class CatalogService {
     }
   }
 
-  /** `GET /api/catalog/connections`. Reads no data source. */
-  async listConnections(query: CatalogConnectionsQuery): Promise<CatalogConnectionItem[]> {
+  /** `GET /api/catalog/connections`: those the person has access to. Reads no data source. */
+  async listConnections(query: CatalogConnectionsQuery, person: PersonActor): Promise<CatalogConnectionItem[]> {
     const rows = await this.prisma.dataConnection.findMany({
+      where: this.access.where(person, 'connection'),
       select: { id: true, name: true, dbType: true, databaseName: true, lastTestedAt: true, updatedAt: true },
       orderBy: [{ name: 'asc' }, { id: 'asc' }],
     });
@@ -273,8 +281,9 @@ export class CatalogService {
   async tree(
     connectionId: string,
     query: Partial<CatalogTreeQuery> & Pick<CatalogTreeQuery, 'refresh'>,
+    person: PersonActor,
   ): Promise<CatalogDatabases | CatalogSchemas> {
-    const [connection] = await this.loadConnections([connectionId]);
+    const [connection] = await this.loadConnections([connectionId], person);
     const started = Date.now();
     const asked = query.database;
     const { age, readAt } = ageOf(query);
@@ -300,7 +309,7 @@ export class CatalogService {
   }
 
   /** `GET /api/catalog/tables`. */
-  async listTables(query: CatalogTablesQuery): Promise<CatalogTablesPage> {
+  async listTables(query: CatalogTablesQuery, person: PersonActor): Promise<CatalogTablesPage> {
     const { page, pageSize, sort } = query;
     const { age, readAt } = ageOf(query);
     const start = (page - 1) * pageSize;
@@ -309,7 +318,7 @@ export class CatalogService {
       ? { limit: () => MAX_SORTED_BY_ROWS, once: true }
       : { limit: (statement) => Math.min(SEARCH_CHUNK * 2 ** statement, MAX_SEARCH_CHUNK) };
     // One table more than the page, which tells whether there is another page
-    const { tables, total, partial, scope } = await this.findTables(query, reads, byRows ? [0, Infinity] : [start, start + pageSize + 1], age);
+    const { tables, total, partial, scope } = await this.findTables(query, person, reads, byRows ? [0, Infinity] : [start, start + pageSize + 1], age);
     const items = byRows ? tables.sort(comparatorFor('rows')).slice(start, start + pageSize + 1) : tables;
     return {
       items: items.slice(0, pageSize),
@@ -326,9 +335,9 @@ export class CatalogService {
   }
 
   /** `POST /api/catalog/tables/resolve`: every table the filter matches; 422 above `CATALOG_MAX_SELECTION`. */
-  async resolveTables(filter: CatalogTableFilter, query: { notBefore?: string } = {}): Promise<ResolvedTables> {
+  async resolveTables(filter: CatalogTableFilter, person: PersonActor, query: { notBefore?: string } = {}): Promise<ResolvedTables> {
     const enough = CATALOG_MAX_SELECTION + 1;
-    const { tables, total, partial } = await this.findTables(filter, { limit: () => enough }, [0, enough], ageOf(query).age);
+    const { tables, total, partial } = await this.findTables(filter, person, { limit: () => enough }, [0, enough], ageOf(query).age);
     if (tables.length > CATALOG_MAX_SELECTION) {
       // What was not read in full (a cut search, a failed connection) gives only a lower bound, which is no total
       const matches = partial.length === 0 ? total : null;
@@ -358,8 +367,8 @@ export class CatalogService {
    * letter case (#1343): one search on each, where `listTables` searches. In no
    * particular order. The names are never logged.
    */
-  async tablesNamed(connectionIds: string[], names: readonly string[]): Promise<{ tables: CatalogTableItem[]; partial: CatalogPartial[] }> {
-    const { streams, partial } = await this.search({ connectionIds, names }, { limit: () => MAX_NAMED, once: true }, Infinity);
+  async tablesNamed(connectionIds: string[], names: readonly string[], person: PersonActor): Promise<{ tables: CatalogTableItem[]; partial: CatalogPartial[] }> {
+    const { streams, partial } = await this.search({ connectionIds, names }, person, { limit: () => MAX_NAMED, once: true }, Infinity);
     const tables: CatalogTableItem[] = [];
     for (const stream of streams) {
       for (let table = stream.peek(); table; table = stream.peek()) {
@@ -371,8 +380,8 @@ export class CatalogService {
   }
 
   /** `GET /api/catalog/tables/columns`. */
-  async listColumns(query: CatalogColumnsQuery): Promise<ColumnInfo[]> {
-    const [connection] = await this.loadConnections([query.connectionId]);
+  async listColumns(query: CatalogColumnsQuery, person: PersonActor): Promise<ColumnInfo[]> {
+    const [connection] = await this.loadConnections([query.connectionId], person);
     const started = Date.now();
     let outside = false;
     const read = await withTimeLimit(this.timeLimits.single, async (signal) => {
@@ -397,10 +406,15 @@ export class CatalogService {
   // Internals
   // ----------------------------------------
 
-  /** The connections in the order asked: 404 when one is unknown, 422 when one cannot list tables. */
-  private async loadConnections(ids: string[]): Promise<CatalogConnection[]> {
+  /**
+   * The connections in the order asked: 404 when the person has no access to
+   * one or it is unknown, 422 when one cannot list tables. The one place where
+   * this service takes a connection by id: nothing of it, the listings in
+   * memory included, is read before.
+   */
+  private async loadConnections(ids: string[], person: PersonActor): Promise<CatalogConnection[]> {
     const rows = await this.prisma.dataConnection.findMany({
-      where: { id: { in: ids } },
+      where: { AND: [{ id: { in: ids } }, this.access.where(person, 'connection')] },
       select: { id: true, name: true, dbType: true, databaseName: true, updatedAt: true },
     });
     const byId = new Map(rows.map((r) => [r.id, r]));
@@ -522,11 +536,12 @@ export class CatalogService {
    */
   private async findTables(
     filter: CatalogTableFilter,
+    person: PersonActor,
     reads: SearchReads,
     window: [from: number, to: number],
     age: ListingAge,
   ): Promise<{ tables: CatalogTableItem[] } & Pick<CatalogTablesPage, 'total' | 'partial' | 'scope'>> {
-    const { streams, partial, scope } = await this.search(filter, reads, window[1], age);
+    const { streams, partial, scope } = await this.search(filter, person, reads, window[1], age);
     return { tables: mergeStreams(streams, comparatorFor('name'), ...window), total: totalOf(streams), partial, scope };
   }
 
@@ -538,11 +553,12 @@ export class CatalogService {
    */
   private async search(
     filter: SearchFilter,
+    person: PersonActor,
     reads: SearchReads,
     readTo: number,
     age: ListingAge = {},
   ): Promise<{ streams: TableStream[] } & Pick<CatalogTablesPage, 'partial' | 'scope'>> {
-    const connections = await this.loadConnections(filter.connectionIds);
+    const connections = await this.loadConnections(filter.connectionIds, person);
     const started = Date.now();
     const searches = await withTimeLimit(this.timeLimits.perConnection, (signal) =>
       Promise.all(

@@ -471,7 +471,7 @@ export class SuiteInstallService {
       await db.ensureReadOnlyRole(part.manifest.schemaName, password);
       await db.verifyReadOnlyLogin(part.manifest.schemaName, part.manifest.tableOrder[0], password);
       fingerprints.push(await db.fingerprint(part.manifest));
-      const id = await this.ensureConnection(suite, rowId, part, db, password, userId);
+      const id = await this.ensureConnection(suite, rowId, part, db, password, person);
       connections.push({ key: part.key, connectionId: id, databaseName: db.databaseName });
       // Recorded at once, so a retry after a later failure finds it
       const data = { connectionId: connections[0].connectionId, dataFingerprint: combinedFingerprint(fingerprints) };
@@ -778,7 +778,7 @@ export class SuiteInstallService {
     part: PackPart,
     db: SuiteDatabase,
     password: string,
-    userId: string,
+    person: PersonActor,
   ): Promise<string> {
     const row = await this.prisma.benchmarkSuiteInstall.findUnique({ where: { id: rowId } });
     const title = part.title ? `${suite.manifest.title} (${part.title})` : suite.manifest.title;
@@ -797,11 +797,11 @@ export class SuiteInstallService {
     if (known) {
       const existing = await this.prisma.dataConnection.findUnique({ where: { id: known }, select: { id: true } });
       if (existing) {
-        await this.connections.update(existing.id, dto, { id: userId, roles: [] });
+        await this.connections.update(existing.id, dto, person);
         return existing.id;
       }
     }
-    const created = await this.connections.create(dto, userId);
+    const created = await this.connections.create(dto, person.id);
     return created.id;
   }
 

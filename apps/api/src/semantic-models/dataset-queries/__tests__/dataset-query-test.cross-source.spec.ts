@@ -6,6 +6,7 @@
 import { Logger } from '@nestjs/common';
 import { SourceChoiceService } from '../../sources/source-choice';
 import { DatasetQueryTestService } from '../dataset-query-test.service';
+import { asAdmin } from '../../../../test/helpers/people';
 
 const MODEL = '7b0e9a34-3f5f-4f7e-9d4e-3a2f7d0c1a11';
 const USER = 'user-1';
@@ -89,7 +90,7 @@ describe('DatasetQueryTestService over several sources (#676)', () => {
 
   it('reads each table on its own connection, joins in DuckDB and names the inputs', async () => {
     const h = harness();
-    const res: any = await h.service.test(MODEL, { sql: SQL, sourceKeys: KEYS }, USER);
+    const res: any = await h.service.test(MODEL, { sql: SQL, sourceKeys: KEYS }, asAdmin(USER));
     expect(res.status).toBe('passed');
     expect(outcomes(res)).toEqual({ read_only: 'passed', tables_exist: 'passed', runs: 'passed', column_names: 'passed' });
     expect(res.reads).toEqual([
@@ -121,7 +122,7 @@ describe('DatasetQueryTestService over several sources (#676)', () => {
 
   it('writes no query, row or value in a log line or the audit row', async () => {
     const h = harness();
-    await h.service.test(MODEL, { sql: SQL, sourceKeys: KEYS }, USER);
+    await h.service.test(MODEL, { sql: SQL, sourceKeys: KEYS }, asAdmin(USER));
     const text = JSON.stringify([logged, h.auditRows]);
     expect(text).not.toContain(QUERY_MARKER);
     expect(text).not.toContain(ROW_MARKER);
@@ -131,7 +132,7 @@ describe('DatasetQueryTestService over several sources (#676)', () => {
   it('a table over the row cap: nothing runs, inconclusive with input_too_large and the table named', async () => {
     // The smallest cap the setting takes is 100
     const h = harness({ rowCap: 100, orders: 101 });
-    const res: any = await h.service.test(MODEL, { sql: SQL, sourceKeys: KEYS }, USER);
+    const res: any = await h.service.test(MODEL, { sql: SQL, sourceKeys: KEYS }, asAdmin(USER));
     expect(res.status).toBe('inconclusive');
     expect(outcomes(res).runs).toBe('inconclusive');
     expect(res.checks.find((c: any) => c.name === 'runs').code).toBe('input_too_large');
@@ -149,7 +150,7 @@ describe('DatasetQueryTestService over several sources (#676)', () => {
     ['a table without its source', 'SELECT o.id FROM public.orders o JOIN crm_eu.sales.customers c ON c.id = o.customer_id'],
   ])('%s is refused before any connection', async (_name, sql) => {
     const h = harness();
-    const res: any = await h.service.test(MODEL, { sql, sourceKeys: KEYS }, USER);
+    const res: any = await h.service.test(MODEL, { sql, sourceKeys: KEYS }, asAdmin(USER));
     expect(['blocked', 'failed']).toContain(res.status);
     expect(outcomes(res).runs).toBe('not_run');
     expect(h.discovery.openReadOnlySession).not.toHaveBeenCalled();
@@ -159,7 +160,7 @@ describe('DatasetQueryTestService over several sources (#676)', () => {
 
   it('a table that its source does not have fails tables_exist, named as the query writes it, and nothing runs', async () => {
     const h = harness({ tables: { 'c-shop': ['orders'], 'c-crm': ['clients'] } });
-    const res: any = await h.service.test(MODEL, { sql: SQL, sourceKeys: KEYS }, USER);
+    const res: any = await h.service.test(MODEL, { sql: SQL, sourceKeys: KEYS }, asAdmin(USER));
     expect(res.status).toBe('failed');
     expect(outcomes(res)).toMatchObject({ tables_exist: 'failed', runs: 'not_run' });
     expect(res.problems[0]).toMatchObject({ code: 'unknown_table', table: 'crm_eu.sales.customers' });
@@ -168,6 +169,6 @@ describe('DatasetQueryTestService over several sources (#676)', () => {
 
   it('answers 422 SOURCE_NOT_FOUND for a key the model lacks', async () => {
     const h = harness();
-    await expect(h.service.test(MODEL, { sql: SQL, sourceKeys: ['shop', 'elsewhere'] }, USER)).rejects.toMatchObject({ status: 422, response: { code: 'SOURCE_NOT_FOUND' } });
+    await expect(h.service.test(MODEL, { sql: SQL, sourceKeys: ['shop', 'elsewhere'] }, asAdmin(USER))).rejects.toMatchObject({ status: 422, response: { code: 'SOURCE_NOT_FOUND' } });
   });
 });

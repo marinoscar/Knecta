@@ -99,7 +99,8 @@ describe('A connection for a dataset query (HTTP, #1325)', () => {
     connections = [{ id: CRM.connectionId, name: 'CRM', dbType: 'postgresql', lastTestResult: true }];
     mock.dataConnection.findUnique.mockImplementation(async ({ where }: any) => connections.find((c) => c.id === where.id) ?? null);
     mock.dataConnection.findMany.mockImplementation(async ({ where }: any) => {
-      const ids = typeof where.id === 'string' ? [where.id] : where.id.in;
+      const { id } = where.AND ? where.AND[0] : where;
+      const ids = typeof id === 'string' ? [id] : id.in;
       return connections.filter((c) => ids.includes(c.id));
     });
 

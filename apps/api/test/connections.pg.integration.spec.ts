@@ -136,7 +136,7 @@ describeIfDb('Connections (PostgreSQL integration, #637)', () => {
 
     const listed = (await discovery.listDatabases(id)).data.map((d) => d.name);
     expect(listed).toEqual(expect.arrayContaining([database!, 'postgres']));
-    await expect(service.testExisting(id, userId)).resolves.toMatchObject({ success: true, database: expect.any(String) });
+    await expect(service.testExisting(id, { id: userId, roles: ['admin'] })).resolves.toMatchObject({ success: true, database: expect.any(String) });
   });
 
   it('two servers that change the same connection follow each other: the check holds for what is written over (#1443)', async () => {
@@ -203,6 +203,8 @@ describeIfDb('Connections (PostgreSQL integration, #637)', () => {
         findMany: (args: any) => (checks++ === 0 ? Promise.resolve([]) : prisma.semanticModel.findMany(args)),
       },
       semanticModelRun: prisma.semanticModelRun,
+      semanticModelEvidenceClaim: prisma.semanticModelEvidenceClaim,
+      semanticModelEvidenceRead: prisma.semanticModelEvidenceRead,
       dataConnection: prisma.dataConnection,
       $transaction: prisma.$transaction.bind(prisma),
     } as unknown as PrismaService;
@@ -221,7 +223,7 @@ describeIfDb('Connections (PostgreSQL integration, #637)', () => {
     const live = await addRun(id, { status: 'executing' });
 
     const body = await refusal(service.delete(id, userId));
-    expect(body.details).toEqual({ semanticModels: [], activeRuns: 1 });
+    expect(body.details).toEqual({ semanticModels: [], hidden: 0, activeRuns: 1 });
 
     await prisma.semanticModelRun.update({ where: { id: live.id }, data: { status: 'cancelled' } });
     await service.delete(id, userId);

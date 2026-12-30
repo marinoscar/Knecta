@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, Logger, Optional } from '@nestjs/common';
+import type { PersonActor } from '../../access/access-actor';
 import { itemNotFound } from '../../access/access-items';
 import { RateLimiter } from '../../oauth/rate-limiter';
 import { Prisma } from '@prisma/client';
@@ -105,7 +106,8 @@ export class SemanticModelRegenerationService {
   }
 
   /** `POST /api/semantic-models/:id/runs`: starts a run bound to the model. */
-  async createRun(modelId: string, body: CreateRegenerationRunBody, userId: string, expectedVersion?: number) {
+  async createRun(modelId: string, body: CreateRegenerationRunBody, person: PersonActor, expectedVersion?: number) {
+    const userId = person.id;
     // `SemanticRunJobs.start` asks again; here it comes before the context of the request is saved
     await assertAiBudget({ userId, feature: 'semantic_model_generation' });
     const model = await this.prisma.semanticModel.findUnique({
@@ -146,10 +148,12 @@ export class SemanticModelRegenerationService {
     }
 
     const sources: SourceRef[] = sourcesToRead(model);
+    // Before the scope, whose refusals would tell something of a connection the person does not reach
+    await this.semanticModels.connectionsToUse((body.tables ?? []).flatMap((t) => (typeof t !== 'string' && 'connectionId' in t ? [t.connectionId] : [])), person);
     const { datasets, selection, queryDatasets } = await this.resolveScope(modelId, model.model, body, sources);
     assertSelectionSize(selection);
     const added = sourcesOfSelection(selection).filter((pair) => !sourceOfPair(pair, sources));
-    if (added.length > 0) await this.semanticModels.assertNewSources(added.map((s) => s.connectionId));
+    if (added.length > 0) await this.semanticModels.assertNewSources(added.map((s) => s.connectionId), person);
 
     // SMS.1: the run reads the model's saved context (default) or the one given for this run,
     // in the same prompt block as the one-off instructions (context first)

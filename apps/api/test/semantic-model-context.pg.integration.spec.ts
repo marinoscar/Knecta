@@ -62,6 +62,7 @@ describeIf('Generation context parts on PostgreSQL (SMC.7)', () => {
     users.push(user.id);
     return user.id;
   };
+  const asContributor = () => ({ id: author, roles: ['contributor'] });
   const newModel = async (data: Record<string, unknown> = {}) => {
     const model = await prisma.semanticModel.create({ data: { name: 'ctx-it', connectionId, databaseName: 'db', sources: { create: { key: 'main', connectionId, databaseName: 'db', position: 0 } }, ...data } });
     models.push(model.id);
@@ -264,7 +265,7 @@ describeIf('Generation context parts on PostgreSQL (SMC.7)', () => {
         await prisma.dataConnection.create({
           data: {
             name: `ctx-change-${randomUUID()}`, dbType: 'postgresql', host: pgSettings.host, port: pgSettings.port, databaseName: DATABASE,
-            username: pgSettings.user, encryptedCredential: encrypt(pgSettings.password, getEncryptionKey()), useSsl: false, lastTestResult: true,
+            username: pgSettings.user, encryptedCredential: encrypt(pgSettings.password, getEncryptionKey()), useSsl: false, lastTestResult: true, ownerUserId: author,
           },
         })
       ).id;
@@ -293,7 +294,7 @@ describeIf('Generation context parts on PostgreSQL (SMC.7)', () => {
       const { id: firstRun } = await new SemanticModelsService(prisma as unknown as PrismaService, undefined, undefined, undefined, storedRuns(prisma))
         .createRun(
           { name: `ctx-change-${randomUUID()}`, selection: ['orders', 'customers'].map((table) => ({ connectionId: warehouseId, database: DATABASE, schema: SCHEMA, table })) } as any,
-          author,
+          asContributor(),
         );
       const first = await execute(firstRun, chatModel('', BEFORE, described));
       expect(first.status).toBe('completed');
@@ -325,7 +326,7 @@ describeIf('Generation context parts on PostgreSQL (SMC.7)', () => {
       const run = await regeneration.createRun(
         modelId,
         createRegenerationRunSchema.parse({ scope: 'context_change', datasets: impact.datasets }),
-        author,
+        asContributor(),
         saved.modelVersion,
       );
       expect((await prisma.semanticModelRun.findUniqueOrThrow({ where: { id: run.id } })).plan).toMatchObject({
