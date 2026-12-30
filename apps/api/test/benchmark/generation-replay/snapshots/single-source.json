@@ -5821,6 +5821,12 @@
    },
    "metrics": {
     "answer": "proposed",
+    "checks": {
+     "failed": 6,
+     "inconclusive": 0,
+     "notChecked": 0,
+     "passed": 5
+    },
     "defaultAggregations": [
      "order_items.line_total",
      "order_items.quantity",
@@ -5896,6 +5902,7 @@
     ],
     "kept": 5,
     "proposed": 11,
+    "ran": 5,
     "rejected": 6,
     "rejectedByReason": {
      "duplicate": 1,
@@ -11398,6 +11405,12 @@
    },
    "metrics": {
     "answer": "proposed",
+    "checks": {
+     "failed": 6,
+     "inconclusive": 0,
+     "notChecked": 0,
+     "passed": 5
+    },
     "defaultAggregations": [
      "order_items.line_total",
      "order_items.quantity",
@@ -11473,6 +11486,7 @@
     ],
     "kept": 5,
     "proposed": 11,
+    "ran": 5,
     "rejected": 6,
     "rejectedByReason": {
      "duplicate": 1,
@@ -16150,6 +16164,12 @@
    "metrics": {
     "answer": "skipped",
     "answerReason": "not_in_scope",
+    "checks": {
+     "failed": 0,
+     "inconclusive": 0,
+     "notChecked": 0,
+     "passed": 0
+    },
     "defaultAggregations": [],
     "dropped": 0,
     "dryRunEnabled": true,
@@ -16157,6 +16177,7 @@
     "items": [],
     "kept": 0,
     "proposed": 0,
+    "ran": 0,
     "rejected": 0,
     "rejectedByReason": {},
     "truncated": 0
@@ -16961,6 +16982,12 @@
    },
    "metrics": {
     "answer": "proposed",
+    "checks": {
+     "failed": 0,
+     "inconclusive": 0,
+     "notChecked": 0,
+     "passed": 1
+    },
     "defaultAggregations": [],
     "dropped": 0,
     "dryRunEnabled": true,
@@ -16974,6 +17001,7 @@
     ],
     "kept": 1,
     "proposed": 1,
+    "ran": 1,
     "rejected": 0,
     "rejectedByReason": {},
     "truncated": 0
