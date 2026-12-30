@@ -139,7 +139,7 @@ describe('SettingsHub', () => {
 
   it('shows an admin the administration cards their permissions allow', () => {
     renderHub(1024, mockAdminUser, ADMIN_SECTIONS);
-    for (const name of ['Users', 'Agent configuration', 'Web search', 'Interface', 'API reference', 'About']) {
+    for (const name of ['Users', 'Groups', 'Access review', 'Agent configuration', 'Web search', 'Interface', 'API reference', 'About']) {
       expect(screen.getByRole('button', { name: new RegExp(name.replace(/[()]/g, '\\$&')) })).toBeInTheDocument();
     }
     expect(screen.queryByText('Feature flags')).toBeNull();
