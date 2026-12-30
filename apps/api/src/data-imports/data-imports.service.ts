@@ -76,6 +76,23 @@ class ImportRunFailure extends Error {
   }
 }
 
+const IMPORT_FAILED_MESSAGE = 'The import stopped because of a problem on the server. Try again.';
+const TABLE_FAILED_MESSAGE = 'This table could not be converted.';
+
+/**
+ * What a person is told of a failed run. Only Knecta's own sentences: the text
+ * of the storage, DuckDB, the file system or the library that reads the file
+ * can hold an address, a path or a cell.
+ */
+function runFailure(error: unknown, config: ImportConfig | null): { errorCode: ImportRunErrorCode; errorMessage: string } {
+  if (error instanceof ImportRunFailure || error instanceof ImportFileReadError) return { errorCode: error.code, errorMessage: error.message };
+  if (error instanceof ImportFileContentError) {
+    const missing = config?.sheets?.some(({ sheetName }) => error.message === sheetNotFound(sheetName));
+    return { errorCode: 'import_failed', errorMessage: missing ? error.message : new ImportFileReadError('file_unreadable').message };
+  }
+  return { errorCode: 'import_failed', errorMessage: IMPORT_FAILED_MESSAGE };
+}
+
 /** How often the live view of a run looks at its row: for runs of another process, and for counts. */
 const WATCH_INTERVAL_MS = 2000;
 
@@ -651,7 +668,7 @@ export class DataImportsService {
     } catch (error) {
       // Whoever ended the run ended its import too, which may have a new run by now
       if (job.stopReason) throw error;
-      await this.failRun(job, importId, error);
+      await this.failRun(job, before, error);
     } finally {
       await rm(localDir, { recursive: true, force: true }).catch(() => undefined);
       if (uploading) await this.discardFiles(importId, runId);
@@ -699,9 +716,8 @@ export class DataImportsService {
           } catch (error) {
             // Without its reader, no table can be read any more
             if (job.stopReason || error instanceof ImportFileReadError) throw error;
-            const message = error instanceof Error ? error.message : String(error);
             this.logger.error(`Import ${dataImport.id}: table ${index + 1} of ${tables.length} could not be converted (${errorKind(error)})`);
-            emit('table_error', { tableName, error: message });
+            emit('table_error', { tableName, error: TABLE_FAILED_MESSAGE });
             // The other tables are still imported (partial import)
             continue;
           }
@@ -795,16 +811,14 @@ export class DataImportsService {
         await tx.dataImportRun.update({ where: { id: runId }, data });
         await tx.dataImport.updateMany({ where: { id: before.id }, data: { status: DataImportStatus.failed, errorMessage } });
       });
-      throw new Error(errorMessage);
+      throw new ImportRunFailure('import_failed', errorMessage);
     }
     this.catalogCache?.evict(connectionId);
     return connectionId;
   }
 
-  private async failRun(job: ImportJob, importId: string, error: unknown): Promise<void> {
-    const errorMessage = error instanceof Error ? error.message : String(error);
-    const errorCode: ImportRunErrorCode =
-      error instanceof ImportRunFailure || error instanceof ImportFileReadError ? error.code : 'import_failed';
+  private async failRun(job: ImportJob, { id: importId, config }: Pick<DataImport, 'id' | 'config'>, error: unknown): Promise<void> {
+    const { errorCode, errorMessage } = runFailure(error, config as ImportConfig | null);
     this.logger.error(`Import run ${job.id} failed: ${errorCode} (${errorKind(error)})`);
     await job.end('failed', {
       errorCode,
