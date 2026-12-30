@@ -517,12 +517,12 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 
 ### Database Connections
 Each route also needs a level on the connection (`use`, or `owner`; administrators own all): none is 404 as an unknown id, too low is 403 `ACCESS_LEVEL_REQUIRED`; the list is filtered. With `use` only `id`, `name`, `description`, `dbType`, `databaseName`, `capabilities`, `access`; the connection of a data import shows its host, account and options to administrators only. A new connection is private. Every way to name a connection in a semantic model route needs `use` on it (404) (`docs/specs/ACCESS-CONTROL.md` §6).
-- `GET /api/connections` - List connections (paginated)
+- `GET /api/connections` - List connections (paginated; `canCreate`: whether the caller can create one now)
 - `GET /api/connections/:id` - Get connection by ID (list and get carry `capabilities.discovery`)
-- `POST /api/connections` - Create new connection (administrators only: 403 `CONNECTION_CREATION_RESTRICTED`)
-- `PATCH /api/connections/:id` - Update connection (`owner`; `null` clears `databaseName`, `description` or `username`; changing any field but `name` and `description` is for administrators: 403 `CONNECTION_CREATION_RESTRICTED`; 400 `CONNECTION_PASSWORD_REQUIRED` for another destination without the password, reachable only once others may create connections, ACC.8)
+- `POST /api/connections` - Create new connection (administrators, and Contributors while `access.contributorsCreateConnections` is on; else 403 `CONNECTION_CREATION_RESTRICTED`)
+- `PATCH /api/connections/:id` - Update connection (`owner`; `null` clears `databaseName`, `description` or `username`; changing any field but `name` and `description` needs the right to create connections, and for the connection of a data import an administrator: 403 `CONNECTION_CREATION_RESTRICTED`; 400 `CONNECTION_PASSWORD_REQUIRED` when a non-administrator changes the destination without the password)
 - `DELETE /api/connections/:id` - Delete connection (`owner`; 409 `CONNECTION_IN_USE` with `details.semanticModels` (those the caller reaches) and `hidden` while a semantic model or a live run uses it)
-- `POST /api/connections/test` - Test new connection params (administrators only, as create)
+- `POST /api/connections/test` - Test new connection params (who may create)
 - `POST /api/connections/:id/test` - Test existing connection (`owner`)
 - `GET /api/connections/:id/query-history` - Whether a run may learn from what people queried there: `{ supported, access: yes|needs_permission|not_supported|unknown, windowDays, available (the system switch), enabled, days, excludeLogins, grantSql, summary: { queries, people, days }|null }` (#1349; `connections:read`, `use`; `excludeLogins` and `grantSql` null without `owner` and `connections:write`; Snowflake only; a source that does not answer is `unknown`; counts kept in memory 15 minutes; no query is read)
 - `PUT /api/connections/:id/query-history` - `{ enabled, days (7-365), excludeLogins (at most 100) }` (`connections:write`, `owner`, web session only; 409 `QUERY_HISTORY_DISABLED`, 422 `QUERY_HISTORY_NOT_SUPPORTED`; audited `connection.query_history_changed` with the days and the number of logins, never a login)
@@ -725,7 +725,7 @@ Browse and search the tables of the connections you can use (`connections:read`;
 - `POST /api/data-agent/chats/:chatId/messages/:messageId/stream` - Run the agent for the pending message and stream SSE events (`data_agent:write`, chat owner; not in the API reference; a `deep_research` message runs the research graph and streams its events, `docs/specs/DATA_AGENT_RESEARCH.md`; 409 `ANSWER_IN_PROGRESS` as JSON when the message is claimed or has ended; an answer that cannot start ends `failed` with `setup_failed` or `no_user_message`; 429 `TOKEN_BUDGET_EXCEEDED` before the stream opens at the daily cap, the message ending `budget_exceeded`)
 - `POST /api/data-agent/chats/:chatId/messages/:messageId/stop` - Stop a running answer, Standard or Deep research, on any API instance; it ends `cancelled` with what was written (`data_agent:write`, chat owner; 202 `stopping`, 409 `ANSWER_NOT_RUNNING`; audited `data_agent.answer_stopped`, ids only)
 - `POST /api/data-agent/chats/:chatId/messages/:messageId/answer-now` - Stop a running Deep research answer; the report is written from what it found (`data_agent:write`, chat owner; 202 `stopping`, 409 `RESEARCH_NOT_RUNNING`; audited `data_agent.answer_now`, ids and outcome)
-- `GET /api/data-agent/features` - Data Agent switches for the chat: `webSearch`, `suggestions`, `diagnostics`, `feedback`, and `usage` (on when `dataAgent.usage.enabled` and `dataAgent.diagnostics.enabled` both are) (`data_agent:read`)
+- `GET /api/data-agent/features` - Data Agent switches for the chat: `webSearch`, `suggestions`, `diagnostics`, `feedback`, and `usage` (on when `dataAgent.usage.enabled` and `dataAgent.diagnostics.enabled` both are), `publicLinks` (whether the caller can make one now) (`data_agent:read`)
 - `GET /api/data-agent/chats/:chatId/messages/:messageId/traces` - LLM traces of one answer (`data_agent:read`, chat owner; prompts can hold value-index values)
 - `GET /api/data-agent/chats/:chatId/messages/:messageId/diagnostics?format=json|md&level=shareable|full` - Download the diagnostics of one answer (`data_agent:read`, chat owner; default `json`, `shareable`; `full` can hold data values; 404 when `dataAgent.diagnostics.enabled` is off; 20 per user per minute across both routes; audited `data_agent.diagnostics_exported`, ids, level, format, count and scope only)
 - `GET /api/data-agent/chats/:chatId/diagnostics?format=json|jsonl|md&level=shareable|full` - The same for every finished assistant message of a chat, oldest first (`data_agent:read`, chat owner; 404 when off; same rate limit and audit, ids only). Web: the Insights panel and the chat's More menu; administrators use Administration → Answers (`/admin/settings/answers`)
@@ -751,10 +751,10 @@ Browse and search the tables of the connections you can use (`connections:read`;
 - `DELETE /api/data-agent/chats/:chatId/messages/:messageId/feedback` - Remove own feedback (204). `dataAgent.feedback.enabled` off: `PUT` answers 403 `FEEDBACK_DISABLED`; this route still works and stored feedback is still shown
 
 Every assistant message that ends (web chat and MCP `ask_question`, not benchmark chats) writes the audit event `data_agent.answer_completed` with ids, mode, outcome, tier, LLM calls and duration only; one the API ended as interrupted or abandoned (#819) writes `data_agent.answer_interrupted` instead. No MCP tool reads or writes feedback.
-- `POST /api/data-agent/chats/:id/share` - Create public share link
+- `POST /api/data-agent/chats/:id/share` - Create public share link (`data_agent:share`, chat owner; 403 `PUBLIC_LINKS_DISABLED` while `access.publicChatLinks.enabled` is off, then 403 `ONTOLOGY_ACCESS_REMOVED`)
 - `GET /api/data-agent/chats/:id/share` - Get share status
-- `DELETE /api/data-agent/chats/:id/share` - Revoke share link
-- `GET /api/data-agent/share/:shareToken` - View shared chat (Public)
+- `DELETE /api/data-agent/chats/:id/share` - Revoke share link (this and `GET` also work while links are off or the ontology is gone)
+- `GET /api/data-agent/share/:shareToken` - View shared chat (Public; 404 unknown token; 410 with one message, no view counted, when revoked, expired, switched off, or the chat's owner is disabled or without the ontology)
 - `GET /api/data-agent/ontologies/:id/starter-questions` - At most 6 starter questions for a new chat, built in code: active verified queries' question text (most recently validated first), then "{metric} by {dimension}" templates over the semantic model, or "What is a {term}?" without a semantic model (`data_agent:read`; 409 `ONTOLOGY_NOT_AVAILABLE` when switched off; empty with `dataAgent.suggestions.enabled` off; never a field value)
 - `GET /api/data-agent/preferences` - List user preferences
 - `POST /api/data-agent/preferences` - Create/update preference
@@ -889,6 +889,7 @@ At the daily cap every route that calls a model, or starts a job that does, answ
 - `semantic_models:read/write/delete/generate` - Semantic model management
 - `ontologies:read/write/delete` - Ontology management (the Ontology Doctor uses `read` and `write`)
 - `data_agent:read/write/delete` - Data Agent chat management
+- `data_agent:share` - Make public links to own chats (Admin and Contributor)
 - `data_agent:diagnostics` - Read and export every user's Data Agent diagnostics and answers (Admin only)
 - `ai_usage:read` - Read the AI usage and token budget of every user (Admin only)
 - `data_imports:read/write/delete` - Data import management
@@ -1140,7 +1141,7 @@ Read `docs/SECURITY-ARCHITECTURE.md` ("Password sign-in") before changing anythi
 
 ## Access control rules
 
-Read `docs/specs/ACCESS-CONTROL.md` before changing `apps/api/src/access/` or `groups/`, or adding a route, list or tool that reaches a connection, semantic model or ontology. Epic #1372 rests on these rules. Do not break them. Built so far: the tables, owner columns, groups, `AccessService`, the Share API, the route declaration and enforcement on connections, the catalog and data imports (ACC.4), semantic models (ACC.5), ontologies (ACC.6), the Data Agent, MCP, home and jobs (ACC.7). A public link to an old chat is not tied to access until ACC.8.
+Read `docs/specs/ACCESS-CONTROL.md` before changing `apps/api/src/access/` or `groups/`, or adding a route, list or tool that reaches a connection, semantic model or ontology. Epic #1372 rests on these rules. Do not break them. Built so far: the tables, owner columns, groups, `AccessService`, the Share API, the route declaration and enforcement on connections, the catalog and data imports (ACC.4), semantic models (ACC.5), ontologies (ACC.6), the Data Agent, MCP, home and jobs (ACC.7), and the switches (ACC.8).
 
 - **Two locks, both needed.** The role permission says what a person may do, the grant (or ownership, or the role Admin) on which items. Neither replaces the other. The highest level wins; no deny rules.
 - **Only `AccessService` decides**, and only `access/` queries `access_grants`. No cache across requests.
@@ -1152,6 +1153,7 @@ Read `docs/specs/ACCESS-CONTROL.md` before changing `apps/api/src/access/` or `g
 - **"Can edit" on a semantic model never opens its connection**: without it a person changes texts and review decisions only. `model-structure.ts` lists the text keys (any other is structure); `ModelConnections` judges, and a new service that reads a data source for a person asks it (`apps/api/test/architecture/semantic-model-access.spec.ts`).
 - **Every path that creates a connection, semantic model or ontology sets `ownerUserId`** next to `createdByUserId`.
 - **`systemActor()` only for work without a person**, in the files the test lists.
+- **The two switches (`access.*`) are read through `SystemSettingsService.getAccessSettings`**, from PostgreSQL each time, never from a cache, and inside an open transaction with its client: `mayCreateConnections` decides who creates connections and changes their settings (a data import's connection: administrators only, asked first), `DataAgentService` who makes and opens a public link. No MCP or OAuth code reaches them (`apps/api/test/architecture/access-switches.spec.ts`).
 - **Every change of access, group or switch is audited**, ids and levels only.
 - Knecta has no row-level security: everyone who can use an ontology sees all the data it reaches. Never write or imply otherwise.
 
@@ -1456,6 +1458,9 @@ Both are set when a session opens, before its configuration is locked, and passe
 
 **Change history system settings** (block `changeHistory`, epic #1146; `docs/specs/SETTINGS.md`):
 - `changeHistory.retentionDays` (365; 0 keeps everything, else 30-3650), `fullCopyEvery` (25, 5-200) - Days a version is kept (a daily job deletes older ones, never the current, a pinned, a `data_connected`, a built-from one or the one before an import or a restore), and versions between two full copies
+
+**Access system settings** (block `access`, #1382; `docs/specs/SETTINGS.md`):
+- `access.publicChatLinks.enabled` (false; the migration turned it on for deployments that had users) and `access.contributorsCreateConnections` (false; on, Knecta connects to addresses Contributors choose) - Public links to chats, and connections made by Contributors. A `PUT` without them keeps them; changes are audited with from and to
 
 **Ontology Doctor system settings** (block `ontologyDoctor`, epic #565; defaults in `settings.schema.ts`; meaning of each key in `docs/specs/SETTINGS.md`):
 - `ontologyDoctor.enabled` (true) and `renameSuggestion.enabled` (true) - The Doctor as a whole, and the rename suggestion for a missing column

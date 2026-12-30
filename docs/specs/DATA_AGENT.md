@@ -1405,9 +1405,9 @@ Environment: `BENCHMARK_LLM_PROVIDER`, `BENCHMARK_LLM_MODEL`, `BENCHMARK_LLM_TEM
 
 ### Chat sharing
 
-An owner can publish a read-only view of a chat. `POST /api/data-agent/chats/:id/share` creates (or returns the active) share with an optional expiry; `GET` returns its status; `DELETE` revokes it; `GET /api/data-agent/share/:shareToken` is public.
+An owner with `data_agent:share` (Contributor and Admin) can publish a read-only view of a chat while `access.publicChatLinks.enabled` is on and they have access to its ontology ([rules and refusals](ACCESS-CONTROL.md#public-links)). `POST /api/data-agent/chats/:id/share` creates (or returns the active) share with an optional expiry; `GET` returns its status; `DELETE` revokes it; `GET /api/data-agent/share/:shareToken` is public.
 
-- The token is 256 bits of randomness (`randomBytes(32)`, base64url). It is checked against `data_chat_shares` (`isActive`, `expiresAt`) on every request, so revocation is immediate; a revoked or expired token returns 410.
+- The token is 256 bits of randomness (`randomBytes(32)`, base64url). It is checked against `data_chat_shares` (`isActive`, `expiresAt`) on every request, so revocation is immediate. A revoked or expired link returns 410, as does one while links are switched off or whose owner is disabled or lost access to the ontology.
 - The public view is sanitized (section 11): the message metadata carries no ids, tool calls, token usage or discovery internals. It does include each message's step results (the stored first rows of each result).
 - Each entry of a message's `traces` holds only `callIndex`, `phase`, `stepId`, `purpose`, `provider`, `model`, `promptTokens`, `completionTokens`, `totalTokens`, `durationMs`, `timeToFirstTokenMs`, built from an explicit allowlist. Prompts, replies, tool calls, errors, ids and reasoning summaries are not returned. The shared page lists the steps without a detail view.
 - Deleting the chat deletes its shares. Only the owner can create, read or revoke a share.
@@ -1447,14 +1447,15 @@ A permission is not enough to ask. The person also needs `use` on the ontology (
 - Refusals, in this order: no access, then 409 `ONTOLOGY_NOT_AVAILABLE`, then 429. A new chat and starter questions answer 404 as for an unknown id. A person's own chat answers 403 `ONTOLOGY_ACCESS_REMOVED`, and a pending message ends `failed` with `ontology_access_removed`. A refused question makes no model call, warehouse call or trace.
 - The owner still reads, exports, rates and deletes an old chat. `GET /chats/:id` answers `ontologyAccess`: `ok`, `none` or `off`.
 - The chat does not carry the id of the semantic model. The owner's diagnostics bundle leaves it out without access to that model.
-- A public link to an old chat is not tied to access until ACC.8 ([#1382](https://github.com/marinoscar/knecta/issues/1382)).
+- A public link opens only while the owner of the chat has access to its ontology ([ACCESS-CONTROL.md](ACCESS-CONTROL.md#public-links)).
 
 ### Permissions
 
 | Permission | Roles | Used for |
 |---|---|---|
 | `data_agent:read` | Viewer, Contributor, Admin | Own chats, messages, traces, preferences |
-| `data_agent:write` | Viewer, Contributor, Admin | Create chats, send messages, stream, share, preferences, feedback on own answers |
+| `data_agent:write` | Viewer, Contributor, Admin | Create chats, send messages, stream, revoke a public link, preferences, feedback on own answers |
+| `data_agent:share` | Contributor, Admin | Make a public link to an own chat |
 | `data_agent:delete` | Viewer, Contributor, Admin | Delete own chats |
 | `data_agent:diagnostics` | Admin | List and export every user's diagnostics on an ontology ([section 17](#17-diagnostics)), and read every user's answers with their questions, Insights and spreadsheet downloads ([ANSWERS.md](ANSWERS.md)) |
 | `ontologies:read` | all roles | List ontologies and verified queries, value index status |

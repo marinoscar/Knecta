@@ -1820,13 +1820,13 @@ Each route needs its role permission and a level on the connection: `use`, or ow
 | `GET /connections/:id`, the four discovery routes | `use` |
 | `GET /connections/:id/query-history`, `GET /catalog/usage` | `use` |
 | `PATCH`, `DELETE /connections/:id`, `POST /connections/:id/test`, `PUT /connections/:id/query-history` | `owner` |
-| `POST /connections`, `POST /connections/test` | No item yet: administrators only |
+| `POST /connections`, `POST /connections/test` | No item yet: administrators, and Contributors while `access.contributorsCreateConnections` is on |
 
 A connection you have no access to is 404, as an unknown id. With `use` on a route that needs `owner`, the answer is 403 `ACCESS_LEVEL_REQUIRED`.
 
 **Fields.** Owners and administrators get every field below (never the password). With `use`, only `id`, `name`, `description`, `dbType`, `databaseName`, `capabilities` and `access`. The connection a data import made signs in to Knecta's own storage: its owner, unless an administrator, gets the `use` fields and `hasCredential`, `lastTestedAt`, `lastTestResult`, `createdAt`, `updatedAt` and `createdByUserId`, never its host, port, user name, options or test message.
 
-**Settings.** Every field but `name` and `description` is a setting. A setting sent with its stored value is no change; a `password` is always one. Only administrators create connections, test unsaved settings or change settings; anyone else gets 403 `CONNECTION_CREATION_RESTRICTED`. An owner who is not an administrator can still change the name and description, test, share and delete.
+**Settings.** Every field but `name` and `description` is a setting. A setting sent with its stored value is no change; a `password` is always one. Administrators create connections, test unsaved settings and change settings. Contributors do too, on their own connections, while [`access.contributorsCreateConnections`](specs/SETTINGS.md#access-switches-access-1382) is on (off by default). Anyone else gets 403 `CONNECTION_CREATION_RESTRICTED`. The settings of a connection made by a data import are for administrators only, with the switch on too. An owner can always change the name and description, test, share and delete.
 
 #### GET /connections
 
@@ -1845,34 +1845,37 @@ A connection you have no access to is 404, as an unknown id. With `use` on a rou
 **Response:**
 ```json
 {
-  "data": [
-    {
-      "id": "uuid",
-      "name": "Production DB",
-      "description": "Main production database",
-      "dbType": "postgresql",
-      "host": "db.example.com",
-      "port": 5432,
-      "databaseName": "myapp",
-      "username": "dbuser",
-      "hasCredential": true,
-      "useSsl": true,
-      "options": {},
-      "lastTestedAt": "2024-01-01T12:00:00.000Z",
-      "lastTestResult": true,
-      "lastTestMessage": "Connection successful",
-      "createdAt": "2024-01-01T00:00:00.000Z",
-      "updatedAt": "2024-01-01T12:00:00.000Z"
-    }
-  ],
-  "meta": {
+  "data": {
+    "items": [
+      {
+        "id": "uuid",
+        "name": "Production DB",
+        "description": "Main production database",
+        "dbType": "postgresql",
+        "host": "db.example.com",
+        "port": 5432,
+        "databaseName": "myapp",
+        "username": "dbuser",
+        "hasCredential": true,
+        "useSsl": true,
+        "options": {},
+        "lastTestedAt": "2024-01-01T12:00:00.000Z",
+        "lastTestResult": true,
+        "lastTestMessage": "Connection successful",
+        "createdAt": "2024-01-01T00:00:00.000Z",
+        "updatedAt": "2024-01-01T12:00:00.000Z"
+      }
+    ],
     "total": 10,
     "page": 1,
     "pageSize": 20,
-    "totalPages": 1
+    "totalPages": 1,
+    "canCreate": true
   }
 }
 ```
+
+`canCreate` says whether you can create a connection now: `connections:write`, and an administrator or a Contributor while `access.contributorsCreateConnections` is on.
 
 **Field Descriptions:**
 | Field | Type | Description |
@@ -1939,7 +1942,7 @@ Each connection, here and in `GET /connections/:id`, also has `capabilities: { "
 
 #### POST /connections
 
-**Requires:** `connections:write` permission, administrators only - Create a new database connection. You are its owner, and it is private until you [share](#sharing) it.
+**Requires:** `connections:write` permission; administrators, and Contributors while `access.contributorsCreateConnections` is on (else 403 `CONNECTION_CREATION_RESTRICTED`) - Create a new database connection. You are its owner, and it is private until you [share](#sharing) it.
 
 **Request Body:**
 ```json
@@ -2024,13 +2027,13 @@ Each connection, here and in `GET /connections/:id`, also has `capabilities: { "
 
 **Error Cases:**
 - 400 Bad Request - Invalid input (name too long, invalid dbType, missing required fields)
-- 403 `CONNECTION_CREATION_RESTRICTED` - You are not an administrator
+- 403 `CONNECTION_CREATION_RESTRICTED` - You are not an administrator, and Contributors may not create connections now
 
 ---
 
 #### PATCH /connections/:id
 
-**Requires:** `connections:write` permission and level `owner` - Update an existing connection. Changing a [setting](#access-to-a-connection) is for administrators.
+**Requires:** `connections:write` permission and level `owner` - Update an existing connection. Changing a [setting](#access-to-a-connection) also needs the right to create connections: 403 `CONNECTION_CREATION_RESTRICTED`.
 
 **Parameters:**
 - `id` (UUID) - Connection ID
@@ -2053,7 +2056,7 @@ Each connection, here and in `GET /connections/:id`, also has `capabilities: { "
 - Setting `password` to an empty string (`""`) clears the stored credential
 - Setting `password` to a non-empty string updates the credential (encrypted)
 
-**Settings.** Who may change one: [Access to a connection](#access-to-a-connection). The check and the write happen under a lock on the connection, so the rules hold with several API servers.
+**Settings.** Who may change one: [Access to a connection](#access-to-a-connection). An owner who is not an administrator sends `password` again to change `dbType`, `host`, `port`, `useSsl` or `options` while one is stored: 400 `CONNECTION_PASSWORD_REQUIRED`. The switch is read, and the row checked and written, in one transaction under a lock on the connection, so the rules hold with several API servers. Nothing is changed when one refuses.
 
 **Response:**
 ```json
@@ -2082,9 +2085,9 @@ Each connection, here and in `GET /connections/:id`, also has `capabilities: { "
 **Error Cases:**
 - 404 Not Found - Connection not found, or you have no access to it
 - 403 Forbidden - Insufficient permissions, or `ACCESS_LEVEL_REQUIRED` (you are not its owner)
-- 403 `CONNECTION_CREATION_RESTRICTED` - A setting would change and you may not change it: you are not an administrator. This is always so for the connection of a data import. Nothing is changed
+- 403 `CONNECTION_CREATION_RESTRICTED` - A setting would change and you may not change it (see "Settings" above). Nothing is changed
 - 400 Bad Request - Invalid input
-- 400 `CONNECTION_PASSWORD_REQUIRED` - A person who is not an administrator changes `dbType`, `host`, `port`, `useSsl` or `options` of a connection with a stored password without sending `password`. Today only administrators can change settings, so this is reachable only once others may create connections ([ACC.8](https://github.com/marinoscar/knecta/issues/1382))
+- 400 `CONNECTION_PASSWORD_REQUIRED` - A person who is not an administrator changes `dbType`, `host`, `port`, `useSsl` or `options` of a connection with a stored password without sending `password`
 
 ---
 
@@ -2120,7 +2123,7 @@ The stored credential is removed with the row.
 
 #### POST /connections/test
 
-**Requires:** `connections:test` permission, administrators only (403 `CONNECTION_CREATION_RESTRICTED`) - Test connection parameters without saving. Answers **201**, whether the test succeeds or fails.
+**Requires:** `connections:test` permission; administrators, and Contributors while `access.contributorsCreateConnections` is on (else 403 `CONNECTION_CREATION_RESTRICTED`) - Test connection parameters without saving. Answers **201**, whether the test succeeds or fails.
 
 **Request Body:**
 ```json
@@ -5439,7 +5442,7 @@ Asking needs the permission and `use` on the ontology ([Access control](specs/AC
 | `POST /chats/:chatId/messages/:messageId/stream` | 403 `ONTOLOGY_ACCESS_REMOVED`; the message ends `failed` with `ontology_access_removed` |
 | `POST /preferences` for that ontology, `PATCH /preferences/:id` of one of its preferences | 404 |
 
-The owner of a chat still reads, exports, renames, rates and deletes it. `GET /chats/:id` answers `ontologyAccess`: `ok`, `none` (no access) or `off` (switched off for the Data Agent, or being deleted). An answer already being written finishes. A public link to an old chat can still be made and opened (until ACC.8). The id of the semantic model is not in the metadata of `GET /chats/:id` or of the stream events. In a [diagnostics bundle](#diagnostics-downloads-diag3) of your own chat it is left out without access to that model.
+The owner of a chat still reads, exports, renames, rates and deletes it. `GET /chats/:id` answers `ontologyAccess`: `ok`, `none` (no access) or `off` (switched off for the Data Agent, or being deleted). An answer already being written finishes. A public link to the chat no longer opens, and none can be made, but it can be revoked. The id of the semantic model is not in the metadata of `GET /chats/:id` or of the stream events. In a [diagnostics bundle](#diagnostics-downloads-diag3) of your own chat it is left out without access to that model.
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
@@ -5458,7 +5461,7 @@ The owner of a chat still reads, exports, renames, rates and deletes it. `GET /c
 | GET | `/chats/:chatId/diagnostics` | `data_agent:read` | Chat owner: download the diagnostics of the whole chat (below) |
 | PUT | `/chats/:chatId/messages/:messageId/feedback` | `data_agent:write` | Chat owner: rate an answer (below) |
 | DELETE | `/chats/:chatId/messages/:messageId/feedback` | `data_agent:write` | Chat owner: remove the rating (204) |
-| POST / GET / DELETE | `/chats/:id/share` | write / read / write | Public share link (below) |
+| POST / GET / DELETE | `/chats/:id/share` | `data_agent:share` / read / write | Public share link (below) |
 | GET | `/share/:shareToken` | Public | Shared chat, sanitized |
 | GET | `/ontologies/:id/starter-questions` | `data_agent:read` | At most 6 starter questions built in code (below); 409 `ONTOLOGY_NOT_AVAILABLE` when switched off |
 | GET, POST | `/preferences` | read / write | List, create or update a preference |
@@ -5501,7 +5504,7 @@ Specified in [`docs/specs/DATA_AGENT_RESEARCH.md`](specs/DATA_AGENT_RESEARCH.md)
 - **Send.** `POST /data-agent/chats/:id/messages` with `{ "content": "...", "mode": "deep_research" }`. The pending message stores `metadata.mode`; the stream route reads it.
 - **Stream.** The research run adds the events `research_brief`, `sub_question_start`, `sub_question_complete`, `finding`, `research_stopped` and `report`, and the phases `research_scope`, `research_investigate` (the investigation loop: tool events and `activity` kinds `retrieve_done`, `probe_done`, `submit_checked`), `research_reflect`, `research_combine`, `research_corroborate`, `research_report` (and the trace phase `research_outside_context`). Events of a sub-question's own run carry `subQuestionId`. `llm_call_end.responsePreview` of `research_report` holds slot ids, not answer text. `message_complete.metadata` carries `mode: "deep_research"`, `research` (`brief`, `located`, `report`, `reflections`, `limits`, `corroboration`, `droppedSubQuestions`, `scopeOutcome`, `budget`, when one applies `scope` (`toolsUnavailable`: the concept tools could not run; `clarificationResolved`: `option`, `ordinal`, `proceed` or `repeated`, a clarification settled without asking again, #961), and with `research.investigation.mode` `tools` `subQuestions[]`: `{ subQuestionId, investigation: { mode, toolCalls, retrieves, probes, submits, rejected: [{ code }], fallback?, crossSource? } }`), `evidence` (the primary finding's), `caveats`, `executedQueries`, `turnSummary` and, on a refusal, `cannotAnswer`. A clarification (`status: "clarification_needed"`) lists `clarificationQuestions[].options` (`{ label, interpretation }`). A reply that names one of them (its text, position or label, or a reply such as "Use your assumptions.", which takes the first) starts the run without asking again ([`docs/specs/DATA_AGENT_RESEARCH.md`](specs/DATA_AGENT_RESEARCH.md), section 2, "A reply to a clarification").
 - **`POST /data-agent/chats/:chatId/messages/:messageId/answer-now`.** 202 `{ "messageId": "...", "status": "stopping" }` (also while it is already stopping); 404 for a chat of another user; 409 `{ code: "RESEARCH_NOT_RUNNING" }` for a Standard message, a finished one, or one running on another API instance. The run stops at its next budget check (`research_stopped`, `cap: "user"`), then corroborates and writes the report. Audited `data_agent.answer_now` (ids and outcome).
-- **`GET /data-agent/features`** (`data_agent:read`): `{ "webSearch": { "enabled": false }, "suggestions": { "enabled": true }, "diagnostics": { "enabled": true }, "feedback": { "enabled": true }, "usage": { "enabled": true } }`. A Contributor needs no `system_settings:read` for it. Deep research has no switch, so it is not listed. `diagnostics.enabled` is `dataAgent.diagnostics.enabled`: whether Answers for administrators and the diagnostics downloads are on. `feedback.enabled` is `dataAgent.feedback.enabled`: whether the chat offers feedback. Both are edited at Administration > Answers > Settings. `usage.enabled` is true when `dataAgent.usage.enabled` and `dataAgent.diagnostics.enabled` are both on: whether [question usage](specs/QUESTION-USAGE.md) is shown.
+- **`GET /data-agent/features`** (`data_agent:read`): `{ "webSearch": { "enabled": false }, "suggestions": { "enabled": true }, "diagnostics": { "enabled": true }, "feedback": { "enabled": true }, "usage": { "enabled": true }, "publicLinks": { "enabled": true } }`. A Contributor needs no `system_settings:read` for it. Deep research has no switch, so it is not listed. `diagnostics.enabled` is `dataAgent.diagnostics.enabled`: whether Answers for administrators and the diagnostics downloads are on. `feedback.enabled` is `dataAgent.feedback.enabled`: whether the chat offers feedback. Both are edited at Administration > Answers > Settings. `usage.enabled` is true when `dataAgent.usage.enabled` and `dataAgent.diagnostics.enabled` are both on: whether [question usage](specs/QUESTION-USAGE.md) is shown. `publicLinks.enabled` is about the caller: whether they can make a public link now, with `data_agent:share` and `access.publicChatLinks.enabled` on.
 - **Share view.** A shared research message keeps `mode` and `research.brief` (interpretation, concepts, sub-question texts, `noData`) and `research.report` (answer, findings without ids, unanswered, assumptions, `stoppedBy`), with the evidence stripped as for a Standard message.
 
 #### GET /data-agent/chats/:chatId/messages/:messageId/traces
@@ -6176,7 +6179,7 @@ Audited `data_agent.answer_stopped` (ids only).
 #### POST /data-agent/chats/:id/share
 Create a public share link for a chat conversation. Idempotent — returns existing active share if one exists.
 
-**Permission:** `data_agent:write` (owner only)
+**Permission:** `data_agent:share` (Contributor and Admin; owner only), and access to the ontology of the chat
 
 **Request Body:**
 ```json
@@ -6202,13 +6205,16 @@ Create a public share link for a chat conversation. Idempotent — returns exist
 }
 ```
 
-**Error Cases:**
+**Error Cases**, in the order they are checked:
+- 403 Forbidden - Missing `data_agent:share`
 - 404 Not Found - Chat not found or not owned by user
+- 403 `PUBLIC_LINKS_DISABLED` - `access.publicChatLinks.enabled` is off
+- 403 `ONTOLOGY_ACCESS_REMOVED` - You no longer have access to the ontology of the chat
 
 ---
 
 #### GET /data-agent/chats/:id/share
-Get the current share status for a chat.
+Get the current share status for a chat. Works also while public links are off or the ontology is no longer yours, so that you can revoke the link.
 
 **Permission:** `data_agent:read` (owner only)
 
@@ -6291,7 +6297,7 @@ Returns sanitized chat data with messages. Internal IDs, tool calls, token usage
 
 **Error Cases:**
 - 404 Not Found - Share token does not exist
-- 410 Gone - Share link has been revoked or has expired
+- 410 Gone - The link no longer opens: it was revoked, has expired, public links are switched off, or the owner of the chat is disabled or lost access to its ontology. The message is the same for all, and the view is not counted ([rules](specs/ACCESS-CONTROL.md#public-links))
 
 ---
 
@@ -7505,7 +7511,8 @@ The common codes; routes with their own codes list them in their sections.
 | `NO_OTHER_SIGN_IN_METHOD` | 409 | Password sign-in cannot be turned off: no single sign-on provider |
 | `WOULD_LOCK_OUT_SUPER_ADMIN` | 409 | Password sign-in cannot be turned off: the super administrator has no single sign-on identity |
 | `USE_SIGN_IN_METHOD_ROUTE` | 400 | A system-settings write tried to change `auth.password.enabled` |
-| `CONNECTION_CREATION_RESTRICTED` | 403 | Only an administrator creates a connection, tests unsaved settings or changes a setting ([access](#access-to-a-connection)) |
+| `CONNECTION_CREATION_RESTRICTED` | 403 | You may not create a connection, test unsaved settings or change a setting ([access](#access-to-a-connection)) |
+| `PUBLIC_LINKS_DISABLED` | 403 | `access.publicChatLinks.enabled` is off: no public link can be made |
 | `CONNECTION_PASSWORD_REQUIRED` | 400 | The destination of a connection changes and its stored password is not sent again; not reachable until others than administrators may create connections |
 | `ACCESS_LEVEL_REQUIRED` | 403 | You can see the item, but the route needs a higher level; `details.required`, `details.level` (see [Sharing](#sharing)). Without any access the answer is 404, as for an unknown id |
 | `LEVEL_NOT_ALLOWED` | 422 | A connection cannot be shared with `edit` |
