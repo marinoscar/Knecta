@@ -231,7 +231,7 @@ describe('MCP Integration', () => {
         const { client } = await open(token('all'));
         await client.readResource({ uri: 'knecta://ontologies' });
         expect(prismaMock.ontology.findMany).toHaveBeenCalledWith(
-          expect.objectContaining({ where: { AND: [{ dataAgentEnabled: true }, {}] } }),
+          expect.objectContaining({ where: { AND: [{ dataAgentEnabled: true }, expect.anything()] } }),
         );
 
         t.neoOntologyMock.listDatasets.mockClear();
@@ -328,9 +328,10 @@ describe('MCP Integration', () => {
         await client.callTool({ name: 'list_ontologies', arguments: {} });
         await client.callTool({ name: 'list_ontologies', arguments: { includeAll: true } });
         const wheres = prismaMock.ontology.findMany.mock.calls.map((c: any[]) => c[0].where);
+        // AND holds the filter of the caller's access (#1381)
         expect(wheres).toEqual([
-          { status: 'ready', dataAgentEnabled: true },
-          { status: { not: 'deleting' }, dataAgentEnabled: true },
+          { status: 'ready', dataAgentEnabled: true, AND: [expect.anything()] },
+          { status: { not: 'deleting' }, dataAgentEnabled: true, AND: [expect.anything()] },
         ]);
       });
 
@@ -428,7 +429,7 @@ describe('MCP Integration', () => {
         ]);
         expect(createChat).toHaveBeenCalledWith(
           expect.objectContaining({ name: '[ChatGPT] Total sales?' }),
-          'user-1',
+          expect.objectContaining({ id: 'user-1' }),
         );
       });
 

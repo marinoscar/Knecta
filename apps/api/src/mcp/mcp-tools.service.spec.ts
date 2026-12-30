@@ -1,3 +1,4 @@
+import { openAccess } from '../../test/helpers/open-access';
 import { setAiBudgetGate } from '../ai-usage/ai-usage-context';
 import { capReached } from '../../test/helpers/budget-gate';
 import { mockDeep } from 'jest-mock-extended';
@@ -107,6 +108,7 @@ describe('McpToolsService', () => {
       metrics,
       config,
       businessRead as any,
+      openAccess(prisma),
     );
   });
 
@@ -198,7 +200,7 @@ describe('McpToolsService', () => {
       ]);
       const result = await register().list_ontologies.cb({}, {});
       expect(prisma.ontology.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { status: 'ready', dataAgentEnabled: true } }),
+        expect.objectContaining({ where: expect.objectContaining({ status: 'ready', dataAgentEnabled: true }) }),
       );
       expect(result.structuredContent).toEqual({
         ontologies: [
@@ -210,7 +212,7 @@ describe('McpToolsService', () => {
       // Switched-off ontologies and those being deleted stay out, includeAll or not
       await register().list_ontologies.cb({ includeAll: true }, {});
       expect(prisma.ontology.findMany).toHaveBeenLastCalledWith(
-        expect.objectContaining({ where: { status: { not: 'deleting' }, dataAgentEnabled: true } }),
+        expect.objectContaining({ where: expect.objectContaining({ status: { not: 'deleting' }, dataAgentEnabled: true }) }),
       );
     });
 
@@ -481,7 +483,7 @@ describe('McpToolsService', () => {
 
       expect(dataAgent.createChat).toHaveBeenCalledWith(
         expect.objectContaining({ name: '[Claude] How did revenue change?', ontologyId: ONTOLOGY_ID }),
-        'user-1',
+        expect.objectContaining({ id: 'user-1' }),
       );
       expect(result.isError).toBeUndefined();
       expect(result.structuredContent).toEqual({
@@ -746,7 +748,7 @@ describe('McpToolsService', () => {
         });
         const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Why does EU lead?', mode: 'deep_research' }, {});
 
-        expect(dataAgent.createMessagePair).toHaveBeenCalledWith('chat-1', 'Why does EU lead?', 'user-1', { mode: 'deep_research' });
+        expect(dataAgent.createMessagePair).toHaveBeenCalledWith('chat-1', 'Why does EU lead?', expect.objectContaining({ id: 'user-1' }), { mode: 'deep_research' });
         const call = agent.executeAgent.mock.calls[0];
         expect(call[7]).toBe(false);
         expect(call[8]).toEqual({ mode: 'deep_research' });
@@ -784,7 +786,7 @@ describe('McpToolsService', () => {
           onEvent({ type: 'message_complete', status: 'complete', content: 'Ten.', metadata: {} });
         });
         const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Ten?' }, {});
-        expect(dataAgent.createMessagePair).toHaveBeenCalledWith('chat-1', 'Ten?', 'user-1');
+        expect(dataAgent.createMessagePair).toHaveBeenCalledWith('chat-1', 'Ten?', expect.objectContaining({ id: 'user-1' }));
         expect(agent.executeAgent.mock.calls[0]).toHaveLength(7);
         expect(result.structuredContent).not.toHaveProperty('report');
         expect(result.structuredContent).not.toHaveProperty('mode');
@@ -801,7 +803,7 @@ describe('McpToolsService', () => {
         const result = await register().ask_question.cb({ ontologyId: ONTOLOGY_ID, question: 'Why?', mode: 'deep_research' }, {});
         expect(result.isError).toBeUndefined();
         expect(result.structuredContent).toEqual(expect.objectContaining({ status: 'complete', mode: 'deep_research' }));
-        expect(dataAgent.createMessagePair).toHaveBeenCalledWith('chat-1', 'Why?', 'user-1', { mode: 'deep_research' });
+        expect(dataAgent.createMessagePair).toHaveBeenCalledWith('chat-1', 'Why?', expect.objectContaining({ id: 'user-1' }), { mode: 'deep_research' });
         expect(agent.executeAgent.mock.calls[0][8]).toEqual({ mode: 'deep_research' });
       });
 

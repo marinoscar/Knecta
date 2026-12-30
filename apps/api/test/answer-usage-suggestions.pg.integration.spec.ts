@@ -129,7 +129,7 @@ describeIfDb('Suggested verified queries over HTTP (PostgreSQL integration, #105
         VerifiedQueryAnswersService,
         { provide: PrismaService, useValue: db },
         { provide: SystemSettingsService, useValue: { getSettings: async () => ({ dataAgent }) } },
-        { provide: DiagnosticsExportService, useFactory: (settings: SystemSettingsService) => new DiagnosticsExportService(db as never, {} as never, settings), inject: [SystemSettingsService] },
+        { provide: DiagnosticsExportService, useFactory: (settings: SystemSettingsService) => new DiagnosticsExportService(db as never, {} as never, {} as never, settings), inject: [SystemSettingsService] },
         { provide: AnswerUsageRecorder, useFactory: (settings: SystemSettingsService) => new AnswerUsageRecorder(db as never, settings, {} as never), inject: [SystemSettingsService] },
         { provide: EmbeddingService, useValue: { getProvider: () => ({ generateEmbedding: async () => [1, 0] }) } },
         { provide: DiscoveryService, useValue: { validateQuery: async () => ({ data: { ok: true } }) } },

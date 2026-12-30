@@ -4,6 +4,8 @@
  * message, the features read by the chat,
  * the answer-now audit and the shared research view.
  */
+import { openAccess } from '../../test/helpers/open-access';
+import { AccessService } from '../access/access.service';
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConfigService } from '@nestjs/config';
 import { DataAgentService, shareResearch } from './data-agent.service';
@@ -25,6 +27,7 @@ describe('DataAgentService — Deep research (DA4.15)', () => {
         DataAgentService,
         { provide: PrismaService, useValue: prisma },
         { provide: ConfigService, useValue: { get: jest.fn() } },
+        { provide: AccessService, useValue: openAccess(prisma) },
         ...(withSettings ? [{ provide: SystemSettingsService, useValue: settings }] : []),
       ],
     }).compile();
@@ -45,14 +48,14 @@ describe('DataAgentService — Deep research (DA4.15)', () => {
 
   describe('createMessagePair', () => {
     it('stores the mode on the pending assistant message of a deep_research request', async () => {
-      await service.createMessagePair('chat-1', 'Why?', 'user-1', { mode: 'deep_research' });
+      await service.createMessagePair('chat-1', 'Why?', { id: 'user-1', roles: ['viewer'] }, { mode: 'deep_research' });
       const assistant = prisma.dataChatMessage.create.mock.calls.find((c: any[]) => c[0].data.role === 'assistant')![0];
       expect(assistant.data.metadata).toEqual({ mode: 'deep_research' });
     });
 
     it('keeps the Standard pending message at {} (byte-identical)', async () => {
-      await service.createMessagePair('chat-1', 'Why?', 'user-1', { mode: 'standard' });
-      await service.createMessagePair('chat-1', 'Why?', 'user-1');
+      await service.createMessagePair('chat-1', 'Why?', { id: 'user-1', roles: ['viewer'] }, { mode: 'standard' });
+      await service.createMessagePair('chat-1', 'Why?', { id: 'user-1', roles: ['viewer'] });
       const assistants = prisma.dataChatMessage.create.mock.calls.filter((c: any[]) => c[0].data.role === 'assistant');
       expect(assistants.map((c: any[]) => c[0].data.metadata)).toEqual([{}, {}]);
       expect(settings.getSettings).not.toHaveBeenCalled();
@@ -63,7 +66,7 @@ describe('DataAgentService — Deep research (DA4.15)', () => {
       ['a stored research.enabled: false (#540)', { dataAgent: { research: { enabled: false } } }],
     ])('accepts deep_research with %s', async (_name, stored) => {
       settings.getSettings.mockResolvedValue(stored);
-      await expect(service.createMessagePair('chat-1', 'Why?', 'user-1', { mode: 'deep_research' })).resolves.toEqual({
+      await expect(service.createMessagePair('chat-1', 'Why?', { id: 'user-1', roles: ['viewer'] }, { mode: 'deep_research' })).resolves.toEqual({
         userMessage: { id: 'u' },
         assistantMessage: { id: 'a' },
       });
@@ -74,13 +77,13 @@ describe('DataAgentService — Deep research (DA4.15)', () => {
 
     it('accepts deep_research without a settings service', async () => {
       await build(false);
-      await expect(service.createMessagePair('chat-1', 'Why?', 'user-1', { mode: 'deep_research' })).resolves.toBeDefined();
+      await expect(service.createMessagePair('chat-1', 'Why?', { id: 'user-1', roles: ['viewer'] }, { mode: 'deep_research' })).resolves.toBeDefined();
     });
 
     it('passes allowDisabled through to the availability check alongside the mode (benchmarks)', async () => {
       prisma.ontology.findUnique.mockResolvedValue({ ...ontology, dataAgentEnabled: false } as any);
       await expect(
-        service.createMessagePair('chat-1', 'Why?', 'user-1', { allowDisabled: true, mode: 'deep_research' }),
+        service.createMessagePair('chat-1', 'Why?', { id: 'user-1', roles: ['viewer'] }, { allowDisabled: true, mode: 'deep_research' }),
       ).resolves.toBeDefined();
     });
   });

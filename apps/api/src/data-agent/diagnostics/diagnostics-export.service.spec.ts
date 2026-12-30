@@ -1,3 +1,4 @@
+import { openAccess } from '../../../test/helpers/open-access';
 import { Logger, NotFoundException } from '@nestjs/common';
 import { buildBundle } from './build-bundle';
 import { DIAGNOSTICS_MARKDOWN_SEPARATOR, DiagnosticsExportService } from './diagnostics-export.service';
@@ -8,6 +9,8 @@ import type { DiagnosticBundle } from './bundle.types';
  * the formats and the audit. `DiagnosticsService` is mocked: it checks
  * nothing, so what matters is that it is called only after the checks here.
  */
+const person = (id: string) => ({ id, roles: ['viewer'] });
+
 describe('DiagnosticsExportService', () => {
   const CHAT = '11111111-1111-4111-8111-111111111111';
   const MESSAGE = '22222222-2222-4222-8222-222222222222';
@@ -60,7 +63,7 @@ describe('DiagnosticsExportService', () => {
       getChatBundles: jest.fn(async (r: any) => [bundle('m-1', r.level), bundle('m-2', r.level)]),
     };
     settings = { getSettings: jest.fn().mockResolvedValue({}) };
-    service = new DiagnosticsExportService(prisma, diagnostics as any, settings as any);
+    service = new DiagnosticsExportService(prisma, diagnostics as any, openAccess(prisma), settings as any);
     jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
   });
 
@@ -73,8 +76,8 @@ describe('DiagnosticsExportService', () => {
   };
 
   const both = (userId = OWNER, chatId = CHAT) => [
-    () => service.exportMessage(chatId, MESSAGE, userId, 'json', 'shareable'),
-    () => service.exportChat(chatId, userId, 'json', 'shareable'),
+    () => service.exportMessage(chatId, MESSAGE, person(userId), 'json', 'shareable'),
+    () => service.exportChat(chatId, person(userId), 'json', 'shareable'),
   ];
 
   describe('access', () => {
@@ -89,7 +92,7 @@ describe('DiagnosticsExportService', () => {
 
     it('is on by default, without a settings service and when the settings cannot be read', async () => {
       await expect(service.isEnabled()).resolves.toBe(true);
-      await expect(new DiagnosticsExportService(prisma, diagnostics as any).isEnabled()).resolves.toBe(true);
+      await expect(new DiagnosticsExportService(prisma, diagnostics as any, openAccess(prisma)).isEnabled()).resolves.toBe(true);
       settings.getSettings.mockRejectedValue(new Error('down'));
       await expect(service.isEnabled()).resolves.toBe(true);
     });
@@ -112,7 +115,7 @@ describe('DiagnosticsExportService', () => {
     });
 
     it('asks for the chat by id, owner and benchmarkId null', async () => {
-      await service.exportChat(CHAT, OWNER, 'json', 'shareable');
+      await service.exportChat(CHAT, person(OWNER), 'json', 'shareable');
       expect(prisma.dataChat.findFirst).toHaveBeenCalledWith({
         where: { id: CHAT, ownerId: OWNER, benchmarkId: null },
         select: { id: true },
@@ -123,13 +126,13 @@ describe('DiagnosticsExportService', () => {
       ['an unknown message', 'nope'],
       ['a user message', 'user-message'],
     ])('404 for %s', async (_name, id) => {
-      await expect(service.exportMessage(CHAT, id, OWNER, 'json', 'shareable')).rejects.toThrow('Message not found');
+      await expect(service.exportMessage(CHAT, id, person(OWNER), 'json', 'shareable')).rejects.toThrow('Message not found');
       noRead();
     });
 
     it('404 for an assistant message of another chat', async () => {
       messages[0].chatId = 'another-chat';
-      await expect(service.exportMessage(CHAT, MESSAGE, OWNER, 'json', 'shareable')).rejects.toThrow('Message not found');
+      await expect(service.exportMessage(CHAT, MESSAGE, person(OWNER), 'json', 'shareable')).rejects.toThrow('Message not found');
       noRead();
     });
 
@@ -147,8 +150,8 @@ describe('DiagnosticsExportService', () => {
         order.push('chat');
         return [];
       });
-      await service.exportMessage(CHAT, MESSAGE, OWNER, 'json', 'full');
-      await service.exportChat(CHAT, OWNER, 'json', 'full');
+      await service.exportMessage(CHAT, MESSAGE, person(OWNER), 'json', 'full');
+      await service.exportChat(CHAT, person(OWNER), 'json', 'full');
 
       expect(order).toEqual(['ownership', 'message', 'ownership', 'chat']);
       expect(diagnostics.getMessageBundle).toHaveBeenCalledWith({
@@ -163,28 +166,28 @@ describe('DiagnosticsExportService', () => {
 
   describe.each(['shareable', 'full'] as const)('formats at level %s', (level) => {
     it('message json: the bundle, named with ids only', async () => {
-      const file = await service.exportMessage(CHAT, MESSAGE, OWNER, 'json', level);
+      const file = await service.exportMessage(CHAT, MESSAGE, person(OWNER), 'json', level);
       expect(file.filename).toBe(`diagnostics-${MESSAGE}-${level}.json`);
       expect(file.contentType).toBe('application/json; charset=utf-8');
       expect(JSON.parse(file.body)).toMatchObject({ header: { level, ids: { messageId: MESSAGE, chatId: CHAT } } });
     });
 
     it('message md', async () => {
-      const file = await service.exportMessage(CHAT, MESSAGE, OWNER, 'md', level);
+      const file = await service.exportMessage(CHAT, MESSAGE, person(OWNER), 'md', level);
       expect(file.filename).toBe(`diagnostics-${MESSAGE}-${level}.md`);
       expect(file.contentType).toBe('text/markdown; charset=utf-8');
       expect(file.body.startsWith(`# Data Agent diagnostics: message ${MESSAGE}`)).toBe(true);
     });
 
     it('chat json: an array in order', async () => {
-      const file = await service.exportChat(CHAT, OWNER, 'json', level);
+      const file = await service.exportChat(CHAT, person(OWNER), 'json', level);
       expect(file.filename).toBe(`diagnostics-chat-${CHAT}-${level}.json`);
       expect(file.contentType).toBe('application/json; charset=utf-8');
       expect(JSON.parse(file.body).map((b: any) => b.header.ids.messageId)).toEqual(['m-1', 'm-2']);
     });
 
     it('chat jsonl: one bundle per line', async () => {
-      const file = await service.exportChat(CHAT, OWNER, 'jsonl', level);
+      const file = await service.exportChat(CHAT, person(OWNER), 'jsonl', level);
       expect(file.filename).toBe(`diagnostics-chat-${CHAT}-${level}.jsonl`);
       expect(file.contentType).toBe('application/x-ndjson; charset=utf-8');
       const lines = file.body.trimEnd().split('\n');
@@ -192,7 +195,7 @@ describe('DiagnosticsExportService', () => {
     });
 
     it('chat md: the bundles separated by a rule', async () => {
-      const file = await service.exportChat(CHAT, OWNER, 'md', level);
+      const file = await service.exportChat(CHAT, person(OWNER), 'md', level);
       expect(file.filename).toBe(`diagnostics-chat-${CHAT}-${level}.md`);
       const [first, second, ...rest] = file.body.split('# Data Agent diagnostics: message ').slice(1);
       expect(rest).toHaveLength(0);
@@ -204,14 +207,14 @@ describe('DiagnosticsExportService', () => {
 
   it('renders a chat without any finished answer as an empty file', async () => {
     diagnostics.getChatBundles.mockResolvedValue([]);
-    expect((await service.exportChat(CHAT, OWNER, 'json', 'shareable')).body).toBe('[]');
-    expect((await service.exportChat(CHAT, OWNER, 'md', 'shareable')).body).toBe('');
-    expect((await service.exportChat(CHAT, OWNER, 'jsonl', 'shareable')).body.trim()).toBe('');
+    expect((await service.exportChat(CHAT, person(OWNER), 'json', 'shareable')).body).toBe('[]');
+    expect((await service.exportChat(CHAT, person(OWNER), 'md', 'shareable')).body).toBe('');
+    expect((await service.exportChat(CHAT, person(OWNER), 'jsonl', 'shareable')).body.trim()).toBe('');
   });
 
   describe('audit', () => {
     it('message: ids, level, format, messageCount and scope, nothing else', async () => {
-      await service.exportMessage(CHAT, MESSAGE, OWNER, 'md', 'full');
+      await service.exportMessage(CHAT, MESSAGE, person(OWNER), 'md', 'full');
       expect(audits()).toEqual([
         {
           actorUserId: OWNER,
@@ -225,7 +228,7 @@ describe('DiagnosticsExportService', () => {
     });
 
     it('chat: the count of bundles, no message id', async () => {
-      await service.exportChat(CHAT, OWNER, 'jsonl', 'shareable');
+      await service.exportChat(CHAT, person(OWNER), 'jsonl', 'shareable');
       expect(audits()).toEqual([
         {
           actorUserId: OWNER,
@@ -239,10 +242,10 @@ describe('DiagnosticsExportService', () => {
 
     it('a failing audit write does not fail the download, and the warning holds no content', async () => {
       prisma.auditEvent.create.mockRejectedValue(new Error('audit down'));
-      await expect(service.exportMessage(CHAT, MESSAGE, OWNER, 'json', 'full')).resolves.toMatchObject({
+      await expect(service.exportMessage(CHAT, MESSAGE, person(OWNER), 'json', 'full')).resolves.toMatchObject({
         filename: `diagnostics-${MESSAGE}-full.json`,
       });
-      await expect(service.exportChat(CHAT, OWNER, 'json', 'full')).resolves.toMatchObject({
+      await expect(service.exportChat(CHAT, person(OWNER), 'json', 'full')).resolves.toMatchObject({
         filename: `diagnostics-chat-${CHAT}-full.json`,
       });
       const warn = Logger.prototype.warn as jest.Mock;

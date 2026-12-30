@@ -376,7 +376,7 @@ describe('Home summary (Integration)', () => {
       ];
       expect(offeredCalls.length).toBeGreaterThanOrEqual(2);
       for (const [args] of offeredCalls) {
-        expect(args.where).toEqual({ status: 'ready', dataAgentEnabled: true });
+        expect(args.where).toEqual({ status: 'ready', dataAgentEnabled: true, AND: [expect.anything()] });
       }
     });
 

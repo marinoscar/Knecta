@@ -371,7 +371,7 @@ describeIf('Two-source suite end to end (PostgreSQL + Neo4j, fake chat model, HT
   async function mcp<T>(run: (client: McpClient) => Promise<T>): Promise<T> {
     const permissions = ['ontologies:read', 'data_agent:read', 'data_agent:write'];
     const mcpServer = app.get(McpServerService).createServer({
-      user: { id: userId, email: 'two-sources-e2e', roles: [], permissions, isActive: true } as any,
+      user: { id: userId, email: 'two-sources-e2e', userRoles: [{ role: { name: 'admin', rolePermissions: [] } }], permissions, isActive: true } as any,
       userId,
       clientId: 'two-sources-e2e-client',
       oauthClientId: randomUUID(),

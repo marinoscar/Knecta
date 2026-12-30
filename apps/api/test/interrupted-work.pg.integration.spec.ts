@@ -11,6 +11,7 @@
  *   INTERRUPTED_WORK_IT_DATABASE=appdb POSTGRES_PASSWORD=postgres \
  *     npx jest --config ./test/jest.config.js 'interrupted-work\.pg'
  */
+import { AccessService } from '../src/access/access.service';
 import { randomUUID } from 'crypto';
 import { Logger } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
@@ -112,7 +113,7 @@ describeIfDb('Work left running by a stopped process (PostgreSQL integration, #8
     return { id: answer.id, chatId: chat.id };
   }
   const readAnswer = (id: string) => db.dataChatMessage.findUniqueOrThrow({ where: { id } });
-  const agentService = (p: Process) => new DataAgentService(p.prisma, { get: () => undefined } as never);
+  const agentService = (p: Process) => new DataAgentService(p.prisma, { get: () => undefined } as never, new AccessService(p.prisma));
 
   // ─── Imports ────────────────────────────────────────────────────────────
 

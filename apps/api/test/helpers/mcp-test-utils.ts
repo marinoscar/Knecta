@@ -12,7 +12,7 @@ export function makeMcpAuth(
     'data_agent:write',
   ];
   return {
-    user: { id: overrides.userId ?? 'user-1' } as any,
+    user: { id: overrides.userId ?? 'user-1', userRoles: [{ role: { name: 'contributor', rolePermissions: [] } }] } as any,
     userId: 'user-1',
     clientId: 'client-abc',
     oauthClientId: '11111111-1111-1111-1111-111111111111',

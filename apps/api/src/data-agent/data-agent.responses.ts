@@ -141,6 +141,9 @@ export const DataAgentMessageSchema = component(
   }),
 );
 
+const OntologyAccessSchema = z.enum(['ok', 'none', 'off']);
+export type OntologyAccess = z.infer<typeof OntologyAccessSchema>;
+
 export const DataAgentChatDetailSchema = component(
   'DataAgentChatDetail',
   z.object({
@@ -158,6 +161,7 @@ export const DataAgentChatDetailSchema = component(
       status: z.enum(['ready', 'failed', 'creating', 'deleting']),
       dataAgentEnabled: z.boolean(),
     }),
+    ontologyAccess: OntologyAccessSchema.describe('Whether you can ask in this chat: `ok`; `none`, you no longer have access to its ontology; `off`, the ontology is switched off for the Data Agent. A chat that takes no question stays readable.'),
     messages: z.array(DataAgentMessageSchema.extend({
       feedback: OwnFeedbackSchema.nullable().optional().describe('Your rating of an assistant message, null without one. Absent on user messages and in benchmark chats.'),
     })),
