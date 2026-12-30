@@ -1,6 +1,7 @@
 /** The step "Generate" (mock 05): what the agent will work with, then the start of the run. */
 import type { ReactNode } from 'react';
 import { Alert, Box, Button, Typography } from '@mui/material';
+import { useCanOpenLlmProviders } from '../../../hooks/useCanOpenLlmProviders';
 import { usePolling } from '../../../hooks/usePolling';
 import { useAiBudget, type AiBudget } from '../../../hooks/useAiBudget';
 import type { WizardStepKey } from '../../../services/semanticModelDrafts';
@@ -9,7 +10,8 @@ import { AiBudgetNotice } from '../../ai-usage/AiBudgetNotice';
 import { isUnderWay, useAddedParts, type AddedPart, type ContextDraft } from '../context/contextDraft';
 import { notUsedBecause, partName } from '../context/contextFileText';
 import { FOLLOW_MS, followReading, isBeingRead } from '../context/contextUploads';
-import { useContextMeasure, type ContextMeter } from '../context/useContextMeasure';
+import { areNotesOver, useContextMeasure, type ContextMeter } from '../context/useContextMeasure';
+import { ProviderPageLink } from '../runs/ProviderPageLink';
 import { Hint, SidePanel, StepButtons, StepPanel } from './WizardStep';
 import type { DraftSession } from './draftSession';
 import { timeRange, useColumnsPerCall } from './estimate';
@@ -37,8 +39,10 @@ function tokensText({ status, measure }: ContextMeter, size: RunSize): string {
   if (status === 'empty') return 'None';
   if (!measure) return status === 'measuring' ? 'Checking...' : 'Not known';
   const { perRunTokensEstimate: tokens, perRunCalls: calls } = measure;
-  if (tokens === null || calls === null || size.uncounted > 0) return `${about(measure.tokensEstimate)} in every AI call`;
-  return `${about(tokens)} in ${about(calls)} AI ${calls === 1 ? 'call' : 'calls'}`;
+  // A large context is read in parts (#1339)
+  const inParts = measure.mode === 'selected';
+  if (tokens === null || calls === null || size.uncounted > 0) return `${about(measure.tokensEstimate)}${inParts ? ', read in parts' : ' in every AI call'}`;
+  return `${inParts ? about(tokens).replace('about', 'at most') : about(tokens)} in ${about(calls)} AI ${calls === 1 ? 'call' : 'calls'}`;
 }
 
 function timeText({ tables, columns, uncounted }: RunSize, columnsPerCall: number): string {
@@ -77,7 +81,8 @@ export function GenerateStep({ picker, session, modelName, isStarting, error, on
   });
   const sqlFiles = parts.filter((p) => p.kind === 'sql' && !notUsedBecause(p)).length;
 
-  const problem = error ? runErrorMessage(error, nameOf) : null;
+  const canOpenProviders = useCanOpenLlmProviders();
+  const problem = error ? runErrorMessage(error, nameOf, canOpenProviders) : null;
   const testing = problem?.testConnectionId ? picker.tests[problem.testConnectionId]?.state : undefined;
   const waits = underWay.length > 0 || meter.over;
 
@@ -94,7 +99,7 @@ export function GenerateStep({ picker, session, modelName, isStarting, error, on
       >
         {problem && (
           <Alert severity={testing === 'ok' ? 'info' : 'error'} role="alert" sx={{ overflowWrap: 'anywhere' }}>
-            {testing === 'ok' ? 'The connection works. Start the agent again.' : problem.message}
+            {testing === 'ok' ? 'The connection works. Start the agent again.' : <ProviderPageLink text={problem.message} />}
             {testing === 'failed' && problem.testConnectionId && ` The test failed: ${picker.tests[problem.testConnectionId]?.message ?? 'no reason given'}`}
             {testing !== 'ok' && (
               <Box sx={{ mt: 0.5 }}>
@@ -143,7 +148,9 @@ export function GenerateStep({ picker, session, modelName, isStarting, error, on
         {waits && (
           <Alert id={WHY_NOT} severity={meter.over ? 'error' : 'info'} role="status" sx={{ overflowWrap: 'anywhere' }}>
             {meter.over
-              ? 'The context is too large for the AI model. Shorten it or remove a file.'
+              ? meter.measure && areNotesOver(meter.measure)
+                ? 'The text you wrote is too large for the AI model. Shorten it, or put reference text in a file.'
+                : 'The context is too large for the AI model. Shorten it or remove a file.'
               : `${underWay.length === 1 ? `${partName(underWay[0])} is` : `${n(underWay.length)} files are`} still being read. You can start when that is done.`}
             <Box sx={{ mt: 0.5 }}>
               <GoTo step="context" label={meter.over ? 'Change the context' : 'See the files'} goTo={goTo} />

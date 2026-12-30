@@ -475,6 +475,48 @@ describeIfDb('Restoring one element of a semantic model (PostgreSQL integration,
     expect(rows[0].targets).toEqual([expect.objectContaining({ schema: 'ventas', table: 'customers' })]);
   });
 
+  it('a context change has its counts in the list, the version and a comparison, and a restore has its own (#1341)', async () => {
+    const id = await newModel();
+    const read = async (path: string) => {
+      const res = await http.send('get', `/api/semantic-models/${id}/history${path}`, { token });
+      expect(res.status).toBe(200);
+      return res.body.data;
+    };
+    const none = { notesAdded: 0, notesChanged: 0, notesRemoved: 0, filesAdded: 0, filesReplaced: 0, filesRemoved: 0 };
+    await send(id, 'put', 'context', {
+      parts: [
+        { kind: 'text', title: 'Notes', text: 'Amounts are net.' },
+        { kind: 'file', title: 'Manual.md', text: 'A year starts in October.' },
+      ],
+    });
+    const from = await version(id);
+    // The note changes, the file is uploaded again under its name, another one is new
+    await send(id, 'put', 'context', {
+      parts: [
+        { kind: 'text', title: 'Notes', text: 'Amounts are gross.' },
+        { kind: 'file', title: 'manual.md', text: 'A year starts in July.' },
+        { kind: 'file', title: 'Extra.md', text: 'Refunds are excluded.' },
+      ],
+    });
+    const changed = await version(id);
+    const expected = { ...none, notesChanged: 1, filesReplaced: 1, filesAdded: 1 };
+    const listed = (await read('')).items;
+    expect(listed[0]).toMatchObject({ version: changed, contextChange: expected });
+    expect(listed[1]).toMatchObject({ version: from, contextChange: { ...none, notesAdded: 1, filesAdded: 1 } });
+    // A version that did not touch the context says nothing about it
+    expect(listed.at(-1)).not.toHaveProperty('contextChange');
+    expect((await read(`/${changed}`)).contextChange).toEqual(expected);
+    expect((await read(`/compare?from=${from}&to=${changed}`)).contextChange).toEqual(expected);
+    expect(await read(`/compare?from=${from}&to=${from}`)).not.toHaveProperty('contextChange');
+    expect(JSON.stringify(listed.map((v: any) => v.contextChange ?? null))).not.toMatch(/Manual|Amounts|Refunds/);
+
+    await restore(id, from, await lineage(id, from, 'context', 'Notes'));
+    const restored = (await read('')).items[0];
+    expect(restored).toMatchObject({ version: changed + 1, action: 'restored', contextChange: { ...none, notesChanged: 1, filesReplaced: 1, filesRemoved: 1 } });
+    const view = (await http.send('get', `/api/semantic-models/${id}/context`, { token })).body.data;
+    expect(view.parts.map((p: any) => [p.title, p.text])).toEqual([['Notes', 'Amounts are net.'], ['Manual.md', 'A year starts in October.']]);
+  });
+
   // ─── The check of the older version ─────────────────────────────────────
 
   it('a relationship or metric whose check fails today comes back for review, never accepted', async () => {

@@ -33,6 +33,7 @@ import { useSemanticModels } from '../hooks/useSemanticModels';
 import { useDeleteSemanticModel } from '../hooks/useDeleteSemanticModel';
 import { useFinishedDeletions } from '../hooks/useFinishedDeletions';
 import { POLL_MS, usePolling } from '../hooks/usePolling';
+import { useCanOpenLlmProviders } from '../hooks/useCanOpenLlmProviders';
 import { usePermissions } from '../hooks/usePermissions';
 import { listAllRuns, deleteSemanticModelRun, getSemanticModel } from '../services/api';
 import { ModelConnectionNames, ModelDatabaseNames } from '../components/semantic-models/ModelSourcesLine';
@@ -101,6 +102,7 @@ export default function SemanticModelsPage() {
   } = useSemanticModels();
 
   const { hasPermission } = usePermissions();
+  const canOpenProviders = useCanOpenLlmProviders();
   const canGenerate = hasPermission('semantic_models:generate');
   const canDelete = hasPermission('semantic_models:delete');
 
@@ -488,7 +490,7 @@ export default function SemanticModelsPage() {
   );
 
   /** Why it failed: the sentence of its code; the stored message is all an old run has. */
-  const runErrorOf = (run: SemanticModelRun): string | null => (run.status === 'failed' && run.progress?.errorCode ? runErrorText(run.progress.errorCode) : run.errorMessage);
+  const runErrorOf = (run: SemanticModelRun): string | null => (run.status === 'failed' && run.progress?.errorCode ? runErrorText(run.progress.errorCode, canOpenProviders) : run.errorMessage);
 
   const runError = (run: SemanticModelRun) => {
     const error = runErrorOf(run);

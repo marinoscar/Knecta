@@ -9,5 +9,6 @@ import { CatalogService } from './catalog.service';
   imports: [PrismaModule, DiscoveryModule, CatalogCacheModule],
   controllers: [CatalogController],
   providers: [CatalogService],
+  exports: [CatalogService],
 })
 export class CatalogModule {}

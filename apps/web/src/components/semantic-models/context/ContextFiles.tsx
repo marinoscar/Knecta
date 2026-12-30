@@ -5,7 +5,7 @@
  * they are uploaded and read by the API; without one (the text of one
  * request) the browser reads them.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Alert, Box, Button, Chip, Typography } from '@mui/material';
 import { InsertDriveFileOutlined as FileIcon } from '@mui/icons-material';
 import { usePolling } from '../../../hooks/usePolling';
@@ -28,6 +28,8 @@ export interface ContextFilesProps {
   marksNew?: boolean;
   files: readonly AddedPart[];
   disabled?: boolean;
+  /** Files picked before the editor opened; answers each of them once. */
+  takePicked?: () => File[];
 }
 
 interface Note {
@@ -35,7 +37,7 @@ interface Note {
   text: string;
 }
 
-export function ContextFiles({ draft, owner, limits, marksNew, files, disabled }: ContextFilesProps) {
+export function ContextFiles({ draft, owner, limits, marksNew, files, disabled, takePicked }: ContextFilesProps) {
   const { isPhone } = useBreakpoint();
   const [notes, setNotes] = useState<Note[]>([]);
   const [busy, setBusy] = useState(false);
@@ -54,6 +56,13 @@ export function ContextFiles({ draft, owner, limits, marksNew, files, disabled }
     setNotes(said);
     uploadFiles(draft, to, accepted);
   };
+
+  useEffect(() => {
+    const picked = takePicked?.() ?? [];
+    if (owner && picked.length > 0) upload(owner, picked);
+    // Only when the editor opens
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const readHere = async (picked: File[]) => {
     setBusy(true);
@@ -114,17 +123,19 @@ interface FileRowProps {
   marksNew?: boolean;
   disabled?: boolean;
   onRetry?: () => void;
-  onRemove: () => void;
+  /** Without it the row only shows the file. */
+  onRemove?: () => void;
 }
 
-function FileRow({ part, marksNew, disabled, onRetry, onRemove }: FileRowProps) {
+/** One file: its size, its state and why it could not be read. */
+export function FileRow({ part, marksNew, disabled, onRetry, onRemove }: FileRowProps) {
   const { isPhone } = useBreakpoint();
   const name = partName(part);
   const state = fileState(part);
   const isNew = marksNew && part.isNew && !state.live && state.status === 'completed';
   const canRetry = part.upload?.phase === 'failed' && part.upload.canRetry && onRetry;
   return (
-    <Box component="li" sx={{ display: 'flex', alignItems: 'flex-start', gap: 1.5, border: 1, borderColor: 'divider', borderRadius: 1, pl: 2, py: 0.5 }}>
+    <Box component="li" sx={{ display: 'flex', alignItems: 'flex-start', gap: 1.5, border: 1, borderColor: 'divider', borderRadius: 1, pl: 2, pr: onRemove ? 0 : 2, py: 0.5 }}>
       <FileIcon aria-hidden sx={{ fontSize: 20, my: 1.5, color: 'text.secondary', flex: 'none' }} />
       <Box sx={{ flex: '1 1 0', minWidth: 0, py: 1.25 }}>
         <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', columnGap: 2, rowGap: 0.5 }}>
@@ -158,7 +169,7 @@ function FileRow({ part, marksNew, disabled, onRetry, onRemove }: FileRowProps) 
           </Button>
         )}
       </Box>
-      <RemovePartButton name={name} disabled={disabled} onRemove={onRemove} />
+      {onRemove && <RemovePartButton name={name} disabled={disabled} onRemove={onRemove} />}
     </Box>
   );
 }

@@ -47,7 +47,12 @@ export class RunRecorder extends JobRecorder<RunState> implements RunProgress {
     const step = RUN_NODES[node]?.step;
     if (step && end) {
       if (end.state === 'skipped') await this.skip(step, end.code);
-      else await this.stepEnded(step, end.state, end.state === 'failed' ? end.code : undefined);
+      else {
+        const read = this.state.steps.find(({ key }) => key === step)?.done;
+        await this.stepEnded(step, end.state, end.state === 'failed' ? end.code : undefined);
+        // A file that could not be read stays uncounted: "3 of 4 sources read"
+        if (step === 'read_context') this.update((steps) => steps.map((s) => (s.key === step ? { ...s, done: read ?? s.done } : s)));
+      }
     }
     this.tell({ type: 'step_end', step: node });
   }

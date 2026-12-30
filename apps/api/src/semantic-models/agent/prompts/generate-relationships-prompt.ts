@@ -1,5 +1,5 @@
 import type { NumberedCandidate } from '../relationships/relationship-proposals';
-import { contextBlock } from '../../context/context-block';
+import { contextBlock, type PromptContext } from '../../context/context-block';
 
 export interface GenerateRelationshipsPromptParams {
   modelName: string;
@@ -16,8 +16,8 @@ export interface GenerateRelationshipsPromptParams {
   candidates: NumberedCandidate[];
   /** Datasets detected as junction (bridge) tables. */
   junctionDatasets?: string[];
-  /** The generation context (and run instructions): first in the prompt, whole. */
-  instructions?: string;
+  /** The generation context (and run instructions): first in the prompt. */
+  instructions?: PromptContext;
   osiSpecText?: string;
 }
 

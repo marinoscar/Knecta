@@ -369,7 +369,7 @@ function Wizard({ opened, onDraft, onRun, onStartNew }: WizardProps) {
         )}
         {step === 'context' && session && <ContextStep picker={picker} session={session} onBack={() => goTo('name')} onNext={() => goTo('connections')} />}
         {step === 'connections' && session && <ConnectionsStep picker={picker} draftId={session.id} onBack={() => goTo('context')} onNext={() => goTo('tables')} />}
-        {step === 'tables' && <ChooseTablesStep picker={picker} onBack={() => goTo('connections')} onNext={() => goTo('generate')} />}
+        {step === 'tables' && session && <ChooseTablesStep picker={picker} session={session} onBack={() => goTo('connections')} onNext={() => goTo('generate')} />}
         {step === 'generate' && session && (
           <GenerateStep picker={picker} session={session} modelName={modelName} isStarting={isStarting} error={gone ? null : error} onStart={(refused) => void start(refused)} onBack={() => goTo('tables')} goTo={goTo} />
         )}

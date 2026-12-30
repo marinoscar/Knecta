@@ -42,6 +42,7 @@ const neverEnding = {
     },
   }),
   describeLlm: async () => null,
+  assertLlmConfigured: async () => undefined,
 };
 
 const database = process.env.INTERRUPTED_WORK_IT_DATABASE;

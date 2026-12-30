@@ -115,6 +115,36 @@ export function saveGenerationContext(modelId: string, context: string | Context
   return api.put<GenerationContext>(`/semantic-models/${modelId}/context`, body, { headers: { 'If-Match': `"${modelVersion}"` } });
 }
 
+export type ContextChangeKind = 'note_added' | 'note_changed' | 'note_removed' | 'file_added' | 'file_removed' | 'file_replaced';
+
+/** One difference between the stored context and the one a person is about to save. */
+export interface ContextChange {
+  kind: ContextChangeKind;
+  /** The stored part; null for an added one. */
+  partId: string | null;
+  /** The name of the file or note, or empty. */
+  title: string;
+  /** Every step reads it, so it is about the whole model; the lists then hold all of it. */
+  everything: boolean;
+  datasets: string[];
+  metrics: string[];
+}
+
+/** `POST /semantic-models/:id/context/impact` (#1341). */
+export interface ContextImpact {
+  changes: ContextChange[];
+  everything: boolean;
+  datasets: string[];
+  metrics: string[];
+  /** The stored context says the same. */
+  unchanged: boolean;
+}
+
+/** What saving these parts would affect. Writes nothing, calls no model. */
+export function getContextImpact(modelId: string, parts: ContextPartWrite[]): Promise<ContextImpact> {
+  return api.post<ContextImpact>(`/semantic-models/${modelId}/context/impact`, { parts });
+}
+
 /** True when saving the context as one text loses nothing: no part, or one untitled text part. */
 export function isPlainContext(ctx: Pick<GenerationContext, 'parts'>): boolean {
   // An answer without `parts` holds one text
@@ -141,6 +171,16 @@ export interface ContextMeasure {
   fitsOneCall: boolean | null;
   perRunCalls: number | null;
   perRunTokensEstimate: number | null;
+  /**
+   * #1339: `whole`: every step reads all of it. `selected`: it is large, so each step reads the notes, the general
+   * parts and the parts about its tables. Null when that cannot be said; absent on an older API, which always sent all of it.
+   */
+  mode?: 'whole' | 'selected' | null;
+  /**
+   * In tokens: up to `wholeTokens` every step reads all of the context; `callTokens` is the most of it one call reads,
+   * and what every step reads must fit in it. `windowKnown` false: worked out from an assumed window. Absent on an older API.
+   */
+  limits?: { windowTokens: number; windowKnown: boolean; wholeTokens: number; callTokens: number };
 }
 
 /** `POST /semantic-models/context/measure`: the size of a context. Stores nothing, calls no model. */
@@ -157,9 +197,14 @@ export function contextSizeMessage(err: unknown): string | null {
   if (!(err instanceof ApiError)) return null;
   if (err.status === 413) return 'The text is too large to send in one request (the limit is 20 MB), so nothing was saved or started. Shorten the context, then try again.';
   if (err.code !== 'CONTEXT_EXCEEDS_MODEL_WINDOW') return null;
-  const window = (err.details as { modelWindowTokens?: unknown } | undefined)?.modelWindowTokens;
-  const reads = typeof window === 'number' ? `, which reads at most ${window.toLocaleString('en-US')} tokens in one call` : '';
-  return `The context does not fit the AI model${reads}. Knecta never cuts it, so nothing was sent. Shorten the context, or ask an administrator for a model that reads more.`;
+  const { generalTokens, budgetTokens, window, modelWindowTokens } = (err.details ?? {}) as Record<string, unknown>;
+  // #1339: what every call reads is over the part of the window a context may take
+  if (typeof generalTokens === 'number' && typeof budgetTokens === 'number') {
+    const of = typeof window === 'number' ? ` of the ${window.toLocaleString('en-US')} the AI model reads in one call` : ' in one call to the AI model';
+    return `Your notes and the general parts of your files are too large: about ${generalTokens.toLocaleString('en-US')} tokens, and they may take ${budgetTokens.toLocaleString('en-US')}${of}. Every step needs them, so nothing was sent. Shorten the notes or remove a file, or ask an administrator for a model that reads more.`;
+  }
+  const reads = typeof modelWindowTokens === 'number' ? `, which reads at most ${modelWindowTokens.toLocaleString('en-US')} tokens in one call` : '';
+  return `The context does not fit the AI model${reads}, so nothing was sent. Shorten the context, or ask an administrator for a model that reads more.`;
 }
 
 export type SuggestionTarget = 'synonyms' | 'description';
@@ -223,6 +268,7 @@ export function suggestionErrorMessage(err: unknown): string {
 /** Words for a failed context write. */
 export function contextErrorMessage(err: unknown): string {
   if (isStaleVersion(err)) return STALE_VERSION_MESSAGE;
+  if (err instanceof ApiError && err.code === 'CONTEXT_FILE_READING') return 'A file is still being read, so nothing was saved. Try again when it is read.';
   return contextSizeMessage(err) ?? (err instanceof Error ? err.message : 'The context could not be saved');
 }
 

@@ -14,18 +14,21 @@ import { Replay as RetryIcon } from '@mui/icons-material';
 import { Assessment as ReportIcon, Block as CancelledIcon } from '@mui/icons-material';
 import type { RunWithReport, SemanticModelRunReport } from '../../../services/semanticModelRuns';
 import { listElements, type ModelElement } from '../../../services/semanticModelElements';
+import { useCanOpenLlmProviders } from '../../../hooks/useCanOpenLlmProviders';
 import { usePermissions } from '../../../hooks/usePermissions';
 import { EmptyState, StatusChip, formatDateTime, useDisplayTimeZone } from '../../../ui';
 import type { SemanticModelSource } from '../../../types';
 import { leftBehindText } from '../../../utils/leftBehind';
 import { keyLabel, scopeLabel, tableId, type TableScope } from '../modelSources';
 import { EntryName, failedCountWords, queryDatasetOf } from '../queryEntries';
+import { ProviderPageLink } from './ProviderPageLink';
 import { queryReasonSentence, reasonSentence } from '../review/reasonSentences';
 import { CodeText } from '../review/ReviewParts';
 import { AcrossConnectionsReport } from './AcrossConnectionsReport';
-import { EvidenceReport } from './EvidenceReport';
+import { ContextNotUsed, ContextReadReport, EvidenceReport, useContextFileNames } from './EvidenceReport';
+import { contextNotUsed } from './evidenceText';
 import { RejectedByChecks } from './RejectedByChecks';
-import { keyedSourcesOfRun } from './runSources';
+import { keyedSourcesOfRun, sourcesOfRun } from './runSources';
 import { RunTracesDialog } from './RunTracesDialog';
 import { RegenerationSummary } from '../regeneration/RegenerationSummary';
 import {
@@ -201,12 +204,17 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
   useDisplayTimeZone();
   const sources = modelSources ?? keyedSourcesOfRun(run);
   const { hasPermission } = usePermissions();
+  const canOpenProviders = useCanOpenLlmProviders();
   const canReadTraces = hasPermission('semantic_models:read');
   const canRetry = Boolean(onRetryTable && modelId && hasPermission('semantic_models:generate'));
   const retryable = (entry: TableScope) => canRetry && (!retryableTables || retryableTables.includes(tableId(entry)));
   const [tracesOpen, setTracesOpen] = useState(false);
   const report = run.report ?? null;
   const unproven = (report && relationshipChecks(report)?.inconclusive) ?? 0;
+  // Absent on older runs, and on a run without a context
+  const context = report?.context ?? null;
+  const contextFiles = useContextFileNames(modelId, context);
+  const connections = new Set(sourcesOfRun(run).map((s) => s.connectionId)).size;
   const unprovenItems = useUnprovenRelationships(modelId, isLatest && unproven > 0);
 
   if (run.status === 'cancelled') {
@@ -269,9 +277,13 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
           </>
         }
         body={
-          queryDatasetOf(t) === null
-            ? `${reasonSentence(t.reasonCode) ?? ''}${report.outcome === 'failed' ? '' : ' The model is saved without this table.'}`.trim()
-            : `${queryReasonSentence(t.reasonCode) ?? ''} The dataset stays in the model as it was.`.trim()
+          <ProviderPageLink
+            text={
+              queryDatasetOf(t) === null
+                ? `${reasonSentence(t.reasonCode, { canOpenProviders }) ?? ''}${report.outcome === 'failed' ? '' : ' The model is saved without this table.'}`.trim()
+                : `${queryReasonSentence(t.reasonCode, { canOpenProviders }) ?? ''} The dataset stays in the model as it was.`.trim()
+            }
+          />
         }
         action={
           retryable(t) ? (
@@ -413,9 +425,16 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
               </Box>
             )}
           </Section>
-          {report.evidence && (
+          {(context || report.evidence) && (
             <Section id="run-evidence" title="What the agent read">
-              <EvidenceReport evidence={report.evidence} modelId={modelId} sources={sources} />
+              {context && <ContextReadReport context={context} tables={`${n(report.datasets.selected)}${connections > 1 ? `, on ${n(connections)} connections` : ''}`} />}
+              {context && report.evidence && <Divider sx={{ my: 2 }} />}
+              {report.evidence && <EvidenceReport evidence={report.evidence} modelId={modelId} sources={sources} />}
+            </Section>
+          )}
+          {context && contextNotUsed(context, contextFiles).length > 0 && (
+            <Section id="run-not-used" title="What it could not use">
+              <ContextNotUsed context={context} names={contextFiles} />
             </Section>
           )}
           {report.relationships.crossSource && (

@@ -9,6 +9,7 @@ import type { Logger } from '@nestjs/common';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import type { Prisma } from '@prisma/client';
 import type { ZodTypeAny } from 'zod';
+import { traceErrorText } from '../../llm/credential-redaction';
 import type { PhaseModelInfo } from '../../llm/llm.service';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { extractTextContent } from '../../data-agent/agent/utils/content-extractor';
@@ -18,7 +19,7 @@ import { extractTokenUsage } from '../agent/utils';
 import { modelWindowTokens } from '../../llm/model-windows';
 import { TokenBudgetExceededException } from '../../ai-usage/token-budget.exception';
 import { ContextCall, ContextExceedsModelWindowError, assertContextFits } from '../context/context-window';
-import { lengthWithoutContext } from '../context/context-block';
+import { lengthWithoutContext, type PromptContext } from '../context/context-block';
 
 export interface StructuredCallResult {
   candidate: unknown;
@@ -39,7 +40,7 @@ export interface TracedCallInput {
   schema: ZodTypeAny;
   prompt: string;
   /** The generation context the prompt starts with. */
-  context?: string | null;
+  context?: PromptContext;
   /** Position among the calls of one request; default 0. */
   callIndex?: number;
   /** Stops the call, its retries included. */
@@ -95,7 +96,7 @@ export async function tracedStructuredCall(
   } catch (err) {
     if (err instanceof TokenBudgetExceededException) throw err;
     if (err instanceof ContextExceedsModelWindowError) tooLarge = err;
-    error = err instanceof Error ? err.message : String(err);
+    error = traceErrorText(err);
   }
   const completedAt = Date.now();
   const usage = extractTokenUsage(raw ?? {});

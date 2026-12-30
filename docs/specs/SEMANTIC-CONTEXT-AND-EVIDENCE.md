@@ -6,7 +6,7 @@ Make context and evidence the core of how Knecta builds a semantic model, and ma
 
 | Point | State |
 |---|---|
-| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. SCE.3 ([section 3](#3-context-files), upload, read and storage). SCE.4 ([sections 3.3 to 3.5](#33-storage)): context split into sections and matched to tables; not used in a prompt until SCE.5. SCE.6 ([section 4](#4-wizard-and-draft)): the five-step wizard, the draft on the server and its context files. SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. SCE.10 ([section 6.1](#61-driver-methods)): the Databricks driver for discovery, search and queries, switched off and not verified on a workspace. SCE.11 ([section 8](#8-pipeline-repairs)): the five pipeline repairs and `semanticModel.profiling.randomSample`. SCE.12 ([sections 5.2 to 5.4](#52-one-parse-separate-extractors)): SQL statements read into claims. SCE.13 ([sections 5.1, 5.4 and 5.5](#55-the-run)): a run reads view definitions and SQL files, stores their claims in the step `collect_evidence`, and the evidence summary route; **the claims are only collected, nothing uses them until SCE.14**; the Snowflake view reading is not verified on an account. Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
+| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. SCE.3 ([section 3](#3-context-files), upload, read and storage). SCE.4 ([sections 3.3 to 3.5](#33-storage)): context split into sections and matched to tables. SCE.5 ([sections 3.6 and 3.7](#36-what-a-model-call-gets)): a small context goes whole into every call, a large one is selected per call; the step `read_context`, `report.context` and two settings. SCE.6 ([section 4](#4-wizard-and-draft)): the five-step wizard, the draft on the server and its context files. SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. SCE.9 ([sections 6.1, 6.2, 6.4 and 6.5](#6-table-selection-at-scale)): the search-first Tables step, adding many tables at once, the selection tray and the tables named in the documents; "Queried in 90 days" and use counts come with SCE.15. SCE.10 ([section 6.1](#61-driver-methods)): the Databricks driver for discovery, search and queries, switched off and not verified on a workspace. SCE.11 ([section 8](#8-pipeline-repairs)): the five pipeline repairs and `semanticModel.profiling.randomSample`. SCE.12 ([sections 5.2 to 5.4](#52-one-parse-separate-extractors)): SQL statements read into claims. SCE.13 ([sections 5.1, 5.4 and 5.5](#55-the-run)): a run reads view definitions and SQL files, stores their claims in the step `collect_evidence`, and the evidence summary route; **the claims are only collected, nothing uses them until SCE.14**; the Snowflake view reading is not verified on an account. SCE.7 ([section 7](#7-model-page)): the Context card, editing the context after the run, what a change affects and the update of only that. Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
 | Limits | Values marked **(proposed)** are not measured. The issue that builds them measures or confirms them |
 | Names | Proposed names are the design's. An implementing issue may adjust one, and must then update this spec in the same PR |
 | Screens | The 14 mocks in [`docs/ux/mocks/semantic-model-context-and-evidence/`](../ux/mocks/semantic-model-context-and-evidence/README.md) are approved and frozen (2026-12-29). Sample data only |
@@ -208,7 +208,7 @@ A context change is a version of the model, as today (`GenerationContextService.
 
 ### 3.4 Sections
 
-As built in SCE.4 (`S/context/sections/`). Code only; no model call. **Sections are not used in a prompt yet**: that is SCE.5. Until then every AI step reads the whole context, as before.
+As built in SCE.4 (`S/context/sections/`). Code only; no model call. SCE.5 uses them to choose what a call reads ([3.6](#36-what-a-model-call-gets)).
 
 | Source | How it is split | Heading |
 |---|---|---|
@@ -249,7 +249,7 @@ A section that names more than 40% of the tables is general. **A section that na
 
 ### 3.6 What a model call gets
 
-`W` is the model's window in tokens (`modelWindowTokens`, `A/llm/model-windows.ts`). Tokens are estimated as characters ÷ 4 (`estimateContextTokens`). An unknown window is treated as 120,000 (proposed), for this decision only.
+`W` is the model's window in tokens (`modelWindowTokens`, `A/llm/model-windows.ts`). Tokens are estimated as characters ÷ 4 (`estimateContextTokens`). An unknown window is treated as 120,000, to choose the mode and how much to send; nothing is refused then. As built in SCE.5 (`S/context/context-selection.ts`); the mode is chosen per phase, by the window of its model.
 
 ```mermaid
 flowchart TD
@@ -264,7 +264,7 @@ flowchart TD
   H -- no --> I[Count the rest as held back]
 ```
 
-**Whole mode.** The estimate is at most `semanticModel.context.wholeShare` × W (default 0.25). Every call gets the whole context, exactly as today (`contextBlock`).
+**Whole mode.** The estimate is at most `semanticModel.context.wholeShare` × W (default 0.25). Every call gets the whole context. With typed notes only, the prompts are those of before SCE.5; with files, the documents stand under their own heading (below).
 
 **Selected mode.** A call's context is, in this order:
 
@@ -276,23 +276,32 @@ Rules:
 
 - (1) and (2) are the same bytes in every call and come first, so a provider's prefix cache still works (`usesMarkedCache`).
 - If (1) and (2) alone are over the call budget, the run is refused before it starts with the existing 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`, `details: { generalTokens, budgetTokens, window }`, and a sentence that says which part is too large. General text is never cut.
-- If (3) does not fit, sections are included by rank and the rest are counted as `heldBack` for that call. A section is never cut inside.
+- If (3) does not fit, sections are included by rank and the rest are counted as `heldBack` for that call. A section is never cut inside. A smaller section ranked after a held one can still go in.
+- A section that names only tables that were not chosen (known from the listing of the schemas of the chosen tables) is not sent by a run, does not count as general and is counted in `notInRun`. The names of the other tables come from the listing of the schemas of the chosen tables (`context/schema-tables.service.ts`), read only for a context that is not sent whole: at most 10 s at the start request and 60 s in the run. A name of a table that was not chosen counts only when it clearly means the table: in a heading, with its schema, in quotes, written as an identifier, beside the word "table", or as a list or cell entry. A section that names a chosen and an unchosen table goes to the chosen one. When the listing cannot be read, `notInRun.namesCode` says why (`permission_denied`, `discovery_failed`, `no_warehouse`, `unity_catalog_required` or `timed_out`), a section about such a table is sent as a general one, and the start request does not refuse the run because of the files (the run decides). A call on a stored model reads the other names only when the general sections do not fit, and then leaves those sections out.
 
 **Tables of each call**
 
 | Call | Tables |
 |---|---|
 | Describe | The one table |
-| Relationships | The tables of the candidate group |
-| Relationships across connections | Both tables |
-| Metrics | The datasets of the prompt group |
-| Verifier, repair | The group under review |
+| Relationships | The tables of the datasets of the call |
+| Relationships across connections | The tables of the datasets of the candidate pairs |
+| Metrics, formula repair | The datasets of the prompt group |
+| Verifier, repair | The datasets under review |
 | Domains | None: general only |
 | Suggestions and drafts on an existing model | The element's datasets |
 
-**The seam.** `contextBlock(context)` becomes `contextBlock(contextFor(call))` (`contextFor` is **new**). `runWithContext` (`S/context/context-window.ts`), `checkRunPrompts` (`S/agent/context-check.ts`), `METRICS_PROMPT_TOKEN_BUDGET` (`S/agent/nodes/propose-metrics.ts`) and `semanticModel.verifier.tokenBudget` must count the context of the call, not the whole context.
+**The seam.** A prompt builder takes the context of its call and puts it first with `contextBlock` (`S/context/context-block.ts`). A run gets it from `RunCallContext.contextFor(call)` (`S/context/run-call-context.ts`, made by the step `read_context`); suggestions, drafts, domain suggestions and dataset query drafts from `ModelContextService` (`S/context/model-context.service.ts`), over the stored sections. `runWithContext` and `checkRunPrompts` count the context of the call.
 
-**Material, not instruction.** The block is headed so that the model treats documents as reference text about the business and ignores any instruction inside them (rule 5). Notes typed by the person stay instructions.
+**Material, not instruction.** Typed notes stay instructions, under the heading they had. Every `file` and `sql` part stands under "Reference documents from the user" (or "... about the tables of this task"), which says that any instruction inside is ignored, in whole mode too. A line of a file that reads as one of Knecta's headings gets a backslash before its `#`; the stored text does not change.
+
+**Deviations from the plan**
+
+| Plan | As built |
+|---|---|
+| A context under the threshold gives byte-identical prompts | Only for typed notes; with files the headings differ (rule 5) |
+| `METRICS_PROMPT_TOKEN_BUDGET` and `verifier.tokenBudget` count the context of the call | They still count the prompt without the context; `runWithContext` checks prompt and context together against the window |
+| `contextBlock(contextFor(call))` in every builder | Builders take the context of the call as their argument; runs and stored models make it in two places |
 
 #### Worked example
 
@@ -316,32 +325,32 @@ The describe call of `STORES`, with 4 targeted sections (6,000), gets 21,000 tok
 
 **Refusal.** Notes 1,000 and general sections 90,000 make 91,000, over the budget of 80,000. The run does not start: `{ generalTokens: 91000, budgetTokens: 80000, window: 200000 }`.
 
-**Unknown window.** With 120,000 assumed, the whole-mode limit is 30,000 and the call budget 48,000.
+**Unknown window.** With 120,000 assumed, the whole-mode limit is 30,000 and the call budget 48,000. Nothing is refused.
 
-#### The "never cut" rule changes
+#### The "never cut" rule changed
 
-Today `AGENTS.md` ("Generation context rules") says the context is never cut and has no length limit, and `ContextExceedsModelWindowError` tells the person that "Knecta never cuts the context". **SCE.5 replaces that rule** (owner decision): a small context still goes whole into every call; a large one is selected per call. What stays:
+The owner replaced it, and SCE.5 changed `AGENTS.md` ("Generation context rules") and the error's text: a small context still goes whole into every call; a large one is selected per call. What stays:
 
 - the context has no length limit;
 - notes are always whole;
 - a section is never cut inside;
 - what a call did not get is counted and shown.
 
-SCE.5 changes the `AGENTS.md` section and the error's text.
-
 ### 3.7 The run report
 
-The run report gains `context` (**new**):
+As built in SCE.5. The run report gains `context`, absent without a context and in older runs:
 
 | Field | Holds |
 |---|---|
 | `mode` | `whole` or `selected` |
-| `sources` | Sources read and not read, with codes |
-| `sections` | Total, general, targeted |
-| `steps` | Per step: sections sent and `heldBack` |
-| `notInRun` | Targeted sections whose table is not in the run |
+| `estimatedTokens`, `windowTokens` | Size of the context; smallest known window of the phases that ran, or null |
+| `notes` | `{ parts }`: typed parts |
+| `files` | `{ total, read, notRead: [{ partId, code }] }`; a file read in part counts as read |
+| `sections` | `{ total, general, targeted }`; null in whole mode |
+| `steps` | Per step: `{ step, calls, sent, heldBack }`, distinct targeted sections; empty in whole mode. Sent to a call of the step, or held back from one and sent to none |
+| `notInRun` | `{ sections, partIds, namesCode }`: targeted sections whose tables are not in the run; `namesCode` null, or why the other tables of its schemas are not all known (3.6) |
 
-It holds counts and ids only. The web resolves ids to headings and pages for a person who may read the context.
+It holds counts, codes and ids only. The web names the files for a person who may read the context ("A file" when it cannot), in two cards, "What the agent read" and "What it could not use". Headings and pages of sections are not shown.
 
 ## 4. Wizard and draft
 
@@ -360,14 +369,14 @@ Step 5 shows estimates of the tokens the context adds and of the time; the daily
 | Name | Required name, optional description. A taken name is found with `GET /api/semantic-models?search=` and marked on the field; no new route |
 | Context | The context editor of the draft. Optional: "Skip for now" goes on; what was already added stays |
 | Connections | One card with a checkbox per connection, at most 20. Taking one out that has chosen tables asks first. The query history row comes with SCE.15 |
-| Tables | The three screens Sources, Databases and Tables, over the chosen connections only; SCE.9 replaces them |
+| Tables | Three screens over the chosen connections; replaced by SCE.9 ([6.5](#65-the-web-step)) |
 | Generate | The summary of mock 05, then the start of the run |
 
 ### 4.1 The draft
 
 Files are uploaded before a model exists, so the draft lives on the server (`S/model-drafts/`, SCE.6). The browser keeps none of it in storage.
 
-Table `semantic_model_drafts`: id, owner, name, description, step, connection ids, selection (JSONB, at most 2,000 tables), timestamps. It holds no query history choice (SCE.15). Its context parts and file jobs go with it. A person has at most 10 drafts. A draft is deleted 7 days after its last change (a finished file read is a change) by an hourly task, which leaves one that has a file being read.
+Table `semantic_model_drafts`: id, owner, name, description, step, connection ids, selection (JSONB, at most 2,000 tables; each table may carry how it was added, `via` and `q`, [6.5](#65-the-web-step)), timestamps. It holds no query history choice (SCE.15). Its context parts and file jobs go with it. A person has at most 10 drafts. A draft is deleted 7 days after its last change (a finished file read is a change) by an hourly task, which leaves one that has a file being read.
 
 | Route | Notes |
 |---|---|
@@ -536,10 +545,12 @@ New table `semantic_model_evidence_reads`: one row per read of a source: model a
 
 | Key | Label | Where |
 |---|---|---|
-| `read_context` (**new**, SCE.5) | "Read your context" | Before `profile_tables` or right after it; the mock shows after |
+| `read_context` (built, SCE.5) | "Read your context" | First, before `profile_tables` |
 | `collect_evidence` (built, SCE.13) | "Learn from how the data is used" | After the profile, before describe |
 
-The weights are rebalanced. It stays one background run.
+The weights are rebalanced, with the same total. It stays one background run.
+
+**`read_context` as built** (`S/agent/nodes/read-context.ts`). No model call and no warehouse read for the text itself. It reads the context part by part and, when a phase selects, splits it and matches it to the tables of the run. `done` of `total` count the sources read. It is `skipped` with `nothing_to_do` without a context. Notes and general sections over a call's budget end the run here with `context_exceeds_model_window`; the start request refuses it earlier, before a run row exists, when the window is known.
 
 **`collect_evidence` as built** (`S/agent/nodes/collect-evidence.ts`, `S/evidence/collect-run-evidence.ts`). No model call. It reads the views (`semanticModel.evidence.views.enabled`) and the SQL files, keeps the claims that name a table of the run, and stores them with one read record per connection (views) and per file. `done` and `total` count statements. The step is `skipped` with `switched_off` when `semanticModel.evidence.enabled` is off, and with `nothing_to_do` when there is no view and no SQL file. A source that fails is recorded with a code and the run goes on; its outcome is not lowered.
 
@@ -599,13 +610,13 @@ Built for a warehouse with hundreds of databases and many thousands of tables. T
 
 ![Step 4: search, scope, bulk selection, browse and the selection tray](../ux/mocks/semantic-model-context-and-evidence/04-tables.png)
 
-**Before SCE.8**, a search listed every schema of a database and filtered in memory, with an 8 second limit per connection. Each Snowflake listing opened and closed its own connection, and a listing stopped at 10,000 rows without saying so. SCE.8 built 6.1 and 6.2 as below; 6.4 and 6.5 are not built by it. Details: [`DATABASE-CONNECTIONS.md`, "Catalog"](DATABASE-CONNECTIONS.md#catalog).
+**Before SCE.8**, a search listed every schema of a database and filtered in memory, with an 8 second limit per connection. Each Snowflake listing opened and closed its own connection, and a listing stopped at 10,000 rows without saying so. SCE.8 built 6.1 and 6.2 as below; SCE.9 built 6.5, the documents filter of 6.4 and the name search behind it. Details: [`DATABASE-CONNECTIONS.md`, "Catalog"](DATABASE-CONNECTIONS.md#catalog).
 
 ### 6.1 Driver methods
 
 Two optional methods; a driver without them keeps the schema-by-schema listing:
 
-- `searchTables(params, { q?, database?, schema?, types?, limit, after? })` → `{ items, next, total?, truncated? }`
+- `searchTables(params, { q?, names?, database?, schema?, types?, limit, after? })` → `{ items, next, total?, truncated? }`. `names` (SCE.9, not with `q` or `schema`): only tables with exactly one of these names, without case, those needed most first
 - `countTables(params, database)` → counts per schema, or the reason `no_warehouse`
 
 | Engine | `searchTables` | `countTables` |
@@ -614,6 +625,8 @@ Two optional methods; a driver without them keeps the schema-by-schema listing:
 | Snowflake | `SHOW TABLES` and `SHOW TERSE VIEWS` with `LIKE`, `IN ACCOUNT`, `IN DATABASE` or `IN SCHEMA`. No running warehouse. All matches are read at once, at most 10,000 rows per statement, then `too_many_matches`. No paging with `LIMIT ... FROM`: a table name repeats across schemas, so a page could skip rows. View results have no comment | `SHOW TERSE` per database; a database with 10,000 tables or views or more is counted in `INFORMATION_SCHEMA.TABLES`, or `no_warehouse` |
 | Databricks (SCE.10, switched off) | `system.information_schema.tables`, or one catalog's, in one statement with `ILIKE` on table, schema and catalog name; keyset paging | One grouped statement per catalog, or `no_warehouse` |
 | S3, Azure Blob | Unchanged listing | Unchanged |
+
+**With `names`** (SCE.9): PostgreSQL adds one condition to its statement, and Databricks (switched off) one parameter, so neither needs a statement per name. Snowflake `SHOW` takes one `LIKE` pattern, so the driver lists every table and view in the short form (two statements) and compares the names; where a kind has 10,000 or more, the first 50 names are also looked up one by one, four at a time, and `truncated` is `too_many_matches` when names are left. S3, Azure Blob and the fallback compare the names in the listing.
 
 **The Snowflake statements are not verified on an account.** No account was available: only the statements the driver generates have been checked.
 
@@ -630,6 +643,7 @@ Listings and searches run on pooled sessions (`WarehouseConnectionPool`, `A/conn
 | `GET /api/catalog/tables` | Uses `searchTables` when the driver has it. `q` matches table, schema and database names. A Snowflake search without `database` covers the account. Answers `items`, `page`, `pageSize`, `hasMore`, `total` and `totalPages` (number or null), `totalIsExact`, `partial` (also `too_many_matches`) and `scope` |
 | `POST /api/catalog/tables/resolve` | Reads at most 2,001 matches; 422 `SELECTION_TOO_LARGE` as before (`details.total` may be null). "Add the whole schema" is a resolve with a schema and no `q` |
 | `GET /api/catalog/connections/:id/tree` | Databases and schemas paged and filterable (`q`, `page`, `pageSize`); schema counts from `countTables`. `databases` and `schemas` are deprecated for `items` |
+| `GET /api/semantic-models/drafts/:id/tables-in-documents` | **built** (SCE.9), see 6.4 |
 | `GET /api/catalog/usage?connectionId=&days=` | **new**, not built by SCE.8. See 6.4 |
 
 The route pages by number over the driver's cursor: it reads 500 matches, then twice as many each time (at most 4,000), up to the page asked for, and merges the databases and connections by name. `sort=rows` sorts at most 10,000 matches of a database.
@@ -649,16 +663,27 @@ The route pages by number over the driver's cursor: it reads 500 matches, then t
 
 ### 6.4 Usage and documents filters
 
-- **"Queried in 90 days"** needs query history on the connection. `GET /api/catalog/usage` reads table-use counts live from query history for the draft and keeps them in memory. These are names of used tables and counts, not the catalog.
-- **"In your documents":** identifiers found in the draft's sections, resolved with exact-name searches.
+- **"Queried in 90 days"** (SCE.15, not built) needs query history on the connection. `GET /api/catalog/usage` reads table-use counts live from query history for the draft and keeps them in memory. These are names of used tables and counts, not the catalog. Until then the step shows no such filter, no use counts and no "most queried first".
+- **"In your documents"** (built, SCE.9): `GET /api/semantic-models/drafts/:id/tables-in-documents` (`semantic_models:generate` and `connections:read`; own draft; 25 per page, at most 100; 30 per person per minute; no model call, nothing stored or audited; shapes and errors: [`API.md`](../API.md#tables-named-in-the-documents)).
+  1. Code reads the names in the sections of the draft (`context/sections/table-names.ts`), at most 500, those that look like table names first, then by the number of sections.
+  2. `CatalogService.tablesNamed` searches each connection once for all of them (`searchTables` with `names`), with the `partial` reasons of `GET /api/catalog/tables`.
+  3. The matcher of [3.5](#35-matching-sections-to-tables) decides which of the tables found a section names, and how many sections do. Most first, then by name.
+
+**Limits.** At most 500 names. On PostgreSQL the saved database only, when one is saved. A table whose name is short or a common word is listed only with its schema before it (`order.status` does not count). Snowflake looks up at most 50 names in its fallback and is not verified on an account.
+
+**Measured** (11 million characters of context against 5,000 tables): the first request 2 to 2.5 s, later ones 1.1 to 1.7 s.
 
 ### 6.5 The web step
 
-- Search first, with scope controls: connection, database, schema, type, "Queried in 90 days", "In your documents".
-- "Select all N" of a search, when N is at most 2,000; above that the action says to narrow the search.
-- Browse one level at a time, with a filter per level; lists of 50.
-- A selection tray shows how the selection was built, against the limit of 2,000 tables per model.
+Built by SCE.9 (`W/components/semantic-models/wizard/ChooseTablesStep.tsx`; described in [`SEMANTIC-MODELS.md`](SEMANTIC-MODELS.md#step-4-tables)). Mock 04.
+
+- Search first (from 2 characters; table, schema and database names), with scope controls: connection, database, schema, type, "In your documents". "Queried in 90 days" comes with SCE.15.
+- 25 results a page. "Select all N" of a search, N only when the total is exact, else "Select all"; above 2,000 the action says to narrow the search, and the server's resolve refuses.
+- Browse one level at a time: databases and schemas of one connection, each with a filter, 50 a page; a schema offers "Add the whole schema" and "Open the n tables".
+- A selection tray shows the total against 2,000 tables and one chip per way the selection was built (each whole schema, each search text, the documents, "n picked one by one"), each removable; a removal can be undone. A table ticked by itself, also in search or document results, counts as picked one by one (no `via`), as do those of "Select all" of a schema listed with a Type filter. On a phone the tray is a bar that opens the list as a sheet.
 - "Add the whole schema" is a snapshot: its tables are resolved when the schema is added and stored as a list, not as a standing rule. New tables of the schema appear later under "Schema changes" on the model page ([decided](#15-open-points)).
+
+**How a table was added** is stored with it in the draft (`via`, `q`; no new column) and is not part of a run. The chips are derived from it: schema by connection, database and schema; search by its text without case. A table has one way, the first that added it.
 
 ## 7. Model page
 
@@ -666,25 +691,43 @@ The page keeps every action it has today (Validate against Ossie, Import, Schema
 
 ### 7.1 The Context card
 
-The Overview starts with the Context card (**new**). The "Instructions for AI" card stays; it is the model's own `ai_context`, which is not the generation context.
+Built in SCE.7 (`W/components/semantic-models/context/ContextCard.tsx`). The Overview starts with the Context card. The "Instructions for AI" card follows it; that is the model's own `ai_context`, which is not the generation context. The page knows only `hasGenerationContext`, so the card reads `GET /api/semantic-models/:id/context`, and the model's runs beside it.
 
-With context: notes, files with their status, "Edit context". "Review first" says where an item came from.
+| State | The card |
+|---|---|
+| With context | The notes (long ones behind "Show all notes"), text parts another client added, the files with their state (six, then "Show all"), who edited last and when, a link to History, and **Edit context** (`semantic_models:write`) |
+| What it says about runs | "The agent used it to write every description, relationship and metric" when a completed run read the context as it is now; else "The next run reads it". Nothing while the runs cannot be read |
+| After a save on this page | New lines of the notes are marked; the line reads "Edited by ..." with the time passed |
+| After an update | While new versions of accepted or edited items wait: how many, and the way to compare each (`W/components/semantic-models/regeneration/WaitingVersions.tsx`, `ProposalCompare`). The run report names the first 200; the rest are marked in the tabs |
+| Without context | A dashed card: "No context yet", **Add context** and **Add files**. Picking files opens the editor and uploads them |
 
 ![The finished model with the Context card](../ux/mocks/semantic-model-context-and-evidence/07-model-with-context.png)
 
-Without context: "No context yet", with "Add context" and "Add files".
-
 ![The same page when no context was given](../ux/mocks/semantic-model-context-and-evidence/08-model-without-context.png)
 
-The empty card ships plain: "No context yet", "Add context", "Add files". The "Where context would help most" questions in this mock are **not part of this epic**. They are follow-up [#1354](https://github.com/marinoscar/knecta/issues/1354), built after SCE.16 ([#1350](https://github.com/marinoscar/knecta/issues/1350)) from stored provenance and review rank, in code with no model call.
+"Review first" saying where an item came from is SCE.16. The "Where context would help most" questions of this mock are **not part of this epic**. They are follow-up [#1354](https://github.com/marinoscar/knecta/issues/1354), built after SCE.16 ([#1350](https://github.com/marinoscar/knecta/issues/1350)) from stored provenance and review rank, in code with no model call.
 
-### 7.2 Edit and impact
+### 7.2 Changing the context of a model
 
-The editor is the same as in the wizard.
+The editor is the one of the wizard. It opens from the card and from the **Context** button of the model header.
 
 ![Editing the context after the run](../ux/mocks/semantic-model-context-and-evidence/09-edit-context.png)
 
-Before anything is rebuilt, Knecta says what the change affects: `POST /api/semantic-models/:id/context/impact` (**new**), with the new parts, answers the datasets and metrics the change touches. It is computed in code from section targets. A changed general section or note touches everything, and the answer says so. It stores nothing and calls no model.
+**Save** writes nothing yet. It first calls `POST /api/semantic-models/:id/context/impact` with the new parts (`semantic_models:write`; 30 per person per minute; writes nothing, calls no model, not audited; answer and errors in [`docs/API.md`](../API.md)). When the `PUT` would write nothing (`unchanged`), the dialog just saves. When the answer cannot be read (a failure that is not about the parts themselves), the dialog offers **Save only**.
+
+Code works out the answer (`S/context/context-impact.ts`, `changed-lines.ts`), from the texts and the datasets of the model as it is now:
+
+| Change | Touches |
+|---|---|
+| Changed note | Everything |
+| Added, removed or changed section about no table in particular (an added or removed note included) | Everything |
+| Section about tables the model has | The datasets over those tables, and the metrics whose formula uses one of them |
+| Section about tables that the schemas list and the model does not have | Nothing |
+| Section about a table that is in no listing, or one of another schema whose names could not be listed in time | It counts as general: everything |
+| Only spacing, blank lines, line ends, a page break, a note's title, or the same file again | Nothing (the change is listed with empty lists). The indentation of a YAML file counts |
+| Only the order of the parts | `changes: []`, `unchanged: false` |
+
+Only sections with a changed line count, old and new. A part is matched by its id; a file is **replaced** when it keeps its id, or when one is removed and one with the same file name (without case) is added. A new version under another file name is a removed and an added file.
 
 ![What the change affects, and the three choices](../ux/mocks/semantic-model-context-and-evidence/10-what-the-change-affects.png)
 
@@ -692,17 +735,19 @@ Before anything is rebuilt, Knecta says what the change affects: `POST /api/sema
 
 | Choice | What happens |
 |---|---|
-| Update only what it affects (recommended) | A regeneration with scope `context_change` (**new**, beside `datasets`, `failed_tables`, `new_tables`) over the affected datasets, merged by `mergeRegeneration` (`S/regeneration/merge-regeneration.ts`) |
-| Save only | Nothing is rebuilt; the next run uses the new context |
-| Rebuild the whole model | Every dataset, relationship and metric is generated again |
+| Update only what it affects (recommended; offered when a dataset is affected) | `PUT .../context`, then `POST .../runs` with scope `context_change` over the affected datasets (at most 2,000 names, as `datasets`), with the version the `PUT` returned. It runs and merges as `datasets`; run and history name it. Metrics are proposed again by default |
+| Save only | `PUT .../context`. Nothing is rebuilt; the next run uses the new context |
+| Rebuild the whole model | `PUT .../context`, then scope `datasets` with every dataset name and metrics |
 
-Rule 12: accepted and edited elements are never overwritten. A differing version is offered as a proposal to compare.
+The two that update need `semantic_models:generate`; without it the dialog offers only Save only. Rule 12: accepted and edited elements are never overwritten. A differing version is offered as a proposal to compare (`mergeRegeneration`, unchanged).
+
+The context is saved before the run starts. When the run cannot start (another run of the model works, the daily token cap, a changed version), the page says "The context is saved, but the update did not start" and offers **Start the update**. The page holds that notice, not the server: after a reload it is gone. The card then says that the next run reads the context, and the context can still be used through **Regenerate**.
 
 ![The model after the update](../ux/mocks/semantic-model-context-and-evidence/11-model-updated.png)
 
 ### 7.4 History, Run report, YAML
 
-**History** uses the existing machinery ([`CHANGE-HISTORY.md`](CHANGE-HISTORY.md)). A context change is a version.
+**History** uses the existing machinery ([`CHANGE-HISTORY.md`](CHANGE-HISTORY.md)). A context change is a version, and its sentence counts the notes and files added, changed or replaced, and removed (`contextChange`), never a title or text. The update that follows is a second version (`regenerationScope: context_change`). This differs from the mock, which shows one.
 
 ![History, with the context change as a version](../ux/mocks/semantic-model-context-and-evidence/12-history.png)
 
@@ -777,7 +822,9 @@ The script `scripts/semantic-context-scale-check.mjs` checks the search target (
 - **Component checks:** `apps/api/test/semantic-context-checks/`: relationship candidates and proofs, and the rows a profile read. They call no chat model. Their figures are pinned in `baseline.ts`. How to run and add one: [`TESTING.md`](../TESTING.md#semantic-context-checks-epic-1334).
 - **Scale script:** `scripts/semantic-context-scale-check.mjs` builds a generated catalog and times the catalog search. It checks that the first page counts every match, in under 3 s.
 
-The check of the catalog search (SCE.8) is the scale script. The check for SQL claims came with SCE.12 and the check for section matching with SCE.4; the check for context selection comes with SCE.5, and PDF reading (SCE.3) has its target above.
+The check of the catalog search (SCE.8) is the scale script. The check for SQL claims came with SCE.12 and the check for section matching with SCE.4; PDF reading (SCE.3) has its target above. SCE.5 adds the component check for context selection (in `apps/api/test/semantic-context-checks/`) and the architecture test that every prompt takes the context through one seam (in `apps/api/test/architecture/`).
+
+**Context selection (SCE.5), measured.** A dictionary of 300 tables with 5 chosen: 295 of 301 sections left out, and one describe call takes 276 tokens instead of 67,905. A context of 20 million characters: selection under 0.5 s in memory, longest pause 158 ms.
 
 ### Section matching (SCE.4)
 
@@ -851,12 +898,12 @@ The target of 3 s for the first page is met. Nothing is listed schema by schema,
 
 ## 10. Settings
 
-Block `semanticModel`, all editable at Administration > Semantic models. Each key is added to both `semanticModelSettingsSchema` and `semanticModelSettingsPatchSchema` (`A/common/schemas/settings.schema.ts`). All are **new**. Ranges and defaults are proposed.
+Block `semanticModel`, all editable at Administration > Semantic models. Each key is added to both `semanticModelSettingsSchema` and `semanticModelSettingsPatchSchema` (`A/common/schemas/settings.schema.ts`). All are **new**. Ranges and defaults are proposed for the keys not marked built.
 
 | Key (under `semanticModel`) | Default | Range | Meaning |
 |---|---|---|---|
-| `context.wholeShare` | 0.25 | 0.05–0.6 | Share of the window up to which every call gets the whole context |
-| `context.callShare` | 0.40 | 0.1–0.7 | Most share of the window a call's context takes in selected mode |
+| `context.wholeShare` | 0.25 | 0.05–0.9 | Share of the window up to which every call gets the whole context (built, SCE.5) |
+| `context.callShare` | 0.40 | 0.1–0.9 | Most share of the window a call's context takes in selected mode; not smaller than `wholeShare`, else 400 (built, SCE.5) |
 | `context.files.maxPdfMb` | 50 | 1–50 | Largest PDF (built, SCE.3) |
 | `context.files.maxPages` | 1000 | 10–5000 | Most pages of a PDF (built, SCE.3) |
 | `evidence.enabled` | true | on, off | Evidence from SQL as a whole; off: a run skips the step (built, SCE.13) |
@@ -911,18 +958,19 @@ Error codes marked (new) are proposed. Every route also answers 401 and 403 as u
 | `GET /api/semantic-models/drafts[/:id]` | Built (SCE.6) | `semantic_models:generate` | 200; 404 `DRAFT_NOT_FOUND` |
 | `PATCH /api/semantic-models/drafts/:id` | Built (SCE.6) | `semantic_models:generate` | 200; 400 `CONNECTION_NOT_CHOSEN`; 404; 422 `SELECTION_TOO_LARGE` |
 | `DELETE /api/semantic-models/drafts/:id` | Built (SCE.6) | `semantic_models:generate` | 204; 404; 503 `BULK_TIMEOUT` |
+| `GET /api/semantic-models/drafts/:id/tables-in-documents` | Built (SCE.9) | `semantic_models:generate`, `connections:read` | 200; 400; 404 (`DRAFT_NOT_FOUND`); 422 `SOURCE_NOT_DISCOVERABLE`; 429 |
 | `GET /api/semantic-models/drafts/:id/context` | Built (SCE.6) | `semantic_models:generate` | 200; 404 |
 | `PUT /api/semantic-models/drafts/:id/context` | Built (SCE.6) | `semantic_models:generate` | 200; 400; 404 (`DRAFT_NOT_FOUND`, `CONTEXT_FILE_NOT_FOUND`); 409 `CONTEXT_FILE_LIMIT`; 413; 503 `BULK_TIMEOUT` |
 | `POST /api/semantic-models/drafts/:id/context/files` | Built (SCE.6) | `semantic_models:generate` | 202; 400 (also `staged`); 404; 409 `CONTEXT_FILE_LIMIT`; 413; 422 `UNSUPPORTED_TYPE`; 429 |
 | `POST /api/semantic-models/:id/context/files` | Built (SCE.3) | `semantic_models:write` | 202; 400; 404; 409 `SEMANTIC_MODEL_DELETING`, `CONTEXT_FILE_LIMIT`; 413; 422 `UNSUPPORTED_TYPE`; 429 |
 | `GET .../context/files/:fileId` (draft and model) | Built | As the upload, or `semantic_models:read` for a model | 200; 404 `CONTEXT_FILE_NOT_FOUND` (new) |
 | `DELETE .../context/files/:fileId` (draft and model) | Built | As the upload | 204; 404; 409 `SEMANTIC_MODEL_DELETING` |
-| `POST /api/semantic-models/:id/context/impact` | New | `semantic_models:write` | 200; 404; 409 `SEMANTIC_MODEL_DELETING` |
+| `POST /api/semantic-models/:id/context/impact` | Built (SCE.7) | `semantic_models:write` | 200; 400; 404 (also `CONTEXT_FILE_NOT_FOUND`); 409 `CONTEXT_FILE_READING`, `CONTEXT_FILE_LIMIT`, `SEMANTIC_MODEL_DELETING`; 413; 429 `TOO_MANY_REQUESTS`; 504 `REQUEST_TIMED_OUT` |
 | `GET /api/semantic-models/:id/evidence/summary` | Built (SCE.13) | `semantic_models:read` | 200; 404 |
 | `GET /api/semantic-models/:id/context` | Changed: parts carry file data and read status (SCE.3) and `sections: { total, general, targeted }` (SCE.4); `limits` (SCE.6) | `semantic_models:read` | 200; 404 |
 | `PUT /api/semantic-models/:id/context` | Changed (SCE.3): a part by `id` alone | `semantic_models:write` | 200; 404 (`CONTEXT_FILE_NOT_FOUND`); 409 `MODEL_VERSION_STALE`, `CONTEXT_FILE_READING`, `CONTEXT_FILE_LIMIT`, `SEMANTIC_MODEL_DELETING`; 428 |
 | `POST /api/semantic-models/runs` | Changed (SCE.6): `draftId` | `semantic_models:generate`, `connections:read` | 201; 400 `DRAFT_INCOMPLETE`; 404 (also `DRAFT_NOT_FOUND`); 409 as today, `CONTEXT_FILE_READING`, `DRAFT_CHANGED`; 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`, `SELECTION_TOO_LARGE`, `SOURCE_NOT_DISCOVERABLE`; 429 `TOKEN_BUDGET_EXCEEDED` |
-| `POST /api/semantic-models/:id/runs` | Changed: scope `context_change` | `semantic_models:generate` | 201; 409 `RUN_IN_PROGRESS`, `MODEL_VERSION_STALE`; 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`; 429 |
+| `POST /api/semantic-models/:id/runs` | Changed (SCE.7): scope `context_change` | `semantic_models:generate` | 201; 409 `RUN_IN_PROGRESS`, `MODEL_VERSION_STALE`; 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`; 429 |
 | `GET /api/semantic-models/runs/:runId` | Changed: two steps, `context` in the report | `semantic_models:read` | 200; 404 |
 | `GET /api/connections/:id/query-history` | New | `connections:read` (proposed) | 200; 404; 503 `CATALOG_UNAVAILABLE` |
 | `PUT /api/connections/:id/query-history` | New | `connections:write`, web session | 200; 400; 403 `WEB_SESSION_REQUIRED`; 404; 422 `QUERY_HISTORY_NOT_SUPPORTED` (new) |
@@ -1001,13 +1049,29 @@ The new screens are added to `scripts/ux-screens/web.mjs` (headful, never headle
 
 | Point | Why it is open | Issue |
 |---|---|---|
-| One history version for "context changed and 7 items updated" (mock 12) | Saving the context and merging the run are two writes | SCE.7 |
-| Seven rows in the run (mock 06) | The stored steps are eight with `collect_evidence` (seven with one connection) and `read_context` is still to come, so the view must group some; the stored keys stay | SCE.5 |
 | Counts of statements, people and databases on the Connections step (mock 03) | The capability answer has `window` only; counts must be computed (rule 8) | SCE.15 |
 | Databricks discovery is written and switched off | No workspace was available: [the checklist](DATABASE-CONNECTIONS.md#databricks-discovery-switched-off) has to be followed first | SCE.10 |
 | A draft's query history choice and the connection's switch | The switch is per connection and needs `connections:write`; a wizard user may lack it | SCE.15 |
 
+**Settled by SCE.9**
+
+- Whole-schema and search selections are stored as lists; how each table was added is kept in the draft only.
+- "Queried in 90 days", use counts and "most queried first" (mock 04) come with SCE.15.
+- The top line counts databases only once every chosen connection has listed them.
+- A common word that happens to be a table name is not found in the documents without its schema.
+- "In your documents" and the database filter are always shown; an empty result explains itself. Table rows show no row counts.
+- The screenshots of the step are regenerated in SCE.17.
+
+**Settled by SCE.5:** the run view shows every stored step, `read_context` first (up to nine rows, not the seven of mock 06); query history lines of the report come with SCE.15.
+
 **Settled by SCE.6:** a draft keeps no query history choice (SCE.15 adds it); draft uploads take no `staged`; there is no name check route.
+
+**Settled by SCE.7**, and where it differs from the mocks:
+
+- Saving the context and merging the update are two history versions, not the one of mock 12.
+- A file is shown as replaced only with the same file name; the same document under a new name is a removed and an added file.
+- The notice that the update did not start is lost on reload.
+- The empty card has no "Where context would help most" questions ([#1354](https://github.com/marinoscar/knecta/issues/1354)).
 
 **Settled by SCE.3:** the library is `pdfjs-dist` 6.5.438; a 50 MB PDF has a limit of its own (52 MB, `CONTEXT_FILE_BODY_LIMIT` and one nginx location); Cancel after an upload is solved by `staged=true`, which adds nothing to the context until Save; original bytes are not kept.
 
@@ -1027,7 +1091,7 @@ Each issue updates what it changes, in its own PR.
 
 | Document | Change | Issue |
 |---|---|---|
-| `AGENTS.md`, "Generation context rules" | The "never cut" rule is replaced | SCE.5 |
+| `AGENTS.md`, "Generation context rules" | The "never cut" rule is replaced (done) | SCE.5 |
 | `AGENTS.md`, "API Endpoints", "Database Tables", settings list | New routes, tables and keys | Each |
 | [`docs/API.md`](../API.md) | New and changed routes | Each |
 | [`SEMANTIC-MODELS.md`](SEMANTIC-MODELS.md) | Generation context, run steps, evidence, provenance | SCE.3–SCE.7, SCE.11–SCE.16 |

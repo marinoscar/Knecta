@@ -36,7 +36,7 @@ import { asAdmin } from './helpers/people';
 
 const database = process.env.SMQ_REGEN_IT_DATABASE;
 /** The work of a run never ends here: these tests look at what a request stores. */
-const idle = { createAgentGraph: () => new Promise(() => undefined), describeLlm: async () => null };
+const idle = { createAgentGraph: () => new Promise(() => undefined), describeLlm: async () => null, assertLlmConfigured: async () => undefined };
 
 const describeIfDb = database ? describe : describe.skip;
 

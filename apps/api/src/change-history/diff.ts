@@ -19,6 +19,7 @@ import {
   type OrderChange,
   type StateDiff,
 } from './change-types';
+import { contextChangeOf } from './context-change';
 import { carryDomains } from './model-state';
 
 type Obj = Record<string, unknown>;
@@ -97,7 +98,7 @@ const LABEL_ORDER: readonly HistoryItemKind[] = [
   'root',
 ];
 
-/** Counts per kind, and the names of the first elements: changed ones before those only affected. */
+/** Counts per kind and of the context, and the names of the first elements: changed ones before those only affected. */
 export function summaryOf(items: readonly ChangeItemData[]): ChangeSummary {
   const counts: ChangeSummary['counts'] = {};
   for (const item of items) {
@@ -110,7 +111,8 @@ export function summaryOf(items: readonly ChangeItemData[]): ChangeSummary {
     .sort((a, b) => rank(a.item) - rank(b.item) || a.i - b.i)
     .slice(0, SUMMARY_LABELS)
     .map(({ item: { kind, key, fields } }) => ({ kind, key, fields }));
-  return { counts, labels };
+  const contextChange = contextChangeOf(items);
+  return { counts, labels, ...(contextChange ? { contextChange } : {}) };
 }
 
 // ---------------------------------------------------------------- one element

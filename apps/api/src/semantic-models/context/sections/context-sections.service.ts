@@ -2,11 +2,11 @@ import { Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { createHash } from 'crypto';
 import { transactionLimits } from '../../../common/request-budget';
-import { yieldToEventLoop } from '../../../common/utils/yield-to-event-loop';
+import { pacer } from '../../../common/utils/yield-to-event-loop';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { SemanticModelSourcesService } from '../../sources/semantic-model-sources.service';
 import type { ContextPartKind } from '../context-parts';
-import { sectionMatcher, type SectionMatch } from './match-sections';
+import { sectionMatcher, type MatchableSection, type SectionMatch } from './match-sections';
 import { modelVocabulary } from './section-vocabulary';
 import { SECTIONS_SPLITTER_VERSION, splitSections } from './split-sections';
 
@@ -29,19 +29,6 @@ export interface SectionPart {
 
 /** Sections read or written at once: some megabytes at most, and others run in between. */
 const BATCH_ROWS = 250;
-
-/** Splitting and matching a long text is code only: other requests run after this long. */
-const SLICE_MS = 50;
-
-/** Call between two pieces of work; it waits only when the slice is used up. */
-function pacer(): () => Promise<void> {
-  let since = performance.now();
-  return async () => {
-    if (performance.now() - since < SLICE_MS) return;
-    await yieldToEventLoop();
-    since = performance.now();
-  };
-}
 
 /**
  * Of the transaction that splits one stored part, which a `GET` can wait for:
@@ -128,6 +115,32 @@ export class ContextSectionsService {
     await this.matchModel(semanticModelId);
   }
 
+  /**
+   * The sections of a draft in the order of its context, some at a time: a part
+   * never split is split first. A file that is still read has none yet.
+   */
+  async *ofDraft(draftId: string): AsyncGenerator<MatchableSection[]> {
+    const parts = await this.prisma.semanticModelContextPart.findMany({
+      where: { draftId },
+      select: { id: true, sectionsSplitterVersion: true },
+      orderBy: { position: 'asc' },
+    });
+    for (const { id, sectionsSplitterVersion } of parts) {
+      if ((sectionsSplitterVersion ?? 0) < SECTIONS_SPLITTER_VERSION) await this.splitPart(id);
+      for (let after = -1; ; ) {
+        const rows = await this.prisma.semanticModelContextSection.findMany({
+          where: { partId: id, position: { gt: after } },
+          select: { heading: true, text: true, position: true },
+          orderBy: { position: 'asc' },
+          take: BATCH_ROWS,
+        });
+        if (rows.length > 0) yield rows;
+        if (rows.length < BATCH_ROWS) break;
+        after = rows[rows.length - 1].position;
+      }
+    }
+  }
+
   /** By part; a part without a section, such as a file that could not be read, is not in the map. */
   async countsOf(partIds: readonly string[]): Promise<Map<string, SectionCounts>> {
     const counts = new Map<string, SectionCounts>();
@@ -166,21 +179,24 @@ export class ContextSectionsService {
     const { modelVersion } = model;
     const match = sectionMatcher(modelVocabulary(model.model, await this.sources.sourcesOf(semanticModelId)));
     const pause = pacer();
-    for (let after = ''; ; ) {
-      const rows = await this.prisma.semanticModelContextSection.findMany({
-        where: { ...behind(modelVersion), ...(after ? { id: { gt: after } } : {}) },
-        select: { id: true, heading: true, text: true },
-        orderBy: { id: 'asc' },
-        take: BATCH_ROWS,
-      });
-      if (rows.length === 0) return;
-      after = rows[rows.length - 1].id;
-      const matches: (SectionMatch & { id: string })[] = [];
-      for (const row of rows) {
-        matches.push({ id: row.id, ...match(row) });
-        await pause();
+    for (const { id: partId } of files) {
+      // In the order of the index on part and position: a batch then reads its own rows only, however many sections there are
+      for (let after = -1; ; ) {
+        const rows = await this.prisma.semanticModelContextSection.findMany({
+          where: { ...behind(modelVersion), partId, position: { gt: after } },
+          select: { id: true, position: true, heading: true, text: true },
+          orderBy: { position: 'asc' },
+          take: BATCH_ROWS,
+        });
+        if (rows.length === 0) break;
+        after = rows[rows.length - 1].position;
+        const matches: (SectionMatch & { id: string })[] = [];
+        for (const { id, heading, text } of rows) {
+          matches.push({ id, ...match({ heading, text }) });
+          await pause();
+        }
+        await this.storeMatches(matches, modelVersion);
       }
-      await this.storeMatches(matches, modelVersion);
     }
   }
 

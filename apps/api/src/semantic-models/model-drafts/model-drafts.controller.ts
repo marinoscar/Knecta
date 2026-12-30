@@ -1,5 +1,5 @@
-import { Body, Controller, Delete, ForbiddenException, Get, HttpCode, HttpStatus, Param, Patch, Post, Put } from '@nestjs/common';
-import { ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
+import { Body, Controller, Delete, ForbiddenException, Get, HttpCode, HttpStatus, Param, Patch, Post, Put, Query } from '@nestjs/common';
+import { ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
@@ -10,8 +10,9 @@ import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
 import { ApiTag } from '../../openapi/api-tags';
 import { ApiData } from '../../openapi/response-schema';
 import { DraftContextService } from '../context/draft-context.service';
-import { CreateModelDraftDto, UpdateDraftContextDto, UpdateModelDraftDto } from '../dto/model-draft.dto';
-import { DraftContextSchema, ModelDraftListSchema, ModelDraftSchema } from '../semantic-models.responses';
+import { CreateModelDraftDto, DraftDocumentTablesQueryDto, UpdateDraftContextDto, UpdateModelDraftDto } from '../dto/model-draft.dto';
+import { DraftContextSchema, DraftDocumentTablesSchema, ModelDraftListSchema, ModelDraftSchema } from '../semantic-models.responses';
+import { DraftDocumentTablesService } from './draft-document-tables.service';
 import { ModelDraftsService } from './model-drafts.service';
 
 const NOT_FOUND = 'DRAFT_NOT_FOUND, also for a draft of another person';
@@ -25,6 +26,7 @@ export class ModelDraftsController {
   constructor(
     private readonly drafts: ModelDraftsService,
     private readonly context: DraftContextService,
+    private readonly documentTables: DraftDocumentTablesService,
   ) {}
 
   @Get()
@@ -114,6 +116,28 @@ export class ModelDraftsController {
   @ApiResponse({ status: 404, description: NOT_FOUND })
   async getContext(@Param('id', ParseUUIDPipe) id: string, @CurrentUser('id') userId: string) {
     return this.context.get(id, userId);
+  }
+
+  @Get(':id/tables-in-documents')
+  @RequestBudget()
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE, PERMISSIONS.CONNECTIONS_READ] })
+  @ApiOperation({
+    summary: 'List the tables that the context of a draft names',
+    description:
+      'Looks up the names in the notes and files of the draft on its connections, by the exact name without letter case, and returns those that are tables. ' +
+      'A table counts for a section that holds its name as a whole word; a name that is short or a common word counts only with its schema before it. ' +
+      'Each connection is searched as in `GET /catalog/tables` without a database. A file that is still being read adds nothing yet. Calls no model and stores nothing; 30 per user per minute; not audited.',
+  })
+  @ApiParam({ name: 'id', type: String, format: 'uuid' })
+  @ApiQuery({ name: 'page', required: false, type: Number })
+  @ApiQuery({ name: 'pageSize', required: false, type: Number, description: 'Default 25, at most 100' })
+  @ApiData(DraftDocumentTablesSchema, { description: 'One page of the tables, and what could not be looked up' })
+  @ApiResponse({ status: 400, description: 'Invalid query' })
+  @ApiResponse({ status: 404, description: `${NOT_FOUND}; or a connection of the draft no longer exists` })
+  @ApiResponse({ status: 422, description: 'SOURCE_NOT_DISCOVERABLE: Knecta cannot list the tables of a connection of the draft (details.connectionId, details.reason)' })
+  @ApiResponse({ status: 429, description: 'TOO_MANY_REQUESTS (details.retryAfterSeconds)' })
+  async tablesInDocuments(@Param('id', ParseUUIDPipe) id: string, @Query() query: DraftDocumentTablesQueryDto, @CurrentUser('id') userId: string) {
+    return this.documentTables.list(id, query, userId);
   }
 
   @Put(':id/context')

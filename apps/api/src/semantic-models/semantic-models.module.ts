@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { PrismaModule } from '../prisma/prisma.module';
+import { CatalogModule } from '../catalog/catalog.module';
 import { DiscoveryModule } from '../discovery/discovery.module';
 import { LlmModule } from '../llm/llm.module';
 import { SettingsModule } from '../settings/settings.module';
@@ -31,12 +32,14 @@ import { ContextMeasureController } from './context/context-measure.controller';
 import { ContextMeasureService } from './context/context-measure.service';
 import { LargeBodyModule } from '../common/body-limit/large-body.module';
 import { GenerationContextController } from './context/generation-context.controller';
+import { ContextImpactService } from './context/context-impact.service';
 import { GenerationContextService } from './context/generation-context.service';
 import { ContextFilesController, DraftContextFilesController } from './context/context-files.controller';
 import { ContextFilesService } from './context/context-files.service';
 import { DraftContextService } from './context/draft-context.service';
 import { RunContextService } from './context/run-context.service';
 import { ModelDraftsController } from './model-drafts/model-drafts.controller';
+import { DraftDocumentTablesService } from './model-drafts/draft-document-tables.service';
 import { ModelDraftsService } from './model-drafts/model-drafts.service';
 import { ModelDraftRetentionTask } from './model-drafts/model-draft-retention.task';
 import { ContextSectionsService } from './context/sections/context-sections.service';
@@ -53,6 +56,10 @@ import { AuthoringTablesService } from './authoring-tables/authoring-tables.serv
 import { EvidenceController } from './evidence/evidence.controller';
 import { EvidenceStore } from './evidence/evidence-store';
 import { EvidenceSummaryService } from './evidence/evidence-summary.service';
+import { SchemaTablesService } from './context/schema-tables.service';
+import { CatalogCacheModule } from '../connections/catalog-cache/catalog-cache.module';
+import { ModelContextService } from './context/model-context.service';
+import { RunContextCheckService } from './context/run-context-check.service';
 import { SemanticModelSourcesService } from './sources/semantic-model-sources.service';
 import { DatasetQueryTestController } from './dataset-queries/dataset-query-test.controller';
 import { DatasetQueryTestService } from './dataset-queries/dataset-query-test.service';
@@ -78,7 +85,7 @@ import { SemanticModelExcelImportService } from './excel/semantic-model-excel-im
 import { SemanticModelExcelNewModelService } from './excel/semantic-model-excel-new-model.service';
 
 @Module({
-  imports: [PrismaModule, DiscoveryModule, LlmModule, SettingsModule, LargeBodyModule, ExcelJobsModule],
+  imports: [PrismaModule, CatalogModule, DiscoveryModule, LlmModule, SettingsModule, LargeBodyModule, ExcelJobsModule, CatalogCacheModule],
   controllers: [
     // Before the routes of one model, whose id `drafts` is not
     ModelDraftsController,
@@ -123,12 +130,14 @@ import { SemanticModelExcelNewModelService } from './excel/semantic-model-excel-
     SemanticModelRegenerationService,
     SemanticModelDomainsService,
     GenerationContextService,
+    ContextImpactService,
     DocumentProcess,
     ContextFilesService,
     ContextFileRetentionTask,
     DraftContextService,
     RunContextService,
     ModelDraftsService,
+    DraftDocumentTablesService,
     ModelDraftRetentionTask,
     ContextSectionsService,
     ContextMeasureService,
@@ -144,6 +153,9 @@ import { SemanticModelExcelNewModelService } from './excel/semantic-model-excel-
     SemanticModelSourcesService,
     EvidenceStore,
     EvidenceSummaryService,
+    RunContextCheckService,
+    SchemaTablesService,
+    ModelContextService,
     DatasetQueryDraftService,
     SourceChoiceService,
     SemanticModelTraceRetentionService,
