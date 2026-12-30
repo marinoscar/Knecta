@@ -789,7 +789,7 @@ jobs:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/business_reads
           BUSINESS_IT_DATABASE: business_reads
           GRAPH_NEO4J_URL: bolt://127.0.0.1:7687
-          GRAPH_NEO4J_PASSWORD: knecta-neo4j
+          GRAPH_NEO4J_PASSWORD: ${{ env.NEO4J_PASSWORD }}
           POSTGRES_HOST: 127.0.0.1
           POSTGRES_PORT: '5432'
           POSTGRES_USER: postgres
