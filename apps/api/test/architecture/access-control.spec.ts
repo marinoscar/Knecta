@@ -23,10 +23,10 @@ const PROTECTED = ['connections', 'catalog', 'data-imports', 'semantic-models', 
 /**
  * Areas whose routes are still open, by the first word of their path, wherever
  * the controller is. ACC.4 (#1378) takes out `connections`, `catalog` and
- * `data-imports`, ACC.5 (#1379) `semantic-models`, ACC.6 (#1380) `ontologies`,
- * ACC.7 (#1381) `data-agent` and this list. Never add to it.
+ * `data-imports`, ACC.5 (#1379) `semantic-models`; the last of the two takes out
+ * this list. Never add to it.
  */
-const NOT_YET_ENFORCED: readonly string[] = ['connections', 'catalog', 'data-imports', 'semantic-models', 'data-agent'];
+const NOT_YET_ENFORCED: readonly string[] = ['connections', 'catalog', 'data-imports', 'semantic-models'];
 
 /** Routes that reach no item, or that have a check of their own. They declare no `access`. */
 const NO_ITEM: Readonly<Record<string, string>> = {
@@ -35,6 +35,22 @@ const NO_ITEM: Readonly<Record<string, string>> = {
   'GET /ontologies/business/template': 'a starter file with made-up examples',
   'POST /semantic-models/context/measure': 'measures the text of the request',
   'GET /data-agent/features': 'the switches of the chat',
+  // An own chat is its owner's, also without access to its ontology: read, export, rename, rate, stop and delete
+  'GET /data-agent/chats': 'the chats of the caller',
+  'PATCH /data-agent/chats/:id': 'the name of an own chat',
+  'DELETE /data-agent/chats/:id': 'an own chat',
+  'GET /data-agent/chats/:chatId/messages/:messageId/traces': 'an answer of an own chat',
+  'POST /data-agent/chats/:chatId/messages/:messageId/stop': 'an answer of an own chat',
+  'POST /data-agent/chats/:chatId/messages/:messageId/answer-now': 'an answer of an own chat; it ends the work, and starts none',
+  'PUT /data-agent/chats/:chatId/messages/:messageId/feedback': 'the rating of an answer of an own chat',
+  'DELETE /data-agent/chats/:chatId/messages/:messageId/feedback': 'the rating of an answer of an own chat',
+  'POST /data-agent/chats/:id/share': 'an own chat; public links are ACC.8 (#1382)',
+  'GET /data-agent/chats/:id/share': 'the public link of an own chat',
+  'DELETE /data-agent/chats/:id/share': 'the public link of an own chat',
+  'GET /data-agent/preferences': 'the preferences of the caller: their own words',
+  'DELETE /data-agent/preferences': 'the preferences of the caller',
+  'DELETE /data-agent/preferences/:id': 'a preference of the caller',
+  'GET /data-agent/answers/export': 'every ontology: data_agent:diagnostics, which only administrators have',
   'GET /data-agent/share/:shareToken': 'the public shared chat: the token is the access',
   'POST /data-agent/mcp': 'McpAuthGuard; each tool checks the ontology it is asked for',
   'GET /data-agent/mcp': 'McpAuthGuard; always 405',
@@ -196,7 +212,7 @@ describe('access control (architecture)', () => {
       ['the id of something else', problems('GET /semantic-models/runs/:runId', { type: 'semantic_model', level: 'use', param: 'runId' }), 'does not have the id of a semantic_model in runId'],
       ['a type of another area', problems('GET /semantic-models/:id/yaml', ontology('id')), 'does not have the id of a ontology in id'],
       ['a guard after the check', problems('GET /ontologies/:id', ontology('id'), [JwtAuthGuard, AccessGuard, PermissionsGuard]), 'does not run AccessGuard last'],
-      ['in-service without a check', problems('GET /data-agent/chats', 'in-service'), 'declares in-service and reaches no check of AccessService'],
+      ['in-service without a check', problems('GET /catalog/tables', 'in-service'), 'declares in-service and reaches no check of AccessService'],
       ['a listed route that declares access', problems('GET /data-agent/features', 'in-service', guards, true), 'declares access and is listed as a route without an item'],
     ])('%s', (_name, found, text) => {
       expect(found).toEqual([expect.stringContaining(text)]);

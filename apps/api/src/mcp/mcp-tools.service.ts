@@ -5,6 +5,8 @@ import { z } from 'zod';
 import * as yaml from 'js-yaml';
 import { assertAiBudget, startAiUsage } from '../ai-usage/ai-usage-context';
 import { TokenBudgetExceededException } from '../ai-usage/token-budget.exception';
+import { AccessService } from '../access/access.service';
+import { toRequestUser } from '../auth/interfaces/authenticated-user.interface';
 import { PrismaService } from '../prisma/prisma.service';
 import { NeoOntologyService } from '../ontologies/neo-ontology.service';
 import { DataAgentService } from '../data-agent/data-agent.service';
@@ -323,6 +325,7 @@ export class McpToolsService {
     private readonly metrics: McpMetricsService,
     private readonly configService: ConfigService,
     private readonly businessRead: BusinessOntologyReadService,
+    private readonly access: AccessService,
   ) {}
 
   /** Registers the tools on a server bound to one caller */
@@ -372,7 +375,7 @@ export class McpToolsService {
         listOntologiesOutput,
       ),
       (args) =>
-        this.run('list_ontologies', auth, () => this.listOntologies(args)),
+        this.run('list_ontologies', auth, () => this.listOntologies(args, auth)),
     );
 
     reg(
@@ -387,7 +390,7 @@ export class McpToolsService {
         },
         getOntologyOutput,
       ),
-      (args) => this.run('get_ontology', auth, () => this.getOntology(args)),
+      (args) => this.run('get_ontology', auth, () => this.getOntology(args, auth)),
     );
 
     reg(
@@ -408,7 +411,7 @@ export class McpToolsService {
         getDatasetSchemaOutput,
       ),
       (args) =>
-        this.run('get_dataset_schema', auth, () => this.getDatasetSchema(args)),
+        this.run('get_dataset_schema', auth, () => this.getDatasetSchema(args, auth)),
     );
 
     reg(
@@ -448,7 +451,7 @@ export class McpToolsService {
         },
         listConceptsOutput,
       ),
-      (args) => this.run('list_concepts', auth, () => this.listConcepts(args)),
+      (args) => this.run('list_concepts', auth, () => this.listConcepts(args, auth)),
     );
 
     reg(
@@ -473,7 +476,7 @@ export class McpToolsService {
           // A concept of a layer whose last projection failed embeds it again (#990): counted, never refused
           startAiUsage(
             { userId: auth.userId, feature: 'ontology_build', sourceType: 'ontology', sourceId: args.ontologyId, countOnly: true },
-            () => this.getConcept(args),
+            () => this.getConcept(args, auth),
           ),
         ),
     );
@@ -586,12 +589,14 @@ export class McpToolsService {
 
   // ─── list_ontologies ───
 
-  private async listOntologies(args: { includeAll?: boolean }) {
+  private async listOntologies(args: { includeAll?: boolean }, auth: McpAuthContext) {
     const rows = await this.prisma.ontology.findMany({
       // Switched-off ontologies are never listed, includeAll or not (BM.2)
-      where: args.includeAll
-        ? { status: { not: 'deleting' }, dataAgentEnabled: true }
-        : { status: 'ready', dataAgentEnabled: true },
+      where: {
+        status: args.includeAll ? { not: 'deleting' } : 'ready',
+        dataAgentEnabled: true,
+        AND: [this.access.where(toRequestUser(auth.user), 'ontology')],
+      },
       orderBy: { name: 'asc' },
       take: 500,
       include: {
@@ -625,10 +630,11 @@ export class McpToolsService {
 
   // ─── get_ontology ───
 
-  private async loadReadyOntology(ontologyId: string) {
-    const ontology = await this.prisma.ontology.findUnique({
-      where: { id: ontologyId },
-    });
+  /** The ontology a tool was asked for. The caller's access is read again on every call. */
+  private async loadReadyOntology(ontologyId: string, auth: McpAuthContext) {
+    // One without access and an unknown one take the same path (ACC.7, #1381)
+    const level = await this.access.levelOf(toRequestUser(auth.user), 'ontology', ontologyId);
+    const ontology = level && (await this.prisma.ontology.findUnique({ where: { id: ontologyId } }));
     // A switched-off ontology answers exactly like an unknown one (BM.2)
     if (!ontology || !isOntologyAvailableForAgent(ontology)) {
       throw new McpToolFailure(
@@ -646,8 +652,8 @@ export class McpToolsService {
     return ontology;
   }
 
-  private async getOntology(args: { ontologyId: string }) {
-    const ontology = await this.loadReadyOntology(args.ontologyId);
+  private async getOntology(args: { ontologyId: string }, auth: McpAuthContext) {
+    const ontology = await this.loadReadyOntology(args.ontologyId, auth);
     const datasets = await this.neoOntologyService.listDatasets(ontology.id);
     const withYaml = datasets.length
       ? await this.neoOntologyService.getDatasetsByNames(
@@ -700,8 +706,8 @@ export class McpToolsService {
     query?: string;
     limit?: number;
     cursor?: string;
-  }) {
-    const ontology = await this.loadReadyOntology(args.ontologyId);
+  }, auth: McpAuthContext) {
+    const ontology = await this.loadReadyOntology(args.ontologyId, auth);
     const offset = args.cursor === undefined ? 0 : decodeCursor(args.cursor);
     if (offset === null) {
       throw new McpToolFailure(
@@ -741,8 +747,8 @@ export class McpToolsService {
     return { result: okResult(summary, structured) };
   }
 
-  private async getConcept(args: { ontologyId: string; name: string }) {
-    const ontology = await this.loadReadyOntology(args.ontologyId);
+  private async getConcept(args: { ontologyId: string; name: string }, auth: McpAuthContext) {
+    const ontology = await this.loadReadyOntology(args.ontologyId, auth);
     let detail;
     try {
       detail = await this.businessRead.getConcept(ontology.id, args.name);
@@ -767,8 +773,8 @@ export class McpToolsService {
 
   // ─── get_dataset_schema ───
 
-  private async getDatasetSchema(args: { ontologyId: string; dataset: string }) {
-    const ontology = await this.loadReadyOntology(args.ontologyId);
+  private async getDatasetSchema(args: { ontologyId: string; dataset: string }, auth: McpAuthContext) {
+    const ontology = await this.loadReadyOntology(args.ontologyId, auth);
     const [dataset] = await this.neoOntologyService.getDatasetsByNames(
       ontology.id,
       [args.dataset],
@@ -849,10 +855,11 @@ export class McpToolsService {
   ): Promise<{ result: McpToolResult; outcome?: McpToolOutcome }> {
     const { ontologyId, question } = args;
     const deepResearch = args.mode === 'deep_research';
-    const userId = auth.userId;
+    const { userId } = auth;
+    const person = toRequestUser(auth.user);
     const { askQuestionTimeoutSeconds } = await this.mcpSettings.get();
 
-    await this.loadReadyOntology(ontologyId);
+    await this.loadReadyOntology(ontologyId, auth);
     // Before the chat exists; `executeAgent` does not check again (#991)
     await assertAiBudget({ userId, feature: deepResearch ? 'deep_research' : 'data_agent' });
 
@@ -879,11 +886,11 @@ export class McpToolsService {
 
     const chat = await this.dataAgentService.createChat(
       { name: chatName, ontologyId, llmProvider: provider } as any,
-      userId,
+      person,
     );
     const { assistantMessage } = deepResearch
-      ? await this.dataAgentService.createMessagePair(chat.id, question, userId, { mode: 'deep_research' })
-      : await this.dataAgentService.createMessagePair(chat.id, question, userId);
+      ? await this.dataAgentService.createMessagePair(chat.id, question, person, { mode: 'deep_research' })
+      : await this.dataAgentService.createMessagePair(chat.id, question, person);
     const claimed = await this.dataAgentService.claimMessage(assistantMessage.id);
     if (!claimed) {
       throw new McpToolFailure('busy', 'The question could not be started. Try again.');

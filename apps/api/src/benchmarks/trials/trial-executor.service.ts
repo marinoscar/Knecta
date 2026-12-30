@@ -50,6 +50,7 @@ import type { GradingRuleName } from '../grading/pack-rules';
 import { computeRunMetrics, countQueryCalls } from '../grading/metrics';
 import { extractReferenceTables, retrievalRecall } from '../grading/retrieval';
 import { gradeTrial, isWarehouseUnreachable, type TrialGrade, type TrialInfraError } from '../grading/trial-grade';
+import type { PersonActor } from '../../access/access-actor';
 import { ControlArmService } from '../control/control-arm.service';
 import type { BenchmarkQuestion, ResultSet, RunMetrics, TimedEvent } from '../grading/types';
 import { buildArmProviderConfig, providerConfigFromSettings, snapshotHasAgentConfigs } from './arm-config';
@@ -87,6 +88,8 @@ export interface TrialSuiteTarget {
 }
 
 export interface TrialRunContext {
+  /** The administrator who started the benchmark, read again for each trial: their access counts, not that of the chat's owner (ACC.7, #1381). */
+  startedBy: PersonActor;
   /** `userId`: who started the benchmark; the usage of the trial is recorded in their name (#989). */
   benchmark: { id: string; suiteKey: string; userId?: string | null; settingsSnapshot?: unknown };
   arm: BenchmarkArm;
@@ -231,8 +234,9 @@ export class TrialExecutor {
       userId = await ensureBenchmarkSystemUser(this.prisma);
       ({ providerConfig, prices } = await this.armConfig(benchmark.settingsSnapshot, arm));
       chatId = await this.chatFor(trial, ctx, suite, userId);
-      const { assistantMessage } = await this.dataAgentService.createMessagePair(chatId, asked, userId, {
+      const { assistantMessage } = await this.dataAgentService.createMessagePair(chatId, asked, ctx.startedBy, {
         allowDisabled: true,
+        ownerId: userId,
         // DA4.15: a deep_research arm marks its pending message with the mode
         ...(deepResearch ? { mode: 'deep_research' as const } : {}),
       });
@@ -542,8 +546,8 @@ export class TrialExecutor {
         ontologyId: ontologyForArm(arm, suite),
         llmProvider: arm.provider,
       } as any,
-      userId,
-      { allowDisabled: true, benchmarkId: benchmark.id },
+      ctx.startedBy,
+      { allowDisabled: true, benchmarkId: benchmark.id, ownerId: userId },
     );
     return chat.id;
   }

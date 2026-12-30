@@ -112,7 +112,7 @@ describe('a trial over two connections', () => {
     const question = world.suite.questions.find((q) => q.id === questionId)!;
     const arm = { ref: 'a1', label: 'A', provider: 'openai', mode: 'ontology', ...(opts.research ? { agentMode: 'deep_research' } : {}) } as any;
     const result = await executor.run({ id: 't', questionId, armRef: 'a1', trialIndex: 1 } as any, {
-      benchmark: { id: 'b', suiteKey: KNECTA_TWO_SOURCES_PACK.key }, arm, question, timeoutMs: 10_000,
+      startedBy: { id: 'starter-1', roles: ['admin'] }, benchmark: { id: 'b', suiteKey: KNECTA_TWO_SOURCES_PACK.key }, arm, question, timeoutMs: 10_000,
     });
     return { ...result, executeQuery, checks: Object.fromEntries(result.grade.checks.map((c) => [c.name, c.pass])), saved: prisma.benchmarkTrial.updateMany.mock.calls.at(-1)[0].data };
   }

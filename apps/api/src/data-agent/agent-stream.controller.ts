@@ -14,12 +14,15 @@ import { assertAiBudget } from '../ai-usage/ai-usage-context';
 import { TokenBudgetExceededException } from '../ai-usage/token-budget.exception';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import type { RequestUser } from '../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { openSseStream } from '../common/sse/sse-stream';
 import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 import { CHAT_DELETED, ChatDeletedError } from './chat-deleted';
 import { NoUserMessageError } from './answer-end';
 import { DataAgentService } from './data-agent.service';
+import { withoutModelId } from './diagnostics/without-model-id';
+import { OntologyAccessRemovedException } from './ontology-availability';
 import { LiveAnswersService } from './live-answers.service';
 import { DataAgentAgentService } from './agent/agent.service';
 import { resolveDataAgentProviderConfig } from './agent/provider-config';
@@ -66,7 +69,7 @@ export class AgentStreamController {
   ) {}
 
   @Post('chats/:chatId/messages/:messageId/stream')
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_WRITE], access: 'in-service' })
   @HttpCode(200)
   @ApiOperation({ summary: 'Stream agent response for a message' })
   @ApiParam({ name: 'chatId', type: String, format: 'uuid' })
@@ -75,20 +78,21 @@ export class AgentStreamController {
   async streamResponse(
     @Param('chatId', ParseUUIDPipe) chatId: string,
     @Param('messageId', ParseUUIDPipe) messageId: string,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
     @Res() res: FastifyReply,
   ) {
+    const { id: userId } = user;
     // Chat ownership: 404 for a chat of another user, before the stream opens
     const chat = await this.dataAgentService.findChatById(chatId, userId);
 
-    // Availability guard: a switched-off ontology is refused with a plain
+    // Access and availability, with a plain 403 ONTOLOGY_ACCESS_REMOVED or
     // 409 ONTOLOGY_NOT_AVAILABLE response, before any SSE header is sent.
     // The message ends too, unless another request is already answering it.
     try {
-      await this.dataAgentService.assertOntologyAvailableForAgent(chat.ontologyId);
+      await this.dataAgentService.assertOntologyAvailableForAgent(user, chat.ontologyId, { ownChat: true });
     } catch (error) {
       if (await this.dataAgentService.claimMessage(messageId, chatId)) {
-        await this.dataAgentService.failAnswer(messageId, 'setup_failed');
+        await this.dataAgentService.failAnswer(messageId, error instanceof OntologyAccessRemovedException ? 'ontology_access_removed' : 'setup_failed');
       }
       throw error;
     }
@@ -110,7 +114,8 @@ export class AgentStreamController {
       throw error;
     }
 
-    const { emit, end } = openSseStream(res);
+    const { emit: send, end } = openSseStream(res);
+    const emit: typeof send = (event) => send('metadata' in event ? { ...event, metadata: withoutModelId(event.metadata) } : event);
 
     try {
       // Get the user's question — the last user message in this chat

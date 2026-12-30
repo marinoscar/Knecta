@@ -397,6 +397,7 @@ export const KNOWN_CODES: ReadonlySet<string> = new Set<string>([
   'interrupted',
   'abandoned',
   'budget_exceeded',
+  'ontology_access_removed',
   'business_layer_unavailable',
   // No longer written: the refusal went away with its switch (#540). Kept because messages stored before still hold it
   'RESEARCH_DISABLED',

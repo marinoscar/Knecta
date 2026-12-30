@@ -10,6 +10,7 @@
  *   ANSWER_USAGE_IT_DATABASE=appdb POSTGRES_PASSWORD=postgres \
  *     npx jest --config ./test/jest.config.js 'answer-usage\.pg'
  */
+import { AccessService } from '../src/access/access.service';
 import { randomUUID } from 'crypto';
 import { Logger } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
@@ -247,7 +248,7 @@ describeIfDb('Usage of answers through the services (PostgreSQL integration, #10
     settings = new SystemSettingsService(prisma);
     const recorder = new AnswerUsageRecorder(prisma, settings, new UsageModelFactsReader(prisma));
     record = jest.spyOn(recorder, 'record');
-    chats = new DataAgentService(prisma, { get: () => undefined } as never, settings, recorder);
+    chats = new DataAgentService(prisma, { get: () => undefined } as never, new AccessService(prisma), settings, recorder);
     answers = new LiveAnswersService(prisma, undefined, undefined, recorder);
 
     await db.user.create({ data: { id: userId, email: `qu3-${userId}@example.test` } });
@@ -282,8 +283,8 @@ describeIfDb('Usage of answers through the services (PostgreSQL integration, #10
 
   /** A chat with one question, as the web route and `ask_question` make it. */
   async function ask(options: { mode?: 'deep_research'; benchmarkId?: string } = {}) {
-    const chat = await chats.createChat({ name: 'qu3', ontologyId }, userId, { benchmarkId: options.benchmarkId });
-    const pair = await chats.createMessagePair(chat.id, `revenue per region in 2024 for ${MARKER}`, userId, { mode: options.mode });
+    const chat = await chats.createChat({ name: 'qu3', ontologyId }, { id: userId, roles: ['admin'] }, { benchmarkId: options.benchmarkId });
+    const pair = await chats.createMessagePair(chat.id, `revenue per region in 2024 for ${MARKER}`, { id: userId, roles: ['admin'] }, { mode: options.mode });
     messageIds.push(pair.assistantMessage.id);
     return { chatId: chat.id, messageId: pair.assistantMessage.id };
   }
@@ -339,8 +340,8 @@ describeIfDb('Usage of answers through the services (PostgreSQL integration, #10
   });
 
   it('a message made as MCP ask_question makes it, claimed without a chat id', async () => {
-    const chat = await chats.createChat({ name: MARKER, ontologyId }, userId);
-    const { assistantMessage } = await chats.createMessagePair(chat.id, `orders in 2024 ${MARKER}`, userId);
+    const chat = await chats.createChat({ name: MARKER, ontologyId }, { id: userId, roles: ['admin'] });
+    const { assistantMessage } = await chats.createMessagePair(chat.id, `orders in 2024 ${MARKER}`, { id: userId, roles: ['admin'] });
     messageIds.push(assistantMessage.id);
     await chats.claimMessage(assistantMessage.id);
     await chats.updateAssistantMessage(assistantMessage.id, MARKER, metadata(), 'complete');

@@ -1,3 +1,4 @@
+import { openAccess } from '../../test/helpers/open-access';
 import { Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { DataAgentService } from './data-agent.service';
@@ -12,7 +13,7 @@ describe('an answer whose chat was deleted while it ran (#747)', () => {
       llmTrace: { createMany: jest.fn().mockRejectedValue(gone('P2003')) },
       auditEvent: { create: jest.fn() },
     };
-    return { prisma, service: new DataAgentService(prisma, {} as any) };
+    return { prisma, service: new DataAgentService(prisma, {} as any, openAccess(prisma)) };
   };
   beforeEach(() => void jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined));
   afterEach(() => jest.restoreAllMocks());

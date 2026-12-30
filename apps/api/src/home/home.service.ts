@@ -1,5 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { trace, Span, SpanKind, SpanStatusCode } from '@opentelemetry/api';
+import { isAdministrator } from '../access/access-actor';
+import { AccessService } from '../access/access.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { LlmService } from '../llm/llm.service';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
@@ -49,7 +52,8 @@ type Settled<T> = { ok: true; value: T } | { ok: false };
  * one request. Each section is computed in parallel and only when the caller
  * holds its permission; a section that throws is null and named in
  * `sectionErrors`. The number of database queries does not grow with the
- * number of ontologies or chats (grouped queries, `where in`).
+ * number of ontologies or chats (grouped queries, `where in`). Connections,
+ * semantic models and ontologies are those the caller has access to (ACC.7, #1381).
  *
  * Never returns, logs or traces a question, SQL, a value-index value or a
  * concept description. Logs and span attributes hold ids, kinds, counts and
@@ -64,6 +68,7 @@ export class HomeService {
     private readonly llmService: LlmService,
     private readonly systemSettingsService: SystemSettingsService,
     private readonly doctor: DoctorReadService,
+    private readonly access: AccessService,
   ) {}
 
   async getSummary(user: RequestUser): Promise<HomeSummary> {
@@ -76,11 +81,11 @@ export class HomeService {
         const sectionErrors: HomeSectionName[] = [];
 
         const [stateR, ontologiesR, chatsR, attentionR, countsR] = await Promise.all([
-          this.section(user.id, 'state', (s) => this.computeState(s)),
-          canOntologies ? this.section(user.id, 'ontologies', (s) => this.computeOntologies(user.id, s)) : skipped<HomeOntology[]>(),
+          this.section(user.id, 'state', (s) => this.computeState(user, can, s)),
+          canOntologies ? this.section(user.id, 'ontologies', (s) => this.computeOntologies(user, s)) : skipped<HomeOntology[]>(),
           canChats ? this.section(user.id, 'recentChats', (s) => this.computeRecentChats(user.id, s)) : skipped<HomeRecentChat[]>(),
-          this.section(user.id, 'attention', (s) => this.computeAttention(can, s)),
-          this.section(user.id, 'counts', (s) => this.computeCounts(can, s)),
+          this.section(user.id, 'attention', (s) => this.computeAttention(user, can, s)),
+          this.section(user.id, 'counts', (s) => this.computeCounts(user, can, s)),
         ]);
 
         const ontologies = valueOf(ontologiesR, 'ontologies', sectionErrors);
@@ -93,8 +98,8 @@ export class HomeService {
         const state: HomeState = facts?.state ?? (ontologies && ontologies.length > 0 ? 'ready' : 'setup');
 
         let setup: HomeSetup | null = null;
-        if (facts && state !== 'ready') {
-          const setupR = await this.section(user.id, 'setup', (s) => this.computeSetup(facts, can, s));
+        if (facts && state !== 'ready' && state !== 'nothing_shared') {
+          const setupR = await this.section(user.id, 'setup', (s) => this.computeSetup(facts, user, can, s));
           setup = valueOf(setupR, 'setup', sectionErrors);
         }
 
@@ -136,14 +141,19 @@ export class HomeService {
 
   // ─── Sections ───
 
-  /** new: no connection; setup: no ready, available ontology; ready: at least one. */
-  private async computeState(span?: Span): Promise<StateFacts> {
-    const [connectionCount, offeredCount] = await Promise.all([
-      this.prisma.dataConnection.count(),
-      this.prisma.ontology.count({ where: { status: 'ready', dataAgentEnabled: true } }),
+  /**
+   * ready: a ready, available ontology; new: no connection; setup: the rest.
+   * nothing_shared: no ontology at all, for a person who may not create one.
+   */
+  private async computeState(user: RequestUser, can: (p: PermissionName) => boolean, span?: Span): Promise<StateFacts> {
+    const ontologies = this.access.where(user, 'ontology');
+    const [connectionCount, offeredCount, ontologyCount] = await Promise.all([
+      this.prisma.dataConnection.count({ where: this.access.where(user, 'connection') }),
+      this.prisma.ontology.count({ where: { status: 'ready', dataAgentEnabled: true, AND: [ontologies] } }),
+      can(PERMISSIONS.ONTOLOGIES_WRITE) ? null : this.prisma.ontology.count({ where: { status: { not: 'deleting' }, AND: [ontologies] } }),
     ]);
     span?.setAttributes({ 'home.connections.count': connectionCount, 'home.offered_ontologies.count': offeredCount });
-    const state: HomeState = offeredCount > 0 ? 'ready' : connectionCount === 0 ? 'new' : 'setup';
+    const state: HomeState = offeredCount > 0 ? 'ready' : ontologyCount === 0 ? 'nothing_shared' : connectionCount === 0 ? 'new' : 'setup';
     return { state, connectionCount };
   }
 
@@ -153,15 +163,15 @@ export class HomeService {
    * only, then by name; at most 20. Eight queries at most, whatever
    * the number of ontologies.
    */
-  private async computeOntologies(userId: string, span?: Span): Promise<HomeOntology[]> {
+  private async computeOntologies(user: RequestUser, span?: Span): Promise<HomeOntology[]> {
     const [offered, usage] = await Promise.all([
       this.prisma.ontology.findMany({
-        where: { status: 'ready', dataAgentEnabled: true },
+        where: { status: 'ready', dataAgentEnabled: true, AND: [this.access.where(user, 'ontology')] },
         select: { id: true, name: true, description: true, semanticModelId: true, sourceModelHash: true },
       }),
       this.prisma.dataChat.groupBy({
         by: ['ontologyId'],
-        where: { ownerId: userId, benchmarkId: null },
+        where: { ownerId: user.id, benchmarkId: null },
         _max: { updatedAt: true },
       }),
     ]);
@@ -256,7 +266,8 @@ export class HomeService {
    * Items the caller can fix, each kind only with its permission; at most 5.
    * An ontology that needs treatment is shown to everyone who may open it.
    */
-  private async computeAttention(can: (p: PermissionName) => boolean, span?: Span): Promise<HomeAttentionItem[]> {
+  private async computeAttention(user: RequestUser, can: (p: PermissionName) => boolean, span?: Span): Promise<HomeAttentionItem[]> {
+    const reachable = this.access.where(user, 'ontology');
     const canLlm = can(PERMISSIONS.LLM_PROVIDERS_WRITE);
     const canRuns = can(PERMISSIONS.SEMANTIC_MODELS_GENERATE);
     const canOntologies = can(PERMISSIONS.ONTOLOGIES_WRITE);
@@ -266,7 +277,11 @@ export class HomeService {
       canLlm ? this.llmService.getEnabledProviders() : Promise.resolve(null),
       canRuns
         ? this.prisma.semanticModelRun.findMany({
-            where: { semanticModelId: { not: null }, createdAt: { gte: new Date(Date.now() - HOME_FAILED_RUN_WINDOW_MS) } },
+            where: {
+              semanticModelId: { not: null },
+              semanticModel: this.access.where(user, 'semantic_model'),
+              createdAt: { gte: new Date(Date.now() - HOME_FAILED_RUN_WINDOW_MS) },
+            },
             orderBy: { createdAt: 'desc' },
             distinct: ['semanticModelId'],
             select: {
@@ -281,14 +296,14 @@ export class HomeService {
         : Promise.resolve(null),
       canOntologies || canDoctor
         ? this.prisma.ontology.findMany({
-            where: { status: { not: 'deleting' } },
+            where: { status: { not: 'deleting' }, AND: [reachable] },
             select: { id: true, name: true, status: true, sourceModelHash: true, semanticModelId: true, updatedAt: true },
           })
         : Promise.resolve(null),
       canOntologies
         ? this.prisma.ontologyConcept.groupBy({
             by: ['ontologyId'],
-            where: { reviewStatus: 'draft' },
+            where: { reviewStatus: 'draft', ontology: reachable },
             _count: { _all: true },
             _max: { updatedAt: true },
           })
@@ -382,11 +397,11 @@ export class HomeService {
   }
 
   /** Each count only with its read permission. */
-  private async computeCounts(can: (p: PermissionName) => boolean, span?: Span): Promise<HomeCounts> {
+  private async computeCounts(user: RequestUser, can: (p: PermissionName) => boolean, span?: Span): Promise<HomeCounts> {
     const [connections, semanticModels, ontologies] = await Promise.all([
-      can(PERMISSIONS.CONNECTIONS_READ) ? this.prisma.dataConnection.count() : Promise.resolve(null),
-      can(PERMISSIONS.SEMANTIC_MODELS_READ) ? this.prisma.semanticModel.count({ where: { status: { not: 'deleting' } } }) : Promise.resolve(null),
-      can(PERMISSIONS.ONTOLOGIES_READ) ? this.prisma.ontology.count({ where: { status: { not: 'deleting' } } }) : Promise.resolve(null),
+      can(PERMISSIONS.CONNECTIONS_READ) ? this.prisma.dataConnection.count({ where: this.access.where(user, 'connection') }) : Promise.resolve(null),
+      can(PERMISSIONS.SEMANTIC_MODELS_READ) ? this.prisma.semanticModel.count({ where: { status: { not: 'deleting' }, AND: [this.access.where(user, 'semantic_model')] } }) : Promise.resolve(null),
+      can(PERMISSIONS.ONTOLOGIES_READ) ? this.prisma.ontology.count({ where: { status: { not: 'deleting' }, AND: [this.access.where(user, 'ontology')] } }) : Promise.resolve(null),
     ]);
     span?.setAttributes({
       'home.counts.connections': connections ?? -1,
@@ -397,15 +412,20 @@ export class HomeService {
   }
 
   /** The first-run block: current step, newest connection, newest run in progress. */
-  private async computeSetup(facts: StateFacts, can: (p: PermissionName) => boolean, span?: Span): Promise<HomeSetup> {
+  private async computeSetup(facts: StateFacts, user: RequestUser, can: (p: PermissionName) => boolean, span?: Span): Promise<HomeSetup> {
+    const models = this.access.where(user, 'semantic_model');
+    // A run of a new model has no model to ask about yet: it is that of the person who started it
+    const runs: Prisma.SemanticModelRunWhereInput = isAdministrator(user)
+      ? {}
+      : { OR: [{ semanticModel: models }, { semanticModelId: null, createdByUserId: user.id }] };
     const [readyModels, connection, run] = await Promise.all([
-      this.prisma.semanticModel.count({ where: { status: 'ready' } }),
+      this.prisma.semanticModel.count({ where: { status: 'ready', AND: [models] } }),
       can(PERMISSIONS.CONNECTIONS_READ)
-        ? this.prisma.dataConnection.findFirst({ orderBy: { createdAt: 'desc' }, select: { id: true, name: true } })
+        ? this.prisma.dataConnection.findFirst({ where: this.access.where(user, 'connection'), orderBy: { createdAt: 'desc' }, select: { id: true, name: true } })
         : Promise.resolve(null),
       can(PERMISSIONS.SEMANTIC_MODELS_READ)
         ? this.prisma.semanticModelRun.findFirst({
-            where: { status: { in: [...ACTIVE_RUN_STATUSES] } },
+            where: { status: { in: [...ACTIVE_RUN_STATUSES] }, AND: [runs] },
             orderBy: { createdAt: 'desc' },
             select: { id: true, name: true, status: true, progress: true, semanticModel: { select: { name: true } } },
           })
