@@ -266,6 +266,7 @@ Any change to an endpoint (a route added, changed or removed; a parameter, body,
 3. **Security by Default**: All API endpoints require authentication unless explicitly public
 4. **API-First**: All business logic resides in the API layer
 5. **No request outlasts the proxy**: a route that reaches a warehouse or a model inside its request has `@RequestBudget()` (504 `REQUEST_TIMED_OUT` after 50 s; `apps/api/test/architecture/request-budget-routes.spec.ts`) and writes through `commitWithinBudget` (`apps/api/src/common/request-budget.ts`)
+6. **Every design works on several servers**: assume Knecta runs as identical copies behind a load balancer, where any request can reach any copy and any copy can stop at any moment (see "Multi-server rules")
 
 ## UI and UX
 
@@ -1029,6 +1030,21 @@ Read `docs/specs/SEMANTIC-MODELS.md` ("Context files") before changing `apps/api
 - **A file that cannot be read says why** (`read_code`) and adds nothing to what the AI reads. A part of an unsaved upload (`staged_at`) is not part of the context: nothing reads it but its uploader.
 - **Never log or audit a file name or text**, nor keep one in a job's steps or counts.
 - **`words`** of a file is counted by the API (`countWords`), runs of anything but white space; the screen shows pages for a PDF and words otherwise.
+
+## Multi-server rules
+
+Knecta is built to run as several identical API processes behind a load balancer, sharing PostgreSQL, Neo4j and file storage. Several servers are not supported for real users yet: epic #1401 repairs the places that still assume one process, and a load and failure test must follow. New work adds no such place.
+
+- **Shared state is in PostgreSQL.** Memory holds only what can be lost, or what protects that one process (its connection pools, its reader processes).
+- **A copy in memory says how it becomes current on another server**: a version from the database that is checked before use, or a short expiry. Clearing it in the process that made the change is not enough. Never keep an answer about who may see what without such a check.
+- **No sticky sessions.** Start, progress, stop and result of the same work can each reach a different server. A stream is a view; polling a `GET` must work without it.
+- **A local file is a cache.** Whatever another request needs is in file storage or the database.
+- **"Only once" and "at most N" are decided in the database** (a unique key, a conditional update, an advisory lock), never by a `Map`, a flag or a timer in one process. A new limit for each person or address follows the shared store of #1401 once it is merged; until then it uses `InMemoryRateLimiter`.
+- **A scheduled task runs in every process**: running it twice at the same time is harmless, or one process claims the slot.
+- **Old and new versions run side by side during an update.** A migration works with the previous version: add first, remove in a later release.
+- **A process can end at any moment.** Work it leaves behind is ended or taken over by another (see "Background job rules").
+- **No new service without a decision of the owner.** Use PostgreSQL for coordination first.
+- **The issue and the PR of a change that keeps state, a cache, a limit, a schedule or a file say how it behaves with two servers**, and a test with two instances of the service on one database covers it where a wrong answer or a security gap is possible.
 
 ## Background job rules
 
