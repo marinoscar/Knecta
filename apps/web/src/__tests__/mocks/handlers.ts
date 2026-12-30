@@ -65,7 +65,7 @@ export const handlers = [
 
   // User settings endpoints
   // One model: nothing to choose (#1394)
-  http.get(`${API_BASE}/llm/models`, () => HttpResponse.json({ data: { models: [SONNET] } })),
+  http.get(`${API_BASE}/llm/models`, () => HttpResponse.json({ data: { models: [SONNET], available: true } })),
 
   http.get(`${API_BASE}/user-settings`, () => {
     return HttpResponse.json({ data: mockUserSettings });

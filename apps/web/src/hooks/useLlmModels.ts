@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getLlmModels, getLlmProviders } from '../services/api';
+import { getLlmModels } from '../services/api';
 import type { AvailableModel } from '../types';
 
 interface UseLlmModelsResult {
@@ -8,21 +8,9 @@ interface UseLlmModelsResult {
   /** The first read has not ended. */
   isLoading: boolean;
   error: string | null;
-  /** No AI provider is set up: no question can be answered. */
+  /** No question can be answered. Only when the server says so: if the list cannot be read, the person can ask. */
   noProvider: boolean;
   refresh: () => Promise<void>;
-}
-
-/**
- * A provider set up by environment variables, or one that waits for its upgrade, answers questions
- * without a model in the list. When this cannot be read, the server says whether it can answer.
- */
-async function hasNoProvider(): Promise<boolean> {
-  try {
-    return !(await getLlmProviders()).providers.some((p) => p.enabled);
-  } catch {
-    return false;
-  }
 }
 
 export function useLlmModels(): UseLlmModelsResult {
@@ -36,10 +24,10 @@ export function useLlmModels(): UseLlmModelsResult {
     const current = ++request.current;
     try {
       const answer = await getLlmModels();
-      const none = answer.models.length === 0 && (await hasNoProvider());
       if (current !== request.current) return;
       setModels(answer.models);
-      setNoProvider(none);
+      // Absent from a server of the version before, during an update
+      setNoProvider(answer.available === false);
       setError(null);
     } catch (err) {
       if (current === request.current) setError(err instanceof Error && err.message ? err.message : 'The AI models could not be loaded');

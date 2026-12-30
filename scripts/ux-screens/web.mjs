@@ -2114,7 +2114,7 @@ const longNames = (method, path) => {
   if (/\/data-agent\/chats\/ch-6$/.test(p)) return { ...insightsChatDetail, model: { id: 'lm-long', name: LONG_MODELS[0].name }, ontology: { ...insightsChatDetail.ontology, name: 'Maintenance spend, budgets and suppliers of all regions and all plants since the start of the year' } };
   return undefined;
 };
-const oneModel = (method, path) => (method === 'GET' && /\/llm\/models$/.test(path) ? { models: ASK_MODELS.slice(0, 1) } : undefined);
+const oneModel = (method, path) => (method === 'GET' && /\/llm\/models$/.test(path) ? { models: ASK_MODELS.slice(0, 1), available: true } : undefined);
 const openAnswerOptions = async (p) => {
   await p.getByRole('button', { name: 'Answer options' }).click();
   await p.getByRole('menuitemradio', { name: /^Deep research/ }).waitFor();
@@ -3328,7 +3328,7 @@ function respond(method, path) {
     [/^\/data-agent\/chats\/[^/]+\/messages\/[^/]+\/traces$/, () => []],
     [/^\/data-agent\/chats\/([^/]+)$/, (m) => ({ 'ch-2': feedbackChatDetail, 'ch-3': verifiedChatDetail, 'ch-4': evidenceChatDetail, 'ch-5': answerCardChatDetail, 'ch-6': insightsChatDetail, 'ch-7': researchChatDetail, 'ch-8': researchRunChatDetail, 'ch-9': researchReportChatDetail, 'ch-860': investigatedChatDetail })[m[1]] ?? chatDetail],
     [/^\/data-agent\/preferences$/, () => []],
-    [/^\/llm\/models$/, () => ({ models: ASK_MODELS })],
+    [/^\/llm\/models$/, () => ({ models: ASK_MODELS, available: true })],
     [/^\/llm\/providers$/, () => ({ providers: q.get('scope') === 'all' ? adminLlmProviders : llmProviders })],
     [/^\/llm\/providers\/([^/]+)$/, (m) => llmProviders.find((x) => x.id === m[1]) ?? llmProviders[0]],
     [/^\/oauth\/mcp-info$/, () => mcpInfo],
