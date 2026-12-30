@@ -45,6 +45,9 @@ describe('Groups and access subjects: access and validation (#1376)', () => {
   const send = (method: Method, url: string, token: string, body?: object) =>
     request(context.app.getHttpServer())[method](url).set(authHeader(token)).send(body);
 
+  /** The statements of the search; the application's own timers send raw statements too (#1459). */
+  const searches = () => db.$queryRaw.mock.calls.filter(([sql]: any[]) => String(sql.strings ?? sql).includes('FROM user_groups g'));
+
   const expectNothingWritten = () => {
     for (const write of [db.userGroup.create, db.userGroup.update, db.userGroup.delete, db.userGroupMember.createMany, db.userGroupMember.deleteMany]) {
       expect(write).not.toHaveBeenCalled();
@@ -128,7 +131,7 @@ describe('Groups and access subjects: access and validation (#1376)', () => {
     for (const user of users) {
       expect((await send('get', '/api/access/subjects?q=fin', user.accessToken)).status).toBe(403);
     }
-    expect(db.$queryRaw).not.toHaveBeenCalled();
+    expect(searches()).toHaveLength(0);
   });
 
   it('answers 429 to the 61st search of a minute, per user', async () => {
@@ -139,7 +142,7 @@ describe('Groups and access subjects: access and validation (#1376)', () => {
     const res = await send('get', '/api/access/subjects?q=fin', user.accessToken);
     expect([res.status, res.body.code]).toEqual([429, 'RATE_LIMITED']);
     expect(res.body.details.retryAfterSeconds).toBeGreaterThan(0);
-    expect(db.$queryRaw).toHaveBeenCalledTimes(60);
+    expect(searches()).toHaveLength(60);
     expect((await send('get', '/api/access/subjects?q=fin', admin.accessToken)).status).toBe(200);
   });
 });

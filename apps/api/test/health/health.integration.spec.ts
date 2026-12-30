@@ -157,7 +157,8 @@ describe('Health Endpoints (Integration)', () => {
         .expect(200);
 
       // Verify database was not queried
-      expect(context.prismaMock.$queryRaw).not.toHaveBeenCalled();
+      // Only the check's statement: the application's own timers send raw statements too (#1459)
+      expect(context.prismaMock.$queryRaw.mock.calls.filter(([sql]: any[]) => String(sql).includes('SELECT 1'))).toHaveLength(0);
     });
 
     it('should return quickly', async () => {
@@ -228,7 +229,7 @@ describe('Health Endpoints (Integration)', () => {
         .expect(200);
 
       // Verify database was queried
-      expect(context.prismaMock.$queryRaw).toHaveBeenCalled();
+      expect(context.prismaMock.$queryRaw.mock.calls.filter(([sql]: any[]) => String(sql).includes('SELECT 1'))).not.toHaveLength(0);
     });
 
     it('should include response time in database check', async () => {
