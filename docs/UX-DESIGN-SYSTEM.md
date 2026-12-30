@@ -554,6 +554,7 @@ export interface ShellDestination {
   path: string;
   permission?: string;    // hidden unless the viewer has it
   adminOnly?: boolean;    // hidden unless the viewer is an admin
+  onlyWithItems?: {...};  // hidden from a person who can neither create nor reach one
   pinned?: boolean;       // foot of the rail, last on the phone
   group?: 'build';        // drawn under the group's label (DESTINATION_GROUP_LABELS)
 }
@@ -565,12 +566,14 @@ The rail reads top to bottom: **Home** and **Chats** (asking), then the **Build*
 |---|---|---|---|---|---|
 | `home` | Home | Home | `HomeOutlined` | `/` | always |
 | `agent` | Chats | Chats | `ChatBubbleOutline` | `/agent` | `data_agent:read` |
-| `connections` *(build)* | Connections | Connections | `StorageOutlined` | `/connections` | always |
-| `semantic-models` *(build)* | Semantic models | Models | `AccountTreeOutlined` | `/semantic-models` | `semantic_models:read` |
+| `connections` *(build)* | Connections | Connections | `StorageOutlined` | `/connections` | can create or reaches one |
+| `semantic-models` *(build)* | Semantic models | Models | `AccountTreeOutlined` | `/semantic-models` | `semantic_models:read`, and can create or reaches one |
 | `ontologies` *(build)* | Ontologies | Ontologies | `HubOutlined` | `/ontologies` | `ontologies:read` |
-| `data-imports` *(build)* | Data import | Import | `FileUploadOutlined` | `/data-imports` | `data_imports:read` |
+| `data-imports` *(build)* | Data import | Import | `FileUploadOutlined` | `/data-imports` | `data_imports:read`, and can create or has one |
 | `settings` *(pinned)* | Settings | Settings | `SettingsOutlined` | `/settings` | always |
 | `admin` *(pinned)* | Administration | Admin | `AdminPanelSettingsOutlined` | `/admin/settings` | admin (`adminOnly`) |
+
+**Hidden without reach** (#1385). The conditions "can create or reaches one" come from one `GET /api/home/summary` per page load (`useVisibleDestinations.ts`). The browser remembers the last answer, so nothing moves on the next load. Hiding is not a refusal: a typed address opens the empty list. Administrators see everything at once.
 
 There is **one** admin destination, **Administration**. Users, allowlist, LLM providers and system settings are cards inside it (§7), not separate navigation items.
 
@@ -1349,7 +1352,16 @@ When a new thing can start in two ways, the dialog asks first, with two radio ca
 
 ### 9.2 Detail page (Semantic model, Ontology, Data import)
 
-`PageContainer wide` (or none for a canvas such as the ontology graph) → `PageHeader` with `back` (to the list), title, description as `subtitle`, `StatusChip` (and meta chips) as `children`, `primary` = the main verb (e.g. "Run import"), `actions` = Export and **Delete** (`color: 'error'`, permission-gated via `hidden`, confirmed, then navigate to the list). Loading: `CardSkeleton`. Not found: `ErrorBanner` with Retry. Tabs: `variant="scrollable" allowScrollButtonsMobile`. The semantic model page addresses its tabs by URL (`/semantic-models/:id/:tab`) and shows a review progress card above them; the Metrics tab opens a detail panel (side panel on desktop, full screen on a phone). See `docs/specs/SEMANTIC-MODELS.md`, "SemanticModelDetailPage". A model over several connections names them in a header line, offers a **Connection** filter on Datasets and an **Across connections** filter on Relationships, and marks a link between two connections with a chip of words and an icon, never colour alone.
+`PageContainer wide` (or none for a canvas such as the ontology graph) → `PageHeader` with `back` (to the list), title, description as `subtitle`, `StatusChip` (and meta chips) as `children`, `primary` = the main verb (e.g. "Run import"), `actions` = Export and **Delete** (`color: 'error'`, permission-gated via `hidden`, confirmed, then navigate to the list). Loading: `CardSkeleton`. A 404: `ItemNotFound` (below), never the API's message. Any other failure: `ErrorBanner` with Retry. Tabs: `variant="scrollable" allowScrollButtonsMobile`. The semantic model page addresses its tabs by URL (`/semantic-models/:id/:tab`) and shows a review progress card above them; the Metrics tab opens a detail panel (side panel on desktop, full screen on a phone). See `docs/specs/SEMANTIC-MODELS.md`, "SemanticModelDetailPage". A model over several connections names them in a header line, offers a **Connection** filter on Datasets and an **Across connections** filter on Relationships, and marks a link between two connections with a chip of words and an icon, never colour alone.
+
+**Page not found** (#1385; mock `access-control/09-no-access.png`; `components/access/ItemNotFound.tsx`). One page for every item with a page of its own, and for the pages under it: "Page not found", one sentence, and a button to the list. The text is the same for an unknown id and for an item that is not shared with the person, so do not add a name, a kind or a reason.
+
+<table>
+<tr>
+<td align="center"><b>Page not found</b><br><img src="ux/screenshots/web-access-not-found-desktop-dark.png" width="420" alt="Page not found, dark"></td>
+<td align="center"><b>The same on a phone</b><br><img src="ux/screenshots/web-access-not-found-phone-dark.png" width="200" alt="Page not found on a phone, dark"></td>
+</tr>
+</table>
 
 **Semantic model without its connection** (#1383; mock `access-control/11-edit-without-connection.png`; `components/access/WarehouseAccess.tsx`). The one page where actions a person may not use stay visible: an info `Alert` under the header says what is possible, which connection is missing and whom to ask, and each action that reads the data source is disabled with the reason in its tooltip (`WarehouseAction`). In an editor the names and texts stay editable; the formula, join and query are read-only.
 
@@ -1730,6 +1742,15 @@ Hubs and card pages: see §7. A card page is `SettingsPage` (narrow for user for
 - Below `sm`, Insights and Share move into the More menu. Below `md`, where there is no rail, a back arrow ("Back to chats") leads to `/agent`.
 - While the chat list is hidden, a **Show chat list** button leads the header, before the title.
 
+**Chat without its ontology** (#1385; mock `access-control/10-access-removed-chat.png`; `OntologyAccessRemovedNotice`). A person who lost the ontology still reads the chat. A warning in place of the question box says so and whom to ask; retry and follow-up questions are gone, Share stays only to remove a public link that exists, the ontology's name is plain text, and Insights, ratings, rename and delete stay. Chat lists say "No access" where the outcome stands.
+
+<table>
+<tr>
+<td align="center"><b>Chat without access</b><br><img src="ux/screenshots/web-access-chat-removed-desktop-dark.png" width="420" alt="Old chat with a notice in place of the question box, dark"></td>
+<td align="center"><b>The same on a phone</b><br><img src="ux/screenshots/web-access-chat-removed-phone-dark.png" width="200" alt="The same chat on a phone, dark"></td>
+</tr>
+</table>
+
 **Chat list** (`ChatSidebar.tsx`): "New question", a search field over the listed chats, chats grouped by date, and "All chats" at the foot. Each row is the title and one status line: the ontology, then the outcome of the last answer in words (Running, Deep research running, Answered, Answered with its number of caveats, Verified answer, Could not answer, Needs your reply, Failed), coloured only for a failure or running research. The words are shared with home (`utils/chatOutcome.ts`) and never come from the message text. Each row has a menu (Rename, Delete with confirmation) that appears on hover and on keyboard focus, and is always visible on a touch screen.
 
 **Hiding the chat list** (beside an open chat, from `md` up):
@@ -1864,7 +1885,7 @@ The choice has two parts, top to bottom:
 
 ### 9.6 Home
 
-Home (`/`, `pages/HomePage.tsx`, `components/home/`) has one job: ask a question. It has two states, chosen by `state` of `GET /api/home/summary`: **ready** (`ready`) and **first run** (`new` or `setup`). Both are one column, at most 860 px wide, with one left edge, inside `PageContainer`. Home has its own `<h1>` and no `PageHeader`.
+Home (`/`, `pages/HomePage.tsx`, `components/home/`) has one job: ask a question. It has three states, chosen by `state` of `GET /api/home/summary`: **ready** (`ready`), **first run** (`new` or `setup`) and **nothing shared** (`nothing_shared`). All are one column, at most 860 px wide, with one left edge, inside `PageContainer`. Home has its own `<h1>` and no `PageHeader`.
 
 #### Ready
 
@@ -1891,6 +1912,21 @@ While the first summary loads: one skeleton where the composer goes and two list
 </tr>
 <tr>
 <td align="center"><b>Home, phone, dark</b><br><img src="ux/screenshots/web-home-phone-dark.png" width="200" alt="Home, phone, dark"></td>
+</tr>
+</table>
+
+#### Nothing shared
+
+For a person who reaches no ontology and may not create one (#1385; mock `access-control/08-viewer-nothing-shared.png`; `NothingShared.tsx`). The greeting is the `<h1>`; under it a card with the `EmptyState` "Nothing has been shared with you yet" and whom to ask, with no button. Old chats follow when there are any. There is no question box, here and on `/agent`.
+
+<table>
+<tr>
+<td align="center"><b>Nothing shared</b><br><img src="ux/screenshots/web-access-nothing-shared-desktop-dark.png" width="420" alt="Home of a person with nothing shared, dark"></td>
+<td align="center"><b>The same on a phone</b><br><img src="ux/screenshots/web-access-nothing-shared-phone-dark.png" width="200" alt="Home with nothing shared on a phone, dark"></td>
+</tr>
+<tr>
+<td align="center"><b>A Viewer with one ontology</b><br><img src="ux/screenshots/web-access-home-viewer-desktop-dark.png" width="420" alt="Home of a Viewer with one ontology and a short menu, dark"></td>
+<td align="center"><b>The same on a phone</b><br><img src="ux/screenshots/web-access-home-viewer-phone-dark.png" width="200" alt="Home of a Viewer on a phone, dark"></td>
 </tr>
 </table>
 
