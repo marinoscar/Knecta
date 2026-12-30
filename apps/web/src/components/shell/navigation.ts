@@ -18,6 +18,7 @@ import SettingsOutlinedIcon from '@mui/icons-material/SettingsOutlined';
 import StorageOutlinedIcon from '@mui/icons-material/StorageOutlined';
 
 import { settingsPageTitle, type SettingsSectionDef } from '../settings/registry';
+import type { NavigationReach } from '../../services/homeSummary';
 import { ADMIN_HUB_PATH, ADMIN_HUB_TITLE, ADMIN_SECTIONS } from '../../config/adminSections';
 import { USER_SETTINGS_HUB_PATH, USER_SETTINGS_HUB_TITLE, USER_SETTINGS_SECTIONS } from '../../config/userSettingsSections';
 
@@ -41,6 +42,15 @@ export interface ShellDestination {
   permission?: string;
   /** Hidden unless the viewer is an admin. */
   adminOnly?: boolean;
+  /**
+   * Hidden from a person who neither reaches one of these items nor may create
+   * one (`docs/specs/ACCESS-CONTROL.md` §10). Its address still opens.
+   */
+  onlyWithItems?: {
+    items: 'connections' | 'semanticModels' | 'dataImports';
+    /** Any of these permissions lets a person create one; for connections the API says who may. */
+    createdWith?: string[];
+  };
   /** Drawn at the foot of the rail (and last on the phone), apart from the everyday destinations. */
   pinned?: boolean;
   /** Drawn under this group's label (a divider in the collapsed rail). Ungrouped destinations come first. */
@@ -82,7 +92,7 @@ export const NAVIGATION: ShellNavigation = {
   destinations: [
     { key: 'home', label: 'Home', compactLabel: 'Home', Icon: HomeOutlinedIcon, path: '/' },
     { key: 'agent', label: 'Chats', compactLabel: 'Chats', Icon: ChatBubbleOutlineIcon, path: '/agent', permission: 'data_agent:read' },
-    { key: 'connections', label: 'Connections', compactLabel: 'Connections', Icon: StorageOutlinedIcon, path: '/connections', group: 'build' },
+    { key: 'connections', label: 'Connections', compactLabel: 'Connections', Icon: StorageOutlinedIcon, path: '/connections', group: 'build', onlyWithItems: { items: 'connections' } },
     {
       key: 'semantic-models',
       label: 'Semantic models',
@@ -91,6 +101,7 @@ export const NAVIGATION: ShellNavigation = {
       path: '/semantic-models',
       permission: 'semantic_models:read',
       group: 'build',
+      onlyWithItems: { items: 'semanticModels', createdWith: ['semantic_models:generate', 'semantic_models:write'] },
     },
     { key: 'ontologies', label: 'Ontologies', compactLabel: 'Ontologies', Icon: HubOutlinedIcon, path: '/ontologies', permission: 'ontologies:read', group: 'build' },
     {
@@ -101,6 +112,7 @@ export const NAVIGATION: ShellNavigation = {
       path: '/data-imports',
       permission: 'data_imports:read',
       group: 'build',
+      onlyWithItems: { items: 'dataImports', createdWith: ['data_imports:write'] },
     },
     { key: 'settings', label: 'Settings', compactLabel: 'Settings', Icon: SettingsOutlinedIcon, path: '/settings', pinned: true },
     { key: 'admin', label: 'Administration', compactLabel: 'Admin', Icon: AdminPanelSettingsOutlinedIcon, path: ADMIN_HUB_PATH, adminOnly: true, pinned: true },
@@ -147,11 +159,32 @@ export function resolveActiveDestination(pathname: string, navigation: ShellNavi
   return best?.key ?? null;
 }
 
-/** Whether the viewer may see `destination`. Every surface asks this one function. */
-export function isDestinationVisible(destination: ShellDestination, hasPermission: (permission: string) => boolean, isAdmin: boolean): boolean {
+/** Whether the role lets the viewer see `destination`. */
+function isAllowed(destination: ShellDestination, hasPermission: (permission: string) => boolean, isAdmin: boolean): boolean {
   if (destination.adminOnly && !isAdmin) return false;
-  if (destination.permission && !hasPermission(destination.permission)) return false;
-  return true;
+  return !destination.permission || hasPermission(destination.permission);
+}
+
+/** Whether the role alone does not decide: it takes what the viewer reaches. */
+export function dependsOnReach(destination: ShellDestination, hasPermission: (permission: string) => boolean, isAdmin: boolean): boolean {
+  if (!destination.onlyWithItems || isAdmin || !isAllowed(destination, hasPermission, isAdmin)) return false;
+  return !destination.onlyWithItems.createdWith?.some(hasPermission);
+}
+
+/**
+ * Whether the viewer may see `destination`. Every surface asks this one
+ * function. `reach` is what the viewer reaches; undefined until it is known.
+ */
+export function isDestinationVisible(
+  destination: ShellDestination,
+  hasPermission: (permission: string) => boolean,
+  isAdmin: boolean,
+  reach?: NavigationReach,
+): boolean {
+  if (!isAllowed(destination, hasPermission, isAdmin)) return false;
+  if (!destination.onlyWithItems || !dependsOnReach(destination, hasPermission, isAdmin)) return true;
+  const { items } = destination.onlyWithItems;
+  return !!reach && (reach[items] || (items === 'connections' && reach.canCreateConnections));
 }
 
 /** A run of consecutive destinations that share a group (`group` undefined: ungrouped). */

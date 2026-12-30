@@ -38,12 +38,12 @@ import {
 import { CollectedTrace } from './agent/types';
 import { auditAnswerCompleted } from './answer-completed-audit';
 import { AnswerUsageRecorder } from './usage/answer-usage.recorder';
-import { type OntologyAccess } from './data-agent.responses';
 import {
   OntologyAccessRemovedException,
   OntologyAvailabilityOptions,
   OntologyNotAvailableException,
   isOntologyAvailableForAgent,
+  ontologyAccessOf,
 } from './ontology-availability';
 import { shareExecutedQueries } from './agent/executed-queries/recorder';
 import { withoutModelId } from './diagnostics/without-model-id';
@@ -205,7 +205,8 @@ export class DataAgentService {
    * never benchmark chats. Each item carries `lastAnswer` (HOME.8, #405). The
    * search text is never logged (`redactUrl` covers the request URL).
    */
-  async findChats(query: ChatQueryDto, userId: string) {
+  async findChats(query: ChatQueryDto, person: PersonActor) {
+    const userId = person.id;
     const { page, pageSize, search, ontologyId, sortBy, sortOrder, mode } = query;
     const skip = (page - 1) * pageSize;
 
@@ -256,9 +257,12 @@ export class DataAgentService {
       this.prisma.dataChat.count({ where }),
     ]);
 
+    const levels = await this.access.levelsOf(person, 'ontology', [...new Set(rows.map((chat) => chat.ontologyId))]);
+
     return {
       items: rows.map(({ messages, ...chat }) => ({
         ...chat,
+        ontologyAccess: ontologyAccessOf(levels.get(chat.ontologyId), chat.ontology),
         lastAnswer: deriveLastAnswer(messages?.[0] ?? null),
       })),
       total,
@@ -334,7 +338,7 @@ export class DataAgentService {
   async getOwnChat(id: string, person: PersonActor) {
     const chat = await this.findChatById(id, person.id);
     const level = await this.access.levelOf(person, 'ontology', chat.ontologyId);
-    const ontologyAccess: OntologyAccess = !level ? 'none' : isOntologyAvailableForAgent(chat.ontology) ? 'ok' : 'off';
+    const ontologyAccess = ontologyAccessOf(level, chat.ontology);
     return {
       ...chat,
       ontologyAccess,

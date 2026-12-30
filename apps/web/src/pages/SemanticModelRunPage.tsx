@@ -14,6 +14,8 @@ import { useReadAccess } from '../components/access/useReadAccess';
 import { fromRunState, getRun, runReportPathOf, type RunWithReport } from '../services/semanticModelRuns';
 import { usePermissions } from '../hooks/usePermissions';
 import { leftBehindText } from '../utils/leftBehind';
+import { ItemNotFound } from '../components/access/ItemNotFound';
+import { hasErrorStatus } from '../services/errorCodes';
 import { CardSkeleton, ErrorBanner, PageContainer, PageHeader } from '../ui';
 import { RunProgressView } from '../components/semantic-models/runs/RunProgressView';
 import { RunStatusLine } from '../components/semantic-models/runs/RunStatusLine';
@@ -42,12 +44,14 @@ export default function SemanticModelRunPage() {
   /** Deleted while it was open: its last state says nothing any more. */
   const [gone, setGone] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notFound, setNotFound] = useState(false);
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
     if (!runId) return;
     let live = true;
     setError(null);
+    setNotFound(false);
     setGone(false);
     getRun(runId)
       .then((r) => {
@@ -56,7 +60,11 @@ export default function SemanticModelRunPage() {
         if (r.status === 'completed' && r.semanticModelId) navigate(runReportPathOf(r.semanticModelId), { replace: true });
         else setRun(r);
       })
-      .catch((err) => live && setError(err instanceof Error ? err.message : 'The run could not be loaded'));
+      .catch((err) => {
+        if (!live) return;
+        setNotFound(hasErrorStatus(err, 404));
+        setError(err instanceof Error ? err.message : 'The run could not be loaded');
+      });
     return () => {
       live = false;
     };
@@ -70,6 +78,8 @@ export default function SemanticModelRunPage() {
     },
     [navigate],
   );
+
+  if (notFound) return <ItemNotFound list="semanticModels" />;
 
   const title = run?.name || 'Generation run';
   if (error || !run) {

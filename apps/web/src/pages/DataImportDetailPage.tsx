@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import { ItemNotFound } from '../components/access/ItemNotFound';
+import { hasErrorStatus } from '../services/errorCodes';
 import {
   Typography,
   Box,
@@ -131,6 +133,8 @@ export default function DataImportDetailPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [activeTab, setActiveTab] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  /** The API answered 404: no such import, or not one of this person. */
+  const [missing, setMissing] = useState(false);
   const confirm = useConfirm();
 
   const [snackbar, setSnackbar] = useState<{
@@ -163,10 +167,12 @@ export default function DataImportDetailPage() {
   const fetchImport = useCallback(async () => {
     setIsLoading(true);
     setError(null);
+    setMissing(false);
     try {
       await refresh();
     } catch (err) {
       // Shown when there is no import; a run that could not be read is asked for again below
+      setMissing(hasErrorStatus(err, 404));
       setError(err instanceof Error ? err.message : 'Failed to load import');
     } finally {
       setIsLoading(false);
@@ -225,6 +231,8 @@ export default function DataImportDetailPage() {
       </PageContainer>
     );
   }
+
+  if (!dataImport && missing) return <ItemNotFound list="dataImports" />;
 
   if (!dataImport) {
     return (

@@ -103,10 +103,14 @@ export const LastAnswerSchema = component(
   }),
 );
 
+export const OntologyAccessSchema = z.enum(['ok', 'none', 'off']);
+export type OntologyAccess = z.infer<typeof OntologyAccessSchema>;
+
 export const DataAgentChatListItemSchema = component(
   'DataAgentChatListItem',
   z.object({
     lastAnswer: LastAnswerSchema.nullable(),
+    ontologyAccess: OntologyAccessSchema.describe('Whether you can ask in this chat, as in the chat itself.'),
     ontology: z.object({
       status: z.enum(['ready', 'failed', 'creating', 'deleting']),
       name: z.string(),
@@ -143,9 +147,6 @@ export const DataAgentMessageSchema = component(
     metadata: openObject('What the agent recorded with the message: tier, evidence, caveats, charts and usage. Its keys depend on the mode, the outcome and the version that wrote it.').nullable(),
   }),
 );
-
-const OntologyAccessSchema = z.enum(['ok', 'none', 'off']);
-export type OntologyAccess = z.infer<typeof OntologyAccessSchema>;
 
 export const DataAgentChatDetailSchema = component(
   'DataAgentChatDetail',

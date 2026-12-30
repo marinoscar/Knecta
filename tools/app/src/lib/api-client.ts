@@ -8,6 +8,7 @@ import {
   isTokenExpired,
 } from './auth-store.js';
 import { refreshAccessToken } from './device-flow.js';
+import { throwIfNoAccess } from './access-errors.js';
 import { throwIfOverBudget } from './token-budget.js';
 
 /**
@@ -71,6 +72,7 @@ export async function apiRequest(
   }
 
   await throwIfOverBudget(response);
+  await throwIfNoAccess(response);
 
   return response;
 }

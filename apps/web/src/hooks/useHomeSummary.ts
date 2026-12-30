@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getHomeSummary } from '../services/api';
+import { useMyId } from '../components/access/useItemAccess';
+import { loadHomeSummary } from '../services/homeSummary';
 import type { HomeSummary } from '../types';
 
 export interface UseHomeSummaryResult {
@@ -17,27 +18,29 @@ export function useHomeSummary(): UseHomeSummaryResult {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const mounted = useRef(true);
+  const userId = useMyId();
 
-  const refresh = useCallback(async () => {
+  const load = useCallback(async (join: boolean) => {
     setIsLoading(true);
     setError(null);
     try {
-      const next = await getHomeSummary();
+      const next = await loadHomeSummary(userId, { join });
       if (mounted.current) setSummary(next);
     } catch (err) {
       if (mounted.current) setError(err instanceof Error && err.message ? err.message : 'Home could not be loaded.');
     } finally {
       if (mounted.current) setIsLoading(false);
     }
-  }, []);
+  }, [userId]);
+  const refresh = useCallback(() => load(false), [load]);
 
   useEffect(() => {
     mounted.current = true;
-    void refresh();
+    void load(true);
     return () => {
       mounted.current = false;
     };
-  }, [refresh]);
+  }, [load]);
 
   return { summary, isLoading, error, refresh };
 }

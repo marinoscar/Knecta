@@ -1,4 +1,4 @@
-import type { LastAnswer } from '../types';
+import type { LastAnswer, OntologyAccess } from '../types';
 
 export interface ChatOutcome {
   label: string;
@@ -7,10 +7,12 @@ export interface ChatOutcome {
 }
 
 /**
- * The outcome of a chat's last answer, in words, from `lastAnswer` (never the message text).
+ * The outcome of a chat's last answer, in words, from `lastAnswer` (never the message text);
+ * "No access" when the person no longer has access to its ontology.
  * Shared by home's "Pick up where you left off" and the chat list.
  */
-export function chatOutcome(last: LastAnswer | null | undefined): ChatOutcome | null {
+export function chatOutcome(last: LastAnswer | null | undefined, access?: OntologyAccess): ChatOutcome | null {
+  if (access === 'none') return { label: 'No access' };
   if (!last) return null;
   switch (last.status) {
     case 'running':
