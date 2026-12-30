@@ -80,6 +80,8 @@ export interface ConceptDrawerProps {
   modelName?: string | null;
   /** False when the ontology has no semantic model to download. */
   hasSemanticModel?: boolean;
+  /** For the path of a concept's data on the Data tab (#1509). */
+  semanticModelId?: string | null;
   /** The ontology has no data connected: the Data tab says so. */
   businessOnly?: boolean;
   /** After a save in the YAML or mapping editor: reload the graph (and follow a rename). */
@@ -142,6 +144,7 @@ export function ConceptDrawer({
   onDownload,
   modelName,
   hasSemanticModel,
+  semanticModelId,
   businessOnly,
   onConceptSaved,
   onDirtyChange,
@@ -450,6 +453,8 @@ export function ConceptDrawer({
             {shown && tab === 'rules' && <ConceptRulesTab detail={shown} />}
             {shown && tab === 'data' && (
               <ConceptDataTab
+                ontologyId={ontologyId}
+                semanticModelId={semanticModelId}
                 detail={shown}
                 mapping={mapping}
                 mappingError={mappingError}

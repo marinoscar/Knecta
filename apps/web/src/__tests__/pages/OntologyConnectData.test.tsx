@@ -45,6 +45,8 @@ beforeEach(() => {
   models = [model('m-1', 'Procurement'), model('m-2', 'Finance')];
   sent = [];
   refuse = null;
+  // "How it fits together" has its own "Connect data" (#1509): these tests are about the header's.
+  for (const user of ['test-user-id', 'admin-user-id', 'anonymous']) localStorage.setItem(`knecta.dataFlow.${user}`, 'closed');
   server.use(
     http.get('*/api/ontologies/o-b', () => data(now)),
     http.get('*/api/ontologies/o-b/business/summary', () => data({ concepts, valueTypes: 0, attributes: 0, links: 0, domains: [], domainLinks: [], status: { mapped: 0, partial: 0, conflicting: 0, none: concepts }, notConnected: 0, calculated: 0 })),
@@ -82,6 +84,11 @@ const openDialog = async (user: ReturnType<typeof userEvent.setup>) => {
 };
 
 describe('Connect data', () => {
+  it('opens from a link that asks for it, as the one a concept without data has (#1509)', async () => {
+    app(undefined, '/ontologies/o-b?connect=data');
+    expect(await screen.findByRole('dialog', { name: 'Choose a semantic model' })).toBeInTheDocument();
+  });
+
   it('chooses no model beforehand, says what happens and marks only a model that is reviewed whole', async () => {
     const user = userEvent.setup();
     app();
