@@ -57,6 +57,12 @@ function renderPage() {
   );
 }
 
+/** The lesser actions of the header are in its "More" menu (#1383). */
+async function moreAction(user: ReturnType<typeof userEvent.setup>, name: string | RegExp) {
+  await user.click(await screen.findByRole('button', { name: 'More' }));
+  await user.click(await screen.findByRole('menuitem', { name }));
+}
+
 describe('SemanticModelDetailPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -125,8 +131,10 @@ describe('SemanticModelDetailPage', () => {
     const user = userEvent.setup();
     renderPage();
 
-    expect(await screen.findByRole('button', { name: /^delete$/i })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /^export/i }));
+    await user.click(await screen.findByRole('button', { name: 'More' }));
+    expect(screen.getByRole('menuitem', { name: 'Delete' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await user.click(await screen.findByRole('button', { name: /^export/i }));
     for (const label of ['YAML · Ossie 0.1.1', 'JSON · Ossie 0.1.1', 'YAML · Ossie 0.3 (development)', 'JSON · Ossie 0.3 (development)']) {
       expect(screen.getByRole('menuitem', { name: label })).toBeInTheDocument();
     }
@@ -166,11 +174,13 @@ describe('SemanticModelDetailPage', () => {
   });
 
   it('hides Delete without the delete permission', async () => {
+    const user = userEvent.setup();
     mockCanDelete = false;
     renderPage();
 
-    await screen.findByRole('button', { name: /^export/i });
-    expect(screen.queryByRole('button', { name: /^delete$/i })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'More' }));
+    expect(screen.getByRole('menuitem', { name: 'Import' })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Delete' })).not.toBeInTheDocument();
   });
 
   it('deletes after confirmation, stays and shows the progress', async () => {
@@ -184,7 +194,7 @@ describe('SemanticModelDetailPage', () => {
     );
     renderPage();
 
-    await user.click(await screen.findByRole('button', { name: /^delete$/i }));
+    await moreAction(user, /^delete$/i);
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('Delete this semantic model?')).toBeInTheDocument();
     expect(dialog).toHaveTextContent('review state');
@@ -305,7 +315,7 @@ describe('SemanticModelDetailPage', () => {
       serve(current);
       server.use(http.delete('*/api/semantic-models/model-1', () => { current.value = model(); return HttpResponse.json({ code: 'SEMANTIC_MODEL_DELETING', message: 'x' }, { status: 409 }); }));
       renderPage();
-      await user.click(await screen.findByRole('button', { name: /^delete$/i }));
+      await moreAction(user, /^delete$/i);
       await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
       expect(await screen.findByText('This semantic model is already being deleted.')).toBeInTheDocument();
       expect(await screen.findByRole('heading', { name: 'Deleting this semantic model' })).toBeInTheDocument();
@@ -346,7 +356,7 @@ describe('SemanticModelDetailPage', () => {
     );
     renderPage();
 
-    await user.click(await screen.findByRole('button', { name: /^delete$/i }));
+    await moreAction(user, /^delete$/i);
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
 
@@ -706,7 +716,7 @@ describe('SemanticModelDetailPage', () => {
         }),
       );
       renderPage();
-      await user.click(await screen.findByRole('button', { name: 'Validate against Ossie' }));
+      await moreAction(user, 'Validate against Ossie');
       const dialog = await screen.findByRole('dialog', { name: 'Validate against Ossie' });
       expect(body).toEqual({});
       expect(dialog).toHaveTextContent('1 schema problem');
@@ -721,7 +731,7 @@ describe('SemanticModelDetailPage', () => {
       const user = userEvent.setup();
       serveModel({});
       renderPage();
-      await user.click(await screen.findByRole('button', { name: 'Import' }));
+      await moreAction(user, 'Import');
       // #1266: an Excel workbook unless the person says YAML or JSON
       await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'YAML or JSON' }));
       expect(await screen.findByRole('dialog', { name: 'Import an Ossie document' })).toBeInTheDocument();
@@ -736,7 +746,7 @@ describe('SemanticModelDetailPage', () => {
       const [first] = screen.getAllByRole('menuitem');
       expect(first).toHaveTextContent('Excel workbook');
       expect(first).toHaveTextContent('Edit it in Excel, then import it again');
-      expect(screen.queryByRole('button', { name: 'Import' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^(Import|More)$/, hidden: true })).not.toBeInTheDocument();
     });
 
     it('without semantic_models:write hides Validate and Import and makes the YAML read only', async () => {
@@ -746,8 +756,7 @@ describe('SemanticModelDetailPage', () => {
       renderPage();
       expect(await screen.findByText('Read only')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Validate against Ossie' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Import' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^(Validate against Ossie|Import|More)$/ })).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: /copy/i })).toBeInTheDocument();
     });
 

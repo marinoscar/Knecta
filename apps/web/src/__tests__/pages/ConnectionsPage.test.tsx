@@ -77,10 +77,10 @@ describe('ConnectionsPage', () => {
       // Check table headers
       expect(screen.getByText('Name')).toBeInTheDocument();
       expect(screen.getByText('Type')).toBeInTheDocument();
-      expect(screen.getByText('Host')).toBeInTheDocument();
-      expect(screen.getByText('Database')).toBeInTheDocument();
       expect(screen.getByText('Status')).toBeInTheDocument();
       expect(screen.getByText('Last Tested')).toBeInTheDocument();
+      expect(screen.getByText('Owner', { selector: 'th' })).toBeInTheDocument();
+      expect(screen.getByText('Access', { selector: 'th' })).toBeInTheDocument();
       expect(screen.getByText('Actions')).toBeInTheDocument();
     });
 
@@ -94,9 +94,9 @@ describe('ConnectionsPage', () => {
       // Check connection details
       expect(screen.getByText('Test database')).toBeInTheDocument();
       expect(screen.getByText('PostgreSQL')).toBeInTheDocument();
-      expect(screen.getByText('localhost:5432')).toBeInTheDocument();
-      expect(screen.getByText('testdb')).toBeInTheDocument();
-      expect(screen.getByText('Untested')).toBeInTheDocument();
+      expect(screen.getByText(/localhost:5432/)).toBeInTheDocument();
+      expect(screen.getByText(/testdb/)).toBeInTheDocument();
+      expect(screen.getByText('Not tested')).toBeInTheDocument();
     });
 
     it('shows database type chip with correct color', async () => {
@@ -110,11 +110,11 @@ describe('ConnectionsPage', () => {
       expect(chip).toHaveClass('MuiChip-colorPrimary');
     });
 
-    it('displays "Untested" status for connections that have not been tested', async () => {
+    it('displays "Not tested" for connections that have not been tested', async () => {
       render(<ConnectionsPage />);
 
       await waitFor(() => {
-        expect(screen.getByText('Untested')).toBeInTheDocument();
+        expect(screen.getByText('Not tested')).toBeInTheDocument();
       });
     });
   });

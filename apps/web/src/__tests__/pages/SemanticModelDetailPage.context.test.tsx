@@ -4,7 +4,7 @@
  * that wait to be compared.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../mocks/server';
@@ -315,6 +315,27 @@ describe('saving a changed context (#1341)', () => {
     expect(runs).toHaveLength(0);
   });
 
+  it('without access to a connection the context can only be saved, and says so beforehand (#1383)', async () => {
+    serve({ model: { ...MODEL, access: { level: 'edit', canReadWarehouse: false, missingSources: [{ sourceKey: 'almacen', connectionName: 'Almacén', ownerName: 'José Hernández' }] } } });
+    const user = userEvent.setup();
+    open();
+    await editAndSave(user);
+    const dialog = await step();
+    expect(within(dialog).getAllByRole('radio')).toHaveLength(1);
+    expect(dialog).toHaveTextContent('You can save the context. Updating the model with it');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(runs).toHaveLength(0);
+  });
+
+  it('is read only at level use, whatever the role allows (#1383)', async () => {
+    serve({ model: { ...MODEL, access: { level: 'use', canReadWarehouse: true } } });
+    open();
+    const region = await card();
+    expect(await within(region).findByRole('group', { name: 'Your notes' })).toBeInTheDocument();
+    expect(within(region).queryByRole('button', { name: 'Edit context' })).not.toBeInTheDocument();
+  });
+
   it('when what it affects cannot be worked out, it can still be saved', async () => {
     serve({ impact: () => refusal(503, 'UNAVAILABLE', 'Try again later') });
     const user = userEvent.setup();
@@ -393,6 +414,18 @@ describe('the update after a save (#1341)', () => {
     expect(screen.queryByText('The context is saved, but the update did not start')).not.toBeInTheDocument();
   });
 
+  it('a run refused for a connection without access keeps the context and names it (#1383)', async () => {
+    const sources = [{ key: 'almacen', connectionId: 'conn-1', connectionName: 'Almacén', dbType: 'postgresql', databaseName: 'ventas' }];
+    serve({ model: { ...MODEL, sources }, run: () => refusal(403, 'CONNECTION_ACCESS_REQUIRED', 'refused', { sourceKeys: ['almacen'] }) });
+    const user = userEvent.setup();
+    open();
+    await editAndSave(user);
+    await user.click(within(await step()).getByRole('button', { name: 'Save and update' }));
+    const title = await screen.findByText('The context is saved, but the update did not start');
+    expect(title.closest('[role="alert"]')).toHaveTextContent('This needs access to the connection Almacén.');
+    expect(puts).toHaveLength(1);
+  });
+
   it('a run refused for another reason says why', async () => {
     serve({ run: () => refusal(429, 'TOKEN_BUDGET_EXCEEDED', 'The daily token budget is used up') });
     const user = userEvent.setup();
@@ -451,9 +484,13 @@ describe('the model page keeps what it had (#1341)', () => {
     );
     open();
     await screen.findByRole('heading', { level: 1, name: 'Ventas' });
-    for (const name of [/validate against ossie/i, /^import$/i, /schema changes/i, /^export/i, /^delete$/i, /^context$/i]) {
+    for (const name of [/schema changes/i, /^export/i, /^context$/i]) {
       expect(screen.getAllByRole('button', { name }).length).toBeGreaterThan(0);
     }
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    for (const name of [/^validate/i, /^import/i, /^delete/i]) expect(await screen.findByRole('menuitem', { name })).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
     for (const chip of ['Ready', 'Ossie 0.1.1', 'Valid against the Ossie schema', 'Version 7']) expect(screen.getByText(chip)).toBeInTheDocument();
     expect(screen.getByText('Source: Almacén (PostgreSQL)')).toBeInTheDocument();
     expect(await screen.findByRole('region', { name: 'Review progress' })).toBeInTheDocument();
