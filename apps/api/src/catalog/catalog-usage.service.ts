@@ -1,4 +1,6 @@
 import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
+import type { PersonActor } from '../access/access-actor';
+import { AccessService } from '../access/access.service';
 import { yieldToEventLoop } from '../common/utils/yield-to-event-loop';
 import { outsideRequestBudget } from '../common/request-budget';
 import type { QueryHistoryAccess, QueryHistoryStatement } from '../connections/drivers';
@@ -77,9 +79,10 @@ export class CatalogUsageService {
   constructor(
     private readonly history: QueryHistoryService,
     private readonly discovery: DiscoveryService,
+    private readonly access: AccessService,
   ) {}
 
-  async checkRateLimit(userId: string): Promise<void> {
+  private async checkRateLimit(userId: string): Promise<void> {
     const hit = await this.limiter.hit(userId);
     if (hit.allowed) return;
     throw new HttpException(
@@ -88,7 +91,10 @@ export class CatalogUsageService {
     );
   }
 
-  async usage(connectionId: string, asked?: number): Promise<CatalogUsage> {
+  /** Needs `use` on the connection, checked before the request is counted and before anything in memory is read. */
+  async usage(connectionId: string, person: PersonActor, asked?: number): Promise<CatalogUsage> {
+    await this.access.assert(person, 'connection', connectionId, 'use');
+    await this.checkRateLimit(person.id);
     const settings = await this.history.settingsOf(connectionId);
     const days = asked ?? settings.days;
     const none = (status: CatalogUsage['status']): CatalogUsage => ({ status, days, tables: [], truncated: false });

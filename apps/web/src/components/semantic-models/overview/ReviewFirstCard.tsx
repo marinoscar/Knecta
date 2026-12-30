@@ -2,7 +2,7 @@
  * "Review first" on the Overview tab (#1350): the five elements whose review
  * matters most, in the order of the API, each with one line of where it comes
  * from and why it is here. A row opens its element; "Start the review" opens
- * the list the first one is in.
+ * the list the first one is in, for who may decide.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { Box, Button, Card, CardContent, Link, Typography } from '@mui/material';
@@ -25,7 +25,7 @@ function linkOf(modelId: string, el: ModelElement): string {
 
 const titleOf = (el: ModelElement) => (el.kind === 'relationship' ? joinText(el) : el.kind === 'field' ? el.key : el.name);
 
-export function ReviewFirstCard({ modelId, modelVersion }: { modelId: string; modelVersion: number }) {
+export function ReviewFirstCard({ modelId, modelVersion, canWrite }: { modelId: string; modelVersion: number; canWrite: boolean }) {
   const [page, setPage] = useState<ElementPage | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -91,9 +91,11 @@ export function ReviewFirstCard({ modelId, modelVersion }: { modelId: string; mo
                 );
               })}
             </Box>
-            <Button component={RouterLink} to={`/semantic-models/${modelId}/${elementTab(first.kind)}`} variant="outlined" sx={{ mt: 1.5, minHeight: 44, width: { xs: '100%', sm: 'auto' } }}>
-              Start the review
-            </Button>
+            {canWrite && (
+              <Button component={RouterLink} to={`/semantic-models/${modelId}/${elementTab(first.kind)}`} variant="outlined" sx={{ mt: 1.5, minHeight: 44, width: { xs: '100%', sm: 'auto' } }}>
+                Start the review
+              </Button>
+            )}
           </>
         )}
       </CardContent>

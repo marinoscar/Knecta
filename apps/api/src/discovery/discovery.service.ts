@@ -1,10 +1,10 @@
 import {
   Injectable,
   Logger,
-  NotFoundException,
   Optional,
 } from '@nestjs/common';
 import type { DataConnection } from '@prisma/client';
+import { itemNotFound } from '../access/access-items';
 import { PrismaService } from '../prisma/prisma.service';
 import { decrypt, getEncryptionKey } from '../common/utils/encryption.util';
 import {
@@ -258,7 +258,7 @@ export class DiscoveryService {
    */
   async supportsCatalog(connectionId: string): Promise<boolean> {
     const connection = await this.prisma.dataConnection.findUnique({ where: { id: connectionId }, select: { dbType: true } });
-    if (!connection) throw new NotFoundException(`Connection with ID ${connectionId} not found`);
+    if (!connection) throw itemNotFound('connection', connectionId);
     return supportsDiscovery(connection.dbType);
   }
 
@@ -1142,7 +1142,7 @@ LIMIT ${limit}`;
 
   private async findConnection(connectionId: string): Promise<DataConnection> {
     const connection = await this.prisma.dataConnection.findUnique({ where: { id: connectionId } });
-    if (!connection) throw new NotFoundException(`Connection with ID ${connectionId} not found`);
+    if (!connection) throw itemNotFound('connection', connectionId);
     return connection;
   }
 

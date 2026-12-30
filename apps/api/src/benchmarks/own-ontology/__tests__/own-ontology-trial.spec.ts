@@ -266,6 +266,7 @@ function setup(opts: {
 
 const trial = { id: 't-1', questionId: UNDER_TEST.id, armRef: 'a1', trialIndex: 1 };
 const ownCtx = (held: string[] = [UNDER_TEST.id]) => ({
+  startedBy: { id: 'starter-1', roles: ['admin'] },
   benchmark: { id: 'b-1', suiteKey: `ontology:${ONTOLOGY}`, settingsSnapshot: null },
   arm: ARM,
   question: QUESTION,
@@ -406,8 +407,8 @@ describe('ontology suite trials (BM.20)', () => {
     expect(result.grade.verdict).toBe('pass');
     expect(dataAgentService.createChat).toHaveBeenCalledWith(
       expect.objectContaining({ ontologyId: ONTOLOGY }),
-      USER_ID,
-      expect.objectContaining({ benchmarkId: 'b-1' }),
+      { id: 'starter-1', roles: ['admin'] },
+      expect.objectContaining({ benchmarkId: 'b-1', ownerId: USER_ID }),
     );
     expect(dataAgentService.createChat.mock.calls[0][2]).toMatchObject({ ['allow' + 'Disabled']: true });
   });

@@ -184,7 +184,7 @@ describe('Ontology availability in the Data Agent (Integration)', () => {
       expect(response.body.data.items[0].dataAgentEnabled).toBe(true);
       // No filter unless asked
       expect(context.prismaMock.ontology.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: {} }),
+        expect.objectContaining({ where: { AND: [{}, expect.anything()] } }),
       );
     });
 
@@ -201,11 +201,11 @@ describe('Ontology availability in the Data Agent (Integration)', () => {
         .expect(200);
       expect(context.prismaMock.ontology.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { status: 'ready', dataAgentEnabled: value },
+          where: { AND: [{ status: 'ready', dataAgentEnabled: value }, expect.anything()] },
         }),
       );
       expect(context.prismaMock.ontology.count).toHaveBeenCalledWith({
-        where: { status: 'ready', dataAgentEnabled: value },
+        where: { AND: [{ status: 'ready', dataAgentEnabled: value }, expect.anything()] },
       });
     });
 
@@ -367,7 +367,9 @@ describe('Ontology availability in the Data Agent (Integration)', () => {
         viewCount: 0,
         createdAt: new Date(),
         updatedAt: new Date(),
+        chat: { ontologyId: randomUUID(), owner: { id: randomUUID(), isActive: true, userRoles: [{ role: { name: 'admin' } }] } },
       } as any);
+      context.prismaMock.systemSettings.findUnique.mockResolvedValue({ value: { access: { publicChatLinks: { enabled: true } } } } as any);
       context.prismaMock.dataChatShare.update.mockResolvedValue({} as any);
       context.prismaMock.dataChat.findUnique.mockResolvedValue({
         ...chatFor(randomUUID()),

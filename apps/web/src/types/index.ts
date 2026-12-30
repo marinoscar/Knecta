@@ -122,6 +122,8 @@ export interface SystemSettings {
   aiUsage?: AiUsageSystemSettings;
   /** How long change history is kept (epic #1146); the API fills defaults. */
   changeHistory?: ChangeHistorySystemSettings;
+  /** The access switches (epic #1372); the API fills defaults. */
+  access?: AccessSystemSettings;
   updatedAt: string;
   updatedBy: { id: string; email: string } | null;
   version: number;
@@ -140,6 +142,14 @@ export interface AiUsageSystemSettings {
   warnAtPercent: number;
   /** Days usage is kept; 0 keeps everything. */
   retentionDays: number;
+}
+
+/** The access switches (ACC.8, #1382). */
+export interface AccessSystemSettings {
+  /** Off: no new public link to a chat, and existing links do not open. */
+  publicChatLinks: { enabled: boolean };
+  /** Contributors create connections and test new settings, not only administrators. */
+  contributorsCreateConnections: boolean;
 }
 
 /** Change history of semantic models and business ontologies (epic #1146). */
@@ -501,6 +511,8 @@ export interface UserListItem {
   lockedUntil?: string | null;
   /** Epic #984: tokens a day; null: no cap of their own. Absent on an older API. */
   dailyTokenCap?: number | null;
+  /** Connections, semantic models and ontologies they own (ACC.6). Absent on an older API and for an invited person. */
+  ownedItemCount?: number;
 }
 
 export interface UsersResponse {
@@ -530,6 +542,35 @@ export interface DeviceAuthorizationResponse {
 // Database Connections
 // =============================================================================
 
+/** The three things a person owns and shares (docs/specs/ACCESS-CONTROL.md). */
+export type SharedItemType = 'connection' | 'semantic_model' | 'ontology';
+/** What an owner gives; a connection takes `use` only. */
+export type GrantLevel = 'use' | 'edit';
+/** What the reader may do with an item, each level with the ones before it. */
+export type AccessLevel = GrantLevel | 'owner';
+
+export interface ItemOwner {
+  id: string;
+  displayName: string | null;
+}
+
+/** The reader's access to an item, on lists and details. */
+export interface ItemAccess {
+  level: AccessLevel;
+  /** Null when nobody owns it any more. */
+  owner: ItemOwner | null;
+  /** Only with level `owner`. */
+  shared?: 'private' | 'some' | 'everyone';
+}
+
+/** The detail of a semantic model says also what of its data the reader reaches. */
+export interface SemanticModelAccess extends ItemAccess {
+  /** False: the reader may not use every connection the model reads. */
+  canReadWarehouse?: boolean;
+  /** From level `edit`: the sources whose connection the reader may not use. */
+  missingSources?: { sourceKey: string; connectionName: string; ownerName: string | null }[];
+}
+
 export type DatabaseType = 'postgresql' | 'mysql' | 'sqlserver' | 'databricks' | 'snowflake' | 's3' | 'azure_blob';
 
 export interface DataConnection {
@@ -537,26 +578,31 @@ export interface DataConnection {
   name: string;
   description: string | null;
   dbType: DatabaseType;
-  host: string;
-  port: number;
+  // The optional fields are there only with access level `owner`
+  host?: string;
+  port?: number;
   databaseName: string | null;
-  username: string | null;
-  hasCredential: boolean;
-  useSsl: boolean;
-  options: Record<string, unknown> | null;
-  lastTestedAt: string | null;
-  lastTestResult: boolean | null;
-  lastTestMessage: string | null;
+  username?: string | null;
+  hasCredential?: boolean;
+  useSsl?: boolean;
+  options?: Record<string, unknown> | null;
+  lastTestedAt?: string | null;
+  lastTestResult?: boolean | null;
+  lastTestMessage?: string | null;
   /** What Knecta can do with this connection type; `discovery` false: it cannot list databases and tables. */
   capabilities?: { discovery: boolean };
-  createdByUserId: string | null;
-  createdAt: string;
-  updatedAt: string;
+  createdByUserId?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+  access?: ItemAccess;
 }
 
 /** `details` of the 409 `CONNECTION_IN_USE` that refuses a delete. */
 export interface ConnectionInUseDetails {
+  /** Those the person has access to. */
   semanticModels: { id: string; name: string }[];
+  /** Models that use the connection and that the person has no access to. */
+  hidden?: number;
   /** Live generation runs on the connection that have no semantic model yet. */
   activeRuns: number;
 }
@@ -600,6 +646,8 @@ export interface TestConnectionPayload {
 }
 
 export interface ConnectionsResponse {
+  /** Whether you can create a connection now (ACC.8, #1382). Absent: administrators only. */
+  canCreate?: boolean;
   items: DataConnection[];
   total: number;
   page: number;
@@ -637,7 +685,7 @@ export interface RunSourceInfo {
   /** The model's source; null while the run has no model, or when the model has no such source. */
   key: string | null;
   connectionId: string;
-  /** Null, like `dbType`, when the connection no longer exists. */
+  /** Null, like `dbType`, when the connection no longer exists or the reader has no access to it. */
   connectionName: string | null;
   dbType: DatabaseType | null;
   databaseName: string | null;
@@ -704,6 +752,7 @@ export interface SemanticModel {
   hasGenerationContext?: boolean;
   /** The deletion that runs or stopped (#826), while `status` is `deleting`; else null. Absent on older APIs. */
   deletion?: JobProgressView | null;
+  access?: SemanticModelAccess;
 }
 
 /** One Ossie JSON Schema problem: where (a JSON Pointer) and what. */
@@ -948,23 +997,32 @@ export interface OntologyDeletionPreview {
   graph: { datasets: number; fields: number; metrics: number; relationships: number } | null;
   checkups: number;
   /** Null for a business-only ontology. */
-  semanticModel: { id: string; name: string } | null;
+  semanticModel: { id: string; name: string } | HiddenSemanticModel | null;
   /** Why the deletion would be refused now. */
   blockedBy: 'ONTOLOGY_BUILDING' | 'ONTOLOGY_DELETING' | null;
 }
 
 /** `details` of the 409 `SEMANTIC_MODEL_IN_USE` that refuses to delete a semantic model (#746). */
 export interface SemanticModelInUseDetails {
+  /** Those the person has access to. */
   ontologies: { id: string; name: string }[];
+  /** How many more use it that the person has no access to. */
+  hidden?: number;
+}
+
+/** A semantic model the reader has no access to: there is one, and nothing else is said (#1380). */
+export interface HiddenSemanticModel {
+  hidden: true;
+  name?: undefined;
 }
 
 export interface Ontology {
   id: string;
   name: string;
   description: string | null;
-  /** Null for a business-only ontology (#1229): it has concepts and no data. */
-  semanticModelId: string | null;
-  semanticModel?: { name: string; status: string } | null;
+  /** Null for a business-only ontology (#1229): it has concepts and no data. Absent when the reader has no access to the model (#1380). */
+  semanticModelId?: string | null;
+  semanticModel?: { id?: string; name: string; status: string } | HiddenSemanticModel | null;
   status: OntologyStatus;
   nodeCount: number;
   relationshipCount: number;
@@ -982,6 +1040,7 @@ export interface Ontology {
   build?: OntologyBuild | null;
   /** The deletion that runs or stopped, while `status` is `deleting`; else null. Absent on older APIs. */
   deletion?: OntologyDeletion | null;
+  access?: ItemAccess;
   createdByUserId: string | null;
   createdAt: string;
   updatedAt: string;
@@ -1268,6 +1327,8 @@ export interface DataChat {
     /** False when the ontology is switched off for the Data Agent: the chat is read-only. */
     dataAgentEnabled?: boolean;
   };
+  /** Whether the owner can still ask its ontology. Absent on an older API: as `ok`. */
+  ontologyAccess?: OntologyAccess;
   ownerId: string;
   createdAt: string;
   updatedAt: string;
@@ -1455,6 +1516,9 @@ export interface FollowUp {
 export type AgentMode = 'standard' | 'deep_research';
 
 /** `GET /api/data-agent/features`: switches the chat needs (any user with `data_agent:read`). */
+/** Whether a person can ask in their chat: `none`, no access to its ontology; `off`, the ontology is switched off for the Data Agent. */
+export type OntologyAccess = 'ok' | 'none' | 'off';
+
 export interface DataAgentFeatures {
   webSearch: { enabled: boolean };
   suggestions: { enabled: boolean };
@@ -1464,6 +1528,8 @@ export interface DataAgentFeatures {
   feedback?: { enabled: boolean };
   /** `dataAgent.usage.enabled` and `dataAgent.diagnostics.enabled` both on (QU.3, #1054). Absent on an older API: off. */
   usage?: { enabled: boolean };
+  /** Whether you can make a public link to your chats now (ACC.8, #1382): your role allows it and the switch is on. */
+  publicLinks?: { enabled: boolean };
 }
 
 /** Phases of a research run (`phase_start` / `phase_complete` / `token_update`). */
@@ -2517,7 +2583,8 @@ export interface AboutInfo {
 
 // ─── Home summary (GET /api/home/summary, HOME.2) ───
 
-export type HomeState = 'new' | 'setup' | 'ready';
+/** `nothing_shared`: no ontology is shared with the person, and they may not create one (#1381). */
+export type HomeState = 'new' | 'setup' | 'ready' | 'nothing_shared';
 
 export type HomeSectionName = 'state' | 'ontologies' | 'recentChats' | 'attention' | 'counts' | 'setup';
 
@@ -2549,6 +2616,7 @@ export interface HomeRecentChat {
   name: string;
   ontologyId: string;
   ontologyName: string;
+  ontologyAccess?: OntologyAccess;
   updatedAt: string;
   lastAnswer: LastAnswer | null;
 }
@@ -2574,6 +2642,8 @@ export interface HomeCounts {
   connections: number | null;
   semanticModels: number | null;
   ontologies: number | null;
+  /** The person's own. */
+  dataImports?: number | null;
 }
 
 export interface HomeSetup {
@@ -2595,6 +2665,7 @@ export interface HomeSummary {
   recentChats: HomeRecentChat[] | null;
   attention: HomeAttentionItem[] | null;
   counts: HomeCounts | null;
+  canCreateConnections?: boolean;
   setup: HomeSetup | null;
   sectionErrors: HomeSectionName[];
 }

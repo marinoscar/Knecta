@@ -51,6 +51,9 @@ describe('AI usage export (integration)', () => {
     });
     return reads;
   };
+  /** The statements on the ledger; the application's own timers send raw statements too (#1459). */
+  const ledgerReads = () => db.$queryRaw.mock.calls.filter(([sql]: any[]) => String(sql.strings ?? sql).includes('ai_usage_events'));
+
   const get = (query: string, status = 200, token = admin.accessToken) =>
     request(context.app.getHttpServer()).get(`/api/ai-usage/export?${query}`).set(authHeader(token)).expect(status);
 
@@ -123,7 +126,7 @@ describe('AI usage export (integration)', () => {
     await get(`${PERIOD}&userId=${UNKNOWN}`, 404);
     for (const query of ['from=2026-02-30', 'from=2024-01-01&to=2025-01-01', 'detail=weekly', 'format=xlsx', 'feature=chat', 'userId=nobody']) await get(query, 400);
     expect(reads).toEqual([]);
-    expect(db.$queryRaw).not.toHaveBeenCalled();
+    expect(ledgerReads()).toHaveLength(0);
   });
 
   it(`answers 429 with Retry-After after ${EXPORTS_PER_MINUTE} exports of a person in a minute`, async () => {

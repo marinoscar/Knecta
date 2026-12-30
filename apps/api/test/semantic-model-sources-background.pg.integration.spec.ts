@@ -23,6 +23,7 @@ import type { RunProgress } from '../src/semantic-models/agent/run-progress';
 import { SemanticRunJobs } from '../src/semantic-models/runs/semantic-run-jobs.service';
 import { SemanticModelsService } from '../src/semantic-models/semantic-models.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
+import { asAdmin } from './helpers/people';
 
 const DB_A = process.env.SMC_BACKGROUND_IT_DATABASE_A || 'knecta_smc_background_a';
 const DB_B = process.env.SMC_BACKGROUND_IT_DATABASE_B || 'knecta_smc_background_b';
@@ -186,7 +187,7 @@ describeSourcesPg('A generation run in the background over two PostgreSQL databa
       /** A client of the stream of a run; `done` when its answer ended. */
       attach(runId: string) {
         const reader = client();
-        return { ...reader, done: controller.streamAgentRun(runId, reader.res) };
+        return { ...reader, done: controller.streamAgentRun(runId, asAdmin(userId) as any, reader.res) };
       },
       /** `POST /semantic-models/runs` over both connections. */
       start(name = `Ventas ${randomUUID()}`) {
@@ -194,7 +195,7 @@ describeSourcesPg('A generation run in the background over two PostgreSQL databa
           [connA, DB_A],
           [connB, DB_B],
         ].flatMap(([connectionId, database]) => ['orders', 'customers'].map((table) => ({ connectionId, database, schema: 'shop', table })));
-        return models.createRun({ name, selection } as any, userId);
+        return models.createRun({ name, selection } as any, asAdmin(userId));
       },
       /** The run ended and its worker wrote the last of it. */
       async ended(runId: string) {
@@ -366,7 +367,7 @@ describeSourcesPg('A generation run in the background over two PostgreSQL databa
     const running = await a.models.getRun(id);
     expect(running.progress.steps.find((s) => s.key === step)!.state).toBe('running');
 
-    const answer = await a.models.cancelRun(id, userId);
+    const answer = await a.models.cancelRun(id, asAdmin(userId));
     expect(answer.status).toBe('cancelled');
     gate.release();
     await stream.done;
@@ -389,7 +390,7 @@ describeSourcesPg('A generation run in the background over two PostgreSQL databa
     const { id } = await a.start();
     await describing.reached;
 
-    await b.models.cancelRun(id, userId);
+    await b.models.cancelRun(id, asAdmin(userId));
     describing.release();
     const run = await a.ended(id);
 
@@ -405,7 +406,7 @@ describeSourcesPg('A generation run in the background over two PostgreSQL databa
     const before = { row: await row(id), audits: await prisma().auditEvent.count(), ...(await counts()) };
 
     for (const process_ of [a, b]) {
-      await expect(process_.models.cancelRun(id, userId)).rejects.toMatchObject({ status: 409, response: { code: 'RUN_ENDED' } });
+      await expect(process_.models.cancelRun(id, asAdmin(userId))).rejects.toMatchObject({ status: 409, response: { code: 'RUN_ENDED' } });
     }
 
     expect({ row: await row(id), audits: await prisma().auditEvent.count(), ...(await counts()) }).toEqual(before);

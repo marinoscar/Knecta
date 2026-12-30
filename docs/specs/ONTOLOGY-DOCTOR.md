@@ -136,7 +136,7 @@ The treatment is `{ action, params, alternatives }`. `treatments.ts` (`buildTrea
 | Snowflake | `GRANT SELECT ON TABLE`; a view needs `ON VIEW` instead |
 | S3, Azure Blob, or a source that is not a table name | A sentence, no SQL |
 
-The engine is that of the source of the finding. The stored statement always has the placeholder `<role>`, never a user or role name. The findings routes replace it only for a caller with `connections:read`, from that source's connection as it is now: its user name on PostgreSQL, `options.role` on Snowflake, where a user is not a role. The placeholder stays when that name is not set. The result is not stored or logged.
+The engine is that of the source of the finding. The stored statement always has the placeholder `<role>`, never a user or role name. The findings routes replace it only for a caller with `connections:read` who is owner of that source's connection (administrators included), from that source's connection as it is now: its user name on PostgreSQL, `options.role` on Snowflake, where a user is not a role. The placeholder stays when that name is not set. The result is not stored or logged.
 
 **Query input.** `change_query_input` is for a table of a dataset query that kept a check from running. It has `{ reason, dataset?, table?, sourceKey?, column? }`: names and a code only. Knecta changes nothing.
 
@@ -426,7 +426,7 @@ The time comes from the `DOCTOR_CLOCK` provider (`doctor-clock.ts`), which the s
 
 ### 11.1 Scheduled check-ups
 
-`doctor-schedule.task.ts` looks every 15 minutes (`*/15 * * * *`) for check-ups that are due; the rules are in `doctor-schedule.ts` (pure).
+`doctor-schedule.task.ts` looks every 15 minutes (`*/15 * * * *`) for check-ups that are due; the rules are in `doctor-schedule.ts` (pure). Scheduled and triggered check-ups have no person and pass no access check: they also examine private ontologies.
 
 - **Switches.** One row per ontology in `ontology_doctor_schedules`; a missing row means quick on, full off, on change on, email off. The times are system settings, the same for every ontology.
 - **Slot.** A tier's slot is the latest time of its schedule that has passed: the daily time for `quick`, the weekly day and time for `full`, each a clock time in its own zone, one slot per calendar day or matching weekday of that zone ([TIME-ZONES.md](TIME-ZONES.md#schedules)). A clock time that a clock change skips runs later by the length of the gap; one that occurs twice runs once, at the first. A check-up missed while the API was down is therefore caught up at the next tick. Turning a switch on after the slot has passed also starts one at the next tick.
@@ -501,6 +501,8 @@ All cascade with the ontology; findings also with their run.
 ## 13. Routes and permissions
 
 All under `/api/ontologies/:id/doctor`. No new permission: reads need `ontologies:read`, the other routes need `ontologies:write`.
+
+Each route also needs a [level on the ontology](ACCESS-CONTROL.md#8-ontologies): the `ontologies:read` routes `use`, the `ontologies:write` routes `edit`. No access is 404, a level too low 403 `ACCESS_LEVEL_REQUIRED`. A check-up needs no access to the semantic model or its connections: it reads what the model declares, chosen by code.
 
 | Route | Permission |
 |-------|------------|

@@ -535,7 +535,7 @@ describe('ElementEditorDialog (shell)', () => {
     render(<Harness canWrite={false} element={stored} />);
     expect(description()).toBeDisabled();
     for (const name of ['Check', 'Save', 'Save and accept', 'Cancel']) expect(within(dialog()).queryByRole('button', { name })).not.toBeInTheDocument();
-    expect(within(dialog()).getByText(/needs the semantic model write permission/)).toBeInTheDocument();
+    expect(within(dialog()).getByText(/needs “Can edit” access/)).toBeInTheDocument();
     await user.click(within(dialog()).getByRole('tab', { name: 'YAML' }));
     expect(within(dialog()).getByTestId('code')).toHaveAttribute('readonly');
     await user.click(within(dialog()).getAllByRole('button', { name: 'Close' }).at(-1)!);

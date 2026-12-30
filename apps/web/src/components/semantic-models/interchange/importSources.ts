@@ -97,6 +97,8 @@ const UNCHECKED: Record<SourceCheck['unchecked'][number]['reason'], string> = {
   source_unknown: 'the document does not say which connection it is on',
   listing_failed: 'the tables of the schema could not be listed',
   limit: 'too many schemas to look up',
+  query_not_read: 'the query could not be read',
+  connection_access_required: 'you have no access to its connection',
 };
 
 const MAX_NAMES = 10;

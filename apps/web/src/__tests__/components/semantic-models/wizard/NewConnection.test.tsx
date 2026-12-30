@@ -164,7 +164,7 @@ describe('coming back with the connection', () => {
     await save();
     expect(await screen.findByText('Fresh was saved.')).toBeInTheDocument();
     await waitFor(() => expect(box('Fresh')).toBeChecked());
-    expect(screen.getByText('Not tested. A run needs a tested connection.')).toBeInTheDocument();
+    expect(screen.getByText('Not tested. A run needs a tested connection: ask its owner or an administrator to test it.')).toBeInTheDocument();
     expect(log.tests).toEqual([]);
   });
 

@@ -16,6 +16,7 @@ const SRC = join(__dirname, '..', '..', 'src');
 /** Promises nobody waits for that are no job: at most this many in a file. */
 const NOT_A_JOB: Record<string, { atMost: number; why: string }> = {
   'benchmarks/runner/benchmarks.service.ts': { atMost: 1, why: 'the trial loop: its rows say where it was, and the next API start goes on with it' },
+  'common/excel/stream-xlsx.ts': { atMost: 1, why: 'a download written while the request sends it: it ends with its reader' },
   'common/request-budget.ts': { atMost: 1, why: 'the race of a request against its budget: the request waits' },
   'common/shared-limits/postgres-shared-limit-store.ts': { atMost: 1, why: 'trims the unknown sign-in rows, best effort, so that the answer of an unknown email takes no longer' },
   'common/shutdown.ts': { atMost: 1, why: 'the exit of the process' },

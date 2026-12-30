@@ -1,5 +1,6 @@
 /** Response schemas of the change history routes (CH.5, #1166; pins CH.9, #1170), the same for a semantic model and a business layer. */
 import { z } from 'zod';
+import { HiddenSemanticModelSchema } from '../access/access.responses';
 import { component, dateTime, openObject, pageOf } from '../openapi/response-schema';
 import { REGENERATION_SCOPES } from '../semantic-models/regeneration/regeneration-types';
 import { BUSINESS_ITEM_KINDS, CHANGE_ACTIONS, CHANGED_FIELDS, MODEL_ITEM_KINDS } from './change-types';
@@ -47,7 +48,7 @@ const version = {
   fileName: z.string().nullable(),
   restoredFromVersion: z.number().nullable(),
   semanticModel: z
-    .object({ id: z.string(), name: z.string() })
+    .union([z.object({ id: z.string(), name: z.string() }), HiddenSemanticModelSchema])
     .nullable()
     .describe('Of `data_connected`: the semantic model that was connected, with the name it had then. Else null.'),
   renamedDomains: z
@@ -181,6 +182,7 @@ const REFUSAL_CODES = [
   'QUERY_TOO_LONG',
   'QUERY_FAILS',
   'PRIMARY_KEY_REQUIRED',
+  'CONNECTION_ACCESS_REQUIRED',
   'RUN_IN_PROGRESS',
   'ONTOLOGY_BUILDING',
   'ONTOLOGY_DELETING',
@@ -253,6 +255,10 @@ export const RestoreImpactSchema = component(
     ontologiesOutOfDate: z
       .array(OutOfDateOntologySchema)
       .describe('Ontologies on the model that need a rebuild after the restore. Empty for a business layer.'),
+    hidden: z
+      .object({ verifiedQueries: z.number(), concepts: z.number(), ontologiesOutOfDate: z.number() })
+      .optional()
+      .describe('How many of each belong to ontologies the caller has no access to: they are not in the lists. Absent for a business layer.'),
     warnings: z.array(RestoreWarningSchema),
   }),
 );

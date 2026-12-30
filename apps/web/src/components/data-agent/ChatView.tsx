@@ -2,6 +2,7 @@ import { useRef, useEffect, useState, useCallback } from 'react';
 import type { Ref } from 'react';
 import { Box, Typography, IconButton, Fade, Button, useTheme } from '@mui/material';
 import { KeyboardArrowDown as ArrowDownIcon, TravelExplore as ResearchIcon } from '@mui/icons-material';
+import { useReadAccess } from '../access/useReadAccess';
 import { ChatMessage } from './ChatMessage';
 import { ChatHeader, ShowChatListButton } from './ChatHeader';
 import { CHAT_COLUMN_MAX_WIDTH, CHAT_COLUMN_PX } from './layout';
@@ -34,6 +35,8 @@ interface ChatViewProps {
   onProceedWithAssumptions?: (originalQuestion: string, assumptions: string, mode?: AgentMode) => void;
   onOpenPreferences?: () => void;
   onShare?: () => void;
+  /** The person no longer has access to the ontology: nothing asks it or links to it. */
+  ontologyAccessRemoved?: boolean;
   /** Sends a suggested follow-up (DA4.22) as the next question, in Standard mode. */
   onFollowUp?: (question: string) => void;
   selectedMessageId?: string;
@@ -85,6 +88,7 @@ export function ChatView({
   onProceedWithAssumptions,
   onOpenPreferences,
   onShare,
+  ontologyAccessRemoved = false,
   onFollowUp,
   selectedMessageId,
   onMessageSelect,
@@ -105,12 +109,14 @@ export function ChatView({
 }: ChatViewProps) {
   const theme = useTheme();
   const { hasPermission } = usePermissions();
-  // Verified queries change answers for everyone on the ontology: ontologies:write only (DA2.15)
-  const canVerify = hasPermission('ontologies:write');
+  // Verified queries change answers for everyone on the ontology: ontologies:write and "Can edit" on it only (DA2.15)
+  const canVerify = useReadAccess('ontology', chat?.ontologyId, !ontologyAccessRemoved && hasPermission('ontologies:write')).canEdit;
   // A research report links to the ontology's business view only for a user who can open it (#508)
-  const canOpenOntology = hasPermission('ontologies:read');
+  const canOpenOntology = !ontologyAccessRemoved && hasPermission('ontologies:read');
   // An unconfirmed relationship is checked in the semantic model by someone who may write there (#649)
-  const checkModelId = hasPermission('semantic_models:read') && hasPermission('semantic_models:write') ? (chat?.ontology?.semanticModelId ?? undefined) : undefined;
+  const modelId = chat?.ontology?.semanticModelId ?? undefined;
+  const canCheckModel = useReadAccess('semantic_model', modelId, hasPermission('semantic_models:read') && hasPermission('semantic_models:write')).canEdit;
+  const checkModelId = canCheckModel ? modelId : undefined;
   // The owner rates answers of their own chats (DA4.18); a benchmark trial chat takes no feedback.
   // `benchmarkId` comes with the chat from the API (all its columns) but is not on the web type.
   const isBenchmarkChat = Boolean((chat as (DataChat & { benchmarkId?: string | null }) | null)?.benchmarkId);
@@ -182,6 +188,7 @@ export function ChatView({
         insightsOpen={insightsPanelOpen}
         onToggleInsights={onToggleInsightsPanel}
         onShare={onShare}
+        linkOntology={!ontologyAccessRemoved}
         onOpenPreferences={onOpenPreferences}
         onRename={onRename}
         onDelete={onDelete}
@@ -348,6 +355,7 @@ export function ChatView({
                         if (!sql || saveVerified.isVerified(message.id)) return undefined;
                         return () => saveVerified.open({ messageId: message.id, question: questionFor(messages, index), sql });
                       })()}
+                      canAnswer={!ontologyAccessRemoved}
                       onClarificationAnswer={(response) => {
                         const originalQuestion = clarifiedQuestion(messages, index);
                         onClarificationAnswer?.(originalQuestion, response, isResearchMessage(message) ? 'deep_research' : undefined);

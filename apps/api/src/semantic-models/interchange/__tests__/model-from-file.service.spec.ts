@@ -6,6 +6,7 @@ import { exportToOssie03 } from '../../agent/osi/ossie-03';
 import { validateAndFixModel } from '../../agent/validation/structural-validator';
 import { SemanticModelInterchangeService } from '../semantic-model-interchange.service';
 import { ModelFromFileService } from '../model-from-file.service';
+import { asAdmin } from '../../../../test/helpers/people';
 
 const A = '11111111-1111-4111-8111-111111111111';
 
@@ -36,7 +37,7 @@ const refusal = (promise: Promise<unknown>) => promise.then(() => null, (e) => e
 describe('ModelFromFileService', () => {
   it('a dry run counts, looks the tables up in the chosen database and writes nothing', async () => {
     const t = setup(['customers', 'orders']);
-    const result = await t.service.create({ name: 'Tienda', document: shop(), dryRun: true, ...at('sales') }, 'user-1');
+    const result = await t.service.create({ name: 'Tienda', document: shop(), dryRun: true, ...at('sales') }, asAdmin('user-1'));
     expect(result).toMatchObject({
       dryRun: true,
       valid: true,
@@ -55,9 +56,10 @@ describe('ModelFromFileService', () => {
 
   it('creates the model with its sources and rows, and audits ids and counts only', async () => {
     const t = setup();
-    const result = await t.service.create({ name: 'Tienda', document: shop(), ...at('db') }, 'user-1');
+    const result = await t.service.create({ name: 'Tienda', document: shop(), ...at('db') }, asAdmin('user-1'));
     expect(result.semanticModel).toEqual({ id: 'model-1', name: 'Tienda', modelVersion: 1 });
     const { data } = t.create.mock.calls[0][0];
+    expect(data).toMatchObject({ createdByUserId: 'user-1', ownerUserId: 'user-1' });
     expect(data).toMatchObject({ name: 'Tienda', description: 'Shop', status: 'ready', connectionId: A, databaseName: 'db', specValid: true, tableCount: 3, createdByUserId: 'user-1' });
     expect(data.sources.create).toEqual([{ connection: { connect: { id: A } }, databaseName: 'db', key: 'ventas', position: 0 }]);
     expect(data.model).toEqual(shop());
@@ -71,7 +73,7 @@ describe('ModelFromFileService', () => {
 
   it('reads a 0.3 document, with pointers into it', async () => {
     const t = setup(['customers', 'orders']);
-    const result = await t.service.create({ name: 'Tienda', document: exportToOssie03(shop(), []).document as any, dryRun: true, ...at('db') }, 'user-1');
+    const result = await t.service.create({ name: 'Tienda', document: exportToOssie03(shop(), []).document as any, dryRun: true, ...at('db') }, asAdmin('user-1'));
     expect(result).toMatchObject({ valid: true, specVersion: '0.3.0.dev0', counts: { dataset: 3 } });
     expect(result.warnings.find((w) => w.code === 'SOURCE_NOT_FOUND')?.pointer).toBe('/datasets/2/source');
   });
@@ -79,17 +81,17 @@ describe('ModelFromFileService', () => {
   it('a name in use is refused before the document is read', async () => {
     const t = setup();
     t.models.assertNameFree.mockRejectedValue(new ConflictException({ code: 'SEMANTIC_MODEL_NAME_TAKEN' }));
-    expect((await refusal(t.service.create({ name: 'Tienda', document: '[', dryRun: true }, 'user-1'))).code).toBe('SEMANTIC_MODEL_NAME_TAKEN');
+    expect((await refusal(t.service.create({ name: 'Tienda', document: '[', dryRun: true }, asAdmin('user-1')))).code).toBe('SEMANTIC_MODEL_NAME_TAKEN');
   });
 
   it('asks for the connections only once the document has no problem of its own', async () => {
     const t = setup();
     const broken = shop();
     broken.semantic_model[0].datasets[0].bogus = true;
-    const dry = await t.service.create({ name: 'Tienda', document: broken, dryRun: true }, 'user-1');
+    const dry = await t.service.create({ name: 'Tienda', document: broken, dryRun: true }, asAdmin('user-1'));
     expect(dry).toMatchObject({ valid: false, counts: null, problems: [{ pointer: '/semantic_model/0/datasets/0/bogus' }] });
-    expect((await refusal(t.service.create({ name: 'Tienda', document: broken }, 'user-1'))).code).toBe('IMPORT_INVALID');
-    const unmapped = await refusal(t.service.create({ name: 'Tienda', document: shop(), dryRun: true }, 'user-1'));
+    expect((await refusal(t.service.create({ name: 'Tienda', document: broken }, asAdmin('user-1')))).code).toBe('IMPORT_INVALID');
+    const unmapped = await refusal(t.service.create({ name: 'Tienda', document: shop(), dryRun: true }, asAdmin('user-1')));
     expect(unmapped).toMatchObject({ code: 'IMPORT_SOURCE_UNMAPPED', details: { names: [{ name: 'db', databases: ['db'] }], unnamed: [] } });
     expect(t.models.assertNewSources).not.toHaveBeenCalled();
     expect(t.listTables).not.toHaveBeenCalled();
@@ -100,13 +102,13 @@ describe('ModelFromFileService', () => {
     const document = shop();
     Object.assign(document.semantic_model[0].datasets[2], { source: 'SELECT note_id, body FROM public.lost', primary_key: ['note_id'] });
     const request = { name: 'Tienda', document, ...at('db') };
-    const dry = await t.service.create({ ...request, dryRun: true }, 'user-1');
+    const dry = await t.service.create({ ...request, dryRun: true }, asAdmin('user-1'));
     expect(dry).toMatchObject({ valid: false, counts: null, problems: [{ code: 'QUERY_TABLE_NOT_FOUND', pointer: '/semantic_model/0/datasets/2/source' }] });
-    expect((await refusal(t.service.create(request, 'user-1'))).code).toBe('IMPORT_INVALID');
+    expect((await refusal(t.service.create(request, asAdmin('user-1')))).code).toBe('IMPORT_INVALID');
     expect(t.prisma.$transaction).not.toHaveBeenCalled();
     // Another database than the chosen one is refused by its rules, not rewritten
     document.semantic_model[0].datasets[2].source = 'SELECT note_id, body FROM db.public.orders';
-    const moved = await t.service.create({ ...request, dryRun: true, ...at('sales') }, 'user-1');
+    const moved = await t.service.create({ ...request, dryRun: true, ...at('sales') }, asAdmin('user-1'));
     expect(moved.valid).toBe(false);
     expect(JSON.stringify(moved)).not.toContain('SELECT');
   });

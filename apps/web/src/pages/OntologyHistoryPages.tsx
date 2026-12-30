@@ -2,19 +2,19 @@
 import { useCallback, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 
+import { useItemAccess } from '../components/access/useItemAccess';
 import { businessHistoryPaths } from '../components/history';
-import { usePermissions } from '../hooks/usePermissions';
 import { getOntology } from '../services/api';
 import { getTimelineOfConcept } from '../services/changeHistory';
-import { ComparePage, ElementHistoryPage, ElementHistoryRedirect, VersionPage, useSubjectName, type HistoryPageOf } from './historyPages';
+import { ComparePage, ElementHistoryPage, ElementHistoryRedirect, VersionPage, useSubject, type HistoryPageOf } from './historyPages';
 
 function useOntology(): HistoryPageOf {
   const { id = '' } = useParams<{ id: string }>();
   const subject = useMemo(() => ({ layer: 'business', id }) as const, [id]);
   const paths = useMemo(() => businessHistoryPaths(id), [id]);
-  const name = useSubjectName(useCallback(() => getOntology(id), [id]));
-  const canWrite = usePermissions().hasPermission('ontologies:write');
-  return { subject, paths, name, canWrite, canWriteOntologies: canWrite };
+  const ontology = useSubject(useCallback(() => getOntology(id), [id]));
+  const canWrite = useItemAccess('ontology', ontology).canEdit;
+  return { subject, paths, name: ontology?.name, canWrite, canWriteOntologies: canWrite };
 }
 
 /** `/ontologies/:id/history/:version` */

@@ -11,16 +11,18 @@ import { LinkOutlined as ConnectIcon, TaskAltOutlined as DoneIcon } from '@mui/i
 import { Alert, Box, Button, Typography } from '@mui/material';
 import { useNavigate, useNavigationType, useParams, useSearchParams } from 'react-router-dom';
 
+import { useItemAccess } from '../components/access/useItemAccess';
 import { ConceptList } from '../components/ontologies/connect/ConceptList';
 import { ConceptMatch } from '../components/ontologies/connect/ConceptMatch';
 import { countOf, leftOutText } from '../components/ontologies/connect/connectText';
 import { isBusinessOnly } from '../components/ontologies/businessOnly';
 import { useAuth } from '../contexts/AuthContext';
 import { useConnectData } from '../hooks/useConnectData';
-import { usePermissions } from '../hooks/usePermissions';
 import { getOntology } from '../services/api';
 import { APPLY_MAX } from '../services/connectData';
 import type { Ontology } from '../types';
+import { ItemNotFound } from '../components/access/ItemNotFound';
+import { hasErrorStatus } from '../services/errorCodes';
 import { CardSkeleton, EmptyState, ErrorBanner, PageContainer, PageHeader, useBreakpoint } from '../ui';
 
 const TITLE = 'Connect concepts to data';
@@ -44,10 +46,10 @@ export default function ConnectDataPage() {
 function ConnectDataScreen({ id, userId }: { id: string; userId: string }) {
   const navigate = useNavigate();
   const { isDesktop } = useBreakpoint();
-  const { hasPermission } = usePermissions();
-  const canWrite = hasPermission('ontologies:write');
   const [ontology, setOntology] = useState<Ontology | null>(null);
+  const canWrite = useItemAccess('ontology', ontology).canEdit;
   const [error, setError] = useState<string | null>(null);
+  const [notFound, setNotFound] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [params, setParams] = useSearchParams();
   const asked = params.get('concept');
@@ -55,9 +57,14 @@ function ConnectDataScreen({ id, userId }: { id: string; userId: string }) {
   useEffect(() => {
     let current = true;
     setError(null);
+    setNotFound(false);
     getOntology(id).then(
       (o) => current && setOntology(o),
-      (err: unknown) => current && setError(err instanceof Error && err.message ? err.message : 'The ontology could not be read'),
+      (err: unknown) => {
+        if (!current) return;
+        setNotFound(hasErrorStatus(err, 404));
+        setError(err instanceof Error && err.message ? err.message : 'The ontology could not be read');
+      },
     );
     return () => {
       current = false;
@@ -140,6 +147,8 @@ function ConnectDataScreen({ id, userId }: { id: string; userId: string }) {
     if (result && here.current) navigate(`/ontologies/${id}`, { state: { connectedData: result } });
   };
 
+  if (notFound) return <ItemNotFound list="ontologies" />;
+
   const back = { to: `/ontologies/${id}`, label: ontology?.name ?? 'Ontology' };
   const onePhone = !isDesktop && asked !== null;
   const nothingLeft = data !== null && views.length === 0;
@@ -147,8 +156,8 @@ function ConnectDataScreen({ id, userId }: { id: string; userId: string }) {
   const left = data ? data.total - ready : 0;
   const leftOut = leftOutText(views);
 
-  const body = !canWrite ? (
-    <Alert severity="info">You need permission to edit ontologies to connect concepts to data.</Alert>
+  const body = ontology && !canWrite ? (
+    <Alert severity="info">You need permission to edit this ontology to connect concepts to data.</Alert>
   ) : error ? (
     <ErrorBanner error={error} onRetry={() => setAttempt((n) => n + 1)} />
   ) : stop ? (
@@ -228,7 +237,7 @@ function ConnectDataScreen({ id, userId }: { id: string; userId: string }) {
             {TITLE}
           </Box>
         }
-        subtitle={ontology?.semanticModel ? `From the semantic model ${ontology.semanticModel.name}. Check the suggestions, change what is wrong, then connect.` : undefined}
+        subtitle={ontology?.semanticModel?.name ? `From the semantic model ${ontology.semanticModel.name}. Check the suggestions, change what is wrong, then connect.` : undefined}
         primary={{
           key: 'connect',
           label: connect.applying ? 'Connecting...' : sending === 0 ? 'Connect concepts' : `Connect ${countOf(sending, 'concept')}`,

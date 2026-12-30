@@ -238,6 +238,8 @@ gated('AI usage end to end', () => {
     );
     connectionId = connection.id;
     expect(ok(await as(admin).post(`/api/connections/${connectionId}/test`), [200, 201]).success).toBe(true);
+    // Mateo builds on the connection, which takes a grant (ACC.4, #1378)
+    ok(await as(admin).put(`/api/connections/${connectionId}/access`, { subject: { kind: 'user', id: mateo.id }, level: 'use' }));
     expect(fake.calls).toHaveLength(0);
   });
 
@@ -284,6 +286,8 @@ gated('AI usage end to end', () => {
       expect(built.status).toBe('ready');
     });
     ok(await as(mateo).patch(`/api/ontologies/${ontologyId}`, { dataAgentEnabled: true }));
+    // Sofia asks about it too, which takes a grant of its owner (ACC.7, #1381)
+    ok(await as(mateo).put(`/api/ontologies/${ontologyId}/access`, { subject: { kind: 'user', id: sofia.id }, level: 'use' }));
 
     await answered(mateo);
 

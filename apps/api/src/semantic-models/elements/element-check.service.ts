@@ -1,5 +1,7 @@
 import { ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import type { PersonActor } from '../../access/access-actor';
+import { itemNotFound } from '../../access/access-items';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import type { ColumnInfo } from '../../connections/drivers/driver.interface';
@@ -8,6 +10,7 @@ import { RateLimiter } from '../../oauth/rate-limiter';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { checkMetric } from '../agent/metrics/metric-checks';
 import { isCrossSourceProof, proveBetween } from '../agent/relationships/cross-source/prove-between';
+import { ModelConnections } from '../access/model-connections';
 import { CatalogTarget, isTableMissing, listedSource, readSchemaTables, readTableColumns } from '../catalog/catalog-listing';
 import { QUERY_REASON, resultColumn } from '../dataset-queries/dataset-query-check';
 import { DatasetColumnsService } from './dataset-columns.service';
@@ -76,6 +79,7 @@ type CatalogTable =
 export class ElementCheckService {
   private readonly logger = new Logger(ElementCheckService.name);
   private readonly limiter = new RateLimiter('semantic-model.element-check', CHECKS_PER_MINUTE, 60_000);
+  private readonly connections: ModelConnections;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -84,20 +88,23 @@ export class ElementCheckService {
     private readonly sourceChoice: SourceChoiceService,
     @Optional() private readonly queryChecks?: DatasetQueryCheckService,
     @Optional() private columns?: DatasetColumnsService,
-  ) {}
+    @Optional() connections?: ModelConnections,
+  ) {
+    this.connections = connections ?? new ModelConnections(prisma);
+  }
 
   /** The reader of a dataset's columns (#673): the one of the module, else one of its own. */
   private datasetColumns(): DatasetColumnsService {
     return (this.columns ??= new DatasetColumnsService(this.prisma, this.discovery, this.queryChecks));
   }
 
-  async check(semanticModelId: string, body: CheckElementBody, expectedVersion: number | undefined, userId: string): Promise<ElementCheckResult> {
-    await this.checkRateLimit(userId);
+  async check(semanticModelId: string, body: CheckElementBody, expectedVersion: number | undefined, person: PersonActor): Promise<ElementCheckResult> {
+    await this.checkRateLimit(person.id);
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: semanticModelId },
       select: { id: true, status: true, model: true, modelVersion: true, sources: MODEL_SOURCES_INCLUDE },
     });
-    if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
+    if (!model) throw itemNotFound('semantic_model', semanticModelId);
     assertModelNotDeleting(model);
     if (expectedVersion !== undefined && model.modelVersion !== expectedVersion) throwStaleModelVersion(model.modelVersion);
     if (!model.model) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
@@ -118,9 +125,11 @@ export class ElementCheckService {
     // The dataset that is not stored yet: the candidate, or one side of a relationship
     const unstored = candidate.kind === 'dataset' ? candidate.fragment : candidate.datasetFragment;
     // #1325: a query may be checked on a connection the model does not have yet, with the sources it would then have
-    const queryScope = namesConnection(body) && isQueryDataset(unstored, modelSources) ? await this.queryScope(unstored!, modelSources, body.datasetSource!) : null;
+    const queryScope = namesConnection(body) && isQueryDataset(unstored, modelSources) ? await this.queryScope(unstored!, modelSources, body.datasetSource!, person) : null;
     // #673: the key of a source the model has is the query's `source_keys`
     const queryChoice = queryScope !== null || takeSourceChoiceOfQuery(unstored, body.datasetSource, modelSources);
+    // Before the tables of a query are looked up; a connection the request names was asked for with it
+    if (isQuery && !queryScope) await this.connections.assertMayReadDatasets(person, modelSources, [candidate.fragment, ...(stored ? [stored.element.fragment] : [])]);
     // #670: the rules of a query come first, and a query they refuse opens no connection. They
     // also say which source the query reads, so they come before the dataset is placed in one
     const refused = isQuery ? await this.queryRules(semanticModelId, candidate, stored?.element.fragment, queryScope) : null;
@@ -129,12 +138,13 @@ export class ElementCheckService {
     const unsaved = candidate.kind === 'dataset' ? (stored ? undefined : candidate.fragment) : candidate.datasetFragment;
     // A refused query is answered with its problems and runs nothing: it needs no place
     if (unsaved && !refused) {
-      const choice = body.datasetSource && !queryChoice ? await this.sourceChoice.choose(modelSources, body.datasetSource) : queryScope;
+      const choice = body.datasetSource && !queryChoice ? await this.sourceChoice.choose(modelSources, body.datasetSource, person) : queryScope;
       const placed = placeDataset(base, unsaved, modelSources, choice);
       ({ document: base, sources } = placed);
       candidate[candidate.kind === 'dataset' ? 'fragment' : 'datasetFragment'] = placed.fragment;
     }
     candidate.sources = sources;
+    if (!isQuery) await this.assertMayCheck(person, sources, base, candidate, stored?.element.dataset);
     const target: CheckTarget = { id: model.id, modelVersion: model.modelVersion, sources };
     assertDatasetExists(base, candidate);
 
@@ -157,7 +167,7 @@ export class ElementCheckService {
     }
     await this.prisma.auditEvent.create({
       data: {
-        actorUserId: userId,
+        actorUserId: person.id,
         action: 'semantic_model.candidate_checked',
         targetType: 'semantic_model',
         targetId: semanticModelId,
@@ -196,6 +206,13 @@ export class ElementCheckService {
     return { check, warnings };
   }
 
+  /** 403 unless the person may use every connection the element reads. */
+  private async assertMayCheck(person: PersonActor, sources: readonly RunSource[], document: unknown, { kind, fragment, dataset, datasetFragment }: Candidate, storedIn?: string): Promise<void> {
+    if (kind === 'dataset') return this.connections.assertMayReadDatasets(person, sources, [fragment]);
+    const beside = datasetFragment ? { semantic_model: [{ datasets: [...documentDatasets(document), datasetFragment] }] } : document;
+    return this.connections.assertMayReadElement(person, sources, beside, { kind, key: String(fragment.name), dataset: storedIn ?? dataset, fragment });
+  }
+
   /** The engine a replaced dataset or field is on: its formulas are rewritten in that dialect. */
   private engineOf(document: unknown, stored: DocElement | undefined, sources: readonly RunSource[]): string | null {
     return formulaEngineOfDataset(documentDatasets(document).find((d) => d.name === stored?.dataset), sources);
@@ -219,9 +236,9 @@ export class ElementCheckService {
   }
 
   /** The source a query that is not stored is checked in; 403 `QUERY_DATASETS_DISABLED` before a connection is looked up. */
-  private async queryScope(dataset: Obj, modelSources: readonly RunSource[], choice: SourceChoice): Promise<ChosenSource> {
+  private async queryScope(dataset: Obj, modelSources: readonly RunSource[], choice: SourceChoice, person: PersonActor): Promise<ChosenSource> {
     await this.queries().assertEnabled();
-    const scope = await this.sourceChoice.choose(modelSources, choice);
+    const scope = await this.sourceChoice.choose(modelSources, choice, person);
     readQueryIn(dataset, scope);
     return scope;
   }

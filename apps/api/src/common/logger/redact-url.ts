@@ -17,6 +17,11 @@ const SENSITIVE_QUERY_PARAMS: ReadonlyArray<{ path: RegExp; params: readonly str
   { path: /\/data-agent\/chats\/?$/, params: ['search'] },
   // #640: the text typed to find a connection or a table.
   { path: /\/catalog\/(?:connections|tables)\/?$/, params: ['q'] },
+  // ACC.2 (#1376): the text typed to find a group, or a person or group to share with.
+  { path: /\/api\/groups\/?$/, params: ['q'] },
+  { path: /\/access\/subjects\/?$/, params: ['q'] },
+  // ACC.10 (#1384): the text typed to find an item in the access review.
+  { path: /\/access\/review(?:\/export)?\/?$/, params: ['q'] },
   // #1342: the text typed to find a database or a schema.
   { path: /\/catalog\/connections\/[^/]+\/tree\/?$/, params: ['q'] },
   // #877: what Google or Microsoft sends back: the authorization code, the state and its error text.

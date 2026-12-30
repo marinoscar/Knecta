@@ -32,6 +32,10 @@ import { SuggestionsController } from '../src/semantic-models/suggestions/sugges
 import { SuggestionsService } from '../src/semantic-models/suggestions/suggestions.service';
 import { SynonymJobRetentionTask } from '../src/semantic-models/suggestions/synonym-job-retention.task';
 import { SYNONYM_JOB, SYNONYM_JOB_KEPT_MS, SynonymJobsService } from '../src/semantic-models/suggestions/synonym-jobs.service';
+import type { AccessLevel } from '../src/access/access-items';
+import { AccessService } from '../src/access/access.service';
+import { openAccess } from './helpers/open-access';
+import { asAdmin } from './helpers/people';
 
 const database = process.env.SYNONYM_JOBS_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -84,7 +88,7 @@ describeIfDb('synonym suggestion jobs (PostgreSQL)', () => {
 
   const WRITE = ['semantic_models:read', 'semantic_models:write'];
   const READ = ['semantic_models:read'];
-  const as = (id: string, permissions: string[] = READ) => ({ id, permissions });
+  const as = (id: string, permissions: string[] = READ) => ({ id, permissions, roles: ['contributor'] });
   const releaseAll = () => held.splice(0).forEach((open) => open());
 
   const llm = () => ({
@@ -118,11 +122,13 @@ describeIfDb('synonym suggestion jobs (PostgreSQL)', () => {
       { getSettings: async () => settings } as never,
     );
 
-  /** One API process: its own runner and database client. */
-  const apiProcess = (prisma: PrismaClient = db) => {
+  /** One API process: its own runner and database client. `level` is what everyone has on every model. */
+  const apiProcess = (prisma: PrismaClient = db, level: AccessLevel | null = 'edit') => {
     const runner = new JobRunner();
+    const access = openAccess(prisma);
+    access.levelFor = () => level;
     runners.push(runner);
-    return { runner, jobs: new SynonymJobsService(prisma as unknown as PrismaService, suggestionsService(prisma), runner) };
+    return { runner, jobs: new SynonymJobsService(prisma as unknown as PrismaService, suggestionsService(prisma), runner, access) };
   };
   type Api = ReturnType<typeof apiProcess>;
 
@@ -232,7 +238,7 @@ describeIfDb('synonym suggestion jobs (PostgreSQL)', () => {
     const api = apiProcess();
     behaviour = () => 'hold';
     const before = await stored();
-    const { jobId, progress } = await api.jobs.start(modelId, { mode: 'grounded' }, owner);
+    const { jobId, progress } = await api.jobs.start(modelId, { mode: 'grounded' }, asAdmin(owner));
     expect(progress).toMatchObject({ kind: 'suggest_synonyms', status: 'running', percent: 0, canCancel: true, canRetry: false });
 
     const percents = [progress.percent];
@@ -269,8 +275,8 @@ describeIfDb('synonym suggestion jobs (PostgreSQL)', () => {
     const a = apiProcess(db);
     const b = apiProcess(db2);
     const results = await Promise.allSettled([
-      a.jobs.start(modelId, { mode: 'grounded' }, owner),
-      b.jobs.start(modelId, { mode: 'grounded' }, owner),
+      a.jobs.start(modelId, { mode: 'grounded' }, asAdmin(owner)),
+      b.jobs.start(modelId, { mode: 'grounded' }, asAdmin(owner)),
     ]);
     const started = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
     const refused = results.flatMap((r) => (r.status === 'rejected' ? [r.reason] : []));
@@ -280,9 +286,9 @@ describeIfDb('synonym suggestion jobs (PostgreSQL)', () => {
     expect(refused[0].getResponse()).toMatchObject({ code: 'SUGGESTIONS_RUNNING', details: { jobId: started[0].jobId } });
     expect(await db.semanticModelSuggestionJob.count({ where: { semanticModelId: modelId } })).toBe(1);
 
-    await expect(b.jobs.start(modelId, { mode: 'grounded' }, stranger)).resolves.toBeDefined();
+    await expect(b.jobs.start(modelId, { mode: 'grounded' }, asAdmin(stranger))).resolves.toBeDefined();
     // Another model is another job
-    await expect(a.jobs.start(await newModel(), { mode: 'grounded' }, owner)).resolves.toBeDefined();
+    await expect(a.jobs.start(await newModel(), { mode: 'grounded' }, asAdmin(owner))).resolves.toBeDefined();
   });
 
   it.each([
@@ -293,7 +299,7 @@ describeIfDb('synonym suggestion jobs (PostgreSQL)', () => {
     const a = apiProcess(db);
     const b = apiProcess(db2);
     const before = await stored();
-    const { jobId } = await a.jobs.start(modelId, { mode: 'grounded' }, owner);
+    const { jobId } = await a.jobs.start(modelId, { mode: 'grounded' }, asAdmin(owner));
     await firstBatchStored(jobId);
     const reached = (await read(a, jobId)).progress.percent;
     expect(reached).toBeGreaterThan(0);
@@ -326,7 +332,7 @@ describeIfDb('synonym suggestion jobs (PostgreSQL)', () => {
     holdSecondBatch();
     const api = apiProcess();
 
-    const first = await api.jobs.start(modelId, { mode: 'grounded' }, owner);
+    const first = await api.jobs.start(modelId, { mode: 'grounded' }, asAdmin(owner));
     await done(api, first.jobId);
     const view = await read(api, first.jobId);
     expect(limit).toHaveBeenCalledWith(10000);
@@ -335,7 +341,7 @@ describeIfDb('synonym suggestion jobs (PostgreSQL)', () => {
     expect(view.result!.skipped).toMatchObject([{ dataset: 'd', field: 'f5', reason: 'llm_timeout' }]);
 
     behaviour = () => 'hold';
-    const second = await api.jobs.start(modelId, { mode: 'grounded' }, owner);
+    const second = await api.jobs.start(modelId, { mode: 'grounded' }, asAdmin(owner));
     await done(api, second.jobId);
     expect((await read(api, second.jobId)).progress).toMatchObject({ status: 'failed', errorCode: 'llm_timeout' });
     expect((await audits()).map((a) => [a.meta.outcome, a.meta.failedBatches])).toEqual([
@@ -347,7 +353,7 @@ describeIfDb('synonym suggestion jobs (PostgreSQL)', () => {
   it('fails with suggestions_failed when every model call fails, logging nothing the provider said', async () => {
     behaviour = () => 'fail';
     const api = apiProcess();
-    const { jobId } = await api.jobs.start(modelId, { mode: 'grounded', context: SECRET.requestContext }, owner);
+    const { jobId } = await api.jobs.start(modelId, { mode: 'grounded', context: SECRET.requestContext }, asAdmin(owner));
     await done(api, jobId);
 
     const view = await read(api, jobId);
@@ -364,7 +370,7 @@ describeIfDb('synonym suggestion jobs (PostgreSQL)', () => {
 
   it('writes one audit entry per job, and holds no text of the model or the answer outside the result', async () => {
     const api = apiProcess();
-    const { jobId } = await api.jobs.start(modelId, { mode: 'grounded', context: SECRET.requestContext }, owner);
+    const { jobId } = await api.jobs.start(modelId, { mode: 'grounded', context: SECRET.requestContext }, asAdmin(owner));
     await done(api, jobId);
     // The sweep and the purge of a finished job write no second one
     await api.runner.sweep(SYNONYM_JOB);
@@ -393,7 +399,7 @@ describeIfDb('synonym suggestion jobs (PostgreSQL)', () => {
     const a = apiProcess(db);
     const b = apiProcess(db2);
     const before = await stored();
-    const { jobId } = await a.jobs.start(modelId, { mode: 'grounded' }, owner);
+    const { jobId } = await a.jobs.start(modelId, { mode: 'grounded' }, asAdmin(owner));
     await firstBatchStored(jobId);
     const reached = (await read(a, jobId)).progress.percent;
 
@@ -417,14 +423,14 @@ describeIfDb('synonym suggestion jobs (PostgreSQL)', () => {
     expect(asked).toHaveLength(2);
     // The person can ask again
     behaviour = () => 'answer';
-    await expect(b.jobs.start(modelId, { mode: 'grounded' }, owner)).resolves.toBeDefined();
+    await expect(b.jobs.start(modelId, { mode: 'grounded' }, asAdmin(owner))).resolves.toBeDefined();
   });
 
   it('refuses the late answer of a process that went silent and was swept', async () => {
     holdSecondBatch();
     const a = apiProcess(db);
     const b = apiProcess(db2);
-    const { jobId } = await a.jobs.start(modelId, { mode: 'grounded' }, owner);
+    const { jobId } = await a.jobs.start(modelId, { mode: 'grounded' }, asAdmin(owner));
     await firstBatchStored(jobId);
     const running = done(a, jobId);
 
@@ -443,7 +449,7 @@ describeIfDb('synonym suggestion jobs (PostgreSQL)', () => {
     holdSecondBatch();
     const a = apiProcess(db);
     const b = apiProcess(db2);
-    const { jobId } = await a.jobs.start(modelId, { mode: 'grounded' }, owner);
+    const { jobId } = await a.jobs.start(modelId, { mode: 'grounded' }, asAdmin(owner));
     await firstBatchStored(jobId);
 
     await b.jobs.cancel(modelId, jobId, as(owner));
@@ -459,7 +465,7 @@ describeIfDb('synonym suggestion jobs (PostgreSQL)', () => {
   it('goes away with its model while it runs, without an audit entry or a new row', async () => {
     holdSecondBatch();
     const api = apiProcess();
-    const { jobId } = await api.jobs.start(modelId, { mode: 'grounded' }, owner);
+    const { jobId } = await api.jobs.start(modelId, { mode: 'grounded' }, asAdmin(owner));
     await firstBatchStored(jobId);
     const running = done(api, jobId);
 
@@ -476,7 +482,7 @@ describeIfDb('synonym suggestion jobs (PostgreSQL)', () => {
   it('is read and stopped by its owner and by who may write semantic models; 404 for anyone else', async () => {
     behaviour = () => 'hold';
     const api = apiProcess();
-    const { jobId } = await api.jobs.start(modelId, { mode: 'grounded' }, owner);
+    const { jobId } = await api.jobs.start(modelId, { mode: 'grounded' }, asAdmin(owner));
     const otherModel = await newModel();
     const notFound = { status: 404, response: { code: 'SUGGESTIONS_NOT_FOUND' } };
 
@@ -488,6 +494,13 @@ describeIfDb('synonym suggestion jobs (PostgreSQL)', () => {
     expect((await db.semanticModelSuggestionJob.findUniqueOrThrow({ where: { id: jobId } })).cancelRequestedAt).toBeNull();
 
     await expect(api.jobs.get(modelId, jobId, as(owner))).resolves.toMatchObject({ jobId });
+    // The role permission is not enough without the level on the model
+    for (const level of [null, 'use'] as const) {
+      const limited = apiProcess(db, level).jobs;
+      await expect(limited.get(modelId, jobId, as(stranger, WRITE))).rejects.toMatchObject(notFound);
+      await expect(limited.cancel(modelId, jobId, as(stranger, WRITE))).rejects.toMatchObject(notFound);
+      await expect(limited.get(modelId, jobId, as(owner))).resolves.toMatchObject({ jobId });
+    }
     await expect(api.jobs.get(modelId, jobId, as(stranger, WRITE))).resolves.toMatchObject({ jobId });
     await expect(api.jobs.cancel(modelId, jobId, as(stranger, WRITE))).resolves.toMatchObject({ jobId });
   });
@@ -530,13 +543,16 @@ describeIfDb('synonym suggestion jobs (PostgreSQL)', () => {
       const signedIn = {
         canActivate: (context: { switchToHttp(): { getRequest(): any } }) => {
           const request = context.switchToHttp().getRequest();
-          request.user = as(request.headers['x-user'], String(request.headers['x-permissions']).split(','));
+          const permissions = String(request.headers['x-permissions']).split(',');
+          const role = { name: 'contributor', rolePermissions: permissions.map((name) => ({ permission: { name } })) };
+          request.user = { ...as(request.headers['x-user'], permissions), userRoles: [{ role }] };
           return true;
         },
       };
       const module = await Test.createTestingModule({
         controllers: [SuggestionsController],
         providers: [
+          { provide: AccessService, useValue: openAccess(db) },
           { provide: SuggestionsService, useValue: suggestionsService(db) },
           { provide: SynonymJobsService, useValue: api.jobs },
           { provide: SemanticModelElementsService, useValue: { ensureRows: async () => undefined } },

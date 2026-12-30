@@ -30,7 +30,7 @@ No data for a process yet? Describe the business first and connect the data when
 - **Keep it healthy**: the [Ontology Doctor](docs/guides/ONTOLOGY-DOCTOR.md) tells you what broke when a source database changes, and how to fix it.
 - **Measure** accuracy, cost and speed with benchmarks inside the product.
 - **Control AI use**: see the tokens each person, feature and model used, set a daily token budget per person and download the figures.
-- **Control access** (planned): share each connection, semantic model and ontology with the people who need it. See [planned access control](#planned-access-control-for-connections-semantic-models-and-ontologies).
+- **Control access**: share each connection, semantic model and ontology with the people and groups who need it. See [access per item](#access-per-connection-semantic-model-and-ontology).
 - **Choose the model** (planned): pick which AI model answers a question. See [planned model selection](#planned-model-selection).
 
 ---
@@ -209,7 +209,7 @@ You can describe a process before there is data for it, and connect the data whe
 - **Connect the data** from a semantic model that describes it. Check the suggested matches concept by concept, then connect the confirmed ones with one button. Nothing is written before that. Suggestions do not read your data, so confirm only what you know.
 - **The choice of semantic model is for good.** It cannot be changed or disconnected later.
 - **No concept is lost**, and every step is in the change history.
-- **Who can do what:** describing and connecting need `ontologies:write` (connecting also `semantic_models:read`), and asking needs `data_agent:write`. Viewers read only.
+- **Who can do what:** describing and connecting need `ontologies:write` (connecting also `semantic_models:read`), and asking needs `data_agent:write` and "Can use" on the ontology. Viewers can ask, but change no ontology.
 - **Partial answers** leave out a detail without data and say so first. They are off by default, and their effect on accuracy has not been measured.
 
 Details: [the guide](docs/guides/BUSINESS-FIRST-ONTOLOGY.md) and [the specification](docs/specs/BUSINESS-FIRST-ONTOLOGY.md).
@@ -360,7 +360,7 @@ Setup and troubleshooting: [docs/MCP-CLIENTS.md](docs/MCP-CLIENTS.md). Technical
 ## Security and sign-in
 
 - **Sign-in** with Google or Microsoft single sign-on and/or email and password. Passwords need no email service, so they work air-gapped.
-- **Access** is limited by an email allowlist and three roles: Admin, Contributor and Viewer.
+- **Access** is limited by an email allowlist and three roles (Admin, Contributor and Viewer), and by [sharing of each item](#access-per-connection-semantic-model-and-ontology).
 - **Personal access tokens** for the web API.
 - **Encrypted credentials** (AES-256-GCM) for connections and LLM providers.
 - **Audit trail** of security and data actions.
@@ -375,28 +375,27 @@ Setup and troubleshooting: [docs/MCP-CLIENTS.md](docs/MCP-CLIENTS.md). Technical
 
 Details: [docs/SECURITY-ARCHITECTURE.md](docs/SECURITY-ARCHITECTURE.md) and [docs/guides/PASSWORD-SIGN-IN.md](docs/guides/PASSWORD-SIGN-IN.md).
 
-### Planned: access control for connections, semantic models and ontologies
+### Access per connection, semantic model and ontology
 
-This is planned and not built yet. Until it is built, every signed-in user can see all connections, semantic models and ontologies.
+A role says what a person may do. Sharing says to which items.
 
-- A new item is private to its owner until the owner shares it.
+- A new item is private to its owner. Items that existed before this feature stay shared with everyone until an owner narrows them.
 - Share with a person, a group or everyone, as "Can use" or "Can edit". A connection has "Can use" only.
-- Administrators see everything and manage groups.
-- Access review shows who can see what.
-- Viewers may ask questions on what is shared with them.
-- Public chat links can be switched off.
+- Administrators see everything, manage groups and have an **Access review** page that shows who can reach what.
+- Viewers can ask questions on the ontologies shared with them.
+- Public chat links have their own switch. It is off on a new installation.
 - The web app, the API and MCP apply the same check.
 
-This is not row-level security. Everyone who can use an ontology sees all the data it reaches.
+Knecta has no row-level security. Everyone who can use an ontology sees all the data it reaches.
 
 <p align="center">
-  <a href="docs/ux/mocks/access-control/README.md"><img src="docs/ux/mocks/access-control/05-share-ontology.png" alt="Planned design: sharing an ontology with a group, with the access level of each person" width="49%"></a>
-  <a href="docs/ux/mocks/access-control/README.md"><img src="docs/ux/mocks/access-control/12-access-review.png" alt="Planned design: access review listing each item, its owner and who can reach it" width="49%"></a>
+  <a href="docs/guides/ACCESS-CONTROL.md"><img src="docs/ux/screenshots/web-access-share-ontology-desktop-dark.png" alt="Share dialog of an ontology with its owner, people and groups and their access" width="49%"></a>
+  <a href="docs/guides/ACCESS-CONTROL.md"><img src="docs/ux/screenshots/web-access-review-desktop-dark.png" alt="Access review page listing each item, its owner and who can reach it" width="49%"></a>
   <br>
-  <sub>Planned: sharing an ontology and reviewing access (approved design, sample data).</sub>
+  <sub>Sharing an ontology and reviewing access.</sub>
 </p>
 
-Details: [epic #1372](https://github.com/marinoscar/knecta/issues/1372) and [the approved mocks](docs/ux/mocks/access-control/README.md).
+Details: [guide for administrators](docs/guides/ACCESS-CONTROL.md) and [specification](docs/specs/ACCESS-CONTROL.md).
 
 ## Phone and command line
 
@@ -513,7 +512,7 @@ cd apps/web && npm test
 **Guides**
 
 - [Development](docs/DEVELOPMENT.md), [Architecture](docs/ARCHITECTURE.md), [API](docs/API.md), [Testing](docs/TESTING.md)
-- [Security architecture](docs/SECURITY-ARCHITECTURE.md), [Password sign-in](docs/guides/PASSWORD-SIGN-IN.md), [Device authorization](docs/DEVICE-AUTH.md), [Service access](docs/SERVICE-ACCESS.md)
+- [Security architecture](docs/SECURITY-ARCHITECTURE.md), [Password sign-in](docs/guides/PASSWORD-SIGN-IN.md), [Access control](docs/guides/ACCESS-CONTROL.md), [Device authorization](docs/DEVICE-AUTH.md), [Service access](docs/SERVICE-ACCESS.md)
 - [AI clients (MCP)](docs/MCP-CLIENTS.md), [Ontology experience](docs/ONTOLOGY-EXPERIENCE.md), [Business-first ontology](docs/guides/BUSINESS-FIRST-ONTOLOGY.md), [Reviewing a semantic model](docs/guides/SEMANTIC-MODEL-REVIEW.md), [Adding to a semantic model by hand](docs/guides/SEMANTIC-MODEL-AUTHORING.md), [Semantic models across several connections](docs/guides/SEMANTIC-MODELS-ACROSS-CONNECTIONS.md), [Ontology Doctor](docs/guides/ONTOLOGY-DOCTOR.md), [AI usage and daily token caps](docs/guides/AI-USAGE.md), [Change history](docs/guides/CHANGE-HISTORY.md), [Excel workbooks](docs/guides/EXCEL-WORKBOOKS.md)
 - [Snowflake key pair setup](docs/guides/SNOWFLAKE-KEY-PAIR-SETUP.md), [Databricks OAuth setup](docs/guides/DATABRICKS-OAUTH-M2M-SETUP.md)
 

@@ -374,6 +374,8 @@ export type SemanticModelUpdate = SemanticModel & {
   validation?: { fixedIssues: string[]; warnings: string[] };
   /** The ontologies to rebuild after this write; absent when the API could not tell. */
   ontologiesOutOfDate?: OntologyOutOfDate[];
+  /** How many more there are that the person has no access to. */
+  ontologiesOutOfDateHidden?: number;
 };
 
 /**

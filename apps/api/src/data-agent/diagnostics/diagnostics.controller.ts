@@ -4,6 +4,7 @@ import type { FastifyReply } from 'fastify';
 
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
 import { RateLimiter } from '../../oauth/rate-limiter';
@@ -36,7 +37,7 @@ export class DiagnosticsController {
   constructor(private readonly exportService: DiagnosticsExportService) {}
 
   @Get('chats/:chatId/messages/:messageId/diagnostics')
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_READ] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_READ], access: 'in-service' })
   @ApiOperation({
     summary: 'Download the diagnostics of one of your answers',
     description:
@@ -59,17 +60,17 @@ export class DiagnosticsController {
     @Param('chatId', ParseUUIDPipe) chatId: string,
     @Param('messageId', ParseUUIDPipe) messageId: string,
     @Query() query: MessageDiagnosticsQueryDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
     @Res() res: FastifyReply,
   ) {
     await this.exportService.assertEnabled();
-    await countDiagnosticsDownload(this.limiter, userId, res);
-    const file = await this.exportService.exportMessage(chatId, messageId, userId, query.format, query.level);
+    await countDiagnosticsDownload(this.limiter, user.id, res);
+    const file = await this.exportService.exportMessage(chatId, messageId, user, query.format, query.level);
     return sendDiagnosticsFile(res, file);
   }
 
   @Get('chats/:chatId/diagnostics')
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_READ] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_READ], access: 'in-service' })
   @ApiOperation({
     summary: 'Download the diagnostics of one of your chats',
     description:
@@ -90,12 +91,12 @@ export class DiagnosticsController {
   async chatDiagnostics(
     @Param('chatId', ParseUUIDPipe) chatId: string,
     @Query() query: ChatDiagnosticsQueryDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
     @Res() res: FastifyReply,
   ) {
     await this.exportService.assertEnabled();
-    await countDiagnosticsDownload(this.limiter, userId, res);
-    const file = await this.exportService.exportChat(chatId, userId, query.format, query.level);
+    await countDiagnosticsDownload(this.limiter, user.id, res);
+    const file = await this.exportService.exportChat(chatId, user, query.format, query.level);
     return sendDiagnosticsFile(res, file);
   }
 }

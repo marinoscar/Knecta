@@ -1,6 +1,7 @@
 import { ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
+import { itemNotFound } from '../../access/access-items';
 import { withModelHistory } from '../../change-history/model-history';
 import { PrismaService } from '../../prisma/prisma.service';
 import { announceModelChange } from '../semantic-model-events';
@@ -223,7 +224,7 @@ export class GenerationContextService {
    * waits for its person as one that was uploaded to be saved.
    */
   async addReadFile(modelId: string, partId: string, { text, file }: ReadContextFile, userId: string, prove: (tx: Prisma.TransactionClient) => Promise<void>): Promise<'added' | 'removed' | 'no_room'> {
-    const outcome = await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, modelId, { action: 'context_updated', actorUserId: userId }, async () => {
+    const outcome = await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, modelId, { action: 'context_updated', actorUserId: userId, guard: 'context' }, async () => {
       await prove(tx);
       const parts = await this.savedParts(tx, modelId);
       const upload = { id: partId, stagedModelId: modelId };
@@ -262,7 +263,7 @@ export class GenerationContextService {
 
   /** Takes a file out of the context; false when none of its files has this id. */
   async removeFile(modelId: string, partId: string, userId: string): Promise<boolean> {
-    const removed = await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, modelId, { action: 'context_updated', actorUserId: userId }, async () => {
+    const removed = await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, modelId, { action: 'context_updated', actorUserId: userId, guard: 'context' }, async () => {
       const parts = await this.savedParts(tx, modelId);
       const part = parts.find((p) => p.id === partId && p.fileName !== null);
       if (!part) return false;
@@ -341,7 +342,7 @@ export class GenerationContextService {
     const { staged, parts, next, same } = await this.nextOf(row, input, userId);
     if (same) return false;
     const now = new Date();
-    const meta = opts.recorded?.history ?? ({ action: 'context_updated', actorUserId: userId, runId: opts.runId } as const);
+    const meta = opts.recorded?.history ?? ({ action: 'context_updated', actorUserId: userId, runId: opts.runId, guard: 'context' } as const);
     await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, row.id, meta, async () => {
       const updated = await tx.semanticModel.updateMany({
         where: { id: row.id, modelVersion: opts.expectedVersion },
@@ -416,7 +417,7 @@ export class GenerationContextService {
 
   private async load(modelId: string): Promise<ContextRow> {
     const row = await this.prisma.semanticModel.findUnique({ where: { id: modelId }, select: CONTEXT_SELECT });
-    if (!row) throw modelNotFound(modelId);
+    if (!row) throw itemNotFound('semantic_model', modelId);
     return { ...row, contextParts: row.contextParts.map(withKind) };
   }
 

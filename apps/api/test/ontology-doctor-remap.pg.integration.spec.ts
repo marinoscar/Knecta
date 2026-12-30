@@ -28,6 +28,7 @@ import { FieldRemapService } from '../src/semantic-models/elements/field-remap.s
 import { RelationshipRecheckService } from '../src/semantic-models/elements/relationship-recheck.service';
 import { SemanticModelElementsService } from '../src/semantic-models/elements/semantic-model-elements.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
+import { asAdmin } from './helpers/people';
 
 const APP_DB = `knecta_doctor_e2e_remap_${process.pid}`;
 const WAREHOUSE_DB = `knecta_doctor_e2e_remap_wh_${process.pid}`;
@@ -89,7 +90,7 @@ describeDoctorPg('Remap a field on PostgreSQL (integration, OD.16)', () => {
   const row = (kind: 'field' | 'relationship' | 'metric', key: string) =>
     prisma.semanticModelElement.findUniqueOrThrow({ where: { semanticModelId_kind_key: { semanticModelId: modelId, kind, key } } });
   const audits = () => prisma.auditEvent.findMany({ where: { targetId: modelId, action: 'semantic_model.field_remapped' } });
-  const user = () => ({ id: userId, canReadOntologies: true });
+  const user = () => ({ ...asAdmin(userId), canReadOntologies: true });
 
   /** The verified queries as PostgreSQL holds them, every column. */
   async function verifiedQueryRows(): Promise<string> {
@@ -252,7 +253,7 @@ describeDoctorPg('Remap a field on PostgreSQL (integration, OD.16)', () => {
 
     expect(await removedColumns()).toEqual([]);
     const relationship = await row('relationship', 'customers_to_regions');
-    await new RelationshipRecheckService(prisma as unknown as PrismaService, discovery, { getSettings: async () => ({}) } as any).recheck(modelId, relationship.id, 2, userId);
+    await new RelationshipRecheckService(prisma as unknown as PrismaService, discovery, { getSettings: async () => ({}) } as any).recheck(modelId, relationship.id, 2, asAdmin(userId));
     expect(await row('relationship', 'customers_to_regions')).toMatchObject({ checkStatus: 'passed' });
     expect(((await stored()).model as any).semantic_model[0].relationships[0].to_columns).toEqual(['region_code']);
   });

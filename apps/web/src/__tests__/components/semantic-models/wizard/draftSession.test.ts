@@ -179,3 +179,19 @@ describe('draftSession', () => {
     writes.forEach((write) => expect(write).not.toHaveBeenCalled());
   });
 });
+
+describe('draftSession: connections that are not available (#1383)', () => {
+  it('keeps them and their tables on the server until the person goes on without them', async () => {
+    const { log, session } = await open({ name: 'Ventas', connectionIds: ['wh'], selection: [ref('orders')], queryHistory: { wh: true }, unavailableConnections: 1 });
+    expect(session.unavailable()).toBe(1);
+    change(session, { name: 'Ventas 2', connectionIds: ['wh', 'lake'], selection: [], queryHistory: { wh: false } });
+    expect(await session.flush()).toBe(true);
+    expect(log.saved).toStrictEqual([{ name: 'Ventas 2' }]);
+
+    change(session, { connectionIds: ['wh'], selection: [ref('orders')] });
+    session.leaveOutUnavailable();
+    expect(session.unavailable()).toBe(0);
+    expect(await session.flush()).toBe(true);
+    expect(log.saved[1]).toStrictEqual({ connectionIds: ['wh'], selection: [ref('orders')], queryHistory: { wh: false } });
+  });
+});

@@ -8,7 +8,7 @@
 // relationships; BO.7 (#209) the slice endpoints; BO.8 (#210) search.
 import { saveBlob } from '../utils/saveBlob';
 import { api, ApiError } from './api';
-import { isTooManyRequests } from './errorCodes';
+import { accessSentence, isTooManyRequests } from './errorCodes';
 import { readBody } from './http';
 
 const enc = encodeURIComponent;
@@ -684,7 +684,7 @@ export function domainWriteError(err: unknown): string {
     if (err.code === 'DOMAIN_DESCRIPTION_TOO_LONG') return `A description has at most ${MAX_BUSINESS_DOMAIN_DESCRIPTION.toLocaleString('en-US')} characters.`;
     if (err.code === 'DOMAIN_UNCHANGED') return 'That is the name the domain already has.';
     if (err.code === 'DOMAIN_NAME_INVALID') return `A domain name has 1 to ${MAX_BUSINESS_DOMAIN_NAME} characters and cannot be "${UNASSIGNED_DOMAIN}".`;
-    if (err.status === 403) return 'You do not have permission to change domains.';
+    if (err.status === 403) return accessSentence(err.code) ?? 'You do not have permission to change domains.';
   }
   return err instanceof Error && err.message ? err.message : 'The change failed';
 }

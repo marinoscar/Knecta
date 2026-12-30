@@ -8,7 +8,7 @@ import { PrismaClient } from '@prisma/client';
 import neo4j from 'neo4j-driver';
 import { Client } from 'pg';
 import * as XLSX from 'xlsx';
-import { PERMISSIONS } from '../../src/common/constants/roles.constants';
+import { PERMISSIONS, ROLES } from '../../src/common/constants/roles.constants';
 import { DEFAULT_SYSTEM_SETTINGS } from '../../src/common/types/settings.types';
 import { buildBirdStandIn } from '../../src/benchmarks/public-packs/__tests__/stand-in';
 import { SuiteRegistry } from '../../src/benchmarks/suites/suite-registry';
@@ -100,11 +100,16 @@ export class World {
         await this.db.permission.upsert({ where: { name }, update: {}, create: { name } })
       );
     }
-    const role = await this.db.role.create({
-      data: {
-        name: `long-running-${randomUUID()}`,
-        rolePermissions: { create: permissions.map((p) => ({ permissionId: p.id })) },
-      },
+    // An administrator, as in the product: only one can run benchmarks, and only one reaches
+    // the items of the installed suite, which the benchmarks' system user owns
+    const role = await this.db.role.upsert({
+      where: { name: ROLES.ADMIN },
+      update: {},
+      create: { name: ROLES.ADMIN },
+    });
+    await this.db.rolePermission.createMany({
+      data: permissions.map((p) => ({ roleId: role.id, permissionId: p.id })),
+      skipDuplicates: true,
     });
     const user = await this.db.user.create({
       data: {

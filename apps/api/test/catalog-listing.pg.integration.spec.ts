@@ -25,6 +25,7 @@ import { WarehouseConnectionPool } from '../src/connections/pool/warehouse-conne
 import { runValidatedQuery } from '../src/data-agent/agent/utils/validated-query';
 import { DiscoveryService } from '../src/discovery/discovery.service';
 import { createValidatedMetricDryRunner } from '../src/semantic-models/agent/metrics/metric-checks';
+import { asAdmin } from './helpers/people';
 
 const database = process.env.CATALOG_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -201,25 +202,25 @@ describeIfDb('Catalog listings (PostgreSQL integration, #640)', () => {
     };
 
     const tree = await timed('tree of the database, cold', () =>
-      service.tree(connection.id, { database: database!, refresh: false }),
+      service.tree(connection.id, { database: database!, refresh: false }, asAdmin()),
     );
     const schemas = (tree as { schemas: { name: string; tableCount: number | null }[] }).schemas;
     expect(schemas.find((s) => s.name === BIG_SCHEMA)?.tableCount).toBe(BIG_TABLES);
     // The warehouse counts every schema in one statement: no table is listed (#1342)
     expect(calls()).toEqual([0, 1, 0, 1, 0]);
-    await timed('tree of the database, warm', () => service.tree(connection.id, { database: database!, refresh: false }));
+    await timed('tree of the database, warm', () => service.tree(connection.id, { database: database!, refresh: false }, asAdmin()));
     expect(calls()).toEqual([0, 1, 0, 1, 0]);
 
     const query = (input: Record<string, unknown>) => catalogTablesQuerySchema.parse({ connectionIds: [connection.id], ...input });
     const cold = await timed('search in 1,000 tables, refreshed', () =>
-      service.listTables(query({ schema: BIG_SCHEMA, q: 'table_', refresh: 'true' })),
+      service.listTables(query({ schema: BIG_SCHEMA, q: 'table_', refresh: 'true' }), asAdmin()),
     );
     expect(cold).toMatchObject({ total: BIG_TABLES, totalIsExact: true, hasMore: true, partial: [] });
     expect(cold.items).toHaveLength(50);
     expect(cold.items[0]).toMatchObject({ name: 'table_0001', type: 'table', columnCount: 3 });
     const after = calls();
     const last = await timed('page 20 of the same search, warm', () =>
-      service.listTables(query({ schema: BIG_SCHEMA, q: 'table_', page: 20 })),
+      service.listTables(query({ schema: BIG_SCHEMA, q: 'table_', page: 20 }), asAdmin()),
     );
     expect(last.items[49].name).toBe('table_1000');
     expect(last.hasMore).toBe(false);
@@ -227,7 +228,7 @@ describeIfDb('Catalog listings (PostgreSQL integration, #640)', () => {
     const read = calls();
     expect(read[2]).toBe(0);
     expect(read[4]).toBeGreaterThan(after[4]);
-    await timed('page 20 again', () => service.listTables(query({ schema: BIG_SCHEMA, q: 'table_', page: 20 })));
+    await timed('page 20 again', () => service.listTables(query({ schema: BIG_SCHEMA, q: 'table_', page: 20 }), asAdmin()));
     expect(calls()).toEqual(read);
     jest.restoreAllMocks();
   });
@@ -281,7 +282,7 @@ describeIfDb('A database other than the saved one (PostgreSQL integration, #892)
   const code = (promise: Promise<unknown>) => promise.then(() => 'no error', (e) => e.getResponse().code);
 
   it('lists every database the login can read, the saved one as the default', async () => {
-    const { databases, listing } = (await service.tree(id, { refresh: false })) as CatalogDatabases;
+    const { databases, listing } = (await service.tree(id, { refresh: false }, asAdmin())) as CatalogDatabases;
 
     expect(listing).toEqual({ status: 'complete' });
     expect(databases.filter((d) => d.name.endsWith(suffix))).toEqual([{ name: SAVED, default: true }, { name: OTHER }]);
@@ -289,22 +290,22 @@ describeIfDb('A database other than the saved one (PostgreSQL integration, #892)
   });
 
   it('reads the schemas, tables and columns of the other one', async () => {
-    await expect(service.tree(id, { database: OTHER, refresh: false })).resolves.toMatchObject({
+    await expect(service.tree(id, { database: OTHER, refresh: false }, asAdmin())).resolves.toMatchObject({
       database: OTHER,
       items: expect.arrayContaining([{ name: 'tienda', tableCount: 2 }]),
     });
     const filter = { connectionIds: [id], database: OTHER, schema: 'tienda' };
-    expect((await service.listTables(catalogTablesQuerySchema.parse(filter))).items.map((t) => [t.database, t.name, t.columnCount])).toEqual([
+    expect((await service.listTables(catalogTablesQuerySchema.parse(filter), asAdmin())).items.map((t) => [t.database, t.name, t.columnCount])).toEqual([
       [OTHER, 'facturas', 3],
       [OTHER, 'lineas', 2],
     ]);
-    expect((await service.resolveTables(filter)).items.map((t) => [t.database, t.table])).toEqual([[OTHER, 'facturas'], [OTHER, 'lineas']]);
-    const columns = await service.listColumns({ connectionId: id, database: OTHER, schema: 'tienda', table: 'facturas' });
+    expect((await service.resolveTables(filter, asAdmin())).items.map((t) => [t.database, t.table])).toEqual([[OTHER, 'facturas'], [OTHER, 'lineas']]);
+    const columns = await service.listColumns({ connectionId: id, database: OTHER, schema: 'tienda', table: 'facturas' }, asAdmin());
     expect(columns.map((c) => c.name)).toEqual(['id', 'origen', 'moneda']);
   });
 
   it('searches the saved one only when no database is named', async () => {
-    const page = await service.listTables(catalogTablesQuerySchema.parse({ connectionIds: [id], q: 'factura' }));
+    const page = await service.listTables(catalogTablesQuerySchema.parse({ connectionIds: [id], q: 'factura' }), asAdmin());
 
     expect(page.items.map((t) => [t.database, t.name])).toEqual([[SAVED, 'facturas']]);
   });
@@ -312,10 +313,10 @@ describeIfDb('A database other than the saved one (PostgreSQL integration, #892)
   it('is DATABASE_NOT_FOUND for a database the login may not connect to, or that does not exist', async () => {
     for (const database of [CLOSED, `${OTHER}_x`]) {
       const answers = await Promise.all([
-        code(service.tree(id, { database, refresh: false })),
-        code(service.listTables(catalogTablesQuerySchema.parse({ connectionIds: [id], database }))),
-        code(service.resolveTables({ connectionIds: [id], database })),
-        code(service.listColumns({ connectionId: id, database, schema: 'tienda', table: 'facturas' })),
+        code(service.tree(id, { database, refresh: false }, asAdmin())),
+        code(service.listTables(catalogTablesQuerySchema.parse({ connectionIds: [id], database }), asAdmin())),
+        code(service.resolveTables({ connectionIds: [id], database }, asAdmin())),
+        code(service.listColumns({ connectionId: id, database, schema: 'tienda', table: 'facturas' }, asAdmin())),
       ]);
       expect(answers).toEqual(Array(4).fill('DATABASE_NOT_FOUND'));
     }

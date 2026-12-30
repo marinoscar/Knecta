@@ -33,6 +33,7 @@ import { SemanticModelRegenerationService } from '../src/semantic-models/regener
 import { storedRuns } from '../src/semantic-models/runs/__tests__/helpers/stored-runs';
 import { SemanticModelsService } from '../src/semantic-models/semantic-models.service';
 import { selectionOfRun } from '../src/semantic-models/sources/run-selection';
+import { asAdmin } from './helpers/people';
 
 const PROVIDED = process.env.CONTEXT_IT_DATABASE;
 const describeIf = PROVIDED || process.env.ELEMENT_AUTHORING_IT === '1' ? describe : describe.skip;
@@ -62,6 +63,7 @@ describeIf('Generation context parts on PostgreSQL (SMC.7)', () => {
     users.push(user.id);
     return user.id;
   };
+  const asContributor = () => ({ id: author, roles: ['contributor'] });
   const newModel = async (data: Record<string, unknown> = {}) => {
     const model = await prisma.semanticModel.create({ data: { name: 'ctx-it', connectionId, databaseName: 'db', sources: { create: { key: 'main', connectionId, databaseName: 'db', position: 0 } }, ...data } });
     models.push(model.id);
@@ -264,7 +266,7 @@ describeIf('Generation context parts on PostgreSQL (SMC.7)', () => {
         await prisma.dataConnection.create({
           data: {
             name: `ctx-change-${randomUUID()}`, dbType: 'postgresql', host: pgSettings.host, port: pgSettings.port, databaseName: DATABASE,
-            username: pgSettings.user, encryptedCredential: encrypt(pgSettings.password, getEncryptionKey()), useSsl: false, lastTestResult: true,
+            username: pgSettings.user, encryptedCredential: encrypt(pgSettings.password, getEncryptionKey()), useSsl: false, lastTestResult: true, ownerUserId: author,
           },
         })
       ).id;
@@ -293,7 +295,7 @@ describeIf('Generation context parts on PostgreSQL (SMC.7)', () => {
       const { id: firstRun } = await new SemanticModelsService(prisma as unknown as PrismaService, undefined, undefined, undefined, storedRuns(prisma))
         .createRun(
           { name: `ctx-change-${randomUUID()}`, selection: ['orders', 'customers'].map((table) => ({ connectionId: warehouseId, database: DATABASE, schema: SCHEMA, table })) } as any,
-          author,
+          asAdmin(author),
         );
       const first = await execute(firstRun, chatModel('', BEFORE, described));
       expect(first.status).toBe('completed');
@@ -318,14 +320,14 @@ describeIf('Generation context parts on PostgreSQL (SMC.7)', () => {
         service,
         new SchemaTablesService(prisma as unknown as PrismaService, discovery),
       );
-      const impact = await impacts.impact(modelId, parts, author);
+      const impact = await impacts.impact(modelId, parts, asAdmin(author));
       expect(impact).toMatchObject({ everything: false, datasets: ['orders'], metrics: ['average_order'], unchanged: false });
 
       const saved = await service.put(modelId, { parts }, (await stored()).modelVersion, author);
       const run = await regeneration.createRun(
         modelId,
         createRegenerationRunSchema.parse({ scope: 'context_change', datasets: impact.datasets }),
-        author,
+        asAdmin(author),
         saved.modelVersion,
       );
       expect((await prisma.semanticModelRun.findUniqueOrThrow({ where: { id: run.id } })).plan).toMatchObject({

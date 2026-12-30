@@ -121,3 +121,38 @@ describe('ConnectionDialog: refused settings', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 });
+
+describe('ConnectionDialog: who may not change the settings (#1383)', () => {
+  const onSave = vi.fn();
+  const user = userEvent.setup({ delay: null });
+  const show = (changes: Partial<DataConnection>, settingsReadOnly = false) =>
+    render(<ConnectionDialog open connection={{ ...connection, ...changes }} settingsReadOnly={settingsReadOnly} onClose={vi.fn()} onSave={onSave} onTestNew={vi.fn()} />);
+  const rename = async () => {
+    await user.type(screen.getByLabelText(/connection name/i), ' 2');
+    await user.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+  };
+  beforeEach(() => {
+    vi.clearAllMocks();
+    onSave.mockReset();
+    onSave.mockResolvedValue(undefined);
+  });
+
+  it('shows the settings to an owner without a way to change them, and sends only name and description', async () => {
+    show({}, true);
+    expect(screen.getByLabelText(/^host/i)).toHaveValue('db.ventas.example.com');
+    expect(screen.getByLabelText(/^host/i)).toBeDisabled();
+    expect(screen.queryByLabelText(/^password/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Test Connection' })).not.toBeInTheDocument();
+    await rename();
+    expect(onSave).toHaveBeenCalledWith({ name: 'Ventas Monterrey 2', description: null });
+  });
+
+  it('shows no invented settings when the answer has none, and sends none', async () => {
+    show({ host: undefined, port: undefined, username: undefined, useSsl: undefined, options: undefined, hasCredential: undefined });
+    expect(screen.queryByLabelText(/^(host|port)/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/5432/)).not.toBeInTheDocument();
+    await rename();
+    expect(onSave).toHaveBeenCalledWith({ name: 'Ventas Monterrey 2', description: null });
+  });
+});

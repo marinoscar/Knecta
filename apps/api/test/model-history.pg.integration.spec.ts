@@ -469,7 +469,7 @@ describeIfDb('History of semantic models (PostgreSQL integration, #1164)', () =>
   it('a write that fails after it changed the model leaves neither the change nor a version', async () => {
     const id = await olderModel();
     const failed = db.$transaction((tx) =>
-      withModelHistory(tx, id, { action: 'model_edited', actorUserId: userId }, async () => {
+      withModelHistory(tx, id, { action: 'model_edited', actorUserId: userId, guard: 'system' }, async () => {
         await tx.semanticModel.update({ where: { id }, data: { modelVersion: { increment: 1 } } });
         throw new Error('stopped');
       }),
@@ -534,7 +534,7 @@ describeIfDb('History of semantic models (PostgreSQL integration, #1164)', () =>
   it('a change that does not raise the version is refused', async () => {
     const id = await olderModel();
     const write = db.$transaction((tx) =>
-      withModelHistory(tx, id, { action: 'model_edited', actorUserId: userId }, () =>
+      withModelHistory(tx, id, { action: 'model_edited', actorUserId: userId, guard: 'system' }, () =>
         tx.semanticModelElement.updateMany({ where: { semanticModelId: id, kind: 'metric' }, data: { reviewStatus: 'accepted' } }),
       ),
     );

@@ -24,6 +24,8 @@
 // `--suite semantic-context` runs tests/e2e/specs/semantic-context.spec.ts
 // (#1351): a model from notes, files and the tables of the hard test schema, then
 // an update of what a changed context affects.
+// `--suite access-control` runs tests/e2e/specs/access-control.spec.ts (#1386):
+// a shared connection and ontology, a Viewer who asks, and the access removed.
 //
 // Arguments after `--` go to Playwright (`-- -g "data import"`). `--serve` runs
 // no test: it keeps the stack up for a person to look at, until Ctrl+C.

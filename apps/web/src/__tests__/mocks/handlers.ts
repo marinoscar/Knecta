@@ -247,6 +247,7 @@ export const handlers = [
   http.get(`${API_BASE}/connections`, () => {
     return HttpResponse.json({
       data: {
+        canCreate: true,
         items: [
           {
             id: 'conn-1',

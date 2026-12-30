@@ -1,14 +1,15 @@
 /** The state of the steps "Connections" and "Tables" (#1340). It lives above the steps, so going on and back changes nothing. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useItemRights, useCanCreateConnections } from '../../access/useItemAccess';
 import { usePermissions } from '../../../hooks/usePermissions';
-import { getDataImports, testExistingConnection } from '../../../services/api';
+import { getConnection, getDataImports, testExistingConnection } from '../../../services/api';
 import {
   MAX_RUN_CONNECTIONS,
   catalogErrorMessage,
   dbTypeLabel,
   type CatalogConnection,
 } from '../../../services/catalog';
-import type { TableReference } from '../../../types';
+import type { DataConnection, TableReference } from '../../../types';
 import { useCatalogTree } from './useCatalogTree';
 import { countedTables, useSelectMany, type Notice } from './useSelectMany';
 import { useTableFinder } from './useTableFinder';
@@ -59,7 +60,7 @@ export function useTablePicker(start: PickerStart) {
   const isImport = (id: string) => imports.ids.has(id);
   const typeLabelOf = (c: CatalogConnection) => (isImport(c.id) ? 'Data import' : dbTypeLabel(c.dbType));
   const connectionOf = (id: string) => tree.connections.find((c) => c.id === id);
-  const nameOf = (id: string) => connectionOf(id)?.name ?? 'Deleted connection';
+  const nameOf = (id: string) => connectionOf(id)?.name ?? 'Connection not available';
 
   /** A run takes tested connections only, and those a data import made. */
   const needsTest = (id: string): boolean => {
@@ -83,7 +84,11 @@ export function useTablePicker(start: PickerStart) {
     },
     [],
   );
-  const canTest = hasPermission('connections:test');
+  // Who may only use a connection asks its owner to test it
+  const [levels, setLevels] = useState<Record<string, DataConnection | null>>({});
+  const rightsOn = useItemRights('connection');
+  const canTest = (id: string) => hasPermission('connections:test') && (!levels[id] || rightsOn(levels[id]).canTest);
+  const { mayCreate: canAddConnection } = useCanCreateConnections();
 
   // ------------------------------------------------------------ the chosen connections
   const [connectionIds, setConnectionIds] = useState<readonly string[]>(() => [...new Set([...start.connectionIds, ...start.tables.map((t) => t.connectionId)])]);
@@ -91,6 +96,16 @@ export function useTablePicker(start: PickerStart) {
   const sources = useMemo(() => tree.connections.filter((c) => c.capabilities.discovery && connectionIds.includes(c.id)), [tree.connections, connectionIds]);
 
   const finder = useTableFinder(sources);
+
+  const untested = hasPermission('connections:test') ? sources.filter((c) => needsTest(c.id) && !(c.id in levels)).map((c) => c.id).join(',') : '';
+  useEffect(() => {
+    for (const id of untested ? untested.split(',') : []) {
+      getConnection(id).then(
+        (connection) => setLevels((l) => ({ ...l, [id]: connection })),
+        () => setLevels((l) => ({ ...l, [id]: null })),
+      );
+    }
+  }, [untested]);
 
   // ------------------------------------------------------------ selecting
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -142,7 +157,7 @@ export function useTablePicker(start: PickerStart) {
     if (!connection.capabilities.discovery || (!connectionIds.includes(id) && connectionIds.length >= MAX_RUN_CONNECTIONS)) return;
     chooseConnection(id);
     // The test in the form is not recorded on the connection, and a run asks for one that is
-    if (canTest) void test(id);
+    if (hasPermission('connections:test')) void test(id);
   };
   useEffect(() => {
     if (tree.status !== 'ready' || added.current === null) return;
@@ -166,7 +181,7 @@ export function useTablePicker(start: PickerStart) {
 
   return {
     tree, selection, typeLabelOf, connectionOf, nameOf,
-    needsTest, tests, test, canTest, canAddConnection: hasPermission('connections:write'),
+    needsTest, tests, test, canTest, canAddConnection,
     connectionIds, sources, lost, chooseConnection, dropConnection, saved,
     finder, many, notice, setNotice, toggle, clear, removeWay, undoClear,
     unusable, canContinue,

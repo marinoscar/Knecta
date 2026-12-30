@@ -903,7 +903,7 @@ A passed check adds nothing. All points besides the check are fewer than one ste
 
 **Screens.**
 
-- **Overview, "Review first":** at most five elements that need review, each with where it comes from and up to two reasons; a row opens its element, and "Start the review" opens the tab of the first. With none it says "Nothing is waiting for a review." As built, it follows the "Instructions for AI" card.
+- **Overview, "Review first":** at most five elements that need review, each with where it comes from and up to two reasons; a row opens its element, and "Start the review" opens the tab of the first (only for a person who may edit the model). With none it says "Nothing is waiting for a review." As built, it follows the "Instructions for AI" card.
 - **Datasets, Relationships and Metrics tabs:** "Order" (Review first, the default, or Name), "No source beyond names", and one line in each row that says where the element comes from.
 
 **Known limit:** on a model with 60,000 elements a text search takes about 2 seconds.
@@ -1144,12 +1144,12 @@ Every route below is built. Every route also answers 401 and 403 as usual.
 | `POST /api/semantic-models/runs` | Changed (SCE.6): `draftId` | `semantic_models:generate`, `connections:read` | 201; 400 `DRAFT_INCOMPLETE`; 404 (also `DRAFT_NOT_FOUND`); 409 as today, `CONTEXT_FILE_READING`, `DRAFT_CHANGED`; 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`, `SELECTION_TOO_LARGE`, `SOURCE_NOT_DISCOVERABLE`; 429 `TOKEN_BUDGET_EXCEEDED` |
 | `POST /api/semantic-models/:id/runs` | Changed (SCE.7): scope `context_change` | `semantic_models:generate` | 201; 409 `RUN_IN_PROGRESS`, `MODEL_VERSION_STALE`; 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`; 429 |
 | `GET /api/semantic-models/runs/:runId` | Changed: two steps, `context` in the report | `semantic_models:read` | 200; 404 |
-| `GET /api/connections/:id/query-history` | Built (SCE.15) | `connections:read` | 200; 404. A data source that does not answer is `access: unknown` |
-| `PUT /api/connections/:id/query-history` | Built (SCE.15) | `connections:write`, web session | 200; 400; 403 `WEB_SESSION_REQUIRED`; 404; 409 `QUERY_HISTORY_DISABLED`; 422 `QUERY_HISTORY_NOT_SUPPORTED` |
+| `GET /api/connections/:id/query-history` | Built (SCE.15) | `connections:read`, level `use` | 200; 404. A data source that does not answer is `access: unknown` |
+| `PUT /api/connections/:id/query-history` | Built (SCE.15) | `connections:write`, level `owner`, web session | 200; 400; 403 `WEB_SESSION_REQUIRED`, `ACCESS_LEVEL_REQUIRED`; 404; 409 `QUERY_HISTORY_DISABLED`; 422 `QUERY_HISTORY_NOT_SUPPORTED` |
 | `GET /api/catalog/tables` | Changed: search, `hasMore`, `totalIsExact`, `scope`, nullable `total` and `totalPages` | `connections:read` | 200; 404 `DATABASE_NOT_FOUND`; 422 `SOURCE_NOT_DISCOVERABLE`; 429 |
 | `POST /api/catalog/tables/resolve` | Changed: uses the search | `connections:read` | 200; 404 `DATABASE_NOT_FOUND`; 422 `SELECTION_TOO_LARGE` |
 | `GET /api/catalog/connections/:id/tree` | Changed: `q`, `page`, counts | `connections:read` | 200; 404 `DATABASE_NOT_FOUND`; 503 `CATALOG_UNAVAILABLE` |
-| `GET /api/catalog/usage` | Built (SCE.15) | `connections:read` | 200 with a `status`; 400; 404; 429 |
+| `GET /api/catalog/usage` | Built (SCE.15) | `connections:read`, level `use` | 200 with a `status`; 400; 404; 429 |
 | `GET /api/semantic-models/:id/elements` and `.../elements/:elementId` | Built: `provenance` (SCE.14); `review` on every element, `sort=review\|name` and `source=names_only` on the list (SCE.16) | `semantic_models:read` | As today |
 
 Each route follows the rules of `AGENTS.md` for the API reference (schemas in `*.responses.ts`, `ApiTag`, `ParseUUIDPipe`).

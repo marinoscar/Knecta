@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { HiddenSemanticModelSchema, ItemAccessSchema } from '../access/access.responses';
 import { JobProgressSchema, JobStartedBySchema } from '../common/jobs/job-progress.responses';
 import { component, dateTime, pageOf } from '../openapi/response-schema';
 import { OntologyDeletionSchema } from './deletion/deletion.responses';
@@ -65,14 +66,15 @@ export const OntologySchema = component(
     createdAt: dateTime(),
     updatedAt: dateTime(),
     benchmarkSuiteKey: z.string().nullable().optional().describe('Benchmark suite that owns the ontology'),
+    access: ItemAccessSchema,
     id: z.string(),
     name: z.string(),
     description: z.string().nullable(),
-    semanticModelId: z.string().nullable().describe('Null when the ontology has business concepts only: no data, no graph and no build.'),
-    semanticModel: z.object({
-      name: z.string(),
-      status: z.enum(['draft', 'generating', 'ready', 'failed']),
-    }).nullable(),
+    semanticModelId: z.string().nullable().optional().describe('Absent when the semantic model is hidden. Null when the ontology has business concepts only: no data, no graph and no build.'),
+    semanticModel: z.union([
+      z.object({ id: z.string(), name: z.string(), status: z.enum(['draft', 'generating', 'ready', 'failed']) }),
+      HiddenSemanticModelSchema,
+    ]).nullable().describe('Null when the ontology has business concepts only.'),
     status: z.enum(['ready', 'failed', 'creating', 'deleting']),
     dataAgentEnabled: z.boolean(),
   }),

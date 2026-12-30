@@ -1,27 +1,9 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
-import type { RequestUser } from '../auth/interfaces/authenticated-user.interface';
-import { ROLES } from '../common/constants/roles.constants';
+import { BadRequestException } from '@nestjs/common';
+import { isAdministrator, type PersonActor } from '../access/access-actor';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { UpdateConnectionDto } from './dto/update-connection.dto';
 
 export const CONNECTION_PASSWORD_REQUIRED = 'CONNECTION_PASSWORD_REQUIRED';
-export const CONNECTION_CREATION_RESTRICTED = 'CONNECTION_CREATION_RESTRICTED';
-
-/** Who asks. */
-export type PersonActor = Pick<RequestUser, 'id' | 'roles'>;
-
-export const isAdministrator = (person: PersonActor): boolean => person.roles.includes(ROLES.ADMIN);
-
-/**
- * 403: a connection that a data import made signs in to Knecta's own storage,
- * so only an administrator changes its settings (#1443).
- */
-export function connectionSettingsRestricted(): ForbiddenException {
-  return new ForbiddenException({
-    code: CONNECTION_CREATION_RESTRICTED,
-    message: 'Only an administrator can change where or how this connection signs in. You can change its name and description',
-  });
-}
 
 /** What says where, or as whom, Knecta connects: every field but the name and the description. */
 export const CONNECTION_SETTINGS = ['dbType', 'host', 'port', 'databaseName', 'username', 'password', 'useSsl', 'options'] as const;
@@ -90,7 +72,7 @@ export interface ImportCandidate {
 }
 
 /**
- * Which of these connections a data import made (#1443): they sign in to
+ * Which of these connections a data import made (#1378): they sign in to
  * Knecta's own storage. Read from PostgreSQL each time:
  * - an import names the connection, or a table of an old import does (imports
  *   had one connection per table);

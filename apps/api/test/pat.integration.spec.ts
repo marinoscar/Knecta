@@ -152,6 +152,8 @@ describe('Personal access tokens (HTTP)', () => {
     it('applies the owner roles: an admin owner passes the admin route', async () => {
       const raw = await rawFor(admin);
       setupMockUserList([{ email: 'admin@example.com', roleName: 'admin' }]);
+      // Nobody owns an item
+      context.prismaMock.$queryRaw.mockResolvedValue([]);
 
       const res = await request(server()).get('/api/users').set(authHeader(raw));
 

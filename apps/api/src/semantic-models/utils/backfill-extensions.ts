@@ -48,7 +48,7 @@ export async function backfillSemanticModelExtensions(
         const spec = ossieSpecColumns(checked);
         if (changed) {
           const model = checked.document as Prisma.InputJsonValue;
-          await prisma.$transaction(async (tx) => withModelHistory(tx, row.id, { action: 'maintenance', actorUserId: null }, async () => {
+          await prisma.$transaction(async (tx) => withModelHistory(tx, row.id, { action: 'maintenance', actorUserId: null, guard: 'system' }, async () => {
             await tx.semanticModel.update({ where: { id: row.id }, data: { model, modelVersion: { increment: 1 }, ...spec } });
           }), BULK_TRANSACTION_OPTIONS);
         } else {

@@ -125,7 +125,7 @@ describeIf('Sample data (PostgreSQL integration, #1007)', () => {
     }
     throw new Error('the job did not end');
   }
-  const install = async () => (await service.install(userId), ended());
+  const install = async () => (await service.install({ id: userId, roles: ['admin'] }), ended());
   const remove = async () => (await service.remove(userId), ended());
   const stepsOf = (view: SampleDataView) => Object.fromEntries(view.progress!.steps.map((s: any) => [s.key, s.errorCode ?? s.state]));
 
@@ -180,7 +180,7 @@ describeIf('Sample data (PostgreSQL integration, #1007)', () => {
     const create = connections.create.bind(connections);
     const update = connections.update.bind(connections);
     jest.spyOn(connections, 'create').mockImplementation((dto: any, by: string) => (passwords.push(dto.password), create(dto, by)));
-    jest.spyOn(connections, 'update').mockImplementation((id: string, dto: any, by: string) => (dto.password && passwords.push(dto.password), update(id, dto, by)));
+    jest.spyOn(connections, 'update').mockImplementation((id: string, dto: any, by: any) => (dto.password && passwords.push(dto.password), update(id, dto, by)));
 
     globalThis.fetch = (async (url: unknown) => {
       const file = basename(String(url));
@@ -204,7 +204,7 @@ describeIf('Sample data (PostgreSQL integration, #1007)', () => {
     await admin(`ALTER ROLE ${KNECTA} NOCREATEDB NOCREATEROLE`);
     const { blocker } = await service.getView();
     expect(blocker).toMatchObject({ code: 'insufficient_privilege', missing: [expect.stringContaining('CREATEDB'), expect.stringContaining('CREATEROLE')] });
-    expect(await refusal(service.install(userId))).toMatchObject({
+    expect(await refusal(service.install({ id: userId, roles: ['admin'] }))).toMatchObject({
       code: 'INSUFFICIENT_PRIVILEGE',
       details: { missing: blocker!.missing, adminSql: blocker!.adminSql },
     });
@@ -219,7 +219,7 @@ describeIf('Sample data (PostgreSQL integration, #1007)', () => {
     await admin(`CREATE DATABASE ${DATABASE} OWNER ${KNECTA}`);
     // Empty, and no mark: with no install of ours it is still not ours
     expect((await service.getView()).blocker).toMatchObject({ code: 'database_exists' });
-    expect(await refusal(service.install(userId))).toMatchObject({ code: 'DATABASE_EXISTS' });
+    expect(await refusal(service.install({ id: userId, roles: ['admin'] }))).toMatchObject({ code: 'DATABASE_EXISTS' });
     expect(await refusal(service.remove(userId))).toMatchObject({ code: 'SAMPLE_DATA_NOT_INSTALLED' });
     expect(await made()).toEqual({ ...NOTHING, database: true });
     await admin(`DROP DATABASE ${DATABASE}`);
@@ -230,7 +230,7 @@ describeIf('Sample data (PostgreSQL integration, #1007)', () => {
     damaged = null;
     await admin(`CREATE DATABASE ${DATABASE}`);
     await admin('CREATE TABLE ventas (id int)', DATABASE);
-    expect(await refusal(service.install(userId))).toMatchObject({ code: 'DATABASE_EXISTS' });
+    expect(await refusal(service.install({ id: userId, roles: ['admin'] }))).toMatchObject({ code: 'DATABASE_EXISTS' });
     expect((await remove()).state).toBe('not_installed');
     expect(await made()).toEqual({ ...NOTHING, database: true });
     expect(await admin('SELECT count(*)::int AS n FROM ventas', DATABASE)).toEqual([{ n: 0 }]);
@@ -242,7 +242,7 @@ describeIf('Sample data (PostgreSQL integration, #1007)', () => {
     await admin(`CREATE ROLE ${LOGIN} LOGIN PASSWORD '${randomBytes(12).toString('hex')}'`);
     const before = await theirs();
     expect((await service.getView()).blocker).toMatchObject({ code: 'database_exists' });
-    expect(await refusal(service.install(userId))).toMatchObject({ code: 'DATABASE_EXISTS' });
+    expect(await refusal(service.install({ id: userId, roles: ['admin'] }))).toMatchObject({ code: 'DATABASE_EXISTS' });
     expect(await made()).toEqual({ ...NOTHING, login: true });
 
     await admin(`DROP ROLE ${LOGIN}`);
@@ -251,7 +251,7 @@ describeIf('Sample data (PostgreSQL integration, #1007)', () => {
     damaged = null;
     await admin(`CREATE ROLE ${LOGIN} LOGIN PASSWORD '${randomBytes(12).toString('hex')}'`);
     const after = await theirs();
-    expect(await refusal(service.install(userId))).toMatchObject({ code: 'DATABASE_EXISTS' });
+    expect(await refusal(service.install({ id: userId, roles: ['admin'] }))).toMatchObject({ code: 'DATABASE_EXISTS' });
     expect((await remove()).state).toBe('not_installed');
     expect(await theirs()).toEqual(after);
     expect(after[0].comment).toBe(before[0].comment);
@@ -343,7 +343,7 @@ describeIf('Sample data (PostgreSQL integration, #1007)', () => {
     await db.user.update({ where: { id: userId }, data: { dailyTokenCap: cap } });
     await used(cap);
     const [before, install0] = [await made(), await row()];
-    expect(await refusal(service.install(userId))).toMatchObject({ code: 'TOKEN_BUDGET_EXCEEDED', details: { limit: cap, used: cap } });
+    expect(await refusal(service.install({ id: userId, roles: ['admin'] }))).toMatchObject({ code: 'TOKEN_BUDGET_EXCEEDED', details: { limit: cap, used: cap } });
     expect(await made()).toEqual(before);
     expect((await row()).updatedAt).toEqual(install0.updatedAt);
 

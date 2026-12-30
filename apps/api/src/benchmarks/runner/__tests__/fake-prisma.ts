@@ -90,6 +90,8 @@ export class FakePrisma {
     completedAt: null,
   }));
   auditEvent = new Table(() => ({}));
+  /** The person who started a benchmark: an active administrator, unless a test replaces it. */
+  user = { findUnique: async ({ where }: { where: { id: string } }): Promise<unknown> => ({ id: where.id, isActive: true, userRoles: [{ role: { name: 'admin' } }] }) };
   /** Serialises `$transaction` callbacks like the advisory lock does. */
   private chain: Promise<unknown> = Promise.resolve();
 

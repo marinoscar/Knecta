@@ -12,7 +12,7 @@ import { useConfirm } from '../../../ui';
 import { stopRunBody } from './runText';
 
 export interface CancelRunState {
-  /** False without `semantic_models:generate`: hide the button. */
+  /** False without `semantic_models:generate`, or without "Can edit" on the model: hide the button. */
   canCancel: boolean;
   cancelling: boolean;
   error: string | null;
@@ -23,7 +23,8 @@ export interface CancelRunState {
   cancel: (runId: string, progress: Pick<RunProgress, 'kind'> | null) => Promise<RunWithReport | 'ended' | null>;
 }
 
-export function useCancelRun(): CancelRunState {
+/** `allowed` false: the person's access to the model does not let them. */
+export function useCancelRun(allowed = true): CancelRunState {
   const confirm = useConfirm();
   const { hasPermission } = usePermissions();
   const [cancelling, setCancelling] = useState(false);
@@ -54,5 +55,5 @@ export function useCancelRun(): CancelRunState {
     [confirm],
   );
 
-  return { canCancel: hasPermission('semantic_models:generate'), cancelling, error, cancel };
+  return { canCancel: allowed && hasPermission('semantic_models:generate'), cancelling, error, cancel };
 }

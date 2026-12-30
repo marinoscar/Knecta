@@ -9,6 +9,7 @@ import {
   FastifyAdapter,
   NestFastifyApplication,
 } from '@nestjs/platform-fastify';
+import { AccessService } from '../../src/access/access.service';
 import { AppModule } from '../../src/app.module';
 import { PrismaService } from '../../src/prisma/prisma.service';
 import { NeoGraphService } from '../../src/neo-graph/neo-graph.service';
@@ -18,6 +19,7 @@ import { McpAuthGuard } from '../../src/mcp/mcp-auth.guard';
 import { McpAuthContext } from '../../src/mcp/mcp-auth.types';
 import { McpClock } from '../../src/mcp/mcp-clock';
 import { prismaMock } from '../mocks/prisma.mock';
+import { openAccess } from './open-access';
 import { fakeGraphFence } from './graph-fence';
 import { SharedLimitStore } from '../../src/common/shared-limits/shared-limit-store';
 import { MemorySharedLimitStore } from './memory-limit-store';
@@ -108,6 +110,8 @@ export async function createMcpTestApp(
   let builder = Test.createTestingModule({ imports: [AppModule] })
     .overrideProvider(PrismaService)
     .useValue(prismaMock)
+    .overrideProvider(AccessService)
+    .useValue(openAccess(prismaMock))
     .overrideProvider(SharedLimitStore)
     .useClass(MemorySharedLimitStore)
     .overrideProvider(NeoGraphService)

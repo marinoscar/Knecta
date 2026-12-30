@@ -988,7 +988,7 @@ When the user replies to a clarification, the agent can save what they decided. 
 | `ask` | `preference_suggested` is emitted with the same keys, values and sources; the UI shows a banner with Save and Dismiss. |
 | `off` | Nothing is saved. |
 
-Deleting an ontology deletes its preferences (cascade). The endpoints are listed in [API.md](../API.md#data-agent): `GET`, `POST` (create or update by key), `PATCH /:id`, `DELETE /:id` and `DELETE` (clear all), under `/api/data-agent/preferences`, with `data_agent:read` or `data_agent:write`.
+Deleting an ontology deletes its preferences (cascade). The endpoints are listed in [API.md](../API.md#data-agent): `GET`, `POST` (create or update by key), `PATCH /:id`, `DELETE /:id` and `DELETE` (clear all), under `/api/data-agent/preferences`, with `data_agent:read` or `data_agent:write`. Creating or changing a preference of one ontology also needs `use` on it ([section 14](#access-to-the-ontology-acc7)); listing and deleting your own do not.
 
 ---
 
@@ -1098,7 +1098,7 @@ The content is the sentence for the code, and the metadata holds `error` (the co
 
 ### Ending, stopping and catching up (#817)
 
-**Every request ends its message.** The stream route claims the message first. From there, a run that cannot store its own end leaves it `failed`, with the sentence for the code as content and `metadata.error`: `no_user_message` (the chat holds no question) or `setup_failed` (anything else, such as an ontology that is not ready). At the daily token cap of the person the route answers 429 `TOKEN_BUDGET_EXCEEDED` before the stream opens and the message ends `budget_exceeded`; an answer that has started is not checked again ([AI-USAGE.md](AI-USAGE.md#daily-caps)). A switched-off ontology is refused with 409 `ONTOLOGY_NOT_AVAILABLE` before the stream opens, and the message ends `setup_failed` too. A message that has ended is never overwritten. An unknown chat, or another user's, is 404.
+**Every request ends its message.** The stream route claims the message first. From there, a run that cannot store its own end leaves it `failed`, with the sentence for the code as content and `metadata.error`: `no_user_message` (the chat holds no question) or `setup_failed` (anything else, such as an ontology that is not ready). At the daily token cap of the person the route answers 429 `TOKEN_BUDGET_EXCEEDED` before the stream opens and the message ends `budget_exceeded`; an answer that has started is not checked again ([AI-USAGE.md](AI-USAGE.md#daily-caps)). Without access to the ontology the route answers 403 `ONTOLOGY_ACCESS_REMOVED` before the stream opens, and the message ends `ontology_access_removed`. A switched-off ontology is refused with 409 `ONTOLOGY_NOT_AVAILABLE` before the stream opens, and the message ends `setup_failed`. The order is access, switch, budget. A message that has ended is never overwritten. An unknown chat, or another user's, is 404.
 
 **Stop.** `POST /api/data-agent/chats/:chatId/messages/:messageId/stop` (`data_agent:write`, chat owner) answers 202 `{ status: 'stopping' }`, or 409 `ANSWER_NOT_RUNNING` when the answer has ended, is not of this chat or is a benchmark trial. It is audited `data_agent.answer_stopped` (ids only). Code: `answer-end.ts`, `LiveAnswersService`, `AnswerRun` in `agent.service.ts`.
 
@@ -1405,9 +1405,9 @@ Environment: `BENCHMARK_LLM_PROVIDER`, `BENCHMARK_LLM_MODEL`, `BENCHMARK_LLM_TEM
 
 ### Chat sharing
 
-An owner can publish a read-only view of a chat. `POST /api/data-agent/chats/:id/share` creates (or returns the active) share with an optional expiry; `GET` returns its status; `DELETE` revokes it; `GET /api/data-agent/share/:shareToken` is public.
+An owner with `data_agent:share` (Contributor and Admin) can publish a read-only view of a chat while `access.publicChatLinks.enabled` is on and they have access to its ontology ([rules and refusals](ACCESS-CONTROL.md#public-links)). `POST /api/data-agent/chats/:id/share` creates (or returns the active) share with an optional expiry; `GET` returns its status; `DELETE` revokes it; `GET /api/data-agent/share/:shareToken` is public.
 
-- The token is 256 bits of randomness (`randomBytes(32)`, base64url). It is checked against `data_chat_shares` (`isActive`, `expiresAt`) on every request, so revocation is immediate; a revoked or expired token returns 410.
+- The token is 256 bits of randomness (`randomBytes(32)`, base64url). It is checked against `data_chat_shares` (`isActive`, `expiresAt`) on every request, so revocation is immediate. A revoked or expired link returns 410, as does one while links are switched off or whose owner is disabled or lost access to the ontology.
 - The public view is sanitized (section 11): the message metadata carries no ids, tool calls, token usage or discovery internals. It does include each message's step results (the stored first rows of each result).
 - Each entry of a message's `traces` holds only `callIndex`, `phase`, `stepId`, `purpose`, `provider`, `model`, `promptTokens`, `completionTokens`, `totalTokens`, `durationMs`, `timeToFirstTokenMs`, built from an explicit allowlist. Prompts, replies, tool calls, errors, ids and reasoning summaries are not returned. The shared page lists the steps without a detail view.
 - Deleting the chat deletes its shares. Only the owner can create, read or revoke a share.
@@ -1434,18 +1434,29 @@ The agent (`agent/`) does not know that it is recorded, and nothing recorded rea
 
 ### Security
 
-- All Data Agent routes require a JWT and the permissions in the next table, except the public share view. Chats belong to their owner: every chat, message, trace and share operation checks `ownerId`. Creating a chat requires a ready ontology.
+- All Data Agent routes require a JWT and the permissions in the next table, except the public share view. Chats belong to their owner: every chat, message, trace and share operation checks `ownerId`. Creating a chat requires a ready ontology the person may use.
 - Agent SQL is read-only by construction (section 6, [SECURITY-ARCHITECTURE.md](../SECURITY-ARCHITECTURE.md)). Neo4j access from the agent is read-only and scoped by `ontologyId`.
 - The stream endpoint claims a message of that chat atomically (`claimMessage`), so one assistant message is executed once. Only the chat's owner can stop it.
 - Python steps and verification code run in the sandbox service (`apps/api/src/sandbox/`), over HTTP, with a 30 s timeout per call.
+
+### Access to the ontology (ACC.7)
+
+A permission is not enough to ask. The person also needs `use` on the ontology ([ACCESS-CONTROL](ACCESS-CONTROL.md#9-data-agent)).
+
+- Chat creation, message creation, the stream, starter questions and MCP `ask_question` check it. It is read from the database on each request and never cached, so a removal counts on every server at the next request. An answer already being written finishes.
+- Refusals, in this order: no access, then 409 `ONTOLOGY_NOT_AVAILABLE`, then 429. A new chat and starter questions answer 404 as for an unknown id. A person's own chat answers 403 `ONTOLOGY_ACCESS_REMOVED`, and a pending message ends `failed` with `ontology_access_removed`. A refused question makes no model call, warehouse call or trace.
+- The owner still reads, exports, rates and deletes an old chat. `GET /chats/:id` and each chat of `GET /chats` answer `ontologyAccess`: `ok`, `none` or `off`.
+- The chat does not carry the id of the semantic model. The owner's diagnostics bundle leaves it out without access to that model.
+- A public link opens only while the owner of the chat has access to its ontology ([ACCESS-CONTROL.md](ACCESS-CONTROL.md#public-links)).
 
 ### Permissions
 
 | Permission | Roles | Used for |
 |---|---|---|
 | `data_agent:read` | Viewer, Contributor, Admin | Own chats, messages, traces, preferences |
-| `data_agent:write` | Contributor, Admin | Create chats, send messages, stream, share, preferences, feedback on own answers |
-| `data_agent:delete` | Contributor, Admin | Delete own chats |
+| `data_agent:write` | Viewer, Contributor, Admin | Create chats, send messages, stream, revoke a public link, preferences, feedback on own answers |
+| `data_agent:share` | Contributor, Admin | Make a public link to an own chat |
+| `data_agent:delete` | Viewer, Contributor, Admin | Delete own chats |
 | `data_agent:diagnostics` | Admin | List and export every user's diagnostics on an ontology ([section 17](#17-diagnostics)), and read every user's answers with their questions, Insights and spreadsheet downloads ([ANSWERS.md](ANSWERS.md)) |
 | `ontologies:read` | all roles | List ontologies and verified queries, value index status |
 | `ontologies:write` | Contributor, Admin | Rebuild, refresh the value index, manage verified queries, the answer feedback review queue, answer reviews, opening one answer that has feedback or a review |
@@ -1638,7 +1649,7 @@ A signal holds a code, and at most a phase, a step id, a count and a name define
 
 ### Who sees it
 
-The stored `metadata.diagnostics` is part of the message metadata, so the chat owner receives it with the chat's messages and in `message_complete`. The public share view and the MCP `ask_question` result are built from a list of allowed fields that does not include it. An administrator with `data_agent:diagnostics` sees its signal codes in the list and reads it inside a bundle. The one-answer route of [Answers](ANSWERS.md#routes) leaves `metadata.diagnostics` and `metadata.activity` out for a reviewer of another person's answer.
+The stored `metadata.diagnostics` is part of the message metadata, so the chat owner receives it with the chat's messages and in `message_complete`, without `context.versions.semanticModelId` (ACC.7). The public share view and the MCP `ask_question` result are built from a list of allowed fields that does not include it. An administrator with `data_agent:diagnostics` sees its signal codes in the list and reads it inside a bundle. The one-answer route of [Answers](ANSWERS.md#routes) leaves `metadata.diagnostics` and `metadata.activity` out for a reviewer of another person's answer.
 
 ### Known gaps
 

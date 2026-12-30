@@ -236,12 +236,14 @@ export interface StoredRelationshipsProps {
   modelVersion: number;
   /** Absent without the permission to write. */
   onAdd?: () => void;
+  /** Why none can be added, whatever the state of the draft (no access to the connection). */
+  addBlocked?: string | null;
   onEdit?: (relationship: ModelElement) => void;
   /** Why none can be added or edited now. */
   blocked: string | null;
 }
 
-export function StoredRelationships({ modelId, dataset, modelVersion, onAdd, onEdit, blocked }: StoredRelationshipsProps) {
+export function StoredRelationships({ modelId, dataset, modelVersion, onAdd, onEdit, blocked, addBlocked = null }: StoredRelationshipsProps) {
   const [page, setPage] = useState<{ items: ModelElement[]; total: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -258,7 +260,7 @@ export function StoredRelationships({ modelId, dataset, modelVersion, onAdd, onE
 
   return (
     <Box component="section" aria-label="Relationships" sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, minWidth: 0 }}>
-      <Heading count={page?.total ?? null}>{onAdd && <AddButton onClick={onAdd} blocked={blocked} />}</Heading>
+      <Heading count={page?.total ?? null}>{onAdd && <AddButton onClick={onAdd} blocked={addBlocked ?? blocked} />}</Heading>
       {error ? (
         <ErrorBanner error={error} onRetry={() => setAttempt((a) => a + 1)} />
       ) : !page ? (

@@ -5,6 +5,7 @@
  */
 import { Logger } from '@nestjs/common';
 import { SemanticModelRegenerationService } from '../regeneration.service';
+import { asAdmin } from '../../../../test/helpers/people';
 
 const field = (name: string, dataType?: string, expression = name) => ({
   name,
@@ -71,7 +72,7 @@ describe('drift response', () => {
     };
     const service = new SemanticModelRegenerationService(prisma as never, discovery as never, {} as never, {} as never, {} as never);
 
-    expect(await service.drift('m1')).toEqual({
+    expect(await service.drift('m1', asAdmin())).toEqual({
       semanticModelId: 'm1',
       modelVersion: 7,
       checkedAt: '2026-12-23T10:00:00.000Z',

@@ -1,4 +1,5 @@
-import { ConflictException, Injectable, Logger, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import { ConflictException, Injectable, Logger, UnprocessableEntityException } from '@nestjs/common';
+import { itemNotFound } from '../../access/access-items';
 import { commitWithinBudget, outsideRequestBudget } from '../../common/request-budget';
 import { resolveSemanticModelSettings, type SemanticModelSettings } from '../../common/schemas/settings.schema';
 import { DiscoveryService } from '../../discovery/discovery.service';
@@ -83,7 +84,7 @@ export class QueryHistoryService {
       this.prisma.dataConnection.findUnique({ where: { id: connectionId }, select: { dbType: true, updatedAt: true, queryHistory: true } }),
       this.systemSwitch(),
     ]);
-    if (!connection) throw new NotFoundException(`Connection with ID ${connectionId} not found`);
+    if (!connection) throw itemNotFound('connection', connectionId);
     const own = connection.queryHistory;
     return {
       connectionId,
@@ -96,7 +97,8 @@ export class QueryHistoryService {
     };
   }
 
-  async view(connectionId: string, canSeeLogins: boolean): Promise<ConnectionQueryHistoryView> {
+  /** `mayChange`: the reader may change the switch. Only they see the logins and the grant, which names the role of the login. */
+  async view(connectionId: string, mayChange: boolean): Promise<ConnectionQueryHistoryView> {
     const settings = await this.settingsOf(connectionId);
     const access = await this.access(settings);
     return {
@@ -106,8 +108,8 @@ export class QueryHistoryService {
       available: settings.available,
       enabled: settings.enabled,
       days: settings.days,
-      excludeLogins: canSeeLogins ? settings.excludeLogins : null,
-      grantSql: access?.access === 'needs_permission' ? await this.discovery.queryHistoryGrant(connectionId) : null,
+      excludeLogins: mayChange ? settings.excludeLogins : null,
+      grantSql: mayChange && access?.access === 'needs_permission' ? await this.discovery.queryHistoryGrant(connectionId) : null,
       summary: access?.access === 'yes' && settings.enabled ? await this.summary(settings, access) : null,
     };
   }

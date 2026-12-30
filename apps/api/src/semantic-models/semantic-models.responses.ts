@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ItemAccessSchema, SemanticModelAccessSchema } from '../access/access.responses';
 import { PROVENANCE_KINDS } from './elements/provenance';
 import { REVIEW_RANKS, REVIEW_REASONS } from './elements/review-score';
 import { OutOfDateOntologySchema } from '../change-history/history.responses';
@@ -63,6 +64,7 @@ export const ModelSourceSchema = component(
 export const SemanticModelSchema = component(
   'SemanticModel',
   z.object({
+    access: ItemAccessSchema,
     id: z.string(),
     name: z.string(),
     description: z.string().nullable(),
@@ -144,6 +146,25 @@ export const SemanticModelRunProgressSchema = component(
   }).describe('The progress of a run: that of every background job, and what only a run has.'),
 );
 
+/** The stored report, whose keys the version that wrote it decides, but for what is worked out for its reader. */
+const RunReportSchema = jsonColumn(
+  z
+    .object({
+      regeneration: z
+        .object({
+          outOfDateOntologies: z
+            .array(z.object({ id: z.string(), name: z.string() }))
+            .describe('The ontologies the regeneration left out of date, of those you have access to.'),
+          outOfDateOntologiesHidden: z.number().describe('How many more there were that you have no access to, or that were deleted since.'),
+        })
+        .passthrough()
+        .optional()
+        .describe('Only of a regeneration that completed: scope, versions, counts and element ids per outcome.'),
+    })
+    .passthrough()
+    .describe('Report of the run: outcome, failed tables, validation, review, phases and `context` (whole or selected, files read, per step how many sections were sent and held back, and those about tables that are not in the run, with a code when the other tables of its schemas could not all be listed; counts, codes and ids only). Its keys depend on the version that wrote it.'),
+);
+
 export const SemanticModelRunSchema = component(
   'SemanticModelRun',
   z.object({
@@ -168,7 +189,7 @@ export const SemanticModelRunSchema = component(
     cachedTokens: z.number().nullable(),
     llmProvider: z.string().nullable(),
     llmModel: z.string().nullable(),
-    report: openObject('Report of the run: outcome, failed tables, validation, review, phases and `context` (whole or selected, files read, per step how many sections were sent and held back, and those about tables that are not in the run, with a code when the other tables of its schemas could not all be listed; counts, codes and ids only). Its keys depend on the version that wrote it.').nullable(),
+    report: RunReportSchema.nullable(),
     startedAt: dateTime().nullable(),
     completedAt: dateTime().nullable(),
     createdByUserId: z.string().nullable(),
@@ -181,7 +202,7 @@ export const RunSourceSchema = component(
   'RunSource',
   z.object({
     key: z.string().nullable().describe("The key of the source of the run's model that reads this; null while the run has no model, or when the model has no such source (yet). Two databases read through a source that covers its whole connection share its key."),
-    connectionName: z.string().nullable().describe('Null, like `dbType`, when the connection no longer exists.'),
+    connectionName: z.string().nullable().describe('Null, like `dbType`, when the connection no longer exists, or when the model of the run does not have it and you may not use it.'),
     dbType: z.string().nullable(),
     connectionId: z.string(),
     databaseName: z.string().nullable().describe("Null: whatever database the dataset's source names."),
@@ -223,7 +244,7 @@ export const SemanticModelRunSummarySchema = component(
     cachedTokens: z.number().nullable(),
     llmProvider: z.string().nullable(),
     llmModel: z.string().nullable(),
-    report: openObject('Report of the run: outcome, failed tables, validation, review, phases and `context` (whole or selected, files read, per step how many sections were sent and held back, and those about tables that are not in the run, with a code when the other tables of its schemas could not all be listed; counts, codes and ids only). Its keys depend on the version that wrote it.').nullable(),
+    report: RunReportSchema.nullable(),
     startedAt: dateTime().nullable(),
     completedAt: dateTime().nullable(),
     createdByUserId: z.string().nullable(),
@@ -277,7 +298,7 @@ export const SemanticModelRunDetailSchema = component(
     cachedTokens: z.number().nullable(),
     llmProvider: z.string().nullable(),
     llmModel: z.string().nullable(),
-    report: openObject('Report of the run: outcome, failed tables, validation, review, phases and `context` (whole or selected, files read, per step how many sections were sent and held back, and those about tables that are not in the run, with a code when the other tables of its schemas could not all be listed; counts, codes and ids only). Its keys depend on the version that wrote it.').nullable(),
+    report: RunReportSchema.nullable(),
     startedAt: dateTime().nullable(),
     completedAt: dateTime().nullable(),
     createdByUserId: z.string().nullable(),
@@ -316,7 +337,7 @@ export const SemanticModelRunListItemSchema = component(
     cachedTokens: z.number().nullable(),
     llmProvider: z.string().nullable(),
     llmModel: z.string().nullable(),
-    report: openObject('Report of the run: outcome, failed tables, validation, review, phases and `context` (whole or selected, files read, per step how many sections were sent and held back, and those about tables that are not in the run, with a code when the other tables of its schemas could not all be listed; counts, codes and ids only). Its keys depend on the version that wrote it.').nullable(),
+    report: RunReportSchema.nullable(),
     startedAt: dateTime().nullable(),
     completedAt: dateTime().nullable(),
     createdByUserId: z.string().nullable(),
@@ -387,6 +408,7 @@ export const SemanticModelUpdatedSchema = component(
         'Ontologies on the model whose graph was not built from the document as it is now stored, by name: they need a rebuild. An ontology without a recorded hash is not listed. ' +
           'Only when the request had a model; empty when there are none. Also absent when the list could not be read: the model is saved all the same.',
       ),
+    ontologiesOutOfDateHidden: z.number().optional().describe('How many more there are that you have no access to. Present with `ontologiesOutOfDate`.'),
   }),
 );
 
@@ -426,6 +448,7 @@ export const SemanticModelDetailSchema = component(
       failedTables: z.array(FailedTableSchema),
       id: z.string(),
     }).nullable(),
+    access: SemanticModelAccessSchema,
     failedTables: z.array(OutstandingFailedTableSchema),
     id: z.string(),
     name: z.string(),
@@ -456,6 +479,8 @@ export const SemanticModelDetailSchema = component(
   }),
 );
 
+/** The answer of a deletion that starts or goes on. */
+export const SemanticModelDeletingSchema = component('SemanticModelDeleting', SemanticModelDetailSchema.extend({ access: ItemAccessSchema }));
 const ProvenanceSchema = jsonColumn(
   z
     .array(
@@ -1035,7 +1060,7 @@ export const SourceCheckSchema = component(
       dataset: z.string(),
       source: z.string(),
       pointer: z.string(),
-      reason: z.enum(['limit', 'unparsed_source', 'source_unknown', 'listing_failed', 'query_not_read']),
+      reason: z.enum(['limit', 'unparsed_source', 'source_unknown', 'listing_failed', 'query_not_read', 'connection_access_required']),
       sourceKind: z.literal('query').optional(),
     })),
     reason: z.enum(['no_datasets', 'discovery_unavailable']).optional(),
@@ -1473,6 +1498,7 @@ const draftFields = {
   description: z.string(),
   step: z.enum(DRAFT_STEPS).describe('The step of the wizard the person was at.'),
   connectionIds: z.array(z.string()),
+  unavailableConnections: z.number().describe('Chosen connections that no longer exist or that you have no access to any more: left out, with their tables. A run from the draft answers 404 until they are taken out.'),
 };
 const draftTimes = {
   createdAt: dateTime(),
@@ -1493,7 +1519,7 @@ export const ModelDraftSchema = component(
   z.object({
     ...draftFields,
     selection: z.array(DraftTableSchema),
-    queryHistory: z.record(z.string(), z.boolean()).describe('Whether the run reads the query history, by connection id. A connection that is absent follows its own switch.'),
+    queryHistory: z.record(z.string(), z.boolean()).describe('Whether the run reads the query history, by connection id. A connection that is absent follows its own switch; one the person cannot use is left out.'),
     ...draftTimes,
   }),
 );

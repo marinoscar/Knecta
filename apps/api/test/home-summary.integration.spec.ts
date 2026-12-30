@@ -116,6 +116,7 @@ describe('Home summary (Integration)', () => {
       }));
     const ids = ontologies.map((o) => o.id);
     p.dataConnection.count.mockResolvedValue(opts.connections ?? 3);
+    p.dataImport.count.mockResolvedValue(6);
     p.dataConnection.findFirst.mockResolvedValue({ id: 'conn-1', name: 'Warehouse' });
     p.ontology.count.mockResolvedValue(ontologies.length);
     p.ontology.findMany.mockResolvedValue(ontologies);
@@ -166,13 +167,13 @@ describe('Home summary (Integration)', () => {
 
       const body = res.body.data;
       expect(Object.keys(body).sort()).toEqual(
-        ['attention', 'counts', 'defaultOntologyId', 'ontologies', 'recentChats', 'sectionErrors', 'setup', 'state'].sort(),
+        ['attention', 'canCreateConnections', 'counts', 'defaultOntologyId', 'ontologies', 'recentChats', 'sectionErrors', 'setup', 'state'].sort(),
       );
       expect(body.state).toBe('ready');
       expect(body.sectionErrors).toEqual([]);
       expect(body.setup).toBeNull();
       expect(body.defaultOntologyId).toBe(ontologies[0].id);
-      expect(body.counts).toEqual({ connections: 3, semanticModels: 4, ontologies: 2 });
+      expect(body.counts).toEqual({ connections: 3, semanticModels: 4, ontologies: 2, dataImports: 6 });
       expect(body.ontologies).toHaveLength(2);
       expect(body.ontologies[0]).toEqual({
         id: ontologies[0].id,
@@ -242,7 +243,7 @@ describe('Home summary (Integration)', () => {
       const res = await request(context.app.getHttpServer()).get(URL).set(authHeader(contributor.accessToken)).expect(200);
 
       expect(res.body.data.ontologies).toHaveLength(1);
-      expect(res.body.data.counts).toEqual({ connections: 3, semanticModels: 4, ontologies: 1 });
+      expect(res.body.data.counts).toEqual({ connections: 3, semanticModels: 4, ontologies: 1, dataImports: 6 });
       const kinds = res.body.data.attention.map((a: any) => a.kind);
       expect(kinds).not.toContain('no_llm_provider');
       expect(context.module.get(LlmService, { strict: false }).getEnabledProviders).not.toHaveBeenCalled();
@@ -264,7 +265,7 @@ describe('Home summary (Integration)', () => {
       const res = await request(context.app.getHttpServer()).get(URL).set(authHeader(viewer.accessToken)).expect(200);
 
       expect(res.body.data.attention).toEqual([]);
-      expect(res.body.data.counts).toEqual({ connections: null, semanticModels: null, ontologies: 1 });
+      expect(res.body.data.counts).toEqual({ connections: null, semanticModels: null, ontologies: 1, dataImports: 6 });
       expect(res.body.data.ontologies).toHaveLength(1);
       expect(res.body.data.sectionErrors).toEqual([]);
       expect(p.semanticModelRun.findMany).not.toHaveBeenCalled();
@@ -376,7 +377,7 @@ describe('Home summary (Integration)', () => {
       ];
       expect(offeredCalls.length).toBeGreaterThanOrEqual(2);
       for (const [args] of offeredCalls) {
-        expect(args.where).toEqual({ status: 'ready', dataAgentEnabled: true });
+        expect(args.where).toEqual({ status: 'ready', dataAgentEnabled: true, AND: [expect.anything()] });
       }
     });
 
@@ -500,6 +501,7 @@ describe('Home summary (Integration)', () => {
         name: 'Revenue',
         ontologyId: o.id,
         ontologyName: o.name,
+        ontologyAccess: 'ok',
         updatedAt: '2026-06-01T00:00:00.000Z',
         lastAnswer: { status: 'answered', mode: 'deep_research', verified: true, caveatCount: 2 },
       });

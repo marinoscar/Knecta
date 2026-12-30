@@ -45,7 +45,7 @@ const LEFT_OUT_LATER = 'ANA_BRENES';
 describeIfDb('Query history (#1349)', () => {
   jest.setTimeout(240_000);
 
-  type Who = { id?: string; token: string };
+  type Who = { id: string; token: string; roles: string[] };
   let real: RealApp;
   let db: PrismaClient;
   let admin: Who;
@@ -65,7 +65,7 @@ describeIfDb('Query history (#1349)', () => {
     const { id: roleId } = await db.role.findUniqueOrThrow({ where: { name: role } });
     const { id } = await db.user.create({ data: { email, displayName: email, userRoles: { create: { roleId } } } });
     const { JwtService } = require('@nestjs/jwt') as typeof import('@nestjs/jwt');
-    return { id, token: real.module.get(JwtService, { strict: false }).sign({ sub: id, email, roles: [role] }) };
+    return { id, roles: [role], token: real.module.get(JwtService, { strict: false }).sign({ sub: id, email, roles: [role] }) };
   };
   const past = (ago: number, user: string, text: string, more: Partial<Past> = {}): Past => ({
     endedAt: Date.now() - ago,
@@ -127,6 +127,11 @@ describeIfDb('Query history (#1349)', () => {
         },
       })
     ).id;
+  });
+
+  beforeAll(async () => {
+    // Everybody may use the connections: who may what is in test/access-query-history.pg.integration.spec.ts
+    await db.accessGrant.createMany({ data: [snowflake, postgres].map((connectionId) => ({ subject: 'everyone', level: 'use', connectionId })) });
   });
 
   afterAll(async () => {
@@ -347,7 +352,7 @@ describeIfDb('Query history (#1349)', () => {
       const { ModelDraftsService } = require('../../src/semantic-models/model-drafts/model-drafts.service');
       const models = new SemanticModelsService(db, undefined, undefined, undefined, storedRuns(db));
       (models as any).drafts = real.module.get(ModelDraftsService, { strict: false });
-      return (await models.createRun({ draftId }, admin.id)).id;
+      return (await models.createRun({ draftId }, admin)).id;
     };
     const create = async (name: string, choice: Record<string, boolean>) => runOf((await draftOf(name, choice)).id);
 
@@ -359,7 +364,7 @@ describeIfDb('Query history (#1349)', () => {
       const { createRegenerationRunSchema } = require('../../src/semantic-models/dto/create-regeneration-run.dto');
       const { storedRuns } = require('../../src/semantic-models/runs/__tests__/helpers/stored-runs');
       const service = new SemanticModelRegenerationService(db, new DiscoveryService(db), new SemanticModelsService(db), new GenerationContextService(db), storedRuns(db));
-      return (await service.createRun(modelId, createRegenerationRunSchema.parse(body ?? { scope: 'datasets', datasets }), admin.id)).id;
+      return (await service.createRun(modelId, createRegenerationRunSchema.parse(body ?? { scope: 'datasets', datasets }), admin)).id;
     };
 
     const historyOf = (run: any) => run.report.evidence?.sources.find((s: any) => s.sourceKind === 'query_history');

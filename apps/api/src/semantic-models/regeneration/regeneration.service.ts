@@ -1,4 +1,6 @@
-import { BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, Logger, Optional } from '@nestjs/common';
+import type { PersonActor } from '../../access/access-actor';
+import { itemNotFound } from '../../access/access-items';
 import { RateLimiter } from '../../oauth/rate-limiter';
 import { Prisma } from '@prisma/client';
 import { assertAiBudget } from '../../ai-usage/ai-usage-context';
@@ -7,6 +9,7 @@ import { commitWithinBudget } from '../../common/request-budget';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
+import { ModelConnections } from '../access/model-connections';
 import { SemanticModelsService } from '../semantic-models.service';
 import { definitionOf } from '../elements/element-document';
 import { LIVE_RUN_STATUSES } from '../agent/run-cancellation';
@@ -86,6 +89,8 @@ export const DRIFT_RATE_LIMIT = 20;
 export class SemanticModelRegenerationService {
   private readonly logger = new Logger(SemanticModelRegenerationService.name);
 
+  private readonly connections: ModelConnections;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly discovery: DiscoveryService,
@@ -95,7 +100,10 @@ export class SemanticModelRegenerationService {
     @Optional() private readonly systemSettings?: SystemSettingsService,
     @Optional() private readonly contextCheck?: RunContextCheckService,
     @Optional() private readonly runContext?: RunContextService,
-  ) {}
+    @Optional() connections?: ModelConnections,
+  ) {
+    this.connections = connections ?? new ModelConnections(prisma);
+  }
 
   /** `semanticModel.queryDatasets`: the time limit of a read of a stored query. Reading one needs no switch. */
   private async queryDatasetLimits() {
@@ -104,7 +112,8 @@ export class SemanticModelRegenerationService {
   }
 
   /** `POST /api/semantic-models/:id/runs`: starts a run bound to the model. */
-  async createRun(modelId: string, body: CreateRegenerationRunBody, userId: string, expectedVersion?: number) {
+  async createRun(modelId: string, body: CreateRegenerationRunBody, person: PersonActor, expectedVersion?: number) {
+    const userId = person.id;
     // `SemanticRunJobs.start` asks again; here it comes before the context of the request is saved
     await assertAiBudget({ userId, feature: 'semantic_model_generation' });
     const model = await this.prisma.semanticModel.findUnique({
@@ -119,7 +128,7 @@ export class SemanticModelRegenerationService {
         sources: MODEL_SOURCES_INCLUDE,
       },
     });
-    if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
+    if (!model) throw itemNotFound('semantic_model', modelId);
     assertModelNotDeleting(model);
     if (!model.model || !definitionOf(model.model)) {
       throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document to regenerate' });
@@ -145,10 +154,14 @@ export class SemanticModelRegenerationService {
     }
 
     const sources: SourceRef[] = sourcesToRead(model);
+    // Joins are looked for, and proven, between a table of the run and every dataset of the model: it reads all of its connections
+    await this.connections.assertMayRead(person, sources);
+    // Before the scope, whose refusals would tell something of a connection the person does not reach
+    await this.semanticModels.connectionsToUse((body.tables ?? []).flatMap((t) => (typeof t !== 'string' && 'connectionId' in t ? [t.connectionId] : [])), person);
     const { datasets, selection, queryDatasets } = await this.resolveScope(modelId, model.model, body, sources);
     assertSelectionSize(selection);
     const added = sourcesOfSelection(selection).filter((pair) => !sourceOfPair(pair, sources));
-    if (added.length > 0) await this.semanticModels.assertNewSources(added.map((s) => s.connectionId));
+    if (added.length > 0) await this.semanticModels.assertNewSources(added.map((s) => s.connectionId), person);
 
     // SMS.1: the run reads the model's saved context (default) or the one given for this run,
     // in the same prompt block as the one-off instructions (context first)
@@ -219,7 +232,7 @@ export class SemanticModelRegenerationService {
     this.logger.log(
       `Regeneration run ${run.id} of model ${modelId} created by user ${userId}: scope ${plan.scope}, ${plan.tables.length} table(s)`,
     );
-    return this.semanticModels.getRun(run.id);
+    return this.semanticModels.getRun(run.id, person);
   }
 
   /** The datasets of a scope and where its tables are; 400/409 with the offending keys. */
@@ -367,17 +380,18 @@ export class SemanticModelRegenerationService {
    * model, no model call. A listing that fails is `inconclusive` with a reason
    * code, and a source that cannot be read `unavailable`, never "no drift".
    */
-  async drift(modelId: string) {
+  async drift(modelId: string, person: PersonActor) {
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: modelId },
       select: { id: true, model: true, modelVersion: true, sources: MODEL_SOURCES_INCLUDE },
     });
-    if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
+    if (!model) throw itemNotFound('semantic_model', modelId);
     if (!model.model || !definitionOf(model.model)) {
       throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
     }
 
     const sources = sourcesToRead(model);
+    await this.connections.assertMayRead(person, sources);
     const runs = await this.prisma.semanticModelRun.findMany({
       where: { semanticModelId: modelId },
       select: { selection: true, connectionId: true, databaseName: true, selectedSchemas: true },

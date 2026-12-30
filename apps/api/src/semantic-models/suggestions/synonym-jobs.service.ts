@@ -1,6 +1,9 @@
 import { ConflictException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
+import type { PersonActor } from '../../access/access-actor';
+import { reaches } from '../../access/access-items';
+import { AccessService } from '../../access/access.service';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { abandoned, JobClaimLostError } from '../../common/jobs/job-claim';
@@ -33,6 +36,9 @@ import {
 export const SYNONYM_JOB = 'synonym_suggestions';
 /** A job and its suggestions are deleted this long after it ended. */
 export const SYNONYM_JOB_KEPT_MS = 24 * 60 * 60 * 1000;
+
+/** Who reads or stops a job. */
+type JobReader = Pick<RequestUser, 'id' | 'roles' | 'permissions'>;
 
 const asJson = (value: unknown) => value as Prisma.InputJsonValue;
 
@@ -86,12 +92,15 @@ function codeOf(error: unknown): SynonymJobCode {
 export class SynonymJobsService {
   private readonly logger = new Logger(SynonymJobsService.name);
   private readonly jobs: JobRunner;
+  private readonly access: AccessService;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly suggestions: SuggestionsService,
     @Optional() jobs?: JobRunner,
+    @Optional() access?: AccessService,
   ) {
+    this.access = access ?? new AccessService(prisma);
     this.jobs = jobs ?? new JobRunner();
     this.jobs.register({
       name: SYNONYM_JOB,
@@ -130,9 +139,10 @@ export class SynonymJobsService {
    * 429 `TOKEN_BUDGET_EXCEEDED` at the user's daily cap, before anything else.
    * 409 `SUGGESTIONS_RUNNING` while a job of this user on this model runs.
    */
-  async start(modelId: string, req: BulkSynonymsRequest, userId: string): Promise<{ jobId: string; progress: JobProgressView }> {
+  async start(modelId: string, req: BulkSynonymsRequest, person: PersonActor): Promise<{ jobId: string; progress: JobProgressView }> {
+    const { id: userId } = person;
     await assertAiBudget({ userId, feature: 'semantic_model_suggestions' });
-    const work = await this.suggestions.prepareBulk(modelId, req);
+    const work = await this.suggestions.prepareBulk(modelId, req, person);
     const claimToken = randomUUID();
     const state: SynonymJobState = {
       status: 'running',
@@ -163,8 +173,8 @@ export class SynonymJobsService {
     return { jobId: id, progress: toProgress(row) };
   }
 
-  /** One job, for the person who started it or anyone who may write semantic models; 404 for anybody else. */
-  async get(modelId: string, jobId: string, user: Pick<RequestUser, 'id' | 'permissions'>): Promise<SynonymJobView> {
+  /** One job, for the person who started it, or one who may edit the model: `semantic_models:write` and the level `edit`. 404 for anybody else. */
+  async get(modelId: string, jobId: string, user: JobReader): Promise<SynonymJobView> {
     return this.view(await this.find(modelId, jobId, user));
   }
 
@@ -180,7 +190,7 @@ export class SynonymJobsService {
   }
 
   /** Stops the job; the batches that were answered stay in its result. 409 `SUGGESTIONS_NOT_RUNNING` once it has ended. */
-  async cancel(modelId: string, jobId: string, user: Pick<RequestUser, 'id' | 'permissions'>): Promise<{ jobId: string; progress: JobProgressView }> {
+  async cancel(modelId: string, jobId: string, user: JobReader): Promise<{ jobId: string; progress: JobProgressView }> {
     await this.find(modelId, jobId, user);
     const { count } = await this.prisma.semanticModelSuggestionJob.updateMany({
       where: { id: jobId, status: 'running' },
@@ -300,10 +310,16 @@ export class SynonymJobsService {
     return row === null;
   }
 
-  private async find(modelId: string, jobId: string, user: Pick<RequestUser, 'id' | 'permissions'>): Promise<ViewRow> {
+  private async find(modelId: string, jobId: string, user: JobReader): Promise<ViewRow> {
     const row = await this.prisma.semanticModelSuggestionJob.findFirst({ where: { id: jobId, semanticModelId: modelId }, select: VIEW_SELECT });
-    if (!row || (row.userId !== user.id && !user.permissions.includes(PERMISSIONS.SEMANTIC_MODELS_WRITE))) throw this.notFound();
+    if (!row || (row.userId !== user.id && !(await this.mayEdit(modelId, user)))) throw this.notFound();
     return row;
+  }
+
+  private async mayEdit(modelId: string, user: JobReader): Promise<boolean> {
+    if (!user.permissions.includes(PERMISSIONS.SEMANTIC_MODELS_WRITE)) return false;
+    const level = await this.access.levelOf(user, 'semantic_model', modelId);
+    return level !== null && reaches(level, 'edit');
   }
 
   /** The result is read only once the job has ended, not with every poll. */

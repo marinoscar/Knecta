@@ -97,7 +97,7 @@ describeIfDb('Drafts of the wizard (PostgreSQL, #1340)', () => {
 
   async function makeConnection(lastTestResult: boolean | null = true): Promise<string> {
     const id = randomUUID();
-    await db.dataConnection.create({ data: { id, name: `c-${id}`, dbType: 'postgresql', host: 'localhost', port: 5432, lastTestResult } });
+    await db.dataConnection.create({ data: { id, name: `c-${id}`, dbType: 'postgresql', host: 'localhost', port: 5432, lastTestResult, ownerUserId: ana.id } });
     return id;
   }
 
@@ -108,8 +108,6 @@ describeIfDb('Drafts of the wizard (PostgreSQL, #1340)', () => {
     migrateDatabase(database!);
     seedDatabase(database!);
     real = await bootRealApp({ multipart: true });
-    // Listening once: supertest would otherwise start and stop the server around requests made at the same time
-    await real.app.listen(0, '127.0.0.1');
     db = prismaFor(database!);
     ana = await userWith('contributor', 'ana.morales@example.com');
     luis = await userWith('contributor', 'luis.herrera@example.com');
@@ -438,7 +436,7 @@ describeIfDb('Drafts of the wizard (PostgreSQL, #1340)', () => {
       await db.dataConnection.create({
         data: {
           id, name: `w-${id}`, dbType: 'postgresql', host: process.env.POSTGRES_HOST!, port, databaseName: database, useSsl: false, lastTestResult: true,
-          username: process.env.POSTGRES_USER, encryptedCredential: encrypt(process.env.POSTGRES_PASSWORD!, getEncryptionKey()),
+          username: process.env.POSTGRES_USER, encryptedCredential: encrypt(process.env.POSTGRES_PASSWORD!, getEncryptionKey()), ownerUserId: ana.id,
         },
       });
       return id;
@@ -550,10 +548,17 @@ describeIfDb('Drafts of the wizard (PostgreSQL, #1340)', () => {
       expect(page.items.map((t: any) => t.connectionId)).toEqual([warehouse]);
     });
 
-    it('404 for a connection of the draft that no longer exists', async () => {
-      const id = await withNotes(['pedidos'], [randomUUID()]);
+    it('leaves out a connection of the draft that is gone, or that the person may no longer use', async () => {
+      const id = await withNotes(['pedidos'], [randomUUID(), warehouse]);
+      const all = named(await tablesOf(id));
+      expect(all.length).toBeGreaterThan(0);
 
-      await api(ana, 'get', `${DRAFTS}/${id}/tables-in-documents`).expect(404);
+      await db.dataConnection.update({ where: { id: warehouse }, data: { ownerUserId: luis.id } });
+      try {
+        expect(named(await tablesOf(id))).toEqual([]);
+      } finally {
+        await db.dataConnection.update({ where: { id: warehouse }, data: { ownerUserId: ana.id } });
+      }
     });
 
     it('403 without connections:read, and 404 DRAFT_NOT_FOUND for another person', async () => {

@@ -17,7 +17,7 @@ const ROLES = [
   },
   {
     name: 'viewer',
-    description: 'Read-only access - can view content and manage own settings',
+    description: 'Can view content, ask questions and manage own settings',
   },
 ] as const;
 
@@ -67,6 +67,7 @@ const PERMISSIONS = [
   { name: 'data_agent:read', description: 'View data agent chats and messages' },
   { name: 'data_agent:write', description: 'Create chats and send messages to data agent' },
   { name: 'data_agent:delete', description: 'Delete data agent chats' },
+  { name: 'data_agent:share', description: 'Make public links to own data agent chats' },
   { name: 'data_agent:diagnostics', description: 'Read every user\'s answers and export answers and diagnostics' },
 
   // AI usage
@@ -120,6 +121,7 @@ const ROLE_PERMISSIONS: Record<string, string[]> = {
     'data_agent:read',
     'data_agent:write',
     'data_agent:delete',
+    'data_agent:share',
     'data_agent:diagnostics',
     'ai_usage:read',
     'data_imports:read',
@@ -152,6 +154,7 @@ const ROLE_PERMISSIONS: Record<string, string[]> = {
     'data_agent:read',
     'data_agent:write',
     'data_agent:delete',
+    'data_agent:share',
     'data_imports:read',
     'data_imports:write',
     'data_imports:delete',
@@ -165,6 +168,8 @@ const ROLE_PERMISSIONS: Record<string, string[]> = {
     'semantic_models:read',
     'ontologies:read',
     'data_agent:read',
+    'data_agent:write',
+    'data_agent:delete',
     'data_imports:read',
     'llm_providers:read',
   ],

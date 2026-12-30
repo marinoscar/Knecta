@@ -11,6 +11,7 @@
  *   INTERRUPTED_WORK_IT_DATABASE=appdb POSTGRES_PASSWORD=postgres \
  *     npx jest --config ./test/jest.config.js 'interrupted-work\.pg'
  */
+import { AccessService } from '../src/access/access.service';
 import { randomUUID } from 'crypto';
 import { Logger } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
@@ -29,6 +30,7 @@ import { createRegenerationRunSchema } from '../src/semantic-models/dto/create-r
 import { SemanticModelRegenerationService } from '../src/semantic-models/regeneration/regeneration.service';
 import { SEMANTIC_MODEL_RUN, SemanticRunJobs } from '../src/semantic-models/runs/semantic-run-jobs.service';
 import { SemanticModelsService } from '../src/semantic-models/semantic-models.service';
+import { asAdmin } from './helpers/people';
 
 /** An agent whose work ends only when it is told to stop. */
 const neverEnding = {
@@ -113,7 +115,7 @@ describeIfDb('Work left running by a stopped process (PostgreSQL integration, #8
     return { id: answer.id, chatId: chat.id };
   }
   const readAnswer = (id: string) => db.dataChatMessage.findUniqueOrThrow({ where: { id } });
-  const agentService = (p: Process) => new DataAgentService(p.prisma, { get: () => undefined } as never);
+  const agentService = (p: Process) => new DataAgentService(p.prisma, { get: () => undefined } as never, new AccessService(p.prisma));
 
   // ─── Imports ────────────────────────────────────────────────────────────
 
@@ -342,7 +344,7 @@ describeIfDb('Work left running by a stopped process (PostgreSQL integration, #8
         {} as never,
         a.runs,
       );
-      const createRun = () => regeneration.createRun(modelId, createRegenerationRunSchema.parse({ scope: 'datasets', datasets: ['ventas'] }), userId);
+      const createRun = () => regeneration.createRun(modelId, createRegenerationRunSchema.parse({ scope: 'datasets', datasets: ['ventas'] }), asAdmin(userId));
 
       const firstId = status === 'executing' ? (await createRun()).id : await makeRun({ semanticModelId: modelId, createdAt: before(9 * MINUTE) });
       targets.push(firstId);
@@ -503,9 +505,9 @@ describeIfDb('Work left running by a stopped process (PostgreSQL integration, #8
       await (a.imports as any).renew(id, token);
       const imports = new DataImportsService(a.prisma, { get: () => undefined } as never, {} as never, {} as never, a.imports);
       const events: DataImportStreamEvent[] = [];
-      await imports.watchRun(id, (event) => events.push(event), new AbortController().signal);
+      await imports.watchRun(id, asAdmin(), (event) => events.push(event), new AbortController().signal);
       expect(events).toMatchObject([{ type: 'run_error', data: { code: 'interrupted', message: LEFT_BEHIND_MESSAGE.interrupted } }]);
-      await expect(imports.cancelRun(id)).rejects.toThrow();
+      await expect(imports.cancelRun(id, asAdmin())).rejects.toThrow();
       expect(await readImportRun(id)).toEqual(ended);
     });
 

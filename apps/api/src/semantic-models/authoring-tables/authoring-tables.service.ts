@@ -6,11 +6,15 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import type { PersonActor } from '../../access/access-actor';
+import { itemNotFound } from '../../access/access-items';
 import type { ForeignKeyInfo, TableInfo } from '../../connections/drivers/driver.interface';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { RateLimiter } from '../../oauth/rate-limiter';
 import { PrismaService } from '../../prisma/prisma.service';
+import { ModelConnections } from '../access/model-connections';
 import type { OSIDataset, OSIRelationship } from '../agent/osi/types';
 import { createConcurrencyLimiter } from '../agent/utils/concurrency';
 import {
@@ -93,11 +97,16 @@ export class AuthoringTablesService {
   readonly listLimiter = new RateLimiter('semantic-model.tables-available', AUTHORING_TABLES_RATE_LIMIT, RATE_WINDOW_MS);
   readonly fromTableLimiter = new RateLimiter('semantic-model.from-table', AUTHORING_TABLES_RATE_LIMIT, RATE_WINDOW_MS);
 
+  private readonly connections: ModelConnections;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly discovery: DiscoveryService,
     private readonly sourceChoice: SourceChoiceService,
-  ) {}
+    @Optional() connections?: ModelConnections,
+  ) {
+    this.connections = connections ?? new ModelConnections(prisma);
+  }
 
   /** Counts one request of the route for the user; 429 (details.retryAfterSeconds) over 60 per minute. */
   async checkRateLimit(route: 'list' | 'fromTable', userId: string): Promise<void> {
@@ -115,8 +124,8 @@ export class AuthoringTablesService {
   }
 
   /** `GET /api/semantic-models/:id/tables/available`. */
-  async listAvailable(modelId: string, query: AvailableTablesQuery): Promise<AvailableTablesResponse> {
-    const model = await this.loadModel(modelId, sourceChoiceOf(query));
+  async listAvailable(modelId: string, query: AvailableTablesQuery, person: PersonActor): Promise<AvailableTablesResponse> {
+    const model = await this.loadModel(modelId, sourceChoiceOf(query), person);
     const modelSchemas = catalogSchemas(model.model, [], model.notRead);
     const names = this.itemsOf(model, await this.readSchemas(model)).map((s) => s.name);
     const schemas = names.map((name) => ({ name, inModel: modelSchemas.has(name.toLowerCase()) }));
@@ -154,8 +163,8 @@ export class AuthoringTablesService {
   }
 
   /** `POST /api/semantic-models/:id/elements/from-table`; `table` is `schema.table`. */
-  async datasetFromTable(modelId: string, { table, ...at }: DatasetFromTableBody): Promise<DatasetFromTableResponse> {
-    const model = await this.loadModel(modelId, sourceChoiceOf(at));
+  async datasetFromTable(modelId: string, { table, ...at }: DatasetFromTableBody, person: PersonActor): Promise<DatasetFromTableResponse> {
+    const model = await this.loadModel(modelId, sourceChoiceOf(at), person);
     if (modelTableKeys(model).has(table.trim().toLowerCase())) {
       throw new ConflictException({ code: 'TABLE_IN_MODEL', message: 'The table is already a dataset of the semantic model' });
     }
@@ -205,18 +214,19 @@ export class AuthoringTablesService {
   }
 
   /** The model and the source to read; without a choice, its first source. */
-  private async loadModel(id: string, choice: SourceChoice | undefined): Promise<LoadedModel> {
+  private async loadModel(id: string, choice: SourceChoice | undefined, person: PersonActor): Promise<LoadedModel> {
     const model = await this.prisma.semanticModel.findUnique({
       where: { id },
       select: { id: true, model: true, sources: MODEL_SOURCES_INCLUDE },
     });
-    if (!model) throw new NotFoundException(`Semantic model with ID ${id} not found`);
+    if (!model) throw itemNotFound('semantic_model', id);
     const def = definitionOf(model.model);
     if (!def) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
     const stored = sourcesToRead(model);
     const { source, database, sources }: Omit<ChosenSource, 'added'> = choice
-      ? await this.sourceChoice.choose(stored, choice)
+      ? await this.sourceChoice.choose(stored, choice, person)
       : { source: stored[0], database: stored[0].databaseName ?? '', sources: stored };
+    await this.connections.assertMayRead(person, [source]);
     if (!(await this.discovery.supportsCatalog(source.connectionId))) {
       throw new BadRequestException(`Schema discovery not yet implemented for ${source.dbType}`);
     }

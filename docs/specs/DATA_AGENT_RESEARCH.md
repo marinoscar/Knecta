@@ -1145,7 +1145,7 @@ Deep research adds a model-driven navigation step and more warehouse queries. It
 
 ### Access and guards
 
-- **Same permissions.** `data_agent:write` to send and stream, `data_agent:read` for traces, the chat owner for both. The concept tools read through services that already require `ontologies:read`-level access to the ontology; the run's ontology is the chat's ontology, so a user can reach nothing they could not reach through the web.
+- **Same permissions.** `data_agent:write` to send and stream, `data_agent:read` for traces, the chat owner for both. Sending and streaming also need `use` on the chat's ontology ([DATA_AGENT](DATA_AGENT.md#access-to-the-ontology-acc7)). The concept tools are scoped in code to that ontology, so a user can reach nothing they could not reach through the web.
 - **The ontology availability switch applies.** An ontology with "Available in the Data Agent" off answers 409 `ONTOLOGY_NOT_AVAILABLE` before any research starts.
 - **Read-only by construction.** Every statement goes through `runValidatedQuery`; the DuckDB combine goes through `validateReadOnly` and a dry run, runs in an in-memory session with configuration locked and memory and thread limits, and may name only `finding_<id>` tables (checked with `analyzeSql`, or the existing extractor if the parser is not available).
 - **The concept tools cannot be reached by other callers.** Architecture tests: only `data-agent/agent/research/` imports them; `nodes/`, `mcp/` and `benchmarks/control/` never do; the tool folder imports no write service and no Neo4j driver; no tool name starts with `create_`, `update_` or `delete_`. No MCP tool lists concepts to a model run by Knecta.

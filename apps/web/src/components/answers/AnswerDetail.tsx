@@ -17,6 +17,7 @@ import { Alert, Box, Button, ButtonBase, Chip, Link, Paper, Stack, Typography } 
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 
+import { useItemAccess } from '../access/useItemAccess';
 import { useAuth } from '../../contexts/AuthContext';
 import { usePermissions } from '../../hooks/usePermissions';
 import { getOntologyAnswer } from '../../services/answers';
@@ -207,9 +208,8 @@ function Run({ summary }: { summary: Detail['summary'] }) {
   );
 }
 
-function VerifiedCard({ detail, ontologyId, ontologyName, onSave }: { detail: Detail; ontologyId: string; ontologyName: string | null; onSave: () => void }) {
+function VerifiedCard({ detail, ontologyId, ontologyName, canWrite, onSave }: { detail: Detail; ontologyId: string; ontologyName: string | null; canWrite?: boolean; onSave: () => void }) {
   const { user } = useAuth();
-  const { hasPermission } = usePermissions();
   const { verifiedQuery: saved, summary, canSaveVerified: can } = detail;
   const link = (
     <Link component={RouterLink} to={`/ontologies/${encodeURIComponent(ontologyId)}?section=verified`} variant="body2" sx={{ display: 'inline-flex', alignItems: 'center', minHeight: { xs: 44, sm: 'auto' }, overflowWrap: 'anywhere' }}>
@@ -251,7 +251,9 @@ function VerifiedCard({ detail, ontologyId, ontologyName, onSave }: { detail: De
   if (!can.allowed || !can.sql) {
     return <Typography variant="body2">{cannotSaveText(detail)}</Typography>;
   }
-  if (!hasPermission('ontologies:write')) {
+  // The access is still being read
+  if (canWrite === undefined) return <CardSkeleton />;
+  if (!canWrite) {
     return <Typography variant="body2">You need permission to manage this ontology.</Typography>;
   }
   return (
@@ -312,12 +314,13 @@ export function AnswerDetail({ ontologyId, messageId, back, pathOf, linkState }:
   const { user } = useAuth();
   const { hasPermission } = usePermissions();
   const names = useUserNames();
-  const canWrite = hasPermission('ontologies:write');
   const canReadOntology = hasPermission('ontologies:read');
 
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const [ontology, setOntology] = useState<Ontology | null>(null);
+  /** Undefined while it is read; null when that failed or is not needed. */
+  const [ontology, setOntology] = useState<Ontology | null | undefined>(canReadOntology ? undefined : null);
+  const canWrite = useItemAccess('ontology', ontology).canEdit;
   /** The latest review, read when the dialog opens; null while it is closed. */
   const [recording, setRecording] = useState<{ review: AnswerReview | null } | null>(null);
   const [openingReview, setOpeningReview] = useState(false);
@@ -350,7 +353,9 @@ export function AnswerDetail({ ontologyId, messageId, back, pathOf, linkState }:
       .then((found) => {
         if (!cancelled) setOntology(found);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!cancelled) setOntology(null);
+      });
     return () => {
       cancelled = true;
     };
@@ -478,6 +483,7 @@ export function AnswerDetail({ ontologyId, messageId, back, pathOf, linkState }:
           </Section>
           <Section title="Verified query" accent>
             <VerifiedCard
+              canWrite={ontology === undefined ? undefined : canWrite}
               detail={detail}
               ontologyId={ontologyId}
               ontologyName={ontology?.name ?? null}

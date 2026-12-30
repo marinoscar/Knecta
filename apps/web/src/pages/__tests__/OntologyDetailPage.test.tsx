@@ -171,6 +171,12 @@ const mockRdfResponse = {
   name: 'Test Ontology',
 };
 
+/** "Rebuild" is in the header's More menu (#1383). */
+async function openRebuild() {
+  fireEvent.click(screen.getByRole('button', { name: 'More' }));
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Rebuild' }));
+}
+
 describe('OntologyDetailPage - RDF Export', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -875,7 +881,7 @@ describe('OntologyDetailPage - RDF Export', () => {
         vi.mocked(rebuildOntology).mockResolvedValue({ ...mockCreatingOntology, build: ontologyBuild({ kind: 'rebuild' }) });
         vi.mocked(getOntology).mockResolvedValue({ ...mockReadyOntology, build: ontologyBuild({ kind: 'rebuild', status: 'completed', percent: 100, finishedAt: later }) });
 
-        fireEvent.click(screen.getByRole('button', { name: 'Rebuild' }));
+        await openRebuild();
         fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Rebuild' }));
         await screen.findByRole('heading', { name: 'Rebuilding from the semantic model' });
         await act(async () => {
@@ -934,7 +940,7 @@ describe('OntologyDetailPage - RDF Export', () => {
 
     const startRebuild = async () => {
       vi.mocked(rebuildOntology).mockResolvedValue({ ...mockCreatingOntology, build: ontologyBuild({ kind: 'rebuild', percent: 3, stepIndex: 1 }) });
-      fireEvent.click(screen.getByRole('button', { name: 'Rebuild' }));
+      await openRebuild();
       fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Rebuild' }));
       await screen.findByRole('heading', { name: 'Rebuilding from the semantic model' });
     };
@@ -954,13 +960,16 @@ describe('OntologyDetailPage - RDF Export', () => {
       expect(card().parentElement).toHaveFocus();
       expect(screen.getByRole('tab', { name: 'Verified queries' })).toHaveAttribute('aria-selected', 'true');
       expect(screen.getByText('Retrying')).toBeInTheDocument();
-      expect(button('Retrying…')).toBeDisabled();
       expect(screen.queryByText(/Rebuilding/)).not.toBeInTheDocument();
       openExport();
       expect(screen.getByRole('menuitem', { name: 'Export to RDF' })).not.toHaveAttribute('aria-disabled');
       fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
       await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
-      expect(button('Delete')).toBeDisabled();
+      fireEvent.click(screen.getByRole('button', { name: 'More' }));
+      expect(await screen.findByRole('menuitem', { name: 'Delete' })).toHaveAttribute('aria-disabled', 'true');
+      expect(screen.getByRole('menuitem', { name: 'Retrying…' })).toHaveAttribute('aria-disabled', 'true');
+      fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
       expect(button('Retry from step 4')).not.toBeInTheDocument();
 
       vi.mocked(getOntology).mockResolvedValue(ended('retry'));
@@ -1021,6 +1030,7 @@ describe('OntologyDetailPage - RDF Export', () => {
       // The card has both actions, so the header does not repeat them.
       expect(screen.getAllByRole('button', { name: 'Delete' })).toHaveLength(1);
       expect(button('Rebuild')).not.toBeInTheDocument();
+      expect(button('More')).not.toBeInTheDocument();
       fireEvent.click(within(card()).getByRole('button', { name: 'Try again' }));
       expect(await screen.findByRole('heading', { name: 'Trying the build again' })).toBeInTheDocument();
       expect(retryOntologyBuild).toHaveBeenCalledTimes(1);
@@ -1049,12 +1059,16 @@ describe('OntologyDetailPage - RDF Export', () => {
       await open(failed);
       expect(within(card()).queryAllByRole('button').map((b) => b.textContent)).toEqual([...(write ? ['Try again'] : []), ...(del ? ['Delete'] : [])]);
       expect(button('Rebuild')).not.toBeInTheDocument();
+      expect(button('More')).not.toBeInTheDocument();
     });
 
     it('failed with no recorded build: "Try again" rebuilds; header and message stay', async () => {
       await open({ ...mockFailedOntology, build: null });
       expect(screen.getByText('Graph creation failed')).toBeInTheDocument();
-      expect(button('Rebuild')).toBeEnabled();
+      fireEvent.click(screen.getByRole('button', { name: 'More' }));
+      expect(await screen.findByRole('menuitem', { name: 'Rebuild' })).not.toHaveAttribute('aria-disabled');
+      fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
       vi.mocked(rebuildOntology).mockResolvedValue({ ...mockCreatingOntology, build: ontologyBuild({ kind: 'rebuild', stepIndex: 1 }) });
       fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
       expect(await screen.findByRole('heading', { name: 'Rebuilding from the semantic model' })).toBeInTheDocument();
@@ -1080,7 +1094,6 @@ describe('OntologyDetailPage - RDF Export', () => {
         retry.click();
       });
       expect(retry).toBeDisabled();
-      expect(button('Retrying…')).toBeDisabled();
       expect(retryOntologyBuild).toHaveBeenCalledTimes(1);
       await act(async () => answer(retrying));
       expect(await screen.findByRole('heading', { name: 'Trying the build again' })).toBeInTheDocument();
@@ -1120,7 +1133,7 @@ describe('OntologyDetailPage - RDF Export', () => {
       await open(mockReadyOntology);
       vi.mocked(rebuildOntology).mockRejectedValue(refusal(undefined));
       vi.mocked(getOntology).mockResolvedValue({ ...mockCreatingOntology, build: ontologyBuild({ kind: 'rebuild' }) });
-      fireEvent.click(screen.getByRole('button', { name: 'Rebuild' }));
+      await openRebuild();
       fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Rebuild' }));
       expect(await screen.findByText('A build of this ontology is already running.')).toBeInTheDocument();
       expect(await screen.findByRole('heading', { name: 'Rebuilding from the semantic model' })).toBeInTheDocument();
@@ -1243,7 +1256,7 @@ describe('OntologyDetailPage - RDF Export', () => {
     it('a person who comes after the end is told there is no such ontology, not that it was deleted', async () => {
       vi.mocked(getOntology).mockRejectedValue(notFound());
       open(true);
-      expect(await screen.findByRole('alert')).toHaveTextContent('Not found');
+      expect(await screen.findByRole('heading', { level: 1, name: 'Page not found' })).toBeInTheDocument();
       expect(mockNavigate).not.toHaveBeenCalled();
     });
 
@@ -1420,12 +1433,63 @@ describe('OntologyDetailPage when a poll fails (#814)', () => {
     vi.mocked(getOntology).mockRejectedValue(Object.assign(new Error('Ontology not found'), { status: 404 }));
     await advance(POLL_MS);
 
-    expect(screen.getByRole('alert')).toHaveTextContent('Ontology not found');
+    expect(screen.getByRole('heading', { level: 1, name: 'Page not found' })).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Ontology build' })).not.toBeInTheDocument();
     const reads = vi.mocked(getOntology).mock.calls.length;
     await advance(60_000);
     expect(getOntology).toHaveBeenCalledTimes(reads);
     expect(screen.queryByText('Connection lost.')).not.toBeInTheDocument();
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+});
+
+describe('OntologyDetailPage - a semantic model the reader has no access to (#1380)', () => {
+  // As the API answers: no `semanticModelId`, and no name or id of the model.
+  const { semanticModelId: _id, semanticModel: _model, ...rest } = mockReadyOntology;
+  const hidden: Ontology = { ...rest, semanticModel: { hidden: true } };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    permissions.write = true;
+    mockBusinessLayer();
+    vi.mocked(getOntology).mockResolvedValue(hidden);
+    vi.mocked(getOntologyGraph).mockResolvedValue(mockGraph);
+  });
+
+  afterEach(() => {
+    permissions.write = false;
+  });
+
+  const open = async () => {
+    const view = render(
+      <BrowserRouter>
+        <ConfirmProvider>
+          <OntologyDetailPage />
+        </ConfirmProvider>
+      </BrowserRouter>,
+    );
+    await screen.findByRole('heading', { level: 1, name: 'Test Ontology' });
+    return view;
+  };
+
+  it('is an ontology with a model it does not name or link, not one without data', async () => {
+    const { container } = await open();
+    expect(screen.getByText('Model: No access')).toBeInTheDocument();
+    expect(screen.getByText('Nodes: 5')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /doctor/i })).toBeInTheDocument();
+    expect(container).not.toHaveTextContent('Business concepts only');
+    expect(container).not.toHaveTextContent('No data connected');
+    expect(screen.queryByRole('button', { name: 'Connect data' })).not.toBeInTheDocument();
+    expect(container).not.toHaveTextContent('undefined');
+    expect(container.querySelector('a[href*="semantic-models"]')).toBeNull();
+  });
+
+  it('asks before a rebuild without naming the model', async () => {
+    await open();
+    await openRebuild();
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('is deleted and loaded again from its semantic model, with its metrics and model context.');
+    expect(dialog).not.toHaveTextContent('Unknown');
+    expect(dialog).not.toHaveTextContent('undefined');
   });
 });

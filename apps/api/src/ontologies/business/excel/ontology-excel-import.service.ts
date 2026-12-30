@@ -9,6 +9,7 @@
  * codes and numbers only: never a cell, a name or a description.
  */
 import { ConflictException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
+import { itemNotFound } from '../../../access/access-items';
 import { WorkbookProcess } from '../../../common/excel/workbook-process';
 import type { ReadWorkbook } from '../../../common/excel/workbook.types';
 import { ExcelJobError, type ExcelJob, type ExcelJobFile, type ExcelJobMode } from '../../../excel-jobs/excel-job';
@@ -112,7 +113,7 @@ export class OntologyExcelImportService {
       where: { id },
       select: { status: true, build: { select: { kind: true, status: true } } },
     });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${id} not found`);
+    if (!ontology) throw itemNotFound('ontology', id);
     assertNotDeleting(ontology);
     if (isRunning(ontology as Parameters<typeof isRunning>[0])) throw new ConflictException({ code: ONTOLOGY_BUILDING, message: 'The ontology is being built. Try again when the build has ended.' });
   }

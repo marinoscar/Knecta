@@ -31,7 +31,7 @@ The Semantic Models feature enables users to automatically generate semantic mod
 - **OSI Compliance**: Generated models follow the Open Semantic Interface specification
 - **Import, export and validate**: Ossie 0.1.1 and 0.3.0.dev0 documents are imported (replace or merge, with a dry run) or become a [new model](#a-new-model-from-a-file-958), exported as YAML or JSON, and validated against Ossie and Knecta's checks on demand (SMQ.15)
 - **Run Tracking**: Complete audit trail of agent execution with status, progress, and results
-- **System-Level Shared Resources**: All authorized users can view and manage semantic models based on RBAC permissions
+- **Access per model**: each model has an owner and is private until shared; the RBAC permission is needed too ([Access to a model](#access-to-a-model-1379))
 - **After generation**: [review](#element-review-state-smq5), [authoring by hand](#authoring-by-hand), [datasets from a query](#query-as-a-dataset-source-668), [several connections](#sources-of-a-model-638), [regeneration and schema drift](#regenerating-part-of-a-model-smq16)
 
 ### Use Cases
@@ -394,6 +394,8 @@ Names keep their letter case and are compared without it.
 
 `source_key` is part of the model hash and of an element's content (another source is another table), and it is never merged into `ai_context`. The connection id, host and credentials never enter the document. Replacing a dataset with a fragment that states no `source_key` keeps the stored one, and so does a regeneration. A dataset added from a table gets the key of the source it was read from.
 
+**Access to a connection.** Every way to name a connection in a semantic model route needs level `use` on it, also a connection the model already reads: a run's `selection`, the `sourceMap` and `defaultSource` of imports and workbooks, the `connectionId` of a regeneration, `tables/available`, `from-table` and `datasetSource`. Without it the answer is the 404 of an unknown connection. A `sourceKey` of the model is not checked this way ([ACCESS-CONTROL](ACCESS-CONTROL.md#naming-a-connection)).
+
 **Names of new datasets.** The table name; when taken (letter case ignored), `<schema>_<table>`, then `<source_key>_<table>` (when known), then `<schema>_<table>_2`, `_3`, and so on. A dot in a generated name becomes `_`, because element keys join `dataset.field` with a dot. `source` keeps the real name.
 
 ### Which connection a read or check uses (#647)
@@ -416,7 +418,7 @@ Every feature that opens the warehouse uses the connection and database of the d
 | [Verified queries](ONTOLOGY.md#verified-queries-and-connections) and the SQL of an answer review | The source of the SQL's tables; over several sources refused | Verified query: 422; review: no dry run |
 | [Ontology Doctor](ONTOLOGY-DOCTOR.md) | Each source, on its own | `table_unreadable`, `source_unresolved` |
 
-**Adding a table of a connection the model does not have.** `tables/available` and `elements/from-table` take `connectionId` and `database`, and `POST elements` and `elements/check` take them as `datasetSource` (needs `connections:read`; on `check` for a new dataset or a relationship's `datasetFragment`, and nothing is stored). A dataset from a query takes them on other routes ([A query on another connection](#a-query-on-another-connection-1322)). The connection must have been tested successfully and be able to list its tables (`SOURCE_NOT_DISCOVERABLE`). The source row is stored in the same transaction as the dataset, with a key made as above; when it is the model's second source, `source_key` is written on every dataset. A request that states no source for a dataset which names none, in a model with several, is 422 `SOURCE_REQUIRED`.
+**Adding a table of a connection the model does not have.** `tables/available` and `elements/from-table` take `connectionId` and `database`, and `POST elements` and `elements/check` take them as `datasetSource` (needs `connections:read` and `use` on the connection; on `check` for a new dataset or a relationship's `datasetFragment`, and nothing is stored). A dataset from a query takes them on other routes ([A query on another connection](#a-query-on-another-connection-1322)). The connection must have been tested successfully and be able to list its tables (`SOURCE_NOT_DISCOVERABLE`). The source row is stored in the same transaction as the dataset, with a key made as above; when it is the model's second source, `source_key` is written on every dataset. A request that states no source for a dataset which names none, in a model with several, is 422 `SOURCE_REQUIRED`.
 
 **Limits per source.** Drift runs at most `SEMANTIC_MODEL_CONCURRENCY` catalog reads at a time on each connection, connections in parallel; a [batch of columns](#schema-drift) is one read. The source check lists at most 20 database and schema pairs for each source.
 
@@ -791,8 +793,8 @@ A dataset from a query may read a connection the model does not use yet. The rou
 **Rules.**
 
 - A non-empty `sourceKeys` and `datasetSource` together are 400.
-- `{ connectionId, database }` needs `connections:read` (403), checked before anything is read or run.
-- The server resolves it as for a table: 404 for an unknown connection; 422 `SOURCE_NOT_DISCOVERABLE` for one that was never tested successfully or cannot list its tables. A connection and database the model already reads resolve to that source, and nothing is added.
+- `{ connectionId, database }` needs `connections:read` (403) and `use` on the connection (404), checked before anything is read or run.
+- The server resolves it as for a table: 404 for an unknown connection or one you cannot use; 422 `SOURCE_NOT_DISCOVERABLE` for one that was never tested successfully or cannot list its tables. A connection and database the model already reads resolve to that source, and nothing is added.
 - It is exactly one source. A connection the model does not have is always the query's only one. A query over [several connections](#several-connections-676) names sources of the model in `sourceKeys`.
 - Test, draft and check store nothing: no source row, no change of the model version. `reads[].sourceKey` is the key the source would get.
 - `from-query` tests the query again on the server. It then stores the dataset, its `source_keys`, the new source row, the source keys of the other datasets (as for a table dataset) and the history version in one transaction. A test that does not pass, or a stale `If-Match`, stores nothing. The audit row `semantic_model.element_created` lists `sourcesAdded`.
@@ -1056,7 +1058,7 @@ PATCH /api/semantic-models/:id
 }
 ```
 
-**Response (200):** Updated semantic model object. With a `model` it also has `validation` and `ontologiesOutOfDate` (see [`docs/API.md`](../API.md); absent means unknown).
+**Response (200):** Updated semantic model object. With a `model` it also has `validation`, `ontologiesOutOfDateHidden` and `ontologiesOutOfDate` (see [`docs/API.md`](../API.md); absent means unknown).
 
 **Response (404):** Model not found
 
@@ -1073,11 +1075,11 @@ DELETE /api/semantic-models/:id
 POST   /api/semantic-models/:id/deletion/continue
 ```
 
-**Permission:** `semantic_models:delete`
+**Permission:** `semantic_models:delete`, level `owner`
 
 A model is deleted in the background (`semantic-models/deletion/`, #826). The request sets the status to `deleting`, records the deletion in `semantic_model_deletions` and answers **202** with the model and its `deletion`. The list and detail carry `deletion` (null unless `deleting`); `GET /:id` answers 404 once the model is gone. It cannot be cancelled or undone.
 
-**Refused, nothing deleted:** 404 unknown model; 409 `SEMANTIC_MODEL_IN_USE` while an ontology of any status uses it (`details.ontologies: [{ id, name }]`; `ontologies.semantic_model_id` is `ON DELETE RESTRICT`, #746); 409 `RUN_IN_PROGRESS` while a run of it is pending or running (`details.runId`); 409 `SEMANTIC_MODEL_DELETING`.
+**Refused, nothing deleted:** 404 unknown model; 409 `SEMANTIC_MODEL_IN_USE` while an ontology of any status uses it (`details: { ontologies: [{ id, name }], hidden }`, only ontologies the caller reaches; `ontologies.semantic_model_id` is `ON DELETE RESTRICT`, #746); 409 `RUN_IN_PROGRESS` while a run of it is pending or running (`details.runId`); 409 `SEMANTIC_MODEL_DELETING`.
 
 **Steps**, in order. Each deletes what is there now, in batches, one transaction per batch, so it can run again safely.
 
@@ -1373,7 +1375,7 @@ A 422 `SOURCE_SEVERAL_DATABASES` makes that source keep its databases, and the d
 POST /api/semantic-models/runs
 ```
 
-**Permissions:** `semantic_models:generate` and `connections:read`
+**Permissions:** `semantic_models:generate` and `connections:read`, and `use` on every connection of the selection (404)
 
 **Request Body:** `{ "draftId": "uuid" }` alone starts from a [draft](#drafts-of-the-wizard), or:
 ```json
@@ -1447,7 +1449,7 @@ Every run response carries `selection` (derived for runs that stored none) and `
 "contextSummary": { "parts": 2, "files": 1, "characters": 18240 }
 ```
 
-- `sources` (`sources/run-source-views.ts`): one per connection and database, in the order of the run's tables. `key` is that of the source of the run's model, `null` without a model or a matching source. `connectionName` and `dbType` are `null` for a deleted connection. Names only, under `semantic_models:read` like the `sources` of a model.
+- `sources` (`sources/run-source-views.ts`): one per connection and database, in the order of the run's tables. `key` is that of the source of the run's model, `null` without a model or a matching source. `connectionName` and `dbType` are `null` for a deleted connection, and for one that the model of the run does not have and the caller may not use ([rules](ACCESS-CONTROL.md#runs)). Names only, like the `sources` of a model.
 - `contextSummary` (`context/run-context-summary.ts`): counts, never the text. Zeros without a context. The counts are recorded in the run's `plan` at the start, so they stay when the parts move to the model. `parts` and `files` are `null` for a run that recorded one text only (a regeneration, or a run from before #642). The lists count the parts in the database and do not read them.
 - A list reads the connections of all its runs with one query, and the sources of their models with one more.
 
@@ -1717,6 +1719,8 @@ POST /api/semantic-models/runs/:runId/stream
 
 `POST /api/semantic-models/runs` and `POST /api/semantic-models/:id/runs` create the run **and start it**. It works in the API process that took the request, on the shared job module (`common/jobs/`), and needs no reader. `SemanticRunJobs` (`runs/semantic-run-jobs.service.ts`) starts it; one writer, the job recorder, writes its progress; nodes report counts and events to it. A run is `executing` from the start; `pending` and `planning` are only on runs of earlier versions.
 
+**Access (#1379).** A run is read with `use` on its model; a run without a model yet by its starter and administrators. A regeneration needs `use` on every connection the model reads, checked at the start: a running one finishes. A run that failed unexpectedly shows one fixed sentence, never the text of the failure.
+
 **One live run.** A regeneration is refused while the model has a live run. A new model is refused while the same person has a live run with the same name, compared trimmed and without case. Both are 409 `RUN_IN_PROGRESS` with `details.runId`, checked under an advisory lock, so a request whose answer was lost can be sent again and the client follows the run it names. The benchmark's generated semantics are exempt from the name rule.
 
 **An AI provider (#1370).** Both routes answer 409 `LLM_NOT_CONFIGURED` when there is no provider, or a setting of the default one is missing. This comes before anything is stored: no run, no audit row, no saved context, and a draft stays. Only settings are read. A key the provider refuses is found by the first model call.
@@ -1835,7 +1839,7 @@ Semantic models contain database metadata (table/column names, relationships) bu
 
 - **No Credential Storage**: Models reference connections via `connectionId` but don't duplicate credentials
 - **Metadata Only**: Models contain schema names, table structures, relationships (not row data)
-- **RBAC-Based Access**: Models are accessible to all authorized users based on RBAC permissions
+- **Two locks**: a model needs the RBAC permission and a level on the model ([Access to a model](#access-to-a-model-1379))
 
 ### Agent Safety
 
@@ -1894,21 +1898,19 @@ export const PERMISSIONS = {
 
 **Note:** Viewers can view semantic models but cannot create, edit, delete, or generate new models.
 
+### Access to a model (#1379)
+
+The role permission and a level on the model are both needed. Reads and drift need `use`; writes, LLM traces and run cancel, stream and delete need `edit`; deletion needs `owner`. The creator owns a new model. No access is 404 as an unknown id; the list is filtered. "Can edit" never opens a connection: without `use` on a connection the model reads, a person changes texts and review decisions only (403 `CONNECTION_ACCESS_REQUIRED`). Code: `semantic-models/access/`. Rules: [ACCESS-CONTROL, semantic models](ACCESS-CONTROL.md#7-semantic-models).
+
 ### Controller Usage
 
 Permissions are enforced via `@Auth` decorator:
 
 ```typescript
-@Get()
-@Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
-@ApiOperation({ summary: 'List semantic models' })
-async list(
-  @Query() query: SemanticModelQueryDto,
-  @CurrentUser('id') userId: string,
-) {
-  return this.semanticModelsService.list(query);
-}
+@Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
 ```
+
+A route without the model in its path declares `access: 'in-service'` and asks `AccessService` itself.
 
 ---
 
@@ -3117,6 +3119,7 @@ A context given as one text (`{ context }`) is one untitled `text` part. Text wi
 #1340 (SCE.6). What a person prepares before a model is generated: `semantic_model_drafts` (owner, name, description, step, connection ids, selection of at most 2,000 tables from 20 connections), with its context parts and file jobs. Routes are in [`docs/API.md`](../API.md#drafts-of-new-models); code in `model-drafts/` and `context/draft-context.service.ts`.
 
 - **Own only.** Another person's draft is 404 `DRAFT_NOT_FOUND`. At most 10 per person (409 `DRAFT_LIMIT`).
+- **Connections.** The answers leave out chosen connections that are deleted or that the person can no longer use, with their tables and their `queryHistory` choices, and count them in `unavailableConnections`. They stay stored, also when a new `queryHistory` is saved without them. A run from the draft answers 404 until they are taken out.
 - **Writes.** Last write wins, with no `If-Match`. Every write and every finished file read moves `updated_at`.
 - **Context.** As a model's, without a version or change history. A file joins at once (no `staged`) and is read in the background; a list saved while it is read does not remove it.
 - **Start a run** with `{ draftId }`: the parts become the run's and the draft is deleted, in one transaction. A refused run leaves the draft as it was.
@@ -3260,9 +3263,9 @@ The Datasets tab offers synonyms for every field that has none, in one review di
 | Method | Path | Permission | Notes |
 |---|---|---|---|
 | POST | `/api/semantic-models/:id/suggestions/synonyms` | `semantic_models:write` | Body `{ elementIds?: uuid[] (1-200), datasets?: string[] (1-200), mode?: grounded\|creative (default grounded), context? (any length), countPerField? (1-8, default 5) }`. 202 `{ jobId, progress }` |
-| GET | `/api/semantic-models/:id/suggestions/synonyms/:jobId` | `semantic_models:read`; own job, or `semantic_models:write` | `{ jobId, mode, progress, result }` |
+| GET | `/api/semantic-models/:id/suggestions/synonyms/:jobId` | `semantic_models:read`; own job, or `semantic_models:write` and level `edit` | `{ jobId, mode, progress, result }` |
 | GET | `/api/semantic-models/:id/suggestions/synonyms/latest` | `semantic_models:read` | The caller's latest job on the model, same shape |
-| POST | `/api/semantic-models/:id/suggestions/synonyms/:jobId/cancel` | `semantic_models:read`; own job, or `semantic_models:write` | 202 `{ jobId, progress }` |
+| POST | `/api/semantic-models/:id/suggestions/synonyms/:jobId/cancel` | `semantic_models:read`; own job, or `semantic_models:write` and level `edit` | 202 `{ jobId, progress }` |
 | POST | `/api/semantic-models/:id/elements/bulk` | `semantic_models:write` | Action `add_synonyms`: `{ action: "add_synonyms", items: [{ elementId, synonyms: string[] }] }` with `If-Match` |
 
 **The job** (`SynonymJobsService`, table `semantic_model_suggestion_jobs`, on the shared job module `common/jobs`). `POST` checks what can be refused at once (400, 404, 409 `MODEL_EMPTY`, 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`), then answers 202. The job goes on when the client leaves; the client polls it.
@@ -3378,7 +3381,7 @@ A dataset proposal holds the dataset's own properties only; its fields are merge
 
 ### Run report
 
-A regeneration run's report adds a `regeneration` block: `semanticModelId`, `scope`, `datasets`, `tables`, `includeMetrics`, `baseModelVersion`, `modelVersion` (after the merge), `merge` (counts: `replaced`, `unchanged`, `added`, `keptProtected`, `proposals`, `keptRejected`, `noLongerGenerated`, `columnMissing`, `notRegenerated`, `renamed`), `items` (element ids `kind:key` per outcome, capped like the other report lists), `renamed` and `outOfDateOntologies: [{ id, name }]`. `relationships.kept` and `metrics.kept` count what the run produced. The merge is audited `semantic_models:run:merge` with ids and counts only.
+A regeneration run's report adds a `regeneration` block: `semanticModelId`, `scope`, `datasets`, `tables`, `includeMetrics`, `baseModelVersion`, `modelVersion` (after the merge), `merge` (counts: `replaced`, `unchanged`, `added`, `keptProtected`, `proposals`, `keptRejected`, `noLongerGenerated`, `columnMissing`, `notRegenerated`, `renamed`), `items` (element ids `kind:key` per outcome, capped like the other report lists), `renamed` and `outOfDateOntologies: [{ id, name }]`. The stored report names every such ontology; an answer names those its reader has access to and counts the others in `outOfDateOntologiesHidden` (`runs/report-ontologies.ts`). `relationships.kept` and `metrics.kept` count what the run produced. The merge is audited `semantic_models:run:merge` with ids and counts only.
 
 **Ontologies.** An ontology built from the model (`source_model_hash` set) whose hash no longer matches the merged model is out of date; the report names it. Rebuild it with `POST /api/ontologies/:id/rebuild`.
 
@@ -4330,7 +4333,7 @@ File: `apps/api/test/semantic-models.integration.spec.ts`
 - ✅ 403 for viewer (no permission)
 - ✅ Empty list when no models
 - ✅ Paginated results
-- ✅ Returns all models (system-level access)
+- ✅ Returns the models the caller has access to
 - ✅ Search by name/description
 - ✅ Filter by status
 - ✅ Filter by connectionId

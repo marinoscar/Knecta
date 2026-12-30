@@ -35,6 +35,7 @@ import { EmbeddingService } from '../embedding/embedding.service';
 import { parseSteps } from '../ontologies/build/build-steps';
 import { embeddingCoverage } from '../ontologies/embedding-coverage';
 import { NeoOntologyService } from '../ontologies/neo-ontology.service';
+import type { PersonActor } from '../access/access-actor';
 import { OntologiesService } from '../ontologies/ontologies.service';
 import { VerifiedQueriesController } from '../ontologies/verified-queries/verified-queries.controller';
 import { PrismaService } from '../prisma/prisma.service';
@@ -109,7 +110,8 @@ export class SampleDataService {
   }
 
   /** Starts an install, or goes on with what is missing. */
-  async install(userId: string): Promise<SampleDataView> {
+  async install(person: PersonActor): Promise<SampleDataView> {
+    const { id: userId } = person;
     const row = await this.read();
     if (row?.jobStatus === 'running') throw busy();
     if (isComplete(row, await this.missingCount(row))) return this.getView();
@@ -130,7 +132,7 @@ export class SampleDataService {
 
     const job = await this.jobs.claim('install', userId, row, SAMPLE_DATABASE, known);
     if (!job) throw busy();
-    this.jobs.start(job, () => this.runInstall(job), (code) => this.endFailed(job, code));
+    this.jobs.start(job, () => this.runInstall(job, person), (code) => this.endFailed(job, code));
     return this.getView();
   }
 
@@ -234,7 +236,7 @@ export class SampleDataService {
 
   // ─── Install ──────────────────────────────────────────────────────────────
 
-  private async runInstall(job: SampleJob): Promise<void> {
+  private async runInstall(job: SampleJob, person: PersonActor): Promise<void> {
     const db = this.database();
     const { database } = await db.requireOurs(job.install);
     if (database === 'ours' && job.install.dataLoadedAt) {
@@ -243,12 +245,12 @@ export class SampleDataService {
       await this.loadData(job, db);
     }
 
-    const connectionId = await step(job, 'create_connection', () => this.ensureConnection(job, db));
-    const semanticModelId = await this.ensureModel(job, connectionId);
+    const connectionId = await step(job, 'create_connection', () => this.ensureConnection(job, person, db));
+    const semanticModelId = await this.ensureModel(job, person, connectionId);
     const embeddings = this.embeddingsAvailable();
     let added = 0;
     if (embeddings) {
-      const ontologyId = await startAiUsage(usageOf(job, 'ontology_build'), () => this.ensureOntology(job, semanticModelId));
+      const ontologyId = await startAiUsage(usageOf(job, 'ontology_build'), () => this.ensureOntology(job, semanticModelId, person));
       added = await startAiUsage(usageOf(job, 'verified_queries'), () => this.addQuestions(job, ontologyId));
     } else {
       await job.skip('build_ontology', 'embeddings_unavailable');
@@ -307,25 +309,25 @@ export class SampleDataService {
   }
 
   /** The connection with a new password; a name that a person gave it stays. */
-  private async ensureConnection(job: SampleJob, db: SampleDatabase): Promise<string> {
+  private async ensureConnection(job: SampleJob, person: PersonActor, db: SampleDatabase): Promise<string> {
     const password = randomBytes(24).toString('hex');
     await db.prepareLogin(job.install, password);
     const access = { ...this.address(), password };
     const known = job.install.connectionId;
     const { id } = known
-      ? await this.connections.update(known, access, { id: job.userId, roles: [] })
+      ? await this.connections.update(known, access, person)
       : await this.connections.create(
           { ...access, name: SAMPLE_NAME, description: 'Adventure Works sample data, read-only. Installed and removed in Administration > Sample data.', dbType: 'postgresql' },
           job.userId,
         );
     if (!known) await job.record({ connectionId: id });
     // A model takes only a connection whose test passed
-    const { success } = await this.connections.testExisting(id, job.userId);
+    const { success } = await this.connections.testExisting(id, person);
     if (!success) throw new Error('The connection of the sample data does not work');
     return id;
   }
 
-  private async ensureModel(job: SampleJob, connectionId: string): Promise<string> {
+  private async ensureModel(job: SampleJob, person: PersonActor, connectionId: string): Promise<string> {
     const known = job.install.semanticModelId;
     if (known) {
       await job.skip('create_model', 'unchanged');
@@ -337,7 +339,7 @@ export class SampleDataService {
         .create(
           // The tables of the file name the database, and its quota query a source key
           { name: SAMPLE_NAME, document: modelDocument(), format: 'yaml', sourceMap: { [SAMPLE_DATABASE]: source, [SOURCE_KEY]: source } },
-          job.userId,
+          person,
         )
         .catch((error: unknown) => {
           if (!(error instanceof HttpException)) throw error;
@@ -350,7 +352,7 @@ export class SampleDataService {
   }
 
   /** An ontology that is ready and has all its embeddings: the one that is there, rebuilt when it is not so, or a new one. */
-  private async ensureOntology(job: SampleJob, semanticModelId: string): Promise<string> {
+  private async ensureOntology(job: SampleJob, semanticModelId: string, person: PersonActor): Promise<string> {
     const known = job.install.ontologyId;
     if (known && (await this.isReady(known))) {
       await job.skip('build_ontology', 'unchanged');
@@ -360,7 +362,7 @@ export class SampleDataService {
       const built: { id: string; status: string; build?: { steps: unknown } | null } = await (
         known
           ? this.ontologies.rebuild(known, job.userId)
-          : this.ontologies.create({ name: SAMPLE_NAME, description: SAMPLE.description, semanticModelId }, job.userId)
+          : this.ontologies.create({ name: SAMPLE_NAME, description: SAMPLE.description, semanticModelId }, person)
       ).catch((error: unknown) => {
         if (error instanceof TokenBudgetExceededException) throw error;
         this.logger.warn(`Sample data ${job.id}: the ontology was not built (${errorKind(error)})`);

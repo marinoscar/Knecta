@@ -129,6 +129,11 @@ export const mockPermissions = {
     name: 'data_agent:delete',
     description: 'Delete data agent resources',
   },
+  dataAgentShare: {
+    id: randomUUID(),
+    name: 'data_agent:share',
+    description: 'Make public links to own data agent chats',
+  },
   dataAgentDiagnostics: {
     id: randomUUID(),
     name: 'data_agent:diagnostics',
@@ -205,7 +210,13 @@ export const mockRoles = {
   viewer: {
     id: randomUUID(),
     name: 'viewer',
-    description: 'Read-only access',
+    description: 'Can view content, ask questions and manage own settings',
+  },
+  /** No seeded role: a Viewer without data_agent:write and delete, to test what needs them. */
+  reader: {
+    id: randomUUID(),
+    name: 'reader',
+    description: 'Reads, and writes only their own settings',
   },
 };
 
@@ -221,7 +232,7 @@ export interface CreateMockUserOptions {
   profileImageUrl?: string | null;
   providerProfileImageUrl?: string | null;
   isActive?: boolean;
-  roleName?: 'admin' | 'contributor' | 'viewer';
+  roleName?: 'admin' | 'contributor' | 'viewer' | 'reader';
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -494,6 +505,7 @@ export const rolePermissionsMap = {
     mockPermissions.dataAgentRead,
     mockPermissions.dataAgentWrite,
     mockPermissions.dataAgentDelete,
+    mockPermissions.dataAgentShare,
     mockPermissions.dataAgentDiagnostics,
     mockPermissions.aiUsageRead,
     mockPermissions.dataImportsRead,
@@ -524,12 +536,23 @@ export const rolePermissionsMap = {
     mockPermissions.dataAgentRead,
     mockPermissions.dataAgentWrite,
     mockPermissions.dataAgentDelete,
+    mockPermissions.dataAgentShare,
     mockPermissions.dataImportsRead,
     mockPermissions.dataImportsWrite,
     mockPermissions.dataImportsDelete,
     mockPermissions.llmProvidersRead,
   ],
   viewer: [
+    mockPermissions.userSettingsRead,
+    mockPermissions.userSettingsWrite,
+    mockPermissions.ontologiesRead,
+    mockPermissions.dataAgentRead,
+    mockPermissions.dataAgentWrite,
+    mockPermissions.dataAgentDelete,
+    mockPermissions.dataImportsRead,
+    mockPermissions.llmProvidersRead,
+  ],
+  reader: [
     mockPermissions.userSettingsRead,
     mockPermissions.userSettingsWrite,
     mockPermissions.ontologiesRead,

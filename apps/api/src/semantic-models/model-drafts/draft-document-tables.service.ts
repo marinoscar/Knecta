@@ -1,4 +1,5 @@
 import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
+import type { PersonActor } from '../../access/access-actor';
 import { CatalogService, type CatalogPartial, type CatalogTableItem } from '../../catalog/catalog.service';
 import type { CatalogTableType } from '../../catalog/dto/catalog.dto';
 import { comparatorFor } from '../../catalog/sort-tables';
@@ -36,7 +37,8 @@ export interface DraftDocumentTablesPage {
 
 /**
  * "In your documents" of the table step (SCE.9, #1343): the tables of a draft's
- * connections that its context names. Code only, in three steps: the names in
+ * connections that its context names; a connection the person does not reach
+ * any more is left out, as in the draft itself. Code only, in three steps: the names in
  * the sections, one search for all of them on each connection, and the matcher
  * of the sections (SCE.4) over the tables found, which decides what counts.
  * Nothing is stored. Logs hold ids, counts and times: a name is content.
@@ -52,14 +54,14 @@ export class DraftDocumentTablesService {
     private readonly catalog: CatalogService,
   ) {}
 
-  async list(draftId: string, { page, pageSize }: DraftDocumentTablesQuery, userId: string): Promise<DraftDocumentTablesPage> {
-    await this.checkRateLimit(userId);
-    const { connectionIds } = await this.drafts.get(draftId, userId);
+  async list(draftId: string, { page, pageSize }: DraftDocumentTablesQuery, person: PersonActor): Promise<DraftDocumentTablesPage> {
+    await this.checkRateLimit(person.id);
+    const { connectionIds } = await this.drafts.get(draftId, person);
     const started = Date.now();
     const collector = new TableNameCollector();
     if (connectionIds.length > 0) await this.eachSection(draftId, (section) => collector.add(section));
     const { names, cut } = collector.result();
-    const { tables, partial } = names.length > 0 ? await this.catalog.tablesNamed(connectionIds, names) : { tables: [], partial: [] };
+    const { tables, partial } = names.length > 0 ? await this.catalog.tablesNamed(connectionIds, names, person) : { tables: [], partial: [] };
     const named = await this.countSections(draftId, tables);
     this.logger.log(
       `Draft ${draftId}: ${named.length} table(s) named in its context, ${names.length} name(s) looked up on ` +

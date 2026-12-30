@@ -4,6 +4,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { ZodValidationException } from 'nestjs-zod';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { AcceptsLargeBody } from '../../common/body-limit/large-body';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
@@ -44,7 +45,7 @@ export class SemanticModelExcelController {
   @Post('excel/check')
   @AcceptsLargeBody()
   @HttpCode(HttpStatus.ACCEPTED)
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE, PERMISSIONS.CONNECTIONS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE, PERMISSIONS.CONNECTIONS_READ], access: 'in-service' })
   @ApiOperation({
     summary: 'Check a workbook for a new model',
     description:
@@ -69,25 +70,25 @@ export class SemanticModelExcelController {
   })
   @ApiData(ExcelJobStartedSchema, { status: 202, description: 'The job that checks the file' })
   @ApiResponse({ status: 400, description: 'A field is not valid, the file is not an .xlsx workbook, or there is both or neither of `file` and `checkJobId`' })
-  @ApiResponse({ status: 404, description: 'EXCEL_JOB_NOT_FOUND: no such check of yours; or a chosen connection is not known' })
+  @ApiResponse({ status: 404, description: 'EXCEL_JOB_NOT_FOUND: no such check of yours; or a chosen connection is not known, or you have no access to it' })
   @ApiResponse({ status: 409, description: 'SEMANTIC_MODEL_NAME_TAKEN, CHECK_NOT_COMPLETED, or EXCEL_JOB_RUNNING (`details.jobId`): you have a new model job running, or 2 Excel jobs (details.jobId null)' })
   @ApiResponse({ status: 413, description: 'The workbook is larger than 10 MB' })
   @ApiResponse({ status: 422, description: 'SOURCE_NOT_DISCOVERABLE: the tables of a chosen connection cannot be listed' })
   @ApiResponse({ status: 429, description: 'More than 10 checks of new models in one minute' })
-  async checkNewModel(@Req() req: FastifyRequest, @CurrentUser('id') userId: string) {
-    await this.newModels.assertMayCheck(userId);
+  async checkNewModel(@Req() req: FastifyRequest, @CurrentUser() user: RequestUser) {
+    await this.newModels.assertMayCheck(user.id);
     const { file, fields } = await readParts(req);
     const parsed = excelNewCheckSchema.safeParse(fields);
     if (!parsed.success) throw new ZodValidationException(parsed.error);
     const { checkJobId, ...choices } = parsed.data;
     if (!file === !checkJobId) throw new BadRequestException('Send either a file or a checkJobId');
     if (file) assertWorkbook(file);
-    return this.newModels.check({ file, checkJobId, choices }, userId, this.createModel);
+    return this.newModels.check({ file, checkJobId, choices }, user, this.createModel);
   }
 
   @Post('excel/import')
   @HttpCode(HttpStatus.ACCEPTED)
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE, PERMISSIONS.CONNECTIONS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE, PERMISSIONS.CONNECTIONS_READ], access: 'in-service' })
   @ApiOperation({
     summary: 'Create a model from a checked workbook',
     description:
@@ -95,19 +96,19 @@ export class SemanticModelExcelController {
       '`defaultSource` are those of the check unless given. The job view has `semanticModelId` once the model exists.',
   })
   @ApiData(ExcelJobStartedSchema, { status: 202, description: 'The job that creates the model' })
-  @ApiResponse({ status: 404, description: 'EXCEL_JOB_NOT_FOUND: no such check of yours; or a chosen connection is not known' })
+  @ApiResponse({ status: 404, description: 'EXCEL_JOB_NOT_FOUND: no such check of yours; or a chosen connection is not known, or you have no access to it' })
   @ApiResponse({
     status: 409,
     description: 'CHECK_NOT_COMPLETED, CHECK_HAS_PROBLEMS, SEMANTIC_MODEL_NAME_TAKEN, or EXCEL_JOB_RUNNING (`details.jobId`; null when 2 Excel jobs of yours run)',
   })
   @ApiResponse({ status: 422, description: 'SOURCE_NOT_DISCOVERABLE: the tables of a chosen connection cannot be listed' })
   @ApiResponse({ status: 429, description: 'More than 10 imports of new models in one minute' })
-  async importNewModel(@Body() body: ExcelNewImportDto, @CurrentUser('id') userId: string) {
-    return this.newModels.import(body, userId, this.createModel);
+  async importNewModel(@Body() body: ExcelNewImportDto, @CurrentUser() user: RequestUser) {
+    return this.newModels.import(body, user, this.createModel);
   }
 
   /** A new model from a file is a person's action: only their request gets here. */
-  private readonly createModel: NewModelCreator = (read, request, userId, hooks) => this.fromFile.createFromRead(read, request, userId, hooks);
+  private readonly createModel: NewModelCreator = (read, request, person, hooks) => this.fromFile.createFromRead(read, request, person, hooks);
 
   // Before `:jobId`, which would take it
   @Get('excel/jobs/latest')
@@ -158,7 +159,7 @@ export class SemanticModelExcelController {
 
   @Post(':id/excel/export')
   @HttpCode(HttpStatus.ACCEPTED)
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: { type: 'semantic_model', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Export a semantic model as an Excel workbook',
     description:
@@ -178,7 +179,7 @@ export class SemanticModelExcelController {
   @Post(':id/excel/check')
   @AcceptsLargeBody()
   @HttpCode(HttpStatus.ACCEPTED)
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @ApiConsumes('multipart/form-data')
   @ApiBody({ schema: WORKBOOK_UPLOAD_SCHEMA })
   @ApiOperation({
@@ -186,7 +187,8 @@ export class SemanticModelExcelController {
     description:
       'Runs in the background: answers at once with the job; poll GET excel/jobs/{jobId} for its report: what the file would change, ' +
       'the rows that need fixing and, for a file of an older version, who changed the model since. Changes nothing on the model, apart ' +
-      'from the review rows of a model that has none yet. A check that finds problems completes, with report.valid false. ' +
+      'from the review rows of a model that has none yet. A check that finds problems completes, with report.valid false. A row that ' +
+      'changes more than texts of a connection you may not use is such a problem, `CONNECTION_ACCESS_REQUIRED`. ' +
       'At most 10 per user per minute.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
@@ -196,15 +198,15 @@ export class SemanticModelExcelController {
   @ApiResponse({ status: 409, description: 'SEMANTIC_MODEL_DELETING, or EXCEL_JOB_RUNNING: a job of yours on this model runs (details.jobId), or 2 Excel jobs of yours run (details.jobId null)' })
   @ApiResponse({ status: 413, description: 'The file is larger than 10 MB' })
   @ApiResponse({ status: 429, description: 'RATE_LIMITED: over 10 checks per minute (details.retryAfterSeconds)' })
-  async check(@Param('id', ParseUUIDPipe) id: string, @Req() req: FastifyRequest, @CurrentUser('id') userId: string) {
-    await this.importer.assertMayCheck(userId);
+  async check(@Param('id', ParseUUIDPipe) id: string, @Req() req: FastifyRequest, @CurrentUser() user: RequestUser) {
+    await this.importer.assertMayCheck(user.id);
     const { file, mode } = await readWorkbookUpload(req);
-    return this.importer.check(id, file, mode, userId);
+    return this.importer.check(id, file, mode, user);
   }
 
   @Post(':id/excel/import')
   @HttpCode(HttpStatus.ACCEPTED)
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Import a checked Excel workbook',
     description:
@@ -222,13 +224,13 @@ export class SemanticModelExcelController {
       'SEMANTIC_MODEL_DELETING or EXCEL_JOB_RUNNING (also when 2 Excel jobs of yours run)',
   })
   @ApiResponse({ status: 429, description: 'RATE_LIMITED: over 10 imports per minute (details.retryAfterSeconds)' })
-  async import(@Param('id', ParseUUIDPipe) id: string, @Body() body: ExcelImportDto, @CurrentUser('id') userId: string) {
-    return this.importer.import(id, body, userId);
+  async import(@Param('id', ParseUUIDPipe) id: string, @Body() body: ExcelImportDto, @CurrentUser() user: RequestUser) {
+    return this.importer.import(id, body, user);
   }
 
   // Before `:jobId`, which would take it
   @Get(':id/excel/jobs/latest')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: { type: 'semantic_model', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Get your latest Excel job',
     description: 'Your own latest job on the model, of one kind if `kind` is given. A job is deleted 24 hours after it ended.',
@@ -242,7 +244,7 @@ export class SemanticModelExcelController {
   }
 
   @Get(':id/excel/jobs/:jobId')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: { type: 'semantic_model', level: 'use', param: 'id' } })
   @ApiOperation({ summary: 'Get an Excel job', description: 'Only whoever started the job sees it. A job is deleted 24 hours after it ended.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'jobId', type: String, format: 'uuid' })
@@ -254,7 +256,7 @@ export class SemanticModelExcelController {
 
   @Post(':id/excel/jobs/:jobId/cancel')
   @HttpCode(HttpStatus.ACCEPTED)
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: { type: 'semantic_model', level: 'use', param: 'id' } })
   @ApiOperation({ summary: 'Stop an Excel job', description: 'The job ends as cancelled shortly after. Not possible once it saves.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'jobId', type: String, format: 'uuid' })
@@ -266,7 +268,7 @@ export class SemanticModelExcelController {
   }
 
   @Get(':id/excel/jobs/:jobId/file')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: { type: 'semantic_model', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Download the workbook of an export',
     description: 'The file of a completed export, sent as an attachment named after the model. Kept for 24 hours.',

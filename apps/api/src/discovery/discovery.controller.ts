@@ -36,7 +36,7 @@ export class DiscoveryController {
 
   @Get(':id/databases')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ] })
+  @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ], access: { type: 'connection', level: 'use', param: 'id' } })
   @ApiOperation({ summary: 'List the databases of a connection' })
   @ApiParam({ name: 'id', type: String, format: 'uuid', description: 'Connection ID' })
   @ApiBareData(DatabaseInfoSchema.array(), { description: 'List of databases' })
@@ -52,7 +52,7 @@ export class DiscoveryController {
 
   @Get(':id/databases/:database/schemas')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ] })
+  @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ], access: { type: 'connection', level: 'use', param: 'id' } })
   @ApiOperation({ summary: 'List the schemas of a database' })
   @ApiParam({ name: 'id', type: String, format: 'uuid', description: 'Connection ID' })
   @ApiParam({ name: 'database', type: String, description: 'Database name' })
@@ -70,7 +70,7 @@ export class DiscoveryController {
 
   @Get(':id/databases/:database/schemas/:schema/tables')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ] })
+  @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ], access: { type: 'connection', level: 'use', param: 'id' } })
   @ApiOperation({ summary: 'List the tables of a schema' })
   @ApiParam({ name: 'id', type: String, format: 'uuid', description: 'Connection ID' })
   @ApiParam({ name: 'database', type: String, description: 'Database name' })
@@ -90,7 +90,7 @@ export class DiscoveryController {
 
   @Get(':id/databases/:database/schemas/:schema/tables/:table/columns')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ] })
+  @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ], access: { type: 'connection', level: 'use', param: 'id' } })
   @ApiOperation({ summary: 'List the columns of a table' })
   @ApiParam({ name: 'id', type: String, format: 'uuid', description: 'Connection ID' })
   @ApiParam({ name: 'database', type: String, description: 'Database name' })
@@ -113,7 +113,7 @@ export class DiscoveryController {
   /**
    * A catalog call. A data source that fails is answered as the catalog routes
    * answer it, whoever asks: the driver's text can name the host and the login,
-   * so it is neither sent nor logged. "Test connection" shows it.
+   * so it is neither sent nor logged. An owner sees it with "Test connection".
    */
   private async read<T>(connectionId: string, call: () => Promise<T>): Promise<T> {
     try {

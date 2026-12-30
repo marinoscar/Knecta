@@ -23,6 +23,7 @@ import { DataImportsService } from '../src/data-imports/data-imports.service';
 import { SuiteInstallService } from '../src/benchmarks/suites/suite-install.service';
 import { SuiteRegistry } from '../src/benchmarks/suites/suite-registry';
 import type { PrismaService } from '../src/prisma/prisma.service';
+import { asAdmin } from './helpers/people';
 
 const DB = 'knecta_smc_sources';
 
@@ -92,7 +93,7 @@ describeSourcesPg('Model sources on PostgreSQL (integration, #638)', () => {
     const create = async (name: string, options = {}) =>
       service.startRun(
         { name, selection: [{ connectionId: await newConnection(), database: 'db', schema: 'public', table: 't' }] },
-        userId,
+        asAdmin(userId),
         options,
       );
 
@@ -212,19 +213,19 @@ describeSourcesPg('Model sources on PostgreSQL (integration, #638)', () => {
     ];
 
     it('returns the sources in order on list, detail and patch', async () => {
-      const listed = (await service.list(query({ search: 'zeta orders' }))).items;
+      const listed = (await service.list(query({ search: 'zeta orders' }), asAdmin(userId))).items;
       expect(listed.map((m) => m.sources)).toEqual([expected()]);
       expect(await service.getById(modelId)).toMatchObject({ sources: expected(), connectionId: first, databaseName: 'a' });
-      expect((await service.update(modelId, { description: 'changed' }, userId)).sources).toEqual(expected());
+      expect((await service.update(modelId, { description: 'changed' }, asAdmin(userId))).sources).toEqual(expected());
     });
 
     it('finds a model by a second source, combined with search', async () => {
-      const all = await service.list(query({ connectionId: second }));
+      const all = await service.list(query({ connectionId: second }), asAdmin(userId));
       expect(all.items.map((m) => m.name)).toEqual(['zeta orders', 'zeta stock']);
       expect(all.total).toBe(2);
-      const searched = await service.list(query({ connectionId: second, search: 'orders' }));
+      const searched = await service.list(query({ connectionId: second, search: 'orders' }), asAdmin(userId));
       expect(searched.items.map((m) => m.name)).toEqual(['zeta orders']);
-      expect((await service.list(query({ connectionId: first, search: 'stock' }))).total).toBe(0);
+      expect((await service.list(query({ connectionId: first, search: 'stock' }), asAdmin(userId))).total).toBe(0);
     });
 
     it('keeps the key when the connection is renamed', async () => {
@@ -252,11 +253,11 @@ describeSourcesPg('Model sources on PostgreSQL (integration, #638)', () => {
         [empty.id, { sources: [uno], contextSummary: { parts: 0, files: 0, characters: 0 } }],
       ]);
 
-      const listed = await service.listRuns(semanticModelId);
-      const all = (await service.listAllRuns({ pageSize: 100 })).runs;
+      const listed = await service.listRuns(semanticModelId, asAdmin(userId));
+      const all = (await service.listAllRuns({ pageSize: 100 }, asAdmin(userId))).runs;
       expect(listed).toHaveLength(3);
       for (const [id, view] of expected) {
-        for (const run of [listed.find((r) => r.id === id), all.find((r) => r.id === id), await service.getRunWithContext(id)]) {
+        for (const run of [listed.find((r) => r.id === id), all.find((r) => r.id === id), await service.getRunWithContext(id, asAdmin(userId))]) {
           expect(run).toMatchObject(view);
         }
       }
@@ -275,7 +276,7 @@ describeSourcesPg('Model sources on PostgreSQL (integration, #638)', () => {
       const body = await refusal(remove(second));
 
       expect(body.code).toBe('CONNECTION_IN_USE');
-      expect(body.details).toEqual({ semanticModels: [{ id: model.id, name: 'second source' }], activeRuns: 0 });
+      expect(body.details).toEqual({ semanticModels: [{ id: model.id, name: 'second source' }], hidden: 0, activeRuns: 0 });
       expect(await exists(second)).toBe(true);
     });
 
@@ -286,7 +287,7 @@ describeSourcesPg('Model sources on PostgreSQL (integration, #638)', () => {
       // The id as a person may type it
       const use = await findConnectionUse(asPrisma(), second.toUpperCase());
       expect(use.activeRuns).toBe(1);
-      expect((await refusal(remove(second))).details).toEqual({ semanticModels: [], activeRuns: 1 });
+      expect((await refusal(remove(second))).details).toEqual({ semanticModels: [], hidden: 0, activeRuns: 1 });
       await prisma.semanticModelRun.delete({ where: { id: run.id } });
     });
 
@@ -331,12 +332,12 @@ describeSourcesPg('Model sources on PostgreSQL (integration, #638)', () => {
       });
       process.env.ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || randomBytes(32).toString('base64');
       const storage = { deleteByPrefix: jest.fn().mockResolvedValue(0) };
-      const imports = new DataImportsService(asPrisma(), {} as any, storage as any, {} as any);
+      const imports = new DataImportsService(asPrisma(), {} as any, storage as any, {} as any, {} as any);
       const removal = jest.spyOn(prisma.dataConnection, 'delete');
 
       // A new run of the import first clears the previous one; then the import goes
       await (imports as any).cleanupPreviousRun(dataImport);
-      await imports.delete(dataImport.id);
+      await imports.delete(dataImport.id, asAdmin());
 
       expect(removal).not.toHaveBeenCalled();
       removal.mockRestore();
@@ -363,7 +364,7 @@ describeSourcesPg('Model sources on PostgreSQL (integration, #638)', () => {
       // Typed as the private method, so a type check of this file fails when its signature changes
       const gold = install as unknown as { ensureGoldModel: SuiteInstallService['ensureGoldModel'] };
       // As the service calls it for a suite with one connection, whose part has no key
-      return gold.ensureGoldModel(suite, randomUUID(), [{ key: null, connectionId, databaseName }], userId);
+      return gold.ensureGoldModel(suite, randomUUID(), [{ key: null, connectionId, databaseName }], userId, userId);
     }
 
     it('creates the model with a source, then points it at the new connection under the same key', async () => {

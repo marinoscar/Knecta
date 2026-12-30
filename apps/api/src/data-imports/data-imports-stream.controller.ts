@@ -2,6 +2,8 @@ import { Controller, Logger, Param, Post, Res } from '@nestjs/common';
 import { ApiExcludeController, ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import { FastifyReply } from 'fastify';
 import { Auth } from '../auth/decorators/auth.decorator';
+import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import type { RequestUser } from '../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { openSseStream } from '../common/sse/sse-stream';
 import { errorKind } from '../common/utils/error-kind';
@@ -31,16 +33,16 @@ export class DataImportsStreamController {
   @ApiOperation({ summary: 'Watch an import run via SSE' })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
   @ApiResponse({ status: 200, description: 'SSE stream: the run now, its events, and its end' })
-  @ApiResponse({ status: 404, description: 'Run not found' })
-  async streamRun(@Param('runId', ParseUUIDPipe) runId: string, @Res() reply: FastifyReply) {
+  @ApiResponse({ status: 404, description: 'Run not found, or of another person\'s import' })
+  async streamRun(@Param('runId', ParseUUIDPipe) runId: string, @CurrentUser() user: RequestUser, @Res() reply: FastifyReply) {
     // A 404 while the answer can still be JSON
-    await this.service.getRun(runId);
+    await this.service.getRun(runId, user);
 
     const left = new AbortController();
     const { emit, end } = openSseStream<DataImportStreamEvent>(reply, { named: true });
     reply.raw.on('close', () => left.abort());
     try {
-      await this.service.watchRun(runId, emit, left.signal);
+      await this.service.watchRun(runId, user, emit, left.signal);
     } catch (error) {
       // Without a last event: the client goes on with GET runs/:runId, and so does the import
       this.logger.warn(`The live view of import run ${runId} broke off (${errorKind(error)})`);

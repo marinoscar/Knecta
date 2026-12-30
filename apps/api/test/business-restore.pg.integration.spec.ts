@@ -24,6 +24,7 @@ import { BusinessOntologyService } from '../src/ontologies/business/business-ont
 import { BusinessProjectionService } from '../src/ontologies/business/business-projection.service';
 import { BusinessSeedService } from '../src/ontologies/business/business-seed.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
+import { openAccess } from './helpers/open-access';
 
 const database = process.env.CHANGE_HISTORY_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -67,6 +68,7 @@ describeIfDb('Restore of a business layer (PostgreSQL and Neo4j integration, #11
     const service = new BusinessOntologyService(prisma, reader, projection);
     seeder = new BusinessSeedService(prisma, service, reader, projection);
     api = new BusinessOntologyController(service, reader, seeder, {} as any);
+    Object.assign(api, { access: openAccess(prisma) });
     connectionId = (await db.dataConnection.create({ data: { name: `ch1169-${randomUUID()}`, dbType: 'postgresql', host: 'none', port: 1 } })).id;
   });
 
@@ -105,7 +107,7 @@ describeIfDb('Restore of a business layer (PostgreSQL and Neo4j integration, #11
   const map = (id: string, name: string) => api.putConceptMapping(id, name, { object_mappings: [{ expression: 'customers.customer_id' }] } as any, userId, undefined);
   const restoreElement = async (id: string, version: number, lineage: string, body: object = {}): Promise<any> =>
     api.restoreElement(id, version, lineage, body as any, userId, await match(id));
-  const restoreAll = async (id: string, version: number, body: object = {}): Promise<any> => api.restoreLayer(id, version, body as any, userId, await match(id));
+  const restoreAll = async (id: string, version: number, body: object = {}): Promise<any> => api.restoreLayer(id, version, body as any, { id: userId, roles: [] } as any, await match(id));
   const documents = async (id: string) => {
     const { document, mappings } = await layer(id);
     return { ontology: document, mappings };
@@ -284,7 +286,7 @@ describeIfDb('Restore of a business layer (PostgreSQL and Neo4j integration, #11
     await add(id, concept('Store'));
     const later = await documents(id);
 
-    const dry = (await api.restoreLayer(id, 4, { dryRun: true } as any, userId, undefined)) as any;
+    const dry = (await api.restoreLayer(id, 4, { dryRun: true } as any, { id: userId, roles: [] } as any, undefined)) as any;
     expect(dry).toMatchObject({ canRestore: true, nextVersion: 10, undoneTotal: 5 });
     const done = await restoreAll(id, 4, { reason: 'Back to the start' });
     expect(done).toEqual({ version: 10, counts: dry.counts, impact: dry.impact });

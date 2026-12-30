@@ -25,11 +25,18 @@ import {
   PlayArrow as PlayArrowIcon,
   Add as AddIcon,
   Storage as StorageIcon,
+  PersonAddAltOutlined as ShareIcon,
 } from '@mui/icons-material';
 import { getConnection } from '../services/api';
 import { useConnections } from '../hooks/useConnections';
 import { usePermissions } from '../hooks/usePermissions';
 import type { ConnectionInUseDetails, DataConnection, DatabaseType } from '../types';
+import { AccessChip } from '../components/access/AccessChip';
+import { OwnerName } from '../components/access/OwnerName';
+import { OwnershipCut, OwnershipFilter, type OwnershipChoice } from '../components/access/OwnershipFilter';
+import { ShareDialog } from '../components/access/ShareDialog';
+import { useItemRights, useMayCreateConnections, useMyId } from '../components/access/useItemAccess';
+import { ownedBy } from '../services/ownedItems';
 import { ConnectionDialog } from '../components/connections/ConnectionDialog';
 import { ConnectionInUseDialog, connectionInUseDetails } from '../components/connections/ConnectionInUseDialog';
 import {
@@ -57,6 +64,10 @@ const DB_TYPE_CONFIG: Record<
   azure_blob: { label: 'Azure Blob', color: 'info' },
 };
 
+/** `host:port · database`; the database alone when the API leaves the address out. */
+const addressOf = ({ host, port, databaseName }: DataConnection): string =>
+  [host && (port ? `${host}:${port}` : host), databaseName].filter(Boolean).join(' · ');
+
 const DB_TYPE_OPTIONS: DatabaseType[] = ['postgresql', 'mysql', 'sqlserver', 'databricks', 'snowflake', 's3', 'azure_blob'];
 
 export default function ConnectionsPage() {
@@ -67,7 +78,10 @@ export default function ConnectionsPage() {
     pageSize,
     isLoading,
     error,
+    truncated,
+    canCreate: said,
     fetchConnections,
+    replaceConnection,
     updateConnection,
     deleteConnection,
     testConnection,
@@ -75,13 +89,15 @@ export default function ConnectionsPage() {
   } = useConnections();
 
   const { hasPermission } = usePermissions();
-  const canWrite = hasPermission('connections:write');
-  const canDelete = hasPermission('connections:delete');
-  const canTest = hasPermission('connections:test');
+  const myId = useMyId();
+  const rightsOn = useItemRights('connection');
+  const mayCreate = useMayCreateConnections(said);
   const confirm = useConfirm();
 
   const [search, setSearch] = useState('');
   const [dbTypeFilter, setDbTypeFilter] = useState<string>('');
+  const [ownership, setOwnership] = useState<OwnershipChoice>('');
+  const [sharing, setSharing] = useState<DataConnection | null>(null);
   const [testingId, setTestingId] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingConnection, setEditingConnection] = useState<DataConnection | null>(null);
@@ -115,7 +131,7 @@ export default function ConnectionsPage() {
       live = false;
     };
   }, [linkedId, connections]);
-  const shown = linked && !search && !dbTypeFilter ? [linked, ...connections.filter((c) => c.id !== linked.id)] : connections;
+  const shown = linked && !search && !dbTypeFilter && !ownership ? [linked, ...connections.filter((c) => c.id !== linked.id)] : connections;
 
   // The skeleton shows until the first load has finished; later loads dim the list instead.
   const sawLoading = useRef(false);
@@ -130,6 +146,7 @@ export default function ConnectionsPage() {
     pageSize,
     search: search || undefined,
     dbType: dbTypeFilter || undefined,
+    owned: ownedBy(ownership, myId),
   });
 
   useEffect(() => {
@@ -138,8 +155,9 @@ export default function ConnectionsPage() {
       pageSize,
       search: search || undefined,
       dbType: dbTypeFilter || undefined,
+      owned: ownedBy(ownership, myId),
     });
-  }, [page, pageSize, search, dbTypeFilter, fetchConnections]);
+  }, [page, pageSize, search, dbTypeFilter, ownership, myId, fetchConnections]);
 
   const handlePageChange = (_: unknown, newPage: number) => {
     fetchConnections({ ...currentParams(), page: newPage + 1 });
@@ -204,8 +222,9 @@ export default function ConnectionsPage() {
   };
 
   const getStatusChip = (connection: DataConnection) => {
-    if (connection.lastTestResult === null) {
-      return <Chip label="Untested" size="small" />;
+    if (connection.lastTestResult == null) {
+      // Who may only use it is not told how the last test went
+      return <Chip label="Not tested" size="small" variant="outlined" />;
     }
     if (connection.lastTestResult) {
       return <Chip label="Connected" color="success" size="small" />;
@@ -225,54 +244,69 @@ export default function ConnectionsPage() {
     />
   );
 
-  const formatLastTested = (lastTestedAt: string | null) => (lastTestedAt ? <RelativeTime value={lastTestedAt} /> : '-');
+  const formatLastTested = (lastTestedAt: string | null | undefined) => (lastTestedAt ? <RelativeTime value={lastTestedAt} /> : '-');
 
-  const rowActions = (connection: DataConnection) => (
-    <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end' }}>
-      {canTest && (
-        <Tooltip title="Test connection">
-          <span>
+  const rowActions = (connection: DataConnection) => {
+    const { canTest, canShare, canEdit, canDelete } = rightsOn(connection);
+    return (
+      <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end', '& .MuiIconButton-root': { minWidth: { xs: 44, md: 0 }, minHeight: { xs: 44, md: 0 } } }}>
+        {canTest && (
+          <Tooltip title="Test connection">
+            <span>
+              <IconButton
+                size="small"
+                aria-label={`Test connection ${connection.name}`}
+                onClick={() => handleTest(connection.id, connection.name)}
+                disabled={testingId === connection.id}
+              >
+                {testingId === connection.id ? <CircularProgress size={20} /> : <PlayArrowIcon />}
+              </IconButton>
+            </span>
+          </Tooltip>
+        )}
+        {canShare && (
+          <Tooltip title="Share connection">
+            <IconButton size="small" aria-label={`Share connection ${connection.name}`} onClick={() => setSharing(connection)}>
+              <ShareIcon />
+            </IconButton>
+          </Tooltip>
+        )}
+        {canEdit && (
+          <Tooltip title="Edit connection">
+            <IconButton size="small" aria-label={`Edit connection ${connection.name}`} onClick={() => openEdit(connection)}>
+              <EditIcon />
+            </IconButton>
+          </Tooltip>
+        )}
+        {canDelete && (
+          <Tooltip title="Delete connection">
             <IconButton
               size="small"
-              aria-label={`Test connection ${connection.name}`}
-              onClick={() => handleTest(connection.id, connection.name)}
-              disabled={testingId === connection.id}
+              aria-label={`Delete connection ${connection.name}`}
+              onClick={() => handleDelete(connection.id, connection.name)}
+              color="error"
             >
-              {testingId === connection.id ? <CircularProgress size={20} /> : <PlayArrowIcon />}
+              <DeleteIcon />
             </IconButton>
-          </span>
-        </Tooltip>
-      )}
-      {canWrite && (
-        <Tooltip title="Edit connection">
-          <IconButton size="small" aria-label={`Edit connection ${connection.name}`} onClick={() => openEdit(connection)}>
-            <EditIcon />
-          </IconButton>
-        </Tooltip>
-      )}
-      {canDelete && (
-        <Tooltip title="Delete connection">
-          <IconButton
-            size="small"
-            aria-label={`Delete connection ${connection.name}`}
-            onClick={() => handleDelete(connection.id, connection.name)}
-            color="error"
-          >
-            <DeleteIcon />
-          </IconButton>
-        </Tooltip>
-      )}
-    </Box>
-  );
+          </Tooltip>
+        )}
+      </Box>
+    );
+  };
 
   const nameCell = (connection: DataConnection) => (
-    <Box sx={{ minWidth: 0, ...(connection.id === linkedId ? { borderLeft: 3, borderColor: 'primary.main', pl: 1.5 } : {}) }}>
+    <Box sx={{ minWidth: { md: 200 }, ...(connection.id === linkedId ? { borderLeft: 3, borderColor: 'primary.main', pl: 1.5 } : {}) }}>
       <Typography variant="body2" sx={{ fontWeight: 500, overflowWrap: 'anywhere' }}>
         {connection.name}
       </Typography>
       {connection.description && (
-        <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+        <Typography variant="caption" color="text.secondary" component="p" sx={{ overflowWrap: 'anywhere' }}>
           {connection.description}
+        </Typography>
+      )}
+      {addressOf(connection) && (
+        <Typography variant="caption" color="text.secondary" component="p" sx={{ overflowWrap: 'anywhere' }}>
+          {addressOf(connection)}
         </Typography>
       )}
     </Box>
@@ -281,9 +315,9 @@ export default function ConnectionsPage() {
   const columns: Column<DataConnection>[] = [
     { key: 'name', header: 'Name', render: nameCell },
     { key: 'type', header: 'Type', render: typeChip },
-    { key: 'host', header: 'Host', render: (c) => `${c.host}:${c.port}` },
-    { key: 'database', header: 'Database', render: (c) => c.databaseName || '-' },
     { key: 'status', header: 'Status', render: getStatusChip },
+    { key: 'owner', header: 'Owner', render: (c) => <OwnerName access={c.access} /> },
+    { key: 'access', header: 'Access', render: (c) => <AccessChip access={c.access} /> },
     { key: 'lastTested', header: 'Last Tested', hideBelow: 'lg', render: (c) => formatLastTested(c.lastTestedAt) },
     { key: 'actions', header: 'Actions', align: 'right', render: rowActions },
   ];
@@ -297,9 +331,9 @@ export default function ConnectionsPage() {
         </Stack>
         <Stack direction="row" spacing={1} useFlexGap sx={{ mt: 1, flexWrap: 'wrap', alignItems: 'center' }}>
           {typeChip(connection)}
-          <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
-            {connection.host}:{connection.port}
-            {connection.databaseName ? ` · ${connection.databaseName}` : ''}
+          <AccessChip access={connection.access} />
+          <Typography variant="body2" color="text.secondary" component="div" sx={{ overflowWrap: 'anywhere' }}>
+            <OwnerName access={connection.access} />
           </Typography>
         </Stack>
         <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'center' }}>
@@ -312,7 +346,7 @@ export default function ConnectionsPage() {
     </Card>
   );
 
-  const filtered = Boolean(search || dbTypeFilter);
+  const filtered = Boolean(search || dbTypeFilter || ownership);
   const showSkeleton = !firstLoadDone && !error;
   const isEmpty = firstLoadDone && !isLoading && connections.length === 0;
 
@@ -321,13 +355,14 @@ export default function ConnectionsPage() {
       <PageHeader
         title="Database Connections"
         subtitle="Manage your database connection configurations"
-        primary={{ key: 'new', label: 'New connection', Icon: AddIcon, to: '/connections/new', hidden: !canWrite }}
+        primary={{ key: 'new', label: 'New connection', Icon: AddIcon, to: '/connections/new', hidden: !mayCreate }}
       />
 
       <Stack
         direction={{ xs: 'column', sm: 'row' }}
         spacing={1.5}
-        sx={{ mb: 2, alignItems: { sm: 'center' } }}
+        useFlexGap
+        sx={{ mb: 2, alignItems: { sm: 'center' }, flexWrap: 'wrap' }}
         role="search"
         aria-label="Find connections"
       >
@@ -351,7 +386,9 @@ export default function ConnectionsPage() {
             ))}
           </Select>
         </FormControl>
+        <OwnershipFilter value={ownership} onChange={setOwnership} />
       </Stack>
+      <OwnershipCut truncated={truncated} />
 
       <ErrorBanner
         error={error}
@@ -364,21 +401,22 @@ export default function ConnectionsPage() {
         <EmptyState
           Icon={StorageIcon}
           title="No connections found"
-          body="Connect a database or storage account to build semantic models and import data."
-          action={{ key: 'new', label: 'New connection', Icon: AddIcon, to: '/connections/new', hidden: !canWrite }}
+          body={mayCreate ? 'Connect a database or storage account to build semantic models and import data.' : 'An administrator can add one or share one with you.'}
+          action={{ key: 'new', label: 'New connection', Icon: AddIcon, to: '/connections/new', hidden: !mayCreate }}
         />
       )}
 
       {isEmpty && filtered && (
         <EmptyState
           title="No connections found matching your filters"
-          body="Try another search or database type."
+          body="Try another search, database type or owner."
           action={{
             key: 'clear',
             label: 'Clear filters',
             onClick: () => {
               setSearch('');
               setDbTypeFilter('');
+              setOwnership('');
             },
           }}
         />
@@ -419,10 +457,21 @@ export default function ConnectionsPage() {
         </Alert>
       </Snackbar>
 
+      {sharing && (
+        <ShareDialog
+          type="connection"
+          id={sharing.id}
+          name={sharing.name}
+          onClose={() => setSharing(null)}
+          onChanged={(shared) => sharing.access && replaceConnection({ id: sharing.id, access: { ...sharing.access, shared } })}
+        />
+      )}
+
       <ConnectionInUseDialog
         open={inUse.open}
         connectionName={inUse.name}
         semanticModels={inUse.semanticModels}
+        hidden={inUse.hidden}
         activeRuns={inUse.activeRuns}
         canOpenModels={hasPermission('semantic_models:read')}
         onClose={() => setInUse((s) => ({ ...s, open: false }))}
@@ -441,6 +490,7 @@ export default function ConnectionsPage() {
         }}
         onTestNew={testNewConnection}
         connection={editingConnection}
+        settingsReadOnly={!mayCreate}
       />
     </PageContainer>
   );

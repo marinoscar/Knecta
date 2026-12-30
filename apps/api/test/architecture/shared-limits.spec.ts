@@ -22,6 +22,7 @@ const SRC = join(__dirname, '../../src');
 const LIMIT_CALLS = [
   'hit',
   'assertMayCheck',
+  'assertRate',
   'checkBulkRateLimit',
   'checkDriftRateLimit',
   'checkRateLimit',
@@ -62,6 +63,7 @@ const ENTRY_POINTS = [
   'restoreElement',
   'restoreLayer',
   'upload',
+  'usage', // CatalogUsageService
 ];
 
 function sources(dir: string): string[] {

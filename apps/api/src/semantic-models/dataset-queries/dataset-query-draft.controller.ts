@@ -25,7 +25,7 @@ export class DatasetQueryDraftController {
   @Post('dataset-queries/draft')
   @RequestBudget()
   @HttpCode(HttpStatus.OK)
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Draft a dataset query from a request in plain language',
     description:
@@ -49,7 +49,7 @@ export class DatasetQueryDraftController {
   @ApiData(DatasetQueryDraftSchema, { description: '{ sql: string|null, explanation, reads: [{ sourceKey, database, schema, table }], changed: [{ line }], ' +
       'problems: [{ code, line, column, table?, suggestion? }], traceId }' })
   @ApiResponse({ status: 400, description: 'Invalid body (also sourceKeys and datasetSource together), or UNKNOWN_SOURCE (details.keys): datasetSource names a key the model does not have' })
-  @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED or QUERY_DRAFT_DISABLED: switched off in system settings; no semantic_models:write, or no connections:read when datasetSource names a connection' })
+  @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED or QUERY_DRAFT_DISABLED: switched off in system settings; no semantic_models:write, or no connections:read when datasetSource names a connection; or CONNECTION_ACCESS_REQUIRED (details.sourceKeys): you may not use a connection it needs' })
   @ApiResponse({ status: 404, description: 'Model not found, or datasetSource names a connection that does not exist' })
   @ApiResponse({ status: 409, description: 'LLM_NOT_CONFIGURED, or MODEL_SOURCE_MISSING (the model has no source, and there is no datasetSource)' })
   @ApiResponse({
@@ -64,6 +64,6 @@ export class DatasetQueryDraftController {
   async draft(@Param('id', ParseUUIDPipe) id: string, @Body() body: DatasetQueryDraftDto, @CurrentUser() user: RequestUser) {
     assertMayNameConnection(user, namesConnection(body));
     await this.service.checkRateLimit(user.id);
-    return this.service.draft(id, body, user.id);
+    return this.service.draft(id, body, user);
   }
 }

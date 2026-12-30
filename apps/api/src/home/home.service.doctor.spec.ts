@@ -4,6 +4,7 @@
  * the SQL that picks the latest completed run runs against PostgreSQL in
  * `test/ontology-doctor-alerts.pg.integration.spec.ts`.
  */
+import { openAccess } from '../../test/helpers/open-access';
 import { DoctorAcknowledgementService } from '../ontologies/doctor/doctor-acknowledgement.service';
 import { DoctorReadService } from '../ontologies/doctor/doctor-read.service';
 import { hashSemanticModel } from '../semantic-models/utils/semantic-model-hash';
@@ -130,7 +131,7 @@ function build() {
   };
   const acknowledgements = new DoctorAcknowledgementService(prisma, () => world.clock);
   const doctor = new DoctorReadService(prisma, settings, acknowledgements);
-  const service = new HomeService(prisma, llm, settings, doctor);
+  const service = new HomeService(prisma, llm, settings, doctor, openAccess(prisma));
 
   const addOntology = (id: string, over: Partial<Ontology> = {}) => {
     world.ontologies.push({ id, name: `Ontology ${id}`, status: 'ready', ...over });
@@ -261,7 +262,7 @@ describe('Home: ontologies that need treatment (OD.14, #582)', () => {
     const summary = await ctx.service.getSummary(writer);
     expect(summary.attention).toBeNull();
     expect(summary.sectionErrors).toEqual(['attention']);
-    expect(summary.counts).toEqual({ connections: null, semanticModels: null, ontologies: 1 });
+    expect(summary.counts).toEqual({ connections: null, semanticModels: null, ontologies: 1, dataImports: null });
     expect(JSON.stringify(summary)).not.toContain('SENTINEL');
   });
 

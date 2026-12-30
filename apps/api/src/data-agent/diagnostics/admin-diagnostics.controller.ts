@@ -1,5 +1,5 @@
 import { Readable } from 'stream';
-import { Controller, Get, Param, Query, Res, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Query, Res } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 
@@ -81,8 +81,7 @@ export class AdminDiagnosticsController {
   ) {}
 
   @Get()
-  @UseGuards(DiagnosticsEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'List the diagnostics of every answer on an ontology',
     description:
@@ -105,8 +104,7 @@ export class AdminDiagnosticsController {
   }
 
   @Get('export')
-  @UseGuards(DiagnosticsEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Export the diagnostics of the answers on an ontology',
     description:
@@ -149,8 +147,7 @@ export class AdminDiagnosticsController {
   }
 
   @Get(':messageId')
-  @UseGuards(DiagnosticsEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Download the diagnostics of any answer on an ontology',
     description:

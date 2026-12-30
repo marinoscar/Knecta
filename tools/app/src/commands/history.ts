@@ -48,7 +48,7 @@ export interface HistoryVersion {
   fileName: string | null;
   restoredFromVersion: number | null;
   /** What `data_connected` connected, with the name it had then. */
-  semanticModel?: { id: string; name: string } | null;
+  semanticModel?: { id: string; name: string } | { hidden: true } | null;
   /** The domains that the workbook of an `imported` version renamed, at most 3 of them; absent in an older API. */
   renamedDomains?: { total: number; domains: Array<{ from: string; to: string }> } | null;
   /** The notes and files of the generation context that changed; absent when none did, and in an older API. */
@@ -242,7 +242,8 @@ function contextText(change: HistoryVersion['contextChange']): string {
 }
 
 function actionText(version: HistoryVersion): string {
-  if (version.semanticModel) return `${words(version.action)}: ${plain(version.semanticModel.name)}`;
+  const model = version.semanticModel;
+  if (model) return 'hidden' in model ? `${words(version.action)}: a semantic model you have no access to` : `${words(version.action)}: ${plain(model.name)}`;
   if (version.action === 'context_updated') return `${words(version.action)}${contextText(version.contextChange)}`;
   if (version.regenerationScope === 'context_change') return `${words(version.action)}: what a changed context affects`;
   const from = version.restoredFromVersion;

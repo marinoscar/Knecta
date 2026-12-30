@@ -120,7 +120,7 @@ describe('the app registries', () => {
 
   it('declare the admin groups and cards, every one under /admin/settings', () => {
     expect(titles(ADMIN_SECTIONS)).toEqual([
-      ['People & access', ['Users', 'Allowlist', 'Authentication']],
+      ['People & access', ['Users', 'Groups', 'Access review', 'Allowlist', 'Authentication']],
       ['AI', ['LLM providers', 'Agent configuration', 'Semantic models', 'Ontology Doctor', 'Value index', 'Deep research', 'Web search', 'AI clients (MCP)', 'Benchmarks', 'Answers', 'AI usage', 'Token budgets']],
       ['Platform', ['Interface', 'Sample data', 'Change history', 'API reference', 'About']],
     ]);
@@ -136,6 +136,8 @@ describe('the app registries', () => {
   it('gate the admin cards on the permissions their pages and the API check', () => {
     const byTitle = (title: string) => ADMIN_SECTIONS.flatMap((s) => s.cards).find((c) => c.title === title)!;
     expect(byTitle('Users')).toMatchObject({ permission: 'users:read', adminOnly: true });
+    expect(byTitle('Groups')).toMatchObject({ permission: 'users:read', path: '/admin/settings/groups' });
+    expect(byTitle('Access review')).toMatchObject({ permission: 'rbac:manage', path: '/admin/settings/access-review' });
     expect(byTitle('Allowlist')).toMatchObject({ permission: 'allowlist:read' });
     expect(byTitle('LLM providers')).toMatchObject({ permission: 'llm_providers:read', adminOnly: true });
     expect(byTitle('Value index')).toMatchObject({ permission: 'system_settings:read', path: '/admin/settings/value-index' });

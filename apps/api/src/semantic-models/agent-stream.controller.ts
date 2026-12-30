@@ -2,6 +2,8 @@ import { Controller, Param, Post, Res } from '@nestjs/common';
 import { ApiExcludeEndpoint } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import { Auth } from '../auth/decorators/auth.decorator';
+import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import type { RequestUser } from '../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 import { openSseStream } from '../common/sse/sse-stream';
@@ -29,11 +31,11 @@ export class AgentStreamController {
    * it; and one last event (`run_complete`, `run_error` or `run_cancelled`).
    */
   @Post('runs/:runId/stream')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE], access: 'in-service' })
   @ApiExcludeEndpoint()
-  async streamAgentRun(@Param('runId', ParseUUIDPipe) runId: string, @Res() res: FastifyReply): Promise<void> {
+  async streamAgentRun(@Param('runId', ParseUUIDPipe) runId: string, @CurrentUser() user: RequestUser, @Res() res: FastifyReply): Promise<void> {
     // 404 while the answer can still have a status
-    await this.semanticModels.getRun(runId);
+    await this.semanticModels.assertRunAccess(runId, user, 'edit');
 
     const { emit, end } = openSseStream(res);
     let left = false;
@@ -56,9 +58,9 @@ export class AgentStreamController {
         news = false;
         // Held first: a run that this process let go of afterwards is read again
         const held = this.runs.isHeld(runId);
-        const run = await this.semanticModels.getRun(runId).catch((error) => {
-          // Deleted meanwhile. A database that does not answer is asked again
-          if (error?.status === 404) left = true;
+        const run = await this.read(runId, user).catch((error) => {
+          // Deleted, or the access was taken away, meanwhile. A database that does not answer is asked again
+          if (error?.status === 404 || error?.status === 403) left = true;
           return null;
         });
         if (run) {
@@ -84,5 +86,11 @@ export class AgentStreamController {
       unfollow();
       end();
     }
+  }
+
+  /** The run now, for a reader who may still see it. */
+  private async read(runId: string, user: RequestUser) {
+    await this.semanticModels.assertRunAccess(runId, user, 'edit');
+    return this.semanticModels.getRun(runId, user);
   }
 }

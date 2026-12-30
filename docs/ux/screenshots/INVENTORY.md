@@ -8,9 +8,9 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 
 ## Totals
 
-- 122 Markdown files (this one not counted); the sections by document have 501 rows.
-- 1780 committed files in `docs/ux/screenshots/`, each with a row here.
-- #831 left 1211 files: 220 added, 239 regenerated and 752 unchanged; 12 removed. The changes merged from `main` since then (epics #890 and #844, and the sign-in fixes) added 73 files and removed 8. #940 added 4. #958 added 16. #1007 added 18. #976 added 8 (`web-admin-answers*`) and removed 6 (`web-admin-diagnostics*`). #977 added 4 (`web-admin-answer` and `web-admin-answer-saved`). #979 added 2 (`web-admin-answers-insights`). #980 added 8 (`web-admin-answers-settings`, `-shorten`, `-off` and `web-agent-feedback-off`) and removed 2 (`web-admin-agents-diagnostics*`). Their new rows say `no` and `added`. #981 regenerated 97 and added or removed none: the 90 desktop files of Administration, whose rail now says Answers, and 7 phone files of Answers, which now show the tabs Answers, Insights and Settings. The other phone files of Administration show no rail and stay. #1040 regenerated the 98 desktop files of Administration again, for the menu with Answers and Sample data (#1007). #1058 added 4 (`web-admin-answers-questions` and `web-admin-answers-questions-unused`). #1059 added 2 (`web-admin-answers-suggestions`) and regenerated 23 of Answers, whose tab bar now shows Questions or whose tab has new cards. #1083 regenerated 18 files of Answers after the last fixes of epic #1051, and added or removed none. #1172 added 4 (`web-admin-change-history` and `web-admin-change-history-shorten`). #1178 regenerated 21 files used by README and the docs, whose rail now says Change history or whose ontology tab bar now shows History (`web-admin-*` rail pictures, `web-admin-hub`, `web-ontology-detail`, `web-ontology-domains`); older pictures of Administration and of ontology pages still show the earlier rail and tab bar. #1223 added 8 (`web-semantic-model-ai-instructions-*`) and regenerated the 4 of `web-semantic-model-overview-connections`, which now show the Instructions for AI card. #1229 added 18 (`web-ontologies-business-only`, `web-ontology-new*` and `web-ontology-business-only*`). #1235 added 14 (`web-ontology-data-gaps*`, `web-agent-missing-data`, `web-agent-partial-answer` and `web-shared-missing-data`) and regenerated the 2 of `web-ontology-business-only`, whose banner links to Data gaps. #1237 (journey) added 5 (`web-ontology-connected-graph`, `-gaps` and `-history`) and regenerated 17 (`web-ontology-business-only*`, `web-ontology-data-gaps*`, `web-ontology-connected`, `web-ontology-concept-form` and `web-ontology-connect-data`), whose page header or Data gaps tab now shows Connect data. #1253 regenerated 73 pictures of ontology pages that documents embed, whose tab bar, header or toolbar now shows Data gaps, Connect data or New concept, and the concept form on a business-only ontology; it added and removed none. Later changes merged from `main` added 108 more. Epic #1334 (semantic context and evidence) added 40 with #1337 and #1340. #1351, which closes it, took the 812 pictures of every screen the epic changed: it added 167 (`web-semantic-model-context-card*`, `-context-impact*`, `-review-*`, `-*-source`, `-run-report-blocks`, `-wizard-tables-*`, `-wizard-query-history*`, `web-connection-query-history` and others), regenerated 343, left 302 as they were and removed the 54 of the former table step of the wizard.
+- 124 Markdown files (this one not counted): 55 have a section by document, 47 are listed without images, and 22 newer ones are in neither list. The sections by document have 506 rows.
+- 1858 committed pictures in `docs/ux/screenshots/`, each with a row here.
+- #831 left 1211 files: 220 added, 239 regenerated and 752 unchanged; 12 removed. The changes merged from `main` since then (epics #890 and #844, and the sign-in fixes) added 73 files and removed 8. #940 added 4. #958 added 16. #1007 added 18. #976 added 8 (`web-admin-answers*`) and removed 6 (`web-admin-diagnostics*`). #977 added 4 (`web-admin-answer` and `web-admin-answer-saved`). #979 added 2 (`web-admin-answers-insights`). #980 added 8 (`web-admin-answers-settings`, `-shorten`, `-off` and `web-agent-feedback-off`) and removed 2 (`web-admin-agents-diagnostics*`). Their new rows say `no` and `added`. #981 regenerated 97 and added or removed none: the 90 desktop files of Administration, whose rail now says Answers, and 7 phone files of Answers, which now show the tabs Answers, Insights and Settings. The other phone files of Administration show no rail and stay. #1040 regenerated the 98 desktop files of Administration again, for the menu with Answers and Sample data (#1007). #1058 added 4 (`web-admin-answers-questions` and `web-admin-answers-questions-unused`). #1059 added 2 (`web-admin-answers-suggestions`) and regenerated 23 of Answers, whose tab bar now shows Questions or whose tab has new cards. #1083 regenerated 18 files of Answers after the last fixes of epic #1051, and added or removed none. #1172 added 4 (`web-admin-change-history` and `web-admin-change-history-shorten`). #1178 regenerated 21 files used by README and the docs, whose rail now says Change history or whose ontology tab bar now shows History (`web-admin-*` rail pictures, `web-admin-hub`, `web-ontology-detail`, `web-ontology-domains`); older pictures of Administration and of ontology pages still show the earlier rail and tab bar. #1223 added 8 (`web-semantic-model-ai-instructions-*`) and regenerated the 4 of `web-semantic-model-overview-connections`, which now show the Instructions for AI card. #1229 added 18 (`web-ontologies-business-only`, `web-ontology-new*` and `web-ontology-business-only*`). #1235 added 14 (`web-ontology-data-gaps*`, `web-agent-missing-data`, `web-agent-partial-answer` and `web-shared-missing-data`) and regenerated the 2 of `web-ontology-business-only`, whose banner links to Data gaps. #1237 (journey) added 5 (`web-ontology-connected-graph`, `-gaps` and `-history`) and regenerated 17 (`web-ontology-business-only*`, `web-ontology-data-gaps*`, `web-ontology-connected`, `web-ontology-concept-form` and `web-ontology-connect-data`), whose page header or Data gaps tab now shows Connect data. #1253 regenerated 73 pictures of ontology pages that documents embed, whose tab bar, header or toolbar now shows Data gaps, Connect data or New concept, and the concept form on a business-only ontology; it added and removed none. Later changes merged from `main` added 108 more. Epic #1334 (semantic context and evidence) added 40 with #1337 and #1340. #1351, which closes it, took the 812 pictures of every screen the epic changed: it added 167 (`web-semantic-model-context-card*`, `-context-impact*`, `-review-*`, `-*-source`, `-run-report-blocks`, `-wizard-tables-*`, `-wizard-query-history*`, `web-connection-query-history` and others), regenerated 343, left 302 as they were and removed the 54 of the former table step of the wizard. #1384 added 22 (`web-access-groups`, `-new-group`, `-delete-group`, `-review`, `-review-manage`, `-change-owner` and `-connections-switch`) and regenerated 119: the desktop files of Administration, whose rail now has Groups and Access review, and the 2 phone files of `web-admin-hub`. #1385 added 16 (`web-access-home-viewer`, `-nothing-shared`, `-not-found` and `-chat-removed`).
 
 ## Images by document
 
@@ -81,6 +81,8 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 | `knecta-app-icon-512` in `docs/brand/` | other | one | - | unchanged |
 | `knecta-banner` in `docs/brand/` | other | dark | - | unchanged |
 | `cli-menu` | screenshot (ux-screens) | one | no | unchanged |
+| `web-access-review` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-access-share-ontology` | screenshot (ux-screens) | desktop dark | no | added |
 | `web-admin-answer` | screenshot (ux-screens) | desktop dark | no | added |
 | `web-admin-answers` | screenshot (ux-screens) | desktop dark | no | added |
 | `web-admin-answers-insights` | screenshot (ux-screens) | desktop dark | no | added |
@@ -322,6 +324,14 @@ The images of the documentation as #831 (epic #812) left them. It lists every Ma
 | Image | Kind | Variants embedded | Screen changed by #812 | State |
 |---|---|---|---|---|
 | `knecta-banner` in `docs/brand/` | other | dark | - | unchanged |
+
+### docs/guides/ACCESS-CONTROL.md
+
+| Image | Kind | Variants embedded | Screen changed by #812 | State |
+|---|---|---|---|---|
+| `web-access-groups` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-access-review` | screenshot (ux-screens) | desktop dark | no | added |
+| `web-access-share-ontology` | screenshot (ux-screens) | desktop dark | no | added |
 
 ### docs/guides/BUSINESS-FIRST-ONTOLOGY.md
 
@@ -853,6 +863,18 @@ A shot still writes them.
 |---|---|---|---|
 | `cli-diagnostics-export` | one | no | unchanged |
 | `cli-doctor-status` | one | no | regenerated |
+| `web-access-connections-used` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-access-connections` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-access-model-without-connection` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-access-ontologies` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-access-ontology-can-use` | desktop dark, phone dark | no | added |
+| `web-access-overview-without-connection` | desktop dark, phone dark | no | added |
+| `web-access-semantic-models` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-access-share-connection` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-access-share-everyone` | desktop dark, phone dark | no | added |
+| `web-access-share-ontology` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-access-share-search` | desktop dark, phone dark | no | added |
+| `web-access-share-semantic-model` | desktop dark, desktop light, phone dark, phone light | no | added |
 | `web-admin-about` | desktop light, phone light | no | regenerated |
 | `web-admin-add-user-password` | desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-add-user-sso` | desktop dark, desktop light, phone dark, phone light | no | regenerated |
@@ -1350,6 +1372,17 @@ A shot still writes them.
 | `web-work-in-progress-button` | desktop dark, desktop light, phone dark, phone light, w360 dark, w360 light | yes | added |
 | `web-work-in-progress-incomplete` | desktop dark, phone dark | yes | added |
 | `web-work-in-progress` | desktop light, phone dark, phone light | yes | added |
+| `web-access-groups` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-access-new-group` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-access-delete-group` | desktop dark, phone dark | no | added |
+| `web-access-review` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-access-review-manage` | desktop dark, phone dark | no | added |
+| `web-access-change-owner` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-access-connections-switch` | desktop dark, phone dark | no | added |
+| `web-access-chat-removed` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-access-home-viewer` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-access-not-found` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-access-nothing-shared` | desktop dark, desktop light, phone dark, phone light | no | added |
 
 ## Shots with no committed image
 

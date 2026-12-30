@@ -72,6 +72,7 @@ const RECORDED: Record<string, { outside?: string[] }> = {
 
 /** They write without recording, for the reason given. */
 const EXCEPTIONS: Record<string, string> = {
+  'access/sharing/item-rows.ts': 'the owner of a model, which is not in a version',
   'change-history/model-history.ts': 'the recorder: makes the missing rows of a model before its baseline',
   'semantic-models/deletion/model-deletion-rows.ts': 'the deletion: the history goes with the model',
   'semantic-models/deletion/semantic-model-deletion.store.ts': 'the deletion: status `deleting`, then the model itself',

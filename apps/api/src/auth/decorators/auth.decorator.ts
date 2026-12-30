@@ -1,11 +1,12 @@
-import { applyDecorators, UseGuards } from '@nestjs/common';
+import { applyDecorators, UseGuards, type CanActivate, type Type } from '@nestjs/common';
 import { JwtAuthGuard } from '../guards/jwt-auth.guard';
 import { RolesGuard } from '../guards/roles.guard';
 import { PermissionsGuard } from '../guards/permissions.guard';
 import { WEB_SESSION_REQUIRED, WebSessionOnlyGuard } from '../guards/web-session-only.guard';
 import { Roles } from './roles.decorator';
 import { Permissions } from './permissions.decorator';
-import { ApiDefaultText, ApiRequiredPermissions, ApiSignedIn, ApiWebSession } from '../../openapi/api-credentials';
+import { AccessGuard, DeclareAccess, type AccessDeclaration } from '../../access/access.guard';
+import { ApiDefaultText, ApiRequiredAccess, ApiRequiredPermissions, ApiSignedIn, ApiWebSession } from '../../openapi/api-credentials';
 import { RoleName, PermissionName } from '../../common/constants/roles.constants';
 
 interface AuthOptions {
@@ -16,6 +17,19 @@ interface AuthOptions {
    * after `JwtAuthGuard`): the route needs the user's web session.
    */
   webSessionOnly?: boolean;
+  /**
+   * Guards of the feature, such as a switch that answers 404 while it is off.
+   * They run after the permissions and before the access check, so that their
+   * answer never depends on the item.
+   */
+  guards?: Type<CanActivate>[];
+  /**
+   * What the route needs on a connection, a semantic model or an ontology
+   * (docs/specs/ACCESS-CONTROL.md): checked by `AccessGuard` on the id in the
+   * path, after the permissions, or `'in-service'`, when the handler asks
+   * `AccessService` itself.
+   */
+  access?: AccessDeclaration;
 }
 
 /**
@@ -37,11 +51,20 @@ interface AuthOptions {
  *
  * // Web session only: a personal access token gets 403
  * @Auth({ permissions: [PERMISSIONS.USERS_WRITE], webSessionOnly: true })
+ *
+ * // With an access level on the item in the path: 404 without access, 403 with a lower level
+ * @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
  */
 export function Auth(options: AuthOptions = {}) {
-  const guards = options.webSessionOnly
-    ? [JwtAuthGuard, WebSessionOnlyGuard, RolesGuard, PermissionsGuard]
-    : [JwtAuthGuard, RolesGuard, PermissionsGuard];
+  const checked = typeof options.access === 'object' ? options.access : undefined;
+  const guards = [
+    JwtAuthGuard,
+    ...(options.webSessionOnly ? [WebSessionOnlyGuard] : []),
+    RolesGuard,
+    PermissionsGuard,
+    ...(options.guards ?? []),
+    ...(checked ? [AccessGuard] : []),
+  ];
   const decorators = [
     UseGuards(...guards),
     options.webSessionOnly ? ApiWebSession() : ApiSignedIn(),
@@ -61,6 +84,14 @@ export function Auth(options: AuthOptions = {}) {
 
   if (options.permissions && options.permissions.length > 0) {
     decorators.push(Permissions(...options.permissions));
+  }
+
+  if (options.access) {
+    decorators.push(DeclareAccess(options.access));
+  }
+
+  if (checked) {
+    decorators.push(ApiRequiredAccess(checked));
   }
 
   return applyDecorators(...decorators);

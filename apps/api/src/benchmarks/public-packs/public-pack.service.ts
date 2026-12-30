@@ -42,6 +42,7 @@ import { JobRunner } from '../../common/jobs/job-runner';
 import { errorKind } from '../../common/utils/error-kind';
 import { ConnectionsService } from '../../connections/connections.service';
 import { WarehouseConnectionPool } from '../../connections/pool/warehouse-connection-pool.service';
+import type { PersonActor } from '../../access/access-actor';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { SuiteRegistry } from '../suites/suite-registry';
 import { SuiteDatabase, quoteIdent } from '../suites/suite-database';
@@ -266,7 +267,7 @@ export class PublicPackService implements OnApplicationBootstrap {
     const row = await this.prisma.benchmarkSuiteInstall.findUnique({ where: { suiteKey: key }, include: SUITE_JOBS_INCLUDE });
     if (row?.status === 'ready') return { key, status: row.status, started: false, progress: suiteProgress(row, 'suite') };
     const { row: claimed, job, progress } = await this.claim('pack_install', adapter, user.id, row, ['failed'], `Public pack "${key}" is already being installed`);
-    this.launch(key, 'benchmark.public_pack_installed', user.id, claimed.id, job, () => this.runInstall(adapter, claimed.id, user.id, sampleSize, job));
+    this.launch(key, 'benchmark.public_pack_installed', user.id, claimed.id, job, () => this.runInstall(adapter, claimed.id, user, sampleSize, job));
     return { key, status: 'installing', started: true, sampleSize, progress };
   }
 
@@ -313,7 +314,8 @@ export class PublicPackService implements OnApplicationBootstrap {
   }
 
   /** The background install. Exported steps are tested on their own. */
-  async runInstall(adapter: PublicPackAdapter, rowId: string, userId: string, sampleSize: number | null, job: SuiteJob): Promise<void> {
+  async runInstall(adapter: PublicPackAdapter, rowId: string, person: PersonActor, sampleSize: number | null, job: SuiteJob): Promise<void> {
+    const { id: userId } = person;
     const key = adapter.key;
     const dir = this.packDir(key);
     fs.mkdirSync(dir, { recursive: true });
@@ -390,7 +392,7 @@ export class PublicPackService implements OnApplicationBootstrap {
       );
       await db.verifyReadOnlyLogin(adapter.schemaName, loaded.tables[0], password);
       const dataFingerprint = await this.withClient(db.databaseName, (c) => fingerprintSchema(c, adapter.schemaName, loaded.tables));
-      const connectionId = await this.ensureConnection(adapter, rowId, db, password, userId);
+      const connectionId = await this.ensureConnection(adapter, rowId, db, password, person);
       await this.prisma.benchmarkSuiteInstall.update({ where: { id: rowId }, data: { connectionId, dataFingerprint } });
       await this.warehousePool?.evict(connectionId);
 
@@ -599,7 +601,7 @@ export class PublicPackService implements OnApplicationBootstrap {
     }
   }
 
-  private async ensureConnection(adapter: PublicPackAdapter, rowId: string, db: SuiteDatabase, password: string, userId: string): Promise<string> {
+  private async ensureConnection(adapter: PublicPackAdapter, rowId: string, db: SuiteDatabase, password: string, person: PersonActor): Promise<string> {
     const row = await this.prisma.benchmarkSuiteInstall.findUnique({ where: { id: rowId } });
     const dto = {
       name: `Benchmark: ${adapter.title}`,
@@ -615,11 +617,11 @@ export class PublicPackService implements OnApplicationBootstrap {
     if (row?.connectionId) {
       const existing = await this.prisma.dataConnection.findUnique({ where: { id: row.connectionId }, select: { id: true } });
       if (existing) {
-        await this.connections.update(existing.id, dto, { id: userId, roles: [] });
+        await this.connections.update(existing.id, dto, person);
         return existing.id;
       }
     }
-    const created = await this.connections.create(dto, userId);
+    const created = await this.connections.create(dto, person.id);
     return created.id;
   }
 

@@ -26,9 +26,11 @@ import { TOKEN_BUDGET_429 } from '../ai-usage/token-budget.exception';
 import { validate } from 'nestjs-zod';
 
 import { SemanticModelsService } from './semantic-models.service';
+import { AccessService } from '../access/access.service';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { AcceptsLargeBody, LARGE_BODY_413, LARGE_BODY_DESCRIPTION } from '../common/body-limit/large-body';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import type { RequestUser } from '../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 import { ModelQueryDto } from './dto/model-query.dto';
@@ -43,7 +45,7 @@ import { SemanticModelInterchangeService } from './interchange/semantic-model-in
 import { ModelFromFileService } from './interchange/model-from-file.service';
 import { ApiTag } from '../openapi/api-tags';
 import { ApiBareData, ApiData, ApiDownload, openObject } from '../openapi/response-schema';
-import { LlmTraceSchema, ModelImportResultSchema, ModelValidateResultSchema, ModelValidationSchema, NewModelFromFileSchema, SemanticModelDetailSchema, SemanticModelPageSchema, SemanticModelRunDetailSchema, SemanticModelRunPageSchema, SemanticModelRunSchema, SemanticModelRunSummarySchema, SemanticModelUpdatedSchema, SemanticModelYamlSchema } from './semantic-models.responses';
+import { LlmTraceSchema, ModelImportResultSchema, ModelValidateResultSchema, ModelValidationSchema, NewModelFromFileSchema, SemanticModelDeletingSchema, SemanticModelDetailSchema, SemanticModelPageSchema, SemanticModelRunDetailSchema, SemanticModelRunPageSchema, SemanticModelRunSchema, SemanticModelRunSummarySchema, SemanticModelUpdatedSchema, SemanticModelYamlSchema } from './semantic-models.responses';
 import { RequestBudget } from '../common/decorators/request-budget.decorator';
 
 
@@ -60,10 +62,11 @@ export class SemanticModelsController {
     private readonly service: SemanticModelsService,
     private readonly interchange: SemanticModelInterchangeService,
     private readonly fromFile: ModelFromFileService,
+    private readonly access: AccessService,
   ) {}
 
   @Get()
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: 'in-service' })
   @ApiOperation({ summary: 'List semantic models' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
@@ -75,13 +78,14 @@ export class SemanticModelsController {
   @ApiData(SemanticModelPageSchema, { description: 'Paginated list of semantic models, each with its `deletion` (null unless it is being deleted); `connectionId` keeps the models with any source on that connection' })
   async list(
     @Query() query: ModelQueryDto,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.service.list(query);
+    return this.access.withAccessPage(user, 'semantic_model', await this.service.list(query, user));
   }
 
   @Post('runs')
   @ApiTag('MODEL_RUNS')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE, PERMISSIONS.CONNECTIONS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE, PERMISSIONS.CONNECTIONS_READ], access: 'in-service' })
   @AcceptsLargeBody()
   @ApiOperation({
     summary: 'Start a run that generates a semantic model',
@@ -102,7 +106,7 @@ export class SemanticModelsController {
   @ApiData(SemanticModelRunSchema, { status: 201, description: 'The run, which has started, with its `selection` and `progress`; `contextParts` is answered by GET /runs/{runId} only' })
   @ApiResponse({ status: 400, description: 'Invalid request data, both `selection` and the older fields, more than one of contextParts, context and instructions, another field with draftId, or DRAFT_INCOMPLETE: the draft has no name or no tables (details.missing)' })
   @ApiResponse({ status: 403, description: 'Missing semantic_models:generate or connections:read' })
-  @ApiResponse({ status: 404, description: 'A connection or the data import does not exist, or DRAFT_NOT_FOUND: the draft is gone, or another person\'s' })
+  @ApiResponse({ status: 404, description: 'A connection does not exist or you have no access to it, the data import does not exist or is not yours, or DRAFT_NOT_FOUND: the draft is gone, or another person\'s' })
   @ApiResponse({
     status: 409,
     description:
@@ -123,14 +127,14 @@ export class SemanticModelsController {
   @ApiResponse({ status: 503, description: 'BULK_TIMEOUT: storing the run with its context took too long; no run is created' })
   async createRun(
     @Body() dto: CreateRunDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.service.createRun(dto, userId);
+    return this.service.createRun(dto, user);
   }
 
   @Get('runs/:runId')
   @ApiTag('MODEL_RUNS')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: 'in-service' })
   @ApiOperation({
     summary: 'Get a run',
     description:
@@ -143,13 +147,14 @@ export class SemanticModelsController {
   @ApiResponse({ status: 404, description: 'Run not found' })
   async getRun(
     @Param('runId', ParseUUIDPipe) runId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.service.getRunWithContext(runId);
+    return this.service.getRunWithContext(runId, user);
   }
 
   @Get('runs/:runId/traces')
   @ApiTag('MODEL_RUNS')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: 'in-service' })
   @ApiOperation({
     summary: 'List the LLM traces of a run',
     description:
@@ -158,18 +163,19 @@ export class SemanticModelsController {
   })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
   @ApiBareData(LlmTraceSchema.array(), { description: 'LLM traces returned' })
-  @ApiResponse({ status: 403, description: 'Missing semantic_models:read' })
+  @ApiResponse({ status: 403, description: 'Missing semantic_models:read, or ACCESS_LEVEL_REQUIRED: it needs "edit" on the semantic model of the run' })
   @ApiResponse({ status: 404, description: 'Run not found' })
   async getRunTraces(
     @Param('runId', ParseUUIDPipe) runId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    const traces = await this.service.getRunTraces(runId);
+    const traces = await this.service.getRunTraces(runId, user);
     return { data: traces };
   }
 
   @Post('runs/:runId/cancel')
   @ApiTag('MODEL_RUNS')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_GENERATE], access: 'in-service' })
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({ summary: 'Cancel a run', description: 'The run is cancelled at once and saves no model; its work stops shortly after.' })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
@@ -178,27 +184,27 @@ export class SemanticModelsController {
   @ApiResponse({ status: 409, description: 'RUN_ENDED: the run has already ended, and stays as it is' })
   async cancelRun(
     @Param('runId', ParseUUIDPipe) runId: string,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.service.cancelRun(runId, userId);
+    return this.service.cancelRun(runId, user);
   }
 
   @Get('runs')
   @ApiTag('MODEL_RUNS')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
-  @ApiOperation({ summary: 'List the runs of every semantic model', description: RUN_SUMMARY_DESCRIPTION })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: 'in-service' })
+  @ApiOperation({ summary: 'List the runs of the semantic models you have access to', description: `With your own runs that have no semantic model yet; an administrator gets every run. ${RUN_SUMMARY_DESCRIPTION}` })
   @ApiQuery({ name: 'page', required: false, type: Number, description: 'Default 1' })
   @ApiQuery({ name: 'pageSize', required: false, type: Number, description: 'Default 20' })
   @ApiQuery({ name: 'status', required: false, enum: RunStatus })
   @ApiData(SemanticModelRunPageSchema, { description: 'Paginated list of runs' })
   @ApiResponse({ status: 400, description: 'Invalid page, pageSize or status' })
-  async listAllRuns(@Query() query: SemanticModelRunsQueryDto) {
-    return this.service.listAllRuns(query);
+  async listAllRuns(@Query() query: SemanticModelRunsQueryDto, @CurrentUser() user: RequestUser) {
+    return this.service.listAllRuns(query, user);
   }
 
   @Delete('runs/:runId')
   @ApiTag('MODEL_RUNS')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_DELETE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_DELETE], access: 'in-service' })
   @ApiOperation({ summary: 'Delete a failed or cancelled run' })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
   @ApiResponse({ status: 204, description: 'Run deleted' })
@@ -207,9 +213,9 @@ export class SemanticModelsController {
   @HttpCode(HttpStatus.NO_CONTENT)
   async deleteRun(
     @Param('runId', ParseUUIDPipe) runId: string,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    await this.service.deleteRun(runId, userId);
+    await this.service.deleteRun(runId, user);
   }
 
   @Post('validate')
@@ -229,23 +235,25 @@ export class SemanticModelsController {
   }
 
   @Get(':id')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: { type: 'semantic_model', level: 'use', param: 'id' } })
   @ApiOperation({ summary: 'Get a semantic model' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(SemanticModelDetailSchema, { description: 'Model found, with its sources, its `deletion` (null unless it is being deleted), and specVersion, specValid, specProblems and specValidatedAt (the Ossie schema result of the last validation; null before the first)' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   async getById(
     @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.service.getById(id);
+    return this.service.getForPerson(id, user);
   }
 
   @Patch(':id')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @ApiOperation({ summary: 'Update a semantic model' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(SemanticModelUpdatedSchema, { description: 'Model updated' })
+  @ApiResponse({ status: 403, description: 'CONNECTION_ACCESS_REQUIRED (details.sourceKeys): it changes more than texts of a dataset whose connection you may not use. Nothing is changed' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   @ApiResponse({ status: 400, description: 'Invalid request data' })
   @ApiResponse({
@@ -258,14 +266,14 @@ export class SemanticModelsController {
   async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateModelDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
     @Headers('if-match') ifMatch?: string,
   ) {
-    return this.service.update(id, dto, userId, parseModelVersion(ifMatch));
+    return this.access.withAccess(user, 'semantic_model', await this.service.update(id, dto, user, parseModelVersion(ifMatch)));
   }
 
   @Delete(':id')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_DELETE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_DELETE], access: { type: 'semantic_model', level: 'owner', param: 'id' } })
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({
     summary: 'Delete a semantic model in the background',
@@ -276,44 +284,44 @@ export class SemanticModelsController {
       'Audited as semantic_model.deletion_started, and semantic_model.deleted when it ends.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiData(SemanticModelDetailSchema, { status: 202, description: 'Deletion started; status is deleting' })
+  @ApiData(SemanticModelDeletingSchema, { status: 202, description: 'Deletion started; status is deleting' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   @ApiResponse({
     status: 409,
     description:
-      'Nothing is deleted. SEMANTIC_MODEL_IN_USE: `details.ontologies` lists the ontologies on the model, of any status (`id`, `name`). ' +
+      'Nothing is deleted. SEMANTIC_MODEL_IN_USE: `details.ontologies` lists the ontologies on the model that you have access to, of any status (`id`, `name`); `details.hidden` counts the others. ' +
       'RUN_IN_PROGRESS: a run of the model is pending or running (`details.runId`). SEMANTIC_MODEL_DELETING: it is being deleted already',
   })
   async delete(
     @Param('id', ParseUUIDPipe) id: string,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.service.delete(id, userId);
+    return this.access.withAccess(user, 'semantic_model', await this.service.delete(id, user));
   }
 
   @Post(':id/deletion/continue')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_DELETE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_DELETE], access: { type: 'semantic_model', level: 'owner', param: 'id' } })
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({
     summary: 'Continue a semantic model deletion that stopped',
     description:
       'Goes on in the background at the first step that is not done, and answers at once with the model and its `deletion`. ' +
-      'Anyone with semantic_models:delete may continue it. Audited as semantic_model.deletion_continued.',
+      'Audited as semantic_model.deletion_continued.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
-  @ApiData(SemanticModelDetailSchema, { status: 202, description: 'Deletion continued; status is deleting' })
+  @ApiData(SemanticModelDeletingSchema, { status: 202, description: 'Deletion continued; status is deleting' })
   @ApiResponse({ status: 404, description: 'Model not found, or it is not being deleted' })
   @ApiResponse({ status: 409, description: 'DELETION_RUNNING: the deletion is running' })
   async continueDeletion(
     @Param('id', ParseUUIDPipe) id: string,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.service.continueDeletion(id, userId);
+    return this.access.withAccess(user, 'semantic_model', await this.service.continueDeletion(id, user.id));
   }
 
   @Get(':id/yaml')
   @ApiTag('MODEL_DOCUMENTS')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: { type: 'semantic_model', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Get a semantic model for the YAML editor',
     description: 'Delegates to the export code (stored Ossie 0.1.1 shape) and answers JSON. Not audited; downloads use GET /:id/export.',
@@ -330,7 +338,7 @@ export class SemanticModelsController {
 
   @Get(':id/export')
   @ApiTag('MODEL_DOCUMENTS')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: { type: 'semantic_model', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Export a semantic model as an Ossie document',
     description:
@@ -372,7 +380,7 @@ export class SemanticModelsController {
   @Post('import')
   @RequestBudget()
   @ApiTag('MODEL_DOCUMENTS')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE, PERMISSIONS.CONNECTIONS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE, PERMISSIONS.CONNECTIONS_READ], access: 'in-service' })
   @ApiOperation({
     summary: 'Create a semantic model from an Ossie document',
     description:
@@ -390,7 +398,7 @@ export class SemanticModelsController {
   @ApiData(NewModelFromFileSchema, { status: 200, description: 'Dry run: what would be created, or the problems. Nothing is written' })
   @ApiData(NewModelFromFileSchema, { status: 201, description: 'The model was created' })
   @ApiResponse({ status: 400, description: 'Invalid request body, more than 100 entries in `sourceMap` or more than 20 connections' })
-  @ApiResponse({ status: 404, description: 'A connection does not exist' })
+  @ApiResponse({ status: 404, description: 'A connection does not exist, or you have no access to it' })
   @ApiResponse({ status: 409, description: 'SEMANTIC_MODEL_NAME_TAKEN: a semantic model already has the name, compared trimmed and without case; on a dry run too' })
   @ApiResponse({ status: 413, description: 'The request body is over the 1 MiB limit' })
   @ApiResponse({
@@ -406,10 +414,10 @@ export class SemanticModelsController {
   @ApiResponse({ status: 503, description: 'BULK_TIMEOUT: the write took too long, nothing was created' })
   async createFromFile(
     @Body() dto: ImportNewModelDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
     @Res({ passthrough: true }) res: FastifyReply,
   ) {
-    const result = await this.fromFile.create(dto, userId);
+    const result = await this.fromFile.create(dto, user);
     res.status(result.dryRun ? HttpStatus.OK : HttpStatus.CREATED);
     return result;
   }
@@ -418,7 +426,7 @@ export class SemanticModelsController {
   @RequestBudget()
   @ApiTag('MODEL_DOCUMENTS')
   @HttpCode(HttpStatus.OK)
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Import an Ossie document into a semantic model',
     description:
@@ -441,6 +449,7 @@ export class SemanticModelsController {
       'specVersion (0.1.1 or 0.3.0.dev0, of the document), lossy: [{ pointer, code, element: { kind, key } or null, detail? }] (empty for 0.1.1), ' +
       'modelVersion, elements? }' })
   @ApiResponse({ status: 400, description: 'Invalid request body, or an If-Match that is not a version' })
+  @ApiResponse({ status: 403, description: 'CONNECTION_ACCESS_REQUIRED (details.sourceKeys): it changes more than texts of a dataset whose connection you may not use. Also on a dry run' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE, or SEMANTIC_MODEL_DELETING: the model is being deleted' })
   @ApiResponse({ status: 503, description: 'BULK_TIMEOUT: the write took too long, nothing changed' })
@@ -456,24 +465,24 @@ export class SemanticModelsController {
   async importDocument(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: ImportModelDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
     @Headers('if-match') ifMatch?: string,
   ) {
-    return this.interchange.importDocument(id, dto, parseModelVersion(ifMatch), userId);
+    return this.interchange.importDocument(id, dto, parseModelVersion(ifMatch), user);
   }
 
   @Post(':id/validate')
   @RequestBudget()
   @ApiTag('MODEL_DOCUMENTS')
   @HttpCode(HttpStatus.OK)
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Validate a stored semantic model or a new text for it',
     description:
       'Without a document, checks the stored model and stores the Ossie result (specVersion, specValid, specProblems, specValidatedAt; ' +
       'the model version is unchanged). With { document, format? } (YAML or JSON text, or an object) checks that document and stores nothing. ' +
       'Returns ossie (the pinned schema of the document version, 0.1.1 or 0.3.0.dev0) and knecta (structural and reference checks, and dataset sources ' +
-      'on the connection; of a 0.3 document in the 0.1.1 shape it is read as), and lossy, what an import of a 0.3 document would leave out.',
+      'on the connections you may use; of a 0.3 document in the 0.1.1 shape it is read as), and lossy, what an import of a 0.3 document would leave out.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(ModelValidateResultSchema, { description: '{ stored, modelVersion, validatedAt, ossie: { specVersion, valid, problems, truncated }, lossy: [{ pointer, code, element, detail? }], knecta: { valid, problems, warnings, fixedIssues, sources } }' })
@@ -483,23 +492,25 @@ export class SemanticModelsController {
   @ApiResponse({ status: 422, description: 'MODEL_EMPTY, or a given document that does not parse (IMPORT_UNREADABLE, IMPORT_TOO_LARGE, OSSIE_VERSION_UNSUPPORTED)' })
   async validateStored(
     @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: RequestUser,
     // The body is optional (no body validates the stored model), so it is parsed here
     @Body() body?: unknown,
   ) {
     const input = validate(body ?? {}, validateStoredModelSchema);
-    return this.interchange.validate(id, input);
+    return this.interchange.validate(id, input, user);
   }
 
   @Get(':id/runs')
   @ApiTag('MODEL_RUNS')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: { type: 'semantic_model', level: 'use', param: 'id' } })
   @ApiOperation({ summary: 'List the runs of a semantic model', description: RUN_SUMMARY_DESCRIPTION })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(SemanticModelRunSummarySchema.array(), { description: 'List of runs' })
   @ApiResponse({ status: 404, description: 'Model not found' })
   async listRuns(
     @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.service.listRuns(id);
+    return this.service.listRuns(id, user);
   }
 }

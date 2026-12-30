@@ -12,6 +12,7 @@ import { RelationshipRecheckService } from '../relationship-recheck.service';
 import { SemanticModelElementsService } from '../semantic-model-elements.service';
 import { createFakePrisma } from './fake-prisma';
 import { SourceChoiceService } from '../../sources/source-choice';
+import { asAdmin } from '../../../../test/helpers/people';
 
 const USER = '00000000-0000-4000-8000-000000000001';
 const codes = (n: number, value = (i: number) => `c-${i * 13}`) => range(n, value);
@@ -53,7 +54,7 @@ async function setup(opts: { rows?: unknown[]; sources?: unknown[] } = {}) {
   const row = () => prisma.elements.find((e: any) => e.kind === 'relationship');
   const stored = () => prisma.models[0].model;
   const relationship = () => stored().semantic_model[0].relationships[0];
-  const recheck = () => recheckService.recheck(model.id, row().id, prisma.models[0].modelVersion, USER);
+  const recheck = () => recheckService.recheck(model.id, row().id, prisma.models[0].modelVersion, asAdmin(USER));
   return { prisma, warehouse, elements, settings, id: model.id as string, row, stored, relationship, recheck };
 }
 
@@ -114,7 +115,7 @@ describe('the check before saving between two connections', () => {
     const t = await setup({ rows });
     const service = new ElementCheckService(t.prisma, t.warehouse.runner as any, t.settings, new SourceChoiceService(t.prisma, {} as never));
     const fragment = { ...FRAGMENT, name: 'second' };
-    return service.check(t.id, checkElementSchema.parse({ kind: 'relationship', fragment }), undefined, USER);
+    return service.check(t.id, checkElementSchema.parse({ kind: 'relationship', fragment }), undefined, asAdmin(USER));
   };
 
   it('counts what is left over in sampled keys, not rows', async () => {

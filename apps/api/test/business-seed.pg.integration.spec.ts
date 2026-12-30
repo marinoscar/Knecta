@@ -24,6 +24,7 @@ import { OntologiesService } from '../src/ontologies/ontologies.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { buildOsiModel } from '../src/benchmarks/packs/knecta-fixture/osi-model';
 import { fakeGraphFence } from './helpers/graph-fence';
+import { openAccess } from './helpers/open-access';
 
 const database = process.env.BUSINESS_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -60,6 +61,7 @@ describeIfDb('Business seed on PostgreSQL (integration)', () => {
     writer = new BusinessOntologyService(db, reader, projection);
     seeder = new BusinessSeedService(db, writer, reader, projection);
     ontologies = new OntologiesService(db, neo as any, { invalidate: jest.fn() } as any, undefined, undefined, undefined, seeder, projection, undefined, new OntologyBuildService(db));
+    Object.assign(ontologies, { access: openAccess(db) });
     connectionId = randomUUID();
     semanticModelId = randomUUID();
     userId = randomUUID();
@@ -85,10 +87,10 @@ describeIfDb('Business seed on PostgreSQL (integration)', () => {
     await prisma?.$disconnect();
   });
 
-  const create = (name = 'Retail') => ontologies.create({ name, description: 'Retail benchmark', semanticModelId } as any, userId) as Promise<any>;
+  const create = (name = 'Retail') => ontologies.create({ name, description: 'Retail benchmark', semanticModelId } as any, { id: userId, roles: [] }) as Promise<any>;
   const yaml = async (id: string) => ({
     ontology: serializeDocument(await reader.exportOntology(id), 'yaml').body,
-    mapping: serializeDocument(await reader.exportMapping(id), 'yaml').body,
+    mapping: serializeDocument(await reader.exportMapping(id, 'yaml', async () => true), 'yaml').body,
   });
 
   it('seeds the fixture at creation: valid, drafts, deterministic', async () => {
@@ -107,7 +109,7 @@ describeIfDb('Business seed on PostgreSQL (integration)', () => {
 
     const { problems } = validateBusinessModel({
       ontology: await reader.exportOntology(a.id),
-      mapping: await reader.exportMapping(a.id),
+      mapping: await reader.exportMapping(a.id, 'yaml', async () => true),
       semanticModel: buildOsiModel(),
     });
     expect(problems.filter((p) => p.severity === 'error')).toEqual([]);

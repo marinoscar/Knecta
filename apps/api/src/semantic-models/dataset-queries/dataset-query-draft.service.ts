@@ -6,12 +6,13 @@ import {
   HttpStatus,
   Injectable,
   Logger,
-  NotFoundException,
   Optional,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import type { Prisma } from '@prisma/client';
+import type { PersonActor } from '../../access/access-actor';
+import { itemNotFound } from '../../access/access-items';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import type { ForeignKeyInfo, TableInfo } from '../../connections/drivers/driver.interface';
 import { sqlDialectOf, type SqlDialect } from '../../common/sql/sql-analysis';
@@ -22,6 +23,7 @@ import { RateLimiter } from '../../oauth/rate-limiter';
 import { startAiUsage } from '../../ai-usage/ai-usage-context';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
+import { ModelConnections } from '../access/model-connections';
 import { AgentService } from '../agent/agent.service';
 import { warehouseEngineName } from '../agent/metrics/warehouse-engine';
 import { createConcurrencyLimiter } from '../agent/utils/concurrency';
@@ -160,6 +162,8 @@ export class DatasetQueryDraftService {
   /** Per user, counted over all API processes. */
   readonly limiter = new RateLimiter('semantic-model.query-draft', QUERY_DRAFT_RATE_LIMIT, QUERY_DRAFT_RATE_WINDOW_MS);
 
+  private readonly connections: ModelConnections;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly llmService: LlmService,
@@ -169,7 +173,10 @@ export class DatasetQueryDraftService {
     private readonly sources: SemanticModelSourcesService,
     private readonly sourceChoice: SourceChoiceService,
     @Optional() private readonly modelContext?: ModelContextService,
-  ) {}
+    @Optional() connections?: ModelConnections,
+  ) {
+    this.connections = connections ?? new ModelConnections(prisma);
+  }
 
   /** Counts one draft request for the user; 429 `RATE_LIMITED` over the limit. */
   async checkRateLimit(userId: string): Promise<void> {
@@ -186,13 +193,13 @@ export class DatasetQueryDraftService {
     }
   }
 
-  async draft(modelId: string, req: QueryDraftRequest, userId: string): Promise<QueryDraftResponse> {
-    return startAiUsage({ userId, feature: 'semantic_model_drafts', sourceType: 'semantic_model', sourceId: modelId }, () =>
-      this.draftQuery(modelId, req, userId),
+  async draft(modelId: string, req: QueryDraftRequest, person: PersonActor): Promise<QueryDraftResponse> {
+    return startAiUsage({ userId: person.id, feature: 'semantic_model_drafts', sourceType: 'semantic_model', sourceId: modelId }, () =>
+      this.draftQuery(modelId, req, person),
     );
   }
 
-  private async draftQuery(modelId: string, req: QueryDraftRequest, userId: string): Promise<QueryDraftResponse> {
+  private async draftQuery(modelId: string, req: QueryDraftRequest, person: PersonActor): Promise<QueryDraftResponse> {
     const { queryDatasets } = resolveSemanticModelSettings((await this.systemSettingsService.getSettings()).semanticModel);
     if (!queryDatasets.enabled) {
       throw new ForbiddenException({ code: 'QUERY_DATASETS_DISABLED', message: 'Datasets from a query are switched off' });
@@ -205,14 +212,14 @@ export class DatasetQueryDraftService {
       where: { id: modelId },
       select: { id: true, status: true, model: true, generationContext: true },
     });
-    if (!stored) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
+    if (!stored) throw itemNotFound('semantic_model', modelId);
     assertModelNotDeleting(stored);
 
     const progress: DraftProgress = { meta: { semanticModelId: modelId }, calls: 0, traceId: null, audited: false };
     try {
-      return await this.draftOf(stored, req, userId, queryDatasets, progress);
+      return await this.draftOf(stored, req, person, queryDatasets, progress);
     } catch (error) {
-      if (!progress.audited) await this.auditFailure(userId, modelId, progress, outcomeOfError(error));
+      if (!progress.audited) await this.auditFailure(person.id, modelId, progress, outcomeOfError(error));
       throw error;
     }
   }
@@ -220,7 +227,7 @@ export class DatasetQueryDraftService {
   private async draftOf(
     stored: { id: string; model: unknown; generationContext: string | null },
     req: QueryDraftRequest,
-    userId: string,
+    person: PersonActor,
     queryDatasets: { maxQueryLength: number },
     progress: DraftProgress,
   ): Promise<QueryDraftResponse> {
@@ -235,9 +242,10 @@ export class DatasetQueryDraftService {
     }
 
     const modelSources: RunSource[] = await this.sources.sourcesOf(modelId);
-    const choice = req.datasetSource ? await this.sourceChoice.choose(modelSources, req.datasetSource) : null;
+    const choice = req.datasetSource ? await this.sourceChoice.choose(modelSources, req.datasetSource, person) : null;
     const sources = choice?.sources ?? modelSources;
     const chosen = choice ? [choice.source] : this.sourcesOf(sources, req.sourceKeys ?? null);
+    await this.connections.assertMayRead(person, chosen);
     // The source reads every database of its connection: the query has to name the one asked for
     const askedDatabase = databaseToName(choice);
     const source = chosen[0];
@@ -312,6 +320,7 @@ export class DatasetQueryDraftService {
       semanticModelId: modelId,
       ...resolveRequestContext(stored.generationContext, undefined),
       windowTokens: modelWindowTokens(chat.provider, chat.info?.model),
+      person,
       model: chat.info?.model,
     };
     // The files about the tables the prompt shows, each on its own source
@@ -346,7 +355,7 @@ export class DatasetQueryDraftService {
     progress.meta = auditBase;
     const finish = async (outcome: Outcome, calls: number, traceId: string | null, problems: QueryDraftProblem[]) => {
       progress.audited = true;
-      await this.audit(userId, modelId, { ...auditBase, outcome, calls, problemCodes: [...new Set(problems.map((p) => p.code))], traceId });
+      await this.audit(person.id, modelId, { ...auditBase, outcome, calls, problemCodes: [...new Set(problems.map((p) => p.code))], traceId });
       this.logger.log(
         `Query draft on model ${modelId}: ${outcome}, ${calls} call(s), ${auditBase.tableCount} of ${auditBase.catalogTables} table(s) in the prompt`,
       );

@@ -1,3 +1,4 @@
+import { openAccess } from '../../test/helpers/open-access';
 import { NotFoundException } from '@nestjs/common';
 import { mockDeep } from 'jest-mock-extended';
 import { PrismaClient } from '@prisma/client';
@@ -73,6 +74,7 @@ describe('MCP concept tools (BO.14)', () => {
       metrics as any,
       { get: jest.fn().mockReturnValue('https://knecta.example.com') } as any,
       businessRead as any,
+      openAccess(prisma),
     );
   });
 

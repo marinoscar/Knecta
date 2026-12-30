@@ -1,4 +1,5 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable } from '@nestjs/common';
+import { itemNotFound } from '../../access/access-items';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SqlDialect, sqlDialectOf } from '../../common/sql/sql-analysis';
 import type { OSISemanticModel } from '../../semantic-models/agent/osi/types';
@@ -114,7 +115,7 @@ export class DoctorInputsService {
       this.prisma.ontologyConcept.count({ where: { ontologyId } }),
       this.prisma.ontologyConceptRelationship.count({ where: { ontologyId } }),
     ]);
-    if (!row) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!row) throw itemNotFound('ontology', ontologyId);
     if (!row.semanticModel) throw noSemanticModel();
     return {
       status: row.status,
@@ -143,7 +144,7 @@ export class DoctorInputsService {
         },
       },
     });
-    if (!row) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!row) throw itemNotFound('ontology', ontologyId);
     if (!row.semanticModel) throw noSemanticModel();
     const semanticModel = { ...row.semanticModel, sources: toModelSources(row.semanticModel.sources) };
     const { model, sources } = semanticModel;

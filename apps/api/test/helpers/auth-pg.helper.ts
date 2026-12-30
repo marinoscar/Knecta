@@ -355,6 +355,8 @@ export async function bootRealApp(options: BootOptions = {}): Promise<RealApp> {
   app.setGlobalPrefix('api');
   await app.init();
   await app.getHttpAdapter().getInstance().ready();
+  // Listen once: supertest otherwise opens and closes this server around each request, cutting off concurrent ones (ECONNRESET)
+  await app.listen(0, '127.0.0.1');
   // The cron of the Ontology Doctor fires on the quarter hour: a check-up of its own would be in the way of a test's
   const { SchedulerRegistry } = require('@nestjs/schedule') as typeof import('@nestjs/schedule');
   module.get(SchedulerRegistry, { strict: false }).getCronJob('ontology-doctor-schedule').stop();

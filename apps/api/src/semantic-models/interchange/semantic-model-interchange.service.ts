@@ -4,15 +4,18 @@ import {
   HttpStatus,
   Injectable,
   Logger,
-  NotFoundException,
   Optional,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
+import type { PersonActor } from '../../access/access-actor';
+import { itemNotFound } from '../../access/access-items';
 import { withModelHistory } from '../../change-history/model-history';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
+import { CONNECTION_ACCESS_REQUIRED, ModelConnections, assertStructureUnchanged, refusedChanges } from '../access/model-connections';
+import type { StructureChange } from '../access/model-structure';
 import { announceModelChange } from '../semantic-model-events';
 import { computeModelStats } from '../utils/compute-model-stats';
 import { ossieSpecColumns, checkOssieDocument, prepareOssieDocument, type CheckedOssieDocument, type OssieNormalization } from '../agent/osi/ossie-document';
@@ -195,6 +198,16 @@ function placeAddedDatasets(
   }));
 }
 
+/** The problem of a workbook that changes more than texts of a connection the person may not use. */
+const needsConnection = ({ kind, key }: StructureChange): LocatedProblem => ({
+  source: 'knecta',
+  severity: 'error',
+  code: CONNECTION_ACCESS_REQUIRED,
+  pointer: '',
+  message: 'This change needs access to the connection of the model. Without it you can change texts only.',
+  element: kind === 'model' ? null : { kind, key },
+});
+
 /** Elements an import brings: new to review. Returns how many rows changed. */
 async function resetToImported(tx: Prisma.TransactionClient, semanticModelId: string, kind: ElementKind, keys: string[]): Promise<number> {
   let count = 0;
@@ -231,13 +244,17 @@ async function resetToImported(tx: Prisma.TransactionClient, semanticModelId: st
 @Injectable()
 export class SemanticModelInterchangeService {
   private readonly logger = new Logger(SemanticModelInterchangeService.name);
+  private readonly connections: ModelConnections;
 
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly discovery?: DiscoveryService,
     @Optional() private readonly events?: EventEmitter2,
     @Optional() private readonly systemSettings?: SystemSettingsService,
-  ) {}
+    @Optional() connections?: ModelConnections,
+  ) {
+    this.connections = connections ?? new ModelConnections(prisma);
+  }
 
   /** `semanticModel.queryDatasets`: whether a query dataset may be written, and how long its query may be. */
   async queryDatasetSettings() {
@@ -245,7 +262,13 @@ export class SemanticModelInterchangeService {
     return resolveSemanticModelSettings(settings?.semanticModel).queryDatasets;
   }
 
-  async importDocument(id: string, request: ImportRequest, expectedVersion: number | undefined, userId: string): Promise<ImportResult> {
+  /**
+   * Without `use` on a connection the model reads, a document that changes only
+   * texts of it is imported, and any other is 403 `CONNECTION_ACCESS_REQUIRED`,
+   * dry runs too, before anything is asked of a connection.
+   */
+  async importDocument(id: string, request: ImportRequest, expectedVersion: number | undefined, person: PersonActor): Promise<ImportResult> {
+    const { id: userId } = person;
     const dryRun = request.dryRun === true;
     if (!dryRun && expectedVersion === undefined) {
       throw new HttpException(
@@ -254,7 +277,7 @@ export class SemanticModelInterchangeService {
       );
     }
     const existing = await this.prisma.semanticModel.findUnique({ where: { id }, include: { sources: MODEL_SOURCES_INCLUDE } });
-    if (!existing) throw new NotFoundException(`Semantic model with ID ${id} not found`);
+    if (!existing) throw itemNotFound('semantic_model', id);
     assertModelNotDeleting(existing);
     if (expectedVersion !== undefined && expectedVersion !== existing.modelVersion) throw this.stale(existing.modelVersion);
 
@@ -325,7 +348,9 @@ export class SemanticModelInterchangeService {
     }
 
     let next = final && problems.length === 0 ? final.checked.document : null;
-    let sources = next ? await this.checkSources(existing, next) : skippedSources();
+    const missing = next ? await this.connections.missingOf(person, modelSources) : new Set<string>();
+    if (next) assertStructureUnchanged({ document: existing.model, rejected: [] }, { document: next, rejected: [] }, modelSources, missing);
+    let sources = next ? await this.checkSources(existing, next, missing) : skippedSources();
     // In a merge the sources are those of the result
     if (request.mode === 'replace') sources = sourcesAt(sources, read);
     // A table a query reads that the catalog does not list: the query cannot run, so the import is refused
@@ -365,7 +390,7 @@ export class SemanticModelInterchangeService {
     if (dryRun || !next || !delta) return result;
 
     if (delta.documentChanged) {
-      const meta = { id, existing, next, checked: final!.checked, userId, fileName: request.fileName };
+      const meta = { id, existing, next, checked: final!.checked, person, fileName: request.fileName };
       const { modelVersion, elements } = await this.writeImport(meta);
       result.modelVersion = modelVersion;
       result.elements = {
@@ -409,15 +434,15 @@ export class SemanticModelInterchangeService {
     existing: { modelVersion: number; model: unknown };
     next: unknown;
     checked: CheckedOssieDocument;
-    userId: string;
+    person: PersonActor;
     fileName?: string;
     /** Of a workbook, whose rows are synced as the edits of a person. */
     workbook?: { previous: unknown; input: WorkbookImport };
   }) {
-    const { id, existing, next, checked, userId, fileName, workbook } = w;
+    const { id, existing, next, checked, person, fileName, workbook } = w;
     const newVersion = existing.modelVersion + 1;
     const stats = computeModelStats(next as any);
-    const meta = { action: 'imported', actorUserId: userId, fileName } as const;
+    const meta = { action: 'imported', actorUserId: person.id, fileName, guard: this.connections.guard(person) } as const;
     const elements = await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, id, meta, async () => {
       const bumped = await tx.semanticModel.updateMany({
         where: { id, modelVersion: existing.modelVersion },
@@ -435,7 +460,7 @@ export class SemanticModelInterchangeService {
       if (workbook) await this.syncWorkbookRows(tx, id, existing.model, workbook.previous, next, workbook.input);
       return workbook ? { created: 0, removed: 0, renamed: 0, reinstated: 0, reset: 0 } : this.syncImportRows(tx, id, existing.model, next);
     }));
-    announceModelChange(this.events, id, userId);
+    announceModelChange(this.events, id, person.id);
     return { modelVersion: newVersion, elements };
   }
 
@@ -465,11 +490,13 @@ export class SemanticModelInterchangeService {
    *
    * Only what the file brought is refused: a problem the stored model already
    * has is a warning. A file that changes nothing is valid and writes nothing.
-   * A dry run answers problems; an applied import answers 422 for them.
+   * A dry run answers problems; an applied import answers 422 for them. A change
+   * that needs a connection the person may not use is such a problem.
    */
-  async importWorkbookDocument(id: string, input: WorkbookImport, expectedVersion: number, userId: string): Promise<WorkbookImportResult> {
+  async importWorkbookDocument(id: string, input: WorkbookImport, expectedVersion: number, person: PersonActor): Promise<WorkbookImportResult> {
+    const { id: userId } = person;
     const existing = await this.prisma.semanticModel.findUnique({ where: { id }, include: { sources: MODEL_SOURCES_INCLUDE } });
-    if (!existing) throw new NotFoundException(`Semantic model with ID ${id} not found`);
+    if (!existing) throw itemNotFound('semantic_model', id);
     assertModelNotDeleting(existing);
     if (expectedVersion !== existing.modelVersion) throw this.stale(existing.modelVersion);
     await input.onStep?.('check_document');
@@ -509,8 +536,13 @@ export class SemanticModelInterchangeService {
       checked = checkOssieDocument(next);
     }
 
+    const missing = await this.connections.missingOf(person, modelSources);
+    const refused = refusedChanges({ document: existing.model, rejected: [] }, { document: next, rejected: [] }, modelSources, missing);
+    errors.push(...refused.map(({ change }) => needsConnection(change)));
+
     await input.onStep?.('look_up_tables');
-    const sources = await this.checkSources(existing, next);
+    // A file with a change the person may not make is not looked up at all
+    const sources = refused.length > 0 ? skippedSources() : await this.checkSources(existing, next, missing);
     const gone = changed ? missingQueryTables(sources) : [];
     errors.push(...gone);
     warnings.push(...sourceWarnings(sources).filter((w) => !gone.some((g) => g.pointer === w.pointer)));
@@ -525,7 +557,7 @@ export class SemanticModelInterchangeService {
     await input.onStep?.('save');
     const delta = diffDocuments(existing.model, next);
     if (changed) {
-      const meta = { id, existing, next, checked: checked!, userId, fileName: input.fileName };
+      const meta = { id, existing, next, checked: checked!, person, fileName: input.fileName };
       result.modelVersion = (await this.writeImport({ ...meta, workbook: { previous, input } })).modelVersion;
     }
 
@@ -631,9 +663,10 @@ export class SemanticModelInterchangeService {
   async validate(
     id: string,
     body: { document?: string | Record<string, unknown>; format?: ImportFormat },
+    person: PersonActor,
   ): Promise<ValidateResult> {
     const existing = await this.prisma.semanticModel.findUnique({ where: { id }, include: { sources: MODEL_SOURCES_INCLUDE } });
-    if (!existing) throw new NotFoundException(`Semantic model with ID ${id} not found`);
+    if (!existing) throw itemNotFound('semantic_model', id);
     const stored = body.document === undefined;
     if (stored) assertModelNotDeleting(existing);
     let read: ReadDocument;
@@ -646,8 +679,9 @@ export class SemanticModelInterchangeService {
       read = readRequestDocument(body);
     }
     const check = read.document && checkDocument(read.document);
+    const missing = await this.connections.missingOf(person, toModelSources(existing.sources));
     const sources = check?.structuralValid
-      ? sourcesAt(await this.checkSources(existing, check.checked.document), read)
+      ? sourcesAt(await this.checkSources(existing, check.checked.document, missing), read)
       : skippedSources();
     const at = new Date();
     if (stored) {
@@ -685,9 +719,10 @@ export class SemanticModelInterchangeService {
    * database and schema (catalog metadata only, read-only), at most
    * MAX_SOURCE_CHECK_SCHEMAS for each source of the model, sources in
    * parallel. A lookup that cannot run leaves its datasets unchecked and the
-   * check `inconclusive`, never passed.
+   * check `inconclusive`, never passed. Nothing is asked of the `missing`
+   * sources, whose connection the person may not use.
    */
-  async checkSources(model: { sources: ModelSourceRow[] }, doc: unknown): Promise<SourceCheck> {
+  async checkSources(model: { sources: ModelSourceRow[] }, doc: unknown, missing: ReadonlySet<string> = new Set()): Promise<SourceCheck> {
     const all = datasetSources(doc);
     const out: SourceCheck = { status: 'checked', checked: 0, missing: [], unchecked: [] };
     if (all.length === 0) return { ...out, status: 'skipped', reason: 'no_datasets' };
@@ -727,7 +762,7 @@ export class SemanticModelInterchangeService {
       if (!bySchema.has(k)) bySchema.set(k, { database, schema: parsed.schema, items: [] });
       bySchema.get(k)!.items.push({ entry, table: parsed.table });
     }
-    const checks = await Promise.all([...groups].map(([source, bySchema]) => this.checkSource(source.connectionId, [...bySchema.values()])));
+    const checks = await Promise.all([...groups].map(([source, bySchema]) => this.checkSource(source, [...bySchema.values()], missing.has(source.key))));
     for (const check of checks) {
       out.checked += check.checked;
       out.missing.push(...check.missing);
@@ -761,9 +796,13 @@ export class SemanticModelInterchangeService {
   }
 
   /** The tables of one source, one schema after the other. */
-  private async checkSource(connectionId: string, groups: readonly SchemaGroup[]): Promise<Pick<SourceCheck, 'checked' | 'missing' | 'unchecked'>> {
+  private async checkSource({ connectionId }: ModelSource, groups: readonly SchemaGroup[], refused: boolean): Promise<Pick<SourceCheck, 'checked' | 'missing' | 'unchecked'>> {
     const out: Pick<SourceCheck, 'checked' | 'missing' | 'unchecked'> = { checked: 0, missing: [], unchecked: [] };
     for (const [i, group] of groups.entries()) {
+      if (refused) {
+        for (const item of group.items) out.unchecked.push({ ...item.entry, reason: 'connection_access_required' });
+        continue;
+      }
       if (i >= MAX_SOURCE_CHECK_SCHEMAS) {
         for (const item of group.items) out.unchecked.push({ ...item.entry, reason: 'limit' });
         continue;

@@ -48,7 +48,7 @@ describe('Ossie 0.3 documents of the downloads (#764)', () => {
       document: ontology,
       mappings: seed.mapping.concept_mappings,
     } as any);
-    const mapping = await reader.exportMapping('o1', 'yaml');
+    const mapping = await reader.exportMapping('o1', 'yaml', async () => true);
     expect(isValid(validateBusinessModel({ ontology, mapping, semanticModel: model }))).toBe(true);
     expect(mapping.concept_mappings.length).toBeGreaterThan(0);
     write(businessExportFileName(name, 'ontology', 'yaml'), serializeDocument(ontology, 'yaml').body);

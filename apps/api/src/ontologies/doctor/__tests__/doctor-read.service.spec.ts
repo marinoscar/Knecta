@@ -40,7 +40,7 @@ describe('DoctorReadService.listFindings groups', () => {
     };
     const acknowledgements = { latestCompletedRunId: async () => 'r2', inForce: async () => new Map() };
     const service = new DoctorReadService(prisma as any, {} as any, acknowledgements as any);
-    await service.listFindings('o1', 'r1', { page: 1, pageSize: 50 } as any, { permissions: [] });
+    await service.listFindings('o1', 'r1', { page: 1, pageSize: 50 } as any, { id: 'u1', roles: [], permissions: [] });
     return queries.find((q) => q.sql.includes('unnest'))!.values;
   }
 

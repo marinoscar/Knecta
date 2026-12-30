@@ -45,6 +45,7 @@ import { SystemSettingsService } from '../../settings/system-settings/system-set
 import { hashSemanticModel } from '../../semantic-models/utils/semantic-model-hash';
 import { costOfAnswer, costOfCall, type PriceOverride } from '../../llm/pricing';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
+import type { PersonActor } from '../../access/access-actor';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { SuiteRegistry } from '../suites/suite-registry';
 import { GENERATED_TITLE, noVariant, removalStep, SuiteInstallService, type GeneratedStatus } from '../suites/suite-install.service';
@@ -350,7 +351,7 @@ export class GeneratedSemanticsService {
       key,
       user.id,
       job,
-      () => this.runGeneration(suite, row, settings, cacheKey, user.id, job),
+      () => this.runGeneration(suite, row, settings, cacheKey, user, job),
       async (error) => {
         this.logger.error(`Benchmark suite ${key}: generation failed: ${errorText(error).slice(0, 8000)}`);
         await this.endFailed(job, row.id, error);
@@ -448,9 +449,10 @@ export class GeneratedSemanticsService {
     row: BenchmarkSuiteInstall,
     settings: GenerationSettings,
     cacheKey: string,
-    userId: string,
+    person: PersonActor,
     job: SuiteJob,
   ): Promise<void> {
+    const { id: userId } = person;
     const { manifest } = suite;
     const key = manifest.key;
     const connectionId = row.connectionId!;
@@ -473,20 +475,20 @@ export class GeneratedSemanticsService {
           selectedTables: manifest.tableOrder.map((t) => `${manifest.schemaName}.${t}`),
           name: title,
         },
-        userId,
+        person,
         // The suite install made this connection; nobody tests it by hand. The variant
         // being replaced has the same name until the new one is ready.
         { trustedConnections: true, allowTakenName: true, partOfJob: true },
       );
       const runEnded = new AbortController();
-      const following = this.followRun(run.id, userId, job, runEnded.signal);
+      const following = this.followRun(run.id, person, job, runEnded.signal);
       let result: Awaited<typeof ended>;
       try {
         await this.prisma.benchmarkSuiteInstall.update({ where: { id: row.id }, data: { generatedRunId: run.id } });
         result = await ended;
       } catch (error) {
         // Nobody would find the model of this run
-        await this.stopRun(run.id, userId);
+        await this.stopRun(run.id, person);
         throw error;
       } finally {
         runEnded.abort();
@@ -510,7 +512,7 @@ export class GeneratedSemanticsService {
           description: `Benchmark suite ${key}, built from Knecta's generated semantic model (managed by the suite; regenerate from the suite page)`,
           semanticModelId,
         },
-        userId,
+        person,
       );
       ontologyId = created.id;
       await this.prisma.ontology.update({ where: { id: created.id }, data: { dataAgentEnabled: false } });
@@ -628,11 +630,11 @@ export class GeneratedSemanticsService {
    * that of `generate_model`, and stops the run when this job is stopped.
    * Never rejects.
    */
-  private async followRun(runId: string, userId: string, job: SuiteJob, ended: AbortSignal): Promise<void> {
+  private async followRun(runId: string, person: PersonActor, job: SuiteJob, ended: AbortSignal): Promise<void> {
     const wake = AbortSignal.any([ended, job.signal]);
     while (!ended.aborted) {
       if (job.signal.aborted) {
-        if (await this.stopRun(runId, userId)) return;
+        if (await this.stopRun(runId, person)) return;
         await delay(RUN_POLL_MS, undefined, { signal: ended, ref: false }).catch(() => undefined);
         continue;
       }
@@ -645,9 +647,9 @@ export class GeneratedSemanticsService {
   }
 
   /** False when it could not be told: the run may still go on. */
-  private async stopRun(runId: string, userId: string): Promise<boolean> {
+  private async stopRun(runId: string, person: PersonActor): Promise<boolean> {
     try {
-      await this.semanticModels.cancelRun(runId, userId);
+      await this.semanticModels.cancelRun(runId, person);
       return true;
     } catch (error) {
       // It ended by itself meanwhile, or is gone

@@ -61,6 +61,14 @@ export interface DraftSession {
   /** Saves now. True when the server then has everything. */
   flush: () => Promise<boolean>;
   saveState: () => SaveState;
+  /**
+   * Chosen connections the person cannot use any more; the draft on the server
+   * still has them with their tables. While there are any, no other choice of
+   * connections, tables or query history is saved: that would take them out.
+   */
+  unavailable: () => number;
+  /** Goes on without them: the next save takes them out of the draft. */
+  leaveOutUnavailable: () => void;
   subscribe: (listener: () => void) => () => void;
   /** A screen shows it; the function it returns says that the screen is gone. */
   hold: () => () => void;
@@ -97,6 +105,7 @@ function openSession(draft: ModelDraft, stored: DraftContext): DraftSession {
   const listeners = new Set<() => void>();
   let fields: DraftFields = { name: draft.name, description: draft.description, step: draft.step, connectionIds: draft.connectionIds, selection: draft.selection, queryHistory: draft.queryHistory ?? {} };
   const unsaved = new Set<keyof DraftFields>();
+  let unavailable = draft.unavailableConnections ?? 0;
   let savedTexts = typedTexts(context);
   /** A file was taken off the list and could not be deleted: the next save of the context leaves it out. */
   let fileLeft = false;
@@ -235,9 +244,12 @@ function openSession(draft: ModelDraft, stored: DraftContext): DraftSession {
       const before = fields;
       fields = next;
       for (const name of ['name', 'description', 'step'] as const) if (next[name] !== before[name]) unsaved.add(name);
-      if (!same(next.connectionIds, before.connectionIds)) unsaved.add('connectionIds');
-      if (!sameTables(next.selection, before.selection)) unsaved.add('selection');
-      if (!sameChoices(next.queryHistory, before.queryHistory)) unsaved.add('queryHistory');
+      if (unavailable === 0) {
+        if (!same(next.connectionIds, before.connectionIds)) unsaved.add('connectionIds');
+        if (!sameTables(next.selection, before.selection)) unsaved.add('selection');
+        // Saved together with the connections, so it waits with them
+        if (!sameChoices(next.queryHistory, before.queryHistory)) unsaved.add('queryHistory');
+      }
       if (unsaved.size > 0) schedule();
     },
     flush: async () => {
@@ -250,6 +262,14 @@ function openSession(draft: ModelDraft, stored: DraftContext): DraftSession {
       return !closed;
     },
     saveState: () => state,
+    unavailable: () => unavailable,
+    leaveOutUnavailable: () => {
+      if (closed || unavailable === 0) return;
+      unavailable = 0;
+      unsaved.add('connectionIds').add('selection').add('queryHistory');
+      schedule();
+      listeners.forEach((listener) => listener());
+    },
     subscribe: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
@@ -308,6 +328,10 @@ export function forgetDrafts(): void {
   signedInRound += 1;
   [...sessions.values()].forEach((session) => session.close());
 }
+
+/** How many chosen connections the person cannot use any more. */
+export const useUnavailable = (session: DraftSession | null): number => useSyncExternalStore(session?.subscribe ?? noChange, session?.unavailable ?? none);
+const none = () => 0;
 
 export const useSaveState = (session: DraftSession | null): SaveState => useSyncExternalStore(session?.subscribe ?? noChange, session?.saveState ?? savedNothing);
 const noChange = () => () => undefined;

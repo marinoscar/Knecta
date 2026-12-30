@@ -864,6 +864,16 @@ The diagram covers the core tables only (columns are a selection). The other tab
 
 Optional blocks: `agentConfigs`, `notifications`, `mcp`, `dataAgent`, `benchmarks`, `auth`, `semanticModel`, `ontologyDoctor`. Keys and defaults are in [SETTINGS](specs/SETTINGS.md).
 
+### Access control tables
+
+Who may use which connection, semantic model or ontology. The routes and lists of the three items, the catalog, the Data Agent, MCP, home and work in progress check it. A data import has no grants: its creator and administrators see it. Rules: [ACCESS-CONTROL](specs/ACCESS-CONTROL.md).
+
+| Table | Holds |
+|---|---|
+| `user_groups`, `user_group_members` | Groups of users |
+| `access_grants` | `use` or `edit` for everyone, a user or a group, on one connection, semantic model or ontology |
+| `owner_user_id` on `data_connections`, `semantic_models`, `ontologies` | The owner of the item |
+
 ### 6.3 Database Design Principles
 
 | Principle | Implementation |
@@ -946,7 +956,8 @@ Users get roles (many to many) and roles hold permissions. The seed (`apps/api/p
 | Permission group | Admin | Contributor | Viewer |
 |---|---|---|---|
 | `user_settings:read/write` | yes | yes | yes |
-| `connections`, `semantic_models`, `ontologies`, `data_agent`, `data_imports` | all | read, write, delete (connections also test; semantic models also generate) | read |
+| `connections`, `semantic_models`, `ontologies`, `data_imports` | all | read, write, delete (connections also test; semantic models also generate) | read |
+| `data_agent` | read, write, delete | read, write, delete | read, write, delete |
 | `storage` | read, write, delete_any | read, write | read |
 | `llm_providers` | read, write, delete | read | read |
 | `system_settings`, `users`, `allowlist`, `rbac:manage`, `oauth_clients`, `benchmarks:read/run`, `data_agent:diagnostics`, `ai_usage:read` | all | none | none |
@@ -954,7 +965,7 @@ Users get roles (many to many) and roles hold permissions. The seed (`apps/api/p
 ### 7.4 Access Control Layers
 
 ```
-Request → Nginx → JwtAuthGuard → RolesGuard → PermissionsGuard → Controller
+Request → Nginx → JwtAuthGuard → RolesGuard → PermissionsGuard → AccessGuard → Controller
             │           │             │              │
             │           │             │              └── Check @Permissions()
             │           │             │                  AND logic (all required)
@@ -967,6 +978,13 @@ Request → Nginx → JwtAuthGuard → RolesGuard → PermissionsGuard → Contr
             │
             └── Security headers, rate limiting (optional)
 ```
+
+`AccessGuard` is the second lock: the role permission says what a person may do, the level on the item (`use`, `edit`, `owner`) says on which items. It runs on routes that declare `@Auth({ access })`; lists filter in the query, and other services ask `AccessService`.
+
+- No access answers 404, like an unknown id. A level that is too low answers 403 `ACCESS_LEVEL_REQUIRED`.
+- Changing who has access needs level `owner` and a web session, never a personal access token or MCP.
+- Rights are read from PostgreSQL on each request and are not cached between requests, so every server agrees.
+- A public chat link opens only while `access.publicChatLinks.enabled` is on, it is not revoked or expired, and the chat's owner is active and can use the ontology ([rules](specs/ACCESS-CONTROL.md#public-links)).
 
 ### 7.5 Email Allowlist
 

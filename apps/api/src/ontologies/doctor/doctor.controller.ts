@@ -51,7 +51,7 @@ export class DoctorController {
   ) {}
 
   @Get()
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Get the latest check-up and the one in progress',
     description:
@@ -67,7 +67,7 @@ export class DoctorController {
   }
 
   @Get('schedule')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Get the check-up schedule',
     description:
@@ -82,7 +82,7 @@ export class DoctorController {
   }
 
   @Put('schedule')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Change the check-up schedule',
     description: 'All four switches are required. Returns the schedule. Requires ontologies:write. A change is audited as ontology.doctor_schedule_changed.',
@@ -98,7 +98,7 @@ export class DoctorController {
   }
 
   @Post('runs')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({
     summary: 'Start a check-up',
@@ -117,7 +117,7 @@ export class DoctorController {
   }
 
   @Get('runs')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'List check-ups',
     description:
@@ -134,7 +134,7 @@ export class DoctorController {
   }
 
   @Get('runs/:runId')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({ summary: 'Get a check-up', description: 'Requires ontologies:read.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
@@ -146,7 +146,7 @@ export class DoctorController {
   }
 
   @Post('runs/:runId/cancel')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({
     summary: 'Cancel a live check-up',
@@ -163,7 +163,7 @@ export class DoctorController {
   }
 
   @Get('runs/:runId/findings')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'List the findings of a check-up',
     description:
@@ -190,7 +190,7 @@ export class DoctorController {
   }
 
   @Get('runs/:runId/findings/:findingId')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Get a finding and the findings folded under it',
     description:
@@ -212,7 +212,7 @@ export class DoctorController {
   }
 
   @Get('runs/:runId/export')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Download a completed check-up as JSON or Markdown',
     description:
@@ -249,7 +249,7 @@ export class DoctorController {
   }
 
   @Put('acknowledgements/:fingerprint')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Acknowledge a finding for a number of days',
     description:
@@ -272,7 +272,7 @@ export class DoctorController {
   }
 
   @Delete('acknowledgements/:fingerprint')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
     summary: 'Remove the acknowledgement of a finding',

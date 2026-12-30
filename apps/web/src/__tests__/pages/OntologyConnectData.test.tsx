@@ -213,7 +213,6 @@ describe('Connect data', () => {
     app();
     const connect = await screen.findByRole('link', { name: 'Connect data' });
     const header = connect.closest('header') as HTMLElement;
-    for (const name of ['Import business model', 'Export', 'Rebuild', 'Delete']) expect(within(header).getByRole('button', { name })).toBeInTheDocument();
     await user.click(within(header).getByRole('button', { name: 'Export' }));
     const items = within(await screen.findByRole('menu')).getAllByRole('menuitem').map((i) => i.textContent);
     expect(items).toEqual(['Excel workbookEdit it in Excel, then import it again', 'Export to RDF']);
@@ -221,7 +220,10 @@ describe('Connect data', () => {
     await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
 
     // Import asks which file first; YAML or JSON is today's dialog
-    await user.click(within(header).getByRole('button', { name: 'Import business model' }));
+    await user.click(within(header).getByRole('button', { name: 'More' }));
+    const more = await screen.findByRole('menu');
+    expect(within(more).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Import business model', 'Rebuild', 'Delete']);
+    await user.click(within(more).getByRole('menuitem', { name: 'Import business model' }));
     const first = await screen.findByRole('dialog');
     expect(within(first).getByRole('button', { name: 'Excel workbook' })).toHaveAttribute('aria-pressed', 'true');
     await user.click(within(first).getByRole('button', { name: 'YAML or JSON' }));

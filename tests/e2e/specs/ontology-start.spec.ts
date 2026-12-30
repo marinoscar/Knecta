@@ -14,6 +14,8 @@ import { expect, test, type APIRequestContext, type Download, type Locator, type
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 import { readFile } from 'node:fs/promises';
+import { chooseInMore } from '../helpers/header.helper';
+import { shareItem } from '../helpers/share.helper';
 
 const env = (name: string) => process.env[name] ?? '';
 const BASE_URL = env('BASE_URL');
@@ -493,7 +495,7 @@ test('A domain renamed on the Domains sheet reads as renamed in the history', as
   const changed = test.info().outputPath('renamed.xlsx');
   await book.xlsx.writeFile(changed);
 
-  await page.getByRole('button', { name: /^Import( business model)?$/ }).click();
+  await chooseInMore(page, 'Import business model');
   const dialog = importDialog(page, name);
   await dialog.getByLabel('Excel workbook file').setInputFiles(changed);
   await dialog.getByRole('button', { name: 'Check the file' }).click();
@@ -553,7 +555,7 @@ test('Round trip: an export imported unchanged has nothing to change', async ({ 
   const sheet = sheetOf(await openWorkbook(exported), 'Domains');
   expect(sheet.rows().map((r) => sheet.get(r, 'Domain')).sort()).toEqual(['Incidents', 'Sites', 'Training']);
 
-  await page.getByRole('button', { name: /^Import( business model)?$/ }).click();
+  await chooseInMore(page, 'Import business model');
   const dialog = importDialog(page, name);
   await dialog.getByLabel('Excel workbook file').setInputFiles(exported);
   await dialog.getByRole('button', { name: 'Check the file' }).click();
@@ -625,6 +627,8 @@ test('Keyboard only: two domains are added, one described, and an empty one is o
   await page.keyboard.press('Enter');
   await expect(describe).toBeHidden();
   await expect(edit.getByText(DESCRIPTION)).toBeVisible();
+  // The button that opened the form is gone: the dialog takes the focus a moment later, and only then hears the key
+  await expect.poll(() => edit.evaluate((dialog) => (dialog.closest('.MuiDialog-root') ?? dialog).contains(document.activeElement))).toBe(true);
   await page.keyboard.press('Escape');
   await expect(edit).toBeHidden();
 
@@ -642,8 +646,13 @@ test('A reader sees the domains without concepts and their descriptions, and not
   await send(page.request, 'post', `/ontologies/${id}/business/domains`, { name: 'Training', description: DESCRIPTION }, 0);
   await send(page.request, 'post', `/ontologies/${id}/business/domains`, { name: 'Sites', description: null }, 1);
 
+  const reader = 'lucia.herrera@example.com';
+  const ownerToken = token;
   await page.context().clearCookies();
-  await signIn(page, 'lucia.herrera@example.com', 'viewer');
+  await signIn(page, reader, 'viewer');
+  // The new ontology is private until its owner shares it
+  expect((await page.request.get(`/api/ontologies/${id}`, { headers: bearer() })).status()).toBe(404);
+  await shareItem(page.request, ownerToken, 'ontologies', id, reader, 'use');
   await page.goto(`/ontologies/${id}`);
   const map = page.getByRole('navigation', { name: 'Domains' });
   await expect(map.getByRole('listitem')).toHaveText(['Sites, no concepts yet', 'Training, no concepts yet']);
@@ -653,7 +662,7 @@ test('A reader sees the domains without concepts and their descriptions, and not
   await expect(about.getByRole('term')).toHaveText(['Training']);
   await expect(about.getByRole('definition')).toHaveText([DESCRIPTION]);
   await expect(about.getByRole('button')).toHaveCount(0);
-  for (const control of [/Add domain/, /Edit domains/, /New concept/, /^Import/, /Suggest domains/, /Start from Excel/])
+  for (const control of [/Add domain/, /Edit domains/, /New concept/, /^Import/, /Suggest domains/, /Start from Excel/, /^More$/])
     await expect(page.getByRole('button', { name: control })).toHaveCount(0);
 
   // On a phone the description is in the domain's row
@@ -694,6 +703,19 @@ for (const size of [
     await inView();
   });
 }
+
+test('The lists at 600 x 480: their filters are whole, and the page does not scroll sideways', async ({ page }) => {
+  await page.setViewportSize({ width: 600, height: 480 });
+  for (const path of ['/ontologies', '/semantic-models', '/connections']) {
+    await page.goto(path);
+    const owner = page.getByRole('combobox', { name: 'Owner' });
+    await owner.click();
+    await page.getByRole('option', { name: 'Shared with me' }).click();
+    await expect(owner).toHaveText('Shared with me');
+    await expect.poll(() => owner.evaluate((el) => el.scrollWidth - el.clientWidth), { message: `Owner of ${path}` }).toBeLessThanOrEqual(0);
+    await noSideways(page);
+  }
+});
 
 // ─── Phone ───────────────────────────────────────────────────────────────────
 

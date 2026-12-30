@@ -17,12 +17,12 @@ The example is Supplier management at a company that buys goods and services. Al
 | You have | You can |
 |---|---|
 | `ontologies:read` | Explore the model, read the Data gaps tab and the history |
-| `data_agent:write` | Ask questions |
+| `data_agent:write` | Ask questions on the ontologies shared with you |
 | `ontologies:write` | Create an ontology, add and edit domains and concepts, import a file, confirm matches, restore a version |
 | `ontologies:write` and `semantic_models:read` | Also choose the semantic model |
 | `system_settings:write` | Switch partial answers on or off |
 
-The Contributor role has the first four. The Viewer role reads only.
+The Contributor role has the first four. The Viewer role has the first two: it reads and asks, and changes no ontology.
 
 ## Start from the business
 

@@ -5,7 +5,7 @@
  */
 import { ApiError, api } from './api';
 import { MODEL_VERSION_STALE } from './errorCodes';
-import type { OntologyOutOfDate } from '../types';
+import type { HiddenSemanticModel, OntologyOutOfDate } from '../types';
 
 export type HistoryLayer = 'model' | 'business';
 
@@ -135,7 +135,7 @@ export interface HistoryVersion {
   fileName: string | null;
   restoredFromVersion: number | null;
   /** The semantic model a `data_connected` version gave the ontology; the name is the one it had then. */
-  semanticModel: { id: string; name: string } | null;
+  semanticModel: { id: string; name: string } | HiddenSemanticModel | null;
   /** The domains an `imported` version renamed: the first 3, and how many in all. Absent from an older API. */
   renamedDomains?: { total: number; domains: { from: string; to: string }[] } | null;
   /** What a change of the generation context did (#1341); absent when nothing is known of it, and from an older API. */
@@ -266,6 +266,8 @@ export interface RestoreImpact {
   concepts: { ontologyId: string; name: string; effect: 'mapping_affected' | 'not_connected' }[];
   ontologiesOutOfDate: OntologyOutOfDate[];
   warnings: RestoreWarning[];
+  /** How many of each the person has no access to: they are not in the lists above. */
+  hidden?: { verifiedQueries: number; concepts: number; ontologiesOutOfDate: number };
 }
 
 export interface RestoreChange {

@@ -4,10 +4,12 @@ import {
   HttpStatus,
   Injectable,
   Logger,
-  NotFoundException,
   UnprocessableEntityException,
+  Optional,
 } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
+import type { PersonActor } from '../../access/access-actor';
+import { itemNotFound } from '../../access/access-items';
 import { resolveDataAgentSettings, resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { supportsDiscovery } from '../../connections/drivers';
 import type { QueryColumn, QueryResult, WarehouseSession } from '../../connections/drivers/driver.interface';
@@ -19,6 +21,7 @@ import { RateLimiter } from '../../oauth/rate-limiter';
 import { compileDenyPatterns } from '../../ontologies/value-index/deny-patterns';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
+import { ModelConnections } from '../access/model-connections';
 import type { DatasetQueryTestBody } from '../dto/dataset-query-test.dto';
 import { definitionOf } from '../elements/element-document';
 import {
@@ -33,7 +36,7 @@ import { datasetQueryDialect } from '../sources/dataset-relation';
 import { formatDatasetSource } from '../sources/dataset-source';
 import { SemanticModelSourcesService } from '../sources/semantic-model-sources.service';
 import type { RunSource } from '../sources/run-sources';
-import { ChosenSource, SourceChoiceService, databaseToName } from '../sources/source-choice';
+import { ChosenSource, type SourceChoice, SourceChoiceService, databaseToName } from '../sources/source-choice';
 import type { DatasetQueryInspection } from './dataset-query-check';
 import {
   columnNameProblems,
@@ -158,13 +161,18 @@ export class DatasetQueryTestService {
   private readonly logger = new Logger(DatasetQueryTestService.name);
   readonly limiter = new RateLimiter('semantic-model.query-test', DATASET_QUERY_TEST_RATE_LIMIT, RATE_WINDOW_MS);
 
+  private readonly connections: ModelConnections;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly discovery: DiscoveryService,
     private readonly sources: SemanticModelSourcesService,
     private readonly systemSettingsService: SystemSettingsService,
     private readonly sourceChoice: SourceChoiceService,
-  ) {}
+    @Optional() connections?: ModelConnections,
+  ) {
+    this.connections = connections ?? new ModelConnections(prisma);
+  }
 
   /** Counts one test for the user; 429 `RATE_LIMITED` over 20 per minute. */
   async checkRateLimit(userId: string): Promise<void> {
@@ -190,9 +198,10 @@ export class DatasetQueryTestService {
    * for a create that has to run, check and store in the very same source:
    * only code gives it.
    */
-  async test(modelId: string, body: DatasetQueryTestBody, userId: string, scope?: ChosenSource | null): Promise<DatasetQueryTestResponse> {
+  async test(modelId: string, body: DatasetQueryTestBody, person: PersonActor, scope?: ChosenSource | null): Promise<DatasetQueryTestResponse> {
+    const userId = person.id;
     const started = Date.now();
-    const prepared = await this.prepare(modelId, body, scope);
+    const prepared = await this.prepare(modelId, body, scope, person);
     const { source } = prepared;
     const draft = this.newDraft();
 
@@ -217,7 +226,8 @@ export class DatasetQueryTestService {
   /**
    * #670: steps 1 to 3 of the test for the check of a query dataset: the
    * rules, the tables, and the columns by a zero-row run. No row is read and
-   * nothing is audited here: the caller audits what it does. The same refusals
+   * nothing is audited here: the caller audits what it does, and has checked
+   * that the person may use the connections. The same refusals
    * as the test (403 `QUERY_DATASETS_DISABLED`, 422 `QUERY_TOO_LONG` and the
    * source codes).
    */
@@ -281,7 +291,7 @@ export class DatasetQueryTestService {
   }
 
   /** The switch, the length limit, the model and the one source: whatever refuses a request before it is looked at. */
-  private async prepare(modelId: string, body: DatasetQueryTestBody, scope?: ChosenSource | null): Promise<Prepared> {
+  private async prepare(modelId: string, body: DatasetQueryTestBody, scope?: ChosenSource | null, person?: PersonActor): Promise<Prepared> {
     const settings = await this.systemSettingsService.getSettings();
     const limits = resolveSemanticModelSettings(settings.semanticModel).queryDatasets;
     if (!limits.enabled) throw queryDatasetsDisabled();
@@ -295,14 +305,16 @@ export class DatasetQueryTestService {
     }
 
     const model = await this.prisma.semanticModel.findUnique({ where: { id: modelId }, select: { id: true, status: true, model: true } });
-    if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
+    if (!model) throw itemNotFound('semantic_model', modelId);
     assertModelNotDeleting(model);
     const modelSources: RunSource[] = scope ? [] : await this.sources.sourcesOf(model.id);
-    const chosen = scope ?? (body.datasetSource ? await this.sourceChoice.choose(modelSources, body.datasetSource) : null);
+    const chosen = scope ?? (body.datasetSource ? await this.choose(modelSources, body.datasetSource, person) : null);
     const sources = chosen?.sources ?? modelSources;
     // A chosen source is the only one the query reads: it is never combined with others
     const cross = chosen ? null : this.sourcesOfCrossQuery(sources, body.sourceKeys);
     const source = chosen ? chosen.source : cross ? cross[0] : this.sourceOf(sources, body.sourceKeys);
+    // Without a person it is code that checks a dataset, and has asked already
+    if (person) await this.connections.assertMayRead(person, cross ?? [source]);
     for (const s of cross ?? [source]) {
       if (!s.dbType || !supportsDiscovery(s.dbType) || (cross && !datasetQueryDialect(s.dbType))) throw sourceNotDiscoverable(s.connectionId, 'no_discovery');
     }
@@ -319,6 +331,12 @@ export class DatasetQueryTestService {
       database: databaseToName(chosen),
       inputRowCap: resolveDataAgentSettings(settings.dataAgent).research.intermediateRowCap,
     };
+  }
+
+  /** Only a test takes a `datasetSource`: code that checks a dataset resolves it first and gives the `scope`. */
+  private choose(sources: RunSource[], choice: SourceChoice, person: PersonActor | undefined): Promise<ChosenSource> {
+    if (!person) throw new Error('A query on a chosen source was asked for without a person');
+    return this.sourceChoice.choose(sources, choice, person);
   }
 
   private newDraft(): Draft {

@@ -325,6 +325,47 @@ describe('SystemSettingsService', () => {
       expect(lastMeta().partialAnswerMode).toEqual({ from: 'on', to: 'observe' });
     });
 
+    it('changes one access switch at a time, keeps the other also on a replace, and audits from and to (ACC.8, #1382)', async () => {
+      let value: any = { ...DEFAULT_SYSTEM_SETTINGS };
+      mockPrisma.systemSettings.findUnique.mockImplementation((async () => ({ ...mockSystemSettings, value })) as any);
+      const write = async (next: any) => ({ ...mockSystemSettings, value: (value = next), version: 2 });
+      (mockPrisma.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => write(data.value));
+      (mockPrisma.systemSettings.upsert as jest.Mock).mockImplementation(async ({ update }: any) => write(update.value));
+      mockPrisma.auditEvent.create.mockResolvedValue({} as any);
+      const lastMeta = () => (mockPrisma.auditEvent.create.mock.calls.at(-1)![0] as any).data.meta;
+      const rest = { ui: value.ui, features: value.features };
+      const both = (enabled: boolean, contributorsCreateConnections: boolean) => ({ publicChatLinks: { enabled }, contributorsCreateConnections });
+
+      expect((await service.getSettings()).access).toEqual(both(false, false));
+      expect(await service.getAccessSettings()).toEqual(both(false, false));
+
+      const links = await service.patchSettings({ access: { publicChatLinks: { enabled: true } } }, mockUserId);
+      expect(links.access).toEqual(both(true, false));
+      expect(lastMeta().publicChatLinks).toEqual({ from: false, to: true });
+      expect(lastMeta()).not.toHaveProperty('contributorsCreateConnections');
+
+      const connections = await service.patchSettings({ access: { contributorsCreateConnections: true } }, mockUserId);
+      expect(connections.access).toEqual(both(true, true));
+      expect(lastMeta().contributorsCreateConnections).toEqual({ from: false, to: true });
+      expect(lastMeta()).not.toHaveProperty('publicChatLinks');
+      expect(await service.getAccessSettings()).toEqual(both(true, true));
+
+      // A replace without the block, or without one switch, keeps what is stored
+      for (const access of [undefined, {}, { publicChatLinks: {} }]) {
+        expect((await service.replaceSettings({ ...rest, access }, mockUserId)).access).toEqual(both(true, true));
+        expect(lastMeta()).not.toHaveProperty('publicChatLinks');
+        expect(lastMeta()).not.toHaveProperty('contributorsCreateConnections');
+      }
+      expect((await service.replaceSettings({ ...rest, access: { publicChatLinks: { enabled: false } } }, mockUserId)).access).toEqual(both(false, true));
+      expect(lastMeta().publicChatLinks).toEqual({ from: true, to: false });
+
+      // A patch of another block changes neither
+      expect((await service.patchSettings({ features: { webSearchEnabled: true } }, mockUserId)).access).toEqual(both(false, true));
+
+      value = { ...value, access: { publicChatLinks: 'yes', contributorsCreateConnections: true } };
+      expect(await service.getAccessSettings()).toEqual(both(false, false));
+    });
+
     it('a patch of dataAgent.llm.maxOutputTokens keeps callTimeoutSeconds (DA6.1)', async () => {
       const stored = { ...mockSystemSettings, value: { ...DEFAULT_SYSTEM_SETTINGS, dataAgent: { llm: { callTimeoutSeconds: 60 } } } as any };
       mockPrisma.systemSettings.findUnique.mockResolvedValue(stored as any);

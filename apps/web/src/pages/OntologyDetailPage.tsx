@@ -14,10 +14,11 @@ import {
   Typography,
   useTheme,
 } from '@mui/material';
-import { AccountTree as AccountTreeIcon, Delete as DeleteIcon, Download as DownloadIcon, Autorenew as RebuildIcon, LinkOutlined as ConnectIcon, UploadFileOutlined as ImportIcon, TableChartOutlined as WorkbookIcon } from '@mui/icons-material';
+import { AccountTree as AccountTreeIcon, PersonAddAltOutlined as ShareIcon, Delete as DeleteIcon, Download as DownloadIcon, Autorenew as RebuildIcon, LinkOutlined as ConnectIcon, UploadFileOutlined as ImportIcon, TableChartOutlined as WorkbookIcon } from '@mui/icons-material';
 import { ontologyExcelSubject } from '../components/excel/excelSubject';
 import { useExcelPanel } from '../components/excel/useExcelPanel';
 import { getOntology, continueOntologyDeletion, exportOntologyRdf, rebuildOntology, retryOntologyBuild } from '../services/api';
+import { ItemNotFound } from '../components/access/ItemNotFound';
 import { hasErrorCode, hasErrorStatus } from '../services/errorCodes';
 import type { Ontology } from '../types';
 import { VerifiedQueriesPanel } from '../components/ontologies/VerifiedQueriesPanel';
@@ -32,9 +33,12 @@ import { OntologyDeletionCard } from '../components/ontologies/deletion/Ontology
 import { DELETION_TEXT, STOPPED_DELETION_POLL_MS, deletionDisplayStatus, isDeletionRunning, isDeletionStopped, isOntologyDeleting, startedText } from '../components/ontologies/deletion/deletionText';
 import { useDeleteOntology } from '../hooks/useDeleteOntology';
 import { usePermissions } from '../hooks/usePermissions';
+import { AccessChip } from '../components/access/AccessChip';
+import { ShareDialog } from '../components/access/ShareDialog';
+import { useItemAccess } from '../components/access/useItemAccess';
 import { POLL_MS, usePolling } from '../hooks/usePolling';
 import { OntologyGraphPanel } from '../components/ontologies/business/OntologyGraphPanel';
-import { BUSINESS_ONLY, BusinessIcon, NO_DATA_CONNECTED, STARTS_WITH_DATA, WaitsForData, isBusinessOnly } from '../components/ontologies/businessOnly';
+import { BUSINESS_ONLY, BusinessIcon, NO_DATA_CONNECTED, STARTS_WITH_DATA, WaitsForData, isBusinessOnly, modelNameOf } from '../components/ontologies/businessOnly';
 import { ConnectDataDialog } from '../components/ontologies/connect/ConnectDataDialog';
 import { ConnectedBanner, connectedResultOf } from '../components/ontologies/connect/ConnectedBanner';
 import { CONNECT_DATA } from '../components/ontologies/connect/connectText';
@@ -103,14 +107,16 @@ export default function OntologyDetailPage() {
   const theme = useTheme();
   const confirm = useConfirm();
   const { hasPermission } = usePermissions();
-  const canDelete = hasPermission('ontologies:delete');
-  const canWrite = hasPermission('ontologies:write');
+  const [ontology, setOntology] = useState<Ontology | null>(null);
+  const { canDelete, canEdit: canWrite, canShare, can } = useItemAccess('ontology', ontology);
   const canRead = hasPermission('ontologies:read');
   const canConnect = canWrite && hasPermission('semantic_models:read');
+  const [shareOpen, setShareOpen] = useState(false);
 
-  const [ontology, setOntology] = useState<Ontology | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  /** The API answered 404: no such ontology, or none this person has access to. */
+  const [missing, setMissing] = useState(false);
   const [startingBuild, setStartingBuild] = useState<'rebuild' | 'retry' | null>(null);
   const rebuilding = startingBuild !== null;
   const [exporting, setExporting] = useState(false);
@@ -213,12 +219,14 @@ export default function OntologyDetailPage() {
       const seq = ++readSeq.current;
       setLoading(true);
       setError(null);
+      setMissing(false);
       try {
         const result = await getOntology(id);
         if (seq !== readSeq.current) return;
         setOntology(result);
       } catch (err) {
         if (seq !== readSeq.current || leaveIfDeleted(err)) return;
+        setMissing(hasErrorStatus(err, 404));
         setError(err instanceof Error ? err.message : 'Failed to load ontology');
       }
       setLoading(false);
@@ -250,7 +258,7 @@ export default function OntologyDetailPage() {
       if (!hasErrorStatus(err, 404)) throw err;
       // Deleted while nobody looked, for example in a hidden tab: there is nothing left to follow.
       setOntology(null);
-      setError(err instanceof Error && err.message ? err.message : 'Ontology not found');
+      setMissing(true);
     }
   };
   /** Once, after a change; a failure keeps the last state. */
@@ -427,7 +435,7 @@ export default function OntologyDetailPage() {
     if (!ontology) return;
     const ok = await confirm({
       title: 'Rebuild ontology graph?',
-      body: `The graph of "${ontology.name}" is deleted and loaded again from the semantic model "${ontology.semanticModel?.name ?? 'Unknown'}", with its metrics and model context. Chats and preferences are kept. Questions asked while it rebuilds may fail.`,
+      body: `The graph of "${ontology.name}" is deleted and loaded again from ${ontology.semanticModel?.name ? `the semantic model "${ontology.semanticModel.name}"` : 'its semantic model'}, with its metrics and model context. Chats and preferences are kept. Questions asked while it rebuilds may fail.`,
       confirmLabel: 'Rebuild',
     });
     if (!ok) return;
@@ -461,11 +469,13 @@ export default function OntologyDetailPage() {
     );
   }
 
+  if (missing) return <ItemNotFound list="ontologies" />;
+
   if (!ontology) {
     return (
       <Box>
         <PageHeader back={BACK} title="Ontology" />
-        <ErrorBanner error={error ?? 'Ontology not found'} />
+        <ErrorBanner error={error ?? 'Failed to load ontology'} />
       </Box>
     );
   }
@@ -573,6 +583,7 @@ export default function OntologyDetailPage() {
   const rdfOffered = ontology.status === 'ready' && !businessOnly;
   const connectPath = `/ontologies/${ontology.id}/connect`;
   const actions: PageAction[] = [
+    { key: 'share', label: 'Share', Icon: ShareIcon, onClick: () => setShareOpen(true), hidden: !canShare },
     {
       key: 'connect',
       label: CONNECT_DATA,
@@ -582,6 +593,7 @@ export default function OntologyDetailPage() {
     },
     {
       key: 'import',
+      lesser: true,
       label: 'Import business model',
       Icon: ImportIcon,
       onClick: excel.openImport,
@@ -608,6 +620,7 @@ export default function OntologyDetailPage() {
     },
     {
       key: 'rebuild',
+      lesser: true,
       label: rebuildLabel(build, startingBuild),
       Icon: RebuildIcon,
       onClick: () => void handleRebuild(),
@@ -616,6 +629,7 @@ export default function OntologyDetailPage() {
     },
     {
       key: 'delete',
+      lesser: true,
       label: 'Delete',
       Icon: DeleteIcon,
       color: 'error',
@@ -633,6 +647,7 @@ export default function OntologyDetailPage() {
         <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap', alignItems: 'center' }}>
           <StatusChip status={ontologyDisplayStatus(ontology)} size="medium" />
           {checkUp && <JobStatusCompact {...doctorJobStatus(checkUp, tab === 'doctor')} />}
+          <AccessChip access={ontology.access} size="medium" />
           {businessOnly ? (
             <>
               <Chip icon={<BusinessIcon />} label={BUSINESS_ONLY} color="primary" variant="outlined" />
@@ -648,7 +663,7 @@ export default function OntologyDetailPage() {
             <>
               {ontology.status === 'ready' && <Chip label={`Nodes: ${ontology.nodeCount}`} variant="outlined" />}
               {ontology.status === 'ready' && <Chip label={`Relationships: ${ontology.relationshipCount}`} variant="outlined" />}
-              <Chip label={`Model: ${ontology.semanticModel?.name || 'Unknown'}`} variant="outlined" sx={{ maxWidth: '100%' }} />
+              <Chip label={`Model: ${modelNameOf(ontology) || 'Unknown'}`} variant="outlined" sx={{ maxWidth: '100%' }} />
             </>
           )}
           {ontology.status === 'ready' && !businessOnly && (
@@ -823,7 +838,7 @@ export default function OntologyDetailPage() {
           ontologyId={ontology.id}
           semanticModelId={ontology.semanticModelId}
           doctor={doctor}
-          hasPermission={hasPermission}
+          hasPermission={can}
           onRebuild={() => void handleRebuild()}
           rebuilding={rebuilding || buildRunning}
           onValuesRefreshing={() => setValuesReloadKey((k) => k + 1)}
@@ -912,6 +927,16 @@ export default function OntologyDetailPage() {
               severity: 'success',
             });
           }}
+        />
+      )}
+
+      {shareOpen && (
+        <ShareDialog
+          type="ontology"
+          id={ontology.id}
+          name={ontology.name}
+          onClose={() => setShareOpen(false)}
+          onChanged={(shared) => setOntology((prev) => (prev?.access ? { ...prev, access: { ...prev.access, shared } } : prev))}
         />
       )}
 

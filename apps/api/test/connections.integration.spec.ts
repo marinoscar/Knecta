@@ -16,6 +16,7 @@ import {
 } from './helpers/auth-mock.helper';
 import { createMockConnection } from './fixtures/test-data.factory';
 import { randomBytes } from 'crypto';
+import { AccessService } from '../src/access/access.service';
 
 describe('Connections (Integration)', () => {
   let context: TestContext;
@@ -107,7 +108,7 @@ describe('Connections (Integration)', () => {
       expect(response.body.data.items[0]).not.toHaveProperty('encryptedCredential');
     });
 
-    it('should return all connections (no ownership filter)', async () => {
+    it('filters the list by the access of the person', async () => {
       const contributor = await createMockContributorUser(context);
 
       const mockConnections = [
@@ -128,12 +129,9 @@ describe('Connections (Integration)', () => {
         .set(authHeader(contributor.accessToken))
         .expect(200);
 
-      // Verify no ownership filter is applied (system-level)
-      expect(context.prismaMock.dataConnection.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: {},
-        }),
-      );
+      const where = { AND: [{}, context.module.get(AccessService).where({ id: contributor.id, roles: [] }, 'connection')] };
+      expect(context.prismaMock.dataConnection.findMany).toHaveBeenCalledWith(expect.objectContaining({ where }));
+      expect(context.prismaMock.dataConnection.count).toHaveBeenCalledWith({ where });
     });
   });
 
@@ -220,7 +218,7 @@ describe('Connections (Integration)', () => {
     });
 
     it('should return 201 with created connection', async () => {
-      const contributor = await createMockContributorUser(context);
+      const admin = await createMockAdminUser(context);
 
       const mockConnection = createMockConnection({
         id: '123e4567-e89b-12d3-a456-426614174003',
@@ -228,7 +226,7 @@ describe('Connections (Integration)', () => {
         dbType: 'postgresql',
         host: 'localhost',
         port: 5432,
-        createdByUserId: contributor.id,
+        createdByUserId: admin.id,
       });
 
       context.prismaMock.dataConnection.create.mockResolvedValue(
@@ -238,7 +236,7 @@ describe('Connections (Integration)', () => {
 
       const response = await request(context.app.getHttpServer())
         .post('/api/connections')
-        .set(authHeader(contributor.accessToken))
+        .set(authHeader(admin.accessToken))
         .send({
           name: 'New DB',
           dbType: 'postgresql',
@@ -260,7 +258,8 @@ describe('Connections (Integration)', () => {
       expect(context.prismaMock.dataConnection.create).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({
-            createdByUserId: contributor.id,
+            createdByUserId: admin.id,
+            ownerUserId: admin.id,
           }),
         }),
       );
@@ -276,11 +275,11 @@ describe('Connections (Integration)', () => {
     });
 
     it('should validate required fields', async () => {
-      const contributor = await createMockContributorUser(context);
+      const admin = await createMockAdminUser(context);
 
       await request(context.app.getHttpServer())
         .post('/api/connections')
-        .set(authHeader(contributor.accessToken))
+        .set(authHeader(admin.accessToken))
         .send({
           // Missing name, dbType, host, port
         })
@@ -288,12 +287,12 @@ describe('Connections (Integration)', () => {
     });
 
     it('should not return password in response (only hasCredential)', async () => {
-      const contributor = await createMockContributorUser(context);
+      const admin = await createMockAdminUser(context);
 
       const mockConnection = createMockConnection({
         id: '123e4567-e89b-12d3-a456-426614174003',
         name: 'Secure DB',
-        createdByUserId: contributor.id,
+        createdByUserId: admin.id,
         encryptedCredential: 'encrypted-password',
       });
 
@@ -304,7 +303,7 @@ describe('Connections (Integration)', () => {
 
       const response = await request(context.app.getHttpServer())
         .post('/api/connections')
-        .set(authHeader(contributor.accessToken))
+        .set(authHeader(admin.accessToken))
         .send({
           name: 'Secure DB',
           dbType: 'postgresql',
@@ -416,38 +415,29 @@ describe('Connections (Integration)', () => {
     });
   });
 
-  describe('the settings of a connection, for a person who is no administrator (#1443)', () => {
+  describe('the settings of a connection, for an owner who is no administrator (#1378)', () => {
     const id = '123e4567-e89b-12d3-a456-426614174001';
+    const options = { bucket: 'own-bucket', pathPrefix: 'data-imports/i1/tables/r1', region: 'us-east-1' };
+    const owned = (userId: string) => ({ ...createMockConnection({ id, name: 'Import: sales', createdByUserId: userId, encryptedCredential: 'enc' }), dbType: 's3', username: 'OWNKEY', options, ownerUserId: userId });
     const patch = (token: string, body: object) => request(context.app.getHttpServer()).patch(`/api/connections/${id}`).set(authHeader(token)).send(body);
-    async function arrange(over: object) {
+
+    it('answers 403 to a change and writes nothing; a new name is saved, and the answer names no bucket or account', async () => {
       const contributor = await createMockContributorUser(context);
-      const stored = { ...createMockConnection({ id, createdByUserId: contributor.id, encryptedCredential: 'enc' }), ...over };
+      const stored = owned(contributor.id);
       context.prismaMock.dataConnection.findUnique.mockResolvedValue(stored as any);
       context.prismaMock.dataConnection.update.mockImplementation((async ({ data }: any) => ({ ...stored, ...data })) as any);
       context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
-      return contributor;
-    }
 
-    it('answers 400 CONNECTION_PASSWORD_REQUIRED to a new address without the password, and writes nothing', async () => {
-      const contributor = await arrange({ host: 'db.example.com' });
-      const refused = await patch(contributor.accessToken, { host: 'new.example.com' }).expect(400);
-      expect(refused.body).toMatchObject({ code: 'CONNECTION_PASSWORD_REQUIRED', message: expect.stringContaining('Enter the password again') });
-      expect(context.prismaMock.dataConnection.update).not.toHaveBeenCalled();
-
-      await patch(contributor.accessToken, { host: 'db.example.com', name: 'Mine' }).expect(200);
-      await patch(contributor.accessToken, { host: 'new.example.com', password: 'mine' }).expect(200);
-      const admin = await createMockAdminUser(context);
-      await patch(admin.accessToken, { host: 'other.example.com' }).expect(200);
-    });
-
-    it('answers 403 to other settings for the connection of a data import; its name and description stay open', async () => {
-      const options = { bucket: 'b', pathPrefix: 'data-imports/i1/tables/r1', region: 'us-east-1' };
-      const contributor = await arrange({ dbType: 's3', options });
-      const refused = await patch(contributor.accessToken, { name: 'x', password: 'p', options: { ...options, region: 'eu-west-1' } }).expect(403);
+      const refused = await patch(contributor.accessToken, { name: 'x', options: { ...options, pathPrefix: 'data-imports' } }).expect(403);
       expect(refused.body.code).toBe('CONNECTION_CREATION_RESTRICTED');
+      await patch(contributor.accessToken, { host: 'elsewhere.example' }).expect(403);
       expect(context.prismaMock.dataConnection.update).not.toHaveBeenCalled();
 
-      await patch(contributor.accessToken, { name: 'Mine', description: 'd', options }).expect(200);
+      const renamed = await patch(contributor.accessToken, { name: 'Mine' }).expect(200);
+      expect(renamed.body.data).toMatchObject({ id, name: 'Mine', hasCredential: true, access: { level: 'owner' } });
+      const read = await request(context.app.getHttpServer()).get(`/api/connections/${id}`).set(authHeader(contributor.accessToken)).expect(200);
+      for (const response of [renamed, read]) expect(JSON.stringify(response.body)).not.toMatch(/OWNKEY|own-bucket|data-imports/);
+
       const admin = await createMockAdminUser(context);
       await patch(admin.accessToken, { options: { ...options, region: 'eu-west-1' } }).expect(200);
     });
@@ -537,14 +527,14 @@ describe('Connections (Integration)', () => {
     });
 
     it('should return test result for new connection', async () => {
-      const contributor = await createMockContributorUser(context);
+      const admin = await createMockAdminUser(context);
 
       // Note: In real integration, this will attempt to connect and fail
       // The response status depends on the driver's behavior
       // For this test, we just verify the endpoint accepts the request
       const response = await request(context.app.getHttpServer())
         .post('/api/connections/test')
-        .set(authHeader(contributor.accessToken))
+        .set(authHeader(admin.accessToken))
         .send({
           dbType: 'postgresql',
           host: 'invalid-host-that-will-fail',
@@ -666,9 +656,11 @@ describe('Connections (Integration)', () => {
       ['null', null],
       ['a blank string', '   '],
     ])('clears databaseName, description and username sent as %s', async (_label, value) => {
-      const { contributor } = await arrange();
+      await arrange();
+      // A setting is changed by an administrator only (#1378)
+      const admin = await createMockAdminUser(context);
 
-      await patch(contributor.accessToken, { databaseName: value, description: value, username: value }).expect(200);
+      await patch(admin.accessToken, { databaseName: value, description: value, username: value }).expect(200);
 
       expect(written()).toMatchObject({ databaseName: null, description: null, username: null });
     });
@@ -730,7 +722,7 @@ describe('Connections (Integration)', () => {
 
       const response = await remove(contributor.accessToken).expect(409);
 
-      expect(response.body.details).toEqual({ semanticModels: [], activeRuns: 1 });
+      expect(response.body.details).toEqual({ semanticModels: [], hidden: 0, activeRuns: 1 });
       expect(context.prismaMock.dataConnection.delete).not.toHaveBeenCalled();
     });
 

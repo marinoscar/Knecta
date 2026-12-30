@@ -173,6 +173,12 @@ describe('actorName', () => {
   });
 });
 
+describe('a semantic model the reader has no access to (#1380)', () => {
+  it('says that one was connected, and names none', () => {
+    expect(say({ action: 'data_connected', ...nothing, semanticModel: { hidden: true } }, 'business')).toBe('Connected a semantic model');
+  });
+});
+
 describe('the sentences of a changed context (#1341)', () => {
   const none = { notesAdded: 0, notesChanged: 0, notesRemoved: 0, filesAdded: 0, filesReplaced: 0, filesRemoved: 0 };
 

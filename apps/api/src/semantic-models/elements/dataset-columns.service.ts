@@ -1,7 +1,10 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException } from '@nestjs/common';
+import type { PersonActor } from '../../access/access-actor';
+import { itemNotFound } from '../../access/access-items';
 import type { ColumnInfo } from '../../connections/drivers/driver.interface';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { ModelConnections } from '../access/model-connections';
 import { listedSource, readSchemaTables, readTableColumns } from '../catalog/catalog-listing';
 import type { QueryResultColumn } from '../dataset-queries/dataset-query-check';
 import { DatasetQueryCheckService, type QueryColumns } from '../dataset-queries/dataset-query-check.service';
@@ -47,12 +50,16 @@ export interface DatasetColumns {
 export class DatasetColumnsService {
   private readonly logger = new Logger(DatasetColumnsService.name);
   readonly cache = new QueryColumnsCache<QueryResultColumn[]>();
+  private readonly connections: ModelConnections;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly discovery: DiscoveryService,
     @Optional() private readonly queryChecks?: DatasetQueryCheckService,
-  ) {}
+    @Optional() connections?: ModelConnections,
+  ) {
+    this.connections = connections ?? new ModelConnections(prisma);
+  }
 
   /**
    * The result columns of a query dataset, or why they cannot be told.
@@ -121,12 +128,12 @@ export class DatasetColumnsService {
   }
 
   /** The columns behind one stored dataset, for "Add from columns". */
-  async ofElement(semanticModelId: string, elementId: string, beforeRun?: () => Promise<void>): Promise<DatasetColumns> {
+  async ofElement(semanticModelId: string, elementId: string, person: PersonActor, beforeRun?: () => Promise<void>): Promise<DatasetColumns> {
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: semanticModelId },
       select: { id: true, model: true, modelVersion: true, sources: MODEL_SOURCES_INCLUDE },
     });
-    if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
+    if (!model) throw itemNotFound('semantic_model', semanticModelId);
     const row = await this.prisma.semanticModelElement.findFirst({ where: { id: elementId, semanticModelId } });
     if (!row) throw new NotFoundException({ code: 'ELEMENT_NOT_FOUND', message: 'The element is not in this semantic model' });
     if (row.kind !== 'dataset') throw new BadRequestException({ code: 'NOT_A_DATASET', message: 'Only a dataset has columns to add fields from' });
@@ -134,6 +141,8 @@ export class DatasetColumnsService {
     if (!dataset) throw new ConflictException({ code: 'ELEMENT_NOT_IN_MODEL', message: 'The dataset is rejected or not in the model document' });
 
     const sources = sourcesToRead(model);
+    // Also before a remembered answer
+    await this.connections.assertMayReadDatasets(person, sources, [dataset]);
     const ofQuery = isQueryDataset(dataset, sources);
     let cached = false;
     let columns: { name: string; dataType: string }[];

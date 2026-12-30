@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { component } from '../openapi/response-schema';
-import { LastAnswerSchema } from '../data-agent/data-agent.responses';
+import { LastAnswerSchema, OntologyAccessSchema } from '../data-agent/data-agent.responses';
 
 export const HomeOntologySchema = component(
   'HomeOntology',
@@ -23,6 +23,7 @@ export const HomeRecentChatSchema = component(
     name: z.string(),
     ontologyId: z.string(),
     ontologyName: z.string(),
+    ontologyAccess: OntologyAccessSchema.describe('Whether you can ask in this chat, as in the chat itself.'),
     updatedAt: z.string(),
     lastAnswer: LastAnswerSchema.nullable(),
   }),
@@ -46,6 +47,7 @@ export const HomeCountsSchema = component(
     connections: z.number().nullable(),
     semanticModels: z.number().nullable(),
     ontologies: z.number().nullable(),
+    dataImports: z.number().nullable().describe('Your own data imports; an administrator counts every one.'),
   }),
 );
 
@@ -77,12 +79,13 @@ export const HomeSetupSchema = component(
 export const HomeSummarySchema = component(
   'HomeSummary',
   z.object({
-    state: z.enum(['ready', 'new', 'setup']),
+    state: z.enum(['ready', 'new', 'setup', 'nothing_shared']).describe('`ready`: an ontology can be asked; `new`: no connection yet; `setup`: on the way there; `nothing_shared`: you have access to no ontology and may not create one.'),
     defaultOntologyId: z.string().nullable(),
     ontologies: z.array(HomeOntologySchema).nullable().describe('Needs data_agent:read and ontologies:read. Ready ontologies available in the Data Agent, at most 20.'),
     recentChats: z.array(HomeRecentChatSchema).nullable().describe("Needs data_agent:read. The caller's own chats, at most 5, never benchmark chats."),
-    attention: z.array(HomeAttentionItemSchema).nullable().describe('At most 5, most severe first, then newest. Each kind only with the permission that can fix it: no_llm_provider (llm_providers:write), semantic_model_run_failed (semantic_models:generate), ontology_failed, ontology_out_of_date, draft_concepts (ontologies:write). ontology_needs_treatment needs ontologies:read only: the latest check-up of a ready ontology has open breaking findings (count); it replaces ontology_out_of_date for the same ontology.'),
-    counts: HomeCountsSchema.nullable().describe('Each count is null without its read permission.'),
+    attention: z.array(HomeAttentionItemSchema).nullable().describe('At most 5, most severe first, then newest. Each kind only with the permission that can fix it and level `edit` on the item: no_llm_provider (llm_providers:write), semantic_model_run_failed (semantic_models:generate), ontology_failed, ontology_out_of_date, draft_concepts (ontologies:write). ontology_needs_treatment needs ontologies:read and any access: the latest check-up of a ready ontology has open breaking findings (count); it replaces ontology_out_of_date for the same ontology.'),
+    counts: HomeCountsSchema.nullable().describe('Only what you have access to. Each count is null without its read permission.'),
+    canCreateConnections: z.boolean().describe('Whether you may create a connection.'),
     setup: HomeSetupSchema.nullable().describe('Only when state is not ready.'),
     sectionErrors: z.array(z.enum(['ontologies', 'counts', 'state', 'setup', 'recentChats', 'attention'])).describe('Sections that failed to compute; each is null in the response.'),
   }),

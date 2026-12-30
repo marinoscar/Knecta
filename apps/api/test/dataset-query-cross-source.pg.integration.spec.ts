@@ -48,6 +48,7 @@ import { readQueryDatasets } from '../src/ontologies/doctor/query-dataset-reader
 import { runQueryDatasetChecks } from '../src/ontologies/doctor/checks/query-dataset-checks';
 import { ExaminationGate, engineWarehouse } from '../src/ontologies/doctor/checks/full/examination';
 import { runQueryDatasetProofs } from '../src/ontologies/doctor/checks/full/query-dataset-proofs';
+import { asAdmin } from './helpers/people';
 
 const shopDb = process.env.QUERY_CROSS_IT_DATABASE;
 const crmDb = `${shopDb}_crm`;
@@ -258,15 +259,15 @@ describeIfDb('A dataset query over several connections, run in DuckDB (PostgreSQ
       row,
       dataset,
       columns,
-      test: (sql: string, sourceKeys: string[]) => tester.test(id, { sql, sourceKeys }, USER),
-      fromQuery: (body: unknown) => authoring.createFromQuery(id, datasetFromQuerySchema.parse(body), version(), USER),
+      test: (sql: string, sourceKeys: string[]) => tester.test(id, { sql, sourceKeys }, asAdmin(USER)),
+      fromQuery: (body: unknown) => authoring.createFromQuery(id, datasetFromQuerySchema.parse(body), version(), asAdmin(USER)),
       check: (fragment: unknown, elementId?: string) =>
-        checks.check(id, checkElementSchema.parse({ kind: 'dataset', fragment, ...(elementId ? { elementId } : {}) }), undefined, USER),
+        checks.check(id, checkElementSchema.parse({ kind: 'dataset', fragment, ...(elementId ? { elementId } : {}) }), undefined, asAdmin(USER)),
       put: (name: string, fragment: unknown, dryRun = false) =>
-        authoring.replace(id, row('dataset', name).id, replaceElementSchema.parse({ fragment, dryRun }), version(), USER),
-      addRelationship: (fragment: unknown) => authoring.create(id, { kind: 'relationship', fragment } as never, version(), USER),
+        authoring.replace(id, row('dataset', name).id, replaceElementSchema.parse({ fragment, dryRun }), version(), asAdmin(USER)),
+      addRelationship: (fragment: unknown) => authoring.create(id, { kind: 'relationship', fragment } as never, version(), asAdmin(USER)),
       async proof(name: string) {
-        await rechecks.recheck(id, row('relationship', name).id, version(), USER);
+        await rechecks.recheck(id, row('relationship', name).id, version(), asAdmin(USER));
         const r = row('relationship', name);
         return { checkStatus: r.checkStatus, reasonCode: r.reasonCode, evidence: r.evidence as any };
       },
@@ -411,7 +412,7 @@ describeIfDb('A dataset query over several connections, run in DuckDB (PostgreSQ
 
     // The columns route: names and types of the result, no row read from any table
     statements.length = 0;
-    const columns = await t.columns.ofElement(t.stored().id, t.row('dataset', 'order_customers').id);
+    const columns = await t.columns.ofElement(t.stored().id, t.row('dataset', 'order_customers').id, asAdmin());
     expect(columns.columns.map((c: any) => c.name)).toEqual(['order_id', 'order_code', 'customer_id', 'total', 'email', 'segment']);
     const reads = overFixture().filter((s) => /^SELECT t\./m.test(s));
     expect(reads.length).toBeGreaterThan(0);

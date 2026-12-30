@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeAll } from 'vitest';
+import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
 import { screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
@@ -7,7 +7,7 @@ import { render, mockUser } from '../../../__tests__/utils/test-utils';
 import { ChatMessage } from '../ChatMessage';
 import { ChatView } from '../ChatView';
 import { executedSqlOf, questionFor, savableSqlOf } from '../verifiedQuery';
-import type { DataChat, DataChatMessage } from '../../../types';
+import type { AccessLevel, DataChat, DataChatMessage } from '../../../types';
 
 vi.mock('@mui/x-charts', () => ({
   BarChart: () => <div />,
@@ -173,6 +173,12 @@ describe('ChatView "Save as verified query"', () => {
   beforeAll(() => {
     Element.prototype.scrollIntoView = vi.fn();
   });
+  // "Can edit" on the ontology of the chat, besides the permission
+  let level: AccessLevel;
+  beforeEach(() => {
+    level = 'edit';
+    server.use(http.get('*/api/ontologies/:id', ({ params }) => HttpResponse.json({ data: { id: params.id, access: { level, owner: null } } })));
+  });
 
   const renderView = (permissions: string[], message: DataChatMessage = answer()) =>
     render(
@@ -194,6 +200,16 @@ describe('ChatView "Save as verified query"', () => {
     expect(screen.queryByRole('button', { name: /as verified/i })).not.toBeInTheDocument();
   });
 
+  it('is hidden with "Can use" on the ontology', async () => {
+    level = 'use';
+    const asked = vi.fn();
+    server.events.on('response:mocked', asked);
+    renderView(['ontologies:read', 'ontologies:write']);
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: /as verified/i })).not.toBeInTheDocument();
+    server.events.removeAllListeners();
+  });
+
   describe.each(LAYOUTS)('in the %s layout', (_layout, layoutMetadata, isCard) => {
     const expectLayout = () => expect(screen.queryByTestId('answer-card') !== null).toBe(isCard);
 
@@ -204,18 +220,18 @@ describe('ChatView "Save as verified query"', () => {
       expect(screen.queryByRole('button', { name: /as verified/i })).not.toBeInTheDocument();
     });
 
-    it('keeps the save action for an inconclusive answer', () => {
+    it('keeps the save action for an inconclusive answer', async () => {
       renderView(
         ['ontologies:read', 'ontologies:write'],
         answer({ ...layoutMetadata, ...report({ status: 'inconclusive', passed: false }) }),
       );
       expectLayout();
       expect(screen.getByText('Verification inconclusive')).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /^save as verified query$/i })).toBeInTheDocument();
+      expect(await screen.findByRole('button', { name: /^save as verified query$/i })).toBeInTheDocument();
     });
   });
 
-  it('keeps the save action for a partly verified answer (#564)', () => {
+  it('keeps the save action for a partly verified answer (#564)', async () => {
     renderView(
       ['ontologies:read', 'ontologies:write'],
       answer(
@@ -230,7 +246,7 @@ describe('ChatView "Save as verified query"', () => {
       ),
     );
     expect(screen.getByText('Partly verified')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^save as verified query$/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /^save as verified query$/i })).toBeInTheDocument();
   });
 
   it('opens prefilled with the question and executed SQL, lets the user edit, and saves', async () => {
@@ -244,7 +260,7 @@ describe('ChatView "Save as verified query"', () => {
     );
     renderView(['ontologies:read', 'ontologies:write']);
 
-    await user.click(screen.getByRole('button', { name: /^save as verified query$/i }));
+    await user.click(await screen.findByRole('button', { name: /^save as verified query$/i }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByRole('heading', { name: 'Save as verified query' })).toBeInTheDocument();
     const questionField = within(dialog).getByLabelText(/^question/i) as HTMLTextAreaElement;
@@ -273,7 +289,7 @@ describe('ChatView "Save as verified query"', () => {
       ),
     );
     renderView(['ontologies:write']);
-    await user.click(screen.getByRole('button', { name: /^save as verified query$/i }));
+    await user.click(await screen.findByRole('button', { name: /^save as verified query$/i }));
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: /^save as verified$/i }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('A verified query was already saved from this answer');
@@ -291,13 +307,13 @@ describe('ChatView "Save as verified query"', () => {
       ),
     );
     renderView(['ontologies:write']);
-    await user.click(screen.getByRole('button', { name: /^save as verified query$/i }));
+    await user.click(await screen.findByRole('button', { name: /^save as verified query$/i }));
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: /^save as verified$/i }));
     await within(dialog).findByRole('alert');
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-    expect(screen.getByRole('button', { name: /^save as verified query$/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /^save as verified query$/i })).toBeInTheDocument();
   });
 
   it('keeps the dialog open with the reason when the dry run fails', async () => {
@@ -315,7 +331,7 @@ describe('ChatView "Save as verified query"', () => {
       ),
     );
     renderView(['ontologies:write']);
-    await user.click(screen.getByRole('button', { name: /^save as verified query$/i }));
+    await user.click(await screen.findByRole('button', { name: /^save as verified query$/i }));
     const dialog = await screen.findByRole('dialog');
     await user.click(within(dialog).getByRole('button', { name: /^save as verified$/i }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('column "regoin" does not exist');

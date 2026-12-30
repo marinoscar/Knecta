@@ -7,6 +7,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
+import { itemNotFound } from '../../access/access-items';
 import { withAiUsageDefault } from '../../ai-usage/ai-usage-context';
 import { TokenBudgetExceededException } from '../../ai-usage/token-budget.exception';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -541,7 +542,7 @@ export class VerifiedQueriesService {
         semanticModel: { select: { model: true, sources: MODEL_SOURCES_INCLUDE } },
       },
     });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!ontology) throw itemNotFound('ontology', ontologyId);
     if (!ontology.semanticModel) return null;
     const sources = toModelSources(ontology.semanticModel.sources);
     if (sources.length === 0) {

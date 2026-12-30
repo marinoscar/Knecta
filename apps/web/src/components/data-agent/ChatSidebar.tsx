@@ -97,7 +97,7 @@ function groupChatsByDate(chats: DataChat[], timeZone: string): DateGroup[] {
 
 /** The row's status line: the ontology, then the outcome of the last answer when the list carries it. */
 function ChatStatusLine({ chat }: { chat: DataChat }) {
-  const outcome = chatOutcome(chat.lastAnswer);
+  const outcome = chatOutcome(chat.lastAnswer, chat.ontologyAccess);
   const ontologyName = chat.ontology?.name;
   if (!ontologyName && !outcome) return null;
   return (

@@ -78,7 +78,7 @@ describe('Semantic model runs over sources (#638)', () => {
     prisma.dataConnection.findUnique.mockImplementation(async ({ where }: any) => connections.get(where.id) ?? null);
     prisma.dataConnection.findMany.mockImplementation(async ({ where, select }: any) =>
       [...connections.values()]
-        .filter((c) => where.id.in.includes(c.id))
+        .filter((c) => (where.AND ? where.AND[0] : where).id.in.includes(c.id))
         .map((c: any) => Object.fromEntries(Object.keys(select).map((column) => [column, c[column]]))),
     );
     prisma.semanticModelSource.findMany.mockResolvedValue([]);

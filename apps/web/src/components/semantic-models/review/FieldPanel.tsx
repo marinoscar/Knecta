@@ -43,6 +43,7 @@ import { STALE_VERSION_MESSAGE, isStaleVersion, reviewElement, writeErrorMessage
 import { YamlCodeEditor, useConfirm } from '../../../ui';
 import { YamlDocumentEditor } from '../../ontologies/business/YamlDocumentEditor';
 import { PanelField, ReopenButton, ReviewStatusChip, decisionMessage } from './ReviewParts';
+import { WarehouseAction } from '../../access/WarehouseAccess';
 import { reasonSentence } from './reasonSentences';
 import { WhereFrom } from './WhereFrom';
 import {
@@ -78,6 +79,8 @@ export interface FieldPanelProps {
   onDirtyChange: (dirty: boolean) => void;
   /** OD.16: change the column the field reads; absent for a computed field and without write permission. */
   onRemap?: () => void;
+  /** Only the texts can change: no access to the connection of the dataset. */
+  textsOnly?: boolean;
   /** The heading's id, for the drawer's accessible name. */
   headingId?: string;
 }
@@ -131,7 +134,7 @@ function EvidenceBox({ field, fragment }: { field: ModelElement; fragment: Recor
   );
 }
 
-export function FieldPanel({ modelId, document, modelVersion, field, canWrite, onSaved, onReload, onClose, onDirtyChange, onRemap, headingId }: FieldPanelProps) {
+export function FieldPanel({ modelId, document, modelVersion, field, canWrite, onSaved, onReload, onClose, onDirtyChange, onRemap, textsOnly = false, headingId }: FieldPanelProps) {
   const confirm = useConfirm();
   const fragment = useMemo(() => findField(document, field.key), [document, field.key]);
   const stored = useMemo(() => fieldValues(fragment), [fragment]);
@@ -404,7 +407,7 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
             {suggestPanel('description')}
           </Box>
           <Box sx={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 2, alignItems: 'start' }}>
-            {catalogType || readOnly ? (
+            {catalogType || readOnly || textsOnly ? (
               <PanelField label="Datatype">
                 <Typography variant="body2">{values.dataType || 'Not recorded'}</Typography>
                 {catalogType && (
@@ -419,7 +422,7 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
             <PanelField label="Time dimension">
               <FormControlLabel
                 sx={{ ml: 0, minHeight: 44 }}
-                control={<Switch checked={values.isTime} onChange={(e) => set('isTime', e.target.checked)} disabled={readOnly} />}
+                control={<Switch checked={values.isTime} onChange={(e) => set('isTime', e.target.checked)} disabled={readOnly || textsOnly} />}
                 label={values.isTime ? 'Yes' : 'No'}
               />
             </PanelField>
@@ -431,12 +434,16 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
             required
             error={!readOnly && expressionMissing}
             helperText={!readOnly && expressionMissing ? 'A field needs an expression' : 'SQL over the columns of the dataset'}
-            InputProps={{ ...inputProps, sx: { fontFamily: 'monospace' } }}
+            InputProps={{ ...inputProps, ...(textsOnly ? { readOnly: true } : {}), sx: { fontFamily: 'monospace' } }}
           />
           {onRemap && (
-            <Button startIcon={<RemapIcon aria-hidden />} onClick={onRemap} sx={{ alignSelf: 'flex-start', minHeight: 44, mt: -1 }}>
-              Change source column
-            </Button>
+            <Box sx={{ alignSelf: 'flex-start', mt: -1 }}>
+              <WarehouseAction blocked={textsOnly}>
+                <Button startIcon={<RemapIcon aria-hidden />} onClick={onRemap} sx={{ minHeight: 44 }}>
+                  Change source column
+                </Button>
+              </WarehouseAction>
+            </Box>
           )}
           <PanelField
             label={
@@ -510,7 +517,7 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
       )}
 
       {!notInModel && tab === 'yaml' &&
-        (canWrite ? (
+        (canWrite && !textsOnly ? (
           <YamlDocumentEditor
             key={field.key}
             initialText={yamlText}

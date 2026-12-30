@@ -11,6 +11,7 @@ import {
 import { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { load } from 'js-yaml';
+import { itemNotFound } from '../../access/access-items';
 import { yieldToEventLoop } from '../../common/utils/yield-to-event-loop';
 import {
   businessStateOf,
@@ -1548,7 +1549,7 @@ export class BusinessOntologyService {
       this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: BUILD_SELECT }),
       this.prisma.ontologyBusinessModel.findUnique({ where: { ontologyId }, select: { version: true } }),
     ]);
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!ontology) throw itemNotFound('ontology', ontologyId);
     const current = model?.version ?? 0;
     if (expectedLayerVersion !== undefined && expectedLayerVersion !== current) throw staleLayer(current);
 

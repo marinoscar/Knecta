@@ -1,6 +1,7 @@
 import { importConnections, assertCredentialStays, changedSettings, type StoredSettings } from '../connection-settings';
+import { ConnectionCreationGuard, mayChangeConnectionSettings, mayCreateConnections } from '../connection-creation.guard';
 
-/** Who changes the settings of a connection, and with which credential (#1443). */
+/** Who changes the settings of a connection, and with which credential (#1378). */
 const stored: StoredSettings = {
   dbType: 's3',
   host: 's3.us-east-1.amazonaws.com',
@@ -12,7 +13,7 @@ const stored: StoredSettings = {
   options: { bucket: 'b', pathPrefix: 'p', region: 'r' },
 };
 const admin = { id: 'a', roles: ['admin'] };
-const contributor = { id: 'c', roles: ['contributor'] };
+const contributor = { id: 'c', roles: ['contributor'], permissions: ['connections:write', 'connections:test'] };
 const changes = (dto: object, of = stored) => [...changedSettings(of, dto as never)];
 
 describe('changedSettings', () => {
@@ -42,6 +43,53 @@ describe('changedSettings', () => {
 
   it('clearing a password that is not stored is no change', () => {
     expect(changes({ password: '' }, { ...stored, encryptedCredential: null })).toEqual([]);
+  });
+});
+
+describe('who may change them', () => {
+  const switched = (contributorsCreateConnections: boolean) => ({
+    getAccessSettings: jest.fn(async () => ({ publicChatLinks: { enabled: false }, contributorsCreateConnections })),
+  });
+  const [on, off] = [switched(true), switched(false)];
+
+  it('an administrator, and nobody else while the switch is off', async () => {
+    for (const madeByImport of [false, true]) {
+      expect(await mayChangeConnectionSettings(admin, { madeByImport }, off)).toBe(true);
+      expect(await mayChangeConnectionSettings(contributor, { madeByImport }, off)).toBe(false);
+    }
+  });
+
+  it.each([
+    ['a Contributor', ['contributor'], ['connections:write', 'connections:test'], true],
+    ['a role that only tests', ['tester'], ['connections:test'], true],
+    ['a role with neither permission', ['contributor'], ['connections:read'], false],
+    ['a Viewer, whatever the permissions', ['viewer'], ['connections:write'], false],
+    ['a person without a role', [], ['connections:write'], false],
+  ])('with the switch on (ACC.8): %s', async (_who, roles, permissions, expected) => {
+    expect(await mayCreateConnections({ id: 'p', roles, permissions }, on)).toBe(expected);
+    expect(await mayCreateConnections({ id: 'p', roles, permissions }, off)).toBe(false);
+  });
+
+  it('settings that cannot be read allow nobody but an administrator', async () => {
+    const down = { getAccessSettings: jest.fn().mockRejectedValue(new Error('down')) };
+    await expect(mayCreateConnections(contributor, down)).rejects.toThrow('down');
+    expect(await mayCreateConnections(admin, down)).toBe(true);
+  });
+
+  it('the guard of the two routes asks the switch each time', async () => {
+    const settings = switched(true);
+    const guard = new ConnectionCreationGuard(settings as never);
+    const user = { id: 'c', email: 'c@example.com', isActive: true, userRoles: [{ role: { name: 'contributor', rolePermissions: [{ permission: { name: 'connections:write' } }] } }] };
+    const context = { switchToHttp: () => ({ getRequest: () => ({ user }) }) } as never;
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    settings.getAccessSettings.mockResolvedValue({ publicChatLinks: { enabled: true }, contributorsCreateConnections: false });
+    await expect(guard.canActivate(context)).rejects.toMatchObject({ status: 403, response: { code: 'CONNECTION_CREATION_RESTRICTED' } });
+  });
+
+  it('the switch opens the settings of their own connections, never the one of an import', async () => {
+    expect(await mayChangeConnectionSettings(contributor, { madeByImport: false }, on)).toBe(true);
+    expect(await mayChangeConnectionSettings(contributor, { madeByImport: true }, on)).toBe(false);
+    expect(await mayChangeConnectionSettings(admin, { madeByImport: true }, on)).toBe(true);
   });
 });
 

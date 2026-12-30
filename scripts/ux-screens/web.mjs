@@ -33,6 +33,7 @@ import { doctorFixtures } from './doctor-fixtures.mjs';
 import { businessFirstHistoryFixtures, businessHistoryFixtures, historyFixtures } from './history-fixtures.mjs';
 import { largeGraphRespond } from './large-graph-fixture.mjs';
 import { crossSourceFixtures } from './cross-source-fixtures.mjs';
+import { accessShots } from './access-fixtures.mjs';
 import { queryDatasetFixtures, QD_CROSS_SQL, QD_FAILING_SQL, QD_TESTS } from './query-dataset-fixtures.mjs';
 import { LARGE_CONNECTION, LARGE_SELECTION, LARGE_TABLES, LARGE_TREE } from './large-catalog.mjs';
 
@@ -1042,7 +1043,8 @@ async function openConceptRestore(p) {
 
 /** Open a header action: a button from sm up, an item of the More menu on a phone. */
 async function headerAction(p, vp, name) {
-  if (vp === 'phone') {
+  // A phone has every action in "More", a wide screen the lesser ones
+  if (vp === 'phone' || (await p.getByRole('button', { name, exact: true }).count()) === 0) {
     await p.getByRole('button', { name: 'More', exact: true }).click();
     await p.getByRole('menuitem', { name }).click();
   } else {
@@ -1796,7 +1798,8 @@ const HOME_SUMMARY = {
     { kind: 'ontology_out_of_date', severity: 'warning', entityId: 'o-4', entityName: 'Ledger', at: ago(60 * 20), count: null },
     { kind: 'draft_concepts', severity: 'info', entityId: 'o-1', entityName: 'Sales', at: ago(90), count: 14 },
   ],
-  counts: { connections: 3, semanticModels: 4, ontologies: 3 },
+  counts: { connections: 3, semanticModels: 4, ontologies: 3, dataImports: 2 },
+  canCreateConnections: true,
   setup: null,
   sectionErrors: [],
 };
@@ -2205,6 +2208,8 @@ const systemSettings = {
   aiUsage: { defaultDailyTokenCap: null, warnAtPercent: 80, retentionDays: 365 },
   // Change history (#1172): as the API starts.
   changeHistory: { retentionDays: 365, fullCopyEvery: 25 },
+  // Who can reach what (#1384): as a new installation starts.
+  access: { publicChatLinks: { enabled: false }, contributorsCreateConnections: false },
   ui: { allowUserThemeOverride: true }, features: { dataImports: true, webSearchEnabled: true, sharing: true },
   auth: { password: { minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 } },
   agents: {},
@@ -3604,7 +3609,7 @@ function respond(method, path) {
     [/^\/pat$/, () => accessTokens],
     [/^\/users$/, () => page(users)],
     [/^\/allowlist$/, () => page(allowlist)],
-    [/^\/connections$/, () => page(connections)],
+    [/^\/connections$/, () => ({ ...page(connections), canCreate: true })],
     [/^\/connections\/[^/]+\/query-history$/, () => QUERY_HISTORY_OFF],
     [/^\/connections\/([^/]+)$/, (m) => connections.find((c) => c.id === m[1]) ?? connections[0]],
     [/^\/semantic-models$/, () => page(models)],
@@ -4614,9 +4619,9 @@ const SHOTS = [
     name: 'semantic-model-in-use', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200,
     mock: (method, p) => (method === 'DELETE' && /\/semantic-models\/m-1$/.test(p)
       ? { status: 409, json: { code: 'SEMANTIC_MODEL_IN_USE', message: 'The semantic model is used by 2 ontologies', details: { ontologies: [{ id: 'o-7', name: 'Ventas de Bogotá' }, { id: 'o-1', name: 'Sales knowledge graph' }] } } } : undefined),
-    action: async (p, vp) => {
-      if (vp === 'phone') await p.getByRole('button', { name: 'More', exact: true }).first().click();
-      await p.getByRole(vp === 'phone' ? 'menuitem' : 'button', { name: 'Delete', exact: true }).first().click();
+    action: async (p) => {
+      await p.getByRole('button', { name: 'More', exact: true }).first().click();
+      await p.getByRole('menuitem', { name: 'Delete', exact: true }).first().click();
       await p.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click();
       await p.getByText('Delete them first.').waitFor();
       await p.waitForTimeout(500);
@@ -5254,12 +5259,23 @@ const SHOTS = [
   },
   ...EXCEL_SHOTS,
   ...EXCEL_ONTOLOGY_SHOTS,
+  // ACC.9 (#1383): owner and access in the lists, the Share dialog, and a model without its connection.
+  ...accessShots({ ago, page, adminPermissions: ADMIN_PERMISSIONS, smField, smExt, smRow, smCounts, concept, link, answerCard: answerCardChatDetail }),
 ];
 const VIEWPORTS = {
   desktop: DESKTOP, phone: PHONE, tablet: { width: 768, height: 900 },
   // The other widths of docs/UX-DESIGN-SYSTEM.md §1
   w360: { width: 360, height: 780 }, w900: { width: 900, height: 900 }, w1024: { width: 1024, height: 900 },
 };
+
+/** An item whose fixture says nothing about access belongs to the signed-in person, and nobody else reaches it. */
+const OWN = { level: 'owner', owner: { id: me.id, displayName: me.displayName }, shared: 'private', canReadWarehouse: true, missingSources: [] };
+function withAccess(path, body) {
+  const [, detail] = /^\/api\/(?:connections|semantic-models|ontologies)(\/[^/?]+)?(?:\?|$)/.exec(path) ?? [null, null];
+  if (!body || typeof body !== 'object' || detail === null) return body;
+  const own = (item) => (item && item.id && item.name && !item.access ? { ...item, access: OWN } : item);
+  return Array.isArray(body.items) ? { ...body, items: body.items.map(own) } : own(body);
+}
 
 async function waitForServer(url, ms = 30_000) {
   const end = Date.now() + ms;
@@ -5301,7 +5317,7 @@ try {
           const path = new URL(req.url()).pathname + new URL(req.url()).search;
           if (shot.signedOut && /\/auth\/(refresh|me)/.test(path)) return route.fulfill({ status: 401, json: { message: 'Unauthorized' } });
           if (/\/data-agent\/features$/.test(path)) {
-            return route.fulfill({ status: 200, json: { data: { webSearch: { enabled: false }, suggestions: { enabled: true }, diagnostics: { enabled: shot.diagnostics !== false }, feedback: { enabled: shot.feedback !== false }, usage: { enabled: shot.diagnostics !== false } } } });
+            return route.fulfill({ status: 200, json: { data: { webSearch: { enabled: false }, suggestions: { enabled: true }, publicLinks: { enabled: true }, diagnostics: { enabled: shot.diagnostics !== false }, feedback: { enabled: shot.feedback !== false }, usage: { enabled: shot.diagnostics !== false } } } });
           }
           const own = shot.mock?.(req.method(), new URL(req.url()).pathname);
           if (own) return route.fulfill(own);
@@ -5323,6 +5339,7 @@ try {
           // Nobody exported or imported a workbook (#1266)
           if (body === undefined && /\/excel\/jobs\/latest(\?|$)/.test(path)) return route.fulfill({ status: 404, json: { code: 'EXCEL_JOB_NOT_FOUND', message: 'No Excel job found' } });
           if (body === undefined) body = respond(req.method(), path);
+          body = withAccess(path, body);
           // The saved theme wins over localStorage once settings load, so the
           // fixture must report the mode being captured (else dark shots go light).
           if (/\/user-settings/.test(path) && body && typeof body === 'object') body = { ...body, theme: mode };

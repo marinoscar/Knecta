@@ -1,4 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
+import type { PersonActor } from '../access/access-actor';
+import { AccessService } from '../access/access.service';
 import type { RequestUser } from '../auth/interfaces/authenticated-user.interface';
 import { JobRunner } from '../common/jobs/job-runner';
 import { isLive, type JobProgressView } from '../common/jobs/job-steps';
@@ -45,9 +47,12 @@ const liveThenNewest = (a: MyJob, b: MyJob) =>
 export class MyJobsService {
   private readonly logger = new Logger(MyJobsService.name);
 
-  constructor(private readonly jobs: JobRunner) {}
+  constructor(
+    private readonly jobs: JobRunner,
+    private readonly access: AccessService,
+  ) {}
 
-  async list(user: Pick<RequestUser, 'id' | 'permissions'>): Promise<MyJobs> {
+  async list(user: Pick<RequestUser, 'id' | 'roles' | 'permissions'>): Promise<MyJobs> {
     const unavailable: string[] = [];
     const since = ago(MY_JOBS_ENDED_MS);
     const lists = await Promise.all(
@@ -64,9 +69,24 @@ export class MyJobsService {
       }),
     );
     return {
-      items: lists.flat().sort(liveThenNewest).slice(0, MY_JOBS_LIMIT).sort(newestFirst),
+      items: await this.withReachableNames(user, lists.flat().sort(liveThenNewest).slice(0, MY_JOBS_LIMIT).sort(newestFirst)),
       unavailable: unavailable.sort(),
     };
+  }
+
+  /** The jobs without the name of an ontology or a semantic model the person no longer reaches (ACC.7, #1381). One query per kind. */
+  private async withReachableNames(user: PersonActor, items: MyJob[]): Promise<MyJob[]> {
+    const idsOf = (kind: string) => [...new Set(items.flatMap(({ subject }) => (subject.kind === kind && subject.id ? [subject.id.toLowerCase()] : [])))];
+    const [ontologies, models] = await Promise.all([
+      this.access.levelsOf(user, 'ontology', idsOf('ontology')),
+      this.access.levelsOf(user, 'semantic_model', idsOf('semantic_model')),
+    ]);
+    const reachable: Partial<Record<string, ReadonlyMap<string, unknown>>> = { ontology: ontologies, semantic_model: models };
+    return items.map((job) => {
+      const { kind, id } = job.subject;
+      const own = reachable[kind];
+      return !own || !id || own.has(id.toLowerCase()) ? job : { ...job, subject: { ...job.subject, name: null } };
+    });
   }
 
   private async read(type: string, mine: MyJobsReader, userId: string, since: Date): Promise<MyJob[]> {

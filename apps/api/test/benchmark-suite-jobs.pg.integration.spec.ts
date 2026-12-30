@@ -43,7 +43,7 @@ describeIf('Benchmark background operations across processes (PostgreSQL integra
   const admin = {
     id: userId,
     email: `jobs-it-${userId}@example.com`,
-    roles: ['Admin'],
+    roles: ['admin'],
     isActive: true,
     permissions: ['benchmarks:read', 'benchmarks:run', 'ontologies:write'],
   };

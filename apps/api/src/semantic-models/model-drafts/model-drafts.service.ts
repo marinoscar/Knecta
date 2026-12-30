@@ -1,8 +1,11 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
+import type { PersonActor } from '../../access/access-actor';
+import { AccessService } from '../../access/access.service';
 import { JobRunner } from '../../common/jobs/job-runner';
 import { ago } from '../../common/jobs/job-timing';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertRunAccess } from '../access/run-access';
 import { runBulkTransaction } from '../elements/element-batch';
 import { CONTEXT_FILE_JOB, LAST_JOB, LOST } from '../context/context-file-job';
 import { toKindColumns, withKind } from '../context/context-part-kind';
@@ -43,6 +46,8 @@ const choiceOf = (row: { queryHistory: Prisma.JsonValue }) => (row.queryHistory 
 /** `GET /api/semantic-models/drafts/:id`. */
 export interface ModelDraftView extends Omit<DraftRow, 'selection' | 'queryHistory'> {
   selection: DraftTable[];
+  /** Chosen connections that are left out, here, in `selection` and in `queryHistory`: deleted, or taken from the person. */
+  unavailableConnections: number;
   queryHistory: HistoryChoice;
   /** When it is deleted unless it is changed before. */
   expiresAt: Date;
@@ -57,7 +62,17 @@ export interface ModelDraftSummary extends Omit<ModelDraftView, 'selection' | 'q
 }
 
 const expiresAt = ({ updatedAt }: Pick<DraftRow, 'updatedAt'>) => new Date(updatedAt.getTime() + DRAFT_KEPT_MS);
-const toView = (row: DraftRow): ModelDraftView => ({ ...row, selection: tablesOf(row), queryHistory: choiceOf(row), expiresAt: expiresAt(row) });
+
+/** A stored draft without the connections its owner does not reach any more, nor their tables (#1378). */
+function reachableOf(row: Pick<DraftRow, 'connectionIds' | 'selection' | 'queryHistory'>, reachable: ReadonlyMap<string, unknown>) {
+  const connectionIds = row.connectionIds.filter((id) => reachable.has(id));
+  return {
+    connectionIds,
+    selection: tablesOf(row).filter((table) => reachable.has(table.connectionId)),
+    queryHistory: Object.fromEntries(Object.entries(choiceOf(row)).filter(([id]) => reachable.has(id))) as HistoryChoice,
+    unavailableConnections: row.connectionIds.length - connectionIds.length,
+  };
+}
 
 /** The draft was changed between the checks of a run and its start: the run is checked again. */
 export class DraftChangedError extends Error {}
@@ -77,7 +92,9 @@ export interface DraftForRun {
  * The drafts of the wizard for a new semantic model (SCE.6, #1340): a person's
  * own, seen by nobody else. The last write wins, and each moves the time after
  * which the draft is deleted. The tables are checked against their connections
- * only when a run starts. Logs hold ids and counts only: a name, a description
+ * only when a run starts. A connection the person lost stays stored and is only
+ * counted in what they read; a run from such a draft is refused as from an
+ * unknown connection. Logs hold ids and counts only: a name, a description
  * and a text are content. Not audited: nothing that others see changes.
  */
 @Injectable()
@@ -90,42 +107,54 @@ export class ModelDraftsService {
    */
   private readonly creating = new ProcessTurns(2);
   private readonly sections: ContextSectionsService;
+  private readonly access: AccessService;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly runContext: RunContextService,
     @Optional() private readonly jobs?: JobRunner,
     @Optional() sections?: ContextSectionsService,
+    @Optional() access?: AccessService,
   ) {
+    this.access = access ?? new AccessService(prisma);
     this.sections = sections ?? new ContextSectionsService(prisma);
   }
 
-  async list(userId: string): Promise<{ items: ModelDraftSummary[]; max: number }> {
+  async list(person: PersonActor): Promise<{ items: ModelDraftSummary[]; max: number }> {
     const rows = await this.prisma.semanticModelDraft.findMany({
-      where: { ownerId: userId },
+      where: { ownerId: person.id },
       orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
       select: { ...DRAFT_SELECT, contextParts: { select: { kind: true } } },
     });
+    const reachable = await this.access.levelsOf(person, 'connection', [...new Set(rows.flatMap((row) => row.connectionIds))]);
     return {
-      items: rows.map(({ contextParts, selection, queryHistory: _choice, ...row }) => ({
-        ...row,
-        expiresAt: expiresAt(row),
-        tables: tablesOf({ selection }).length,
-        contextParts: contextParts.length,
-        files: contextParts.filter(({ kind }) => kind !== 'text').length,
-      })),
+      items: rows.map(({ contextParts, ...row }) => {
+        const { selection, connectionIds, unavailableConnections } = reachableOf(row, reachable);
+        const { selection: _stored, queryHistory: _choice, ...fields } = row;
+        return {
+          ...fields,
+          connectionIds,
+          unavailableConnections,
+          expiresAt: expiresAt(row),
+          tables: selection.length,
+          contextParts: contextParts.length,
+          files: contextParts.filter(({ kind }) => kind !== 'text').length,
+        };
+      }),
       max: MAX_DRAFTS,
     };
   }
 
-  async get(id: string, userId: string): Promise<ModelDraftView> {
-    const row = await this.prisma.semanticModelDraft.findFirst({ where: { id, ownerId: userId }, select: DRAFT_SELECT });
+  async get(id: string, person: PersonActor): Promise<ModelDraftView> {
+    const row = await this.prisma.semanticModelDraft.findFirst({ where: { id, ownerId: person.id }, select: DRAFT_SELECT });
     if (!row) throw draftNotFound();
-    return toView(row);
+    return this.viewOf(row, person);
   }
 
-  async create({ fromRunId, ...sent }: CreateModelDraftBody, userId: string): Promise<ModelDraftView> {
-    const copied = fromRunId ? await this.copyOfRun(fromRunId) : null;
+  async create({ fromRunId, ...sent }: CreateModelDraftBody, person: PersonActor): Promise<ModelDraftView> {
+    const { id: userId } = person;
+    const copied = fromRunId ? await this.copyOfRun(fromRunId, person) : null;
+    if (copied && !sent.selection) copied.fields.selection = await this.tablesToKeep(copied.fields.selection ?? [], sent.connectionIds, person);
     const { name = '', description = '', step = 'name', connectionIds = [], selection = [], queryHistory } = checked({ ...copied?.fields, ...given(sent) });
     const row = await this.creating.run(userId, () => runBulkTransaction(this.prisma, async (tx) => {
       // The second of two requests at the same time counts the draft of the first
@@ -159,17 +188,50 @@ export class ModelDraftsService {
       return created;
     }));
     this.logger.log(`Semantic model draft ${row.id} created by user ${userId}${fromRunId ? ` from run ${fromRunId}` : ''}`);
-    return toView(row);
+    return this.viewOf(row, person);
   }
 
-  async update(id: string, changes: ModelDraftFields, userId: string): Promise<ModelDraftView> {
+  async update(id: string, changes: ModelDraftFields, person: PersonActor): Promise<ModelDraftView> {
+    const { id: userId } = person;
     const row = await this.prisma.$transaction(async (tx) => {
       const last = await lockDraft(tx, id, userId);
       const stored = await tx.semanticModelDraft.findUniqueOrThrow({ where: { id }, select: DRAFT_SELECT });
-      const { selection, ...rest } = checked({ connectionIds: stored.connectionIds, selection: tablesOf(stored), queryHistory: choiceOf(stored), ...given(changes) });
+      const kept = changes.selection ? [] : await this.tablesToKeep(tablesOf(stored), changes.connectionIds, person, tx);
+      const sent = given(changes);
+      if (sent.queryHistory) sent.queryHistory = { ...(await this.hiddenChoices(stored, person, tx)), ...sent.queryHistory };
+      const { selection, ...rest } = checked({ connectionIds: stored.connectionIds, selection: kept, queryHistory: choiceOf(stored), ...sent });
       return tx.semanticModelDraft.update({ where: { id }, data: { ...rest, selection: asJson(selection), updatedAt: changedAfter(last) }, select: DRAFT_SELECT });
     });
-    return toView(row);
+    return this.viewOf(row, person);
+  }
+
+  private async viewOf(row: DraftRow, person: PersonActor): Promise<ModelDraftView> {
+    const reachable = await this.access.levelsOf(person, 'connection', row.connectionIds);
+    return { ...row, ...reachableOf(row, reachable), expiresAt: expiresAt(row) };
+  }
+
+  /**
+   * What the draft says about the query history of connections the person does
+   * not reach. They do not see it, so what they send lacks it: it stays, and a
+   * history they left out stays left out when they get the connection back.
+   */
+  private async hiddenChoices(stored: DraftRow, person: PersonActor, tx: Prisma.TransactionClient): Promise<HistoryChoice> {
+    const choices = Object.entries(choiceOf(stored));
+    const reachable = await this.access.describe(person, 'connection', choices.map(([id]) => id), tx);
+    return Object.fromEntries(choices.filter(([id]) => !reachable.has(id)));
+  }
+
+  /**
+   * The tables a draft has, when `connectionIds` replaces its connections: those
+   * of a left-out connection the person does not reach go with it. They cannot
+   * see such tables, so `CONNECTION_NOT_CHOSEN` would name what is hidden.
+   */
+  private async tablesToKeep(tables: TableReference[], connectionIds: string[] | undefined, person: PersonActor, tx?: Prisma.TransactionClient): Promise<TableReference[]> {
+    if (!connectionIds) return tables;
+    const chosen = new Set(connectionIds.map((id) => id.toLowerCase()));
+    const others = [...new Set(tables.map((table) => table.connectionId))].filter((id) => !chosen.has(id));
+    const reachable = await this.access.describe(person, 'connection', others, tx);
+    return tables.filter((table) => chosen.has(table.connectionId) || reachable.has(table.connectionId));
   }
 
   /** The draft with its context; a file that is being read is read no further. */
@@ -216,13 +278,15 @@ export class ModelDraftsService {
       });
     }
     if (draft.contextParts.some(isBeingRead)) throw contextFileReading('A file is still being read; start the run when it has been read');
+    // Of the connections with a table: only those are checked for the person when the run starts
+    const read = new Set(selection.map((table) => table.connectionId));
     const lost = draft.contextParts.filter(isLost).map((part) => part.id);
     return {
       name: draft.name,
       description: draft.description,
       // Without how each table was added
       selection: normalizeSelection(selection),
-      queryHistory: choiceOf(draft),
+      queryHistory: Object.fromEntries(Object.entries(choiceOf(draft)).filter(([id]) => read.has(id))),
       parts: draft.contextParts.map((part) => toSource(withKind(part))),
       handOver: async (tx, runId) => {
         const last = await lockDraft(tx, id, userId);
@@ -237,12 +301,12 @@ export class ModelDraftsService {
   }
 
   /** A run that made no model, as the fields and parts of a draft. */
-  private async copyOfRun(runId: string) {
-    const run = await this.prisma.semanticModelRun.findUnique({
+  private async copyOfRun(runId: string, person: PersonActor) {
+    const found = await this.prisma.semanticModelRun.findUnique({
       where: { id: runId },
-      select: { ...RUN_CONTEXT_SELECT, status: true, name: true, selection: true, connectionId: true, databaseName: true, selectedTables: true, queryHistory: true },
+      select: { ...RUN_CONTEXT_SELECT, createdByUserId: true, status: true, name: true, selection: true, connectionId: true, databaseName: true, selectedTables: true, queryHistory: true },
     });
-    if (!run) throw new NotFoundException(`Semantic model run with ID ${runId} not found`);
+    const run = await assertRunAccess(this.access, person, runId, found, 'use');
     if (!['failed', 'cancelled'].includes(run.status) || run.semanticModelId) {
       throw new ConflictException({ code: 'RUN_NOT_RETRYABLE', message: 'Only a failed or cancelled run that was to make a new model can be tried again' });
     }

@@ -141,11 +141,14 @@ function loadCatalog() {
   };
 }
 
+/** Reaches every connection, as the check does not measure who may see one. */
+const ADMINISTRATOR = { id: '00000000-0000-4000-8000-000000000000', roles: ['admin'] };
+
 async function searchOnce(catalog, filter, label, key, expected) {
   const started = performance.now();
   const page = await catalog.service.listTables({
     connectionIds: [catalog.connectionId], q: SEARCH_TERM, page: 1, pageSize: 50, sort: 'name', ...filter,
-  });
+  }, ADMINISTRATOR);
   // Null while the service does not know how many match
   const search = { key, label, ms: performance.now() - started, found: page.total ?? page.items.length, expected, partial: page.partial[0]?.reason ?? null };
   console.log(`  ${label}: ${(search.ms / 1000).toFixed(2)} s`);

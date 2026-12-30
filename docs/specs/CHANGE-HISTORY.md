@@ -229,7 +229,7 @@ One helper per layer, inside the transaction of the write. A version is stored o
 export async function withModelHistory<T>(
   tx: Prisma.TransactionClient,
   semanticModelId: string,
-  meta: ChangeMeta,           // { action, actorUserId, runId?, fileName?, restoredFromVersion?, reason? }
+  meta: ModelChangeMeta,      // ChangeMeta { action, actorUserId, runId?, fileName?, restoredFromVersion?, reason? } and { guard }
   write: () => Promise<T>,    // the existing statements of the caller
 ): Promise<T>;
 
@@ -253,6 +253,8 @@ Steps of `withModelHistory`:
 **A full copy is stored** when: the subject has no version yet; the version number is a multiple of `changeHistory.fullCopyEvery`; the action is `created`, `baseline`, `imported`, `restored` or `regenerated`; `untrackedBefore`; the step 7 check failed; or the change set has more than 5,000 items. Before an `imported` or `restored` version the **previous** version also gets a full copy and `beforeImport` or `beforeRestore`. A pin and an ontology build give their version a full copy.
 
 The state is read whole before and after, so every transaction that records has the limits of a bulk write (60 s; 503 `BULK_TIMEOUT`).
+
+**The guard (#1379).** `guard` is required: it says who may change what. `ModelConnections.guard(person)` is asked before `write()`, and judges the state before against the state after when the version changed; if it throws, nothing is stored ([connection rule](ACCESS-CONTROL.md#the-connection-rule)). A write that is not judged names a reason: `review` (accept, reject, delete), `context`, `at_start` (a job checked when it started) or `system` (no person's request). `apps/api/test/architecture/semantic-model-access.spec.ts` lists every such write.
 
 **Why this place.** Every write already takes the model lock and bumps the version inside one transaction (F2). A database trigger was considered and rejected: it knows neither the person nor the action.
 
@@ -441,6 +443,7 @@ Both layers answer this shape; the schemas are in `apps/api/src/change-history/h
 | | Semantic model | Business layer |
 |---|---|---|
 | `impact.check` | The check that ran, or `null` when nothing is checked | Always `null` |
+| `impact.hidden` | Counts of verified queries, concepts and ontologies of ontologies the caller cannot reach | Absent |
 | `impact.dependents[].effect` | `rewritten`, `check_reset`, `needs_edit` | `reference_rewritten`, `restored` |
 | `impact.concepts[].effect` | `mapping_affected`; `not_connected` for a whole model | `not_connected` |
 | `impact.warnings[].code` | `CHECK_FAILED`, `CHECK_NOT_RUN`, `DATASET_GONE`, `plain_aggregate`, `rows_without_match`; for a whole model `CHECK_NOT_RUN`, `MAPPING_TARGET_MISSING` | `MAPPING_TARGET_MISSING`, `RELATIONSHIP_NOT_RESTORED`, `LINK_MAPPING_NOT_RESTORED`, `VERSION_NOT_LISTED`, `CONNECTION_NOT_CHANGED` |
@@ -453,7 +456,7 @@ Apply: 200 `{ version, element, impact }`. Errors: [Restore of one element](#res
 
 ### `POST H/{version}/restore`
 
-Whole subject. Body `{ dryRun?, reason? }`. Same headers and limits (10 per user per minute, a count of its own). Dry run: `{ canRestore, refusals, fromVersion, nextVersion, undone: [history items after {version}, at most 50], undoneTotal, counts: { <kind>: { removed, changedBack, addedBack } }, impact }` where `impact` has `concepts` (with `effect: "not_connected"`), `verifiedQueries`, `ontologiesOutOfDate`, `warnings`. Apply: 200 `{ version, counts, impact }`.
+Whole subject. Body `{ dryRun?, reason? }`. Same headers and limits (10 per user per minute, a count of its own). Dry run: `{ canRestore, refusals, fromVersion, nextVersion, undone: [history items after {version}, at most 50], undoneTotal, counts: { <kind>: { removed, changedBack, addedBack } }, impact }` where `impact` has `concepts` (with `effect: "not_connected"`), `verifiedQueries`, `ontologiesOutOfDate`, `warnings`, and for a semantic model `hidden`. Apply: 200 `{ version, counts, impact }`.
 
 ### `PUT H/{version}/pin` and `DELETE H/{version}/pin`
 
@@ -654,6 +657,8 @@ No new permission.
 | `semantic_models:read` / `ontologies:read` | Read history, compare, preview nothing that writes |
 | `semantic_models:write` / `ontologies:write` | Preview and restore, pin and unpin |
 | `system_settings:read` / `write` | See the Change history card and its numbers / change retention |
+
+History also needs a level on the item ([access control](ACCESS-CONTROL.md)): `use` to read, `edit` to pin or restore. For a semantic model, a restore over a connection the person may not use brings back texts only; one that changes more is refused with 403 `CONNECTION_ACCESS_REQUIRED` (a dry run answers `canRestore: false`). Such a text restore asks the data source nothing. Its impact lists only ontologies the person reaches and counts the others in `impact.hidden`.
 
 A dry run needs the write permission, because it can read the warehouse. No MCP tool, no Data Agent code and no job restores.
 

@@ -30,6 +30,7 @@ import { MetricRecheckService } from '../src/semantic-models/elements/metric-rec
 import { RelationshipRecheckService } from '../src/semantic-models/elements/relationship-recheck.service';
 import { SemanticModelElementsService } from '../src/semantic-models/elements/semantic-model-elements.service';
 import { setDatasetQuery } from '../src/semantic-models/sources/dataset-source';
+import { asAdmin } from './helpers/people';
 
 const database = process.env.QUERY_PROOFS_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -151,12 +152,12 @@ describeIfDb('Proofs, metric dry runs and columns of query datasets (PostgreSQL 
       row,
       columns: new DatasetColumnsService(prisma, discovery, queryChecks),
       async proof(name: string) {
-        await relationships_.recheck(id, row('relationship', name).id, stored().modelVersion, USER);
+        await relationships_.recheck(id, row('relationship', name).id, stored().modelVersion, asAdmin(USER));
         const r = row('relationship', name);
         return { checkStatus: r.checkStatus, reasonCode: r.reasonCode, evidence: r.evidence as any };
       },
       async metric(name: string) {
-        await metricChecks.recheck(id, row('metric', name).id, stored().modelVersion, USER);
+        await metricChecks.recheck(id, row('metric', name).id, stored().modelVersion, asAdmin(USER));
         const r = row('metric', name);
         return { checkStatus: r.checkStatus, reasonCode: r.reasonCode, evidence: r.evidence as any };
       },
@@ -325,7 +326,7 @@ describeIfDb('Proofs, metric dry runs and columns of query datasets (PostgreSQL 
       const elementId = t.row('dataset', 'star').id;
       const runs = () => overFixture().filter((s) => s.includes('LIMIT 0')).length;
 
-      const first = await t.columns.ofElement(t.id, elementId);
+      const first = await t.columns.ofElement(t.id, elementId, asAdmin());
       expect(first).toMatchObject({ sourceKind: 'query', cached: false });
       expect(first.columns).toEqual([
         { name: 'customer_id', dataType: 'integer' },
@@ -335,7 +336,7 @@ describeIfDb('Proofs, metric dry runs and columns of query datasets (PostgreSQL 
       expect(runs()).toBe(1);
 
       await admin(`ALTER TABLE ${S}.customers ADD COLUMN tier text`);
-      const second = await t.columns.ofElement(t.id, elementId);
+      const second = await t.columns.ofElement(t.id, elementId, asAdmin());
       expect(second.cached).toBe(true);
       expect(runs()).toBe(1);
 
@@ -347,7 +348,7 @@ describeIfDb('Proofs, metric dry runs and columns of query datasets (PostgreSQL 
 
       await admin(`ALTER TABLE ${S}.customers ADD COLUMN region text`);
       t.stored().modelVersion = 2;
-      const third = await t.columns.ofElement(t.id, elementId);
+      const third = await t.columns.ofElement(t.id, elementId, asAdmin());
       expect(third).toMatchObject({ modelVersion: 2, cached: false });
       expect(names(third)).toEqual(['customer_id', 'email', 'segment', 'tier', 'region']);
       expect(runs()).toBe(3);

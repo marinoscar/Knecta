@@ -172,6 +172,8 @@ export function refusalText({ code, message, details = {} }: RestoreRefusal, { l
       return 'The query of the dataset does not run on the data source now.';
     case 'PRIMARY_KEY_REQUIRED':
       return 'The dataset comes from a query and had no primary key, which it needs now.';
+    case 'CONNECTION_ACCESS_REQUIRED':
+      return 'It changes more than texts, and you have no access to a connection it reads.';
     case 'ONTOLOGY_BUILDING':
       return 'The ontology is being built. Try again when the build has ended.';
     case 'ONTOLOGY_DELETING':
@@ -186,7 +188,7 @@ export function refusalText({ code, message, details = {} }: RestoreRefusal, { l
 const REFUSALS: readonly string[] = [
   'RESTORE_PARENT_MISSING', 'RESTORE_REFERENCE_MISSING', 'RESTORE_COLUMN_MISSING', 'RESTORE_NAME_TAKEN', 'RESTORE_SOURCE_MISSING', 'RESTORE_INVALID', 'RESTORE_ELEMENT_ABSENT',
   'RESTORE_NOTHING_TO_CHANGE', HISTORY_UNREADABLE, 'QUERY_DATASETS_DISABLED', 'QUERY_NOT_READ_ONLY', 'QUERY_TABLE_NOT_FOUND', 'QUERY_TOO_LONG', 'QUERY_FAILS', 'PRIMARY_KEY_REQUIRED',
-  'ONTOLOGY_BUILDING', 'ONTOLOGY_DELETING', 'RUN_IN_PROGRESS',
+  'ONTOLOGY_BUILDING', 'ONTOLOGY_DELETING', 'RUN_IN_PROGRESS', 'CONNECTION_ACCESS_REQUIRED',
 ];
 /** The restore itself answers a refusal as an error; null for any other error. */
 export function refusalOfError(err: unknown): RestoreRefusal | null {
@@ -315,7 +317,7 @@ const plural = (n: number, one: string, many: string) => `${num(n)} ${n === 1 ? 
 /** The rows of "What else it touches". Nothing here says that a verified query is valid: a preview does not validate one. */
 export function impactTouches(impact: RestoreImpact, of: RestoreOf): Touch[] {
   const { layer, kind, version } = of;
-  const { check, dependents, verifiedQueries, concepts, ontologiesOutOfDate, warnings } = impact;
+  const { check, dependents, verifiedQueries, concepts, ontologiesOutOfDate, warnings, hidden } = impact;
   const it = kind === null ? `the ${SUBJECT_NOUN[layer]}` : restoredThing(kind);
   const rows: Touch[] = [];
 
@@ -364,6 +366,17 @@ export function impactTouches(impact: RestoreImpact, of: RestoreOf): Touch[] {
       title: `Ontology "${name}" needs a rebuild`,
       text: `${builtFromVersion === null ? '' : `It was built from version ${builtFromVersion}. `}The Data Agent does not use ${it} as restored until the ontology is rebuilt.`,
     });
+  }
+  if (hidden) {
+    // Ontologies of other people that this one has no access to: counts, no names
+    const parts = [
+      hidden.verifiedQueries > 0 && plural(hidden.verifiedQueries, 'verified query', 'verified queries'),
+      hidden.concepts > 0 && plural(hidden.concepts, 'business concept', 'business concepts'),
+      hidden.ontologiesOutOfDate > 0 && `${plural(hidden.ontologiesOutOfDate, 'ontology that needs', 'ontologies that need')} a rebuild`,
+    ].filter((part): part is string => part !== false);
+    if (parts.length > 0) {
+      rows.push({ key: 'hidden', tone: 'default', chip: 'Not shown', title: 'More that you cannot see', text: `${sentence(joined(parts).join(''))} Their ontologies are not shared with you.` });
+    }
   }
   warnings.forEach((w, i) => {
     // Said by the check, or by the concepts above

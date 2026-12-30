@@ -8,6 +8,7 @@
  *   MY_JOBS_IT_DATABASE=appdb POSTGRES_PASSWORD=postgres \
  *     npx jest --config ./test/jest.config.js 'my-jobs\.pg'
  */
+import { AccessService } from '../src/access/access.service';
 import { randomUUID } from 'crypto';
 import { PrismaClient } from '@prisma/client';
 import { ComponentChecksService } from '../src/benchmarks/checks/component-checks.service';
@@ -54,7 +55,7 @@ describeIfDb('My jobs (PostgreSQL integration, #830)', () => {
   /** Marks the installs this spec made. */
   const SUITE_VERSION = `it-${randomUUID().slice(0, 8)}`;
 
-  const list = (id = lucia, permissions: string[] = EVERYTHING) => service.list({ id, permissions });
+  const list = (id = lucia, permissions: string[] = EVERYTHING) => service.list({ id, roles: ['admin'], permissions });
   const names = async (id = lucia) => (await list(id)).items.map(({ type, subject }) => `${type} ${subject.name?.replace(`${prefix} `, '')}`);
 
   const makeImport = (name: string) =>
@@ -96,7 +97,7 @@ describeIfDb('My jobs (PostgreSQL integration, #830)', () => {
     new PublicPackService(prisma, none, registry, suites, none, undefined, undefined, jobs);
     new ComponentChecksService(prisma, registry, none, none, none, none, undefined, jobs);
     new ContextFilesService(prisma, none, none, none, none, jobs);
-    service = new MyJobsService(jobs);
+    service = new MyJobsService(jobs, new AccessService(prisma));
   });
 
   afterEach(async () => {

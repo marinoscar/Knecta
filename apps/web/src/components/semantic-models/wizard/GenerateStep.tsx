@@ -103,7 +103,7 @@ export function GenerateStep({ picker, session, modelName, isStarting, error, on
             {testing === 'failed' && problem.testConnectionId && ` The test failed: ${picker.tests[problem.testConnectionId]?.message ?? 'no reason given'}`}
             {testing !== 'ok' && (
               <Box sx={{ mt: 0.5 }}>
-                {problem.testConnectionId && picker.canTest && (
+                {problem.testConnectionId && picker.canTest(problem.testConnectionId) && (
                   <Button color="inherit" size="small" disabled={testing === 'testing'} onClick={() => void picker.test(problem.testConnectionId as string)} sx={{ minHeight: 44 }}>
                     {testing === 'testing' ? 'Testing...' : 'Test the connection'}
                   </Button>

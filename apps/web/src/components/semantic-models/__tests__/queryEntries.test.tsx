@@ -148,5 +148,6 @@ describe('the regeneration screens', () => {
     };
     render(<RegenerationSummary report={report} />);
     expect(screen.getByText('public.inventory, order_names (a query)')).toBeInTheDocument();
+    expect(screen.queryByText(/out of date/)).not.toBeInTheDocument();
   });
 });

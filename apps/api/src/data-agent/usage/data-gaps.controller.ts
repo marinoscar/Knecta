@@ -64,7 +64,7 @@ export class DataGapsController {
   constructor(private readonly service: DataGapsListService) {}
 
   @Get()
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'List what the business model has and the data does not',
     description:
@@ -88,7 +88,7 @@ export class DataGapsController {
   }
 
   @Get('export')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Download the data gaps of an ontology',
     description:

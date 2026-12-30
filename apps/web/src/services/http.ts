@@ -4,7 +4,7 @@
  * `fetchWithSession`, so no screen shows the browser's own error text.
  */
 
-import { REQUEST_TIMED_OUT } from './errorCodes';
+import { REQUEST_TIMED_OUT, accessSentence } from './errorCodes';
 
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
 
@@ -97,7 +97,7 @@ export async function errorFromResponse(response: Response, fallback = REQUEST_E
     // Not JSON: the page of a proxy, or no body
   }
   const unavailable = PROXY_STATUSES.includes(response.status) && !body.code;
-  const known = body.code === REQUEST_TIMED_OUT ? REQUEST_TIMED_OUT_MESSAGE : body.message;
+  const known = body.code === REQUEST_TIMED_OUT ? REQUEST_TIMED_OUT_MESSAGE : (accessSentence(body.code) ?? body.message);
   const plain = unavailable ? UNAVAILABLE_ERROR_MESSAGE : response.status === 401 ? 'Unauthorized' : fallback;
   return new ApiError(known || plain, response.status, body.code, body.details, unavailable ? 'unavailable' : 'http');
 }

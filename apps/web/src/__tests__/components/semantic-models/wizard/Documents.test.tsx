@@ -114,7 +114,7 @@ describe('in your documents', () => {
 
   it.each([
     ['a draft that is gone', 404, 'DRAFT_NOT_FOUND', 'This draft no longer exists. It started a run, was deleted, or was not changed for 7 days.'],
-    ['a connection that is gone', 404, undefined, 'One of the chosen connections no longer exists. Go back to Connections and take it out.'],
+    ['a connection that is gone', 404, undefined, 'One of the chosen connections was deleted, or you have no access to it any more. Go back to Connections and take it out.'],
     ['a type that cannot be listed', 422, 'SOURCE_NOT_DISCOVERABLE', 'Knecta cannot list the tables of one of the chosen connections. Go back to Connections and take it out.'],
     ['too many requests', 429, undefined, 'Too many requests. Try again in a minute.'],
   ])('says why they could not be read: %s, and tries again', async (_label, status, code, words) => {

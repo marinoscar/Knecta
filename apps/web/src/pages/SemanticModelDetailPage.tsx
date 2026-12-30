@@ -43,9 +43,11 @@ import {
   FileUpload as ImportIcon,
   TableChartOutlined as WorkbookIcon,
   Sync as DriftIcon,
+  PersonAddAltOutlined as ShareIcon,
 } from '@mui/icons-material';
 import * as jsYaml from 'js-yaml';
 import { getSemanticModel, continueSemanticModelDeletion, exportSemanticModelYaml, type SemanticModelUpdate } from '../services/api';
+import { ItemNotFound } from '../components/access/ItemNotFound';
 import { hasErrorCode, hasErrorStatus } from '../services/errorCodes';
 import { getElementSummary, type ElementSummaryCounts } from '../services/semanticModelElements';
 import type { SemanticModel, SemanticModelSource } from '../types';
@@ -59,6 +61,10 @@ import { useExcelPanel } from '../components/excel/useExcelPanel';
 import { modelExcelSubject } from '../components/excel/excelSubject';
 import { useDeleteSemanticModel } from '../hooks/useDeleteSemanticModel';
 import { usePermissions } from '../hooks/usePermissions';
+import { AccessChip } from '../components/access/AccessChip';
+import { ShareDialog } from '../components/access/ShareDialog';
+import { WarehouseAccessProvider, WarehouseBanner, warehouseAccessOf } from '../components/access/WarehouseAccess';
+import { useItemAccess } from '../components/access/useItemAccess';
 import { POLL_MS, usePolling } from '../hooks/usePolling';
 import { YamlEditor } from '../components/semantic-models/YamlEditor';
 import { ReviewProgressCard } from '../components/semantic-models/review/ReviewProgressCard';
@@ -254,6 +260,8 @@ export default function SemanticModelDetailPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isLoadingYaml, setIsLoadingYaml] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** The API answered 404: no such model, or none this person has access to. */
+  const [missing, setMissing] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [validating, setValidating] = useState(false);
   const [validation, setValidation] = useState<ValidateResult | null>(null);
@@ -264,9 +272,10 @@ export default function SemanticModelDetailPage() {
     severity: 'success',
   });
   const { hasPermission } = usePermissions();
-  const canDelete = hasPermission('semantic_models:delete');
-  const canWrite = hasPermission('semantic_models:write');
-  const canGenerate = hasPermission('semantic_models:generate');
+  const { canDelete, canEdit: canWrite, canGenerate, canShare } = useItemAccess('semantic_model', model);
+  // What asks a connection of the model: off without access to it, whatever the level on the model
+  const warehouse = useMemo(() => warehouseAccessOf(model?.access, model?.sources), [model?.access, model?.sources]);
+  const [shareOpen, setShareOpen] = useState(false);
   const [driftOpen, setDriftOpen] = useState(false);
   /** #623: "Add dataset"; with a table, straight to its draft. */
   const [addDataset, setAddDataset] = useState<{ table?: string; scope?: EntryScope } | null>(null);
@@ -323,11 +332,14 @@ export default function SemanticModelDetailPage() {
       const seq = ++readSeq.current;
       setIsLoading(true);
       setError(null);
+      setMissing(false);
       try {
         const next = await getSemanticModel(id);
         if (seq === readSeq.current) setModel(next);
       } catch (err) {
-        if (seq === readSeq.current) setError(err instanceof Error ? err.message : 'Failed to load semantic model');
+        if (seq !== readSeq.current) return;
+        setMissing(hasErrorStatus(err, 404));
+        setError(err instanceof Error ? err.message : 'Failed to load semantic model');
       } finally {
         setIsLoading(false);
       }
@@ -402,7 +414,7 @@ export default function SemanticModelDetailPage() {
 
   // #1341: a context saved on this page, what it was before, and the update that was asked for with it
   const [contextBefore, setContextBefore] = useState<{ modelId: string; ctx: GenerationContext | null } | null>(null);
-  const contextUpdate = useContextUpdate(model?.modelVersion ?? 0, regeneration.startNow, refresh);
+  const contextUpdate = useContextUpdate(model?.modelVersion ?? 0, regeneration.startNow, refresh, model?.sources);
   const contextUpdateOptions: ContextUpdateOptions = useMemo(
     () => ({ datasets: datasetsOf(model?.model).flatMap((d) => (typeof d.name === 'string' ? d.name : [])), canGenerate, onUpdate: contextUpdate.begin }),
     [model?.model, canGenerate, contextUpdate.begin],
@@ -425,6 +437,7 @@ export default function SemanticModelDetailPage() {
     start: regeneration.start,
     openChanges,
     openAddDataset,
+    refusal: warehouse.reason || undefined,
     onRefused: onLinkRefused,
   });
 
@@ -446,11 +459,11 @@ export default function SemanticModelDetailPage() {
 
   /** What the API stored after a save of the document (the YAML tab, "Instructions for AI"): shown without reading the model again. */
   const handleDocumentSave = useCallback(
-    // `validation` and `ontologiesOutOfDate` are about that one write, not part of the model
-    ({ validation: _validation, ontologiesOutOfDate: _ontologiesOutOfDate, ...stored }: SemanticModelUpdate) => {
+    // `validation` and the ontologies out of date are about that one write, not part of the model
+    ({ validation: _validation, ontologiesOutOfDate: _ontologiesOutOfDate, ontologiesOutOfDateHidden: _ontologiesOutOfDateHidden, ...stored }: SemanticModelUpdate) => {
       // A read that began before the save must not put the old text back
       readSeq.current += 1;
-      setModel((m) => (m ? { ...m, ...stored } : stored));
+      setModel((m) => (m ? { ...m, ...stored, access: m.access } : stored));
       if (stored.model) {
         try {
           setYaml(jsYaml.dump(stored.model, { indent: 2, lineWidth: 120, noRefs: true }));
@@ -545,6 +558,8 @@ export default function SemanticModelDetailPage() {
     );
   }
 
+  if (missing) return <ItemNotFound list="semanticModels" />;
+
   if (error || !model) {
     return (
       <PageContainer width="wide">
@@ -618,14 +633,17 @@ export default function SemanticModelDetailPage() {
 
   return (
     <ModelContextInfoProvider value={contextInfo}>
+    <WarehouseAccessProvider value={warehouse}>
     <PageContainer width="wide">
       <PageHeader
         title={model.name}
         subtitle={model.description || undefined}
         back={BACK}
         actions={[
+          { key: 'share', label: 'Share', Icon: ShareIcon, onClick: () => setShareOpen(true), hidden: !canShare },
           {
             key: 'validate',
+            lesser: true,
             label: validating ? 'Validating…' : 'Validate against Ossie',
             Icon: ValidateIcon,
             onClick: () => void handleValidate(),
@@ -634,12 +652,13 @@ export default function SemanticModelDetailPage() {
           },
           {
             key: 'import',
+            lesser: true,
             label: 'Import',
             Icon: ImportIcon,
             onClick: excel.openImport,
             hidden: !canWrite,
           },
-          { key: 'drift', label: 'Schema changes', Icon: DriftIcon, onClick: () => setDriftOpen(true), disabled: !model.model },
+          { key: 'drift', label: 'Schema changes', Icon: DriftIcon, onClick: () => setDriftOpen(true), disabled: !model.model || warehouse.blocked, tooltip: warehouse.reason || undefined },
           {
             key: 'export',
             label: 'Export',
@@ -658,10 +677,11 @@ export default function SemanticModelDetailPage() {
               ...EXPORT_CHOICES.map((c) => ({ key: c.key, label: c.label, onClick: () => void handleExport(c) })),
             ],
           },
-          { key: 'delete', label: 'Delete', Icon: DeleteIcon, color: 'error', onClick: () => void askToDelete(model), hidden: !canDelete },
+          { key: 'delete', lesser: true, label: 'Delete', Icon: DeleteIcon, color: 'error', onClick: () => void askToDelete(model), hidden: !canDelete },
         ]}
       >
         <OssieChips model={model}>
+          <AccessChip access={model.access} />
           <ModelContextButton
             modelId={model.id}
             modelName={model.name}
@@ -675,6 +695,7 @@ export default function SemanticModelDetailPage() {
         <ModelSourcesLine sources={sourcesOfModel(model)} />
       </PageHeader>
 
+      <WarehouseBanner access={model.access} />
       {contextUpdate.notice}
       {regeneration.status}
       {excel.status}
@@ -737,7 +758,7 @@ export default function SemanticModelDetailPage() {
                 onReload={refresh}
               />
             )}
-            {model.model && <ReviewFirstCard key={`review:${model.id}`} modelId={model.id} modelVersion={model.modelVersion} />}
+            {model.model && <ReviewFirstCard key={`review:${model.id}`} modelId={model.id} modelVersion={model.modelVersion} canWrite={canWrite} />}
             <OverviewTab model={model} />
             {model.model && (
               <KeepUpToDateCard
@@ -817,7 +838,7 @@ export default function SemanticModelDetailPage() {
             model={model}
             metricCounts={summary?.byKind.metric ?? null}
             canWrite={canWrite}
-            onRetryTable={canGenerate ? (table, scope) => regeneration.start({ scope: 'failed_tables', tables: [failedTableRequest({ table, ...scope }, model.sources)] }) : undefined}
+            onRetryTable={canGenerate && !warehouse.blocked ? (table, scope) => regeneration.start({ scope: 'failed_tables', tables: [failedTableRequest({ table, ...scope }, model.sources)] }) : undefined}
             retryableTables={failedTables.map(tableId)}
           />
         )}
@@ -890,9 +911,19 @@ export default function SemanticModelDetailPage() {
       {regeneration.dialogs}
 
       {inUseDialog}
+      {shareOpen && (
+        <ShareDialog
+          type="semantic_model"
+          id={model.id}
+          name={model.name}
+          onClose={() => setShareOpen(false)}
+          onChanged={(shared) => setModel((m) => (m?.access ? { ...m, access: { ...m.access, shared } } : m))}
+        />
+      )}
 
       {snackbarElement}
     </PageContainer>
+    </WarehouseAccessProvider>
     </ModelContextInfoProvider>
   );
 }

@@ -84,3 +84,15 @@ export function OutOfDateOntologyNotice({ ontology, waitingFor, canWrite }: OutO
     </Alert>
   );
 }
+
+/** The same for the ontologies of others the reader has no access to: a count, no names. */
+export function HiddenOutOfDate({ count, waitingFor }: { count: number | undefined; waitingFor: string }) {
+  if (!count) return null;
+  const one = count === 1;
+  return (
+    <Alert severity="info" variant="outlined">
+      {count.toLocaleString('en-US')} {one ? 'ontology' : 'ontologies'} you cannot see {one ? 'is' : 'are'} out of date too. The Data Agent does not use {waitingFor} there until {one ? 'its' : 'their'}{' '}
+      {one ? 'owner rebuilds it' : 'owners rebuild them'}.
+    </Alert>
+  );
+}

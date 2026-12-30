@@ -175,6 +175,7 @@ export const REASON_SENTENCES: Record<string, Sentence> = {
   engine_not_supported: 'This type of connection runs no dataset query.',
   not_supported: 'The connection cannot run the query.',
   connection_unavailable: 'The connection did not answer.',
+  connection_access_required: 'Not checked: you have no access to its connection.',
   // #676: a proof or a dry run over a dataset whose query reads several connections; nothing ran over a part of the rows or an inexact copy
   input_too_large: 'A dataset it uses has a query over several connections, and a table that query reads has more rows than Knecta reads. Nothing ran, so it was not checked.',
   input_type_not_supported:

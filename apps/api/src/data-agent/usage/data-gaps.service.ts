@@ -1,4 +1,5 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
+import { itemNotFound } from '../../access/access-items';
 import type { CsvCell } from '../../common/utils/csv';
 import { errorKind } from '../../common/utils/error-kind';
 import { totalPagesOf } from '../../common/utils/paging';
@@ -109,7 +110,7 @@ export class DataGapsListService {
 
   private async gaps(ontologyId: string, query: DataGapsFilters): Promise<Gaps> {
     const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { id: true } });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!ontology) throw itemNotFound('ontology', ontologyId);
     const scope: UsageScope = { ontologyId, ...periodOrLastDays(query, USAGE_DEFAULT_DAYS) };
     const [{ byName, withoutData, total: allItems }, countsReason, older] = await Promise.all([
       this.businessItems.itemsOf(ontologyId),

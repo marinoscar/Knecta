@@ -10,12 +10,17 @@
  * stand-in embeddings of the sample data's ontology build.
  *
  * To hold a job in the middle, the stack locks one table of the API's database
- * (`POST /__e2e/lock`): reading the elements of a model then waits.
+ * (`POST /__e2e/lock`): reading the elements of a model then waits. Each read
+ * that waits keeps one connection of the API's pool, also after the page that
+ * sent it is gone, and the pool has only five on a machine with two cores
+ * (Prisma: two per core and one). So a page is loaded to the end before the
+ * lock (`openModel`): its reads are not among those that wait (#1462).
  */
 import { expect, test, type APIRequestContext, type Download, type Locator, type Page } from '@playwright/test';
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 import { readFile } from 'node:fs/promises';
+import { chooseInMore } from '../helpers/header.helper';
 
 const env = (name: string) => process.env[name] ?? '';
 const BASE_URL = env('BASE_URL');
@@ -176,9 +181,18 @@ async function expectInGraph(page: Page, ontology: string, centre: { name: strin
   await expect(page.getByText(`Centred on ${centre.displayName}`)).toBeVisible();
 }
 
+/** Opens the model and waits for the two reads of its elements, which can end after the heading shows. */
 async function openModel(page: Page): Promise<void> {
+  const elementReads = Promise.all(
+    ['elements/summary', 'elements'].map(async (path) => {
+      const response = await page.waitForResponse((r) => new URL(r.url()).pathname === `/api/semantic-models/${MODEL}/${path}`);
+      expect(response.status(), path).toBe(200);
+      await response.finished();
+    }),
+  );
   await page.goto(`/semantic-models/${MODEL}`);
   await expect(page.getByRole('heading', { name: MODEL_NAME })).toBeVisible();
+  await elementReads;
 }
 
 // ─── 1 and 2. A semantic model through a workbook ────────────────────────────
@@ -236,7 +250,7 @@ test('2. the broken row is listed by sheet and row; fixed, the import makes exac
   await openModel(page);
   const before = await read(page.request, `/semantic-models/${MODEL}/history`);
 
-  await page.getByRole('button', { name: 'Import', exact: true }).click();
+  await chooseInMore(page, 'Import');
   const dialog = importDialog(page, MODEL_NAME);
   await checkFile(dialog, brokenModel);
   await expect(dialog.getByText('1 row needs fixing')).toBeVisible();
@@ -289,7 +303,7 @@ test('3. reloading the page in the middle of a check leaves the job there', asyn
   await openModel(page);
   await control(page.request, 'lock?table=semantic_model_elements');
   try {
-    await page.getByRole('button', { name: 'Import', exact: true }).click();
+    await chooseInMore(page, 'Import');
     const dialog = importDialog(page, MODEL_NAME);
     // The file of step 2, with its broken row: whatever this check finds, nothing is written
     await checkFile(dialog, brokenModel);
@@ -339,7 +353,7 @@ test('4. a concept renamed and a concept with a relationship added in the ontolo
   await expect(conceptList(page)).toBeVisible();
   await expect(conceptList(page).getByRole('row').filter({ hasText: added })).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Import business model' }).click();
+  await chooseInMore(page, 'Import business model');
   const dialog = importDialog(page, ONTOLOGY_NAME);
   await checkFile(dialog, changed);
   const report = dialog.getByRole('region', { name: 'What will change' });
@@ -446,7 +460,7 @@ test('6. that ontology is exported, changed, checked and imported again', async 
   await book.xlsx.writeFile(changed);
 
   const before = await read(page.request, `${business}/history`);
-  await page.getByRole('button', { name: 'Import business model' }).click();
+  await chooseInMore(page, 'Import business model');
   const dialog = importDialog(page, name);
   await checkFile(dialog, changed);
   const report = dialog.getByRole('region', { name: 'What will change' });

@@ -78,7 +78,7 @@ describeIfDb('Data gaps on PostgreSQL (integration, #1234)', () => {
   async function newOntology(name: string, concepts: unknown[] = CONCEPTS, modelId = semanticModelId): Promise<string> {
     const id = randomUUID();
     ontologies.push(id);
-    await prisma.ontology.create({ data: { id, name: `bf7-${name}-${run}`, semanticModelId: modelId, status: 'ready' } });
+    await prisma.ontology.create({ data: { id, name: `bf7-${name}-${run}`, semanticModelId: modelId, status: 'ready', grants: { create: { subject: 'everyone', level: 'use' } } } });
     if (concepts.length > 0) {
       const res = await http()
         .post(`/api/ontologies/${id}/business/import`)

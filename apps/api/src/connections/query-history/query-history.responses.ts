@@ -12,8 +12,8 @@ export const ConnectionQueryHistorySchema = component(
     available: z.boolean().describe('The setting `semanticModel.evidence.queryHistory.enabled` of the system.'),
     enabled: z.boolean().describe('The switch of this connection. Nothing is read unless `available` is true too.'),
     days: z.number().describe('Days a run reads.'),
-    excludeLogins: z.array(z.string()).nullable().describe('Null without `connections:write`.'),
-    grantSql: z.string().nullable().describe('With `needs_permission`: what an administrator of the data source runs. Knecta never runs it.'),
+    excludeLogins: z.array(z.string()).nullable().describe('Null for whoever may not change the switch: that takes access level `owner` and `connections:write`.'),
+    grantSql: z.string().nullable().describe('With `needs_permission`: what an administrator of the data source runs. Knecta never runs it. Null for whoever may not change the switch.'),
     summary: z
       .object({
         queries: z.number(),

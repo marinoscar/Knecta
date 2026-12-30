@@ -58,6 +58,8 @@ vi.mock('../pages/oauth/OAuthErrorPage', () => stub('oauth-error'));
 vi.mock('../pages/LoginPage', () => stub('login'));
 vi.mock('../pages/admin/AdminSettingsHubPage', () => stub('admin-hub'));
 vi.mock('../pages/admin/UsersPage', () => stub('users'));
+vi.mock('../pages/admin/GroupsPage', () => stub('groups'));
+vi.mock('../pages/admin/AccessReviewPage', () => stub('access-review'));
 vi.mock('../pages/admin/AllowlistPage', () => stub('allowlist'));
 vi.mock('../pages/admin/LlmProvidersPage', () => stub('llm-providers'));
 vi.mock('../pages/admin/AgentConfigPage', () => stub('agents'));
@@ -113,7 +115,7 @@ describe('settings routes', () => {
 
   it('refuses /connections/new without connections:write', async () => {
     await visit('/connections/new', { ...mockUser, permissions: ['connections:read'] });
-    expect(await screen.findByText(/You do not have permission to add connections/)).toBeInTheDocument();
+    expect(await screen.findByText(/Only an administrator can add connections/)).toBeInTheDocument();
     expect(screen.queryByRole('form', { name: 'New connection' })).not.toBeInTheDocument();
   });
 
@@ -131,6 +133,8 @@ describe('settings routes', () => {
   it.each([
     ['/admin/settings', 'admin-hub'],
     ['/admin/settings/users', 'users'],
+    ['/admin/settings/groups', 'groups'],
+    ['/admin/settings/access-review', 'access-review'],
     ['/admin/settings/allowlist', 'allowlist'],
     ['/admin/settings/llm-providers', 'llm-providers'],
     ['/admin/settings/agents', 'agents'],
@@ -206,6 +210,17 @@ describe('settings routes', () => {
       expect(await screen.findByTestId('page')).toHaveTextContent('home /');
     },
   );
+
+  it.each(['/admin/settings/groups', '/admin/settings/access-review'])('sends a Contributor home from %s', async (route) => {
+    const permissions = ['connections', 'semantic_models', 'ontologies', 'data_agent'].flatMap((area) => [`${area}:read`, `${area}:write`, `${area}:delete`]);
+    await visit(route, { ...mockUser, roles: [{ name: 'contributor' }], permissions: [...permissions, 'data_agent:share', 'llm_providers:read'] });
+    expect(await screen.findByTestId('page')).toHaveTextContent('home /');
+  });
+
+  it('sends an admin without rbac:manage from the access review to the hub', async () => {
+    await visit('/admin/settings/access-review', { ...mockAdminUser, permissions: ['users:read', 'system_settings:read'] });
+    expect(await screen.findByTestId('page')).toHaveTextContent('admin-hub /admin/settings');
+  });
 
   const AI_USAGE_ROUTES = [
     ['/admin/settings/ai-usage', 'ai-usage'],

@@ -86,7 +86,7 @@ export class AnswerFeedbackReviewController {
   constructor(private readonly service: AnswerFeedbackService) {}
 
   @Get()
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @ApiOperation({ summary: 'List the answer feedback to review', description: 'The review queue: the answers people rated, with the question, final SQL, rating, reason and comment.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiQuery({ name: 'page', required: false, type: Number })
@@ -101,7 +101,7 @@ export class AnswerFeedbackReviewController {
   }
 
   @Patch(':feedbackId')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Set the review status of answer feedback',
     description:

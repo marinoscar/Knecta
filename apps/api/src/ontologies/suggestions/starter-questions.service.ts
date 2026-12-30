@@ -1,4 +1,5 @@
-import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { itemNotFound } from '../../access/access-items';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { resolveDataAgentSettings } from '../../common/schemas/settings.schema';
@@ -46,7 +47,7 @@ export class StarterQuestionsService {
         semanticModel: { select: { id: true, updatedAt: true, model: true } },
       },
     });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!ontology) throw itemNotFound('ontology', ontologyId);
 
     const verified = await this.verifiedQueriesService.listActiveQuestions(ontologyId, MAX_STARTER_QUESTIONS);
     const templates =

@@ -1064,7 +1064,7 @@ this.logger.log(`Using secret key: ${creds.secretAccessKey}`); // ← Forbidden
 
 ## RBAC Permissions
 
-Cloud storage connections reuse the existing connection permissions. No new permissions are required.
+Cloud storage connections reuse the existing connection permissions, and access to a single connection works as for a database ([DATABASE-CONNECTIONS.md](DATABASE-CONNECTIONS.md#access-per-connection)). Everyone who may use a connection reads what it can read.
 
 Defined in `apps/api/src/common/constants/roles.constants.ts`:
 
@@ -1085,7 +1085,7 @@ export const PERMISSIONS = {
 | **Contributor** | ✅ | ✅ | ✅ | ✅ |
 | **Viewer** | ✅ | ❌ | ❌ | ❌ |
 
-This is identical to the permission matrix for relational database connections. Viewers can list and read connections but not change, delete or test them (`apps/api/prisma/seed.ts`).
+This is identical to the permission matrix for relational database connections. Viewers can list and read connections shared with them but not change, delete or test them (`apps/api/prisma/seed.ts`).
 
 ---
 

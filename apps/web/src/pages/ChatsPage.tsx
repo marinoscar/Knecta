@@ -4,6 +4,7 @@ import { Add as AddIcon, ForumOutlined as ChatsIcon, Search as SearchIcon, Searc
 import { Link as RouterLink, useNavigate } from 'react-router-dom';
 import { getDataChats } from '../services/api';
 import type { DataChat, LastAnswer } from '../types';
+import { NothingShared } from '../components/home/NothingShared';
 import { chatOutcome } from '../utils/chatOutcome';
 import {
   EmptyState,
@@ -40,6 +41,8 @@ export interface ChatsPageOntology {
 export interface ChatsPageProps {
   /** The ontologies offered as filter chips (from the home summary); null while unknown. */
   ontologies: ChatsPageOntology[] | null;
+  /** The person reaches no ontology and may not create one: there is nothing to ask. */
+  nothingShared?: boolean;
 }
 
 export interface ChatDayGroup {
@@ -85,7 +88,7 @@ function modeLabel(last: LastAnswer | null | undefined): string | null {
 
 /** The outcome of the last answer in words, in its status colour when it has one. */
 function Outcome({ chat }: { chat: DataChat }) {
-  const outcome = chatOutcome(chat.lastAnswer);
+  const outcome = chatOutcome(chat.lastAnswer, chat.ontologyAccess);
   if (!outcome) {
     return (
       <Box component="span" sx={{ color: 'text.secondary' }}>
@@ -192,7 +195,7 @@ const chipSx = { minHeight: { xs: 44, sm: 36 }, borderRadius: { xs: 22, sm: 18 }
  * The Chats history page: `/agent` with no chat open (HOME.8, #405). Search,
  * ontology filter chips and the user's chats grouped by day, 30 at a time.
  */
-export function ChatsPage({ ontologies }: ChatsPageProps) {
+export function ChatsPage({ ontologies, nothingShared = false }: ChatsPageProps) {
   const navigate = useNavigate();
   const timeZone = useDisplayTimeZone();
   const [searchInput, setSearchInput] = useState('');
@@ -290,6 +293,8 @@ export function ChatsPage({ ontologies }: ChatsPageProps) {
         body="Try other words, or another ontology."
         action={{ key: 'clear', label: 'Clear filters', onClick: clearFilters }}
       />
+    ) : nothingShared ? (
+      <NothingShared />
     ) : (
       <EmptyState
         Icon={ChatsIcon}
@@ -342,7 +347,7 @@ export function ChatsPage({ ontologies }: ChatsPageProps) {
 
   return (
     <PageContainer width="wide">
-      <PageHeader title="Chats" primary={{ key: 'new-question', label: 'New question', Icon: AddIcon, to: NEW_QUESTION_PATH }} />
+      <PageHeader title="Chats" primary={nothingShared ? undefined : { key: 'new-question', label: 'New question', Icon: AddIcon, to: NEW_QUESTION_PATH }} />
       <Stack direction={{ xs: 'column', md: 'row' }} spacing={1.5} sx={{ mb: 3, alignItems: { md: 'center' } }}>
         <TextField
           value={searchInput}

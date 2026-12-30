@@ -326,7 +326,7 @@ Opaque: 32 random bytes, base64url. Only its SHA-256 hex is stored in `oauth_ref
 
 ### Scopes
 
-Scope names equal the RBAC permission names.
+Scope names equal the RBAC permission names. A scope is one lock. The other is the person's access to the ontology ([section 11](#access-to-an-ontology-acc7)). Viewers hold `data_agent:write`, so their apps may ask.
 
 | Scope | Label shown to the user | Used by |
 |---|---|---|
@@ -455,6 +455,15 @@ Registered with `server.registerTool`. Every tool sets `title`, a zod input sche
 | `list_concepts` | `ontologies:read` | true | false | false | true |
 | `get_concept` | `ontologies:read` | true | false | false | true |
 | `ask_question` | `data_agent:write` | false | false | false | false |
+
+### Access to an ontology (ACC.7)
+
+Every tool and resource acts with the access of the person ([ACCESS-CONTROL](ACCESS-CONTROL.md#10-mcp-home-and-work-in-progress)):
+
+- `list_ontologies`, `includeAll` or not, and the `knecta://ontologies` resource hold only the ontologies the person may use.
+- `get_ontology`, `get_dataset_schema`, `list_concepts`, `get_concept` and `ask_question` answer `not_found` for any other, with the same text as for an unknown id. The ontology and dataset resources fail the same way.
+- The access is read on each call, so a connected app loses it at once. A token or grant holds no list of ontologies.
+- No tool shares an ontology or lists who has access.
 
 ### `list_ontologies`
 

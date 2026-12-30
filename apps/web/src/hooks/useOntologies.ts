@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef } from 'react';
 import type { Ontology, OntologiesResponse, CreateOntologyPayload } from '../types';
+import { ownedPage, type OwnedBy } from '../services/ownedItems';
 import {
   getOntologies,
   createOntology as createOntologyApi,
@@ -12,6 +13,8 @@ interface OntologyListParams {
   status?: string;
   sortBy?: string;
   sortOrder?: 'asc' | 'desc';
+  /** Only those of the person, or only those of others. */
+  owned?: OwnedBy;
 }
 
 interface UseOntologiesResult {
@@ -20,6 +23,8 @@ interface UseOntologiesResult {
   page: number;
   pageSize: number;
   totalPages: number;
+  /** With `owned`: there are more items than were searched. */
+  truncated: boolean;
   isLoading: boolean;
   error: string | null;
   /**
@@ -39,6 +44,7 @@ export function useOntologies(): UseOntologiesResult {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [totalPages, setTotalPages] = useState(0);
+  const [truncated, setTruncated] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -59,13 +65,15 @@ export function useOntologies(): UseOntologiesResult {
         setError(null);
       }
       try {
-        const response: OntologiesResponse = await getOntologies(params);
+        const { owned, ...query } = params ?? {};
+        const response: OntologiesResponse & { truncated?: boolean } = owned ? await ownedPage(getOntologies, query, owned) : await getOntologies(params);
         if (seq !== requestSeq.current) return;
         setOntologies(response.items);
         setTotal(response.total);
         setPage(response.page);
         setPageSize(response.pageSize);
         setTotalPages(response.totalPages);
+        setTruncated(response.truncated === true);
         if (silent) setError(null);
       } catch (err) {
         if (seq !== requestSeq.current) return;
@@ -109,6 +117,7 @@ export function useOntologies(): UseOntologiesResult {
     page,
     pageSize,
     totalPages,
+    truncated,
     isLoading,
     error,
     fetchOntologies,

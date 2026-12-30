@@ -1,3 +1,6 @@
+import { openAccess } from '../../test/helpers/open-access';
+import { AccessService } from '../access/access.service';
+import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
 import { Test, TestingModule } from '@nestjs/testing';
 import {
   NotFoundException,
@@ -23,6 +26,7 @@ describe('DataAgentService', () => {
   let mockPrisma: MockPrismaService;
 
   const mockUserId = 'user-123';
+  const person = { id: mockUserId, roles: ['viewer'] };
   const mockOntologyId = 'ontology-123';
   const mockChatId = 'chat-123';
 
@@ -57,14 +61,26 @@ describe('DataAgentService', () => {
     createdAt: new Date(),
   };
 
+  let access: ReturnType<typeof openAccess>;
+  const accessSettings = jest.fn();
+  /** What a share is read with: its chat's ontology and owner. */
+  const ownedChat = (owner: object = {}) => ({
+    ontologyId: mockOntologyId,
+    owner: { id: mockUserId, isActive: true, userRoles: [{ role: { name: 'contributor' } }], ...owner },
+  });
+
   beforeEach(async () => {
     mockPrisma = createMockPrismaService();
+    access = openAccess(mockPrisma);
+    accessSettings.mockResolvedValue({ publicChatLinks: { enabled: true }, contributorsCreateConnections: false });
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         DataAgentService,
         { provide: PrismaService, useValue: mockPrisma },
         { provide: ConfigService, useValue: { get: jest.fn().mockReturnValue(undefined) } },
+        { provide: AccessService, useValue: access },
+        { provide: SystemSettingsService, useValue: { getAccessSettings: accessSettings, getSettings: jest.fn().mockResolvedValue({}) } },
       ],
     }).compile();
 
@@ -85,7 +101,7 @@ describe('DataAgentService', () => {
       mockPrisma.ontology.findUnique.mockResolvedValue(mockOntology as any);
       mockPrisma.dataChat.create.mockResolvedValue(mockChat as any);
 
-      const result = await service.createChat(dto, mockUserId);
+      const result = await service.createChat(dto, person);
 
       expect(result).toEqual(mockChat);
       expect(mockPrisma.ontology.findUnique).toHaveBeenCalledWith({
@@ -116,7 +132,7 @@ describe('DataAgentService', () => {
         llmProvider: 'anthropic',
       } as any);
 
-      const result = await service.createChat(dto, mockUserId);
+      const result = await service.createChat(dto, person);
 
       expect(result.llmProvider).toBe('anthropic');
       expect(mockPrisma.dataChat.create).toHaveBeenCalledWith({
@@ -137,10 +153,10 @@ describe('DataAgentService', () => {
 
       mockPrisma.ontology.findUnique.mockResolvedValue(null);
 
-      await expect(service.createChat(dto, mockUserId)).rejects.toThrow(
+      await expect(service.createChat(dto, person)).rejects.toThrow(
         NotFoundException,
       );
-      await expect(service.createChat(dto, mockUserId)).rejects.toThrow(
+      await expect(service.createChat(dto, person)).rejects.toThrow(
         'Ontology with ID nonexistent-id not found',
       );
 
@@ -160,10 +176,10 @@ describe('DataAgentService', () => {
 
       mockPrisma.ontology.findUnique.mockResolvedValue(creatingOntology as any);
 
-      await expect(service.createChat(dto, mockUserId)).rejects.toThrow(
+      await expect(service.createChat(dto, person)).rejects.toThrow(
         ConflictException,
       );
-      await expect(service.createChat(dto, mockUserId)).rejects.toThrow(
+      await expect(service.createChat(dto, person)).rejects.toThrow(
         'Ontology must be in ready status',
       );
 
@@ -177,7 +193,7 @@ describe('DataAgentService', () => {
       } as any);
 
       const error = await service
-        .createChat({ name: 'New Chat', ontologyId: mockOntologyId }, mockUserId)
+        .createChat({ name: 'New Chat', ontologyId: mockOntologyId }, person)
         .catch((e) => e);
 
       expect(error).toBeInstanceOf(OntologyNotAvailableException);
@@ -199,7 +215,7 @@ describe('DataAgentService', () => {
       await expect(
         service.createChat(
           { name: 'New Chat', ontologyId: mockOntologyId },
-          mockUserId,
+          person,
           { allowDisabled: true },
         ),
       ).resolves.toEqual(mockChat);
@@ -210,14 +226,14 @@ describe('DataAgentService', () => {
     it('returns the ontology when it is switched on', async () => {
       mockPrisma.ontology.findUnique.mockResolvedValue(mockOntology as any);
       await expect(
-        service.assertOntologyAvailableForAgent(mockOntologyId),
+        service.assertOntologyAvailableForAgent(person, mockOntologyId),
       ).resolves.toEqual(mockOntology);
     });
 
     it('throws NotFoundException for an unknown ontology', async () => {
       mockPrisma.ontology.findUnique.mockResolvedValue(null);
       await expect(
-        service.assertOntologyAvailableForAgent(mockOntologyId),
+        service.assertOntologyAvailableForAgent(person, mockOntologyId),
       ).rejects.toThrow(NotFoundException);
     });
 
@@ -227,7 +243,7 @@ describe('DataAgentService', () => {
         dataAgentEnabled: false,
       } as any);
       await expect(
-        service.assertOntologyAvailableForAgent(mockOntologyId),
+        service.assertOntologyAvailableForAgent(person, mockOntologyId),
       ).rejects.toThrow(OntologyNotAvailableException);
     });
   });
@@ -252,10 +268,10 @@ describe('DataAgentService', () => {
       mockPrisma.dataChat.findMany.mockResolvedValue(mockChats as any);
       mockPrisma.dataChat.count.mockResolvedValue(1);
 
-      const result = await service.findChats(query, mockUserId);
+      const result = await service.findChats(query, { id: mockUserId, permissions: [], roles: [] } as never);
 
       expect(result).toEqual({
-        items: mockChats.map((c) => ({ ...c, lastAnswer: null })),
+        items: mockChats.map((c) => ({ ...c, lastAnswer: null, ontologyAccess: 'ok' })),
         total: 1,
         page: 1,
         pageSize: 20,
@@ -300,7 +316,7 @@ describe('DataAgentService', () => {
       mockPrisma.dataChat.findMany.mockResolvedValue([]);
       mockPrisma.dataChat.count.mockResolvedValue(0);
 
-      const result = await service.findChats(query, mockUserId);
+      const result = await service.findChats(query, { id: mockUserId, permissions: [], roles: [] } as never);
 
       expect(result.items).toHaveLength(0);
       expect(result.total).toBe(0);
@@ -319,7 +335,7 @@ describe('DataAgentService', () => {
       mockPrisma.dataChat.findMany.mockResolvedValue([]);
       mockPrisma.dataChat.count.mockResolvedValue(0);
 
-      await service.findChats(query, mockUserId);
+      await service.findChats(query, { id: mockUserId, permissions: [], roles: [] } as never);
 
       expect(mockPrisma.dataChat.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -368,7 +384,7 @@ describe('DataAgentService', () => {
         ] as any);
         mockPrisma.dataChat.count.mockResolvedValue(7);
 
-        const result = await service.findChats(baseQuery, mockUserId);
+        const result = await service.findChats(baseQuery, { id: mockUserId, permissions: [], roles: [] } as never);
 
         expect(result.items.map((i: any) => i.lastAnswer)).toEqual([
           { status: 'answered', mode: 'standard', verified: true, caveatCount: 2 },
@@ -399,7 +415,7 @@ describe('DataAgentService', () => {
             ) as any,
           );
           mockPrisma.dataChat.count.mockResolvedValue(n);
-          const result = await service.findChats({ ...baseQuery, pageSize: Math.max(n, 1) }, mockUserId);
+          const result = await service.findChats({ ...baseQuery, pageSize: Math.max(n, 1) }, { id: mockUserId, permissions: [], roles: [] } as never);
           expect(result.items).toHaveLength(n);
           return (
             mockPrisma.dataChat.findMany.mock.calls.length +
@@ -419,7 +435,7 @@ describe('DataAgentService', () => {
         mockPrisma.dataChat.findMany.mockResolvedValue([]);
         mockPrisma.dataChat.count.mockResolvedValue(0);
 
-        await service.findChats({ ...baseQuery, search: 'x' }, mockUserId);
+        await service.findChats({ ...baseQuery, search: 'x' }, { id: mockUserId, permissions: [], roles: [] } as never);
 
         const listWhere = (mockPrisma.dataChat.findMany.mock.calls[0][0] as any).where;
         const countWhere = (mockPrisma.dataChat.count.mock.calls[0][0] as any).where;
@@ -436,7 +452,7 @@ describe('DataAgentService', () => {
         ] as any);
         mockPrisma.dataChat.count.mockResolvedValue(1);
 
-        const result = await service.findChats({ ...baseQuery, mode: 'deep_research' }, mockUserId);
+        const result = await service.findChats({ ...baseQuery, mode: 'deep_research' }, { id: mockUserId, permissions: [], roles: [] } as never);
 
         expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(1);
         // The owner is bound as a parameter of the query, never concatenated into it.
@@ -458,7 +474,7 @@ describe('DataAgentService', () => {
         mockPrisma.dataChat.findMany.mockResolvedValue([]);
         mockPrisma.dataChat.count.mockResolvedValue(0);
 
-        await service.findChats(baseQuery, mockUserId);
+        await service.findChats(baseQuery, { id: mockUserId, permissions: [], roles: [] } as never);
 
         expect(mockPrisma.$queryRaw).not.toHaveBeenCalled();
         expect((mockPrisma.dataChat.findMany.mock.calls[0][0] as any).where.id).toBeUndefined();
@@ -474,7 +490,7 @@ describe('DataAgentService', () => {
           ] as any);
           mockPrisma.dataChat.count.mockResolvedValue(1);
 
-          await service.findChats({ ...baseQuery, search: 'quarterly revenue zeta' }, mockUserId);
+          await service.findChats({ ...baseQuery, search: 'quarterly revenue zeta' }, { id: mockUserId, permissions: [], roles: [] } as never);
 
           for (const spy of spies) {
             for (const call of spy.mock.calls) {
@@ -497,7 +513,7 @@ describe('DataAgentService', () => {
       mockPrisma.dataChat.findMany.mockResolvedValue([]);
       mockPrisma.dataChat.count.mockResolvedValue(0);
 
-      await service.findChats(query, mockUserId);
+      await service.findChats(query, { id: mockUserId, permissions: [], roles: [] } as never);
 
       const listWhere = (mockPrisma.dataChat.findMany.mock.calls[0][0] as any).where;
       const countWhere = (mockPrisma.dataChat.count.mock.calls[0][0] as any).where;
@@ -740,7 +756,7 @@ describe('DataAgentService', () => {
       const result = await service.createMessagePair(
         mockChatId,
         'Test question',
-        mockUserId,
+        person,
       );
 
       expect(result.userMessage).toEqual(userMessage);
@@ -758,7 +774,7 @@ describe('DataAgentService', () => {
       mockPrisma.$transaction.mockResolvedValue([{}, {}] as any);
       mockPrisma.dataChat.update.mockResolvedValue(mockChat as any);
 
-      await service.createMessagePair(mockChatId, 'Test', mockUserId);
+      await service.createMessagePair(mockChatId, 'Test', person);
 
       expect(mockPrisma.dataChat.update).toHaveBeenCalledWith({
         where: { id: mockChatId },
@@ -776,7 +792,7 @@ describe('DataAgentService', () => {
       } as any);
 
       await expect(
-        service.createMessagePair(mockChatId, 'Test', mockUserId),
+        service.createMessagePair(mockChatId, 'Test', person),
       ).rejects.toThrow(OntologyNotAvailableException);
       expect(mockPrisma.ontology.findUnique).toHaveBeenCalledWith({
         where: { id: mockOntologyId },
@@ -1045,6 +1061,63 @@ describe('DataAgentService', () => {
     });
   });
 
+  describe('public links (ACC.8, #1382)', () => {
+    const contributor = { id: mockUserId, roles: ['contributor'] };
+    const off = () => accessSettings.mockResolvedValue({ publicChatLinks: { enabled: false }, contributorsCreateConnections: false });
+    const share = (values: object = {}) =>
+      mockPrisma.dataChatShare.findFirst.mockResolvedValue({
+        id: 's', chatId: mockChatId, isActive: true, expiresAt: null, createdAt: new Date(), chat: ownedChat(), ...values,
+      } as any);
+
+    it('refuses to make one in order: own chat, switch, access; an existing link is not handed out either', async () => {
+      share();
+      mockPrisma.dataChat.findFirst.mockResolvedValue(null);
+      off();
+      access.levelFor = () => null;
+      await expect(service.createShare(mockChatId, contributor)).rejects.toMatchObject({ status: 404 });
+      mockPrisma.dataChat.findFirst.mockResolvedValue(mockChat as any);
+      await expect(service.createShare(mockChatId, contributor)).rejects.toMatchObject({ status: 403, response: { code: 'PUBLIC_LINKS_DISABLED' } });
+      accessSettings.mockResolvedValue({ publicChatLinks: { enabled: true } });
+      await expect(service.createShare(mockChatId, contributor)).rejects.toMatchObject({ status: 403, response: { code: 'ONTOLOGY_ACCESS_REMOVED' } });
+      expect(mockPrisma.dataChatShare.create).not.toHaveBeenCalled();
+      access.levelFor = () => 'use';
+      await expect(service.createShare(mockChatId, contributor)).resolves.toMatchObject({ id: 's' });
+    });
+
+    it('reads and revokes an own link while they are off and the ontology is gone', async () => {
+      share();
+      mockPrisma.dataChat.findFirst.mockResolvedValue(mockChat as any);
+      off();
+      access.levelFor = () => null;
+      await expect(service.getShareStatus(mockChatId, mockUserId)).resolves.toMatchObject({ id: 's' });
+      await expect(service.revokeShare(mockChatId, mockUserId)).resolves.toBeUndefined();
+    });
+
+    it.each<[string, () => void]>([
+      ['revoked', () => share({ isActive: false })],
+      ['expired', () => share({ expiresAt: new Date(Date.now() - 1000) })],
+      ['switched off', () => (share(), off())],
+      ['of a disabled account', () => share({ chat: ownedChat({ isActive: false }) })],
+      ['of a person without the ontology', () => (share(), (access.levelFor = () => null))],
+    ])('a link that is %s is 410 with the one message, and counts no view', async (_why, arrange) => {
+      arrange();
+      const refused = await service.getSharedChat('token').catch((error) => error);
+      expect([refused.getStatus?.(), refused.message]).toEqual([410, 'This shared conversation is no longer available']);
+      expect(mockPrisma.dataChatShare.update).not.toHaveBeenCalled();
+      expect(mockPrisma.dataChat.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('an unknown token stays 404, and settings that cannot be read open nothing', async () => {
+      mockPrisma.dataChatShare.findFirst.mockResolvedValue(null);
+      off();
+      await expect(service.getSharedChat('token')).rejects.toMatchObject({ status: 404, message: 'Share not found' });
+      share();
+      accessSettings.mockRejectedValue(new Error('down'));
+      await expect(service.getSharedChat('token')).rejects.toThrow('down');
+      expect(mockPrisma.dataChatShare.update).not.toHaveBeenCalled();
+    });
+  });
+
   describe('getSharedChat', () => {
     it('loads the shared messages with the question before its answer on equal timestamps', async () => {
       mockPrisma.dataChatShare.findFirst.mockResolvedValue({
@@ -1053,6 +1126,7 @@ describe('DataAgentService', () => {
         isActive: true,
         expiresAt: null,
         createdAt: new Date('2024-01-01'),
+        chat: ownedChat(),
       } as any);
       mockPrisma.dataChatShare.update.mockResolvedValue({} as any);
       mockPrisma.dataChat.findUnique.mockResolvedValue({
@@ -1075,7 +1149,7 @@ describe('DataAgentService', () => {
     });
 
     it('shows the joined result of several connections, not the rows read to join it (#649)', async () => {
-      mockPrisma.dataChatShare.findFirst.mockResolvedValue({ id: 's', chatId: mockChatId, isActive: true, expiresAt: null, createdAt: new Date() } as any);
+      mockPrisma.dataChatShare.findFirst.mockResolvedValue({ id: 's', chatId: mockChatId, isActive: true, expiresAt: null, createdAt: new Date(), chat: ownedChat() } as any);
       mockPrisma.dataChatShare.update.mockResolvedValue({} as any);
       const rows = (value: string) => ({ sqlResult: { columns: ['c'], rows: [[value]] } });
       const metadata = {
@@ -1097,7 +1171,7 @@ describe('DataAgentService', () => {
 
     it('shows no period coverage of the steps or the answer (#855)', async () => {
       const periodCoverage = { overlap: 'none', filters: [{ covered: { min: '2023-01-02', max: '2026-05-31' } }] };
-      mockPrisma.dataChatShare.findFirst.mockResolvedValue({ id: 's', chatId: mockChatId, isActive: true, expiresAt: null, createdAt: new Date() } as any);
+      mockPrisma.dataChatShare.findFirst.mockResolvedValue({ id: 's', chatId: mockChatId, isActive: true, expiresAt: null, createdAt: new Date(), chat: ownedChat() } as any);
       mockPrisma.dataChatShare.update.mockResolvedValue({} as any);
       const metadata = { periodCoverage, stepResults: [{ stepId: 1, periodCoverage }] };
       mockPrisma.dataChat.findUnique.mockResolvedValue({

@@ -348,7 +348,7 @@ Uninstall (`DELETE /api/benchmarks/suites/:key`, 202, in the background, §4.8) 
 
 A new switch on every ontology, **Available in the Data Agent**. It is a general feature, not only for benchmarks: it lets an owner keep a draft, a retired or a benchmark ontology out of people's way without deleting it.
 
-- Column `ontologies.data_agent_enabled boolean not null default true`. Ontologies are system-level today (no owner check), so the switch applies to every user.
+- Column `ontologies.data_agent_enabled boolean not null default true`. The switch is a property of the ontology, so it applies to everyone who has access to it ([access control](ACCESS-CONTROL.md)).
 - `PATCH /api/ontologies/:id` (added for this switch) takes `{ "dataAgentEnabled": boolean }` (permission `ontologies:write`) and writes the audit event `ontology.data_agent_availability_changed` with the id and the new value (house style: `ontology.rebuilt`, `verified_query.created`).
 - `GET /api/ontologies` and `GET /api/ontologies/:id` return the field; the list accepts `?dataAgentEnabled=true|false`.
 
@@ -359,6 +359,7 @@ When the switch is off:
 | New chat (web) | The ontology is not offered in the picker. |
 | `POST /api/data-agent/chats` | 409 with `code: ONTOLOGY_NOT_AVAILABLE`. `DataAgentService.createChat` already answers 409 for an ontology that is not ready, and the exception filter uses a `code` field in the response body when there is one. |
 | Existing chats on it | Readable. Sending a message is refused with 409 and the chat shows a notice. Shared links keep working. |
+| Access to the ontology | Checked before this switch, and also for benchmarks ([§8.1](#81-trials)). |
 | MCP `list_ontologies` | Not listed, also when `includeAll` is set (`McpToolsService.listOntologies`). |
 | MCP `get_ontology`, `get_dataset_schema`, `ask_question` | Refused with the error an unknown ontology gives: `not_found` (`loadReadyOntology` in `apps/api/src/mcp/mcp-tools.service.ts`). |
 | Ontology pages, graph, rebuild, value index, verified queries | Unchanged. |
@@ -407,6 +408,8 @@ For each trial the runner:
 2. Calls `DataAgentService.createMessagePair(chatId, content, userId)` and `DataAgentAgentService.executeAgent(chatId, messageId, userQuestion, userId, onEvent, provider, providerConfig)` with the arm's provider and configuration, and collects the events. Both are in `apps/api/src/data-agent/`; the command-line runner makes the same two calls.
 3. Reads the message metadata and the `llm_traces` rows of the answer.
 4. Grades (§8.2), computes metrics (§8.3) and copies them onto the trial row.
+
+**Access** ([ACCESS-CONTROL](ACCESS-CONTROL.md#9-data-agent)). The chat belongs to the benchmark system user, but the check of access to the ontology uses the administrator who started the benchmark. That person is read again before each trial. If they are deleted, deactivated or no longer an administrator, the benchmark ends `failed` and the pending trials are skipped with reason `starter_not_administrator`.
 
 Chat lists and counts are per owner (`ownerId`), so benchmark chats owned by the system user do not appear in anyone else's list. Data Agent preferences are per user, and the system user has none.
 

@@ -17,6 +17,7 @@
  * The session time zone is set away from UTC so that a time filter bound
  * without its zone would be caught.
  */
+import { AccessService } from '../src/access/access.service';
 import { randomUUID } from 'crypto';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
@@ -110,7 +111,7 @@ describeIfDb('Answers on PostgreSQL (integration)', () => {
     const url = `postgresql://${user}:${password}@${host}:${process.env.POSTGRES_PORT || '5432'}/${database}?options=${encodeURIComponent('-c TimeZone=Asia/Tokyo')}`;
     prisma = new PrismaClient({ datasourceUrl: url });
     const db = prisma as unknown as PrismaService;
-    const owners = new DiagnosticsExportService(db, new DiagnosticsService(db));
+    const owners = new DiagnosticsExportService(db, new DiagnosticsService(db), new AccessService(db));
     service = new AnswersService(db, owners, new VerifiedQueryAnswersService(db), {
       getSettings: async () => ({ dataAgent: { diagnostics: { retentionDays } } }),
     } as any);

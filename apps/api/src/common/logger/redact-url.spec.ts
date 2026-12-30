@@ -106,3 +106,14 @@ describe('redactUrl (#640)', () => {
     expect(redactUrl(url)).toBe(url);
   });
 });
+
+describe('redactUrl (#1376)', () => {
+  it.each(['/api/groups', '/api/groups/', '/api/access/subjects', '/api/access/review', '/api/access/review/export'])('redacts q of %s', (path) => {
+    expect(redactUrl(`${path}?q=luc%C3%ADa&limit=5`)).toBe(`${path}?q=${REDACTED}&limit=5`);
+  });
+
+  it('leaves the other group routes unchanged', () => {
+    const url = '/api/groups/66666666-6666-4666-8666-666666666666?q=x';
+    expect(redactUrl(url)).toBe(url);
+  });
+});

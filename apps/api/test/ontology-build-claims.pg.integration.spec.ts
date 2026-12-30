@@ -33,6 +33,7 @@ import { NeoOntologyService } from '../src/ontologies/neo-ontology.service';
 import { OntologiesService } from '../src/ontologies/ontologies.service';
 import { CLAIM_STALE_MS } from '../src/ontologies/worker-claim';
 import type { PrismaService } from '../src/prisma/prisma.service';
+import { openAccess } from './helpers/open-access';
 
 const database = process.env.ONTOLOGY_DELETION_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -189,6 +190,7 @@ describeIfDb('Ontology build claims (PostgreSQL and Neo4j integration, #772)', (
       builds,
       deletions,
     );
+    Object.assign(service, { access: openAccess(prisma) });
     const end = (service as any).endBuild.bind(service);
     (service as any).endBuild = async (...args: unknown[]) => (await at('end'), end(...args));
 
@@ -299,7 +301,7 @@ describeIfDb('Ontology build claims (PostgreSQL and Neo4j integration, #772)', (
   // ─── Actions ────────────────────────────────────────────────────────────
 
   async function create(p: Proc): Promise<string> {
-    const { id } = await p.service.createInBackground({ name: `claim-it-${randomUUID()}`, semanticModelId: modelId } as any, userId);
+    const { id } = await p.service.createInBackground({ name: `claim-it-${randomUUID()}`, semanticModelId: modelId } as any, { id: userId, roles: [] });
     ontologyIds.push(id);
     return id;
   }

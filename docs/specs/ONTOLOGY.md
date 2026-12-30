@@ -531,6 +531,10 @@ The value index tables `ontology_field_values` and `ontology_field_value_stats` 
 
 All endpoints require authentication. Base path: `/api/ontologies`
 
+**Access per ontology** ([ACCESS-CONTROL](ACCESS-CONTROL.md#8-ontologies)). The role permission and a level on the ontology are both needed: reads need `use`, writes need `edit`, deletion and sharing need `owner`. The owner and every administrator are `owner`. No access answers 404, as an unknown id; a level too low answers 403 `ACCESS_LEVEL_REQUIRED`. This applies to every route of this document, the business layer included. The list holds only the ontologies you can reach, in `items` and `total`.
+
+**Semantic model of an ontology.** Without `use` on it, `semanticModel` is `{ "hidden": true }` and `semanticModelId` is absent; `null` still means there is none. So also in the deletion preview, the business history and a layer restore; the mapping export then names the ontology instead, with no `iri`. `use` on the ontology still shows its dataset sources and field names.
+
 ### 1. List Ontologies
 
 ```http
@@ -626,7 +630,7 @@ PATCH /api/ontologies/:id
 
 #### Availability in the Data Agent
 
-"Available in the Data Agent" (BM.2, `docs/specs/BENCHMARKS.md` §6) lets an owner keep a draft, retired or benchmark ontology out of people's way without deleting it. Ontologies are system-level, so the switch applies to every user. When it is off:
+"Available in the Data Agent" (BM.2, `docs/specs/BENCHMARKS.md` §6) lets an owner keep a draft, retired or benchmark ontology out of people's way without deleting it. The switch is a property of the ontology, so it applies to everyone who has access to it. When it is off:
 
 | Surface | Behaviour |
 |---|---|
@@ -689,7 +693,9 @@ POST /api/ontologies
 
 **Response (400):** Validation error or semantic model not ready
 
-**Response (404):** Semantic model not found
+**Response (404):** Semantic model not found, or no `use` on it (the same body; checked before the token budget)
+
+The creator owns the ontology. It is private until [shared](../API.md#sharing).
 
 **Side Effects:**
 - Creates `Ontology` record with status "creating" and answers with it at once; the response has no `businessSeed`
@@ -1009,6 +1015,8 @@ POST /api/ontologies/:id/rebuild
 **Permission:** `ontologies:write`
 
 Reloads the ontology's graph from its linked semantic model, as graph version 2. The ontology keeps its id, so its chats and preferences are kept.
+
+It needs `edit` on the ontology only, not the connection or the semantic model, also when you cannot open that model: it reads what the model already declares, chosen by code. The same holds for the value index refresh.
 
 **In the request** (`OntologiesService.rebuildInBackground`):
 1. Checks the ontology exists (404) and that its semantic model exists, is `ready` and has model data (400)
@@ -1898,7 +1906,7 @@ Ontologies contain the same data as semantic models (metadata only, no credentia
 
 - **No Credential Storage**: Ontologies reference semantic models which reference connections
 - **Metadata Only**: Graph contains schema names, table structures, relationships (not row data)
-- **RBAC-Based Access**: All authorized users can see all ontologies, controlled by RBAC permissions
+- **Two locks**: an ontology needs the RBAC permission and a level on the ontology ([access per ontology](ACCESS-CONTROL.md#8-ontologies))
 - **Namespace Isolation**: All Neo4j nodes tagged with `ontologyId` for multi-tenancy
 
 ### Neo4j Security
@@ -1936,22 +1944,22 @@ export const PERMISSIONS = {
 | **Contributor** | ✅ | ✅ | ✅ |
 | **Viewer** | ✅ | ❌ | ❌ |
 
-**Note:** Viewers can view ontologies but cannot create or delete them.
+**Note:** Viewers can view the ontologies shared with them but cannot create or delete them. The permission is not enough on its own: see [Access per ontology](ACCESS-CONTROL.md#8-ontologies).
 
 ### Controller Usage
 
-Permissions enforced via `@Auth` decorator:
+Permissions and the level on the item are enforced via the `@Auth` decorator. A list declares `access: 'in-service'` and filters with `AccessService.where`:
 
 ```typescript
 @Get()
-@Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+@Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: 'in-service' })
 @ApiOperation({ summary: 'List ontologies' })
-async list(
-  @Query() query: OntologyQueryDto,
-  @CurrentUser('id') userId: string, // For audit only, not filtering
-) {
-  return this.ontologiesService.list(query); // No userId filter
+async list(@Query() query: OntologyQueryDto, @CurrentUser() user: RequestUser) {
+  return this.service.list(query, this.access.where(user, 'ontology')); // shortened
 }
+
+@Get(':id')
+@Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
 ```
 
 ---
@@ -2344,7 +2352,7 @@ File: `apps/api/test/ontologies.integration.spec.ts`
 - ✅ 403 without read permission
 - ✅ Empty list when no ontologies
 - ✅ Paginated results
-- ✅ Returns all ontologies (system-level, no ownership filter)
+- ✅ Returns the ontologies the caller has access to
 - ✅ Search by name/description
 - ✅ Filter by status
 
