@@ -32,6 +32,7 @@ import { SuggestionsController } from '../src/semantic-models/suggestions/sugges
 import { SuggestionsService } from '../src/semantic-models/suggestions/suggestions.service';
 import { SynonymJobRetentionTask } from '../src/semantic-models/suggestions/synonym-job-retention.task';
 import { SYNONYM_JOB, SYNONYM_JOB_KEPT_MS, SynonymJobsService } from '../src/semantic-models/suggestions/synonym-jobs.service';
+import type { AccessLevel } from '../src/access/access-items';
 import { AccessService } from '../src/access/access.service';
 import { openAccess } from './helpers/open-access';
 import { asAdmin } from './helpers/people';
@@ -121,11 +122,13 @@ describeIfDb('synonym suggestion jobs (PostgreSQL)', () => {
       { getSettings: async () => settings } as never,
     );
 
-  /** One API process: its own runner and database client. */
-  const apiProcess = (prisma: PrismaClient = db) => {
+  /** One API process: its own runner and database client. `level` is what everyone has on every model. */
+  const apiProcess = (prisma: PrismaClient = db, level: AccessLevel | null = 'edit') => {
     const runner = new JobRunner();
+    const access = openAccess(prisma);
+    access.levelFor = () => level;
     runners.push(runner);
-    return { runner, jobs: new SynonymJobsService(prisma as unknown as PrismaService, suggestionsService(prisma), runner) };
+    return { runner, jobs: new SynonymJobsService(prisma as unknown as PrismaService, suggestionsService(prisma), runner, access) };
   };
   type Api = ReturnType<typeof apiProcess>;
 
@@ -491,6 +494,13 @@ describeIfDb('synonym suggestion jobs (PostgreSQL)', () => {
     expect((await db.semanticModelSuggestionJob.findUniqueOrThrow({ where: { id: jobId } })).cancelRequestedAt).toBeNull();
 
     await expect(api.jobs.get(modelId, jobId, as(owner))).resolves.toMatchObject({ jobId });
+    // The role permission is not enough without the level on the model
+    for (const level of [null, 'use'] as const) {
+      const limited = apiProcess(db, level).jobs;
+      await expect(limited.get(modelId, jobId, as(stranger, WRITE))).rejects.toMatchObject(notFound);
+      await expect(limited.cancel(modelId, jobId, as(stranger, WRITE))).rejects.toMatchObject(notFound);
+      await expect(limited.get(modelId, jobId, as(owner))).resolves.toMatchObject({ jobId });
+    }
     await expect(api.jobs.get(modelId, jobId, as(stranger, WRITE))).resolves.toMatchObject({ jobId });
     await expect(api.jobs.cancel(modelId, jobId, as(stranger, WRITE))).resolves.toMatchObject({ jobId });
   });

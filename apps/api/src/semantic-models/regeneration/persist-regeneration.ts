@@ -161,6 +161,7 @@ export function regenerationReport(ctx: RegenerationContext, merge: MergeResult,
       notRegenerated: keys(merge.notRegenerated.map((k) => elementId('dataset', k))),
     },
     renamed: merge.renamed,
+    // All of them, for every reader: `runs/report-ontologies.ts` leaves out what a reader does not reach
     outOfDateOntologies: ontologies,
   };
 }

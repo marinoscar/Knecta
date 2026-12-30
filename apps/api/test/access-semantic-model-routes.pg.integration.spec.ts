@@ -322,6 +322,124 @@ describeAccessPg('Access on every semantic model route (#1379)', () => {
     });
   });
 
+  describe('the ontologies a regeneration left out of date (#1386)', () => {
+    let id: string;
+    let ended: string;
+    let shared: { id: string; name: string };
+    let others: { id: string; name: string };
+
+    const ontology = (name: string, user?: Person) =>
+      app.prisma.ontology.create({
+        data: {
+          name, semanticModelId: id, status: 'ready', ownerUserId: people.owner.id, createdByUserId: people.owner.id,
+          ...(user ? { grants: { create: [{ subject: 'user', level: 'use', userId: user.id }] } } : {}),
+        },
+        select: { id: true, name: true },
+      });
+    /** A run with the report as it is stored, which names every ontology. */
+    const regeneration = async (status: 'completed' | 'executing') =>
+      (
+        await app.prisma.semanticModelRun.create({
+          data: {
+            semanticModelId: id, connectionId: connection, databaseName: 'db', status, createdByUserId: people.owner.id, heartbeatAt: new Date(),
+            ...(status === 'completed' ? { completedAt: new Date() } : {}),
+            report: { version: 1, outcome: 'completed', regeneration: { scope: 'datasets', outOfDateOntologies: [others, shared] } },
+          },
+        })
+      ).id;
+
+    beforeAll(async () => {
+      id = await model();
+      shared = await ontology('Ventas compartidas', people.editor);
+      others = await ontology('Finanzas reservadas');
+      ended = await regeneration('completed');
+    });
+
+    const send = (who: Who, method: 'get' | 'post', path: string) => app.api.send(method, `/api/semantic-models${path}`, { token: people[who].token });
+    const found = (list: any[], runId: string) => list.find((r) => r.id === runId);
+    const READS: Record<string, (who: Who) => Promise<{ text: string; report: any }>> = {
+      'GET :id/runs': async (who) => {
+        const res = await send(who, 'get', `/${id}/runs`);
+        return { text: res.text, report: found(res.body.data, ended).report };
+      },
+      'GET runs': async (who) => {
+        const res = await send(who, 'get', '/runs?pageSize=100');
+        // `runs` is the same list under its older name
+        expect(res.body.data.runs).toEqual(res.body.data.items);
+        return { text: res.text, report: found(res.body.data.items, ended).report };
+      },
+      'GET runs/:runId': async (who) => {
+        const res = await send(who, 'get', `/runs/${ended}`);
+        return { text: res.text, report: res.body.data.report };
+      },
+    };
+    const WRITES: typeof READS = {
+      'the last event of the stream': async (who) => {
+        const res = await send(who, 'post', `/runs/${ended}/stream`);
+        const events = res.text.split('\n').filter((line) => line.startsWith('data: ')).map((line) => JSON.parse(line.slice(6)));
+        expect(events.at(-1).type).toBe('run_complete');
+        return { text: res.text, report: events.at(-1).report };
+      },
+      'POST runs/:runId/cancel': async (who) => {
+        const res = await send(who, 'post', `/runs/${await regeneration('executing')}/cancel`);
+        expect(res.status).toBe(202);
+        return { text: res.text, report: res.body.data.report };
+      },
+    };
+
+    it.each(Object.entries(READS))('%s counts them for a reader with "use" on the model and no access to them', async (_, read) => {
+      const { text, report } = await read('user');
+      expect(report.regeneration).toEqual({ scope: 'datasets', outOfDateOntologies: [], outOfDateOntologiesHidden: 2 });
+      for (const { id: ontologyId, name } of [shared, others]) {
+        expect(text).not.toContain(ontologyId);
+        expect(text).not.toContain(name);
+      }
+    });
+
+    it.each(Object.entries({ ...READS, ...WRITES }))('%s names those the reader reaches', async (_, read) => {
+      const editor = await read('editor');
+      expect(editor.report.regeneration).toEqual({ scope: 'datasets', outOfDateOntologies: [shared], outOfDateOntologiesHidden: 1 });
+      expect(editor.text).not.toContain(others.id);
+      expect(editor.text).not.toContain(others.name);
+      for (const who of ['owner', 'admin'] as Who[]) {
+        expect((await read(who)).report.regeneration).toEqual({ scope: 'datasets', outOfDateOntologies: [others, shared], outOfDateOntologiesHidden: 0 });
+      }
+    });
+  });
+
+  describe('synonym suggestions that another person started (#1386)', () => {
+    const job = async (semanticModelId: string, userId: string) =>
+      (await app.prisma.semanticModelSuggestionJob.create({ data: { semanticModelId, userId, status: 'running', steps: [], counts: { mode: 'grounded' }, claimToken: randomUUID(), heartbeatAt: new Date() } })).id;
+    const both = async (who: Who, id: string, jobId: string) => {
+      const path = `/api/semantic-models/${id}/suggestions/synonyms/${jobId}`;
+      return [await app.api.send('get', path, { token: people[who].token }), await app.api.send('post', `${path}/cancel`, { token: people[who].token })];
+    };
+
+    it('are unknown with "use" on the model, whatever the role allows', async () => {
+      const id = await model();
+      const jobId = await job(id, people.owner.id);
+      const unknown = randomUUID();
+      const answers = await both('user', id, jobId);
+      const missing = await both('user', id, unknown);
+      expect(answers.map((res) => [res.status, res.body.code])).toEqual([[404, 'SUGGESTIONS_NOT_FOUND'], [404, 'SUGGESTIONS_NOT_FOUND']]);
+      expect(answers.map((res) => comparable(res, jobId))).toEqual(missing.map((res) => comparable(res, unknown)));
+      expect((await app.prisma.semanticModelSuggestionJob.findUniqueOrThrow({ where: { id: jobId } })).cancelRequestedAt).toBeNull();
+    });
+
+    it('are read and stopped with "edit" on the model, and by administrators', async () => {
+      for (const who of ['editor', 'admin'] as Who[]) {
+        const id = await model();
+        const answers = await both(who, id, await job(id, people.owner.id));
+        expect([who, ...answers.map((res) => res.status)]).toEqual([who, 200, 202]);
+      }
+    });
+
+    it('stay with the person who started them when they have "use" only', async () => {
+      const id = await model();
+      expect((await both('user', id, await job(id, people.user.id))).map((res) => res.status)).toEqual([200, 202]);
+    });
+  });
+
   it('answers a draft of another person as an unknown one, to everyone else', async () => {
     const draft = await app.prisma.semanticModelDraft.create({ data: { owner: { connect: { id: people.owner.id } }, name: 'Borrador' } });
     const unknown = randomUUID();

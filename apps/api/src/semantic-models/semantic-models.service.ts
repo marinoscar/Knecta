@@ -76,7 +76,9 @@ import {
   StoredRun,
 } from './sources/run-selection';
 import { removeEndedRun } from './runs/remove-ended-run';
+import { withReachableReportOntologies } from './runs/report-ontologies';
 import { commitWithinBudget } from '../common/request-budget';
+import { errorKind } from '../common/utils/error-kind';
 import { totalPagesOf } from '../common/utils/paging';
 
 /** Who started a run is part of its progress. */
@@ -759,7 +761,7 @@ export class SemanticModelsService {
 
     this.logger.log(`Semantic model run ${run.id} created by user ${userId}`);
 
-    return { run: this.mapRun(run), done };
+    return { run: (await this.shownRuns([run], person))[0], done };
   }
 
   private runJobs(): SemanticRunJobs {
@@ -843,10 +845,11 @@ export class SemanticModelsService {
   }
 
   /**
-   * Get a semantic model run by ID, for work of Knecta: whoever answers a
-   * person calls `assertRunAccess` first
+   * Get a semantic model run by ID. Whoever answers a person calls
+   * `assertRunAccess` first and says who reads; without a `person`, for work of
+   * Knecta, the report names no ontology.
    */
-  async getRun(runId: string) {
+  async getRun(runId: string, person: PersonActor | null = null) {
     const run = await this.prisma.semanticModelRun.findUnique({
       where: { id: runId },
       include: RUN_INCLUDE,
@@ -854,7 +857,7 @@ export class SemanticModelsService {
 
     if (!run) throw runNotFound(runId);
 
-    return this.mapRun(run);
+    return (await this.shownRuns([run], person))[0];
   }
 
   /**
@@ -866,8 +869,9 @@ export class SemanticModelsService {
     const run = await assertRunAccess(this.access, person, runId, await this.prisma.semanticModelRun.findUnique({ where: { id: runId }, include: RUN_INCLUDE }), 'use');
     const contextParts = await this.runContext.storedPartsOf(run);
     const [sources] = await describeRunSources(this.prisma, [run], (connections) => this.connections.usable(person, connections));
+    const [shown] = await this.shownRuns([run], person);
     return {
-      ...this.mapRun(run),
+      ...shown,
       sources,
       contextSummary: runContextSummary(run.instructions, plannedContext(run.plan) ?? (contextParts && countParts(readableParts(contextParts)))),
       contextParts: contextParts && contextParts.map(({ id, kind, title, text, ...columns }) => ({ id, kind, title, text, ...fileView(columns) })),
@@ -912,7 +916,7 @@ export class SemanticModelsService {
 
     this.logger.log(`Semantic model run ${runId} cancelled by user ${userId}`);
 
-    return this.getRun(runId);
+    return this.getRun(runId, person);
   }
 
   /**
@@ -1009,9 +1013,16 @@ export class SemanticModelsService {
     };
   }
 
+  /** Runs as a person reads them. The only way from a row to an answer: `mapRun` leaves the report as it is given. */
+  private async shownRuns(runs: readonly any[], person: PersonActor | null) {
+    const seen = await withReachableReportOntologies(this.access, person, runs, (error) =>
+      this.logger.warn(`Access to the ontologies of a run report was not read (${errorKind(error)}); none is named`),
+    );
+    return seen.map((run) => this.mapRun(run));
+  }
 
   /**
-   * Map Prisma semantic model run to API response
+   * Map Prisma semantic model run to API response; call `shownRuns`
    */
   private mapRun(run: any) {
     // #821: also of the runs from before it
@@ -1050,12 +1061,13 @@ export class SemanticModelsService {
 
   /** The runs of a list, with their sources and the size of their context. The queries do not grow with the list. */
   private async mapListedRuns(runs: readonly ListedRun[], person: PersonActor) {
-    const [sources, parts] = await Promise.all([
+    const [shown, sources, parts] = await Promise.all([
+      this.shownRuns(runs, person),
       describeRunSources(this.prisma, runs, (connections) => this.connections.usable(person, connections)),
       countRunParts(this.prisma, runs),
     ]);
     return runs.map((run, i) => ({
-      ...this.mapRun(run),
+      ...shown[i],
       sources: sources[i],
       contextSummary: runContextSummary(run.instructions, plannedContext(run.plan) ?? parts.get(run.id) ?? null),
     }));
