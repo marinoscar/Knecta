@@ -18,6 +18,14 @@ permissions:
   contents: read
   pull-requests: read
 
+env:
+  # What a job checks out: everything but docs/ux (screenshots and mocks),
+  # which is over 90% of the tree and is read by the document link check only.
+  # The checkout then also fetches file contents on demand.
+  CODE_ONLY: |
+    /*
+    !/docs/ux/
+
 jobs:
   changes:
     name: Detect Changes
@@ -47,6 +55,9 @@ jobs:
       - name: Checkout
         if: github.event_name == 'push'
         uses: actions/checkout@v5
+        with:
+          sparse-checkout: ${{ env.CODE_ONLY }}
+          sparse-checkout-cone-mode: false
 
       - name: Filter paths
         uses: dorny/paths-filter@v4
@@ -151,8 +162,17 @@ jobs:
       CLI: ${{ needs.changes.outputs.cli }}
       OSSIE: ${{ needs.changes.outputs.ossie }}
     steps:
-      - name: Checkout
+      # The link check looks for every image, so it needs the whole tree.
+      - name: Checkout (whole tree)
+        if: env.SCRIPTS == 'true'
         uses: actions/checkout@v5
+
+      - name: Checkout
+        if: env.SCRIPTS != 'true'
+        uses: actions/checkout@v5
+        with:
+          sparse-checkout: ${{ env.CODE_ONLY }}
+          sparse-checkout-cone-mode: false
 
       # The script checks need Node only; the CLI and Ossie steps need the dependencies.
       - name: Setup Node.js
@@ -208,6 +228,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          sparse-checkout: ${{ env.CODE_ONLY }}
+          sparse-checkout-cone-mode: false
 
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node-deps
@@ -241,6 +264,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          sparse-checkout: ${{ env.CODE_ONLY }}
+          sparse-checkout-cone-mode: false
 
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node-deps
@@ -315,6 +341,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          sparse-checkout: ${{ env.CODE_ONLY }}
+          sparse-checkout-cone-mode: false
 
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node-deps
@@ -407,6 +436,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          sparse-checkout: ${{ env.CODE_ONLY }}
+          sparse-checkout-cone-mode: false
 
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node-deps
@@ -524,6 +556,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          sparse-checkout: ${{ env.CODE_ONLY }}
+          sparse-checkout-cone-mode: false
 
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node-deps
@@ -645,6 +680,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          sparse-checkout: ${{ env.CODE_ONLY }}
+          sparse-checkout-cone-mode: false
 
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node-deps
@@ -664,17 +702,17 @@ jobs:
   # value index refreshes, deletions, interrupted work, synonym jobs, work in
   # progress, answer usage and Answers. No provider key.
   model-integration:
-    name: Semantic Model and Ontology Integration (${{ matrix.part }}/2)
+    name: Semantic Model and Ontology Integration (${{ matrix.part }}/${{ strategy.job-total }})
     needs: changes
     if: needs.changes.outputs.full == 'true' && needs.changes.outputs.api == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    # Two parts of about the same length, each with its own containers. Every
+    # Three parts of about the same length, each with its own containers. Every
     # spec step says which part runs it.
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2]
+        part: [1, 2, 3]
     services:
       postgres:
         image: postgres:16
@@ -715,6 +753,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          sparse-checkout: ${{ env.CODE_ONLY }}
+          sparse-checkout-cone-mode: false
 
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node-deps
@@ -939,7 +980,7 @@ jobs:
       # stopped API, retention, the database's own rules. `migrate deploy`
       # creates the database.
       - name: Run the Excel job specs
-        if: matrix.part == 1
+        if: matrix.part == 3
         run: |
           npx prisma migrate deploy
           npx jest --config ./test/jest.config.js -w 1 'test/excel-jobs\.pg'
@@ -956,7 +997,7 @@ jobs:
       # Excel workbook, through the API: the file cell by cell, the audit and the
       # time limits. Each spec creates, migrates and drops its own database.
       - name: Run the Excel export specs
-        if: matrix.part == 1
+        if: matrix.part == 3
         run: npx jest --config ./test/jest.config.js -w 1 'semantic-model-excel\.pg' 'ontology-excel\.pg'
         working-directory: apps/api
         env:
@@ -967,7 +1008,7 @@ jobs:
           AUTH_E2E_PG_PASSWORD: postgres
 
       - name: Run the Excel import specs
-        if: matrix.part == 1
+        if: matrix.part == 2
         run: npx jest --config ./test/jest.config.js -w 1 'semantic-model-excel-(import|new-model)\.pg' 'ontology-excel-import\.pg' 'ontology-starter\.pg'
         working-directory: apps/api
         env:
@@ -992,7 +1033,7 @@ jobs:
       # The work in progress of one person (#830): the query of each job type.
       # `migrate deploy` creates the database.
       - name: Run the work in progress spec
-        if: matrix.part == 2
+        if: matrix.part == 3
         run: |
           npx prisma migrate deploy
           npx jest --config ./test/jest.config.js -w 1 'my-jobs\.pg'
@@ -1010,7 +1051,7 @@ jobs:
       # 50,000 records; the rebuild from stored answers and the retention (#1055).
       # `migrate deploy` creates the database.
       - name: Run the answer usage spec
-        if: matrix.part == 2
+        if: matrix.part == 3
         run: |
           npx prisma migrate deploy
           npx jest --config ./test/jest.config.js -w 1 '(answer-usage(-[a-z]+)?|usage-rebuild|data-gaps)\.pg'
@@ -1026,7 +1067,7 @@ jobs:
       # The Answers list, summary, download (#973, #974) and Insights (#978): their SQL,
       # the filters and one answer. `migrate deploy` creates the database.
       - name: Run the Answers spec
-        if: matrix.part == 2
+        if: matrix.part == 3
         run: |
           npx prisma migrate deploy
           npx jest --config ./test/jest.config.js -w 1 'data-agent-answers(-[a-z]+)?\.pg'
@@ -1043,7 +1084,7 @@ jobs:
       # database refuses (#1375). Later specs of the epic use the same switch and
       # file name pattern. Each creates and drops a database of its own.
       - name: Run the access control specs
-        if: matrix.part == 2
+        if: matrix.part == 3
         run: npx jest --config ./test/jest.config.js -w 1 'test/access-.*\.pg'
         working-directory: apps/api
         env:
@@ -1083,6 +1124,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          sparse-checkout: ${{ env.CODE_ONLY }}
+          sparse-checkout-cone-mode: false
 
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node-deps
@@ -1161,6 +1205,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          sparse-checkout: ${{ env.CODE_ONLY }}
+          sparse-checkout-cone-mode: false
 
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node-deps
@@ -1219,6 +1266,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          sparse-checkout: ${{ env.CODE_ONLY }}
+          sparse-checkout-cone-mode: false
 
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node-deps
@@ -1276,6 +1326,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          sparse-checkout: ${{ env.CODE_ONLY }}
+          sparse-checkout-cone-mode: false
 
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node-deps
@@ -1337,6 +1390,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          sparse-checkout: ${{ env.CODE_ONLY }}
+          sparse-checkout-cone-mode: false
 
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node-deps
@@ -1397,6 +1453,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          sparse-checkout: ${{ env.CODE_ONLY }}
+          sparse-checkout-cone-mode: false
 
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node-deps
@@ -1457,6 +1516,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          sparse-checkout: ${{ env.CODE_ONLY }}
+          sparse-checkout-cone-mode: false
 
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node-deps
@@ -1506,6 +1568,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          sparse-checkout: ${{ env.CODE_ONLY }}
+          sparse-checkout-cone-mode: false
 
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node-deps
@@ -1538,6 +1603,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          sparse-checkout: ${{ env.CODE_ONLY }}
+          sparse-checkout-cone-mode: false
 
       - name: Setup Node and dependencies
         uses: ./.github/actions/setup-node-deps
@@ -1558,6 +1626,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          sparse-checkout: ${{ env.CODE_ONLY }}
+          sparse-checkout-cone-mode: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -1595,6 +1666,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v5
+        with:
+          sparse-checkout: ${{ env.CODE_ONLY }}
+          sparse-checkout-cone-mode: false
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
