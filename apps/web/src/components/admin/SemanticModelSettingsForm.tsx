@@ -222,93 +222,133 @@ export function SemanticModelSettingsForm({ profiling, evidence, domains, crossS
   return (
     <>
     <Box>
-      <Box component="section" aria-labelledby="semantic-model-profiling-heading" sx={{ mb: 4 }}>
-        <Typography variant="h6" component="h2" id="semantic-model-profiling-heading" gutterBottom>
-          Profiling
+      <Box component="section" aria-labelledby="semantic-model-context-evidence-heading" sx={{ mb: 4 }}>
+        <Typography variant="h6" component="h2" id="semantic-model-context-evidence-heading" gutterBottom>
+          Context and evidence
         </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          Before a model is generated, Knecta reads a sample of the rows of each table.
+          What Knecta reads before it writes a semantic model: the files and notes that people add, SQL that people wrote, and a sample of the data.
         </Typography>
-        <FormControlLabel
-          control={<Switch checked={randomSample} onChange={(e) => setRandomSample(e.target.checked)} disabled={disabled} inputProps={{ 'aria-describedby': 'semantic-model-profiling-help' }} />}
-          label="Profile random rows"
-          sx={{ minHeight: 44 }}
-        />
-        <FormHelperText id="semantic-model-profiling-help" sx={{ mt: 0, ml: 0 }}>
-          Random rows show a large table better than its first rows. Where a data source cannot give random rows, and with this off, the first rows are read.
-        </FormHelperText>
-      </Box>
-
-      <Box component="section" aria-labelledby="semantic-model-evidence-heading" sx={{ mb: 4 }}>
-        <Typography variant="h6" component="h2" id="semantic-model-evidence-heading" gutterBottom>
-          Learn from how the data is used
-        </Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          SQL that people wrote shows how tables are joined, filtered and calculated. Knecta keeps the tables, columns, formulas and common filter values it finds, never the whole query.
-        </Typography>
-        <FormControlLabel
-          control={<Switch checked={evidenceOn} onChange={(e) => switchEvidence(e.target.checked)} disabled={disabled} inputProps={{ 'aria-describedby': 'semantic-model-evidence-help' }} />}
-          label="Learn from existing SQL"
-          sx={{ minHeight: 44 }}
-        />
-        <FormHelperText id="semantic-model-evidence-help" sx={{ mt: 0, ml: 0 }}>
-          When a model is generated, Knecta reads the SQL files of its context and the views of the database. Off: the step is skipped. SQL files are still used as context.
-        </FormHelperText>
-        <FormControlLabel
-          control={<Switch checked={viewsOn} onChange={(e) => setViewsOn(e.target.checked)} disabled={disabled || !evidenceOn} inputProps={{ 'aria-describedby': 'semantic-model-evidence-views-help' }} />}
-          label="Read view definitions"
-          sx={{ minHeight: 44, mt: 1 }}
-        />
-        <FormHelperText id="semantic-model-evidence-views-help" sx={{ mt: 0, ml: 0 }}>
-          Reads the views in the schemas of the selected tables, at most 2,000 per run. Their SQL is not stored. Off: only SQL files are used.
-        </FormHelperText>
-        {/* Above the field: inside its border a phone would cut it */}
-        <Typography component="label" htmlFor="evidence-min-fingerprints" variant="body2" sx={{ display: 'block', mt: 2, mb: 1 }}>
-          Statements that must show the same join before it is suggested
-        </Typography>
-        <TextField
-          id="evidence-min-fingerprints"
-          type="number"
-          value={minFingerprints}
-          onChange={(e) => setMinFingerprints(e.target.value)}
-          disabled={disabled || !evidenceOn}
-          error={fingerprintsError !== null}
-          helperText={fingerprintsError ?? 'Different statements of past queries (1 to 100). A join in a view or a SQL file is always tried, and every join is checked on the data.'}
-          inputProps={{ ...MIN_FINGERPRINTS_RANGE, step: 1 }}
-          sx={{ width: { xs: '100%', sm: 360 } }}
-        />
-      </Box>
-
-      <Box component="section" aria-labelledby="semantic-model-context-size-heading" sx={{ mb: 4 }}>
-        <Typography variant="h6" component="h2" id="semantic-model-context-size-heading" gutterBottom>
-          Large contexts
-        </Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          Every step reads all of a small context. Of a large one, each step reads the notes, the general parts and the parts about its tables. Both limits are shares of what the AI model reads in one call.
-        </Typography>
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-          <TextField
-            label="Read all of a context up to (%)"
-            type="number"
-            value={whole}
-            onChange={(e) => setWhole(e.target.value)}
-            disabled={disabled}
-            error={wholeError !== null}
-            helperText={wholeError ?? 'A larger context is read in parts (5 to 90)'}
-            inputProps={{ ...WHOLE_SHARE_RANGE, step: 1 }}
-            sx={{ width: { xs: '100%', sm: 360 } }}
-          />
-          <TextField
-            label="Most context in one call (%)"
-            type="number"
-            value={call}
-            onChange={(e) => setCall(e.target.value)}
-            disabled={disabled}
-            error={callError !== null}
-            helperText={callError ?? 'Of a large context. Parts that do not fit are left out and counted in the run report (10 to 90)'}
-            inputProps={{ ...CALL_SHARE_RANGE, step: 1 }}
-            sx={{ width: { xs: '100%', sm: 360 } }}
-          />
+        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <Box component="section" aria-labelledby="semantic-model-context-files-heading">
+            <Typography variant="subtitle1" component="h3" id="semantic-model-context-files-heading" gutterBottom>
+              Context files
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+              Files that people add to the context of a semantic model. Knecta reads their text and does not keep the files.
+            </Typography>
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+              <TextField
+                label="Largest PDF (MB)"
+                type="number"
+                value={maxPdfMb}
+                onChange={(e) => setMaxPdfMb(e.target.value)}
+                disabled={disabled}
+                error={pdfMbError !== null}
+                helperText={pdfMbError ?? 'A larger PDF is not read (1 to 50)'}
+                inputProps={{ ...MAX_PDF_MB_RANGE, step: 1 }}
+                sx={{ width: { xs: '100%', sm: 360 } }}
+              />
+              <TextField
+                label="Most pages of a PDF"
+                type="number"
+                value={maxPages}
+                onChange={(e) => setMaxPages(e.target.value)}
+                disabled={disabled}
+                error={pagesError !== null}
+                helperText={pagesError ?? 'A PDF with more pages is not read (10 to 5000)'}
+                inputProps={{ ...MAX_PAGES_RANGE, step: 1 }}
+                sx={{ width: { xs: '100%', sm: 360 } }}
+              />
+            </Box>
+          </Box>
+          <Box component="section" aria-labelledby="semantic-model-context-size-heading">
+            <Typography variant="subtitle1" component="h3" id="semantic-model-context-size-heading" gutterBottom>
+              Large contexts
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+              Every step reads all of a small context. Of a large one, each step reads the notes, the general parts and the parts about its tables. Both limits are shares of what the AI model reads in one call.
+            </Typography>
+            <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+              <TextField
+                label="Read all of a context up to (%)"
+                type="number"
+                value={whole}
+                onChange={(e) => setWhole(e.target.value)}
+                disabled={disabled}
+                error={wholeError !== null}
+                helperText={wholeError ?? 'A larger context is read in parts (5 to 90)'}
+                inputProps={{ ...WHOLE_SHARE_RANGE, step: 1 }}
+                sx={{ width: { xs: '100%', sm: 360 } }}
+              />
+              <TextField
+                label="Most context in one call (%)"
+                type="number"
+                value={call}
+                onChange={(e) => setCall(e.target.value)}
+                disabled={disabled}
+                error={callError !== null}
+                helperText={callError ?? 'Of a large context. Parts that do not fit are left out and counted in the run report (10 to 90)'}
+                inputProps={{ ...CALL_SHARE_RANGE, step: 1 }}
+                sx={{ width: { xs: '100%', sm: 360 } }}
+              />
+            </Box>
+          </Box>
+          <Box component="section" aria-labelledby="semantic-model-evidence-heading">
+            <Typography variant="subtitle1" component="h3" id="semantic-model-evidence-heading" gutterBottom>
+              Learn from how the data is used
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+              SQL that people wrote shows how tables are joined, filtered and calculated. Knecta keeps the tables, columns, formulas and common filter values it finds, never the whole query.
+            </Typography>
+            <FormControlLabel
+              control={<Switch checked={evidenceOn} onChange={(e) => switchEvidence(e.target.checked)} disabled={disabled} inputProps={{ 'aria-describedby': 'semantic-model-evidence-help' }} />}
+              label="Learn from existing SQL"
+              sx={{ minHeight: 44 }}
+            />
+            <FormHelperText id="semantic-model-evidence-help" sx={{ mt: 0, ml: 0 }}>
+              When a model is generated, Knecta reads the SQL files of its context and the views of the database. Off: the step is skipped. SQL files are still used as context.
+            </FormHelperText>
+            <FormControlLabel
+              control={<Switch checked={viewsOn} onChange={(e) => setViewsOn(e.target.checked)} disabled={disabled || !evidenceOn} inputProps={{ 'aria-describedby': 'semantic-model-evidence-views-help' }} />}
+              label="Read view definitions"
+              sx={{ minHeight: 44, mt: 1 }}
+            />
+            <FormHelperText id="semantic-model-evidence-views-help" sx={{ mt: 0, ml: 0 }}>
+              Reads the views in the schemas of the selected tables, at most 2,000 per run. Their SQL is not stored. Off: only SQL files are used.
+            </FormHelperText>
+            {/* Above the field: inside its border a phone would cut it */}
+            <Typography component="label" htmlFor="evidence-min-fingerprints" variant="body2" sx={{ display: 'block', mt: 2, mb: 1 }}>
+              Statements that must show the same join before it is suggested
+            </Typography>
+            <TextField
+              id="evidence-min-fingerprints"
+              type="number"
+              value={minFingerprints}
+              onChange={(e) => setMinFingerprints(e.target.value)}
+              disabled={disabled || !evidenceOn}
+              error={fingerprintsError !== null}
+              helperText={fingerprintsError ?? 'Different statements of past queries (1 to 100). A join in a view or a SQL file is always tried, and every join is checked on the data.'}
+              inputProps={{ ...MIN_FINGERPRINTS_RANGE, step: 1 }}
+              sx={{ width: { xs: '100%', sm: 360 } }}
+            />
+          </Box>
+          <Box component="section" aria-labelledby="semantic-model-profiling-heading">
+            <Typography variant="subtitle1" component="h3" id="semantic-model-profiling-heading" gutterBottom>
+              Sample of the data
+            </Typography>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+              Before a model is generated, Knecta reads a sample of the rows of each table.
+            </Typography>
+            <FormControlLabel
+              control={<Switch checked={randomSample} onChange={(e) => setRandomSample(e.target.checked)} disabled={disabled} inputProps={{ 'aria-describedby': 'semantic-model-profiling-help' }} />}
+              label="Profile random rows"
+              sx={{ minHeight: 44 }}
+            />
+            <FormHelperText id="semantic-model-profiling-help" sx={{ mt: 0, ml: 0 }}>
+              Random rows show a large table better than its first rows. Where a data source cannot give random rows, and with this off, the first rows are read.
+            </FormHelperText>
+          </Box>
         </Box>
       </Box>
 
@@ -434,39 +474,6 @@ export function SemanticModelSettingsForm({ profiling, evidence, domains, crossS
             error={maxTokensError !== null}
             helperText={maxTokensError ?? 'For generation, suggestions and drafts. A call stops writing here; reasoning counts too (0 = no limit, else 1,000 to 128,000)'}
             inputProps={{ min: 0, max: 128000, step: 1 }}
-            sx={{ width: { xs: '100%', sm: 360 } }}
-          />
-        </Box>
-      </Box>
-
-      <Box component="section" aria-labelledby="semantic-model-context-files-heading" sx={{ mt: 4 }}>
-        <Typography variant="h6" component="h2" id="semantic-model-context-files-heading" gutterBottom>
-          Context files
-        </Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          Files that people add to the context of a semantic model. Knecta reads their text and does not keep the files.
-        </Typography>
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-          <TextField
-            label="Largest PDF (MB)"
-            type="number"
-            value={maxPdfMb}
-            onChange={(e) => setMaxPdfMb(e.target.value)}
-            disabled={disabled}
-            error={pdfMbError !== null}
-            helperText={pdfMbError ?? 'A larger PDF is not read (1 to 50)'}
-            inputProps={{ ...MAX_PDF_MB_RANGE, step: 1 }}
-            sx={{ width: { xs: '100%', sm: 360 } }}
-          />
-          <TextField
-            label="Most pages of a PDF"
-            type="number"
-            value={maxPages}
-            onChange={(e) => setMaxPages(e.target.value)}
-            disabled={disabled}
-            error={pagesError !== null}
-            helperText={pagesError ?? 'A PDF with more pages is not read (10 to 5000)'}
-            inputProps={{ ...MAX_PAGES_RANGE, step: 1 }}
             sx={{ width: { xs: '100%', sm: 360 } }}
           />
         </Box>
