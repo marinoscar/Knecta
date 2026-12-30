@@ -334,12 +334,13 @@ export function DatasetsReviewTab({
 
   // Search after a pause; a new search starts at page 1
   useEffect(() => {
+    if (search.trim() === q) return; // nothing new to search: the page stays
     const t = setTimeout(() => {
       setQ(search.trim());
       setDsPage(1);
     }, SEARCH_DELAY_MS);
     return () => clearTimeout(t);
-  }, [search]);
+  }, [search, q]);
 
   // One page of datasets
   useEffect(() => {
