@@ -686,6 +686,10 @@ All checks passed.
 - The business model is not available to the agent, so business terms were not used for this answer.
 
 **IMPORTANT**: Do not claim more than was checked. Do not call the results verified unless verification passed. Mention each limitation above briefly in a caveats note.
+## How to write the numbers
+- \`customer_id\`: a code, written exactly as given
+A rounded figure in a sentence is fine (12.5 million); tables use the formats above.
+
 
 ## Instructions
 
@@ -1497,6 +1501,10 @@ All checks passed.
 - The business model is not available to the agent, so business terms were not used for this answer.
 
 **IMPORTANT**: Do not claim more than was checked. Do not call the results verified unless verification passed. Mention each limitation above briefly in a caveats note.
+## How to write the numbers
+- \`customer_id\`: a code, written exactly as given
+A rounded figure in a sentence is fine (12.5 million); tables use the formats above.
+
 
 ## Instructions
 
