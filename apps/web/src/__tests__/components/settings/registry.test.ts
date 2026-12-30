@@ -113,7 +113,7 @@ describe('the app registries', () => {
   it('declare the per-user groups and cards', () => {
     expect(titles(USER_SETTINGS_SECTIONS)).toEqual([
       ['Account', ['Profile', 'Appearance', 'Sign-in and security', 'Access tokens']],
-      ['AI', ['Default AI provider', 'AI usage', 'Connected apps']],
+      ['AI', ['AI model', 'AI usage', 'Connected apps']],
     ]);
     expect(USER_SETTINGS_SECTIONS.flatMap((s) => s.cards).every((c) => c.path?.startsWith('/settings/'))).toBe(true);
   });

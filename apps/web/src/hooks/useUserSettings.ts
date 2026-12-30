@@ -11,7 +11,7 @@ interface UseUserSettingsReturn {
   updateSettings: (updates: Partial<UserSettings>) => Promise<void>;
   updateTheme: (theme: 'light' | 'dark' | 'system') => Promise<void>;
   updateProfile: (profile: UserSettings['profile']) => Promise<void>;
-  updateDefaultProvider: (defaultProvider: string | undefined) => Promise<void>;
+  updateDefaultModel: (defaultModelId: string) => Promise<void>;
   refresh: () => Promise<void>;
 }
 
@@ -95,9 +95,9 @@ export function useUserSettings(): UseUserSettingsReturn {
     [updateSettings],
   );
 
-  const updateDefaultProvider = useCallback(
-    async (defaultProvider: string | undefined) => {
-      await updateSettings({ defaultProvider } as any);
+  const updateDefaultModel = useCallback(
+    async (defaultModelId: string) => {
+      await updateSettings({ defaultModelId });
     },
     [updateSettings],
   );
@@ -110,7 +110,7 @@ export function useUserSettings(): UseUserSettingsReturn {
     updateSettings,
     updateTheme,
     updateProfile,
-    updateDefaultProvider,
+    updateDefaultModel,
     refresh: fetchSettings,
   };
 }

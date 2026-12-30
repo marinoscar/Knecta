@@ -12,7 +12,7 @@ import type { DataChat, HomeSummary } from '../../types';
 vi.mock('../../hooks/useDataAgent');
 vi.mock('../../hooks/useDataChat');
 vi.mock('../../hooks/useAgentPreferences');
-vi.mock('../../hooks/useLlmProviders');
+vi.mock('../../hooks/useLlmModels');
 vi.mock('../../hooks/useUserSettings');
 vi.mock('../../hooks/useSystemSettings');
 vi.mock('../../services/api', () => ({
@@ -43,7 +43,8 @@ vi.mock('../../components/data-agent/AgentInsightsPanel', () => ({ AgentInsights
 import { useDataAgent } from '../../hooks/useDataAgent';
 import { useDataChat } from '../../hooks/useDataChat';
 import { useAgentPreferences } from '../../hooks/useAgentPreferences';
-import { useLlmProviders } from '../../hooks/useLlmProviders';
+import { useLlmModels } from '../../hooks/useLlmModels';
+import { SONNET } from '../helpers/models';
 import { useUserSettings } from '../../hooks/useUserSettings';
 import { useSystemSettings } from '../../hooks/useSystemSettings';
 import { getDataAgentFeatures, getDataChats, getHomeSummary } from '../../services/api';
@@ -120,7 +121,7 @@ beforeEach(() => {
     ontologyUnavailable: false,
     loadChat: vi.fn(),
     sendMessage: vi.fn(),
-    changeProvider: vi.fn(),
+    chosenModel: null, chooseModel: vi.fn(), modelNotice: null,
     toggleWebSearch: vi.fn(),
     cancelStream: vi.fn(),
     clearError: vi.fn(),
@@ -136,12 +137,7 @@ beforeEach(() => {
     removePreference: vi.fn(),
     clearAll: vi.fn(),
   } as unknown as ReturnType<typeof useAgentPreferences>);
-  vi.mocked(useLlmProviders).mockReturnValue({
-    providers: [{ type: 'openai', name: 'OpenAI', model: 'gpt', isDefault: true }],
-    defaultProvider: 'openai',
-    isLoading: false,
-    error: null,
-  } as unknown as ReturnType<typeof useLlmProviders>);
+  vi.mocked(useLlmModels).mockReturnValue({ models: [SONNET], isLoading: false, error: null, refresh: vi.fn() });
   vi.mocked(useUserSettings).mockReturnValue({ settings: null } as unknown as ReturnType<typeof useUserSettings>);
   vi.mocked(useSystemSettings).mockReturnValue({ settings: null } as unknown as ReturnType<typeof useSystemSettings>);
   vi.mocked(getHomeSummary).mockResolvedValue(summary('ready'));
@@ -256,9 +252,8 @@ describe('DataAgentPage, the first question from home (HOME.10)', () => {
 
 describe('DataAgentPage, the composer mode control (HOME.10)', () => {
   function expectStandardPreselected() {
-    const group = screen.getByRole('group', { name: 'Answer mode' });
-    expect(within(group).getByRole('button', { name: 'Standard' })).toHaveAttribute('aria-pressed', 'true');
-    expect(within(group).getByRole('button', { name: 'Deep research' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.getByRole('button', { name: 'Answer options' })).toBeEnabled();
+    expect(screen.queryByTestId('ask-mode-tag')).not.toBeInTheDocument();
   }
 
   it('is there with Standard preselected when the features response has no research switch', async () => {

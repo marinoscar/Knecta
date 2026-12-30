@@ -14,7 +14,11 @@ vi.mock('../../hooks/useDataAgent', () => ({
   useDataAgent: () => ({ chats: [], isLoading: false, error: null, fetchChats: vi.fn(), deleteChat: vi.fn(), renameChat: vi.fn() }),
 }));
 vi.mock('../../hooks/useAgentPreferences', () => ({ useAgentPreferences: () => ({ preferences: [], fetchPreferences: vi.fn() }) }));
-vi.mock('../../hooks/useLlmProviders', () => ({ useLlmProviders: () => ({ providers: [{ type: 'openai', enabled: true }], defaultProvider: 'openai', isLoading: false, error: null }) }));
+vi.mock('../../hooks/useLlmModels', async () => {
+  const { SONNET } = await import('../helpers/models');
+  const answer = { models: [SONNET], isLoading: false, error: null, refresh: async () => {} };
+  return { useLlmModels: () => answer };
+});
 vi.mock('../../hooks/useUserSettings', () => ({ useUserSettings: () => ({ settings: null }) }));
 vi.mock('../../hooks/useSystemSettings', () => ({ useSystemSettings: () => ({ settings: null }) }));
 vi.mock('../../components/data-agent/AgentInsightsPanel', () => ({ AgentInsightsPanel: () => null }));

@@ -154,6 +154,7 @@ import type {
   SemanticModelRun,
   CreateRunPayload,
   ColumnInfo,
+  AvailableModel,
   LLMProviderInfo,
   LLMProviderDetail,
   LlmProviderTestResult,
@@ -466,6 +467,11 @@ export async function getLlmProviders(): Promise<{ providers: LLMProviderInfo[] 
   return api.get<{ providers: LLMProviderInfo[] }>('/llm/providers');
 }
 
+/** The models the caller may use, in the order to show. */
+export async function getLlmModels(): Promise<{ models: AvailableModel[] }> {
+  return api.get<{ models: AvailableModel[] }>('/llm/models');
+}
+
 export async function getLlmProviderById(id: string): Promise<LLMProviderDetail> {
   return api.get<LLMProviderDetail>(`/llm/providers/${id}`);
 }
@@ -736,7 +742,6 @@ export async function getDataChats(params?: {
 export async function createDataChat(data: {
   name: string;
   ontologyId: string;
-  llmProvider?: string | null;
 }): Promise<DataChat> {
   return api.post<DataChat>('/data-agent/chats', data);
 }
@@ -747,7 +752,7 @@ export async function getDataChat(id: string): Promise<DataChat> {
 
 export async function updateDataChat(
   id: string,
-  data: { name?: string; llmProvider?: string | null; webSearchEnabled?: boolean | null },
+  data: { name?: string; webSearchEnabled?: boolean | null },
 ): Promise<DataChat> {
   return api.patch<DataChat>(`/data-agent/chats/${id}`, data);
 }
@@ -760,9 +765,14 @@ export async function sendDataAgentMessage(
   chatId: string,
   content: string,
   mode?: AgentMode,
+  modelId?: string,
 ): Promise<{ userMessage: { id: string }; assistantMessage: { id: string } }> {
-  // DA4.15: `mode` is sent only for Deep research; a standard request body is unchanged
-  return api.post(`/data-agent/chats/${chatId}/messages`, mode === 'deep_research' ? { content, mode } : { content });
+  // `mode` is sent only for Deep research (DA4.15), `modelId` only for a choice of the person (#1394)
+  return api.post(`/data-agent/chats/${chatId}/messages`, {
+    content,
+    ...(mode === 'deep_research' ? { mode } : {}),
+    ...(modelId ? { modelId } : {}),
+  });
 }
 
 /**

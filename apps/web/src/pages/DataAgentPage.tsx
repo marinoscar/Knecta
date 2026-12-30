@@ -12,6 +12,8 @@ import { AgentInsightsPanel } from '../components/data-agent/AgentInsightsPanel'
 import { PreferencesDialog } from '../components/data-agent/PreferencesDialog';
 import { PreferenceSuggestionBanner } from '../components/data-agent/PreferenceSuggestionBanner';
 import { ShareDialog } from '../components/data-agent/ShareDialog';
+import { ModelNoticeBanner } from '../components/data-agent/ModelNoticeBanner';
+import { firstUsable, platformDefault, storeLastModelId } from '../components/ask';
 import { NoLlmProviderBanner } from '../components/data-agent/NoLlmProviderBanner';
 import { OntologyUnavailableNotice } from '../components/data-agent/OntologyUnavailableNotice';
 import { AiBudgetNotice } from '../components/ai-usage/AiBudgetNotice';
@@ -26,11 +28,11 @@ import { readInsightsPrefs, useInsightsUserId, writeInsightsPrefs } from '../com
 import { focusInsightsFinding, focusInsightsSql } from '../components/data-agent/insightsFocus';
 import { useAiBudget } from '../hooks/useAiBudget';
 import { useDataAgent } from '../hooks/useDataAgent';
-import { useDataChat } from '../hooks/useDataChat';
+import { useDataChat, type ChosenModel } from '../hooks/useDataChat';
 import { useDataAgentFeatures } from '../hooks/useDataAgentFeatures';
 import type { AgentMode } from '../types';
 import { useAgentPreferences } from '../hooks/useAgentPreferences';
-import { useLlmProviders } from '../hooks/useLlmProviders';
+import { useLlmModels } from '../hooks/useLlmModels';
 import { useUserSettings } from '../hooks/useUserSettings';
 import { useActivityLogPreference } from '../hooks/useActivityLogPreference';
 import { useSystemSettings } from '../hooks/useSystemSettings';
@@ -66,12 +68,7 @@ export default function DataAgentPage() {
   const { settings: userSettings, updateSettings: updateUserSettings } = useUserSettings();
   // The activity log under the line: open or closed is the user's choice (DA5.2)
   const [activityLogOpen, setActivityLogOpen] = useActivityLogPreference(userSettings, updateUserSettings);
-  const {
-    providers,
-    defaultProvider,
-    isLoading: providersLoading,
-    error: providersError,
-  } = useLlmProviders(userSettings?.defaultProvider);
+  const { models, isLoading: modelsLoading, error: modelsError, refresh: refreshModels } = useLlmModels();
   const { settings: systemSettings } = useSystemSettings();
   const globalWebSearchEnabled = systemSettings?.features?.webSearchEnabled === true;
   const features = useDataAgentFeatures();
@@ -103,7 +100,9 @@ export default function DataAgentPage() {
     answersInProgress,
     loadChat,
     sendMessage,
-    changeProvider,
+    chosenModel,
+    chooseModel,
+    modelNotice,
     answerNow,
     answerNowState,
     toggleWebSearch,
@@ -140,21 +139,35 @@ export default function DataAgentPage() {
   }, [chatId, loadChat]);
 
   // Auto-send the question asked on home (every chat starts there, epic #397), in the
-  // mode chosen there (`initialMode`, Standard or Deep research; #348 accepts it).
+  // mode chosen there (`initialMode`, Standard or Deep research; #348 accepts it) and, when
+  // the server has to be told, with the model shown there (`initialModel`, #1394).
   useEffect(() => {
-    const state = location.state as { initialQuestion?: string; initialMode?: AgentMode } | null;
+    const state = location.state as { initialQuestion?: string; initialMode?: AgentMode; initialModel?: ChosenModel } | null;
     const initialQuestion = state?.initialQuestion;
     if (!initialQuestion || !chatId || chat?.id !== chatId || messages.length > 0) return;
     const initialMode: AgentMode | undefined = state?.initialMode === 'deep_research' ? 'deep_research' : undefined;
 
+    const initialModel = state?.initialModel;
+
     const timer = setTimeout(() => {
+      if (initialModel) chooseModel(initialModel);
       sendMessage(initialQuestion, initialMode);
       // Clear navigation state to prevent re-sending
       navigate(location.pathname, { replace: true });
     }, 100);
 
     return () => clearTimeout(timer);
-  }, [chat, chatId, messages.length, location.state, sendMessage, navigate, location.pathname]);
+  }, [chat, chatId, messages.length, location.state, sendMessage, chooseModel, navigate, location.pathname]);
+
+  // A model was taken away: the list on this page is older than that
+  useEffect(() => {
+    if (modelNotice) void refreshModels();
+  }, [modelNotice, refreshModels]);
+  // A choice that the list no longer has is no choice
+  useEffect(() => {
+    if (chosenModel && models.length > 0 && (models.length < 2 || !firstUsable(models, [chosenModel.id]))) chooseModel(null);
+  }, [chosenModel, models, chooseModel]);
+  const nextModel = firstUsable(models, [chosenModel?.id, chat?.model?.id, userSettings?.defaultModelId]) ?? platformDefault(models);
 
   // Load preferences when chat's ontology is available
   useEffect(() => {
@@ -449,9 +462,9 @@ export default function DataAgentPage() {
           <ErrorBanner error={chatsError} />
           <ErrorBanner error={chatError} onClose={clearError} />
           <NoLlmProviderBanner
-            isLoading={providersLoading}
-            error={providersError}
-            providerCount={providers.length}
+            isLoading={modelsLoading}
+            error={modelsError}
+            modelCount={models.length}
           />
         </Box>
 
@@ -515,6 +528,7 @@ export default function DataAgentPage() {
               )}
               {chat && ontologyUnavailable && <OntologyUnavailableNotice ontologyName={chat.ontology?.name} deleting={ontologyDeleting} />}
               <AiBudgetNotice budget={budget} sx={{ mx: 2, mb: 1 }} />
+              <ModelNoticeBanner notice={modelNotice} />
               <ChatInput
                 onSend={sendMessage}
                 returnedQuestion={budgetRefusal}
@@ -527,9 +541,14 @@ export default function DataAgentPage() {
                 onStop={cancelStream}
                 ontologyId={chat?.ontologyId}
                 ontologyName={chat?.ontology?.name}
-                providers={providers}
-                selectedProvider={chat?.llmProvider ?? defaultProvider ?? null}
-                onProviderChange={changeProvider}
+                models={{
+                  models,
+                  selectedId: nextModel?.id ?? null,
+                  onChange: ({ id, name }) => {
+                    chooseModel({ id, name });
+                    storeLastModelId(id);
+                  },
+                }}
               />
             </Box>
           </ConnectionNames>

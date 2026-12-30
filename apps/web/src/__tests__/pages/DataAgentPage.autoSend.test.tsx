@@ -4,10 +4,11 @@
  * on the real `useDataChat`.
  */
 import { describe, it, expect, vi, beforeAll, beforeEach } from 'vitest';
-import { act, screen } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import { Route, Routes, useNavigate } from 'react-router-dom';
 import { render } from '../utils/test-utils';
 import DataAgentPage from '../../pages/DataAgentPage';
+import { MODELS, OPUS } from '../helpers/models';
 import { getDataChat, sendDataAgentMessage } from '../../services/api';
 import type { DataChat } from '../../types';
 
@@ -15,8 +16,9 @@ vi.mock('../../hooks/useDataAgent', () => ({
   useDataAgent: () => ({ chats: [], isLoading: false, error: null, fetchChats: vi.fn(), deleteChat: vi.fn(), renameChat: vi.fn() }),
 }));
 vi.mock('../../hooks/useAgentPreferences', () => ({ useAgentPreferences: () => ({ preferences: [], fetchPreferences: vi.fn() }) }));
-vi.mock('../../hooks/useLlmProviders', () => ({
-  useLlmProviders: () => ({ providers: [], defaultProvider: null, isLoading: false, error: null }),
+const available = vi.hoisted(() => ({ models: [] as unknown[] }));
+vi.mock('../../hooks/useLlmModels', () => ({
+  useLlmModels: () => ({ models: available.models, isLoading: false, error: null, refresh: vi.fn() }),
 }));
 vi.mock('../../hooks/useUserSettings', () => ({ useUserSettings: () => ({ settings: null }) }));
 vi.mock('../../hooks/useSystemSettings', () => ({ useSystemSettings: () => ({ settings: null }) }));
@@ -74,6 +76,23 @@ describe('DataAgentPage: the question from home and the chat that was open', () 
     await act(async () => loadNew(chat('new', 'New chat')));
     await wait(200);
     expect(sendDataAgentMessage).toHaveBeenCalledTimes(1);
-    expect(sendDataAgentMessage).toHaveBeenCalledWith('new', 'Top customers by revenue', 'standard');
+    expect(sendDataAgentMessage).toHaveBeenCalledWith('new', 'Top customers by revenue', 'standard', undefined);
+  });
+
+  it('is sent with the model chosen on home', async () => {
+    available.models = MODELS;
+    vi.mocked(getDataChat).mockImplementation((id) => Promise.resolve(chat(id, `Chat ${id}`)));
+    render(
+      <>
+        <Navigator />
+        <Routes>
+          <Route path="/agent/:chatId" element={<DataAgentPage />} />
+          <Route path="/" element={null} />
+        </Routes>
+      </>,
+      { wrapperOptions: { route: '/' } },
+    );
+    act(() => go('/agent/new', { state: { initialQuestion: 'Q', initialModel: { id: OPUS.id, name: OPUS.name } } }));
+    await waitFor(() => expect(sendDataAgentMessage).toHaveBeenCalledWith('new', 'Q', 'standard', OPUS.id));
   });
 });
