@@ -1,6 +1,8 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConflictException } from '@nestjs/common';
 import { UserSettingsService } from './user-settings.service';
+import { ModelChoiceService } from '../../llm/model-choice.service';
+import { fixedModelChoice } from '../../../test/helpers/model-choice';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   createMockPrismaService,
@@ -14,8 +16,10 @@ import {
 describe('UserSettingsService', () => {
   let service: UserSettingsService;
   let mockPrisma: MockPrismaService;
+  let models: ReturnType<typeof fixedModelChoice>;
 
   const mockUserId = 'user-123';
+  const PERSON = { id: mockUserId, roles: ['viewer'] };
 
   const mockUserSettings = {
     id: 'settings-1',
@@ -27,11 +31,13 @@ describe('UserSettingsService', () => {
 
   beforeEach(async () => {
     mockPrisma = createMockPrismaService();
+    models = fixedModelChoice();
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         UserSettingsService,
         { provide: PrismaService, useValue: mockPrisma },
+        { provide: ModelChoiceService, useValue: models },
       ],
     }).compile();
 
@@ -48,7 +54,7 @@ describe('UserSettingsService', () => {
         mockUserSettings as any,
       );
 
-      const result = await service.getSettings(mockUserId);
+      const result = await service.getSettings(PERSON);
 
       expect(result).toMatchObject({
         theme: DEFAULT_USER_SETTINGS.theme,
@@ -65,7 +71,7 @@ describe('UserSettingsService', () => {
       mockPrisma.userSettings.findUnique.mockResolvedValue(null);
       mockPrisma.userSettings.create.mockResolvedValue(mockUserSettings as any);
 
-      const result = await service.getSettings(mockUserId);
+      const result = await service.getSettings(PERSON);
 
       expect(result).toMatchObject({
         theme: DEFAULT_USER_SETTINGS.theme,
@@ -100,7 +106,7 @@ describe('UserSettingsService', () => {
 
       mockPrisma.user.update.mockResolvedValue({} as any);
 
-      const result = await service.replaceSettings(mockUserId, newSettings);
+      const result = await service.replaceSettings(PERSON, newSettings);
 
       expect(result).toMatchObject({
         theme: newSettings.theme,
@@ -111,11 +117,15 @@ describe('UserSettingsService', () => {
         where: { userId: mockUserId },
         update: {
           value: newSettings as any,
+          defaultModelId: null,
+          defaultModelName: null,
           version: { increment: 1 },
         },
         create: {
           userId: mockUserId,
           value: newSettings as any,
+          defaultModelId: null,
+          defaultModelName: null,
         },
       });
     });
@@ -136,7 +146,7 @@ describe('UserSettingsService', () => {
 
       mockPrisma.user.update.mockResolvedValue({} as any);
 
-      const result = await service.replaceSettings(mockUserId, newSettings);
+      const result = await service.replaceSettings(PERSON, newSettings);
 
       expect(result.version).toBe(5);
       expect(mockPrisma.userSettings.upsert).toHaveBeenCalledWith(
@@ -164,7 +174,7 @@ describe('UserSettingsService', () => {
 
       mockPrisma.user.update.mockResolvedValue({} as any);
 
-      await service.replaceSettings(mockUserId, newSettings);
+      await service.replaceSettings(PERSON, newSettings);
 
       expect(mockPrisma.user.update).toHaveBeenCalledWith({
         where: { id: mockUserId },
@@ -195,7 +205,7 @@ describe('UserSettingsService', () => {
 
       mockPrisma.user.update.mockResolvedValue({} as any);
 
-      await service.replaceSettings(mockUserId, newSettings);
+      await service.replaceSettings(PERSON, newSettings);
 
       // Empty string is converted to null via displayName || null logic
       expect(mockPrisma.user.update).toHaveBeenCalledWith({
@@ -226,7 +236,7 @@ describe('UserSettingsService', () => {
 
       mockPrisma.user.update.mockResolvedValue({} as any);
 
-      await service.replaceSettings(mockUserId, newSettings);
+      await service.replaceSettings(PERSON, newSettings);
 
       // displayName is not in the validated result (not undefined, just missing),
       // so it should not be synced
@@ -257,7 +267,7 @@ describe('UserSettingsService', () => {
 
       mockPrisma.user.update.mockResolvedValue({} as any);
 
-      const result = await service.patchSettings(mockUserId, partialUpdate);
+      const result = await service.patchSettings(PERSON, partialUpdate);
 
       expect(result.theme).toBe('dark');
       expect(result.profile).toEqual(DEFAULT_USER_SETTINGS.profile);
@@ -285,7 +295,7 @@ describe('UserSettingsService', () => {
 
       mockPrisma.user.update.mockResolvedValue({} as any);
 
-      const result = await service.patchSettings(mockUserId, partialUpdate);
+      const result = await service.patchSettings(PERSON, partialUpdate);
 
       expect(result.profile.displayName).toBe('Updated Name');
       expect(result.profile.useProviderImage).toBe(
@@ -314,7 +324,7 @@ describe('UserSettingsService', () => {
 
       mockPrisma.user.update.mockResolvedValue({} as any);
 
-      await service.patchSettings(mockUserId, partialUpdate);
+      await service.patchSettings(PERSON, partialUpdate);
 
       expect(mockPrisma.user.update).toHaveBeenCalledWith({
         where: { id: mockUserId },
@@ -329,11 +339,11 @@ describe('UserSettingsService', () => {
 
       // Current version is 1, but expected version is 2
       await expect(
-        service.patchSettings(mockUserId, partialUpdate, 2),
+        service.patchSettings(PERSON, partialUpdate, 2),
       ).rejects.toThrow(ConflictException);
 
       await expect(
-        service.patchSettings(mockUserId, partialUpdate, 2),
+        service.patchSettings(PERSON, partialUpdate, 2),
       ).rejects.toThrow('Settings version mismatch. Expected 2, found 1');
 
       // Should not call update when version mismatch
@@ -358,7 +368,7 @@ describe('UserSettingsService', () => {
 
       // Current version is 1, expected version is 1
       const result = await service.patchSettings(
-        mockUserId,
+        PERSON,
         partialUpdate,
         1,
       );
@@ -390,12 +400,68 @@ describe('UserSettingsService', () => {
 
       mockPrisma.user.update.mockResolvedValue({} as any);
 
-      const result = await service.patchSettings(mockUserId, partialUpdate);
+      const result = await service.patchSettings(PERSON, partialUpdate);
 
       expect(result.profile.useProviderImage).toBe(false);
       expect(result.profile.customImageUrl).toBe(
         'https://example.com/custom.jpg',
       );
+    });
+  });
+
+  describe('default model (#1393)', () => {
+    const MODEL = { id: '7d3c4e8a-0b0e-4a43-9d3c-2f8a5a7c1e01', name: 'Fast' };
+    const written = (method: 'update' | 'upsert') => mockPrisma.userSettings[method].mock.calls.at(-1)![0] as any;
+    const stored = (over = {}) => mockPrisma.userSettings.findUnique.mockResolvedValue({ ...mockUserSettings, ...over } as any);
+
+    beforeEach(() => {
+      stored();
+      mockPrisma.userSettings.update.mockResolvedValue(mockUserSettings as any);
+      mockPrisma.userSettings.upsert.mockResolvedValue(mockUserSettings as any);
+    });
+
+    it('PATCH stores the model with its name, beside the JSON, and ends an earlier defaultProvider', async () => {
+      stored({ value: { ...DEFAULT_USER_SETTINGS, defaultProvider: 'openai' } });
+      models.usableModel.mockResolvedValue(MODEL);
+      await service.patchSettings(PERSON, { defaultModelId: MODEL.id });
+      expect(models.usableModel).toHaveBeenCalledWith(PERSON, MODEL.id);
+      expect(written('update').data).toMatchObject({ defaultModelId: MODEL.id, defaultModelName: 'Fast' });
+      expect(written('update').data.value).not.toHaveProperty('defaultProvider');
+    });
+
+    it('PATCH null goes back to the default of the platform', async () => {
+      await service.patchSettings(PERSON, { defaultModelId: null });
+      expect(written('update').data).toMatchObject({ defaultModelId: null, defaultModelName: null });
+      expect(models.usableModel).not.toHaveBeenCalled();
+    });
+
+    it('PATCH without it changes neither the model nor an earlier defaultProvider', async () => {
+      stored({ value: { ...DEFAULT_USER_SETTINGS, defaultProvider: 'openai' } });
+      await service.patchSettings(PERSON, { theme: 'dark' });
+      expect(written('update').data).not.toHaveProperty('defaultModelId');
+      expect(written('update').data.value).toMatchObject({ defaultProvider: 'openai', theme: 'dark' });
+    });
+
+    it.each(['PATCH', 'PUT'])('%s of a model the person cannot use is 400 and writes nothing', async (method) => {
+      const { theme, profile } = DEFAULT_USER_SETTINGS;
+      const call = method === 'PATCH' ? service.patchSettings(PERSON, { defaultModelId: MODEL.id }) : service.replaceSettings(PERSON, { theme, profile, defaultModelId: MODEL.id });
+      await expect(call).rejects.toMatchObject({ status: 400, response: { code: 'MODEL_NOT_AVAILABLE' } });
+      expect(mockPrisma.userSettings.update).not.toHaveBeenCalled();
+      expect(mockPrisma.userSettings.upsert).not.toHaveBeenCalled();
+    });
+
+    it('PUT that sends back the stored model is accepted, also after the person lost it', async () => {
+      stored({ defaultModelId: MODEL.id });
+      const { theme, profile } = DEFAULT_USER_SETTINGS;
+      await service.replaceSettings(PERSON, { theme, profile, defaultModelId: MODEL.id });
+      expect(written('upsert').update).not.toHaveProperty('defaultModelId');
+    });
+
+    it('the answer has the id and no provider', async () => {
+      stored({ defaultModelId: MODEL.id, value: { ...DEFAULT_USER_SETTINGS } });
+      const answer = await service.getSettings(PERSON);
+      expect(answer).toMatchObject({ defaultModelId: MODEL.id });
+      expect(answer).not.toHaveProperty('defaultProvider');
     });
   });
 
@@ -412,7 +478,7 @@ describe('UserSettingsService', () => {
     it('getSettings returns notifications and dataAgent', async () => {
       mockPrisma.userSettings.findUnique.mockResolvedValue(stored as any);
 
-      const result = await service.getSettings(mockUserId);
+      const result = await service.getSettings(PERSON);
 
       expect(result.notifications).toEqual({ browser: true, email: false });
       expect(result.dataAgent).toEqual({ activityLogOpen: true });
@@ -425,7 +491,7 @@ describe('UserSettingsService', () => {
           ({ ...stored, value: args.data.value, version: 2 }) as any,
       );
 
-      const result = await service.patchSettings(mockUserId, {
+      const result = await service.patchSettings(PERSON, {
         theme: 'dark',
       });
 
@@ -444,7 +510,7 @@ describe('UserSettingsService', () => {
           ({ ...stored, value: args.data.value, version: 2 }) as any,
       );
 
-      const result = await service.patchSettings(mockUserId, {
+      const result = await service.patchSettings(PERSON, {
         dataAgent: { activityLogOpen: false },
       });
 
@@ -459,7 +525,7 @@ describe('UserSettingsService', () => {
           ({ ...stored, value: args.data.value, version: 2 }) as any,
       );
 
-      const result = await service.patchSettings(mockUserId, {
+      const result = await service.patchSettings(PERSON, {
         notifications: { sms: true },
       });
 
@@ -479,7 +545,7 @@ describe('UserSettingsService', () => {
           ({ ...mockUserSettings, value: args.data.value, version: 2 }) as any,
       );
 
-      await service.patchSettings(mockUserId, { theme: 'light' });
+      await service.patchSettings(PERSON, { theme: 'light' });
 
       const written = (mockPrisma.userSettings.update.mock.calls[0][0] as any)
         .data.value;
@@ -493,7 +559,7 @@ describe('UserSettingsService', () => {
           ({ ...mockUserSettings, value: args.update.value, version: 2 }) as any,
       );
 
-      const result = await service.replaceSettings(mockUserId, {
+      const result = await service.replaceSettings(PERSON, {
         theme: 'system',
         profile: { useProviderImage: true },
         dataAgent: { activityLogOpen: true },
@@ -517,7 +583,7 @@ describe('UserSettingsService', () => {
 
     it('should update profile image preference', async () => {
       await service.updateProfileImage(
-        mockUserId,
+        PERSON,
         false,
         'https://example.com/custom.jpg',
       );
@@ -555,7 +621,7 @@ describe('UserSettingsService', () => {
     });
 
     it('should update theme preference', async () => {
-      const result = await service.updateTheme(mockUserId, 'dark');
+      const result = await service.updateTheme(PERSON, 'dark');
 
       expect(result.theme).toBe('dark');
       expect(mockPrisma.userSettings.update).toHaveBeenCalledWith(

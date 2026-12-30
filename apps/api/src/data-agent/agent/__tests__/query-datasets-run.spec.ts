@@ -22,6 +22,7 @@ import { makeMcpAuth } from '../../../../test/helpers/mcp-test-utils';
 import { makeBusinessLayer } from '../../../../test/fixtures/business-layer.fixture';
 import { readerOverLayer } from '../../../../test/helpers/business-concept-reads.fake';
 import { testAnswerModel } from '../../../../test/helpers/answer-model';
+import { ENVIRONMENT_CHOICE, fixedModelChoice } from '../../../../test/helpers/model-choice';
 
 const MARKER = 'QDS_MARKER_run';
 const QUERY = `SELECT c.customer_id, c.state FROM sales.customers_raw c WHERE c.segment <> '${MARKER}'`;
@@ -408,9 +409,10 @@ describe('the MCP tools over a query dataset', () => {
         createChat: async () => ({ id: 'chat-1' }),
         createMessagePair: async () => ({ assistantMessage: { id: 'msg-1' } }),
         claimMessage: async () => true,
+        modelForAnswer: async () => ENVIRONMENT_CHOICE,
       } as any,
       agent as any,
-      { getSettings: async () => ({ defaultProvider: undefined }) } as any,
+      fixedModelChoice(),
       { getSettings: async () => ({ agentConfigs: {} }) } as any,
       { get: async () => ({ askQuestionTimeoutSeconds: 30 }) } as any,
       { toolCalled: jest.fn() } as any,

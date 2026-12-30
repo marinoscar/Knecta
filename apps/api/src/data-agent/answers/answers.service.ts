@@ -4,7 +4,6 @@ import { itemNotFound } from '../../access/access-items';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
-import { withoutJobColumns } from '../../common/jobs/job-columns';
 import { resolveDataAgentSettings } from '../../common/schemas/settings.schema';
 import { totalPagesOf } from '../../common/utils/paging';
 import { VerifiedQueryAnswersService } from '../../ontologies/verified-queries/verified-query-answers.service';
@@ -45,6 +44,7 @@ import {
   type FeedbackFacts,
 } from './answers.types';
 import {
+  auditedModelFilter,
   INSIGHTS_DEFAULT_DAYS,
   type AnswersExportQuery,
   type AnswersFilters,
@@ -60,6 +60,7 @@ import {
   type AnswerInsights,
   type InsightsRating,
 } from './insights';
+import { messageForOwner } from '../model-columns';
 
 /** A spreadsheet of answers and the figures of its headers. */
 export interface AnswersExport {
@@ -270,7 +271,7 @@ export class AnswersService {
     const savedBy = saved?.createdByUserId ? await this.namesOf([saved.createdByUserId]) : null;
 
     await this.audit(user.id, 'data_agent.answer_viewed', 'data_chat_message', messageId, { ontologyId, chatId, messageId });
-    const stored = withoutJobColumns(message);
+    const stored = messageForOwner(message);
     return {
       fullAccess: asAdministrator,
       summary,
@@ -477,7 +478,7 @@ export class AnswersService {
   }
 }
 
-/** The filters as an audit row holds them. All are codes, ids, times or a model name. */
+/** The filters as an audit row holds them. All are codes, ids, times or a model name at the provider. */
 function auditedFilters(filters: AnswersFilters) {
-  return { ...auditFilters(filters), verified: filters.verified ?? null, savable: filters.savable ?? null, model: filters.model ?? null };
+  return { ...auditFilters(filters), verified: filters.verified ?? null, savable: filters.savable ?? null, model: auditedModelFilter(filters.model) };
 }

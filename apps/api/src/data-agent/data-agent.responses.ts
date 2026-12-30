@@ -82,7 +82,7 @@ export const DataAgentChatSchema = component(
     createdAt: dateTime(),
     updatedAt: dateTime(),
     name: z.string(),
-    llmProvider: z.string().nullable(),
+    llmProvider: z.string().nullable().describe('Deprecated: the provider of a chat from before models could be chosen.'),
     ontologyId: z.string(),
     webSearchEnabled: z.boolean().nullable(),
     ownerId: z.string(),
@@ -113,7 +113,7 @@ export const DataAgentChatListItemSchema = component(
     createdAt: dateTime(),
     updatedAt: dateTime(),
     name: z.string(),
-    llmProvider: z.string().nullable(),
+    llmProvider: z.string().nullable().describe('Deprecated: the provider of a chat from before models could be chosen.'),
     ontologyId: z.string(),
     webSearchEnabled: z.boolean().nullable(),
     ownerId: z.string(),
@@ -137,7 +137,16 @@ export const DataAgentMessageSchema = component(
     role: z.string(),
     chatId: z.string(),
     content: z.string(),
-    metadata: openObject('What the agent recorded with the message: tier, evidence, caveats, charts and usage. Its keys depend on the mode, the outcome and the version that wrote it.').nullable(),
+    metadata: openObject('What the agent recorded with the message: tier, evidence, caveats, charts and usage. Its keys depend on the mode, the outcome and the version that wrote it. `answerModel` { id, name, provider } is the model that answered, by the names of then; absent on older answers. `modelNotice` (ModelNotice) says that it took the place of another.').nullable(),
+  }),
+);
+
+export const ModelNoticeSchema = component(
+  'ModelNotice',
+  z.object({
+    code: z.literal('model_unavailable'),
+    from: z.string().describe('Display name of the model that is no longer there for you.'),
+    to: z.string().describe('Display name of the one in its place.'),
   }),
 );
 
@@ -151,7 +160,7 @@ export const DataAgentChatDetailSchema = component(
     createdAt: dateTime(),
     updatedAt: dateTime(),
     name: z.string(),
-    llmProvider: z.string().nullable(),
+    llmProvider: z.string().nullable().describe('Deprecated: the provider of a chat from before models could be chosen.'),
     ontologyId: z.string(),
     webSearchEnabled: z.boolean().nullable(),
     ownerId: z.string(),
@@ -161,6 +170,8 @@ export const DataAgentChatDetailSchema = component(
       status: z.enum(['ready', 'failed', 'creating', 'deleting']),
       dataAgentEnabled: z.boolean(),
     }),
+    model: z.object({ id: z.string(), name: z.string() }).nullable().describe('The model your next question runs on when it names none; null when no registered model would.'),
+    modelNotice: ModelNoticeSchema.optional().describe('The model it would have run on is no longer there for you: the next one in the order takes its place.'),
     ontologyAccess: OntologyAccessSchema.describe('Whether you can ask in this chat: `ok`; `none`, you no longer have access to its ontology; `off`, the ontology is switched off for the Data Agent. A chat that takes no question stays readable.'),
     messages: z.array(DataAgentMessageSchema.extend({
       feedback: OwnFeedbackSchema.nullable().optional().describe('Your rating of an assistant message, null without one. Absent on user messages and in benchmark chats.'),

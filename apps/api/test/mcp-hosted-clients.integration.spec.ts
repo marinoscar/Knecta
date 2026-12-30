@@ -19,7 +19,8 @@ import { OAuthRegistrationController } from '../src/oauth/oauth-registration.con
 import { NeoOntologyService } from '../src/ontologies/neo-ontology.service';
 import { DataAgentService } from '../src/data-agent/data-agent.service';
 import { DataAgentAgentService } from '../src/data-agent/agent/agent.service';
-import { UserSettingsService } from '../src/settings/user-settings/user-settings.service';
+import { ENVIRONMENT_CHOICE } from './helpers/model-choice';
+import { testAnswerModel } from './helpers/answer-model';
 import { SystemSettingsService } from '../src/settings/system-settings/system-settings.service';
 
 const ONTOLOGY_ID = '0b5a7a2e-6f43-4a4c-9a39-6f4c7d6e8a11';
@@ -75,11 +76,12 @@ describe('Hosted MCP clients (MCP.10)', () => {
       },
     ]);
     jest.spyOn(context.module.get(SystemSettingsService), 'getSettings').mockResolvedValue({ agentConfigs: {} } as any);
-    jest.spyOn(context.module.get(UserSettingsService), 'getSettings').mockResolvedValue({ defaultProvider: 'openai' } as any);
     const dataAgent = context.module.get(DataAgentService);
     jest.spyOn(dataAgent, 'createChat').mockResolvedValue({ id: 'chat-42' } as any);
     jest.spyOn(dataAgent, 'createMessagePair').mockResolvedValue({ userMessage: { id: 'u1' }, assistantMessage: { id: 'a1' } } as any);
     jest.spyOn(dataAgent, 'claimMessage').mockResolvedValue(true);
+    jest.spyOn(dataAgent, 'modelForAnswer').mockResolvedValue(ENVIRONMENT_CHOICE);
+    jest.spyOn(context.module.get(DataAgentAgentService), 'resolveAnswerModel').mockResolvedValue(testAnswerModel());
     jest.spyOn(context.module.get(DataAgentAgentService), 'executeAgent').mockImplementation(async (_c, _m, _q, _u, onEvent: any) => {
       onEvent({
         type: 'message_complete',

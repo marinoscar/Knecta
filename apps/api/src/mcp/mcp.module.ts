@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { DataAgentModule } from '../data-agent/data-agent.module';
 import { OntologiesModule } from '../ontologies/ontologies.module';
+import { ModelAccessModule } from '../llm/model-access.module';
 import { SettingsModule } from '../settings/settings.module';
 import { PrismaModule } from '../prisma/prisma.module';
 import { McpController } from './mcp.controller';
@@ -20,6 +21,7 @@ import { McpClock } from './mcp-clock';
     DataAgentModule,
     OntologiesModule,
     SettingsModule,
+    ModelAccessModule,
     PrismaModule,
   ],
   controllers: [McpController],

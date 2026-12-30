@@ -46,7 +46,7 @@ The LLM Providers feature replaces the env-var-only approach to LLM configuratio
 
 - Only Data Agent answers use the registered models. Semantic model generation, suggestions and benchmark arms use the provider's config and `agentConfigs`. Of a registered model they read only the [stated context window and prices](#stated-context-window-and-prices).
 - The default model and its provider cannot be switched off or deleted, so the last one stays until another model takes the default.
-- A provider that is on can have no model that is on: one added while there is a default, or one whose last model was switched off or deleted. Data Agent questions that name it are refused ([Provider references](#provider-references)); everything else that names it still uses its own config.
+- A provider that is on can have no model that is on: one added while there is a default, or one whose last model was switched off or deleted. No Data Agent question runs on it; everything else that names it still uses its own config.
 - A request that names a type reaches one provider of it: the default one, else the oldest enabled one. A benchmark arm that gives a `providerId` is run by the provider's type, so it reaches that same one.
 - `GET /api/llm/providers` lists every enabled provider, so two entries can have the same `type`.
 - Snowflake Cortex, Databricks and OpenAI-compatible servers have no env var fallback; they require a DB record to function.
@@ -249,7 +249,7 @@ The migration `add_llm_models` adds the table, drops the unique index on `type`,
 - **A type** (or alias): the default provider when it is of that type, else the oldest enabled one of that type, else none, and `LlmService` falls back to the environment variables.
 - **An id**: that provider. When it is switched off or deleted, `409 PROVIDER_NOT_AVAILABLE`; it never falls back to another provider or to the environment.
 
-**The model of a Data Agent question** that names a provider (`getProviderModel`) is the default model when it is of that provider, else its first one that is on. A type stands for every enabled provider of it, the oldest first. When none has a model that is on, the question is refused with `409 PROVIDER_NOT_AVAILABLE`, because the provider's own config names a model that is off or was never tested. The chat's message then ends `failed` with `provider_not_available`, and MCP `ask_question` fails with the same code. Two cases still answer from the provider's config: it waits for [the upgrade](#upgrade-of-existing-providers), or there is no default model at all (a new installation, or the environment answers).
+**A Data Agent question** names a model, not a provider (#1393). How a provider that an older chat or older settings name is read as a model: [Which model a question runs on](#which-model-a-question-runs-on-1393). Two cases still answer from the provider's config: it waits for [the upgrade](#upgrade-of-existing-providers), or there is no default model at all (a new installation, or the environment answers).
 
 `agentConfigs.<agent>.<type>` is looked up by the type of the resolved provider, so providers of one type share those settings. Traces (`llm_traces.provider`) record the type, never an id.
 
@@ -709,7 +709,8 @@ A person may use a model when it and its provider are on and one of these holds:
 - A new model is shared with nobody. A grant on the default model is stored and has no effect while it is the default.
 - Choosing another default changes no grant. Who had the old default only as the default loses it; `GET /api/llm/models/:id/access` of the old one says who keeps it, for the warning before the change.
 - Models the environment variables set up, and the models a benchmark arm names, have no row and are not items.
-- **Not built yet:** the Data Agent and MCP do not ask this service until a question can name a model (MDL.7); the Share dialog and Access review come with epic #1372.
+- The Data Agent and MCP ask it for every question ([which model a question runs on](#which-model-a-question-runs-on-1393)).
+- **Not built yet:** the Share dialog and Access review come with epic #1372.
 
 ### Audit
 
@@ -749,11 +750,41 @@ An answer runs on one `AnswerModel` (`apps/api/src/llm/llm.service.ts`): the que
 
 **Which model.** In this order:
 
-1. The chat (or the person's default provider, for MCP `ask_question`) names a provider: that provider's default model, else its first enabled one.
-2. No provider is named: the default model.
-3. No such model, as in a deployment with no provider in the database: the environment provider, or the one named, as described under "Agent Configuration".
+1. The model decided for the question ([below](#which-model-a-question-runs-on-1393)).
+2. When no registered model answers, as in a deployment with no provider in the database: the environment provider, or the one the chat names from before, as described under "Agent Configuration".
+
+A model that goes off between the last check and the start of the run ends the answer `failed` with `provider_not_available`. An error of the provider ends it too. Neither is ever answered by another model.
 
 `LlmService.resolveModel(modelId)` returns `{ modelId, providerId, providerType, providerName, model, name, steps }`, or null when the model or its provider is off or gone. It is kept for 60 seconds and dropped when a provider or model changes.
+
+#### Which model a question runs on (#1393)
+
+`ModelChoiceService` (`llm/model-choice.service.ts`) is the only place that decides it, for the web, a personal access token and MCP, in Standard, Deep research and without a semantic model:
+
+1. The model the question names (`modelId`). One the person cannot use is refused with 403 `MODEL_NOT_AVAILABLE`, the same for an id that does not exist: no message, no model call, no trace.
+2. The model of the chat's last question.
+3. The person's default model (`defaultModelId` of the user settings).
+4. The default model of the platform.
+
+In 2 to 4 a model the person can no longer use (off, deleted, or no longer shared with them) is skipped, and the answer says so: `modelNotice` `{ code: 'model_unavailable', from, to }` with the display names. `from` is the first one that was lost, by its name of then, also when it was deleted.
+
+- **Twice.** It is decided when the question is stored, and the stored model is checked again when its answer starts. Nothing in the stream request names a model. One lost in between is replaced by the person's default, else the platform's, with the same notice; the question was accepted, so it is not refused then.
+- **Order of the checks of a question:** the chat (404), access to its ontology (403 `ONTOLOGY_ACCESS_REMOVED`), its switch (409 `ONTOLOGY_NOT_AVAILABLE`), the model (403 `MODEL_NOT_AVAILABLE`). The daily token cap (429) comes when the answer starts. MCP checks the ontology, the model and the cap before it creates the chat. So nobody learns about a model through an ontology that is closed to them, and a wrong model does not count as use.
+- **Several servers.** Who may use what is read from the database each time (`ModelAccessService`), so a change made on another server counts at once. Settings of the model (its steps, its key) are up to 60 seconds old ([caching](#caching)).
+- **Benchmarks** name the model of an arm; nothing here is asked for them.
+
+**Where it is stored.** `data_chats.llm_model_id` with `last_model_name`, and `user_settings.default_model_id` with `default_model_name`. The keys are set null when the model is deleted; the names stay, for the notice. `data_chat_messages.model_choice` holds the decision for one answer. It is a column of its own because claiming, stopping and ending a pending answer compare its whole `metadata`, also in the version before. No response holds these columns: a chat has `model` and `modelNotice`, an answer `metadata.answerModel` and `metadata.modelNotice`.
+
+**From before a question could name a model.** `data_chats.llm_provider` and `defaultProvider` of the user settings name a provider, by id or type. They are read as a model when a question is asked, and nothing is copied: the models of existing providers are made at the start of the API (above), possibly by another server, and a server of the version before may still write either one during an update.
+
+| The provider | Read as |
+|---|---|
+| is on and has models the person can use | the oldest of them, which is the one the upgrade made; of a type, the default provider first |
+| has models, none of them for this person | lost |
+| is on without a model, and waits for the upgrade, or no model at all is the default | the provider itself, as before |
+| is off, or was deleted | lost; for a type, the environment while no model at all is the default |
+
+For a lost provider `from` is the model name the chat's last answer recorded, else the provider's name, else "The earlier model". The next question of a chat stores its model on it, so the provider is not read again. A `defaultProvider` still in the settings is newer than the model beside it, because choosing a model removes it. Requests that send `llmProvider` for a chat or `defaultProvider` are accepted for one release, and the value is ignored.
 
 **Name, effort and temperature of a step of a registered model.**
 
@@ -950,7 +981,7 @@ const TYPE_ALIASES: Record<string, ProviderType> = {
 };
 ```
 
-`data_chats.llm_provider = 'azure'` is resolved to `'azure_openai'` before DB lookup and model construction.
+An older `data_chats.llm_provider = 'azure'` is resolved to `'azure_openai'` before DB lookup and model construction.
 
 ---
 
@@ -1099,7 +1130,7 @@ const model = await llmService.getChatModel(provider, {
 });
 ```
 
-The Data Agent reads its entry this way only when no registered model answers; with one, see "What a Data Agent answer runs on". `provider` in this lookup is then the one the run uses: when the chat (or MCP `ask_question`) names none, it is the default provider's type (`resolveDataAgentProviderConfig` in `apps/api/src/data-agent/agent/provider-config.ts`, #1093).
+The Data Agent reads its entry this way only when no registered model answers; with one, see "What a Data Agent answer runs on". `provider` in this lookup is then the one the run uses: when an older chat names none, it is the default provider's type (`resolveDataAgentProviderConfig` in `apps/api/src/data-agent/agent/provider-config.ts`, #1093).
 
 ### Per-phase model and effort (Data Agent)
 
@@ -1314,6 +1345,7 @@ Cache invalidation is synchronous and in-process. In a multi-instance deployment
 | `apps/api/src/llm/provider-models.ts` | The lock, the one default, the model of a provider and the audit rows, for every write |
 | `apps/api/src/llm/llm-models.service.ts`, `llm-models.controller.ts` | The model endpoints |
 | `apps/api/src/llm/model-access.service.ts` | Which models a person may use |
+| `apps/api/src/llm/model-choice.service.ts` | Which model a question runs on |
 | `apps/api/src/access/sharing/llm-model-access.controller.ts` | Sharing a model |
 | `apps/api/src/llm/model-test-proof.ts` | `testedFor` and `testToken` |
 | `apps/api/src/llm/model-errors.ts`, `dto/llm-model.dto.ts` | Error codes and bodies of the model endpoints |

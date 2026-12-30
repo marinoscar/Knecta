@@ -17,6 +17,7 @@ import type {
   RetrievalHit,
   RetrievalMode,
 } from '../../ontologies/grounding/grounding.types';
+import type { ModelNotice } from '../../llm/model-choice.service';
 import type { ChartIntent } from './charts/build-chart-spec';
 import type { TurnSummary } from './conversation/turn-summary';
 import type { AgentMode, MessageResearchMetadata } from './research/types';
@@ -753,6 +754,8 @@ export interface DataAgentMessageMetadata {
    * ended before the agent started on it.
    */
   answerModel?: AnswerModelRecord;
+  /** The model took the place of one the person could no longer use (#1393). Display names. */
+  modelNotice?: ModelNotice;
   /**
    * The day relative periods were counted from, and whether the asker's profile
    * zone gave it (#1160). Never the zone's name.

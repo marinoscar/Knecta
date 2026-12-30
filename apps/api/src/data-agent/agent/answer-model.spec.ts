@@ -1,5 +1,6 @@
+import { ProviderNotAvailableException } from '../../llm/provider-ref';
 import type { RegisteredModel } from '../../llm/llm-provider.service';
-import { answerModelRecord, namedAnswerModel, resolveAnswerModel } from './answer-model';
+import { answerModelMetadata, answerModelRecord, namedAnswerModel, resolveAnswerModel } from './answer-model';
 
 /** Which model a question runs on (#1388). */
 describe('the model of an answer', () => {
@@ -16,7 +17,10 @@ describe('the model of an answer', () => {
   });
   const configs = { openai: { model: 'gpt-configured', reasoningLevel: 'low' }, anthropic: { model: 'claude-configured' } };
 
-  const setup = (models: { byDefault?: RegisteredModel | null; byProvider?: RegisteredModel | null } = {}) => ({
+  const DEFAULT = { model: null, ref: null };
+
+  const setup = (models: { byDefault?: RegisteredModel | null; byProvider?: RegisteredModel | null; byId?: RegisteredModel | null } = {}) => ({
+    resolveModel: jest.fn().mockResolvedValue(models.byId ?? null),
     resolveDefaultModel: jest.fn().mockResolvedValue(models.byDefault ?? null),
     resolveProviderModel: jest.fn().mockResolvedValue(models.byProvider ?? null),
     resolveProviderType: jest.fn().mockResolvedValue('azure_openai'),
@@ -25,9 +29,34 @@ describe('the model of an answer', () => {
     getProviderName: jest.fn(async (provider) => `name of ${provider ?? 'the default'}`),
   });
 
+  describe('decided for a question (#1393)', () => {
+    const choice = { model: { id: 'm1', name: 'Fast' }, ref: null };
+
+    it('is read by its id alone, with its steps', async () => {
+      const llm = setup({ byId: registered(), byDefault: registered({ modelId: 'other' }) });
+      const model = await resolveAnswerModel(llm, choice, configs);
+      expect(model).toMatchObject({ id: 'm1', ref: PROVIDER, config: { model: 'gpt-4.1', phases: { sql: { model: 'gpt-step' } } } });
+      expect(llm.resolveModel.mock.calls).toEqual([['m1']]);
+      expect(answerModelMetadata(model)).toEqual({ answerModel: { id: 'm1', name: 'Fast', provider: 'Main account' } });
+    });
+
+    it('is refused when it went off since: never another one in its place', async () => {
+      const llm = setup({ byDefault: registered(), byProvider: registered() });
+      await expect(resolveAnswerModel(llm, choice, configs)).rejects.toBeInstanceOf(ProviderNotAvailableException);
+      expect(llm.resolveDefaultModel).not.toHaveBeenCalled();
+      expect(llm.resolveProviderModel).not.toHaveBeenCalled();
+    });
+
+    it('carries the notice that it took the place of another into the metadata', async () => {
+      const notice = { code: 'model_unavailable' as const, from: 'Gone', to: 'The default model' };
+      const model = await resolveAnswerModel(setup({ byDefault: registered() }), { model: null, ref: null, notice }, {});
+      expect(answerModelMetadata(model)).toMatchObject({ modelNotice: { code: 'model_unavailable', from: 'Gone', to: 'Fast' } });
+    });
+  });
+
   it('a question that names no provider: the default model, with its steps and not the model of the Agent configuration', async () => {
     const llm = setup({ byDefault: registered() });
-    const model = await resolveAnswerModel(llm, null, configs);
+    const model = await resolveAnswerModel(llm, DEFAULT, configs);
     expect(model).toMatchObject({
       id: 'm1',
       name: 'Fast',
@@ -41,14 +70,14 @@ describe('the model of an answer', () => {
 
   it('the record holds the names of that moment: a later rename does not reach it', async () => {
     const row = registered();
-    const record = answerModelRecord(await resolveAnswerModel(setup({ byDefault: row }), null, {}));
+    const record = answerModelRecord(await resolveAnswerModel(setup({ byDefault: row }), DEFAULT, {}));
     row.name = 'Renamed';
     expect(record.name).toBe('Fast');
   });
 
   it('a chat that names a provider: a model of that provider', async () => {
     const llm = setup({ byDefault: registered(), byProvider: registered({ modelId: 'm2', name: 'Other' }) });
-    expect(await resolveAnswerModel(llm, 'anthropic', configs)).toMatchObject({ id: 'm2', name: 'Other' });
+    expect(await resolveAnswerModel(llm, { model: null, ref: 'anthropic' }, configs)).toMatchObject({ id: 'm2', name: 'Other' });
     expect(llm.resolveProviderModel).toHaveBeenCalledWith('anthropic');
     expect(llm.resolveDefaultModel).not.toHaveBeenCalled();
   });
@@ -57,7 +86,7 @@ describe('the model of an answer', () => {
     const llm = setup({
       byDefault: registered({ providerType: 'azure_openai', model: 'prod', steps: { sql: { model: 'cheap', lookupModel: 'gpt-4o' } } }),
     });
-    const { config } = await resolveAnswerModel(llm, null, {});
+    const { config } = await resolveAnswerModel(llm, DEFAULT, {});
     expect(config).toMatchObject({ deployment: 'prod', phases: { sql: { deployment: 'cheap', lookupModel: 'gpt-4o' } } });
     expect(config).not.toHaveProperty('model');
     expect(config?.phases?.sql).not.toHaveProperty('model');
@@ -67,7 +96,7 @@ describe('the model of an answer', () => {
     [null, 'openai', 'gpt-configured', 'name of the default', undefined],
     ['anthropic', 'anthropic', 'claude-configured', 'name of anthropic', 'anthropic'],
   ])('no provider in the database, the chat names %p: the environment, with the Agent configuration as a whole', async (provider, type, name, providerName, ref) => {
-    const model = await resolveAnswerModel(setup(), provider, configs);
+    const model = await resolveAnswerModel(setup(), { model: null, ref: provider }, configs);
     expect(model).toEqual({ id: null, name, provider: { type, name: providerName }, ref, config: configs[type as keyof typeof configs] });
     expect(answerModelRecord(model)).toEqual({ id: null, name, provider: providerName });
   });

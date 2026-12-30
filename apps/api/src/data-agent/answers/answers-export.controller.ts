@@ -24,7 +24,7 @@ import {
 
 const FILE_NOTE =
   'One row per answer, newest first: when, who asked (their name, else the user id, never an email), the question, follow-up, mode, outcome, ' +
-  'rating, reason, review requested, verified, provider, model, tokens, duration in seconds, model calls, signals, chat and message id. ' +
+  'rating, reason, review requested, verified, provider, model name, model at the provider, tokens, duration in seconds, model calls, signals, chat and message id. ' +
   'No comment, SQL, answer text or cost. A value that was not recorded is an empty cell. ' +
   'format xlsx (default) or csv (UTF-8 with a byte order mark). Text is never read as a formula. ' +
   'In xlsx a question longer than an Excel cell holds (32,767 characters) is cut with a note. ' +
@@ -74,7 +74,7 @@ export class AnswersExportController {
   @ApiDiagnosticsFilters()
   @ApiQuery({ name: 'verified', required: false, enum: ANSWERS_VERIFIED })
   @ApiQuery({ name: 'savable', required: false, enum: ANSWERS_SAVABLE })
-  @ApiQuery({ name: 'model', required: false, type: String })
+  @ApiQuery({ name: 'model', required: false, type: String, description: 'The display name (`modelName`) or the name at the provider (`model`), exactly' })
   @ApiAnswersFile()
   @ApiResponse({ status: 400, description: 'The format or a filter is not valid' })
   @ApiResponse({ status: 403, description: 'Missing data_agent:diagnostics' })

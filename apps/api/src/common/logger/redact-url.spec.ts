@@ -56,6 +56,13 @@ describe('redactUrl (BO.8)', () => {
     expect(redactUrl('/api/data-agent/chats/1/messages?search=x')).toBe('/api/data-agent/chats/1/messages?search=x');
   });
 
+  it('redacts the model filter of the answers and their export (#1393): a display name can be any text', () => {
+    const answers = '/api/ontologies/66666666-6666-4666-8666-666666666666/answers';
+    expect(redactUrl(`${answers}?model=Our%20own&page=2`)).toBe(`${answers}?model=${REDACTED}&page=2`);
+    expect(redactUrl(`${answers}/export?format=csv&model=x`)).toBe(`${answers}/export?format=csv&model=${REDACTED}`);
+    expect(redactUrl('/api/ai-usage/summary?model=x')).toBe('/api/ai-usage/summary?model=x');
+  });
+
   it('redacts the filter text of the concept list (OB.13, #733), not the routes of one concept', () => {
     const concepts = '/api/ontologies/66666666-6666-4666-8666-666666666666/business/concepts';
     expect(redactUrl(`${concepts}?page=1&q=secret%20words&sort=degree`)).toBe(`${concepts}?page=1&q=${REDACTED}&sort=degree`);

@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { LlmService } from './llm.service';
 import { LlmProviderService } from './llm-provider.service';
-import { ModelAccessService } from './model-access.service';
+import { ModelAccessModule } from './model-access.module';
 import { ModelUpgradeService } from './model-upgrade.service';
 import { LlmModelsController, LlmProviderModelsController } from './llm-models.controller';
 import { LlmModelsService } from './llm-models.service';
@@ -11,9 +11,9 @@ import { PrismaModule } from '../prisma/prisma.module';
 import { SettingsModule } from '../settings/settings.module';
 
 @Module({
-  imports: [PrismaModule, SettingsModule, AiUsageModule],
+  imports: [PrismaModule, SettingsModule, AiUsageModule, ModelAccessModule],
   controllers: [LlmProvidersController, LlmProviderModelsController, LlmModelsController],
-  providers: [LlmService, LlmProviderService, LlmModelsService, ModelAccessService, ModelUpgradeService],
-  exports: [LlmService, LlmProviderService, ModelAccessService],
+  providers: [LlmService, LlmProviderService, LlmModelsService, ModelUpgradeService],
+  exports: [LlmService, LlmProviderService, ModelAccessModule],
 })
 export class LlmModule {}

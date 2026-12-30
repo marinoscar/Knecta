@@ -835,7 +835,6 @@ The diagram covers the core tables only (columns are a selection). The other tab
     "useProviderImage": true,
     "customImageUrl": "string | null"
   },
-  "defaultProvider": "optional",
   "notifications": { "browser": true, "email": true, "sms": false },
   "dataAgent": { "activityLogOpen": false }
 }

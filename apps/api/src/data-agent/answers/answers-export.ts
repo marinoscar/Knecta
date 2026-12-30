@@ -41,6 +41,7 @@ const COLUMNS: readonly Column[] = [
   ['review_requested', ({ answer }) => answer.reviewRequested],
   ['verified', ({ answer }) => answer.verified],
   ['provider', ({ answer }) => answer.provider],
+  ['model_name', ({ answer }) => answer.modelName],
   ['model', ({ answer }) => answer.model],
   ['tokens_prompt', ({ answer }) => answer.tokens?.prompt],
   ['tokens_completion', ({ answer }) => answer.tokens?.completion],

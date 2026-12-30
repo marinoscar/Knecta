@@ -11,7 +11,7 @@ export const UserSettingsSchema = component(
       useProviderImage: z.boolean(),
       customImageUrl: z.string().nullable().optional(),
     }),
-    defaultProvider: z.string().optional(),
+    defaultModelId: z.string().uuid().nullable().describe('The model you ask with by default, or null. It can be one you can no longer use: a question then runs on the default model, with a notice.'),
     notifications: z.object({
       browser: z.boolean().optional(),
       email: z.boolean().optional(),

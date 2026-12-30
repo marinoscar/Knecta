@@ -20,6 +20,8 @@ const SENSITIVE_QUERY_PARAMS: ReadonlyArray<{ path: RegExp; params: readonly str
   // ACC.2 (#1376): the text typed to find a group, or a person or group to share with.
   { path: /\/api\/groups\/?$/, params: ['q'] },
   { path: /\/access\/subjects\/?$/, params: ['q'] },
+  // #1393: the model filter of the answers and their export takes a display name, which can be any text.
+  { path: /\/answers(?:\/export)?\/?$/, params: ['model'] },
   // #877: what Google or Microsoft sends back: the authorization code, the state and its error text.
   {
     path: /\/auth\/(?:google|microsoft)\/callback\/?$/,

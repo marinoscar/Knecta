@@ -197,6 +197,12 @@ function checkList(value: unknown) {
     .map((c) => ({ name: c.name as string, outcome: str(c.outcome), detail: text(c.detail) }));
 }
 
+function answerModelOf(meta: Rec): DiagnosticBundle['header']['answerModel'] {
+  const model = rec(meta.answerModel);
+  const name = str(model?.name);
+  return name ? { name, provider: str(model?.provider) } : null;
+}
+
 export function buildBundle(input: BuildBundleInput): DiagnosticBundle {
   const message = input.message;
   const meta = rec(message.metadata) ?? {};
@@ -286,6 +292,7 @@ export function buildBundle(input: BuildBundleInput): DiagnosticBundle {
       createdAt: iso(message.createdAt),
       benchmark: !!input.chat.benchmarkId,
       context: rec(diagnostics?.context),
+      answerModel: answerModelOf(meta),
     },
     question: {
       text: text(input.question?.content),

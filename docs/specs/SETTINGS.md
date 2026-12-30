@@ -148,7 +148,7 @@ export const userSettingsSchema = z.object({
     useProviderImage: z.boolean(),
     customImageUrl: z.string().url().nullable().optional(),
   }),
-  defaultProvider: z.string().max(50).optional(),
+  defaultProvider: z.string().max(50).optional(), // from before #1393: read, no longer written
   notifications: z.object({ browser, email, sms }).optional(), // each an optional boolean
   dataAgent: z.object({ activityLogOpen: z.boolean().optional() }).optional(),
   timeZone: timeZoneSchema.optional(), // apps/api/src/common/time/time-zone.ts
@@ -163,10 +163,13 @@ export const userSettingsSchema = z.object({
 | `profile.displayName` | String | `undefined` | Optional display name (synced to `users.display_name` column) |
 | `profile.useProviderImage` | Boolean | `true` | Use OAuth provider profile image (Google avatar) |
 | `profile.customImageUrl` | String | `undefined` | Custom profile image URL (overrides provider image) |
-| `defaultProvider` | String | `undefined` | User's preferred LLM provider for Data Agent ('openai', 'anthropic', 'azure') |
 | `notifications.browser` / `.email` / `.sms` | Boolean | `undefined` | Notification channels |
 | `dataAgent.activityLogOpen` | Boolean | `undefined` (closed) | The activity log under the Data Agent's activity line is open (DA5.2, #472); PATCH merges `dataAgent` key by key |
 | `timeZone` | String | `undefined` (not chosen) | The person's time zone: an IANA id or `UTC`; an offset, an abbreviation or an unknown name is 400. PATCH `null` removes it; PUT without it removes it. Returned by `GET /api/auth/me` (`null` when absent). Personal data: never logged with content, never in user lists or exports (`docs/specs/TIME-ZONES.md`) |
+
+**Default model** (`defaultModelId`, #1393): the registered model the person's questions run on when the chat has none yet. It is in the requests and responses of the three routes, but not in the stored JSON: it has the columns `user_settings.default_model_id` (set null when the model is deleted) and `default_model_name` (stays, for the notice), because a server of the version before drops JSON keys it does not know. One the person cannot use is 400 `MODEL_NOT_AVAILABLE`; the stored one sent back by a `PUT` is accepted. `null` removes it. When it is lost later, `GET` still returns it and the question runs on the platform's default, with a notice ([LLM-PROVIDERS.md](LLM-PROVIDERS.md#which-model-a-question-runs-on-1393)).
+
+`defaultProvider` in the stored JSON is what it replaced. It is still read, as a model of that provider, until the person chooses a model, and is no longer returned or accepted: in a request it is ignored (for one release).
 
 ### Default Values
 
@@ -229,9 +232,8 @@ const merged = {
 Special handling:
 - `undefined` (field left out) = don't change
 - `profile.customImageUrl: null` = clear the custom image URL
-- `timeZone: null` = remove the time zone (with `profile.customImageUrl`, the only nullable fields)
+- `timeZone: null` = remove the time zone; `defaultModelId: null` = remove the default model (with `profile.customImageUrl`, the only nullable fields)
 - `profile.displayName: ""` = clear the display name (`users.display_name` becomes `null`)
-- `defaultProvider` cannot be cleared with `null` or by leaving it out; PATCH keeps the stored value
 
 ---
 
@@ -930,7 +932,7 @@ GET /api/user-settings
       "useProviderImage": false,
       "customImageUrl": "https://example.com/avatar.png"
     },
-    "defaultProvider": "anthropic",
+    "defaultModelId": "2f6c0f7e-0c3b-4c55-9b0e-6f1d2a7c9e10",
     "updatedAt": "2025-01-15T10:00:00Z",
     "version": 5
   }
@@ -959,7 +961,7 @@ PUT /api/user-settings
     "displayName": "Alice Johnson",
     "useProviderImage": true
   },
-  "defaultProvider": "openai"
+  "defaultModelId": "2f6c0f7e-0c3b-4c55-9b0e-6f1d2a7c9e10"
 }
 ```
 

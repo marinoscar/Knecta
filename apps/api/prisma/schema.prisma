@@ -219,10 +219,17 @@ model UserSettings {
   value     Json
   version   Int      @default(1)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz
+  /// The model the person asks with by default (#1393). Beside `value`, not in it: a server of the version before drops keys of `value` it does not know.
+  /// A `defaultProvider` in `value` was written by such a server or before the upgrade, and wins (`ModelChoiceService`).
+  defaultModelId   String? @map("default_model_id") @db.Uuid
+  /// Its display name when it was chosen; stays when the model is deleted
+  defaultModelName String? @map("default_model_name") @db.VarChar(100)
 
   // Relations
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  defaultModel LlmModel? @relation(fields: [defaultModelId], references: [id], onDelete: SetNull)
 
+  @@index([defaultModelId])
   @@map("user_settings")
 }
 
@@ -1548,7 +1555,12 @@ model DataChat {
   id          String   @id @default(uuid()) @db.Uuid
   name        String   @db.VarChar(255)
   ontologyId  String   @map("ontology_id") @db.Uuid
+  /// Read only, for chats from before #1393: `ModelChoiceService` reads it as a model. Written for benchmark chats alone
   llmProvider      String?  @map("llm_provider") @db.VarChar(50)
+  /// The model of the last question (#1393); null when no registered model answered it, or it was deleted
+  llmModelId       String?  @map("llm_model_id") @db.Uuid
+  /// Its display name then; stays when the model is deleted
+  lastModelName    String?  @map("last_model_name") @db.VarChar(100)
   webSearchEnabled Boolean? @map("web_search_enabled")
   ownerId          String   @map("owner_id") @db.Uuid
   /// Set on chats the benchmark runner creates (BM.8); such chats never appear in chat lists.
@@ -1560,6 +1572,7 @@ model DataChat {
   ontology Ontology          @relation("OntologyDataChats", fields: [ontologyId], references: [id], onDelete: Cascade)
   owner    User              @relation("UserDataChats", fields: [ownerId], references: [id], onDelete: Cascade)
   benchmark Benchmark?       @relation("BenchmarkChats", fields: [benchmarkId], references: [id], onDelete: SetNull)
+  llmModel LlmModel?         @relation(fields: [llmModelId], references: [id], onDelete: SetNull)
   messages DataChatMessage[]
   shares   DataChatShare[]
   benchmarkTrials BenchmarkTrial[] @relation("BenchmarkTrialChat")
@@ -1569,6 +1582,7 @@ model DataChat {
   @@index([ownerId])
   @@index([ontologyId])
   @@index([benchmarkId])
+  @@index([llmModelId])
   @@map("data_chats")
 }
 
@@ -1586,6 +1600,9 @@ model DataChatMessage {
   heartbeatFast Boolean? @map("heartbeat_fast")
   // The owner asked to stop the answer; the process that writes it reads this (#817)
   stopRequestedAt DateTime? @map("stop_requested_at") @db.Timestamptz
+  /// The model decided for this answer (#1393): `{ id, name, notice? }` (`StoredModelChoice`); null for a benchmark or an older one.
+  /// Beside `metadata`, not in it: claims, also those of the version before, match the exact metadata of a pending answer. Never returned
+  modelChoice Json? @map("model_choice")
 
   // Relations
   chat      DataChat   @relation(fields: [chatId], references: [id], onDelete: Cascade)
@@ -2152,6 +2169,8 @@ model LlmModel {
   createdByUser User?       @relation("UserLlmModelsCreated", fields: [createdByUserId], references: [id], onDelete: SetNull)
   updatedByUser User?       @relation("UserLlmModelsUpdated", fields: [updatedByUserId], references: [id], onDelete: SetNull)
   grants        AccessGrant[]
+  chats         DataChat[]
+  defaultOf     UserSettings[]
 
   @@unique([providerId, model])
   @@map("llm_models")

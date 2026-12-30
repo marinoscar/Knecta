@@ -1062,6 +1062,29 @@ describe('Real responses match the API reference', () => {
       expect(body.data.assistantMessage.status).toBe('generating');
     });
 
+    it('a chat and a question whose last model is gone (#1393): the model, the notice, and no column behind them', async () => {
+      const gone = { llmModelId: null, lastModelName: 'Deleted model' };
+      const notice = { code: 'model_unavailable', from: 'Deleted model', to: 'Standard' };
+      db.llmModel.findMany.mockResolvedValue([{ id: OTHER, name: 'Standard', description: null, isDefault: true, provider: { id: ID, name: 'Main' } }]);
+      db.dataChat.findFirst.mockResolvedValue({
+        ...chat(),
+        ...gone,
+        messages: [message({ id: '2', role: 'assistant', metadata: { answerModel: { id: ID, name: 'Deleted model', provider: 'Main' }, modelNotice: notice } })],
+      });
+      const opened = await matches('get', '/api/data-agent/chats/{id}', 200, { params: { id: ID } });
+      expect(opened.data).toMatchObject({ model: { id: OTHER, name: 'Standard' }, modelNotice: notice });
+
+      db.dataChat.findFirst.mockResolvedValue({ ...chat(), ...gone });
+      db.ontology.findUnique.mockResolvedValue(ontology());
+      db.dataChatMessage.create.mockImplementation(({ data }: any) => message(data));
+      db.$transaction.mockImplementation((writes: any) => Promise.all(writes));
+      const sent = await matches('post', '/api/data-agent/chats/{id}/messages', 201, { params: { id: ID }, body: { content: 'How many orders?' } });
+      expect(sent.data.assistantMessage.metadata.modelNotice).toEqual(notice);
+      expect(JSON.stringify([opened, sent])).not.toMatch(/modelChoice|llmModelId|lastModelName/);
+      const refused = await matches('post', '/api/data-agent/chats/{id}/messages', 403, { params: { id: ID }, body: { content: 'Q', modelId: ID } });
+      expect(refused.code).toBe('MODEL_NOT_AVAILABLE');
+    });
+
     it('unknown chat', async () => {
       db.dataChat.findFirst.mockResolvedValue(null);
       await matches('get', '/api/data-agent/chats/{id}', 404, { params: { id: OTHER } });
@@ -1891,6 +1914,13 @@ describe('Real responses match the API reference', () => {
     it('user settings', async () => {
       db.userSettings.findUnique.mockResolvedValue(prismaRow('UserSettings', { value: DEFAULT_USER_SETTINGS }));
       await matches('get', '/api/user-settings', 200);
+    });
+
+    it('user settings with a default model (#1393)', async () => {
+      db.userSettings.findUnique.mockResolvedValue(
+        prismaRow('UserSettings', { value: DEFAULT_USER_SETTINGS, defaultModelId: ID, defaultModelName: 'Fast' }),
+      );
+      expect((await matches('get', '/api/user-settings', 200)).data.defaultModelId).toBe(ID);
     });
 
     it('user settings with a time zone', async () => {

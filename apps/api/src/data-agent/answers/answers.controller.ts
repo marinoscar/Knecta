@@ -82,7 +82,7 @@ export class AnswersController {
   @ApiDiagnosticsFilters()
   @ApiQuery({ name: 'verified', required: false, enum: ANSWERS_VERIFIED })
   @ApiQuery({ name: 'savable', required: false, enum: ANSWERS_SAVABLE })
-  @ApiQuery({ name: 'model', required: false, type: String })
+  @ApiQuery({ name: 'model', required: false, type: String, description: 'The display name (`modelName`) or the name at the provider (`model`), exactly' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
   @ApiData(AnswerSummaryPageSchema, { description: 'The answers' })
