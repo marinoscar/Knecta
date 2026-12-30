@@ -206,8 +206,10 @@ describe('Answer review (Integration)', () => {
     it('locks the message before it writes', async () => {
       await (await reviewer()).put({ rootCause: 'other' }).expect(200);
       const lock = context.prismaMock.$queryRaw;
-      expect(lock.mock.calls[0][0].join('?')).toContain('FOR NO KEY UPDATE');
-      expect(lock.mock.invocationCallOrder[0]).toBeLessThan(written().mock.invocationCallOrder[0]);
+      // Picked by its text: the application's own timers send raw statements too (#1459)
+      const at = lock.mock.calls.findIndex(([sql]: any[]) => String(sql.strings ?? sql).includes('FOR NO KEY UPDATE'));
+      expect(at).toBeGreaterThanOrEqual(0);
+      expect(lock.mock.invocationCallOrder[at]).toBeLessThan(written().mock.invocationCallOrder[0]);
     });
 
     it('replaces in full: an absent optional field is cleared and the traces are no longer kept', async () => {
