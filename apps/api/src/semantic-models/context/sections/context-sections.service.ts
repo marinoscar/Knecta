@@ -2,12 +2,12 @@ import { Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { createHash } from 'crypto';
 import { transactionLimits } from '../../../common/request-budget';
-import { yieldToEventLoop } from '../../../common/utils/yield-to-event-loop';
+import { pacer } from '../../../common/utils/yield-to-event-loop';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { SemanticModelSourcesService } from '../../sources/semantic-model-sources.service';
 import { CONTEXT_KIND_SELECT, withKind } from '../context-part-kind';
 import type { ContextPartKind } from '../context-parts';
-import { sectionMatcher, type SectionMatch } from './match-sections';
+import { sectionMatcher, type MatchableSection, type SectionMatch } from './match-sections';
 import { modelVocabulary } from './section-vocabulary';
 import { SECTIONS_SPLITTER_VERSION, splitSections } from './split-sections';
 
@@ -30,19 +30,6 @@ export interface SectionPart {
 
 /** Sections read or written at once: some megabytes at most, and others run in between. */
 const BATCH_ROWS = 250;
-
-/** Splitting and matching a long text is code only: other requests run after this long. */
-const SLICE_MS = 50;
-
-/** Call between two pieces of work; it waits only when the slice is used up. */
-export function pacer(): () => Promise<void> {
-  let since = performance.now();
-  return async () => {
-    if (performance.now() - since < SLICE_MS) return;
-    await yieldToEventLoop();
-    since = performance.now();
-  };
-}
 
 /**
  * Of the transaction that splits one stored part, which a `GET` can wait for:
@@ -127,6 +114,32 @@ export class ContextSectionsService {
     const pending = await this.prisma.semanticModelContextPart.findMany({ where: { semanticModelId, ...NOT_SPLIT }, select: { id: true } });
     for (const { id } of pending) await this.splitPart(id);
     await this.matchModel(semanticModelId);
+  }
+
+  /**
+   * The sections of a draft in the order of its context, some at a time: a part
+   * never split is split first. A file that is still read has none yet.
+   */
+  async *ofDraft(draftId: string): AsyncGenerator<MatchableSection[]> {
+    const parts = await this.prisma.semanticModelContextPart.findMany({
+      where: { draftId },
+      select: { id: true, sectionsSplitterVersion: true },
+      orderBy: { position: 'asc' },
+    });
+    for (const { id, sectionsSplitterVersion } of parts) {
+      if ((sectionsSplitterVersion ?? 0) < SECTIONS_SPLITTER_VERSION) await this.splitPart(id);
+      for (let after = -1; ; ) {
+        const rows = await this.prisma.semanticModelContextSection.findMany({
+          where: { partId: id, position: { gt: after } },
+          select: { heading: true, text: true, position: true },
+          orderBy: { position: 'asc' },
+          take: BATCH_ROWS,
+        });
+        if (rows.length > 0) yield rows;
+        if (rows.length < BATCH_ROWS) break;
+        after = rows[rows.length - 1].position;
+      }
+    }
   }
 
   /** By part; a part without a section, such as a file that could not be read, is not in the map. */

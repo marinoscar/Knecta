@@ -1,6 +1,6 @@
 import { HttpException, HttpStatus, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { requestBudgetSignal } from '../../common/request-budget';
-import { runYielding } from '../../common/utils/yield-to-event-loop';
+import { pacer, runYielding } from '../../common/utils/yield-to-event-loop';
 import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SemanticModelSourcesService } from '../sources/semantic-model-sources.service';
@@ -8,7 +8,6 @@ import type { ContextPartWrite } from './context-parts';
 import { differingSections, partChanges, TouchableModel, type ComparedPart, type ContextChangeKind, type Touched } from './context-impact';
 import { GenerationContextService } from './generation-context.service';
 import { NAMES_WAIT_IN_REQUEST_MS, SchemaTablesService } from './schema-tables.service';
-import { pacer } from './sections/context-sections.service';
 import { sectionMatcher, type MatchableSection, type SectionMatch } from './sections/match-sections';
 import { modelVocabulary, placesOf } from './sections/section-vocabulary';
 

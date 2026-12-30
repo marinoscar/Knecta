@@ -35,6 +35,7 @@ import {
   type ToolCallRecord,
 } from './tools';
 import type { ResearchBrief, ResearchSubQuestion, SubQuestionInvestigation } from './types';
+import { traceErrorText } from '../../../llm/credential-redaction';
 
 /**
  * One research sub-run in mode `tools` (#859; docs/specs/DATA_AGENT_RESEARCH.md
@@ -321,7 +322,7 @@ export async function runSubQuestionWithTools(subQuestion: ResearchSubQuestion, 
           return { kind: 'tools_unavailable' };
         }
         logger.warn(`Investigation of ${id} ended for ontology ${base.ontologyId}: a model call failed (${error instanceof Error ? error.constructor.name : 'error'})`);
-        return { kind: 'failed', error: error instanceof Error ? error.message : String(error) };
+        return { kind: 'failed', error: traceErrorText(error) };
       }
       turns += 1;
       if (turns === 1 && noReasoning) {
@@ -355,7 +356,7 @@ export async function runSubQuestionWithTools(subQuestion: ResearchSubQuestion, 
   try {
     ending = await runInSubQuestion(id, investigate);
   } catch (error) {
-    ending = { kind: 'failed', error: error instanceof Error ? error.message : String(error) };
+    ending = { kind: 'failed', error: traceErrorText(error) };
   }
   if (ending?.kind === 'tools_unavailable') {
     ended = true;

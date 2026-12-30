@@ -57,7 +57,7 @@ describe('step 3 while the run works', () => {
   it('says why the run failed above its steps, and starts again with the same choices', async () => {
     served = stoppedRun('failed', { at: 'check_metrics', errorCode: 'llm_error', steps: { check_metrics: { state: 'failed', errorCode: 'llm_error' } } }, over());
     await startRun();
-    const reason = await screen.findByText(/^The AI model did not answer as expected: check the AI provider, then start again\./);
+    const reason = await screen.findByText(/^The AI provider could not be reached or did not answer\. Ask an administrator to test it, then try again\./);
     const steps = screen.getByRole('list', { name: 'Steps of the run' });
     expect(reason.compareDocumentPosition(steps) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(steps).getByText('Propose and check metrics').closest('li')).toHaveTextContent('Failed');

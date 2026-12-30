@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { CatalogListingCache, type CatalogCacheReadOptions } from '../connections/catalog-cache/catalog-listing-cache.service';
 import { supportsDiscovery, tableSearchReach } from '../connections/drivers';
-import type { ColumnInfo, TableInfo } from '../connections/drivers/driver.interface';
+import type { ColumnInfo, TableInfo, TableSearch } from '../connections/drivers/driver.interface';
 import { classifyWarehouseError, isWarehouseTimeout, NoWarehouseError, UnityCatalogRequiredError } from '../connections/drivers/warehouse-error';
 import { assertCanListTables } from '../connections/source-discoverable';
 import { DiscoveryService } from '../discovery/discovery.service';
@@ -55,6 +55,9 @@ const MAX_SEARCH_CHUNK = 4_000;
 
 /** Tables read to sort a search by rows: an order the data source does not give. */
 const MAX_SORTED_BY_ROWS = 10_000;
+
+/** Tables read of a database (or an account) that have one of some names. */
+const MAX_NAMED = 10_000;
 
 /** Connection types whose tables are files; every other type is a warehouse. */
 const FILE_DB_TYPES: ReadonlySet<string> = new Set(['s3', 'azure_blob']);
@@ -181,6 +184,9 @@ const REASON_ORDER: readonly CatalogPartial['reason'][] = [
   'discovery_failed',
   'too_many_matches',
 ];
+
+/** What a search looks for; `names` is only for callers inside Knecta. */
+type SearchFilter = CatalogTableFilter & Pick<TableSearch, 'names'>;
 
 /** How much a search reads at a time. */
 interface SearchReads {
@@ -345,6 +351,23 @@ export class CatalogService {
     };
   }
 
+  /**
+   * The tables of the connections that have exactly one of the names, without
+   * letter case (#1343): one search on each, where `listTables` searches. In no
+   * particular order. The names are never logged.
+   */
+  async tablesNamed(connectionIds: string[], names: readonly string[]): Promise<{ tables: CatalogTableItem[]; partial: CatalogPartial[] }> {
+    const { streams, partial } = await this.search({ connectionIds, names }, { limit: () => MAX_NAMED, once: true }, Infinity);
+    const tables: CatalogTableItem[] = [];
+    for (const stream of streams) {
+      for (let table = stream.peek(); table; table = stream.peek()) {
+        tables.push(table);
+        stream.shift();
+      }
+    }
+    return { tables, partial };
+  }
+
   /** `GET /api/catalog/tables/columns`. */
   async listColumns(query: CatalogColumnsQuery): Promise<ColumnInfo[]> {
     const [connection] = await this.loadConnections([query.connectionId]);
@@ -491,10 +514,7 @@ export class CatalogService {
 
   /**
    * The matches number `window[0]` to `window[1]` (not included) over the
-   * connections, by name, with the number of all of them when it is known. The
-   * connections are read side by side within one time limit. 404
-   * `DATABASE_NOT_FOUND` when a database is named and none of the connections
-   * has it: one that has it, or could not say, is enough for a result.
+   * connections, by name, with the number of all of them when it is known.
    */
   private async findTables(
     filter: CatalogTableFilter,
@@ -502,6 +522,22 @@ export class CatalogService {
     window: [from: number, to: number],
     age: ListingAge,
   ): Promise<{ tables: CatalogTableItem[] } & Pick<CatalogTablesPage, 'total' | 'partial' | 'scope'>> {
+    const { streams, partial, scope } = await this.search(filter, reads, window[1], age);
+    return { tables: mergeStreams(streams, comparatorFor('name'), ...window), total: totalOf(streams), partial, scope };
+  }
+
+  /**
+   * The streams of a search, each read to `readTo` tables. The connections are
+   * read side by side within one time limit. 404 `DATABASE_NOT_FOUND` when a
+   * database is named and none of the connections has it: one that has it, or
+   * could not say, is enough for a result.
+   */
+  private async search(
+    filter: SearchFilter,
+    reads: SearchReads,
+    readTo: number,
+    age: ListingAge = {},
+  ): Promise<{ streams: TableStream[] } & Pick<CatalogTablesPage, 'partial' | 'scope'>> {
     const connections = await this.loadConnections(filter.connectionIds);
     const started = Date.now();
     const searches = await withTimeLimit(this.timeLimits.perConnection, (signal) =>
@@ -511,23 +547,21 @@ export class CatalogService {
           .map(async (connection) => {
             const search = await this.openSearch(connection, filter, reads, signal, age);
             // Here, not while merging: a connection that hangs must not use up the time of the others
-            await Promise.all(search.streams.map((s) => s.readTo(window[1])));
+            await Promise.all(search.streams.map((s) => s.readTo(readTo)));
             return search;
           }),
       ),
     );
     const streams = searches.flatMap((s) => s.streams);
-    const tables = mergeStreams(streams, comparatorFor('name'), ...window);
     if (searches.length > 0 && searches.every((s) => s.noSuchDatabase)) throw databaseNotFound();
     const partial = searches.flatMap(({ connectionId, reasons }) => {
       const reason = REASON_ORDER.find((r) => reasons.has(r));
       return reason ? [{ connectionId, reason }] : [];
     });
-    this.logger.log(`Catalog search over ${connections.length} connection(s): ${tables.length} table(s) in ${Date.now() - started} ms`);
+    this.logger.log(`Catalog search over ${connections.length} connection(s): ${streams.reduce((n, s) => n + s.read, 0)} table(s) read in ${Date.now() - started} ms`);
     for (const p of partial) this.logger.warn(`Catalog search: connection ${p.connectionId} not read in full (${p.reason})`);
     return {
-      tables,
-      total: totalOf(streams),
+      streams,
       partial,
       scope: searches.map(({ connectionId, searched }) => ({ connectionId, searched })),
     };
@@ -536,7 +570,7 @@ export class CatalogService {
   /** A search on one connection, with a stream per database it reads, or one for the whole account. No table is read yet. */
   private async openSearch(
     connection: CatalogConnection,
-    filter: CatalogTableFilter,
+    filter: SearchFilter,
     reads: SearchReads,
     signal: AbortSignal,
     age: ListingAge,
@@ -594,7 +628,7 @@ export class CatalogService {
     connection: CatalogConnection,
     discovery: CachedDiscovery,
     database: string | undefined,
-    filter: CatalogTableFilter,
+    filter: SearchFilter,
     reads: SearchReads,
     reasons: ConnectionSearch['reasons'],
     signal: AbortSignal,
@@ -609,6 +643,7 @@ export class CatalogService {
       try {
         const { data: found } = await discovery.searchTables(connection.id, {
           q: named ? undefined : filter.q,
+          names: filter.names,
           database,
           schema: filter.schema,
           types: filter.type === undefined ? undefined : [filter.type === 'view' ? 'VIEW' : 'TABLE'],
@@ -648,7 +683,7 @@ export class CatalogService {
     connection: CatalogConnection,
     discovery: CachedDiscovery,
     databaseName: string,
-    filter: CatalogTableFilter,
+    filter: SearchFilter,
     reasons: ConnectionSearch['reasons'],
     signal: AbortSignal,
   ): Promise<CatalogTableItem[]> {
@@ -658,14 +693,15 @@ export class CatalogService {
       return [];
     };
     const q = filter.q?.toLowerCase();
-    const holds = (name: string) => !q || name.toLowerCase().includes(q);
+    const names = filter.names && new Set(filter.names.map((name) => name.toLowerCase()));
+    const holds = (name: string) => (!q || name.toLowerCase().includes(q)) && (!names || names.has(name.toLowerCase()));
     const target = { connectionId: connection.id, databaseName };
     // A name the search is limited to is not searched: every table in it would match (`TableSearch`)
     const wholeDatabase = this.matchesDatabase(connection, databaseName, filter);
     const schemas = itemsOrNone(await orTimedOut(signal, () => readSchemas(discovery, target, { signal }))).map((s) => s.name);
     const perSchema = await Promise.all(
       wanted(schemas, filter.schema).map(async (schema) => {
-        const whole = wholeDatabase || (filter.schema === undefined && holds(schema));
+        const whole = wholeDatabase || (filter.schema === undefined && !names && holds(schema));
         return itemsOrNone(await orTimedOut(signal, () => readTables(discovery, target, schema, { signal })))
           .filter((t) => (whole || holds(t.name)) && (!filter.type || typeOf(connection, t) === filter.type))
           .map((t) => toItem(connection, databaseName, schema, t));

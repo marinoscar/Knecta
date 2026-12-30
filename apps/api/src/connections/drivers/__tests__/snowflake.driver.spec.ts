@@ -654,6 +654,97 @@ describe('SnowflakeDriver.searchTables (#1342)', () => {
   });
 });
 
+describe('SnowflakeDriver.searchTables with names (#1343)', () => {
+  const row = (name: string, extra: Record<string, unknown> = {}) => ({ database_name: 'DB', schema_name: 'PUBLIC', name, ...extra });
+  const shows = () => executed.map((e) => e.sqlText).filter((sql) => sql.startsWith('SHOW'));
+  /** `listing` answers a SHOW without a pattern, `one` a SHOW with one. */
+  const holding = (listing: (what: string) => object[], one: (what: string, pattern: string) => object[] = () => []) => {
+    answer = (sql) => {
+      const [, what, pattern] = /^SHOW TERSE (TABLES|VIEWS)(?: LIKE '(.*)')? IN /.exec(sql) ?? [];
+      return (what ? (pattern === undefined ? listing(what) : one(what, pattern)) : []) as Record<string, unknown>[];
+    };
+  };
+  const full = (prefix: string) => Array.from({ length: 10_000 }, (_, i) => row(`${prefix}${i}`));
+
+  it('lists every table and view in the short form, two statements, and keeps the names asked for without case', async () => {
+    holding((what) =>
+      what === 'TABLES'
+        ? [row('ORDERS'), row('Orders', { database_name: 'ARCHIVE' }), row('ORDERS_2'), row('ORDERS', { schema_name: 'INFORMATION_SCHEMA' }), row('ORDERS', { database_name: 'SNOWFLAKE' })]
+        : [row('CLIENTS')],
+    );
+
+    const found = await new SnowflakeDriver().searchTables(params, { names: ['orders', 'clients', 'missing'], limit: 10_000 });
+
+    expect(found).toEqual({
+      items: [
+        { database: 'DB', schema: 'PUBLIC', name: 'CLIENTS', type: 'VIEW' },
+        { database: 'DB', schema: 'PUBLIC', name: 'ORDERS', type: 'TABLE' },
+        { database: 'ARCHIVE', schema: 'PUBLIC', name: 'Orders', type: 'TABLE' },
+      ],
+      next: null,
+      total: 3,
+    });
+    expect(shows()).toEqual(['SHOW TERSE TABLES IN ACCOUNT LIMIT 10000', 'SHOW TERSE VIEWS IN ACCOUNT LIMIT 10000']);
+  });
+
+  it('lists one database and only the types asked for', async () => {
+    holding(() => [row('V_ORDERS')]);
+
+    await new SnowflakeDriver().searchTables(params, { names: ['v_orders'], database: 'My"DB', types: ['VIEW'], limit: 10 });
+
+    expect(shows()).toEqual(['SHOW TERSE VIEWS IN DATABASE "My""DB" LIMIT 10000']);
+  });
+
+  it('looks the first 50 names up one by one when a listing is cut, and says when others were not', async () => {
+    const names = ["o'brien%", ...Array.from({ length: 59 }, (_, i) => `name${i}`)];
+    holding(
+      (what) => (what === 'TABLES' ? full('T') : []),
+      (_what, pattern) => (pattern === 'name0' ? [row('NAME0'), row('NAMEX0')] : []),
+    );
+
+    const found = await new SnowflakeDriver().searchTables(params, { names, limit: 10_000 });
+
+    const single = shows().filter((sql) => sql.includes(' LIKE '));
+    expect(single).toHaveLength(50);
+    expect(single).toContain("SHOW TERSE TABLES LIKE 'name48' IN ACCOUNT LIMIT 10000");
+    expect(single.join(' ')).not.toContain('name49');
+    // Nothing of a name can end the literal or act as `%`
+    expect(single).toContain("SHOW TERSE TABLES LIKE 'o_brien_' IN ACCOUNT LIMIT 10000");
+    // Only the kind that was cut; and at most 2 listings and 50 names per kind
+    expect(single.filter((sql) => sql.includes('VIEWS'))).toEqual([]);
+    expect(shows()).toHaveLength(52);
+    expect(found.items.map((t) => t.name)).toEqual(['NAME0']);
+    expect(found.truncated).toBe('too_many_matches');
+    expect(found).not.toHaveProperty('total');
+  });
+
+  it('is complete after a cut listing when every name was looked up, and does not repeat a table', async () => {
+    holding(
+      (what) => (what === 'TABLES' ? [row('PEDIDOS'), ...full('T')].slice(0, 10_000) : []),
+      (_what, pattern) => (pattern === 'pedidos' ? [row('PEDIDOS')] : []),
+    );
+
+    const found = await new SnowflakeDriver().searchTables(params, { names: ['pedidos', 'clientes'], limit: 10_000 });
+
+    expect(found.items.map((t) => t.name)).toEqual(['PEDIDOS']);
+    expect(found.total).toBe(1);
+    expect(found).not.toHaveProperty('truncated');
+    expect(shows()).toHaveLength(4);
+  });
+
+  it('is too_many_matches when the lookup of one name is cut too', async () => {
+    holding(
+      (what) => (what === 'TABLES' ? full('T') : []),
+      () => full('X'),
+    );
+
+    const found = await new SnowflakeDriver().searchTables(params, { names: ['pedidos'], types: ['TABLE'], limit: 10_000 });
+
+    expect(found.truncated).toBe('too_many_matches');
+    expect(found.items).toEqual([]);
+  });
+});
+
 describe('SnowflakeDriver.countTables (#1342)', () => {
   const inSchema = (schema_name: string) => ({ schema_name });
 

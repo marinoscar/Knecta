@@ -49,18 +49,16 @@ The context is kept with the model. Change it later with the model's **Context**
 
 ## 2. Tables
 
-The step has three screens, the same on phone, tablet and desktop:
+Pick the tables of the connections you ticked. You can search or browse.
 
-1. **Sources.** One card per chosen connection. Pick one.
-2. **Databases.** The databases of that connection. This screen is skipped when there is only one.
-3. **Tables.** The schemas of the database as groups that open and close. Tick tables.
+<img src="../ux/mocks/semantic-model-context-and-evidence/04-tables.png" alt="The Tables step: a search box, filters, the matching tables, databases and schemas, and the selected tables" width="100%">
 
-<img src="../ux/screenshots/web-semantic-model-wizard-tables-desktop-dark.png" alt="The Tables step: the tables of one database grouped by schema, the selected tables on the right and the bar with Next" width="100%">
+- **Search** by table, schema or database name. Narrow with **Connection**, **Database**, **Schema** and **Type**. **Select all** takes every match, on every page.
+- **Browse** one level at a time: pick a database, then a schema. **Add the whole schema** takes the tables it has now; **Open** lists them so you can tick some.
+- **In your documents** lists the tables that your notes and files name.
+- At the bottom you see how the selection was built. Remove a part with its button, or open **See the n tables** to remove single tables and see **Columns to profile** and **Estimated time**.
 
-- **Select all** takes every table of a schema, or every match of a search, on every page.
-- To add tables from another source, go back to the sources (**Add from another source**). The selection is kept when you change source or database.
-- **Or find a table by name in every source**, under the cards, searches the chosen sources at once. It reads each connection's default database (every database when none is saved).
-- The bar at the bottom shows the number of tables and sources and **Next**. Tap the number to review the selection, remove tables, and see **Columns to profile** and **Estimated time**. On a desktop the selection is a panel on the right.
+On PostgreSQL a search looks in the saved database unless you choose another one.
 
 A run takes at most 2,000 tables and 20 connections.
 

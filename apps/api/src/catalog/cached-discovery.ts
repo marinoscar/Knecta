@@ -55,8 +55,8 @@ export class CachedDiscovery implements CatalogBrowser {
 
   /** One chunk of a search. Its text is part of the key, which stays in memory and is not logged. */
   async searchTables(_connectionId: string, search: TableSearch): Promise<{ data: TableSearchResult }> {
-    const { q, database, schema, types, limit, after } = search;
-    const path = ['search', JSON.stringify([q?.toLowerCase(), database, schema, types, limit, after])];
+    const { q, names, database, schema, types, limit, after } = search;
+    const path = ['search', JSON.stringify([q?.toLowerCase(), database, schema, types, limit, after, names])];
     const { data } = await this.read(
       path,
       async () => {
