@@ -1,6 +1,6 @@
 # Number formats of result columns
 
-Status: the format is worked out and sent (NF.1, #1485), can be stored on a field or metric of a semantic model (NF.4, #1488), is drawn by the web result table, live preview (NF.2, #1486) and charts (NF.3, #1487), and the answer text and the Deep research report write numbers in it (NF.8, #1492; epic #1484).
+Status: the format is worked out and sent (NF.1, #1485), can be stored on a field or metric of a semantic model (NF.4, #1488), is proposed when a model is generated (NF.6, #1490), is shown in the Excel workbook (NF.7, #1491), is drawn by the web result table, live preview (NF.2, #1486) and charts (NF.3, #1487), and the answer text and the Deep research report write numbers in it (NF.8, #1492; epic #1484).
 
 An answer once showed the year 2023 as `2,023`. A number alone does not say what it is, so the API decides, for every numeric column of a result, what the number means. The web and later consumers only draw it.
 
@@ -120,6 +120,29 @@ No other key is allowed. A format on a dataset, relationship or concept means no
 
 **In an answer** (`apps/api/src/data-agent/agent/utils/model-formats.ts`): built once per answer from the model as it is now, so no rebuild is needed; no query, no cache. A result column traced to a table and column finds the dataset among those of the step's connection, then the field that reads the column (for a query dataset also the field of that name). The rules for aggregates apply to the format: `SUM(net_amount)` keeps an amount in USD, `COUNT` is a count, `net_amount / orders` gets none. A calculated column (not a plain one) with the name of a metric that states a format, without case, takes the metric's. Two metrics of one name with different formats state nothing. Standard and Deep research do the same.
 
+## Proposed at generation
+
+The describe call (one per batch of columns) and the metrics call of a generation run also answer `number_format` for each field and metric: `{ kind, decimals, currency, percent_scale, unit }`, every key required and nullable, or `null` (`NumberFormatProposalSchema`, `agent/osi/number-format-proposal.ts`). No call is added and the warehouse is not asked anything more. The prompts ask for `null` unless the evidence is clear, and always for text, dates and booleans.
+
+`acceptProposedFormat` (same file) decides in code what is stored. It never fails a call or causes a retry: a bad proposal is no format, and the field or metric is otherwise complete.
+
+| Proposal | Result |
+|---|---|
+| a value the kind does not take (`currency` of a count, `decimals` of a year) | that value is left out |
+| `currency` in small letters, `decimals` outside 0 to 10 | capitals; 0 or 10 |
+| breaks a rule of a stored format (a `percent` without a scale, a `unit` without a unit or over 20 characters, a currency that is no code) | dropped whole |
+| any format on a column that is not numeric | dropped whole |
+| `year`, and the smallest or largest profiled value is outside 1900 to 2100 | dropped whole |
+| `percent` with `fraction`, and an absolute smallest or largest value over 10 | dropped whole |
+| a `currency` nothing states | the currency is left out, the rest stays |
+
+A currency is stated when the generation context the call was given, or the name or comment of a column behind the value, holds its code, symbol or name in English or Spanish (`agent/osi/currency-mentions.ts`: a list of common currencies; another one is recognised only by its code in capitals). "Dollars" and "pesos" without a country count for those currencies; "peso" and "pounds" alone count for none. For a metric the columns are those its formula reads; the name the model chose for the metric is not evidence. The profile has no smallest or largest value of a metric, so only the other rules apply to it.
+
+- **Regeneration** follows "In the semantic model": a stated format is never replaced.
+- **AI drafts of a metric** use the same shape and cleaning. The person's request counts as context, and a format the form already has is kept. Dataset drafts change no format.
+- **The verifier and the repair step** neither see nor change it.
+- **Run report:** `numberFormats: { fields, metrics, dropped }`, counts only. `dropped` counts proposals dropped whole, not a currency left out; `metrics` counts kept metrics.
+
 ## In the web
 
 `apps/web/src/ui/numberFormat.ts` (design system §8.15):
@@ -176,4 +199,3 @@ The rows fallback of both (`column = value` lines) shows the raw values.
 ## Not built yet
 
 - NF.5 (#1489): editors.
-- NF.6 (#1490): proposed at generation.
