@@ -58,6 +58,8 @@ import {
   type FieldValues,
 } from './datasetDocument';
 import { fragmentProblems, isOwnFragmentProblem, problemsOf } from './ossieProblems';
+import { NumberFormatInput } from '../authoring/NumberFormatInput';
+import { isNumberFormatProblem, mayBeNumber, numberFormatMissing } from '../authoring/numberFormatValue';
 import { ProposalNotice } from '../regeneration/ProposalCompare';
 import { SuggestButton } from '../suggestions/SuggestButton';
 import { SuggestionPanel } from '../suggestions/SuggestionPanel';
@@ -172,6 +174,12 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
   const expressionMissing = values.expression.trim() === '';
   const dataset = field.dataset ?? field.key.split('.')[0];
 
+  const formatMissing = numberFormatMissing(values.numberFormat);
+  // A problem of this field's format is shown at its section; the others are listed above the form.
+  // It shares its pointer with the display name: the message tells them apart
+  const formatPrefix = `${fieldPointer(document, field.key) ?? ''}/custom_extensions: `;
+  const formatProblems = problems.filter((p) => p.startsWith(formatPrefix) && isNumberFormatProblem(p.slice(formatPrefix.length)));
+  const listedProblems = problems.filter((p) => !formatProblems.includes(p));
   const set = <K extends keyof FieldValues>(k: K, v: FieldValues[K]) => setValues((cur) => ({ ...cur, [k]: v }));
   const addSynonyms = (list: string[]) =>
     setValues((cur) => {
@@ -208,7 +216,7 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
   };
 
   const save = async (accept: boolean) => {
-    if (!document || readOnly || expressionMissing) return;
+    if (!document || readOnly || expressionMissing || formatMissing) return;
     setBusy(true);
     setStale(false);
     setProblems([]);
@@ -367,11 +375,11 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
           {STALE_VERSION_MESSAGE}
         </Alert>
       )}
-      {problems.length > 0 && (
+      {listedProblems.length > 0 && (
         <Alert severity="error">
           <AlertTitle>The model would not be valid with this change</AlertTitle>
           <Box component="ul" sx={{ m: 0, pl: 2 }}>
-            {problems.map((p) => (
+            {listedProblems.map((p) => (
               <li key={p}>{p}</li>
             ))}
           </Box>
@@ -444,6 +452,14 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
                 </Button>
               </WarehouseAction>
             </Box>
+          )}
+          {(values.numberFormat !== null || stored.numberFormat !== null || mayBeNumber(values.dataType)) && (
+            <NumberFormatInput
+              value={values.numberFormat}
+              onChange={(v) => set('numberFormat', v)}
+              readOnly={readOnly}
+              error={formatProblems.map((p) => p.slice(formatPrefix.length)).join(' ') || undefined}
+            />
           )}
           <PanelField
             label={
@@ -553,15 +569,20 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
           ) : (
             tab === 'form' && (
               <>
+                {formatMissing && (
+                  <Typography variant="body2" color="error" sx={{ flexBasis: '100%' }}>
+                    {formatMissing}
+                  </Typography>
+                )}
                 <Button
                   variant="contained"
                   onClick={() => void save(true)}
-                  disabled={busy || expressionMissing || (!formDirty && field.reviewStatus === 'accepted')}
+                  disabled={busy || expressionMissing || formatMissing !== null || (!formDirty && field.reviewStatus === 'accepted')}
                   startIcon={busy ? <CircularProgress size={16} color="inherit" /> : undefined}
                 >
                   Save and accept
                 </Button>
-                <Button variant="outlined" onClick={() => void save(false)} disabled={busy || !formDirty || expressionMissing}>
+                <Button variant="outlined" onClick={() => void save(false)} disabled={busy || !formDirty || expressionMissing || formatMissing !== null}>
                   Save
                 </Button>
                 {field.reviewStatus !== 'rejected' && (

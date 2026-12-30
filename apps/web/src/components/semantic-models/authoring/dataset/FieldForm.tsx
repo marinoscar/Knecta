@@ -6,8 +6,11 @@
 import { Box, FormControlLabel, Switch } from '@mui/material';
 import type { Fragment } from '../../../../services/semanticModelAuthoring';
 import { fieldValues } from '../../review/datasetDocument';
+import { problemsAt } from '../draftProblems';
+import { NumberFormatInput } from '../NumberFormatInput';
+import { isNumberFormatProblem, mayBeNumber } from '../numberFormatValue';
 import type { ElementEditor } from '../useElementEditor';
-import { nameOf, withContext, withExpression, withKnecta, withText, withTime } from './datasetDraft';
+import { nameOf, withContext, withExpression, withKnecta, withNumberFormat, withText, withTime } from './datasetDraft';
 import { ChipsInput, DraftText } from './DraftInputs';
 
 export interface FieldFormProps {
@@ -21,13 +24,23 @@ export interface FieldFormProps {
   /** Only the name and the texts can change. */
   textsOnly?: boolean;
   fieldProps: ElementEditor['fieldProps'];
+  /** The problems the form shows: those of the number format are shown at its own section. */
+  problems?: ElementEditor['problems'];
 }
 
-export function FieldForm({ fragment, onChange, nameLocked, isNew, readOnly, textsOnly = false, fieldProps }: FieldFormProps) {
+export function FieldForm({ fragment, onChange, nameLocked, isNew, readOnly, textsOnly = false, fieldProps, problems = [] }: FieldFormProps) {
   const v = fieldValues(fragment);
   const name = nameOf(fragment);
   // Renaming a field that exists must not move it to another column
   const follows = isNew && (v.expression === '' || v.expression === name);
+  const formatProblems = problems.filter((p) => isNumberFormatProblem(p.message));
+  // The data type shares its pointer with the number format: the message tells them apart
+  const dataTypeHint = 'For example: integer, varchar, timestamp';
+  const typeProblems = problemsAt(problems, '/custom_extensions', true).filter((p) => !isNumberFormatProblem(p.message));
+  const dataTypeProps =
+    formatProblems.length > 0
+      ? { error: typeProblems.length > 0, helperText: typeProblems.map((p) => p.message).join(' ') || dataTypeHint }
+      : fieldProps('/custom_extensions', dataTypeHint, true);
   return (
     <Box sx={{ display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 2, pt: 0.5, alignItems: 'start' }}>
       <DraftText
@@ -49,7 +62,17 @@ export function FieldForm({ fragment, onChange, nameLocked, isNew, readOnly, tex
         onValue={(s) => onChange((f) => withExpression(f, s))}
         {...fieldProps('/expression', 'A column of the table, or SQL over its columns', true)}
       />
-      <DraftText label="Data type" mono value={v.dataType} readOnly={readOnly || textsOnly} onValue={(s) => onChange((f) => withKnecta(f, 'data_type', s))} {...fieldProps('/custom_extensions', 'For example: integer, varchar, timestamp', true)} />
+      <DraftText label="Data type" mono value={v.dataType} readOnly={readOnly || textsOnly} onValue={(s) => onChange((f) => withKnecta(f, 'data_type', s))} {...dataTypeProps} />
+      {(v.numberFormat !== null || mayBeNumber(v.dataType)) && (
+        <Box sx={{ gridColumn: '1 / -1', minWidth: 0 }}>
+          <NumberFormatInput
+            value={v.numberFormat}
+            onChange={(format) => onChange((f) => withNumberFormat(f, format))}
+            readOnly={readOnly}
+            error={formatProblems.map((p) => p.message).join(' ') || undefined}
+          />
+        </Box>
+      )}
       <DraftText
         label="Description"
         multiline

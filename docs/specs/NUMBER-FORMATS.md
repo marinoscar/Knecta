@@ -1,6 +1,6 @@
 # Number formats of result columns
 
-Status: the format is worked out and sent (NF.1, #1485), can be stored on a field or metric of a semantic model (NF.4, #1488), is proposed when a model is generated (NF.6, #1490), is shown in the Excel workbook (NF.7, #1491), is drawn by the web result table, live preview (NF.2, #1486) and charts (NF.3, #1487), and the answer text and the Deep research report write numbers in it (NF.8, #1492; epic #1484).
+Status: built (epic #1484). The format is worked out and sent (NF.1, #1485), can be stored on a field or metric of a semantic model (NF.4, #1488), is set by a person in its editors (NF.5, #1489), is proposed when a model is generated (NF.6, #1490), is shown in the Excel workbook (NF.7, #1491), is drawn by the web result table, live preview (NF.2, #1486) and charts (NF.3, #1487), and the answer text and the Deep research report write numbers in it (NF.8, #1492).
 
 An answer once showed the year 2023 as `2,023`. A number alone does not say what it is, so the API decides, for every numeric column of a result, what the number means. The web and later consumers only draw it.
 
@@ -152,6 +152,18 @@ A currency is stated when the generation context the call was given, or the name
 - `year` and `code` columns are left-aligned. Where the shown text says something else than the value (rounded, `%`, currency, unit), the table gives the exact value on hover, focus and to assistive technology.
 - The research report shows no table of stored rows.
 
+## In the editors
+
+A person sets the format in the metric editor, the field form of the dataset editor and the field panel; the metric panel shows it in words. All use one section, `authoring/NumberFormatInput.tsx` (values and words in `numberFormatValue.ts`).
+
+- **Automatic** stores nothing: the key is removed, and no empty extension is left.
+- A new amount starts with 2 decimals and a new percent with 1; both are stored. Changing the kind drops the values the new kind does not take.
+- A percent without "How the value is stored", or a unit without its unit, cannot be saved.
+- A field has the section when its data type may be a number (or is not known), or a format is stored.
+- Without access to the connection a person with level `edit` can still change it.
+- A `number_format:` problem of the API is shown at the section. The display name shares its pointer, so the message tells them apart.
+- Change history shows it as **Number format**, in words ("Amount, 2 decimals, USD").
+
 ### Charts
 
 The numbers of a `ChartSpec` stay raw; the spec says how they are written (see "Where it is"). `ChartRenderer.tsx` and `chartAxis.ts` in `components/data-agent/` draw it.
@@ -195,7 +207,3 @@ The rows fallback of both (`column = value` lines) shows the raw values.
 - Nothing breaks without a format.
 - No value is logged: column names, kinds and counts at most.
 - The API decides what a number is; the web draws it in the browser's language. Text the API writes uses `en-US`.
-
-## Not built yet
-
-- NF.5 (#1489): editors.

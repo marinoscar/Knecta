@@ -7,6 +7,7 @@
 import type { ChangedField, HistoryElementState, HistoryKind } from '../../services/changeHistory';
 import type { CheckStatus, ReviewStatus } from '../../services/semanticModelElements';
 import { isQueryDataset } from '../semantic-models/authoring/dataset/query/queryDataset';
+import { numberFormatWords } from '../semantic-models/authoring/numberFormatValue';
 import { fragmentYaml } from '../semantic-models/regeneration/fragmentDiff';
 import { knectaValue } from '../semantic-models/review/datasetDocument';
 import { CHECK_STATUS_LABEL } from '../semantic-models/review/reasonSentences';
@@ -223,7 +224,8 @@ function sideOf(kind: HistoryKind, field: ChangedField, state: HistoryElementSta
       return { lines: b.dimension === undefined ? [] : split(fragmentYaml(b.dimension)) };
     case 'number_format': {
       const format = knectaValue(b, 'number_format');
-      return { lines: format === undefined ? [] : split(fragmentYaml(format)) };
+      // In words; a shape the editors do not know is shown as it is stored
+      return { lines: format === undefined ? [] : split(numberFormatWords(format) ?? fragmentYaml(format)) };
     }
     case 'content':
       return { lines: split(contentText(kind, fragment)) };

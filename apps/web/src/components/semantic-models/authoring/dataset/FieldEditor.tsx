@@ -15,10 +15,11 @@ import { useState } from 'react';
 import { Alert } from '@mui/material';
 import { checkElement, type CheckElementResult, type ElementCheck, type Fragment } from '../../../../services/semanticModelAuthoring';
 import { useConfirm } from '../../../../ui';
-import { fieldSourceColumn } from '../../review/datasetDocument';
+import { fieldSourceColumn, fieldValues } from '../../review/datasetDocument';
 import { reasonSentence } from '../../review/reasonSentences';
 import { ElementEditorDialog } from '../ElementEditorDialog';
 import { CheckResultCard } from '../EditorParts';
+import { numberFormatMissing } from '../numberFormatValue';
 import type { SaveOutcome } from '../saveSequence';
 import type { StoredElement } from '../storedElement';
 import { useElementEditor } from '../useElementEditor';
@@ -88,7 +89,7 @@ export function FieldEditor({ modelId, modelVersion, dataset, takenNames, draft,
       if (!name) return 'Give the field a name.';
       const own = ownName(stored);
       if (takenNames.some((n) => n !== own && n.toLowerCase() === name.toLowerCase())) return `The dataset already has a field named ${name}.`;
-      return null;
+      return numberFormatMissing(fieldValues(f).numberFormat);
     },
     ...(draft
       ? {
@@ -123,7 +124,7 @@ export function FieldEditor({ modelId, modelVersion, dataset, takenNames, draft,
       editor={editor}
       title={own === null ? 'New field' : `Edit ${own}`}
       subtitle={`Dataset ${dataset || 'without a name yet'}`}
-      form={<FieldForm fragment={editor.fragment} onChange={editor.update} nameLocked={nameLocked} isNew={own === null} readOnly={editor.readOnly} textsOnly={textsOnly !== null} fieldProps={editor.fieldProps} />}
+      form={<FieldForm fragment={editor.fragment} onChange={editor.update} nameLocked={nameLocked} isNew={own === null} readOnly={editor.readOnly} textsOnly={textsOnly !== null} fieldProps={editor.fieldProps} problems={editor.problems} />}
       checkView={editor.result?.check ? <FieldCheckView check={editor.result.check} column={fieldSourceColumn(editor.fragment)} /> : null}
       ai={null}
       notCheckedHint="Check looks for the column on the connection."

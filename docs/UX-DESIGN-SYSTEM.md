@@ -1315,6 +1315,10 @@ formatNumberCell(value, format);
 </tr>
 </table>
 
+**Setting a format** (`components/semantic-models/authoring/NumberFormatInput.tsx`, #1489; mocks `ux/mocks/number-formats/`). One titled section for every editor: **Kind** (Automatic first), then only what the kind takes, then an **Example** box that follows each change. "How the value is stored" has no default: until it is chosen the group is marked, the example says why it is missing, and Save is off with the reason beside it. Two inputs share a row only where the section has room for both.
+
+![The Number format section in the metric editor](ux/screenshots/web-semantic-model-number-format-metric-desktop-dark.png)
+
 ---
 
 ## 9. Page patterns
@@ -3160,6 +3164,10 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-metric-editor-warning` | `/semantic-models/m-1/metrics` | desktop, phone | dark |
 | `semantic-model-metric-editor-failed` | `/semantic-models/m-1/metrics` | desktop, phone | dark |
 | `semantic-model-metric-editor-suggest` | `/semantic-models/m-1/metrics` | desktop, phone | dark |
+| `semantic-model-number-format-metric` | `/semantic-models/m-1/metrics` (a new metric as an amount in USD) | desktop, phone | dark |
+| `semantic-model-number-format-field` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.tax_amount` (the field panel) | desktop, phone | dark |
+| `semantic-model-number-format-percent` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.tax_rate` (a percent with no storage chosen) | desktop, phone | dark |
+| `semantic-model-number-format-percent-save` | the same, at the buttons that are off | desktop | dark |
 | `semantic-model-relationship-editor` | `/semantic-models/m-1/relationships` | desktop, phone | light, dark |
 | `semantic-model-relationship-editor-warning` | `/semantic-models/m-1/relationships` | desktop, phone | light, dark |
 | `semantic-model-relationship-editor-failed` | `/semantic-models/m-1/relationships` | desktop, phone | light, dark |
