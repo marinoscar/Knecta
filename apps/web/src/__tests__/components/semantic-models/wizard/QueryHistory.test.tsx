@@ -28,13 +28,16 @@ interface Served {
   answer?: ConnectionQueryHistory | (() => Response | Promise<Response>);
   draft?: SeededDraft;
   permissions?: string[];
+  /** What the list of connections says; by default the person may add one. */
+  canCreate?: boolean;
 }
 
-async function show({ connections = [SNOW], answer = history(), draft = AT, permissions }: Served = {}) {
+async function show({ connections = [SNOW], answer = history(), draft = AT, permissions, canCreate = true }: Served = {}) {
   const log = serveCatalog({ connections });
   const asked: string[] = [];
   const saved: unknown[] = [];
   server.use(
+    http.get('*/api/connections', () => ok({ items: [], canCreate })),
     http.get('*/api/connections/:id/query-history', ({ params }) => {
       asked.push(String(params.id));
       return typeof answer === 'function' ? answer() : ok(answer);
@@ -117,6 +120,21 @@ describe('the query history of a connection card', () => {
     expect(toggle).toBeDisabled();
     expect(toggle).toHaveAccessibleDescription('It is off for this connection. Someone who may edit connections can switch it on.');
     expect(saved).toEqual([]);
+  });
+
+  it('can be switched on by the owner of the connection who may not add connections (#1383)', async () => {
+    const { saved } = await show({ answer: history(OFF), canCreate: false });
+
+    const toggle = await screen.findByRole('checkbox', { name: SWITCH });
+    expect(screen.queryByRole('link', { name: 'New connection' })).not.toBeInTheDocument();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(saved).toHaveLength(1));
+  });
+
+  it('is off limits at level use, although the role may write connections (#1383)', async () => {
+    await show({ answer: history({ ...OFF, excludeLogins: null }) });
+
+    expect(await screen.findByRole('checkbox', { name: SWITCH })).toBeDisabled();
   });
 
   it('can still be left out of a model by a person without connections:write when it is on', async () => {

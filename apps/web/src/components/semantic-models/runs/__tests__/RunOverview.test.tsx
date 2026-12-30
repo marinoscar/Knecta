@@ -182,9 +182,14 @@ describe('connections of a run', () => {
     ];
     render(<RunProgressView runId="run-1" run={live({}, { sources: named, contextParts: null, instructions: null, contextSummary: { parts: 3, files: 2, characters: 327_736 } })} />, { wrapperOptions: { user: maria } });
     const card = screen.getByRole('region', { name: 'Customer 360' });
-    // A connection that no longer exists has no name: its database stands for it
+    // A connection that was deleted or is not open to the person has no name: its database stands for it
     expect(within(within(card).getByRole('list', { name: 'Tables by connection' })).getAllByRole('listitem').map((r) => r.textContent)).toEqual(['Ventas2 tables', 'crm1 table']);
     expect(card).toHaveTextContent('Contextabout 81,900 tokens, 2 files');
+  });
+
+  it('never says that a connection without a name was deleted: the person may have no access to it (#1383)', () => {
+    const unnamed = sourcesOfRun(run({ selection: null, sources: [{ key: null, connectionId: 'wh', connectionName: null, dbType: null, databaseName: null }] }));
+    expect(runSourcesText(unnamed, () => null)).toBe('Connection not known');
   });
 
   it('gives no count per connection when the run does not say it', () => {

@@ -13,7 +13,8 @@
 import { providerFaultText } from '../utils/providerFault';
 import { api, ApiError } from './api';
 import { catalogFailureMessage } from './catalogFailure';
-import type { SemanticModelRun, TableRequest } from '../types';
+import { CONNECTION_ACCESS_REQUIRED } from './errorCodes';
+import type { SemanticModelRun, SemanticModelSource, TableRequest } from '../types';
 import type { RegenerationReport, RegenerationScope, SemanticModelRunReport } from './semanticModelRuns';
 import { listElements, type ElementKind, type ElementQuery, type ModelElement } from './semanticModelElements';
 import { contextSizeMessage } from './semanticModelSuggestions';
@@ -210,7 +211,7 @@ export function runInProgressOf(err: unknown): string | null {
 }
 
 /** Words for a refused regeneration request, by the API's code. `canOpenProviders`: `useCanOpenLlmProviders()`. */
-export function regenerationErrorMessage(err: unknown, canOpenProviders = false): string {
+export function regenerationErrorMessage(err: unknown, canOpenProviders = false, sources: readonly SemanticModelSource[] = []): string {
   if (!(err instanceof ApiError)) return err instanceof Error ? err.message : 'The run could not be started';
   const size = contextSizeMessage(err);
   if (size) return size;
@@ -236,6 +237,11 @@ export function regenerationErrorMessage(err: unknown, canOpenProviders = false)
       return `These tables are not on the failed list: ${keys || 'unknown'}.`;
     case 'UNKNOWN_SOURCE':
       return 'The model no longer has one of these connections. Reload to see its connections, then try again.';
+    case CONNECTION_ACCESS_REQUIRED: {
+      const refused = (err.details as { sourceKeys?: string[] } | undefined)?.sourceKeys ?? [];
+      const names = [...new Set(sources.filter((s) => refused.includes(s.key)).map((s) => s.connectionName))];
+      return names.length > 0 ? `This needs access to ${names.length === 1 ? 'the connection' : 'the connections'} ${names.join(', ')}. Ask its owner or an administrator for it.` : err.message;
+    }
     case 'SOURCE_NOT_DISCOVERABLE':
       return catalogFailureMessage(err) ?? 'Knecta cannot list the tables of one of these connections. Test the connection first, then try again.';
     default:

@@ -504,7 +504,7 @@ describe('Connect concepts to data', () => {
   it('asks for nothing without the permission to edit', async () => {
     permissions.write = false;
     open();
-    expect(await screen.findByText(/You need permission to edit ontologies/)).toBeInTheDocument();
+    expect(await screen.findByText(/You need permission to edit this ontology/)).toBeInTheDocument();
     expect(api.asked).toEqual([]);
   });
 

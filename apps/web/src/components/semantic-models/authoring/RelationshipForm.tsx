@@ -38,6 +38,8 @@ export interface RelationshipFormProps {
   /** `editor.fieldProps`. */
   fieldProps: ElementEditor['fieldProps'];
   readOnly?: boolean;
+  /** Only the name and the description can change. */
+  textsOnly?: boolean;
 }
 
 const TOUCH = { '& .MuiInputBase-root': { minHeight: 44 } };
@@ -78,7 +80,8 @@ function cardinalityHelp(v: RelationshipValues): string {
   return 'Not set yet';
 }
 
-export function RelationshipForm({ fragment, onChange, datasets, takenNames, proposeName, fixedDataset, fieldProps, readOnly = false }: RelationshipFormProps) {
+export function RelationshipForm({ fragment, onChange, datasets, takenNames, proposeName, fixedDataset, fieldProps, readOnly = false, textsOnly = false }: RelationshipFormProps) {
+  const joinLocked = readOnly || textsOnly;
   const v = relationshipValues(fragment);
   const names = datasets.map((d) => d.name);
   const fields = (dataset: string) => datasets.find((d) => d.name === dataset)?.fields ?? [];
@@ -95,7 +98,7 @@ export function RelationshipForm({ fragment, onChange, datasets, takenNames, pro
         value={v[side]}
         options={names}
         onChange={(name) => onChange((f) => withEnds(f, { [side]: name }, datasets, takenNames, proposeName))}
-        disabled={readOnly || fixed}
+        disabled={joinLocked || fixed}
         emptyText="No dataset matches"
         {...fieldProps(`/${side}`, fixed ? 'The new dataset' : undefined)}
       />
@@ -104,7 +107,7 @@ export function RelationshipForm({ fragment, onChange, datasets, takenNames, pro
 
   // A problem of a whole column list, not of one column in it
   const listProblems = (['from_columns', 'to_columns'] as const).map((key) => fieldProps(`/${key}`)).filter((p) => p.error);
-  const canSwap = !readOnly && (v.from !== '' || v.to !== '');
+  const canSwap = !joinLocked && (v.from !== '' || v.to !== '');
 
   return (
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
@@ -137,7 +140,7 @@ export function RelationshipForm({ fragment, onChange, datasets, takenNames, pro
           <Typography component="h3" variant="subtitle1" sx={{ fontWeight: 600 }}>
             Column pairs
           </Typography>
-          {!readOnly && (
+          {!joinLocked && (
             <Button variant="outlined" startIcon={<AddIcon />} onClick={() => set((c) => ({ pairs: [...c.pairs, { from: '', to: '' }] }))} sx={{ minHeight: { xs: 44, sm: 36 }, textTransform: 'none' }}>
               Add pair
             </Button>
@@ -162,7 +165,7 @@ export function RelationshipForm({ fragment, onChange, datasets, takenNames, pro
                 value={p.from}
                 options={fields(v.from)}
                 onChange={(c) => setPair(i, 'from', c)}
-                disabled={readOnly || !v.from}
+                disabled={joinLocked || !v.from}
                 emptyText={v.from ? 'No field matches' : 'Choose the dataset first'}
                 {...fieldProps(`/from_columns/${i}`)}
               />
@@ -176,7 +179,7 @@ export function RelationshipForm({ fragment, onChange, datasets, takenNames, pro
                 value={p.to}
                 options={fields(v.to)}
                 onChange={(c) => setPair(i, 'to', c)}
-                disabled={readOnly || !v.to}
+                disabled={joinLocked || !v.to}
                 emptyText={v.to ? 'No field matches' : 'Choose the dataset first'}
                 {...fieldProps(`/to_columns/${i}`)}
               />
@@ -184,7 +187,7 @@ export function RelationshipForm({ fragment, onChange, datasets, takenNames, pro
             <IconButton
               aria-label={`Remove column pair ${i + 1}`}
               onClick={() => set((c) => ({ pairs: c.pairs.filter((_, j) => j !== i) }))}
-              disabled={readOnly || v.pairs.length === 1}
+              disabled={joinLocked || v.pairs.length === 1}
               sx={{ width: 44, height: 44, gridColumn: { xs: 2, sm: 4 }, gridRow: 1, mt: 0.75 }}
             >
               <RemoveIcon />
@@ -204,7 +207,7 @@ export function RelationshipForm({ fragment, onChange, datasets, takenNames, pro
           label="Cardinality"
           value={v.cardinality}
           onChange={(e) => set(() => ({ cardinality: e.target.value as Cardinality }))}
-          disabled={readOnly}
+          disabled={joinLocked}
           sx={TOUCH}
           {...fieldProps('/custom_extensions', cardinalityHelp(v), true)}
         >

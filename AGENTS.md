@@ -1141,7 +1141,7 @@ Read `docs/SECURITY-ARCHITECTURE.md` ("Password sign-in") before changing anythi
 
 ## Access control rules
 
-Read `docs/specs/ACCESS-CONTROL.md` before changing `apps/api/src/access/` or `groups/`, or adding a route, list or tool that reaches a connection, semantic model or ontology. Epic #1372 rests on these rules. Do not break them. Built so far: the tables, owner columns, groups, `AccessService`, the Share API, the route declaration and enforcement on connections, the catalog and data imports (ACC.4), semantic models (ACC.5), ontologies (ACC.6), the Data Agent, MCP, home and jobs (ACC.7), and the switches (ACC.8).
+Read `docs/specs/ACCESS-CONTROL.md` before changing `apps/api/src/access/` or `groups/`, or adding a route, list or tool that reaches a connection, semantic model or ontology. Epic #1372 rests on these rules. Do not break them. Built so far: the tables, owner columns, groups, `AccessService`, the Share API, the route declaration and enforcement on connections, the catalog and data imports (ACC.4), semantic models (ACC.5), ontologies (ACC.6), the Data Agent, MCP, home and jobs (ACC.7), the switches (ACC.8), and the Share dialog, owner and access in the web (ACC.9).
 
 - **Two locks, both needed.** The role permission says what a person may do, the grant (or ownership, or the role Admin) on which items. Neither replaces the other. The highest level wins; no deny rules.
 - **Only `AccessService` decides**, and only `access/` queries `access_grants`. No cache across requests.
@@ -1155,6 +1155,7 @@ Read `docs/specs/ACCESS-CONTROL.md` before changing `apps/api/src/access/` or `g
 - **`systemActor()` only for work without a person**, in the files the test lists.
 - **The two switches (`access.*`) are read through `SystemSettingsService.getAccessSettings`**, from PostgreSQL each time, never from a cache, and inside an open transaction with its client: `mayCreateConnections` decides who creates connections and changes their settings (a data import's connection: administrators only, asked first), `DataAgentService` who makes and opens a public link. No MCP or OAuth code reaches them (`apps/api/test/architecture/access-switches.spec.ts`).
 - **Every change of access, group or switch is audited**, ids and levels only.
+- **The web reads rights with `useItemAccess.ts`** (`apps/web/src/components/access/`), which joins `access` with the role permissions; no screen works them out by itself. `ShareDialog.tsx` there shares items; the public link of a chat has its own dialog in `components/data-agent/`.
 - Knecta has no row-level security: everyone who can use an ontology sees all the data it reaches. Never write or imply otherwise.
 
 ## Business ontology rules

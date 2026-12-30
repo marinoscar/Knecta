@@ -937,7 +937,7 @@ describe('MetricEditor: read-only', () => {
   it('shows the metric and offers only Close', async () => {
     const user = userEvent.setup();
     edit({ canWrite: false, row: element({ checkStatus: 'passed', evidence: { checks: checkMap() } }) });
-    expect(editor()).toHaveTextContent('Changing it needs the semantic model write permission.');
+    expect(editor()).toHaveTextContent('Changing it needs “Can edit” access');
     for (const label of [NAME, FORMULA, 'Display name', 'Description', 'Business question']) {
       expect(input(label)).toHaveAttribute('readonly');
     }

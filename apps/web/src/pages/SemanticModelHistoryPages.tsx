@@ -2,19 +2,21 @@
 import { useCallback, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 
+import { useItemAccess } from '../components/access/useItemAccess';
 import { modelHistoryPaths } from '../components/history';
 import { usePermissions } from '../hooks/usePermissions';
 import { getSemanticModel } from '../services/api';
 import { getTimelineOfElement } from '../services/changeHistory';
-import { ComparePage, ElementHistoryPage, ElementHistoryRedirect, VersionPage, useSubjectName, type HistoryPageOf } from './historyPages';
+import { ComparePage, ElementHistoryPage, ElementHistoryRedirect, VersionPage, useSubject, type HistoryPageOf } from './historyPages';
 
 function useModel(): HistoryPageOf {
   const { id = '' } = useParams<{ id: string }>();
   const subject = useMemo(() => ({ layer: 'model', id }) as const, [id]);
   const paths = useMemo(() => modelHistoryPaths(id), [id]);
-  const name = useSubjectName(useCallback(() => getSemanticModel(id), [id]));
+  const model = useSubject(useCallback(() => getSemanticModel(id), [id]));
+  const canWrite = useItemAccess('semantic_model', model).canEdit;
   const { hasPermission } = usePermissions();
-  return { subject, paths, name, canWrite: hasPermission('semantic_models:write'), canWriteOntologies: hasPermission('ontologies:write') };
+  return { subject, paths, name: model?.name, canWrite, canWriteOntologies: hasPermission('ontologies:write') };
 }
 
 /** `/semantic-models/:id/history/:version` */

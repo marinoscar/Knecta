@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef } from 'react';
 import type { SemanticModel, SemanticModelsResponse } from '../types';
+import { ownedPage, type OwnedBy } from '../services/ownedItems';
 import {
   getSemanticModels,
   exportSemanticModelYaml,
@@ -13,6 +14,8 @@ interface SemanticModelListParams {
   connectionId?: string;
   sortBy?: string;
   sortOrder?: 'asc' | 'desc';
+  /** Only those of the person, or only those of others. */
+  owned?: OwnedBy;
 }
 
 interface UseSemanticModelsResult {
@@ -21,6 +24,8 @@ interface UseSemanticModelsResult {
   page: number;
   pageSize: number;
   totalPages: number;
+  /** With `owned`: there are more items than were searched. */
+  truncated: boolean;
   isLoading: boolean;
   error: string | null;
   /**
@@ -40,6 +45,7 @@ export function useSemanticModels(): UseSemanticModelsResult {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [totalPages, setTotalPages] = useState(0);
+  const [truncated, setTruncated] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -58,13 +64,15 @@ export function useSemanticModels(): UseSemanticModelsResult {
       setError(null);
     }
     try {
-      const response: SemanticModelsResponse = await getSemanticModels(params);
+      const { owned, ...query } = params ?? {};
+      const response: SemanticModelsResponse & { truncated?: boolean } = owned ? await ownedPage(getSemanticModels, query, owned) : await getSemanticModels(params);
       if (seq !== requestSeq.current) return;
       setModels(response.items);
       setTotal(response.total);
       setPage(response.page);
       setPageSize(response.pageSize);
       setTotalPages(response.totalPages);
+      setTruncated(response.truncated === true);
       if (silent) setError(null);
     } catch (err) {
       if (seq !== requestSeq.current) return;
@@ -98,6 +106,7 @@ export function useSemanticModels(): UseSemanticModelsResult {
     page,
     pageSize,
     totalPages,
+    truncated,
     isLoading,
     error,
     fetchModels,

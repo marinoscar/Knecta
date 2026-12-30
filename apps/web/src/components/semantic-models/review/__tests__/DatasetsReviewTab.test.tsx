@@ -390,7 +390,7 @@ describe('DatasetsReviewTab', () => {
     viewport(1400);
     const user = userEvent.setup();
     renderTab({ canWrite: false });
-    expect(await screen.findByText(/Editing needs the semantic model write permission/)).toBeInTheDocument();
+    expect(await screen.findByText(/Changing it needs “Can edit” access/)).toBeInTheDocument();
     const detail = await screen.findByRole('region', { name: 'orders' });
     expect(within(detail).queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
     await user.click(await screen.findByText('order_date'));

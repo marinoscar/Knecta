@@ -26,12 +26,19 @@ import {
   Visibility as VisibilityIcon,
   Delete as DeleteIcon,
   AccountTree as AccountTreeIcon,
+  PersonAddAltOutlined as ShareIcon,
 } from '@mui/icons-material';
 import { useOntologies } from '../hooks/useOntologies';
 import { POLL_MS, usePolling } from '../hooks/usePolling';
 import { useDeleteOntology } from '../hooks/useDeleteOntology';
 import { useFinishedDeletions } from '../hooks/useFinishedDeletions';
 import { usePermissions } from '../hooks/usePermissions';
+import { ownedBy } from '../services/ownedItems';
+import { AccessChip } from '../components/access/AccessChip';
+import { OwnerName } from '../components/access/OwnerName';
+import { OwnershipCut, OwnershipFilter, type OwnershipChoice } from '../components/access/OwnershipFilter';
+import { ShareDialog } from '../components/access/ShareDialog';
+import { useItemRights, useMyId } from '../components/access/useItemAccess';
 import { STOPPED_DELETION_POLL_MS, deletedText, isDeletionRunning, isDeletionStopped, isOntologyDeleting } from '../components/ontologies/deletion/deletionText';
 import { ontologyJobStatus } from '../components/ontologies/ontologyJobStatus';
 import { deleteBlockedReason, formatCount, isBuildRunning, isOntologyBuilding, listLine } from '../components/ontologies/build/buildText';
@@ -58,14 +65,12 @@ import type { Ontology, OntologyStatus } from '../types';
 
 const STATUS_OPTIONS: OntologyStatus[] = ['creating', 'ready', 'failed', 'deleting'];
 
-
 /** Its first build is running: nothing to count or to offer in the Data Agent yet. */
 const firstBuild = (o: Ontology) => isBuildRunning(o.build) && o.build.kind === 'create';
 /** Its build or deletion has more to show than the status chip. */
 const hasProgressLine = (o: Ontology) => (isOntologyDeleting(o) ? Boolean(o.deletion) : Boolean(o.build && listLine(o.build)));
 /** Not built yet, or its build failed: no graph to count. */
 const noGraphYet = (o: Ontology) => o.status !== 'ready';
-const countOf = (o: Ontology, count: number) => (noGraphYet(o) || isBusinessOnly(o) ? '–' : formatCount(count));
 
 const modelText = (o: Ontology) => (isBusinessOnly(o) ? BUSINESS_ONLY : (modelNameOf(o) ?? '-'));
 
@@ -80,6 +85,7 @@ export default function OntologiesPage() {
     total,
     page,
     pageSize,
+    truncated,
     isLoading,
     error,
     fetchOntologies,
@@ -88,10 +94,13 @@ export default function OntologiesPage() {
 
   const { hasPermission } = usePermissions();
   const canWrite = hasPermission('ontologies:write');
-  const canDelete = hasPermission('ontologies:delete');
+  const myId = useMyId();
+  const rightsOn = useItemRights('ontology');
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('');
+  const [ownership, setOwnership] = useState<OwnershipChoice>('');
+  const [sharing, setSharing] = useState<Ontology | null>(null);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   // The skeleton is for the first load only; a later fetch keeps the list and shows a progress bar.
   const [firstLoadDone, setFirstLoadDone] = useState(false);
@@ -102,8 +111,8 @@ export default function OntologiesPage() {
   }>({ open: false, message: '', severity: 'success' });
 
   const filters = useCallback(
-    () => ({ search: search || undefined, status: statusFilter || undefined }),
-    [search, statusFilter],
+    () => ({ search: search || undefined, status: statusFilter || undefined, owned: ownedBy(ownership, myId) }),
+    [search, statusFilter, ownership, myId],
   );
 
   useEffect(() => {
@@ -195,7 +204,7 @@ export default function OntologiesPage() {
   const availabilitySwitch = (o: Ontology) => (
     <OntologyAvailabilitySwitch
       ontology={o}
-      canWrite={canWrite}
+      canWrite={rightsOn(o).canEdit}
       onChanged={(updated) => {
         replaceOntology(updated);
         setSnackbar({
@@ -230,6 +239,7 @@ export default function OntologiesPage() {
       );
     }
     const blocked = deleteBlockedReason(ontology);
+    const { canShare, canDelete } = rightsOn(ontology);
     return (
       <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end', '& .MuiIconButton-root': { minWidth: { xs: 44, md: 0 }, minHeight: { xs: 44, md: 0 } } }}>
         <Tooltip title="View details">
@@ -237,6 +247,13 @@ export default function OntologiesPage() {
             <VisibilityIcon />
           </IconButton>
         </Tooltip>
+        {canShare && (
+          <Tooltip title="Share ontology">
+            <IconButton size="small" aria-label={`Share ${ontology.name}`} onClick={() => setSharing(ontology)}>
+              <ShareIcon />
+            </IconButton>
+          </Tooltip>
+        )}
         {canDelete && (
           // Kept focusable while blocked, so the keyboard and a screen reader reach the reason.
           <Tooltip title={blocked ?? 'Delete ontology'} describeChild>
@@ -261,7 +278,7 @@ export default function OntologiesPage() {
       key: 'name',
       header: 'Name',
       render: (o) => (
-        <Box sx={{ minWidth: 170 }}>
+        <Box sx={{ minWidth: 150 }}>
           <Stack direction="row" spacing={1} useFlexGap sx={{ alignItems: 'center', flexWrap: 'wrap' }}>
             <Typography variant="body2" sx={{ fontWeight: 500 }}>
               {o.name}
@@ -278,8 +295,8 @@ export default function OntologiesPage() {
     },
     { key: 'model', header: 'Semantic Model', render: (o) => wrapped(modelText(o), 110) },
     { key: 'status', header: 'Status', render: (o) => <JobStatusCompact {...ontologyJobStatus(o)} /> },
-    { key: 'nodes', header: 'Nodes', align: 'right', render: (o) => countOf(o, o.nodeCount) },
-    { key: 'relationships', header: 'Relationships', align: 'right', render: (o) => countOf(o, o.relationshipCount) },
+    { key: 'owner', header: 'Owner', render: (o) => <OwnerName access={o.access} /> },
+    { key: 'access', header: 'Access', render: (o) => <AccessChip access={o.access} /> },
     { key: 'dataAgent', header: wrapped(AVAILABILITY_LABEL, 110), render: availability },
     { key: 'created', header: 'Created', hideBelow: 'lg', render: (o) => wrapped(<RelativeTime value={o.createdAt} interactive={false} />, 90) },
     { key: 'actions', header: 'Actions', align: 'right', render: rowActions },
@@ -308,6 +325,14 @@ export default function OntologiesPage() {
               <JobStatusCompact {...ontologyJobStatus(o)} fullWidth />
             </Box>
           )}
+          {o.access && (
+            <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'center' }}>
+              <AccessChip access={o.access} />
+              <Typography variant="body2" color="text.secondary" component="span" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                <OwnerName access={o.access} />
+              </Typography>
+            </Stack>
+          )}
           <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1 }}>
             {modelText(o)}
             {!noGraphYet(o) && !isBusinessOnly(o) && ` · ${formatCount(o.nodeCount)} nodes · ${formatCount(o.relationshipCount)} relationships`}
@@ -329,7 +354,7 @@ export default function OntologiesPage() {
     </Card>
   );
 
-  const filtered = Boolean(search || statusFilter);
+  const filtered = Boolean(search || statusFilter || ownership);
   const newOntology = {
     key: 'new',
     label: 'New ontology',
@@ -346,7 +371,7 @@ export default function OntologiesPage() {
         primary={newOntology}
       />
 
-      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 2 }}>
+      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} useFlexGap sx={{ mb: 2, flexWrap: 'wrap' }}>
         <TextField
           label="Search"
           variant="outlined"
@@ -372,7 +397,9 @@ export default function OntologiesPage() {
             ))}
           </Select>
         </FormControl>
+        <OwnershipFilter value={ownership} onChange={setOwnership} />
       </Stack>
+      <OwnershipCut truncated={truncated} />
 
       <ErrorBanner error={error} onRetry={() => void refetch()} />
       {failing && <ConnectionNotice>This does not stop what runs. {CATCHES_UP}</ConnectionNotice>}
@@ -383,7 +410,7 @@ export default function OntologiesPage() {
         <EmptyState
           Icon={AccountTreeIcon}
           title={filtered ? 'No ontologies found matching your filters' : 'No ontologies found'}
-          body={filtered ? 'Try another search or status.' : canWrite ? 'Create one from a semantic model, or start from the business.' : undefined}
+          body={filtered ? 'Try another search, status or owner.' : canWrite ? 'Create one from a semantic model, or start from the business.' : undefined}
           action={filtered ? undefined : newOntology}
         />
       ) : (
@@ -411,6 +438,16 @@ export default function OntologiesPage() {
             }
           />
         </Box>
+      )}
+
+      {sharing && (
+        <ShareDialog
+          type="ontology"
+          id={sharing.id}
+          name={sharing.name}
+          onClose={() => setSharing(null)}
+          onChanged={(shared) => sharing.access && replaceOntology({ ...sharing, access: { ...sharing.access, shared } })}
+        />
       )}
 
       <CreateOntologyDialog

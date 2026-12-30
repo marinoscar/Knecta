@@ -9,7 +9,7 @@
  */
 import { api, ApiError } from './api';
 import { catalogFailureMessage } from './catalogFailure';
-import { isTooManyRequests } from './errorCodes';
+import { accessSentence, isTooManyRequests } from './errorCodes';
 import type { SourceChoice } from '../types';
 import type { CreateElementResult, Fragment } from './semanticModelAuthoring';
 import { contextSizeMessage, retryAfterSeconds } from './semanticModelSuggestions';
@@ -216,7 +216,7 @@ export function chosenConnectionMessage(err: unknown): string | null {
     case 'MODEL_SOURCE_MISSING':
       return 'The connection you chose was not found, so the query cannot be run. Choose another connection.';
   }
-  if (err.status === 403) return 'You do not have the permission to read the connection you chose. Choose one the model already uses.';
+  if (err.status === 403) return accessSentence(err.code) ?? 'You do not have the permission to read the connection you chose. Choose one the model already uses.';
   if (err.status !== 404) return null;
   return /connection/i.test(err.message)
     ? 'The connection you chose was not found. It may have been deleted. Choose another connection.'

@@ -113,7 +113,7 @@ describe('settings routes', () => {
 
   it('refuses /connections/new without connections:write', async () => {
     await visit('/connections/new', { ...mockUser, permissions: ['connections:read'] });
-    expect(await screen.findByText(/You do not have permission to add connections/)).toBeInTheDocument();
+    expect(await screen.findByText(/Only an administrator can add connections/)).toBeInTheDocument();
     expect(screen.queryByRole('form', { name: 'New connection' })).not.toBeInTheDocument();
   });
 

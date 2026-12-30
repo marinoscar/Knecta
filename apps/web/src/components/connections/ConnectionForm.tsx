@@ -10,6 +10,7 @@ import {
   FormControlLabel,
   Switch,
 } from '@mui/material';
+import { CONNECTION_CREATION_RESTRICTED, CONNECTION_PASSWORD_REQUIRED, hasErrorCode } from '../../services/errorCodes';
 import type {
   DataConnection,
   CreateConnectionPayload,
@@ -18,7 +19,6 @@ import type {
   ConnectionTestResult,
   DatabaseType,
 } from '../../types';
-import { ApiError } from '../../services/api';
 import { editedSettings, newSettings, optionFieldsOf, type OptionFields } from './connectionSettings';
 
 export interface ConnectionFormParts {
@@ -28,6 +28,8 @@ export interface ConnectionFormParts {
   error: ReactNode;
   isSubmitting: boolean;
   isTesting: boolean;
+  /** False where the settings cannot be changed: there is nothing to try before saving. */
+  canTest: boolean;
   /** The test needs at least the address of the source. */
   testDisabled: boolean;
   test: () => void;
@@ -37,6 +39,8 @@ export interface ConnectionFormParts {
 interface ConnectionFormProps {
   /** The connection to edit; none creates one. */
   connection?: DataConnection | null;
+  /** The person may change the name and description only: the other values show, and are not sent. */
+  settingsReadOnly?: boolean;
   /** A change of this starts the form again (a dialog that opens or closes). */
   resetKey?: unknown;
   /** Saves the values. A rejection is shown in the form. */
@@ -78,7 +82,7 @@ const SETTINGS_RESTRICTED_TEXT =
 const ROW_SX = { display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, gap: 2, '& > *': { minWidth: 0 } } as const;
 
 /** The fields, checks and test of a connection. `ConnectionDialog` (editing) and `NewConnectionPage` render it. */
-export function ConnectionForm({ connection, resetKey, onSave, onTestNew, children }: ConnectionFormProps) {
+export function ConnectionForm({ connection, settingsReadOnly = false, resetKey, onSave, onTestNew, children }: ConnectionFormProps) {
   // Form state
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -119,6 +123,9 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
   const [passphrase, setPassphrase] = useState('');
   // Databricks OAuth M2M fields
   const [oauthClientId, setOauthClientId] = useState('');
+
+  // The API leaves the settings out for who may not see them: then only the name and description are shown
+  const mode: 'edit' | 'read' | 'hidden' = !connection ? 'edit' : connection.host === undefined ? 'hidden' : settingsReadOnly ? 'read' : 'edit';
 
   // UI state
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -241,6 +248,7 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
   // Validate form
   const validateForm = (): string | null => {
     if (!name.trim()) return 'Name is required';
+    if (mode !== 'edit') return null;
     if (dbType === 's3') {
       if (!region.trim()) return 'Region is required for S3 connections';
     } else if (dbType === 'snowflake') {
@@ -286,6 +294,10 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
     // An emptied field clears the stored value on edit (null); on create it is left out.
     const empty = connection ? null : undefined;
     try {
+      if (mode !== 'edit') {
+        await onSave({ name: name.trim(), description: description.trim() || null });
+        return;
+      }
       const data: any = {
         name: name.trim(),
         description: description.trim() || empty,
@@ -306,9 +318,8 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
 
       await onSave(data);
     } catch (err) {
-      const code = err instanceof ApiError ? err.code : undefined;
-      if (connection && code === 'CONNECTION_PASSWORD_REQUIRED') setSecretNeeded(true);
-      else if (connection && code === 'CONNECTION_CREATION_RESTRICTED') setError(SETTINGS_RESTRICTED_TEXT);
+      if (connection && hasErrorCode(err, CONNECTION_PASSWORD_REQUIRED)) setSecretNeeded(true);
+      else if (connection && hasErrorCode(err, CONNECTION_CREATION_RESTRICTED)) setError(SETTINGS_RESTRICTED_TEXT);
       else setError(err instanceof Error ? err.message : 'Failed to save connection');
     } finally {
       setIsSubmitting(false);
@@ -379,39 +390,15 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
   // Test button is disabled when the primary identifier is missing
   const testDisabled = isSubmitting || isTesting || (dbType === 's3' ? !region : dbType === 'snowflake' ? !account : !host);
 
-  const fields = (
-    <Box display="flex" flexDirection="column" gap={2}>
-      <Alert severity="info" role="note" data-testid="read-only-role-hint">
-        Connect with a read-only role. The AI agents run queries they write themselves through this
-        connection; Knecta checks every query is a single read-only statement, and the role makes sure
-        nothing else can change your data. {readOnlyHint}
-      </Alert>
-
-      <TextField
-        label="Connection Name"
-        required
-        fullWidth
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        disabled={isSubmitting}
-      />
-
-      <TextField
-        label="Description"
-        fullWidth
-        multiline
-        rows={2}
-        value={description}
-        onChange={(e) => setDescription(e.target.value)}
-        disabled={isSubmitting}
-      />
-
+  const locked = isSubmitting || mode === 'read';
+  const settingFields = (
+    <>
       <FormControl required fullWidth>
         <InputLabel>Database Type</InputLabel>
         <Select
           value={dbType}
           onChange={(e) => handleDbTypeChange(e.target.value as DatabaseType)}
-          disabled={isSubmitting}
+          disabled={locked}
           label="Database Type"
         >
           <MenuItem value="postgresql">PostgreSQL</MenuItem>
@@ -433,7 +420,7 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
             value={host}
             onChange={(e) => setHost(e.target.value)}
             sx={{ flex: { sm: 1 } }}
-            disabled={isSubmitting}
+            disabled={locked}
             helperText={hostHelperText}
           />
           {/* Port — hidden for cloud storage types */}
@@ -446,7 +433,7 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
               onChange={(e) => setPort(parseInt(e.target.value, 10))}
               onFocus={() => setPortManuallySet(true)}
               sx={{ width: { xs: '100%', sm: 120 } }}
-              disabled={isSubmitting}
+              disabled={locked}
             />
           )}
         </Box>
@@ -460,7 +447,7 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
           value={databaseName}
           onChange={(e) => setDatabaseName(e.target.value)}
           helperText={DATABASE_HINTS[dbType]}
-          disabled={isSubmitting}
+          disabled={locked}
         />
       )}
 
@@ -472,10 +459,10 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
             onChange={(e) => setUsername(e.target.value)}
             autoComplete="off"
             sx={{ flex: { sm: 1 } }}
-            disabled={isSubmitting}
+            disabled={locked}
           />
         )}
-        {!usesPrivateKey && (
+        {mode === 'edit' && !usesPrivateKey && (
           <TextField
             label={passwordLabel}
             type="password"
@@ -486,10 +473,10 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
               setPassword(e.target.value);
               setSecretNeeded(false);
             }}
-            inputRef={secretRef}
-            error={secretNeeded}
             sx={{ flex: { sm: 1 } }}
-            disabled={isSubmitting}
+            disabled={locked}
+            error={secretNeeded}
+            inputRef={secretRef}
             helperText={secretNeeded ? secretNeededText : connection ? 'Leave blank to keep existing' : undefined}
           />
         )}
@@ -498,14 +485,14 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
       {/* SSL switch — hidden for cloud storage types and Snowflake (always HTTPS) */}
       {!isCloudStorage && dbType !== 'snowflake' && (
         <FormControlLabel
-          control={<Switch checked={useSsl} onChange={(e) => setUseSsl(e.target.checked)} disabled={isSubmitting} />}
+          control={<Switch checked={useSsl} onChange={(e) => setUseSsl(e.target.checked)} disabled={locked} />}
           label="Use SSL"
         />
       )}
 
       {dbType === 'databricks' && (
         <>
-          <FormControl fullWidth disabled={isSubmitting}>
+          <FormControl fullWidth disabled={locked}>
             <InputLabel>Authentication Method</InputLabel>
             <Select
               value={databricksAuthMethod}
@@ -523,7 +510,7 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
               fullWidth
               value={oauthClientId}
               onChange={(e) => setOauthClientId(e.target.value)}
-              disabled={isSubmitting}
+              disabled={locked}
               helperText="Service principal client ID from your Databricks workspace"
             />
           )}
@@ -533,7 +520,7 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
             fullWidth
             value={httpPath}
             onChange={(e) => setHttpPath(e.target.value)}
-            disabled={isSubmitting}
+            disabled={locked}
             helperText="e.g., /sql/1.0/warehouses/abc123"
           />
         </>
@@ -541,7 +528,7 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
 
       {dbType === 'snowflake' && (
         <>
-          <FormControl fullWidth disabled={isSubmitting}>
+          <FormControl fullWidth disabled={locked}>
             <InputLabel>Authentication Method</InputLabel>
             <Select
               value={snowflakeAuthMethod}
@@ -558,7 +545,7 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
             fullWidth
             value={account}
             onChange={(e) => setAccount(e.target.value)}
-            disabled={isSubmitting}
+            disabled={locked}
             placeholder="myorg-myaccount"
             helperText="Found in your Snowflake URL: https://<account-identifier>.snowflakecomputing.com"
           />
@@ -568,7 +555,7 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
             value={databaseName}
             onChange={(e) => setDatabaseName(e.target.value)}
             helperText={DATABASE_HINTS[dbType]}
-            disabled={isSubmitting}
+            disabled={locked}
           />
           <Box sx={ROW_SX}>
             <TextField
@@ -576,14 +563,14 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
               value={warehouse}
               onChange={(e) => setWarehouse(e.target.value)}
               sx={{ flex: { sm: 1 } }}
-              disabled={isSubmitting}
+              disabled={locked}
             />
             <TextField
               label="Role"
               value={role}
               onChange={(e) => setRole(e.target.value)}
               sx={{ flex: { sm: 1 } }}
-              disabled={isSubmitting}
+              disabled={locked}
             />
           </Box>
           <TextField
@@ -591,9 +578,9 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
             fullWidth
             value={schema}
             onChange={(e) => setSchema(e.target.value)}
-            disabled={isSubmitting}
+            disabled={locked}
           />
-          {snowflakeAuthMethod === 'key_pair' && (
+          {mode === 'edit' && snowflakeAuthMethod === 'key_pair' && (
             <>
               <TextField
                 label="Private Key (PEM)"
@@ -606,9 +593,9 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
                   setPrivateKey(e.target.value);
                   setSecretNeeded(false);
                 }}
-                inputRef={secretRef}
+                disabled={locked}
                 error={secretNeeded}
-                disabled={isSubmitting}
+                inputRef={secretRef}
                 helperText={secretNeeded ? secretNeededText : connection ? 'Leave blank to keep existing' : 'Paste RSA private key in PEM format'}
                 placeholder={'-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----'}
               />
@@ -619,7 +606,7 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
                 value={passphrase}
                 autoComplete="new-password"
                 onChange={(e) => setPassphrase(e.target.value)}
-                disabled={isSubmitting}
+                disabled={locked}
                 helperText="Optional. Only needed if the private key is encrypted."
               />
             </>
@@ -634,11 +621,11 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
             fullWidth
             value={instanceName}
             onChange={(e) => setInstanceName(e.target.value)}
-            disabled={isSubmitting}
+            disabled={locked}
           />
           <FormControlLabel
             control={
-              <Switch checked={encrypt} onChange={(e) => setEncrypt(e.target.checked)} disabled={isSubmitting} />
+              <Switch checked={encrypt} onChange={(e) => setEncrypt(e.target.checked)} disabled={locked} />
             }
             label="Encrypt Connection"
           />
@@ -647,7 +634,7 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
               <Switch
                 checked={trustServerCertificate}
                 onChange={(e) => setTrustServerCertificate(e.target.checked)}
-                disabled={isSubmitting}
+                disabled={locked}
               />
             }
             label="Trust Server Certificate"
@@ -661,7 +648,7 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
           fullWidth
           value={schema}
           onChange={(e) => setSchema(e.target.value)}
-          disabled={isSubmitting}
+          disabled={locked}
         />
       )}
 
@@ -674,7 +661,7 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
             fullWidth
             value={region}
             onChange={(e) => setRegion(e.target.value)}
-            disabled={isSubmitting}
+            disabled={locked}
             helperText="e.g., us-east-1"
           />
           <TextField
@@ -682,7 +669,7 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
             fullWidth
             value={bucket}
             onChange={(e) => setBucket(e.target.value)}
-            disabled={isSubmitting}
+            disabled={locked}
             helperText="Leave blank to list all accessible buckets"
           />
           <TextField
@@ -690,7 +677,7 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
             fullWidth
             value={pathPrefix}
             onChange={(e) => setPathPrefix(e.target.value)}
-            disabled={isSubmitting}
+            disabled={locked}
             helperText="Filter to a specific folder path"
           />
           <TextField
@@ -698,7 +685,7 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
             fullWidth
             value={endpointUrl}
             onChange={(e) => setEndpointUrl(e.target.value)}
-            disabled={isSubmitting}
+            disabled={locked}
             helperText="Optional. For S3-compatible services"
           />
         </>
@@ -707,7 +694,7 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
       {/* Azure Blob-specific fields */}
       {dbType === 'azure_blob' && (
         <>
-          <FormControl fullWidth disabled={isSubmitting}>
+          <FormControl fullWidth disabled={locked}>
             <InputLabel>Authentication Method</InputLabel>
             <Select
               value={authMethod}
@@ -723,7 +710,7 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
             fullWidth
             value={containerName}
             onChange={(e) => setContainerName(e.target.value)}
-            disabled={isSubmitting}
+            disabled={locked}
             helperText="Leave blank to list all containers"
           />
           <TextField
@@ -731,11 +718,51 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
             fullWidth
             value={pathPrefix}
             onChange={(e) => setPathPrefix(e.target.value)}
-            disabled={isSubmitting}
+            disabled={locked}
             helperText="Filter to a specific folder path"
           />
         </>
       )}
+    </>
+  );
+
+  const fields = (
+    <Box display="flex" flexDirection="column" gap={2}>
+      {mode === 'edit' && (
+        <Alert severity="info" role="note" data-testid="read-only-role-hint">
+          Connect with a read-only role. The AI agents run queries they write themselves through this
+          connection; Knecta checks every query is a single read-only statement, and the role makes sure
+          nothing else can change your data. {readOnlyHint}
+        </Alert>
+      )}
+      {mode !== 'edit' && (
+        <Alert severity="info" role="note">
+          {mode === 'read'
+            ? SETTINGS_RESTRICTED_TEXT
+            : 'You can change the name and description. The settings of this connection are shown to administrators only.'}
+        </Alert>
+      )}
+
+      <TextField
+        label="Connection Name"
+        required
+        fullWidth
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        disabled={isSubmitting}
+      />
+
+      <TextField
+        label="Description"
+        fullWidth
+        multiline
+        rows={2}
+        value={description}
+        onChange={(e) => setDescription(e.target.value)}
+        disabled={isSubmitting}
+      />
+
+      {mode !== 'hidden' && settingFields}
 
       {testResult && (
         <Alert severity={testResult.success ? 'success' : 'error'}>
@@ -753,6 +780,7 @@ export function ConnectionForm({ connection, resetKey, onSave, onTestNew, childr
         error: error && <Alert severity="error">{error}</Alert>,
         isSubmitting,
         isTesting,
+        canTest: mode === 'edit',
         testDisabled,
         test: () => void handleTest(),
         submit: () => void handleSubmit(),

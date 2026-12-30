@@ -286,7 +286,7 @@ describe('the ontology page', () => {
     serve({ status: 'creating' });
     open();
     expect(await screen.findByText('You can import when the build has ended.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Import business model' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^(Import business model|More)$/ })).not.toBeInTheDocument();
   });
 
   it('says why nothing is imported or exported while the ontology is deleted', async () => {

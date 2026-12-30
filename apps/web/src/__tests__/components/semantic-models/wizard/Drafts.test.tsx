@@ -212,3 +212,17 @@ describe('two tabs on one draft', () => {
     expect(nameField()).toHaveValue('Ventas 2');
   });
 });
+
+describe('a draft with a connection that is not available any more (#1383)', () => {
+  it('says so in place of the steps, and goes on without it only on request', async () => {
+    const log = serveCatalog();
+    renderWizard({ draft: { name: 'Ventas', step: 'tables', connectionIds: ['wh'], selection: [ref('orders')], unavailableConnections: 2 } });
+    const alert = await screen.findByText('2 connections of this draft are not available');
+    expect(alert.closest('[role="alert"]')).toHaveTextContent('Ask the owners to share them with you, or go on without them.');
+    expect(screen.getByRole('button', { name: 'Next: tables' })).toBeDisabled();
+    expect(log.saved).toEqual([]);
+    click('Go on without them');
+    await waitFor(() => expect(log.saved).toStrictEqual([{ connectionIds: ['wh'], selection: [ref('orders')], queryHistory: {} }]), wait);
+    expect(screen.queryByText(/not available/)).not.toBeInTheDocument();
+  });
+});

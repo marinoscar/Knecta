@@ -101,7 +101,7 @@ export function MetricForm({ editor: e, modelId, document, suggestFor }: MetricF
       <FormulaInput
         value={values.expression}
         onChange={(v) => set('expression', v)}
-        readOnly={e.readOnly}
+        readOnly={e.readOnly || e.textsOnly !== null}
         fields={fields}
         error={formula.error}
         helperText={formula.helperText}

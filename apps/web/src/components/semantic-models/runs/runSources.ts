@@ -11,11 +11,11 @@ export interface RunSource {
   database: string;
   /** Null when the run does not say which of its tables are here. */
   tables: number | null;
-  /** As the run gives it; null when the connection is gone. */
+  /** As the run gives it; null when it was deleted or the person has no access to it. */
   connectionName?: string | null;
 }
 
-/** The name of a connection, or null when it is not known (deleted, or the person may not read connections). */
+/** The name of a connection, or null when it is not known (deleted, or not open to the person). */
 export type ConnectionNameOf = (connectionId: string) => string | null;
 
 export function sourcesOfSelection(selection: Iterable<TableReference>): RunSource[] {

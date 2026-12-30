@@ -853,6 +853,18 @@ A shot still writes them.
 |---|---|---|---|
 | `cli-diagnostics-export` | one | no | unchanged |
 | `cli-doctor-status` | one | no | regenerated |
+| `web-access-connections-used` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-access-connections` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-access-model-without-connection` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-access-ontologies` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-access-ontology-can-use` | desktop dark, phone dark | no | added |
+| `web-access-overview-without-connection` | desktop dark, phone dark | no | added |
+| `web-access-semantic-models` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-access-share-connection` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-access-share-everyone` | desktop dark, phone dark | no | added |
+| `web-access-share-ontology` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-access-share-search` | desktop dark, phone dark | no | added |
+| `web-access-share-semantic-model` | desktop dark, desktop light, phone dark, phone light | no | added |
 | `web-admin-about` | desktop light, phone light | no | regenerated |
 | `web-admin-add-user-password` | desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-add-user-sso` | desktop dark, desktop light, phone dark, phone light | no | regenerated |

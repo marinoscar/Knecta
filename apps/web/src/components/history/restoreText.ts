@@ -317,7 +317,7 @@ const plural = (n: number, one: string, many: string) => `${num(n)} ${n === 1 ? 
 /** The rows of "What else it touches". Nothing here says that a verified query is valid: a preview does not validate one. */
 export function impactTouches(impact: RestoreImpact, of: RestoreOf): Touch[] {
   const { layer, kind, version } = of;
-  const { check, dependents, verifiedQueries, concepts, ontologiesOutOfDate, warnings } = impact;
+  const { check, dependents, verifiedQueries, concepts, ontologiesOutOfDate, warnings, hidden } = impact;
   const it = kind === null ? `the ${SUBJECT_NOUN[layer]}` : restoredThing(kind);
   const rows: Touch[] = [];
 
@@ -366,6 +366,17 @@ export function impactTouches(impact: RestoreImpact, of: RestoreOf): Touch[] {
       title: `Ontology "${name}" needs a rebuild`,
       text: `${builtFromVersion === null ? '' : `It was built from version ${builtFromVersion}. `}The Data Agent does not use ${it} as restored until the ontology is rebuilt.`,
     });
+  }
+  if (hidden) {
+    // Ontologies of other people that this one has no access to: counts, no names
+    const parts = [
+      hidden.verifiedQueries > 0 && plural(hidden.verifiedQueries, 'verified query', 'verified queries'),
+      hidden.concepts > 0 && plural(hidden.concepts, 'business concept', 'business concepts'),
+      hidden.ontologiesOutOfDate > 0 && `${plural(hidden.ontologiesOutOfDate, 'ontology that needs', 'ontologies that need')} a rebuild`,
+    ].filter((part): part is string => part !== false);
+    if (parts.length > 0) {
+      rows.push({ key: 'hidden', tone: 'default', chip: 'Not shown', title: 'More that you cannot see', text: `${sentence(joined(parts).join(''))} Their ontologies are not shared with you.` });
+    }
   }
   warnings.forEach((w, i) => {
     // Said by the check, or by the concepts above

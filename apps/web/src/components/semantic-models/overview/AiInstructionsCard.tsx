@@ -17,7 +17,7 @@ import { ApiError, updateSemanticModel, type SemanticModelUpdate } from '../../.
 import { STALE_VERSION_MESSAGE, isStaleVersion, writeErrorMessage } from '../../../services/semanticModelElements';
 import type { OntologyOutOfDate } from '../../../types';
 import { useConfirm } from '../../../ui';
-import { OutOfDateOntologyNotice } from '../../ontologies/build/OutOfDateOntologyNotice';
+import { HiddenOutOfDate, OutOfDateOntologyNotice } from '../../ontologies/build/OutOfDateOntologyNotice';
 import { applyModelContextEdit, modelContextValues, type ModelContextValues } from '../review/datasetDocument';
 import { problemsOf } from '../review/ossieProblems';
 
@@ -110,7 +110,7 @@ export function AiInstructionsCard({ modelId, document, modelVersion, canWrite, 
   const [problems, setProblems] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   /** The last save here; `outOfDate` is null when the API could not tell. */
-  const [saved, setSaved] = useState<{ version: number; outOfDate: OntologyOutOfDate[] | null } | null>(null);
+  const [saved, setSaved] = useState<{ version: number; outOfDate: OntologyOutOfDate[] | null; hidden?: number } | null>(null);
   /** "Saved as version 8", until the next edit: Cancel must not announce it again. */
   const [justSaved, setJustSaved] = useState(false);
 
@@ -193,7 +193,7 @@ export function AiInstructionsCard({ modelId, document, modelVersion, canWrite, 
         ...(changed.includes('examples') && { examples: lines(form.draft.examples) }),
       });
       const updated = await updateSemanticModel(modelId, { model }, modelVersion);
-      setSaved({ version: updated.modelVersion, outOfDate: updated.ontologiesOutOfDate ?? null });
+      setSaved({ version: updated.modelVersion, outOfDate: updated.ontologiesOutOfDate ?? null, hidden: updated.ontologiesOutOfDateHidden });
       setJustSaved(true);
       close();
       onSaved(updated);
@@ -247,6 +247,7 @@ export function AiInstructionsCard({ modelId, document, modelVersion, canWrite, 
         {saved?.outOfDate?.map((o) => (
           <OutOfDateOntologyNotice key={`${saved.version}:${o.id}`} ontology={o} waitingFor="the new instructions" canWrite={canWriteOntologies} />
         ))}
+        <HiddenOutOfDate count={saved?.hidden} waitingFor="the new instructions" />
         {saved && saved.outOfDate === null && (
           <Alert severity="warning" variant="outlined">
             Knecta could not check which ontologies are out of date. An ontology built from this model needs a rebuild before the Data Agent uses the new instructions.

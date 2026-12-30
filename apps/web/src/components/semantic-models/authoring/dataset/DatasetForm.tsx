@@ -10,6 +10,7 @@ import { Add as AddIcon, DeleteOutline as RemoveIcon, Edit as EditIcon, ExpandMo
 import type { SuggestionTarget } from '../../../../services/semanticModelSuggestions';
 import type { Fragment } from '../../../../services/semanticModelAuthoring';
 import { ResponsiveList, type Column } from '../../../../ui';
+import { WarehouseAction } from '../../../access/WarehouseAccess';
 import { SuggestButton } from '../../suggestions/SuggestButton';
 import { SuggestionPanel } from '../../suggestions/SuggestionPanel';
 import { datasetView, fieldSourceColumn, fieldValues, isKeyField } from '../../review/datasetDocument';
@@ -48,6 +49,8 @@ export interface DatasetFormProps {
   query?: { source: ReactNode; from: Record<string, string> };
   /** Fields that cannot be removed here: the columns of a new query dataset. */
   lockedFields?: string[];
+  /** Why the source, the keys and the list of fields cannot change; null when they can. */
+  structureLocked?: string | null;
 }
 
 const TWO_COLUMNS = { display: 'grid', gridTemplateColumns: { xs: 'minmax(0, 1fr)', sm: 'repeat(2, minmax(0, 1fr))' }, gap: 2, alignItems: 'start' } as const;
@@ -58,7 +61,8 @@ interface FieldRow {
 }
 
 export function DatasetForm(p: DatasetFormProps) {
-  const { fragment, onChange, fieldProps, readOnly } = p;
+  const { fragment, onChange, fieldProps, readOnly, structureLocked = null } = p;
+  const locked = readOnly || structureLocked !== null;
   const v = datasetView(fragment, '');
   const name = nameOf(fragment);
   const fields = fieldsOf(fragment);
@@ -69,7 +73,7 @@ export function DatasetForm(p: DatasetFormProps) {
     <DraftText label="Name" required mono value={name} readOnly={readOnly} onValue={(s) => onChange((f) => withText(f, 'name', s))} {...fieldProps('/name', 'Used in formulas and relationships')} />
   );
   const sourceInput = (
-    <DraftText label="Source" required mono value={v.source} readOnly={readOnly} onValue={(s) => onChange((f) => withText(f, 'source', s))} {...fieldProps('/source', 'database.schema.table')} />
+    <DraftText label="Source" required mono value={v.source} readOnly={locked} onValue={(s) => onChange((f) => withText(f, 'source', s))} {...fieldProps('/source', 'database.schema.table')} />
   );
 
   if (p.compact) {
@@ -162,7 +166,7 @@ export function DatasetForm(p: DatasetFormProps) {
           options={names}
           placeholder="None"
           value={v.primaryKey}
-          readOnly={readOnly}
+          readOnly={locked}
           onValue={(list) => onChange((f) => withPrimaryKey(f, list))}
           {...fieldProps('/primary_key', p.query ? 'A query declares no key: choose the fields that identify a row. Check proves it.' : 'Chosen from the fields', true)}
           required={p.query !== undefined}
@@ -174,7 +178,7 @@ export function DatasetForm(p: DatasetFormProps) {
           options={names}
           placeholder={v.uniqueKeys.length === 0 ? 'None' : undefined}
           value={v.uniqueKeys.map(keyText)}
-          readOnly={readOnly}
+          readOnly={locked}
           onValue={(list) => onChange((f) => withUniqueKeys(f, list.map(parseKey).filter((k) => k.length > 0)))}
           {...fieldProps('/unique_keys', 'Choose a field, or type a key of several: order_id + line_no', true)}
         />
@@ -216,7 +220,7 @@ function Count({ n, more }: { n: number; more?: string }) {
   );
 }
 
-function Fields({ rows, fragment, readOnly, fieldProps, onePerColumn, onAddField, onAddColumns, onEditField, onRemoveField, storedFields, storedBlocked, query, lockedFields = [] }: DatasetFormProps & { rows: FieldRow[] }) {
+function Fields({ rows, fragment, readOnly, fieldProps, onePerColumn, onAddField, onAddColumns, onEditField, onRemoveField, storedFields, storedBlocked, query, lockedFields = [], structureLocked = null }: DatasetFormProps & { rows: FieldRow[] }) {
   const undescribed = rows.filter((r) => !fieldValues(r.fragment).description.trim()).length;
 
   const nameCell = (r: FieldRow) => {
@@ -311,13 +315,17 @@ function Fields({ rows, fragment, readOnly, fieldProps, onePerColumn, onAddField
         )}
         {!readOnly && (
           <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', '& .MuiButton-root': { minHeight: { xs: 44, sm: 36 }, textTransform: 'none' } }}>
-            <Button variant="outlined" startIcon={<AddIcon aria-hidden />} onClick={onAddField}>
-              Add field
-            </Button>
-            {onAddColumns && (
-              <Button variant="outlined" startIcon={<ColumnsIcon aria-hidden />} onClick={onAddColumns}>
-                Add from columns
+            <WarehouseAction blocked={structureLocked !== null}>
+              <Button variant="outlined" startIcon={<AddIcon aria-hidden />} onClick={onAddField}>
+                Add field
               </Button>
+            </WarehouseAction>
+            {onAddColumns && (
+              <WarehouseAction blocked={structureLocked !== null}>
+                <Button variant="outlined" startIcon={<ColumnsIcon aria-hidden />} onClick={onAddColumns}>
+                  Add from columns
+                </Button>
+              </WarehouseAction>
             )}
           </Box>
         )}

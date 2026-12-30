@@ -52,6 +52,7 @@ import {
   type ReviewStatus,
 } from '../../../services/semanticModelElements';
 import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, useBreakpoint, useConfirm, type Column } from '../../../ui';
+import { WarehouseAction, blocksMetric, useWarehouseAccess } from '../../access/WarehouseAccess';
 import { CodeText, decisionMessage, ReviewStatusChip } from './ReviewParts';
 import { ProposalChip, ProposalNotice } from '../regeneration/ProposalCompare';
 import { MetricPanel, metricScope } from './MetricPanel';
@@ -100,6 +101,7 @@ export interface MetricsReviewTabProps {
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 
 export function MetricsReviewTab({ modelId, document, modelVersion, counts, canWrite, onChanged, onReload }: MetricsReviewTabProps) {
+  const warehouse = useWarehouseAccess();
   const { isPhone, isDesktop } = useBreakpoint();
   /** The panel fits beside the list; below, it is a drawer, as in the Datasets tab. */
   const isWide = !useMediaQuery(useTheme().breakpoints.down('lg'));
@@ -361,6 +363,7 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
       onReopen={() => void decide(selected, 'needs_review')}
       onEdit={() => openEditor(selected, 'form')}
       onRecheck={() => void recheck(selected)}
+      recheckBlocked={blocksMetric(warehouse, document, findMetric(document, selected.key))}
       onViewYaml={() => openEditor(selected, 'yaml')}
       onClose={() => setSelected(null)}
       historySlot={<ElementHistoryLink modelId={modelId} element={selected} />}
@@ -416,9 +419,11 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
             <Button variant="outlined" color="error" onClick={() => void deleteRejected()} disabled={busy || recheckingId !== null || (counts?.rejected ?? 0) === 0}>
               Delete rejected
             </Button>
-            <Button variant="outlined" startIcon={<AddIcon aria-hidden />} onClick={addMetric} disabled={busy || recheckingId !== null}>
-              Add metric
-            </Button>
+            <WarehouseAction>
+              <Button variant="outlined" startIcon={<AddIcon aria-hidden />} onClick={addMetric} disabled={busy || recheckingId !== null}>
+                Add metric
+              </Button>
+            </WarehouseAction>
           </Box>
         )}
       </Box>
@@ -473,7 +478,7 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
               Icon={MetricIcon}
               title={searching ? 'No metrics match' : 'This model has no metrics'}
               body={searching ? 'Try another filter or search.' : 'Metrics appear here when the model is generated or a person adds them.'}
-              action={canWrite && !searching ? { key: 'add', label: 'Add metric', Icon: AddIcon, onClick: addMetric } : undefined}
+              action={canWrite && !warehouse.blocked && !searching ? { key: 'add', label: 'Add metric', Icon: AddIcon, onClick: addMetric } : undefined}
             />
           ) : (
             <Paper variant="outlined" sx={{ overflow: 'hidden', border: isDesktop ? undefined : 0, bgcolor: isDesktop ? undefined : 'transparent', '& .MuiTableCell-root': beside ? { px: 1 } : undefined }}>

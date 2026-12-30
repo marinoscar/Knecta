@@ -115,11 +115,11 @@ describe('the list with a business-only ontology', () => {
     app('/ontologies');
     const row = (await screen.findByText('Supplier management')).closest('tr') as HTMLElement;
     expect(within(row).getByText('Business only')).toBeInTheDocument();
-    expect(within(row).getAllByText('–')).toHaveLength(2);
+    // No column counts the graph
+    expect(screen.queryByRole('columnheader', { name: /nodes|relationships/i })).not.toBeInTheDocument();
     expect(within(row).getByRole('switch')).toBeEnabled();
     const other = screen.getByText('Sites').closest('tr') as HTMLElement;
     expect(within(other).getByText('Sites model')).toBeInTheDocument();
-    expect(within(other).getByText('25')).toBeInTheDocument();
     expect(within(other).getByRole('switch')).toBeEnabled();
   });
 

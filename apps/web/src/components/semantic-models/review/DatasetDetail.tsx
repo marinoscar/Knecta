@@ -16,6 +16,7 @@ import { ElementHistoryLink } from '../../history/ElementHistoryLink';
 import { useCanOpenLlmProviders } from '../../../hooks/useCanOpenLlmProviders';
 import type { ModelElement } from '../../../services/semanticModelElements';
 import { CodeText, PanelField, ReopenButton, ReviewStatusChip } from './ReviewParts';
+import { WarehouseAction } from '../../access/WarehouseAccess';
 import { ProviderPageLink } from '../runs/ProviderPageLink';
 import { queryReasonSentence, reasonSentence } from './reasonSentences';
 import { WhereFrom } from './WhereFrom';
@@ -84,17 +85,21 @@ function Connection({ name }: { name: string }) {
 
 function RegenerateButton({ onClick }: { onClick: () => void }) {
   return (
-    <Button variant="outlined" startIcon={<RegenerateIcon aria-hidden />} onClick={onClick} sx={{ minHeight: 44 }}>
-      Regenerate this dataset
-    </Button>
+    <WarehouseAction>
+      <Button variant="outlined" startIcon={<RegenerateIcon aria-hidden />} onClick={onClick} sx={{ minHeight: 44 }}>
+        Regenerate this dataset
+      </Button>
+    </WarehouseAction>
   );
 }
 
 function RetryButton({ onClick }: { onClick: () => void }) {
   return (
-    <Button variant="contained" startIcon={<RetryIcon aria-hidden />} onClick={onClick} sx={{ minHeight: 44 }}>
-      Retry this table
-    </Button>
+    <WarehouseAction>
+      <Button variant="contained" startIcon={<RetryIcon aria-hidden />} onClick={onClick} sx={{ minHeight: 44 }}>
+        Retry this table
+      </Button>
+    </WarehouseAction>
   );
 }
 

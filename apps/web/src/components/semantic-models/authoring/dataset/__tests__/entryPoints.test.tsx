@@ -180,7 +180,7 @@ describe('?addDataset=1', () => {
   it('refuses it in words without the write permission', async () => {
     mockCanWrite = false;
     page();
-    expect(await screen.findByText('Adding a dataset needs the semantic model write permission.')).toBeInTheDocument();
+    expect(await screen.findByText(/Changing it needs “Can edit” access/)).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add dataset' })).not.toBeInTheDocument());
   });
 });

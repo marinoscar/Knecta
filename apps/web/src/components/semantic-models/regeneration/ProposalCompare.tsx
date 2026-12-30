@@ -384,7 +384,7 @@ export function ProposalCompareDialog({
         )}
         {!canWrite && proposal && (
           <Alert severity="info">
-            Applying a new version needs the semantic model write permission.
+            Applying a new version needs “Can edit” access and a role that may edit semantic models.
           </Alert>
         )}
       </DialogContent>

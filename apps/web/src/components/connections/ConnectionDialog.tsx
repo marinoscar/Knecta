@@ -12,16 +12,19 @@ interface ConnectionDialogProps {
   onTestNew: (data: TestConnectionPayload) => Promise<ConnectionTestResult>;
   /** The connection to edit; null only while the dialog is closed. */
   connection: DataConnection | null;
+  /** Of the connection itself the person may change the name and description only. The query history stays: its owner sets it. */
+  settingsReadOnly?: boolean;
 }
 
 /** `ConnectionForm` and the query history settings (#1349) in a dialog, to edit a connection. A new one has its own page (`NewConnectionPage`). */
-export function ConnectionDialog({ open, onClose, onSave, onTestNew, connection }: ConnectionDialogProps) {
+export function ConnectionDialog({ open, onClose, onSave, onTestNew, connection, settingsReadOnly }: ConnectionDialogProps) {
   const { isPhone } = useBreakpoint();
   const history = useQueryHistoryForm(open && connection ? connection.id : null);
 
   return (
     <ConnectionForm
       connection={connection}
+      settingsReadOnly={settingsReadOnly}
       resetKey={open}
       onTestNew={onTestNew}
       onSave={async (data) => {
@@ -31,7 +34,7 @@ export function ConnectionDialog({ open, onClose, onSave, onTestNew, connection 
         onClose();
       }}
     >
-      {({ fields, error, isSubmitting, isTesting, testDisabled, test, submit }) => (
+      {({ fields, error, isSubmitting, isTesting, canTest, testDisabled, test, submit }) => (
         <Dialog open={open} onClose={() => !isSubmitting && onClose()} maxWidth="sm" fullWidth fullScreen={isPhone}>
           <DialogTitle>Edit Connection</DialogTitle>
           <DialogContent>
@@ -42,9 +45,11 @@ export function ConnectionDialog({ open, onClose, onSave, onTestNew, connection 
             </Box>
           </DialogContent>
           <DialogActions>
-            <Button onClick={test} disabled={testDisabled}>
-              {isTesting ? <CircularProgress size={20} /> : 'Test Connection'}
-            </Button>
+            {canTest && (
+              <Button onClick={test} disabled={testDisabled}>
+                {isTesting ? <CircularProgress size={20} /> : 'Test Connection'}
+              </Button>
+            )}
             <Box sx={{ flex: 1 }} />
             <Button onClick={onClose} disabled={isSubmitting}>
               Cancel

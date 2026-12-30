@@ -73,7 +73,8 @@ describe('OntologyDetailPage — Rebuild', () => {
     );
 
     renderPage();
-    await user.click(await screen.findByRole('button', { name: /^rebuild$/i }));
+    await user.click(await screen.findByRole('button', { name: 'More' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Rebuild' }));
 
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText(/Rebuild ontology graph\?/i)).toBeInTheDocument();
@@ -96,7 +97,8 @@ describe('OntologyDetailPage — Rebuild', () => {
     );
 
     renderPage();
-    await user.click(await screen.findByRole('button', { name: /^rebuild$/i }));
+    await user.click(await screen.findByRole('button', { name: 'More' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Rebuild' }));
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: /cancel/i }));
 
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -107,6 +109,9 @@ describe('OntologyDetailPage — Rebuild', () => {
     mockCanWrite = false;
     renderPage();
     expect(await screen.findByRole('heading', { level: 1, name: 'Test Ontology' })).toBeInTheDocument();
+    // Only Delete is left, so there is no More menu that could hold it
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'More' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^rebuild$/i })).not.toBeInTheDocument();
   });
 

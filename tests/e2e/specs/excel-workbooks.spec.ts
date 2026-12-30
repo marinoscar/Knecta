@@ -16,6 +16,7 @@ import { expect, test, type APIRequestContext, type Download, type Locator, type
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 import { readFile } from 'node:fs/promises';
+import { chooseInMore } from '../helpers/header.helper';
 
 const env = (name: string) => process.env[name] ?? '';
 const BASE_URL = env('BASE_URL');
@@ -236,7 +237,7 @@ test('2. the broken row is listed by sheet and row; fixed, the import makes exac
   await openModel(page);
   const before = await read(page.request, `/semantic-models/${MODEL}/history`);
 
-  await page.getByRole('button', { name: 'Import', exact: true }).click();
+  await chooseInMore(page, 'Import');
   const dialog = importDialog(page, MODEL_NAME);
   await checkFile(dialog, brokenModel);
   await expect(dialog.getByText('1 row needs fixing')).toBeVisible();
@@ -289,7 +290,7 @@ test('3. reloading the page in the middle of a check leaves the job there', asyn
   await openModel(page);
   await control(page.request, 'lock?table=semantic_model_elements');
   try {
-    await page.getByRole('button', { name: 'Import', exact: true }).click();
+    await chooseInMore(page, 'Import');
     const dialog = importDialog(page, MODEL_NAME);
     // The file of step 2, with its broken row: whatever this check finds, nothing is written
     await checkFile(dialog, brokenModel);
@@ -339,7 +340,7 @@ test('4. a concept renamed and a concept with a relationship added in the ontolo
   await expect(conceptList(page)).toBeVisible();
   await expect(conceptList(page).getByRole('row').filter({ hasText: added })).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Import business model' }).click();
+  await chooseInMore(page, 'Import business model');
   const dialog = importDialog(page, ONTOLOGY_NAME);
   await checkFile(dialog, changed);
   const report = dialog.getByRole('region', { name: 'What will change' });
@@ -446,7 +447,7 @@ test('6. that ontology is exported, changed, checked and imported again', async 
   await book.xlsx.writeFile(changed);
 
   const before = await read(page.request, `${business}/history`);
-  await page.getByRole('button', { name: 'Import business model' }).click();
+  await chooseInMore(page, 'Import business model');
   const dialog = importDialog(page, name);
   await checkFile(dialog, changed);
   const report = dialog.getByRole('region', { name: 'What will change' });

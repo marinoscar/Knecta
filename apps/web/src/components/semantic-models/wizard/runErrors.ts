@@ -1,5 +1,5 @@
 import { ApiError } from '../../../services/api';
-import { CONTEXT_FILE_READING, DRAFT_CHANGED, DRAFT_INCOMPLETE, DRAFT_NOT_FOUND, SEMANTIC_MODEL_NAME_TAKEN } from '../../../services/errorCodes';
+import { CONTEXT_FILE_READING, DRAFT_CHANGED, DRAFT_INCOMPLETE, DRAFT_NOT_FOUND, SEMANTIC_MODEL_NAME_TAKEN, accessSentence } from '../../../services/errorCodes';
 import type { WizardStepKey } from '../../../services/semanticModelDrafts';
 import { providerFaultText } from '../../../utils/providerFault';
 import { contextSizeMessage } from '../../../services/semanticModelSuggestions';
@@ -48,8 +48,8 @@ export function runErrorMessage(err: unknown, nameOf: (connectionId: string) => 
       return { message: `A model takes at most ${limit}. Remove some to go on.`, fix: details.limit === 'connections' ? CONNECTIONS : TABLES };
     }
     if (err.code === SEMANTIC_MODEL_NAME_TAKEN) return { message: 'A semantic model already has this name. Choose another one, then start again.', fix: { step: 'name', label: 'Change the name' } };
-    if (err.status === 404) return { message: 'A connection of the selection no longer exists. Take it out, then start again.', fix: CONNECTIONS };
-    if (err.status === 403) return { message: 'You do not have permission to generate a model from these connections.' };
+    if (err.status === 404) return { message: 'A connection of the selection was deleted, or you have no access to it any more. Take it out, then start again.', fix: CONNECTIONS };
+    if (err.status === 403) return { message: accessSentence(err.code) ?? 'You do not have permission to generate a model from these connections.' };
   }
   return { message: err instanceof Error && err.message ? err.message : 'Failed to start agent' };
 }

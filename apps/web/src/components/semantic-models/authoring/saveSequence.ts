@@ -39,6 +39,8 @@ export interface SaveSequenceOptions {
   element?: ModelElement;
   /** "Save and accept". */
   accept: boolean;
+  /** Only texts were written, without access to the connection: the check keeps its result and is not run. */
+  skipCheck?: boolean;
   /**
    * The ids to accept, given the elements after their check. Default: the
    * element, plus a new dataset's fields and those relationships whose check
@@ -99,7 +101,7 @@ export async function runSaveSequence(o: SaveSequenceOptions): Promise<SaveOutco
 
   // 2. The check of each relationship and metric written
   const recheck = async (e: ModelElement): Promise<ModelElement> => {
-    if (broken || !isChecked(e)) return e;
+    if (broken || o.skipCheck || !isChecked(e)) return e;
     try {
       const r = await recheckElement(o.modelId, e.id, version);
       version = r.modelVersion;
@@ -111,7 +113,7 @@ export async function runSaveSequence(o: SaveSequenceOptions): Promise<SaveOutco
       return e;
     }
   };
-  if (isChecked(written.element) || (written.relationships ?? []).length > 0) o.onStep?.('check');
+  if (!o.skipCheck && (isChecked(written.element) || (written.relationships ?? []).length > 0)) o.onStep?.('check');
   const element = await recheck(written.element);
   const relationships: ModelElement[] = [];
   for (const r of written.relationships ?? []) relationships.push(await recheck(r));

@@ -560,7 +560,7 @@ describe('read-only and phone', () => {
     const { api, onClose } = open({}, { canWrite: false });
     const user = setup();
     await screen.findByRole('list', { name: 'Relationships of the dataset' });
-    expect(screen.getByText(/You can read this dataset/)).toBeInTheDocument();
+    expect(screen.getByText(/You can read this model/)).toBeInTheDocument();
     expect(input(/^Name/)).toHaveAttribute('readonly');
     expect(input(/^Source/)).toHaveAttribute('readonly');
     for (const name of [/^Add/, /^Remove/, /^Save/, 'Check', /with AI/, /^Edit relationship/]) {
