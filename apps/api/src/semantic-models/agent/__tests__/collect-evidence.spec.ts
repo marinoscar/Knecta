@@ -16,11 +16,33 @@ describe('collect_evidence node (#1347)', () => {
     const off = createCollectEvidenceNode(discovery, NO_PROGRESS, 'run-1', { ...settings, enabled: false }, evidence as never);
     const bare = createCollectEvidenceNode(discovery, NO_PROGRESS, 'run-1', settings);
 
-    await expect(off(state())).resolves.toEqual({ evidence: null });
+    await expect(off(state())).resolves.toEqual({ evidence: null, contextGiven: [] });
     await expect(bare(state())).resolves.toEqual({ evidence: null });
     expect(discovery.listViewDefinitions).not.toHaveBeenCalled();
-    expect(evidence.context.partsOfRun).not.toHaveBeenCalled();
+    expect(evidence.store.replaceClaims).not.toHaveBeenCalled();
+    expect(evidence.store.recordRead).not.toHaveBeenCalled();
+    // #1348: the context is read for the provenance, by the node that has a reader of it
+    expect(evidence.context.partsOfRun.mock.calls).toEqual([['run-1']]);
     expect(phaseStatus('collect_evidence', state(), { evidence: null })).toBe('skipped');
+  });
+
+  it('gives the parts of the context with the tables they name, ids and names only, also with evidence off (#1348)', async () => {
+    evidence.context.partsOfRun.mockResolvedValueOnce([
+      { id: 'part-1', kind: 'text', title: 'Orders', text: 'The orders table holds one row per order.' },
+      { id: 'part-2', kind: 'file', title: 'Handbook', text: 'Nothing about data.' },
+    ] as never);
+    const node = createCollectEvidenceNode(discovery, NO_PROGRESS, 'run-1', { ...settings, enabled: false }, evidence as never);
+
+    const result = await node({
+      ...(state() as object),
+      tableProfiles: [{ table: 'public.orders', schema: 'public', name: 'orders', columns: [{ name: 'id', kind: 'number' }] }],
+    } as never);
+
+    expect((result as { contextGiven: unknown }).contextGiven).toEqual([
+      { kind: 'note', partId: 'part-1', targets: [expect.objectContaining({ schema: 'public', table: 'orders' })] },
+      { kind: 'document', partId: 'part-2', targets: [] },
+    ]);
+    expect(JSON.stringify(result)).not.toContain('one row per order');
   });
 
   it('is partial in the report when a source failed or was read in part', () => {

@@ -532,4 +532,56 @@ describe('System Settings Integration', () => {
         .expect(403);
     });
   });
+
+  // #1348: `semanticModel.evidence.minFingerprints` through both routes
+  describe('semanticModel.evidence.minFingerprints (#1348)', () => {
+    const row = (value: unknown, version = 1) => ({ id: 'settings-1', key: 'global', value: value as any, version, updatedAt: new Date(), updatedByUserId: null, updatedByUser: null });
+
+    async function setup() {
+      const admin = await createMockAdminUser(context);
+      let value: any = { ...DEFAULT_SYSTEM_SETTINGS };
+      context.prismaMock.systemSettings.findUnique.mockImplementation((async () => row(value)) as any);
+      const write = (async (args: any) => {
+        value = args.data?.value ?? args.update.value;
+        return row(value, 2);
+      }) as any;
+      context.prismaMock.systemSettings.update.mockImplementation(write);
+      context.prismaMock.systemSettings.upsert.mockImplementation(write);
+      context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
+      const send = (method: 'patch' | 'put', body: object) => request(context.app.getHttpServer())[method]('/api/system-settings').set(authHeader(admin.accessToken)).send(body);
+      const read = () => request(context.app.getHttpServer()).get('/api/system-settings').set(authHeader(admin.accessToken)).expect(200);
+      return { send, read, stored: () => value };
+    }
+    const evidenceOf = (res: request.Response) => res.body.data.semanticModel.evidence;
+
+    it('is 3 until set, and PATCH keeps the switches beside it', async () => {
+      const t = await setup();
+      expect(evidenceOf(await t.read())).toMatchObject({ minFingerprints: 3 });
+
+      const res = await t.send('patch', { semanticModel: { evidence: { minFingerprints: 100 } } }).expect(200);
+
+      expect(evidenceOf(res)).toMatchObject({ enabled: true, views: { enabled: true }, minFingerprints: 100 });
+      await t.send('patch', { semanticModel: { evidence: { enabled: false } } }).expect(200);
+      expect(evidenceOf(await t.read())).toMatchObject({ enabled: false, minFingerprints: 100 });
+    });
+
+    it('PUT stores it', async () => {
+      const t = await setup();
+      const body = { ui: DEFAULT_SYSTEM_SETTINGS.ui, features: {}, semanticModel: { evidence: { enabled: true, views: { enabled: true }, minFingerprints: 7 } } };
+
+      await t.send('put', body).expect(200);
+
+      expect(evidenceOf(await t.read())).toMatchObject({ minFingerprints: 7 });
+    });
+
+    it.each([0, 101, 2.5, '3', null])('refuses %p and stores nothing', async (minFingerprints) => {
+      const t = await setup();
+      const before = JSON.stringify(t.stored());
+
+      await t.send('patch', { semanticModel: { evidence: { minFingerprints } } }).expect(400);
+      await t.send('put', { ui: DEFAULT_SYSTEM_SETTINGS.ui, features: {}, semanticModel: { evidence: { minFingerprints } } }).expect(400);
+
+      expect(JSON.stringify(t.stored())).toBe(before);
+    });
+  });
 });

@@ -2341,6 +2341,11 @@
    "key": "regions",
    "kind": "dataset",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2361,6 +2366,11 @@
    "key": "regions.region_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2381,6 +2391,11 @@
    "key": "regions.region_name",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2398,6 +2413,11 @@
    "key": "states",
    "kind": "dataset",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2418,6 +2438,11 @@
    "key": "states.state_code",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2438,6 +2463,11 @@
    "key": "states.state_name",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2458,6 +2488,11 @@
    "key": "states.region_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2475,6 +2510,11 @@
    "key": "categories",
    "kind": "dataset",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2495,6 +2535,11 @@
    "key": "categories.category_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2515,6 +2560,11 @@
    "key": "categories.category_name",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2532,6 +2582,11 @@
    "key": "products",
    "kind": "dataset",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2552,6 +2607,11 @@
    "key": "products.product_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2583,6 +2643,11 @@
    "key": "products.product_name",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": "review_description_repeats_name",
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2603,6 +2668,11 @@
    "key": "products.category_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2623,6 +2693,11 @@
    "key": "products.unit_price",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2643,6 +2718,11 @@
    "key": "products.unit_cost",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2663,6 +2743,11 @@
    "key": "products.is_active",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2687,6 +2772,11 @@
    "key": "promotions",
    "kind": "dataset",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2707,6 +2797,11 @@
    "key": "promotions.promotion_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2727,6 +2822,11 @@
    "key": "promotions.promotion_name",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2747,6 +2847,11 @@
    "key": "promotions.promo_code",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2767,6 +2872,11 @@
    "key": "promotions.discount_pct",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2787,6 +2897,11 @@
    "key": "promotions.start_date",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2807,6 +2922,11 @@
    "key": "promotions.end_date",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2824,6 +2944,11 @@
    "key": "product_promotions",
    "kind": "dataset",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2844,6 +2969,11 @@
    "key": "product_promotions.product_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2864,6 +2994,11 @@
    "key": "product_promotions.promotion_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2881,6 +3016,11 @@
    "key": "dim_date",
    "kind": "dataset",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2901,6 +3041,11 @@
    "key": "dim_date.date_key",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2921,6 +3066,11 @@
    "key": "dim_date.calendar_year",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2941,6 +3091,11 @@
    "key": "dim_date.calendar_quarter",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2961,6 +3116,11 @@
    "key": "dim_date.month_number",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -2981,6 +3141,11 @@
    "key": "dim_date.month_name",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3001,6 +3166,11 @@
    "key": "dim_date.day_name",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3021,6 +3191,11 @@
    "key": "dim_date.is_weekend",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3038,6 +3213,11 @@
    "key": "stores",
    "kind": "dataset",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3058,6 +3238,11 @@
    "key": "stores.store_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3089,6 +3274,11 @@
    "key": "stores.store_name",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": "review_description_repeats_name",
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3109,6 +3299,11 @@
    "key": "stores.state_code",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3129,6 +3324,11 @@
    "key": "stores.opened_date",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3149,6 +3349,11 @@
    "key": "stores.manager_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3166,6 +3371,11 @@
    "key": "employees",
    "kind": "dataset",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3186,6 +3396,11 @@
    "key": "employees.employee_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3206,6 +3421,11 @@
    "key": "employees.employee_name",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3226,6 +3446,11 @@
    "key": "employees.store_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3246,6 +3471,11 @@
    "key": "employees.job_title",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3266,6 +3496,11 @@
    "key": "employees.hire_date",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3290,6 +3525,11 @@
    "key": "customers",
    "kind": "dataset",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3310,6 +3550,11 @@
    "key": "customers.customer_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3330,6 +3575,11 @@
    "key": "customers.customer_name",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3350,6 +3600,11 @@
    "key": "customers.email",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3370,6 +3625,11 @@
    "key": "customers.state_code",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3390,6 +3650,11 @@
    "key": "customers.city",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3410,6 +3675,11 @@
    "key": "customers.postal_code",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3430,6 +3700,11 @@
    "key": "customers.segment",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3450,6 +3725,11 @@
    "key": "customers.signup_date",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3467,6 +3747,11 @@
    "key": "orders",
    "kind": "dataset",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3487,6 +3772,11 @@
    "key": "orders.order_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3507,6 +3797,11 @@
    "key": "orders.customer_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3527,6 +3822,11 @@
    "key": "orders.store_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3547,6 +3847,11 @@
    "key": "orders.employee_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3567,6 +3872,11 @@
    "key": "orders.order_date",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3587,6 +3897,11 @@
    "key": "orders.ship_date",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3607,6 +3922,11 @@
    "key": "orders.status",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3627,6 +3947,11 @@
    "key": "orders.shipping_cost",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3644,6 +3969,11 @@
    "key": "order_items",
    "kind": "dataset",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3664,6 +3994,11 @@
    "key": "order_items.order_item_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3684,6 +4019,11 @@
    "key": "order_items.order_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3704,6 +4044,11 @@
    "key": "order_items.product_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3724,6 +4069,11 @@
    "key": "order_items.quantity",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3744,6 +4094,11 @@
    "key": "order_items.unit_price",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3764,6 +4119,11 @@
    "key": "order_items.discount_pct",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3784,6 +4144,11 @@
    "key": "order_items.line_total",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3801,6 +4166,11 @@
    "key": "inventory",
    "kind": "dataset",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3821,6 +4191,11 @@
    "key": "inventory.inventory_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3841,6 +4216,11 @@
    "key": "inventory.product_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3861,6 +4241,11 @@
    "key": "inventory.store_id",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3881,6 +4266,11 @@
    "key": "inventory.snapshot_date",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3901,6 +4291,11 @@
    "key": "inventory.units_on_hand",
    "kind": "field",
    "origin": "generated",
+   "provenance": [
+    {
+     "kind": "profile"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "needs_review",
    "runId": "replay-run",
@@ -3949,6 +4344,11 @@
    "key": "states_to_regions",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -3997,6 +4397,11 @@
    "key": "products_to_categories",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4046,6 +4451,11 @@
    "key": "product_promotions_to_products",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4094,6 +4504,11 @@
    "key": "product_promotions_to_promotions",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4141,6 +4556,11 @@
    "key": "stores_to_states",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4190,6 +4610,11 @@
    "key": "employees_to_stores",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4237,6 +4662,11 @@
    "key": "customers_to_states",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4285,6 +4715,11 @@
    "key": "orders_to_customers",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4334,6 +4769,11 @@
    "key": "orders_to_stores",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4383,6 +4823,11 @@
    "key": "orders_to_employees",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4429,6 +4874,11 @@
    "key": "orders_to_dim_date",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4475,6 +4925,11 @@
    "key": "orders_ship_date_to_dim_date",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4524,6 +4979,11 @@
    "key": "order_items_to_orders",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4573,6 +5033,11 @@
    "key": "order_items_to_products",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4622,6 +5087,11 @@
    "key": "inventory_to_products",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4671,6 +5141,11 @@
    "key": "inventory_to_stores",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -4717,6 +5192,11 @@
    "key": "inventory_to_dim_date",
    "kind": "relationship",
    "origin": "declared",
+   "provenance": [
+    {
+     "kind": "catalog"
+    }
+   ],
    "reasonCode": null,
    "reviewStatus": "accepted",
    "runId": "replay-run",
@@ -9219,6 +9699,11 @@
     "kind": "dataset",
     "origin": "generated",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -9237,6 +9722,11 @@
     "kind": "field",
     "origin": "generated",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -9255,6 +9745,11 @@
     "kind": "field",
     "origin": "generated",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -9273,6 +9768,11 @@
     "kind": "field",
     "origin": "generated",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -9291,6 +9791,11 @@
     "kind": "field",
     "origin": "generated",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -9309,6 +9814,11 @@
     "kind": "field",
     "origin": "generated",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -9327,6 +9837,11 @@
     "kind": "field",
     "origin": "generated",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -9345,6 +9860,11 @@
     "kind": "field",
     "origin": "generated",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -9825,6 +10345,11 @@
     "kind": "relationship",
     "origin": "declared",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "catalog"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "accepted",
     "runId": "regen-run",
@@ -9880,6 +10405,11 @@
     "kind": "relationship",
     "origin": "declared",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "catalog"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "accepted",
     "runId": "regen-run",
@@ -9935,6 +10465,11 @@
     "kind": "relationship",
     "origin": "declared",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "catalog"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "accepted",
     "runId": "regen-run",
@@ -9987,6 +10522,11 @@
     "kind": "relationship",
     "origin": "declared",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "catalog"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "accepted",
     "runId": "regen-run",
@@ -10039,6 +10579,11 @@
     "kind": "relationship",
     "origin": "declared",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "catalog"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "accepted",
     "runId": "regen-run",
@@ -10094,6 +10639,11 @@
     "kind": "relationship",
     "origin": "declared",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "catalog"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "accepted",
     "runId": "regen-run",
@@ -10237,6 +10787,7 @@
     "kind": "metric",
     "origin": "generated",
     "proposal": null,
+    "provenance": null,
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -10276,6 +10827,7 @@
     "kind": "metric",
     "origin": "generated",
     "proposal": null,
+    "provenance": null,
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -10329,6 +10881,7 @@
     "kind": "metric",
     "origin": "generated",
     "proposal": null,
+    "provenance": null,
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -10383,6 +10936,7 @@
     "kind": "metric",
     "origin": "generated",
     "proposal": null,
+    "provenance": null,
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -10422,6 +10976,7 @@
     "kind": "metric",
     "origin": "generated",
     "proposal": null,
+    "provenance": null,
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -15162,6 +15717,11 @@
     "kind": "dataset",
     "origin": "generated",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -15180,6 +15740,11 @@
     "kind": "field",
     "origin": "generated",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -15210,6 +15775,11 @@
     "kind": "field",
     "origin": "generated",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": "review_description_repeats_name",
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -15228,6 +15798,11 @@
     "kind": "field",
     "origin": "generated",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -15246,6 +15821,11 @@
     "kind": "field",
     "origin": "generated",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -15264,6 +15844,11 @@
     "kind": "field",
     "origin": "generated",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "regen-run",
@@ -15317,6 +15902,11 @@
     "kind": "relationship",
     "origin": "declared",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "catalog"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "accepted",
     "runId": "regen-run",
@@ -15372,6 +15962,11 @@
     "kind": "relationship",
     "origin": "declared",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "catalog"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "accepted",
     "runId": "regen-run",
@@ -15427,6 +16022,11 @@
     "kind": "relationship",
     "origin": "declared",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "catalog"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "accepted",
     "runId": "regen-run",
@@ -15482,6 +16082,11 @@
     "kind": "relationship",
     "origin": "declared",
     "proposal": null,
+    "provenance": [
+     {
+      "kind": "catalog"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "accepted",
     "runId": "regen-run",
@@ -16017,6 +16622,11 @@
     "key": "orders",
     "kind": "dataset",
     "origin": "generated",
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "run-1",
@@ -16037,6 +16647,11 @@
     "key": "orders.id",
     "kind": "field",
     "origin": "generated",
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "run-1",
@@ -16057,6 +16672,11 @@
     "key": "orders.customer_id",
     "kind": "field",
     "origin": "generated",
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "run-1",
@@ -16077,6 +16697,11 @@
     "key": "orders.status",
     "kind": "field",
     "origin": "generated",
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "run-1",
@@ -16097,6 +16722,11 @@
     "key": "orders.amount",
     "kind": "field",
     "origin": "generated",
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "run-1",
@@ -16114,6 +16744,11 @@
     "key": "customers",
     "kind": "dataset",
     "origin": "generated",
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "run-1",
@@ -16134,6 +16769,11 @@
     "key": "customers.id",
     "kind": "field",
     "origin": "generated",
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "run-1",
@@ -16154,6 +16794,11 @@
     "key": "customers.name",
     "kind": "field",
     "origin": "generated",
+    "provenance": [
+     {
+      "kind": "profile"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "needs_review",
     "runId": "run-1",
@@ -16202,6 +16847,11 @@
     "key": "orders_to_customers",
     "kind": "relationship",
     "origin": "declared",
+    "provenance": [
+     {
+      "kind": "catalog"
+     }
+    ],
     "reasonCode": null,
     "reviewStatus": "accepted",
     "runId": "run-1",
