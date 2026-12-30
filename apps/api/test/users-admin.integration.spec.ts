@@ -102,6 +102,8 @@ describe('Users: administrator account and password actions (HTTP)', () => {
 
     // Registry-backed user.findMany and user.count (filters, sort, paging).
     setupMockUserList([]);
+    // Nobody owns an item
+    p().$queryRaw.mockResolvedValue([]);
 
     // --- users: create through the registry, case-insensitive findFirst ---
     p().user.create.mockImplementation(async ({ data }: any) => {

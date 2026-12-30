@@ -4,7 +4,8 @@ import { join, relative } from 'path';
 /**
  * ACC.8 (#1382): the access switches (docs/specs/ACCESS-CONTROL.md,
  * "Switches"). Each is decided at one place, from PostgreSQL, and no MCP or
- * OAuth code reaches a switch or a public link.
+ * OAuth code reaches a switch or a public link. The access review (ACC.10,
+ * #1384) is for administrators in the web application.
  */
 const SRC = join(__dirname, '..', '..', 'src');
 
@@ -32,5 +33,15 @@ describe('access switches (architecture)', () => {
     const names = /\b(getAccessSettings|resolveAccessSettings|publicChatLinks|contributorsCreateConnections|mayCreateConnections|createShare|revokeShare|getSharedChat|dataChatShare|DATA_AGENT_SHARE)\b|data_agent:share/;
     expect(files.some(({ path }) => path.startsWith('mcp/'))).toBe(true);
     expect(naming(names).filter((path) => /^(mcp|oauth)\//.test(path))).toEqual([]);
+  });
+
+  it('no MCP, OAuth or Data Agent code, and no job, reaches the access review (#1384)', () => {
+    expect(naming(/\bAccessReview(Export)?Service\b/)).toEqual([
+      'access/access.module.ts',
+      'access/review/access-review-export.service.ts',
+      'access/review/access-review.controller.ts',
+      'access/review/access-review.service.ts',
+    ]);
+    expect(naming(/access\/review|\/access-review/).filter((path) => !path.startsWith('access/'))).toEqual([]);
   });
 });

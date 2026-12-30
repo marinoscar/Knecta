@@ -18,6 +18,8 @@ interface AccessItem {
   grantColumn: string;
   /** The same column on the Prisma model `AccessGrant`. */
   grantKey: 'connectionId' | 'semanticModelId' | 'ontologyId';
+  /** Null for a type of item that nobody owns. */
+  ownerColumn: 'owner_user_id' | null;
   /** What a role needs to change the access of an item, and to own one. */
   writePermission: PermissionName;
   auditTarget: string;
@@ -29,6 +31,7 @@ export const ACCESS_ITEMS: Readonly<Record<AccessItemType, AccessItem>> = {
     table: 'data_connections',
     grantColumn: 'connection_id',
     grantKey: 'connectionId',
+    ownerColumn: 'owner_user_id',
     writePermission: PERMISSIONS.CONNECTIONS_WRITE,
     auditTarget: 'data_connection',
   },
@@ -37,6 +40,7 @@ export const ACCESS_ITEMS: Readonly<Record<AccessItemType, AccessItem>> = {
     table: 'semantic_models',
     grantColumn: 'semantic_model_id',
     grantKey: 'semanticModelId',
+    ownerColumn: 'owner_user_id',
     writePermission: PERMISSIONS.SEMANTIC_MODELS_WRITE,
     auditTarget: 'semantic_model',
   },
@@ -45,10 +49,14 @@ export const ACCESS_ITEMS: Readonly<Record<AccessItemType, AccessItem>> = {
     table: 'ontologies',
     grantColumn: 'ontology_id',
     grantKey: 'ontologyId',
+    ownerColumn: 'owner_user_id',
     writePermission: PERMISSIONS.ONTOLOGIES_WRITE,
     auditTarget: 'ontology',
   },
 };
+
+/** In the order of `ACCESS_ITEMS`. */
+export const ACCESS_ITEM_TYPES = Object.keys(ACCESS_ITEMS) as [AccessItemType, ...AccessItemType[]];
 
 /**
  * The 404 of an unknown id and of an item the person has no access to: one

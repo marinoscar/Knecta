@@ -108,7 +108,7 @@ describe('redactUrl (#640)', () => {
 });
 
 describe('redactUrl (#1376)', () => {
-  it.each(['/api/groups', '/api/groups/', '/api/access/subjects'])('redacts q of %s', (path) => {
+  it.each(['/api/groups', '/api/groups/', '/api/access/subjects', '/api/access/review', '/api/access/review/export'])('redacts q of %s', (path) => {
     expect(redactUrl(`${path}?q=luc%C3%ADa&limit=5`)).toBe(`${path}?q=${REDACTED}&limit=5`);
   });
 

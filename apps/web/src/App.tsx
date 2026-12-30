@@ -55,6 +55,8 @@ const ConceptHistoryRedirect = lazy(() => import('./pages/OntologyHistoryPages')
 const DataAgentPage = lazy(() => import('./pages/DataAgentPage'));
 const AdminSettingsHubPage = lazy(() => import('./pages/admin/AdminSettingsHubPage'));
 const UsersPage = lazy(() => import('./pages/admin/UsersPage'));
+const GroupsPage = lazy(() => import('./pages/admin/GroupsPage'));
+const AccessReviewPage = lazy(() => import('./pages/admin/AccessReviewPage'));
 const AllowlistPage = lazy(() => import('./pages/admin/AllowlistPage'));
 const AuthenticationPage = lazy(() => import('./pages/admin/AuthenticationPage'));
 const LlmProvidersPage = lazy(() => import('./pages/admin/LlmProvidersPage'));
@@ -175,6 +177,8 @@ function AppRoutes() {
                 <Route element={<RequireSettingsCard sections={ADMIN_SECTIONS} hubPath={ADMIN_HUB_PATH} />}>
                   <Route path="/admin/settings" element={<AdminSettingsHubPage />} />
                   <Route path="/admin/settings/users" element={<UsersPage />} />
+                  <Route path="/admin/settings/groups" element={<GroupsPage />} />
+                  <Route path="/admin/settings/access-review" element={<AccessReviewPage />} />
                   <Route path="/admin/settings/allowlist" element={<AllowlistPage />} />
                   <Route path="/admin/settings/authentication" element={<AuthenticationPage />} />
                   <Route path="/admin/settings/llm-providers" element={<LlmProvidersPage />} />

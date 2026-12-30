@@ -9,7 +9,7 @@
  */
 import * as ExcelJS from 'exceljs';
 import JSZip = require('jszip');
-import { textForCell } from './cell-text';
+import { literal, textForCell } from './cell-text';
 import * as look from './workbook.look';
 import {
   CHECK_HEADER,
@@ -41,9 +41,6 @@ const thin = (color: string): Partial<ExcelJS.Border> => ({ style: 'thin', color
 
 /** A literal of an Excel formula. */
 const quoted = (text: string) => `"${text.replace(/"/g, '""')}"`;
-
-/** `_x0041_` in a text means a character to Excel; this keeps the text as it is. */
-const literal = (text: string) => text.replace(/_(?=x[0-9A-Fa-f]{4}_)/g, '_x005F_');
 
 /** A string cell, never a formula; nothing for no text. */
 function put(cell: ExcelJS.Cell, text: string | null | undefined): string {

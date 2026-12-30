@@ -83,6 +83,10 @@ const ACCESS_SENTENCES: Partial<Record<string, string>> = {
   LEVEL_NOT_ALLOWED: 'A connection can only be shared as “Can use”.',
   SUBJECT_NOT_FOUND: 'This person or group no longer exists. Search again.',
   SUBJECT_IS_OWNER: 'This person owns it, so they already have full access.',
+  OWNER_NOT_ALLOWED: 'This person cannot own it. Choose someone active whose role can create such items.',
+  GROUP_NAME_TAKEN: 'A group with this name exists already. Choose another name.',
+  GROUP_NOT_FOUND: 'This group no longer exists.',
+  USERS_NOT_FOUND: 'One of these people no longer exists. Remove them and try again.',
   GRANT_NOT_FOUND: 'This access was already removed.',
 };
 

@@ -470,7 +470,7 @@ Use as `Authorization: Bearer pat_...` on the web API. Settings → Access token
 - `PATCH /api/users/{id}` - Update user (display name, activation, `dailyTokenCap`: a whole number from 1,000 to 2,000,000,000, or `null` for no cap of their own; audited `user:update`)
 - `PUT /api/users/{id}/roles` - Update user roles
 
-Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `status` (`active|disabled|invited`) and `lockedUntil`; pending invitations follow the users as rows with id `invite:<allowlistId>` (`?status=invited`). The routes below need `users:write` and a web session (a PAT gets 403 `WEB_SESSION_REQUIRED`, `@Auth({ webSessionOnly: true })`); password routes answer 404 while password sign-in is off. Never a password (except `generate`) or a hash in a response, log or audit row.
+Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `status` (`active|disabled|invited`), `lockedUntil` and `ownedItemCount` (connections, semantic models and ontologies they own); pending invitations follow the users as rows with id `invite:<allowlistId>` (`?status=invited`). The routes below need `users:write` and a web session (a PAT gets 403 `WEB_SESSION_REQUIRED`, `@Auth({ webSessionOnly: true })`); password routes answer 404 while password sign-in is off. Never a password (except `generate`) or a hash in a response, log or audit row.
 - `POST /api/users` - Add a user with a password (`{ email, role, password, mustChange = true }`; 409 `USER_EXISTS`; 400 `PASSWORD_POLICY`, `INVALID_ROLE`)
 - `POST /api/users/invitations` - Invite a single sign-on account with a role (`{ email, role }`; allowlist `invited_role`, given at first sign-in; 404 without an SSO provider)
 - `POST /api/users/password/generate` - One generated password that passes the policy (nothing stored)
@@ -489,6 +489,8 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 - `GET .../access` - Level `use`: `{ owner, myLevel, canShare }`, and for level `owner` also `everyone`, `everyoneGrantId`, `grants`
 - `PUT .../access` `{ subject: { kind: everyone|user|group, id? }, level: use|edit }`, `DELETE .../access/:grantId` (204; 404 `GRANT_NOT_FOUND`) and `PUT .../access/owner` `{ userId }` (administrators only) - Level `owner`, web session only; 422 `LEVEL_NOT_ALLOWED` (`edit` on a connection), `SUBJECT_NOT_FOUND`, `SUBJECT_IS_OWNER`, `OWNER_NOT_ALLOWED`; the area's 409 while being deleted; audited `access.granted|changed|revoked|owner_changed`
 - `GET /api/access/subjects?q=&limit=` - Active users and groups to share with, `{ kind: user|group, id, name, detail }` (`detail`: a user's email, a group's member count; one of `connections:write`, `semantic_models:write`, `ontologies:write`; `q` at least 2 characters, redacted in request logs; at most 20; 60 per user per minute, 429 `RATE_LIMITED`; `docs/specs/ACCESS-CONTROL.md` §12)
+- `GET /api/access/review?q=&type=&ownerId=<user id>|none&subjectKind=user|group&subjectId=&shared=private|some|everyone&page=&pageSize=` - Who can reach what, one row per item (`rbac:manage`; 20 per page, at most 100): `{ type, id, name, owner, everyone, grants (first 5), grantCount, peopleCount }` (`peopleCount`: active people, administrators left out); a person's filter is `AccessService.sqlWhere` (nothing for a disabled person); `q` redacted in request logs; not audited; `docs/specs/ACCESS-CONTROL.md` §13
+- `GET /api/access/review/export?format=csv|xlsx` - The same filters as a file, one row for each way each person got to an item, streamed (`rbac:manage`; at most 100,000 rows, `X-Access-Count`, `-Total`, `-Truncated`; text is never a formula; 10 per user per minute, 429; audited `access.review_exported`, format and counts only)
 
 ### Settings
 - `GET /api/user-settings` - Get current user's settings
@@ -1141,7 +1143,7 @@ Read `docs/SECURITY-ARCHITECTURE.md` ("Password sign-in") before changing anythi
 
 ## Access control rules
 
-Read `docs/specs/ACCESS-CONTROL.md` before changing `apps/api/src/access/` or `groups/`, or adding a route, list or tool that reaches a connection, semantic model or ontology. Epic #1372 rests on these rules. Do not break them. Built so far: the tables, owner columns, groups, `AccessService`, the Share API, the route declaration and enforcement on connections, the catalog and data imports (ACC.4), semantic models (ACC.5), ontologies (ACC.6), the Data Agent, MCP, home and jobs (ACC.7), the switches (ACC.8), and the Share dialog, owner and access in the web (ACC.9).
+Read `docs/specs/ACCESS-CONTROL.md` before changing `apps/api/src/access/` or `groups/`, or adding a route, list or tool that reaches a connection, semantic model or ontology. Epic #1372 rests on these rules. Do not break them. Built so far: the tables, owner columns, groups, `AccessService`, the Share API, the route declaration and enforcement on connections, the catalog and data imports (ACC.4), semantic models (ACC.5), ontologies (ACC.6), the Data Agent, MCP, home and jobs (ACC.7), the switches (ACC.8), the Share dialog, owner and access in the web (ACC.9), and the Groups and Access review pages with their API (ACC.10). Guide for administrators: `docs/guides/ACCESS-CONTROL.md`.
 
 - **Two locks, both needed.** The role permission says what a person may do, the grant (or ownership, or the role Admin) on which items. Neither replaces the other. The highest level wins; no deny rules.
 - **Only `AccessService` decides**, and only `access/` queries `access_grants`. No cache across requests.
@@ -1156,6 +1158,7 @@ Read `docs/specs/ACCESS-CONTROL.md` before changing `apps/api/src/access/` or `g
 - **The two switches (`access.*`) are read through `SystemSettingsService.getAccessSettings`**, from PostgreSQL each time, never from a cache, and inside an open transaction with its client: `mayCreateConnections` decides who creates connections and changes their settings (a data import's connection: administrators only, asked first), `DataAgentService` who makes and opens a public link. No MCP or OAuth code reaches them (`apps/api/test/architecture/access-switches.spec.ts`).
 - **Every change of access, group or switch is audited**, ids and levels only.
 - **The web reads rights with `useItemAccess.ts`** (`apps/web/src/components/access/`), which joins `access` with the role permissions; no screen works them out by itself. `ShareDialog.tsx` there shares items; the public link of a chat has its own dialog in `components/data-agent/`.
+- **The access review never decides who reaches what**: its filter by person is `AccessService.sqlWhere`. A new type of item is added in `ACCESS_ITEMS` (`ownerColumn: null` for one nobody owns) and, in the web, as one entry of `KINDS` in `components/access/ShareDialog.tsx`. No MCP, OAuth, Data Agent or job code reaches it (`apps/api/test/architecture/access-switches.spec.ts`).
 - Knecta has no row-level security: everyone who can use an ontology sees all the data it reaches. Never write or imply otherwise.
 
 ## Business ontology rules
@@ -1309,8 +1312,10 @@ The application uses an **email allowlist** to restrict access to pre-authorized
 
 ### Admin Management
 - Access allowlist management at `/admin/settings/allowlist` (the **Allowlist** card in **Administration**, `/admin/settings`)
-- Three admin cards cover access:
+- Five admin cards cover access:
   - **Users** (`/admin/settings/users`): Manage registered users; **Add user** either invites a single sign-on account (email and role on the allowlist, no password; listed as Invited until first sign-in) or adds an email and password user. Each choice is offered only when its method is on. The row menu sets a new password (shown once, in clear with a copy button), unlocks an account, requires a new password at next sign-in and signs a user out of all devices
+  - **Groups** (`/admin/settings/groups`): Teams that items are shared with
+  - **Access review** (`/admin/settings/access-review`): Who can reach each connection, semantic model and ontology, change of owner, export, and the switches for public chat links and for Contributors creating connections (`docs/guides/ACCESS-CONTROL.md`)
   - **Allowlist** (`/admin/settings/allowlist`): Pre-authorize email addresses for future logins
   - **Authentication** (`/admin/settings/authentication`): The sign-in methods (Google and Microsoft read-only, with their variables; **Email and password** has a switch that only the super administrator can use, locked on without single sign-on), the password rules (`auth.password`), the first administrator's state and how passwords are protected (`GET /api/admin/auth-status`, `PUT /api/admin/auth/password-sign-in`)
 - The old addresses `/admin` and `/admin/users` redirect to the new ones

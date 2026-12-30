@@ -27,6 +27,8 @@ describe('Users (Integration)', () => {
   beforeEach(async () => {
     resetPrismaMock();
     setupBaseMocks();
+    // Nobody owns an item
+    context.prismaMock.$queryRaw.mockResolvedValue([]);
   });
 
   describe('GET /api/users', () => {
