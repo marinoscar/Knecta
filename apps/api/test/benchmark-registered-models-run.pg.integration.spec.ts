@@ -67,6 +67,7 @@ describeIfDb('A benchmark on registered models (PostgreSQL, HTTP, #1395)', () =>
       scorecard: (await send('get', `/benchmarks/${id}/scorecard`)).data,
       trials: (await send('get', `/benchmarks/${id}/trials`)).data.items as any[],
       csv: (await send('get', `/benchmarks/${id}/export?format=csv`)).text,
+      limits: server.completions().map(({ body: sent }) => [sent.model, sent.max_tokens]),
       asked: server.completions().map(({ body: sent }) => [sent.model, sent.temperature, sent.reasoning_effort]),
     };
   };
@@ -139,7 +140,7 @@ describeIfDb('A benchmark on registered models (PostgreSQL, HTTP, #1395)', () =>
       data: { providerId: provider, model: 'model-a', name: 'Large', enabled: true, prices: stated, steps: { sql: { model: 'model-a-sql', reasoningLevel: 'high' } } },
     }));
     // The price of a model a step names is its own
-    await prisma.llmModel.create({ data: { providerId: provider, model: 'model-a-sql', name: 'Large, SQL', enabled: false, prices: stated } });
+    await prisma.llmModel.create({ data: { providerId: provider, model: 'model-a-sql', name: 'Large, SQL', enabled: false, prices: stated, contextWindow: 16_384 } });
     ({ id: unpriced } = await prisma.llmModel.create({ data: { providerId: provider, model: 'model-b', name: 'Trial', enabled: false } }));
   });
 
@@ -152,7 +153,8 @@ describeIfDb('A benchmark on registered models (PostgreSQL, HTTP, #1395)', () =>
     });
     expect((await send('post', '/benchmarks/estimate', request({ arms: [arm(unpriced)] }))).data).toMatchObject({ spendUsd: null, mayExceedBudget: null });
 
-    const { benchmark, scorecard, trials, csv, asked } = await run(body);
+    const { benchmark, scorecard, trials, csv, asked, limits } = await run(body);
+    expect(new Map(limits as [string, number][])).toEqual(new Map([['model-a-sql', 4_096], ['model-b', 16_000]]));
     expect(benchmark).toMatchObject({ status: 'completed', spentUsd: 2, costKnown: false });
     expect(benchmark.arms).toMatchObject([
       { label: 'Large (control)', provider: 'openai_compatible', model: 'model-a', modelId: priced, modelName: 'Large' },
@@ -175,8 +177,10 @@ describeIfDb('A benchmark on registered models (PostgreSQL, HTTP, #1395)', () =>
       await prisma.llmModel.update({ where: { id: priced }, data: { model: 'model-z', name: 'Other', enabled: false, steps: {}, prices: { inputPerMTok: 0, outputPerMTok: 0 } } });
       await prisma.llmModel.deleteMany({ where: { model: { not: 'model-b' } } });
     };
-    const { benchmark, trials, asked } = await run(request({ arms: [arm(priced)] }));
+    const { benchmark, trials, asked, limits } = await run(request({ arms: [arm(priced)] }));
     expect(trials.map((t) => t.verdict)).toEqual(['pass', 'pass']);
+    // A quarter of the window stated when it began, on the model of the step (#1455)
+    expect(limits).toEqual([['model-a-sql', 4_096], ['model-a-sql', 4_096]]);
     expect(asked).toEqual([['model-a-sql', 0, 'high'], ['model-a-sql', 0, 'high']]);
     expect(benchmark).toMatchObject({ spentUsd: 2, costKnown: true, arms: [{ modelName: 'Large' }] });
   });

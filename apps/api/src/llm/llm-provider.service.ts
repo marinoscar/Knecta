@@ -131,6 +131,8 @@ export class LlmProviderService {
   private readonly CACHE_TTL_MS = 60_000; // 60 seconds
   private modelCache: Map<string, { model: RegisteredModel; expiry: number }> = new Map();
   private providerListCache: { data: any[]; expiry: number } | null = null;
+  /** What is stated about the models of a cached provider; it goes with the provider. */
+  private readonly factsCache = new WeakMap<ResolvedProvider, Promise<RegisteredModelFacts[]>>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -487,11 +489,19 @@ export class LlmProviderService {
   /**
    * The context windows and prices an administrator stated for the models of
    * the provider a reference names (#1389), also for models that are off. None
-   * without such a provider. Not cached: read it once per run.
+   * without such a provider. Read once and kept as long as the provider
+   * itself, because every chat model that is built asks for them (#1455).
    */
   async getModelFacts(ref: ProviderRef): Promise<RegisteredModelFacts[]> {
     const provider = await this.resolveProvider(ref);
-    return provider ? this.factsOf(provider.id, provider.type, provider.config) : [];
+    if (!provider) return [];
+    const known = this.factsCache.get(provider);
+    if (known) return known;
+    const facts = this.factsOf(provider.id, provider.type, provider.config);
+    this.factsCache.set(provider, facts);
+    // A failed read is not kept
+    facts.catch(() => this.factsCache.delete(provider));
+    return facts;
   }
 
   /** The same for the provider of a model that answered, also when one of them is off now. None when the model is gone. */

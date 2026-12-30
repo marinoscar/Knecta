@@ -2,8 +2,8 @@
  * What an administrator states about a registered model (#1389): its context
  * window and its prices. A name on a server of one's own is in no table, and a
  * stated value is about this model, so it wins over the tables. Pure: the
- * caller reads the models of the provider it uses once per run
- * (`LlmService.modelFacts`) and passes them.
+ * caller reads what is stated on the models of the provider it uses
+ * (`LlmService.modelFacts`) and passes it.
  */
 import type { z } from 'zod';
 import { canonical } from './model-test-proof';
@@ -65,14 +65,15 @@ export function namesOfCalls<R extends Pick<StatedModel, 'model' | 'steps'>>(typ
   return named;
 }
 
-/**
- * The context window of a model: the stated one, else that of the table, else
- * null.
- */
-export function contextWindowOf(provider: string, model: string | null | undefined, facts?: Facts): number | null {
+/** The context window an administrator stated for a model, or null. */
+export function statedWindowOf(provider: string, model: string | null | undefined, facts?: Facts): number | null {
   const stated = model ? facts?.find((entry) => isSameModel(entry, provider, model))?.contextWindow : null;
-  return stated && stated > 0 ? stated : modelWindowTokens(provider, model);
+  return stated && stated > 0 ? stated : null;
 }
+
+/** The context window of a model: the stated one, else that of the table, else null. */
+export const contextWindowOf = (provider: string, model: string | null | undefined, facts?: Facts): number | null =>
+  statedWindowOf(provider, model, facts) ?? modelWindowTokens(provider, model);
 
 /** The model an AI step answers on, with the facts of its provider. */
 export interface AnsweringModel {
@@ -81,10 +82,20 @@ export interface AnsweringModel {
   facts: readonly RegisteredModelFacts[];
 }
 
+/** A model and its window; `statedWindow` only when an administrator stated it. */
+export interface ModelWindow {
+  provider: string;
+  model: string | null;
+  windowTokens: number | null;
+  statedWindow: number | null;
+}
+
 /** Its name and its window. Every step on a semantic model reads a window here, so that none forgets the stated one. */
-export const windowOf = ({ provider, info, facts }: AnsweringModel): { model: string | null; windowTokens: number | null } => ({
+export const windowOf = ({ provider, info, facts }: AnsweringModel): ModelWindow => ({
+  provider,
   model: info?.model ?? null,
   windowTokens: contextWindowOf(provider, info?.model, facts),
+  statedWindow: statedWindowOf(provider, info?.model, facts),
 });
 
 /** The stated prices as entries of `benchmarks.prices`. */

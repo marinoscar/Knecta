@@ -106,12 +106,12 @@ export function pinnedAnswerModel(
     // A `lookupModel` belongs to the step's own deployment
     steps[phase as keyof ModelSteps] = { ...step, ...(lookupModel && !own?.model ? { lookupModel } : {}), ...own };
   }
-  const { provider, model, name, addressHash, settings } = pinned;
+  const { provider, model, name, addressHash, settings, facts } = pinned;
   const answer = registeredAnswerModel(
     { modelId: id, providerId: provider.id, providerType: provider.type, providerName: provider.name, model, name, steps },
     dataAgentConfigs,
   );
-  return { ...answer, config: { ...answer.config, pinned: { addressHash, settings } }, priceOverrides };
+  return { ...answer, config: { ...answer.config, pinned: { addressHash, settings, facts } }, priceOverrides };
 }
 
 /** `metadata.answerModel` of a message. */

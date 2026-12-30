@@ -81,6 +81,8 @@ A step setting wins over the effort and temperature on **Administration > Agent 
 
 Semantic model generation and AI suggestions use a stated context window too. With it, Knecta knows how much of a model's context each call can take.
 
+A stated context window also limits the length of an answer: Knecta never asks the model for more than a quarter of the window. A model with 16,384 tokens writes at most 4,096 in one call. Without this, many servers refuse the request. So state the window of a small model, and state it as the server is set up, not as the model was published.
+
 A model without a price has the cost "Unknown", never zero. Knecta's [daily token caps](AI-USAGE.md) count tokens, not money.
 
 ## Compare models in a benchmark

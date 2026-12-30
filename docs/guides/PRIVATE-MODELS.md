@@ -98,7 +98,7 @@ A server of your own can be slower than an outside service. These limits (`PATCH
 |---|---|---|
 | `dataAgent.llm.callTimeoutSeconds` | 120 | **Raise** it when answers end with `llm_timeout` before any text comes: the longest silence of a call, reading a long prompt included |
 | `dataAgent.llm.callMaxSeconds` | 300 | **Raise** it when text still arrives and the call is ended: the longest time of a call in all |
-| `dataAgent.llm.maxOutputTokens` | 16000 | **Lower** it when the server refuses the request because the prompt and the output limit together are over the context window |
+| `dataAgent.llm.maxOutputTokens` | 16000 | **Lower** it when the server refuses the request because the prompt and the output limit together are over the context window. First [state the context window](AI-MODELS.md#prices-and-context-window) on the model: the limit is then at most a quarter of it |
 | `semanticModel.llm.maxOutputTokens` | 16000 | The same, for semantic models |
 | `dataAgent.grounding.schemaTokenBudget` | 30000 | **Lower** it for a small context window. The agent then sees less of the schema at a time |
 | `dataAgent.research.maxDurationSeconds`, `dataAgent.research.maxParallel` | 300, 3 | For Deep research: **raise** the time, **lower** the calls at once when the server takes few |

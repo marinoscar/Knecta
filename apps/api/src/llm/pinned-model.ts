@@ -30,7 +30,7 @@ const pinnedSettingsSchema = z.object({
   addressHash: z.string(),
   settings: z.record(z.string(), z.union([z.string(), z.boolean()])),
 });
-/** The settings of a provider as they were; `LlmModelConfig.pinned`. */
+/** The settings of a provider as they were. */
 export type PinnedProviderSettings = z.infer<typeof pinnedSettingsSchema>;
 
 export const pinnedModelSchema = pinnedSettingsSchema.extend({
@@ -51,6 +51,8 @@ export const pinnedModelSchema = pinnedSettingsSchema.extend({
   ),
 });
 export type PinnedModel = z.infer<typeof pinnedModelSchema>;
+/** `LlmModelConfig.pinned`: those settings, and what was stated about the models of the provider. */
+export type PinnedProvider = PinnedProviderSettings & Pick<PinnedModel, 'facts'>;
 
 type HashAddress = (address: string) => string;
 

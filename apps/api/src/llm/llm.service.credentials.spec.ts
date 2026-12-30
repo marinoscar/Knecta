@@ -48,6 +48,7 @@ const service = (dbConfigs: Record<string, unknown> | null, config: Record<strin
     {
       getDecryptedConfig: async (type: string) => dbConfigs?.[type] ?? null,
       getDefaultProviderType: async () => null,
+      getModelFacts: async () => [],
     } as unknown as LlmProviderService,
   );
 

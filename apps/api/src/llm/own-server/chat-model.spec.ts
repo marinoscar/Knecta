@@ -53,6 +53,7 @@ describe('the chat client of a model server of one\'s own (#1389)', () => {
       resolveProvider: async () => provider,
       getDecryptedConfig: async () => provider.config,
       getDefaultProviderInfo: async () => provider,
+      getModelFacts: async () => [],
     };
     return new LlmService({ get: (key: string) => (key === 'llm.maxRetries' ? maxRetries : undefined) } as any, providers as any);
   };

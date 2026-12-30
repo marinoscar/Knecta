@@ -1,6 +1,6 @@
 import type { LlmService, SemanticModelPhaseKey } from '../../llm/llm.service';
 import { MAX_OUTPUT_TOKENS_DEFAULT } from '../../common/schemas/settings.schema';
-import { outputTokenLimit } from '../../llm/output-limit';
+import { outputTokenLimit, type OutputModel } from '../../llm/output-limit';
 import { windowOf, type AnsweringModel } from '../../llm/registered-model-facts';
 import type { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { resolveSemanticModelAgentConfig } from '../domains/domains-llm';
@@ -10,18 +10,18 @@ export type PhaseWindows = Partial<Record<SemanticModelPhaseKey, PhaseWindow>>;
 
 /**
  * SCE.20 (#1418): the tokens of a window that are kept for the answer: the limit
- * sent to the model (`semanticModel.llm.maxOutputTokens`), or the default one
- * when the setting is 0, because an answer needs room without a limit too.
+ * sent to the model (`semanticModel.llm.maxOutputTokens`, lowered as in every
+ * request, #1455), or that of the default setting when the setting is 0,
+ * because an answer needs room without a limit too.
  */
-export const outputAllowance = (model: string | null | undefined, maxOutputTokens: number | undefined): number =>
+export const outputAllowance = (model: OutputModel, maxOutputTokens: number | undefined): number =>
   outputTokenLimit(model, maxOutputTokens || MAX_OUTPUT_TOKENS_DEFAULT)!;
 
 /** What a phase knows of its model. */
-export const phaseWindow = (phase: string, answering: AnsweringModel, maxOutputTokens: number | undefined): PhaseWindow => ({
-  phase,
-  ...windowOf(answering),
-  outputTokens: outputAllowance(answering.info?.model, maxOutputTokens),
-});
+export const phaseWindow = (phase: string, answering: AnsweringModel, maxOutputTokens: number | undefined): PhaseWindow => {
+  const window = windowOf(answering);
+  return { phase, model: window.model, windowTokens: window.windowTokens, outputTokens: outputAllowance(window, maxOutputTokens) };
+};
 
 /** The model of each phase and its context window, from the settings; it makes no model. Throws without a configured provider. */
 export async function readPhaseWindows(
