@@ -261,6 +261,15 @@ Every way to name a connection needs `use` on it, also a connection the semantic
 - A [draft](SEMANTIC-MODELS.md#drafts-of-the-wizard) leaves the connections the person can no longer use, and their tables, out of its answers and says how many in `unavailableConnections`. They stay stored. A run from such a draft answers 404 until they are taken out.
 - `409 CONNECTION_IN_USE` names only the semantic models the caller reaches in `details.semanticModels` and counts the others in `details.hidden`.
 
+### What a failing data source says
+
+The text of a data source can name its host, login or storage, so it reaches a person in two ways only:
+
+- **Test connection** (`POST /api/connections/:id/test`, level `owner`, and the test of unsaved settings).
+- **An SQL error about their own statement**: the database's text about a statement it refused, with addresses replaced by `(address not shown)`. Any other failure of a statement (connection, permission, timeout, unavailable) is a fixed sentence.
+
+Schema discovery answers 503 `CATALOG_UNAVAILABLE` with a reason and no text, whoever asks. Logs of these failures hold ids, reasons and codes.
+
 ### Data imports
 
 A data import, its preview and its runs are visible to the person who created it and to administrators. It is not one of the three shared items and has no grants; anyone else gets the 404 of an unknown id. Contributors keep uploading files (`data_imports:write`), whoever may create connections.

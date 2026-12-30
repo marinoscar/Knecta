@@ -188,7 +188,7 @@ SheetJS is synchronous, so every file is read in a child process (`child_process
 - **Time:** the look into a file at upload and a sheet preview take at most 40 seconds, waiting for their turn included, because the proxy ends a request after 60. Over it the reader is killed (`file_read_too_slow`). The reader of a run may work on its file for 30 minutes (not a setting), counted as the time it takes to answer: loading the file, then each batch of rows. Waiting for its turn, the download of the source file, and the Parquet writes and uploads in between do not count. Over it the reader is killed too.
 - **End:** the reader is killed (SIGKILL) when its work is done, its time is over (40 seconds for a look, 30 minutes for a run), the run is cancelled, the client of a sheet preview leaves, or the API stops. Only when the API itself is killed does it finish what it is reading first, at most the current sheet of a run or the whole file of a preview.
 - **Client gone during an upload:** before the file is stored in S3, nothing is kept. From then on the import is recorded and stays: the look into the file goes on and its result is stored, whether the client is there or not. `parseResult` is `null` until then, and stays `null` when the API stops in between; the import can run without it.
-- **Failures:** out of memory is `file_too_complex`, whether V8 aborts (SIGABRT, exit code 134) or the kernel kills (SIGKILL, 137); any other end is `file_reader_stopped`. A sheet preview answers 422 `FILE_TOO_COMPLEX`, `FILE_READER_STOPPED` or `FILE_READ_TOO_SLOW`.
+- **Failures:** out of memory is `file_too_complex`, whether V8 aborts (SIGABRT, exit code 134) or the kernel kills (SIGKILL, 137); any other end is `file_reader_stopped`. A sheet preview answers 422 `FILE_TOO_COMPLEX`, `FILE_READER_STOPPED` or `FILE_READ_TOO_SLOW`; a content the reader cannot read is 422 `FILE_UNREADABLE`, a sheet the file does not have 422 `SHEET_NOT_FOUND`.
 - **An upload that cannot be read** still answers 201 with the import; its `parseResult` is `{ type, error, errorCode }` (older imports have no `errorCode`):
 
 | `errorCode` | Meaning | What the person can do |
@@ -584,7 +584,7 @@ Parse one sheet and range of an Excel import and return a preview (400 for a CSV
 }
 ```
 
-`limit` is 1-200 (default 50). 422 `FILE_TOO_COMPLEX` or `FILE_READER_STOPPED` when the [reader process](#reading-files-a-process-of-its-own) fails, `FILE_READ_TOO_SLOW` after 40 seconds.
+`limit` is 1-200 (default 50). 422 `FILE_TOO_COMPLEX` or `FILE_READER_STOPPED` when the [reader process](#reading-files-a-process-of-its-own) fails, `FILE_READ_TOO_SLOW` after 40 seconds. 422 `FILE_UNREADABLE` when the file is not a workbook that can be read, and 422 `SHEET_NOT_FOUND` when it has no such sheet.
 
 **Response**: `201 Created` with `columns` (`name`, `detectedType`), `rows`, `totalRows` and `detectedTypes`. The types are guessed from every row of the sheet or range, not only from the `limit` rows returned.
 

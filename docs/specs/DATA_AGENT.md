@@ -656,6 +656,7 @@ The SQL Builder also compares `expectedColumns` with the YAML's column names. A 
 
 Before any query runs, the Executor validates it (section 6): the read-only validator, then a warehouse dry run. If the dry run fails (a missing column, a syntax error), one repair call is made with the failed SQL and the warehouse's message, on the `repair` phase model. Rules that keep a repair honest (epic #108 finding F9):
 
+- **What a failed statement says.** The repair prompt, the step's error, the SSE events and the stored metadata hold the same text (`shownWarehouseError`). An error about the statement itself (a missing column, a syntax error) keeps the database's text, with addresses replaced by `(address not shown)`. A read-only refusal keeps Knecta's text. Any other failure (connection, permission, timeout, an unsupported statement, an unavailable database) is `The database did not judge the statement: <reason>.` A model with query datasets reduces database errors further ([section 19](#19-query-datasets)). The server log holds codes and names of the model, never the text.
 - The repair is given the **full** query, never a sample.
 - A `LIMIT` the repair adds is removed (`stripAddedLimit`).
 - The repaired SQL is dry-run again. If that fails too, the step fails with `SQL Error: ...` and nothing runs unvalidated.
