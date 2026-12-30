@@ -272,11 +272,19 @@ describeAccessPg('The model of a question, on PostgreSQL (#1393)', () => {
     expect(next).toEqual({ id: model.other, name: 'The other model' });
     expect(JSON.stringify(messages)).not.toContain('modelChoice');
 
-    // A public link has the names, and no id
-    const { shareToken } = (await call('post', `/data-agent/chats/${chatId}/share`, {})).data;
-    const shared = await call('get', `/data-agent/share/${shareToken}`);
-    expect(shared.data.messages.filter((m: any) => m.role === 'assistant').map((m: any) => m.metadata.answerModel)).toEqual([{ name: 'The shared model' }, { name: 'The other model' }]);
-    for (const id of [...Object.values(model), ...Object.values(provider)]) expect(shared.text).not.toContain(id);
+    // A public link has the names, and no id. Links are off in a new installation, and only this test turns them on
+    const links = async (enabled: boolean) =>
+      expect((await call('patch', '/system-settings', { access: { publicChatLinks: { enabled } } }, { as: adminToken })).status).toBe(200);
+    await links(true);
+    try {
+      const share = await call('post', `/data-agent/chats/${chatId}/share`, {});
+      expect(share.status).toBe(201);
+      const shared = await call('get', `/data-agent/share/${share.data.shareToken}`);
+      expect(shared.data.messages.filter((m: any) => m.role === 'assistant').map((m: any) => m.metadata.answerModel)).toEqual([{ name: 'The shared model' }, { name: 'The other model' }]);
+      for (const id of [...Object.values(model), ...Object.values(provider)]) expect(shared.text).not.toContain(id);
+    } finally {
+      await links(false);
+    }
   });
 
   it('a provider that refuses: only its server is asked, whatever else is registered or in the environment', async () => {

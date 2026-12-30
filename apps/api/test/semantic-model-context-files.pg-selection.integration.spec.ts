@@ -101,7 +101,6 @@ describeIfDb('Context selection on stored data (PostgreSQL, #1339)', () => {
     migrateDatabase(database!);
     seedDatabase(database!);
     real = await bootRealApp({ multipart: true });
-    await real.app.listen(0, '127.0.0.1');
     db = prismaFor(database!);
     const role = await db.role.findUniqueOrThrow({ where: { name: 'contributor' } });
     const user = await db.user.create({ data: { email: 'ana.morales@example.com', userRoles: { create: { roleId: role.id } } } });

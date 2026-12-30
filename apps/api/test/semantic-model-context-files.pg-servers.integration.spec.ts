@@ -145,8 +145,6 @@ describeIfDb('Two servers on one database (PostgreSQL, #1430)', () => {
 
   async function boot(): Promise<Server> {
     const real = await bootRealApp({ multipart: true });
-    // Listening once: supertest would otherwise start and stop the server around requests made at the same time
-    await real.app.listen(0, '127.0.0.1');
     const get = <T = any>(path: string, name: string): T => real.module.get(require(path)[name], { strict: false });
     const documents = get('../src/common/documents/document-process', 'DocumentProcess');
     return {
