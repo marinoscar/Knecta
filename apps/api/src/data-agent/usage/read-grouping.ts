@@ -11,7 +11,7 @@ import {
   type SqlAnalysis,
   type SqlDialect,
   type StatementOutline,
-} from '../agent/sql/sql-analysis';
+} from '../../common/sql/sql-analysis';
 import { shapeRead } from './read-shape';
 import { ctesOf, fromItems, isBareColumn, nodesOf } from './sql-nodes';
 

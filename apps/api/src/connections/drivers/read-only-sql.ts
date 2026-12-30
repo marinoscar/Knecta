@@ -522,6 +522,75 @@ export function deniedDuckDbNameAt(stmt: readonly SqlToken[], idx: number): stri
   return before?.type === 'comma' || (before?.type === 'word' && (before.value === 'FROM' || before.value === 'JOIN' || before.value === 'TABLE')) ? name : null;
 }
 
+/**
+ * Databricks: functions of a SELECT that leave the data of the catalog. They
+ * run code of the cluster (`reflect`), show a secret, call a model or an
+ * address, or read files and other databases by a text. `IDENTIFIER('...')`
+ * makes a table name out of a text, which no check here can read. Databricks
+ * has no read-only session, so this scan and the privileges of the login are
+ * what refuses them.
+ */
+export const DATABRICKS_DENIED_CALLS: RegExp[] = [
+  /^(TRY_)?REFLECT$/, /^JAVA_METHOD$/, /^(TRY_)?SECRET$/, /^LIST_SECRETS$/,
+  /^(TRY_)?AI_/, /^CLOUD_FILES_STATE$/, /^VECTOR_SEARCH$/, /^HTTP_REQUEST$/, /^REMOTE_QUERY$/, /^READ_(FILES|KAFKA|KINESIS|PUBSUB|PULSAR|STATESTORE|STATE_METADATA)$/, /^IDENTIFIER$/,
+];
+
+/** The denied Databricks function called at `idx`, or null; quoted or not. */
+export function deniedDatabricksCallAt(stmt: readonly SqlToken[], idx: number): string | null {
+  const t = stmt[idx];
+  if (!t || stmt[idx + 1]?.type !== 'open_paren' || (t.type !== 'word' && t.type !== 'quoted_identifier')) return null;
+  const name = t.type === 'word' ? t.value : quotedName(t.value);
+  return DATABRICKS_DENIED_CALLS.some((re) => re.test(name)) ? name : null;
+}
+
+/** Formats of which Databricks reads the files of a path named as a table: ``csv.`s3://...` ``. */
+const DATABRICKS_FILE_FORMATS = new Set(['AVRO', 'BINARYFILE', 'CSV', 'DELTA', 'EXCEL', 'IMAGE', 'JSON', 'LIBSVM', 'ORC', 'PARQUET', 'TEXT', 'XML']);
+
+/** The format of a file read by its path at `idx` (where a relation stands, a quoted name with a `/`), or null. */
+function databricksPathReadAt(stmt: readonly SqlToken[], idx: number): string | null {
+  const t = stmt[idx];
+  if (!t || (t.type !== 'word' && t.type !== 'quoted_identifier')) return null;
+  const format = t.type === 'word' ? t.value : quotedName(t.value);
+  const path = stmt[idx + 2];
+  if (!DATABRICKS_FILE_FORMATS.has(format) || stmt[idx + 1]?.type !== 'dot' || path?.type !== 'quoted_identifier' || !path.value.includes('/')) {
+    return null;
+  }
+  const before = stmt[idx - 1];
+  const relation =
+    before?.type === 'comma' || before?.type === 'open_paren' || (before?.type === 'word' && ['FROM', 'JOIN', 'TABLE', 'LATERAL', 'STREAM', 'DESCRIBE', 'DESC', 'EXTENDED', 'FORMATTED'].includes(before.value));
+  return relation ? format : null;
+}
+
+/** A hint that holds names, numbers and brackets only: it ends where this tokenizer ends the comment. */
+const PLAIN_HINT = /^\/\*\+[\w\s.,()]*\*\/$/;
+
+/**
+ * Throws where Databricks could read a text in another way than the tokenizer,
+ * which would hide code from the checks:
+ * - a `--` comment that ends with a backslash goes on in the next line;
+ * - `/*+` opens a hint, whose content Databricks reads as code;
+ * - in a raw text (`r'...'`) a backslash is a character, in any other it
+ *   escapes the quote after it.
+ */
+function assertDatabricksReading(sql: string, spans: readonly SqlTokenSpan[]): void {
+  const escapedQuote = /\\['"]/.test(sql);
+  spans.forEach((t, i) => {
+    if (t.type === 'comment') {
+      if (t.value.startsWith('--') && t.value.endsWith('\\') && t.end < sql.length) {
+        throw new ReadOnlyViolationError('a comment that goes on in the next line');
+      }
+      if (t.value.startsWith('/*+') && !PLAIN_HINT.test(t.value)) throw new ReadOnlyViolationError('a hint with a text or a comment');
+    }
+    // JavaScript's `\s` knows more spaces than the tokenizer: whether the engine ends a word there is not certain
+    if (t.type === 'word' && /\s/.test(t.value)) throw new ReadOnlyViolationError('a space of another kind than an ordinary one');
+    const next = spans[i + 1];
+    const text = next && next.start === t.end && (next.type === 'string' || next.value.startsWith('"'));
+    if (escapedQuote && t.type === 'word' && t.value === 'R' && text) {
+      throw new ReadOnlyViolationError('a raw text and a backslash before a quote');
+    }
+  });
+}
+
 /** NEXTVAL or CURRVAL after a dot (`seq.NEXTVAL`, Snowflake and Oracle): it advances or reads a sequence with no call. */
 export function sequenceWordAt(stmt: readonly SqlToken[], idx: number): string | null {
   const t = stmt[idx];
@@ -600,6 +669,12 @@ function checkStatement(tokens: SqlToken[], dialect: SqlDialect): void {
     if (dialect === 'duckdb') {
       const name = deniedDuckDbNameAt(stmt, idx);
       if (name) throw new ReadOnlyViolationError(`${stmt[idx + 1]?.type === 'open_paren' ? 'function' : 'catalog'} ${name}`);
+    }
+    if (dialect === 'databricks') {
+      const name = deniedDatabricksCallAt(stmt, idx);
+      if (name) throw new ReadOnlyViolationError(`function ${name}`);
+      const format = databricksPathReadAt(stmt, idx);
+      if (format) throw new ReadOnlyViolationError(`files read as ${format}`);
     }
     if (t.type !== 'word') continue;
     const nextTok = stmt[idx + 1];
@@ -713,7 +788,7 @@ const DIALECT_RULES: Record<SqlDialect, Partial<LexicalRules>> = {
     backslashEscapes: true,
     hashComments: false,
     slashSlashComments: false,
-    dollarQuotes: false,
+    // `dollarQuotes` is left out: a routine body may stand in `$$`, so both readings are checked
     bracketIdentifiers: false,
     backtickIdentifiers: true,
     dashDashNeedsSpace: false,
@@ -775,13 +850,14 @@ export function validateReadOnly(sql: string, options: ValidateReadOnlyOptions =
     throw new ReadOnlyViolationError('empty statement');
   }
   for (const rules of ruleVariants(sql, dialect)) {
-    let tokens: SqlToken[];
+    let tokens: SqlTokenSpan[];
     try {
-      tokens = tokenizeSql(sql, rules);
+      tokens = tokenizeSqlSpans(sql, rules);
     } catch (err) {
       if (err instanceof TokenizeError) throw new ReadOnlyViolationError(err.message);
       throw err;
     }
+    if (dialect === 'databricks') assertDatabricksReading(sql, tokens);
     checkStatement(tokens, dialect);
   }
 }

@@ -101,6 +101,9 @@ import { SynonymBanner } from './SynonymBanner';
 import { useSynonymJob } from './useSynonymJob';
 import { MAX_BULK_SYNONYM_FIELDS } from '../../../services/semanticModelBulkSynonyms';
 import { listElementsWhere } from './filterElements';
+import { NamesOnlyFilter, SortSelect, SourceLine } from './ReviewOrderControls';
+import { useContextPartNames } from './useContextPartNames';
+import { useReviewOrder } from './useReviewOrder';
 import { FieldPanel } from './FieldPanel';
 import { datasetDomain, datasetsOf, fieldSourceColumn, findDataset, findField, isKeyField } from './datasetDocument';
 import { RemapFieldDialog } from '../RemapFieldDialog';
@@ -242,6 +245,10 @@ export function DatasetsReviewTab({
   /** OD.16: the field whose source column is being changed. */
   const [remapping, setRemapping] = useState<{ field: ModelElement; column: string } | null>(null);
   const contextInfo = useModelContextInfo();
+  /** #1350: one order for both lists; the filter is one of each, so that hiding a dataset never hides its fields unsaid. */
+  const order = useReviewOrder(useCallback(() => { setDsPage(1); setFieldPage(1); }, []));
+  const fieldOrder = useReviewOrder(useCallback(() => setFieldPage(1), []), 'fieldSource');
+  const partNames = useContextPartNames(modelId, useMemo(() => [...(datasets?.items ?? []), ...(fields?.items ?? [])].flatMap((i) => i.provenance ?? []), [datasets, fields]));
   const dirty = useRef(false);
   const dsRequest = useRef(0);
   const fieldRequest = useRef(0);
@@ -327,19 +334,20 @@ export function DatasetsReviewTab({
 
   // Search after a pause; a new search starts at page 1
   useEffect(() => {
+    if (search.trim() === q) return; // nothing new to search: the page stays
     const t = setTimeout(() => {
       setQ(search.trim());
       setDsPage(1);
     }, SEARCH_DELAY_MS);
     return () => clearTimeout(t);
-  }, [search]);
+  }, [search, q]);
 
   // One page of datasets
   useEffect(() => {
     const id = ++dsRequest.current;
     setDsLoading(true);
     setDsError(null);
-    const query: ElementQuery = { kind: 'dataset', ...(q ? { q } : {}) };
+    const query: ElementQuery = { kind: 'dataset', ...(q ? { q } : {}), ...order.query };
     (sourceFilter === ANY_SOURCE ? listElements(modelId, { ...query, page: dsPage }) : listElementsWhere(modelId, query, (d) => onSource.current(d), dsPage))
       .then((page) => {
         if (id === dsRequest.current) setDatasets(page);
@@ -350,15 +358,15 @@ export function DatasetsReviewTab({
       .finally(() => {
         if (id === dsRequest.current) setDsLoading(false);
       });
-  }, [modelId, q, sourceFilter, dsPage, reloadKey, modelVersion]);
+  }, [modelId, q, sourceFilter, order.query, dsPage, reloadKey, modelVersion]);
 
   // Failed tables the model has no dataset for, listed under the datasets (first page, no search)
   const failedOnly = useMemo(
     // A failed query dataset is still a dataset of the model (#673): it is in the list above, never here
-    () => (q || dsPage !== 1 ? [] : failedTables.filter((t) => queryDatasetOf(t) === null || !findDataset(document, queryDatasetOf(t)!)).filter((t) =>
+    () => (q || order.namesOnly || dsPage !== 1 ? [] : failedTables.filter((t) => queryDatasetOf(t) === null || !findDataset(document, queryDatasetOf(t)!)).filter((t) =>
             several ? !datasetOfTable(document, t, sources) && (sourceFilter === ANY_SOURCE || (t.sourceKey ?? UNKNOWN_SOURCE) === sourceFilter) : !findDataset(document, tableName(t.table)),
           )),
-    [q, dsPage, failedTables, document, several, sources, sourceFilter],
+    [q, order.namesOnly, dsPage, failedTables, document, several, sources, sourceFilter],
   );
 
   // The open dataset: the address, else the first of the list (not on a phone, where the list is a screen of its own)
@@ -397,7 +405,7 @@ export function DatasetsReviewTab({
     const id = ++fieldRequest.current;
     setFieldsLoading(true);
     setFieldsError(null);
-    listElements(modelId, { kind: 'field', dataset: datasetKey, page: fieldPage })
+    listElements(modelId, { kind: 'field', dataset: datasetKey, ...fieldOrder.query, page: fieldPage })
       .then((page) => {
         if (id === fieldRequest.current) setFields(page);
       })
@@ -407,7 +415,7 @@ export function DatasetsReviewTab({
       .finally(() => {
         if (id === fieldRequest.current) setFieldsLoading(false);
       });
-  }, [modelId, datasetKey, datasetInModel, fieldPage, reloadKey, modelVersion]);
+  }, [modelId, datasetKey, datasetInModel, fieldOrder.query, fieldPage, reloadKey, modelVersion]);
 
   // The open field: from the fields page, else asked for by name
   useEffect(() => {
@@ -512,9 +520,12 @@ export function DatasetsReviewTab({
       header: 'Description',
       grow: true,
       render: (f) => (
-        <Typography variant="body2" color={f.summary.description ? 'text.primary' : 'text.secondary'} sx={{ whiteSpace: 'normal' }}>
-          {f.summary.description ?? 'No description'}
-        </Typography>
+        <>
+          <Typography variant="body2" color={f.summary.description ? 'text.primary' : 'text.secondary'} sx={{ whiteSpace: 'normal' }}>
+            {f.summary.description ?? 'No description'}
+          </Typography>
+          <SourceLine element={f} names={partNames} />
+        </>
       ),
     },
     {
@@ -578,6 +589,7 @@ export function DatasetsReviewTab({
             <Typography variant="body2" color={f.summary.description ? 'text.primary' : 'text.secondary'}>
               {f.summary.description ?? 'No description'}
             </Typography>
+            <SourceLine element={f} names={partNames} />
           </CardContent>
         </CardActionArea>
         {column !== null && (
@@ -727,13 +739,17 @@ export function DatasetsReviewTab({
           ))}
         </TextField>
       )}
+      <Box sx={{ mt: 1 }}>
+        <SortSelect order={order} fullWidth />
+        <NamesOnlyFilter order={order} of="datasets" />
+      </Box>
       {dsError ? (
         <ErrorBanner error={dsError} onRetry={() => setReloadKey((k) => k + 1)} />
       ) : dsLoading && !datasets ? (
         <ListSkeleton rows={5} />
       ) : (datasets?.items.length ?? 0) === 0 && failedOnly.length === 0 ? (
         <Typography variant="body2" color="text.secondary" sx={{ p: 1 }}>
-          {q ? 'No dataset or field matches.' : sourceFilter !== ANY_SOURCE ? 'No dataset is on this connection.' : 'This model has no datasets.'}
+          {q ? 'No dataset or field matches.' : order.namesOnly ? 'Every dataset here has a source beyond its names.' : sourceFilter !== ANY_SOURCE ? 'No dataset is on this connection.' : 'This model has no datasets.'}
         </Typography>
       ) : (
         <>
@@ -744,12 +760,12 @@ export function DatasetsReviewTab({
                 selected={d.key === datasetKey}
                 onClick={() => void openDataset(d.key)}
                 aria-current={d.key === datasetKey ? 'true' : undefined}
-                sx={{ minHeight: 44, borderRadius: 1, gap: 1, ...rowWrap }}
+                sx={{ minHeight: 44, borderRadius: 1, gap: 1, flexWrap: 'wrap', rowGap: 0, ...rowWrap }}
               >
                 <ListItemText
                   primary={d.name}
                   title={d.name}
-                  sx={{ minWidth: 0, ...textWrap }}
+                  sx={{ minWidth: 0, flex: '1 1 0', ...textWrap }}
                   primaryTypographyProps={{ noWrap: true, sx: { fontFamily: 'monospace' }, color: d.key === datasetKey ? 'primary' : undefined }}
                   secondary={
                     datasetDomain(document, d.key) || rowSource(d) ? (
@@ -772,6 +788,10 @@ export function DatasetsReviewTab({
                 />
                 <Box sx={{ flexShrink: 0 }}>
                   <DatasetChip element={d} failed={failedByName.has(d.key)} />
+                </Box>
+                {/* Under both, at the full width of the row */}
+                <Box component="span" sx={{ flex: '1 1 100%', minWidth: 0 }}>
+                  <SourceLine element={d} names={partNames} />
                 </Box>
               </ListItemButton>
             ))}
@@ -819,13 +839,14 @@ export function DatasetsReviewTab({
 
   const fieldsSection = datasetInModel && (
     <Paper variant="outlined" component="section" aria-label="Fields" sx={{ overflow: 'hidden', border: isDesktop ? undefined : 0, bgcolor: isDesktop ? undefined : 'transparent' }}>
-      {canWrite && (
-        <Box sx={{ display: 'flex', justifyContent: 'flex-end', p: { xs: 0, md: 1 }, pb: { xs: 1, md: 1 } }}>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', p: { xs: 0, md: 1 }, pl: { md: 2 }, pb: { xs: 1, md: 1 } }}>
+        <NamesOnlyFilter order={fieldOrder} of="fields" />
+        {canWrite && (
           <Button size="small" startIcon={<AddIcon aria-hidden />} onClick={() => void openEditor(() => setAddingField(true))} sx={{ minHeight: { xs: 44, md: 36 } }}>
             Add field
           </Button>
-        </Box>
-      )}
+        )}
+      </Box>
       {fieldsError ? (
         <Box sx={{ p: 2 }}>
           <ErrorBanner error={fieldsError} onRetry={() => setReloadKey((k) => k + 1)} />
@@ -835,7 +856,7 @@ export function DatasetsReviewTab({
       ) : (fields?.items.length ?? 0) === 0 ? (
         <Box sx={{ p: 2 }}>
           <Typography variant="body2" color="text.secondary">
-            This dataset has no fields.
+            {fieldOrder.namesOnly ? 'Every field of this dataset has a source beyond its name.' : 'This dataset has no fields.'}
           </Typography>
         </Box>
       ) : (

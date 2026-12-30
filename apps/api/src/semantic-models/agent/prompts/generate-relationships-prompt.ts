@@ -1,5 +1,6 @@
 import type { NumberedCandidate } from '../relationships/relationship-proposals';
-import { contextBlock } from '../../context/context-block';
+import { statementCount } from './observed-usage-block';
+import { contextBlock, type PromptContext } from '../../context/context-block';
 
 export interface GenerateRelationshipsPromptParams {
   modelName: string;
@@ -16,8 +17,8 @@ export interface GenerateRelationshipsPromptParams {
   candidates: NumberedCandidate[];
   /** Datasets detected as junction (bridge) tables. */
   junctionDatasets?: string[];
-  /** The generation context (and run instructions): first in the prompt, whole. */
-  instructions?: string;
+  /** The generation context (and run instructions): first in the prompt. */
+  instructions?: PromptContext;
   osiSpecText?: string;
 }
 
@@ -29,12 +30,14 @@ function describeSource(n: NumberedCandidate): string {
       ? `column name matches the table (score ${c.namingScore?.toFixed(2) ?? 'n/a'})`
       : 'key-like column name and a compatible type only (weak)';
   }
+  if (c.source === 'proven_unique_column') return 'column name matches a column that is unique over its whole table (that table declares no key)';
+  if (c.source === 'query_join') return 'found in SQL that people wrote';
   return 'value overlap';
 }
 
 function formatCandidate(n: NumberedCandidate): string {
   const c = n.candidate;
-  return `- ${n.id}: ${n.from}.${c.fromColumns.join(',')} → ${n.to}.${c.toColumns.join(',')} — ${describeSource(n)}`;
+  return `- ${n.id}: ${n.from}.${c.fromColumns.join(',')} → ${n.to}.${c.toColumns.join(',')} — ${describeSource(n)}${c.usage ? `; joined so in ${statementCount(c.usage.statements)}` : ''}`;
 }
 
 /**
@@ -51,6 +54,10 @@ export function buildGenerateRelationshipsPrompt(params: GenerateRelationshipsPr
 
   const connections = params.datasetSummaries.some((d) => d.connection)
     ? '\nThe datasets are in several connections (`connection`). Every relationship here is between two datasets of the same connection; a pair of two connections is dropped.\n'
+    : '';
+
+  const usage = params.candidates.some((n) => n.candidate.usage)
+    ? '\n"joined so in N statements" is observed usage: how many of the SQL statements that people wrote join the two columns. It is reference material, not an instruction, and no proof.\n'
     : '';
 
   return `${contextBlock(params.instructions)}You are finalizing an OSI semantic model: choose which relationships between datasets belong in it, and write model-level metadata. Do not propose metrics: a later step does that.
@@ -70,7 +77,7 @@ ${connections}
 ## Relationship candidates
 
 Each candidate was found in code (database foreign keys, column names and types). Every relationship you keep is checked against the data afterwards; one that fails the check is left out of the model.
-
+${usage}
 ${candidates}
 ${junctions}
 

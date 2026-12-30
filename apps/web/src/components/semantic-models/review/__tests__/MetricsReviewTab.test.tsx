@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, within, waitFor } from '@testing-library/react';
+import { fireEvent, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../../../__tests__/mocks/server';
@@ -602,5 +602,87 @@ describe('MetricsReviewTab with ?element=', () => {
     );
     const panel = await screen.findByRole('complementary');
     expect(within(panel).getByRole('heading', { name: 'sum_store_id' })).toBeInTheDocument();
+  });
+});
+
+describe('MetricsReviewTab: order and source (#1350)', () => {
+  beforeEach(() => serveList());
+
+  it('stays on page 2 when no search was typed (#1350)', async () => {
+    listCalls = [];
+    server.use(
+      http.get('*/api/semantic-models/:id/elements', ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        listCalls.push(params);
+        return HttpResponse.json({ data: { items: [revenue], total: 60, page: Number(params.get('page') ?? 1), pageSize: 50, totalPages: 2, modelVersion: VERSION } });
+      }),
+    );
+    renderTab();
+    const page = () => listCalls.filter((c) => c.get('pageSize') === '50').at(-1)!.get('page');
+    fireEvent.click(within(await screen.findByRole('navigation', { name: 'Pages of metrics' })).getByRole('button', { name: 'Go to page 2' }));
+    await waitFor(() => expect(page()).toBe('2'));
+
+    // A letter typed and deleted at once is no search either.
+    const box = screen.getByRole('searchbox', { name: 'Search metrics by name or question' });
+    fireEvent.change(box, { target: { value: 'x' } });
+    fireEvent.change(box, { target: { value: '' } });
+    await new Promise((done) => setTimeout(done, 450)); // past the search delay
+    expect(page()).toBe('2');
+  });
+
+  it('asks for review order by default, offers Name and the names filter (#1350)', async () => {
+    const user = userEvent.setup();
+    renderTab();
+    await screen.findByText('What was revenue last quarter?');
+    const main = () => Object.fromEntries(listCalls.filter((c) => c.get('pageSize') === '50').at(-1)!);
+    expect(main()).toMatchObject({ sort: 'review', page: '1' });
+    expect(main().source).toBeUndefined();
+
+    await user.click(screen.getByRole('combobox', { name: 'Order' }));
+    await user.click(await screen.findByRole('option', { name: 'Name' }));
+    await waitFor(() => expect(main().sort).toBe('name'));
+    await user.click(screen.getByRole('checkbox', { name: 'No source beyond names' }));
+    await waitFor(() => expect(main()).toMatchObject({ source: 'names_only', sort: 'name', page: '1' }));
+  });
+
+  it('says that nothing matches, not that the model has none, when the names filter is empty (#1350)', async () => {
+    serveList([]);
+    const user = userEvent.setup();
+    renderTab();
+    expect(await screen.findByText('This model has no metrics')).toBeInTheDocument();
+    await user.click(screen.getByRole('checkbox', { name: 'No source beyond names' }));
+    expect(await screen.findByText('No metrics match')).toBeInTheDocument();
+    expect(screen.getByText('Try another filter or search.')).toBeInTheDocument();
+  });
+
+  it('says where a row comes from, also a row without `review` (#1350)', async () => {
+    serveList([{ ...revenue, provenance: [{ kind: 'query_history', statements: 14 }] }]);
+    renderTab();
+    expect(await screen.findByText('Seen in 14 queries')).toBeInTheDocument();
+  });
+});
+
+describe('the filter in the address (#1351)', () => {
+  it.each([
+    ['status=needs_review', 'Needs review', { status: 'needs_review', check: null }],
+    ['check=failed', 'Rejected by checks', { status: null, check: 'failed' }],
+    ['status=accepted', 'Accepted', { status: 'accepted', check: null }],
+    ['status=nonsense', 'All', { status: null, check: null }],
+  ])('?%s opens %s', async (query, label, expected) => {
+    const asked: URLSearchParams[] = [];
+    server.use(
+      http.get('*/api/semantic-models/:id/elements', ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        asked.push(params);
+        return HttpResponse.json({ data: { items: [], total: 0, page: 1, pageSize: 50, totalPages: 0, modelVersion: VERSION } });
+      }),
+    );
+    render(<MetricsReviewTab modelId={MODEL} document={DOCUMENT} modelVersion={VERSION} counts={COUNTS} canWrite onChanged={vi.fn()} onReload={vi.fn()} />, {
+      wrapperOptions: { route: `/semantic-models/model-1/metrics?${query}` },
+    });
+    await waitFor(() => expect(asked.some((p) => p.get('pageSize') === '50')).toBe(true));
+    expect(screen.getAllByRole('button', { pressed: true })[0]).toHaveTextContent(new RegExp(`^${label}`));
+    const list = asked.find((p) => p.get('pageSize') === '50')!;
+    expect({ status: list.get('status'), check: list.get('check') }).toEqual(expected);
   });
 });

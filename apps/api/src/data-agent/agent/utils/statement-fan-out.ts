@@ -9,7 +9,7 @@ import {
   subqueryAst,
   type DatasetTableRef,
   type SqlDialect,
-} from '../sql/sql-analysis';
+} from '../../../common/sql/sql-analysis';
 import type { JoinTreeEdge } from '../../../ontologies/join-paths/join-path-resolver';
 import { classifyFanOut, manyToOneReach, worseFanOut, type FanOutClass } from './fan-out';
 

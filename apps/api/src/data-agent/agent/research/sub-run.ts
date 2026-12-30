@@ -35,6 +35,7 @@ import type { ResearchStop, ResearchSubQuestion, SubQuestionInvestigation } from
 import type { ToolCallRecord } from './tools';
 import type { ExecutedQuery } from '../executed-queries/types';
 import type { LlmTimeoutFailure } from '../utils/activity';
+import { traceErrorText } from '../../../llm/credential-redaction';
 
 /**
  * One research sub-run (DA4.11, #344; docs/specs/DATA_AGENT_RESEARCH.md
@@ -273,7 +274,7 @@ export async function runSubQuestion(
     });
   } catch (err) {
     const stop = err instanceof ResearchBudgetStopError ? err.stop : deps.budget.stopped;
-    const result = empty(err instanceof Error ? err.message : String(err), stop, stop ? finalState : undefined);
+    const result = empty(traceErrorText(err), stop, stop ? finalState : undefined);
     if (stop && !result.verificationReport && result.stepResults.some((s) => s.sqlResult)) result.caveats.push(CHECKS_STOPPED_CAVEAT);
     return withTimeout(result, base.tracer, id);
   } finally {

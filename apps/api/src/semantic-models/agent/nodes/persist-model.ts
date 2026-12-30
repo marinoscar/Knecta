@@ -5,6 +5,7 @@ import { PrismaService } from '../../../prisma/prisma.service';
 import { computeModelStats } from '../../utils/compute-model-stats';
 import { buildRunReport, mergeRunReport, SemanticModelRunReport } from '../report/run-report';
 import { buildGenerationRows, writeGenerationRows } from '../../elements/generation-elements';
+import { withProvenance } from '../../elements/provenance';
 import { withMetricOutcomes } from '../../elements/metric-elements';
 import { BULK_TRANSACTION_OPTIONS } from '../../elements/element-batch';
 import { endLiveRun, RunEndedError } from '../run-cancellation';
@@ -12,14 +13,24 @@ import { modelSourcesOf } from '../../sources/source-rows';
 import { fallbackModelName } from '../../sources/run-sources';
 import { plannedDescription } from '../../sources/generation-plan';
 import { withReviewFindings } from '../../elements/review-elements';
-import { joinContextParts, readableParts, storedRunParts, textAsParts } from '../../context/context-parts';
+import { toKindColumns } from '../../context/context-part-kind';
+import { joinContextParts, textAsParts, type ContextPartContent } from '../../context/context-parts';
+import { RUN_CONTEXT_SELECT, RunContextService } from '../../context/run-context.service';
+import type { EvidenceStore } from '../../evidence/evidence-store';
+import { ContextSectionsService } from '../../context/sections/context-sections.service';
 
 const logger = new Logger('PersistModel');
 
-/** The context the run was started with, as parts; a run stored before the parts existed holds one text. */
-async function runContextParts(prisma: PrismaService, runId: string | null | undefined, instructions: string | null) {
-  const run = runId ? await prisma.semanticModelRun.findUnique({ where: { id: runId }, select: { contextParts: true } }) : null;
-  return readableParts(storedRunParts(run?.contextParts) ?? textAsParts(instructions));
+/** The context the run was started with, as parts; `rows` when the run owns them. A run stored before the parts existed holds one text. */
+async function runContextParts(prisma: PrismaService, runId: string | null | undefined, instructions: string | null): Promise<{ rows: boolean; parts: (ContextPartContent & { id?: string })[] }> {
+  const run = runId ? await prisma.semanticModelRun.findUnique({ where: { id: runId }, select: RUN_CONTEXT_SELECT }) : null;
+  if (!run) return { rows: false, parts: textAsParts(instructions) };
+  const context = new RunContextService(prisma);
+  const row = { ...run, id: runId!, instructions };
+  // A file that could not be read is a row with its reason
+  const owned = await context.ownPartsOf(runId!);
+  // Without rows, a part without text is nothing; the ids are those the evidence of a file names
+  return owned.length > 0 ? { rows: true, parts: owned } : { rows: false, parts: await context.partsOf(row) };
 }
 
 /**
@@ -31,7 +42,8 @@ export async function readStoredReport(prisma: PrismaService, runId: string): Pr
   return existing?.report ?? null;
 }
 
-export function createPersistNode(prisma: PrismaService) {
+/** `evidence`: gives the model what the run learned from SQL. */
+export function createPersistNode(prisma: PrismaService, evidence?: Pick<EvidenceStore, 'bindRunToModel'>) {
   return async (state: AgentStateType) => {
     if (!state.semanticModel) {
       return {
@@ -49,7 +61,8 @@ export function createPersistNode(prisma: PrismaService) {
     // written in one transaction: either all of them are stored or none.
     // SMQ.7: relationship rows carry their proof; SMQ.8: kept metrics carry their checks, rejected ones become rejected proposals
     // SMQ.9: verify findings and repairs go to the element evidence; an open finding keeps the element needs_review
-    const elementRows = withReviewFindings(
+    // SCE.14: and where each element comes from, from what its call was given and the claims that match it
+    const elementRows = withProvenance(withReviewFindings(
       withMetricOutcomes(
         buildGenerationRows(
           state.semanticModel,
@@ -61,10 +74,10 @@ export function createPersistNode(prisma: PrismaService) {
       ),
       state.verifyFindings ?? [],
       state.repairs ?? null,
-    );
+    ), state.semanticModel, state);
     const report: SemanticModelRunReport | null = state.runId ? buildRunReport(state) : null;
     // SMS.1, SMC.7: the context of the run becomes the model's, part by part and whole
-    const contextParts = await runContextParts(prisma, state.runId, state.instructions);
+    const { rows, parts: contextParts } = await runContextParts(prisma, state.runId, state.instructions);
     const generationContext = joinContextParts(contextParts);
     const stored = state.runId ? await readStoredReport(prisma, state.runId) : null;
 
@@ -111,12 +124,18 @@ export function createPersistNode(prisma: PrismaService) {
               : {}),
           },
         });
-        if (contextParts.length > 0) {
+        if (rows) {
+          // #1340: the parts of the run are the model's from now on, with their ids, which the evidence of a file names, their sections and what is known of their files
+          await tx.semanticModelContextPart.updateMany({ where: { runId: state.runId }, data: { runId: null, semanticModelId: created.id } });
+        } else if (contextParts.length > 0) {
           await tx.semanticModelContextPart.createMany({
-            data: contextParts.map((p, position) => ({ ...p, semanticModelId: created.id, position, addedById: state.userId || null })),
+            data: contextParts.map(({ id, kind, title, text }, position) => ({ ...(id ? { id } : {}), ...toKindColumns(kind), title, text, semanticModelId: created.id, position, addedById: state.userId || null })),
           });
         }
+        // Parts that were moved keep their sections
+        if (contextParts.length > 0) await new ContextSectionsService(prisma).splitPending(tx, { semanticModelId: created.id });
         const written = await writeGenerationRows(tx, created.id, state.runId ?? null, elementRows);
+        if (state.runId) await evidence?.bindRunToModel(tx, state.runId, created.id, state.historyReads);
         await recordModelCreated(tx, created.id, { action: 'created', actorUserId: state.userId || null, runId: state.runId });
 
         if (state.runId && report) {

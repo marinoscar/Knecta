@@ -93,7 +93,7 @@ function element(over: Partial<ModelElement> = {}): ModelElement {
   };
 }
 
-const CHECK_IDS = ['parses', 'columns_exist', 'join_path', 'not_key', 'not_code', 'not_plain_aggregate', 'not_duplicate', 'dry_run'];
+const CHECK_IDS = ['parses', 'columns_exist', 'join_path', 'not_key', 'not_code', 'not_plain_aggregate', 'not_duplicate', 'dry_run', 'fan_out', 'filter_values'];
 const CHECK_NAMES = [
   'Formula parses',
   'Columns exist',
@@ -103,6 +103,8 @@ const CHECK_NAMES = [
   'Not a plain aggregate of one column',
   'Not a duplicate',
   'Dry run on the warehouse',
+  'Joins repeat no rows',
+  'Filter values exist in the data',
 ];
 const checkMap = (over: Record<string, string> = {}) => Object.fromEntries(CHECK_IDS.map((c) => [c, over[c] ?? 'passed']));
 
@@ -519,7 +521,7 @@ describe('MetricEditor: edit a metric', () => {
 });
 
 describe('MetricEditor: the checks', () => {
-  it('lists all eight checks by name, before and after Check, and never a value', async () => {
+  it('lists all ten checks by name, before and after Check, and never a value', async () => {
     const user = userEvent.setup();
     open();
     expect(rows().map((r) => r.textContent)).toEqual(CHECK_NAMES.map((n) => `${n}Not checked`));
@@ -527,12 +529,15 @@ describe('MetricEditor: the checks', () => {
     await user.click(button('Check'));
     const card = await within(editor()).findByRole('region', { name: 'Check result' });
     expect(card).toHaveTextContent('Check passed');
-    expect(card).toHaveTextContent('8 of 8 passed');
+    expect(card).toHaveTextContent('10 of 10 passed');
     CHECK_NAMES.forEach((n, i) => {
       expect(rows()[i]).toHaveTextContent(n);
       expect(within(rows()[i]).getByText('Passed')).toBeInTheDocument();
     });
     expect(rows()[7]).toHaveTextContent('Ran read-only in 42 ms. The result is not shown.');
+    // #1345: one dataset and no text filter
+    expect(rows()[8]).toHaveTextContent('One dataset, so no row is repeated.');
+    expect(rows()[9]).toHaveTextContent('It filters on no text value.');
   });
 
   it('reports a formula with an unknown column with its reason, and blocks "Save and accept"', async () => {
@@ -570,7 +575,7 @@ describe('MetricEditor: the checks', () => {
     await fillNew(user, 'all_amount', 'SUM(orders.amount)');
     await user.click(button('Check'));
     const card = await within(editor()).findByRole('region', { name: 'Check result' });
-    expect(card).toHaveTextContent('8 of 8 passed, 1 with a warning');
+    expect(card).toHaveTextContent('10 of 10 passed, 1 with a warning');
     expect(rows()[5]).toHaveTextContent('This is a plain total of one column (orders.amount).');
     expect(within(rows()[5]).getByText('Warning')).toBeInTheDocument();
     // Said once, in the list
@@ -942,7 +947,7 @@ describe('MetricEditor: read-only', () => {
       expect(queryButton(name)).not.toBeInTheDocument();
     }
     expect(within(editor()).queryByRole('button', { name: /Remove sales/ })).not.toBeInTheDocument();
-    expect(rows()).toHaveLength(8);
+    expect(rows()).toHaveLength(10);
     await toTab(user, 'YAML');
     expect(yamlBox()).toHaveAttribute('readonly');
     await user.click(within(editor()).getAllByRole('button', { name: 'Close' }).at(-1)!);
@@ -978,7 +983,7 @@ describe('MetricEditor: phone', () => {
 
     await user.click(button('Check'));
     await user.click(await within(editor()).findByRole('button', { name: 'See the checks' }));
-    expect(editor()).toHaveTextContent('8 of 8 checks passed');
+    expect(editor()).toHaveTextContent('10 of 10 checks passed');
     expect(scroll).toHaveBeenCalled();
   });
 

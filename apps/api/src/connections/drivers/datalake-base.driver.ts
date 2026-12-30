@@ -23,7 +23,7 @@ import { DuckDBSession, DuckDBSessionOptions, ViewLocation, validateReadOnly, ma
 import { isStatementTimeout, timeLimited, withinTimeLimit, type TimeLimitedSession } from './duckdb-tables';
 import { catalogOf, hasReservedName, mayNameOwnTables, withoutReservedNames, withRealNames } from './reserved-lake-names';
 import { assertInLakeFolder, assertReadsNoFile, hasLakeFolder } from './lake-path';
-import { analyzeSql } from '../../data-agent/agent/sql/sql-analysis';
+import { analyzeSql } from '../../common/sql/sql-analysis';
 import { createConcurrencyLimiter } from '../../semantic-models/agent/utils/concurrency';
 import { AsyncResource } from 'async_hooks';
 

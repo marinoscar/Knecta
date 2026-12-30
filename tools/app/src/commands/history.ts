@@ -51,6 +51,10 @@ export interface HistoryVersion {
   semanticModel?: { id: string; name: string } | null;
   /** The domains that the workbook of an `imported` version renamed, at most 3 of them; absent in an older API. */
   renamedDomains?: { total: number; domains: Array<{ from: string; to: string }> } | null;
+  /** The notes and files of the generation context that changed; absent when none did, and in an older API. */
+  contextChange?: Record<'notesAdded' | 'notesChanged' | 'notesRemoved' | 'filesAdded' | 'filesReplaced' | 'filesRemoved', number> | null;
+  /** What the run of a `regenerated` version was asked for; absent in an older API. */
+  regenerationScope?: string;
   current: boolean;
   pin: { name: string } | null;
   marks: string[];
@@ -223,8 +227,24 @@ function renamedText(renamed: HistoryVersion['renamedDomains']): string {
   return `; renamed the domain${total === 1 ? '' : 's'} ${names}${more > 0 ? ` and ${count(more)} more` : ''}`;
 }
 
+/** ": 1 note added, 2 files replaced", or nothing. */
+function contextText(change: HistoryVersion['contextChange']): string {
+  if (!change) return '';
+  const parts = ([
+    [change.notesAdded, 'note', 'added'],
+    [change.notesChanged, 'note', 'changed'],
+    [change.notesRemoved, 'note', 'removed'],
+    [change.filesAdded, 'file', 'added'],
+    [change.filesReplaced, 'file', 'replaced'],
+    [change.filesRemoved, 'file', 'removed'],
+  ] as const).filter(([n]) => n > 0).map(([n, noun, done]) => `${plural(n, noun)} ${done}`);
+  return parts.length === 0 ? '' : `: ${parts.join(', ')}`;
+}
+
 function actionText(version: HistoryVersion): string {
   if (version.semanticModel) return `${words(version.action)}: ${plain(version.semanticModel.name)}`;
+  if (version.action === 'context_updated') return `${words(version.action)}${contextText(version.contextChange)}`;
+  if (version.regenerationScope === 'context_change') return `${words(version.action)}: what a changed context affects`;
   const from = version.restoredFromVersion;
   return from === null ? `${words(version.action)}${renamedText(version.renamedDomains)}` : `${words(version.action)} from version ${from}`;
 }

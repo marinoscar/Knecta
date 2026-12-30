@@ -23,6 +23,7 @@ import { buildRequirementsSection } from '../prompts/requirements.prompt';
 import { isWriteRequest, readOnlyArtifact } from '../utils/write-request';
 import { placeholderToNull } from '../utils/placeholder-text';
 import { buildEssentialSection } from '../partial-answer/partial-answer.prompt';
+import { traceErrorText } from '../../../llm/credential-redaction';
 
 /**
  * Router (fast path, DA2.13; epic #108 sections 6.3 and 6.7). The graph's
@@ -324,7 +325,7 @@ export function createRouterNode(
         includeRaw: true,
       });
     } catch (error) {
-      return escalate(`router unavailable: ${error instanceof Error ? error.message : String(error)}`, {
+      return escalate(`router unavailable: ${traceErrorText(error)}`, {
         prompt: 0,
         completion: 0,
         total: 0,
@@ -352,7 +353,7 @@ export function createRouterNode(
         // A model call past its time limit ends the answer (DA5.1); so does a run that is
         // ending (DA6.2): an abort or a research budget stop is not a reason to escalate
         if (isLlmTimeoutError(error) || isAbortError(error) || (error as Error | null)?.name === 'ResearchBudgetStopError') throw error;
-        lastFailure = error instanceof Error ? error.message : String(error);
+        lastFailure = traceErrorText(error);
         if (endsNodeRetries(error)) break;
       }
     }

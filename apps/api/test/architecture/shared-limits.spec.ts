@@ -50,6 +50,7 @@ const ENTRY_POINTS = [
   'exportReport',
   'fieldsLeavingResult',
   'getVersion',
+  'impact',
   'import',
   'insights',
   'limit', // HistoryReadService
@@ -60,6 +61,7 @@ const ENTRY_POINTS = [
   'restore',
   'restoreElement',
   'restoreLayer',
+  'upload',
 ];
 
 function sources(dir: string): string[] {
@@ -156,6 +158,23 @@ describe('shared limits (#1406)', () => {
     expect(violations([bad])).toHaveLength(5);
     const good = parse('good.ts', `async function checkRateLimit() { await limiter.hit('u'); return this.checkRateLimit('u'); }`);
     expect(violations([good])).toEqual([]);
+  });
+
+  it('a limiter is held under a name that says so, or its calls would not be found', () => {
+    const hidden: string[] = [];
+    for (const file of files) {
+      const visit = (node: ts.Node) => {
+        if (ts.isNewExpression(node) && ['RateLimiter', 'ExcelRateLimit'].includes(node.expression.getText())) {
+          const holder = ts.findAncestor(node, (n) => ts.isPropertyDeclaration(n) || ts.isVariableDeclaration(n) || ts.isBinaryExpression(n));
+          const name = holder && (ts.isBinaryExpression(holder) ? holder.left : (holder as ts.PropertyDeclaration).name).getText();
+          // The three `ExcelRateLimit` that QUALIFIED names, and the two given to `limitRestores`, which calls them `limiter`
+          if (!name || !(/limit/i.test(name) || ['exports', 'checks', 'imports', 'elementRestores', 'layerRestores'].includes(name))) hidden.push(`${file.fileName}: ${name}`);
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(file);
+    }
+    expect(hidden).toEqual([]);
   });
 
   it('every limiter has its own name, written as text', () => {

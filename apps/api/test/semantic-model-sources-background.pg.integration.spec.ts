@@ -51,7 +51,11 @@ const METRICS = {
 
 /** The steps of a run over two connections, and a node at which each one is running. */
 const STEPS: [step: string, node: string][] = [
+  // These runs have no context, so the step ends skipped (#1339)
+  ['read_context', 'read_context'],
   ['profile_tables', 'profile_tables'],
+  // The agent here has no evidence store, so the step reads nothing and ends skipped (#1347)
+  ['collect_evidence', 'collect_evidence'],
   ['describe_datasets', 'describe_datasets'],
   ['prove_relationships', 'prove_relationships'],
   ['cross_source_relationships', 'cross_source_relationships'],
@@ -256,7 +260,7 @@ describeSourcesPg('A generation run in the background over two PostgreSQL databa
   it('completes with no stream request, and keeps the shape of its report', async () => {
     const created = await a.start();
     expect(created.status).toBe('executing');
-    expect(created.progress).toMatchObject({ kind: 'generate', status: 'running', stepCount: 7, percent: 0, canCancel: true });
+    expect(created.progress).toMatchObject({ kind: 'generate', status: 'running', stepCount: 9, percent: 0, canCancel: true });
     expect(created.progress.steps.map((s) => [s.key, s.state])).toEqual(STEPS.map(([key]) => [key, 'waiting']));
 
     const run = await a.ended(created.id);
@@ -264,7 +268,7 @@ describeSourcesPg('A generation run in the background over two PostgreSQL databa
     expect(run.status).toBe('completed');
     expect(run.semanticModelId).toEqual(expect.any(String));
     expect(run.progress).toMatchObject({ status: 'completed', percent: 100, percentComplete: 100, completedTables: 4, totalTables: 4, canCancel: false });
-    expect(run.progress.steps.map((s) => [s.key, s.state])).toEqual(STEPS.map(([key]) => [key, 'done']));
+    expect(run.progress.steps.map((s) => [s.key, s.state])).toEqual(STEPS.map(([key]) => [key, key === 'read_context' || key === 'collect_evidence' ? 'skipped' : 'done']));
     expect(run.progress.startedBy).toEqual({ id: userId, name: 'Guadalupe Ramírez' });
     expect((await row(created.id)).progress).not.toHaveProperty('partialModel');
 
@@ -275,6 +279,9 @@ describeSourcesPg('A generation run in the background over two PostgreSQL databa
       'validation', 'version',
     ]);
     expect(report).toMatchObject({ version: 1, outcome: expect.stringMatching(/^completed/), datasets: { selected: 4, generated: 4, failed: [] } });
+    for (const name of ['read_context', 'collect_evidence']) {
+      expect(report.phases.find((p: any) => p.name === name)).toMatchObject({ status: 'skipped', llmCalls: 0, warehouseQueries: 0 });
+    }
     expect(Object.keys(report.phases[0]).sort()).toEqual(['completionTokens', 'llmCalls', 'ms', 'name', 'promptTokens', 'status', 'warehouseQueries']);
   });
 

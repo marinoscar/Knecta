@@ -10,7 +10,9 @@
  * are discarded and counted.
  */
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
+import { isRefusedKey } from '../../../llm/provider-failure';
 import { extractJson, extractTokenUsage } from '../utils';
+import type { PromptContext } from '../../context/context-block';
 import { ContextCall, PhaseWindow, endsAllCalls, runWithContext } from '../../context/context-window';
 import type { OSIDataset } from '../osi/types';
 import type { TableProfile } from '../profile/table-profile';
@@ -31,8 +33,10 @@ export interface DescribeTableOptions {
   /** The name of the dataset, when it is not that of the table. */
   datasetName?: string;
   modelName: string;
-  /** The generation context (and run instructions), whole. */
-  instructions?: string;
+  /** The generation context (and run instructions) for this table. */
+  instructions?: PromptContext;
+  /** What SQL does with the table and these columns, as a block of the prompt (#1348). */
+  usageOf?: (columns: string[]) => string;
   columnsPerCall: number;
   /** The model of the phase and its context window. */
   window?: PhaseWindow;
@@ -50,7 +54,7 @@ export interface DescribeStats {
 
 export type DescribeTableResult =
   | ({ ok: true; dataset: OSIDataset; needsReview: NeedsReview[] } & DescribeStats)
-  | ({ ok: false; reasonCode: 'llm_error' | 'invalid_response'; message: string } & DescribeStats);
+  | ({ ok: false; reasonCode: 'llm_error' | 'llm_key_refused' | 'invalid_response'; message: string } & DescribeStats);
 
 function textOf(content: unknown): string {
   if (typeof content === 'string') return content;
@@ -131,6 +135,7 @@ export async function describeTable(
         modelName: opts.modelName,
         batch,
         context: opts.instructions,
+        usage: opts.usageOf?.(names),
         previousError,
       });
       let call: { candidate: unknown; raw: any };
@@ -141,6 +146,7 @@ export async function describeTable(
         // Another try cannot make the context fit: the run fails with the numbers
         if (endsAllCalls(err)) throw err;
         if (attempt === 2) {
+          if (isRefusedKey(err)) return { ok: false, reasonCode: 'llm_key_refused', message: 'The AI provider refused the key', ...stats };
           return { ok: false, reasonCode: 'llm_error', message: `The model call failed twice (${(err as Error)?.name ?? 'error'})`, ...stats };
         }
         previousError = undefined; // a transient error: ask the same again

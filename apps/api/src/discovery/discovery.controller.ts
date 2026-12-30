@@ -24,7 +24,8 @@ import { classifyWarehouseError } from '../connections/drivers/warehouse-error';
 import { ColumnInfoSchema, DatabaseInfoSchema, SchemaInfoSchema, TableInfoSchema } from '../connections/connections.responses';
 import { RequestBudget } from '../common/decorators/request-budget.decorator';
 
-const UNAVAILABLE = { status: 503, description: 'CATALOG_UNAVAILABLE (details.reason: permission_denied or discovery_failed)' };
+const NOT_DISCOVERABLE = { status: 422, description: 'SOURCE_NOT_DISCOVERABLE (details: { connectionId, reason: unity_catalog_required })' };
+const UNAVAILABLE = { status: 503, description: 'CATALOG_UNAVAILABLE (details.reason: permission_denied, discovery_failed or no_warehouse)' };
 
 @ApiTag('SCHEMA_DISCOVERY')
 @Controller('connections')
@@ -41,6 +42,7 @@ export class DiscoveryController {
   @ApiBareData(DatabaseInfoSchema.array(), { description: 'List of databases' })
   @ApiResponse({ status: 404, description: 'Connection not found' })
   @ApiResponse({ status: 400, description: 'Schema discovery not supported for this database type' })
+  @ApiResponse(NOT_DISCOVERABLE)
   @ApiResponse(UNAVAILABLE)
   async listDatabases(
     @Param('id', ParseUUIDPipe) id: string,
@@ -57,6 +59,7 @@ export class DiscoveryController {
   @ApiBareData(SchemaInfoSchema.array(), { description: 'List of schemas' })
   @ApiResponse({ status: 404, description: 'Connection not found' })
   @ApiResponse({ status: 400, description: 'Schema discovery not supported for this database type' })
+  @ApiResponse(NOT_DISCOVERABLE)
   @ApiResponse(UNAVAILABLE)
   async listSchemas(
     @Param('id', ParseUUIDPipe) id: string,
@@ -75,6 +78,7 @@ export class DiscoveryController {
   @ApiBareData(TableInfoSchema.array(), { description: 'List of tables' })
   @ApiResponse({ status: 404, description: 'Connection not found' })
   @ApiResponse({ status: 400, description: 'Schema discovery not supported for this database type' })
+  @ApiResponse(NOT_DISCOVERABLE)
   @ApiResponse(UNAVAILABLE)
   async listTables(
     @Param('id', ParseUUIDPipe) id: string,
@@ -95,6 +99,7 @@ export class DiscoveryController {
   @ApiBareData(ColumnInfoSchema.array(), { description: 'List of columns with metadata' })
   @ApiResponse({ status: 404, description: 'Connection not found' })
   @ApiResponse({ status: 400, description: 'Schema discovery not supported for this database type' })
+  @ApiResponse(NOT_DISCOVERABLE)
   @ApiResponse(UNAVAILABLE)
   async listColumns(
     @Param('id', ParseUUIDPipe) id: string,
@@ -116,7 +121,7 @@ export class DiscoveryController {
     } catch (error) {
       if (error instanceof OutsideLakeFolderError) throw new NotFoundException(error.message);
       if (error instanceof HttpException) throw error;
-      const answer = catalogCallError(error);
+      const answer = catalogCallError(connectionId, error);
       const { reason } = (answer.getResponse() as { details: { reason: string } }).details;
       const { class: kind, engineCode } = classifyWarehouseError(error);
       this.logger.warn(`The catalog of connection ${connectionId} could not be read: ${reason} (${kind}${engineCode ? `, ${engineCode}` : ''})`);

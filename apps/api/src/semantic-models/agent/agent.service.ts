@@ -1,9 +1,10 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { BadRequestException, Injectable, Optional } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { BaseCallbackHandler } from '@langchain/core/callbacks/base';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LlmService } from '../../llm/llm.service';
+import { LlmNotConfiguredException } from '../../llm/provider-failure';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { announceModelChange } from '../semantic-model-events';
 import type { RunProgress } from './run-progress';
@@ -15,8 +16,11 @@ import { loadRunScope, queryRunTables, runTableName, severalSources, withSourceK
 import type { TableReference } from '../sources/run-selection';
 import type { RegenerationContext } from '../regeneration/regeneration-types';
 import { resolveSemanticModelAgentConfig } from '../domains/domains-llm';
-import { modelWindowTokens } from '../../llm/model-windows';
-import { PhaseWindows, checkContextAlone } from './context-check';
+import { EvidenceStore } from '../evidence/evidence-store';
+import { RunContextService } from '../context/run-context.service';
+import { RunHistoryService } from '../evidence/run-history.service';
+import { SchemaTablesService } from '../context/schema-tables.service';
+import { phaseWindow, type PhaseWindows } from '../context/phase-windows';
 
 @Injectable()
 export class AgentService {
@@ -27,6 +31,10 @@ export class AgentService {
     private readonly systemSettingsService: SystemSettingsService,
     private readonly osiSpecService: OsiSpecService,
     @Optional() private readonly events?: EventEmitter2,
+    @Optional() private readonly evidenceStore?: EvidenceStore,
+    @Optional() private readonly runContext?: RunContextService,
+    @Optional() private readonly runHistory?: RunHistoryService,
+    @Optional() private readonly schemaTables?: SchemaTablesService,
   ) {}
 
   /**
@@ -48,6 +56,27 @@ export class AgentService {
    */
   async resolveAgentConfig(llmProvider?: string) {
     return resolveSemanticModelAgentConfig(this.llmService, this.systemSettingsService, llmProvider);
+  }
+
+  /** 409 `LLM_NOT_CONFIGURED` when a run could not build its models. Reads settings only; makes no model call. */
+  async assertLlmConfigured(): Promise<void> {
+    await this.phaseModels();
+  }
+
+  /**
+   * One model per phase (SMQ.3): the phase entry of `agentConfigs.semanticModel`
+   * wins over the provider-level values. `callTimeoutSeconds` is for a call
+   * inside a request (#828): a run in the background has none.
+   */
+  private async phaseModels(llmProvider?: string) {
+    const { provider, agentConfig, client } = await this.resolveAgentConfig(llmProvider);
+    try {
+      return { provider, maxOutputTokens: client.maxOutputTokens, ...(await this.llmService.getSemanticModelPhaseModels(provider, agentConfig, { ...client, timeoutMs: undefined })) };
+    } catch (error) {
+      // What `LlmService` throws for a provider that is missing or lacks a setting
+      if (error instanceof BadRequestException) throw new LlmNotConfiguredException('semantic model generation');
+      throw error;
+    }
   }
 
   /**
@@ -77,11 +106,7 @@ export class AgentService {
     }
     const selectedTables = tables.map(runTableName);
 
-    // agentConfigs.semanticModel of the resolved provider; one model per
-    // phase (SMQ.3): the phase entry wins over the provider-level values.
-    // `callTimeoutSeconds` is for a call inside a request (#828): a run in the background has none.
-    const { provider, agentConfig, client } = await this.resolveAgentConfig(llmProvider);
-    const { models, info } = await this.llmService.getSemanticModelPhaseModels(provider, agentConfig, { ...client, timeoutMs: undefined });
+    const { provider, models, info, maxOutputTokens } = await this.phaseModels(llmProvider);
 
     // One llm_traces row per LLM call of the run, written as each call ends.
     const tracer = new SemanticModelTracer(runId, provider, info, (row) =>
@@ -92,13 +117,15 @@ export class AgentService {
     const systemSettings = await this.systemSettingsService.getSettings();
     const semanticModelSettings = resolveSemanticModelSettings(systemSettings?.semanticModel);
     const windows = Object.fromEntries(
-      Object.entries(info ?? {}).map(([phase, i]) => [phase, { phase, model: i.model, windowTokens: modelWindowTokens(provider, i.model) }]),
+      Object.entries(info ?? {}).map(([phase, i]) => [phase, phaseWindow(phase, provider, i.model, maxOutputTokens)]),
     ) as PhaseWindows;
+    const { denyPatterns, maxValuesPerField } = resolveDataAgentSettings(systemSettings?.dataAgent).valueIndex;
     const generationSettings = {
       sampleRows: semanticModelSettings.profiling.sampleRows,
       maxSampleValues: semanticModelSettings.profiling.maxSampleValues,
+      randomSample: semanticModelSettings.profiling.randomSample,
       columnsPerCall: semanticModelSettings.describe.columnsPerCall,
-      denyPatterns: resolveDataAgentSettings(systemSettings?.dataAgent).valueIndex.denyPatterns,
+      denyPatterns,
       queryTimeoutSeconds: semanticModelSettings.queryDatasets.testTimeoutSeconds,
       proveRelationships: semanticModelSettings.proveRelationships.enabled,
       // SMQ.8: propose_metrics limit and check_metrics dry run
@@ -112,15 +139,13 @@ export class AgentService {
       domainsMax: semanticModelSettings.domains.max,
       // SMC.10: relationships between connections
       crossSource: semanticModelSettings.crossSource,
+      // SCE.13: what the run learns from views, SQL files and query history
+      evidence: { ...semanticModelSettings.evidence, maxValuesPerField },
       // SMC.7: checked before the first model call and at each call
       windows,
+      // SCE.5: when a call reads the whole context, and how much of a larger one
+      context: semanticModelSettings.context,
     };
-    // Before the tables are read: a context that cannot fit a phase on its own
-    checkContextAlone(instructions, generationSettings, {
-      tables: selectedTables.length,
-      includeMetrics: !regeneration || regeneration.includeMetrics,
-      isRegeneration: !!regeneration,
-    });
 
     // Fetch OSI spec text before building graph
     const osiSpecText = await this.osiSpecService.getSpecText();
@@ -133,7 +158,9 @@ export class AgentService {
       runId,
       emitProgress,
       generationSettings,
+      this.evidenceStore && this.runContext ? { store: this.evidenceStore, context: this.runContext, history: this.runHistory } : undefined,
       (semanticModelId) => announceModelChange(this.events, semanticModelId, userId),
+      this.runContext && { parts: this.runContext, schemaTables: this.schemaTables },
     );
 
     const initialState = {

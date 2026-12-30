@@ -541,7 +541,7 @@ A null is unknown, never "unchanged". The versions do not say what changed, and 
 
 `JoinPathResolverService` (`apps/api/src/ontologies/join-paths/`) answers one question without an LLM: which declared relationships connect these datasets? The algorithm, its statuses, the topology cache and the direction labels are specified in [ONTOLOGY.md](ONTOLOGY.md#join-path-resolution). In short:
 
-1. The topology (dataset names and `RELATES_TO` edges, no YAML) is loaded from Neo4j in one query and cached per ontology and graph version (50 ontologies; [Graph version](#graph-version)).
+1. The topology (dataset names and `RELATES_TO` edges, no YAML) is loaded from Neo4j in one query and cached per ontology and graph version (50 ontologies; [Graph version](#graph-version)). Relationships that are [held back](#relationships-held-back-from-answers-1345) are left out.
 2. Edges are treated as undirected. Shortest paths of at most 6 hops are found between every pair of required datasets; a minimum spanning tree over them is expanded back into edges and pruned to the smallest tree.
 3. Intermediate datasets on the tree are **bridge datasets**. They get their schema in the pack and appear in the SQL's `datasetsUsed`.
 4. Several equally small trees (parallel relationships between the same pair, or two different routes) are returned as `ambiguous` alternatives, at most 5, ordered by relationship names.
@@ -549,6 +549,19 @@ A null is unknown, never "unchanged". The versions do not say what changed, and 
 6. `labelDirections(tree, measureDataset)` labels each edge `many_to_one` or `one_to_many` as seen from the dataset whose columns are aggregated, and sets `fanOutRisk` when any step is `one_to_many`.
 
 The grounding node resolves each SQL step of the plan separately from the datasets the Planner named for it. Names are matched against the ontology exactly, then case-insensitively, then by `source`; a name that matches nothing is dropped and reported. The step's status is one of `ok`, `ambiguous`, `single`, `not_connected`, `no_datasets` or `not_resolved` (a Python-only step has no SQL). `no_datasets` and `not_connected` set `cannotAnswer` for the run, with the missing datasets or pairs and up to 200 available dataset names. A failure to load the topology also sets `cannotAnswer`. With several connections the reasons differ and a path can cross them ([section 18](#18-answers-across-connections)). The result is stored as `joinPlan` (`JoinPlanArtifact`, version 2: `steps`, `warnings`, `timings`).
+
+### Relationships held back from answers (#1345)
+
+A relationship whose proof was `inconclusive` (it could not tell whether the join is right, for example `timeout` or `sample_too_small`) stays in the semantic model as `needs_review`, and no answer joins on it until a person accepts it.
+
+- **What the agent sees.** The resolver does not have the edge. A question that needs only that join ends like any question with no declared path: another path if there is one, else `not_connected` and "cannot answer". Standard and Deep research alike.
+- **Release.** A person's **Accept**, or a later proof that passes, releases it at once, with no rebuild.
+- **Existing ontologies** change at their next rebuild. The build report counts the relationships held back, and the web links to them.
+- **Not held back:** a relationship never checked (`not_checked`: an older model, an import, one written by hand, or a model generated with `semanticModel.proveRelationships.enabled` off).
+- Across connections the [existing rule](#which-relationships-can-join-an-answer) is unchanged.
+- MCP's schema reading and the graph views still list the relationship.
+
+Where the mark is stored: [ONTOLOGY.md](ONTOLOGY.md#held-back-relationships-1345). No paid answer benchmark was run for this change (no model key); the component checks of the generation side are in [SEMANTIC-CONTEXT-AND-EVIDENCE.md](SEMANTIC-CONTEXT-AND-EVIDENCE.md#8-pipeline-repairs).
 
 ### Worked example on the benchmark fixture
 
@@ -618,7 +631,7 @@ On a revision (the Verifier sent the run back) the same grounding is used and th
 `checkAllQueryJoins` (`utils/join-check.ts`) checks each query in two ways.
 
 - **The declaration.** The query's `relationshipsUsed` and `datasetsUsed` are compared with the step's resolved tree: every relationship named must be declared for the step, and together they must connect every dataset the query reads.
-- **The statement (DA4.3, #336).** The SQL itself is parsed with `analyzeSql` (`agent/sql/sql-analysis.ts`, below) in the connection's dialect. Each table is matched to a dataset of the join plan by its `source` (table, and schema when the SQL names one; else by dataset name). Every join in the statement, including joins inside CTEs and subqueries and comma joins read from the WHERE equalities, must be a relationship of the step's join tree or alternatives with exactly the same ON column pairs (either direction), and that relationship must be listed in `relationshipsUsed`. A join of two CTEs pre-aggregated to the same key (the fan-out pattern of section 4) matches when both sides are the many-side columns of two allowed relationships to the same dataset on the same key, and both are listed. A join with no column equality, or on other columns, matches nothing. The violation names the two datasets, the ON columns the SQL used and the relationship the step allows for that pair.
+- **The statement (DA4.3, #336).** The SQL itself is parsed with `analyzeSql` (`apps/api/src/common/sql/sql-analysis.ts`, below) in the connection's dialect. Each table is matched to a dataset of the join plan by its `source` (table, and schema when the SQL names one; else by dataset name). Every join in the statement, including joins inside CTEs and subqueries and comma joins read from the WHERE equalities, must be a relationship of the step's join tree or alternatives with exactly the same ON column pairs (either direction), and that relationship must be listed in `relationshipsUsed`. A join of two CTEs pre-aggregated to the same key (the fan-out pattern of section 4) matches when both sides are the many-side columns of two allowed relationships to the same dataset on the same key, and both are listed. A join with no column equality, or on other columns, matches nothing. The violation names the two datasets, the ON columns the SQL used and the relationship the step allows for that pair.
 
 A violation of either kind triggers one regeneration (`purpose` `query_generation_join_check_retry`) with the violations quoted, and the SSE event `join_check_failed` (`attempt` 1). A second violation emits it with `attempt` 2 and ends the run as `cannotAnswer` with detail `join_check_failed: ...`; no query is run.
 
@@ -626,7 +639,7 @@ Each grounded step records what was compared: `joinCheckSource` is `parsed_sql` 
 
 ### SQL analysis (DA4.3, #336)
 
-`analyzeSql(sql, dialect)` (`agent/sql/sql-analysis.ts`, pure, no I/O, no logging) returns a `SqlAnalysis` (type in `docs/specs/DATA_AGENT_RESEARCH.md`): the base tables with alias and schema (CTE names excluded), the joins (each side named by `tableKey`, `schema.name` or `name`; a CTE or subquery side traced to the base table of its join column, else named by its alias), the columns referenced, the filters (a column, or the one column inside a function or cast, compared with a literal in WHERE, HAVING or a join condition; `value` is the literal's SQL text or null), the outer GROUP BY, whether anything aggregates and the outer row limit (LIMIT, TOP, FETCH). Anything else returns `{ parsed: false, reason }`; the reason never contains the SQL.
+`analyzeSql(sql, dialect)` (`apps/api/src/common/sql/sql-analysis.ts`, pure, no I/O, no logging) returns a `SqlAnalysis` (type in `docs/specs/DATA_AGENT_RESEARCH.md`): the base tables with alias and schema (CTE names excluded), the joins (each side named by `tableKey`, `schema.name` or `name`; a CTE or subquery side traced to the base table of its join column, else named by its alias), the columns referenced, the filters (a column, or the one column inside a function or cast, compared with a literal in WHERE, HAVING or a join condition; `value` is the literal's SQL text or null), the outer GROUP BY, whether anything aggregates and the outer row limit (LIMIT, TOP, FETCH). Anything else returns `{ parsed: false, reason }`; the reason never contains the SQL.
 
 The parser is `node-sql-parser` (Apache-2.0, CommonJS). `sqlDialectOf` maps the connection type; `SQL_PARSER_GRAMMARS` the grammar tried for each dialect:
 
@@ -1498,7 +1511,7 @@ Hooks: `useDataAgent` (streaming), `useDataChat` (sends the mode, `answerNow`), 
 | Diagnostics: owner downloads (DIAG.3) | `diagnostics/` (`diagnostics.controller.ts`, `diagnostics-export.service.ts`, `diagnostics-http.ts`, `dto/diagnostics-query.dto.ts`) |
 | Diagnostics: administrator list and export (DIAG.4) | `diagnostics/` (`admin-diagnostics.controller.ts`, `admin-diagnostics.service.ts`, `admin-diagnostics.sql.ts`, `diagnostics-enabled.guard.ts`, `outcome.ts`, `dto/admin-diagnostics-query.dto.ts`) |
 | Join check, validated query, caveats, tracer, tokens | `agent/utils/` |
-| SQL analysis and lineage (DA4.3) | `agent/sql/` (`sql-analysis.ts`, `sql-lineage.ts`) |
+| SQL analysis and lineage (DA4.3) | `agent/sql/` (`sql-lineage.ts`), `apps/api/src/common/sql/sql-analysis.ts` |
 | Evidence receipt and metric conformance (DA4.4) | `agent/evidence/` (`types.ts`, `build-evidence.ts`, `metric-equivalence.ts`), `agent/verification/metric-conformance-check.ts` |
 | Attributes without data, the three modes (#1233) | `agent/partial-answer/` |
 | Answers on an ontology without a semantic model (#1232) | `agent/business-only/` |
@@ -2238,7 +2251,7 @@ Anything else is refused by name (`TABLE_NOT_A_DATASET`): another table, a syste
 
 ### Two readings
 
-The statement is read by the SQL grammar and by its tokens (`readStatement`, `agent/sql/sql-analysis.ts`).
+The statement is read by the SQL grammar and by its tokens (`readStatement`, `apps/api/src/common/sql/sql-analysis.ts`).
 
 | Reading | Outcome |
 |---|---|

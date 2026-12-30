@@ -4,7 +4,7 @@ import type { AnswerSources } from '../../../ontologies/sources/answer-sources';
 import { buildEvidence, executedStatements } from '../evidence/build-evidence';
 import type { Evidence } from '../evidence/types';
 import type { EmitFn } from '../graph';
-import { datasetsIn, sqlDialectOf, tableRef } from '../sql/sql-analysis';
+import { datasetsIn, sqlDialectOf, tableRef } from '../../../common/sql/sql-analysis';
 import type { StepResultData } from '../types';
 import { databaseTypeOfStep } from '../utils/step-engine';
 import { statementRoute, type StatementRoute } from '../utils/source-routing';

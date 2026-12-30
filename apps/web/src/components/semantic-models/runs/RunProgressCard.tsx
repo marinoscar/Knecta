@@ -1,8 +1,10 @@
 /** A generation run as every screen that follows one shows it (#822): the wizard, the run page and the regeneration dialog. */
 import type { ReactNode } from 'react';
+import { useCanOpenLlmProviders } from '../../../hooks/useCanOpenLlmProviders';
 import type { RunProgress } from '../../../services/semanticModelRunProgress';
 import { StepProgressCard } from '../../../ui';
 import { isBudgetStop } from '../../ai-usage/budgetText';
+import { ProviderPageLink } from './ProviderPageLink';
 import { cardStatus, cardTitle, currentStepTitle, footerText, isProgressLive, stepDetail, stepStateText, stepTitle } from './runText';
 
 export interface RunProgressCardProps {
@@ -18,6 +20,7 @@ export interface RunProgressCardProps {
 
 export function RunProgressCard({ progress, notice, lastUpdateAt, canStartAgain, actions, children }: RunProgressCardProps) {
   const { status, steps } = progress;
+  const canOpenProviders = useCanOpenLlmProviders();
   const live = isProgressLive(progress);
   // A run that stopped keeps the percentage it reached
   const stopped = status === 'failed' || status === 'cancelled';
@@ -28,7 +31,7 @@ export function RunProgressCard({ progress, notice, lastUpdateAt, canStartAgain,
       notice={notice}
       lastUpdateAt={lastUpdateAt}
       title={cardTitle(progress)}
-      status={cardStatus(progress, canStartAgain)}
+      status={<ProviderPageLink text={cardStatus(progress, canStartAgain, canOpenProviders)} />}
       statusDetail={status === 'running' ? currentStepTitle(progress) : null}
       tone={status === 'failed' ? failedTone : status === 'partial' ? 'warning' : null}
       percent={live || stopped ? progress.percent : undefined}

@@ -69,6 +69,8 @@ export interface EmbedGraphOptions {
 export interface LoadGraphOptions {
   /** The sources of the model (#648); without them a dataset has the source its document states. */
   sources?: readonly SourceRef[];
+  /** Names of the relationships that no answer joins on (#1345, `heldBackRelationships`): their edges are written with that mark. */
+  heldBack?: ReadonlySet<string>;
   /** Called after each batch with the nodes written so far and the nodes the whole graph has. */
   onProgress?: (done: number, total: number) => void;
   /** Awaited before each batch. What it throws ends the load and is thrown, and then nothing is deleted either. */
@@ -226,7 +228,8 @@ const CREATE_RELATIONSHIPS = `
     toColumns: r.toColumns,
     yaml: r.yaml,
     aiContext: r.aiContext,
-    crossSource: r.crossSource
+    crossSource: r.crossSource,
+    heldBack: r.heldBack
   }]->(toDs)`;
 
 const CREATE_METRICS = `
@@ -347,8 +350,8 @@ export class NeoOntologyService {
     ontologyId: string,
     model: any,
     options: LoadGraphOptions = {},
-  ): Promise<{ nodeCount: number; relationshipCount: number }> {
-    const rows = graphRows(model, options.sources);
+  ): Promise<{ nodeCount: number; relationshipCount: number; heldBackCount?: number }> {
+    const rows = graphRows(model, options.sources, options.heldBack);
 
     // Indexes are schema operations and run in their own transaction
     await this.ensureIndexes();
@@ -356,6 +359,7 @@ export class NeoOntologyService {
     // The names the rows refer to, which is all their expected counts need
     const written: Mutable<GraphCountInput> = { datasetNodes: [], fieldNodes: [], relationshipEdges: [], metricNodes: [] };
     let done = 0;
+    let heldBackCount = 0;
     let refused = false;
     const beforeBatch = async () => {
       try {
@@ -394,8 +398,10 @@ export class NeoOntologyService {
         CREATE_RELATIONSHIPS,
         'relationships',
         rows.relationships(),
-        (batch) =>
-          written.relationshipEdges.push(...batch.map(({ fromDataset, toDataset }) => ({ fromDataset, toDataset }))),
+        (batch) => {
+          written.relationshipEdges.push(...batch.map(({ fromDataset, toDataset }) => ({ fromDataset, toDataset })));
+          heldBackCount += batch.filter((r) => r.heldBack).length;
+        },
         false,
       );
       await writeAll(CREATE_METRICS, 'metrics', rows.metrics(), (batch) =>
@@ -432,7 +438,7 @@ export class NeoOntologyService {
       `Created graph v${ONTOLOGY_GRAPH_VERSION} for ontology ${ontologyId}: ${nodeCount} nodes, ${relationshipCount} relationships, ${written.metricNodes.length} metrics`,
     );
 
-    return { nodeCount, relationshipCount };
+    return { nodeCount, relationshipCount, ...(heldBackCount > 0 ? { heldBackCount } : {}) };
   }
 
   /**

@@ -11,6 +11,7 @@ import {
   type CoveredConcept,
 } from './concept-coverage';
 import { packState } from './pack-state';
+import { traceErrorText } from '../../../llm/credential-redaction';
 
 /**
  * The second look before a refusal (#852). The question's embedding can rank
@@ -81,7 +82,7 @@ export async function decideCoverage(
     }
     return { coverage: after, info: { ...conceptCoverageInfo(after), retried }, recovered: packState(larger) };
   } catch (error) {
-    logger.warn(`The second look for missing concepts failed: ${error instanceof Error ? error.message : String(error)}`);
+    logger.warn(`The second look for missing concepts failed: ${traceErrorText(error)}`);
     return { coverage, info: { ...info, retried: { phrases: missing.length, recovered: 0, failed: true } }, recovered: null };
   }
 }

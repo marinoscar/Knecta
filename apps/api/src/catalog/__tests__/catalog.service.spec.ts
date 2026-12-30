@@ -1,6 +1,7 @@
 import { HttpException, Logger } from '@nestjs/common';
+import { NoWarehouseError, UnityCatalogRequiredError } from '../../connections/drivers/warehouse-error';
 import { CatalogListingCache } from '../../connections/catalog-cache/catalog-listing-cache.service';
-import type { TableInfo } from '../../connections/drivers/driver.interface';
+import type { SchemaTableCounts, TableInfo, TableSearch, TableSearchResult } from '../../connections/drivers/driver.interface';
 import { OutsideLakeFolderError } from '../../connections/drivers/lake-path';
 import { CatalogService } from '../catalog.service';
 import { catalogTablesQuerySchema, resolveTablesSchema } from '../dto/catalog.dto';
@@ -79,6 +80,21 @@ const row = (id: string, name: string, extra: Partial<Row> = {}): Row => ({
 
 const search = (input: Record<string, unknown>) => catalogTablesQuerySchema.parse({ connectionIds: [C1], ...input });
 const filter = (input: Record<string, unknown>) => resolveTablesSchema.parse({ filter: { connectionIds: [C1], ...input } }).filter;
+
+/** One level of the tree as the service answers it: the page, and its entries also under the older name. */
+const level = <T>(key: 'databases' | 'schemas', items: T[], extra: Record<string, unknown> = {}) => ({
+  items,
+  total: items.length,
+  page: 1,
+  pageSize: 50,
+  totalPages: 1,
+  [key]: items,
+  ...extra,
+});
+const databases = (items: { name: string; default?: true }[], listing: Record<string, unknown> = { status: 'complete' }) =>
+  level('databases', items, { listing });
+const schemas = (database: string, items: { name: string; tableCount: number | null; reason?: string }[]) =>
+  level('schemas', items, { database });
 
 async function httpError(promise: Promise<unknown>): Promise<{ status: number; body: any }> {
   const error = await promise.then(
@@ -182,6 +198,21 @@ describe('CatalogService (#640)', () => {
     });
   });
 
+  // SCE.10: not verified on a real workspace
+  describe('a warehouse that does not run, a workspace without Unity Catalog', () => {
+    it.each([
+      // Found out by a connection that times out: still not a `timeout`
+      ['no_warehouse', new NoWarehouseError('Connection timed out: the SQL warehouse did not answer.')],
+      ['unity_catalog_required', new UnityCatalogRequiredError()],
+    ])('names %s for the connection in a search and reads nothing else of it', async (reason, fault) => {
+      discovery.faults.set(`* ${C1}`, fault);
+      const result = await service.listTables(search({ q: 'a' }));
+      expect(result.items).toEqual([]);
+      expect(result.partial).toEqual([expect.objectContaining({ connectionId: C1, reason })]);
+      expect(discovery.calls.filter((call) => call.startsWith('tables '))).toEqual([]);
+    });
+  });
+
   describe('databases and schemas', () => {
     it.each([
       ['q', { q: 'ord' }],
@@ -209,10 +240,7 @@ describe('CatalogService (#640)', () => {
     it('lists every database when none is set', async () => {
       discovery.worlds.set(C1, { db: { public: [table('a')] }, other: { public: [table('b')] } });
 
-      await expect(service.tree(C1, { refresh: false })).resolves.toEqual({
-        databases: [{ name: 'db' }, { name: 'other' }],
-        listing: { status: 'complete' },
-      });
+      await expect(service.tree(C1, { refresh: false })).resolves.toEqual(databases([{ name: 'db' }, { name: 'other' }]));
       const page = await service.listTables(search({ q: 'a' }));
       expect(page.items.map((i) => [i.database, i.name])).toEqual([['db', 'a']]);
     });
@@ -220,10 +248,7 @@ describe('CatalogService (#640)', () => {
     it('takes a set database asked for in another letter case', async () => {
       rows[0].databaseName = 'db';
 
-      await expect(service.tree(C1, { database: 'DB', refresh: false })).resolves.toEqual({
-        database: 'db',
-        schemas: [{ name: 'public', tableCount: 2 }],
-      });
+      await expect(service.tree(C1, { database: 'DB', refresh: false })).resolves.toEqual(schemas('db', [{ name: 'public', tableCount: 2 }]));
       expect((await service.listTables(search({ database: 'Db' }))).total).toBe(2);
     });
 
@@ -235,10 +260,7 @@ describe('CatalogService (#640)', () => {
 
       expect(page.items.map((i) => [i.database, i.schema, i.name])).toEqual([['ANALYTICS', 'PUBLIC', 'ORDERS']]);
       expect(discovery.calls).toContain(`schemas ${C1} ANALYTICS`);
-      await expect(service.tree(C1, { refresh: false })).resolves.toEqual({
-        databases: [{ name: 'ANALYTICS', default: true }, { name: 'OTHER' }],
-        listing: { status: 'complete' },
-      });
+      await expect(service.tree(C1, { refresh: false })).resolves.toEqual(databases([{ name: 'ANALYTICS', default: true }, { name: 'OTHER' }]));
     });
 
     it('gives no matches, not a failure, in a search for an unknown schema', async () => {
@@ -265,13 +287,12 @@ describe('CatalogService (#640)', () => {
     it('counts the tables of each schema and names why one is not counted', async () => {
       discovery.faults.set(`tables ${C3} db sales`, 'hang');
 
-      await expect(service.tree(C3, { database: 'db', refresh: false })).resolves.toEqual({
-        database: 'db',
-        schemas: [
+      await expect(service.tree(C3, { database: 'db', refresh: false })).resolves.toEqual(
+        schemas('db', [
           { name: 'public', tableCount: 1 },
           { name: 'sales', tableCount: null, reason: 'timeout' },
-        ],
-      });
+        ]),
+      );
     });
 
     it('answers 503 with reason timeout when the databases cannot be listed in time', async () => {
@@ -294,18 +315,14 @@ describe('CatalogService (#640)', () => {
       });
 
       it('lists every database, the saved one marked as the default', async () => {
-        await expect(service.tree(C1, { refresh: false })).resolves.toEqual({
-          databases: [{ name: 'inventario' }, { name: 'produccion', default: true }, { name: 'ventas' }],
-          listing: { status: 'complete' },
-        });
+        await expect(service.tree(C1, { refresh: false })).resolves.toEqual(
+          databases([{ name: 'inventario' }, { name: 'produccion', default: true }, { name: 'ventas' }]),
+        );
       });
 
       it('reads another database in the tree, a search, resolve and the columns, also in another letter case', async () => {
         for (const database of ['ventas', 'VENTAS']) {
-          await expect(service.tree(C1, { database, refresh: false })).resolves.toEqual({
-            database: 'ventas',
-            schemas: [{ name: 'public', tableCount: 2 }],
-          });
+          await expect(service.tree(C1, { database, refresh: false })).resolves.toEqual(schemas('ventas', [{ name: 'public', tableCount: 2 }]));
           expect((await service.listTables(search({ database, q: 'fact' }))).items).toMatchObject([{ database: 'ventas', name: 'facturas' }]);
           expect((await service.resolveTables(filter({ database }))).items.map((t) => [t.database, t.table])).toEqual([
             ['ventas', 'clientes'],
@@ -325,10 +342,9 @@ describe('CatalogService (#640)', () => {
       ])('answers the saved database alone when the listing ends with %s', async (_label, fault, reason) => {
         discovery.faults.set(`databases ${C1}`, fault);
 
-        await expect(service.tree(C1, { refresh: false })).resolves.toEqual({
-          databases: [{ name: 'produccion', default: true }],
-          listing: { status: 'saved_only', reason },
-        });
+        await expect(service.tree(C1, { refresh: false })).resolves.toEqual(
+          databases([{ name: 'produccion', default: true }], { status: 'saved_only', reason }),
+        );
       });
 
       it('still reads the saved database when the databases cannot be listed', async () => {
@@ -361,10 +377,9 @@ describe('CatalogService (#640)', () => {
       it('has the saved database in its place in the answer when the listing does not hold it', async () => {
         rows[0].databaseName = 'nomina';
 
-        await expect(service.tree(C1, { refresh: false })).resolves.toEqual({
-          databases: [{ name: 'inventario' }, { name: 'nomina', default: true }, { name: 'produccion' }, { name: 'ventas' }],
-          listing: { status: 'complete' },
-        });
+        await expect(service.tree(C1, { refresh: false })).resolves.toEqual(
+          databases([{ name: 'inventario' }, { name: 'nomina', default: true }, { name: 'produccion' }, { name: 'ventas' }]),
+        );
       });
 
       it('takes two databases that differ in letter case for two', async () => {
@@ -407,6 +422,62 @@ describe('CatalogService (#640)', () => {
 
       await service.listTables(search({ q: 'o', refresh: 'true' }));
       expect(discovery.calls).toHaveLength(first * 2);
+    });
+
+    describe('after a refresh that another server answered (#1430)', () => {
+      const later = (ms: number) => new Date(Date.now() + ms).toISOString();
+      const reads = async (work: () => Promise<unknown>) => {
+        const before = discovery.calls.length;
+        await work();
+        return discovery.calls.length - before;
+      };
+
+      it('answers readAt with a refresh only', async () => {
+        const before = Date.now();
+        const page = await service.listTables(search({ q: 'o', refresh: 'true' }));
+        expect(Date.parse(page.readAt!)).toBeGreaterThanOrEqual(before);
+        expect(Date.parse(page.readAt!)).toBeLessThanOrEqual(Date.now());
+        expect(await service.listTables(search({ q: 'o' }))).not.toHaveProperty('readAt');
+
+        const [databases, schemas] = [await service.tree(C1, { refresh: true }), await service.tree(C1, { database: 'db', refresh: true })];
+        expect([databases, schemas].map((level) => typeof level.readAt)).toEqual(['string', 'string']);
+      });
+
+      it('reads again what this server read before notBefore: search, tree, counts and resolve', async () => {
+        const filter = search({ q: 'o' });
+        const warm = async () => {
+          await service.listTables(filter);
+          await service.resolveTables(filter);
+          await service.tree(C1, { database: 'db', refresh: false });
+        };
+        await warm();
+        expect(await reads(warm)).toBe(0);
+
+        for (const ask of [
+          (notBefore: string) => service.listTables({ ...filter, notBefore }),
+          (notBefore: string) => service.tree(C1, { database: 'db', refresh: false, notBefore }),
+          (notBefore: string) => service.resolveTables(filter, { notBefore }),
+        ]) {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          const notBefore = new Date().toISOString();
+          expect(await reads(() => ask(notBefore))).toBeGreaterThan(0);
+          // Read since then: from memory
+          expect(await reads(() => ask(notBefore))).toBe(0);
+        }
+      });
+
+      it('takes a future instant as now: the listing it reads then is not older than the next question', async () => {
+        const notBefore = later(3_600_000);
+        const now = jest.spyOn(Date, 'now').mockReturnValue(Date.now());
+        await service.listTables(search({ q: 'o', notBefore }));
+        // With the clock held, what was read "now" is still good "now"
+        expect(await reads(() => service.listTables(search({ q: 'o', notBefore })))).toBe(0);
+        now.mockRestore();
+      });
+
+      it('refuses a notBefore that is no instant', () => {
+        for (const notBefore of ['ayer', '2026-12-30', '']) expect(() => search({ q: 'o', notBefore })).toThrow();
+      });
     });
   });
 
@@ -552,16 +623,17 @@ describe('CatalogService (#640)', () => {
     });
 
     it.each([
-      ['', false],
-      [' also when a connection was not read', true],
-    ])('refuses 2,001 matches%s', async (_label, partial) => {
+      ['with their number', false, 2001, 'matches 2001 tables'],
+      ['without a number when a connection was not read, which leaves a lower bound only', true, null, 'matches more than 2000 tables'],
+    ])('refuses 2,001 matches %s', async (_label, partial, total, message) => {
       discovery.worlds.set(C1, { db: { s: many(2001) } });
       if (partial) discovery.faults.set(`* ${C2}`, new Error('boom'));
 
       const { status, body } = await httpError(service.resolveTables(filter({ connectionIds: [C1, C2], q: 't0' })));
 
       expect(status).toBe(422);
-      expect(body).toMatchObject({ code: 'SELECTION_TOO_LARGE', details: { total: 2001, max: 2000 } });
+      expect(body).toMatchObject({ code: 'SELECTION_TOO_LARGE', details: { total, max: 2000 } });
+      expect(body.message).toContain(message);
     });
 
     it('returns what was read, names what was not, and carries estimates and column counts', async () => {
@@ -613,6 +685,298 @@ describe('CatalogService (#640)', () => {
         kind: 'warehouse',
         capabilities: { discovery: false },
       });
+    });
+  });
+});
+
+/**
+ * A data source that searches its own catalog (#1342), over the same worlds.
+ * A cursor is the number of matches before it.
+ */
+class SearchStub extends StubDiscovery {
+  readonly searches: TableSearch[] = [];
+  /** Keyed by connection: what the nth statement does instead of answering (0 is the first). */
+  readonly searchFaults = new Map<string, (statement: number) => Fault | undefined>();
+  readonly cut = new Set<string>();
+  countAnswer: ((database: string) => Promise<SchemaTableCounts | null>) | undefined;
+
+  async searchTables(id: string, request: TableSearch): Promise<{ data: TableSearchResult }> {
+    const statement = this.searches.filter((s) => (s as { id?: string }).id === id).length;
+    this.searches.push({ ...request, id } as TableSearch);
+    const fault = this.searchFaults.get(id)?.(statement);
+    if (fault === 'hang') return new Promise<never>(() => undefined);
+    if (fault) throw fault;
+    const { q, names, database, schema, types, limit, after } = request;
+    const asked = names?.map((name) => name.toLowerCase());
+    const text = q?.toLowerCase() ?? '';
+    const all = Object.entries(this.worlds.get(id)!)
+      .filter(([name]) => database === undefined || name === database)
+      .flatMap(([databaseName, schemas]) =>
+        Object.entries(schemas).flatMap(([schemaName, tables]) =>
+          tables.map((t) => ({ ...t, database: databaseName, schema: schemaName })),
+        ),
+      )
+      .filter((t) => (!schema || t.schema === schema) && (!types || types.includes(t.type)) && t.name.toLowerCase().includes(text) && (!asked || asked.includes(t.name.toLowerCase())))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const from = after === undefined ? 0 : Number(after);
+    const items = all.slice(from, from + limit);
+    const next = from + limit < all.length ? String(from + limit) : null;
+    if (this.cut.has(id)) return { data: { items, next: null, truncated: 'too_many_matches' } };
+    return { data: { items, next, total: all.length } };
+  }
+
+  async countTables(id: string, database: string): Promise<{ data: SchemaTableCounts | null }> {
+    this.calls.push(`counts ${id} ${database}`);
+    if (this.countAnswer) return { data: await this.countAnswer(database) };
+    const schemas = Object.entries(this.worlds.get(id)![database]).map(([schema, tables]) => ({ schema, tables: tables.length }));
+    return { data: { schemas } };
+  }
+}
+
+describe('CatalogService over data sources that search (#1342)', () => {
+  let discovery: SearchStub;
+  let rows: Row[];
+  let service: CatalogService;
+
+  const many = (count: number, prefix = 't') => Array.from({ length: count }, (_, i) => table(`${prefix}_${String(i).padStart(5, '0')}`));
+  const refused = () => Object.assign(new Error('permission denied for view pg_class'), { code: '42501' });
+  const lost = () => Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:5432'), { code: 'ECONNREFUSED' });
+  const listings = () => discovery.calls.filter((c) => /^(schemas|tables) /.test(c));
+  const list = (input: Record<string, unknown>) => service.listTables(search({ database: 'db', ...input }));
+  const names = (items: { name: string }[]) => items.map((i) => i.name);
+
+  beforeEach(() => {
+    jest.spyOn(Logger.prototype, 'log').mockImplementation();
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    discovery = new SearchStub();
+    rows = [row(C1, 'Alpha'), row(C2, 'Beta')];
+    const prisma = {
+      dataConnection: {
+        findMany: async (args: any) => (args.where ? rows.filter((r) => args.where.id.in.includes(r.id)) : rows),
+      },
+    };
+    service = new CatalogService(prisma as any, discovery as any, new CatalogListingCache());
+    service.timeLimits.perConnection = 60;
+    service.timeLimits.single = 60;
+    discovery.worlds.set(C1, { db: { public: [table('orders'), table('customers')], sales: [table('leads')] } });
+    discovery.worlds.set(C2, { db: { public: [table('order_lines')] } });
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('asks the data source for the page and the number of matches, and lists nothing', async () => {
+    const page = await list({ q: 'ord', connectionIds: [C1, C2] });
+
+    expect(names(page.items)).toEqual(['order_lines', 'orders']);
+    expect(page).toMatchObject({ total: 2, totalIsExact: true, totalPages: 1, hasMore: false, partial: [] });
+    expect(listings()).toEqual([]);
+  });
+
+  it('gives the good results when another connection hangs, and names that one in partial', async () => {
+    discovery.searchFaults.set(C1, () => 'hang');
+
+    const page = await list({ q: 'ord', connectionIds: [C1, C2] });
+
+    expect(names(page.items)).toEqual(['order_lines']);
+    expect(page).toMatchObject({ totalIsExact: false, partial: [{ connectionId: C1, reason: 'timeout' }] });
+    // A search that was too slow is not tried again by listing
+    expect(listings()).toEqual([]);
+  });
+
+  it('lists schema by schema when the data source refuses the search', async () => {
+    discovery.searchFaults.set(C1, () => refused());
+
+    const page = await list({ q: 'ord' });
+
+    expect(names(page.items)).toEqual(['orders']);
+    expect(page).toMatchObject({ total: 1, partial: [] });
+    expect(listings()).toContain(`tables ${C1} db public`);
+  });
+
+  it('does not list instead when the connection is lost', async () => {
+    discovery.searchFaults.set(C1, () => lost());
+
+    const page = await list({ q: 'ord' });
+
+    expect(page.items).toEqual([]);
+    expect(page).toMatchObject({ totalIsExact: false, partial: [{ connectionId: C1, reason: 'discovery_failed' }] });
+    expect(listings()).toEqual([]);
+  });
+
+  it('keeps what it read, without listing, when a later statement is refused', async () => {
+    discovery.worlds.set(C1, { db: { public: many(700) } });
+    discovery.searchFaults.set(C1, (statement) => (statement > 0 ? refused() : undefined));
+
+    const page = await list({ q: 't_', page: 11 });
+
+    expect(page.items).toHaveLength(0);
+    expect(page.partial).toEqual([{ connectionId: C1, reason: 'permission_denied' }]);
+    expect(listings()).toEqual([]);
+  });
+
+  it('reads 500 tables first and more for a page further down, without a gap', async () => {
+    discovery.worlds.set(C1, { db: { public: many(1_300) } });
+
+    const first = await list({ q: 't_' });
+    const far = await list({ q: 't_', page: 24 });
+
+    expect(first).toMatchObject({ total: 1_300, hasMore: true });
+    expect(discovery.searches.map((s) => [s.limit, s.after])).toEqual([
+      [500, undefined],
+      [1000, '500'],
+    ]);
+    expect(names(far.items)).toEqual(names(many(1_300).slice(1_150, 1_200)));
+  });
+
+  it('has no total while the data source gives none and the end was not read', async () => {
+    discovery.worlds.set(C1, { db: { public: many(700) } });
+    const answer = discovery.searchTables.bind(discovery);
+    jest.spyOn(discovery, 'searchTables').mockImplementation(async (id, request) => {
+      const { total: _total, ...found } = (await answer(id, request)).data;
+      return { data: found };
+    });
+
+    const page = await list({ q: 't_' });
+
+    expect(page).toMatchObject({ total: null, totalIsExact: false, totalPages: null, hasMore: true, partial: [] });
+  });
+
+  it('says too_many_matches when the data source cut the search, also for a selection', async () => {
+    discovery.worlds.set(C1, { db: { public: many(2_500) } });
+    discovery.cut.add(C1);
+
+    const page = await list({ q: 't_' });
+    const { status, body } = await httpError(service.resolveTables(filter({ database: 'db', q: 't_' })));
+
+    expect(page.partial).toEqual([{ connectionId: C1, reason: 'too_many_matches' }]);
+    expect(page.totalIsExact).toBe(false);
+    expect(status).toBe(422);
+    expect(body).toMatchObject({ code: 'SELECTION_TOO_LARGE', details: { total: null, max: 2_000 } });
+    expect(body.message).toContain('more than 2000 tables');
+  });
+
+  it('sorts by rows from one statement, and says so when there are more than it reads', async () => {
+    discovery.worlds.set(C1, { db: { public: many(10_001).map((t, i) => ({ ...t, rowCountEstimate: i })) } });
+
+    const page = await list({ q: 't_', sort: 'rows' });
+
+    expect(discovery.searches).toHaveLength(1);
+    expect(discovery.searches[0].limit).toBe(10_000);
+    expect(page.items[0].name).toBe('t_09999');
+    expect(page.partial).toEqual([{ connectionId: C1, reason: 'too_many_matches' }]);
+  });
+
+  describe('tables of some names (#1343)', () => {
+    const named = (names: string[], connectionIds = [C1, C2]) => service.tablesNamed(connectionIds, names);
+    const places = ({ tables }: Awaited<ReturnType<typeof named>>) => tables.map((t) => `${t.connectionName}.${t.schema}.${t.name}`).sort();
+
+    beforeEach(() => {
+      discovery.worlds.set(C1, { db: { public: [table('Orders'), table('order_lines'), table('customers')], sales: [table('orders'), table('leads')] } });
+      discovery.worlds.set(C2, { db: { public: [table('ORDERS'), table('orders_old')] } });
+    });
+
+    it('gives the tables with exactly one of the names, without case, with one search on each connection', async () => {
+      const found = await named(['orders', 'LEADS', 'absent']);
+
+      expect(places(found)).toEqual(['Alpha.public.Orders', 'Alpha.sales.leads', 'Alpha.sales.orders', 'Beta.public.ORDERS']);
+      expect(found.partial).toEqual([]);
+      expect(discovery.searches).toHaveLength(2);
+      expect(discovery.searches.map((s) => [s.q, s.names, s.limit])).toEqual([
+        [undefined, ['orders', 'LEADS', 'absent'], 10_000],
+        [undefined, ['orders', 'LEADS', 'absent'], 10_000],
+      ]);
+      expect(listings()).toEqual([]);
+    });
+
+    it('lists schema by schema when the search is refused; a schema of that name does not take all its tables', async () => {
+      discovery.searchFaults.set(C1, () => refused());
+
+      const found = await named(['orders', 'sales'], [C1]);
+
+      expect(places(found)).toEqual(['Alpha.public.Orders', 'Alpha.sales.orders']);
+      expect(found.partial).toEqual([]);
+      expect(listings()).toContain(`tables ${C1} db sales`);
+    });
+
+    it('keeps the tables of the other connection and names the one that was not reached', async () => {
+      discovery.searchFaults.set(C1, () => lost());
+
+      const found = await named(['orders']);
+
+      expect(places(found)).toEqual(['Beta.public.ORDERS']);
+      expect(found.partial).toEqual([{ connectionId: C1, reason: 'discovery_failed' }]);
+    });
+
+    it('says so when the data source cut the search, or has more than one statement gives', async () => {
+      discovery.cut.add(C1);
+      discovery.worlds.set(C2, { db: Object.fromEntries(Array.from({ length: 10_001 }, (_, i) => [`s${i}`, [table('orders')]])) });
+
+      const found = await named(['orders']);
+
+      expect(found.partial).toEqual([
+        { connectionId: C1, reason: 'too_many_matches' },
+        { connectionId: C2, reason: 'too_many_matches' },
+      ]);
+      expect(found.tables).toHaveLength(10_002);
+      expect(discovery.searches.filter((s) => (s as { id?: string }).id === C2)).toHaveLength(1);
+    });
+
+    it('logs no name', async () => {
+      discovery.searchFaults.set(C1, () => refused());
+      await named(['zzclientes_secretos']);
+
+      const logged = JSON.stringify([(Logger.prototype.log as jest.Mock).mock.calls, (Logger.prototype.warn as jest.Mock).mock.calls]);
+      expect(logged).toContain('Catalog search');
+      expect(logged).not.toContain('zzclientes');
+    });
+  });
+
+  describe('counts of the tree', () => {
+    const schemasOf = async () =>
+      (await service.tree(C1, { database: 'db', refresh: true })) as { items: { name: string; tableCount: number | null; reason?: string }[] };
+
+    it('come from one statement', async () => {
+      expect((await schemasOf()).items).toEqual([
+        { name: 'public', tableCount: 2 },
+        { name: 'sales', tableCount: 1 },
+      ]);
+      expect(discovery.calls.filter((c) => c.startsWith('tables'))).toEqual([]);
+    });
+
+    it('are unknown without a running warehouse, and the schemas are still there', async () => {
+      discovery.countAnswer = async () => ({ schemas: null, reason: 'no_warehouse' });
+
+      expect((await schemasOf()).items).toEqual([
+        { name: 'public', tableCount: null, reason: 'no_warehouse' },
+        { name: 'sales', tableCount: null, reason: 'no_warehouse' },
+      ]);
+      expect(discovery.calls.filter((c) => c.startsWith('tables'))).toEqual([]);
+    });
+
+    it('are read schema by schema when the statement is refused', async () => {
+      discovery.countAnswer = async () => {
+        throw refused();
+      };
+
+      expect((await schemasOf()).items).toEqual([
+        { name: 'public', tableCount: 2 },
+        { name: 'sales', tableCount: 1 },
+      ]);
+    });
+
+    it('are unknown, without a listing, when the connection is lost', async () => {
+      discovery.countAnswer = async () => {
+        throw lost();
+      };
+
+      expect((await schemasOf()).items.map((s) => s.reason)).toEqual(['discovery_failed', 'discovery_failed']);
+      expect(discovery.calls.filter((c) => c.startsWith('tables'))).toEqual([]);
+    });
+
+    it('are paged and filtered before they are asked for', async () => {
+      const page = await service.tree(C1, { database: 'db', q: 'SAL', page: 1, pageSize: 1, refresh: true });
+
+      expect(page).toMatchObject({ items: [{ name: 'sales', tableCount: 1 }], total: 1, totalPages: 1 });
     });
   });
 });

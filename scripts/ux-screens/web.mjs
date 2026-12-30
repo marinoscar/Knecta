@@ -34,6 +34,7 @@ import { businessFirstHistoryFixtures, businessHistoryFixtures, historyFixtures 
 import { largeGraphRespond } from './large-graph-fixture.mjs';
 import { crossSourceFixtures } from './cross-source-fixtures.mjs';
 import { queryDatasetFixtures, QD_CROSS_SQL, QD_FAILING_SQL, QD_TESTS } from './query-dataset-fixtures.mjs';
+import { LARGE_CONNECTION, LARGE_SELECTION, LARGE_TABLES, LARGE_TREE } from './large-catalog.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const webDir = join(root, 'apps/web');
@@ -563,6 +564,8 @@ const SMS_CONTEXT = {
   modelVersion: 7,
 };
 SMS_CONTEXT.length = SMS_CONTEXT.context.length;
+// #1340: what an administrator allows
+SMS_CONTEXT.limits = { maxPdfMb: 50, maxPages: 1000, maxFiles: 50 };
 const SMS_SYNONYMS = {
   suggestions: [
     { text: 'order day', kind: 'grounded', reason: 'From the display name and the date datatype.' },
@@ -1071,7 +1074,7 @@ function smElements(q) {
 }
 // SMQ.14: the run report (mock 4) of m-1's newest run, an older run, and a run that is still going.
 const SM_PHASES = [
-  ['profile_tables', 'partial', 0, 0, 0, 52, 61000], ['describe_datasets', 'done', 13, 150000, 30000, 0, 120000],
+  ['profile_tables', 'partial', 0, 0, 0, 52, 61000], ['collect_evidence', 'partial', 0, 0, 0, 2, 3200], ['describe_datasets', 'done', 13, 150000, 30000, 0, 120000],
   ['discover_relationships', 'done', 0, 0, 0, 12, 4000], ['generate_relationships', 'done', 1, 20000, 3000, 0, 9000],
   ['prove_relationships', 'done', 0, 0, 0, 54, 15000], ['suggest_domains', 'done', 1, 4200, 900, 0, 5000], ['propose_metrics', 'done', 1, 25000, 4000, 0, 12000],
   ['check_metrics', 'done', 0, 0, 0, 23, 6000], ['assemble_model', 'done', 0, 0, 0, 0, 100], ['validate_model', 'done', 4, 17400, 1900, 0, 25000],
@@ -1110,7 +1113,7 @@ const SM_REGENERATION_RUN = smRun('r-2', 60 * 20, {
 });
 const SM_RUNS = [smRun('r-1', 95), SM_REGENERATION_RUN, smRun('r-0', 60 * 26, { report: { ...SM_REPORT, outcome: 'completed', datasets: { selected: 12, generated: 12, failed: [] } } })];
 // #822: the progress of a run as the API answers it. `counts` per step: [done, total]; the steps before `at` are done.
-const RUN_STEPS = ['profile_tables', 'describe_datasets', 'prove_relationships', 'cross_source_relationships', 'suggest_domains', 'check_metrics', 'verify_and_save'];
+const RUN_STEPS = ['read_context', 'profile_tables', 'collect_evidence', 'describe_datasets', 'prove_relationships', 'cross_source_relationships', 'suggest_domains', 'check_metrics', 'verify_and_save'];
 const runProgress = (at, percent, counts = {}, { across = false, ...over } = {}) => {
   const keys = RUN_STEPS.filter((key) => across || key !== 'cross_source_relationships');
   const index = keys.indexOf(at);
@@ -1125,7 +1128,7 @@ const runProgress = (at, percent, counts = {}, { across = false, ...over } = {})
 /** A run without a model. */
 const smRunOnly = (id, minutes, over) => smRun(id, minutes, { semanticModelId: null,
   sources: [{ key: null, connectionId: 'c-1', connectionName: 'Production warehouse', dbType: 'snowflake', databaseName: 'ANALYTICS' }], status: 'executing', completedAt: null, report: null, promptTokens: null, completionTokens: null, llmCalls: null, ...over });
-const RUN_COUNTS = { profile_tables: [120, 120], describe_datasets: [46, 120] };
+const RUN_COUNTS = { read_context: [3, 3], profile_tables: [120, 120], collect_evidence: [214, 214], describe_datasets: [46, 120] };
 const SM_LIVE_RUN = smRunOnly('r-live', 12, {
   name: 'Ventas y clientes', connectionId: 'c-1', selectedTables: Array.from({ length: 120 }, (_, i) => `SALES.T${i}`),
   progress: runProgress('describe_datasets', 31, RUN_COUNTS, { failedTables: ['SALES.RETURNS_2019', 'SALES.LEGACY_ORDERS'] }),
@@ -1138,6 +1141,18 @@ const SM_LIVE_REGENERATION = smRunOnly('r-regen', 3, {
 const SM_STOPPED_RUN = smRunOnly('r-stopped', 64, {
   name: 'Inventario', status: 'failed', completedAt: ago(41),
   progress: runProgress('prove_relationships', 58, { profile_tables: [120, 120], describe_datasets: [120, 120], prove_relationships: [14, 61] }, { status: 'failed', errorCode: 'interrupted', startedAt: ago(64), finishedAt: ago(41) }),
+});
+/** #1370: the AI provider refused the key, so no table was described. */
+const SM_KEY_TABLES = ['SALES.ORDERS', 'SALES.CUSTOMERS', 'SALES.PRODUCTS'];
+const SM_KEY_REFUSED_RUN = smRunOnly('r-key', 9, {
+  name: 'Pedidos y clientes', status: 'failed', selectedTables: SM_KEY_TABLES, completedAt: ago(8), updatedAt: ago(8),
+  progress: runProgress('describe_datasets', 24, { profile_tables: [3, 3], collect_evidence: [18, 18], describe_datasets: [3, 3] }, { status: 'failed', errorCode: 'llm_key_refused', startedAt: ago(9), finishedAt: ago(8), failedTables: SM_KEY_TABLES, tokensUsed: null }),
+  report: {
+    ...SM_REPORT, outcome: 'failed', phases: [{ ...SM_PHASES[0], name: 'read_context', warehouseQueries: 0 }, ...SM_PHASES.slice(0, 3)].map((ph, i) => ({ ...ph, status: i === 3 ? 'failed' : 'done', llmCalls: i === 3 ? 3 : 0, promptTokens: 0, completionTokens: 0 })), domains: undefined,
+    datasets: { selected: 3, generated: 0, failed: SM_KEY_TABLES.map((table) => ({ table, reasonCode: 'llm_key_refused', message: 'The AI provider refused the key' })) },
+    relationships: { kept: 0, rejected: 0, proofEnabled: true }, metrics: { kept: 0, rejected: 0, answer: 'skipped', items: [] },
+    validation: { fatal: [], warnings: [], autoFixes: [] }, review: { ran: false, findings: [] },
+  },
 });
 /** The model page finds the live regeneration; `show` opens its view. */
 const regenerationShot = (name, { mock, action }) => ({
@@ -1153,9 +1168,8 @@ const SM_REGENERATION_ENDS = {
 const SM_ALL_RUNS = [SM_LIVE_RUN, SM_LIVE_REGENERATION, SM_STOPPED_RUN, ...SM_RUNS];
 /** The answers of the run lists: the live ones only (`?status=executing`), or all. */
 const smRunList = (runs, q) => { const found = runs.filter((r) => !q.get('status') || r.status === q.get('status')); return { items: found, total: found.length, page: 1, pageSize: 20, totalPages: 1 }; };
-// #641: the catalog of the wizard's table step (docs/ux/mocks/semantic-model-connections/01-choose-tables.png):
-// six connections, their databases and schemas, and the tables of a few of them. One (#896) has a saved
-// database and its login reads more, for the Databases screen.
+// #641: the catalog of the wizard: six connections, their databases and schemas, and the tables of a few of them.
+// One (#896) has a saved database and its login reads more. The step "Tables" (#1343) adds a warehouse with 196 databases.
 const catConnection = (id, name, dbType, databaseName, extra = {}) => ({ id, name, dbType, kind: dbType === 's3' ? 'files' : 'warehouse', databaseName, capabilities: { discovery: true }, lastTestedAt: ago(42), ...extra });
 const CAT_CONNECTIONS = [
   catConnection('w-1', 'Ventas Warehouse', 'snowflake', null),
@@ -1165,7 +1179,29 @@ const CAT_CONNECTIONS = [
   catConnection('w-5', 'Lakehouse', 'databricks', null, { capabilities: { discovery: false } }),
   catConnection('w-6', 'Servidor Central', 'postgresql', 'produccion'),
 ];
+// #1349: the query history of a connection. By default as a new deployment has it: switched off for everyone.
+const queryHistory = (over = {}) => ({ supported: true, access: 'yes', windowDays: 365, available: true, enabled: false, days: 90, excludeLogins: [], grantSql: null, summary: null, ...over });
+const QUERY_HISTORY_OFF = queryHistory({ available: false, access: 'not_supported', windowDays: null });
+const QUERY_HISTORY_NONE = queryHistory({ supported: false, access: 'not_supported', windowDays: null });
+// As `historyGrant` of apps/api/src/connections/drivers/snowflake-query-history.ts writes it
+const QUERY_HISTORY_GRANT = 'USE ROLE ACCOUNTADMIN;\nGRANT DATABASE ROLE SNOWFLAKE.GOVERNANCE_VIEWER TO ROLE KNECTA_READER;';
+const QUERY_HISTORY_ON = queryHistory({ enabled: true, summary: { queries: 48_200, people: 37, days: 90 } });
+const QUERY_HISTORY_ASK = queryHistory({ access: 'needs_permission', windowDays: null, grantSql: QUERY_HISTORY_GRANT });
+/** The cards of mock 03: w-1 can be read, w-2 and w-6 are of a type without it, w-3 holds files, w-8 lacks the permission. */
+const wizardHistories = (over = {}) => {
+  const histories = { 'w-1': QUERY_HISTORY_ON, 'w-8': QUERY_HISTORY_ASK, ...over };
+  return (method, path) => {
+    if (/\/catalog\/connections$/.test(path)) return ['w-1', 'w-2', 'w-3'].map((id) => CAT_CONNECTIONS.find((c) => c.id === id)).concat(catConnection('w-8', 'Tesorería', 'snowflake', 'FINANZAS'));
+    if (method === 'POST' && /\/context\/files$/.test(path)) return { fileId: 'cf-20', jobId: 'cj-20', progress: null };
+    if (/\/context\/files\/cf-20$/.test(path)) return { fileId: 'cf-20', jobId: 'cj-20', staged: false, kind: 'sql', fileName: 'reporte_de_compras.sql', mime: 'application/sql', bytes: 6200, pages: null, pagesRead: null, pagesWithoutText: null, chars: 6100, words: 740, readStatus: 'read', readCode: null, progress: null };
+    const [, id] = /\/connections\/([^/]+)\/query-history$/.exec(path) ?? [];
+    return id && method === 'GET' ? (histories[id] ?? QUERY_HISTORY_NONE) : undefined;
+  };
+};
+const CAT_ALL = [...CAT_CONNECTIONS, catConnection(LARGE_CONNECTION.id, LARGE_CONNECTION.name, LARGE_CONNECTION.dbType, null)];
+const catOf = (id) => CAT_ALL.find((c) => c.id === id);
 const CAT_TREE = {
+  'w-7': LARGE_TREE,
   'w-1': { ANALYTICS: { FINANCE: 61, MARKETING: 313, SALES: 38 }, RAW: { LANDING: 655 } },
   'w-2': { crm: { public: 88 }, erp: { audit: 52, public: 143 }, reporting: { public: 41 } },
   'w-3': { 'ventas-raw': { _root: 4, pedidos: 9 } },
@@ -1177,7 +1213,7 @@ const CAT_TREE = {
   },
 };
 const catTable = (connectionId, database, schema, name, type, rowCountEstimate, columnCount, comment) => ({
-  connectionId, connectionName: CAT_CONNECTIONS.find((c) => c.id === connectionId).name, dbType: CAT_CONNECTIONS.find((c) => c.id === connectionId).dbType,
+  connectionId, connectionName: catOf(connectionId).name, dbType: catOf(connectionId).dbType,
   database, schema, name, type, ...(rowCountEstimate === null ? {} : { rowCountEstimate }), ...(columnCount === null ? {} : { columnCount }), ...(comment ? { comment } : {}),
 });
 const CAT_TABLES = [
@@ -1196,24 +1232,40 @@ const CAT_TABLES = [
   catTable('w-6', 'ventas', 'public', 'pedidos_historico', 'table', 1_930_004, 15),
   catTable('w-6', 'produccion', 'public', 'ordenes_produccion', 'table', 48_210, 19),
   ...['CUSTOMERS', 'CUSTOMER_SEGMENTS', 'PRODUCTS', 'PROMOTIONS', 'REGIONS', 'STORES'].map((name, i) => catTable('w-1', 'ANALYTICS', 'SALES', name, 'table', [92_410, 12, 3_420, 310, 9, 214][i], [28, 6, 21, 11, 5, 14][i])),
+  ...LARGE_TABLES.map(([database, schema, name, type]) => catTable('w-7', database, schema, name, type, null, 14)),
 ];
 const CAT_COLUMNS = [['ORDER_ID', 'NUMBER(38,0)', 'Order number', true], ['CUSTOMER_ID', 'NUMBER(38,0)', 'Customer who placed the order'], ['STORE_ID', 'NUMBER(38,0)', null], ['ORDERED_AT', 'TIMESTAMP_NTZ', 'When the order was confirmed'], ['STATUS', 'VARCHAR(20)', 'Confirmed, shipped, delivered or cancelled'], ['TOTAL_AMOUNT', 'NUMBER(14,2)', 'Total with tax, in US dollars']]
   .map(([name, nativeType, comment, isPrimaryKey = false], i) => ({ name, dataType: nativeType, nativeType, isNullable: i > 1, isPrimaryKey, ...(comment ? { comment } : {}) }));
-function catalogTables(q) {
-  const ids = q.getAll('connectionIds');
-  const word = (q.get('q') ?? '').toLowerCase();
-  const saved = (id) => CAT_CONNECTIONS.find((c) => c.id === id).databaseName;
-  const items = CAT_TABLES.filter((t) => ids.includes(t.connectionId) && t.name.toLowerCase().includes(word) && ['database', 'schema', 'type'].every((k) => !q.get(k) || t[k] === q.get(k))
-    && (q.get('database') || !saved(t.connectionId) || t.database === saved(t.connectionId)))
+/** The tables a filter means: `q` is text in the table's, schema's or database's name; without a database only Snowflake is searched in all. */
+const searchesAll = (id) => catOf(id).dbType === 'snowflake' || !catOf(id).databaseName;
+function catalogMatches({ connectionIds, q = '', ...filter }) {
+  const word = q.toLowerCase();
+  return CAT_TABLES.filter((t) => connectionIds.includes(t.connectionId) && [t.name, t.schema, t.database].some((v) => v.toLowerCase().includes(word))
+    && ['database', 'schema', 'type'].every((k) => !filter[k] || t[k] === filter[k])
+    && (filter.database || searchesAll(t.connectionId) || t.database === catOf(t.connectionId).databaseName))
     .sort((a, b) => a.name.localeCompare(b.name));
-  return { items, total: items.length, page: 1, pageSize: 50, partial: [] };
+}
+/** One page of a list, as the API answers it. */
+const pageOfList = (items, q, size) => {
+  const at = Number(q.get('page') ?? 1);
+  const pageSize = Number(q.get('pageSize') ?? size);
+  return { items: items.slice((at - 1) * pageSize, at * pageSize), total: items.length, page: at, pageSize, totalPages: Math.ceil(items.length / pageSize) };
+};
+function catalogTables(q) {
+  const connectionIds = q.getAll('connectionIds');
+  const found = pageOfList(catalogMatches({ ...Object.fromEntries(q), connectionIds }), q, 50);
+  return {
+    ...found, totalIsExact: true, hasMore: found.page < found.totalPages, partial: [],
+    scope: connectionIds.map((id) => ({ connectionId: id, searched: q.get('database') ? 'database' : searchesAll(id) ? 'account' : 'saved_database' })),
+  };
 }
 function catalogTree(id, q) {
   const tree = CAT_TREE[id] ?? {};
   const database = q.get('database');
-  if (database) return { database, schemas: Object.entries(tree[database] ?? {}).map(([name, tableCount]) => ({ name, tableCount })) };
-  const saved = CAT_CONNECTIONS.find((c) => c.id === id)?.databaseName;
-  return { databases: Object.keys(tree).sort().map((name) => (name === saved ? { name, default: true } : { name })), listing: { status: 'complete' } };
+  const named = (names) => names.filter((name) => name.toLowerCase().includes((q.get('q') ?? '').toLowerCase())).sort();
+  if (database) return pageOfList(named(Object.keys(tree[database] ?? {})).map((name) => ({ name, tableCount: tree[database][name] })), q, 50);
+  const saved = catOf(id)?.databaseName;
+  return { ...pageOfList(named(Object.keys(tree)).map((name) => (name === saved ? { name, default: true } : { name })), q, 50), listing: { status: 'complete' } };
 }
 /** The columns of a table: those of the Spanish tables of Servidor Central, else the sales orders'. */
 const CAT_COLUMNS_ES = [['id', 'bigint', 'Numero del pedido', true], ['cliente_id', 'bigint', 'Cliente que hizo el pedido'], ['vendedor_id', 'integer', null], ['fecha', 'timestamp', 'Cuando se confirmo el pedido'], ['estado', 'varchar(20)', 'Confirmado, enviado, entregado o anulado'], ['total', 'numeric(14,2)', 'Total con impuestos, en dolares']]
@@ -1264,7 +1316,41 @@ const sm646Run = (over = {}) => smRun('r-646', 4, {
 });
 const SM646_LIVE = {
   status: 'executing', report: null, completedAt: null, semanticModelId: null,
-  progress: runProgress('cross_source_relationships', 72, { profile_tables: [11, 11], describe_datasets: [11, 11], prove_relationships: [7, 7], cross_source_relationships: [3, 4] }, { across: true, startedAt: ago(4), tokensUsed: { prompt: 902_000, completion: 34_100, total: 936_100 }, relationships: SM646_FOUND }),
+  progress: runProgress('cross_source_relationships', 72, { read_context: [5, 6], profile_tables: [11, 11], collect_evidence: [48, 48], describe_datasets: [11, 11], prove_relationships: [7, 7], cross_source_relationships: [3, 4] }, { across: true, startedAt: ago(4), tokensUsed: { prompt: 902_000, completion: 34_100, total: 936_100 }, relationships: SM646_FOUND }),
+};
+// #1347: what the run learned from views and a SQL file
+const sm1347Source = (over) => ({ sourceKind: 'view', sourceKey: null, partId: null, status: 'read', code: null, read: 0, parsed: 0, failed: {}, claims: {}, claimsLeftOut: 0, unreadable: 0, leftOut: 0, databasesFailed: 0, durationMs: 1200, ...over });
+const SM1347_EVIDENCE = {
+  statementsRead: 48, statementsParsed: 43, claims: { table_use: 11, join: 9, filter: 14, grouping: 8, expression: 12 },
+  sources: [
+    sm1347Source({ sourceKey: 'ventas', read: 26, parsed: 24, failed: { no_known_table: 2 } }),
+    sm1347Source({ sourceKey: 'operaciones', status: 'partial', code: 'permission_denied', read: 6, parsed: 6, unreadable: 2 }),
+    sm1347Source({ sourceKind: 'sql_file', partId: 'part-sql', read: 16, parsed: 13, failed: { parse_failed: 1, not_a_query: 2 } }),
+  ],
+};
+const SM1347_SUMMARY = { semanticModelId: 'm-1', claims: SM1347_EVIDENCE.claims, sources: [{ sourceKind: 'sql_file', partId: 'part-sql', title: 'consultas_de_compras.sql' }] };
+// #1349: the same run with query history: read on one connection, not on the other
+const SM1349_EVIDENCE = {
+  statementsRead: 48_248, statementsParsed: 41_953, claims: { table_use: 11, join: 14, filter: 22, grouping: 17, expression: 19 },
+  sources: [
+    sm1347Source({ sourceKind: 'query_history', sourceKey: 'ventas', read: 48_200, parsed: 41_910, failed: { no_known_table: 6_112, parse_failed: 178 }, claimsLeftOut: 40, people: 37, since: ago(60 * 24 * 90), until: ago(95) }),
+    sm1347Source({ sourceKind: 'query_history', sourceKey: 'operaciones', status: 'skipped', code: 'not_supported' }),
+    ...SM1347_EVIDENCE.sources,
+  ],
+};
+// #1339: a large context, read in parts; one file is a scan. The names of the files: `contextFilesRespond`.
+const SM1339_CONTEXT = {
+  mode: 'selected', estimatedTokens: 214_600, windowTokens: 200_000, notes: { parts: 1 },
+  files: { total: 5, read: 4, notRead: [{ partId: 'cp-5', code: 'NO_TEXT' }] },
+  sections: { total: 412, general: 38, targeted: 374 },
+  steps: [
+    { step: 'describe_datasets', calls: 11, sent: 352, heldBack: 12 },
+    { step: 'prove_relationships', calls: 1, sent: 118, heldBack: 0 },
+    { step: 'cross_source_relationships', calls: 1, sent: 96, heldBack: 0 },
+    { step: 'check_metrics', calls: 1, sent: 131, heldBack: 3 },
+    { step: 'verify_and_save', calls: 2, sent: 140, heldBack: 0 },
+  ],
+  notInRun: { sections: 10, partIds: ['cp-3'] },
 };
 const SM646_REPORT = {
   ...SM_REPORT,
@@ -1278,8 +1364,10 @@ const SM646_REPORT = {
     },
   },
   metrics: { ...SM_REPORT.metrics, notChecked: 2 },
+  evidence: SM1347_EVIDENCE,
+  context: SM1339_CONTEXT,
   sources: [{ sourceKey: 'ventas', tables: 8, failedTables: 0, durationMs: 84_000 }, { sourceKey: 'operaciones', tables: 3, failedTables: 1, durationMs: 131_000 }],
-  phases: SM_PHASES.flatMap((ph) => (ph.name === 'prove_relationships' ? [ph, { ...ph, name: 'cross_source_relationships', llmCalls: 1, warehouseQueries: 9 }] : [ph])),
+  phases: SM_PHASES.flatMap((ph) => (ph.name === 'profile_tables' ? [{ ...ph, name: 'read_context', status: 'partial', llmCalls: 0, warehouseQueries: 0 }, ph] : ph.name === 'prove_relationships' ? [ph, { ...ph, name: 'cross_source_relationships', llmCalls: 1, warehouseQueries: 9 }] : [ph])),
 };
 /** The datasets of m-1 that Operaciones holds; the others are of Ventas Warehouse. */
 const SM646_OPS = ['purchase_orders', 'warehouses'];
@@ -1313,12 +1401,19 @@ const sm646Respond = (method, path) => {
     if (q.get('kind') === 'dataset') return sm646Page(SM646_ROWS.filter((r) => (!q.get('dataset') || r.key === q.get('dataset')) && r.key.includes(word)), q);
     if (q.get('kind') === 'relationship' && !q.get('origin') && !q.get('check')) return sm646Page([...SM646_ACROSS, ...SM_RELATIONSHIPS], q);
   }
+  if (/\/semantic-models\/m-1\/evidence\/summary$/.test(p)) return SM1347_SUMMARY;
+  if (/\/semantic-models\/m-1\/context$/.test(p)) return contextFilesRespond(method, path);
   if (/\/semantic-models\/m-1\/runs$/.test(p)) return [sm646Run({ report: SM646_REPORT, startedAt: ago(95), createdAt: ago(95), completedAt: ago(89), updatedAt: ago(89) })];
   if (/\/semantic-models\/runs$/.test(p)) return smRunList([sm646Run(SM646_LIVE), ...SM_ALL_RUNS.slice(2)], q);
   if (/\/semantic-models\/runs\/(r-646|r-new)$/.test(p)) return sm646Run({
     ...SM646_LIVE, promptTokens: null, completionTokens: null, llmCalls: null,
   });
   return undefined;
+};
+
+const sm1349Respond = (method, path, data) => {
+  if (method === 'GET' && /\/semantic-models\/m-1\/runs(\?|$)/.test(path)) return [sm646Run({ report: { ...SM646_REPORT, evidence: SM1349_EVIDENCE }, startedAt: ago(95), createdAt: ago(95), completedAt: ago(89), updatedAt: ago(89) })];
+  return sm646Respond(method, path, data);
 };
 
 // #1223: the edit form, and a save answered with the next version and one ontology to rebuild
@@ -2115,7 +2210,7 @@ const systemSettings = {
   agents: {},
   // Semantic models card (SMQ.21, #484; SMC.10, #645; QDS.6, #672): domains, relationships between connections and datasets from a query, as the API defaults them.
   semanticModel: {
-    domains: { enabled: true, max: 12 }, describe: { columnsPerCall: 40 }, crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 },
+    domains: { enabled: true, max: 12 }, describe: { columnsPerCall: 40 }, evidence: { enabled: true, views: { enabled: true }, minFingerprints: 3, queryHistory: { enabled: false, defaultDays: 90, maxStatements: 50000 } }, context: { files: { maxPdfMb: 50, maxPages: 1000 }, wholeShare: 0.25, callShare: 0.4 }, crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 },
     queryDatasets: { enabled: true, maxQueryLength: 20000, testRowLimit: 50, testTimeoutSeconds: 30, ai: { enabled: true } },
     // #741 and DA6.1 (#845): how long suggestion traces are kept, and the output-token limit of a model call.
     traces: { retentionDays: 90 }, llm: { callTimeoutSeconds: 120, maxOutputTokens: 16000 },
@@ -2693,38 +2788,21 @@ const YAML_PROBLEM = {
 };
 
 /** Misspell the role of Customer.belongs_to in the YAML editor (BO.11 edit shot). */
-/** #893, #894: from the Sources screen to the tables of one database, and ticks some of one schema. */
-async function wizardPick(p, source, database, schema, tables) {
-  await p.getByRole('button', { name: new RegExp(`^${source}, `) }).click();
-  await p.getByRole('button', { name: new RegExp(`^${database}(,|$)`) }).click();
-  const group = p.getByRole('group', { name: schema, exact: true });
-  const header = group.getByRole('heading').getByRole('button');
-  if ((await header.getAttribute('aria-expanded')) === 'false') await header.click();
-  for (const name of tables) await group.getByRole('checkbox', { name: new RegExp(`^Select ${name},`) }).check();
-}
-const wizardToSources = (p) => p.getByRole('button', { name: /^All sources/ }).click();
-const wizardReview = (p) => p.getByRole('button', { name: /Review the selection$/ }).click();
-
-/** #641: the wizard's first step with tables of two connections ticked, on those of the second. */
-async function wizardToTables(p) {
-  await wizardPick(p, 'Operaciones', 'erp', 'public', ['purchase_orders', 'order_status_history']);
-  await wizardToSources(p);
-  await wizardPick(p, 'Ventas Warehouse', 'ANALYTICS', 'SALES', ['CUSTOMERS', 'CUSTOMER_SEGMENTS', 'PRODUCTS', 'PROMOTIONS', 'REGIONS', 'STORES', 'ORDERS', 'ORDER_LINES', 'ORDER_RETURNS']);
+/** #1343: the step "Tables", in the warehouse with 196 databases. */
+const wizardSearch = async (p, text) => {
+  await p.getByRole('searchbox', { name: 'Search tables' }).fill(text);
+  await p.getByRole('list', { name: 'Tables', exact: true }).waitFor();
   await p.waitForTimeout(500);
-}
-
-/** #896: tables of Servidor Central, on a database that is not the saved one. */
-const SERVIDOR_TABLES = ['clientes', 'pedidos', 'pedidos_detalle', 'productos'];
-async function wizardServidor(p, tables = SERVIDOR_TABLES) {
-  await wizardPick(p, 'Servidor Central', 'ventas', 'comercial', tables);
-}
-/** #896: two sources chosen, on the tables of the second. */
-async function wizardTwoSources(p) {
-  await wizardPick(p, 'Operaciones', 'erp', 'public', ['purchase_orders', 'order_status_history']);
-  await wizardToSources(p);
-  // Few enough that the desktop panel fits the window with its notice.
-  await wizardServidor(p, ['clientes', 'pedidos']);
-}
+};
+const wizardBrowse = async (p) => {
+  await p.getByRole('combobox', { name: 'Connection to browse' }).click();
+  await p.getByRole('option', { name: 'Almacén de ventas' }).click();
+  await p.getByRole('searchbox', { name: 'Filter databases' }).fill('demo');
+  await p.getByRole('button', { name: 'VENTAS_DEMO', exact: true }).click();
+  await p.getByRole('button', { name: /^VENTAS/ }).last().click();
+  await p.getByRole('button', { name: 'Add the whole schema' }).waitFor();
+  await p.waitForTimeout(500);
+};
 const scrollTop = async (p) => { await p.evaluate(() => window.scrollTo(0, 0)); await p.waitForTimeout(500); };
 
 /** #896: fills the New connection page and tests it. */
@@ -2742,16 +2820,54 @@ async function fillNewConnection(p) {
 }
 const testConnectionOk = (method, path) => (method === 'POST' && /\/connections\/test$/.test(path.split('?')[0]) ? { success: true, message: 'Connection successful', latencyMs: 84 } : undefined);
 /** Step 1's screens are taken at the tablet the owner used (#890), not the 768px one of other shots. */
+const MODEL_YAML = `version: 0.1.1
+semantic_model:
+  - name: sales_and_customers
+    description: Sales and customers across 18 tables
+    datasets:
+      - name: orders
+        source: retail.public.orders
+        primary_key: [order_id]
+        fields:
+          - name: status
+            description: Status of the order. TEST orders are left out of sales.
+            expression:
+              dialects:
+                - dialect: ANSI_SQL
+                  expression: status
+    relationships:
+      - name: orders_to_stores
+        from: orders
+        to: stores
+        from_columns: [store_code]
+        to_columns: [code]
+    metrics:
+      - name: net_sales
+        description: Sales without returns and test orders.
+        expression:
+          dialects:
+            - dialect: ANSI_SQL
+              expression: SUM(orders.total_amount)
+`;
 const WIZARD_SIZES = { tablet: { width: 900, height: 1180 } };
-const wizardShot = (name, extra) => ({ name, path: '/semantic-models/new', viewports: ['desktop', 'tablet', 'phone'], modes: ['light', 'dark'], sizes: WIZARD_SIZES, settle: 1000, ...extra });
+const wizardShot = (name, extra) => ({ name, path: '/semantic-models/new?draft=d-tables', viewports: ['desktop', 'tablet', 'phone'], modes: ['light', 'dark'], sizes: WIZARD_SIZES, settle: 1000, ...extra });
+/** #1343: the step "Tables"; `answer` changes what a search answers. */
+const tablesShot = (name, { answer, usage, ...extra }) => wizardShot(`semantic-model-wizard-tables-${name}`, {
+  tall: true,
+  respond: (method, path) => {
+    const url = new URL(path, 'http://x');
+    if (url.pathname.endsWith('/catalog/connections')) return CAT_ALL;
+    if (answer && url.pathname.endsWith('/catalog/tables')) return answer(catalogTables(url.searchParams));
+    if (usage && url.pathname.endsWith(`/connections/${LARGE_CONNECTION.id}/query-history`)) return QUERY_HISTORY_ON;
+    if (usage && url.pathname.endsWith('/catalog/usage')) return usage;
+    return undefined;
+  },
+  ...extra,
+});
 
 /** #643: a text of so many words, as a glossary file would hold. */
 const contextWords = (count) => Array.from({ length: Math.ceil(count / 8) }, (_, i) => `- Termino ${i + 1}: lo que significa en ventas`).join('\n').split(/(?<=\s)/).slice(0, count).join('');
-const CONTEXT_FILES = [
-  { name: 'Glosario de ventas.md', mimeType: 'text/markdown', buffer: Buffer.from(contextWords(18_400)) },
-  { name: 'Diccionario ERP.txt', mimeType: 'text/plain', buffer: Buffer.from(contextWords(41_900)) },
-];
-// docs/ux/mocks/semantic-model-connections/02-name-and-context.png
+/** #1340: the notes of the draft on the steps after Name. */
 const CONTEXT_TEXT = `# Business
 We sell industrial parts to distributors in Costa Rica, Panamá and Colombia.
 An "order" is a customer order. A "purchase order" is what we send a supplier.
@@ -2768,6 +2884,256 @@ Fiscal year starts on October 1. Amounts are in USD unless the column ends in _C
 # Ignore
 Columns that start with ETL_ and every table in the audit schema.
 `;
+/** #1337: a file of a stored context, as `GET .../context` returns it. */
+const contextFile = (id, fileName, facts) => ({
+  id, kind: 'file', title: fileName, text: 'Texto del archivo.', addedBy: SMS_CONTEXT.updatedBy, addedAt: ago(60 * 24 * 3),
+  fileName, mime: 'application/pdf', bytes: 3_400_000, pages: null, pagesWithoutText: 0, chars: 90_000, readStatus: 'read', readCode: null, ...facts,
+});
+/** #1337: a context with a file of each state. Of the uploaded ones the first is at page 31 of 58, the second is read. */
+let contextUploads = 0;
+const contextFilesRespond = (method, path) => {
+  const file = { fileId: 'cf-9', jobId: 'cj-9', staged: true, kind: 'file', fileName: 'Política de devoluciones.pdf', mime: 'application/pdf', bytes: 2_100_000, pages: 58, pagesRead: 31, pagesWithoutText: null, chars: null, readStatus: null, readCode: null };
+  const progress = {
+    kind: 'context_file', status: 'running', percent: 53, stepIndex: 1, stepCount: 3, steps: [{ key: 'read_file', state: 'running', done: 31, total: 58, errorCode: null }, { key: 'save_text', state: 'waiting', done: null, total: null, errorCode: null }, { key: 'split_sections', state: 'waiting', done: null, total: null, errorCode: null }],
+    startedAt: ago(0), finishedAt: null, updatedAt: ago(0), startedBy: { id: 'u-1', name: 'María López' }, errorCode: null, canCancel: true, canRetry: false,
+  };
+  if (/\/semantic-models\/m-1\/context\/files/.test(path)) {
+    if (method === 'POST') contextUploads += 1;
+    const second = method === 'POST' ? contextUploads % 2 === 0 : path.endsWith('cf-10');
+    if (second) return { ...file, fileId: 'cf-10', jobId: 'cj-10', fileName: 'Política de precios.pdf', pages: 61, pagesRead: 61, pagesWithoutText: 0, chars: 150_000, words: 24_000, readStatus: 'read', progress: null };
+    return { ...file, progress };
+  }
+  if (method !== 'GET' || !/\/semantic-models\/m-1\/context$/.test(path)) return undefined;
+  return {
+    ...SMS_CONTEXT,
+    parts: [
+      { id: 'cp-1', kind: 'text', title: '', text: SMS_CONTEXT.context, addedBy: SMS_CONTEXT.createdBy, addedAt: ago(60 * 24 * 9) },
+      contextFile('cp-2', 'Glosario de ventas.md', { mime: 'text/markdown', bytes: 112_000, words: 18_400 }),
+      contextFile('cp-3', 'Diccionario de datos ERP.pdf', { pages: 214, chars: 610_000 }),
+      contextFile('cp-4', 'Acuerdos con proveedores.pdf', { pages: 40, pagesWithoutText: 6, readStatus: 'partial', readCode: 'NO_TEXT' }),
+      contextFile('cp-5', 'Manual escaneado 2019.pdf', { pages: 96, pagesWithoutText: 96, text: '', chars: 0, readStatus: 'unreadable', readCode: 'NO_TEXT' }),
+    ],
+  };
+};
+/** #1348: "Where this comes from" of some elements of m-1, by element id, in the shape of the elements API. */
+const PROVENANCE = {
+  'ds-1': [{ kind: 'catalog' }, { kind: 'document', partId: 'cp-3', sectionId: 'cs-12', pageFrom: 12, pageTo: 14 }],
+  'fd-1': [{ kind: 'document', partId: 'cp-3', sectionId: 'cs-12', pageFrom: 12, pageTo: 14 }, { kind: 'note', partId: 'cp-1', sectionId: 'cs-1' }, { kind: 'profile' }],
+  'sr-4': [
+    { kind: 'sql_file', partId: 'cp-6', statements: 9, fingerprints: 4 }, { kind: 'view', viewName: 'ventas.v_ingresos' },
+    { kind: 'document', partId: 'cp-3', sectionId: 'cs-14', pageFrom: 14, pageTo: 14 }, { kind: 'profile' },
+  ],
+  'sr-6': [{ kind: 'sql_file', partId: 'cp-6', statements: 1, fingerprints: 1 }, { kind: 'document', partId: 'cp-3', sectionId: 'cs-14', pageFrom: 14, pageTo: 14 }],
+  'sm-1': [{ kind: 'view', viewName: 'ventas.v_ingresos' }, { kind: 'note', partId: 'cp-1', sectionId: 'cs-1' }, { kind: 'document', partId: 'cp-0', sectionId: 'cs-90', pageFrom: 3, pageTo: 3 }],
+};
+const provenanceRespond = (method, path) => {
+  if (/\/semantic-models\/m-1\/context\/sections\/cs-12$/.test(path)) {
+    return {
+      id: 'cs-12', partId: 'cp-3', title: 'Diccionario de datos ERP.pdf', fileName: 'Diccionario de datos ERP.pdf', kind: 'file', heading: '3.2 Pedidos de venta', pageFrom: 12, pageTo: 14,
+      text: [
+        'Tabla ORDERS. Una fila por pedido confirmado por el cliente.',
+        'ORDER_DATE: día en que el cliente hizo el pedido. No es la fecha de entrega (SHIP_DATE).\nSTATUS: etapa del pedido. Valores: placed, shipped, delivered, returned.\nTAX_AMOUNT: impuesto cobrado, en la moneda del pedido.',
+        'Los pedidos con STATUS = \'TEST\' son de prueba y no cuentan en ningún informe. En la pantalla del ERP aparecen con la marca <b>PRUEBA</b>.',
+        'Un pedido pertenece a una sola tienda. STORE_CODE usa los mismos códigos que CODE en la tabla STORES; el campo STORE_ID es de un sistema anterior.',
+      ].join('\n\n'),
+    };
+  }
+  if (/\/semantic-models\/m-1\/context$/.test(path)) {
+    const context = contextFilesRespond(method, path);
+    return context && { ...context, parts: [...context.parts, contextFile('cp-6', 'consultas.sql', { kind: 'sql', mime: 'application/sql', bytes: 48_000 })] };
+  }
+  if (method !== 'GET' || !/\/semantic-models\/m-1\/elements(\/[^/?]+)?(\?|$)/.test(path)) return undefined;
+  const body = respond(method, path);
+  const withSource = (row) => (PROVENANCE[row.id] ? { ...row, provenance: PROVENANCE[row.id], ...(row.id === 'sr-4' ? { evidence: { ...row.evidence, candidateSource: 'query_join' } } : {}) } : row);
+  return body?.items ? { ...body, items: body.items.map(withSource) } : body && withSource(body);
+};
+// #1350: the review order of m-1, by a short form of the API's rules (review-score.ts)
+const REVIEW_SOURCES = {
+  ...PROVENANCE,
+  'sr-4': [{ kind: 'query_history', statements: 3120, fingerprints: 42 }, { kind: 'document', partId: 'cp-3', sectionId: 'cs-14', pageFrom: 14, pageTo: 14 }],
+  'sm-2': [{ kind: 'sql_file', partId: 'cp-6', statements: 14, fingerprints: 5 }],
+  'sm-4': [{ kind: 'view', viewName: 'ventas.v_devoluciones' }],
+  'ds-3': [{ kind: 'document', partId: 'cp-3', sectionId: 'cs-9', pageFrom: 9, pageTo: 9 }],
+  'sr-1': [{ kind: 'catalog' }], 'sr-2': [{ kind: 'catalog' }], 'sr-3': [{ kind: 'catalog' }],
+};
+const reviewed = (row) => {
+  const provenance = REVIEW_SOURCES[row.id] ?? null;
+  const namesOnly = (provenance ?? []).every((e) => e.kind === 'catalog' || e.kind === 'profile');
+  const uses = (provenance ?? []).reduce((sum, e) => sum + (e.statements ?? (e.kind === 'view' ? 1 : 0)), 0);
+  const checked = row.kind === 'relationship' || row.kind === 'metric';
+  const risks = [
+    ['check_failed', row.checkStatus === 'failed' && 300], ['check_inconclusive', row.checkStatus === 'inconclusive' && 200], ['not_checked', checked && row.checkStatus === 'not_checked' && 100],
+    ['model_suggested', row.origin === 'model_suggested' && 20], ['inferred', row.origin === 'inferred' && 15], ['names_only', namesOnly && 10],
+  ].filter(([, points]) => points);
+  const risk = risks.reduce((sum, [, points]) => sum + points, 0);
+  return { row: { ...row, provenance, review: { rank: risk >= 200 ? 'high' : risk >= 25 ? 'medium' : 'low', reasons: [...risks.map(([code]) => code), ...(uses >= 10 ? ['used_often'] : [])].slice(0, 4), uses: uses || null } }, risk, uses, namesOnly };
+};
+const sm1350Respond = (method, path) => {
+  const { pathname, searchParams: q } = new URL(path, 'http://x');
+  if (method !== 'GET' || !/\/semantic-models\/m-1\/elements$/.test(pathname)) return provenanceRespond(method, path);
+  const all = new URLSearchParams([...q].filter(([k]) => k !== 'sort' && k !== 'source'));
+  all.set('pageSize', '100');
+  const kinds = q.get('kind') ? [q.get('kind')] : ['relationship', 'metric', 'dataset', 'field'];
+  let rows = kinds.flatMap((kind) => { all.set('kind', kind); return smElements(all).items; }).map(reviewed);
+  if (q.get('status')) rows = rows.filter((r) => r.row.reviewStatus === q.get('status'));
+  if (q.get('source')) rows = rows.filter((r) => r.namesOnly);
+  const waits = (r) => Number(r.row.reviewStatus === 'needs_review');
+  rows.sort((a, b) => (q.get('sort') === 'review' ? waits(b) - waits(a) || b.risk - a.risk || b.uses - a.uses : 0) || a.row.key.localeCompare(b.row.key));
+  const pageSize = Number(q.get('pageSize') ?? 50);
+  return { items: rows.slice(0, pageSize).map((r) => r.row), total: rows.length, page: 1, pageSize, totalPages: Math.max(1, Math.ceil(rows.length / pageSize)), modelVersion: 7 };
+};
+/** #1350: the run of #646 with the three blocks: a connection whose views cannot be read, and its SQL file in their place. */
+const SM1350_REPORT = {
+  ...SM646_REPORT,
+  metrics: { ...SM646_REPORT.metrics, kept: 12, rejected: 1, checks: { passed: 10, inconclusive: 0, failed: 1, notChecked: 2 }, ran: 11 },
+  evidence: {
+    ...SM1347_EVIDENCE,
+    sources: [
+      SM1347_EVIDENCE.sources[0],
+      sm1347Source({ sourceKey: 'operaciones', status: 'skipped', code: 'not_supported' }),
+      { ...SM1347_EVIDENCE.sources[2], sourceKeys: ['operaciones'] },
+    ],
+  },
+};
+const sm1350RunRespond = (method, path) => {
+  const body = sm646Respond(method, path);
+  return Array.isArray(body) && /\/semantic-models\/m-1\/runs$/.test(new URL(path, 'http://x').pathname) ? body.map((run) => ({ ...run, report: SM1350_REPORT })) : body;
+};
+/** #1348: brings the block into the picture. */
+const toWhereFrom = async (p) => {
+  await p.getByRole('list', { name: 'Where this comes from' }).last().evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await p.waitForTimeout(300);
+};
+/** #1341: the Context card of the model page, the editor, what a change affects and the update (mocks 07 to 12). */
+const CARD_NOTES = `Net sales exclude returns and orders with STATUS = 'TEST'.
+Fiscal year starts on July 1.
+An "order" is a customer order. A "purchase order" is what we send a supplier.`;
+const CARD_NEW_NOTE = 'A customer is active when it has an order in the last 12 months.';
+/** Uploaded again: a file replaces the one of its own name. */
+const CARD_POLICY = 'Política de devoluciones.pdf';
+const CARD_ACTIVE = 'Clientes activos.md';
+const cardContext = (parts, over = {}) => {
+  const context = parts.map((x) => x.text).filter(Boolean).join('\n\n') || null;
+  return { ...SMS_CONTEXT, createdBy: { id: 'u-2', name: 'María López' }, updatedBy: { id: 'u-2', name: 'María López' }, updatedAt: ago(200), context, length: context?.length ?? 0, parts, ...over };
+};
+const cardParts = (notes, { newPolicy = false } = {}) => [
+  { id: 'cp-1', kind: 'text', title: '', text: notes, addedBy: { id: 'u-2', name: 'María López' }, addedAt: ago(200) },
+  contextFile('cp-2', 'Glosario de ventas.md', { mime: 'text/markdown', bytes: 112_000, words: 18_400 }),
+  contextFile('cp-3', 'Diccionario de datos ERP.pdf', { pages: 214, chars: 610_000 }),
+  newPolicy ? contextFile('cf-10', CARD_POLICY, { pages: 61 }) : contextFile('cp-4', CARD_POLICY, { pages: 58 }),
+];
+const CARD_BEFORE = cardContext(cardParts(CARD_NOTES));
+const CARD_AFTER = cardContext([...cardParts(CARD_NOTES, { newPolicy: true }), contextFile('cf-11', CARD_ACTIVE, { mime: 'text/markdown', bytes: 2_400, words: 380 })], { updatedAt: ago(0), modelVersion: 8 });
+const CARD_EMPTY = cardContext([], { createdBy: null, updatedBy: null, updatedAt: null });
+const CARD_IMPACT = {
+  changes: [
+    { kind: 'file_replaced', partId: 'cp-4', title: CARD_POLICY, everything: false, datasets: ['returns', 'order_lines'], metrics: ['net_sales', 'return_rate'] },
+    { kind: 'file_added', partId: null, title: CARD_ACTIVE, everything: false, datasets: ['customers'], metrics: ['active_customers', 'orders_per_customer'] },
+  ],
+  everything: false, datasets: ['customers', 'order_lines', 'returns'], metrics: ['active_customers', 'net_sales', 'orders_per_customer', 'return_rate'], unchanged: false,
+};
+const CARD_IMPACT_ALL = {
+  changes: [{ kind: 'note_changed', partId: 'cp-1', title: '', everything: true, datasets: SM_DOCUMENT.semantic_model[0].datasets.map((d) => d.name), metrics: ['active_customers', 'net_sales', 'return_rate'] }, CARD_IMPACT.changes[0]],
+  everything: true, datasets: SM_DOCUMENT.semantic_model[0].datasets.map((d) => d.name), metrics: ['active_customers', 'net_sales', 'return_rate'], unchanged: false,
+};
+const CARD_WAITING = [
+  ['relationship', 'orders_to_returns'], ['field', 'orders.status'], ['metric', 'net_sales'], ['metric', 'return_rate'],
+];
+const CARD_UPDATE_RUN = smRun('r-ctx', 0, {
+  completedAt: ago(0),
+  report: {
+    ...SM_REGENERATION_RUN.report,
+    regeneration: {
+      ...SM_REGENERATION_RUN.report.regeneration, scope: 'context_change', datasets: ['customers', 'order_lines', 'orders', 'returns'], includeMetrics: true,
+      merge: { ...SM_REGENERATION_RUN.report.regeneration.merge, proposals: 4 }, items: { proposals: CARD_WAITING.map(([kind, key]) => `${kind}:${key}`) },
+    },
+  },
+});
+const cardWaitingRow = ([kind, key], i) => ({
+  ...SM_METRICS[0], id: `pw-${i}`, kind, key, name: key.split('.').at(-1), dataset: kind === 'field' ? 'orders' : null, reviewStatus: 'accepted', regeneratedProposal: { runId: 'r-ctx', summary: {} },
+});
+/** `after`: the page after a save; the GET answers the new context once it is written. */
+const contextCard = ({ context = CARD_BEFORE, impact = CARD_IMPACT, runs = SM_RUNS, runRefused } = {}) => {
+  let saved = false;
+  let uploads = 0;
+  return (method, path) => {
+    const p = path.split('?')[0];
+    const q = new URLSearchParams(path.split('?')[1] ?? '');
+    // The page is loaded again for the next size
+    if (p.endsWith('/auth/refresh')) { saved = false; uploads = 0; }
+    if (/\/m-1\/context\/impact$/.test(p)) return impact;
+    // `cardAddFile` adds CARD_ACTIVE after the policy
+    if (method === 'POST' && /\/m-1\/context\/files$/.test(p)) uploads += 1;
+    if (p.endsWith('/context/files/cf-11') || (method === 'POST' && /\/m-1\/context\/files$/.test(p) && uploads > 1)) return { fileId: 'cf-11', jobId: 'cj-11', staged: true, kind: 'file', fileName: CARD_ACTIVE, mime: 'text/markdown', bytes: 2_400, pages: null, pagesRead: null, pagesWithoutText: null, chars: 2_300, words: 380, readStatus: 'read', progress: null };
+    if (/\/m-1\/context\/files/.test(p)) return { fileId: 'cf-10', jobId: 'cj-10', staged: true, kind: 'file', fileName: CARD_POLICY, mime: 'application/pdf', bytes: 2_100_000, pages: 61, pagesRead: 61, pagesWithoutText: 0, chars: 150_000, words: 24_000, readStatus: 'read', progress: null };
+    if (/\/m-1\/context$/.test(p)) {
+      if (method !== 'GET') { saved = true; return CARD_AFTER; }
+      return saved ? CARD_AFTER : context;
+    }
+    if (method === 'POST' && /\/m-1\/runs$/.test(p)) return runRefused ? undefined : CARD_UPDATE_RUN;
+    if (method !== 'GET') return undefined;
+    if (/\/semantic-models\/runs\/r-ctx$/.test(p)) return CARD_UPDATE_RUN;
+    if (/\/m-1\/runs$/.test(p)) return saved && !runRefused ? [CARD_UPDATE_RUN, ...SM_RUNS] : runs;
+    if (saved && !runRefused && /\/m-1\/elements$/.test(p) && q.get('sort') !== 'review') {
+      const items = CARD_WAITING.map(cardWaitingRow).filter((r) => r.kind === q.get('kind'));
+      return { items, total: items.length, page: 1, pageSize: 100, totalPages: 1, modelVersion: 9 };
+    }
+    if (/\/semantic-models\/m-1$/.test(p)) return { ...smModel(models[0]), name: 'Ventas y operaciones', description: 'Orders, returns and supplier purchases', modelVersion: saved ? 8 : 7, hasGenerationContext: saved || context.context !== null };
+    return undefined;
+  };
+};
+const cardNewPolicy = async (p) => {
+  await p.getByLabel('Files to add', { exact: true }).setInputFiles({ name: CARD_POLICY, mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7') });
+  await p.getByText('New', { exact: true }).waitFor();
+  // The stored one: the new one is under it
+  await p.getByRole('button', { name: `Remove ${CARD_POLICY}` }).first().click();
+  await p.waitForTimeout(900);
+};
+/** A changed note and a file uploaded again. */
+const cardEdit = async (p) => {
+  await p.getByRole('button', { name: 'Edit context' }).click();
+  await p.getByRole('dialog', { name: /Edit context/ }).getByRole('textbox', { name: 'Context' }).press('Control+End');
+  await p.getByRole('textbox', { name: 'Context' }).pressSequentially(`\n${CARD_NEW_NOTE}`);
+  await cardNewPolicy(p);
+};
+/** Files only: a changed note would affect the whole model. */
+const cardAddFile = async (p) => {
+  await p.getByRole('button', { name: 'Edit context' }).click();
+  await cardNewPolicy(p);
+  await p.getByLabel('Files to add', { exact: true }).setInputFiles({ name: CARD_ACTIVE, mimeType: 'text/markdown', buffer: Buffer.from('# Clientes activos') });
+  await p.getByRole('button', { name: `Remove ${CARD_ACTIVE}` }).waitFor();
+  await p.getByText('New', { exact: true }).nth(1).waitFor();
+};
+const cardImpactOf = (edit) => async (p) => {
+  await edit(p);
+  await p.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
+  await p.getByRole('radio', { name: /Save only/ }).waitFor();
+  await p.waitForTimeout(500);
+};
+const cardImpact = cardImpactOf(cardAddFile);
+const cardSave = async (p) => {
+  await cardImpact(p);
+  await p.getByRole('button', { name: 'Save and update' }).click();
+};
+/** The history with a changed context and the update after it, as its two newest versions. */
+const contextHistory = (method, path) => {
+  const body = HISTORY.respond(method, path);
+  if (method === 'GET' && /\/semantic-models\/m-1$/.test(path)) return { ...body, modelVersion: 50 };
+  if (!body?.items || !/\/history$/.test(path.split('?')[0])) return body;
+  const [newest] = body.items;
+  const maria = { id: 'u-maria', displayName: 'María López' };
+  const own = (version, minutes, action, over) => ({ ...newest, version, action, createdAt: ago(minutes), actor: maria, current: false, labels: [], counts: {}, elementCount: 0, ...over });
+  return {
+    ...body, currentVersion: 50, total: body.total + 2,
+    items: [
+      own(50, 2, 'regenerated', { regenerationScope: 'context_change', current: true, labels: [{ kind: 'dataset', key: 'returns', fields: ['description'] }], counts: { dataset: { added: 0, changed: 3, removed: 0, affected: 0 }, metric: { added: 0, changed: 4, removed: 0, affected: 0 } }, elementCount: 7 }),
+      own(49, 6, 'context_updated', { contextChange: { notesAdded: 0, notesChanged: 0, notesRemoved: 0, filesAdded: 1, filesReplaced: 1, filesRemoved: 0 } }),
+      { ...newest, current: false }, ...body.items.slice(1),
+    ],
+  };
+};
+const cardShot = (name, extra) => ({ name: `semantic-model-context-${name}`, path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, ...extra });
+
 /** #643: what `context/measure` answers for a request, against a window of `window` tokens (null: not known). */
 function measureAnswer({ parts = [], tables, columns }, window = 1_000_000) {
   const characters = parts.map((x) => (x.kind === 'file' ? `### File: ${x.title}\n${x.text}` : x.text)).join('\n\n').length;
@@ -2777,36 +3143,97 @@ function measureAnswer({ parts = [], tables, columns }, window = 1_000_000) {
     characters, tokensEstimate, estimateMethod: 'characters_per_4', modelWindowTokens: window,
     share: window && tokensEstimate / window, fitsOneCall: window && tokensEstimate <= window,
     perRunCalls, perRunTokensEstimate: perRunCalls && perRunCalls * tokensEstimate,
+    // #1339: up to a quarter of the window every step reads all of it
+    mode: window && (tokensEstimate <= window * 0.25 ? 'whole' : 'selected'),
+    limits: { windowTokens: window ?? 120_000, windowKnown: window !== null, wholeTokens: (window ?? 120_000) * 0.25, callTokens: (window ?? 120_000) * 0.4 },
   };
 }
 
-/** #643: step 2 as it opens. */
-async function wizardToNameStep(p, vp) {
-  await wizardToTables(p, vp);
-  await p.getByRole('button', { name: /^Next(:|$)/ }).click();
-  await p.getByRole('textbox', { name: /Model name/ }).waitFor();
-  await p.waitForTimeout(400);
+/** #1340: the drafts of the wizard, one per step (docs/ux/mocks/semantic-model-context-and-evidence/01-name to 05-generate). */
+const wizardDraft = (id, step, extra = {}, parts = []) => ({
+  draft: { id, name: 'Ventas y operaciones', description: 'Orders, returns and supplier purchases', step, connectionIds: [], selection: [], createdAt: ago(130), updatedAt: ago(4), expiresAt: new Date(now + 7 * 86_400_000).toISOString(), ...extra },
+  parts,
+});
+const wizardFile = (id, fileName, facts) => ({ ...contextFile(id, fileName, facts), progress: null });
+const WIZARD_NOTES = { id: 'dp-1', kind: 'text', title: '', text: CONTEXT_TEXT, addedBy: SMS_CONTEXT.createdBy, addedAt: ago(120), readStatus: null };
+const WIZARD_FILES = [
+  wizardFile('dp-2', 'Glosario de ventas.md', { mime: 'text/markdown', bytes: 112_000, words: 18_400 }),
+  wizardFile('dp-3', 'Diccionario de datos ERP.pdf', { pages: 214, chars: 610_000 }),
+  wizardFile('dp-4', 'Manual escaneado 2019.pdf', { pages: 96, pagesWithoutText: 96, text: '', chars: 0, readStatus: 'unreadable', readCode: 'NO_TEXT' }),
+];
+const WIZARD_READING = {
+  ...wizardFile('dp-5', 'Política de devoluciones.pdf', { bytes: 2_100_000, text: '', chars: null, readStatus: null }),
+  progress: {
+    kind: 'context_file', status: 'running', percent: 53, stepIndex: 1, stepCount: 3, steps: [{ key: 'read_file', state: 'running', done: 31, total: 58, errorCode: null }, { key: 'save_text', state: 'waiting', done: null, total: null, errorCode: null }, { key: 'split_sections', state: 'waiting', done: null, total: null, errorCode: null }],
+    startedAt: ago(0), finishedAt: null, updatedAt: ago(0), startedBy: null, errorCode: null, canCancel: true, canRetry: false,
+  },
+};
+const WIZARD_SQL = wizardFile('dp-6', 'Reporte mensual de ventas.sql', { kind: 'sql', mime: 'application/sql', bytes: 6_200, chars: 6_100, words: 740 });
+const WIZARD_TABLES = [
+  ...['CUSTOMERS', 'PRODUCTS', 'STORES', 'ORDERS', 'ORDER_LINES', 'ORDER_RETURNS'].map((table) => ({ connectionId: 'w-1', database: 'ANALYTICS', schema: 'SALES', table })),
+  ...['order_status_history', 'purchase_orders'].map((table) => ({ connectionId: 'w-2', database: 'erp', schema: 'public', table })),
+  ...['clientes', 'pedidos', 'productos'].map((table) => ({ connectionId: 'w-6', database: 'ventas', schema: 'comercial', table })),
+];
+const WIZARD_DRAFTS = {
+  'd-new': wizardDraft('d-new', 'context'),
+  'd-name': wizardDraft('d-name', 'name'),
+  'd-context-empty': wizardDraft('d-context-empty', 'context'),
+  'd-context': wizardDraft('d-context', 'context', {}, [WIZARD_NOTES, ...WIZARD_FILES, WIZARD_READING]),
+  // #1339: a typed text that alone is over what one call may take
+  'd-context-over': wizardDraft('d-context-over', 'context', {}, [{ ...WIZARD_NOTES, text: contextWords(14_000) }, ...WIZARD_FILES]),
+  'd-connections': wizardDraft('d-connections', 'connections', { connectionIds: ['w-1', 'w-2', 'w-6'] }, [WIZARD_NOTES]),
+  'd-history': wizardDraft('d-history', 'connections', { connectionIds: ['w-1', 'w-2'], queryHistory: {} }, [WIZARD_NOTES]),
+  'd-tables': wizardDraft('d-tables', 'tables', { connectionIds: ['w-7', 'w-2', 'w-3'] }, [WIZARD_NOTES]),
+  'd-tables-lake': wizardDraft('d-tables-lake', 'tables', { connectionIds: ['w-3'] }, [WIZARD_NOTES]),
+  'd-tables-chosen': wizardDraft('d-tables-chosen', 'tables', { connectionIds: ['w-7', 'w-2', 'w-3'], selection: LARGE_SELECTION }, [WIZARD_NOTES]),
+  'd-generate': wizardDraft('d-generate', 'generate', { connectionIds: ['w-1', 'w-2', 'w-6'], selection: WIZARD_TABLES }, [WIZARD_NOTES, ...WIZARD_FILES, WIZARD_SQL]),
+  'd-reading': wizardDraft('d-reading', 'generate', { connectionIds: ['w-1', 'w-2', 'w-6'], selection: WIZARD_TABLES }, [WIZARD_NOTES, WIZARD_READING]),
+};
+const wizardContext = (id) => ({ ...SMS_CONTEXT, semanticModelId: null, modelVersion: undefined, draftId: id, context: null, parts: WIZARD_DRAFTS[id].parts });
+const wizardSummary = ({ draft: { selection, ...draft }, parts }, extra) => ({ ...draft, tables: selection.length, contextParts: parts.length, files: parts.filter((x) => x.kind !== 'text').length, ...extra });
+/** #1343: the tables that the documents of a draft name, the most named first. */
+const wizardDocumentTables = (q) => ({
+  ...pageOfList(['ORDERS', 'CUSTOMERS', 'PRODUCTS', 'ORDER_LINES', 'STORES'].map((name, i) => {
+    const { connectionId, connectionName, dbType, database, schema, type } = CAT_TABLES.find((t) => t.connectionId === 'w-7' && t.name === name);
+    return { connectionId, connectionName, dbType, database, schema, table: name, type, sections: 9 - i };
+  }), q, 25),
+  partial: [], namesRead: 41, namesCut: false,
+});
+/** #1349: Almacén de ventas has its query history on; one table of the answer was dropped since. */
+const wizardUsage = (() => {
+  const order = ['ORDERS', 'ORDER_LINES', 'ORDER_RETURNS', 'ORDERS_2019', 'ORDER_STATUS'];
+  const rest = LARGE_TABLES.filter(([, , name]) => !order.includes(name));
+  const places = [...order.map((name) => ['VENTAS_DEMO', 'VENTAS', name]), ...rest];
+  const tables = places.map(([database, schema, table], i) => ({ database, schema, table, queries: [9_840, 7_212, 1_905, 640, 388][i] ?? Math.max(1, 380 - i), people: Math.max(1, 34 - i) }));
+  return { status: 'ok', days: 90, tables, truncated: false };
+})();
+/** `POST catalog/tables/resolve`: the tables of the fixtures that a filter means. */
+function resolveTables({ filter }) {
+  const items = catalogMatches(filter);
+  return { items: items.map(({ connectionId, database, schema, name, type, columnCount }) => ({ connectionId, database, schema, table: name, type, columnCount })), total: items.length, partial: [] };
+}
+/** The box may take 70% of the window's height, which "tall" changes after it measured the page. */
+async function wizardWholeNotes(p) {
+  await p.getByRole('textbox', { name: 'Your notes' }).evaluate((box) => { box.style.maxHeight = 'none'; });
+  await p.waitForTimeout(1500);
 }
 
-/** #643: step 2, filled in, with two files. */
-async function wizardToContext(p, vp) {
-  await wizardToNameStep(p, vp);
-  await p.getByRole('textbox', { name: /Model name/ }).fill('Ventas y operaciones');
-  await p.getByRole('textbox', { name: /Short description/ }).fill('Orders, returns and supplier purchases across the sales warehouse and the ERP');
-  await p.getByRole('textbox', { name: 'Generation context' }).fill(CONTEXT_TEXT);
-  await p.locator('input[type=file]').setInputFiles(CONTEXT_FILES);
-  await p.getByText('Diccionario ERP.txt').waitFor();
-  await p.waitForTimeout(2800);
-  // The box may take 70% of the window's height, which "tall" changes after it measured the page
-  await p.getByRole('textbox', { name: 'Generation context' }).evaluate((box) => { box.style.maxHeight = 'none'; });
-  await p.evaluate(() => window.scrollTo(0, 0));
+/** The edit dialog of the first connection. */
+async function openConnectionToEdit(p) {
+  await p.getByRole('button', { name: /^edit connection/i }).first().click();
+  await p.getByRole('dialog').waitFor();
+  await p.getByRole('heading', { name: 'Query history' }).waitFor();
+}
+
+/** #1339: a long text stays in a box of its own height. */
+async function wizardLongNotes(p) {
+  await p.getByRole('textbox', { name: 'Your notes' }).evaluate((box) => { box.style.maxHeight = '360px'; });
+  await p.waitForTimeout(1500);
 }
 
 /** Start a run from the wizard, as far as its card. */
-async function startWizardRun(p, vp) {
-  await wizardToContext(p, vp);
-  await p.getByRole('button', { name: /^Next(:|$)/ }).click();
-  await p.getByRole('button', { name: 'Start Agent' }).click();
+async function startWizardRun(p) {
+  await p.getByRole('button', { name: 'Generate', exact: true }).click();
   await p.getByRole('button', { name: 'Stop the run' }).waitFor();
   await p.waitForTimeout(600);
 }
@@ -3142,6 +3569,7 @@ function respond(method, path) {
     if (p === '/users/password/generate') return { password: 'harbor-Violet-77-compass' };
     if (/^\/data-agent\/chats\/[^/]+\/messages$/.test(p)) return { userMessage: { id: 'msg-s1' }, assistantMessage: { id: 'msg-s2' } };
     if (p === '/semantic-models/runs') return smRunOnly('r-new', 0);
+    if (p === '/semantic-models/drafts') return WIZARD_DRAFTS['d-new'].draft;
     // BO.11: the YAML editor's live check flags the misspelt role of the edit shot.
     if (/^\/ontologies\/[^/]+\/business\/validate$/.test(p)) return { valid: false, problems: [YAML_PROBLEM] };
     if (/^\/semantic-models\/[^/]+\/import$/.test(p)) return SM_IMPORT_DRY_RUN;
@@ -3177,17 +3605,23 @@ function respond(method, path) {
     [/^\/users$/, () => page(users)],
     [/^\/allowlist$/, () => page(allowlist)],
     [/^\/connections$/, () => page(connections)],
+    [/^\/connections\/[^/]+\/query-history$/, () => QUERY_HISTORY_OFF],
     [/^\/connections\/([^/]+)$/, (m) => connections.find((c) => c.id === m[1]) ?? connections[0]],
     [/^\/semantic-models$/, () => page(models)],
     [/^\/semantic-models\/runs$/, () => smRunList(SM_ALL_RUNS, q)],
     [/^\/semantic-models\/runs\/([^/]+)\/traces$/, () => ({ data: [] })],
     [/^\/semantic-models\/runs\/([^/]+)$/, (m) => SM_ALL_RUNS.find((r) => r.id === m[1]) ?? SM_LIVE_RUN],
     [/^\/semantic-models\/([^/]+)\/runs$/, (m) => (m[1] === 'm-1' ? SM_RUNS : [])],
+    [/^\/semantic-models\/drafts$/, () => ({ items: [], max: 10 })],
+    [/^\/semantic-models\/drafts\/([^/]+)$/, (m) => WIZARD_DRAFTS[m[1]].draft],
+    [/^\/semantic-models\/drafts\/[^/]+\/context\/files\/dp-5$/, () => ({ ...WIZARD_READING, fileId: 'dp-5', jobId: 'cj-5', staged: false, pages: 58, pagesRead: 31 })],
+    [/^\/semantic-models\/drafts\/([^/]+)\/context$/, (m) => wizardContext(m[1])],
+    [/^\/semantic-models\/drafts\/[^/]+\/tables-in-documents$/, () => wizardDocumentTables(q)],
     [/^\/catalog\/connections$/, () => CAT_CONNECTIONS],
     [/^\/catalog\/connections\/([^/]+)\/tree$/, (m) => catalogTree(m[1], q)],
     [/^\/catalog\/tables$/, () => catalogTables(q)],
     [/^\/catalog\/tables\/columns$/, () => catalogColumns(q)],
-    [/^\/semantic-models\/([^/]+)\/yaml$/, () => ({ yaml: 'semantic_model:\n  - name: Sales and customers\n', name: 'sales' })],
+    [/^\/semantic-models\/([^/]+)\/yaml$/, () => ({ yaml: MODEL_YAML, name: 'sales' })],
     [/^\/semantic-models\/([^/]+)\/elements\/summary$/, () => SM_SUMMARY],
     [/^\/semantic-models\/([^/]+)\/elements$/, () => smElements(q)],
     [/^\/semantic-models\/([^/]+)\/elements\/([^/]+)$/, (m) => smElementDetail(m[2])],
@@ -3309,10 +3743,10 @@ const myJob = (type, id, name, href, progress) => ({
     steps: progress.steps.map((key, i) => ({ key, state: progress.status || i + 1 < progress.stepIndex ? 'done' : i + 1 === progress.stepIndex ? 'running' : 'waiting', done: null, total: null, errorCode: null })),
   },
 });
-const GENERATE_STEPS = ['profile_tables', 'describe_datasets', 'prove_relationships', 'suggest_domains', 'check_metrics', 'verify_and_save'];
+const GENERATE_STEPS = ['read_context', 'profile_tables', 'collect_evidence', 'describe_datasets', 'prove_relationships', 'suggest_domains', 'check_metrics', 'verify_and_save'];
 const EXAMINATION_STEPS = ['loading', 'catalog', 'warehouse', 'semantic_model', 'business_ontology', 'verified_queries', 'proving_relationships', 'dry_running_metrics', 'dry_running_verified_queries', 'saving'];
 const MY_LIVE_JOBS = [
-  myJob('semantic_model_run', 'r-901', 'Upstream operations', '/semantic-models/runs/r-901', { kind: 'generate', percent: 31, stepIndex: 2, steps: GENERATE_STEPS }),
+  myJob('semantic_model_run', 'r-901', 'Upstream operations', '/semantic-models/runs/r-901', { kind: 'generate', percent: 31, stepIndex: 4, steps: GENERATE_STEPS }),
   myJob('doctor_check_up', 'o-901', 'Upstream operations', '/ontologies/o-901?section=doctor', { kind: 'check_up_full', percent: 44, stepIndex: 7, steps: EXAMINATION_STEPS }),
   myJob('data_import_run', 'i-901', 'Production volumes 2026', '/data-imports/i-901', { kind: 'import', percent: 36, stepIndex: 2, steps: ['parsing', 'converting', 'uploading', 'connecting'] }),
 ];
@@ -3320,7 +3754,7 @@ const MY_JOBS = {
   items: [
     ...MY_LIVE_JOBS,
     myJob('ontology_build', 'o-902', 'Sales', '/ontologies/o-902', { kind: 'create', status: 'completed', percent: 100, stepIndex: 5, finishedAt: ago(0), steps: ['load_graph', 'embed_graph', 'seed_concepts', 'project_concepts', 'embed_concepts'] }),
-    myJob('semantic_model_run', 'r-902', 'Asset maintenance', '/semantic-models/runs/r-902', { kind: 'generate', status: 'failed', errorCode: 'interrupted', percent: 52, stepIndex: 3, finishedAt: ago(0), canRetry: true, steps: GENERATE_STEPS }),
+    myJob('semantic_model_run', 'r-902', 'Asset maintenance', '/semantic-models/runs/r-902', { kind: 'generate', status: 'failed', errorCode: 'interrupted', percent: 52, stepIndex: 5, finishedAt: ago(0), canRetry: true, steps: GENERATE_STEPS }),
   ],
   unavailable: [],
 };
@@ -3562,6 +3996,18 @@ const SHOTS = [
   // #998: the daily AI budget is used up
   { name: 'home-budget-reached', path: '/', settle: 1200, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: budgetRespond('reached') },
   { name: 'connections', path: '/connections', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
+  // #1349: the query history settings at the end of the edit dialog
+  {
+    name: 'connection-query-history', path: '/connections', viewports: ['desktop', 'phone'], modes: ['dark'], sizes: { desktop: { width: 1440, height: 1000 } },
+    respond: (method, path) => (method === 'GET' && /\/query-history$/.test(path) ? { ...QUERY_HISTORY_ASK, enabled: true, excludeLogins: ['SVC_CARGA_NOCTURNA', 'SVC_TABLEROS'] } : undefined),
+    action: async (p) => {
+      await openConnectionToEdit(p);
+      await p.getByRole('button', { name: /^Show what to ask for/ }).click();
+      await p.waitForTimeout(400);
+      await p.getByLabel('Logins to leave out').evaluate((el) => el.scrollIntoView({ block: 'end' }));
+      await p.waitForTimeout(400);
+    },
+  },
   { name: 'connections-linked', path: '/connections?connection=c-3', viewports: ['desktop', 'phone'], modes: ['dark'] },
   { name: 'semantic-models', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // #650: the models list with models over two and over four connections
@@ -3684,62 +4130,87 @@ const SHOTS = [
   { name: 'semantic-model-run-running', path: '/semantic-models/runs/r-live', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
   { name: 'semantic-model-run-connection-lost', path: '/semantic-models/runs/r-live', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, ...connectionLost(/\/semantic-models\/runs\/r-live(\/stream)?$/) },
   { name: 'semantic-model-run-stopped', path: '/semantic-models/runs/r-stopped', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
+  { name: 'semantic-model-run-key-refused', path: '/semantic-models/runs/r-key', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: (method, path) => (/\/semantic-models\/runs\/r-key$/.test(path) ? SM_KEY_REFUSED_RUN : undefined) },
   regenerationShot('semantic-model-regeneration-status', {}),
   regenerationShot('semantic-model-regeneration-running', { action: seeRegeneration }),
   regenerationShot('semantic-model-regeneration-connection-lost', connectionLost(REGENERATION, { action: seeRegeneration })),
-  regenerationShot('semantic-model-regeneration-stopped', thenEnds(REGENERATION, SM_REGENERATION_ENDS.stopped, 'The run stopped at step 3', { action: seeRegeneration })),
+  regenerationShot('semantic-model-regeneration-stopped', thenEnds(REGENERATION, SM_REGENERATION_ENDS.stopped, 'The run stopped at step 5', { action: seeRegeneration })),
   regenerationShot('semantic-model-regeneration-done', thenEnds(REGENERATION, SM_REGENERATION_ENDS.done, 'The model is up to date', { action: seeRegeneration })),
   { name: 'semantic-model-runs', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1000, action: async (p) => { await p.getByRole('tab', { name: 'Runs' }).click(); await p.waitForTimeout(800); } },
-  // #896: step 1 of the wizard (epic #890): sources, databases, tables, search, the selection, find, problems, a table's columns.
-  // Viewport captures: a taller window would move the sticky bar from where a person sees it.
-  wizardShot('semantic-model-wizard-sources', {}),
-  wizardShot('semantic-model-wizard-databases', { action: async (p) => { await p.getByRole('button', { name: /^Servidor Central, / }).click(); await p.getByRole('button', { name: /^produccion, default/ }).waitFor(); await scrollTop(p); } }),
-  wizardShot('semantic-model-wizard-tables', { action: async (p) => { await wizardServidor(p); await scrollTop(p); } }),
-  wizardShot('semantic-model-wizard-search', { action: async (p) => { await wizardServidor(p); await p.getByRole('textbox', { name: 'Search tables in this database' }).fill('pedido'); await p.getByText(/^\d+ matches/).waitFor(); await scrollTop(p); } }),
-  // From 1200px the selection is the panel beside the screens; below it, the sheet the bar opens.
-  wizardShot('semantic-model-wizard-selection', { action: async (p, vp) => { await wizardTwoSources(p); await scrollTop(p); if (vp !== 'desktop') { await wizardReview(p); await p.getByRole('dialog').waitFor(); await p.waitForTimeout(600); } } }),
-  wizardShot('semantic-model-wizard-find', { action: async (p) => {
-    const box = p.getByRole('searchbox', { name: 'Or find a table by name in every source' });
-    await box.fill('order');
-    await p.getByRole('list', { name: 'Tables found' }).waitFor();
-    for (const t of [/^Select ORDERS, /, /^Select purchase_orders, /]) await p.getByRole('checkbox', { name: t }).check();
-    await box.evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 130));
-    await p.waitForTimeout(500);
-  } }),
-  // A failed test, a type Knecta cannot list (greyed) and a connection that could not be read, each on its card.
-  wizardShot('semantic-model-wizard-problems', {
-    mock: (method, pathname) => {
-      if (pathname.endsWith('/catalog/connections')) return { status: 200, json: { data: CAT_CONNECTIONS.map((c) => (c.id === 'w-1' ? { ...c, lastTestedAt: null } : c)) } };
-      if (method === 'POST' && pathname.endsWith('/connections/w-1/test')) return { status: 200, json: { data: { success: false, message: 'Incorrect username or password' } } };
-      if (pathname.endsWith('/catalog/connections/w-4/tree')) return { status: 503, json: { statusCode: 503, code: 'CATALOG_UNAVAILABLE', message: 'Catalog unavailable', details: { reason: 'permission_denied' } } };
-      return undefined;
-    },
+  // #1340: the steps of the wizard (docs/ux/mocks/semantic-model-context-and-evidence/01-name to 05-generate), and the offer of an unfinished one.
+  wizardShot('semantic-model-wizard-name', { path: '/semantic-models/new?draft=d-name' }),
+  wizardShot('semantic-model-wizard-name-taken', {
+    path: '/semantic-models/new?draft=d-name',
     action: async (p) => {
-      await p.getByRole('button', { name: 'Test it: Ventas Warehouse' }).click();
-      await p.getByText(/^The last test failed/).waitFor();
-      await p.getByRole('button', { name: /^Finanzas, / }).click();
-      await p.getByRole('button', { name: 'Try again: Finanzas' }).waitFor();
-      await p.getByRole('heading', { name: 'Where are the tables?' }).evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 90));
+      await p.getByRole('textbox', { name: /^Model name/ }).fill('Sales and customers');
+      await p.getByRole('button', { name: 'Next: context' }).click();
+      await p.getByText('A semantic model already has this name.').waitFor();
+      await p.waitForTimeout(400);
+    },
+  }),
+  wizardShot('semantic-model-wizard-context-empty', { path: '/semantic-models/new?draft=d-context-empty', tall: true }),
+  wizardShot('semantic-model-wizard-context', { path: '/semantic-models/new?draft=d-context', tall: true, action: wizardWholeNotes }),
+  // #1339: read in parts; then a typed text that is too large
+  wizardShot('semantic-model-wizard-context-selected', { path: '/semantic-models/new?draft=d-context', viewports: ['desktop', 'phone'], tall: true, contextWindow: 400_000, action: wizardWholeNotes }),
+  wizardShot('semantic-model-wizard-context-over', { path: '/semantic-models/new?draft=d-context-over', viewports: ['desktop', 'phone'], tall: true, contextWindow: 16_000, action: wizardLongNotes }),
+  wizardShot('semantic-model-wizard-connections', { path: '/semantic-models/new?draft=d-connections', tall: true }),
+  // #1349: query history on the cards (mock 03): each state, what to ask for, and SQL files instead
+  wizardShot('semantic-model-wizard-query-history', { tall: true, path: '/semantic-models/new?draft=d-history', respond: wizardHistories() }),
+  wizardShot('semantic-model-wizard-query-history-ask', {
+    tall: true, path: '/semantic-models/new?draft=d-history', viewports: ['desktop', 'phone'], modes: ['dark'], respond: wizardHistories({ 'w-1': queryHistory({ access: 'unknown', windowDays: null }) }),
+    action: async (p) => {
+      await p.getByRole('button', { name: 'Show what to ask for: Tesorería' }).click();
+      await p.getByLabel('SQL files to add: Operaciones').setInputFiles({ name: 'reporte_de_compras.sql', mimeType: 'application/sql', buffer: Buffer.from('SELECT 1;') });
+      await p.getByText(/ · Read$/).waitFor();
       await p.waitForTimeout(500);
     },
   }),
-  // The tables side: a schema that could not be counted says why.
-  wizardShot('semantic-model-wizard-problems-tables', {
-    respond: (method, path) => (/\/catalog\/connections\/w-6\/tree\?.*database=ventas/.test(path)
-      ? { database: 'ventas', schemas: [{ name: 'comercial', tableCount: 9 }, { name: 'finanzas', tableCount: null, reason: 'permission_denied' }, { name: 'public', tableCount: null, reason: 'timeout' }] } : undefined),
-    action: async (p) => { await p.getByRole('button', { name: /^Servidor Central, / }).click(); await p.getByRole('button', { name: /^ventas/ }).click(); await p.getByRole('checkbox', { name: /^Select clientes,/ }).waitFor(); await p.getByRole('group', { name: 'finanzas' }).evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().bottom + window.scrollY - window.innerHeight + 260)); await p.waitForTimeout(500); },
+  wizardShot('semantic-model-wizard-query-history-off', { tall: true, path: '/semantic-models/new?draft=d-history', viewports: ['desktop', 'phone'], modes: ['dark'], respond: wizardHistories({ 'w-1': queryHistory({ windowDays: 7 }) }) }),
+  wizardShot('semantic-model-wizard-generate', { path: '/semantic-models/new?draft=d-generate', tall: true, settle: 2000 }),
+  // #1370: a start that is refused because there is no AI provider
+  wizardShot('semantic-model-wizard-generate-no-provider', {
+    path: '/semantic-models/new?draft=d-generate', viewports: ['desktop', 'phone'], tall: true, settle: 1500,
+    mock: (method, p) => (method === 'POST' && /\/semantic-models\/runs$/.test(p) ? { status: 409, json: { code: 'LLM_NOT_CONFIGURED', message: 'No AI provider is configured' } } : undefined),
+    action: async (p) => { await p.getByRole('button', { name: 'Generate', exact: true }).click(); await p.getByText('No AI provider is set up.').waitFor(); },
   }),
-  wizardShot('semantic-model-wizard-columns', { action: async (p) => { await wizardServidor(p); await p.getByRole('button', { name: 'Show the columns of pedidos', exact: true }).click(); await p.getByText('vendedor_id').waitFor(); await p.waitForTimeout(500); } }),
+  wizardShot('semantic-model-wizard-generate-reading', { path: '/semantic-models/new?draft=d-reading', viewports: ['desktop', 'phone'], tall: true, settle: 2000 }),
+  wizardShot('semantic-model-wizard-resume', {
+    path: '/semantic-models/new', viewports: ['desktop', 'phone'],
+    respond: (method, path) => (method === 'GET' && /\/semantic-models\/drafts$/.test(path)
+      ? { items: [wizardSummary(WIZARD_DRAFTS['d-generate']), wizardSummary(WIZARD_DRAFTS['d-context'], { name: 'Compras de Guanacaste', updatedAt: ago(60 * 26) })], max: 10 } : undefined),
+  }),
+  // #1343: the step Tables of the wizard (docs/ux/mocks/semantic-model-context-and-evidence/04-tables.png).
+  tablesShot('search', { action: (p) => wizardSearch(p, 'order') }),
+  tablesShot('browse', { action: wizardBrowse }),
+  tablesShot('tray', { path: '/semantic-models/new?draft=d-tables-chosen', action: (p) => wizardSearch(p, 'order') }),
+  tablesShot('partial', {
+    answer: (body) => ({ ...body, items: body.items.filter((t) => t.connectionId !== 'w-2'), total: 316, totalIsExact: false, partial: [{ connectionId: 'w-2', reason: 'timeout' }] }), action: (p) => wizardSearch(p, 'order'),
+  }),
+  tablesShot('over-limit', { answer: (body) => ({ ...body, total: 4_812, totalPages: 193, hasMore: true }), action: (p) => wizardSearch(p, 'order') }),
+  // #1349: only the tables people query, the most queried first
+  tablesShot('queried', {
+    usage: wizardUsage, modes: ['dark'],
+    action: async (p) => {
+      await p.getByRole('button', { name: 'Queried in 90 days' }).click();
+      await wizardSearch(p, 'order');
+      await p.getByText(/Knecta does not find it any more/).waitFor();
+      await p.waitForTimeout(500);
+    },
+  }),
+  tablesShot('documents', { action: async (p) => { await p.getByRole('button', { name: 'In your documents' }).click(); await p.getByRole('list', { name: 'Tables', exact: true }).waitFor(); await p.waitForTimeout(500); } }),
+  tablesShot('lake', { path: '/semantic-models/new?draft=d-tables-lake', action: async (p) => { await p.getByRole('button', { name: /^pedidos/ }).click(); await p.waitForTimeout(500); } }),
+  // The window as a person sees it: the notice of an added search and, on a phone, the bar
+  tablesShot('added', { tall: false, action: async (p) => { await wizardSearch(p, 'order'); await p.getByRole('button', { name: /^Select all/ }).click(); await p.getByText(/tables added/).waitFor(); await p.waitForTimeout(500); } }),
+  tablesShot('selection', { tall: false, path: '/semantic-models/new?draft=d-tables-chosen', action: async (p) => { await p.getByRole('button', { name: /^See the \d+ tables$/ }).click(); await p.getByRole('dialog').waitFor(); await p.waitForTimeout(600); } }),
+  tablesShot('scope', { tall: false, action: async (p) => { await p.getByRole('button', { name: /^Connection/ }).first().click(); await p.getByRole('menuitemradio', { name: 'Almacén de ventas' }).click(); await p.getByRole('button', { name: /^Database/ }).click(); await p.getByRole('dialog').getByRole('button', { name: 'VENTAS_DEMO' }).or(p.getByRole('dialog').getByRole('button', { name: 'ANALITICA' })).first().waitFor(); await p.waitForTimeout(500); } }),
+  tablesShot('columns', { tall: false, action: async (p) => { await wizardSearch(p, 'order'); await p.getByRole('button', { name: 'Show the columns of ORDERS', exact: true }).click(); await p.getByText('CUSTOMER_ID').waitFor(); await p.waitForTimeout(500); } }),
   // #895: the New connection page, opened directly and from the wizard with a selection kept.
   { name: 'connection-new', path: '/connections/new', viewports: ['desktop', 'tablet', 'phone'], modes: ['light', 'dark'], sizes: WIZARD_SIZES, tall: true, settle: 1000, respond: testConnectionOk, action: fillNewConnection },
-  wizardShot('connection-new-from-wizard', { tall: true, respond: testConnectionOk, action: async (p) => { await wizardServidor(p); await wizardToSources(p); await p.getByRole('link', { name: 'New connection' }).click(); await fillNewConnection(p); } }),
-  // #643: step 2 as it opens, filled in with two files (mock 02), and with a context the model cannot read at once
-  { name: 'semantic-model-wizard-context-empty', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: wizardToNameStep },
-  { name: 'semantic-model-wizard-context', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, action: wizardToContext },
-  { name: 'semantic-model-wizard-context-over', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, contextWindow: 65_000, action: wizardToContext },
-  // #646: a run over two connections: the wizard's step 3, the runs list, its report, and the review of what it found
-  { name: 'semantic-model-run-connections', path: '/semantic-models/new', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, respond: sm646Respond, action: startWizardRun },
+  wizardShot('connection-new-from-wizard', { tall: true, respond: testConnectionOk, path: '/semantic-models/new?draft=d-connections', action: async (p) => { await p.getByRole('link', { name: 'New connection' }).click(); await fillNewConnection(p); } }),
+  // #646: a run over two connections: the end of the wizard, the runs list, its report, and the review of what it found
+  { name: 'semantic-model-run-connections', path: '/semantic-models/new?draft=d-generate', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1000, respond: sm646Respond, action: startWizardRun },
   { name: 'semantic-model-runs-connections', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1000, respond: sm646Respond, action: async (p) => { await p.getByRole('tab', { name: 'Runs' }).click(); await p.waitForTimeout(800); } },
+  { name: 'semantic-model-run-report-query-history', path: '/semantic-models/m-1/run-report', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1500, respond: sm1349Respond },
   { name: 'semantic-model-run-report-connections', path: '/semantic-models/m-1/run-report', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500, respond: sm646Respond },
   { name: 'semantic-model-overview-connections', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: sm646Respond },
   // #1223: "Instructions for AI" in edit mode, and after a save that leaves an ontology out of date (reading is the shot above)
@@ -4002,6 +4473,44 @@ const SHOTS = [
       await p.getByRole('button', { name: 'Context', exact: true }).first().click();
       await p.getByRole('dialog', { name: /Generation context/ }).getByRole('button', { name: 'Edit' }).click();
       await p.waitForTimeout(900);
+      // The text is measured when it opens; on a phone its size is below the fold
+      await p.getByRole('region', { name: 'Size of the context' }).evaluate((el) => el.scrollIntoView({ block: 'end' }));
+      await p.waitForTimeout(300);
+    },
+  },
+  {
+    // #1339: the same context with a model that reads less: each step reads parts of it
+    name: 'semantic-model-context-editor-selected', contextWindow: 65_000, path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200,
+    respond: (_method, path) => (/\/semantic-models\/m-1\/context$/.test(path) ? {
+      ...SMS_CONTEXT,
+      parts: [
+        { id: 'cp-1', kind: 'text', title: '', text: SMS_CONTEXT.context, addedBy: SMS_CONTEXT.createdBy, addedAt: ago(60 * 24 * 9) },
+        { id: 'cp-2', kind: 'file', title: 'Glosario de ventas.md', text: contextWords(18_400), addedBy: SMS_CONTEXT.updatedBy, addedAt: ago(60 * 24 * 3) },
+      ],
+    } : undefined),
+    action: async (p) => {
+      await p.getByRole('button', { name: 'Context', exact: true }).first().click();
+      await p.getByRole('dialog', { name: /Generation context/ }).getByRole('button', { name: 'Edit' }).click();
+      await p.waitForTimeout(900);
+      // The text is measured when it opens; on a phone its size is below the fold
+      await p.getByRole('region', { name: 'Size of the context' }).evaluate((el) => el.scrollIntoView({ block: 'end' }));
+      await p.waitForTimeout(300);
+    },
+  },
+  {
+    // #1337 (mock 02 of docs/ux/mocks/semantic-model-context-and-evidence/): files read by the API, one of each state
+    name: 'semantic-model-context-files', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, dialog: true,
+    sizes: { desktop: { width: 1440, height: 1300 }, phone: { width: 390, height: 1200 } },
+    respond: contextFilesRespond,
+    action: async (p, vp) => {
+      await p.getByRole('button', { name: 'Context', exact: true }).first().click();
+      await p.getByRole('dialog', { name: /Generation context/ }).getByRole('button', { name: 'Edit' }).click();
+      await p.getByLabel('Files to add').setInputFiles({ name: 'Política de devoluciones.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7') });
+      await p.getByText('Reading page 31 of 58').waitFor();
+      await p.getByLabel('Files to add').setInputFiles({ name: 'Política de precios.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7') });
+      await p.getByText('New', { exact: true }).waitFor();
+      if (vp === 'phone') await p.getByRole('region', { name: 'Your files' }).evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      await p.waitForTimeout(1200);
     },
   },
   {
@@ -4016,6 +4525,32 @@ const SHOTS = [
       await p.waitForTimeout(1500);
     },
   },
+  // #1341 (mocks 07 to 12): the Context card with and without a context, the editor, what a change affects, the update and its version
+  cardShot('card', { tall: true, respond: contextCard() }),
+  cardShot('card-empty', { tall: true, respond: contextCard({ context: CARD_EMPTY }) }),
+  cardShot('card-many', {
+    modes: ['dark'], tall: true,
+    respond: contextCard({ context: cardContext([{ ...CARD_BEFORE.parts[0], text: Array.from({ length: 12 }, () => CARD_NOTES).join('\n') }, ...Array.from({ length: 50 }, (_, i) => contextFile(`cm-${i}`, `Manual de ventas ${i + 1}.pdf`, i === 1 ? { pages: 40, pagesWithoutText: 6, readStatus: 'partial', readCode: 'NO_TEXT' } : { pages: 20 + i }))]) }),
+  }),
+  cardShot('card-edit', { dialog: true, sizes: { desktop: { width: 1440, height: 1200 }, phone: { width: 390, height: 1200 } }, respond: contextCard(), action: cardEdit }),
+  cardShot('impact', { dialog: true, sizes: { desktop: { width: 1440, height: 1200 }, phone: { width: 390, height: 1100 } }, respond: contextCard(), action: cardImpact }),
+  cardShot('impact-everything', { modes: ['dark'], dialog: true, sizes: { desktop: { width: 1440, height: 1200 }, phone: { width: 390, height: 1100 } }, respond: contextCard({ impact: CARD_IMPACT_ALL }), action: cardImpactOf(cardEdit) }),
+  cardShot('updated', {
+    tall: true, respond: contextCard(),
+    action: async (p) => {
+      await cardSave(p);
+      const close = p.getByRole('dialog').getByRole('button', { name: /^(Close|Done)/ });
+      await close.first().click();
+      await p.getByRole('button', { name: 'Compare the 4 items' }).waitFor();
+      await p.waitForTimeout(800);
+    },
+  }),
+  cardShot('not-started', {
+    modes: ['dark'], respond: contextCard({ runRefused: true }),
+    mock: (method, path) => (method === 'POST' && /\/m-1\/runs$/.test(path) ? { status: 429, json: { code: 'TOKEN_BUDGET_EXCEEDED', message: 'You reached your daily token limit. It starts again at midnight UTC.' } } : undefined),
+    action: async (p) => { await cardSave(p); await p.getByRole('button', { name: 'Start the update' }).waitFor(); await p.waitForTimeout(500); },
+  }),
+  { name: 'semantic-model-history-context', path: '/semantic-models/m-1/history', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: contextHistory },
   { name: 'semantic-model-regenerate-context', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Regenerate this dataset' }).click(); await p.waitForTimeout(800); } },
   {
     name: 'semantic-model-regenerate-context-override', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200,
@@ -4044,6 +4579,31 @@ const SHOTS = [
   { name: 'ontology-delete-stopped', path: '/ontologies/o-d1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: deletionRespond({ status: 'deleting', deletion: DELETIONS.stopped }) },
   { name: 'ontologies-deleted', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], ...DELETED },
   // Deleting a semantic model (#826): the progress and the end
+  // #1350: what to review first, the review tabs in review order, and the three blocks of the run report
+  { name: 'semantic-model-review-first', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: sm1350Respond },
+  { name: 'semantic-model-review-first-empty', path: '/semantic-models/m-1', viewports: ['phone'], modes: ['light'], tall: true, settle: 1200, respond: (method, path) => (/\/m-1\/elements\?.*sort=review/.test(path) ? { items: [], total: 0, page: 1, pageSize: 5, totalPages: 0, modelVersion: 7 } : sm1350Respond(method, path)) },
+  { name: 'semantic-model-review-order-relationships', path: '/semantic-models/m-1/relationships', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: sm1350Respond },
+  { name: 'semantic-model-review-order-metrics', path: '/semantic-models/m-1/metrics?source=names_only', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: sm1350Respond },
+  { name: 'semantic-model-review-order-datasets', path: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: sm1350Respond },
+  { name: 'semantic-model-review-order-fields', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['phone'], modes: ['light'], tall: true, settle: 1200, respond: sm1350Respond },
+  { name: 'semantic-model-run-report-blocks', path: '/semantic-models/m-1/run-report', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500, respond: sm1350RunRespond },
+  // Mock 14: the YAML tab, which holds neither the context nor what was learned from the SQL
+  { name: 'semantic-model-yaml', path: '/semantic-models/m-1/yaml', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
+  // #1348: where an element comes from, in the panels, in the run report, and the passage a line opens
+  { name: 'semantic-model-relationship-source', path: '/semantic-models/m-1/relationships', sizes: { desktop: { width: 1440, height: 1300 }, phone: { width: 390, height: 844 } }, viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: provenanceRespond, action: async (p) => { await p.getByText('orders.store_code → stores.code', { exact: true }).first().click(); await toWhereFrom(p); } },
+  { name: 'semantic-model-metric-source', path: '/semantic-models/m-1/metrics', sizes: { desktop: { width: 1440, height: 1300 }, phone: { width: 390, height: 844 } }, viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: provenanceRespond, action: async (p) => { await p.getByText('total_revenue', { exact: true }).first().click(); await toWhereFrom(p); } },
+  { name: 'semantic-model-field-source', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', sizes: { desktop: { width: 1440, height: 1300 }, phone: { width: 390, height: 844 } }, viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: provenanceRespond, action: toWhereFrom },
+  { name: 'semantic-model-dataset-source', path: '/semantic-models/m-1/datasets?dataset=orders', sizes: { desktop: { width: 1440, height: 1300 }, phone: { width: 390, height: 844 } }, viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: provenanceRespond, action: toWhereFrom },
+  { name: 'semantic-model-run-report-source', path: '/semantic-models/m-1/run-report', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: provenanceRespond, action: async (p) => { await p.getByRole('region', { name: 'Review these first' }).evaluate((el) => el.scrollIntoView({ block: 'center' })); await p.waitForTimeout(300); } },
+  {
+    name: 'semantic-model-context-section', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: provenanceRespond, dialog: true,
+    action: async (p) => {
+      await toWhereFrom(p);
+      await p.getByRole('button', { name: 'Diccionario de datos ERP.pdf, pages 12 to 14' }).last().click();
+      await p.getByText('3.2 Pedidos de venta').waitFor();
+      await p.waitForTimeout(400);
+    },
+  },
   { name: 'semantic-models-deleting', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: modelDeletionRespond(MODEL_DELETIONS.running) },
   { name: 'semantic-model-delete-running', path: '/semantic-models/m-d1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: modelDeletionRespond(MODEL_DELETIONS.running) },
   { name: 'semantic-model-delete-connection-lost', path: '/semantic-models/m-d1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, ...connectionLost(/\/semantic-models\/m-d1$/, { respond: modelDeletionRespond(MODEL_DELETIONS.running) }) },
@@ -4746,6 +5306,7 @@ try {
           const own = shot.mock?.(req.method(), new URL(req.url()).pathname);
           if (own) return route.fulfill(own);
           if (/\/semantic-models\/context\/measure$/.test(path)) return route.fulfill({ status: 200, json: { data: measureAnswer(req.postDataJSON(), shot.contextWindow) } });
+          if (/\/catalog\/tables\/resolve$/.test(path)) return route.fulfill({ status: 200, json: { data: resolveTables(req.postDataJSON()) } });
           if (/\/semantic-models\/runs\/[^/]+\/stream$/.test(path)) {
             return route.fulfill({ status: 200, contentType: 'text/event-stream', body: RUN_STREAM_EVENTS.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('') });
           }

@@ -40,6 +40,7 @@ import type {
 } from './types';
 import type { ReflectFindingLine, ReflectLatestResult } from './prompts/reflect.prompt';
 import { briefPeriodNote } from './prompts/investigate.prompt';
+import { traceErrorText } from '../../../llm/credential-redaction';
 
 /**
  * Research investigate stage (DA4.11, #344; docs/specs/DATA_AGENT_RESEARCH.md
@@ -468,7 +469,7 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
           return raw;
         }
         raw.outcome = 'failed';
-        raw.reason = `locate failed: ${err instanceof Error ? err.message : String(err)}`;
+        raw.reason = `locate failed: ${traceErrorText(err)}`;
         raw.durationMs = Date.now() - sqStarted;
         return raw;
       }

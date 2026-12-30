@@ -39,7 +39,11 @@ export function plural(count: number, one: string, many: string): string {
 
 /** The steps a person reads, each made of the graph nodes (phases) of the report. */
 export const STEP_GROUPS: { key: string; label: string; phases: string[]; optional?: boolean }[] = [
+  // #1339: runs before it never had the step
+  { key: 'context', label: 'Read your context', phases: ['read_context'], optional: true },
   { key: 'profile', label: 'Profile the tables', phases: ['profile_tables'] },
+  // #1347: runs before it never had the step
+  { key: 'evidence', label: 'Learn from how the data is used', phases: ['collect_evidence'], optional: true },
   { key: 'describe', label: 'Describe datasets and fields', phases: ['describe_datasets'] },
   { key: 'relationships', label: 'Find and prove relationships', phases: ['discover_relationships', 'generate_relationships', 'prove_relationships'] },
   // #645: only a run over several connections has it
@@ -142,4 +146,20 @@ export function domainsFallbackSentence(domains: NonNullable<SemanticModelRunRep
   if (domains.answer === 'failed') return 'The AI could not suggest domains, and the tables have no database schema to group them by.';
   if (domains.fallback || domains.answer === 'schema_only') return 'The AI could not suggest domains, so the database schemas were used.';
   return null;
+}
+
+/** Which rows the run profiled (#1345), as one sentence; null for a run that did not record it. */
+export function sampleSentence(report: SemanticModelRunReport): string | null {
+  const sampled = (report.profile?.tables ?? []).filter((t) => t.sampleKind && t.sampledRows !== null);
+  if (!report.profile || sampled.length === 0) return null;
+  const { sampleRows } = report.profile;
+  const random = sampled.filter((t) => t.sampleKind === 'random').length;
+  const whole = sampled.filter((t) => t.sampleKind === 'first_rows' && (t.sampledRows ?? 0) < sampleRows).length;
+  const first = sampled.length - random - whole;
+  const parts = [
+    whole > 0 ? `every row of ${plural(whole, 'table', 'tables')}` : null,
+    random > 0 ? `random rows of ${plural(random, 'table', 'tables')}` : null,
+    first > 0 ? `only the first rows of ${plural(first, 'table', 'tables')}` : null,
+  ].filter((p): p is string => p !== null);
+  return `Profiled ${parts.join(', ').replace(/, ([^,]*)$/, ' and $1')}.`;
 }

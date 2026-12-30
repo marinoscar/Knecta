@@ -1,0 +1,409 @@
+table,column,meaning
+SHIPMENTS,FIELD_1,Value 1 of the delivery note
+SHIPMENTS,FIELD_2,Value 2 of the delivery note
+SHIPMENTS,FIELD_3,Value 3 of the delivery note
+SHIPMENTS,FIELD_4,Value 4 of the delivery note
+SHIPMENTS,FIELD_5,Value 5 of the delivery note
+SHIPMENTS,FIELD_6,Value 6 of the delivery note
+SHIPMENTS,FIELD_7,Value 7 of the delivery note
+SHIPMENTS,FIELD_8,Value 8 of the delivery note
+SHIPMENTS,FIELD_9,Value 9 of the delivery note
+SHIPMENTS,FIELD_10,Value 10 of the delivery note
+SHIPMENTS,FIELD_11,Value 11 of the delivery note
+SHIPMENTS,FIELD_12,Value 12 of the delivery note
+SHIPMENTS,FIELD_13,Value 13 of the delivery note
+SHIPMENTS,FIELD_14,Value 14 of the delivery note
+SHIPMENTS,FIELD_15,Value 15 of the delivery note
+SHIPMENTS,FIELD_16,Value 16 of the delivery note
+SHIPMENTS,FIELD_17,Value 17 of the delivery note
+SHIPMENTS,FIELD_18,Value 18 of the delivery note
+SHIPMENTS,FIELD_19,Value 19 of the delivery note
+SHIPMENTS,FIELD_20,Value 20 of the delivery note
+SHIPMENTS,FIELD_21,Value 21 of the delivery note
+SHIPMENTS,FIELD_22,Value 22 of the delivery note
+SHIPMENTS,FIELD_23,Value 23 of the delivery note
+SHIPMENTS,FIELD_24,Value 24 of the delivery note
+SHIPMENTS,FIELD_25,Value 25 of the delivery note
+SHIPMENTS,FIELD_26,Value 26 of the delivery note
+SHIPMENTS,FIELD_27,Value 27 of the delivery note
+SHIPMENTS,FIELD_28,Value 28 of the delivery note
+SHIPMENTS,FIELD_29,Value 29 of the delivery note
+SHIPMENTS,FIELD_30,Value 30 of the delivery note
+SHIPMENTS,FIELD_31,Value 31 of the delivery note
+SHIPMENTS,FIELD_32,Value 32 of the delivery note
+SHIPMENTS,FIELD_33,Value 33 of the delivery note
+SHIPMENTS,FIELD_34,Value 34 of the delivery note
+SHIPMENTS,FIELD_35,Value 35 of the delivery note
+SHIPMENTS,FIELD_36,Value 36 of the delivery note
+SHIPMENTS,FIELD_37,Value 37 of the delivery note
+SHIPMENTS,FIELD_38,Value 38 of the delivery note
+SHIPMENTS,FIELD_39,Value 39 of the delivery note
+SHIPMENTS,FIELD_40,Value 40 of the delivery note
+SHIPMENTS,FIELD_41,Value 41 of the delivery note
+SHIPMENTS,FIELD_42,Value 42 of the delivery note
+SHIPMENTS,FIELD_43,Value 43 of the delivery note
+SHIPMENTS,FIELD_44,Value 44 of the delivery note
+SHIPMENTS,FIELD_45,Value 45 of the delivery note
+SHIPMENTS,FIELD_46,Value 46 of the delivery note
+SHIPMENTS,FIELD_47,Value 47 of the delivery note
+SHIPMENTS,FIELD_48,Value 48 of the delivery note
+SHIPMENTS,FIELD_49,Value 49 of the delivery note
+SHIPMENTS,FIELD_50,Value 50 of the delivery note
+SHIPMENTS,FIELD_51,Value 51 of the delivery note
+SHIPMENTS,FIELD_52,Value 52 of the delivery note
+SHIPMENTS,FIELD_53,Value 53 of the delivery note
+SHIPMENTS,FIELD_54,Value 54 of the delivery note
+SHIPMENTS,FIELD_55,Value 55 of the delivery note
+SHIPMENTS,FIELD_56,Value 56 of the delivery note
+SHIPMENTS,FIELD_57,Value 57 of the delivery note
+SHIPMENTS,FIELD_58,Value 58 of the delivery note
+SHIPMENTS,FIELD_59,Value 59 of the delivery note
+SHIPMENTS,FIELD_60,Value 60 of the delivery note
+SHIPMENTS,FIELD_61,Value 61 of the delivery note
+SHIPMENTS,FIELD_62,Value 62 of the delivery note
+SHIPMENTS,FIELD_63,Value 63 of the delivery note
+SHIPMENTS,FIELD_64,Value 64 of the delivery note
+SHIPMENTS,FIELD_65,Value 65 of the delivery note
+SHIPMENTS,FIELD_66,Value 66 of the delivery note
+SHIPMENTS,FIELD_67,Value 67 of the delivery note
+SHIPMENTS,FIELD_68,Value 68 of the delivery note
+SHIPMENTS,FIELD_69,Value 69 of the delivery note
+SHIPMENTS,FIELD_70,Value 70 of the delivery note
+SHIPMENTS,FIELD_71,Value 71 of the delivery note
+SHIPMENTS,FIELD_72,Value 72 of the delivery note
+SHIPMENTS,FIELD_73,Value 73 of the delivery note
+SHIPMENTS,FIELD_74,Value 74 of the delivery note
+SHIPMENTS,FIELD_75,Value 75 of the delivery note
+SHIPMENTS,FIELD_76,Value 76 of the delivery note
+SHIPMENTS,FIELD_77,Value 77 of the delivery note
+SHIPMENTS,FIELD_78,Value 78 of the delivery note
+SHIPMENTS,FIELD_79,Value 79 of the delivery note
+SHIPMENTS,FIELD_80,Value 80 of the delivery note
+SHIPMENTS,FIELD_81,Value 81 of the delivery note
+SHIPMENTS,FIELD_82,Value 82 of the delivery note
+SHIPMENTS,FIELD_83,Value 83 of the delivery note
+SHIPMENTS,FIELD_84,Value 84 of the delivery note
+SHIPMENTS,FIELD_85,Value 85 of the delivery note
+SHIPMENTS,FIELD_86,Value 86 of the delivery note
+SHIPMENTS,FIELD_87,Value 87 of the delivery note
+SHIPMENTS,FIELD_88,Value 88 of the delivery note
+SHIPMENTS,FIELD_89,Value 89 of the delivery note
+SHIPMENTS,FIELD_90,Value 90 of the delivery note
+SHIPMENTS,FIELD_91,Value 91 of the delivery note
+SHIPMENTS,FIELD_92,Value 92 of the delivery note
+SHIPMENTS,FIELD_93,Value 93 of the delivery note
+SHIPMENTS,FIELD_94,Value 94 of the delivery note
+SHIPMENTS,FIELD_95,Value 95 of the delivery note
+SHIPMENTS,FIELD_96,Value 96 of the delivery note
+SHIPMENTS,FIELD_97,Value 97 of the delivery note
+SHIPMENTS,FIELD_98,Value 98 of the delivery note
+SHIPMENTS,FIELD_99,Value 99 of the delivery note
+SHIPMENTS,FIELD_100,Value 100 of the delivery note
+SHIPMENTS,FIELD_101,Value 101 of the delivery note
+SHIPMENTS,FIELD_102,Value 102 of the delivery note
+SHIPMENTS,FIELD_103,Value 103 of the delivery note
+SHIPMENTS,FIELD_104,Value 104 of the delivery note
+SHIPMENTS,FIELD_105,Value 105 of the delivery note
+SHIPMENTS,FIELD_106,Value 106 of the delivery note
+SHIPMENTS,FIELD_107,Value 107 of the delivery note
+SHIPMENTS,FIELD_108,Value 108 of the delivery note
+SHIPMENTS,FIELD_109,Value 109 of the delivery note
+SHIPMENTS,FIELD_110,Value 110 of the delivery note
+SHIPMENTS,FIELD_111,Value 111 of the delivery note
+SHIPMENTS,FIELD_112,Value 112 of the delivery note
+SHIPMENTS,FIELD_113,Value 113 of the delivery note
+SHIPMENTS,FIELD_114,Value 114 of the delivery note
+SHIPMENTS,FIELD_115,Value 115 of the delivery note
+SHIPMENTS,FIELD_116,Value 116 of the delivery note
+SHIPMENTS,FIELD_117,Value 117 of the delivery note
+SHIPMENTS,FIELD_118,Value 118 of the delivery note
+SHIPMENTS,FIELD_119,Value 119 of the delivery note
+SHIPMENTS,FIELD_120,Value 120 of the delivery note
+SHIPMENTS,FIELD_121,Value 121 of the delivery note
+SHIPMENTS,FIELD_122,Value 122 of the delivery note
+SHIPMENTS,FIELD_123,Value 123 of the delivery note
+SHIPMENTS,FIELD_124,Value 124 of the delivery note
+SHIPMENTS,FIELD_125,Value 125 of the delivery note
+SHIPMENTS,FIELD_126,Value 126 of the delivery note
+SHIPMENTS,FIELD_127,Value 127 of the delivery note
+SHIPMENTS,FIELD_128,Value 128 of the delivery note
+SHIPMENTS,FIELD_129,Value 129 of the delivery note
+SHIPMENTS,FIELD_130,Value 130 of the delivery note
+SHIPMENTS,FIELD_131,Value 131 of the delivery note
+SHIPMENTS,FIELD_132,Value 132 of the delivery note
+SHIPMENTS,FIELD_133,Value 133 of the delivery note
+SHIPMENTS,FIELD_134,Value 134 of the delivery note
+SHIPMENTS,FIELD_135,Value 135 of the delivery note
+SHIPMENTS,FIELD_136,Value 136 of the delivery note
+SHIPMENTS,FIELD_137,Value 137 of the delivery note
+SHIPMENTS,FIELD_138,Value 138 of the delivery note
+SHIPMENTS,FIELD_139,Value 139 of the delivery note
+SHIPMENTS,FIELD_140,Value 140 of the delivery note
+SHIPMENTS,FIELD_141,Value 141 of the delivery note
+SHIPMENTS,FIELD_142,Value 142 of the delivery note
+SHIPMENTS,FIELD_143,Value 143 of the delivery note
+SHIPMENTS,FIELD_144,Value 144 of the delivery note
+SHIPMENTS,FIELD_145,Value 145 of the delivery note
+SHIPMENTS,FIELD_146,Value 146 of the delivery note
+SHIPMENTS,FIELD_147,Value 147 of the delivery note
+SHIPMENTS,FIELD_148,Value 148 of the delivery note
+SHIPMENTS,FIELD_149,Value 149 of the delivery note
+SHIPMENTS,FIELD_150,Value 150 of the delivery note
+SHIPMENTS,FIELD_151,Value 151 of the delivery note
+SHIPMENTS,FIELD_152,Value 152 of the delivery note
+SHIPMENTS,FIELD_153,Value 153 of the delivery note
+SHIPMENTS,FIELD_154,Value 154 of the delivery note
+SHIPMENTS,FIELD_155,Value 155 of the delivery note
+SHIPMENTS,FIELD_156,Value 156 of the delivery note
+SHIPMENTS,FIELD_157,Value 157 of the delivery note
+SHIPMENTS,FIELD_158,Value 158 of the delivery note
+SHIPMENTS,FIELD_159,Value 159 of the delivery note
+SHIPMENTS,FIELD_160,Value 160 of the delivery note
+SHIPMENTS,FIELD_161,Value 161 of the delivery note
+SHIPMENTS,FIELD_162,Value 162 of the delivery note
+SHIPMENTS,FIELD_163,Value 163 of the delivery note
+SHIPMENTS,FIELD_164,Value 164 of the delivery note
+SHIPMENTS,FIELD_165,Value 165 of the delivery note
+SHIPMENTS,FIELD_166,Value 166 of the delivery note
+SHIPMENTS,FIELD_167,Value 167 of the delivery note
+SHIPMENTS,FIELD_168,Value 168 of the delivery note
+SHIPMENTS,FIELD_169,Value 169 of the delivery note
+SHIPMENTS,FIELD_170,Value 170 of the delivery note
+SHIPMENTS,FIELD_171,Value 171 of the delivery note
+SHIPMENTS,FIELD_172,Value 172 of the delivery note
+SHIPMENTS,FIELD_173,Value 173 of the delivery note
+SHIPMENTS,FIELD_174,Value 174 of the delivery note
+SHIPMENTS,FIELD_175,Value 175 of the delivery note
+SHIPMENTS,FIELD_176,Value 176 of the delivery note
+SHIPMENTS,FIELD_177,Value 177 of the delivery note
+SHIPMENTS,FIELD_178,Value 178 of the delivery note
+SHIPMENTS,FIELD_179,Value 179 of the delivery note
+SHIPMENTS,FIELD_180,Value 180 of the delivery note
+SHIPMENTS,FIELD_181,Value 181 of the delivery note
+SHIPMENTS,FIELD_182,Value 182 of the delivery note
+SHIPMENTS,FIELD_183,Value 183 of the delivery note
+SHIPMENTS,FIELD_184,Value 184 of the delivery note
+SHIPMENTS,FIELD_185,Value 185 of the delivery note
+SHIPMENTS,FIELD_186,Value 186 of the delivery note
+SHIPMENTS,FIELD_187,Value 187 of the delivery note
+SHIPMENTS,FIELD_188,Value 188 of the delivery note
+SHIPMENTS,FIELD_189,Value 189 of the delivery note
+SHIPMENTS,FIELD_190,Value 190 of the delivery note
+SHIPMENTS,FIELD_191,Value 191 of the delivery note
+SHIPMENTS,FIELD_192,Value 192 of the delivery note
+SHIPMENTS,FIELD_193,Value 193 of the delivery note
+SHIPMENTS,FIELD_194,Value 194 of the delivery note
+SHIPMENTS,FIELD_195,Value 195 of the delivery note
+SHIPMENTS,FIELD_196,Value 196 of the delivery note
+SHIPMENTS,FIELD_197,Value 197 of the delivery note
+SHIPMENTS,FIELD_198,Value 198 of the delivery note
+SHIPMENTS,FIELD_199,Value 199 of the delivery note
+SHIPMENTS,FIELD_200,Value 200 of the delivery note
+SHIPMENTS,FIELD_201,Value 201 of the delivery note
+SHIPMENTS,FIELD_202,Value 202 of the delivery note
+SHIPMENTS,FIELD_203,Value 203 of the delivery note
+SHIPMENTS,FIELD_204,Value 204 of the delivery note
+SHIPMENTS,FIELD_205,Value 205 of the delivery note
+SHIPMENTS,FIELD_206,Value 206 of the delivery note
+SHIPMENTS,FIELD_207,Value 207 of the delivery note
+SHIPMENTS,FIELD_208,Value 208 of the delivery note
+SHIPMENTS,FIELD_209,Value 209 of the delivery note
+SHIPMENTS,FIELD_210,Value 210 of the delivery note
+SHIPMENTS,FIELD_211,Value 211 of the delivery note
+SHIPMENTS,FIELD_212,Value 212 of the delivery note
+SHIPMENTS,FIELD_213,Value 213 of the delivery note
+SHIPMENTS,FIELD_214,Value 214 of the delivery note
+SHIPMENTS,FIELD_215,Value 215 of the delivery note
+SHIPMENTS,FIELD_216,Value 216 of the delivery note
+SHIPMENTS,FIELD_217,Value 217 of the delivery note
+SHIPMENTS,FIELD_218,Value 218 of the delivery note
+SHIPMENTS,FIELD_219,Value 219 of the delivery note
+SHIPMENTS,FIELD_220,Value 220 of the delivery note
+SHIPMENTS,FIELD_221,Value 221 of the delivery note
+SHIPMENTS,FIELD_222,Value 222 of the delivery note
+SHIPMENTS,FIELD_223,Value 223 of the delivery note
+SHIPMENTS,FIELD_224,Value 224 of the delivery note
+SHIPMENTS,FIELD_225,Value 225 of the delivery note
+SHIPMENTS,FIELD_226,Value 226 of the delivery note
+SHIPMENTS,FIELD_227,Value 227 of the delivery note
+SHIPMENTS,FIELD_228,Value 228 of the delivery note
+SHIPMENTS,FIELD_229,Value 229 of the delivery note
+GL_ENTRIES,FIELD_1,Value 1 of the booking
+GL_ENTRIES,FIELD_2,Value 2 of the booking
+GL_ENTRIES,FIELD_3,Value 3 of the booking
+GL_ENTRIES,FIELD_4,Value 4 of the booking
+GL_ENTRIES,FIELD_5,Value 5 of the booking
+GL_ENTRIES,FIELD_6,Value 6 of the booking
+GL_ENTRIES,FIELD_7,Value 7 of the booking
+GL_ENTRIES,FIELD_8,Value 8 of the booking
+GL_ENTRIES,FIELD_9,Value 9 of the booking
+GL_ENTRIES,FIELD_10,Value 10 of the booking
+GL_ENTRIES,FIELD_11,Value 11 of the booking
+GL_ENTRIES,FIELD_12,Value 12 of the booking
+GL_ENTRIES,FIELD_13,Value 13 of the booking
+GL_ENTRIES,FIELD_14,Value 14 of the booking
+GL_ENTRIES,FIELD_15,Value 15 of the booking
+GL_ENTRIES,FIELD_16,Value 16 of the booking
+GL_ENTRIES,FIELD_17,Value 17 of the booking
+GL_ENTRIES,FIELD_18,Value 18 of the booking
+GL_ENTRIES,FIELD_19,Value 19 of the booking
+GL_ENTRIES,FIELD_20,Value 20 of the booking
+GL_ENTRIES,FIELD_21,Value 21 of the booking
+GL_ENTRIES,FIELD_22,Value 22 of the booking
+GL_ENTRIES,FIELD_23,Value 23 of the booking
+GL_ENTRIES,FIELD_24,Value 24 of the booking
+GL_ENTRIES,FIELD_25,Value 25 of the booking
+GL_ENTRIES,FIELD_26,Value 26 of the booking
+GL_ENTRIES,FIELD_27,Value 27 of the booking
+GL_ENTRIES,FIELD_28,Value 28 of the booking
+GL_ENTRIES,FIELD_29,Value 29 of the booking
+GL_ENTRIES,FIELD_30,Value 30 of the booking
+GL_ENTRIES,FIELD_31,Value 31 of the booking
+GL_ENTRIES,FIELD_32,Value 32 of the booking
+GL_ENTRIES,FIELD_33,Value 33 of the booking
+GL_ENTRIES,FIELD_34,Value 34 of the booking
+GL_ENTRIES,FIELD_35,Value 35 of the booking
+GL_ENTRIES,FIELD_36,Value 36 of the booking
+GL_ENTRIES,FIELD_37,Value 37 of the booking
+GL_ENTRIES,FIELD_38,Value 38 of the booking
+GL_ENTRIES,FIELD_39,Value 39 of the booking
+GL_ENTRIES,FIELD_40,Value 40 of the booking
+GL_ENTRIES,FIELD_41,Value 41 of the booking
+GL_ENTRIES,FIELD_42,Value 42 of the booking
+GL_ENTRIES,FIELD_43,Value 43 of the booking
+GL_ENTRIES,FIELD_44,Value 44 of the booking
+GL_ENTRIES,FIELD_45,Value 45 of the booking
+GL_ENTRIES,FIELD_46,Value 46 of the booking
+GL_ENTRIES,FIELD_47,Value 47 of the booking
+GL_ENTRIES,FIELD_48,Value 48 of the booking
+GL_ENTRIES,FIELD_49,Value 49 of the booking
+GL_ENTRIES,FIELD_50,Value 50 of the booking
+GL_ENTRIES,FIELD_51,Value 51 of the booking
+GL_ENTRIES,FIELD_52,Value 52 of the booking
+GL_ENTRIES,FIELD_53,Value 53 of the booking
+GL_ENTRIES,FIELD_54,Value 54 of the booking
+GL_ENTRIES,FIELD_55,Value 55 of the booking
+GL_ENTRIES,FIELD_56,Value 56 of the booking
+GL_ENTRIES,FIELD_57,Value 57 of the booking
+GL_ENTRIES,FIELD_58,Value 58 of the booking
+GL_ENTRIES,FIELD_59,Value 59 of the booking
+GL_ENTRIES,FIELD_60,Value 60 of the booking
+GL_ENTRIES,FIELD_61,Value 61 of the booking
+GL_ENTRIES,FIELD_62,Value 62 of the booking
+GL_ENTRIES,FIELD_63,Value 63 of the booking
+GL_ENTRIES,FIELD_64,Value 64 of the booking
+GL_ENTRIES,FIELD_65,Value 65 of the booking
+GL_ENTRIES,FIELD_66,Value 66 of the booking
+GL_ENTRIES,FIELD_67,Value 67 of the booking
+GL_ENTRIES,FIELD_68,Value 68 of the booking
+GL_ENTRIES,FIELD_69,Value 69 of the booking
+GL_ENTRIES,FIELD_70,Value 70 of the booking
+GL_ENTRIES,FIELD_71,Value 71 of the booking
+GL_ENTRIES,FIELD_72,Value 72 of the booking
+GL_ENTRIES,FIELD_73,Value 73 of the booking
+GL_ENTRIES,FIELD_74,Value 74 of the booking
+GL_ENTRIES,FIELD_75,Value 75 of the booking
+GL_ENTRIES,FIELD_76,Value 76 of the booking
+GL_ENTRIES,FIELD_77,Value 77 of the booking
+GL_ENTRIES,FIELD_78,Value 78 of the booking
+GL_ENTRIES,FIELD_79,Value 79 of the booking
+GL_ENTRIES,FIELD_80,Value 80 of the booking
+GL_ENTRIES,FIELD_81,Value 81 of the booking
+GL_ENTRIES,FIELD_82,Value 82 of the booking
+GL_ENTRIES,FIELD_83,Value 83 of the booking
+GL_ENTRIES,FIELD_84,Value 84 of the booking
+GL_ENTRIES,FIELD_85,Value 85 of the booking
+GL_ENTRIES,FIELD_86,Value 86 of the booking
+GL_ENTRIES,FIELD_87,Value 87 of the booking
+GL_ENTRIES,FIELD_88,Value 88 of the booking
+GL_ENTRIES,FIELD_89,Value 89 of the booking
+GL_ENTRIES,FIELD_90,Value 90 of the booking
+GL_ENTRIES,FIELD_91,Value 91 of the booking
+GL_ENTRIES,FIELD_92,Value 92 of the booking
+GL_ENTRIES,FIELD_93,Value 93 of the booking
+GL_ENTRIES,FIELD_94,Value 94 of the booking
+GL_ENTRIES,FIELD_95,Value 95 of the booking
+GL_ENTRIES,FIELD_96,Value 96 of the booking
+GL_ENTRIES,FIELD_97,Value 97 of the booking
+GL_ENTRIES,FIELD_98,Value 98 of the booking
+GL_ENTRIES,FIELD_99,Value 99 of the booking
+GL_ENTRIES,FIELD_100,Value 100 of the booking
+GL_ENTRIES,FIELD_101,Value 101 of the booking
+GL_ENTRIES,FIELD_102,Value 102 of the booking
+GL_ENTRIES,FIELD_103,Value 103 of the booking
+GL_ENTRIES,FIELD_104,Value 104 of the booking
+GL_ENTRIES,FIELD_105,Value 105 of the booking
+GL_ENTRIES,FIELD_106,Value 106 of the booking
+GL_ENTRIES,FIELD_107,Value 107 of the booking
+GL_ENTRIES,FIELD_108,Value 108 of the booking
+GL_ENTRIES,FIELD_109,Value 109 of the booking
+GL_ENTRIES,FIELD_110,Value 110 of the booking
+GL_ENTRIES,FIELD_111,Value 111 of the booking
+GL_ENTRIES,FIELD_112,Value 112 of the booking
+GL_ENTRIES,FIELD_113,Value 113 of the booking
+GL_ENTRIES,FIELD_114,Value 114 of the booking
+GL_ENTRIES,FIELD_115,Value 115 of the booking
+GL_ENTRIES,FIELD_116,Value 116 of the booking
+GL_ENTRIES,FIELD_117,Value 117 of the booking
+GL_ENTRIES,FIELD_118,Value 118 of the booking
+GL_ENTRIES,FIELD_119,Value 119 of the booking
+GL_ENTRIES,FIELD_120,Value 120 of the booking
+GL_ENTRIES,FIELD_121,Value 121 of the booking
+GL_ENTRIES,FIELD_122,Value 122 of the booking
+GL_ENTRIES,FIELD_123,Value 123 of the booking
+GL_ENTRIES,FIELD_124,Value 124 of the booking
+GL_ENTRIES,FIELD_125,Value 125 of the booking
+GL_ENTRIES,FIELD_126,Value 126 of the booking
+GL_ENTRIES,FIELD_127,Value 127 of the booking
+GL_ENTRIES,FIELD_128,Value 128 of the booking
+GL_ENTRIES,FIELD_129,Value 129 of the booking
+GL_ENTRIES,FIELD_130,Value 130 of the booking
+GL_ENTRIES,FIELD_131,Value 131 of the booking
+GL_ENTRIES,FIELD_132,Value 132 of the booking
+GL_ENTRIES,FIELD_133,Value 133 of the booking
+GL_ENTRIES,FIELD_134,Value 134 of the booking
+GL_ENTRIES,FIELD_135,Value 135 of the booking
+GL_ENTRIES,FIELD_136,Value 136 of the booking
+GL_ENTRIES,FIELD_137,Value 137 of the booking
+GL_ENTRIES,FIELD_138,Value 138 of the booking
+GL_ENTRIES,FIELD_139,Value 139 of the booking
+GL_ENTRIES,FIELD_140,Value 140 of the booking
+GL_ENTRIES,FIELD_141,Value 141 of the booking
+GL_ENTRIES,FIELD_142,Value 142 of the booking
+GL_ENTRIES,FIELD_143,Value 143 of the booking
+GL_ENTRIES,FIELD_144,Value 144 of the booking
+GL_ENTRIES,FIELD_145,Value 145 of the booking
+GL_ENTRIES,FIELD_146,Value 146 of the booking
+GL_ENTRIES,FIELD_147,Value 147 of the booking
+GL_ENTRIES,FIELD_148,Value 148 of the booking
+GL_ENTRIES,FIELD_149,Value 149 of the booking
+GL_ENTRIES,FIELD_150,Value 150 of the booking
+GL_ENTRIES,FIELD_151,Value 151 of the booking
+GL_ENTRIES,FIELD_152,Value 152 of the booking
+GL_ENTRIES,FIELD_153,Value 153 of the booking
+GL_ENTRIES,FIELD_154,Value 154 of the booking
+GL_ENTRIES,FIELD_155,Value 155 of the booking
+GL_ENTRIES,FIELD_156,Value 156 of the booking
+GL_ENTRIES,FIELD_157,Value 157 of the booking
+GL_ENTRIES,FIELD_158,Value 158 of the booking
+GL_ENTRIES,FIELD_159,Value 159 of the booking
+GL_ENTRIES,FIELD_160,Value 160 of the booking
+GL_ENTRIES,FIELD_161,Value 161 of the booking
+GL_ENTRIES,FIELD_162,Value 162 of the booking
+GL_ENTRIES,FIELD_163,Value 163 of the booking
+GL_ENTRIES,FIELD_164,Value 164 of the booking
+GL_ENTRIES,FIELD_165,Value 165 of the booking
+GL_ENTRIES,FIELD_166,Value 166 of the booking
+GL_ENTRIES,FIELD_167,Value 167 of the booking
+GL_ENTRIES,FIELD_168,Value 168 of the booking
+GL_ENTRIES,FIELD_169,Value 169 of the booking
+GL_ENTRIES,FIELD_170,Value 170 of the booking
+GL_ENTRIES,FIELD_171,Value 171 of the booking
+GL_ENTRIES,FIELD_172,Value 172 of the booking
+GL_ENTRIES,FIELD_173,Value 173 of the booking
+GL_ENTRIES,FIELD_174,Value 174 of the booking
+GL_ENTRIES,FIELD_175,Value 175 of the booking
+GL_ENTRIES,FIELD_176,Value 176 of the booking
+GL_ENTRIES,FIELD_177,Value 177 of the booking
+GL_ENTRIES,FIELD_178,Value 178 of the booking
+GL_ENTRIES,FIELD_179,Value 179 of the booking

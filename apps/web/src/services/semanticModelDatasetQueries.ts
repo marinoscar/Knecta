@@ -8,6 +8,7 @@
  * nowhere else. Nothing here caches, logs or remembers an answer.
  */
 import { api, ApiError } from './api';
+import { catalogFailureMessage } from './catalogFailure';
 import { isTooManyRequests } from './errorCodes';
 import type { SourceChoice } from '../types';
 import type { CreateElementResult, Fragment } from './semanticModelAuthoring';
@@ -200,6 +201,8 @@ function tooMany(err: ApiError, what: string): string {
  */
 export function chosenConnectionMessage(err: unknown): string | null {
   if (!(err instanceof ApiError)) return null;
+  const failure = catalogFailureMessage(err);
+  if (failure) return failure;
   switch (err.code) {
     case 'QUERY_DATASETS_DISABLED':
     case 'QUERY_DRAFT_DISABLED':
@@ -221,6 +224,8 @@ export function chosenConnectionMessage(err: unknown): string | null {
 }
 
 function sharedMessage(err: ApiError, chosen: boolean): string | null {
+  const failure = catalogFailureMessage(err);
+  if (failure) return failure;
   const own = chosen ? chosenConnectionMessage(err) : null;
   if (own) return own;
   switch (err.code) {
@@ -266,7 +271,7 @@ export function queryDraftErrorMessage(err: unknown, chosen = false): string {
   if (err.code === 'QUERY_DRAFT_DISABLED') return 'Ask AI is switched off for queries.';
   if (err.code === 'LLM_NOT_CONFIGURED') return 'No AI provider is set up, so a query cannot be drafted.';
   if (err.code === 'DRAFT_INVALID_RESPONSE') return 'The AI answered in a form Knecta could not read. Ask again to retry.';
-  if (err.code === 'CATALOG_UNAVAILABLE') return 'The tables of the connection could not be read, so the AI has nothing to write a query from. Try again.';
+  if (err.code === 'CATALOG_UNAVAILABLE') return catalogFailureMessage(err) ?? 'The tables of the connection could not be read, so the AI has nothing to write a query from. Try again.';
   if ((err.status === 502 && err.kind !== 'unavailable') || err.code === 'DRAFT_FAILED') return 'The AI could not be reached. Ask again to retry.';
   return sharedMessage(err, chosen) ?? (err.message || 'The AI could not be asked');
 }

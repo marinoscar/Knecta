@@ -1,4 +1,5 @@
 import { METRICS_NOT_IN_SCOPE } from '../regeneration/regeneration-graph';
+import { describeFailure } from './describe/describe-failure';
 import { DOMAINS_SKIPPED } from './nodes/suggest-domains';
 import type { RunPhaseStatus } from './report/run-report';
 import type { StepEnd } from './run-progress';
@@ -18,14 +19,18 @@ export function stepEnd(
   status: RunPhaseStatus,
   state: AgentStateType,
   out: Record<string, any>,
-  settings: { crossSource: { enabled: boolean; maxCandidates: number } },
+  settings: { crossSource: { enabled: boolean; maxCandidates: number }; evidence: { enabled: boolean } },
 ): StepEnd | null {
   switch (node) {
+    case 'read_context':
+      return status === 'skipped' ? skipped(false) : DONE;
     case 'profile_tables':
       return status === 'failed' ? failed('no_tables_read') : DONE;
+    case 'collect_evidence':
+      return status === 'skipped' ? skipped(!settings.evidence.enabled) : DONE;
     case 'describe_datasets':
       if (status !== 'failed') return DONE;
-      return (state.tableProfiles ?? []).length === 0 ? skipped(false) : failed('no_tables_described');
+      return (state.tableProfiles ?? []).length === 0 ? skipped(false) : failed(describeFailure({ ...state, ...out }) ?? 'no_tables_described');
     case 'prove_relationships':
       if (out.relationshipDetail?.proofEnabled === false) return skipped(true);
       return status === 'skipped' && state.datasets.length < 2 ? skipped(false) : DONE;

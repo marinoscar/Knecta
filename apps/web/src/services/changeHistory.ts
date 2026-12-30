@@ -109,6 +109,16 @@ export interface HistoryPin {
   at: string;
 }
 
+/** Counts only: the history list never names a note or a file. */
+export interface HistoryContextChange {
+  notesAdded: number;
+  notesChanged: number;
+  notesRemoved: number;
+  filesAdded: number;
+  filesReplaced: number;
+  filesRemoved: number;
+}
+
 /** One recorded version, without its elements. */
 export interface HistoryVersion {
   version: number;
@@ -128,6 +138,10 @@ export interface HistoryVersion {
   semanticModel: { id: string; name: string } | null;
   /** The domains an `imported` version renamed: the first 3, and how many in all. Absent from an older API. */
   renamedDomains?: { total: number; domains: { from: string; to: string }[] } | null;
+  /** What a change of the generation context did (#1341); absent when nothing is known of it, and from an older API. */
+  contextChange?: HistoryContextChange | null;
+  /** Which run made the version; absent when no run did, and in versions stored before it was recorded. */
+  regenerationScope?: 'datasets' | 'context_change' | 'failed_tables' | 'new_tables';
   current: boolean;
   pin: HistoryPin | null;
   marks: HistoryMark[];

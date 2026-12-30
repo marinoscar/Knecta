@@ -36,7 +36,7 @@ export interface StepProgressCardProps {
   lastUpdateAt?: number | string | null;
   title: string;
   /** Read out when it changes: the step, or the outcome. Counts and time do not belong here. */
-  status: string;
+  status: ReactNode;
   /** The step's title, for a screen reader only ("Step 2 of 5: Delete the data graph"). */
   statusDetail?: string | null;
   /** After the status and outside the live region: the elapsed time. */

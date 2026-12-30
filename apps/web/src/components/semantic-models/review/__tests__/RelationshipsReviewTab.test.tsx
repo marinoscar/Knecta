@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, within, waitFor } from '@testing-library/react';
+import { fireEvent, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { server } from '../../../../__tests__/mocks/server';
 import { render } from '../../../../__tests__/utils/test-utils';
 import { mockViewportWidth } from '../../../../__tests__/utils/viewport';
@@ -518,5 +519,147 @@ describe('RelationshipsReviewTab: Add relationship (#624)', () => {
     expect(body).toMatchObject({ kind: 'relationship', fragment: { from: 'customers', to: 'stores' } });
     expect(onChanged).toHaveBeenCalled();
     expect(screen.queryByRole('dialog', { name: 'New relationship' })).not.toBeInTheDocument();
+  });
+});
+
+describe('RelationshipsReviewTab: order and source (#1350)', () => {
+  beforeEach(() => serveList());
+
+  it('stays on page 2 when no search was typed (#1350)', async () => {
+    listCalls = [];
+    server.use(
+      http.get('*/api/semantic-models/:id/elements', ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        listCalls.push(params);
+        return HttpResponse.json({ data: { items: [stores], total: 60, page: Number(params.get('page') ?? 1), pageSize: 50, totalPages: 2, modelVersion: VERSION } });
+      }),
+    );
+    renderTab();
+    const page = () => listCalls.filter((c) => c.get('pageSize') === '50').at(-1)!.get('page');
+    fireEvent.click(within(await screen.findByRole('navigation', { name: 'Pages of relationships' })).getByRole('button', { name: 'Go to page 2' }));
+    await waitFor(() => expect(page()).toBe('2'));
+
+    // A letter typed and deleted at once is no search either.
+    const box = screen.getByRole('searchbox', { name: 'Search relationships by dataset or column' });
+    fireEvent.change(box, { target: { value: 'x' } });
+    fireEvent.change(box, { target: { value: '' } });
+    await new Promise((done) => setTimeout(done, 450)); // past the search delay
+    expect(page()).toBe('2');
+  });
+
+  it('asks for review order by default, offers Name and the names filter (#1350)', async () => {
+    const user = userEvent.setup();
+    renderTab();
+    await screen.findByText('orders.store_code → stores.code');
+    const main = () => Object.fromEntries(listCalls.filter((c) => c.get('pageSize') === '50').at(-1)!);
+    expect(main()).toMatchObject({ sort: 'review', page: '1' });
+    expect(main().source).toBeUndefined();
+
+    await user.click(screen.getByRole('combobox', { name: 'Order' }));
+    await user.click(await screen.findByRole('option', { name: 'Name' }));
+    await waitFor(() => expect(main().sort).toBe('name'));
+    await user.click(screen.getByRole('checkbox', { name: 'No source beyond names' }));
+    await waitFor(() => expect(main()).toMatchObject({ source: 'names_only', sort: 'name', page: '1' }));
+  });
+
+  it('says that nothing matches, not that the model has none, when the names filter is empty (#1350)', async () => {
+    serveList([]);
+    const user = userEvent.setup();
+    renderTab();
+    expect(await screen.findByText('This model has no relationships')).toBeInTheDocument();
+    await user.click(screen.getByRole('checkbox', { name: 'No source beyond names' }));
+    expect(await screen.findByText('No relationships match')).toBeInTheDocument();
+    expect(screen.getByText('Try another filter or search.')).toBeInTheDocument();
+  });
+
+  it('says where a row comes from, also a row without `review` (#1350)', async () => {
+    serveList([{ ...stores, provenance: [{ kind: 'query_history', statements: 14 }] }]);
+    renderTab();
+    expect(await screen.findByText('Seen in 14 queries')).toBeInTheDocument();
+  });
+});
+
+describe('the filter in the address (#1351)', () => {
+  beforeEach(() => serveList());
+
+  function Address() {
+    const { search } = useLocation();
+    const navigate = useNavigate();
+    return (
+      <>
+        <output data-testid="address">{search}</output>
+        <button onClick={() => navigate('?check=inconclusive')}>Follow a link</button>
+        <button onClick={() => navigate(-1)}>Go back</button>
+      </>
+    );
+  }
+
+  const show = (route: string) =>
+    render(
+      <>
+        <RelationshipsReviewTab modelId={MODEL} document={DOCUMENT} modelVersion={VERSION} counts={COUNTS} canWrite onChanged={vi.fn()} onReload={vi.fn()} />
+        <Address />
+      </>,
+      { wrapperOptions: { route } },
+    );
+  const pressed = () => screen.getAllByRole('button', { pressed: true }).map((b) => b.textContent);
+
+  it.each(['inconclusive', 'failed', 'not_checked'])('opens Not proven from ?check=%s', async (check) => {
+    show(`/semantic-models/model-1/relationships?check=${check}`);
+    await screen.findByText('customers.region_id → stores.region_id');
+    expect(pressed()).toEqual(['Not proven · 2']);
+    expect(listCalls.filter((p) => p.get('pageSize') === '50').map((p) => p.get('check'))).toEqual(['inconclusive,failed,not_checked']);
+    expect(within(table()).queryByText('orders.store_code → stores.code')).not.toBeInTheDocument();
+  });
+
+  it('opens everything for a value it does not know', async () => {
+    show('/semantic-models/model-1/relationships?check=nonsense');
+    await screen.findByText('orders.store_code → stores.code');
+    expect(pressed()).toEqual(['All · 4']);
+  });
+
+  it('ignores ?origin=across in a model with one connection', async () => {
+    show('/semantic-models/model-1/relationships?origin=across');
+    await screen.findByText('orders.store_code → stores.code');
+    expect(pressed()).toEqual(['All · 4']);
+  });
+
+  it('writes the choice into the address, follows a link and goes back', async () => {
+    const user = userEvent.setup();
+    show('/semantic-models/model-1/relationships?keep=1');
+    await screen.findByText('orders.store_code → stores.code');
+    await user.click(screen.getByRole('button', { name: /^Declared in the database/ }));
+    const address = () => new URLSearchParams(screen.getByTestId('address').textContent!);
+    expect(address().get('origin')).toBe('declared');
+    expect(address().get('keep')).toBe('1');
+    await user.click(screen.getByRole('button', { name: 'Follow a link' }));
+    await waitFor(() => expect(pressed()).toEqual(['Not proven · 2']));
+    await user.click(screen.getByRole('button', { name: 'Go back' }));
+    await waitFor(() => expect(pressed()[0]).toMatch(/^Declared in the database/));
+    await waitFor(() => expect(within(table()).queryByText('customers.region_id → stores.region_id')).not.toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: /^All/ }));
+    expect(address().get('origin')).toBeNull();
+    expect(address().get('keep')).toBe('1');
+  });
+});
+
+describe('the table beside the panel (#1351)', () => {
+  beforeEach(() => serveList());
+
+  it.each([
+    [1200, ['From and to', 'Proof', 'Status']],
+    [1024, ['From and to', 'Cardinality', 'How it was found', 'Proof', 'Status']],
+  ])('at %i px', async (width, headers) => {
+    const restore = mockViewportWidth(width);
+    try {
+      const user = userEvent.setup();
+      renderTab();
+      await user.click(await screen.findByText('orders.store_code → stores.code'));
+      expect(await screen.findByRole('heading', { name: 'orders to stores' })).toBeInTheDocument();
+      const shown = [...document.querySelectorAll('table[aria-label="Relationships"] th')].map((h) => h.textContent);
+      expect(shown).toEqual(headers);
+    } finally {
+      restore();
+    }
   });
 });

@@ -36,7 +36,8 @@ import {
   writeDomains,
 } from './domain-document';
 import { suggestDomains } from './suggest-domains';
-import { normalizeGenerationContext } from '../context/generation-context';
+import { ModelContextService, typedContext } from '../context/model-context.service';
+import { resolveRequestContext } from '../context/generation-context';
 import { DOMAIN_SUGGEST_RATE_LIMIT, DOMAIN_SUGGEST_RATE_WINDOW_MS, domainsChatModelWithWindow, hitDomainSuggestRateLimit } from './domains-llm';
 import { assertModelNotDeleting } from '../deletion/model-deletion-guard';
 import { runBulkTransaction } from '../elements/element-batch';
@@ -218,6 +219,7 @@ export class SemanticModelDomainsService {
     private readonly systemSettingsService: SystemSettingsService,
     private readonly agentService: AgentService,
     @Optional() private readonly events?: EventEmitter2,
+    @Optional() private readonly modelContext?: ModelContextService,
   ) {}
 
   private async load(semanticModelId: string) {
@@ -336,12 +338,15 @@ export class SemanticModelDomainsService {
     // SMC.7: this step reads the generation context like every other one
     const saved = await this.prisma.semanticModel.findUnique({ where: { id: semanticModelId }, select: { generationContext: true } });
     const { llm, window } = await this.domainsModel(body.llmProvider);
+    const request = { semanticModelId, ...resolveRequestContext(saved?.generationContext, undefined), windowTokens: window?.windowTokens ?? null };
+    // It groups every dataset: of a large context it reads what is about no table in particular
+    const instructions = await (this.modelContext ? await this.modelContext.open(request) : typedContext(request)).forTables([]);
     const result = await suggestDomains({
       llm,
       modelName: model.name,
       datasets,
       relationships: domainRelationshipPairs(model.model),
-      instructions: normalizeGenerationContext(saved?.generationContext),
+      instructions,
       window,
       max: settings.max,
     });

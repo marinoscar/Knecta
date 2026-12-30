@@ -22,7 +22,7 @@
  * a literal.
  */
 import { Parser } from 'node-sql-parser';
-import { analyzeSql, SQL_PARSER_GRAMMARS, sqlDialectOf, tableKey, type SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
+import { analyzeSql, SQL_PARSER_GRAMMARS, sqlDialectOf, tableKey, type SqlDialect } from '../../common/sql/sql-analysis';
 import { childrenOf, columnsOf, tryParseMetricExpression, type MetricAst } from '../../semantic-models/agent/metrics/metric-expression';
 import type { OSISemanticModel } from '../../semantic-models/agent/osi/types';
 import { definitionOf, metricKey } from '../../semantic-models/elements/element-document';

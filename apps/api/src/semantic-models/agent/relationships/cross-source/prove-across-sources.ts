@@ -28,7 +28,7 @@ import { withSourceColumns } from '../../../elements/source-columns';
 import { isCrossSourceError } from '../../../sources/cross-source-relation';
 import { byDataset } from '../../../sources/dataset-source';
 import type { DatasetRelation } from '../../../sources/dataset-relation';
-import type { RunConnection, RunSource } from '../../../sources/run-sources';
+import { engineOfDataset, type RunConnection, type RunSource } from '../../../sources/run-sources';
 import type { OSIDataset } from '../../osi/types';
 import type { TableProfile } from '../../profile/table-profile';
 import {
@@ -42,7 +42,7 @@ import {
   columnTypeOf,
   compareWithDecoys,
   containmentFailure,
-  declaredUnique,
+  provenByDeclaration,
   integerDensity,
   keyCopyRequest,
   pickDecoys,
@@ -124,6 +124,8 @@ interface Side {
   at: RunConnection;
   dataset: OSIDataset;
   profile: TableProfile | undefined;
+  /** The engine of the dataset; null when it is not known. */
+  engine: string | null;
   schema: string;
   table: string;
   columns: string[];
@@ -266,7 +268,8 @@ export async function proveAcrossSources(
     const dataset = withSourceColumns(stored);
     const known = new Set((dataset.fields ?? []).map((f) => lc(f.name)));
     if (!table.columns.every((c) => known.has(lc(c)))) return null;
-    return { at: where, dataset, profile: profileOf(stored), ...table, ...relationOf(stored, options.sources) };
+    const engine = options.sources ? engineOfDataset(stored, options.sources) : null;
+    return { at: where, dataset, profile: profileOf(stored), engine, ...table, ...relationOf(stored, options.sources) };
   };
   const from = sideOf(r.from, at.from, { schema: r.fromSchema, table: r.fromTable, columns: r.fromColumns });
   const to = sideOf(r.to, at.to, { schema: r.toSchema, table: r.toTable, columns: r.toColumns });
@@ -302,7 +305,7 @@ export async function proveAcrossSources(
     }
   };
   const isUnique = async (side: Side): Promise<RelationshipProofEvidence['uniqueness']> => {
-    if (declaredUnique(side.profile, side.columns, side.dataset)) return { status: 'declared' };
+    if (provenByDeclaration(side.profile, side.columns, side.dataset, side.engine)) return { status: 'declared' };
     const u = await count<UniquenessCounts>(side, { kind: 'uniqueness', schema: side.schema, table: side.table, columns: side.columns, ...readOf(side) });
     return { status: u.rows > 0 && u.rows === u.distinct ? 'unique' : 'not_unique', keyRows: u.rows, keyDistinct: u.distinct };
   };

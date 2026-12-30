@@ -7,15 +7,17 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import type { Prisma } from '@prisma/client';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import type { ForeignKeyInfo, TableInfo } from '../../connections/drivers/driver.interface';
-import { sqlDialectOf, type SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
+import { sqlDialectOf, type SqlDialect } from '../../common/sql/sql-analysis';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { LlmService, type PhaseModelInfo } from '../../llm/llm.service';
+import { modelWindowTokens } from '../../llm/model-windows';
 import { RateLimiter } from '../../oauth/rate-limiter';
 import { startAiUsage } from '../../ai-usage/ai-usage-context';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -25,6 +27,7 @@ import { warehouseEngineName } from '../agent/metrics/warehouse-engine';
 import { createConcurrencyLimiter } from '../agent/utils/concurrency';
 import {
   CATALOG_CONCURRENCY,
+  catalogReadFailed,
   catalogUnavailable,
   readCatalog,
   readSchemas,
@@ -32,7 +35,9 @@ import {
   type CatalogReadOptions,
   type CatalogTarget,
 } from '../catalog/catalog-listing';
-import { normalizeGenerationContext } from '../context/generation-context';
+import type { PromptContext } from '../context/context-block';
+import { ModelContextService, typedContext } from '../context/model-context.service';
+import { resolveRequestContext } from '../context/generation-context';
 import { definitionOf } from '../elements/element-document';
 import type { CatalogRead } from '../regeneration/schema-drift';
 import {
@@ -163,6 +168,7 @@ export class DatasetQueryDraftService {
     private readonly discovery: DiscoveryService,
     private readonly sources: SemanticModelSourcesService,
     private readonly sourceChoice: SourceChoiceService,
+    @Optional() private readonly modelContext?: ModelContextService,
   ) {}
 
   /** Counts one draft request for the user; 429 `RATE_LIMITED` over the limit. */
@@ -291,6 +297,7 @@ export class DatasetQueryDraftService {
         text: {
           text: parts.map((c) => c.text.text).filter((t) => t).join('\n\n'),
           considered: parts.flatMap((c) => c.text.considered),
+          tables: parts.flatMap((c) => c.text.tables),
           omitted: parts.reduce((n, c) => n + c.text.omitted, 0),
           shortened: parts.reduce((n, c) => n + c.text.shortened, 0),
         },
@@ -301,8 +308,17 @@ export class DatasetQueryDraftService {
       catalog = await catalogOf(source);
     }
 
-    const context = normalizeGenerationContext(stored.generationContext);
-    const prompt = buildQueryDraftPrompt({
+    const request = {
+      semanticModelId: modelId,
+      ...resolveRequestContext(stored.generationContext, undefined),
+      windowTokens: modelWindowTokens(chat.provider, chat.info?.model),
+      model: chat.info?.model,
+    };
+    // The files about the tables the prompt shows, each on its own source
+    const shown = cross
+      ? chosen.flatMap((s) => (catalog.bySource?.get(s.key)?.text.tables ?? []).map((table) => ({ ...table, sourceKey: s.key })))
+      : catalog.text.tables.map((table) => ({ ...table, sourceKey: source.key }));
+    const promptWith = (context: PromptContext) => buildQueryDraftPrompt({
       engine: cross ? 'DuckDB' : (warehouseEngineName(source.dbType) ?? 'ANSI SQL'),
       database: cross ? null : (askedDatabase ?? source.databaseName),
       nameDatabase: askedDatabase !== null,
@@ -316,6 +332,8 @@ export class DatasetQueryDraftService {
       history,
       context,
     });
+    const context = await (this.modelContext ? await this.modelContext.open(request) : typedContext(request)).forTables(shown, promptWith(null).length);
+    const prompt = promptWith(context);
 
     const auditBase = {
       semanticModelId: modelId,
@@ -465,7 +483,7 @@ export class DatasetQueryDraftService {
     const limit = createConcurrencyLimiter(CATALOG_CONCURRENCY);
 
     const schemasRead = await readSchemas(this.discovery, target, options);
-    if (schemasRead.status !== 'checked') throw catalogUnavailable(schemasRead.reasonCode);
+    if (schemasRead.status !== 'checked') throw catalogReadFailed(source.connectionId, schemasRead.reasonCode);
     const schemaNames = schemasRead.items.map((s) => s.name);
     const queryTables = new Set(want.queryReads.map(draftTableKey));
     const modelTables = new Set(want.modelTables.map(draftTableKey));
@@ -488,7 +506,7 @@ export class DatasetQueryDraftService {
     );
     const reads = [...listed.values()];
     if (reads.length > 0 && reads.every((r) => r.status !== 'checked')) {
-      throw catalogUnavailable(reads[0].status === 'inconclusive' ? reads[0].reasonCode : 'discovery_failed');
+      throw catalogReadFailed(source.connectionId, reads[0].status === 'inconclusive' ? reads[0].reasonCode : 'discovery_failed');
     }
     // In the order of the schemas, whatever order the listings came back in
     const tables: DraftCatalogTable[] = schemas.flatMap((schema) => {
@@ -591,7 +609,8 @@ export class DatasetQueryDraftService {
 /** `database.` as a query of the engine writes it: quoted when the bare name would mean another one. */
 function databasePrefix(database: string, dialect: SqlDialect): string {
   const bare = /^[A-Za-z_][A-Za-z0-9_]*$/.test(database) && foldName(database, false, dialect) === database;
-  return `${bare ? database : `"${database.replace(/"/g, '""')}"`}.`;
+  const quoted = dialect === 'databricks' ? `\`${database.replace(/`/g, '``')}\`` : `"${database.replace(/"/g, '""')}"`;
+  return `${bare ? database : quoted}.`;
 }
 
 function datasetsOf(doc: unknown): unknown[] {

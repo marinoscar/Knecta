@@ -1,4 +1,4 @@
-import { collectColumnRefs, groupByNodes, ident, isColumnRef, isSelect, splitAnd, subqueryAst } from '../sql/sql-analysis';
+import { collectColumnRefs, groupByNodes, ident, isColumnRef, isSelect, splitAnd, subqueryAst } from '../../../common/sql/sql-analysis';
 import type { CombineLink } from './types';
 import { partTable } from './types';
 
