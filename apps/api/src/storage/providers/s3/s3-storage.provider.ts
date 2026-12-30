@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
   S3Client,
+  S3ClientConfig,
   GetObjectCommand,
   DeleteObjectCommand,
   DeleteObjectsCommand,
@@ -35,6 +36,7 @@ import {
 export class S3StorageProvider implements StorageProvider {
   private readonly logger = new Logger(S3StorageProvider.name);
   private readonly s3Client: S3Client;
+  private readonly presignUploadClient: S3Client;
   private readonly bucket: string;
   private readonly region: string;
 
@@ -53,8 +55,7 @@ export class S3StorageProvider implements StorageProvider {
       this.logger.warn('S3 bucket not configured');
     }
 
-    // Initialize S3 client
-    this.s3Client = new S3Client({
+    const clientConfig: S3ClientConfig = {
       region: this.region,
       credentials:
         accessKeyId && secretAccessKey
@@ -63,6 +64,16 @@ export class S3StorageProvider implements StorageProvider {
               secretAccessKey,
             }
           : undefined,
+    };
+
+    // Initialize S3 client
+    this.s3Client = new S3Client(clientConfig);
+
+    // Only for presigning part uploads: by default the SDK signs the checksum
+    // of an empty body into the URL, and the store then refuses the real bytes.
+    this.presignUploadClient = new S3Client({
+      ...clientConfig,
+      requestChecksumCalculation: 'WHEN_REQUIRED',
     });
 
     this.logger.log(
@@ -211,7 +222,7 @@ export class S3StorageProvider implements StorageProvider {
         PartNumber: partNumber,
       });
 
-      const signedUrl = await getSignedUrl(this.s3Client, command, {
+      const signedUrl = await getSignedUrl(this.presignUploadClient, command, {
         expiresIn,
       });
 
