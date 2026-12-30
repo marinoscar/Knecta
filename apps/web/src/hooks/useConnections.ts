@@ -84,6 +84,8 @@ export function useConnections(): UseConnectionsResult {
         // Refresh the list
         await fetchConnections({ page, pageSize });
       } catch (err) {
+        // The form explains these at its fields; they are not a failure of the list.
+        if (err instanceof ApiError && (err.code === 'CONNECTION_PASSWORD_REQUIRED' || err.code === 'CONNECTION_CREATION_RESTRICTED')) throw err;
         const message =
           err instanceof Error ? err.message : 'Failed to update connection';
         setError(message);
