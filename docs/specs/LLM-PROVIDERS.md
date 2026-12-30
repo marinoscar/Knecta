@@ -236,6 +236,7 @@ The migration `add_llm_models` adds the table, drops the unique index on `type`,
 - Each marked provider gets one model, as above, with the provider's last test. Its `steps` are what `agentConfigs.dataAgent.<type>` (provider level and phases) makes of each phase, only where that differs from what applies without them, so each phase keeps its model, effort and temperature.
 - For Azure OpenAI a step never names a `model`, because a configured model name never changed the deployment that was called. It did change the name used for the capability, window and price lookup and for records, so the step holds that name in `lookupModel` and the address keeps the deployment. Each phase so keeps its request exactly.
 - Each provider is upgraded under a table lock, and the marker is cleared in the same transaction. So it happens once, also with two API processes, and a model deleted later does not come back.
+- The model it makes is shared with everyone (`everyone / use`, #1392) in the same transaction, because everyone could choose every provider. A model that an administrator had already registered under that name gets no grant. The migration `model_access` gives the same grant to models that the step made before that migration existed (development databases): those without a creator and without an `llm_model.created` audit entry.
 - A provider whose config cannot be read, or names no model, stays marked and is tried again at the next start or when it is saved. The start never fails.
 - A deployment configured by the environment variables only has no provider row and gets no model.
 
@@ -374,7 +375,8 @@ Once a provider is created, its `type` cannot be changed. The `PATCH` endpoint v
 | `DELETE /api/llm/providers/:id/models/:modelId` | `llm_providers:delete` |
 | `POST /api/llm/providers/:id/models/test`, `.../models/:modelId/test` | `llm_providers:write` |
 | `PUT /api/llm/default-model` | `llm_providers:write` |
-| `GET /api/llm/models` | Any signed-in user |
+| `GET /api/llm/models` | Any signed-in user; answers only what the person may use |
+| `GET`, `PUT /api/llm/models/:id/access`, `DELETE .../access/:grantId` | `llm_providers:write`; the writes need a web session |
 
 Note: `GET /api/llm/providers` (list) uses `llm_providers:read`, which all roles have. `GET /api/llm/providers/:id` (detail) uses `llm_providers:write` because it is intended for admin management UIs and returns the full masked config.
 
@@ -669,6 +671,7 @@ Full requests, responses and codes: [`docs/API.md`](../API.md#llm-models). A mod
   "description": "For hard questions",
   "enabled": true,
   "isDefault": true,
+  "sharedWith": "administrators",
   "steps": { "router": { "model": "model-small", "reasoningLevel": "low" } },
   "position": 0,
   "contextWindow": 200000,
@@ -683,15 +686,36 @@ Full requests, responses and codes: [`docs/API.md`](../API.md#llm-models). A mod
 }
 ```
 
+- `sharedWith` is `administrators`, `some` or `everyone`, from the grants alone (`AccessService.sharedOf`, one query for a whole list); `isDefault` stays apart ([Who can use a model](#who-can-use-a-model)).
 - `lastTestResult` is the connection alone; read `needsTest` to know whether the model may be switched on.
 - **Steps** name models of the same provider: any other name is 422 `STEP_MODEL_UNKNOWN`. A name from the upgrade that is stored on the model already may stay. A model that a step of another model uses cannot be deleted (409 `MODEL_USED_BY_STEPS`). `lookupModel` is refused with 400 except for Azure OpenAI. A test refuses the same names before it calls anything.
 - The name at the provider cannot be changed: another model is another row.
 - **Tests** take 10 per person per minute per API process, over all routes that run one (429 `RATE_LIMITED`), and count as [AI usage](AI-USAGE.md) `provider_test`, so they stop at the daily cap.
-- **`GET /api/llm/models`** is what anyone may choose from: name, description and provider name of models that are on, of providers that are on. Never the name at the provider, a step, a price or a test. Until access per person exists, only callers with `llm_providers:write` get more than the default model.
+- **`GET /api/llm/models`** is what anyone may choose from: name, description and provider name of models that are on, of providers that are on. Never the name at the provider, a step, a price or a test. Which of them a person gets is below.
+
+### Who can use a model
+
+A person may use a model when it and its provider are on and one of these holds: the person has the role Admin, the model is the default, or a grant reaches them (everyone, themselves or a group of theirs). Built with [access control](ACCESS-CONTROL.md#llm-models) (#1392); shared through `GET|PUT|DELETE /api/llm/models/:id/access`, for administrators.
+
+`ModelAccessService` (`llm/model-access.service.ts`, exported by `LlmModule`) answers it, for `RequestUser` or any `{ id, roles }`:
+
+| Method | Answer |
+|---|---|
+| `usableModels(person)` | The models the person may use, as `GET /api/llm/models` returns them |
+| `mayUseModel(person, modelId)` | Whether they may use this one; false for an unknown or malformed id |
+
+- Each call reads the database once. There is no cache, so a removed grant or group membership counts at the next call on every API process.
+- Who may comes from `AccessService.where`; this service adds only "on".
+- A new model is shared with nobody. A grant on the default model is stored and has no effect while it is the default.
+- Choosing another default changes no grant. Who had the old default only as the default loses it; `GET /api/llm/models/:id/access` of the old one says who keeps it, for the warning before the change.
+- Models the environment variables set up, and the models a benchmark arm names, have no row and are not items.
+- **Not built yet:** the Data Agent and MCP do not ask this service until a question can name a model (MDL.7); the Share dialog and Access review come with epic #1372.
 
 ### Audit
 
-`llm_model.created`, `updated`, `enabled`, `disabled`, `deleted`, `default_changed` and `tested`, on the model, written in the transaction of the change, also when a write of a provider caused it. Meta holds the provider's id, field names (`fields`), the outcomes of the three checks and `previousModelId`. The test of an unsaved model is `llm_model.tested` on the provider with `saved: false`. Never a name, a key, an address, a price or a message of a test. The start-up upgrade writes none.
+`llm_model.created`, `updated`, `enabled`, `disabled`, `deleted`, `default_changed` and `tested`, on the model, written in the transaction of the change, also when a write of a provider caused it. Meta holds the provider's id, field names (`fields`), the outcomes of the three checks and `previousModelId`. The test of an unsaved model is `llm_model.tested` on the provider with `saved: false`. Never a name, a key, an address, a price or a message of a test. The start-up upgrade writes none, for its grants either.
+
+Sharing a model writes `access.granted` and `access.revoked` on it (target `llm_model`): the kind and id of the subject and the levels only.
 
 ---
 
@@ -1121,8 +1145,8 @@ await updateSettings({
 `/admin/settings/llm-providers` shows one card per provider, disabled ones too (`GET /api/llm/providers?scope=all`), and in each card the models of the provider (#1391). **Add provider** is the primary action of the page.
 
 - **Provider:** name, type, address (own server), last test with its details, switch, test, edit, delete, **Add model**.
-- **Models:** a table from `md`, cards below it: name and description, who can use it (`Everyone` for the default model, else `Administrators`; the share action is #1392), switch, default (star), edit, delete.
-- **Default:** the star of another model asks first and names both models, then calls `PUT /api/llm/default-model`. The switch and the delete of the default model are off.
+- **Models:** a table from `md`, cards below it: name and description, "Who can use it" (**Everyone** for the default model and for one shared with everyone, **Some people** for `sharedWith` `some`, **Admins only** for `administrators`), switch, default (star), edit, delete.
+- **Default:** the star of another model asks first, names both models and says who can still use the previous default (from its `sharedWith`), then calls `PUT /api/llm/default-model`. The switch and the delete of the default model are off.
 - **"Test again"** stands in a row whose model has `needsTest`: a change of the model's steps or of its provider makes the last test old. A model that was never tested shows **Test**.
 - A refused change is explained in the card it belongs to (`llmErrors.ts`):
 
@@ -1261,6 +1285,8 @@ Cache invalidation is synchronous and in-process. In a multi-instance deployment
 | `apps/api/src/llm/provider-ref.ts` | `ProviderRef`, `PROVIDER_NOT_AVAILABLE` |
 | `apps/api/src/llm/provider-models.ts` | The lock, the one default, the model of a provider and the audit rows, for every write |
 | `apps/api/src/llm/llm-models.service.ts`, `llm-models.controller.ts` | The model endpoints |
+| `apps/api/src/llm/model-access.service.ts` | Which models a person may use |
+| `apps/api/src/access/sharing/llm-model-access.controller.ts` | Sharing a model |
 | `apps/api/src/llm/model-test-proof.ts` | `testedFor` and `testToken` |
 | `apps/api/src/llm/model-errors.ts`, `dto/llm-model.dto.ts` | Error codes and bodies of the model endpoints |
 | `apps/api/src/llm/model-upgrade.planner.ts`, `model-upgrade.service.ts` | The model of a provider; the start-up upgrade step |
@@ -1348,6 +1374,8 @@ The models have specs of their own:
   ```bash
   cd apps/api && MIGRATION_IT=1 npx jest --config ./test/jest.config.js -w 1 llm-models
   ```
+
+- `test/access-llm-models.pg.integration.spec.ts`: who may use which model, over HTTP and through the service, on two instances of the API over one real PostgreSQL. Opt-in with `ACCESS_CONTROL_IT=1`, run with the access control specs in CI
 
 ### Frontend Component Tests
 

@@ -1491,6 +1491,10 @@ describe('Real responses match the API reference', () => {
         await matches('get', '/api/llm/models', 200),
       ];
       expect(JSON.stringify(answers)).not.toMatch(/SECRET|HASH|testedFor/);
+      // Whom it is shared with (#1392): every answer for administrators, not the last one
+      const shown = answers.slice(0, -1).flatMap(({ data }) => data.models ?? data.providers?.flatMap((p: any) => p.models) ?? [data]);
+      expect(shown.map((m: any) => m.sharedWith)).toEqual(Array(7).fill('administrators'));
+      expect(answers.at(-1)!.data.models[0]).not.toHaveProperty('sharedWith');
       await matches('delete', `${models}/{modelId}`, 204, { params });
 
       const works = async (reply: object) => ({ invoke: async () => ({ content: 'hello' }), withStructuredOutput: () => ({ invoke: async () => ({ raw: {}, parsed: { ok: true } }) }), bindTools: () => ({ invoke: async () => reply }) });
@@ -2053,6 +2057,24 @@ describe('Real responses match the API reference', () => {
       access.levelFor = () => 'use';
       expect((await matches('get', at, 200, { params })).data).toEqual({ owner: null, myLevel: 'use', canShare: false });
       expect((await matches('delete', `${at}/{grantId}`, 403, { params })).code).toBe('ACCESS_LEVEL_REQUIRED');
+      access.levelFor = () => null;
+      await matches('get', at, 404, { params });
+    });
+
+    it('llm/models: the Share routes, with no owner and no route for one (#1392)', async () => {
+      const at = '/api/llm/models/{id}/access';
+      const params = { id: ID, grantId: OTHER };
+      const everyone = { ...prismaRow('AccessGrant', { id: OTHER, subject: 'everyone', level: 'use' }), user: null, group: null, createdByUser: null };
+      db.accessGrant.findMany.mockResolvedValue([everyone]);
+      db.accessGrant.findFirst.mockResolvedValue(everyone);
+      db.llmModel.findUnique.mockResolvedValue({ isDefault: true });
+      db.$transaction.mockImplementation((write: any) => write(db));
+      db.$queryRaw.mockResolvedValue([{ ownerId: null }]);
+
+      expect((await matches('get', at, 200, { params })).data).toEqual({ owner: null, myLevel: 'owner', canShare: true, isDefault: true, everyone: 'use', everyoneGrantId: OTHER, grants: [] });
+      await matches('put', at, 200, { params, body: { subject: { kind: 'everyone' }, level: 'use' } });
+      expect((await matches('put', at, 422, { params, body: { subject: { kind: 'everyone' }, level: 'edit' } })).code).toBe('LEVEL_NOT_ALLOWED');
+      await matches('delete', `${at}/{grantId}`, 204, { params });
       access.levelFor = () => null;
       await matches('get', at, 404, { params });
     });

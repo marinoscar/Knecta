@@ -3,6 +3,7 @@ import { PrismaModule } from '../prisma/prisma.module';
 import { AccessService } from './access.service';
 import { AccessSharingService } from './sharing/access-sharing.service';
 import { ConnectionAccessController } from './sharing/connection-access.controller';
+import { LlmModelAccessController } from './sharing/llm-model-access.controller';
 import { OntologyAccessController } from './sharing/ontology-access.controller';
 import { SemanticModelAccessController } from './sharing/semantic-model-access.controller';
 
@@ -10,7 +11,7 @@ import { SemanticModelAccessController } from './sharing/semantic-model-access.c
 @Global()
 @Module({
   imports: [PrismaModule],
-  controllers: [ConnectionAccessController, SemanticModelAccessController, OntologyAccessController],
+  controllers: [ConnectionAccessController, SemanticModelAccessController, OntologyAccessController, LlmModelAccessController],
   providers: [AccessService, AccessSharingService],
   exports: [AccessService],
 })

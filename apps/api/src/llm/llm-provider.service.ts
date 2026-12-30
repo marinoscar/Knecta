@@ -32,6 +32,7 @@ import {
   MODEL_ORDER,
   namedModel,
   settleDefault,
+  upgradeProvider,
 } from './provider-models';
 import { isProviderId, ProviderNotAvailableException, type ProviderRef } from './provider-ref';
 import { modelFactsOf, type RegisteredModelFacts } from './registered-model-facts';
@@ -261,9 +262,7 @@ export class LlmProviderService {
       const after = sentConfig ?? before;
       if (existing.modelsUpgradePending) {
         // The start-up step could not read its config: a saved one gives it its model
-        if (after && (await createProviderModel(tx, updated, after, userId))) {
-          await tx.llmProvider.update({ where: { id }, data: { modelsUpgradePending: false } });
-        }
+        if (after) await upgradeProvider(tx, updated, after, userId);
       } else {
         await followProviderEdit(tx, { id, type: existing.type, before, after }, userId);
       }

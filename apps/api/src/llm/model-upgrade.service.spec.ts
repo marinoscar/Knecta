@@ -1,11 +1,11 @@
 import { Logger } from '@nestjs/common';
 import { ModelUpgradeService } from './model-upgrade.service';
-import { createProviderModel, lockProviders, settleDefault } from './provider-models';
+import { lockProviders, settleDefault, upgradeProvider } from './provider-models';
 
 jest.mock('./provider-models', () => ({
-  createProviderModel: jest.fn(),
   lockProviders: jest.fn(),
   settleDefault: jest.fn(),
+  upgradeProvider: jest.fn(),
 }));
 
 const SECRET = 'sk-secret-value';
@@ -19,7 +19,6 @@ function setup(ids: string[]) {
   const tx = {
     llmProvider: {
       findFirst: jest.fn(async ({ where }: any) => ({ id: where.id, type: 'openai', encryptedConfig: where.id })),
-      update: jest.fn(),
     },
   };
   const prisma = {
@@ -43,19 +42,19 @@ describe('ModelUpgradeService (#1387)', () => {
     for (const level of ['log', 'warn', 'error'] as const) {
       jest.spyOn(Logger.prototype, level).mockImplementation((...args: unknown[]) => void logged.push(args));
     }
-    jest.mocked(createProviderModel).mockResolvedValue({ model: 'secret-model', name: 'Secret name', steps: {} });
+    jest.mocked(upgradeProvider).mockResolvedValue(true);
   });
 
   afterAll(() => jest.restoreAllMocks());
 
-  it('makes each model under the lock, clears the marker and logs the count only', async () => {
+  it('finishes each provider under the lock, for nobody, and logs the count only', async () => {
     const { service, tx, providers } = setup(['one', 'two']);
 
     await expect(service.run()).resolves.toBe(2);
 
     expect(lockProviders).toHaveBeenCalledTimes(2);
     expect(jest.mocked(lockProviders).mock.invocationCallOrder[0]).toBeLessThan(tx.llmProvider.findFirst.mock.invocationCallOrder[0]);
-    expect(tx.llmProvider.update).toHaveBeenCalledWith({ where: { id: 'one' }, data: { modelsUpgradePending: false } });
+    expect(upgradeProvider).toHaveBeenCalledWith(tx, expect.objectContaining({ id: 'one' }), expect.objectContaining({ model: 'secret-model' }), null);
     expect(settleDefault).toHaveBeenCalledTimes(2);
     expect(providers.invalidateCache).toHaveBeenCalledTimes(1);
     expect(logged).toEqual([['Made the model of 2 LLM provider(s)']]);
@@ -67,19 +66,19 @@ describe('ModelUpgradeService (#1387)', () => {
 
     await expect(service.run()).resolves.toBe(0);
 
-    expect(createProviderModel).not.toHaveBeenCalled();
+    expect(upgradeProvider).not.toHaveBeenCalled();
     expect(providers.invalidateCache).not.toHaveBeenCalled();
     expect(logged).toEqual([]);
   });
 
   it('leaves a provider it cannot read or whose write fails pending, goes on, and logs ids only', async () => {
-    const { service, tx } = setup(['unreadable', 'failing', 'fine']);
-    jest.mocked(createProviderModel).mockRejectedValueOnce(new DbError(`refused ${SECRET} secret-model`));
+    const { service } = setup(['unreadable', 'failing', 'fine']);
+    jest.mocked(upgradeProvider).mockRejectedValueOnce(new DbError(`refused ${SECRET} secret-model`));
 
     await expect(service.onApplicationBootstrap()).resolves.toBeUndefined();
 
-    expect(tx.llmProvider.update).toHaveBeenCalledTimes(1);
-    expect(tx.llmProvider.update).toHaveBeenCalledWith({ where: { id: 'fine' }, data: { modelsUpgradePending: false } });
+    expect(jest.mocked(upgradeProvider).mock.calls.map(([, provider]) => provider.id)).toEqual(['failing', 'fine']);
+    expect(settleDefault).toHaveBeenCalledTimes(1);
     const text = logged.flat().join('\n');
     expect(text).toContain('LLM provider unreadable has no model yet');
     expect(text).toContain('LLM provider failing has no model yet (PrismaClientKnownRequestError)');

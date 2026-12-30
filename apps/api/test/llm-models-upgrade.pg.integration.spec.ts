@@ -29,6 +29,7 @@ import { createFreshDatabase, dropDatabase, migrateDatabase, openClient, pgSetti
 const describeIfDb = process.env.MIGRATION_IT === '1' || process.env.SEMANTIC_AUTHORING_IT === '1' ? describe : describe.skip;
 
 const MIGRATION = '20261229230000_add_llm_models';
+const ACCESS_MIGRATION = '20261230100000_model_access';
 const TEMPLATE = 'k1387_before';
 
 interface Provider {
@@ -522,10 +523,23 @@ describeIfDb('Upgrade to registered LLM models (PostgreSQL, #1387)', () => {
     const once = await d.state();
     expect(once.models.map((m) => m.providerId).sort()).toEqual(Object.values(d.ids).sort());
     expect(once.models.filter((m) => m.isDefault)).toHaveLength(1);
+    // Everyone could choose every provider, so everyone keeps each model (#1392): one grant each
+    const grants = await d.prisma.accessGrant.findMany({ orderBy: { id: 'asc' } });
+    expect(grants.map((g) => g.llmModelId).sort()).toEqual(once.models.map((m) => m.id).sort());
+    for (const grant of grants) expect(grant).toMatchObject({ subject: 'everyone', level: 'use', createdByUserId: null });
 
     expect(await d.upgrade.run()).toBe(0);
     expect(await other.upgrade.run()).toBe(0);
     expect(await d.state()).toEqual(once);
+    expect(await d.prisma.accessGrant.findMany({ orderBy: { id: 'asc' } })).toEqual(grants);
+
+    // Nothing takes a revoked grant back, and a provider made afterwards gives nobody its model
+    await d.prisma.accessGrant.delete({ where: { id: grants[0].id } });
+    await d.db.query('INSERT INTO users (id, email, updated_at) VALUES ($1, $2, now())', [userId, `${userId}@example.com`]);
+    await d.providers.create({ type: 'openai', name: 'New', enabled: true, isDefault: false, config: { apiKey: 'k', model: 'gpt-4.1' } } as any, userId);
+    expect(await other.upgrade.run()).toBe(0);
+    expect((await d.state()).models).toHaveLength(6);
+    expect(await d.prisma.accessGrant.findMany({ orderBy: { id: 'asc' } })).toEqual(grants.slice(1));
   });
 
   it('keeps a provider whose config cannot be read pending, and makes its model later', async () => {
@@ -561,6 +575,51 @@ describeIfDb('Upgrade to registered LLM models (PostgreSQL, #1387)', () => {
     expect(providers.map((p) => p.modelsUpgradePending)).toEqual([false, false, false]);
     expect(models.map((m) => m.model).sort()).toEqual(['claude-haiku-4-5', 'e', 'gpt-5.2']);
     expect(models.filter((m) => m.isDefault).map((m) => m.model)).toEqual(['gpt-5.2']);
+    // Each is shared with everyone, the one a person's save finished too, which is audited (#1392)
+    const grants = await d.prisma.accessGrant.findMany();
+    expect(grants.map((g) => g.llmModelId).sort()).toEqual(models.map((m) => m.id).sort());
+    const saved = models.find((m) => m.model === 'claude-haiku-4-5')!;
+    expect(grants.find((g) => g.llmModelId === saved.id)).toMatchObject({ subject: 'everyone', level: 'use', createdByUserId: userId });
+    expect(await d.prisma.auditEvent.findMany({ where: { action: { startsWith: 'access.' } } })).toEqual([
+      expect.objectContaining({ actorUserId: userId, action: 'access.granted', targetType: 'llm_model', targetId: saved.id, meta: { subjectKind: 'everyone', subjectId: null, from: null, to: 'use' } }),
+    ]);
+  });
+
+  it('shares nothing when a person already registered the model of a provider that waits', async () => {
+    const d = await deploy('handmade', CASES.one);
+    await d.prisma.llmModel.create({ data: { providerId: d.ids.openai, model: 'gpt-5.2', name: 'By hand', enabled: true } });
+    expect(await d.upgrade.run()).toBe(1);
+    expect((await d.state()).models.map((m) => m.name)).toEqual(['By hand']);
+    expect(await d.prisma.accessGrant.count()).toBe(0);
+  });
+
+  it('a database that ran the start-up step before the migration of access: its models are shared, those made by hand are not', async () => {
+    const database = 'k1392_already_upgraded';
+    databases.push(database);
+    await createFreshDatabase(database);
+    migrateDatabase(database, { exclude: [ACCESS_MIGRATION] });
+    const db = await openClient(database);
+    clients.push(db);
+    const [provider, creator] = [randomUUID(), randomUUID()];
+    await db.query('INSERT INTO users (id, email, updated_at) VALUES ($1, $2, now())', [creator, `${creator}@example.com`]);
+    await db.query(`INSERT INTO llm_providers (id, type, name, encrypted_config, updated_at) VALUES ($1, 'openai', 'P', 'x', now())`, [provider]);
+    const add = async (model: string, by: string | null, audited: boolean) => {
+      const id = randomUUID();
+      await db.query('INSERT INTO llm_models (id, provider_id, model, name, created_by_user_id) VALUES ($1, $2, $3, $3, $4)', [id, provider, model, by]);
+      if (audited) {
+        await db.query(`INSERT INTO audit_events (id, actor_user_id, action, target_type, target_id) VALUES ($1, $2, 'llm_model.created', 'llm_model', $3)`, [randomUUID(), by, id]);
+      }
+      return id;
+    };
+    const upgraded = await add('from-the-step', null, false);
+    await add('by-hand', creator, true);
+    // The creator was deleted: only the audit entry still says that a person made it
+    await add('by-a-deleted-person', null, true);
+
+    migrateDatabase(database);
+
+    const { rows } = await db.query('SELECT llm_model_id, subject::text, level::text, created_by_user_id FROM access_grants');
+    expect(rows).toEqual([{ llm_model_id: upgraded, subject: 'everyone', level: 'use', created_by_user_id: null }]);
   });
 
   it('does not bring back a model an administrator deleted', async () => {

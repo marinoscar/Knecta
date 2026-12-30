@@ -2151,6 +2151,7 @@ model LlmModel {
   provider      LlmProvider @relation(fields: [providerId], references: [id], onDelete: Cascade)
   createdByUser User?       @relation("UserLlmModelsCreated", fields: [createdByUserId], references: [id], onDelete: SetNull)
   updatedByUser User?       @relation("UserLlmModelsUpdated", fields: [updatedByUserId], references: [id], onDelete: SetNull)
+  grants        AccessGrant[]
 
   @@unique([providerId, model])
   @@map("llm_models")
@@ -2611,8 +2612,9 @@ model UserGroupMember {
 
 /// One level on one item for one subject. Exactly one of the item columns is
 /// set; userId only for `user`, groupId only for `group`; a connection only has
-/// `use`; one grant per item and subject. All of these are checks and partial
-/// unique indexes added by hand in the migration.
+/// `use`, and so has a model of an LLM provider (#1392); one grant per item and
+/// subject. All of these are checks and partial unique indexes added by hand in
+/// the migrations.
 model AccessGrant {
   id              String           @id @default(uuid()) @db.Uuid
   subject         AccessSubject
@@ -2621,6 +2623,7 @@ model AccessGrant {
   connectionId    String?          @map("connection_id") @db.Uuid
   semanticModelId String?          @map("semantic_model_id") @db.Uuid
   ontologyId      String?          @map("ontology_id") @db.Uuid
+  llmModelId      String?          @map("llm_model_id") @db.Uuid
   level           AccessGrantLevel
   createdByUserId String?          @map("created_by_user_id") @db.Uuid
   createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz
@@ -2631,6 +2634,7 @@ model AccessGrant {
   connection    DataConnection? @relation(fields: [connectionId], references: [id], onDelete: Cascade)
   semanticModel SemanticModel?  @relation(fields: [semanticModelId], references: [id], onDelete: Cascade)
   ontology      Ontology?       @relation(fields: [ontologyId], references: [id], onDelete: Cascade)
+  llmModel      LlmModel?       @relation(fields: [llmModelId], references: [id], onDelete: Cascade)
   createdByUser User?           @relation("UserAccessGrantsCreated", fields: [createdByUserId], references: [id], onDelete: SetNull)
 
   @@index([userId])
@@ -2638,6 +2642,7 @@ model AccessGrant {
   @@index([connectionId])
   @@index([semanticModelId])
   @@index([ontologyId])
+  @@index([llmModelId])
   @@map("access_grants")
 }
 

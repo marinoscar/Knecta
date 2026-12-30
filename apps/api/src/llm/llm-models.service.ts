@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma, type LlmModel, type LlmProvider } from '@prisma/client';
+import { AccessService } from '../access/access.service';
 import { startAiUsage } from '../ai-usage/ai-usage-context';
 import { commitWithinBudget, transactionLimits } from '../common/request-budget';
 import { resolveDataAgentSettings } from '../common/schemas/settings.schema';
@@ -55,6 +56,7 @@ export class LlmModelsService {
     private readonly providers: LlmProviderService,
     private readonly llm: LlmService,
     private readonly settings: SystemSettingsService,
+    private readonly access: AccessService,
   ) {}
 
   /** Every provider, as `GET :id` answers it, with its models. */
@@ -65,32 +67,14 @@ export class LlmModelsService {
       this.prisma.llmModel.findMany({ orderBy: MODEL_ORDER }),
     ]);
     const configOf = new Map(configs.map((row) => [row.id, this.providers.readConfig(row.encryptedConfig)]));
-    return providers.map((provider) => ({
-      ...provider,
-      models: models.filter((m) => m.providerId === provider.id).map((m) => this.view(m, configOf.get(provider.id) ?? null)),
-    }));
+    const views = await this.views(models, (m) => configOf.get(m.providerId) ?? null);
+    return providers.map((provider) => ({ ...provider, models: views.filter((m) => m.providerId === provider.id) }));
   }
 
   async list(providerId: string) {
     const { config } = await this.provider(this.prisma, providerId);
     const models = await this.prisma.llmModel.findMany({ where: { providerId }, orderBy: MODEL_ORDER });
-    return models.map((model) => this.view(model, config));
-  }
-
-  /** What a person may choose. Until access per person exists, only those who manage providers get more than the default. */
-  async available(managesProviders: boolean) {
-    const models = await this.prisma.llmModel.findMany({
-      where: { enabled: true, provider: { enabled: true }, ...(managesProviders ? {} : { isDefault: true }) },
-      orderBy: [{ provider: { createdAt: 'asc' } }, { providerId: 'asc' }, ...MODEL_ORDER],
-      select: { id: true, name: true, description: true, isDefault: true, provider: { select: { id: true, name: true } } },
-    });
-    return models.map(({ id, name, description, provider, isDefault }) => ({
-      id,
-      name,
-      description,
-      provider: { id: provider.id, name: provider.name },
-      isDefault,
-    }));
+    return this.views(models, () => config);
   }
 
   async create(providerId: string, dto: CreateLlmModelDto, userId: string) {
@@ -128,7 +112,7 @@ export class LlmModelsService {
       if (becomesDefault) await makeDefault(tx, created, userId);
       return { model: { ...created, isDefault: becomesDefault }, config: now.config };
     });
-    return this.view(model, current);
+    return (await this.views([model], () => current))[0];
   }
 
   async update(providerId: string, modelId: string, dto: UpdateLlmModelDto, userId: string) {
@@ -176,7 +160,7 @@ export class LlmModelsService {
       if (becomesDefault) await makeDefault(tx, updated, userId);
       return { model: { ...updated, isDefault: updated.isDefault || becomesDefault }, config: now.config };
     });
-    return this.view(model, current);
+    return (await this.views([model], () => current))[0];
   }
 
   async remove(providerId: string, modelId: string, userId: string): Promise<void> {
@@ -209,7 +193,7 @@ export class LlmModelsService {
       }
       return { model: { ...stored, isDefault: true }, config: now.config };
     });
-    return this.view(model, config);
+    return (await this.views([model], () => config))[0];
   }
 
   /** Tests a stored model as it is and stores the result. */
@@ -372,7 +356,13 @@ export class LlmModelsService {
     return !!config && this.providers.testProof.holds(model, subjectOf(model, config));
   }
 
-  private view(model: LlmModel, config: Record<string, unknown> | null) {
+  /** Models as administrators see them. One query for whom all of them are shared with. */
+  private async views(models: LlmModel[], configOf: (model: LlmModel) => Record<string, unknown> | null) {
+    const shared = await this.access.sharedOf('ai_model', models.map((model) => model.id));
+    return models.map((model) => this.view(model, configOf(model), shared.get(model.id) ?? 'private'));
+  }
+
+  private view(model: LlmModel, config: Record<string, unknown> | null, shared: 'private' | 'some' | 'everyone') {
     return {
       id: model.id,
       providerId: model.providerId,
@@ -381,6 +371,8 @@ export class LlmModelsService {
       description: model.description,
       enabled: model.enabled,
       isDefault: model.isDefault,
+      // Of the grants alone: the default model is open to everyone whatever this says
+      sharedWith: shared === 'private' ? ('administrators' as const) : shared,
       steps: withoutEmptySteps(model.steps as ModelSteps | null),
       position: model.position,
       contextWindow: model.contextWindow ?? null,

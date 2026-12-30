@@ -86,12 +86,13 @@ describe('LlmProviderService', () => {
         findMany: jest.fn().mockResolvedValue([]),
         findFirst: jest.fn(),
         create: jest.fn(),
-        createMany: jest.fn(),
+        createMany: jest.fn().mockResolvedValue({ count: 1 }),
         update: jest.fn(),
         updateMany: jest.fn(),
       },
       systemSettings: { findUnique: jest.fn().mockResolvedValue(null) },
       auditEvent: { create: jest.fn() },
+      accessGrant: { create: jest.fn() },
       $executeRaw: jest.fn(),
       $transaction: jest.fn(transactionImpl),
     };
@@ -270,6 +271,7 @@ describe('LlmProviderService', () => {
       expect(prisma.llmModel.createMany.mock.calls[0][0].data).toEqual([
         expect.objectContaining({ providerId: record.id, model: 'gpt-4o-mini', name: 'OpenAI gpt-4o-mini', enabled: false, createdByUserId: userId }),
       ]);
+      expect(prisma.accessGrant.create).not.toHaveBeenCalled();
     });
 
     it('registers `firstModel` in place of the model of the config, on when no model is the default (#1390)', async () => {
@@ -536,6 +538,9 @@ describe('LlmProviderService', () => {
         await service.update('p1', { config: { apiKey: 'sk', model: 'gpt-5.2' } }, userId);
         expect(prisma.llmModel.createMany.mock.calls[0][0].data[0]).toMatchObject({ providerId: 'p1', model: 'gpt-5.2' });
         expect(prisma.llmProvider.update).toHaveBeenLastCalledWith({ where: { id: 'p1' }, data: { modelsUpgradePending: false } });
+        // Everyone could choose the provider, so everyone keeps its model (#1392)
+        const { id } = prisma.llmModel.createMany.mock.calls[0][0].data[0];
+        expect(prisma.accessGrant.create).toHaveBeenCalledWith({ data: { llmModelId: id, subject: 'everyone', level: 'use', createdByUserId: userId } });
       });
 
       it('becomes the default model with its provider, and the answer says so', async () => {

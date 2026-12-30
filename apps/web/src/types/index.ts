@@ -863,6 +863,9 @@ export interface LlmModelPrices {
   cachedInputPerMTok?: number;
 }
 
+/** Who a model is shared with, from its grants only. The default model can be used by everyone whatever this says (#1392). */
+export type LlmModelSharedWith = 'administrators' | 'some' | 'everyone';
+
 /** One registered model of a provider, as administrators see it (#1373). */
 export interface AdminLlmModel {
   id: string;
@@ -873,6 +876,7 @@ export interface AdminLlmModel {
   description: string | null;
   enabled: boolean;
   isDefault: boolean;
+  sharedWith: LlmModelSharedWith;
   steps: LlmModelSteps | null;
   position: number;
   contextWindow: number | null;
