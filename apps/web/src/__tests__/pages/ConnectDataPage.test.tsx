@@ -19,6 +19,7 @@ interface Api {
   connected: string[];
   version: number;
   ontology: Record<string, unknown>;
+  link: Record<string, unknown>;
   /** Answers a request for suggestions in its place; undefined lets it through. */
   suggest: ((query: Api['asked'][number]) => Response | undefined) | null;
   /** The write waits for it. */
@@ -34,7 +35,7 @@ const error = (status: number, code: string, details: object = {}) => HttpRespon
 const data = (body: unknown) => HttpResponse.json({ data: body });
 
 function serve() {
-  api = { items: suggestions, connected: [], version: 7, ontology: {}, applied: [], asked: [], refuse: null, suggest: null, hold: null, pageSize: 50 };
+  api = { items: suggestions, connected: [], version: 7, ontology: {}, link: {}, applied: [], asked: [], refuse: null, suggest: null, hold: null, pageSize: 50 };
   server.use(
     http.get('*/api/ontologies/o-1', () => data({ id: 'o-1', name: 'Supplier management', status: 'ready', semanticModelId: 'm-1', semanticModel: { name: 'Procurement', status: 'ready' }, ...api.ontology })),
     http.get('*/api/ontologies/o-1/business', () => data({ ontologyId: 'o-1', version: api.version })),
@@ -42,6 +43,12 @@ function serve() {
     http.get('*/api/ontologies/o-1/graph/overview', () => data({
       datasets: ['contract', 'vendor_master', 'supplier_old'].map((name) => ({ name, label: name, fieldCount: 3 })),
       relationships: joins.map((j) => ({ name: j.name, from: 0, to: 1 })), metrics: [], truncated: false,
+    })),
+    http.get('*/api/ontologies/o-1/data-link', () => data({
+      semanticModel: { id: 'm-1', name: 'Procurement', version: 1, canEdit: true }, graph: 'current', notInGraph: 0, truncated: false,
+      sources: [{ key: 'procurement', connectionName: 'Purchasing warehouse', dbType: 'postgresql', databaseName: 'erp' }],
+      tables: ['contract', 'vendor_master', 'supplier_old'].map((name) => ({ name, kind: 'table', sourceKey: 'procurement', fieldCount: 3, inGraph: true })),
+      ...api.link,
     })),
     http.get('*/api/ontologies/o-1/graph/datasets/:name', ({ params }) => data({ dataset: { id: params.name }, fields: ['vendor_no', 'cntry_cd', 'tax_cd', 'risk_cd'].map((name) => ({ id: name, label: 'Field', name, properties: { name } })), relationships: [], related: [], metrics: [], truncated: false })),
     http.post('*/api/ontologies/o-1/business/mapping-suggestions', async ({ request }) => {
@@ -97,6 +104,15 @@ const open = (route = '/ontologies/o-1/connect') =>
   );
 const list = () => screen.findByRole('navigation', { name: 'Concepts without data' });
 const pick = async (user: ReturnType<typeof userEvent.setup>, name: RegExp) => user.click(within(await list()).getByRole('button', { name }));
+/** Opens the chooser of the concept that is shown, and takes a table from it. */
+async function chooseTable(user: ReturnType<typeof userEvent.setup>, name: string, within_: ReturnType<typeof within> = screen as unknown as ReturnType<typeof within>) {
+  await user.click(await within_.findByRole('button', { name: /^(Change table|Choose a table)$/ }));
+  const dialog = await screen.findByRole('dialog');
+  await user.click(within(dialog).getByRole('option', { name: new RegExp(`^${name}`) }));
+  await user.click(within(dialog).getByRole('button', { name: 'Use this table' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+}
+const tableShown = () => screen.queryByTestId('concept-table')?.textContent ?? null;
 const confirm = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
   await pick(user, new RegExp(`^${name}`));
   await user.click(await screen.findByRole('button', { name: `Confirm ${name}` }));
@@ -147,14 +163,14 @@ describe('Connect concepts to data', () => {
     open('/ontologies/o-1/connect?concept=Supplier');
     await user.click(await screen.findByRole('button', { name: 'Confirm Supplier' }));
     expect(screen.getByText('Supplier is confirmed')).toBeInTheDocument();
-    await user.click(screen.getByRole('combobox', { name: 'Table for Supplier' }));
-    await user.click(await screen.findByRole('option', { name: 'supplier_old' }));
+    await chooseTable(user, 'supplier_old');
     expect(await screen.findByText(/Few of its fields fit/)).toBeInTheDocument();
     expect(screen.getByText('Your choice')).toBeInTheDocument();
     expect(api.asked.at(-1)).toMatchObject({ concepts: ['Supplier'], choices: [{ concept: 'Supplier', dataset: 'supplier_old' }] });
     expect(screen.getByRole('button', { name: 'Connect concepts' })).toBeDisabled();
     await user.click(screen.getByRole('button', { name: 'Not this table' }));
-    expect(screen.getByRole('combobox', { name: 'Table for Supplier' })).toHaveValue('Leave as no data yet');
+    expect(tableShown()).toBeNull();
+    expect(screen.getByRole('button', { name: 'Choose a table' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Confirm Supplier' })).toBeDisabled();
   });
 
@@ -244,7 +260,7 @@ describe('Connect concepts to data', () => {
     expect(await screen.findByRole('heading', { name: 'Supplier' })).toHaveFocus();
     // The table comes next, and a field is chosen without a mouse
     await user.tab();
-    expect(screen.getByRole('combobox', { name: 'Table for Supplier' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Change table' })).toHaveFocus();
     const country = screen.getByRole('combobox', { name: 'Field for Country' });
     for (let i = 0; i < 5 && document.activeElement !== country; i += 1) await user.tab();
     expect(country).toHaveFocus();
@@ -266,7 +282,7 @@ describe('Connect concepts to data', () => {
     act(() => screen.getByRole('button', { name: 'Not this table' }).focus());
     await user.keyboard('{Enter}');
     expect(screen.getByRole('button', { name: 'Not this table' })).toBeDisabled();
-    expect(screen.getByRole('combobox', { name: 'Table for Supplier' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Choose a table' })).toHaveFocus();
   });
 
   describe('in two tabs', () => {
@@ -311,8 +327,7 @@ describe('Connect concepts to data', () => {
       const one = tab('Supplier');
       const two = tab('Contract');
       await two.findByRole('button', { name: 'Confirm Contract' });
-      await user.click(await one.findByRole('combobox', { name: 'Table for Supplier' }));
-      await user.click(await screen.findByRole('option', { name: 'supplier_old' }));
+      await chooseTable(user, 'supplier_old', one);
       await user.click(await one.findByRole('button', { name: 'Confirm Supplier' }));
       see();
       await waitFor(() => expect(two.getByRole('button', { name: /^Supplier/ })).toHaveTextContent(/Confirmed/));
@@ -323,8 +338,7 @@ describe('Connect concepts to data', () => {
     const confirmedElsewhere = async () => {
       const user = userEvent.setup();
       const other = open('/ontologies/o-1/connect?concept=Supplier');
-      await user.click(await screen.findByRole('combobox', { name: 'Table for Supplier' }));
-      await user.click(await screen.findByRole('option', { name: 'supplier_old' }));
+      await chooseTable(user, 'supplier_old');
       await screen.findByText(/Few of its fields fit/);
       await user.click(screen.getByRole('button', { name: 'Confirm Supplier' }));
       const choices = window.localStorage.getItem(KEY) as string;
@@ -379,7 +393,7 @@ describe('Connect concepts to data', () => {
     await user.click(await screen.findByRole('button', { name: 'Not this table' }));
     expect(screen.getByRole('heading', { name: 'Contract' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'Supplier' })).not.toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: 'Table for Contract' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Choose a table' })).toHaveFocus();
   });
 
   it('says why a concept opened by its address could not be read, and tries again', async () => {
@@ -408,20 +422,19 @@ describe('Connect concepts to data', () => {
       query.choices?.some((c) => c.dataset === 'vendor_master') ? (data({ items: [supplier], total: 1, page: 1, pageSize: 50, totalPages: 1 }) as unknown as Response) : undefined;
     open('/ontologies/o-1/connect?concept=Supplier');
     expect(await screen.findByRole('combobox', { name: 'Field for Country' })).toHaveValue('tax_cd');
-    expect(screen.getByRole('combobox', { name: 'Table for Supplier' })).toHaveValue('vendor_master');
+    expect(tableShown()).toBe('vendor_master');
     // The other table has fields of its own
     await user.click(screen.getByRole('button', { name: 'Not this table' }));
-    await user.click(screen.getByRole('combobox', { name: 'Table for Supplier' }));
-    await user.click(await screen.findByRole('option', { name: /^supplier_old/ }));
+    await chooseTable(user, 'supplier_old');
     expect(await screen.findByRole('combobox', { name: 'Field for Country' })).toHaveValue('old_cntry_cd');
   });
 
   it('asks once for the suggestion of a chosen table', async () => {
     const user = userEvent.setup();
     open('/ontologies/o-1/connect?concept=Supplier');
-    await user.click(await screen.findByRole('combobox', { name: 'Table for Supplier' }));
+    await screen.findByRole('button', { name: 'Change table' });
     api.asked = [];
-    await user.click(await screen.findByRole('option', { name: 'supplier_old' }));
+    await chooseTable(user, 'supplier_old');
     expect(await screen.findByText(/Few of its fields fit/)).toBeInTheDocument();
     expect(api.asked).toHaveLength(1);
   });
@@ -530,6 +543,7 @@ describe('a semantic model the reader has no access to (#1380)', () => {
     const user = userEvent.setup();
     // As the API answers: no `semanticModelId`, and no name or id of the model.
     api.ontology = { semanticModelId: undefined, semanticModel: { hidden: true } };
+    api.link = { semanticModel: { hidden: true }, sources: [], tables: ['contract', 'vendor_master'].map((name) => ({ name, kind: 'table', sourceKey: null, fieldCount: 3, inGraph: true })) };
     open();
     await confirm(user, 'Contract');
     expect(screen.queryByText(/From the semantic model/)).not.toBeInTheDocument();

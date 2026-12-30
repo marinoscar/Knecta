@@ -12,17 +12,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EMPTY_CHOICE, confirmed, datasetOf, labelOf, readChoices, resultOf, storageKey, suggestionFor, suggestionKey, toItems, viewOf, writeChoices } from '../components/ontologies/connect/connectModel';
 import type { Choice, Choices, ConceptView, ConnectedResult, Join, MatchData } from '../components/ontologies/connect/connectModel';
 import { countOf, listOf } from '../components/ontologies/connect/connectText';
-import { getOntologyGraphDataset, getOntologyGraphOverview } from '../services/api';
+import { getOntologyDataLink, getOntologyGraphDataset, getOntologyGraphOverview } from '../services/api';
 import { getBusinessModel, getBusinessOverview, isStaleLayer, overviewStatus } from '../services/businessOntology';
 import { APPLY_MAX, SUGGESTIONS_MAX, SUGGESTIONS_PAGE_SIZE, applyMappings, suggestMappings } from '../services/connectData';
 import type { DatasetSuggestion, MappingProblem, MappingSuggestion } from '../services/connectData';
 import { hasErrorCode, isTooManyRequests } from '../services/errorCodes';
 import { gotNoAnswer } from '../services/http';
 import { retryAfterSeconds } from '../services/semanticModelSuggestions';
+import type { OntologyDataLink } from '../types';
 
 interface Loaded extends MatchData {
   layerVersion: number;
-  datasets: string[];
+  /** Where the tables of the semantic model live, and which of them the graph has. */
+  link: OntologyDataLink;
   /** In the order they are shown. */
   order: string[];
   total: number;
@@ -220,9 +222,10 @@ export function useConnectData(ontologyId: string, userId: string, active: boole
       const mine = ++round.current;
       // The version first: a change after it makes the write stale, never wrong.
       const record = await getBusinessModel(ontologyId);
-      const [business, graph, first] = await Promise.all([
+      const [business, graph, link, first] = await Promise.all([
         getBusinessOverview(ontologyId),
         getOntologyGraphOverview(ontologyId),
+        getOntologyDataLink(ontologyId),
         suggestMappings(ontologyId, { pageSize: SUGGESTIONS_PAGE_SIZE }),
       ]);
       const items: Record<string, MappingSuggestion> = Object.fromEntries(first.items.map((i) => [i.concept, i]));
@@ -262,7 +265,7 @@ export function useConnectData(ontologyId: string, userId: string, active: boole
         byDataset: found,
         joins,
         connected,
-        datasets: graph.datasets.map((d) => d.name),
+        link,
         order: [...first.items.map((i) => i.concept), ...named.map((i) => i.concept)],
         total: first.total,
         page: first.page,
@@ -423,6 +426,7 @@ export function useConnectData(ontologyId: string, userId: string, active: boole
   };
 
   return {
+    ontologyId,
     data,
     views,
     ready: items.length,
