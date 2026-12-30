@@ -77,7 +77,8 @@ export function partChanges(before: readonly ComparedPart[], after: readonly Com
   const changes = pairs.flatMap(({ part, was }): PartChange[] => {
     const of = isNote(part) ? 'note' : 'file';
     if (!was) return [{ kind: `${of}_added`, before: null, after: part }];
-    if (was.id === part.id && was.kind === part.kind && was.title === part.title && was.text === part.text) return [];
+    // Without an id it was sent as it is, and a write stores nothing for it; a file uploaded again has its own id
+    if ((part.id === null || was.id === part.id) && was.kind === part.kind && was.title === part.title && was.text === part.text) return [];
     if (isNote(part)) return was.id === part.id ? [{ kind: 'note_changed', before: was, after: part }] : [];
     return [{ kind: 'file_replaced', before: was, after: part }];
   });
