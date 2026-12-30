@@ -1221,6 +1221,10 @@ Two things block the import, as problems (422 `IMPORT_INVALID`; on a dry run `va
 
 **Round trip.** The export leaves some of the stored wording out, such as the order of dialects or a database a `source` omits. `keepStoredWording` (`interchange/import-ossie-03.ts`) keeps the stored property wherever the stored model, exported and read back, says the same, and the stored `source` for the same table (letter case included). So the 0.3 export of a model, imported back with `mode: replace`, changes nothing. The data of an extension is compared as JSON, not as text. The stored wording is not kept if the result would fail the 0.1.1 schema.
 
+### Number format of a field or metric (NF.4)
+
+The Knecta extension value `number_format` of a field or metric states how its numbers are shown, for example `{"knecta":{"number_format":{"kind":"amount","decimals":2,"currency":"USD"}}}`. Keys, rules, what it does not touch and how answers use it: [NUMBER-FORMATS.md](NUMBER-FORMATS.md), "In the semantic model". A broken value is 422 `MODEL_INVALID` on every write (`IMPORT_INVALID` for a file), and `PATCH /api/semantic-models/:id` then also answers `details.problems`. Element summaries carry `numberFormat` when set.
+
 ### Domains (SMQ.19)
 
 Issue [#482](https://github.com/marinoscar/knecta/issues/482), epic #308. Design: `docs/research/semantic-model-quality.md`, section 5.8.
