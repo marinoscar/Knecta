@@ -14,6 +14,10 @@ export class OpenAccessService extends AccessService {
   protected async read(actor: AccessActor, type: AccessItemType, ids: readonly string[]): Promise<AccessRow[]> {
     return ids.map((id) => ({ id, level: this.levelFor(type, id, actor), ownerId: null, ownerName: null, shared: 'private' as const }));
   }
+
+  async sharedOf(_type: 'ai_model', ids: readonly string[]): Promise<Map<string, AccessRow['shared']>> {
+    return new Map(ids.map((id) => [id, 'private']));
+  }
 }
 
 /** For `overrideProvider(AccessService).useFactory(...)`, beside the mocked `PrismaService`. */

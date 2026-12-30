@@ -1,6 +1,6 @@
 /**
- * The Share API of a connection, a semantic model and an ontology (ACC.3,
- * #1377; docs/specs/ACCESS-CONTROL.md, "Share API"). Shares are changed by a
+ * The Share API of a connection, a semantic model, an ontology (ACC.3, #1377;
+ * docs/specs/ACCESS-CONTROL.md, "Share API") and an LLM model (#1392). Shares are changed by a
  * person in the web application only: no job, MCP tool or access token.
  *
  * Audit and logs hold ids and levels only.
@@ -11,9 +11,9 @@ import type { RequestUser } from '../../auth/interfaces/authenticated-user.inter
 import { ROLES } from '../../common/constants/roles.constants';
 import { PrismaService } from '../../prisma/prisma.service';
 import { isAdministrator } from '../access-actor';
-import { ACCESS_ITEMS, itemNotFound, type AccessItemType, type AccessLevel } from '../access-items';
+import { ACCESS_ITEMS, itemNotFound, type AccessItemType, type AccessLevel, type OwnedItemType } from '../access-items';
 import { AccessService, type ItemAccess } from '../access.service';
-import { ITEM_ROWS } from './item-rows';
+import { ITEM_ROWS, SET_OWNER } from './item-rows';
 import type { SetGrant } from './sharing.dto';
 
 type Tx = Prisma.TransactionClient;
@@ -41,6 +41,8 @@ export interface SharingView {
   owner: ItemAccess['owner'];
   myLevel: AccessLevel;
   canShare: boolean;
+  /** Only for an LLM model: while true everyone may use it, and its grants change nothing. */
+  isDefault?: boolean;
   /** This and what follows only with level `owner`. */
   everyone?: AccessGrantLevel | null;
   everyoneGrantId?: string | null;
@@ -61,7 +63,9 @@ export class AccessSharingService {
     const mine = [...(await this.access.describe(user, type, [id])).values()][0];
     if (!mine) throw itemNotFound(type, id);
     const { owner, level: myLevel } = mine;
-    if (myLevel !== 'owner') return { owner, myLevel, canShare: false };
+    const model = type === 'ai_model' && (await this.prisma.llmModel.findUnique({ where: { id }, select: { isDefault: true } }));
+    const isDefault = model ? { isDefault: model.isDefault } : {};
+    if (myLevel !== 'owner') return { owner, myLevel, canShare: false, ...isDefault };
 
     const rows = await this.prisma.accessGrant.findMany({
       where: { [ACCESS_ITEMS[type].grantKey]: id },
@@ -77,6 +81,7 @@ export class AccessSharingService {
       owner,
       myLevel,
       canShare: user.permissions.includes(ACCESS_ITEMS[type].writePermission),
+      ...isDefault,
       everyone: everyone?.level ?? null,
       everyoneGrantId: everyone?.id ?? null,
       grants: rows.flatMap(({ id: grantId, user: person, group, level, createdByUser, createdAt }) => {
@@ -90,7 +95,8 @@ export class AccessSharingService {
 
   /** Shares the item with one subject, or changes the level it has. */
   async setGrant(user: RequestUser, type: AccessItemType, id: string, { subject, level }: SetGrant): Promise<SharingView> {
-    if (type === 'connection' && level === 'edit') throw refused('LEVEL_NOT_ALLOWED', 'A connection can only be shared for use');
+    const { label, grantLevels } = ACCESS_ITEMS[type];
+    if (!grantLevels.includes(level)) throw refused('LEVEL_NOT_ALLOWED', `A ${label.toLowerCase()} can only be shared for use`);
     const subjectId = subject.kind === 'everyone' ? null : subject.id;
 
     await this.change(user, type, id, async (tx, ownerId) => {
@@ -121,7 +127,7 @@ export class AccessSharingService {
   }
 
   /** Gives the item to another person. The previous owner keeps no access of their own. */
-  async setOwner(user: RequestUser, type: AccessItemType, id: string, userId: string): Promise<SharingView> {
+  async setOwner(user: RequestUser, type: OwnedItemType, id: string, userId: string): Promise<SharingView> {
     if (!isAdministrator(user)) throw new ForbiddenException('Only an administrator can change the owner');
 
     await this.change(user, type, id, async (tx, ownerId) => {
@@ -132,7 +138,7 @@ export class AccessSharingService {
       const theirGrant = { [ACCESS_ITEMS[type].grantKey]: id, userId };
       const had = await tx.accessGrant.findFirst({ where: theirGrant });
       await tx.accessGrant.deleteMany({ where: theirGrant });
-      await ITEM_ROWS[type].setOwner(tx, id, userId);
+      await SET_OWNER[type](tx, id, userId);
       await this.audit(tx, user, type, id, 'owner_changed', { fromUserId: ownerId, toUserId: userId, removedLevel: had?.level ?? null });
     });
     return this.view(user, type, id);
@@ -159,7 +165,7 @@ export class AccessSharingService {
     if (found.length === 0) throw refused('SUBJECT_NOT_FOUND', subject.kind === 'user' ? 'No active user has this id' : 'No group has this id');
   }
 
-  private async mayOwn(tx: Tx, type: AccessItemType, userId: string): Promise<boolean> {
+  private async mayOwn(tx: Tx, type: OwnedItemType, userId: string): Promise<boolean> {
     const role = { OR: [{ name: ROLES.ADMIN }, { rolePermissions: { some: { permission: { name: ACCESS_ITEMS[type].writePermission } } } }] };
     return (await tx.user.count({ where: { id: userId, isActive: true, userRoles: { some: { role } } } })) > 0;
   }

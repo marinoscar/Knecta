@@ -56,6 +56,7 @@ describeIf('Shared limits across two API processes (#1406)', () => {
   let a: ApiProcess;
   let b: ApiProcess;
   let knownId: string;
+  let ontologyId: string;
   let client: Awaited<ReturnType<typeof createAssertionClient>>;
 
   const address = () => {
@@ -92,6 +93,8 @@ describeIf('Shared limits across two API processes (#1406)', () => {
       data: { email: known, isActive: true, userRoles: { create: { roleId: role.id } } },
     });
     knownId = user.id;
+    // Without access to the ontology the export answers 404 before it counts
+    ontologyId = (await db.ontology.create({ data: { name: 'Shared limits', status: 'ready', createdByUserId: user.id, ownerUserId: user.id } })).id;
     await db.allowedEmail.create({ data: { email: known } });
     await db.userCredential.create({
       data: { userId: user.id, passwordHash: await new PasswordHasher().hash(PASSWORD), passwordChangedAt: new Date() },
@@ -147,7 +150,7 @@ describeIf('Shared limits across two API processes (#1406)', () => {
       [
         'the Excel export',
         10,
-        (api) => api.request({ method: 'POST', url: '/ontologies/00000000-0000-4000-8000-000000000000/business/excel/export' }),
+        (api) => api.request({ method: 'POST', url: `/ontologies/${ontologyId}/business/excel/export` }),
       ],
     ];
 

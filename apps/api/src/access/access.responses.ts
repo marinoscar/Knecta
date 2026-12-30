@@ -41,9 +41,13 @@ export const AccessGrantSchema = component(
 export const ItemSharingSchema = component(
   'ItemSharing',
   z.object({
-    owner: PersonSchema.nullable().describe('Null when the owner was deleted: administrators manage the item.'),
+    owner: PersonSchema.nullable().describe('Null when the owner was deleted, and always for an LLM model: administrators manage the item.'),
     myLevel: LevelSchema,
     canShare: z.boolean().describe('Whether you may change the access: level `owner`, with the write permission of the item.'),
+    isDefault: z
+      .boolean()
+      .optional()
+      .describe('Only for an LLM model. True: it is the default model, which everyone may use, so its grants change nothing until another model is the default.'),
     everyone: z.enum(['use', 'edit']).nullable().optional().describe('What everyone who can sign in may do; null for nothing. Only with level `owner`.'),
     everyoneGrantId: z.string().nullable().optional().describe('The id to take the access of everyone away with; null when there is none. Only with level `owner`.'),
     grants: z.array(AccessGrantSchema).optional().describe('The people and groups it is shared with, oldest first. Only with level `owner`.'),

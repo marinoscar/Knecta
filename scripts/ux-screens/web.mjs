@@ -2081,7 +2081,7 @@ const llmProviders = [
 const allChecksPassed = { connection: passedCheck, structuredOutput: passedCheck, toolCalling: passedCheck };
 const toolCheckFailed = { ...allChecksPassed, toolCalling: { status: 'failed', message: 'The model answered without calling the tool.' } };
 const adminModel = (providerId, id, model, name, description, change = {}) => ({
-  id, providerId, model, name, description, enabled: true, isDefault: false, steps: null, position: 0, contextWindow: null, prices: null,
+  id, providerId, model, name, description, enabled: true, isDefault: false, sharedWith: 'administrators', steps: null, position: 0, contextWindow: null, prices: null,
   lastTestedAt: ago(60 * 24), lastTestResult: true, lastTestMessage: 'OK', lastTestChecks: allChecksPassed, needsTest: false, createdAt: ago(60 * 24 * 30), updatedAt: ago(60 * 24), ...change,
 });
 const adminProvider = (id, type, name, config, models, change = {}) => ({
@@ -2090,11 +2090,11 @@ const adminProvider = (id, type, name, config, models, change = {}) => ({
 const adminLlmProviders = [
   adminProvider('p-1', 'anthropic', 'Anthropic', { apiKey: '********' }, [
     adminModel('p-1', 'lm-1', 'claude-sonnet', 'Claude Sonnet', 'Balanced, for everyday questions', { isDefault: true }),
-    adminModel('p-1', 'lm-2', 'claude-opus', 'Claude Opus', 'Best for hard analysis, slower'),
+    adminModel('p-1', 'lm-2', 'claude-opus', 'Claude Opus', 'Best for hard analysis, slower', { sharedWith: 'some' }),
     adminModel('p-1', 'lm-3', 'claude-haiku', 'Claude Haiku', 'Fastest, for simple lookups'),
   ]),
   adminProvider('p-2', 'azure_openai', 'Azure OpenAI, Europe', { apiKey: '********', endpoint: 'https://sample.openai.azure.com', deployment: 'gpt-main' }, [
-    adminModel('p-2', 'lm-4', 'gpt-main', 'GPT', 'Strong general model'),
+    adminModel('p-2', 'lm-4', 'gpt-main', 'GPT', 'Strong general model', { sharedWith: 'everyone' }),
   ], { lastTestChecks: { ...allChecksPassed, toolCalling: { status: 'failed', message: 'Function tools are not supported for this deployment.' } } }),
   adminProvider('p-3', 'openai_compatible', 'In-house models', { baseUrl: 'https://models.example.internal/v1', apiKey: '********' }, [
     adminModel('p-3', 'lm-5', 'house-70b', 'House large', 'Runs in our own data center'),

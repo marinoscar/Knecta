@@ -28,7 +28,7 @@ const NO_TOOLS: LlmProviderTestChecks = { ...PASSED, toolCalling: { status: 'fai
 
 function model(id: string, name: string, change: Partial<AdminLlmModel> = {}): AdminLlmModel {
   return {
-    id, providerId: 'p1', model: `${id}-name`, name, description: null, enabled: true, isDefault: false, steps: null, position: 0,
+    id, providerId: 'p1', model: `${id}-name`, name, description: null, enabled: true, isDefault: false, sharedWith: 'administrators', steps: null, position: 0,
     contextWindow: null, prices: null, lastTestedAt: '2026-12-20T10:00:00Z', lastTestResult: true, lastTestMessage: null, lastTestChecks: PASSED,
     needsTest: false, createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z', ...change,
   };
@@ -61,8 +61,9 @@ describe('LlmProviderSettings (#1391)', () => {
     await show([provider([everyday, strong]), provider([], { id: 'p2', type: 'openai_compatible', name: 'In-house models', config: { baseUrl: 'https://models.example.internal/v1' } })]);
     const card = within(screen.getByRole('region', { name: 'OpenAI' }));
     expect(card.getByText('For most questions')).toBeInTheDocument();
+    // The default model is everyone's although nobody was given access to it.
     expect(card.getByText('Everyone')).toBeInTheDocument();
-    expect(card.getByText('Administrators')).toBeInTheDocument();
+    expect(card.getByText('Admins only')).toBeInTheDocument();
     expect(card.getByRole('img', { name: 'Everyday is the default model' })).toBeInTheDocument();
     // The default model stays on and cannot be deleted.
     expect(card.getByLabelText('Everyday enabled')).toBeDisabled();
@@ -70,6 +71,21 @@ describe('LlmProviderSettings (#1391)', () => {
     const own = within(screen.getByRole('region', { name: 'In-house models' }));
     expect(own.getByText('https://models.example.internal/v1')).toBeInTheDocument();
     expect(own.getByText(/No models yet/)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['everyone', 'Everyone'],
+    ['some', 'Some people'],
+    ['administrators', 'Admins only'],
+  ] as const)('shows who can use a model shared with %s', async (sharedWith, words) => {
+    await show([provider([{ ...strong, sharedWith }])]);
+    expect(screen.getByText(words)).toBeInTheDocument();
+  });
+
+  it('shows Everyone for a default model that is shared with some people', async () => {
+    await show([provider([{ ...everyday, sharedWith: 'some' }])]);
+    expect(screen.getByText('Everyone')).toBeInTheDocument();
+    expect(screen.queryByText('Some people')).not.toBeInTheDocument();
   });
 
   it('says what to do with no provider at all', async () => {
@@ -216,6 +232,17 @@ describe('LlmProviderSettings (#1391)', () => {
     expect(mocked.setDefaultLlmModel).not.toHaveBeenCalled();
     await user.click(question.getByRole('button', { name: 'Make default' }));
     await waitFor(() => expect(mocked.setDefaultLlmModel).toHaveBeenCalledWith('m2'));
+  });
+
+  it.each([
+    ['everyone', /Everyone can still use "Everyday"\.$/],
+    ['some', /After this only the people it is shared with and admins can use "Everyday"\.$/],
+    ['administrators', /After this only admins can use "Everyday"\.$/],
+  ] as const)('says who keeps the previous default model shared with %s', async (sharedWith, words) => {
+    const user = await show([provider([{ ...everyday, sharedWith }, strong])]);
+    await user.click(screen.getByRole('button', { name: 'Make Strong the default' }));
+    const question = within(await screen.findByRole('dialog', { name: 'Change the default model?' }));
+    expect(question.getByText(words)).toBeInTheDocument();
   });
 
   it('names the model whose steps stop a delete', async () => {
