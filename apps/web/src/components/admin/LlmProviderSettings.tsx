@@ -26,6 +26,13 @@ async function explained<T>(change: Promise<T>, subject: LlmErrorSubject): Promi
   }
 }
 
+/** Who can use the previous default model once another one is the default: its grants decide again. */
+function afterDefault({ name, sharedWith }: AdminLlmModel): string {
+  if (sharedWith === 'everyone') return `Everyone can still use "${name}".`;
+  if (sharedWith === 'some') return `After this only the people it is shared with and admins can use "${name}".`;
+  return `After this only admins can use "${name}".`;
+}
+
 /** The providers, one card each, with their models (#1391). */
 export function LlmProviderSettings({ adding = false, onAddingChange }: LlmProviderSettingsProps) {
   const crud = useLlmProvidersCrud();
@@ -88,7 +95,7 @@ export function LlmProviderSettings({ adding = false, onAddingChange }: LlmProvi
         const yes = await confirm({
           title: 'Change the default model?',
           body: currentDefault
-            ? `"${model.name}" becomes the default model in place of "${currentDefault.name}". Everyone can use the default model, and it answers when a person chooses none. After this only administrators can use "${currentDefault.name}".`
+            ? `"${model.name}" becomes the default model in place of "${currentDefault.name}". Everyone can use the default model, and it answers when a person chooses none. ${afterDefault(currentDefault)}`
             : `"${model.name}" becomes the default model. Everyone can use the default model, and it answers when a person chooses none.`,
           confirmLabel: 'Make default',
         });

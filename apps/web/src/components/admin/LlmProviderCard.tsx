@@ -7,12 +7,14 @@ import PlayArrowIcon from '@mui/icons-material/PlayArrow';
 import StarIcon from '@mui/icons-material/Star';
 import StarBorderIcon from '@mui/icons-material/StarBorder';
 
-import type { AdminLlmModel, AdminLlmProvider, LlmProviderTestResult, LlmProviderTestChecks as TestChecks, LlmStructuredOutputWay } from '../../types';
+import type { AdminLlmModel, AdminLlmProvider, LlmProviderTestResult, LlmProviderTestChecks as TestChecks, LlmModelSharedWith, LlmStructuredOutputWay } from '../../types';
 import { ErrorBanner, ResponsiveList, useBreakpoint, type Column } from '../../ui';
 import { providerTypeLabel } from './llmProviderTypes';
 import { LlmProviderLastTest, LlmProviderTestChecks, modelTestOutcome, StructuredOutputProposal } from './LlmProviderTestChecks';
 
 const TARGET = { width: 44, height: 44 } as const;
+/** The words of "Who can use it". */
+const AUDIENCE: Record<LlmModelSharedWith, string> = { everyone: 'Everyone', some: 'Some people', administrators: 'Admins only' };
 /** The close button of an alert is a full touch target on a phone. */
 const closeOnTouch = { '& .MuiAlert-action .MuiIconButton-root': { width: { xs: 44, md: 'auto' }, height: { xs: 44, md: 'auto' } } };
 
@@ -152,8 +154,8 @@ export function LlmProviderCard({ provider, actions }: { provider: AdminLlmProvi
     );
   };
 
-  // Who may use a model comes with MDL.6 (#1392); until then the default is everyone's and the others are the administrators'.
-  const audience = (model: AdminLlmModel) => <Chip size="small" variant="outlined" label={model.isDefault ? 'Everyone' : 'Administrators'} />;
+  // Everyone may use the default model, whatever its grants.
+  const audience = (model: AdminLlmModel) => <Chip size="small" variant="outlined" label={AUDIENCE[model.isDefault ? 'everyone' : model.sharedWith]} />;
 
   const enabledSwitch = (model: AdminLlmModel) => (
     <Tooltip title={model.isDefault ? 'The default model stays on. Choose another default first.' : model.enabled ? 'Switch off' : 'Switch on'}>
@@ -189,7 +191,7 @@ export function LlmProviderCard({ provider, actions }: { provider: AdminLlmProvi
 
   const rowActions = (model: AdminLlmModel) => (
     <>
-      {/* MDL.6 (#1392) puts "Who can use it" here, before Edit. */}
+      {/* The Share dialog puts "Who can use it" here, before Edit. */}
       <IconAction label={`Edit ${model.name}`} hint="Edit" onClick={opening(() => actions.editModel(model))} disabled={busy !== null}>
         <EditIcon />
       </IconAction>
