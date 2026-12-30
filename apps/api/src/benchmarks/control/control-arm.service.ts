@@ -37,6 +37,7 @@ import type { EmitFn } from '../../data-agent/agent/graph';
 import { SuiteRegistry } from '../suites/suite-registry';
 import { buildControlPrompt, buildControlRepairPrompt, parseControlReply } from './control-prompt';
 import { utcDay } from '../../data-agent/agent/prompts/output-rules.prompt';
+import { traceErrorText } from '../../llm/credential-redaction';
 
 /** The model settings the control arm uses: the arm's `sql` phase (code generation). */
 export const CONTROL_MODEL_PHASE = 'sql' as const;
@@ -145,7 +146,7 @@ export class ControlArmService {
       // A provider failure: the trace row records it; the executor classifies it.
       const traces = tracer.getTraces();
       await this.dataAgentService.persistTraces(messageId, traces).catch(() => undefined);
-      const error = `LLM call failed: ${messageOf(err)}`;
+      const error = `LLM call failed: ${traceErrorText(err)}`;
       await this.dataAgentService
         .updateAssistantMessage(messageId, error, { benchmarkControl: { mode: 'schema_only' }, error, llmCallCount: traces.length }, 'failed')
         .catch(() => undefined);

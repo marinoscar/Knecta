@@ -25,8 +25,7 @@ describe.each([
     serveCatalog();
     renderWizard({ draft: draftOf([ref('orders')], { step, name: 'Ventas' }) });
     await findStep(label);
-    const wayOn = width < 600 && step === 'tables' ? 'Next' : next;
-    await waitFor(() => expect(screen.getByRole('button', { name: wayOn })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: next })).toBeEnabled());
 
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
     expect(screen.getByLabelText('Steps').querySelectorAll('[aria-current="step"]')).toHaveLength(1);
@@ -35,7 +34,7 @@ describe.each([
     }
     const ids = [...document.querySelectorAll('[id]')].map((e) => e.id);
     expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]);
-    expect(within(stepGroup(label)).getByRole('button', { name: wayOn })).toHaveStyle({ minHeight: '44px' });
+    expect(within(stepGroup(label)).getByRole('button', { name: next })).toHaveStyle({ minHeight: '44px' });
     // "Name" is the first step; each later one has a way back
     expect(screen.queryByRole('button', { name: 'Back' }) !== null).toBe(step !== 'name');
   });

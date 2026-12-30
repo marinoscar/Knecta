@@ -12,7 +12,7 @@ import { AuthContext } from '../../../../contexts/AuthContext';
 import { ConfirmProvider } from '../../../../ui';
 import { NotificationProvider } from '../../../../contexts/NotificationContext';
 import { forgetDrafts } from '../../../../components/semantic-models/wizard/draftSession';
-import type { ModelDraft } from '../../../../services/semanticModelDrafts';
+import type { ModelDraft, TableInDocuments } from '../../../../services/semanticModelDrafts';
 import type { ContextPartWrite } from '../../../../services/semanticModelSuggestions';
 import NewConnectionPage from '../../../../pages/NewConnectionPage';
 import NewSemanticModelPage from '../../../../pages/NewSemanticModelPage';
@@ -71,8 +71,10 @@ export const LAKE: FakeConnection = {
 export interface CatalogLog {
   connections: number;
   /** Query strings of tree requests, with the connection id. */
-  tree: { id: string; database: string | null; refresh: boolean }[];
+  tree: { id: string; database: string | null; q: string | null; page: number; refresh: boolean }[];
   tables: URLSearchParams[];
+  /** Query strings of the requests for the tables the documents name. */
+  documents: URLSearchParams[];
   resolve: unknown[];
   columns: URLSearchParams[];
   runs: unknown[];
@@ -226,6 +228,14 @@ function draftHandlers(log: CatalogLog, fromRun: SeededDraft | undefined): HttpH
   ];
 }
 
+const pageOfItems = <T,>(all: T[], page: number, pageSize: number) => ({
+  items: all.slice((page - 1) * pageSize, page * pageSize),
+  total: all.length,
+  page,
+  pageSize,
+  totalPages: Math.ceil(all.length / pageSize),
+});
+
 const tableOf = (t: string | FakeTable): FakeTable => (typeof t === 'string' ? { name: t } : t);
 
 function search(connections: FakeConnection[], ids: string[], f: { database?: string | null; schema?: string | null; q?: string | null; type?: string | null }) {
@@ -268,7 +278,11 @@ export interface FakeOptions {
   measure?: Record<string, unknown>;
   /** What a draft made from a run holds. */
   fromRun?: SeededDraft;
+  /** What "tables in documents" finds. */
+  documents?: { items?: DocumentTableSeed[]; partial?: { connectionId: string; reason: string }[]; namesCut?: boolean };
 }
+
+export type DocumentTableSeed = { table: string } & Partial<Omit<TableInDocuments, 'table'>>;
 
 export const measureAnswer = (over: Record<string, unknown> = {}) => ({
   characters: 40,
@@ -285,7 +299,7 @@ export const measureAnswer = (over: Record<string, unknown> = {}) => ({
 /** Installs the catalog (and the other endpoints the wizard asks) and returns what gets asked. */
 export function serveCatalog(options: FakeOptions = {}): CatalogLog {
   const connections = options.connections ?? [WAREHOUSE];
-  const log: CatalogLog = { connections: 0, tree: [], tables: [], resolve: [], columns: [], runs: [], tests: [], measures: [], nameChecks: [], drafts: new Map(), made: [], saved: [], contexts: [], deleted: [], uploads: [], removedFiles: [] };
+  const log: CatalogLog = { connections: 0, tree: [], tables: [], documents: [], resolve: [], columns: [], runs: [], tests: [], measures: [], nameChecks: [], drafts: new Map(), made: [], saved: [], contexts: [], deleted: [], uploads: [], removedFiles: [] };
   current = { log, connections };
   const handlers: HttpHandler[] = [
     http.get('*/api/catalog/connections', () => {
@@ -306,17 +320,21 @@ export function serveCatalog(options: FakeOptions = {}): CatalogLog {
     http.get('*/api/catalog/connections/:id/tree', ({ params, request }) => {
       const url = new URL(request.url);
       const database = url.searchParams.get('database');
-      log.tree.push({ id: String(params.id), database, refresh: url.searchParams.get('refresh') === 'true' });
+      const q = url.searchParams.get('q');
+      const page = Number(url.searchParams.get('page') ?? 1);
+      const pageSize = Number(url.searchParams.get('pageSize') ?? 50);
+      log.tree.push({ id: String(params.id), database, q, page, refresh: url.searchParams.get('refresh') === 'true' });
       const c = connections.find((x) => x.id === params.id);
-      if (database === null)
-        return ok({
-          databases: Object.keys(c?.databases ?? {}).map((name) => ({ name, ...(c?.listing && name === c.databaseName ? { default: true } : {}) })),
-          ...(c?.listing ? { listing: c.listing } : {}),
-        });
+      const level =
+        database === null
+          ? Object.keys(c?.databases ?? {}).map((name) => ({ name, ...(c?.listing && name === c.databaseName ? { default: true } : {}) }))
+          : Object.entries(c?.databases?.[database] ?? {}).map(([name, t]) =>
+              c?.uncounted?.[name] ? { name, tableCount: null, reason: c.uncounted[name] } : { name, tableCount: t.length },
+            );
+      const found = level.filter((i) => !q || i.name.toLowerCase().includes(q.toLowerCase()));
       return ok({
-        schemas: Object.entries(c?.databases?.[database] ?? {}).map(([name, t]) =>
-          c?.uncounted?.[name] ? { name, tableCount: null, reason: c.uncounted[name] } : { name, tableCount: t.length },
-        ),
+        ...pageOfItems(found, page, pageSize),
+        ...(database === null && c?.listing ? { listing: c.listing } : {}),
       });
     }),
     http.get('*/api/catalog/tables/columns', ({ request }) => {
@@ -337,7 +355,13 @@ export function serveCatalog(options: FakeOptions = {}): CatalogLog {
       });
       const page = Number(p.get('page') ?? 1);
       const pageSize = Number(p.get('pageSize') ?? 50);
-      return ok({ items: found.slice((page - 1) * pageSize, page * pageSize), total: found.length, page, pageSize, partial: [] });
+      return ok({
+        ...pageOfItems(found, page, pageSize),
+        totalIsExact: true,
+        hasMore: page * pageSize < found.length,
+        partial: [],
+        scope: p.getAll('connectionIds').map((connectionId) => ({ connectionId, searched: 'database' })),
+      });
     }),
     http.post('*/api/catalog/tables/resolve', async ({ request }) => {
       const body = (await request.json()) as { filter: { connectionIds: string[]; database?: string; schema?: string; q?: string; type?: string } };
@@ -370,6 +394,26 @@ export function serveCatalog(options: FakeOptions = {}): CatalogLog {
       // The draft goes with the start of its run
       if (body.draftId) log.drafts.delete(body.draftId);
       return ok({ id: 'run-new', status: 'pending' }, 201);
+    }),
+    http.get('*/api/semantic-models/drafts/:id/tables-in-documents', ({ request }) => {
+      const p = new URL(request.url).searchParams;
+      log.documents.push(p);
+      const items = (options.documents?.items ?? []).map((t): TableInDocuments => ({
+        connectionId: 'wh',
+        connectionName: 'Warehouse',
+        dbType: 'postgresql',
+        database: 'sales',
+        schema: 'public',
+        type: 'table',
+        sections: 1,
+        ...t,
+      }));
+      return ok({
+        ...pageOfItems(items, Number(p.get('page') ?? 1), Number(p.get('pageSize') ?? 25)),
+        partial: options.documents?.partial ?? [],
+        namesRead: items.length,
+        namesCut: options.documents?.namesCut ?? false,
+      });
     }),
     ...draftHandlers(log, options.fromRun),
   ];
@@ -459,43 +503,48 @@ export const many = (count: number, prefix = 'table_') => Array.from({ length: c
 
 const escaped = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** The card of a source that can be opened, by the name of its connection. */
-export const card = (name: string) => screen.getByRole('button', { name: new RegExp(`^${escaped(name)}, `) });
-export const findCard = (name: string) => screen.findByRole('button', { name: new RegExp(`^${escaped(name)}, `) });
-/** A row of the Databases screen. */
-export const findDatabase = (name: string) => screen.findByRole('button', { name: new RegExp(`^${escaped(name)}(,|$)`) });
-
 /** The tick box of a listed table: by its name and where it is. */
 export const tableBox = (name: string, connection = 'Warehouse', path = 'sales / public') =>
   screen.getByLabelText(`Select ${name}, ${connection}, ${path}`) as HTMLInputElement;
 
-/** A schema of the Tables screen. */
-export const group = (schema: string) => screen.getByRole('group', { name: schema });
-export const findGroup = (schema: string) => screen.findByRole('group', { name: schema });
-/** The header that opens and closes it; its name ends with the count. */
-export const groupHeader = (schema: string) => within(within(group(schema)).getByRole('heading')).getByRole('button');
-/** "Select all", "Select matches" or "Clear" of a schema. */
-export const groupAction = (schema: string) => within(group(schema)).getByRole('button', { name: new RegExp(`, ${escaped(schema)}$`) });
-export const SEARCH = 'Search tables in this database';
+export const SEARCH = 'Search tables';
+/** Types into the search of the step. */
+export const searchFor = (q: string) => fireEvent.change(screen.getByRole('searchbox', { name: SEARCH }), { target: { value: q } });
 
-/** Opens the Warehouse connection, whose first schema is open. */
+/** A name in the list of databases, schemas, buckets or folders. */
+export const findLevelItem = async (noun: string, name: string, options?: { timeout: number }) => {
+  const list = await screen.findByRole('list', { name: noun }, options);
+  return within(list).findByRole('button', { name: new RegExp(`^${escaped(name)}(?![\\w.])`) }, options);
+};
+/** The card of a schema that was picked in the browse list. */
+export async function findSchemaCard(schema: string, word = 'schema') {
+  fireEvent.click(await findLevelItem(`${word}s`, schema));
+  return screen.findByRole('region', { name: `${word} ${schema}` });
+}
+/** Picks a schema in the browse list and opens its tables. */
+export async function openSchema(schema: string, word = 'schema') {
+  const card = await findSchemaCard(schema, word);
+  fireEvent.click(within(card).getByRole('button', { name: /^Open / }));
+  return screen.findByRole('list', { name: 'Tables' });
+}
+/** Lists the tables of `public` in the Warehouse connection, with one connection chosen. */
 export async function openWarehouse() {
-  fireEvent.click(await findCard('Warehouse'));
+  await openSchema('public');
   await screen.findByLabelText('Select orders, Warehouse, sales / public');
 }
 
-/** The bar of "Choose tables". An open drawer hides it from assistive technology. */
+/** The tray under the lists; on a phone the bar. An open drawer hides it from assistive technology. */
 export const bar = () => screen.getByRole('region', { name: 'Selection', hidden: true });
-/** "2 tables", from what the bar says. */
+/** "2 tables", from what the tray says. */
 export const selectedCount = () => {
   // A notice above the count may be a status too
   const text = within(bar()).getAllByRole('status', { hidden: true }).slice(-1)[0].textContent!;
-  return text === 'No tables yet' ? '0 tables' : text.replace(/ from .*/, '');
+  return text.startsWith('No tables') ? '0 tables' : text.replace(/ selected$/, '');
 };
 
-/** Opens the selection from the bar. */
+/** Opens the selection from the tray or the bar. */
 export async function review() {
-  fireEvent.click(within(bar()).getByRole('button', { name: /Review the selection$/ }));
+  fireEvent.click(within(bar()).getByRole('button', { name: /^See the / }));
   return screen.findByRole('dialog', { name: 'Selected tables' });
 }
 export async function closeReview() {

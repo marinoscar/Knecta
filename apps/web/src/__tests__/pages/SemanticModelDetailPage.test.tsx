@@ -91,6 +91,10 @@ describe('SemanticModelDetailPage', () => {
           },
         });
       }),
+      // #1341: a save first says what it affects; this model has nothing to update
+      http.post('*/api/semantic-models/:id/context/impact', () =>
+        HttpResponse.json({ data: { changes: [], everything: true, datasets: [], metrics: [], unchanged: false } }),
+      ),
       http.put('*/api/semantic-models/:id/context', async ({ request }) => {
         puts.push({ body: await request.json(), ifMatch: request.headers.get('if-match') });
         return HttpResponse.json({
@@ -107,6 +111,8 @@ describe('SemanticModelDetailPage', () => {
     expect(await within(dialog).findByText(/No context is saved for this model/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Edit' }));
     await user.type(within(dialog).getByRole('textbox', { name: 'Context' }), 'EMEA retail.');
+    await user.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(await within(dialog).findByRole('radio', { name: /Save only/ })).toBeChecked();
     await user.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0]).toEqual({ body: { parts: [{ kind: 'text', title: '', text: 'EMEA retail.' }] }, ifMatch: '"1"' });
@@ -883,10 +889,12 @@ describe('SemanticModelDetailPage: Instructions for AI (#1223)', () => {
     await user.click(screen.getByRole('button', { name: 'Save' }));
   }
 
-  it('is the first card of the Overview tab', async () => {
+  it('follows the Context card at the top of the Overview tab', async () => {
     render(page());
     const region = await screen.findByRole('region', { name: 'Instructions for AI' });
-    expect(screen.getByRole('tabpanel').firstElementChild?.firstElementChild).toBe(region);
+    const cards = screen.getByRole('tabpanel').firstElementChild!.children;
+    expect(cards[0]).toBe(screen.getByRole('region', { name: 'Context' }));
+    expect(cards[1]).toBe(region);
   });
 
   it('is not there for a model without a document', async () => {

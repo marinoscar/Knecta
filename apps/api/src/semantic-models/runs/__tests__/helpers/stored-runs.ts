@@ -11,5 +11,5 @@ export function storedRuns(prisma: any): SemanticRunJobs {
     await attach?.(prisma, run.id);
     return { run, done: Promise.resolve(undefined) };
   };
-  return { start, cancel: () => undefined } as unknown as SemanticRunJobs;
+  return { start, cancel: () => undefined, assertLlmConfigured: async () => undefined } as unknown as SemanticRunJobs;
 }

@@ -22,6 +22,11 @@ export const updateGenerationContextSchema = z
 export class UpdateGenerationContextDto extends createZodDto(updateGenerationContextSchema) {}
 export type UpdateGenerationContextBody = z.infer<typeof updateGenerationContextSchema>;
 
+/** Body of `POST /api/semantic-models/:id/context/impact` (SCE.7, #1341): the parts as the `PUT` would take them. Nothing of it is stored. */
+export const contextImpactSchema = z.object({ parts: z.array(contextPartWriteSchema) }).strict();
+
+export class ContextImpactDto extends createZodDto(contextImpactSchema) {}
+
 /** Body of `POST /api/semantic-models/context/measure` (SMC.7). Nothing of it is stored. */
 export const measureContextSchema = z
   .object({

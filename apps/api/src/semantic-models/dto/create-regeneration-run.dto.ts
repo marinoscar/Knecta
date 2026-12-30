@@ -1,9 +1,10 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
-import { REGENERATION_SCOPES } from '../regeneration/regeneration-types';
+import { namesDatasets, REGENERATION_SCOPES } from '../regeneration/regeneration-types';
 import { CONTEXT_MODES } from '../context/generation-context';
 import { contextTextSchema } from '../context/context-parts';
 import { tableReferenceSchema } from './create-run.dto';
+import { MAX_RUN_TABLES } from '../sources/run-selection';
 
 /** `schema.table`: two non-empty parts. */
 const tableName = z
@@ -29,14 +30,14 @@ export type RegenerationTable = z.infer<typeof regenerationTableSchema>;
 export const createRegenerationRunSchema = z
   .object({
     scope: z.enum(REGENERATION_SCOPES),
-    /** Scope `datasets`: names of datasets of the model. */
-    datasets: z.array(z.string().min(1).max(500)).min(1).max(200).optional(),
+    /** Scopes `datasets` and `context_change`: names of datasets of the model. */
+    datasets: z.array(z.string().min(1).max(500)).min(1).max(MAX_RUN_TABLES).optional(),
     /** Scope `new_tables` (required) or `failed_tables` (optional, default all failed tables). */
     tables: z.array(regenerationTableSchema).min(1).max(200).optional(),
     /** One-off instructions of this run, read after the context. No length limit (20 MB transport limit). */
     instructions: contextTextSchema.optional(),
-    /** Propose metrics again for the datasets in scope (default false). */
-    includeMetrics: z.boolean().optional().default(false),
+    /** Propose metrics again for the datasets in scope. Default false; true with scope `context_change`. */
+    includeMetrics: z.boolean().optional(),
     /**
      * SMS.1: `model` (default) reads the model's saved generation context;
      * `override` reads `context` for this run only.
@@ -49,14 +50,14 @@ export const createRegenerationRunSchema = z
   })
   .strict()
   .superRefine((body, ctx) => {
-    if (body.scope === 'datasets' && !body.datasets) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['datasets'], message: 'Scope datasets needs the dataset names' });
+    if (namesDatasets(body.scope) && !body.datasets) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['datasets'], message: `Scope ${body.scope} needs the dataset names` });
     }
     if (body.scope === 'new_tables' && !body.tables) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['tables'], message: 'Scope new_tables needs the tables to add' });
     }
-    if (body.scope !== 'datasets' && body.datasets) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['datasets'], message: 'datasets is only read with scope datasets' });
+    if (!namesDatasets(body.scope) && body.datasets) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['datasets'], message: 'datasets is only read with scope datasets or context_change' });
     }
     if (body.contextMode === 'override' && body.context === undefined) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['context'], message: 'contextMode override needs the context' });
@@ -67,10 +68,11 @@ export const createRegenerationRunSchema = z
     if (body.contextMode !== 'override' && body.saveContext) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['saveContext'], message: 'saveContext is only read with contextMode override' });
     }
-    if (body.scope === 'datasets' && body.tables) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['tables'], message: 'tables is not read with scope datasets' });
+    if (namesDatasets(body.scope) && body.tables) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['tables'], message: `tables is not read with scope ${body.scope}` });
     }
-  });
+  })
+  .transform((body) => ({ ...body, includeMetrics: body.includeMetrics ?? body.scope === 'context_change' }));
 
 export class CreateRegenerationRunDto extends createZodDto(createRegenerationRunSchema) {}
 export type CreateRegenerationRunBody = z.infer<typeof createRegenerationRunSchema>;

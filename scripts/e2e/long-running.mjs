@@ -401,7 +401,8 @@ async function installSample() {
 
   const { data: connection } = await api('GET', `/connections/${connectionId}`);
   const { data: ontology } = await api('GET', `/ontologies/${ontologyId}`);
-  const schema = /^[^.]+\.([^.]+)\./.exec(osi.datasets[0].source)?.[1] ?? 'public';
+  // A source is `schema.table`, with or without the database in front
+  const schema = osi.datasets[0].source.split('.').at(-2);
   return {
     E2E_CONNECTION_NAME: connection.name,
     E2E_DATABASE: connection.databaseName,

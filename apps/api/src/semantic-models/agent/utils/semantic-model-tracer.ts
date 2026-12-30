@@ -15,6 +15,7 @@
 import { Logger } from '@nestjs/common';
 import { BaseCallbackHandler } from '@langchain/core/callbacks/base';
 import type { Prisma } from '@prisma/client';
+import { traceErrorText } from '../../../llm/credential-redaction';
 import type { PhaseModelInfo, SemanticModelPhaseKey } from '../../../llm/llm.service';
 import { extractTextContent } from '../../../data-agent/agent/utils/content-extractor';
 import { usageOfLlmOutput } from '../../utils/run-usage';
@@ -136,7 +137,7 @@ export class SemanticModelTracer extends BaseCallbackHandler {
       responseContent: '',
       promptTokens: 0,
       completionTokens: 0,
-      error: error instanceof Error ? error.message : String(error),
+      error: traceErrorText(error),
     });
   }
 

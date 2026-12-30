@@ -131,6 +131,7 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
       finish: gate(),
       traceIds: [] as string[],
       describeLlm: async () => null,
+      assertLlmConfigured: async () => undefined,
       createAgentGraph: async (_selection: unknown, _userId: string, runId: string) => ({
         initialState: {},
         graph: {
