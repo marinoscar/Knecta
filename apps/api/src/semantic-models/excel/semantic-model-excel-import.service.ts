@@ -9,6 +9,7 @@
  */
 import { ConflictException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import type { PersonActor } from '../../access/access-actor';
 import { itemNotFound } from '../../access/access-items';
 import { WorkbookProcess } from '../../common/excel/workbook-process';
 import type { ReadWorkbook } from '../../common/excel/workbook.types';
@@ -74,16 +75,16 @@ export class SemanticModelExcelImportService {
   }
 
   /** Starts a check of an uploaded file: 404, 409 `SEMANTIC_MODEL_DELETING`, `EXCEL_JOB_RUNNING`. */
-  async check(semanticModelId: string, file: ExcelJobFile, mode: ExcelJobMode, userId: string) {
+  async check(semanticModelId: string, file: ExcelJobFile, mode: ExcelJobMode, person: PersonActor) {
     await this.requireModel(semanticModelId);
     return this.jobs.start({
       kind: 'check',
       subject: { semanticModelId },
-      userId,
+      userId: person.id,
       mode,
       file,
       guard: (tx) => holdModelUnlessDeleting(tx, semanticModelId),
-      work: (job) => this.runCheck(job, semanticModelId, userId),
+      work: (job) => this.runCheck(job, semanticModelId, person),
     });
   }
 
@@ -92,7 +93,8 @@ export class SemanticModelExcelImportService {
    * `EXCEL_JOB_NOT_FOUND`, 409 `CHECK_NOT_COMPLETED`, `CHECK_HAS_PROBLEMS`,
    * `WORKBOOK_OUTDATED`, `MODEL_VERSION_STALE`, `EXCEL_JOB_RUNNING`, 429.
    */
-  async import(semanticModelId: string, body: { checkJobId: string; acceptOutdated?: boolean }, userId: string) {
+  async import(semanticModelId: string, body: { checkJobId: string; acceptOutdated?: boolean }, person: PersonActor) {
+    const { id: userId } = person;
     await this.imports.assert(userId);
     const model = await this.requireModel(semanticModelId);
     const check = await this.jobs.get({ semanticModelId }, body.checkJobId, { id: userId });
@@ -126,7 +128,7 @@ export class SemanticModelExcelImportService {
       userId,
       checkJobId: check.jobId,
       guard: (tx) => holdModelUnlessDeleting(tx, semanticModelId),
-      work: (job) => this.runImport(job, semanticModelId, version, userId),
+      work: (job) => this.runImport(job, semanticModelId, version, person),
     });
   }
 
@@ -139,7 +141,7 @@ export class SemanticModelExcelImportService {
 
   // ─── The jobs ──────────────────────────────────────────────────────────────
 
-  private async runCheck(job: ExcelJob, semanticModelId: string, userId: string): Promise<void> {
+  private async runCheck(job: ExcelJob, semanticModelId: string, person: PersonActor): Promise<void> {
     await job.stepStarted('read_file');
     const { file, workbook } = await this.readFile(job);
     await job.stepEnded('read_file', 'done');
@@ -154,7 +156,7 @@ export class SemanticModelExcelImportService {
     });
     await job.stepEnded('check_rows', 'done');
 
-    const { result } = await this.importWorkbook(job, semanticModelId, laid, userId, true);
+    const { result } = await this.importWorkbook(job, semanticModelId, laid, person, true);
 
     await job.stepStarted('compare');
     const report = await this.report(semanticModelId, laid, result, mode);
@@ -163,7 +165,7 @@ export class SemanticModelExcelImportService {
     await job.stepEnded('compare', 'done');
   }
 
-  private async runImport(job: ExcelJob, semanticModelId: string, version: number, userId: string): Promise<void> {
+  private async runImport(job: ExcelJob, semanticModelId: string, version: number, person: PersonActor): Promise<void> {
     await job.stepStarted('read_file');
     const { file, workbook } = await this.readFile(job);
     const mode = job.info.mode ?? 'merge';
@@ -179,7 +181,7 @@ export class SemanticModelExcelImportService {
 
     // Before the write: the history it reads is that of the version the check saw
     const before = await this.report(semanticModelId, laid, null, mode);
-    const { result, warnings } = await this.importWorkbook(job, semanticModelId, laid, userId, false);
+    const { result, warnings } = await this.importWorkbook(job, semanticModelId, laid, person, false);
     const report: ModelWorkbookReport = {
       ...before,
       valid: true,
@@ -259,7 +261,7 @@ export class SemanticModelExcelImportService {
     job: ExcelJob,
     semanticModelId: string,
     { model, overlay, file }: Laid,
-    userId: string,
+    person: PersonActor,
     dryRun: boolean,
   ): Promise<{ result: WorkbookImportResult; warnings: ReturnType<typeof placeProblems> }> {
     const { changes, renames } = overlay;
@@ -289,7 +291,7 @@ export class SemanticModelExcelImportService {
           onStep,
         },
         model.version,
-        userId,
+        person,
       );
     } catch (error) {
       throw jobErrorOf(error);
@@ -343,5 +345,6 @@ function jobErrorOf(error: unknown): unknown {
   if (!(error instanceof HttpException)) return error;
   const code = (error.getResponse() as { code?: string } | null)?.code;
   if (code === 'IMPORT_TOO_LARGE') return new ExcelJobError('workbook_too_large');
-  return error.getStatus() === 422 ? new ExcelJobError('import_refused') : error;
+  // 403: a connection was taken away after the check
+  return error.getStatus() === 422 || error.getStatus() === 403 ? new ExcelJobError('import_refused') : error;
 }

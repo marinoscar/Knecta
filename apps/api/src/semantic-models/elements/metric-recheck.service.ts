@@ -1,6 +1,7 @@
 import { ConflictException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
+import type { PersonActor } from '../../access/access-actor';
 import { itemNotFound } from '../../access/access-items';
 import { withModelHistory } from '../../change-history/model-history';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -8,6 +9,7 @@ import { DiscoveryService } from '../../discovery/discovery.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { resolveDataAgentSettings, resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { checkMetric } from '../agent/metrics/metric-checks';
+import { ModelConnections } from '../access/model-connections';
 import { announceModelChange } from '../semantic-model-events';
 import { runBulkTransaction } from './element-batch';
 import { ElementProposal, extractElements, replaceElementFragment, splitChildKey } from './element-document';
@@ -40,13 +42,17 @@ type Obj = Record<string, any>;
 @Injectable()
 export class MetricRecheckService {
   private readonly logger = new Logger(MetricRecheckService.name);
+  private readonly connections: ModelConnections;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly discovery: DiscoveryService,
     private readonly systemSettings: SystemSettingsService,
     @Optional() private readonly events?: EventEmitter2,
-  ) {}
+    @Optional() connections?: ModelConnections,
+  ) {
+    this.connections = connections ?? new ModelConnections(prisma);
+  }
 
   /** Whether this element of this model is a metric. */
   async isMetric(semanticModelId: string, elementId: string): Promise<boolean> {
@@ -54,7 +60,8 @@ export class MetricRecheckService {
     return row?.kind === 'metric';
   }
 
-  async recheck(semanticModelId: string, elementId: string, expectedVersion: number | undefined, userId: string) {
+  async recheck(semanticModelId: string, elementId: string, expectedVersion: number | undefined, person: PersonActor) {
+    const { id: userId } = person;
     const version = requireModelVersion(expectedVersion);
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: semanticModelId },
@@ -74,13 +81,16 @@ export class MetricRecheckService {
       throw new ConflictException({ code: 'ELEMENT_NOT_FOUND_IN_MODEL', message: 'The metric is not in the model document' });
     }
 
+    const { dataset: owner, name } = splitChildKey('metric', row.key);
+    const dataset = owner || undefined;
+    const sources = sourcesToRead(model);
+    await this.connections.assertMayReadElement(person, sources, model.model, { kind: 'metric', key: row.key, dataset, fragment });
+
     const systemSettings = await this.systemSettings.getSettings();
     const settings = resolveSemanticModelSettings(systemSettings?.semanticModel);
     const { dryRun } = settings.metrics;
     const engineOptions = { statementTimeoutMs: statementTimeoutSeconds(settings.queryDatasets.testTimeoutSeconds) * 1000 };
-    const { dataset: owner, name } = splitChildKey('metric', row.key);
-    const dataset = owner || undefined;
-    const source = metricSource(this.discovery, model.model, { name, fragment, dataset }, sourcesToRead(model), engineOptions);
+    const source = metricSource(this.discovery, model.model, { name, fragment, dataset }, sources, engineOptions);
     const { databaseType } = source;
     const started = Date.now();
     const outcome = await checkMetric(
@@ -103,7 +113,7 @@ export class MetricRecheckService {
     const nextProposal = nextFragment && !row.inModel && proposal ? { ...proposal, fragment: nextFragment } : null;
 
     // Not once the budget of the request has ended: the 504 said that nothing was changed (#828)
-    await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, { action: 'metric_checked', actorUserId: userId }, async () => {
+    await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, { action: 'metric_checked', actorUserId: userId, guard: this.connections.guard(person) }, async () => {
       const bumped = await tx.semanticModel.updateMany({
         where: { id: semanticModelId, modelVersion: version },
         data: { modelVersion: { increment: 1 }, ...(nextDocument ? { model: nextDocument as Prisma.InputJsonValue } : {}) },

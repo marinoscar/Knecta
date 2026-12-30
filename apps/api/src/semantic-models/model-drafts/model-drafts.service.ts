@@ -5,6 +5,7 @@ import { AccessService } from '../../access/access.service';
 import { JobRunner } from '../../common/jobs/job-runner';
 import { ago } from '../../common/jobs/job-timing';
 import { PrismaService } from '../../prisma/prisma.service';
+import { assertRunAccess } from '../access/run-access';
 import { runBulkTransaction } from '../elements/element-batch';
 import { CONTEXT_FILE_JOB, LAST_JOB, LOST } from '../context/context-file-job';
 import { toKindColumns, withKind } from '../context/context-part-kind';
@@ -152,7 +153,7 @@ export class ModelDraftsService {
 
   async create({ fromRunId, ...sent }: CreateModelDraftBody, person: PersonActor): Promise<ModelDraftView> {
     const { id: userId } = person;
-    const copied = fromRunId ? await this.copyOfRun(fromRunId) : null;
+    const copied = fromRunId ? await this.copyOfRun(fromRunId, person) : null;
     if (copied && !sent.selection) copied.fields.selection = await this.tablesToKeep(copied.fields.selection ?? [], sent.connectionIds, person);
     const { name = '', description = '', step = 'name', connectionIds = [], selection = [], queryHistory } = checked({ ...copied?.fields, ...given(sent) });
     const row = await this.creating.run(userId, () => runBulkTransaction(this.prisma, async (tx) => {
@@ -300,12 +301,12 @@ export class ModelDraftsService {
   }
 
   /** A run that made no model, as the fields and parts of a draft. */
-  private async copyOfRun(runId: string) {
-    const run = await this.prisma.semanticModelRun.findUnique({
+  private async copyOfRun(runId: string, person: PersonActor) {
+    const found = await this.prisma.semanticModelRun.findUnique({
       where: { id: runId },
-      select: { ...RUN_CONTEXT_SELECT, status: true, name: true, selection: true, connectionId: true, databaseName: true, selectedTables: true, queryHistory: true },
+      select: { ...RUN_CONTEXT_SELECT, createdByUserId: true, status: true, name: true, selection: true, connectionId: true, databaseName: true, selectedTables: true, queryHistory: true },
     });
-    if (!run) throw new NotFoundException(`Semantic model run with ID ${runId} not found`);
+    const run = await assertRunAccess(this.access, person, runId, found, 'use');
     if (!['failed', 'cancelled'].includes(run.status) || run.semanticModelId) {
       throw new ConflictException({ code: 'RUN_NOT_RETRYABLE', message: 'Only a failed or cancelled run that was to make a new model can be tried again' });
     }

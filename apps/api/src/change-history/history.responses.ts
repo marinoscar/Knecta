@@ -182,6 +182,7 @@ const REFUSAL_CODES = [
   'QUERY_TOO_LONG',
   'QUERY_FAILS',
   'PRIMARY_KEY_REQUIRED',
+  'CONNECTION_ACCESS_REQUIRED',
   'RUN_IN_PROGRESS',
   'ONTOLOGY_BUILDING',
   'ONTOLOGY_DELETING',
@@ -254,6 +255,10 @@ export const RestoreImpactSchema = component(
     ontologiesOutOfDate: z
       .array(OutOfDateOntologySchema)
       .describe('Ontologies on the model that need a rebuild after the restore. Empty for a business layer.'),
+    hidden: z
+      .object({ verifiedQueries: z.number(), concepts: z.number(), ontologiesOutOfDate: z.number() })
+      .optional()
+      .describe('How many of each belong to ontologies the caller has no access to: they are not in the lists. Absent for a business layer.'),
     warnings: z.array(RestoreWarningSchema),
   }),
 );

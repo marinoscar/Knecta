@@ -10,6 +10,7 @@ import { useId } from 'react';
 import { Alert, Box, Button, Chip, CircularProgress, IconButton, Stack, Tooltip, Typography } from '@mui/material';
 import { Close as CloseIcon } from '@mui/icons-material';
 import type { ModelElement } from '../../../services/semanticModelElements';
+import { WarehouseAction } from '../../access/WarehouseAccess';
 import { MetricCheckList } from './MetricCheckList';
 import { CheckOutcome, CodeText, PanelField, PanelStatus, ReopenButton, ReviewStatusChip } from './ReviewParts';
 import { dryRunText, dryRunWaitsForQuery, metricChecks, metricDoesNotRun, metricDryRun, metricReasonCode, metricRepaired, metricVerdictSentence, REPAIRED_TEXT } from './metricEvidence';
@@ -31,6 +32,8 @@ export interface MetricPanelProps {
   onEdit: () => void;
   /** #563: run the checks and the dry run again. */
   onRecheck: () => void;
+  /** The checks cannot run: no access to a connection of the metric. */
+  recheckBlocked?: boolean;
   onViewYaml: () => void;
   onClose: () => void;
   /** The heading's id, for the drawer's accessible name. */
@@ -81,7 +84,7 @@ function DryRunText({ metric }: { metric: ModelElement }) {
   );
 }
 
-export function MetricPanel({ modelId, metric, canWrite, busy = false, rechecking = false, onAccept, onReject, onReopen, onEdit, onRecheck, onViewYaml, onClose, headingId, proposalSlot, historySlot }: MetricPanelProps) {
+export function MetricPanel({ modelId, metric, canWrite, busy = false, rechecking = false, onAccept, onReject, onReopen, onEdit, onRecheck, recheckBlocked = false, onViewYaml, onClose, headingId, proposalSlot, historySlot }: MetricPanelProps) {
   const checks = metricChecks(metric.evidence);
   const verdict = metricVerdictSentence(metric);
   const synonyms = metric.summary.synonyms ?? [];
@@ -205,9 +208,11 @@ export function MetricPanel({ modelId, metric, canWrite, busy = false, recheckin
           />
         )}
         {canWrite && (
-          <Button variant="outlined" onClick={onRecheck} disabled={wait} startIcon={rechecking ? <CircularProgress size={16} aria-hidden /> : undefined}>
-            {rechecking ? 'Checking…' : 'Check again'}
-          </Button>
+          <WarehouseAction blocked={recheckBlocked}>
+            <Button variant="outlined" onClick={onRecheck} disabled={wait} startIcon={rechecking ? <CircularProgress size={16} aria-hidden /> : undefined}>
+              {rechecking ? 'Checking…' : 'Check again'}
+            </Button>
+          </WarehouseAction>
         )}
         {canWrite && (
           <Tooltip title={notInModel ? `A rejected metric is not in the model.${doesNotRun ? '' : ' Accept it before editing.'}` : ''}>

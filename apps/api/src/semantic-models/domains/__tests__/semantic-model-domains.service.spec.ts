@@ -12,6 +12,7 @@ import { validateOssieDocument } from '../../agent/osi/ossie-schema-validator';
 import { hashSemanticModel } from '../../utils/semantic-model-hash';
 import { DomainEntry, readDomains, writeDomains } from '../domain-document';
 import type { PutDomainsBody } from '../../dto/domains.dto';
+import { asAdmin } from '../../../../test/helpers/people';
 
 const USER = '00000000-0000-4000-8000-000000000001';
 const entry = (name: string, extra: Partial<DomainEntry> = {}): DomainEntry => ({ name, description: `${name} desc`, origin: 'ai', status: 'suggested', ...extra });
@@ -79,8 +80,8 @@ describe('SemanticModelDomainsService (SMQ.19)', () => {
     it('428 without If-Match, 409 MODEL_VERSION_STALE for a stale one, and nothing changes', async () => {
       const { service, id, prisma, version } = await setup();
       const body = put([{ name: 'Sales' }, { name: 'Ops' }, { name: 'New' }]);
-      expect((await failure(service.replace(id, body, undefined, USER))).status).toBe(428);
-      const stale = await failure(service.replace(id, body, 9, USER));
+      expect((await failure(service.replace(id, body, undefined, asAdmin(USER)))).status).toBe(428);
+      const stale = await failure(service.replace(id, body, 9, asAdmin(USER)));
       expect(stale.status).toBe(409);
       expect(stale.body.code).toBe('MODEL_VERSION_STALE');
       expect(version()).toBe(1);
@@ -89,7 +90,7 @@ describe('SemanticModelDomainsService (SMQ.19)', () => {
 
     it('renames a domain with previousName and moves its datasets, bumping the version', async () => {
       const { service, id, doc, version } = await setup();
-      const view = await service.replace(id, put([{ name: 'Revenue', previousName: 'Sales' }, { name: 'Ops' }]), 1, USER);
+      const view = await service.replace(id, put([{ name: 'Revenue', previousName: 'Sales' }, { name: 'Ops' }]), 1, asAdmin(USER));
       expect(view.modelVersion).toBe(2);
       expect(version()).toBe(2);
       const s = readDomains(doc());
@@ -102,7 +103,7 @@ describe('SemanticModelDomainsService (SMQ.19)', () => {
 
     it('removing a domain unassigns its datasets', async () => {
       const { service, id, doc } = await setup();
-      await service.replace(id, put([{ name: 'Sales' }]), 1, USER);
+      await service.replace(id, put([{ name: 'Sales' }]), 1, asAdmin(USER));
       const s = readDomains(doc());
       expect(s.domains.map((d) => d.name)).toEqual(['Sales']);
       expect(s.assignments.notes).toEqual({ domain: null });
@@ -111,7 +112,7 @@ describe('SemanticModelDomainsService (SMQ.19)', () => {
 
     it('merges: removes a domain and reassigns its datasets in the same body', async () => {
       const { service, id, doc } = await setup();
-      const view = await service.replace(id, put([{ name: 'Sales' }], [{ dataset: 'notes', domain: 'Sales' }]), 1, USER);
+      const view = await service.replace(id, put([{ name: 'Sales' }], [{ dataset: 'notes', domain: 'Sales' }]), 1, asAdmin(USER));
       const s = readDomains(doc());
       expect(s.domains.map((d) => d.name)).toEqual(['Sales']);
       expect(s.assignments.notes).toEqual({ domain: 'Sales' });
@@ -120,7 +121,7 @@ describe('SemanticModelDomainsService (SMQ.19)', () => {
 
     it('moves a dataset and drops its old reason', async () => {
       const { service, id, doc } = await setup();
-      await service.replace(id, put([{ name: 'Sales' }, { name: 'Ops' }], [{ dataset: 'orders', domain: 'ops' }]), 1, USER);
+      await service.replace(id, put([{ name: 'Sales' }, { name: 'Ops' }], [{ dataset: 'orders', domain: 'ops' }]), 1, asAdmin(USER));
       expect(readDomains(doc()).assignments.orders).toEqual({ domain: 'Ops' });
     });
 
@@ -138,7 +139,7 @@ describe('SemanticModelDomainsService (SMQ.19)', () => {
           ],
         ),
         1,
-        USER,
+        asAdmin(USER),
       );
       const s = readDomains(doc());
       expect(s.assignments.orders).toEqual({ domain: 'Ops', reason: 'APPLIED-REASON-TEXT' });
@@ -155,7 +156,7 @@ describe('SemanticModelDomainsService (SMQ.19)', () => {
     it('accepts a reason of 200 characters; a blank one counts as absent (the old reason stays on an unmoved dataset)', async () => {
       const { service, id, doc } = await setup();
       const long = 'r'.repeat(200);
-      await service.replace(id, put([{ name: 'Sales' }, { name: 'Ops' }], [{ dataset: 'notes', domain: 'Ops', reason: long }, { dataset: 'orders', domain: 'Sales', reason: '   ' }]), 1, USER);
+      await service.replace(id, put([{ name: 'Sales' }, { name: 'Ops' }], [{ dataset: 'notes', domain: 'Ops', reason: long }, { dataset: 'orders', domain: 'Sales', reason: '   ' }]), 1, asAdmin(USER));
       const s = readDomains(doc());
       expect(s.assignments.notes).toEqual({ domain: 'Ops', reason: long });
       expect(s.assignments.orders).toEqual({ domain: 'Sales', reason: 'SECRET-REASON-TEXT' });
@@ -168,7 +169,7 @@ describe('SemanticModelDomainsService (SMQ.19)', () => {
         id,
         put([{ name: 'Sales', origin: 'ai' }, { name: 'Ops', origin: 'schema' }, { name: 'Support', description: 'Help desk', origin: 'ai' }], [{ dataset: 'notes', domain: 'Support', reason: 'Notes are support cases.' }]),
         1,
-        USER,
+        asAdmin(USER),
       );
       const s = readDomains(doc());
       expect(s.domains.find((d) => d.name === 'Support')).toEqual({ name: 'Support', description: 'Help desk', origin: 'ai', status: 'accepted' });
@@ -184,7 +185,7 @@ describe('SemanticModelDomainsService (SMQ.19)', () => {
 
     it("`status: 'accepted'` accepts an unchanged suggested domain", async () => {
       const { service, id, doc } = await setup();
-      await service.replace(id, put([{ name: 'Sales', status: 'accepted' }, { name: 'Ops' }]), 1, USER);
+      await service.replace(id, put([{ name: 'Sales', status: 'accepted' }, { name: 'Ops' }]), 1, asAdmin(USER));
       const s = readDomains(doc());
       expect(s.domains.find((d) => d.name === 'Sales')).toMatchObject({ status: 'accepted', origin: 'ai' });
       expect(s.domains.find((d) => d.name === 'Ops')!.status).toBe('suggested');
@@ -192,7 +193,7 @@ describe('SemanticModelDomainsService (SMQ.19)', () => {
 
     it('a changed description makes the domain `edited`; a new domain is origin `user`, status `edited`', async () => {
       const { service, id, doc } = await setup();
-      await service.replace(id, put([{ name: 'Sales', description: 'Changed' }, { name: 'Ops' }, { name: 'Brand new', description: 'N' }]), 1, USER);
+      await service.replace(id, put([{ name: 'Sales', description: 'Changed' }, { name: 'Ops' }, { name: 'Brand new', description: 'N' }]), 1, asAdmin(USER));
       const s = readDomains(doc());
       expect(s.domains.find((d) => d.name === 'Sales')).toMatchObject({ status: 'edited', description: 'Changed' });
       expect(s.domains.find((d) => d.name === 'Brand new')).toMatchObject({ origin: 'user', status: 'edited', description: 'N' });
@@ -217,7 +218,7 @@ describe('SemanticModelDomainsService (SMQ.19)', () => {
         put([{ name: 'Revenue', previousName: 'Sales', origin: 'user' }, { name: 'Ops' }]),
       ];
       for (const body of cases) {
-        const r = await failure(service.replace(id, body, 1, USER));
+        const r = await failure(service.replace(id, body, 1, asAdmin(USER)));
         expect(r.status).toBe(422);
         expect(r.body.code).toBe('DOMAINS_INVALID');
         expect(r.body.problems.length).toBeGreaterThan(0);
@@ -229,7 +230,7 @@ describe('SemanticModelDomainsService (SMQ.19)', () => {
 
     it('a no-op PUT bumps no version and writes no audit', async () => {
       const { service, id, version, prisma } = await setup();
-      const view = await service.replace(id, put([{ name: 'Sales' }, { name: 'Ops' }]), 1, USER);
+      const view = await service.replace(id, put([{ name: 'Sales' }, { name: 'Ops' }]), 1, asAdmin(USER));
       expect(view.modelVersion).toBe(1);
       expect(version()).toBe(1);
       expect(prisma.audits).toHaveLength(0);
@@ -237,7 +238,7 @@ describe('SemanticModelDomainsService (SMQ.19)', () => {
 
     it('audits semantic_model.domains_changed with ids and counts only', async () => {
       const { service, id, prisma } = await setup();
-      await service.replace(id, put([{ name: 'Revenue', previousName: 'Sales', description: 'PRIVATE-DESCRIPTION' }], [{ dataset: 'notes', domain: 'Revenue' }]), 1, USER);
+      await service.replace(id, put([{ name: 'Revenue', previousName: 'Sales', description: 'PRIVATE-DESCRIPTION' }], [{ dataset: 'notes', domain: 'Revenue' }]), 1, asAdmin(USER));
       expect(prisma.audits).toHaveLength(1);
       const a = prisma.audits[0];
       expect(a).toMatchObject({ action: 'semantic_model.domains_changed', targetType: 'semantic_model', targetId: id, actorUserId: USER });
@@ -249,7 +250,7 @@ describe('SemanticModelDomainsService (SMQ.19)', () => {
     it('changes no hash and no element row, and the stored document still validates', async () => {
       const { service, id, doc, prisma } = await setup(false);
       const hash = hashSemanticModel(doc());
-      await service.replace(id, put([{ name: 'Sales' }], [{ dataset: 'orders', domain: 'Sales' }]), 1, USER);
+      await service.replace(id, put([{ name: 'Sales' }], [{ dataset: 'orders', domain: 'Sales' }]), 1, asAdmin(USER));
       expect(hashSemanticModel(doc())).toBe(hash);
       expectFirstRowsOnly(prisma.elements);
       expect(validateOssieDocument(doc()).valid).toBe(true);
@@ -261,7 +262,7 @@ describe('SemanticModelDomainsService (SMQ.19)', () => {
     it('answers 409 LLM_NOT_CONFIGURED when no chat model can be built, and writes nothing', async () => {
       const { service, id, llmService, prisma, version } = await setup();
       llmService.getChatModel.mockRejectedValue(new Error('no provider'));
-      const r = await failure(service.suggest(id, {}, USER));
+      const r = await failure(service.suggest(id, {}, asAdmin(USER)));
       expect(r.status).toBe(409);
       expect(r.body.code).toBe('LLM_NOT_CONFIGURED');
       expect(version()).toBe(1);
@@ -270,7 +271,7 @@ describe('SemanticModelDomainsService (SMQ.19)', () => {
 
     it('is skipped (no model call) when domains.enabled is off', async () => {
       const { service, id, llmService } = await setup(true, { domains: { enabled: false } });
-      const r = await service.suggest(id, {}, USER);
+      const r = await service.suggest(id, {}, asAdmin(USER));
       expect(r.report).toMatchObject({ answer: 'skipped', skippedReason: 'domains_disabled' });
       expect(llmService.getChatModel).not.toHaveBeenCalled();
     });
@@ -286,7 +287,7 @@ describe('SemanticModelDomainsService (SMQ.19)', () => {
         unassigned: [],
       };
       llmService.getChatModel.mockResolvedValue({ withStructuredOutput: () => ({ invoke: async () => ({ parsed: answer, raw: { content: '' } }) }) });
-      const r: any = await service.suggest(id, {}, USER);
+      const r: any = await service.suggest(id, {}, asAdmin(USER));
       expect(r.report).toMatchObject({ answer: 'suggested' });
       // an existing name is returned as that domain
       expect(r.domains.find((d: any) => d.name === 'Sales')).toMatchObject({ existing: true, datasetCount: 2 });

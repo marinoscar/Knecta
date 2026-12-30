@@ -1411,6 +1411,41 @@ describe('Real responses match the API reference', () => {
     });
   });
 
+  describe('Data Agent switches and public links (ACC.8, #1382)', () => {
+    const links = (enabled: boolean) => db.systemSettings.findUnique.mockResolvedValue(prismaRow('SystemSettings', { value: { access: { publicChatLinks: { enabled } } }, updatedByUser: null }));
+    const share = (values: object = {}) =>
+      db.dataChatShare.findFirst.mockResolvedValue(
+        prismaRow('DataChatShare', { chatId: ID, isActive: true, expiresAt: null, chat: { ontologyId: ID, owner: { id: ID, isActive: true, userRoles: [] } }, ...values }),
+      );
+
+    it('features', async () => {
+      links(true);
+      expect((await matches('get', '/api/data-agent/features', 200)).data.publicLinks).toEqual({ enabled: true });
+    });
+
+    it('make a link, and refused while they are off', async () => {
+      const path = '/api/data-agent/chats/{id}/share';
+      db.dataChat.findFirst.mockResolvedValue(prismaRow('DataChat', { id: ID, ownerId: admin.id }));
+      share();
+      links(true);
+      await matches('post', path, 201, { params: { id: ID }, body: {} });
+      links(false);
+      expect((await matches('post', path, 403, { params: { id: ID }, body: {} })).code).toBe('PUBLIC_LINKS_DISABLED');
+    });
+
+    it('open a link, and one that no longer opens', async () => {
+      const path = '/api/data-agent/share/{shareToken}';
+      const params = { shareToken: 'tok' };
+      links(true);
+      share();
+      db.dataChatShare.update.mockResolvedValue({});
+      db.dataChat.findUnique.mockResolvedValue({ name: 'Ventas', ontology: { name: 'Sales' }, messages: [] });
+      await matches('get', path, 200, { params });
+      share({ isActive: false });
+      await matches('get', path, 410, { params });
+    });
+  });
+
   describe('Data Agent chats', () => {
     const chat = () => prismaRow('DataChat', { id: ID, ownerId: admin.id, ontology: { name: 'Sales', status: 'ready', dataAgentEnabled: true } });
     const message = (values: object) => heldRow('DataChatMessage', { chatId: ID, status: 'complete', ...values });
@@ -2284,7 +2319,7 @@ describe('Real responses match the API reference', () => {
         const { data } = await matches('get', path, 200, { query: asked });
         expect(data).toEqual({ items: [expect.objectContaining({ id: ID })], runs: data.items, total: 41, page, pageSize, totalPages });
         const where = asked.includes('failed') ? { status: 'failed' } : {};
-        expect(db.semanticModelRun.findMany).toHaveBeenCalledWith(expect.objectContaining({ where, skip: (page - 1) * pageSize, take: pageSize }));
+        expect(db.semanticModelRun.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining(where), skip: (page - 1) * pageSize, take: pageSize }));
       });
 
       it.each(['?page=0', '?page=x', '?pageSize=0', '?pageSize=-1', '?status=nothing'])('refuses "%s"', (asked) => matches('get', path, 400, { query: asked }));
@@ -2577,9 +2612,31 @@ describe('Real responses match the API reference', () => {
       for (const level of ['owner', 'use'] as const) {
         access.levelFor = () => level;
         const expected = { level, owner: null, ...(level === 'owner' && { shared: 'private' }) };
-        expect((await matches('get', `/api/${area}/{id}`, 200, { params: { id: ID } })).data.access).toEqual(expected);
+        expect((await matches('get', `/api/${area}/{id}`, 200, { params: { id: ID } })).data.access).toEqual({
+          ...expected,
+          // What the connections of the model add for the person (ACC.5): `missingSources` with `edit` only
+          ...(type === 'semantic_model' && (level === 'owner' ? { canReadWarehouse: true, missingSources: [] } : { canReadWarehouse: true })),
+        });
         expect((await matches('get', `/api/${area}`, 200)).data.items[0].access).toEqual(expected);
       }
+    });
+
+    it('a semantic model says which connections an editor lacks, and a refused change names their keys (ACC.5)', async () => {
+      const credential = authHeader((await createMockContributorUser(context)).accessToken);
+      const row = model();
+      db.semanticModel.findUnique.mockResolvedValue({ ...row, model: { version: '0.1.1', semantic_model: [{ name: 's', datasets: [{ name: 'orders', source: 'db.public.orders', fields: [] }] }] }, sources: [{ key: 'shop', connectionId: ID, databaseName: 'db', position: 0, connection: { name: 'Shop', dbType: 'postgresql' } }] });
+      db.dataConnection.findMany.mockResolvedValue([{ id: ID, owner: { displayName: 'Ana Pérez', providerDisplayName: null } }]);
+      access.levelFor = (type) => (type === 'connection' ? null : 'edit');
+      expect((await matches('get', '/api/semantic-models/{id}', 200, { params: { id: ID }, credential })).data.access).toEqual({
+        level: 'edit',
+        owner: null,
+        canReadWarehouse: false,
+        missingSources: [{ sourceKey: 'shop', connectionName: 'Shop', ownerName: 'Ana Pérez' }],
+      });
+      expect(await matches('get', '/api/semantic-models/{id}/drift', 403, { params: { id: ID }, credential })).toMatchObject({
+        code: 'CONNECTION_ACCESS_REQUIRED',
+        details: { sourceKeys: ['shop'] },
+      });
     });
   });
 

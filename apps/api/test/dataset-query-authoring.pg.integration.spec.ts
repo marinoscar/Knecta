@@ -178,9 +178,9 @@ describeIfDb('A dataset from a query: create, check, replace (PostgreSQL integra
       check: (fragment: unknown, elementId?: string) =>
         checks.check(id, checkElementSchema.parse({ kind: 'dataset', fragment, ...(elementId ? { elementId } : {}) }), undefined, asAdmin(USER)),
       put: (key: string, fragment: unknown, dryRun = false) =>
-        authoring.replace(id, row('dataset', key).id, replaceElementSchema.parse({ fragment, dryRun }), version(), USER),
+        authoring.replace(id, row('dataset', key).id, replaceElementSchema.parse({ fragment, dryRun }), version(), asAdmin(USER)),
       remap: (key: string, toColumn: string) =>
-        remaps.remap(id, row('field', key).id, remapFieldSchema.parse({ toColumn }), version(), { id: USER, canReadOntologies: true }),
+        remaps.remap(id, row('field', key).id, remapFieldSchema.parse({ toColumn }), version(), { ...asAdmin(USER), canReadOntologies: true }),
     };
   }
 

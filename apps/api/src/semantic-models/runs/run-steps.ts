@@ -5,8 +5,8 @@
  */
 import { JobSteps, interruptSteps, isFinished, type JobProgressView, type JobStarter, type JobStatus, type JobStep, type CommonJobCode } from '../../common/jobs/job-steps';
 import { TOKEN_BUDGET_EXCEEDED } from '../../ai-usage/token-budget.exception';
-import { truncateMessage } from '../agent/report/run-report';
 import type { CheckedRelationship } from '../agent/relationships/relationship-progress';
+import { truncateMessage } from '../agent/report/run-report';
 import { LIVE_RUN_STATUSES } from '../agent/run-cancellation';
 import { isRegenerationPlan } from '../regeneration/regeneration-types';
 

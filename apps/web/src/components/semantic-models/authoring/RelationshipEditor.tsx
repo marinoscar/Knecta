@@ -12,6 +12,7 @@ import { Box } from '@mui/material';
 import type { ModelElement } from '../../../services/semanticModelElements';
 import type { CheckElementResult, ElementCheck, Fragment } from '../../../services/semanticModelAuthoring';
 import type { SourceChoice } from '../../../types';
+import { blocksDatasets, useWarehouseAccess } from '../../access/WarehouseAccess';
 import { ElementEditorDialog } from './ElementEditorDialog';
 import { RelationshipCandidates } from './RelationshipCandidates';
 import { RelationshipCheckView } from './RelationshipCheckView';
@@ -81,6 +82,10 @@ export function RelationshipEditor({
     [document, otherDrafts],
   );
 
+  const warehouse = useWarehouseAccess();
+  const [openedOn] = useState(() => relationshipValues(initialFragment ?? blank));
+  const textsOnly = blocksDatasets(warehouse, document, [openedOn.from, openedOn.to].filter(Boolean)) ? warehouse.reason : null;
+
   const editor = useElementEditor({
     modelId,
     modelVersion,
@@ -88,6 +93,7 @@ export function RelationshipEditor({
     element: opened,
     initialFragment: initialFragment ?? blank,
     canWrite,
+    textsOnly,
     fallbackName: 'the new relationship',
     missing: (f, stored) => missingInRelationship(f, namesTaken(stored?.element.key), fixed),
     ...(datasetFragment ? { datasetFragment, datasetSource } : {}),
@@ -102,7 +108,7 @@ export function RelationshipEditor({
   const v = relationshipValues(editor.fragment);
 
   // ---------------------------------------------------------------- AI
-  const aiAvailable = useAiAvailable(canWrite);
+  const aiAvailable = useAiAvailable(canWrite && textsOnly === null);
   const ai = useAiDraft(modelId);
   /** The datasets the open panel is about; null: closed. */
   const [aiScope, setAiScope] = useState<string[] | null>(null);
@@ -162,6 +168,7 @@ export function RelationshipEditor({
           fixedDataset={fixed}
           fieldProps={editor.fieldProps}
           readOnly={editor.readOnly}
+          textsOnly={textsOnly !== null}
         />
       }
       checkView={check ? <RelationshipCheckView fragment={editor.fragment} check={check} checkedAt={editor.result ? editor.checkedAt : null} /> : null}

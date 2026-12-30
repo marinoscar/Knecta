@@ -5,6 +5,7 @@ import { shopModel } from './fixtures';
 import { validateAndFixModel } from '../../agent/validation/structural-validator';
 import { checkOssieDocument } from '../../agent/osi/ossie-document';
 import { bulkElementsSchema } from '../../dto/elements.dto';
+import { asAdmin } from '../../../../test/helpers/people';
 
 /**
  * SMS.4 (#463): bulk action `add_synonyms`: appends synonyms to fields in one
@@ -27,7 +28,7 @@ async function setup() {
   const field = (d: string, f: string) =>
     prisma.models[0].model.semantic_model[0].datasets.find((x: any) => x.name === d).fields.find((x: any) => x.name === f);
   const add = (items: Array<{ elementId: string; synonyms: string[] }>, version: number | 'none' = prisma.models[0].modelVersion) =>
-    service.bulk(model.id, { action: 'add_synonyms', items } as any, version === 'none' ? undefined : version, USER) as Promise<any>;
+    service.bulk(model.id, { action: 'add_synonyms', items } as any, version === 'none' ? undefined : version, asAdmin(USER)) as Promise<any>;
   const audits = () => prisma.audits.filter((a: any) => a.action === 'semantic_model.element_reviewed');
   return { prisma, service, id: model.id as string, row, field, add, audits };
 }

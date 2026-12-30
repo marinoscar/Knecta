@@ -225,7 +225,7 @@ describeSourcesPg('Generation over two PostgreSQL databases (integration, #644, 
       spy.execute.mockClear();
 
       const checked = await new MetricRecheckService(asPrisma(), discovery, settings).recheck(
-        result.model!.id, row.id, result.model!.modelVersion, userId,
+        result.model!.id, row.id, result.model!.modelVersion, asAdmin(userId),
       );
 
       expect(checked.element).toMatchObject({ checkStatus: 'not_checked', reasonCode: 'cross_source_metric' });

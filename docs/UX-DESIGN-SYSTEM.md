@@ -1109,7 +1109,7 @@ Behaviour:
 - `back` is a real link (router `Link`), min height 44 px on phone. Never `navigate(-1)`.
 - `primary` on a phone: an icon button (44×44) beside the title if it has an `Icon` and its label is at most `PRIMARY_ICON_MAX_LABEL` (12) characters; otherwise a full-width contained button (min height 44) under the header.
 - `actions` from `sm`: outlined buttons left of the primary. On a phone: one `IconButton aria-label="More"` (`MoreVert`) opening a menu (items min height 44; `color: 'error'` items are red).
-- An action with `lesser: true` is of less use than the others. With two or more of them, they are in the same "More" menu from `sm` up too, after the other buttons; one alone stays a button. Use it when the actions do not fit in one row at 1440 px.
+- An action with `lesser: true` is of less use than the others. With two or more of them, they are in the same "More" menu from `sm` up too, after the other buttons; one alone stays a button. Use it when the actions do not fit in one row at 1440 px. An ontology keeps **Import business model**, **Rebuild** and **Delete** there, a semantic model **Validate against Ossie**, **Import** and **Delete**; **Share** and **Export** stay buttons.
 - Use `hidden: true` for an action the viewer may not use. Do not render a disabled button that can never be enabled.
 - An action with `menu` is an outlined button with a drop-down arrow (`aria-haspopup="menu"`) opening its choices; an empty `menu` disables it. On a phone each choice is its own "More" item, "Export · JSON".
 - An action with `renderMenu` has the same button and opens the menu it renders (**Export** of AI usage, §9.7n). On a phone it is one "More" item, and its menu opens at the More button.
@@ -1151,6 +1151,7 @@ interface ResponsiveListProps<T> {
 - Table: sticky header, `size="small"`, first column grows (or the one with `grow`), others `nowrap`, a container that scrolls sideways so the page never does. Rows are focusable and open with Enter when `onRowClick` is set; clicks on controls inside a row (buttons, links, checkboxes) do not open the row.
 - Cards: `<ul>` of `renderCard(item)`, 12 px gap; with `selection`, a 44 px checkbox beside each card and a "Select all" row.
 - Low-value columns (Last tested, Updated, Created) get `hideBelow: 'lg'`; their values still appear on the card.
+- A list of items a person can share has the columns **Owner** and **Access** (§9.1). A detail that is read together with the name, such as the host and database of a connection, is a second line under the name, not a column.
 - Paging is the caller's: put `TablePagination` in `footer`. Below `md` a pagination footer wraps and does not scroll sideways.
 
 ### 8.4 `StatusChip`
@@ -1228,6 +1229,7 @@ if (await confirm({ title: 'Delete this connection?', body: 'A connection that a
 - Choosing `alternative` closes the dialog (the answer is `false`) and runs `onSelect` ("Switch off instead" of deleting an ontology).
 - Dialog: `maxWidth` from `size` (default `xs`), `fullWidth`. On a phone the buttons stack full width (Cancel under the confirm button, 44 px high) and the dialog goes full-screen **only** if its body does not fit the viewport.
 - Never use `window.confirm` or a hand-built delete dialog.
+- Giving access to everyone asks too: "Share with everyone?", "Everyone who can sign in to this Knecta will see it.", **Share with everyone** (not destructive). Any other change of access is saved without a question, because it can be taken back in the same place.
 
 ### 8.9 `useBreakpoint`
 
@@ -1311,9 +1313,33 @@ When a new thing can start in two ways, the dialog asks first, with two radio ca
 </tr>
 </table>
 
+**Owner and access** (connections, semantic models, ontologies, #1383; mock `access-control/04-ontologies-private.png`; `components/access/`). Two columns, **Owner** ("You" for your own) and **Access** (a chip, §10.1), and a filter **Owner**: All, Mine, Shared with me. The filters of a list wrap onto a second line when the window is too narrow for one, so the page never scrolls sideways. A phone card shows both under the name. An action the person may not use is hidden, never disabled. An empty filter result says that nothing matches, not that nothing exists.
+
+**Share dialog** (#1383; mocks `03-share-connection.png`, `05-share-ontology.png`, `06-share-semantic-model.png`, `14-share-ontology-phone.png`; `ShareDialog.tsx`). Opened by **Share** in the header or the row, for the owner only. From top to bottom: person or group, level and **Add** in one row; **People with access** with the owner first; one row per person or group with its level and a remove button; **Everyone else** under a line; a note that says what the levels mean for this item. Each change is saved at once and confirmed in a snackbar; one that fails puts the row back and says why in the dialog. **Done** only closes. Below `sm` it is full screen, person and level take a row each, and every control is at least 44 px high.
+
+<table>
+<tr>
+<td align="center"><b>Ontologies, owner and access</b><br><img src="ux/screenshots/web-access-ontologies-desktop-dark.png" width="420" alt="Ontologies list with owner and access columns, dark"></td>
+<td align="center"><b>The same on a phone</b><br><img src="ux/screenshots/web-access-ontologies-phone-dark.png" width="200" alt="Ontologies as cards with access chip and owner, dark"></td>
+</tr>
+<tr>
+<td align="center"><b>Share dialog</b><br><img src="ux/screenshots/web-access-share-ontology-desktop-dark.png" width="420" alt="Share dialog of an ontology, dark"></td>
+<td align="center"><b>The same on a phone</b><br><img src="ux/screenshots/web-access-share-ontology-phone-dark.png" width="200" alt="Share dialog on a phone, full screen, dark"></td>
+</tr>
+</table>
+
 ### 9.2 Detail page (Semantic model, Ontology, Data import)
 
 `PageContainer wide` (or none for a canvas such as the ontology graph) → `PageHeader` with `back` (to the list), title, description as `subtitle`, `StatusChip` (and meta chips) as `children`, `primary` = the main verb (e.g. "Run import"), `actions` = Export and **Delete** (`color: 'error'`, permission-gated via `hidden`, confirmed, then navigate to the list). Loading: `CardSkeleton`. Not found: `ErrorBanner` with Retry. Tabs: `variant="scrollable" allowScrollButtonsMobile`. The semantic model page addresses its tabs by URL (`/semantic-models/:id/:tab`) and shows a review progress card above them; the Metrics tab opens a detail panel (side panel on desktop, full screen on a phone). See `docs/specs/SEMANTIC-MODELS.md`, "SemanticModelDetailPage". A model over several connections names them in a header line, offers a **Connection** filter on Datasets and an **Across connections** filter on Relationships, and marks a link between two connections with a chip of words and an icon, never colour alone.
+
+**Semantic model without its connection** (#1383; mock `access-control/11-edit-without-connection.png`; `components/access/WarehouseAccess.tsx`). The one page where actions a person may not use stay visible: an info `Alert` under the header says what is possible, which connection is missing and whom to ask, and each action that reads the data source is disabled with the reason in its tooltip (`WarehouseAction`). In an editor the names and texts stay editable; the formula, join and query are read-only.
+
+<table>
+<tr>
+<td align="center"><b>Without the connection</b><br><img src="ux/screenshots/web-access-model-without-connection-desktop-dark.png" width="420" alt="Semantic model page with a banner that names the missing connection, dark"></td>
+<td align="center"><b>The same on a phone</b><br><img src="ux/screenshots/web-access-model-without-connection-phone-dark.png" width="200" alt="The same page on a phone, dark"></td>
+</tr>
+</table>
 
 **Instructions for AI** (semantic model, Overview tab, #1223; `components/semantic-models/overview/AiInstructionsCard.tsx`). The second card of the tab, below **Context**: the model's own instructions and examples, which the Data Agent reads. It is not **Context**, and the form says so.
 
@@ -1322,7 +1348,7 @@ When a new thing can start in two ways, the dialog asks first, with two radio ca
 - **Stale or refused save:** the typed text stays. A stale version offers **Reload**; a refused document lists its problems.
 - **After a save:** "Saved as version N", and per out-of-date ontology the same notice as after a history restore, with **Rebuild ontology** (`components/ontologies/build/OutOfDateOntologyNotice.tsx`). When the API could not tell, a warning says so.
 
-**Review order** (semantic model, #1350). **Review first** on the Overview tab (`components/semantic-models/overview/ReviewFirstCard.tsx`) lists at most five elements that need review, each a link with one line of where it comes from and why, then **Start the review**. The Datasets, Relationships and Metrics tabs have an **Order** select (Review first, the default, or Name), a **No source beyond names** checkbox and, in each row, a caption that says where the element comes from. The words are in `review/reviewReasons.ts`; a reason code gets its phrase there, never in a screen. Controls are 44 px high.
+**Review order** (semantic model, #1350). **Review first** on the Overview tab (`components/semantic-models/overview/ReviewFirstCard.tsx`) lists at most five elements that need review, each a link with one line of where it comes from and why, then **Start the review**, for a person who may edit the model. The Datasets, Relationships and Metrics tabs have an **Order** select (Review first, the default, or Name), a **No source beyond names** checkbox and, in each row, a caption that says where the element comes from. The words are in `review/reviewReasons.ts`; a reason code gets its phrase there, never in a screen. Controls are 44 px high.
 
 **Context button** (semantic models). Text that the AI reads for an action is opened by a small outlined pill labelled **Context** (32 px high, 44 px on a phone) placed next to that action: the page header, a suggestion panel, a confirm dialog. A copper dot, also said in the accessible name, means the text was changed for this request only. Its dialog reads first and edits on **Edit**, and asks whether an edit is for this request or saved for everyone. Reuse `ContextButton`; do not build another. See `docs/guides/SEMANTIC-MODEL-REVIEW.md`.
 
@@ -2358,7 +2384,8 @@ Domain mapping, as seen in the app:
 | Model or import run | `pending`, `running`/`in_progress`, `completed`, `failed`, `cancelled`, `partial` |
 | Ontology | `creating`, `ready`, `failed`; shown from its latest build also as `rebuilding` (a rebuild runs), `retrying` (a retry of the last build runs) and `partial` (ready, but a step failed), and `deleting` or `deletion_stopped` during a deletion. The Status filter keeps the first three |
 | Data import | `pending`, `parsing`, `importing`, `completed`, `failed` |
-| Connection test | rendered as "Connected" / "Failed" chips (success / error) |
+| Connection test | rendered as "Connected" / "Failed" chips (success / error); "Not tested" (default, outlined) without a result |
+| Access (`AccessChip`) | not a status: outlined, default colour, with an icon. Your own item: "Private", "Shared", "Everyone". Another person's: "Can use", "Can edit" |
 | Access token | `active`, `expired`, `revoked` |
 | Ontology Doctor finding severity | `breaking`, `degraded`, `inconclusive`, `info` |
 | Ontology Doctor check-up | `healthy`, `needs_attention`, `needs_treatment` when completed; else `queued`, `running`, `failed`, `cancelled` |
@@ -2639,6 +2666,11 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `home-first-run-connect` | `/` (nothing connected yet) | desktop, phone | dark |
 | `connections` | `/connections` | desktop, phone | light, dark |
 | `connection-query-history` | `/connections` (the edit dialog, "Query history") | desktop, phone | dark |
+| `access-connections`, `access-connections-used`, `access-semantic-models`, `access-ontologies` | the three lists with owner and access; `-used` with "Can use" only | desktop, phone | light, dark |
+| `access-share-connection`, `access-share-semantic-model`, `access-share-ontology` | the Share dialog | desktop, phone | light, dark |
+| `access-share-search`, `access-share-everyone` | searching a person or group; the question before everyone | desktop, phone | dark |
+| `access-ontology-can-use`, `access-overview-without-connection` | an ontology with "Can use"; Overview of a model without its connection | desktop, phone | dark |
+| `access-model-without-connection` | a model without its connection | desktop, phone | light, dark |
 | `semantic-models` | `/semantic-models` (with live runs) | desktop, phone | light, dark |
 | `semantic-model-detail` | `/semantic-models/m-1` | desktop | light, dark |
 | `semantic-model-metrics` | `/semantic-models/m-1/metrics` | desktop, phone | light, dark |
@@ -3353,6 +3385,7 @@ Reference implementation paths (all verified to exist).
 | Admin pages | `apps/web/src/pages/admin/{AdminSettingsHubPage,AdminSettingsPage,SystemSettingsFrame,UsersPage,AllowlistPage,LlmProvidersPage,AgentConfigPage,InterfaceSettingsPage,WebSearchSettingsPage,AiUsagePage,AiUsagePersonPage,TokenBudgetsPage,ChangeHistoryPage,AuthenticationPage,SemanticModelSettingsPage,OntologyDoctorSettingsPage,ValueIndexSettingsPage,DeepResearchSettingsPage,AiClientsPage,AnswersPage,AboutPage,BenchmarksPage,BenchmarkSuitePage,NewBenchmarkPage,BenchmarkDetailPage,BenchmarkTrialPage,BenchmarkComparePage}.tsx` |
 | Routes and redirects | `apps/web/src/App.tsx` |
 | Page kit | `apps/web/src/ui/{index.ts,PageContainer,PageHeader,ResponsiveList,StatusChip,EmptyState,ErrorBanner,Skeletons,ConfirmDialog,ConnectionNotice,JobStatusCompact,StepProgressCard}.tsx`, `useBreakpoint.ts`, `bottomBar.ts` |
+| Sharing and access | `apps/web/src/components/access/`, `apps/web/src/services/{access,ownedItems}.ts` |
 | Long-running work | `apps/web/src/hooks/usePolling.ts`, `apps/web/src/types/jobProgress.ts`, `apps/web/src/components/ontologies/ontologyJobStatus.ts` |
 | Daily AI budget | `apps/web/src/hooks/useAiBudget.ts`, `apps/web/src/components/ai-usage/{AiBudgetNotice,BudgetRetryButton}.tsx`, `budgetText.ts` |
 | Auth frame | `apps/web/src/components/auth/AuthCard.tsx` |

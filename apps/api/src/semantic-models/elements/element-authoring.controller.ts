@@ -34,7 +34,7 @@ export class ElementAuthoringController {
 
   @Post()
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Add a dataset, field, relationship or metric',
     description:
@@ -53,7 +53,7 @@ export class ElementAuthoringController {
   @ApiHeader(IF_MATCH)
   @ApiData(CreatedElementSchema, { status: 201, description: '{ modelVersion, element, fields, relationships }; the lists only for a dataset' })
   @ApiResponse({ status: 400, description: 'Invalid body, METRIC_SCOPE_NOT_SUPPORTED or UNKNOWN_SOURCE (details.keys)' })
-  @ApiResponse({ status: 403, description: 'Missing semantic_models:write, or connections:read when datasetSource names a connection' })
+  @ApiResponse({ status: 403, description: 'Missing semantic_models:write, or connections:read when datasetSource names a connection; or CONNECTION_ACCESS_REQUIRED (details.sourceKeys): it changes more than texts of a dataset whose connection you may not use' })
   @ApiResponse({ status: 404, description: 'Model not found, DATASET_NOT_FOUND, or a connection of datasetSource that does not exist or that you have no access to' })
   @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE, MODEL_EMPTY, or ELEMENT_EXISTS: the name is taken, or a dataset already uses the table, or the same query on the same source' })
   @ApiResponse({
@@ -76,7 +76,7 @@ export class ElementAuthoringController {
   @Post('from-query')
   @RequestBudget()
   @ApiTag('DATASET_QUERIES')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Add a dataset whose source is a query',
     description:
@@ -95,7 +95,7 @@ export class ElementAuthoringController {
   @ApiHeader(IF_MATCH)
   @ApiData(CreatedQueryDatasetSchema, { status: 201, description: '{ modelVersion, element, fields, relationships: [], fragment, warnings: [{ code, message }], check: { status, reasonCode, evidence } }' })
   @ApiResponse({ status: 400, description: 'Invalid body (also `sourceKeys` and `datasetSource` together), or UNKNOWN_SOURCE (details.keys): `datasetSource` names a key the model does not have' })
-  @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED, no `semantic_models:write`, or no `connections:read` when `datasetSource` names a connection' })
+  @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED, no `semantic_models:write`, or no `connections:read` when `datasetSource` names a connection; or CONNECTION_ACCESS_REQUIRED (details.sourceKeys): you may not use a connection it needs' })
   @ApiResponse({ status: 404, description: 'Model not found, or a connection of datasetSource that does not exist or that you have no access to' })
   @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE, MODEL_EMPTY, MODEL_SOURCE_MISSING (the model has datasets and no source), or ELEMENT_EXISTS: the name is taken, or a query dataset has the same query on the same source (comments and white space aside; the same query on another connection is another dataset)' })
   @ApiResponse({
@@ -121,7 +121,7 @@ export class ElementAuthoringController {
   @Post('check')
   @RequestBudget()
   @HttpCode(HttpStatus.OK)
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Check an element before it is saved',
     description:
@@ -145,7 +145,7 @@ export class ElementAuthoringController {
   @ApiHeader({ name: 'If-Match', required: false, description: 'The model version; 409 MODEL_VERSION_STALE when it is no longer current.' })
   @ApiData(ElementCheckResultSchema, { description: '{ valid, problems, documentProblems, warnings, check: { status, reasonCode, evidence } | null }' })
   @ApiResponse({ status: 400, description: 'Invalid body (also datasetSource without an unsaved dataset) or UNKNOWN_SOURCE (details.keys)' })
-  @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED for a query dataset, missing semantic_models:write, or connections:read when datasetSource names a connection' })
+  @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED for a query dataset, missing semantic_models:write, or connections:read when datasetSource names a connection; or CONNECTION_ACCESS_REQUIRED (details.sourceKeys): you may not use a connection it needs' })
   @ApiResponse({ status: 404, description: 'Model not found, ELEMENT_NOT_FOUND, DATASET_NOT_FOUND, or a connection of datasetSource that does not exist or that you have no access to' })
   @ApiResponse({ status: 422, description: 'SOURCE_REQUIRED (details.dataset): the unsaved dataset names a source the model does not have, or none can be told, and there is no datasetSource; SOURCE_NOT_DISCOVERABLE (details: { connectionId, reason }); or QUERY_DATASET_SOURCE_NOT_ALLOWED' })
   @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE, MODEL_EMPTY or ELEMENT_NOT_IN_MODEL' })
@@ -162,7 +162,7 @@ export class ElementAuthoringController {
 
   @Put(':elementId')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Replace one element, its name included',
     description:
@@ -183,7 +183,7 @@ export class ElementAuthoringController {
   @ApiData(ReplacedElementSchema, { description: '{ modelVersion, element, dependents: [{ kind, key, change, needsEdit }] }' })
   @ApiResponse({ status: 400, description: 'Invalid body' })
   @ApiResponse({ status: 404, description: 'Model not found, or ELEMENT_NOT_FOUND' })
-  @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED for a query dataset, or no `semantic_models:write`' })
+  @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED for a query dataset, or no `semantic_models:write`; or CONNECTION_ACCESS_REQUIRED (details.sourceKeys): it changes more than texts of a dataset whose connection you may not use' })
   @ApiResponse({ status: 409, description: 'MODEL_VERSION_STALE, MODEL_EMPTY, ELEMENT_NOT_IN_MODEL, ELEMENT_EXISTS or QUERY_DROPS_FIELDS' })
   @ApiResponse({
     status: 422,
@@ -198,8 +198,8 @@ export class ElementAuthoringController {
     @Param('elementId', ParseUUIDPipe) elementId: string,
     @Body() body: ReplaceElementDto,
     @Headers('if-match') ifMatch: string | undefined,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.authoring.replace(id, elementId, body, parseModelVersion(ifMatch), userId);
+    return this.authoring.replace(id, elementId, body, parseModelVersion(ifMatch), user);
   }
 }

@@ -86,7 +86,7 @@ export default function SharedChatPage() {
       })
       .catch((err) => {
         if (err?.status === 410) {
-          setError({ status: 410, message: 'This shared conversation has expired or been revoked.' });
+          setError({ status: 410, message: 'This shared conversation is no longer available.' });
         } else if (err?.status === 404) {
           setError({ status: 404, message: 'This shared conversation was not found.' });
         } else {

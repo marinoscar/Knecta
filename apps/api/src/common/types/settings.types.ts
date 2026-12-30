@@ -1,4 +1,5 @@
 import type {
+  AccessSettings,
   AiUsageSettings,
   ApiDocsSettings,
   AuthSettings,
@@ -89,6 +90,7 @@ export interface SystemSettingsValue {
   apiDocs?: ApiDocsSettings;
   aiUsage?: AiUsageSettings;
   changeHistory?: ChangeHistorySettings;
+  access?: AccessSettings;
 }
 
 /**

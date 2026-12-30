@@ -31,6 +31,7 @@ import { SuggestionsService } from '../src/semantic-models/suggestions/suggestio
 import { SYNONYM_JOB, SynonymJobsService } from '../src/semantic-models/suggestions/synonym-jobs.service';
 import { seedChangeBlobs, seedChangeHistory } from './helpers/change-history-rows';
 import { tracedStructuredCall } from '../src/semantic-models/utils/traced-structured-call';
+import { asAdmin } from './helpers/people';
 
 const database = process.env.ONTOLOGY_DELETION_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -341,7 +342,7 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
       percents.push((await viewOf(proc(1), seeded.id)).percent);
     };
 
-    const answer = await p.models.delete(seeded.id, userId);
+    const answer = await p.models.delete(seeded.id, asAdmin(userId));
     expect(answer).toMatchObject({
       id: seeded.id,
       status: 'deleting',
@@ -415,7 +416,7 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
     const seeded = await seed(BIG);
     const dead = proc();
     const reached = killAt(dead, table, method, nth);
-    await dead.models.delete(seeded.id, userId);
+    await dead.models.delete(seeded.id, asAdmin(userId));
     await reached;
 
     await takenOver(seeded);
@@ -425,7 +426,7 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
     const seeded = await seed(BIG);
     const dead = proc();
     const reached = killAt(dead, 'semanticModelElement', 'count');
-    await dead.models.delete(seeded.id, userId);
+    await dead.models.delete(seeded.id, asAdmin(userId));
     await reached;
     expect(await rowsOf(seeded)).toMatchObject({ model: 1, deletion: 1, parts: BIG.parts, runs: BIG.runs });
     expect((await db.semanticModel.findUnique({ where: { id: seeded.id } }))!.status).toBe('deleting');
@@ -440,7 +441,7 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
       const row = await deletionRow(seeded.id);
       return row !== null && (await db.semanticModelContextPart.count({ where: { semanticModelId: seeded.id } })) === 0;
     });
-    await dead.models.delete(seeded.id, userId);
+    await dead.models.delete(seeded.id, asAdmin(userId));
     await reached;
 
     await takenOver(seeded);
@@ -450,7 +451,7 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
     const seeded = await seed(BIG);
     const dead = proc();
     const reached = killAt(dead, 'semanticModelElement', 'deleteMany', 2);
-    await dead.models.delete(seeded.id, userId);
+    await dead.models.delete(seeded.id, asAdmin(userId));
     await reached;
     await age(seeded.id);
 
@@ -479,7 +480,7 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
         } else if (batches > 2) after++;
       }
     };
-    await slow.models.delete(seeded.id, userId);
+    await slow.models.delete(seeded.id, asAdmin(userId));
     await held.opened;
     await age(seeded.id);
     await proc(1).deletions.resumeAbandoned();
@@ -502,7 +503,7 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
         await release.opened;
       }
     };
-    await closing.models.delete(seeded.id, userId);
+    await closing.models.delete(seeded.id, asAdmin(userId));
     await held.opened;
 
     await closing.deletions.onModuleDestroy();
@@ -531,7 +532,7 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
         throw unreachable();
       }
     };
-    await p.models.delete(seeded.id, userId);
+    await p.models.delete(seeded.id, asAdmin(userId));
     for (let i = 0; (await deletionRow(seeded.id))!.status !== 'stopped'; i++) {
       if (i > 4000) throw new Error('the deletion did not stop');
       await pause(5);
@@ -572,7 +573,7 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
     expect(await refusal(proc().models.continueDeletion(seeded.id, userId))).toMatchObject({ status: 404 });
     const dead = proc();
     const reached = killAt(dead, 'semanticModelElement', 'count');
-    await dead.models.delete(seeded.id, userId);
+    await dead.models.delete(seeded.id, asAdmin(userId));
     await reached;
 
     expect(await refusal(proc(1).models.continueDeletion(seeded.id, userId))).toEqual({ status: 409, code: 'DELETION_RUNNING' });
@@ -586,7 +587,7 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
     const deletion = await deletionRow(seeded.id);
     const events = await audits(seeded.id);
 
-    expect(await refusal(proc().models.delete(seeded.id, userId))).toEqual({ status: 409, code });
+    expect(await refusal(proc().models.delete(seeded.id, asAdmin(userId)))).toEqual({ status: 409, code });
 
     await pause(100);
     expect(await rowsOf(seeded)).toEqual(before);
@@ -612,7 +613,7 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
     const seeded = await seed();
     const dead = proc();
     const reached = killAt(dead, 'semanticModelElement', 'count');
-    await dead.models.delete(seeded.id, userId);
+    await dead.models.delete(seeded.id, asAdmin(userId));
     await reached;
 
     await expectRefused(seeded, 'SEMANTIC_MODEL_DELETING');
@@ -625,13 +626,13 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
   it('once it is gone, the model is 404 and out of the list', async () => {
     const seeded = await seed();
     const p = proc();
-    await p.models.delete(seeded.id, userId);
+    await p.models.delete(seeded.id, asAdmin(userId));
     await gone(seeded.id);
 
-    const page = await p.models.list({ page: 1, pageSize: 100, sortBy: 'createdAt', sortOrder: 'desc' } as any);
+    const page = await p.models.list({ page: 1, pageSize: 100, sortBy: 'createdAt', sortOrder: 'desc' } as any, asAdmin(userId));
     expect(page.items.map((m) => m.id)).not.toContain(seeded.id);
     expect(await refusal(p.models.getById(seeded.id))).toMatchObject({ status: 404 });
-    expect(await refusal(p.models.delete(seeded.id, userId))).toMatchObject({ status: 404 });
+    expect(await refusal(p.models.delete(seeded.id, asAdmin(userId)))).toMatchObject({ status: 404 });
     expect(await refusal(p.models.continueDeletion(seeded.id, userId))).toMatchObject({ status: 404 });
     for (const write of writers(p, seeded.id).filter((w) => w.name !== 'a suggestion trace')) {
       expect(await refusal(write.run())).toMatchObject({ status: 404 });
@@ -652,10 +653,10 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
       withStructuredOutput: () => ({ invoke: async () => ({ parsed: {}, raw: { content: `${SECRET} answer` } }) }),
     } as any;
     return [
-      { name: 'PATCH of the name', run: () => p.models.update(id, { name: `renamed-${randomUUID()}` } as any, userId) },
-      { name: 'PATCH of the document', run: () => p.models.update(id, { model: changed() } as any, userId) },
-      { name: 'a bulk accept', run: () => p.elements.bulk(id, { action: 'accept' } as any, SMALL.versions, userId) },
-      { name: 'an import', run: () => p.interchange.importDocument(id, { document: changed(), mode: 'replace' } as any, SMALL.versions, userId) },
+      { name: 'PATCH of the name', run: () => p.models.update(id, { name: `renamed-${randomUUID()}` } as any, asAdmin(userId)) },
+      { name: 'PATCH of the document', run: () => p.models.update(id, { model: changed() } as any, asAdmin(userId)) },
+      { name: 'a bulk accept', run: () => p.elements.bulk(id, { action: 'accept' } as any, SMALL.versions, asAdmin(userId)) },
+      { name: 'an import', run: () => p.interchange.importDocument(id, { document: changed(), mode: 'replace' } as any, SMALL.versions, asAdmin(userId)) },
       {
         name: 'a suggestion trace',
         run: () =>
@@ -671,8 +672,8 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
             what: 'suggestion',
           }),
       },
-      { name: 'a new run', run: () => p.regeneration.createRun(id, { scope: 'datasets', datasets: ['orders'] } as any, userId) },
-      { name: 'a synonym job', run: () => p.synonyms.start(id, { mode: 'grounded' }, userId) },
+      { name: 'a new run', run: () => p.regeneration.createRun(id, { scope: 'datasets', datasets: ['orders'] } as any, asAdmin(userId)) },
+      { name: 'a synonym job', run: () => p.synonyms.start(id, { mode: 'grounded' }, asAdmin(userId)) },
     ];
   }
   const NAMES = ['PATCH of the name', 'PATCH of the document', 'a bulk accept', 'an import', 'a suggestion trace', 'a new run', 'a synonym job'];
@@ -700,7 +701,7 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
     const seeded = await seed();
     const [w, d] = [proc(), proc(1)];
 
-    const [written, deleted] = await inOrder(seeded.id, writerNamed(w, seeded.id, name).run, () => d.models.delete(seeded.id, userId));
+    const [written, deleted] = await inOrder(seeded.id, writerNamed(w, seeded.id, name).run, () => d.models.delete(seeded.id, asAdmin(userId)));
 
     expect(written.status).toBe('fulfilled');
     if (name === 'a new run') {
@@ -709,7 +710,7 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
       expect(await rowsOf(seeded)).toMatchObject({ model: 1, deletion: 0, runs: SMALL.runs + 1 });
       expect((await db.semanticModel.findUnique({ where: { id: seeded.id } }))!.status).toBe('ready');
       await w.endRuns();
-      await d.models.delete(seeded.id, userId);
+      await d.models.delete(seeded.id, asAdmin(userId));
     } else {
       expect(deleted.status).toBe('fulfilled');
     }
@@ -722,7 +723,7 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
     const seeded = await seed();
     const [w, d] = [proc(), proc(1)];
 
-    const [deleted, written] = await inOrder(seeded.id, () => d.models.delete(seeded.id, userId), writerNamed(w, seeded.id, name).run);
+    const [deleted, written] = await inOrder(seeded.id, () => d.models.delete(seeded.id, asAdmin(userId)), writerNamed(w, seeded.id, name).run);
 
     expect(deleted.status).toBe('fulfilled');
     if (name === 'a suggestion trace') {
@@ -748,7 +749,7 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
       const lead = (round - Math.floor(ROUNDS / 2)) * 3;
 
       const [deleted, written] = await Promise.allSettled([
-        start(() => d.models.delete(seeded.id, userId), Math.max(0, lead)),
+        start(() => d.models.delete(seeded.id, asAdmin(userId)), Math.max(0, lead)),
         start(writerNamed(w, seeded.id, name).run, Math.max(0, -lead)),
       ]);
 
@@ -761,7 +762,7 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
         expect(written.status).toBe('fulfilled');
         expect(await rowsOf(seeded)).toMatchObject({ model: 1, deletion: 0, runs: SMALL.runs + 1 });
         await w.endRuns();
-        await d.models.delete(seeded.id, userId);
+        await d.models.delete(seeded.id, asAdmin(userId));
       }
       await gone(seeded.id);
       // What the writer added has ids the seed does not know
@@ -779,7 +780,7 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
       // After delete_runs, which is the step that deletes traces
       if (table === 'semanticModelContextPart' && method === 'deleteMany' && !between) between = await w.run();
     };
-    await p.models.delete(seeded.id, userId);
+    await p.models.delete(seeded.id, asAdmin(userId));
     await gone(seeded.id);
 
     expect(between.traceId).toEqual(expect.any(String));
@@ -796,7 +797,7 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
   async function runningSynonymJob(seeded: Seeded) {
     const w = proc();
     w.chat.hold = true;
-    const { jobId } = await w.synonyms.start(seeded.id, { mode: 'grounded' }, userId);
+    const { jobId } = await w.synonyms.start(seeded.id, { mode: 'grounded' }, asAdmin(userId));
     for (let i = 0; w.chat.calls < 2; i++) {
       if (i > 1000) throw new Error('the model was not asked');
       await pause(5);
@@ -817,7 +818,7 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
       }
     };
 
-    await d.models.delete(seeded.id, userId);
+    await d.models.delete(seeded.id, asAdmin(userId));
     await held.opened;
     w.chat.answer.open();
     await done;
@@ -839,7 +840,7 @@ describeIfDb('Deleting a semantic model in the background (PostgreSQL integratio
     const seeded = await seed();
     const { w, jobId, done, noise } = await runningSynonymJob(seeded);
 
-    await proc(1).models.delete(seeded.id, userId);
+    await proc(1).models.delete(seeded.id, asAdmin(userId));
     await gone(seeded.id);
     await wake(w, jobId);
     await done;

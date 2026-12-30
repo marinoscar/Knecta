@@ -27,6 +27,7 @@ export const RESTORE_REFUSALS = {
   HISTORY_UNREADABLE: 409,
   RUN_IN_PROGRESS: 409,
   QUERY_DATASETS_DISABLED: 403,
+  CONNECTION_ACCESS_REQUIRED: 403,
   QUERY_NOT_READ_ONLY: 422,
   QUERY_TABLE_NOT_FOUND: 422,
   QUERY_TOO_LONG: 422,
@@ -130,7 +131,7 @@ const columnMissing = (missing: readonly string[], reason: string | null) =>
   );
 
 /** Refusals of the usual write that a restore answers under the same code. */
-const SAME_CODE: readonly string[] = ['QUERY_DATASETS_DISABLED', 'QUERY_NOT_READ_ONLY', 'QUERY_TABLE_NOT_FOUND', 'QUERY_TOO_LONG', 'QUERY_FAILS', 'PRIMARY_KEY_REQUIRED'];
+const SAME_CODE: readonly string[] = ['CONNECTION_ACCESS_REQUIRED', 'QUERY_DATASETS_DISABLED', 'QUERY_NOT_READ_ONLY', 'QUERY_TABLE_NOT_FOUND', 'QUERY_TOO_LONG', 'QUERY_FAILS', 'PRIMARY_KEY_REQUIRED'];
 
 /**
  * The refusal that an error of the write path or of the history stands for.

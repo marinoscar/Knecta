@@ -55,6 +55,7 @@ describeIfDb('Semantic model workbook export (PostgreSQL, #1261)', () => {
         status: 'ready',
         connectionId,
         databaseName: sources[0],
+        ownerUserId: userId,
         sources: { create: sources.map((key, position) => ({ connectionId, databaseName: key, key, position })) },
         model: document as any,
       },

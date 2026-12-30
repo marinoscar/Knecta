@@ -142,7 +142,7 @@ describeIfDb('Regeneration and schema drift on PostgreSQL (integration, no model
   });
 
   it('lists the new table, the new column, the removed column and the changed type', async () => {
-    const drift = await service.drift(modelId);
+    const drift = await service.drift(modelId, asAdmin());
     expect(drift.status).toBe('checked');
     expect(drift.newTables).toEqual([expect.objectContaining({ table: `${FIXTURE_SCHEMA}.returns`, previouslyFailed: false })]);
     expect(drift.newColumns).toEqual([expect.objectContaining({ dataset: 'orders', column: 'channel' })]);
@@ -204,7 +204,7 @@ describeIfDb('Regeneration and schema drift on PostgreSQL (integration, no model
     });
     const failed = await service.failedTables(modelId);
     expect(failed).toEqual([expect.objectContaining({ table: `${FIXTURE_SCHEMA}.returns`, reasonCode: 'llm_error' })]);
-    const drift = await service.drift(modelId);
+    const drift = await service.drift(modelId, asAdmin());
     expect(drift.newTables).toEqual([expect.objectContaining({ table: `${FIXTURE_SCHEMA}.returns`, previouslyFailed: true })]);
 
     const run: any = await service.createRun(modelId, { scope: 'failed_tables' } as any, asAdmin(userId));

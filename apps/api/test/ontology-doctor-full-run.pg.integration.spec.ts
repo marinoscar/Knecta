@@ -14,6 +14,7 @@ import request from 'supertest';
 import type { Client } from 'pg';
 import { bootRealApp, seedDatabase, useEnvironment, type RealApp } from './helpers/auth-pg.helper';
 import { createFreshDatabase, describeDoctorPg, dropDatabase, migrateDatabase, openClient, pgSettings } from './helpers/doctor-pg.helper';
+import { asAdmin } from './helpers/people';
 
 const DB = `od_578_doctor_full_run_${process.pid}`;
 const WAREHOUSE_SQL = join(__dirname, '../src/benchmarks/packs/knecta-fixture/schema.sql');
@@ -608,7 +609,7 @@ describeDoctorPg('The full examination end to end (OD.10, #578)', () => {
       where: { semanticModelId_kind_key: { semanticModelId: modelId, kind: 'field', key: 'regions.region_name' } },
     });
     const remap = provider('../src/semantic-models/elements/field-remap.service', 'FieldRemapService');
-    const user = { id: adminId, canReadOntologies: true };
+    const user = { ...asAdmin(adminId), canReadOntologies: true };
     const triggered = () => prisma.ontologyDoctorRun.findMany({ where: { ontologyId, trigger: 'model_change' } });
 
     await remap.remap(modelId, field.id, { toColumn: 'region_label', dryRun: true }, undefined, user);

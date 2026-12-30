@@ -171,6 +171,8 @@ describeIfDb('Answers on a business-only ontology (PostgreSQL integration, #1232
     expect(bundle).toContain('no_data_yet');
     for (const format of ['json', 'md']) await answered(200, 'get', `${path}/diagnostics?level=full&format=${format}`);
 
+    const { SystemSettingsService } = require('../src/settings/system-settings/system-settings.service');
+    await real.module.get<any>(SystemSettingsService, { strict: false }).patchSettings({ access: { publicChatLinks: { enabled: true } } }, userId);
     const { shareToken } = (await answered(201, 'post', `/data-agent/chats/${chatId}/share`, {})).body.data;
     expect((await answered(200, 'get', `/data-agent/share/${shareToken}`)).text).toContain(REFUSAL);
     expect(real.output.text).not.toContain(DATA_QUESTION);

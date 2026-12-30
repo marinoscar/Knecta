@@ -8,6 +8,7 @@ import { Link as RouterLink } from 'react-router-dom';
 import { Alert, Box, Button, Card, Checkbox, Skeleton, Typography } from '@mui/material';
 import { Add as AddIcon } from '@mui/icons-material';
 import { MAX_RUN_CONNECTIONS, catalogReasonText, type CatalogConnection } from '../../../services/catalog';
+import { usePermissions } from '../../../hooks/usePermissions';
 import { usePolling } from '../../../hooks/usePolling';
 import { CATCHES_UP, ConnectionNotice, EmptyState, ErrorBanner, useConfirm } from '../../../ui';
 import { useAddedParts } from '../context/contextDraft';
@@ -42,6 +43,8 @@ export interface ConnectionsStepProps {
 export function ConnectionsStep({ picker, session, queryHistory, onQueryHistory, onBack, onNext }: ConnectionsStepProps) {
   const { tree, connectionIds, lost, selection } = picker;
   const confirm = useConfirm();
+  // The history itself says whether the person's level on the connection is enough
+  const canSetHistory = usePermissions().hasPermission('connections:write');
   const [typed, setTyped] = useState('');
   const word = typed.trim().toLowerCase();
   const filterable = tree.connections.length >= FILTER_FROM;
@@ -121,7 +124,7 @@ export function ConnectionsStep({ picker, session, queryHistory, onQueryHistory,
         {(shown.length > 0 || deleted.length > 0) && (
           <Box component="ul" role="list" aria-label="Connections" sx={LIST}>
             {deleted.map((id) => (
-              <ConnectionCard key={id} name="Deleted connection" type="It no longer exists" checked onToggle={() => void toggle(id, 'the deleted connection')}>
+              <ConnectionCard key={id} name="Connection not available" type="It was deleted, or you have no access to it any more" checked onToggle={() => void toggle(id, 'the connection that is not available')}>
                 <SourceProblem tone="error.main" action={false}>
                   Untick it to go on.
                 </SourceProblem>
@@ -135,7 +138,7 @@ export function ConnectionsStep({ picker, session, queryHistory, onQueryHistory,
                   checked={connectionIds.includes(c.id)}
                   choice={queryHistory[c.id]}
                   onChoice={(on) => onQueryHistory(c.id, on)}
-                  canWrite={picker.canAddConnection}
+                  canWrite={canSetHistory}
                   sqlFiles={<SqlFilesButton session={session} connectionName={c.name} />}
                 />
               </ChoosableConnection>

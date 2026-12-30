@@ -6,6 +6,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import type { PersonActor } from '../../access/access-actor';
 import { itemNotFound } from '../../access/access-items';
@@ -13,6 +14,7 @@ import type { ForeignKeyInfo, TableInfo } from '../../connections/drivers/driver
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { RateLimiter } from '../../oauth/rate-limiter';
 import { PrismaService } from '../../prisma/prisma.service';
+import { ModelConnections } from '../access/model-connections';
 import type { OSIDataset, OSIRelationship } from '../agent/osi/types';
 import { createConcurrencyLimiter } from '../agent/utils/concurrency';
 import {
@@ -95,11 +97,16 @@ export class AuthoringTablesService {
   readonly listLimiter = new RateLimiter('semantic-model.tables-available', AUTHORING_TABLES_RATE_LIMIT, RATE_WINDOW_MS);
   readonly fromTableLimiter = new RateLimiter('semantic-model.from-table', AUTHORING_TABLES_RATE_LIMIT, RATE_WINDOW_MS);
 
+  private readonly connections: ModelConnections;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly discovery: DiscoveryService,
     private readonly sourceChoice: SourceChoiceService,
-  ) {}
+    @Optional() connections?: ModelConnections,
+  ) {
+    this.connections = connections ?? new ModelConnections(prisma);
+  }
 
   /** Counts one request of the route for the user; 429 (details.retryAfterSeconds) over 60 per minute. */
   async checkRateLimit(route: 'list' | 'fromTable', userId: string): Promise<void> {
@@ -219,6 +226,7 @@ export class AuthoringTablesService {
     const { source, database, sources }: Omit<ChosenSource, 'added'> = choice
       ? await this.sourceChoice.choose(stored, choice, person)
       : { source: stored[0], database: stored[0].databaseName ?? '', sources: stored };
+    await this.connections.assertMayRead(person, [source]);
     if (!(await this.discovery.supportsCatalog(source.connectionId))) {
       throw new BadRequestException(`Schema discovery not yet implemented for ${source.dbType}`);
     }

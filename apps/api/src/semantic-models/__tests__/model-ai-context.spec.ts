@@ -13,6 +13,8 @@ import { createFakePrisma } from '../elements/__tests__/fake-prisma';
 import { shopModel } from '../elements/__tests__/fixtures';
 import { SemanticModelsService } from '../semantic-models.service';
 import { hashSemanticModel } from '../utils/semantic-model-hash';
+import { openAccess } from '../../../test/helpers/open-access';
+import { asAdmin } from '../../../test/helpers/people';
 
 const INSTRUCTIONS = 'Los montos están en colones.';
 const EXAMPLE = 'Ventas netas por región';
@@ -42,11 +44,12 @@ async function world() {
   });
   await prisma.ontology.create({ data: { id: 'o-1', name: 'Ventas', semanticModelId: id, sourceModelHash: hashSemanticModel(document), sourceModelVersion: 1 } });
   await prisma.ontology.create({ data: { id: 'o-2', name: 'Antigua', semanticModelId: id } });
-  const service = new SemanticModelsService(prisma);
+  const none = undefined;
+  const service = new SemanticModelsService(prisma, none, none, none, none, none, none, none, none, openAccess(prisma));
 
   const next = JSON.parse(JSON.stringify(document));
   next.semantic_model[0].ai_context = { ...next.semantic_model[0].ai_context, instructions: INSTRUCTIONS, examples: [EXAMPLE] };
-  const save = (model: unknown = next) => service.update(id, { model } as any, 'u-1', 1) as Promise<any>;
+  const save = (model: unknown = next) => service.update(id, { model } as any, asAdmin('u-1'), 1) as Promise<any>;
   return { prisma, service, id, document, next, save };
 }
 
@@ -80,7 +83,7 @@ describe('PATCH: ontologiesOutOfDate', () => {
     const { prisma, service, id } = await world();
     const read = jest.spyOn(prisma.ontology, 'findMany');
 
-    const result = await service.update(id, { name: 'Tienda' } as any, 'u-1');
+    const result = await service.update(id, { name: 'Tienda' } as any, asAdmin('u-1'));
 
     expect(result).not.toHaveProperty('ontologiesOutOfDate');
     expect(read).not.toHaveBeenCalled();

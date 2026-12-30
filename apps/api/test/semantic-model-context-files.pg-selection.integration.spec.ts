@@ -17,6 +17,7 @@ import { prismaFor } from './helpers/semantic-sources-pg.helper';
 import { contextText, type CallContext } from '../src/semantic-models/context/context-block';
 import { ModelContextService } from '../src/semantic-models/context/model-context.service';
 import { SchemaTablesService } from '../src/semantic-models/context/schema-tables.service';
+import { asAdmin } from './helpers/people';
 
 /** Every phase answers with a window of 30,000 tokens: whole up to 7,500, at most 12,000 per call above it. */
 jest.mock('../src/semantic-models/context/phase-windows', () => ({
@@ -40,6 +41,7 @@ describeIfDb('Context selection on stored data (PostgreSQL, #1339)', () => {
   let real: RealApp;
   let db: PrismaClient;
   let token: string;
+  let userId: string;
   let connectionId: string;
   let listTables: jest.SpyInstance;
   let graph: jest.SpyInstance;
@@ -77,6 +79,7 @@ describeIfDb('Context selection on stored data (PostgreSQL, #1339)', () => {
         connectionId,
         databaseName: 'ventas',
         status: 'ready',
+        ownerUserId: userId,
         model: { semantic_model: [{ name: 'tienda', datasets: [dataset('pedidos'), dataset('tiendas')] }] },
         sources: { create: { key: 'ventas', connectionId, databaseName: 'ventas', position: 0 } },
       },
@@ -103,9 +106,10 @@ describeIfDb('Context selection on stored data (PostgreSQL, #1339)', () => {
     const role = await db.role.findUniqueOrThrow({ where: { name: 'contributor' } });
     const user = await db.user.create({ data: { email: 'ana.morales@example.com', userRoles: { create: { roleId: role.id } } } });
     const { JwtService } = require('@nestjs/jwt') as typeof import('@nestjs/jwt');
+    userId = user.id;
     token = real.module.get(JwtService, { strict: false }).sign({ sub: user.id, email: user.email, roles: ['contributor'] });
     connectionId = randomUUID();
-    await db.dataConnection.create({ data: { id: connectionId, name: 'tienda', dbType: 'postgresql', host: 'localhost', port: 5432, lastTestResult: true, ownerUserId: user.id } });
+    await db.dataConnection.create({ data: { id: connectionId, name: 'tienda', ownerUserId: userId, dbType: 'postgresql', host: 'localhost', port: 5432, lastTestResult: true } });
   });
 
   beforeEach(() => {
@@ -132,7 +136,7 @@ describeIfDb('Context selection on stored data (PostgreSQL, #1339)', () => {
   describe('the context of a call about a stored model', () => {
     const notes = { kind: 'text' as const, title: '', text: 'NOTES_MARK amounts in EUR' };
     const open = (service: ModelContextService, semanticModelId: string, windowTokens: number | null, context = 'joined text '.repeat(10_000), contextUsed: 'model' | 'override' = 'model', statedWindow: number | null = null) =>
-      service.open({ semanticModelId, context, contextUsed, provider: 'openai_compatible', model: 'm', windowTokens, statedWindow });
+      service.open({ semanticModelId, context, contextUsed, provider: 'openai_compatible', model: 'm', windowTokens, statedWindow, person: asAdmin() });
     const service = (schemaTables?: SchemaTablesService) =>
       new ModelContextService(db as any, { getSettings: async () => ({}) } as any, undefined, undefined, undefined, schemaTables);
 

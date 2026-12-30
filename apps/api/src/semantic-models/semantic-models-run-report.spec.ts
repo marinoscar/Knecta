@@ -2,6 +2,7 @@
 import { Logger } from '@nestjs/common';
 import { INTERNAL_FAILURE } from './runs/run-steps';
 import { startedRun } from './runs/__tests__/helpers/run-store';
+import { asAdmin } from '../../test/helpers/people';
 
 describe('the report of a run that ends outside the graph', () => {
   beforeEach(() => {
@@ -48,7 +49,7 @@ describe('the report of a run that ends outside the graph', () => {
     const { row, done, service } = await startedRun(
       ({ signal }) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('Aborted')))),
     );
-    await service.cancelRun('run-1', 'u1');
+    await service.cancelRun('run-1', asAdmin('u1'));
     await done;
     expect(row).toMatchObject({ status: 'cancelled', report: null });
     expect(row.errorMessage ?? null).toBeNull();

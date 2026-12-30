@@ -1,5 +1,6 @@
 import { ConflictException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
+import type { OntologyReader } from './utils/reachable-ontologies';
 import { LIVE_RUN_STATUSES } from './agent/run-cancellation';
 
 /** An ontology that keeps a semantic model from being deleted. */
@@ -21,20 +22,31 @@ export function findModelOntologies(
   });
 }
 
-function semanticModelInUse(ontologies: ModelOntology[]): ConflictException {
-  const count = ontologies.length;
-  const message = `The semantic model is used by ${count} ${count === 1 ? 'ontology' : 'ontologies'}. Delete ${count === 1 ? 'it' : 'them'} first.`;
-  return new ConflictException({ code: 'SEMANTIC_MODEL_IN_USE', message, details: { ontologies } });
+/** `details`: the ontologies the reader may use, and the number of the others (`hidden`). */
+async function semanticModelInUse(all: ModelOntology[], reader?: OntologyReader): Promise<ConflictException> {
+  const seen = reader && (await reader.access.levelsOf(reader.person, 'ontology', all.map((ontology) => ontology.id)));
+  const ontologies = seen ? all.filter((ontology) => seen.has(ontology.id)) : all;
+  const hidden = all.length - ontologies.length;
+  const count = all.length;
+  const message =
+    `The semantic model is used by ${count} ${count === 1 ? 'ontology' : 'ontologies'}. Delete ${count === 1 ? 'it' : 'them'} first.` +
+    (hidden > 0 ? ` You have no access to ${hidden} of them: ask an administrator.` : '');
+  return new ConflictException({ code: 'SEMANTIC_MODEL_IN_USE', message, details: { ontologies, hidden } });
 }
 
-/** 409 `SEMANTIC_MODEL_IN_USE` while an ontology uses the model. `ignoreOntologyIds`: ontologies the caller deletes first. */
+/**
+ * 409 `SEMANTIC_MODEL_IN_USE` while an ontology uses the model.
+ * `ignoreOntologyIds`: ontologies the caller deletes first. `reader`: who reads
+ * the 409; left out only for work of an administrator, who may see every ontology.
+ */
 export async function assertSemanticModelNotInUse(
   client: Prisma.TransactionClient,
   semanticModelId: string,
   ignoreOntologyIds: string[] = [],
+  reader?: OntologyReader,
 ): Promise<void> {
   const ontologies = await findModelOntologies(client, semanticModelId, ignoreOntologyIds);
-  if (ontologies.length > 0) throw semanticModelInUse(ontologies);
+  if (ontologies.length > 0) throw await semanticModelInUse(ontologies, reader);
 }
 
 /** 409 `RUN_IN_PROGRESS` while a run of the model is pending or running: its end would write to the model. */

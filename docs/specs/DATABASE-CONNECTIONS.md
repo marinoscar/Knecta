@@ -117,7 +117,7 @@ A connection has an owner and is private when it is made. The owner shares it wi
 - **`use`:** read it, list its databases, schemas, tables and columns, search it in the catalog and build semantic models on it. Only its name, type, database, description and capabilities are shown.
 - **Owner:** also change, delete, test and share it, and see all its fields but the password.
 - **No access:** 404, as an unknown id. A level too low is 403 `ACCESS_LEVEL_REQUIRED`.
-- **New connections and settings:** only administrators create a connection, test unsaved settings or change settings (403 `CONNECTION_CREATION_RESTRICTED`; [who](ACCESS-CONTROL.md#who-may-create-connections-and-change-settings)).
+- **New connections and settings:** only administrators create a connection, test unsaved settings or change settings, and Contributors while `access.contributorsCreateConnections` is on (else 403 `CONNECTION_CREATION_RESTRICTED`; [who](ACCESS-CONTROL.md#who-may-create-connections-and-change-settings)).
 - **Connections of data imports:** their host, account, options and test message are shown to administrators only, and only administrators change their settings.
 
 Access is read from PostgreSQL on each request, so a change applies at once on every API server. This is not row-level security: whoever may use a connection reaches what its login can read.
@@ -324,7 +324,7 @@ GET /api/connections/:id
 POST /api/connections
 ```
 
-**Permission:** `connections:write`, administrators only (403 `CONNECTION_CREATION_RESTRICTED`). The caller is the owner.
+**Permission:** `connections:write`; administrators, and Contributors while `access.contributorsCreateConnections` is on (else 403 `CONNECTION_CREATION_RESTRICTED`). The caller is the owner.
 
 **Request Body:**
 ```json
@@ -393,10 +393,12 @@ Every field but `name` and `description` is a setting. A setting sent with its s
 
 Two rules, in this order. Nothing is changed when one refuses.
 
-1. **Who.** Only an administrator changes a setting: else 403 `CONNECTION_CREATION_RESTRICTED`. The owner changes the name and the description. [ACC.8](https://github.com/marinoscar/knecta/issues/1382) can let owners change settings too, but never those of a connection that a data import made.
-2. **With which password.** Whoever is no administrator and changes `dbType`, `host`, `port`, `useSsl` or `options` while a password is stored sends `password` again: else 400 `CONNECTION_PASSWORD_REQUIRED`. An empty string clears the stored password. Until ACC.8 the first rule answers first.
+1. **Who.** An administrator, and the owner while `access.contributorsCreateConnections` is on and they may [create connections](ACCESS-CONTROL.md#who-may-create-connections-and-change-settings). The settings of a connection that a data import made are for administrators only, with the switch on too. Else 403 `CONNECTION_CREATION_RESTRICTED`. The owner always changes the name and the description.
+2. **With which password.** Whoever is no administrator and changes `dbType`, `host`, `port`, `useSsl` or `options` while a password is stored sends `password` again: else 400 `CONNECTION_PASSWORD_REQUIRED`. An empty string clears the stored password.
 
-Both are checked and the row is written under one row lock, so they hold with several API servers (`connections/connection-settings.ts`, `connection-creation.guard.ts`).
+Both are checked and the row is written under one row lock, so they hold with several API servers. The switch is read from PostgreSQL in that same transaction, after the lock. When it cannot be read, the request fails and nothing is changed (`connections/connection-settings.ts`, `connection-creation.guard.ts`).
+
+The query history of a connection is not one of its settings: its owner [switches it](#query-history-1349) with this switch on or off.
 
 **Password Handling:**
 - `password` not provided: Existing credential preserved
@@ -447,7 +449,7 @@ Delete those semantic models first, or wait for the live run to end (or cancel i
 POST /api/connections/test
 ```
 
-**Permission:** `connections:test`, administrators only (403 `CONNECTION_CREATION_RESTRICTED`)
+**Permission:** `connections:test`; administrators, and Contributors while `access.contributorsCreateConnections` is on (else 403 `CONNECTION_CREATION_RESTRICTED`)
 
 **Request Body:** Same as create, but not saved
 ```json

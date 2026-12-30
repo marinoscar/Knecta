@@ -9,6 +9,7 @@ import { Replay as RetryIcon, Sync as DriftIcon } from '@mui/icons-material';
 import { useCanOpenLlmProviders } from '../../../hooks/useCanOpenLlmProviders';
 import type { OutstandingFailedTable } from '../../../services/semanticModelRegeneration';
 import type { SemanticModelSource } from '../../../types';
+import { WarehouseAction } from '../../access/WarehouseAccess';
 import { scopeLabel, tableId } from '../modelSources';
 import { EntryName, failedCountWords, failedNoun, queryDatasetOf } from '../queryEntries';
 import { ProviderPageLink } from '../runs/ProviderPageLink';
@@ -66,13 +67,17 @@ export function KeepUpToDateCard({ failedTables, sources, canGenerate, onRegener
         )}
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
           {canGenerate && failedTables.length > 0 && (
-            <Button variant="contained" startIcon={<RetryIcon aria-hidden />} onClick={() => onRegenerate({ scope: 'failed_tables' })} sx={{ minHeight: 44 }}>
-              Retry failed {failedNoun(failedTables)}
-            </Button>
+            <WarehouseAction>
+              <Button variant="contained" startIcon={<RetryIcon aria-hidden />} onClick={() => onRegenerate({ scope: 'failed_tables' })} sx={{ minHeight: 44 }}>
+                Retry failed {failedNoun(failedTables)}
+              </Button>
+            </WarehouseAction>
           )}
-          <Button variant="outlined" startIcon={<DriftIcon aria-hidden />} onClick={onCheckDrift} sx={{ minHeight: 44 }}>
-            Check for schema changes
-          </Button>
+          <WarehouseAction>
+            <Button variant="outlined" startIcon={<DriftIcon aria-hidden />} onClick={onCheckDrift} sx={{ minHeight: 44 }}>
+              Check for schema changes
+            </Button>
+          </WarehouseAction>
         </Box>
       </CardContent>
     </Card>

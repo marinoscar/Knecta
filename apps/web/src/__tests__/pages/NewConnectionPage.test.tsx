@@ -7,12 +7,12 @@ import { AuthContext } from '../../contexts/AuthContext';
 import { FROM_WIZARD } from '../../components/semantic-models/wizard/newConnectionLink';
 import NewConnectionPage from '../../pages/NewConnectionPage';
 import { server } from '../mocks/server';
-import { mockAdminUser } from '../utils/test-utils';
+import { mockAdminUser, mockUser, type MockUser } from '../utils/test-utils';
 
 const ALL = ['connections:read', 'connections:write', 'connections:test'];
 
 /** The page at its address, with stubs that show where the person was taken. */
-function open({ fromWizard = false, permissions = ALL }: { fromWizard?: boolean | ReturnType<typeof wizardState>; permissions?: string[] } = {}) {
+function open({ fromWizard = false, permissions = ALL, user = mockAdminUser }: { fromWizard?: boolean | ReturnType<typeof wizardState>; permissions?: string[]; user?: MockUser } = {}) {
   function Elsewhere() {
     const { pathname, search, state } = useLocation();
     return <p data-testid="elsewhere">{JSON.stringify({ at: pathname + search, state })}</p>;
@@ -25,7 +25,7 @@ function open({ fromWizard = false, permissions = ALL }: { fromWizard?: boolean 
     { initialEntries: ['/before', { pathname: '/connections/new', state: fromWizard === true ? wizardState() : fromWizard || null }] },
   );
   render(
-    <AuthContext.Provider value={{ user: { ...mockAdminUser, permissions } } as never}>
+    <AuthContext.Provider value={{ user: { ...user, permissions } } as never}>
       <RouterProvider router={router} />
     </AuthContext.Provider>,
   );
@@ -191,8 +191,26 @@ describe('NewConnectionPage', () => {
 
   it('refuses a person without connections:write', () => {
     open({ permissions: ['connections:read', 'connections:test'] });
-    expect(screen.getByRole('alert')).toHaveTextContent('You do not have permission to add connections.');
+    expect(screen.getByRole('alert')).toHaveTextContent('Only an administrator can add connections.');
     expect(screen.queryByRole('form')).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['the API allows it', () => HttpResponse.json({ data: { items: [], canCreate: true } }), true],
+    ['it does not', () => HttpResponse.json({ data: { items: [], canCreate: false } }), false],
+    ['it does not say', () => HttpResponse.json({ data: { items: [] } }), false],
+  ])('asks for a person who is no administrator: %s (#1382)', async (_name, answer, allowed) => {
+    server.use(http.get('*/api/connections', answer));
+    open({ user: mockUser });
+    expect(screen.queryByRole('form')).not.toBeInTheDocument();
+    if (allowed) expect(await screen.findByRole('form', { name: 'New connection' })).toBeInTheDocument();
+    else expect(await screen.findByText(/^Only an administrator can add connections/)).toBeInTheDocument();
+  });
+
+  it('does not say that a person may not when the question failed', async () => {
+    server.use(http.get('*/api/connections', () => HttpResponse.json({ message: 'No' }, { status: 500 })));
+    open({ user: mockUser });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Reload the page to try again.');
   });
 
   it('has no test for a person without connections:test, who can still save', async () => {

@@ -56,6 +56,7 @@ import { modelContextFiles, type ContextFileOwner } from '../../../services/sema
 import type { RegenerationRequest } from '../../../services/semanticModelRegeneration';
 import { ApiError } from '../../../services/api';
 import { isStaleVersion } from '../../../services/semanticModelElements';
+import { useWarehouseAccess } from '../../access/WarehouseAccess';
 import { createContextDraft, draftOfContext, draftOfText, joinParts, useAddedParts, useDraftTouched, useFilesUnderWay, type ContextDraft, type DraftSource } from './contextDraft';
 import { ContextImpactStep, updateRequest, type ContextSaveChoice } from './ContextImpactStep';
 import { ContextSizeMeter } from './ContextSizeMeter';
@@ -127,6 +128,7 @@ export function GenerationContextDialog({
   pickedFiles,
   onReload,
 }: GenerationContextDialogProps) {
+  const warehouse = useWarehouseAccess();
   // The author lines hold a date in the display zone
   useDisplayTimeZone();
   const { isPhone } = useBreakpoint();
@@ -246,7 +248,7 @@ export function GenerationContextDialog({
     }
     // The same text: the write says so, or stores what no step reads differently
     if (found.unchanged) return void (await saveOnly());
-    setSaveChoice(canGenerate && datasets.length > 0 && found.datasets.length > 0 ? 'affected' : 'save');
+    setSaveChoice(canGenerate && !warehouse.blocked && datasets.length > 0 && found.datasets.length > 0 ? 'affected' : 'save');
     setImpact(found);
     setBusy(false);
   };
@@ -374,7 +376,7 @@ export function GenerationContextDialog({
         {ctx && editing && (
           <>
             {impact && update && (
-              <ContextImpactStep impact={impact} choice={saveChoice} onChoice={setSaveChoice} canGenerate={update.canGenerate} hasModel={update.datasets.length > 0} disabled={busy} />
+              <ContextImpactStep impact={impact} choice={saveChoice} onChoice={setSaveChoice} canGenerate={update.canGenerate} blocked={warehouse.blocked ? warehouse.reason : null} hasModel={update.datasets.length > 0} disabled={busy} />
             )}
             {error && (
               <Alert

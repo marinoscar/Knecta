@@ -3,6 +3,7 @@ import { Link as RouterLink } from 'react-router-dom';
 import { alpha, Box, Button, Checkbox, FormControlLabel, LinearProgress, Link, Stack, Typography } from '@mui/material';
 import { Check as CheckIcon } from '@mui/icons-material';
 import { visuallyHidden } from '@mui/utils';
+import { useCanCreateConnections } from '../access/useItemAccess';
 import { SAMPLE_DATA_PATH } from '../../config/adminSections';
 import { usePermissions } from '../../hooks/usePermissions';
 import { useNotifications } from '../../contexts/NotificationContext';
@@ -337,8 +338,8 @@ export function FirstRun({ setup, budget = null, welcomeLine, onRefresh, notifyW
   const currentIndex = STEP_ORDER.indexOf(step);
   const stateOf = (index: number): StepState =>
     index < currentIndex ? 'done' : index === currentIndex ? 'current' : 'pending';
-  const canAct = hasPermission(STEP_PERMISSION[step]);
-  const canAddConnection = hasPermission('connections:write');
+  const { mayCreate: canAddConnection } = useCanCreateConnections();
+  const canAct = step === 'connect' ? canAddConnection : hasPermission(STEP_PERMISSION[step]);
   const canInstallSample = hasPermission('system_settings:write');
 
   const { browserPermission } = useNotifications();

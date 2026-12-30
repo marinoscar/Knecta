@@ -34,6 +34,7 @@ const defaultProps = {
   onClose: vi.fn(),
   chatId: 'chat-123',
   chatName: 'Test Chat',
+  canCreate: true,
 };
 
 describe('ShareDialog', () => {
@@ -61,6 +62,23 @@ describe('ShareDialog', () => {
       await waitFor(() => {
         expect(screen.getByRole('progressbar')).toBeInTheDocument();
       });
+    });
+  });
+
+  describe('A person who cannot make a public link now (ACC.8)', () => {
+    it('sees an existing link and can revoke it, and is offered no new one', async () => {
+      vi.mocked(api.getChatShareStatus).mockResolvedValue(mockShareInfo);
+      vi.mocked(api.revokeChatShare).mockResolvedValue(undefined);
+      const user = userEvent.setup();
+      render(<ShareDialog {...defaultProps} canCreate={false} />);
+
+      expect(await screen.findByText(/you can no longer make public links/i)).toBeInTheDocument();
+      expect(screen.getByDisplayValue(mockShareInfo.shareUrl)).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: /revoke/i }));
+      await user.click(await screen.findByRole('button', { name: 'Revoke' }));
+
+      expect(await screen.findByText(/has no public link, and you cannot make one/i)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /generate link/i })).not.toBeInTheDocument();
     });
   });
 

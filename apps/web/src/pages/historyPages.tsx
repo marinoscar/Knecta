@@ -23,22 +23,22 @@ export interface HistoryPageOf {
   canWriteOntologies: boolean;
 }
 
-/** The name of the subject. `read` must be stable. The pages work without it. */
-export function useSubjectName(read: () => Promise<{ name: string }>): string | undefined {
-  const [name, setName] = useState<string>();
+/** The subject, for its name and the reader's level on it. `read` must be stable. The pages work without it: read only. */
+export function useSubject<T>(read: () => Promise<T>): T | null {
+  const [found, setFound] = useState<T | null>(null);
   useEffect(() => {
     let cancelled = false;
-    setName(undefined);
+    setFound(null);
     read()
       .then((subject) => {
-        if (!cancelled) setName(subject.name);
+        if (!cancelled) setFound(subject);
       })
       .catch(() => undefined);
     return () => {
       cancelled = true;
     };
   }, [read]);
-  return name;
+  return found;
 }
 
 /** One version: `:version`, `?element=&page=` */

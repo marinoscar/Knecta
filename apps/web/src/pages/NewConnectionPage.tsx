@@ -6,12 +6,13 @@
 import { useEffect, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Alert, Box, Button, Paper, Typography } from '@mui/material';
+import { useCanCreateConnections } from '../components/access/useItemAccess';
 import { ConnectionForm } from '../components/connections/ConnectionForm';
 import { FROM_WIZARD, draftPath, type AddedConnectionState, type FromWizardState } from '../components/semantic-models/wizard/newConnectionLink';
 import { usePermissions } from '../hooks/usePermissions';
 import { createConnection, testNewConnection } from '../services/api';
 import type { CreateConnectionPayload } from '../types';
-import { PageContainer, PageHeader } from '../ui';
+import { CardSkeleton, PageContainer, PageHeader } from '../ui';
 
 const TITLE = 'New connection';
 const TO_CONNECTIONS = { to: '/connections', label: 'Connections' };
@@ -39,6 +40,7 @@ function SelectionKept({ tables, sources }: Pick<FromWizardState, 'tables' | 'so
 export default function NewConnectionPage() {
   const navigate = useNavigate();
   const { hasPermission } = usePermissions();
+  const { mayCreate, asking, failed } = useCanCreateConnections();
   const state = useLocation().state as FromWizardState | null;
   const fromWizard = state?.from === FROM_WIZARD.from ? state : null;
   const back = fromWizard ? { to: draftPath(fromWizard.draftId), label: 'Back to New semantic model' } : TO_CONNECTIONS;
@@ -52,11 +54,17 @@ export default function NewConnectionPage() {
     };
   }, []);
 
-  if (!hasPermission('connections:write')) {
+  if (!mayCreate) {
     return (
       <PageContainer width="narrow">
         <PageHeader title={TITLE} back={back} />
-        <Alert severity="error">You do not have permission to add connections. Please contact your administrator.</Alert>
+        {asking ? (
+          <CardSkeleton />
+        ) : failed ? (
+          <Alert severity="error">Knecta could not find out whether you can add connections. Reload the page to try again.</Alert>
+        ) : (
+          <Alert severity="error">Only an administrator can add connections. Ask one to add it and to share it with you.</Alert>
+        )}
       </PageContainer>
     );
   }

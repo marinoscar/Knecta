@@ -260,8 +260,9 @@ Stored shape: `systemSettingsSchema` in `apps/api/src/common/schemas/settings.sc
 | `apiDocs` | API reference switch | [API reference](#api-reference-apidocs-808) |
 | `aiUsage` | Token budgets and the retention of AI usage | [Token budgets](#token-budgets-aiusage-991) |
 | `changeHistory` | How long change history is kept, and how often a full copy is stored | [Change history](#change-history-changehistory-1171) |
+| `access` | Public chat links, and who creates connections | [Access switches](#access-switches-access-1382) |
 
-`mcp`, `dataAgent`, `semanticModel`, `benchmarks`, `auth`, `ontologyDoctor`, `apiDocs`, `aiUsage` and `changeHistory` are optional in the stored row and `GET` returns them filled with defaults.
+`mcp`, `dataAgent`, `semanticModel`, `benchmarks`, `auth`, `ontologyDoctor`, `apiDocs`, `aiUsage`, `changeHistory` and `access` are optional in the stored row and `GET` returns them filled with defaults.
 
 ### Field Definitions
 
@@ -787,6 +788,28 @@ The optional `changeHistory` block of system settings (`changeHistorySettingsSch
 { "changeHistory": { "retentionDays": 730 } }
 ```
 
+### Access switches (`access`, #1382)
+
+The optional `access` block of system settings (`accessSettingsSchema` in `apps/api/src/common/schemas/settings.schema.ts`) holds two switches of [access control](ACCESS-CONTROL.md#14-switches).
+
+| Key | Default | Type | Effect |
+|-----|---------|------|--------|
+| `publicChatLinks.enabled` | `false` | boolean | On, Contributors and administrators can make a public link to their own chats. Off, making one answers 403 `PUBLIC_LINKS_DISABLED` and existing links answer 410. Nothing is deleted ([rules](ACCESS-CONTROL.md#public-links)) |
+| `contributorsCreateConnections` | `false` | boolean | On, Contributors create connections, test new settings and change the settings of their own connections, not those of a data import's connection. Off, only administrators do (403 `CONNECTION_CREATION_RESTRICTED`). Viewers never do. Importing a file is not affected |
+
+**Before you turn on `contributorsCreateConnections`:** Knecta's server then opens connections to addresses that Contributors choose. Knecta does not check whether an address is inside your network. Limit what the server can reach with your firewall or network rules.
+
+- **Upgrade:** the migration `20261230000000_access_switches` turns `publicChatLinks.enabled` on for a deployment that already has users. A new installation starts with both off.
+- **At once:** both are read from the database each time they decide, never from a cache, so a change counts on every server.
+- PATCH changes one switch and keeps the other. **A PUT that leaves out the block or a switch keeps the stored value**, unlike the other blocks.
+- A stored block that is invalid means both are off. When the settings cannot be read, a link does not open and only administrators create connections.
+- The audit row of a change (`system_settings:patch` or `system_settings:replace`) has `publicChatLinks: { from, to }` or `contributorsCreateConnections: { from, to }`, only for a switch that changed.
+- There is no screen yet (ACC.10). No MCP tool reaches them.
+
+```json
+{ "access": { "publicChatLinks": { "enabled": true } } }
+```
+
 ### Audit Trail
 
 All system settings modifications are logged to the `audit_events` table by `SystemSettingsService`:
@@ -1036,7 +1059,7 @@ GET /api/system-settings
 }
 ```
 
-(`mcp`, `dataAgent`, `benchmarks`, `auth`, `semanticModel`, `ontologyDoctor`, `apiDocs`, `aiUsage` and `changeHistory` come back complete; the example is shortened.)
+(`mcp`, `dataAgent`, `benchmarks`, `auth`, `semanticModel`, `ontologyDoctor`, `apiDocs`, `aiUsage`, `changeHistory` and `access` come back complete; the example is shortened.)
 
 **Response (403)**: callers without the permission.
 
@@ -1050,7 +1073,7 @@ PUT /api/system-settings
 
 **Permission**: `system_settings:write` (Admin only)
 
-`PUT` does not read `If-Match`. `ui` and `features` are required; an omitted optional block returns to its defaults (`auth.password.enabled` keeps the stored value).
+`PUT` does not read `If-Match`. `ui` and `features` are required; an omitted optional block returns to its defaults (`auth.password.enabled` and the `access` switches keep the stored value).
 
 **Request Body**:
 ```json

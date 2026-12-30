@@ -22,6 +22,7 @@ import { shopVocabulary, statement } from '../../src/semantic-models/evidence/__
 import { createFreshDatabase, dropDatabase, migrateDatabase } from '../helpers/auth-pg.helper';
 import { prismaFor } from '../helpers/semantic-sources-pg.helper';
 import { describeIfDb } from './hard-schema.harness';
+import { asAdmin } from '../helpers/people';
 
 const DB = 'knecta_sce_evidence_store';
 const JOIN = 'SELECT o.order_id FROM orders o JOIN customers c ON c.customer_id = o.customer_id';
@@ -188,7 +189,7 @@ describeIfDb('EvidenceStore (PostgreSQL, #1346)', () => {
     const { claims, summary } = found([JOIN]);
     await store.replaceClaims({ semanticModelId, runId }, history, claims, record(summary));
 
-    await new SemanticModelsService(prisma).deleteRun(runId, userId);
+    await new SemanticModelsService(prisma).deleteRun(runId, asAdmin(userId));
     expect(await rows({ semanticModelId })).toBe(claims.length + 1);
 
     await db.semanticModel.delete({ where: { id: semanticModelId } });
@@ -213,7 +214,7 @@ describeIfDb('EvidenceStore (PostgreSQL, #1346)', () => {
     const { claims, summary } = found([JOIN]);
     await store.replaceClaims({ runId }, history, claims, record(summary));
 
-    await new SemanticModelsService(prisma).deleteRun(runId, userId);
+    await new SemanticModelsService(prisma).deleteRun(runId, asAdmin(userId));
 
     expect(await db.semanticModelEvidenceClaim.count({ where: { semanticModelId: null, runId: null } })).toBe(0);
     expect(await rows({ runId })).toBe(0);

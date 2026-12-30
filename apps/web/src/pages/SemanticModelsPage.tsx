@@ -28,6 +28,7 @@ import {
   Replay as ReplayIcon,
   AccountTree as AccountTreeIcon,
   UploadFileOutlined as FileIcon,
+  PersonAddAltOutlined as ShareIcon,
 } from '@mui/icons-material';
 import { useSemanticModels } from '../hooks/useSemanticModels';
 import { useDeleteSemanticModel } from '../hooks/useDeleteSemanticModel';
@@ -35,6 +36,12 @@ import { useFinishedDeletions } from '../hooks/useFinishedDeletions';
 import { POLL_MS, usePolling } from '../hooks/usePolling';
 import { useCanOpenLlmProviders } from '../hooks/useCanOpenLlmProviders';
 import { usePermissions } from '../hooks/usePermissions';
+import { ownedBy } from '../services/ownedItems';
+import { AccessChip } from '../components/access/AccessChip';
+import { OwnerName } from '../components/access/OwnerName';
+import { OwnershipCut, OwnershipFilter, type OwnershipChoice } from '../components/access/OwnershipFilter';
+import { ShareDialog } from '../components/access/ShareDialog';
+import { useItemRights, useMyId } from '../components/access/useItemAccess';
 import { listAllRuns, deleteSemanticModelRun, getSemanticModel } from '../services/api';
 import { ModelConnectionNames, ModelDatabaseNames } from '../components/semantic-models/ModelSourcesLine';
 import { isModelDeleting, isModelDeletionRunning, isModelDeletionStopped, modelJobStatus, modelsDeletedText } from '../components/semantic-models/deletion/deletionText';
@@ -94,6 +101,7 @@ export default function SemanticModelsPage() {
     total,
     page,
     pageSize,
+    truncated,
     isLoading,
     error,
     fetchModels,
@@ -105,6 +113,8 @@ export default function SemanticModelsPage() {
   const canOpenProviders = useCanOpenLlmProviders();
   const canGenerate = hasPermission('semantic_models:generate');
   const canDelete = hasPermission('semantic_models:delete');
+  const myId = useMyId();
+  const rightsOn = useItemRights('semantic_model');
 
   // #958: a model from a file; its datasets are put on connections the person can read
   const canImport = hasPermission('semantic_models:write') && hasPermission('connections:read');
@@ -122,6 +132,8 @@ export default function SemanticModelsPage() {
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('');
+  const [ownership, setOwnership] = useState<OwnershipChoice>('');
+  const [sharing, setSharing] = useState<SemanticModel | null>(null);
   const [snackbar, setSnackbar] = useState<{
     open: boolean;
     message: string;
@@ -145,21 +157,15 @@ export default function SemanticModelsPage() {
     else if (sawLoading.current) setFirstLoadDone(true);
   }, [isLoading]);
 
-  const currentParams = () => ({
-    page,
-    pageSize,
-    search: search || undefined,
-    status: statusFilter || undefined,
-  });
+  const filters = useCallback(
+    () => ({ search: search || undefined, status: statusFilter || undefined, owned: ownedBy(ownership, myId) }),
+    [search, statusFilter, ownership, myId],
+  );
+  const currentParams = () => ({ page, pageSize, ...filters() });
 
   useEffect(() => {
-    fetchModels({
-      page,
-      pageSize,
-      search: search || undefined,
-      status: statusFilter || undefined,
-    });
-  }, [page, pageSize, search, statusFilter, fetchModels]);
+    fetchModels({ page, pageSize, ...filters() });
+  }, [page, pageSize, filters, fetchModels]);
 
   // A deletion ended while the list showed it: say so. One that left through a filter or a page did not end.
   const checkingDeletions = useFinishedDeletions(models, getSemanticModel, (names) =>
@@ -178,8 +184,8 @@ export default function SemanticModelsPage() {
   // The last row of the last page was deleted: show the page before it.
   const pastTheEnd = models.length === 0 && page > 1 && total > 0 && !isLoading && !error;
   useEffect(() => {
-    if (pastTheEnd) void fetchModels({ page: page - 1, pageSize, search: search || undefined, status: statusFilter || undefined });
-  }, [pastTheEnd, page, pageSize, search, statusFilter, fetchModels]);
+    if (pastTheEnd) void fetchModels({ page: page - 1, pageSize, ...filters() });
+  }, [pastTheEnd, page, pageSize, filters, fetchModels]);
 
   // A run ended and the models that are listed are older than that.
   const [modelsBehind, setModelsBehind] = useState(false);
@@ -348,7 +354,7 @@ export default function SemanticModelsPage() {
     // In the table the link stands above the icons: the status of a live row takes the width.
     <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end', alignItems: { xs: 'center', md: 'flex-end' }, flexDirection: { xs: 'row', md: 'column' } }}>
       {run && seeProgress(run)}
-      {model && <Box sx={{ display: 'flex', gap: 0.5 }}>{modelIcons(model)}</Box>}
+      {model && <Box sx={{ display: 'flex', gap: 0.5, '& .MuiIconButton-root': { minWidth: { xs: 44, md: 0 }, minHeight: { xs: 44, md: 0 } } }}>{modelIcons(model)}</Box>}
     </Box>
   );
 
@@ -366,7 +372,14 @@ export default function SemanticModelsPage() {
           </IconButton>
         </Tooltip>
       )}
-      {canDelete && (
+      {rightsOn(model).canShare && (
+        <Tooltip title="Share model">
+          <IconButton size="small" aria-label={`Share ${model.name}`} onClick={() => setSharing(model)}>
+            <ShareIcon />
+          </IconButton>
+        </Tooltip>
+      )}
+      {rightsOn(model).canDelete && (
         <Tooltip title="Delete model">
           <IconButton size="small" aria-label={`Delete ${model.name}`} onClick={() => void askToDelete(model)} color="error">
             <DeleteIcon />
@@ -407,10 +420,12 @@ export default function SemanticModelsPage() {
   const modelColumns: Column<ModelRow>[] = [
     { key: 'name', header: 'Name', render: modelName },
     { key: 'connection', header: 'Connection', render: connectionCell },
-    { key: 'database', header: 'Database', render: databaseCell },
+    { key: 'database', header: 'Database', hideBelow: 'xl', render: databaseCell },
     { key: 'status', header: 'Status', render: (r) => modelStatus(r) },
-    { key: 'tables', header: 'Tables', align: 'right', render: ({ model, run }) => (model ? model.tableCount : tablesOfRun(run)) },
-    { key: 'fields', header: 'Fields', align: 'right', render: ({ model }) => (model ? model.fieldCount : '-') },
+    { key: 'owner', header: 'Owner', render: ({ model }) => <OwnerName access={model?.access} /> },
+    { key: 'access', header: 'Access', render: ({ model }) => <AccessChip access={model?.access} /> },
+    { key: 'tables', header: 'Tables', align: 'right', hideBelow: 'xl', render: ({ model, run }) => (model ? model.tableCount : tablesOfRun(run)) },
+    { key: 'fields', header: 'Fields', align: 'right', hideBelow: 'xl', render: ({ model }) => (model ? model.fieldCount : '-') },
     { key: 'updated', header: 'Updated', hideBelow: 'lg', render: ({ model, run }) => wrapped(90, <RelativeTime value={model ? model.updatedAt : run.createdAt} />) },
     { key: 'actions', header: 'Actions', align: 'right', render: modelActions },
   ];
@@ -445,6 +460,14 @@ export default function SemanticModelsPage() {
               [model.connection?.name, model.databaseName].filter(Boolean).join(' · ') || '-'
             )}
           </Typography>
+          {model?.access && (
+            <Stack direction="row" spacing={1} sx={{ mt: 1, alignItems: 'center' }}>
+              <AccessChip access={model.access} />
+              <Typography variant="body2" color="text.secondary" component="span" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                <OwnerName access={model.access} />
+              </Typography>
+            </Stack>
+          )}
           <Stack direction="row" spacing={1} useFlexGap sx={{ mt: 1, alignItems: 'center', flexWrap: 'wrap' }}>
             <Typography variant="caption" color="text.secondary" sx={{ flexGrow: 1 }}>
               {facts}
@@ -539,9 +562,9 @@ export default function SemanticModelsPage() {
     </Card>
   );
 
-  const filtered = Boolean(search || statusFilter);
+  const filtered = Boolean(search || statusFilter || ownership);
   // A run that has no model yet comes first, where the filters let a model that is being generated through
-  const starting = page === 1 && (!statusFilter || statusFilter === 'generating') ? liveRuns.filter((r) => !r.semanticModelId && runName(r).toLowerCase().includes(search.trim().toLowerCase())) : [];
+  const starting = page === 1 && !ownership && (!statusFilter || statusFilter === 'generating') ? liveRuns.filter((r) => !r.semanticModelId && runName(r).toLowerCase().includes(search.trim().toLowerCase())) : [];
   const rows: ModelRow[] = [
     ...starting.map((run) => ({ model: null, run })),
     // A model that is being deleted shows that, whatever the last read of the runs said
@@ -580,7 +603,8 @@ export default function SemanticModelsPage() {
           <Stack
             direction={{ xs: 'column', sm: 'row' }}
             spacing={1.5}
-            sx={{ mb: 2, alignItems: { sm: 'center' } }}
+            useFlexGap
+            sx={{ mb: 2, alignItems: { sm: 'center' }, flexWrap: 'wrap' }}
             role="search"
             aria-label="Find semantic models"
           >
@@ -604,7 +628,9 @@ export default function SemanticModelsPage() {
                 ))}
               </Select>
             </FormControl>
+            <OwnershipFilter value={ownership} onChange={setOwnership} />
           </Stack>
+          <OwnershipCut truncated={truncated} />
 
           <ErrorBanner error={error} onRetry={() => fetchModels(currentParams())} />
           {(modelsFailing || liveFailing) && <ConnectionNotice>This does not stop what runs. {CATCHES_UP}</ConnectionNotice>}
@@ -630,13 +656,14 @@ export default function SemanticModelsPage() {
           {modelsEmpty && filtered && (
             <EmptyState
               title="No semantic models found matching your filters"
-              body="Try another search or status."
+              body="Try another search, status or owner."
               action={{
                 key: 'clear',
                 label: 'Clear filters',
                 onClick: () => {
                   setSearch('');
                   setStatusFilter('');
+                  setOwnership('');
                 },
               }}
             />
@@ -730,6 +757,15 @@ export default function SemanticModelsPage() {
         </Box>
       )}
 
+      {sharing && (
+        <ShareDialog
+          type="semantic_model"
+          id={sharing.id}
+          name={sharing.name}
+          onClose={() => setSharing(null)}
+          onChanged={(shared) => sharing.access && replaceModel({ ...sharing, access: { ...sharing.access, shared } })}
+        />
+      )}
       {importing && <NewModelFromFileDialog onClose={() => setImporting(false)} onCreated={(model) => navigate(`/semantic-models/${model.id}`)} />}
       {excel.dialog}
       {inUseDialog}

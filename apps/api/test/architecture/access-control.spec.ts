@@ -20,13 +20,6 @@ import { routesReaching } from '../helpers/route-reach';
 /** The first word of every path that reaches one of the three items. */
 const PROTECTED = ['connections', 'catalog', 'data-imports', 'semantic-models', 'ontologies', 'data-agent'] as const;
 
-/**
- * Areas whose routes are still open, by the first word of their path, wherever
- * the controller is. ACC.5 (#1379) takes out `semantic-models`, and this list
- * with it. Never add to it.
- */
-const NOT_YET_ENFORCED: readonly string[] = ['semantic-models'];
-
 /** Routes that reach no item, or that have a check of their own. They declare no `access`. */
 const NO_ITEM: Readonly<Record<string, string>> = {
   'POST /connections': 'a new connection: ConnectionCreationGuard',
@@ -46,6 +39,17 @@ const NO_ITEM: Readonly<Record<string, string>> = {
   'POST /data-imports/runs/:runId/cancel': 'a run of an own import',
   'POST /data-imports/runs/:runId/stream': 'a run of an own import',
   'GET /semantic-models/excel/template': 'a blank workbook',
+  // A draft and a job of a model that does not exist yet have no grants: only the person who made them reaches them
+  'DELETE /semantic-models/drafts/:id': 'an own draft',
+  'GET /semantic-models/drafts/:id/context': 'the context of an own draft',
+  'PUT /semantic-models/drafts/:id/context': 'the context of an own draft',
+  'POST /semantic-models/drafts/:id/context/files': 'a file of an own draft',
+  'GET /semantic-models/drafts/:id/context/files/:fileId': 'a file of an own draft',
+  'DELETE /semantic-models/drafts/:id/context/files/:fileId': 'a file of an own draft',
+  'POST /semantic-models/validate': 'checks the document of the request',
+  'GET /semantic-models/excel/jobs/latest': 'the own jobs of a new model',
+  'GET /semantic-models/excel/jobs/:jobId': 'an own job of a new model',
+  'POST /semantic-models/excel/jobs/:jobId/cancel': 'an own job of a new model',
   'GET /ontologies/excel/template': 'a blank workbook',
   'GET /ontologies/business/template': 'a starter file with made-up examples',
   'POST /semantic-models/context/measure': 'measures the text of the request',
@@ -59,7 +63,6 @@ const NO_ITEM: Readonly<Record<string, string>> = {
   'POST /data-agent/chats/:chatId/messages/:messageId/answer-now': 'an answer of an own chat; it ends the work, and starts none',
   'PUT /data-agent/chats/:chatId/messages/:messageId/feedback': 'the rating of an answer of an own chat',
   'DELETE /data-agent/chats/:chatId/messages/:messageId/feedback': 'the rating of an answer of an own chat',
-  'POST /data-agent/chats/:id/share': 'an own chat; public links are ACC.8 (#1382)',
   'GET /data-agent/chats/:id/share': 'the public link of an own chat',
   'DELETE /data-agent/chats/:id/share': 'the public link of an own chat',
   'GET /data-agent/preferences': 'the preferences of the caller: their own words',
@@ -137,7 +140,7 @@ const CHECKS = new Set(['assert', 'levelOf', 'levelsOf', 'where', 'sqlWhere'].ma
 /** What is wrong with the declaration of a route; nothing for a route that is as it should be. */
 function problemsOf({ route, access, guards }: Handler, reachesCheck: (route: string) => boolean): string[] {
   if (access === undefined) {
-    const open = !SHARE_ROUTE.test(route) && (route in NO_ITEM || NOT_YET_ENFORCED.includes(areaOf(route)));
+    const open = !SHARE_ROUTE.test(route) && route in NO_ITEM;
     return open ? [] : [`${route} declares no access`];
   }
   const problems: string[] = [];
@@ -234,7 +237,7 @@ describe('access control (architecture)', () => {
     const problems = (route: string, access?: AccessDeclaration, own: unknown[] = guards, reaches = false) => problemsOf({ route, access, guards: own }, () => reaches);
 
     it.each([
-      ['a Share route that declares nothing, in an area that is still open', problems('PUT /ontologies/:id/access'), 'declares no access'],
+      ['a Share route that declares nothing', problems('PUT /ontologies/:id/access'), 'declares no access'],
       ['a Share route of an LLM model that declares nothing', problems('PUT /llm/models/:id/access'), 'declares no access'],
       ['a parameter that is not in the path', problems('GET /ontologies/:ontologyId/graph', ontology('id')), 'has no path parameter id'],
       ['the id of something else', problems('GET /semantic-models/runs/:runId', { type: 'semantic_model', level: 'use', param: 'runId' }), 'does not have the id of a semantic_model in runId'],

@@ -50,10 +50,64 @@ describe('settings of a connection', () => {
     expect(prisma.auditEvent.create).not.toHaveBeenCalled();
   });
 
-  it('any other connection refuses its owner the same, until ACC.8', async () => {
+  it('any other connection refuses its owner the same while the switch is off', async () => {
     is(warehouse);
     await expect(service.update('c1', { host: 'elsewhere.example' }, owner)).rejects.toMatchObject({ status: 403 });
     expect(written()).toEqual([]);
+  });
+
+  describe('the switch, read in the locked transaction', () => {
+    const contributor = { ...owner, permissions: ['connections:write'] };
+    const refused = { status: 403, response: { code: 'CONNECTION_CREATION_RESTRICTED' } };
+    /** The client of the transaction reads the switch; `prisma` itself must not be asked. */
+    let tx: any;
+    const switched = (contributorsCreateConnections: boolean) =>
+      tx.systemSettings.findUnique.mockResolvedValue({ value: { access: { contributorsCreateConnections } } });
+    beforeEach(() => {
+      tx = { $executeRaw: prisma.$executeRaw, dataConnection: prisma.dataConnection, dataImport: prisma.dataImport, systemSettings: { findUnique: jest.fn() } };
+      prisma.$transaction.mockImplementation(async (work: any) => work(tx));
+      prisma.systemSettings.findUnique.mockRejectedValue(new Error('a second connection'));
+    });
+
+    it('off: 403 and nothing written, also with the password', async () => {
+      is(warehouse);
+      switched(false);
+      await expect(service.update('c1', { host: 'elsewhere.example', password: 'x' }, contributor)).rejects.toMatchObject(refused);
+      expect(written()).toEqual([]);
+      expect(prisma.auditEvent.create).not.toHaveBeenCalled();
+    });
+
+    it('on: a setting of their own connection, and another destination with its password again', async () => {
+      is(warehouse);
+      switched(true);
+      await service.update('c1', { databaseName: 'ventas' }, contributor);
+      await expect(service.update('c1', { host: 'elsewhere.example' }, contributor)).rejects.toMatchObject({ status: 400, response: { code: 'CONNECTION_PASSWORD_REQUIRED' } });
+      expect(written()).toEqual([{ databaseName: 'ventas' }]);
+      await service.update('c1', { host: 'elsewhere.example', password: 'x' }, contributor);
+      expect(written()[1]).toEqual({ host: 'elsewhere.example', encryptedCredential: expect.any(String) });
+      expect(prisma.systemSettings.findUnique).not.toHaveBeenCalled();
+      const [lock, read] = [prisma.$executeRaw, tx.systemSettings.findUnique].map((f: jest.Mock) => f.mock.invocationCallOrder[0]);
+      expect(lock).toBeLessThan(read);
+    });
+
+    it('on: a connection of a data import stays for administrators, and the switch is not asked', async () => {
+      is(row);
+      switched(true);
+      await expect(service.update('c1', { host: 'elsewhere.example', password: 'x' }, contributor)).rejects.toMatchObject(refused);
+      expect(tx.systemSettings.findUnique).not.toHaveBeenCalled();
+      expect(written()).toEqual([]);
+    });
+
+    it('cannot be read: refused and nothing written; name and administrators need no switch', async () => {
+      is(warehouse);
+      tx.systemSettings.findUnique.mockRejectedValue(new Error('down'));
+      await expect(service.update('c1', { host: 'elsewhere.example', password: 'x' }, contributor)).rejects.toThrow('down');
+      expect(written()).toEqual([]);
+      await service.update('c1', { name: 'Bodega' }, contributor);
+      await service.update('c1', { port: 5439 }, admin);
+      expect(written()).toEqual([{ name: 'Bodega' }, { port: 5439 }]);
+      expect(tx.systemSettings.findUnique).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('reads and writes the row in one transaction, after its lock', async () => {

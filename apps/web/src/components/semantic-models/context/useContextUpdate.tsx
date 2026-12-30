@@ -7,6 +7,7 @@ import { useCallback, useState, type ReactNode } from 'react';
 import { Alert, AlertTitle, Button } from '@mui/material';
 import { regenerationErrorMessage, type RegenerationRequest } from '../../../services/semanticModelRegeneration';
 import { isStaleVersion } from '../../../services/semanticModelElements';
+import type { SemanticModelSource } from '../../../types';
 import type { RegenerationFlow } from '../regeneration/useRegenerationFlow';
 import { updateTitle } from './ContextImpactStep';
 
@@ -16,7 +17,7 @@ export interface ContextUpdate {
   notice: ReactNode;
 }
 
-export function useContextUpdate(modelVersion: number, startNow: RegenerationFlow['startNow'], onReload: () => Promise<void> | void): ContextUpdate {
+export function useContextUpdate(modelVersion: number, startNow: RegenerationFlow['startNow'], onReload: () => Promise<void> | void, sources?: readonly SemanticModelSource[]): ContextUpdate {
   const [waiting, setWaiting] = useState<{ request: RegenerationRequest; error: string } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -26,13 +27,13 @@ export function useContextUpdate(modelVersion: number, startNow: RegenerationFlo
       startNow(request, updateTitle(request), version)
         .then(() => setWaiting(null))
         .catch(async (err: unknown) => {
-          if (!isStaleVersion(err)) return setWaiting({ request, error: regenerationErrorMessage(err) });
+          if (!isStaleVersion(err)) return setWaiting({ request, error: regenerationErrorMessage(err, false, sources) });
           await onReload();
           setWaiting({ request, error: 'Someone changed this model in the meantime. The latest version is loaded now, so you can start the update again.' });
         })
         .finally(() => setBusy(false));
     },
-    [startNow, onReload],
+    [startNow, onReload, sources],
   );
 
   const notice = waiting && (

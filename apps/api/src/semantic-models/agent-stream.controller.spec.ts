@@ -7,6 +7,10 @@ import { AgentStreamController } from './agent-stream.controller';
 import { ContextExceedsModelWindowError } from './context/context-window';
 import { INTERNAL_FAILURE } from './runs/run-steps';
 import { startedRun, type AgentCall } from './runs/__tests__/helpers/run-store';
+import { asAdmin } from '../../test/helpers/people';
+import type { RequestUser } from '../auth/interfaces/authenticated-user.interface';
+
+const READER = asAdmin('u1') as RequestUser;
 
 const call = (input: number, output: number) => ({
   generations: [[{ message: { usage_metadata: { input_tokens: input, output_tokens: output } } }]],
@@ -41,7 +45,7 @@ async function followed(work: (call: AgentCall) => Promise<unknown>) {
   const t = await startedRun(work);
   const controller = new AgentStreamController(t.service, t.jobs);
   const { res, raw, events } = reader();
-  await controller.streamAgentRun('run-1', res);
+  await controller.streamAgentRun('run-1', READER, res);
   return { ...t, controller, raw, sent: events() };
 }
 
@@ -114,7 +118,7 @@ describe('the end of a run (SMQ.2)', () => {
   it('is told at once to a reader who comes after it', async () => {
     const { controller, agent } = await followed(async ({ row }) => saved(row));
     const late = reader();
-    await controller.streamAgentRun('run-1', late.res);
+    await controller.streamAgentRun('run-1', READER, late.res);
     expect(late.events().map((e) => e.type)).toEqual(['run_start', 'run_progress', 'run_complete']);
     expect(agent.createAgentGraph).toHaveBeenCalledTimes(1);
   });
@@ -134,9 +138,9 @@ describe('a cancelled run (SMQ.14)', () => {
       return new Promise((_resolve, reject) => run.signal.addEventListener('abort', () => reject(new Error('Aborted'))));
     });
     const { res, raw, events } = reader();
-    const stream = new AgentStreamController(t.service, t.jobs).streamAgentRun('run-1', res);
+    const stream = new AgentStreamController(t.service, t.jobs).streamAgentRun('run-1', READER, res);
     await new Promise((resolve) => setImmediate(resolve));
-    await t.service.cancelRun('run-1', 'u1');
+    await t.service.cancelRun('run-1', asAdmin('u1'));
     await stream;
     expect(signal?.aborted).toBe(true);
     expect(t.row).toMatchObject({ status: 'cancelled', llmCalls: 0 });

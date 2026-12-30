@@ -29,9 +29,11 @@ interface ShareDialogProps {
   onClose: () => void;
   chatId: string;
   chatName: string;
+  /** Whether a public link can be made now. Without it, an existing link is still shown and can be revoked. */
+  canCreate: boolean;
 }
 
-export function ShareDialog({ open, chatId, chatName, onClose }: ShareDialogProps) {
+export function ShareDialog({ open, chatId, chatName, canCreate, onClose }: ShareDialogProps) {
   const { share, isLoading, error, fetchShareStatus, createShare, revokeShare, clearError } = useChatShare(chatId);
   const [expiresInDays, setExpiresInDays] = useState<number | ''>('');
   const [copied, setCopied] = useState(false);
@@ -89,7 +91,9 @@ export function ShareDialog({ open, chatId, chatName, onClose }: ShareDialogProp
           // Active share exists
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
             <Typography variant="body2" color="text.secondary">
-              Anyone with this link can view the conversation read-only.
+              {canCreate
+                ? 'Anyone with this link can view the conversation read-only.'
+                : 'You can no longer make public links. You can still revoke this one.'}
             </Typography>
             <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
               <TextField
@@ -154,6 +158,10 @@ export function ShareDialog({ open, chatId, chatName, onClose }: ShareDialogProp
               </Alert>
             )}
           </Box>
+        ) : !canCreate ? (
+          <Typography variant="body2" color="text.secondary">
+            This conversation has no public link, and you cannot make one.
+          </Typography>
         ) : (
           // No active share
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>

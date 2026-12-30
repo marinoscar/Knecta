@@ -10,6 +10,7 @@
 import { useRef, useState, useLayoutEffect } from 'react';
 import { Box, Button, Typography } from '@mui/material';
 import type { Fragment } from '../../../services/semanticModelAuthoring';
+import { blocksMetric, useWarehouseAccess } from '../../access/WarehouseAccess';
 import { useBreakpoint, useConfirm } from '../../../ui';
 import { MetricCheckList } from '../review/MetricCheckList';
 import { metricScope } from '../review/MetricPanel';
@@ -78,7 +79,7 @@ function MetricChecks({ editor: e }: { editor: ElementEditor }) {
             {e.busy === 'check' ? 'Checking...' : 'Not checked yet'}
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
-            {e.result && !e.result.valid ? 'These run once the problems of the draft are fixed.' : 'Check runs these on the draft. Nothing is stored.'}
+            {e.textsOnly ? `${e.textsOnly}.` : e.result && !e.result.valid ? 'These run once the problems of the draft are fixed.' : 'Check runs these on the draft. Nothing is stored.'}
           </Typography>
           {list}
         </Box>
@@ -98,6 +99,7 @@ function MetricChecks({ editor: e }: { editor: ElementEditor }) {
 export function MetricEditor({ modelId, document, modelVersion, opened, canWrite, initialTab = 'form', onSaved, onClose, onReload }: MetricEditorProps) {
   const { isPhone } = useBreakpoint();
   const confirm = useConfirm();
+  const warehouse = useWarehouseAccess();
   const e = useElementEditor({
     modelId,
     modelVersion,
@@ -105,6 +107,7 @@ export function MetricEditor({ modelId, document, modelVersion, opened, canWrite
     element: opened?.element ?? null,
     initialFragment: opened?.fragment ?? NEW_METRIC,
     canWrite,
+    textsOnly: blocksMetric(warehouse, document, opened?.fragment ?? null) ? warehouse.reason : null,
     fallbackName: opened ? 'this metric' : 'the new metric',
     missing: missingOf,
     prepare: prepareMetric,

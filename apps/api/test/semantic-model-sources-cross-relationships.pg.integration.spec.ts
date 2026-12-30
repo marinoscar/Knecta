@@ -256,7 +256,7 @@ describeSourcesPg('Relationships between two PostgreSQL databases (integration, 
 
     it('proves it again on "Check again"', async () => {
       const row = rows.find((r) => (r.evidence as any).sampledKeys === 40 && r.checkStatus === 'passed');
-      const checked = await new RelationshipRecheckService(asPrisma(), discovery, settings).recheck(model.id, row.id, model.modelVersion, userId);
+      const checked = await new RelationshipRecheckService(asPrisma(), discovery, settings).recheck(model.id, row.id, model.modelVersion, asAdmin(userId));
       expect(checked.element).toMatchObject({ checkStatus: 'passed', evidence: { kind: 'cross_source', matchRate: 1 } });
     });
   });

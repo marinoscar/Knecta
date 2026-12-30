@@ -45,11 +45,11 @@ describe('work inside a request', () => {
   }
 
   it.each([
-    ['suggestions for an element', 'semantic_model_suggestions', 'semantic_model', () => contextOf(SuggestionsService, (s) => s.suggestForElement(ID, 'e', {} as any, USER))],
-    ['synonyms of several fields', 'semantic_model_suggestions', 'semantic_model', () => contextOf(SuggestionsService, (s) => s.suggestFieldSynonyms(ID, 'd', {} as any, USER))],
-    ['a draft', 'semantic_model_drafts', 'semantic_model', () => contextOf(DraftsService, (s) => s.draft(ID, {} as any, USER))],
+    ['suggestions for an element', 'semantic_model_suggestions', 'semantic_model', () => contextOf(SuggestionsService, (s) => s.suggestForElement(ID, 'e', {} as any, asAdmin(USER)))],
+    ['synonyms of several fields', 'semantic_model_suggestions', 'semantic_model', () => contextOf(SuggestionsService, (s) => s.suggestFieldSynonyms(ID, 'd', {} as any, asAdmin(USER)))],
+    ['a draft', 'semantic_model_drafts', 'semantic_model', () => contextOf(DraftsService, (s) => s.draft(ID, {} as any, asAdmin(USER)))],
     ['a dataset query draft', 'semantic_model_drafts', 'semantic_model', () => contextOf(DatasetQueryDraftService, (s) => s.draft(ID, {} as any, asAdmin(USER)))],
-    ['domains of a semantic model', 'domain_suggestions', 'semantic_model', () => contextOf(SemanticModelDomainsService, (s) => s.suggest(ID, {}, USER))],
+    ['domains of a semantic model', 'domain_suggestions', 'semantic_model', () => contextOf(SemanticModelDomainsService, (s) => s.suggest(ID, {}, asAdmin(USER)))],
     ['domains of an ontology', 'domain_suggestions', 'ontology', () => contextOf(DomainSuggestionService, (s) => s.suggest(ID, {} as any, USER))],
   ] as const)('%s', async (_name, feature, sourceType, context) => {
     await expect(context()).resolves.toEqual({ userId: USER, feature, sourceType, sourceId: ID });
@@ -94,7 +94,7 @@ describe('work in the background', () => {
       },
     };
     const runner = new JobRunner();
-    await new SynonymJobsService(prisma, suggestions, runner).start('model-1', { mode: 'grounded' }, USER);
+    await new SynonymJobsService(prisma, suggestions, runner).start('model-1', { mode: 'grounded' }, asAdmin(USER));
     await runner.held(SYNONYM_JOB).get('job-1')?.run?.done;
     const row = { userId: USER, feature: 'semantic_model_suggestions', countsTowardCap: true, sourceType: 'semantic_model_suggestion_job', sourceId: 'job-1' };
     expect(attribution()).toEqual([row, row]);

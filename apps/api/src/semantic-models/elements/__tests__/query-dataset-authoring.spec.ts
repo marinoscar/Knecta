@@ -115,10 +115,10 @@ async function setup(options: Options = {}) {
     authoring.createFromQuery(id, datasetFromQuerySchema.parse(body), expected, asAdmin(USER));
   const create = (fragment: unknown) => authoring.create(id, createElementSchema.parse({ kind: 'dataset', fragment }), version(), asAdmin(USER));
   const put = (key: string, fragment: unknown, dryRun = false) =>
-    authoring.replace(id, row('dataset', key).id, replaceElementSchema.parse({ fragment, dryRun }), version(), USER);
+    authoring.replace(id, row('dataset', key).id, replaceElementSchema.parse({ fragment, dryRun }), version(), asAdmin(USER));
   const check = (body: unknown) => checks.check(id, checkElementSchema.parse(body), undefined, asAdmin(USER));
   const remap = (key: string, toColumn: string, dryRun = false) =>
-    remaps.remap(id, row('field', key).id, remapFieldSchema.parse({ toColumn, dryRun }), version(), { id: USER, canReadOntologies: true });
+    remaps.remap(id, row('field', key).id, remapFieldSchema.parse({ toColumn, dryRun }), version(), { ...asAdmin(USER), canReadOntologies: true });
   const snapshot = () => JSON.stringify([prisma.models, prisma.elements]);
   return { authoring, prisma, warehouse, session, discovery, events, id, version, def, row, dataset, driverCalls, fromQuery, create, put, check, remap, snapshot };
 }

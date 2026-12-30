@@ -18,10 +18,12 @@ export interface FieldFormProps {
   /** A new field: its expression is the column of its name until a person writes another one. */
   isNew: boolean;
   readOnly: boolean;
+  /** Only the name and the texts can change. */
+  textsOnly?: boolean;
   fieldProps: ElementEditor['fieldProps'];
 }
 
-export function FieldForm({ fragment, onChange, nameLocked, isNew, readOnly, fieldProps }: FieldFormProps) {
+export function FieldForm({ fragment, onChange, nameLocked, isNew, readOnly, textsOnly = false, fieldProps }: FieldFormProps) {
   const v = fieldValues(fragment);
   const name = nameOf(fragment);
   // Renaming a field that exists must not move it to another column
@@ -43,11 +45,11 @@ export function FieldForm({ fragment, onChange, nameLocked, isNew, readOnly, fie
         required
         mono
         value={v.expression}
-        readOnly={readOnly}
+        readOnly={readOnly || textsOnly}
         onValue={(s) => onChange((f) => withExpression(f, s))}
         {...fieldProps('/expression', 'A column of the table, or SQL over its columns', true)}
       />
-      <DraftText label="Data type" mono value={v.dataType} readOnly={readOnly} onValue={(s) => onChange((f) => withKnecta(f, 'data_type', s))} {...fieldProps('/custom_extensions', 'For example: integer, varchar, timestamp', true)} />
+      <DraftText label="Data type" mono value={v.dataType} readOnly={readOnly || textsOnly} onValue={(s) => onChange((f) => withKnecta(f, 'data_type', s))} {...fieldProps('/custom_extensions', 'For example: integer, varchar, timestamp', true)} />
       <DraftText
         label="Description"
         multiline
@@ -87,7 +89,7 @@ export function FieldForm({ fragment, onChange, nameLocked, isNew, readOnly, fie
       />
       <FormControlLabel
         sx={{ minHeight: 44, ml: 0 }}
-        control={<Switch checked={v.isTime} disabled={readOnly} onChange={(e) => onChange((f) => withTime(f, e.target.checked))} />}
+        control={<Switch checked={v.isTime} disabled={readOnly || textsOnly} onChange={(e) => onChange((f) => withTime(f, e.target.checked))} />}
         label="Time dimension"
       />
     </Box>

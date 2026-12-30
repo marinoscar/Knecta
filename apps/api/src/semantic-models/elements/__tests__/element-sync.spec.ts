@@ -5,6 +5,7 @@ import { validateAndFixModel } from '../../agent/validation/structural-validator
 import { checkOssieDocument } from '../../agent/osi/ossie-document';
 import { createFakePrisma } from './fake-prisma';
 import { shopModel } from './fixtures';
+import { asAdmin } from '../../../../test/helpers/people';
 
 /** #587: which edits of a model document take a passed check back to `not_checked`. */
 const USER = '00000000-0000-4000-8000-000000000001';
@@ -44,7 +45,7 @@ const newFormula = (def: any) => {
 describe('PATCH of the model document and check status (#587)', () => {
   const patch = async (change: (def: any) => void) => {
     const t = await setup();
-    await new SemanticModelsService(t.prisma).update(t.id, { model: t.edited(change) }, USER, 1);
+    await new SemanticModelsService(t.prisma).update(t.id, { model: t.edited(change) }, asAdmin(USER), 1);
     return t;
   };
 
@@ -57,7 +58,7 @@ describe('PATCH of the model document and check status (#587)', () => {
   it('clears the reason code of the earlier check', async () => {
     const t = await setup();
     Object.assign(t.row('metric', 'total_revenue'), { checkStatus: 'failed', reasonCode: 'returns_null' });
-    await new SemanticModelsService(t.prisma).update(t.id, { model: t.edited(newFormula) }, USER, 1);
+    await new SemanticModelsService(t.prisma).update(t.id, { model: t.edited(newFormula) }, asAdmin(USER), 1);
     expect(t.row('metric', 'total_revenue')).toMatchObject(RESET);
   });
 
@@ -74,7 +75,7 @@ describe('PATCH of the model document and check status (#587)', () => {
     const t = await setup();
     const id = t.row('metric', 'total_revenue').id;
     const next = t.edited((def) => (def.metrics[0].name = 'revenue'));
-    await new SemanticModelsService(t.prisma).update(t.id, { model: next }, USER, 1);
+    await new SemanticModelsService(t.prisma).update(t.id, { model: next }, asAdmin(USER), 1);
     expect(t.row('metric', 'revenue')).toMatchObject({ ...PASSED, id });
   });
 
@@ -94,7 +95,7 @@ describe('import and check status (#587)', () => {
   const importing = async (change: (def: any) => void) => {
     const t = await setup();
     const service = new SemanticModelInterchangeService(t.prisma, {} as any);
-    await service.importDocument(t.id, { document: t.edited(change), mode: 'replace' }, 1, USER);
+    await service.importDocument(t.id, { document: t.edited(change), mode: 'replace' }, 1, asAdmin(USER));
     return t;
   };
 

@@ -35,7 +35,7 @@ describe('daysError and loginsError', () => {
 describe('ConnectionDialog query history', () => {
   const user = userEvent.setup({ delay: null });
 
-  function show(over: Partial<ConnectionQueryHistory> | (() => Response) = {}, put?: () => Response) {
+  function show(over: Partial<ConnectionQueryHistory> | (() => Response) = {}, put?: () => Response, settingsReadOnly = false) {
     const saved: unknown[] = [];
     const onSave = vi.fn().mockResolvedValue(undefined);
     const onClose = vi.fn();
@@ -50,7 +50,7 @@ describe('ConnectionDialog query history', () => {
         return put ? put() : HttpResponse.json({ data: stored });
       }),
     );
-    render(<ConnectionDialog open connection={connection} onClose={onClose} onSave={onSave} onTestNew={vi.fn()} />);
+    render(<ConnectionDialog open connection={connection} settingsReadOnly={settingsReadOnly} onClose={onClose} onSave={onSave} onTestNew={vi.fn()} />);
     return { saved, onSave, onClose, reads: () => reads };
   }
   const save = () => user.click(screen.getByRole('button', { name: 'Save Changes' }));
@@ -88,6 +88,18 @@ describe('ConnectionDialog query history', () => {
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(onSave).toHaveBeenCalledTimes(1);
     expect(saved).toEqual([{ enabled: true, days: 30, excludeLogins: ['ETL_NOCHE', 'CARGA_DIARIA'] }]);
+  });
+
+  it('stays open to the owner whose connection settings are read only (#1383)', async () => {
+    const { saved, onClose } = show({}, undefined, true);
+    await section();
+    expect(screen.queryByLabelText(/^password/i)).not.toBeInTheDocument();
+
+    await user.click(toggle());
+    await save();
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(saved).toEqual([{ enabled: true, days: 90, excludeLogins: ['ETL_NOCHE'] }]);
   });
 
   it.each([
