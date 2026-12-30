@@ -9,6 +9,7 @@ The screens of the epic that makes the path **connection → semantic model → 
 | [03](03-what-is-next-dark.png) | An ontology without a semantic model: four steps to an answer |
 | [04](04-choose-semantic-model-dark.png) | Choose the semantic model |
 | [05](05-choose-a-table-dark.png), [phone](05-phone-choose-a-table-dark.png) | Choose the table of a concept |
+| [05b](05b-table-from-a-query-dark.png), [chosen](05c-table-from-a-query-chosen-dark.png) | A table made from a query, with the label "From a query" in the list, in the preview and on the concept |
 | [06](06-no-table-fits-dark.png) | No table fits: three ways on |
 | [07](07-add-the-table-dark.png) | Add the missing table to the semantic model, coming from a concept |
 | [08](08-rebuild-and-match-dark.png), [after the rebuild](08b-rebuilt-table-found-dark.png) | The semantic model changed: rebuild, then match |
