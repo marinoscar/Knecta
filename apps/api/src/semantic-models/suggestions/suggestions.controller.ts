@@ -132,7 +132,7 @@ export class SuggestionsController {
     summary: 'Get synonym suggestions',
     description:
       'The progress of a job of POST suggestions/synonyms, and its suggestions once it has ended. For whoever started it, and for users with ' +
-      'semantic_models:write. A job is deleted 24 hours after it ended.',
+      'semantic_models:write and the access level "edit" on the model. A job is deleted 24 hours after it ended.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'jobId', type: String, format: 'uuid' })
@@ -149,7 +149,7 @@ export class SuggestionsController {
     summary: 'Stop synonym suggestions',
     description:
       'The job ends as cancelled shortly after; the batches answered until then stay in its result. For whoever started it, and for users with ' +
-      'semantic_models:write.',
+      'semantic_models:write and the access level "edit" on the model.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'jobId', type: String, format: 'uuid' })

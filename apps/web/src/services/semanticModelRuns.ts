@@ -51,7 +51,10 @@ export interface RegenerationReport {
   /** Element ids `kind:key` per outcome; a capped list ends with "+N more elements not listed". */
   items: Partial<Record<'added' | 'replaced' | 'unchanged' | 'proposals' | 'keptRejected' | 'noLongerGenerated' | 'columnMissing' | 'notRegenerated', string[]>>;
   renamed: { from: string; to: string }[];
+  /** Those the reader has access to. */
   outOfDateOntologies: { id: string; name: string }[];
+  /** How many more there are that the reader has no access to. */
+  outOfDateOntologiesHidden?: number;
 }
 
 /** `report.relationships.crossSource`: names, codes, counts and ratios. */

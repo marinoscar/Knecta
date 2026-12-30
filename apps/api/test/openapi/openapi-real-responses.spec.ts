@@ -1884,6 +1884,13 @@ describe('Real responses match the API reference', () => {
       expect((await matches('get', '/api/semantic-models/runs/{runId}', 200, { params: { runId: ID } })).data.report).toEqual(report);
     });
 
+    it('a regeneration that left ontologies out of date (#1386)', async () => {
+      const regeneration = { scope: 'datasets', merge: { added: 1 }, outOfDateOntologies: [{ id: OTHER, name: 'Ventas' }] };
+      db.semanticModelRun.findUnique.mockResolvedValue(run({ status: 'completed', report: { outcome: 'completed', regeneration } }));
+      const { report } = (await matches('get', '/api/semantic-models/runs/{runId}', 200, { params: { runId: ID } })).data;
+      expect(report.regeneration).toEqual({ ...regeneration, outOfDateOntologiesHidden: 0 });
+    });
+
     it.each(['completed', 'interrupted', 'abandoned'])('a model whose last run is %s', async (outcome) => {
       db.semanticModel.findUnique.mockResolvedValue(model());
       db.semanticModelRun.findFirst.mockResolvedValue({ id: ID, report: { outcome } });

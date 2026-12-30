@@ -9,6 +9,7 @@ import { Accordion, AccordionDetails, AccordionSummary, Alert, AlertTitle, Box, 
 import { ExpandMore as ExpandIcon } from '@mui/icons-material';
 import { Link as RouterLink } from 'react-router-dom';
 import type { RegenerationReport } from '../../../services/semanticModelRegeneration';
+import { HiddenOutOfDate } from '../../ontologies/build/OutOfDateOntologyNotice';
 import { runTableWords } from '../queryEntries';
 
 type Outcome = keyof RegenerationReport['items'];
@@ -109,6 +110,7 @@ export function RegenerationSummary({ report }: { report: RegenerationReport }) 
           ))}
         </Alert>
       )}
+      <HiddenOutOfDate count={report.outOfDateOntologiesHidden} waitingFor="the change" />
 
       {MERGE_OUTCOMES.filter((o) => (report.items[o.key]?.length ?? 0) > 0).map((o) => (
         <Accordion key={o.key} disableGutters variant="outlined" sx={{ '&:before': { display: 'none' } }}>

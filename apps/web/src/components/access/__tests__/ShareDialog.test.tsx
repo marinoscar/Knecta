@@ -1,9 +1,11 @@
+import { getContrastRatio, ThemeProvider } from '@mui/material/styles';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { mockUser, render } from '../../../__tests__/utils/test-utils';
 import { deleteGrant, getSharing, putGrant, searchSubjects, type SharingState } from '../../../services/access';
+import { darkTheme, lightTheme } from '../../../theme';
 import type { SharedItemType } from '../../../types';
 import { KINDS, ShareDialog } from '../ShareDialog';
 
@@ -65,6 +67,25 @@ describe('ShareDialog', () => {
     expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Can use', 'Can edit']);
   });
 
+  it.each([
+    ['light', lightTheme],
+    ['dark', darkTheme],
+  ] as const)('draws the globe of everyone else at 3:1 or better in the %s theme', async (_mode, theme) => {
+    vi.mocked(getSharing).mockResolvedValue(state());
+    render(
+      <ThemeProvider theme={theme}>
+        <ShareDialog type="ontology" id="item-1" name="Finance" onClose={onClose} onChanged={onChanged} />
+      </ThemeProvider>,
+      { wrapperOptions: { user: maria } },
+    );
+    const row = (await screen.findByText('Everyone else')).closest('li')!;
+    const avatar = row.querySelector('.MuiAvatar-root')!;
+    expect(avatar.querySelector('svg')).toBeInTheDocument();
+    const { color, backgroundColor } = getComputedStyle(avatar);
+    expect(getContrastRatio(color, backgroundColor)).toBeGreaterThanOrEqual(3);
+    expect(getContrastRatio(backgroundColor, theme.palette.primary.main)).toBe(1);
+  });
+
   it('connection: one level only, so there is nothing to choose', async () => {
     const user = await open('connection');
     expect(screen.getByText('Can use')).toBeInTheDocument();
@@ -106,6 +127,55 @@ describe('ShareDialog', () => {
     expect(searchSubjects).not.toHaveBeenCalled();
     await user.keyboard('z');
     expect(await screen.findByText('No person or group found.')).toBeInTheDocument();
+  });
+
+  describe('typing over the one that is chosen', () => {
+    const luis = { kind: 'user' as const, id: 'luis', name: 'Luis Rojas', detail: 'luis.rojas@example.com' };
+    const typeOver = (user: ReturnType<typeof userEvent.setup>, field: HTMLElement, text: string) =>
+      user.type(field, text, { initialSelectionStart: 0, initialSelectionEnd: (field as HTMLInputElement).value.length });
+    async function openChosen() {
+      const user = await open();
+      const field = screen.getByRole('combobox', { name: 'Person or group' });
+      await user.type(field, 'and');
+      await user.click(await screen.findByRole('option', { name: /Andrés Vega/ }));
+      expect(field).toHaveValue('Andrés Vega');
+      vi.mocked(searchSubjects).mockClear().mockResolvedValue([luis]);
+      return { user, field };
+    }
+
+    it('searches once for the new text, and the pick replaces the choice', async () => {
+      const { user, field } = await openChosen();
+      await typeOver(user, field, 'lui');
+      expect(screen.queryByText(/Type at least 2 characters/)).not.toBeInTheDocument();
+      await user.click(await screen.findByRole('option', { name: /Luis Rojas/ }));
+      expect(field).toHaveValue('Luis Rojas');
+      expect(vi.mocked(searchSubjects).mock.calls.map(([q]) => q)).toEqual(['lui']);
+
+      vi.mocked(putGrant).mockResolvedValue({ id: 'g2', subject: luis, level: 'use' });
+      await user.click(screen.getByRole('button', { name: 'Add' }));
+      expect(vi.mocked(putGrant).mock.lastCall).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'luis' })]));
+    });
+
+    it.each([
+      ['Tab', '{Tab}'],
+      ['Escape', '{Escape}'],
+    ])('%s without a pick keeps the chosen one and its name', async (_, key) => {
+      const { user, field } = await openChosen();
+      await typeOver(user, field, 'lui');
+      await screen.findByRole('option', { name: /Luis Rojas/ });
+      await user.keyboard(key);
+      expect(field).toHaveValue('Andrés Vega');
+      expect(screen.getByRole('button', { name: 'Add' })).toBeEnabled();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('an emptied field has nobody chosen', async () => {
+      const { user, field } = await openChosen();
+      await user.clear(field);
+      expect(screen.getByRole('button', { name: 'Add' })).toBeDisabled();
+      await user.tab();
+      expect(field).toHaveValue('');
+    });
   });
 
   it('changes a level at once and says so', async () => {

@@ -347,7 +347,8 @@ describe('Change history routes (Integration)', () => {
     const stats = { versions: 1284, semanticModels: 6, ontologies: 4, bytes: 48234496, pinnedVersions: 9 };
     await request(context.app.getHttpServer()).get(path).expect(401);
     await get(path).expect(403);
-    expect(db.$queryRaw).not.toHaveBeenCalled();
+    // Only the statistics statement: the application's own timers send raw statements too (#1459)
+    expect(db.$queryRaw.mock.calls.filter(([sql]: any[]) => String(sql.strings ?? sql).includes('FROM change_versions'))).toHaveLength(0);
     db.$queryRaw.mockResolvedValue([stats]);
     const { accessToken } = await createMockAdminUser(context);
     const { body } = await request(context.app.getHttpServer()).get(path).set(authHeader(accessToken)).expect(200);

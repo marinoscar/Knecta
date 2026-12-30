@@ -866,7 +866,7 @@ Optional blocks: `agentConfigs`, `notifications`, `mcp`, `dataAgent`, `benchmark
 
 ### Access control tables
 
-Who may use which connection, semantic model or ontology. So far the Share API, the `/api/ontologies` routes, the Data Agent, MCP, home and work in progress check access to an item; connections, the catalog, data imports and semantic models do not yet (epic #1372). Design: [ACCESS-CONTROL](specs/ACCESS-CONTROL.md).
+Who may use which connection, semantic model or ontology. The routes and lists of the three items, the catalog, the Data Agent, MCP, home and work in progress check it. A data import has no grants: its creator and administrators see it. Rules: [ACCESS-CONTROL](specs/ACCESS-CONTROL.md).
 
 | Table | Holds |
 |---|---|
@@ -965,7 +965,7 @@ Users get roles (many to many) and roles hold permissions. The seed (`apps/api/p
 ### 7.4 Access Control Layers
 
 ```
-Request → Nginx → JwtAuthGuard → RolesGuard → PermissionsGuard → Controller
+Request → Nginx → JwtAuthGuard → RolesGuard → PermissionsGuard → AccessGuard → Controller
             │           │             │              │
             │           │             │              └── Check @Permissions()
             │           │             │                  AND logic (all required)
@@ -978,6 +978,13 @@ Request → Nginx → JwtAuthGuard → RolesGuard → PermissionsGuard → Contr
             │
             └── Security headers, rate limiting (optional)
 ```
+
+`AccessGuard` is the second lock: the role permission says what a person may do, the level on the item (`use`, `edit`, `owner`) says on which items. It runs on routes that declare `@Auth({ access })`; lists filter in the query, and other services ask `AccessService`.
+
+- No access answers 404, like an unknown id. A level that is too low answers 403 `ACCESS_LEVEL_REQUIRED`.
+- Changing who has access needs level `owner` and a web session, never a personal access token or MCP.
+- Rights are read from PostgreSQL on each request and are not cached between requests, so every server agrees.
+- A public chat link opens only while `access.publicChatLinks.enabled` is on, it is not revoked or expired, and the chat's owner is active and can use the ontology ([rules](specs/ACCESS-CONTROL.md#public-links)).
 
 ### 7.5 Email Allowlist
 
