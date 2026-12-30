@@ -40,6 +40,7 @@ import { POLL_MS, usePolling } from '../hooks/usePolling';
 import { OntologyGraphPanel } from '../components/ontologies/business/OntologyGraphPanel';
 import { BUSINESS_ONLY, BusinessIcon, NO_DATA_CONNECTED, STARTS_WITH_DATA, WaitsForData, isBusinessOnly } from '../components/ontologies/businessOnly';
 import { OntologyCounts } from '../components/ontologies/OntologyCounts';
+import { OntologyDataFlow } from '../components/ontologies/OntologyDataFlow';
 import { ConnectDataDialog } from '../components/ontologies/connect/ConnectDataDialog';
 import { ConnectedBanner, connectedResultOf } from '../components/ontologies/connect/ConnectedBanner';
 import { CONNECT_DATA } from '../components/ontologies/connect/connectText';
@@ -134,6 +135,15 @@ export default function OntologyDetailPage() {
   const [graphNoticeHeight, setGraphNoticeHeight] = useState(0);
   const [importOpen, setImportOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
+  // "Connect data" asked for by a link of this page, from a concept (#1509).
+  useEffect(() => {
+    if (searchParams.get('connect') !== 'data') return;
+    setConnectOpen(true);
+    setSearchParams((params) => { params.delete('connect'); return params; }, { replace: true });
+  }, [searchParams, setSearchParams]);
+  /** The ontology whose steps to data the person closed on a phone: until the next visit (#1507). */
+  const [stepsClosedFor, setStepsClosedFor] = useState<string | null>(null);
+  const [graphContentHeight, setGraphContentHeight] = useState(0);
   /** The YAML or JSON file "New ontology" left for this ontology (#1295): its import opens by itself. */
   const [pendingFile, setPendingFile] = useState<{ id: string; file: File } | null>(null);
   useEffect(() => {
@@ -725,6 +735,19 @@ export default function OntologyDetailPage() {
       )}
 
       {ontology.status !== 'creating' && (
+        <OntologyDataFlow
+          key={ontology.id}
+          ontology={ontology}
+          counts={businessCounts}
+          canWrite={canWrite}
+          canConnect={canConnect}
+          reloadKey={`${businessKey}:${conceptsKey}`}
+          onConnectData={() => setConnectOpen(true)}
+          onEditDefinition={(concept) => setSearchParams(concept ? { concept } : { section: 'glossary' })}
+        />
+      )}
+
+      {ontology.status !== 'creating' && (
         <Tabs
           value={tab}
           onChange={(_e, value: Section) => setTab(value)}
@@ -861,7 +884,7 @@ export default function OntologyDetailPage() {
             role="region"
             aria-label="Ontology graph"
             variant="outlined"
-            sx={{ position: 'relative', flex: '1 1 auto', minHeight: { xs: GRAPH_MIN_HEIGHT.xs + noticeExtra, sm: GRAPH_MIN_HEIGHT.sm + noticeExtra, md: GRAPH_MIN_HEIGHT.md + noticeExtra }, overflow: 'hidden', display: 'flex', flexDirection: 'column', scrollMarginTop: APP_BAR_HEIGHT + 8, '&:focus': { outline: 'none' } }}
+            sx={{ position: 'relative', flex: '1 1 auto', minHeight: { xs: Math.max(GRAPH_MIN_HEIGHT.xs + noticeExtra, graphContentHeight), sm: Math.max(GRAPH_MIN_HEIGHT.sm + noticeExtra, graphContentHeight), md: Math.max(GRAPH_MIN_HEIGHT.md + noticeExtra, graphContentHeight) }, overflow: 'hidden', display: 'flex', flexDirection: 'column', scrollMarginTop: APP_BAR_HEIGHT + 8, '&:focus': { outline: 'none' } }}
           >
             <Box sx={{ flex: '1 1 0', minHeight: 0, position: 'relative' }}>
               <Box sx={{ position: 'absolute', inset: 0 }}>
@@ -879,6 +902,11 @@ export default function OntologyDetailPage() {
                   onDatasetOverview={connections.keep}
                   onFullscreenChange={setGraphFullscreen}
                   onNoticeHeightChange={setGraphNoticeHeight}
+                  onChooseModel={offerConnect ? () => setConnectOpen(true) : undefined}
+                  ownerName={ontology.access?.owner?.displayName}
+                  stepsClosed={stepsClosedFor === ontology.id}
+                  onCloseSteps={() => setStepsClosedFor(ontology.id)}
+                  onContentHeightChange={setGraphContentHeight}
                 />
               </Box>
             </Box>

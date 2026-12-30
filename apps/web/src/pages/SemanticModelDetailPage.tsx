@@ -53,6 +53,7 @@ import { getElementSummary, type ElementSummaryCounts } from '../services/semant
 import type { SemanticModel, SemanticModelSource } from '../types';
 import { dbTypeLabel } from '../services/catalog';
 import { ModelSourcesLine, sourcesOfModel } from '../components/semantic-models/ModelSourcesLine';
+import { SemanticModelFlow, tableUseText, useModelOntologies } from '../components/semantic-models/SemanticModelFlow';
 import { elementLink, validateSemanticModelDocument, type ImportResult, type ValidateResult } from '../services/semanticModelInterchange';
 import { ImportModelDialog } from '../components/semantic-models/interchange/ImportModelDialog';
 import { OssieValidationDialog } from '../components/semantic-models/interchange/OssieValidationResult';
@@ -398,6 +399,8 @@ export default function SemanticModelDetailPage() {
   }, [model, deletionRuns]);
 
   // SMQ.16: tables no run could generate yet (older APIs: the last run's list)
+  // The ontologies on this model, for the path under the header (#1509): read after the page is drawn.
+  const { ontologies: modelOntologies, reload: reloadOntologies } = useModelOntologies(model?.id, model?.modelVersion ?? 0);
   const failedTables: OutstandingFailedTable[] = useMemo(
     () => model?.failedTables ?? (model?.lastRun?.failedTables ?? []).map((t) => ({ ...t, runId: model!.lastRun!.id })),
     [model],
@@ -710,6 +713,8 @@ export default function SemanticModelDetailPage() {
         <ModelSourcesLine sources={sourcesOfModel(model)} />
       </PageHeader>
 
+      <SemanticModelFlow model={model} ontologies={modelOntologies} onChanged={() => void reloadOntologies()} />
+
       <WarehouseBanner access={model.access} />
       {contextUpdate.notice}
       {regeneration.status}
@@ -794,6 +799,7 @@ export default function SemanticModelDetailPage() {
             modelVersion={model.modelVersion}
             lastRun={model.lastRun}
             failedTables={failedTables}
+            tableUse={(table) => tableUseText(modelOntologies, table)}
             canWrite={canWrite}
             canGenerate={canGenerate}
             onRegenerate={regeneration.start}

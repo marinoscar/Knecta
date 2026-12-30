@@ -66,13 +66,23 @@ describe('CreateOntologyDialog (#1229)', () => {
     const { user, onCreated, submit } = open();
     await user.click(screen.getByRole('radio', { name: FROM_BUSINESS }));
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
-    expect(screen.getByText(/What needs data starts when data is connected/)).toBeInTheDocument();
+    expect(screen.getByRole('note')).toHaveTextContent(
+      'To answer with data, you will choose a semantic model later. It describes the tables of your databases. Definitions, relationships and search work without it.',
+    );
     expect(submit()).toBeDisabled();
     await user.type(screen.getByLabelText(/^Name/), 'Supplier management');
     await user.type(screen.getByLabelText('Description'), ' How we choose suppliers ');
     await user.click(submit());
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(created));
     expect(createOntology).toHaveBeenCalledWith({ name: 'Supplier management', description: 'How we choose suppliers' });
+  });
+
+  it('says for a start from a file that a model is chosen later, and not for a start from a model', async () => {
+    const { user } = open();
+    expect(screen.queryByText(/you will choose a semantic model later/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('radio', { name: /^From a file/ }));
+    expect(screen.getByText('To answer with data, you will choose a semantic model later.')).toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   });
 
   it('leaves out a model picked before the person changed the start', async () => {

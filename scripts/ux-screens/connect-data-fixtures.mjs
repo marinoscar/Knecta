@@ -67,10 +67,11 @@ function withData(value) {
 
 /** `business`: `respond` of the business-first fixtures, which answers everything about the concepts. */
 export function connectDataFixtures({ ago, business, build }) {
+  const sources = (...names) => names.map((connectionName, i) => ({ key: `s${i + 1}`, connectionId: `c-${i + 1}`, connectionName, dbType: 'postgresql', databaseName: 'main' }));
   const MODELS = [
-    { id: 'm-procurement', name: 'Procurement', tableCount: 4, fieldCount: 31, createdAt: ago(200) },
-    { id: 'm-finance', name: 'Finance', tableCount: 11, fieldCount: 96, createdAt: ago(60 * 24 * 21) },
-  ].map((m) => ({ description: null, status: 'ready', sources: [], modelVersion: 3, relationshipCount: 3, metricCount: 0, updatedAt: m.createdAt, ...m }));
+    { id: 'm-procurement', name: 'Procurement', tableCount: 4, fieldCount: 31, createdAt: ago(200), sources: sources('Purchasing warehouse', 'Finance database') },
+    { id: 'm-finance', name: 'Finance', tableCount: 11, fieldCount: 96, createdAt: ago(60 * 24 * 21), sources: sources('Finance database') },
+  ].map((m) => ({ description: null, status: 'ready', modelVersion: 3, relationshipCount: 3, metricCount: 0, updatedAt: m.createdAt, ...m }));
   /** `state`: "business" (no model yet), "building", "failed", "ready" or "connected" (the matches are confirmed too), "changed" (the semantic model has two tables the graph does not). */
   const respond = (state) => {
     // After the write the four concepts have data; the matching screen starts over.

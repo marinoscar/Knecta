@@ -32,7 +32,7 @@ The Contributor role has the first four. The Viewer role has the first two: it r
 
 ![The New ontology dialog with From the business selected](../ux/screenshots/web-ontology-new-business-desktop-dark.png)
 
-The ontology is ready at once and marked **Business only**. It needs no connection and no semantic model.
+The ontology is ready at once and marked **Business only**. It needs no connection and no semantic model. To answer with data you choose one later: the **Graph** tab shows the four steps to get there, from describing the business to asking about the numbers.
 
 ## Start with domains, or with a file
 
@@ -134,15 +134,15 @@ If the counts are missing, the page says why. For example, an administrator may 
 
 ## Connect the data
 
-You need a semantic model that describes the data ([how to review one](SEMANTIC-MODEL-REVIEW.md)). Choose **Connect data** on the ontology page or on the Data gaps tab.
+You need a semantic model that describes the data ([how to review one](SEMANTIC-MODEL-REVIEW.md)). Choose **Connect data** on the ontology page or on the Data gaps tab, or **Choose a semantic model** in the steps on the Graph tab.
 
 ### 1. Choose the semantic model
 
-![The Connect data dialog](../ux/screenshots/web-ontology-connect-data-desktop-dark.png)
+![The Choose a semantic model dialog](../ux/screenshots/web-ontology-connect-data-desktop-dark.png)
 
 > **This choice is for good.** A connected semantic model cannot be changed or disconnected later, and it cannot be deleted while the ontology exists.
 
-Choose **Find matches**. Knecta builds the graph in the background. Your concepts, definitions and relationships stay as they are. If the build fails, nothing is lost and you can retry.
+The dialog lists the ready semantic models with their tables and connections. Use **Open** to look at the chosen one first, or **Create a semantic model** when none has your data (needs the right to create one). Then choose **Use** followed by the model's name. Knecta builds the graph in the background. Your concepts, definitions and relationships stay as they are. If the build fails, nothing is lost and you can retry.
 
 ### 2. Check and confirm each concept
 

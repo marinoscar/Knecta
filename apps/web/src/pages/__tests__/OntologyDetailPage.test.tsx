@@ -36,6 +36,8 @@ vi.mock('../../services/excelWorkbooks', async (importOriginal) => ({
 vi.mock('../../services/api', () => ({
   ApiError: class ApiError extends Error {},
   getOntology: vi.fn(),
+  getOntologyDataLink: vi.fn(() => new Promise(() => {})),
+  getStarterQuestions: vi.fn(() => new Promise(() => {})),
   getOntologyGraph: vi.fn(),
   getOntologyGraphOverview: vi.fn(),
   exportOntologyRdf: vi.fn(),

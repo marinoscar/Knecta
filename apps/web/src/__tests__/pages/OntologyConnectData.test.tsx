@@ -25,7 +25,10 @@ const connected = { ...business, semanticModelId: 'm-1', semanticModel: { name: 
 const building = { ...connected, status: 'creating', build: build('running', ['running']) };
 const failed = { ...connected, status: 'failed', build: build('failed', ['failed']) };
 const ready = { ...connected, nodeCount: 35, build: build('completed', ['done', 'done', 'done', 'done', 'done']) };
-const model = (id: string, name: string) => ({ id, name, status: 'ready', description: null, tableCount: 4, fieldCount: 31, createdAt: '2026-12-20T10:00:00Z', updatedAt: '2026-12-20T10:00:00Z', sources: [] });
+const source = (connectionName: string) => ({ key: connectionName, connectionId: connectionName, connectionName, dbType: 'postgresql', databaseName: 'main' });
+const model = (id: string, name: string, connections = ['Purchasing warehouse', 'Finance database']) => ({
+  id, name, status: 'ready', description: null, tableCount: 4, fieldCount: 31, createdAt: '2026-12-20T10:00:00Z', updatedAt: '2026-12-20T10:00:00Z', sources: connections.map(source),
+});
 
 let now: Record<string, unknown>;
 let concepts: number;
@@ -42,6 +45,8 @@ beforeEach(() => {
   models = [model('m-1', 'Procurement'), model('m-2', 'Finance')];
   sent = [];
   refuse = null;
+  // "How it fits together" has its own "Connect data" (#1509): these tests are about the header's.
+  for (const user of ['test-user-id', 'admin-user-id', 'anonymous']) localStorage.setItem(`knecta.dataFlow.${user}`, 'closed');
   server.use(
     http.get('*/api/ontologies/o-b', () => data(now)),
     http.get('*/api/ontologies/o-b/business/summary', () => data({ concepts, valueTypes: 0, attributes: 0, links: 0, domains: [], domainLinks: [], status: { mapped: 0, partial: 0, conflicting: 0, none: concepts }, notConnected: 0, calculated: 0 })),
@@ -75,25 +80,38 @@ const app = (state?: unknown, route = '/ontologies/o-b') =>
   );
 const openDialog = async (user: ReturnType<typeof userEvent.setup>) => {
   await user.click(await screen.findByRole('button', { name: 'Connect data' }));
-  return screen.findByRole('dialog', { name: 'Connect data' });
+  return screen.findByRole('dialog', { name: 'Choose a semantic model' });
 };
 
 describe('Connect data', () => {
+  it('opens from a link that asks for it, as the one a concept without data has (#1509)', async () => {
+    app(undefined, '/ontologies/o-b?connect=data');
+    expect(await screen.findByRole('dialog', { name: 'Choose a semantic model' })).toBeInTheDocument();
+  });
+
   it('chooses no model beforehand, says what happens and marks only a model that is reviewed whole', async () => {
     const user = userEvent.setup();
     app();
     await screen.findByText('Concepts: 6');
     const dialog = await openDialog(user);
-    const first = await within(dialog).findByRole('radio', { name: /Procurement.*4 tables · 31 fields/ });
+    const first = await within(dialog).findByRole('radio', { name: /Procurement.*4 tables from Purchasing warehouse and Finance database/ });
+    expect(dialog).not.toHaveTextContent(/dataset/i);
     expect(first).not.toBeChecked();
-    expect(within(dialog).getByRole('button', { name: 'Find matches' })).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: 'Use this model' })).toBeDisabled();
     expect(await within(dialog).findAllByText('Reviewed')).toHaveLength(1);
-    expect(within(dialog).getByText('Your 6 concepts, their definitions and relationships stay as they are.')).toBeInTheDocument();
-    // A limit, not one more reassurance: it stands apart from the ticks.
+    expect(within(dialog).getByRole('heading', { name: 'What happens next' })).toBeInTheDocument();
+    expect(within(dialog).getByText('Stay as they are. Nothing is matched until you confirm it.')).toBeInTheDocument();
+    expect(within(dialog).getByText('You can add tables and connections to this semantic model at any time.')).toBeInTheDocument();
     const warning = within(dialog).getByRole('note');
-    expect(warning).toHaveTextContent('This choice is for goodThe semantic model cannot be changed later, or deleted while this ontology exists.');
+    expect(warning).toHaveTextContent('You cannot switch to another semantic model later. If you are not sure, look at it first.');
     expect(within(warning).getByTestId('WarningAmberIcon')).toBeInTheDocument();
-    expect(within(dialog).getByRole('list')).not.toHaveTextContent(/cannot be changed/);
+    // Nothing to open before a model is chosen
+    expect(within(warning).queryByRole('link')).not.toBeInTheDocument();
+    await user.click(first);
+    const look = within(warning).getByRole('link', { name: 'Open Procurement' });
+    expect(look).toHaveAttribute('href', '/semantic-models/m-1');
+    expect(look).toHaveAttribute('target', '_blank');
+    expect(within(dialog).queryByRole('link', { name: 'Create a semantic model' })).not.toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(sent).toEqual([]);
   });
@@ -104,7 +122,7 @@ describe('Connect data', () => {
     await screen.findByText('Concepts: 6');
     const dialog = await openDialog(user);
     await user.click(await within(dialog).findByRole('radio', { name: /Procurement/ }));
-    await user.click(within(dialog).getByRole('button', { name: 'Find matches' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Use Procurement' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     now = failed;
     // The model stays connected: only the build is tried again.
@@ -122,7 +140,7 @@ describe('Connect data', () => {
     await screen.findByText('Concepts: 6');
     const dialog = await openDialog(user);
     await user.click(await within(dialog).findByRole('radio', { name: /Procurement/ }));
-    await user.click(within(dialog).getByRole('button', { name: 'Find matches' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Use Procurement' }));
     await waitFor(() => expect(sent).toEqual(['m-1']));
     now = { ...ready, build: build('partial', ['done', 'failed', 'done', 'done', 'done']) };
     const again = await screen.findByRole('button', { name: 'Retry from step 2' }, { timeout: 8000 });
@@ -160,7 +178,7 @@ describe('Connect data', () => {
     // The only model is chosen already.
     expect(await within(dialog).findByRole('radio', { name: /Procurement/ })).toBeChecked();
     expect(within(dialog).getByText(/Knecta drafts them from the semantic model/)).toBeInTheDocument();
-    await user.click(within(dialog).getByRole('button', { name: 'Connect data' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Use Procurement' }));
     await waitFor(() => expect(sent).toEqual(['m-1']));
     now = ready;
     expect(await screen.findByRole('link', { name: 'Procurement' }, { timeout: 8000 })).toBeInTheDocument();
@@ -172,10 +190,10 @@ describe('Connect data', () => {
     const user = userEvent.setup();
     app();
     const dialog = await openDialog(user);
-    await user.click(await within(dialog).findByRole('radio', { name: /Finance/ }));
+    await user.click(await within(dialog).findByRole('radio', { name: /^Finance/ }));
     refuse = { status: 409, code: 'ONTOLOGY_HAS_SEMANTIC_MODEL' };
     now = ready;
-    await user.click(within(dialog).getByRole('button', { name: 'Find matches' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Use Finance' }));
     expect(await screen.findByText('Someone else already connected a semantic model to this ontology.')).toBeInTheDocument();
     expect(await screen.findByRole('link', { name: 'Procurement' })).toBeInTheDocument();
   });
@@ -184,9 +202,9 @@ describe('Connect data', () => {
     const user = userEvent.setup();
     app();
     const dialog = await openDialog(user);
-    await user.click(await within(dialog).findByRole('radio', { name: /Finance/ }));
+    await user.click(await within(dialog).findByRole('radio', { name: /^Finance/ }));
     refuse = { status: 409, code: 'SEMANTIC_MODEL_DELETING' };
-    await user.click(within(dialog).getByRole('button', { name: 'Find matches' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Use Finance' }));
     expect(await within(dialog).findByText('This semantic model is being deleted. Choose another one.')).toBeInTheDocument();
   });
 
@@ -197,6 +215,33 @@ describe('Connect data', () => {
       return openDialog(userEvent.setup());
     })();
     expect(await within(dialog).findByText('No semantic model is ready yet')).toBeInTheDocument();
+  });
+
+  it('offers a new semantic model to a person who may create one', async () => {
+    permissions.add('semantic_models:generate');
+    permissions.add('connections:read');
+    models = [model('m-1', 'Procurement', ['Purchasing warehouse'])];
+    const user = userEvent.setup();
+    app();
+    const dialog = await openDialog(user);
+    expect(await within(dialog).findByRole('radio', { name: /Procurement.*4 tables from Purchasing warehouse/ })).toBeChecked();
+    expect(dialog).not.toHaveTextContent('Finance database');
+    expect(within(dialog).getByText(/None of these has your data\?/)).toBeInTheDocument();
+    expect(within(dialog).getByRole('link', { name: 'Create a semantic model' })).toHaveAttribute('href', '/semantic-models/new');
+  });
+
+  it('leads from the steps on the Graph tab to the choice of a model', async () => {
+    server.use(http.get('*/api/ontologies/o-b/business', () => data({ ontologyId: 'o-b', exists: false, name: 'Supplier management', description: null, specVersion: '0.3.0.dev0', version: 0, counts: { concepts: 0, entityTypes: 0, valueTypes: 0, relationships: 0, mappings: 0 }, updatedAt: null })));
+    const user = userEvent.setup();
+    app();
+    const steps = await screen.findByTestId('data-steps');
+    // Without a concept the button of the first step comes first
+    expect(within(steps).queryByRole('button', { name: 'Choose a semantic model' })).not.toBeInTheDocument();
+    expect(within(steps).getByRole('button', { name: 'New concept' })).toBeInTheDocument();
+    server.use(http.get('*/api/ontologies/o-b/business', () => data({ ontologyId: 'o-b', exists: true, name: 'Supplier management', description: null, specVersion: '0.3.0.dev0', version: 1, counts: { concepts: 6, entityTypes: 6, valueTypes: 0, relationships: 0, mappings: 0 }, updatedAt: null })));
+    app(undefined, '/ontologies/o-b?entry=browse');
+    await user.click(await screen.findByRole('button', { name: 'Choose a semantic model' }));
+    expect(await screen.findByRole('dialog', { name: 'Choose a semantic model' })).toBeInTheDocument();
   });
 
   it.each(['ontologies:write', 'semantic_models:read'])('is not offered without %s', async (permission) => {
@@ -295,7 +340,7 @@ describe('Connect data', () => {
       const user = userEvent.setup();
       gaps();
       await user.click(await (await panel()).findByRole('button', { name: 'Connect data' }));
-      expect(await screen.findByRole('dialog', { name: 'Connect data' })).toBeInTheDocument();
+      expect(await screen.findByRole('dialog', { name: 'Choose a semantic model' })).toBeInTheDocument();
     });
 
     it('chooses a model with the keyboard alone, and Escape goes back to the button', async () => {
@@ -304,21 +349,23 @@ describe('Connect data', () => {
       const opener = await (await panel()).findByRole('button', { name: 'Connect data' });
       act(() => opener.focus());
       await user.keyboard('{Enter}');
-      const dialog = await screen.findByRole('dialog', { name: 'Connect data' });
+      const dialog = await screen.findByRole('dialog', { name: 'Choose a semantic model' });
       await within(dialog).findByRole('radio', { name: /Procurement/ });
       await user.keyboard('{Escape}');
       await waitFor(() => expect(opener).toHaveFocus());
 
       await user.keyboard('{Enter}');
-      const radio = await within(await screen.findByRole('dialog', { name: 'Connect data' })).findByRole('radio', { name: /Procurement/ });
+      const radio = await within(await screen.findByRole('dialog', { name: 'Choose a semantic model' })).findByRole('radio', { name: /Procurement/ });
       await user.tab();
       await user.tab();
       expect(radio).toHaveFocus();
       await user.keyboard(' ');
       expect(radio).toBeChecked();
       await user.tab();
+      expect(screen.getByRole('link', { name: 'Open Procurement' })).toHaveFocus();
       await user.tab();
-      expect(screen.getByRole('button', { name: 'Find matches' })).toHaveFocus();
+      await user.tab();
+      expect(screen.getByRole('button', { name: 'Use Procurement' })).toHaveFocus();
       await user.keyboard('{Enter}');
       await waitFor(() => expect(sent).toEqual(['m-1']));
       // The build, which comes next

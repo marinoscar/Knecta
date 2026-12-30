@@ -2108,6 +2108,7 @@ File: `apps/web/src/components/ontologies/CreateOntologyDialog.tsx`
 - Name (required, at most 255 characters) and description (optional, at most 1,000)
 - From a semantic model: a list of the "ready" models, one must be selected. When the list cannot be read, a sentence and **Retry**; the other start still works
 - From the business: no `semanticModelId` is sent; the new ontology opens at once
+- From the business or a file, a note: to answer with data, a semantic model is chosen later (#1507). No model picker there
 - Submit button disabled until valid
 - Error display
 
@@ -2133,12 +2134,12 @@ File: `apps/web/src/pages/OntologyDetailPage.tsx`
 |---|---|
 | Header | Chips "Business only", "Concepts: N", "Relationships: N", "No data connected"; "Value index: starts when data is connected". No RDF export, no rebuild |
 | "Available in the Data Agent" | On from the start, and can be switched: the Data Agent explains the concepts and says what has no data yet |
-| Graph, Business | The banner "No data is connected yet", then the usual views. Concepts keep "No data yet"; Browse has no "Needs attention" filter and no domain is marked, because every concept would be |
-| Graph, Business with no concepts | "No concepts yet" with **New concept**, second **Start from Excel**, and "Download a blank template" (`ontologies:write`) |
+| Graph, Business | The steps panel (`components/ontologies/DataSteps.tsx`, #1507) above the usual views: describe the business, choose a semantic model, match each concept to a table, ask about the numbers, and "See data gaps". The first step not done has the button (step 2 needs `ontologies:write`, `semantic_models:read` and a `ready` ontology; without the right to connect, it says who can). Hidden in full screen; on a phone it can be closed until the next visit. Concepts keep "No data yet"; Browse has no "Needs attention" filter and no domain is marked, because every concept would be |
+| Graph, Business with no concepts | The same panel; step 1 holds **New concept**, **Add domain**, **Start from Excel** and "Download a blank template" (`ontologies:write`) |
 | Graph, Mapping and Physical; Verified queries; Doctor; the Data tab of a concept | "Starts when data is connected" and one sentence on what the place will show |
 | Glossary, Data gaps, Review, History | As for any ontology |
 
-**Data gaps** (#1235; `components/ontologies/data-gaps/DataGapsPanel.tsx`, `?section=gaps`). What the business model describes and no data is mapped to, with how often it was asked for. The page works out no number itself. The banner "No data is connected yet" links to it. States, filters and the chat side: [BUSINESS-FIRST-ONTOLOGY.md](BUSINESS-FIRST-ONTOLOGY.md#data-gaps-and-missing-items-in-a-chat-bf8).
+**Data gaps** (#1235; `components/ontologies/data-gaps/DataGapsPanel.tsx`, `?section=gaps`). What the business model describes and no data is mapped to, with how often it was asked for. The page works out no number itself. The steps panel links to it. States, filters and the chat side: [BUSINESS-FIRST-ONTOLOGY.md](BUSINESS-FIRST-ONTOLOGY.md#data-gaps-and-missing-items-in-a-chat-bf8).
 
 The page of a business-only ontology asks the API for nothing that needs a semantic model: no data graph, value index, verified query, check-up or seed request (`__tests__/pages/BusinessOnlyOntology.test.tsx`).
 
