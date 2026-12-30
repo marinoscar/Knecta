@@ -1,6 +1,6 @@
 # Number formats of result columns
 
-Status: the format is worked out and sent (NF.1, #1485), the web result table and live preview draw it (NF.2, #1486), and the answer text and the Deep research report write numbers in it (NF.8, #1492; epic #1484). Charts do not yet: see "Not built yet".
+Status: the format is worked out and sent (NF.1, #1485), can be stored on a field or metric of a semantic model (NF.4, #1488), is drawn by the web result table and live preview (NF.2, #1486), and the answer text and the Deep research report write numbers in it (NF.8, #1492; epic #1484). Charts and editors: see "Not built yet".
 
 An answer once showed the year 2023 as `2,023`. A number alone does not say what it is, so the API decides, for every numeric column of a result, what the number means. The web and later consumers only draw it.
 
@@ -39,7 +39,7 @@ interface NumberFormat {
 
 A column whose type is not `number` has no format. Else the first rule that gives one wins (`apps/api/src/data-agent/agent/utils/column-formats.ts`):
 
-1. **The semantic model** states the column's format. Not built yet (NF.4): no caller passes it. A format that reaches a column this way keeps `source: 'model'`.
+1. **The semantic model** states the column's format ("In the semantic model" below). A format that reaches a column this way keeps `source: 'model'`.
 2. **The SQL** that ran, after any repair, proves it (`source: 'sql'`).
 3. **The name and the values** together (`source: 'name'`).
 4. **The default** (`source: 'default'`): `number`, with decimals by size.
@@ -84,6 +84,40 @@ A name that only says percent (`margin_pct`) does not make a percent: the scale 
 
 A `year` from the SQL is refused when a value is not a whole number from 0 to 9999.
 
+## In the semantic model
+
+A field or a metric may state its format: the value `number_format` of its Knecta extension (`custom_extensions`, vendor `COMMON`).
+
+```json
+{"knecta":{"number_format":{"kind":"amount","decimals":2,"currency":"USD"}}}
+```
+
+| Key | Rule |
+|---|---|
+| `kind` | required: `year`, `code`, `count`, `amount`, `percent`, `unit` or `number` |
+| `decimals` | whole number from 0 to 10; not with `year`, `code` or `count` |
+| `currency` | three capital letters; only with `amount` |
+| `percent_scale` | `fraction` or `percent`; required with `percent`, only there |
+| `unit` | 1 to 20 characters, one line; required with `unit`, only there |
+
+No other key is allowed. A format on a dataset, relationship or concept means nothing.
+
+**Code:** `apps/api/src/semantic-models/agent/osi/number-format-value.ts` holds the schema and `readNumberFormat(fragment)`, which answers the `NumberFormat` (`percent_scale` as `percentScale`, `source: 'model'`), or null for none or an invalid one; it never throws. The rules are checked in the structural validator (`validateAndFixModel`), which every write runs: create and replace of an element, `elements/check`, `PATCH` of the document, YAML and JSON import, `validate`. A broken value is 422 `MODEL_INVALID` with a problem pointing at the element (an import answers its own `IMPORT_INVALID`, `validate` lists it in `fatalIssues`).
+
+**It says how a value is shown, nothing about the data** (`KNECTA_PRESENTATION_KEYS`):
+
+| Where | The format |
+|---|---|
+| model hash ("ontology out of date"), ontology graph, context pack, embeddings, prompts | left out: setting, changing or removing it leaves them identical |
+| change of structure (`access/model-structure.ts`) | a text: a person with level `edit` and no access to the connection may change it |
+| element rows | an edit of the element; no review or check status changes, no reference is rewritten |
+| change history | one version, the changed field `number_format` |
+| regeneration | left out of the comparison; the element keeps its format, a run's is taken only for an element without one that is not protected (applying a waiting version by hand takes its format too when the element has none) |
+| element summaries (list, detail, check again) | `numberFormat`, only when set |
+| YAML and JSON export (0.1.1 and 0.3) and import | carried in the extension |
+
+**In an answer** (`apps/api/src/data-agent/agent/utils/model-formats.ts`): built once per answer from the model as it is now, so no rebuild is needed; no query, no cache. A result column traced to a table and column finds the dataset among those of the step's connection, then the field that reads the column (for a query dataset also the field of that name). The rules for aggregates apply to the format: `SUM(net_amount)` keeps an amount in USD, `COUNT` is a count, `net_amount / orders` gets none. A calculated column (not a plain one) with the name of a metric that states a format, without case, takes the metric's. Two metrics of one name with different formats state nothing. Standard and Deep research do the same.
+
 ## In the web
 
 `apps/web/src/ui/numberFormat.ts` (design system §8.15):
@@ -125,7 +159,6 @@ The rows fallback of both (`column = value` lines) shows the raw values.
 ## Not built yet
 
 - NF.3 (#1487): charts.
-- NF.4 (#1488): formats stored on fields and metrics of the semantic model, and used in answers.
 - NF.5 (#1489): editors.
 - NF.6 (#1490): proposed at generation.
 - NF.7 (#1491): Excel.

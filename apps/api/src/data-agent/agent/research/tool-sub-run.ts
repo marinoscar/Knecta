@@ -527,6 +527,9 @@ function stateOfStatement(
         rows: result.rows,
         sql,
         databaseType: connection.databaseType,
+        ...(deps.graph.modelFormats
+          ? { formatOfColumn: deps.graph.modelFormats.formatOfColumn(connection.sourceKey), formatOfMetric: deps.graph.modelFormats.formatOfMetric }
+          : {}),
         onError: (errorKind) => logger.warn(`column_formats_failed subQuestion=${subQuestion.id} errorKind=${errorKind}`),
       }),
     ),

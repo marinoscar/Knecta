@@ -27,6 +27,7 @@ const OTHER_NAMES: Record<string, string> = {
   'data-agent/agent/evidence/build-evidence.ts': 'a column reference',
   'data-agent/agent/research/tools/submit-checks.ts': 'a dataset.field reference of a declared measure',
   'data-agent/agent/suggestions/follow-ups.ts': 'a column reference',
+  'data-agent/agent/utils/model-formats.ts': 'the table name of a result column',
   'data-agent/agent/utils/name-suggestions.ts': 'a name in a warehouse error',
   'data-agent/agent/utils/result-columns.ts': 'a result column',
   'data-agent/agent/utils/statement-fan-out.ts': 'a dataset.field reference of a declared measure',

@@ -158,6 +158,8 @@ export function parseImportDocument(input: unknown, format?: ImportFormat): Obj 
 export function structuralPointer(message: string): string {
   let m = /^Dataset\[(\d+)\](?: "[^"]*")?\.fields\[(\d+)\]/.exec(message);
   if (m) return `/semantic_model/0/datasets/${m[1]}/fields/${m[2]}`;
+  m = /^Dataset\[(\d+)\](?: "[^"]*")?\.metrics\[(\d+)\]/.exec(message);
+  if (m) return `/semantic_model/0/datasets/${m[1]}/metrics/${m[2]}`;
   m = /^Dataset\[(\d+)\]/.exec(message);
   if (m) return `/semantic_model/0/datasets/${m[1]}`;
   m = /^Relationship\[(\d+)\]/.exec(message);

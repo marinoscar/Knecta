@@ -28,6 +28,7 @@ import { formatNameSuggestions, suggestRepairNames } from '../utils/name-suggest
 import { FULL_QUERY_ROW_CAP, STATE_ROW_LIMIT } from '../utils/result-caveats';
 import { buildStepResultEvent } from '../utils/step-result-event';
 import { columnFormatsOf, formatOfInputColumns } from '../utils/column-formats';
+import type { ModelFormats } from '../utils/model-formats';
 import type { FormatOfColumn } from '../../../common/sql/output-formats';
 import { buildColumnLabelIndex, describeResultColumns, storedRows } from '../utils/result-columns';
 import { runEmptyResultProbe, warehouseMs } from '../utils/empty-result-probe';
@@ -188,6 +189,7 @@ export function createExecutorNode(
   sqlErrors: SqlErrorLog | null = null, // DIAG2.2: categories of the errors nothing else keeps; never changes the run
   sourceChanges: SourceChangeGuard | null = null, // OD.17: stops a failed query that needs a broken element; null when the guard is off
   combineConfig: ExecutorCombineConfig | null = null, // #649; null while the model has one connection
+  modelFormats: ModelFormats | null = null, // NF.4: the formats the semantic model states
 ) {
   // Bind web search (server-side) once at node creation time so all invocations
   // within this node share the same bound LLM instance.
@@ -291,6 +293,7 @@ export function createExecutorNode(
         columns: data.columns,
         rows: data.rows,
         ...ran,
+        ...(modelFormats ? { formatOfMetric: modelFormats.formatOfMetric } : {}),
         onError: (errorKind) => logger.warn(`column_formats_failed step=${stepResult.stepId} errorKind=${errorKind}`),
       });
       stepResult.columns = describeResultColumns(data.columns, data.rows, labelsOf(), formats);
@@ -747,7 +750,11 @@ export function createExecutorNode(
                 if (coverage) stepResult.periodCoverage = coverage;
               }
 
-              const formats = storeResult(stepResult, data, stepCap, { sql: ranSql, databaseType: place.databaseType });
+              const formats = storeResult(stepResult, data, stepCap, {
+                sql: ranSql,
+                databaseType: place.databaseType,
+                ...(modelFormats ? { formatOfColumn: modelFormats.formatOfColumn(sourceOf(step.id).sourceKey) } : {}),
+              });
 
               if (data.truncated && step.partOf !== undefined) notRouted.refusal = truncatedPart(step.partOf, step.id, stepCap);
 

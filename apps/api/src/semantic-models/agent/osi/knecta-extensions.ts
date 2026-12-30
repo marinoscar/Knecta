@@ -58,6 +58,21 @@ export const KNECTA_DISPLAY_ONLY_KEYS = {
 type DisplayOnlyKind = keyof typeof KNECTA_DISPLAY_ONLY_KEYS;
 
 /**
+ * Knecta keys that only say how a value is shown (NF.4, #1488): the number
+ * format of a field or a metric. They are left out of the inline shape, so
+ * they never change the model hash, the ontology graph, a prompt or what a
+ * regeneration compares. Unlike the display-only keys, a change of one is an
+ * edit of the element: `keepPresentation` keeps them, in an extension of their
+ * own. Read a format with `number-format-value.ts`.
+ */
+export const KNECTA_PRESENTATION_KEYS = {
+  field: ['number_format'],
+  metric: ['number_format'],
+} as const;
+
+type PresentationKind = keyof typeof KNECTA_PRESENTATION_KEYS;
+
+/**
  * Knecta keys that say which table an element is (#639): `source_key`, the
  * source of the model a table dataset belongs to; and, for a query dataset
  * (#668), `source_kind` (`"query"`) and `source_keys`, the sources its query
@@ -83,6 +98,12 @@ export interface KnectaInlineOptions {
    * a content compare or a prompt.
    */
   keepDisplayOnly?: boolean;
+  /**
+   * Keep the presentation keys (`KNECTA_PRESENTATION_KEYS`), in a Knecta
+   * extension of their own. For edit detection, change history and a document
+   * that is stored again; implied by `keepDisplayOnly`.
+   */
+  keepPresentation?: boolean;
 }
 
 type Obj = Record<string, unknown>;
@@ -233,6 +254,45 @@ export function attachKnectaValues(element: Obj, values: Obj): Obj {
   return { ...element, custom_extensions: list };
 }
 
+/**
+ * A copy of a field or metric without its presentation values (NF.4): the
+ * element as it was before it got them, so an extension that held nothing
+ * else goes, and `custom_extensions` with it when it was the only entry. The
+ * element itself when it has none.
+ */
+export function withoutPresentationValues<T>(element: T, kind: PresentationKind): T {
+  if (!isObject(element)) return element;
+  const i = knectaEntryIndex(element);
+  if (i < 0) return element;
+  const keys = KNECTA_PRESENTATION_KEYS[kind] as readonly string[];
+  const values = parseKnectaData((element.custom_extensions as unknown[])[i]) as Obj;
+  if (!keys.some((k) => k in values)) return element;
+  const rest = Object.fromEntries(Object.entries(values).filter(([k]) => !keys.includes(k)));
+  const list = [...(element.custom_extensions as unknown[])];
+  const entry = list[i] as Obj;
+  const data = JSON.parse(entry.data as string) as Obj;
+  if (Object.keys(rest).length === 0 && Object.keys(data).length === 1) list.splice(i, 1);
+  else list[i] = { ...entry, data: JSON.stringify({ ...data, [KNECTA_EXTENSION_KEY]: rest }) };
+  const copy: Obj = { ...element };
+  if (list.length > 0) copy.custom_extensions = list;
+  else delete copy.custom_extensions;
+  return copy as T;
+}
+
+/**
+ * Give `to` the presentation values `from` has (a copy, or `to` itself when
+ * there is nothing to carry). A value `from` lacks is left as `to` has it: a
+ * regenerated version keeps the format the element has, and brings one only
+ * to an element without.
+ */
+export function carryPresentationValues<T>(from: unknown, to: T, kind: PresentationKind): T {
+  if (!isObject(to)) return to;
+  const theirs = readKnectaExtension(from);
+  const values: Obj = {};
+  for (const k of KNECTA_PRESENTATION_KEYS[kind]) if (theirs[k] !== undefined) values[k] = theirs[k];
+  return attachKnectaValues(to, values) as T;
+}
+
 /** Split extension values into the display-only ones, those that identify the element and the rest. */
 function splitExtension(ext: Obj, kind: DisplayOnlyKind): { display: Obj; identity: Obj; rest: Obj } {
   const out = { display: {} as Obj, identity: {} as Obj, rest: {} as Obj };
@@ -336,22 +396,35 @@ export function moveKnectaDataToExtensions(document: unknown): KnectaMoveSummary
  */
 export function withKnectaInline<T>(
   element: T,
-  kind: 'dataset' | 'field' | 'relationship',
+  kind: 'dataset' | 'field' | 'relationship' | 'metric',
   options: KnectaInlineOptions = {},
 ): T {
   if (!isObject(element)) return element;
+  const keepPresentation = options.keepPresentation === true || options.keepDisplayOnly === true;
+  // A metric stays whole; only its presentation values are left out
+  if (kind === 'metric') return keepPresentation ? element : withoutPresentationValues(element, 'metric');
   let out: Obj = element;
-  if (kind === 'dataset' && Array.isArray(element.fields)) {
-    const fields = element.fields.map((f) => withKnectaInline(f, 'field'));
-    if (fields.some((f, i) => f !== (element.fields as unknown[])[i])) out = { ...out, fields };
+  if (kind === 'dataset') {
+    for (const [key, childKind] of [['fields', 'field'], ['metrics', 'metric']] as const) {
+      const children = element[key];
+      if (!Array.isArray(children)) continue;
+      const inline = children.map((c) => withKnectaInline(c, childKind, { keepPresentation }));
+      if (inline.some((c, i) => c !== children[i])) out = { ...out, [key]: inline };
+    }
   }
   const i = knectaEntryIndex(element);
   if (i < 0) return out as T;
   const all = parseKnectaData((element.custom_extensions as unknown[])[i]) as Obj;
   const split = kind === 'field' ? { display: {}, identity: {}, rest: all } : splitExtension(all, kind);
-  const ext = split.rest;
+  const presentationKeys = (kind === 'field' ? KNECTA_PRESENTATION_KEYS.field : []) as readonly string[];
+  const presentation = Object.fromEntries(Object.entries(split.rest).filter(([k]) => presentationKeys.includes(k)));
+  const ext = Object.fromEntries(Object.entries(split.rest).filter(([k]) => !presentationKeys.includes(k)));
   const rest = (element.custom_extensions as unknown[]).filter((_, j) => j !== i);
-  const kept: Obj = { ...(options.keepIdentity ? split.identity : {}), ...(options.keepDisplayOnly ? split.display : {}) };
+  const kept: Obj = {
+    ...(options.keepIdentity ? split.identity : {}),
+    ...(options.keepDisplayOnly ? split.display : {}),
+    ...(keepPresentation ? presentation : {}),
+  };
   if (Object.keys(kept).length > 0) {
     rest.push({ vendor_name: KNECTA_EXTENSION_VENDOR, data: JSON.stringify({ [KNECTA_EXTENSION_KEY]: kept }) });
   }
@@ -396,8 +469,9 @@ export function withKnectaInline<T>(
  * Knecta values: an ontology built from it is not reported out of date, and a
  * benchmark suite's gold copy stays "factory". Never stored.
  *
- * The display-only values (domains, SMQ.19) are left out, so they never
- * change the hash. `keepDisplayOnly` keeps them, for the one caller that
+ * The display-only values (domains, SMQ.19) and the presentation values
+ * (number formats, NF.4) are left out, so they never change the hash.
+ * `keepDisplayOnly` keeps both, for the one caller that
  * stores the result again after a merge (a regeneration). The source key of a
  * dataset (#639) always stays: another source is another table.
  */
@@ -411,6 +485,7 @@ export function inlineKnectaDocument(document: unknown, options: KnectaInlineOpt
       const out: Obj = { ...(options.keepDisplayOnly ? def : withoutModelDisplayOnly(def)) };
       if (Array.isArray(def.datasets)) out.datasets = def.datasets.map((d) => withKnectaInline(d, 'dataset', { ...options, keepIdentity: true }));
       if (Array.isArray(def.relationships)) out.relationships = def.relationships.map((r) => withKnectaInline(r, 'relationship', { keepDisplayOnly: options.keepDisplayOnly }));
+      if (Array.isArray(def.metrics)) out.metrics = def.metrics.map((m) => withKnectaInline(m, 'metric', options));
       return out;
     }),
   };

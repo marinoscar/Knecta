@@ -20,7 +20,7 @@ const NEWLINE = /\r\n|\r|\n/;
 /** In the order they are shown. */
 const FIELDS: readonly ChangedField[] = [
   'name', 'expression', 'description', 'synonyms', 'source', 'primary_key', 'unique_keys', 'from_columns', 'to_columns',
-  'relationship_note', 'dimension', 'content', 'domains', 'other', 'review_status', 'check_status',
+  'relationship_note', 'dimension', 'number_format', 'content', 'domains', 'other', 'review_status', 'check_status',
 ];
 const STATUSES: readonly ChangedField[] = ['review_status', 'check_status'];
 /** Kinds with a stored review and check. */
@@ -144,7 +144,8 @@ function extensionsOf(kind: HistoryKind, value: unknown): unknown[] {
     try {
       const data: unknown = JSON.parse(entry.data);
       if (!isObj(data)) return [entry];
-      const own = kind === 'dataset' && isObj(data.knecta) ? { ...data, knecta: without(data.knecta, IDENTITY) } : data;
+      const hidden = kind === 'dataset' ? IDENTITY : kind === 'field' || kind === 'metric' ? ['number_format'] : null;
+      const own = hidden && isObj(data.knecta) ? { ...data, knecta: without(data.knecta, hidden) } : data;
       const kept = Object.fromEntries(Object.entries(own).filter(([, v]) => !(isObj(v) && Object.keys(v).length === 0)));
       return Object.keys(kept).length > 0 ? [{ ...entry, data: kept }] : [];
     } catch {
@@ -220,6 +221,10 @@ function sideOf(kind: HistoryKind, field: ChangedField, state: HistoryElementSta
       return { lines: split(noteOf(b)) };
     case 'dimension':
       return { lines: b.dimension === undefined ? [] : split(fragmentYaml(b.dimension)) };
+    case 'number_format': {
+      const format = knectaValue(b, 'number_format');
+      return { lines: format === undefined ? [] : split(fragmentYaml(format)) };
+    }
     case 'content':
       return { lines: split(contentText(kind, fragment)) };
     case 'domains':
@@ -258,6 +263,8 @@ function labelOf(kind: HistoryKind, field: ChangedField, sides: readonly (Histor
       return 'Note for AI';
     case 'dimension':
       return 'Time settings';
+    case 'number_format':
+      return 'Number format';
     case 'content':
       return ({ domains: 'Business domains', mapping: 'Mapping', context: 'Text' } as Partial<Record<HistoryKind, string>>)[kind] ?? 'Definition';
     case 'domains':

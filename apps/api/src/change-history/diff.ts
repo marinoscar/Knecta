@@ -3,7 +3,7 @@
  * "Diff rules"). Pure: no database, no logging.
  */
 import { runToEnd, runYielding, type Steps } from '../common/utils/yield-to-event-loop';
-import { detachKnectaValues, KNECTA_IDENTITY_KEYS } from '../semantic-models/agent/osi/knecta-extensions';
+import { detachKnectaValues, KNECTA_IDENTITY_KEYS, readKnectaExtension, withoutPresentationValues } from '../semantic-models/agent/osi/knecta-extensions';
 import { definitionOf, ELEMENT_KINDS, elementContent, stableJson, type ElementKind } from '../semantic-models/elements/element-document';
 import {
   CHANGED_FIELDS,
@@ -197,6 +197,7 @@ function nameKeys(kind: HistoryItemKind, a: Obj, b: Obj, names: Set<ChangedField
     if (same(a[key], b[key])) continue;
     if (key === 'ai_context') nameContext(kind, a[key], b[key], names);
     else if (key === 'custom_extensions' && kind === 'dataset') nameExtensions(a, b, names);
+    else if (key === 'custom_extensions' && (kind === 'field' || kind === 'metric')) namePresentation(kind, a, b, names);
     else if (key === 'annotations') nameAnnotations(a[key], b[key], names);
     else names.add(FIELD_OF_KEY[key] ?? 'other');
   }
@@ -219,6 +220,14 @@ function nameExtensions(a: Obj, b: Obj, names: Set<ChangedField>): void {
   const [x, y] = [detachKnectaValues(a, KNECTA_IDENTITY_KEYS), detachKnectaValues(b, KNECTA_IDENTITY_KEYS)];
   if (!same(x.values, y.values)) names.add('source');
   if (!same(x.element.custom_extensions ?? [], y.element.custom_extensions ?? [])) names.add('other');
+}
+
+/** A number format of a field or metric (NF.4); anything else in an extension is `other`. */
+function namePresentation(kind: 'field' | 'metric', a: Obj, b: Obj, names: Set<ChangedField>): void {
+  const [x, y] = [readKnectaExtension(a), readKnectaExtension(b)];
+  if (!same(x.number_format ?? null, y.number_format ?? null)) names.add('number_format');
+  const rest = (side: Obj) => withoutPresentationValues(side, kind).custom_extensions ?? [];
+  if (!same(rest(a), rest(b))) names.add('other');
 }
 
 /** Of a business concept or relationship, or of the root record (its domain list). */

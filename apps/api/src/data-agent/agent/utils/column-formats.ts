@@ -1,7 +1,8 @@
 /**
  * The number format of each result column (NF.1; docs/specs/NUMBER-FORMATS.md).
  * The first rule that applies wins: what is known of the column (the semantic
- * model, then the SQL), the name and the values together, and a default by
+ * model, then the SQL; a metric's stated format for a calculated column of its
+ * name, NF.4), the name and the values together, and a default by
  * size. Code decides; no model is asked. Pure: no I/O, no logging.
  */
 import { autoDecimals, type NumberFormat } from '../../../common/format/number-format';
@@ -69,10 +70,12 @@ export interface ResolveColumnFormatsInput {
   types: Array<ResultColumn['type']>;
   /** By position (`outputFormats`); absent: the SQL was not read. */
   hints?: OutputFormatHint[];
+  /** The format of the metric of this name (`ModelFormats`, NF.4). */
+  formatOfMetric?: (name: string) => NumberFormat | null;
 }
 
 /** One format per column, by position; null for a column that is not a number. */
-export function resolveColumnFormats({ columns, rows, types, hints }: ResolveColumnFormatsInput): Array<NumberFormat | null> {
+export function resolveColumnFormats({ columns, rows, types, hints, formatOfMetric }: ResolveColumnFormatsInput): Array<NumberFormat | null> {
   return columns.map((name, i) => {
     if (types[i] !== 'number') return null;
     const values: number[] = [];
@@ -81,6 +84,10 @@ export function resolveColumnFormats({ columns, rows, types, hints }: ResolveCol
       if (v !== null && Number.isFinite(v)) values.push(v);
     }
     const hint = hints?.[i];
+    // A calculated column that carries a metric's name is that metric: its format wins over the SQL's
+    const metric = hint?.computed ? formatOfMetric?.(name) : null;
+    const stated = metric ? fromHint(metric, values) : null;
+    if (stated) return stated;
     const known = hint?.format ? fromHint(hint.format, values) : null;
     if (known) return known;
     const named = hint?.computed ? null : byName(name, values);
@@ -100,6 +107,7 @@ export function columnFormatsOf(input: {
   sql: string;
   databaseType: string | null | undefined;
   formatOfColumn?: FormatOfColumn;
+  formatOfMetric?: ResolveColumnFormatsInput['formatOfMetric'];
   onError?: (errorKind: string) => void;
 }): Array<NumberFormat | null> | null {
   try {
@@ -107,7 +115,7 @@ export function columnFormatsOf(input: {
     const dialect = sqlDialectOf(input.databaseType);
     const types = columns.map((_name, i) => inferColumnType(rows.map((r) => (Array.isArray(r) ? r[i] : null))));
     const hints = dialect ? outputFormats(sql, dialect, columns, input.formatOfColumn) : undefined;
-    return resolveColumnFormats({ columns, rows, types, hints });
+    return resolveColumnFormats({ columns, rows, types, hints, formatOfMetric: input.formatOfMetric });
   } catch (error) {
     input.onError?.(error instanceof Error ? error.constructor.name : 'error');
     return null;
