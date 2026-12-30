@@ -63,6 +63,7 @@ const ENTRY_POINTS = [
   'restoreElement',
   'restoreLayer',
   'upload',
+  'usage', // CatalogUsageService
 ];
 
 function sources(dir: string): string[] {

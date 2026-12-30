@@ -105,7 +105,7 @@ describeIfDb('Context selection on stored data (PostgreSQL, #1339)', () => {
     const { JwtService } = require('@nestjs/jwt') as typeof import('@nestjs/jwt');
     token = real.module.get(JwtService, { strict: false }).sign({ sub: user.id, email: user.email, roles: ['contributor'] });
     connectionId = randomUUID();
-    await db.dataConnection.create({ data: { id: connectionId, name: 'tienda', dbType: 'postgresql', host: 'localhost', port: 5432, lastTestResult: true } });
+    await db.dataConnection.create({ data: { id: connectionId, name: 'tienda', dbType: 'postgresql', host: 'localhost', port: 5432, lastTestResult: true, ownerUserId: user.id } });
   });
 
   beforeEach(() => {

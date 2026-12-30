@@ -19,6 +19,7 @@ import { Client } from 'pg';
 import { encrypt, getEncryptionKey } from '../src/common/utils/encryption.util';
 import { DiscoveryService } from '../src/discovery/discovery.service';
 import { DatasetQueryTestService } from '../src/semantic-models/dataset-queries/dataset-query-test.service';
+import { asAdmin } from './helpers/people';
 
 const database = process.env.DATASET_QUERY_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -154,7 +155,7 @@ FROM ${SCHEMA}.customers c
 JOIN ${SCHEMA}.orders o ON o.customer_id = c.customer_id
 WHERE c.segment <> '${QUERY_MARKER}'
 ORDER BY c.customer_id, o.order_id;`;
-    const response = await service.test(MODEL, { sql }, USER);
+    const response = await service.test(MODEL, { sql }, asAdmin(USER));
 
     expect(response.status).toBe('passed');
     expect(outcomes(response)).toEqual({ read_only: 'passed', tables_exist: 'passed', runs: 'passed', column_names: 'passed' });
@@ -193,7 +194,7 @@ ORDER BY c.customer_id, o.order_id;`;
   it('hides columns named with a hyphen, a space or a dot, also renamed or computed (#738)', async () => {
     const { service } = serviceFor('reader');
     const sql = `SELECT person_id, "E-Mail", "Full Name", "full.name", EMAIL AS "EMAIL", "E-Mail" AS a, upper(p."Full Name") AS b, "Order Status" FROM ${SCHEMA}.people p`;
-    const response = await service.test(MODEL, { sql }, USER);
+    const response = await service.test(MODEL, { sql }, asAdmin(USER));
 
     expect(response.status).toBe('passed');
     expect(response.columns.filter((c) => c.hidden).map((c) => c.name)).toEqual(['E-Mail', 'Full Name', 'full.name', 'EMAIL', 'a', 'b']);
@@ -203,7 +204,7 @@ ORDER BY c.customer_id, o.order_id;`;
 
   it('says a login that may change the tables is not read-only', async () => {
     const { service } = serviceFor('owner');
-    const response = await service.test(MODEL, { sql: `SELECT customer_id FROM ${SCHEMA}.customers` }, USER);
+    const response = await service.test(MODEL, { sql: `SELECT customer_id FROM ${SCHEMA}.customers` }, asAdmin(USER));
     expect(response.status).toBe('passed');
     expect(response.readOnlyLogin).toBe(false);
     expect(response.truncated).toBe(true);
@@ -215,7 +216,7 @@ ORDER BY c.customer_id, o.order_id;`;
     // The owner may insert: only the read-only transaction stands in the way
     const { service } = serviceFor('owner');
     const before = await traces();
-    const response = await service.test(MODEL, { sql: `SELECT ${SCHEMA}.leave_a_trace() AS written, customer_id FROM ${SCHEMA}.customers` }, USER);
+    const response = await service.test(MODEL, { sql: `SELECT ${SCHEMA}.leave_a_trace() AS written, customer_id FROM ${SCHEMA}.customers` }, asAdmin(USER));
 
     expect(response.status).toBe('blocked');
     expect(response.checks[0]).toEqual({ name: 'read_only', outcome: 'failed', code: 'write_refused' });
@@ -239,7 +240,7 @@ ORDER BY c.customer_id, o.order_id;`;
       jest.spyOn(discovery, 'listTables'),
       jest.spyOn(discovery, 'canWriteTables'),
     ];
-    const response = await service.test(MODEL, { sql }, USER);
+    const response = await service.test(MODEL, { sql }, asAdmin(USER));
 
     expect(response.status).toBe('blocked');
     expect(response.checks[0].outcome).toBe('failed');
@@ -250,7 +251,7 @@ ORDER BY c.customer_id, o.order_id;`;
   it('answers failed for an unknown column, with its line and a name suggestion', async () => {
     const { service } = serviceFor('reader');
     const sql = `SELECT c.customer_id,\n       c.emial\nFROM ${SCHEMA}.customers c`;
-    const response = await service.test(MODEL, { sql }, USER);
+    const response = await service.test(MODEL, { sql }, asAdmin(USER));
 
     expect(response.status).toBe('failed');
     expect(outcomes(response)).toEqual({ read_only: 'passed', tables_exist: 'passed', runs: 'failed', column_names: 'not_run' });
@@ -260,7 +261,7 @@ ORDER BY c.customer_id, o.order_id;`;
 
   it('answers failed for a table the catalog lacks, with the nearest name', async () => {
     const { service } = serviceFor('reader');
-    const response = await service.test(MODEL, { sql: `SELECT customer_id FROM ${SCHEMA}.custmers` }, USER);
+    const response = await service.test(MODEL, { sql: `SELECT customer_id FROM ${SCHEMA}.custmers` }, asAdmin(USER));
 
     expect(response.status).toBe('failed');
     expect(outcomes(response)).toEqual({ read_only: 'passed', tables_exist: 'failed', runs: 'not_run', column_names: 'not_run' });
@@ -269,19 +270,19 @@ ORDER BY c.customer_id, o.order_id;`;
 
   it('answers failed for a column name used twice and for a column without a name', async () => {
     const { service } = serviceFor('reader');
-    const twice = await service.test(MODEL, { sql: `SELECT c.customer_id, o.customer_id FROM ${SCHEMA}.customers c JOIN ${SCHEMA}.orders o ON o.customer_id = c.customer_id` }, USER);
+    const twice = await service.test(MODEL, { sql: `SELECT c.customer_id, o.customer_id FROM ${SCHEMA}.customers c JOIN ${SCHEMA}.orders o ON o.customer_id = c.customer_id` }, asAdmin(USER));
     expect(twice.status).toBe('failed');
     expect(twice.problems).toEqual([{ code: 'duplicate_column', columnName: 'customer_id' }]);
     expect(twice.rows).toEqual([]);
 
-    const unnamed = await service.test(MODEL, { sql: `SELECT customer_id, spent * 2 FROM ${SCHEMA}.customers` }, USER);
+    const unnamed = await service.test(MODEL, { sql: `SELECT customer_id, spent * 2 FROM ${SCHEMA}.customers` }, asAdmin(USER));
     expect(unnamed.status).toBe('failed');
     expect(unnamed.problems).toEqual([{ code: 'unnamed_column' }]);
   });
 
   it('returns a code for an error in the data, never the text of the database', async () => {
     const { service } = serviceFor('reader');
-    const response = await service.test(MODEL, { sql: `SELECT customer_id, segment::int AS n FROM ${SCHEMA}.customers ORDER BY customer_id` }, USER);
+    const response = await service.test(MODEL, { sql: `SELECT customer_id, segment::int AS n FROM ${SCHEMA}.customers ORDER BY customer_id` }, asAdmin(USER));
 
     expect(response.status).toBe('failed');
     expect(response.problems).toEqual([{ code: 'query_failed', engineCode: '22P02' }]);
@@ -292,7 +293,7 @@ ORDER BY c.customer_id, o.order_id;`;
 
   it('answers inconclusive, not failed and not passed, when the connection is down', async () => {
     const { service } = serviceFor('unreachable');
-    const response = await service.test(MODEL, { sql: `SELECT customer_id FROM ${SCHEMA}.customers` }, USER);
+    const response = await service.test(MODEL, { sql: `SELECT customer_id FROM ${SCHEMA}.customers` }, asAdmin(USER));
 
     expect(response.status).toBe('inconclusive');
     expect(response.checks[0]).toEqual({ name: 'read_only', outcome: 'passed' });
@@ -303,7 +304,7 @@ ORDER BY c.customer_id, o.order_id;`;
 
   it('answers inconclusive for a table the login may not read', async () => {
     const { service } = serviceFor('reader');
-    const response = await service.test(MODEL, { sql: `SELECT id FROM ${SCHEMA}.secret` }, USER);
+    const response = await service.test(MODEL, { sql: `SELECT id FROM ${SCHEMA}.secret` }, asAdmin(USER));
 
     expect(response.status).toBe('inconclusive');
     expect(outcomes(response)).toMatchObject({ tables_exist: 'passed', runs: 'inconclusive' });
@@ -316,7 +317,7 @@ ORDER BY c.customer_id, o.order_id;`;
     const response = await service.test(
       MODEL,
       { sql: `SELECT c.customer_id FROM ${SCHEMA}.customers c, generate_series(1, 2000000000) AS g WHERE g < 0` },
-      USER,
+      asAdmin(USER),
     );
 
     expect(response.status).toBe('inconclusive');
@@ -332,7 +333,7 @@ ORDER BY c.customer_id, o.order_id;`;
       ['creates a table', 'make_a_table'],
     ])('refuses a function that %s', async (_name, fn) => {
       const { service } = serviceFor('owner');
-      const response = await service.test(MODEL, { sql: `SELECT ${SCHEMA}.${fn}() AS n` + ` FROM ${SCHEMA}.customers` }, USER);
+      const response = await service.test(MODEL, { sql: `SELECT ${SCHEMA}.${fn}() AS n` + ` FROM ${SCHEMA}.customers` }, asAdmin(USER));
 
       expect(response.status).toBe('blocked');
       expect(response.problems.map((p) => p.code)).toEqual(['write_refused']);
@@ -346,7 +347,7 @@ ORDER BY c.customer_id, o.order_id;`;
       const opened = jest.spyOn(discovery, 'openReadOnlySession');
       const catalog = jest.spyOn(discovery, 'listTableAccess');
       const call = fn === 'nextval' ? `nextval('${SCHEMA}.ticket')` : `setval('${SCHEMA}.ticket', 5)`;
-      const response = await service.test(MODEL, { sql: `SELECT ${call} AS n FROM ${SCHEMA}.customers` }, USER);
+      const response = await service.test(MODEL, { sql: `SELECT ${call} AS n FROM ${SCHEMA}.customers` }, asAdmin(USER));
 
       expect(response.status).toBe('blocked');
       expect(opened).not.toHaveBeenCalled();
@@ -357,7 +358,7 @@ ORDER BY c.customer_id, o.order_id;`;
     it('writes nothing through a function that switches its transaction back to read-write', async () => {
       const { service } = serviceFor('owner');
       const before = await traces();
-      const response = await service.test(MODEL, { sql: `SELECT ${SCHEMA}.unlock_and_write() AS n FROM ${SCHEMA}.customers` }, USER);
+      const response = await service.test(MODEL, { sql: `SELECT ${SCHEMA}.unlock_and_write() AS n FROM ${SCHEMA}.customers` }, asAdmin(USER));
 
       expect(response.status).not.toBe('passed');
       expect(response.rows).toEqual([]);
@@ -371,7 +372,7 @@ ORDER BY c.customer_id, o.order_id;`;
       const response = await service.test(
         MODEL,
         { sql: `SELECT ${SCHEMA}.unlock_the_session() AS a, ${SCHEMA}.leave_a_trace() AS b FROM ${SCHEMA}.customers` },
-        USER,
+        asAdmin(USER),
       );
 
       expect(response.status).toBe('blocked');
@@ -385,7 +386,7 @@ ORDER BY c.customer_id, o.order_id;`;
     const response = await service.test(
       MODEL,
       { sql: `SELECT a.customer_id FROM ${c} a, ${c} b, ${c} c, ${c} d, ${c} e` },
-      USER,
+      asAdmin(USER),
     );
 
     expect(response.status).toBe('passed');
@@ -397,7 +398,7 @@ ORDER BY c.customer_id, o.order_id;`;
 
   it('a cast failure on a stored value that reads like "column x does not exist" stays query_failed', async () => {
     const { service } = serviceFor('owner');
-    const response = await service.test(MODEL, { sql: `SELECT note_id, body::int AS n FROM ${SCHEMA}.notes` }, USER);
+    const response = await service.test(MODEL, { sql: `SELECT note_id, body::int AS n FROM ${SCHEMA}.notes` }, asAdmin(USER));
 
     expect(response.problems).toEqual([{ code: 'query_failed', engineCode: '22P02' }]);
   });
@@ -405,7 +406,7 @@ ORDER BY c.customer_id, o.order_id;`;
   it('places an unknown column as the editor counts it after an emoji', async () => {
     const { service } = serviceFor('reader');
     const sql = `SELECT '\u{1F600}' AS mood, c.emial FROM ${SCHEMA}.customers c`;
-    const response = await service.test(MODEL, { sql }, USER);
+    const response = await service.test(MODEL, { sql }, asAdmin(USER));
 
     expect(response.problems[0]).toMatchObject({ code: 'unknown_column', line: 1, column: sql.indexOf('c.emial') + 1 });
   });

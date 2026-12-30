@@ -531,11 +531,13 @@ describeIf('One semantic model across two connections, end to end (PostgreSQL + 
       data: { name: `e2e-multi-connection-${randomUUID()}`, rolePermissions: { create: permissions.map((p) => ({ permissionId: p.id })) } },
     });
     roleId = role.id;
+    // Only an administrator may create a connection (#1378)
+    const admin = await prisma.role.upsert({ where: { name: 'admin' }, update: {}, create: { name: 'admin' } });
     const user = await prisma.user.create({
-      data: { email: `multi-connection-e2e-${randomUUID()}@example.com`, isActive: true, userRoles: { create: { roleId } } },
+      data: { email: `multi-connection-e2e-${randomUUID()}@example.com`, isActive: true, userRoles: { create: [{ roleId }, { roleId: admin.id }] } },
     });
     userId = user.id;
-    token = app.get(JwtService, { strict: false }).sign({ sub: user.id, email: user.email, roles: [role.name] });
+    token = app.get(JwtService, { strict: false }).sign({ sub: user.id, email: user.email, roles: [role.name, admin.name] });
 
     await createWarehouses();
   });

@@ -16,6 +16,7 @@ import { statedSourceKey } from '../dataset-source';
 import { SourceChoiceService } from '../source-choice';
 import { SemanticModelSourcesService } from '../semantic-model-sources.service';
 import { extension } from './two-sources.fixture';
+import { asAdmin } from '../../../../test/helpers/people';
 
 const row = (key: string, connectionId: string, databaseName: string) => ({
   key,
@@ -83,7 +84,7 @@ describe('routes that read each dataset on its own source', () => {
     const service = new ElementCheckService(prisma, discovery as any, settings, new SourceChoiceService(prisma, {} as never));
     const fragment = prisma.models[0].model.semantic_model[0].datasets.at(-1);
     const stored = prisma.elements.find((e: any) => e.kind === 'dataset' && e.key === 'ops_orders');
-    const out: any = await service.check(id, checkElementSchema.parse({ kind: 'dataset', fragment, elementId: stored.id }), undefined, 'u1');
+    const out: any = await service.check(id, checkElementSchema.parse({ kind: 'dataset', fragment, elementId: stored.id }), undefined, asAdmin('u1'));
     expect(out.check.reasonCode).not.toBe('other_source');
     expect([...connectionsRead(discovery)]).toEqual(['conn-2']);
   });
@@ -130,9 +131,9 @@ describe('routes that read each dataset on its own source', () => {
     notes.source = 'opsdb.public.notes';
     notes.custom_extensions = extension({ source_key: 'ops' });
     const service = new AuthoringTablesService(prisma, discovery as any, new SourceChoiceService(prisma, {} as never));
-    const available = await service.listAvailable(id, { page: 1, pageSize: 50 } as any);
+    const available = await service.listAvailable(id, { page: 1, pageSize: 50 } as any, asAdmin());
     expect(available.items.map((t) => t.table)).toEqual(['notes', 'returns']);
-    const out = await service.datasetFromTable(id, { table: 'public.notes' });
+    const out = await service.datasetFromTable(id, { table: 'public.notes' }, asAdmin());
     expect(out.fragment.name).toBe('public_notes');
     expect(out.fragment.source).toBe('db.public.notes');
     expect(statedSourceKey(out.fragment)).toBe('ventas');

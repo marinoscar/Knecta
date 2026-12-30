@@ -1,4 +1,5 @@
 import { ModelDraftsService } from '../model-drafts.service';
+import { asAdmin } from '../../../../test/helpers/people';
 
 /**
  * Requests that wait for a person's lock each hold a connection of the pool:
@@ -22,7 +23,7 @@ describe('ModelDraftsService: creations take turns before they open a transactio
             }),
             semanticModelDraft: {
               findMany: jest.fn().mockResolvedValue([]),
-              create: jest.fn(async () => ({ id: 'd', selection: [], updatedAt: new Date(), createdAt: new Date() })),
+              create: jest.fn(async () => ({ id: 'd', connectionIds: [], selection: [], updatedAt: new Date(), createdAt: new Date() })),
             },
           });
         } finally {
@@ -37,7 +38,7 @@ describe('ModelDraftsService: creations take turns before they open a transactio
   it('one at a time of a person and two in all, and every one is made', async () => {
     const { service, prisma, open } = build();
 
-    await Promise.all(['ana', 'luis', 'rosa'].flatMap((user) => Array.from({ length: 14 }, () => service.create({}, user))));
+    await Promise.all(['ana', 'luis', 'rosa'].flatMap((user) => Array.from({ length: 14 }, () => service.create({}, asAdmin(user)))));
 
     expect(prisma.$transaction).toHaveBeenCalledTimes(42);
     expect(open).toMatchObject({ most: 2, mostOfOne: 1 });
@@ -47,7 +48,20 @@ describe('ModelDraftsService: creations take turns before they open a transactio
     const { service, prisma } = build();
     prisma.$transaction.mockRejectedValueOnce(new Error('refused'));
 
-    await expect(service.create({}, 'ana')).rejects.toThrow('refused');
-    await expect(service.create({}, 'ana')).resolves.toMatchObject({ id: 'd' });
+    await expect(service.create({}, asAdmin('ana'))).rejects.toThrow('refused');
+    await expect(service.create({}, asAdmin('ana'))).resolves.toMatchObject({ id: 'd' });
+  });
+});
+
+describe('ModelDraftsService: what a run takes of the query history choices (#1378)', () => {
+  it('only those of connections with a table, which the start of the run checks', async () => {
+    const [read, empty] = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'];
+    const draft = {
+      id: 'd', name: 'Ventas', description: '', connectionIds: [read, empty], selection: [{ connectionId: read, database: 'db', schema: 's', table: 't' }],
+      queryHistory: { [read]: false, [empty]: true }, updatedAt: new Date(), contextParts: [],
+    };
+    const service = new ModelDraftsService({ semanticModelDraft: { findFirst: async () => draft } } as never, {} as never);
+
+    expect((await service.forRun('d', 'ana')).queryHistory).toEqual({ [read]: false });
   });
 });

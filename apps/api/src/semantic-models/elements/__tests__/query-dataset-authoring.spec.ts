@@ -17,6 +17,7 @@ import { SemanticModelElementsService } from '../semantic-model-elements.service
 import { authoringDocument, typed } from './authoring-fixtures';
 import { createFakePrisma } from './fake-prisma';
 import { SourceChoiceService } from '../../sources/source-choice';
+import { asAdmin } from '../../../../test/helpers/people';
 
 const USER = '00000000-0000-4000-8000-000000000001';
 /** A literal of the query: it may never reach a log line or an audit row. */
@@ -111,11 +112,11 @@ async function setup(options: Options = {}) {
   const dataset = (name: string) => JSON.parse(JSON.stringify(def().datasets.find((d: any) => d.name === name)));
   const driverCalls = () => Object.values(discovery).reduce((n, fn) => n + fn.mock.calls.length, 0) + warehouse.statements.length;
   const fromQuery = (body: unknown, expected: number | undefined = version()) =>
-    authoring.createFromQuery(id, datasetFromQuerySchema.parse(body), expected, USER);
-  const create = (fragment: unknown) => authoring.create(id, createElementSchema.parse({ kind: 'dataset', fragment }), version(), USER);
+    authoring.createFromQuery(id, datasetFromQuerySchema.parse(body), expected, asAdmin(USER));
+  const create = (fragment: unknown) => authoring.create(id, createElementSchema.parse({ kind: 'dataset', fragment }), version(), asAdmin(USER));
   const put = (key: string, fragment: unknown, dryRun = false) =>
     authoring.replace(id, row('dataset', key).id, replaceElementSchema.parse({ fragment, dryRun }), version(), USER);
-  const check = (body: unknown) => checks.check(id, checkElementSchema.parse(body), undefined, USER);
+  const check = (body: unknown) => checks.check(id, checkElementSchema.parse(body), undefined, asAdmin(USER));
   const remap = (key: string, toColumn: string, dryRun = false) =>
     remaps.remap(id, row('field', key).id, remapFieldSchema.parse({ toColumn, dryRun }), version(), { id: USER, canReadOntologies: true });
   const snapshot = () => JSON.stringify([prisma.models, prisma.elements]);
@@ -277,7 +278,7 @@ describe('datasets from a query: create, replace and check (#670)', () => {
       const t = await setup();
       const body = { sql: SQL, name: 'q', primaryKey: ['customer_id'] };
       expect(await refusal(t.fromQuery(body, 7))).toMatchObject({ status: 409, code: 'MODEL_VERSION_STALE' });
-      expect((await refusal(authoringOf(t).createFromQuery(t.id, datasetFromQuerySchema.parse(body), undefined, USER))).status).toBe(428);
+      expect((await refusal(authoringOf(t).createFromQuery(t.id, datasetFromQuerySchema.parse(body), undefined, asAdmin(USER)))).status).toBe(428);
       expect(t.driverCalls()).toBe(0);
     });
 
@@ -410,13 +411,13 @@ describe('datasets from a query: create, replace and check (#670)', () => {
           fragment: { name: 'orders_to_customer_orders', from: 'orders', to: 'customer_orders', from_columns: ['customer_id'], to_columns: ['customer_id'] },
         }),
         t.version(),
-        USER,
+        asAdmin(USER),
       );
       await authoringOf(t).create(
         t.id,
         createElementSchema.parse({ kind: 'metric', fragment: { name: 'buyers', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'COUNT(DISTINCT customer_orders.customer_id)' }] } } }),
         t.version(),
-        USER,
+        asAdmin(USER),
       );
       t.warehouse.columns = [{ name: 'name', dataType: 'text' }, { name: 'amount', dataType: 'numeric' }];
       const r = await refusal(t.put('customer_orders', { ...t.dataset('customer_orders'), source: 'SELECT c.name, o.amount FROM public.customers c JOIN public.orders o ON true' }));

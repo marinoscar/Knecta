@@ -23,6 +23,7 @@ import type { AddressInfo } from 'net';
 import { join } from 'path';
 import { Readable } from 'stream';
 import * as XLSX from 'xlsx';
+import { asAdmin } from './helpers/people';
 import { importConnections } from '../src/connections/connection-settings';
 import { ConnectionsService } from '../src/connections/connections.service';
 import { JobRecorder } from '../src/common/jobs/job-recorder';
@@ -122,7 +123,7 @@ describeIfDb('data import runs (PostgreSQL)', () => {
     service = new DataImportsService(db, { get: () => undefined } as never, storage as never, fileReader, new LiveImportRunsService(db));
     const signedIn = {
       canActivate: (context: { switchToHttp(): { getRequest(): { user?: unknown } } }) => {
-        context.switchToHttp().getRequest().user = { id: userId };
+        context.switchToHttp().getRequest().user = { id: userId, roles: ['contributor'], permissions: [] };
         return true;
       },
     };
@@ -278,7 +279,7 @@ describeIfDb('data import runs (PostgreSQL)', () => {
     const runId = await newRun(importId);
     await hold.reached();
 
-    const listed = (await service.list({ page: 1, pageSize: 100, sortBy: 'createdAt', sortOrder: 'desc' } as never)).items.find((i: { id: string }) => i.id === importId);
+    const listed = (await service.list({ page: 1, pageSize: 100, sortBy: 'createdAt', sortOrder: 'desc' } as never, asAdmin())).items.find((i: { id: string }) => i.id === importId);
     for (const shown of [(await call('GET', `/data-imports/${importId}`)).body.data, listed]) {
       expect(shown.status).toBe('importing');
       expect(shown.liveRun).toMatchObject({ id: runId, status: 'uploading', progress: { kind: 'import', status: 'running', stepIndex: 3, canCancel: true } });
@@ -452,12 +453,12 @@ describeIfDb('data import runs (PostgreSQL)', () => {
     expect((await connectionOf(importId)).options).toMatchObject({ pathPrefix: `${shared}/${next}` });
   });
 
-  it('tells the connection of an import from others: by the import, a table of it, or its folder (#1443)', async () => {
+  it('tells the connection of an import from others: by the import, a table of it, or its folder (#1378)', async () => {
     const { id: importId } = await newImport(['Ventas']);
     await ended(await newRun(importId));
     const { connectionId } = await importRow(importId);
     const make = (name: string, options: object) =>
-      prisma.dataConnection.create({ data: { name, dbType: 's3', host: 'h', port: 443, createdByUserId: userId, options } });
+      prisma.dataConnection.create({ data: { name, dbType: 's3', host: 'h', port: 443, createdByUserId: userId, ownerUserId: userId, options } });
     const [perTable, left, other] = await Promise.all([make('one table', {}), make('left over', { pathPrefix: `data-imports/${randomUUID()}/tables` }), make('other', { pathPrefix: 'exports' })]);
     const old = await prisma.dataImport.create({
       data: { name: 'old', sourceFileName: 'a.csv', sourceFileType: 'csv', sourceFileSizeBytes: 1, sourceStoragePath: 'x', createdByUserId: userId, outputTables: [{ tableName: 't', connectionId: perTable.id }] },
@@ -470,10 +471,9 @@ describeIfDb('data import runs (PostgreSQL)', () => {
 
     const connections = new ConnectionsService(prisma as unknown as PrismaService, { get: () => undefined } as never);
     const person = { id: userId, roles: ['contributor'] };
-    for (const { id } of [byImport, perTable, left]) {
-      await expect(connections.update(id, { options: { pathPrefix: 'changed' } }, person)).rejects.toMatchObject({ status: 403 });
+    for (const { id } of [byImport, perTable, left, other]) {
+      await expect(connections.update(id, { options: { pathPrefix: 'data-imports' } }, person)).rejects.toMatchObject({ status: 403 });
     }
-    await connections.update(other.id, { options: { pathPrefix: 'changed' } }, person);
     expect((await prisma.dataConnection.findUniqueOrThrow({ where: { id: left.id } })).options).toEqual(left.options);
   });
 

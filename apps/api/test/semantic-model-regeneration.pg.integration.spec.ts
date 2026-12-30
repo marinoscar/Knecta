@@ -32,6 +32,7 @@ import { SemanticRunJobs } from '../src/semantic-models/runs/semantic-run-jobs.s
 import { SemanticModelRegenerationService } from '../src/semantic-models/regeneration/regeneration.service';
 import { GenerationContextService } from '../src/semantic-models/context/generation-context.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
+import { asAdmin } from './helpers/people';
 
 const database = process.env.SMQ_REGEN_IT_DATABASE;
 /** The work of a run never ends here: these tests look at what a request stores. */
@@ -159,22 +160,22 @@ describeIfDb('Regeneration and schema drift on PostgreSQL (integration, no model
   });
 
   it('refuses an unknown dataset, a table already in the model and a stale version', async () => {
-    expect(await errorOf(service.createRun(modelId, { scope: 'datasets', datasets: ['nope'] } as any, userId))).toMatchObject({
+    expect(await errorOf(service.createRun(modelId, { scope: 'datasets', datasets: ['nope'] } as any, asAdmin(userId)))).toMatchObject({
       status: 400, body: { code: 'UNKNOWN_DATASETS', details: { keys: ['nope'] } },
     });
-    expect(await errorOf(service.createRun(modelId, { scope: 'new_tables', tables: [`${FIXTURE_SCHEMA}.orders`] } as any, userId))).toMatchObject({
+    expect(await errorOf(service.createRun(modelId, { scope: 'new_tables', tables: [`${FIXTURE_SCHEMA}.orders`] } as any, asAdmin(userId)))).toMatchObject({
       status: 409, body: { code: 'TABLES_IN_MODEL' },
     });
-    expect(await errorOf(service.createRun(modelId, { scope: 'failed_tables' } as any, userId))).toMatchObject({
+    expect(await errorOf(service.createRun(modelId, { scope: 'failed_tables' } as any, asAdmin(userId)))).toMatchObject({
       status: 409, body: { code: 'NO_FAILED_TABLES' },
     });
-    expect(await errorOf(service.createRun(modelId, { scope: 'datasets', datasets: ['orders'] } as any, userId, 7))).toMatchObject({
+    expect(await errorOf(service.createRun(modelId, { scope: 'datasets', datasets: ['orders'] } as any, asAdmin(userId), 7))).toMatchObject({
       status: 409, body: { code: 'MODEL_VERSION_STALE' },
     });
   });
 
   it('creates a run bound to the model with the scope as its plan, then refuses a second one', async () => {
-    const run: any = await service.createRun(modelId, { scope: 'datasets', datasets: ['orders'], includeMetrics: false } as any, userId, 1);
+    const run: any = await service.createRun(modelId, { scope: 'datasets', datasets: ['orders'], includeMetrics: false } as any, asAdmin(userId), 1);
     expect(run).toMatchObject({ semanticModelId: modelId, status: 'executing', selectedSchemas: [FIXTURE_SCHEMA], selectedTables: [`${FIXTURE_SCHEMA}.orders`] });
     const stored = await prisma.semanticModelRun.findUnique({ where: { id: run.id } });
     expect(stored!.plan).toEqual({
@@ -191,7 +192,7 @@ describeIfDb('Regeneration and schema drift on PostgreSQL (integration, no model
       contextMode: 'model', contextLength: 0, contextSaved: false,
     });
 
-    expect(await errorOf(service.createRun(modelId, { scope: 'new_tables', tables: [`${FIXTURE_SCHEMA}.returns`] } as any, userId))).toMatchObject({
+    expect(await errorOf(service.createRun(modelId, { scope: 'new_tables', tables: [`${FIXTURE_SCHEMA}.returns`] } as any, asAdmin(userId)))).toMatchObject({
       status: 409, body: { code: 'RUN_IN_PROGRESS', details: { runId: run.id } },
     });
   });
@@ -206,7 +207,7 @@ describeIfDb('Regeneration and schema drift on PostgreSQL (integration, no model
     const drift = await service.drift(modelId);
     expect(drift.newTables).toEqual([expect.objectContaining({ table: `${FIXTURE_SCHEMA}.returns`, previouslyFailed: true })]);
 
-    const run: any = await service.createRun(modelId, { scope: 'failed_tables' } as any, userId);
+    const run: any = await service.createRun(modelId, { scope: 'failed_tables' } as any, asAdmin(userId));
     expect(run.selectedTables).toEqual([`${FIXTURE_SCHEMA}.returns`]);
     const stored = await prisma.semanticModelRun.findUnique({ where: { id: run.id } });
     expect(stored!.plan).toMatchObject({ scope: 'failed_tables', datasets: [], tables: [`${FIXTURE_SCHEMA}.returns`] });

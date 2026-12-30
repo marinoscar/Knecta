@@ -17,6 +17,7 @@ import { startedRun } from '../../semantic-models/runs/__tests__/helpers/run-sto
 import { SuggestionsService } from '../../semantic-models/suggestions/suggestions.service';
 import { SYNONYM_JOB, SynonymJobsService } from '../../semantic-models/suggestions/synonym-jobs.service';
 import { currentAiUsage, startAiUsage, type AiUsageContext } from '../ai-usage-context';
+import { asAdmin } from '../../../test/helpers/people';
 
 const USER = 'user-1';
 const ID = 'subject-1';
@@ -45,7 +46,7 @@ describe('work inside a request', () => {
     ['suggestions for an element', 'semantic_model_suggestions', 'semantic_model', () => contextOf(SuggestionsService, (s) => s.suggestForElement(ID, 'e', {} as any, USER))],
     ['synonyms of several fields', 'semantic_model_suggestions', 'semantic_model', () => contextOf(SuggestionsService, (s) => s.suggestFieldSynonyms(ID, 'd', {} as any, USER))],
     ['a draft', 'semantic_model_drafts', 'semantic_model', () => contextOf(DraftsService, (s) => s.draft(ID, {} as any, USER))],
-    ['a dataset query draft', 'semantic_model_drafts', 'semantic_model', () => contextOf(DatasetQueryDraftService, (s) => s.draft(ID, {} as any, USER))],
+    ['a dataset query draft', 'semantic_model_drafts', 'semantic_model', () => contextOf(DatasetQueryDraftService, (s) => s.draft(ID, {} as any, asAdmin(USER)))],
     ['domains of a semantic model', 'domain_suggestions', 'semantic_model', () => contextOf(SemanticModelDomainsService, (s) => s.suggest(ID, {}, USER))],
     ['domains of an ontology', 'domain_suggestions', 'ontology', () => contextOf(DomainSuggestionService, (s) => s.suggest(ID, {} as any, USER))],
   ] as const)('%s', async (_name, feature, sourceType, context) => {

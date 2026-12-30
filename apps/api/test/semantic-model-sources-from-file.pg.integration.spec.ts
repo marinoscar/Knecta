@@ -21,6 +21,7 @@ import { ModelFromFileService } from '../src/semantic-models/interchange/model-f
 import { exportToOssie03 } from '../src/semantic-models/agent/osi/ossie-03';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import type { DiscoveryService } from '../src/discovery/discovery.service';
+import { asAdmin } from './helpers/people';
 
 const DATABASE = 'knecta_958_from_file';
 const KIT = readFileSync(join(__dirname, '../../../examples/adventure-works/semantic-model.yaml'), 'utf8');
@@ -80,13 +81,13 @@ describeSourcesPg('A semantic model from a file on PostgreSQL (integration)', ()
 
   it('a dry run writes nothing', async () => {
     const before = await counts();
-    const result = await fromFile.create({ ...kit('Ventas Año'), dryRun: true }, userId);
+    const result = await fromFile.create({ ...kit('Ventas Año'), dryRun: true }, asAdmin(userId));
     expect(result).toMatchObject({ valid: true, semanticModel: null, sources: { status: 'checked', missing: [] } });
     expect(await counts()).toEqual(before);
   });
 
   it('creates the model, reads it back with a row per element and exports the file, in 0.1.1', async () => {
-    const result = await fromFile.create(kit('Ventas Año'), userId);
+    const result = await fromFile.create(kit('Ventas Año'), asAdmin(userId));
     const id = result.semanticModel!.id;
     const stored = await prisma.semanticModel.findUniqueOrThrow({ where: { id }, include: { sources: true } });
     expect(stored).toMatchObject({ name: 'Ventas Año', status: 'ready', connectionId, databaseName: 'adventureworks', specValid: true, createdByUserId: userId });
@@ -110,7 +111,7 @@ describeSourcesPg('A semantic model from a file on PostgreSQL (integration)', ()
 
   it('creates from a 0.3 file and exports it in 0.3', async () => {
     const file = exportToOssie03(parse(KIT), [{ key: 'adventure-works', connectionId, databaseName: 'adventureworks' }]).document as any;
-    const result = await fromFile.create(kit('Ventas 0.3', jsYaml.dump(file)), userId);
+    const result = await fromFile.create(kit('Ventas 0.3', jsYaml.dump(file)), asAdmin(userId));
     expect(result).toMatchObject({ specVersion: '0.3.0.dev0', lossy: [] });
     expect(canonical(await exported(result.semanticModel!.id, '0.3'))).toEqual(canonical(JSON.parse(JSON.stringify(file))));
   });
@@ -119,7 +120,7 @@ describeSourcesPg('A semantic model from a file on PostgreSQL (integration)', ()
     const before = await counts();
     for (const name of ['Ventas Año', 'VENTAS AÑO', '  ventas año  ']) {
       for (const dryRun of [true, false]) {
-        await expect(fromFile.create({ ...kit(name), dryRun }, userId)).rejects.toMatchObject({ response: { code: 'SEMANTIC_MODEL_NAME_TAKEN' } });
+        await expect(fromFile.create({ ...kit(name), dryRun }, asAdmin(userId))).rejects.toMatchObject({ response: { code: 'SEMANTIC_MODEL_NAME_TAKEN' } });
       }
     }
     expect(await counts()).toEqual(before);
@@ -130,7 +131,7 @@ describeSourcesPg('A semantic model from a file on PostgreSQL (integration)', ()
     await prisma.$executeRawUnsafe(`CREATE FUNCTION refuse_element() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$ LANGUAGE plpgsql`);
     await prisma.$executeRawUnsafe(`CREATE TRIGGER refuse_element BEFORE INSERT ON semantic_model_elements FOR EACH ROW EXECUTE FUNCTION refuse_element()`);
     try {
-      await expect(fromFile.create(kit('Ventas fallida'), userId)).rejects.toThrow();
+      await expect(fromFile.create(kit('Ventas fallida'), asAdmin(userId))).rejects.toThrow();
     } finally {
       await prisma.$executeRawUnsafe(`DROP TRIGGER refuse_element ON semantic_model_elements`);
       await prisma.$executeRawUnsafe(`DROP FUNCTION refuse_element()`);
