@@ -310,8 +310,11 @@ export function benchmarkFixtures({ root, ago, now }) {
   }
 
   // ─── The benchmarks ────────────────────────────────────────────────────────
-  const SONNET_ONTOLOGY = { ref: 'a1', label: 'Sonnet · ontology', provider: 'anthropic', model: 'claude-sonnet', mode: 'ontology', semantics: 'gold' };
-  const SONNET_CONTROL = { ref: 'a2', label: 'Sonnet · schema only', provider: 'anthropic', model: 'claude-sonnet', mode: 'schema_only', semantics: null };
+  // Arms on registered models (MDL.9, #1395; `adminLlmProviders` of web.mjs). The arms without one are from before.
+  const SONNET = { provider: 'anthropic', model: 'claude-sonnet', modelId: 'lm-1', modelName: 'Claude Sonnet' };
+  const HOUSE = { provider: 'openai_compatible', model: 'house-70b', modelId: 'lm-5', modelName: 'House large' };
+  const SONNET_ONTOLOGY = { ref: 'a1', label: 'With ontology', ...SONNET, mode: 'ontology', semantics: 'gold' };
+  const SONNET_CONTROL = { ref: 'a2', label: 'Schema only', ...SONNET, mode: 'schema_only', semantics: null };
   const ONTOLOGY_RATES = { default: 0.86, single_table: 0.97, join_2: 0.93, join_3_4: 0.84, metric: 0.88, filter_literal: 0.9, time: 0.86, fan_out: 0.74, ambiguous_join: 0.7, follow_up: 0.82, cannot_answer: 0.86, empty_result: 0.92, information: 0.97 };
   const CONTROL_RATES = { default: 0.55, single_table: 0.9, join_2: 0.72, join_3_4: 0.46, metric: 0.42, filter_literal: 0.5, time: 0.58, fan_out: 0.34, ambiguous_join: 0.38, follow_up: 0.52, cannot_answer: 0.4, empty_result: 0.6, information: 0.55 };
   const BASELINE_ONTOLOGY_RATES = { ...ONTOLOGY_RATES, ambiguous_join: 0.42, fan_out: 0.55, time: 0.74, join_3_4: 0.76, cannot_answer: 0.95 };
@@ -410,13 +413,13 @@ export function benchmarkFixtures({ root, ago, now }) {
     suiteVersion: 'vq:3f9a1c',
     semanticsState: 'modified',
     arms: [
-      { ref: 'a1', label: 'Sonnet · ontology', provider: 'anthropic', model: 'claude-sonnet', mode: 'ontology', semantics: 'gold' },
+      { ref: 'a1', label: 'Claude Sonnet', ...SONNET, mode: 'ontology', semantics: 'gold' },
       { ref: 'a2', label: 'GPT · ontology', provider: 'openai', model: 'gpt-4o', mode: 'ontology', semantics: 'gold' },
     ],
     progress: { total: 72, done: 29, byVerdict: { pass: 25, fail: 4, error: 0, skipped: 0 } },
     budgetUsd: 5,
     spentUsd: 0.94,
-    topArm: { ref: 'a1', label: 'Sonnet · ontology', accuracy: 0.875, interval: [0.64, 0.965], provisional: true },
+    topArm: { ref: 'a1', label: 'Claude Sonnet', accuracy: 0.875, interval: [0.64, 0.965], provisional: true },
     ontologyLift: null,
     startedAt: ago(9),
     completedAt: null,
@@ -428,12 +431,13 @@ export function benchmarkFixtures({ root, ago, now }) {
     ...release,
     id: 'bm-fastpath',
     name: 'Fast path off',
-    arms: [{ ref: 'a1', label: 'GPT · ontology', provider: 'openai', model: 'gpt-4o', mode: 'ontology', semantics: 'gold' }],
+    arms: [{ ref: 'a1', label: 'House large', ...HOUSE, mode: 'ontology', semantics: 'gold' }],
     progress: { total: 249, done: 249, byVerdict: { pass: 176, fail: 50, error: 23, skipped: 0 } },
     budgetUsd: 20,
-    spentUsd: 9.12,
+    // No price is known for the model.
+    spentUsd: null,
     costKnown: false,
-    topArm: { ref: 'a1', label: 'GPT · ontology', accuracy: 0.779, interval: [0.72, 0.828], provisional: false },
+    topArm: { ref: 'a1', label: 'House large', accuracy: 0.779, interval: [0.72, 0.828], provisional: false },
     headlineWithheld: true,
     headlineWithheldReason: '9% of trials ended in an error, above the 5% limit',
     ontologyLift: null,
@@ -951,8 +955,8 @@ export function benchmarkFixtures({ root, ago, now }) {
     budgetUsd: 40,
     mayExceedBudget: false,
     perArm: [
-      { ref: 'a1', label: SONNET_ONTOLOGY.label, provider: 'anthropic', model: 'claude-sonnet', mode: 'ontology', semantics: 'gold', trials: QUESTIONS.length * K, spendUsd: { low: 6.9, high: 10.6 }, priced: true },
-      { ref: 'a2', label: SONNET_CONTROL.label, provider: 'anthropic', model: 'claude-sonnet', mode: 'schema_only', semantics: null, trials: QUESTIONS.length * K, spendUsd: { low: 2.5, high: 4.2 }, priced: true },
+      { ref: 'a1', label: SONNET_ONTOLOGY.label, ...SONNET, mode: 'ontology', semantics: 'gold', trials: QUESTIONS.length * K, spendUsd: { low: 6.9, high: 10.6 }, priced: true },
+      { ref: 'a2', label: SONNET_CONTROL.label, ...SONNET, mode: 'schema_only', semantics: null, trials: QUESTIONS.length * K, spendUsd: { low: 2.5, high: 4.2 }, priced: true },
     ],
     basis: {
       source: 'last_benchmark',
@@ -964,6 +968,12 @@ export function benchmarkFixtures({ root, ago, now }) {
       schemaOnlyProfile: { median: { promptTokens: 3_900, completionTokens: 240, llmCalls: 1, durationMs: 4_200 }, p90: { promptTokens: 4_100, completionTokens: 410, llmCalls: 1, durationMs: 5_900 }, sampleTrials: 248 },
     },
     generation: null,
+  };
+  /** The estimate for a model without a price (MDL.9, #1395). */
+  const unpricedEstimate = {
+    ...estimate,
+    spendUsd: null, costKnown: false, mayExceedBudget: null,
+    perArm: estimate.perArm.map((a) => ({ ...a, label: a.mode === 'schema_only' ? 'House large (control)' : 'House large', ...HOUSE, spendUsd: null, priced: false })),
   };
   const generationEstimate = { ...estimate, generation: { cached: true, needsGeneration: false, usd: 0, known: true, basis: 'cached', lastCost: { usd: 1.82, known: true }, arms: ['a1'] } };
 
@@ -1037,6 +1047,7 @@ export function benchmarkFixtures({ root, ago, now }) {
     respond,
     respondJobs,
     estimateForGeneration: generationEstimate,
+    respondUnpriced: (method, path) => (method === 'POST' && path.endsWith('/benchmarks/estimate') ? unpricedEstimate : undefined),
     ids: { release: RELEASE_ID, baseline: BASELINE_ID, trial: trialDetail.id },
   };
 }

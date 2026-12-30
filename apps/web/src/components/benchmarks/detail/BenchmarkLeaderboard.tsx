@@ -6,7 +6,7 @@
 import { Box, Chip, Paper, Stack, Typography } from '@mui/material';
 
 import type { BenchmarkArmScorecard, BenchmarkScorecard } from '../../../types/benchmark-scorecard';
-import { formatIntervalObject, formatLatency, formatShare, formatSigned, formatUsdSmall } from '../format';
+import { costPerCorrectText, formatIntervalObject, formatLatency, formatShare, formatSigned } from '../format';
 import { swatchSx, type ArmInfo } from './arms';
 
 function badges(arm: BenchmarkArmScorecard): string[] {
@@ -44,7 +44,7 @@ function ArmCard({ arm, info, k, withheld }: { arm: BenchmarkArmScorecard; info:
         <Box component="span" aria-hidden sx={swatchSx(info?.color ?? 'transparent')} />
         <Typography variant="subtitle1" component="h3" sx={{ fontWeight: 600, overflowWrap: 'anywhere' }}>
           {info?.letter ? `${info.letter} · ` : ''}
-          {arm.label}
+          {info?.label ?? arm.label}
         </Typography>
         {badges(arm).map((b) => (
           <Chip key={b} size="small" variant="outlined" label={b} />
@@ -71,7 +71,7 @@ function ArmCard({ arm, info, k, withheld }: { arm: BenchmarkArmScorecard; info:
       <Box component="dl" sx={{ m: 0, display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', columnGap: 2, rowGap: 1.25 }}>
         <Stat label={k ? `All ${k} trials pass` : 'All trials pass'} value={withheld ? 'Withheld' : formatShare(arm.allTrialsPass.share) ?? '—'} />
         <Stat label="Reliability score" value={withheld ? 'Withheld' : formatSigned(arm.reliabilityScore) ?? '—'} />
-        <Stat label="Cost per correct answer" value={formatUsdSmall(arm.cost.perCorrectUsd, arm.cost.atLeast) ?? 'No correct answer'} />
+        <Stat label="Cost per correct answer" value={costPerCorrectText(arm.cost, arm.accuracy.passes)} />
         <Stat label="Latency p50 · p90" value={latency[0] && latency[1] ? `${latency[0]} · ${latency[1]}` : '—'} />
         <Stat label="Model calls (median)" value={arm.medianLlmCalls === null ? '—' : String(arm.medianLlmCalls)} />
         <Stat label="Context-pack recall" value={recall} />

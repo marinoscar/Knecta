@@ -3039,8 +3039,8 @@ const answersInsights = () => {
     reasons: [['wrong_number', 9], ['misunderstood', 6], ['wrong_data', 3], ['incomplete', 2], ['other', 1]].map(([reason, count]) => ({ reason, count })),
     datasets: [['orders', 188, 52, 44, 6], ['order_items', 97, 24, 17, 2], ['products', 74, 12, 10, 3], ['inventory', 53, 8, 4, 0], ['suppliers', 11, 3, 2, null]]
       .map(([dataset, answers, rated, helpful, verifiedQueries]) => ({ dataset, answers, rated, helpful, verifiedQueries })),
-    models: [['openai', 'gpt-5.5', 266, 60, 45, 7400, 18400], ['anthropic', 'claude-sonnet-5-6', 142, 35, 29, 5900, 16900], [null, null, 4, 1, 1, null, null]]
-      .map(([provider, model, answers, rated, helpful, medianDurationMs, tokensPerAnswer]) => ({ provider, model, answers, rated, helpful, medianDurationMs, tokensPerAnswer })),
+    models: [['azure_openai', 'gpt-main', 'GPT', 266, 60, 45, 7400, 18400], ['anthropic', 'claude-sonnet', 'Claude Sonnet', 142, 35, 29, 5900, 16900], [null, null, null, 4, 1, 1, null, null]]
+      .map(([provider, model, modelName, answers, rated, helpful, medianDurationMs, tokensPerAnswer]) => ({ provider, model, modelName, answers, rated, helpful, medianDurationMs, tokensPerAnswer })),
     cannotAnswer: [['Returns', 'concept', 7, 4], ['Store staffing', 'concept', 5, 3], ['Supplier costs', 'concept', 3, 2], ['no_join_path', 'reason', 2, 2], ['Sales forecast', 'concept', 1, 1]]
       .map(([topic, kind, questions, people]) => ({ topic, kind, questions, people })),
   };
@@ -4706,6 +4706,24 @@ const SHOTS = [
     name: 'benchmarks-new', path: `/admin/settings/benchmarks/new?from=${BENCH.ids.release}`, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500,
     // The "Prefilled from" notice is dismissed: the shot shows the form and its estimate.
     action: async (p) => { await p.getByRole('alert').filter({ hasText: 'Prefilled from' }).getByRole('button', { name: /close/i }).click(); await p.waitForTimeout(400); },
+  },
+  // MDL.9 (#1395): the registered models an arm can run on, and a model without a price.
+  {
+    name: 'benchmarks-new-models', path: `/admin/settings/benchmarks/new?from=${BENCH.ids.release}`, viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500,
+    action: async (p) => { const model = p.getByRole('combobox', { name: /^Model\b/ }).first(); await model.scrollIntoViewIfNeeded(); await model.click(); await p.waitForTimeout(500); },
+  },
+  {
+    name: 'benchmarks-new-unknown-price', path: '/admin/settings/benchmarks/new', viewports: ['desktop', 'phone'], modes: ['dark'], tall: true, settle: 1500, respond: BENCH.respondUnpriced,
+    action: async (p) => {
+      await p.getByRole('textbox', { name: /^Name/ }).fill('House large, first run');
+      await p.getByRole('combobox', { name: /^Model\b/ }).click();
+      await p.getByRole('option', { name: 'House large' }).click();
+      await p.getByRole('button', { name: 'Add arm' }).click();
+      await p.getByRole('combobox', { name: /^Mode\b/ }).last().click();
+      await p.getByRole('option', { name: /Schema only/ }).click();
+      await p.getByText('Unknown', { exact: true }).first().waitFor();
+      await p.waitForTimeout(500);
+    },
   },
   // The detail page runs on through every trial: the shot stops after the questions that did not always pass begin.
   { name: 'benchmarks-detail', path: `/admin/settings/benchmarks/${BENCH.ids.release}`, viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { desktop: 2600, phone: 7200 }, settle: 2000 },

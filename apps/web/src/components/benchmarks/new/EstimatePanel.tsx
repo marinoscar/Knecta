@@ -8,7 +8,7 @@ import { Link as RouterLink } from 'react-router-dom';
 import type { ReactNode } from 'react';
 
 import type { BenchmarkEstimate, BenchmarkGenerationEstimate } from '../../../types/benchmarks';
-import { formatUsdSmall } from '../format';
+import { NO_PRICE_BUDGET_NOTE, UNKNOWN_COST, armText, formatUsdSmall } from '../format';
 import { formatSpendRange, formatTimeRange, trialsText } from './form';
 
 export interface EstimatePanelProps {
@@ -45,14 +45,32 @@ function Figure({ label, value, note }: { label: string; value: ReactNode; note?
   );
 }
 
+/** The spend as one figure: a range, "At least" one when a price is missing, or "Unknown" without any. */
+export function spendText(e: Pick<BenchmarkEstimate, 'spendUsd' | 'costKnown'>): string {
+  return e.spendUsd ? `${e.costKnown ? '' : 'At least '}${formatSpendRange(e.spendUsd.low, e.spendUsd.high)}` : UNKNOWN_COST;
+}
+
+/** Which arms have no price, and what follows; null when every price is known. */
+export function unpricedText(e: Pick<BenchmarkEstimate, 'spendUsd' | 'costKnown' | 'perArm'>): string | null {
+  if (e.costKnown && e.spendUsd) return null;
+  const arms = e.perArm.filter((a) => !a.priced).map(armText);
+  const missing = arms.length > 0 ? `No price is known for ${arms.join(', ')}` : 'A model has no known price';
+  const effect = e.spendUsd ? 'those trials add nothing to the figure, so it is a lower bound' : 'the spend cannot be estimated';
+  return `${missing}: ${effect}. ${NO_PRICE_BUDGET_NOTE}`;
+}
+
 /** The generation line in words: cached, or what generating would cost. */
 export function generationText(g: BenchmarkGenerationEstimate): { value: string; note: string } {
   if (g.cached) return { value: 'Ready', note: 'A current generated model exists: nothing to generate, nothing spent.' };
   const cost = g.usd !== null ? formatUsdSmall(g.usd, !g.known) : null;
   return {
-    value: cost ? (g.known ? `About ${cost}` : cost.charAt(0).toUpperCase() + cost.slice(1)) : 'No estimate',
+    value: cost ? (g.known ? `About ${cost}` : cost.charAt(0).toUpperCase() + cost.slice(1)) : g.basis === 'none' ? 'No estimate' : UNKNOWN_COST,
     note: `Generate it on the suite page before you start; it is not part of the spend or the budget.${
-      g.basis === 'none' ? ' No generation has run yet, so there is no figure to base it on.' : " From the last generation, at today's prices."
+      g.basis === 'none'
+        ? ' No generation has run yet, so there is no figure to base it on.'
+        : g.usd === null
+          ? ' No price is known for the model of the last generation.'
+          : " From the last generation, at today's prices."
     }`,
   };
 }
@@ -60,7 +78,7 @@ export function generationText(g: BenchmarkGenerationEstimate): { value: string;
 export function EstimatePanel({ estimate, loading, error, arms, incomplete, budgetUsd, canStart, starting, onStart, cancelTo }: EstimatePanelProps) {
   const startLabel = estimate ? `Start ${trialsText(estimate.trials)}` : 'Start benchmark';
   const budget = estimate?.budgetUsd ?? budgetUsd;
-  const unpriced = estimate?.perArm.filter((a) => !a.priced).map((a) => a.label) ?? [];
+  const unpriced = estimate ? unpricedText(estimate) : null;
 
   return (
     <Paper
@@ -91,18 +109,14 @@ export function EstimatePanel({ estimate, loading, error, arms, incomplete, budg
               value={estimate.trials.toLocaleString('en-US')}
               note={`${estimate.questions} questions × ${arms} ${arms === 1 ? 'arm' : 'arms'} × ${estimate.trialsPerQuestion} ${estimate.trialsPerQuestion === 1 ? 'trial' : 'trials'}`}
             />
-            <Figure
-              label="Estimated spend"
-              value={`${estimate.costKnown ? '' : 'At least '}${formatSpendRange(estimate.spendUsd.low, estimate.spendUsd.high)}`}
-              note={estimate.basis.description}
-            />
+            {/* The basis speaks of prices: it says nothing about an unknown spend. */}
+            <Figure label="Estimated spend" value={spendText(estimate)} note={estimate.spendUsd ? estimate.basis.description : undefined} />
             {estimate.generation && (
               <Figure label="Generated semantics" value={generationText(estimate.generation).value} note={generationText(estimate.generation).note} />
             )}
-            {!estimate.costKnown && (
+            {unpriced && (
               <Alert severity="info" sx={{ overflowWrap: 'anywhere' }}>
-                {unpriced.length > 0 ? `No price is known for ${unpriced.join(', ')}` : 'A model has no known price'}: those trials add nothing to the
-                figure, so it is a lower bound.
+                {unpriced}
               </Alert>
             )}
             {estimate.mayExceedBudget && (

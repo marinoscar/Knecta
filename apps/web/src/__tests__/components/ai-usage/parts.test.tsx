@@ -152,6 +152,21 @@ describe('the breakdowns', () => {
     expect(screen.getByText('A note')).toBeInTheDocument();
   });
 
+  it('show a registered model by its display name, and two models never the same (#1395)', () => {
+    const row = { provider: 'openai_compatible', model: 'house-70b', kind: 'chat' as const, calls: 1, totalTokens: 10 };
+    const text = (rows: Parameters<typeof modelRows>[0]) => modelRows(rows).map((r) => `${r.label} · ${r.note}`);
+    const large = { ...row, displayName: 'House large', providerName: 'In-house models' };
+    expect(text([large, { ...row, model: 'house-8b', displayName: null, providerName: null }])).toEqual(['House large · In-house models', 'house-8b · OpenAI-compatible']);
+    // Two registered models with one display name, on one provider name.
+    expect(text([large, { ...large, model: 'house-72b' }])).toEqual(['House large · In-house models · house-70b', 'House large · In-house models · house-72b']);
+    expect(text([large, { ...large, provider: 'databricks' }])).toEqual(['House large · In-house models · OpenAI-compatible', 'House large · In-house models · Databricks']);
+    // One name used for answers and for embeddings.
+    expect(text([row, { ...row, kind: 'embedding' }])).toEqual(['house-70b · OpenAI-compatible', 'house-70b · OpenAI-compatible · embeddings']);
+    // A display name that is another model's recorded name.
+    const rows = text([{ ...row, providerName: 'OpenAI-compatible', displayName: 'house-8b' }, { ...row, model: 'house-8b' }]);
+    expect(new Set(rows).size).toBe(2);
+  });
+
   it('show the words of a feature code they do not know', () => {
     expect(featureLabel('unattributed')).toBe('Other');
     expect(featureLabel('brand_new_feature')).toBe('brand new feature');

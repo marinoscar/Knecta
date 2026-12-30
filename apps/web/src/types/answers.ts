@@ -191,6 +191,8 @@ export interface InsightsModel {
   provider: string | null;
   /** Null for the answers that recorded no model. */
   model: string | null;
+  /** The display name of the registered model that wrote them (MDL.9, #1395); null when it is not registered. */
+  modelName?: string | null;
   answers: number;
   rated: number;
   helpful: number;

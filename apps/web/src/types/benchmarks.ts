@@ -453,6 +453,10 @@ export interface BenchmarkArmSummary {
   /** Stable within the benchmark, e.g. `a1`. */
   ref: string;
   label: string;
+  /** The registered model the arm ran on (MDL.9, #1395); null for one by provider and model name. Absent from older responses. */
+  modelId?: string | null;
+  /** Its display name when the benchmark started. */
+  modelName?: string | null;
   provider: string;
   /** The arm's model, else the provider model of the settings snapshot; null when neither is known. */
   model: string | null;
@@ -495,7 +499,8 @@ export interface BenchmarkListItem {
   progress: BenchmarkListProgress;
   /** Null: no budget was set. */
   budgetUsd: number | null;
-  spentUsd: number;
+  /** Null: no call had a known price, so the spend is unknown, never $0. */
+  spentUsd: number | null;
   /** False when a model price was unknown: show the spend as "at least". */
   costKnown: boolean;
   /** Null until a trial is judged. Live while running ("so far"). */
@@ -545,16 +550,21 @@ export interface BenchmarkDetail extends BenchmarkListItem {
 // Shapes copied from apps/api/src/benchmarks/api/dto/benchmarks.dto.ts and
 // apps/api/src/benchmarks/api/estimate.ts (docs/API.md, "Answer benchmarks").
 
-/** One arm of the start body: a provider (type or name) or an `llm_providers` id, a model and a mode. */
+/**
+ * One arm of the start body: a registered model, or a provider (type, name or
+ * `llm_providers` id) with a model name; never both (400). And a mode.
+ */
 export interface CreateBenchmarkArm {
-  /** Provider type or name (`openai`, `anthropic`, ...). One of `provider` or `providerId` is required. */
+  /** A registered model (MDL.9, #1395), in place of `provider`, `providerId` and `model`. */
+  modelId?: string;
+  /** Provider type or name (`openai`, `anthropic`, ...). Without `modelId`, one of `provider` or `providerId` is required. */
   provider?: string;
   /** An `llm_providers` id, resolved to its type by the API. */
   providerId?: string;
   /** Omitted: the provider's saved Data Agent model. */
   model?: string;
   mode: BenchmarkArmMode;
-  /** Default "<provider> · <model>" (plus " (control)" for schema_only). Unique within the benchmark. */
+  /** Default the display name of the registered model, else "<provider> · <model>" (plus " (control)" for schema_only). Unique within the benchmark. */
   label?: string;
   /** Ontology arms only; default `gold` (BM.19). `generated` needs a current generated variant (409 otherwise). */
   semantics?: BenchmarkArmSemantics;
@@ -565,7 +575,7 @@ export interface CreateBenchmarkArm {
 /**
  * `POST /api/benchmarks` body (201, status `queued`). Errors: 409
  * `BENCHMARK_RUNNING`, `SUITE_NOT_READY`, `SUITE_VERSION_MISMATCH`,
- * `ONTOLOGY_OUT_OF_DATE`, `GENERATED_SEMANTICS_NOT_READY`, `GENERATED_SEMANTICS_STALE`; 400 `INVALID_BENCHMARK`, `PROVIDER_NOT_CONFIGURED`;
+ * `ONTOLOGY_OUT_OF_DATE`, `GENERATED_SEMANTICS_NOT_READY`, `GENERATED_SEMANTICS_STALE`; 400 `INVALID_BENCHMARK`, `PROVIDER_NOT_CONFIGURED`, `MODEL_NOT_FOUND`;
  * 403 `BENCHMARKS_DISABLED`. Omitted values take the `benchmarks` settings.
  */
 export interface CreateBenchmarkBody {
@@ -623,6 +633,9 @@ export interface BenchmarkEstimateBasis {
 export interface BenchmarkEstimateArm {
   ref: string;
   label: string;
+  /** The registered model of the arm (MDL.9, #1395); null for one by provider and model name. */
+  modelId?: string | null;
+  modelName?: string | null;
   provider: string;
   model: string | null;
   mode: BenchmarkArmMode;
@@ -631,8 +644,9 @@ export interface BenchmarkEstimateArm {
   /** Standard unless set (DA4.15). Absent from older responses. */
   agentMode?: BenchmarkArmAgentMode;
   trials: number;
-  spendUsd: { low: number; high: number };
-  /** False when the arm's model has no price (it adds 0 to the spend). */
+  /** Null when the arm's model has no price. */
+  spendUsd: { low: number; high: number } | null;
+  /** False when the arm's model has no price (it adds nothing to the spend). */
   priced: boolean;
 }
 
@@ -643,14 +657,15 @@ export interface BenchmarkEstimate {
   /** Questions selected (follow-up parents included). */
   questions: number;
   trialsPerQuestion: number;
-  spendUsd: { low: number; high: number };
+  /** Null when no arm has a price: the spend is unknown, never $0. */
+  spendUsd: { low: number; high: number } | null;
   /** False when a model price is unknown: the range is a lower bound. */
   costKnown: boolean;
   durationSeconds: { low: number; high: number };
   /** The budget the estimate was compared with (the body's, else the setting). */
   budgetUsd: number;
-  /** The high end of the spend is above the budget: the run may stop early. */
-  mayExceedBudget: boolean;
+  /** The high end of the spend is above the budget: the run may stop early. Null: it cannot be told, because a price is unknown. */
+  mayExceedBudget: boolean | null;
   perArm: BenchmarkEstimateArm[];
   basis: BenchmarkEstimateBasis;
   /** Null unless an arm uses the generated semantics (BM.19). Absent from older responses. */
@@ -806,7 +821,7 @@ export interface BenchmarkGenerationEstimate {
   /** A current variant exists: nothing to generate, costs 0. */
   cached: boolean;
   needsGeneration: boolean;
-  /** Expected US dollars; null when there is no basis (never generated). */
+  /** Expected US dollars; null when there is no basis (never generated) or no price for the model of the last generation. */
   usd: number | null;
   /** False when a model price is unknown or there is no basis. */
   known: boolean;

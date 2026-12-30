@@ -20,7 +20,7 @@ import { usePolling } from '../../../hooks/usePolling';
 import { estimateGeneratedSemantics, generateSemantics, getGeneratedSemantics, removeGeneratedSemantics } from '../../../services/benchmarks';
 import type { BenchmarkGeneratedElementScore, BenchmarkGeneratedSemantics, BenchmarkGenerationEstimate } from '../../../types/benchmarks';
 import { CATCHES_UP, ConnectionNotice, ErrorBanner, JobStatusCompact, ListSkeleton, StatusChip, statusLabel, useConfirm, RelativeTime, toValidDate } from '../../../ui';
-import { formatShare, formatUsdSmall } from '../format';
+import { UNKNOWN_COST, formatShare, formatUsdSmall, knownCostText } from '../format';
 import { BenchmarkJobCard } from '../jobs/BenchmarkJobCard';
 import { isJobRunning } from '../jobs/benchmarkJobText';
 
@@ -49,9 +49,11 @@ function modelText(g: BenchmarkGeneratedSemantics): string | null {
   return [provider, model].filter(Boolean).join(' · ');
 }
 
-/** "$0.412", "at least $0.412", or null when not recorded. */
+/** "$0.412", "at least $0.412", "Unknown" when its model has no price, or null when not recorded. */
 function costText(g: BenchmarkGeneratedSemantics): string | null {
-  return g.cost ? formatUsdSmall(g.cost.usd, !g.cost.known) : null;
+  if (g.cost) return knownCostText(g.cost.usd, g.cost.known);
+  // Tokens were counted, so a missing cost is a missing price.
+  return g.usage ? UNKNOWN_COST : null;
 }
 
 /** "15 model calls · 48,210 tokens", or null. */
@@ -76,12 +78,16 @@ function scoreText(s: BenchmarkGeneratedElementScore | undefined, inconclusive =
 export function generationEstimateText(estimate: BenchmarkGenerationEstimate | null, regenerate: boolean): string {
   if (!estimate) return 'The cost could not be estimated.';
   if (estimate.cached && regenerate) {
-    const last = estimate.lastCost ? formatUsdSmall(estimate.lastCost.usd, !estimate.lastCost.known) : null;
+    const last = estimate.lastCost ? knownCostText(estimate.lastCost.usd, estimate.lastCost.known) : null;
+    if (last === UNKNOWN_COST) {
+      return 'The current generated model is up to date; regenerating runs the agent again. The cost of the last generation is unknown: its model has no price.';
+    }
     return last
       ? `The current generated model is up to date; regenerating runs the agent again. The last generation cost ${last}.`
       : 'The current generated model is up to date; regenerating runs the agent again.';
   }
   if (estimate.cached) return 'A current generated model exists: it is reused and nothing is spent.';
+  if (estimate.usd === null && estimate.basis !== 'none') return 'Estimated cost unknown: no price is known for the model of the last generation.';
   if (estimate.usd === null) return 'No generation has run on this suite yet, so there is no cost estimate: one model call per table plus a few more.';
   const cost = formatUsdSmall(estimate.usd, !estimate.known);
   return `Estimated cost ${estimate.known ? 'about ' : ''}${cost}, from the last generation at today's prices.`;

@@ -11,6 +11,13 @@ const totals = (millions, calls) => {
   return { ...row, totalTokens: TYPES.reduce((sum, type) => sum + row[type], 0), calls };
 };
 
+/** Models as registered (MDL.9, #1395; `adminLlmProviders` of web.mjs); the embedding model is not one. */
+const REGISTERED = {
+  'claude-sonnet': { displayName: 'Claude Sonnet', providerName: 'Anthropic' },
+  'claude-haiku': { displayName: 'Claude Haiku', providerName: 'Anthropic' },
+  'gpt-main': { displayName: 'GPT', providerName: 'Azure OpenAI, Europe' },
+};
+
 const PEOPLE = [
   ['u-3', 'ana.jimenez@example.com', 'Ana Jiménez', totals([5.21, 3.94, 1.52, 0.79, 0.36], 2140), 1_620_000, 2_000_000],
   ['u-2', 'daniel.rojas@example.com', 'Daniel Rojas', totals([4.12, 2.81, 1.18, 0.61, 0.47], 1655), 412_300, null],
@@ -42,7 +49,7 @@ export function aiUsageFixtures(now) {
     return {
       from: days[0].date, to: days.at(-1).date, historyStartsOn: null, totals: of, previousTotalTokens, byDay: days,
       byFeature: features.map(([feature, millions, calls]) => ({ feature, calls, totalTokens: Math.round(millions * 1e6), countsTowardCap: feature !== 'benchmarks' })),
-      byModel: models.map(([provider, model, kind, millions, calls]) => ({ provider, model, kind, calls, totalTokens: Math.round(millions * 1e6) })),
+      byModel: models.map(([provider, model, kind, millions, calls]) => ({ provider, model, ...(REGISTERED[model] ?? { displayName: null, providerName: null }), kind, calls, totalTokens: Math.round(millions * 1e6) })),
     };
   };
 
@@ -55,8 +62,8 @@ export function aiUsageFixtures(now) {
           ['data_agent', 21.42, 4210], ['semantic_model_generation', 12.91, 1720], ['benchmarks', 4.83, 890], ['ontology_build', 3.62, 1204],
           ['deep_research', 2.94, 512], ['semantic_model_suggestions', 1.58, 268], ['business_search', 0.9, 108],
         ], [
-          ['anthropic', 'claude-sonnet-5-6', 'chat', 27.31, 4830], ['openai', 'gpt-5.1', 'chat', 11.68, 1916],
-          ['anthropic', 'claude-haiku-5-5', 'chat', 6.92, 1302], ['openai', 'text-embedding-3-large', 'embedding', 2.29, 864],
+          ['anthropic', 'claude-sonnet', 'chat', 27.31, 4830], ['azure_openai', 'gpt-main', 'chat', 11.68, 1916],
+          ['anthropic', 'claude-haiku', 'chat', 6.92, 1302], ['openai', 'text-embedding-3-large', 'embedding', 2.29, 864],
         ], 43_100_000),
         ...rest, person: null,
       };
@@ -69,7 +76,7 @@ export function aiUsageFixtures(now) {
         ['data_agent', part * 0.7, Math.round(of.calls * 0.7)], ['semantic_model_generation', part * 0.2, Math.round(of.calls * 0.2)],
         ['business_search', part * 0.06, Math.round(of.calls * 0.06)], ['semantic_model_suggestions', part * 0.04, Math.round(of.calls * 0.04)],
       ], [
-        ['anthropic', 'claude-sonnet-5-6', 'chat', part * 0.72, Math.round(of.calls * 0.7)], ['openai', 'gpt-5.1', 'chat', part * 0.24, Math.round(of.calls * 0.2)],
+        ['anthropic', 'claude-sonnet', 'chat', part * 0.72, Math.round(of.calls * 0.7)], ['azure_openai', 'gpt-main', 'chat', part * 0.24, Math.round(of.calls * 0.2)],
         ['openai', 'text-embedding-3-large', 'embedding', part * 0.04, Math.round(of.calls * 0.1)],
       ], Math.round(of.totalTokens * 1.08), byDay(of, used / of.totalTokens, atCap ? (limit * 1.003) / of.totalTokens : null)),
       ...rest, person: { userId, email, displayName, budget: budgetOf(used, limit), daysAtCap: atCap ? 2 : 0 },
@@ -86,7 +93,7 @@ export function aiUsageFixtures(now) {
     const share = (part) => [(sum.totalTokens / 1e6) * part, Math.round(sum.calls * part)];
     return {
       ...figures(sum, [['data_agent', ...share(0.66)], ['semantic_model_generation', ...share(0.24)], ['semantic_model_suggestions', ...share(0.1)]], [
-        ['anthropic', 'claude-sonnet-5-6', 'chat', ...share(0.72)], ['openai', 'gpt-5.1', 'chat', ...share(0.25)], ['openai', 'text-embedding-3-large', 'embedding', ...share(0.03)],
+        ['anthropic', 'claude-sonnet', 'chat', ...share(0.72)], ['azure_openai', 'gpt-main', 'chat', ...share(0.25)], ['openai', 'text-embedding-3-large', 'embedding', ...share(0.03)],
       ], Math.round(sum.totalTokens * 0.91), days),
       // 2 h 14 min left, whenever the shot is taken.
       budget: { ...budgetOf(used, limit), resetsAt: new Date(now + 134 * 60_000).toISOString() },
