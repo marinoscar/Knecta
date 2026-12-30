@@ -9,9 +9,8 @@ import * as XLSX from 'xlsx';
 import { ACCESS_ITEMS, ACCESS_ITEM_TYPES, type AccessItemType } from '../src/access/access-items';
 import { AccessService } from '../src/access/access.service';
 import { ownedItemCounts } from '../src/access/owned-item-counts';
-import { AccessReviewController } from '../src/access/review/access-review.controller';
 import { AccessReviewExportService } from '../src/access/review/access-review-export.service';
-import type { ReviewItem } from '../src/access/review/access-review.service';
+import { AccessReviewService, type ReviewItem } from '../src/access/review/access-review.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { createFreshDatabase, describeAccessPg, dropDatabase, migrateDatabase } from './helpers/access-pg.helper';
 import { RealApp, bootRealApp, seedDatabase, useEnvironment } from './helpers/auth-pg.helper';
@@ -89,7 +88,7 @@ describeAccessPg('Access review on PostgreSQL (#1384)', () => {
     }
   };
   const download = async (query = '', who?: Person) => {
-    real.module.get(AccessReviewController).exportLimiter.reset();
+    await real.module.get(AccessReviewExportService).exportLimiter.reset();
     return get(`/export?${query}`, who).buffer(true).parse((res, done) => {
       const chunks: Buffer[] = [];
       res.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -299,13 +298,20 @@ describeAccessPg('Access review on PostgreSQL (#1384)', () => {
       expect(events[0].meta).toEqual({ format: 'csv', count: 3, total: 3, truncated: false });
     });
 
-    it('10 exports a minute', async () => {
-      const limiter = real.module.get(AccessReviewController).exportLimiter;
+    it('10 exports a minute per person, counted together over two instances of the service', async () => {
       const other = await person('admin');
-      for (let n = 0; n < 10; n++) expect(limiter.hit(other.id).allowed).toBe(true);
+      const instances = [real.module.get(AccessReviewExportService), new AccessReviewExportService(prisma, real.module.get(AccessReviewService))];
+      const answers = await Promise.allSettled(Array.from({ length: 12 }, (_, n) => instances[n % 2].checkRateLimit(other.id)));
+      expect(answers.filter(({ status }) => status === 'fulfilled')).toHaveLength(10);
+      for (const instance of instances) await expect(instance.checkRateLimit(other.id)).rejects.toMatchObject({ status: 429 });
+
       const res = await get('/export', other);
       expect([res.status, res.body.code]).toEqual([429, 'TOO_MANY_REQUESTS']);
       expect(Number(res.headers['retry-after'])).toBeGreaterThan(0);
+      expect(res.body.details).toEqual({ retryAfterSeconds: Number(res.headers['retry-after']) });
+      // A refused request is not an export, and the count of one person is not that of another
+      expect(await prisma.auditEvent.count({ where: { action: 'access.review_exported', actorUserId: other.id } })).toBe(0);
+      await expect(instances[1].checkRateLimit((await person('admin')).id)).resolves.toBeUndefined();
     });
 
     it('the users list counts what a person owns, a group what is shared with it', async () => {

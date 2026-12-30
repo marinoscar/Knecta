@@ -1,18 +1,15 @@
-import { Controller, Get, HttpException, HttpStatus, Query, Res } from '@nestjs/common';
+import { Controller, Get, Query, Res } from '@nestjs/common';
 import { ApiOperation, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
-import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
 import { ApiTag } from '../../openapi/api-tags';
 import { ApiData, ApiDownload } from '../../openapi/response-schema';
 import { AccessReviewPageSchema } from '../access.responses';
 import { AccessReviewExportQueryDto, AccessReviewQueryDto } from './access-review.dto';
-import { ACCESS_EXPORT_CONTENT_TYPES, ACCESS_EXPORT_MAX, AccessReviewExportService } from './access-review-export.service';
+import { ACCESS_EXPORT_CONTENT_TYPES, ACCESS_EXPORT_MAX, ACCESS_EXPORTS_PER_MINUTE, AccessReviewExportService } from './access-review-export.service';
 import { AccessReviewService } from './access-review.service';
-
-export const ACCESS_EXPORTS_PER_MINUTE = 10;
 
 const FILTERS =
   '`q` is text in the name of an item and is never logged. `ownerId` is a user or `none` for the items without an owner. `subjectKind` and `subjectId` go together: ' +
@@ -21,8 +18,6 @@ const FILTERS =
 @ApiTag('ACCESS_REVIEW')
 @Controller('access/review')
 export class AccessReviewController {
-  readonly exportLimiter = new InMemoryRateLimiter(ACCESS_EXPORTS_PER_MINUTE, 60_000);
-
   constructor(
     private readonly reviews: AccessReviewService,
     private readonly exports: AccessReviewExportService,
@@ -64,11 +59,7 @@ export class AccessReviewController {
   )
   @ApiResponse({ status: 429, description: 'Too many exports (TOO_MANY_REQUESTS); Retry-After says when to try again' })
   async export(@Query() query: AccessReviewExportQueryDto, @CurrentUser('id') userId: string, @Res() res: FastifyReply) {
-    const limit = this.exportLimiter.hit(userId);
-    if (!limit.allowed) {
-      res.header('Retry-After', String(limit.retryAfterSeconds));
-      throw new HttpException({ code: 'TOO_MANY_REQUESTS', message: 'Too many exports; try again later' }, HttpStatus.TOO_MANY_REQUESTS);
-    }
+    await this.exports.checkRateLimit(userId);
     const file = await this.exports.export(userId, query);
     return res
       .status(200)

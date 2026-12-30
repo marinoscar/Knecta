@@ -1,9 +1,10 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { Readable } from 'stream';
 import { streamXlsx } from '../../common/excel/stream-xlsx';
 import { csvCell } from '../../common/utils/csv';
 import { errorKind } from '../../common/utils/error-kind';
+import { RateLimiter } from '../../oauth/rate-limiter';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AccessReviewExportQuery } from './access-review.dto';
 import { AccessReviewService, type ReviewSubject } from './access-review.service';
@@ -12,6 +13,7 @@ import { EVERYONE_WAYS, ITEM_ORDER, NAMED_WAYS, nameOf, theseItems, withItems, t
 export const ACCESS_EXPORT_MAX = 100_000;
 /** About as many rows as are read at a time. */
 export const ACCESS_EXPORT_BATCH = 5_000;
+export const ACCESS_EXPORTS_PER_MINUTE = 10;
 
 export const ACCESS_EXPORT_CONTENT_TYPES = {
   csv: 'text/csv; charset=utf-8',
@@ -39,6 +41,7 @@ export interface AccessExportFile {
 @Injectable()
 export class AccessReviewExportService {
   private readonly logger = new Logger(AccessReviewExportService.name);
+  readonly exportLimiter = new RateLimiter('access.review-export', ACCESS_EXPORTS_PER_MINUTE, 60_000);
   /** Changed by tests only. */
   limits = { batchRows: ACCESS_EXPORT_BATCH, maxRows: ACCESS_EXPORT_MAX };
 
@@ -46,6 +49,18 @@ export class AccessReviewExportService {
     private readonly prisma: PrismaService,
     private readonly reviews: AccessReviewService,
   ) {}
+
+  /** Counts one export of the user; 429 with `Retry-After` over the limit. */
+  async checkRateLimit(userId: string): Promise<void> {
+    const { allowed, retryAfterSeconds } = await this.exportLimiter.hit(userId);
+    if (allowed) return;
+    const refusal = new HttpException(
+      { code: 'TOO_MANY_REQUESTS', message: 'Too many exports; try again later', details: { retryAfterSeconds } },
+      HttpStatus.TOO_MANY_REQUESTS,
+    );
+    // The exception filter sends it as the header
+    throw Object.assign(refusal, { retryAfterSeconds });
+  }
 
   /** Counts the rows and writes the audit row; the rows are read while the file is sent. */
   async export(actorUserId: string, { format, ...filters }: AccessReviewExportQuery): Promise<AccessExportFile> {
