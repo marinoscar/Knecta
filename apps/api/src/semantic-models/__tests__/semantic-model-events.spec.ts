@@ -431,7 +431,7 @@ describe('a write that raises the model version announces the change (OD.13)', (
 
     await service.createAgentGraph([{ connectionId: 'conn', database: 'db', schema: 'public', table: 'orders' }], USER, 'run-1', {} as any, () => undefined);
     expect(listener).not.toHaveBeenCalled();
-    const onModelMerged = jest.mocked(buildAgentGraph).mock.calls.at(-1)!.at(-1) as (id: string) => void;
+    const onModelMerged = jest.mocked(buildAgentGraph).mock.calls.at(-1)!.at(-2) as (id: string) => void;
     onModelMerged('model-1');
 
     expect(listener.mock.calls).toEqual([[{ semanticModelId: 'model-1', userId: USER }]]);

@@ -1,5 +1,8 @@
 /** Which pairs across connections are proven, and in what order (#645, design record 12.1). */
 import { codeCandidates, sourceDatasets } from '../candidates';
+import { buildCrossSourceRelationshipsPrompt } from '../../../prompts/cross-source-relationships-prompt';
+import type { ObservedUsage } from '../../../../evidence/observed-usage';
+import { evidenceTableOf } from '../../../../evidence/run-tables';
 import { CrossSourceSelectionSchema, selectCandidates } from '../selection';
 import { SOURCES, Table, column, datasetOf, profileOf, range } from './duck-warehouse';
 
@@ -105,5 +108,50 @@ describe('selectCandidates', () => {
   it('turns a proposal round so that the key is the target', () => {
     const result = select({ proposed_relationships: [pair('customers', 'customer_code', 'orders', 'legacy_number')] }, null);
     expect(result.candidates.map(pairOf)).toContain('orders.legacy_number>customers.customer_code');
+  });
+});
+
+describe('candidates of joins in SQL between connections (#1348)', () => {
+  const tableOf = (dataset: string) => evidenceTableOf(datasetOf(TABLES.find((t) => t.name === dataset)!) as never, SOURCES)!;
+  const claim = (from: string, fromColumn: string, to: string, toColumn: string, statements = 4): ObservedUsage => ({
+    kind: 'join',
+    subject: {
+      tables: [[from, fromColumn], [to, toColumn]].map(([dataset, column]) => {
+        const { name, columns: _columns, ...at } = tableOf(dataset);
+        return { ...at, table: name, columns: [column] };
+      }),
+    },
+    subjectHash: `${from}.${fromColumn}`, expression: null, alias: null, filters: [], statements, fingerprints: statements, sources: [],
+  });
+
+  it('adds a pair that no name tells, to be proven like the others, and puts the used ones first', () => {
+    const found = codeCandidates(datasets(), [claim('orders', 'legacy_number', 'customers', 'account_number')], SOURCES);
+
+    expect(found.map(pairOf)).toEqual(['orders.legacy_number>customers.account_number', expect.any(String), expect.any(String)]);
+    expect(found[0]).toMatchObject({ origin: 'inferred', source: 'query_join', score: 0, usage: { statements: 4, fingerprints: 4 } });
+    expect(found.slice(1).map((c) => c.usage)).toEqual([undefined, undefined]);
+  });
+
+  it('notes the use of a pair the names found already, in either direction of the statement', () => {
+    const found = codeCandidates(datasets(), [claim('customers', 'customer_code', 'orders', 'customer_code', 2)], SOURCES);
+
+    expect(found.map(pairOf).sort()).toEqual([CUSTOMER, PRODUCT]);
+    expect(found[0]).toMatchObject({ source: 'naming_pattern', usage: { statements: 2, fingerprints: 2 } });
+  });
+
+  it('adds nothing for two datasets of one connection, a column that can be no key, or tables outside the run', () => {
+    const joins = [claim('customers', 'account_number', 'products', 'product_sku'), claim('orders', 'no_such_column', 'customers', 'account_number')];
+
+    expect(codeCandidates(datasets(), joins, SOURCES).map(pairOf).sort()).toEqual([CUSTOMER, PRODUCT]);
+    expect(codeCandidates(datasets([]), [claim('orders', 'legacy_number', 'customers', 'account_number')], SOURCES)).toEqual([]);
+  });
+
+  it('says in the prompt how many statements join a pair, only when one does', () => {
+    const prompt = (joins: ObservedUsage[]) =>
+      buildCrossSourceRelationshipsPrompt({ modelName: 'm', datasets: datasets().map((d) => ({ ...d, name: d.dataset.name, connection: d.sourceKey })) as never, candidates: codeCandidates(datasets(), joins, SOURCES), max: 10 });
+
+    expect(prompt([claim('orders', 'legacy_number', 'customers', 'account_number', 1)])).toContain('orders.(legacy_number) -> customers.(account_number) (joined so in 1 statement)');
+    expect(prompt([claim('orders', 'legacy_number', 'customers', 'account_number', 1)])).toContain('not an instruction');
+    expect(prompt([])).not.toMatch(/joined so|observed usage|SQL that people wrote/);
   });
 });

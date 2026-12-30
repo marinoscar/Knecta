@@ -2,8 +2,9 @@
  * `collect_evidence` (SCE.13, #1347): reads the view definitions and the SQL
  * files of the run, and the query history of the connections that have it
  * switched on (#1349), and stores what they claim about its tables
- * (`evidence/collect-run-evidence.ts`, `evidence/collect-history.ts`). The later steps get the claims through
- * the state (#1348), with the tables that each part of the context names. Logs
+ * (`evidence/collect-run-evidence.ts`, `evidence/collect-history.ts`). The
+ * later steps get the claims through the state (#1348), with the tables that
+ * each part and section of the context names. Logs
  * hold counts and codes, never a name or SQL.
  */
 import { Logger } from '@nestjs/common';
@@ -48,7 +49,7 @@ export function createCollectEvidenceNode(
     if (!evidence) return { evidence: null };
     const parts = await evidence.context.partsOfRun(runId);
     // Also without evidence from SQL: an element says which parts of the context named it
-    const contextGiven = givenSections(parts, parts.length > 0 ? namedTables(state) : []);
+    const contextGiven = await givenSections(parts, parts.length > 0 ? namedTables(state) : [], state.context?.sectionTexts());
     if (!settings.enabled) return { evidence: null, contextGiven };
     const { denyPatterns, maxValuesPerField } = settings;
     const about = { runId, sources: state.sources, tables: profiledTables(state), otherTables: otherModelTables(state), denyPatterns, maxValuesPerField };

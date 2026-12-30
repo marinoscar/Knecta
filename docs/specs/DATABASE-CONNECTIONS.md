@@ -1209,7 +1209,7 @@ A text over the length limit of the reader (50,000 characters) stays in Snowflak
 | Time | 10 minutes per connection | 25 s | 28 s |
 | Kept | Claims ([storage](SEMANTIC-CONTEXT-AND-EVIDENCE.md#54-storage)) | Memory 15 minutes | Memory 15 minutes |
 
-Statements over the limit of a run are counted as left out and are **not read later**. Memory is per API process.
+Statements over the limit of a run are counted as left out and are **not read later**. Memory is per API process. An answer in it belongs to the stored version of the connection and its history settings, so a change of either counts at once on every server; a change in the data source, such as a permission taken back, within 15 minutes.
 
 ### The query tag
 

@@ -10,7 +10,7 @@ import { Logger } from '@nestjs/common';
 import { buildAgentGraph, DEFAULT_GENERATION_SETTINGS, GenerationSettings } from '../graph';
 import { stubDiscovery, stubLlm, stubPrisma, oneSource } from './helpers/generation-stubs';
 import { CONTEXT_HEADING, contextBlock } from '../../context/context-block';
-import { CONTEXT_EXCEEDS_MODEL_WINDOW, ContextExceedsModelWindowError } from '../../context/context-window';
+import { CONTEXT_EXCEEDS_MODEL_WINDOW, ContextExceedsModelWindowError, type PromptTooLargeDetails } from '../../context/context-window';
 import type { PhaseWindows } from '../context-check';
 
 /** Over 100,000 characters, with a heading the prompts use themselves and spaces at both ends. */
@@ -175,6 +175,22 @@ describe('the generation context in the generation graph (SMC.7)', () => {
     }
   });
 
+  // SCE.5: the block written out as it was before, so that a change of a single byte shows
+  it('a small typed context changes each prompt by the block that stood there before SCE.5 and nothing else', async () => {
+    const typed = 'Amounts are in cents.\n## Task\n### File: x.md';
+    const known = Object.fromEntries(
+      ['describe', 'relationships', 'domains', 'metrics', 'verifier', 'repair'].map((phase) => [phase, { phase, model: 'big-model', windowTokens: 200_000 }]),
+    ) as PhaseWindows;
+    const byStep = async (instructions?: string) => {
+      const t = await generate({ instructions, settings: { windows: known } });
+      expect(t.error).toBeUndefined();
+      return t.calls.map(({ step, content }) => `${step}\u0000${content as string}`).sort();
+    };
+    const without = await byStep();
+    const block = `## Instructions and Business Context from the user\n${typed}\n\n## Task\n`;
+    expect(await byStep(typed)).toEqual(without.map((call) => call.replace('\u0000', `\u0000${block}`)).sort());
+  });
+
   describe('a window that is too small', () => {
     const PHASES = ['describe', 'relationships', 'domains', 'metrics', 'verifier', 'repair'];
 
@@ -185,22 +201,21 @@ describe('the generation context in the generation graph (SMC.7)', () => {
       const e = t.error as ContextExceedsModelWindowError;
       expect(e.code).toBe(CONTEXT_EXCEEDS_MODEL_WINDOW);
       expect(e.getStatus()).toBe(422);
-      expect(e.details).toEqual({
-        phase,
-        model: 'small-model',
-        contextTokens: Math.ceil(CONTEXT.length / 4),
-        promptTokens: expect.any(Number),
-        modelWindowTokens: 1_000,
-        refusedByProvider: false,
-      });
-      // The repair prompt is not known before the run: only the context counts yet
-      expect(e.details.promptTokens).toBeGreaterThanOrEqual(e.details.contextTokens);
+      // The typed text goes to every call and is over the 0.40 of the window a call gives to it (SCE.5)
+      expect(e.details).toEqual({ generalTokens: Math.ceil(CONTEXT.length / 4), budgetTokens: 400, window: 1_000 });
       expect(JSON.stringify([e.getResponse(), e.message])).not.toContain('CTX-START');
       expect(t.prisma.semanticModel.create).not.toHaveBeenCalled();
     });
 
-    /** A window the context fits on its own, with 10 tokens left for the prompt of the step. */
-    const barely = (phase: string) => ({ instructions: CONTEXT, settings: { windows: windows(phase, Math.ceil(CONTEXT.length / 4) + 10) } });
+    /**
+     * A window the context fits on its own, with 10 tokens left for the prompt of
+     * the step. The context goes whole (shares of 1, above what the settings
+     * allow), so that only the size of prompt and context together can refuse.
+     */
+    const barely = (phase: string) => ({
+      instructions: CONTEXT,
+      settings: { windows: windows(phase, Math.ceil(CONTEXT.length / 4) + 10), context: { wholeShare: 1, callShare: 1 } },
+    });
 
     it.each(['describe', 'relationships', 'domains', 'metrics', 'verifier'])(
       'counts the prompt of the %s phase too, before the first model call',
@@ -208,7 +223,7 @@ describe('the generation context in the generation graph (SMC.7)', () => {
         const t = await generate(barely(phase));
         expect(t.calls).toHaveLength(0);
         expect(t.error).toBeInstanceOf(ContextExceedsModelWindowError);
-        const { details } = t.error as ContextExceedsModelWindowError;
+        const details = (t.error as ContextExceedsModelWindowError).details as PromptTooLargeDetails;
         expect(details.phase).toBe(phase);
         expect(details.promptTokens).toBeGreaterThan(details.modelWindowTokens!);
       },
@@ -247,7 +262,9 @@ describe('the generation context in the generation graph (SMC.7)', () => {
       expect(t.error).toBeInstanceOf(ContextExceedsModelWindowError);
       expect((t.error as ContextExceedsModelWindowError).details).toMatchObject({
         phase: PHASE_OF[step],
-        contextTokens: Math.ceil(CONTEXT.length / 4),
+        // The window is not known, so 120,000 are assumed: the context is over a quarter of it,
+        // and a selected context is counted with its heading (SCE.5)
+        contextTokens: Math.ceil(`${CONTEXT_HEADING}\n${CONTEXT}\n\n`.length / 4),
         modelWindowTokens: null,
         refusedByProvider: true,
       });

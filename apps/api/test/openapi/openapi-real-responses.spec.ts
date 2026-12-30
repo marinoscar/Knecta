@@ -13,6 +13,8 @@ import { sampleQuestions } from '../../src/sample-data/adventure-works/kit';
 import { buildOsiModel } from '../../src/benchmarks/packs/knecta-fixture/osi-model';
 import { SampleDatabase } from '../../src/sample-data/sample-database';
 import { DiscoveryService } from '../../src/discovery/discovery.service';
+import { LlmService } from '../../src/llm/llm.service';
+import { AgentService } from '../../src/semantic-models/agent/agent.service';
 import { DocumentProcess } from '../../src/common/documents/document-process';
 import { mockChangeHistoryTables } from '../helpers/change-history-tables';
 import { copy, itemByKey, read, rowsFor, salesDocument } from '../../src/change-history/__tests__/fixtures';
@@ -44,6 +46,8 @@ function heldRow(model: Parameters<typeof prismaRow>[0], values: Record<string, 
  * field, an extra one or another type fails. The rows of the mocked database
  * hold every column, so a column that a service lets out shows up here.
  */
+import { createFakePrisma } from '../../src/semantic-models/elements/__tests__/fake-prisma';
+
 describe('Real responses match the API reference', () => {
   let context: TestContext;
   let schemas: ResponseSchemas;
@@ -299,6 +303,37 @@ describe('Real responses match the API reference', () => {
       listTables.mockRestore();
     });
 
+    it('elements with where they come from: list and one, of every kind of source and of none', async () => {
+      const store = createFakePrisma();
+      const doc = { version: '0.1.1', semantic_model: [{ name: 'ventas', datasets: [{ name: 'orders', source: 'sales.public.orders', fields: [{ name: 'id', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'id' }] } }] }] }] };
+      await store.semanticModel.create({ data: { id: ID, name: 'ventas', model: doc, modelVersion: 1 } });
+      for (const table of ['semanticModel', 'semanticModelElement', 'semanticModelRun'] as const) {
+        for (const op of ['findUnique', 'findFirst', 'findMany', 'count', 'create', 'createMany', 'update', 'updateMany', 'groupBy']) {
+          if (db[table][op]) db[table][op].mockImplementation((args: any) => store[table][op](args));
+        }
+      }
+      const base = '/api/semantic-models/{id}/elements';
+      // The first read makes the rows; in the database an unset column is null
+      await request(context.app.getHttpServer()).get(`/api/semantic-models/${ID}/elements`).set(authHeader(admin.accessToken)).expect(200);
+      for (const element of store.elements) element.provenance = null;
+      const provenance = [
+        { kind: 'note', partId: 'p1', sectionId: 's1' },
+        { kind: 'document', partId: 'p2', sectionId: 's2', pageFrom: 1, pageTo: 2 },
+        { kind: 'view', viewName: 'public.v_orders' },
+        { kind: 'sql_file', partId: 'p3', statements: 2, fingerprints: 1 },
+        { kind: 'query_history', statements: 3, fingerprints: 2, lastSeen: '2026-03-02T00:00:00.000Z' },
+        { kind: 'catalog' },
+        { kind: 'profile' },
+      ];
+      const stored = store.elements.find((e: any) => e.kind === 'field');
+      stored.provenance = provenance;
+
+      const items = (await matches('get', base, 200, { params: { id: ID } })).data.items;
+      expect(items.map((i: any) => [i.kind, i.provenance])).toEqual(expect.arrayContaining([['field', provenance], ['dataset', null]]));
+      const one = await matches('get', `${base}/{elementId}`, 200, { params: { id: ID, elementId: stored.id } });
+      expect(one.data.provenance).toEqual(provenance);
+    });
+
     it('one that is being deleted: list, get, update, delete and continue', async () => {
       const params = { id: ID };
       const deletion = (values = {}) =>
@@ -498,6 +533,17 @@ describe('Real responses match the API reference', () => {
       const listed = (await matches('get', '/api/semantic-models/{id}/context', 200, { params: { id: ID } })).data.parts;
       expect(listed.map((p: any) => [p.words, p.pages])).toEqual([[2, 3], [null, 96]]);
       expect(listed.map((p: any) => p.sections)).toEqual([{ total: 3, general: 1, targeted: 2 }, { total: 0, general: 0, targeted: 0 }]);
+
+      // One section of it, which the provenance of an element names (#1348)
+      const section = { params: { id: ID, sectionId: OTHER } };
+      db.semanticModel.count.mockResolvedValue(1);
+      db.semanticModelContextPart.findMany.mockResolvedValue([]);
+      db.semanticModelContextSection.findFirst.mockResolvedValue({ id: OTHER, heading: null, pageFrom: 1, pageTo: 2, text: 'Hola mundo.', part: { id: ID, title: 'manual.pdf', fileName: 'manual.pdf', kind: 'file' } });
+      expect((await matches('get', '/api/semantic-models/{id}/context/sections/{sectionId}', 200, section)).data).toEqual({
+        id: OTHER, partId: ID, title: 'manual.pdf', fileName: 'manual.pdf', kind: 'file', heading: null, pageFrom: 1, pageTo: 2, text: 'Hola mundo.',
+      });
+      db.semanticModelContextSection.findFirst.mockResolvedValue(null);
+      expect((await matches('get', '/api/semantic-models/{id}/context/sections/{sectionId}', 404, section)).code).toBe('CONTEXT_SECTION_NOT_FOUND');
 
       mockPrismaTransaction();
       db.$queryRaw.mockResolvedValue([{ status: 'ready' }]);
@@ -1695,6 +1741,35 @@ describe('Real responses match the API reference', () => {
       db.semanticModelRun.findUnique.mockResolvedValue(run({ status: 'failed', progress: { errorCode: 'context_exceeds_model_window', errorDetails } }));
       const failed = (await matches('get', '/api/semantic-models/runs/{runId}', 200, { params: { runId: ID } })).data.progress;
       expect(failed).toMatchObject({ status: 'failed', errorDetails });
+    });
+
+    it('the context measure, whole and selected (SCE.5)', async () => {
+      const path = '/api/semantic-models/context/measure';
+      const window = jest.spyOn(context.module.get(LlmService, { strict: false }) as any, 'resolveModelName').mockResolvedValue('gpt-4o');
+      const provider = jest.spyOn(context.module.get(LlmService, { strict: false }) as any, 'getDefaultProvider').mockResolvedValue('openai');
+      const agent = jest.spyOn(context.module.get(AgentService, { strict: false }) as any, 'resolveAgentConfig').mockResolvedValue({ provider: 'openai', agentConfig: undefined });
+      const whole = (await matches('post', path, 200, { body: { text: 'a', tables: 1, columns: 3 } })).data;
+      expect(whole).toMatchObject({ mode: 'whole', limits: { windowTokens: 128_000, windowKnown: true, wholeTokens: 32_000, callTokens: 51_200 } });
+      const selected = (await matches('post', path, 200, { body: { text: 'x'.repeat(200_000) } })).data;
+      expect(selected).toMatchObject({ mode: 'selected', perRunTokensEstimate: null });
+      window.mockResolvedValue('a-model-nobody-knows');
+      expect((await matches('post', path, 200, { body: { text: 'a' } })).data).toMatchObject({ mode: null, limits: { windowTokens: 120_000, windowKnown: false } });
+      for (const spy of [window, provider, agent]) spy.mockRestore();
+    });
+
+    it('a run whose report says how the calls read its context (SCE.5)', async () => {
+      const report = {
+        outcome: 'completed',
+        context: {
+          mode: 'selected', estimatedTokens: 96_000, windowTokens: 200_000, notes: { parts: 1 },
+          files: { total: 2, read: 1, notRead: [{ partId: OTHER, code: 'NO_TEXT_LAYER' }] },
+          sections: { total: 43, general: 1, targeted: 42 },
+          steps: [{ step: 'describe_datasets', calls: 2, sent: 9, heldBack: 32 }],
+          notInRun: { sections: 1, partIds: [ID], namesCode: null },
+        },
+      };
+      db.semanticModelRun.findUnique.mockResolvedValue(run({ status: 'completed', report }));
+      expect((await matches('get', '/api/semantic-models/runs/{runId}', 200, { params: { runId: ID } })).data.report).toEqual(report);
     });
 
     it.each(['completed', 'interrupted', 'abandoned'])('a model whose last run is %s', async (outcome) => {

@@ -1816,11 +1816,13 @@ The value index (DA2.14, `apps/api/src/ontologies/value-index/`) copies the dist
 
 ### Evidence from views and SQL files
 
-A generation run reads view definitions and the `.sql` files of the context into claims (`apps/api/src/semantic-models/evidence/`, [spec](specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md#5-evidence-from-sql)). The claims are only collected: no prompt reads them yet.
+A generation run reads view definitions and the `.sql` files of the context into claims (`apps/api/src/semantic-models/evidence/`, [spec](specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md#5-evidence-from-sql)). The claims of a run reach its prompts and candidates (#1348).
 
 - **Stored of a warehouse.** Table and column names, view names, expressions with literals replaced, counts, and some filter values: only on a text column that no `dataAgent.valueIndex.denyPatterns` names, with at most `maxValuesPerField` distinct values known from the profile, for `=`, `<>` and `IN` ([the literal rule](specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md#53-the-literal-rule)). Those values are warehouse data and are not removed when the value index is turned off.
 - **Not stored.** View definitions and statements are held in memory for the parse. A SQL file is kept as context, because a person added it.
 - **Never logged or audited.** Logs hold counts and codes. The summary route (`semantic_models:read`) returns counts and codes, and the title of a SQL file; never an expression or a view name.
+- **In prompts.** A block headed as observed usage, stated to be reference material and no instruction: names, counts, expressions without literals and the allowed filter values. Never a statement or a comment of one. A join from SQL enters a model only through the proof on the data, so text in SQL or a document cannot add one.
+- **Provenance** of an element (`semantic_model_elements.provenance`) holds ids, view names and counts, never a text or a value. It is returned to `semantic_models:read` and is in no export, ontology graph or change history. The passage it points to, `GET /semantic-models/:id/context/sections/:sectionId`, needs `semantic_models:read`, as the context does; the web shows it as plain text, never as Markdown or HTML.
 - **Read-only.** The view reads are statements built in code.
 - **Deletion.** Claims go with their model; those of a run that made no model are deleted with the run.
 
@@ -1831,7 +1833,7 @@ Query history holds other people's SQL, with their values. It is read only when 
 | Subject | What happens |
 |---|---|
 | Read | Text of successful `SELECT` statements, the database and schema of the session, the Snowflake user name, the end time. In memory only |
-| Kept | Claims: table and column names, expressions with every literal replaced, column aliases people typed (as names), filter columns and operators, counts, first and last seen. **No value and no statement text** |
+| Kept | Claims: table and column names, expressions with every literal replaced, column aliases people typed (as names), filter columns and operators, counts, first and last seen. **No value and no statement text**. They reach the prompts, candidates and provenance of the run as the claims above do |
 | Logins | Turned into an HMAC-SHA256 of the upper-cased name in the driver, keyed from `ENCRYPTION_KEY` under a label of its own. Claims keep 16-character prefixes, at most 200 each, to count people; a run report keeps only the number |
 | Excluded logins | Stored as typed in `connection_query_history`; returned only with `connections:write`; never logged or audited (the audit holds their number) |
 | Logs, audit, traces, jobs | Never a statement or a login; counts, codes and ids only. An error of the data source is reduced to a code |

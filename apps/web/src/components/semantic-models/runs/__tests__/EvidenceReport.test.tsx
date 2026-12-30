@@ -107,6 +107,31 @@ describe('the progress of a run', () => {
     expect(stepTitle(step.key, [])).toBe('Learn from how the data is used');
     expect(stepStateText(step, p)).toBe('31 of 48 queries');
     expect(stepStateText({ ...step, state: 'done', done: 48 }, p)).toBe('Done · 48 queries read');
-    expect(stepDetail(step, p)).toBe('Joins, filters and calculations in your views and SQL files');
+    expect(stepDetail(step, p)).toBe('Joins, filters and calculations in the SQL people already wrote');
+  });
+});
+
+describe('the relationships not proven (#1348)', () => {
+  const report = { ...CLEAN_REPORT, relationships: { kept: 4, rejected: 0, proofEnabled: true, checks: { passed: 2, inconclusive: 2, failed: 0, notChecked: 0 } } };
+  const item = (id: string, provenance?: unknown) => ({ id, name: id, summary: {}, reasonCode: null, provenance, evidence: {}, origin: 'inferred' });
+  const serve = (items: unknown[], context: () => Response) =>
+    server.use(
+      http.get('*/api/semantic-models/model-1/elements', () => HttpResponse.json({ data: { items, total: items.length, page: 1, pageSize: 3, totalPages: 1 } })),
+      http.get('*/api/semantic-models/model-1/context', context),
+    );
+  const showLatest = () => render(<RunReportView run={run({ report })} modelId="model-1" isLatest canWrite />, { wrapperOptions: { user } });
+
+  it('says under each where it was seen, and nothing where nothing is known', async () => {
+    serve(
+      [item('orders_to_stores', [{ kind: 'sql_file', partId: 'p1', statements: 2 }, { kind: 'view', viewName: 'sales.v' }]), item('plain', null)],
+      () => HttpResponse.json({ data: { parts: [{ id: 'p1', fileName: 'compras.sql', title: 'compras' }] } }),
+    );
+    showLatest();
+
+    const line = await screen.findByText('Seen in 2 statements of compras.sql · used in the view sales.v');
+    expect(line.closest('li')).toHaveTextContent('orders_to_stores');
+    // The one of nothing known has its sentence alone
+    const plain = within(line.closest('ul')!).getByText('plain').closest('li')!;
+    expect(plain.textContent).toBe('plain: the proof could not run.');
   });
 });

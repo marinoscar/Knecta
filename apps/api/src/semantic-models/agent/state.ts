@@ -16,6 +16,7 @@ import type { RunEvidenceReport } from '../evidence/collect-run-evidence';
 import type { HistoryRead } from '../evidence/history-claims';
 import type { ObservedUsage } from '../evidence/observed-usage';
 import type { GivenCall, GivenSection } from '../context/given-context';
+import type { RunCallContext } from '../context/run-call-context';
 import type { DomainProposal } from './nodes/suggest-domains';
 
 export const AgentState = Annotation.Root({
@@ -40,6 +41,11 @@ export const AgentState = Annotation.Root({
     default: () => null,
   }),
   instructions: Annotation<string | null>({
+    reducer: (_, next) => next,
+    default: () => null,
+  }),
+  // SCE.5: what each model call reads of the context (`read_context`); without it the calls read `instructions`
+  context: Annotation<RunCallContext | null>({
     reducer: (_, next) => next,
     default: () => null,
   }),
@@ -220,7 +226,7 @@ export const AgentState = Annotation.Root({
     default: () => ({}),
   }),
 
-  // SCE.13: what the run read from views and SQL files, in counts; null when the step was skipped
+  // SCE.13: what the run read from views, SQL files and query history, in counts; null when the step was skipped
   evidence: Annotation<RunEvidenceReport | null>({
     reducer: (_, next) => next,
     default: () => null,

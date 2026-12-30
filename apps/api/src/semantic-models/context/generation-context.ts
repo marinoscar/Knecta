@@ -1,8 +1,9 @@
 /**
  * SMS.1 (#460), SMC.7 (#642): the generation context of a semantic model. A
  * user-written text that every AI run on the model reads, first in the
- * prompt, together with the run instructions. It has no length limit and is
- * never cut. Never logged or audited: only its length is.
+ * prompt, together with the run instructions. It has no length limit. Of a
+ * large one each call reads what it needs (`context-selection.ts`); a section
+ * that no call reads is counted, never dropped silently. Never logged or audited: only its length is.
  */
 
 /** How a regeneration run gets its context. */

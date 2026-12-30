@@ -413,6 +413,9 @@ describeIfDb('Query history (#1349)', () => {
 
       expect(historyOf(run)).toMatchObject({ status: 'read', code: null, read: 5, parsed: 3, failed: { parse_failed: 1, too_long: 1 }, leftOut: 0, people: 2 });
       expect((await claims('join'))[0]).toMatchObject({ statements: 2, fingerprints: 1, logins: 2 });
+      // Each table says that people query it, and how often (#1348)
+      const pedidos = await db.semanticModelElement.findFirstOrThrow({ where: { semanticModelId: modelId, kind: 'dataset', key: 'pedidos' } });
+      expect(pedidos.provenance).toEqual(expect.arrayContaining([{ kind: 'query_history', statements: 3, fingerprints: 2, lastSeen: expect.any(String) }]));
       // No value of a statement is kept, also not one that a view or a file may show
       const filters = (await claims())
         .filter((c) => c.kind === 'filter' || c.kind === 'expression')

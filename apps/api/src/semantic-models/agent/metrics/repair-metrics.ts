@@ -21,6 +21,7 @@ import type { BaseChatModel } from '@langchain/core/language_models/chat_models'
 import { candidateFromRaw } from '../describe/describe-table';
 import { buildRepairMetricsPrompt } from '../prompts/repair-metrics-prompt';
 import { extractTokenUsage } from '../utils';
+import type { PromptContext } from '../../context/context-block';
 import { ContextCall, PhaseWindow, endsAllCalls, runWithContext } from '../../context/context-window';
 import { CheckMetricsOptions, checkMetric, MetricCheckContext, MetricOutcome, ProposedMetric, resolvedColumns } from './metric-checks';
 import { MAX_EXPRESSION_LENGTH } from './propose-metrics-output';
@@ -52,8 +53,8 @@ export interface RepairMetricsInput {
   errors: ReadonlyMap<string, string>;
   ctx: MetricCheckContext;
   opts: CheckMetricsOptions;
-  /** The generation context (and run instructions), whole. */
-  instructions?: string | null;
+  /** The generation context (and run instructions) for the metrics sent to the model. */
+  contextOf?: (failed: readonly MetricOutcome[]) => PromptContext;
   /** The model of the `metrics` phase and its context window. */
   window?: PhaseWindow;
 }
@@ -92,9 +93,10 @@ export async function repairFailedMetrics(input: RepairMetricsInput): Promise<Re
 
   /** The formula the warehouse refused (the portable form, not the text proposed). */
   const refused = (i: number) => outcomes[i].metric.expression.dialects[0].expression;
+  const context = input.contextOf?.(failed.map((i) => outcomes[i]));
   const prompt = buildRepairMetricsPrompt({
     engine,
-    instructions: input.instructions || undefined,
+    instructions: context,
     metrics: failed.map((i) => ({
       name: outcomes[i].name,
       expression: refused(i),
@@ -106,7 +108,7 @@ export async function repairFailedMetrics(input: RepairMetricsInput): Promise<Re
   const answers = new Map<string, string>();
   let failure: RepairMetricsResult['failure'];
   try {
-    const { candidate, raw } = await invokeRepair(input.llm, prompt, { phase: 'metrics', ...input.window, context: input.instructions });
+    const { candidate, raw } = await invokeRepair(input.llm, prompt, { phase: 'metrics', ...input.window, context });
     Object.assign(usage, extractTokenUsage(raw ?? {}));
     const parsed = RepairMetricsOutputSchema.safeParse(candidate);
     if (parsed.success) {

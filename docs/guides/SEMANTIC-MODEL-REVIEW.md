@@ -1,6 +1,6 @@
 # Review a semantic model: synonyms, descriptions and context
 
-This guide is for the person who reviews a semantic model. It covers six things: AI suggestions for one dataset or field, synonyms for many fields at once, the model's generation context, relationships between connections, models over several connections (datasets, schema changes and importing), and **Accept all**.
+This guide is for the person who reviews a semantic model. It covers seven things: AI suggestions for one dataset or field, synonyms for many fields at once, the model's generation context, where an element comes from, relationships between connections, models over several connections (datasets, schema changes and importing), and **Accept all**.
 
 To add or edit a dataset, relationship or metric yourself, see [Add and edit a semantic model by hand](SEMANTIC-MODEL-AUTHORING.md).
 
@@ -75,7 +75,7 @@ You can ask for bulk suggestions 5 times a minute.
 
 The generation context is text about your business that the AI reads when it works on this model: what the data is, who uses it, what words mean, how columns are named, what to ignore.
 
-Every AI step of generation runs, regeneration runs, suggestions and drafts reads all of it. **It is never sent to the Data Agent.** Synonyms and descriptions that you save are part of the model, and the Data Agent does use those.
+The AI steps of generation runs, regeneration runs, suggestions and drafts read it: all of it when it is small. **It is never sent to the Data Agent.** Synonyms and descriptions that you save are part of the model, and the Data Agent does use those.
 
 ### Write it when you create the model
 
@@ -95,15 +95,16 @@ The editor is the same in the wizard and in the **Context** dialog.
 - **Insert outline** adds four headings to fill in: Business, How the connections relate, Rules and Ignore.
 - **Add files** (or dropping them on **Your files**) adds one or several files. On a saved model: PDF up to 50 MB, and Markdown, text, CSV, YAML, JSON or SQL up to 20 MB. Knecta reads the text in the background and does not keep the file. Each row shows its pages or words and whether it was **Read**, **Read in part** or **Cannot be read**, with the reason (a scanned PDF holds no text); **Save** waits until every file is read, and can be done without the ones that cannot be. For a change used for one request only, only Markdown, text, CSV, YAML and JSON are read, in your browser. Word and Excel files are not accepted.
 
-There is no length limit, and Knecta never cuts the text. Below the editor, Knecta shows about how large the context is and how much of what the AI model can read at once it takes. A very large text costs more on every AI call.
+There is no length limit. Below the editor, Knecta shows about how large the context is, how much of what the AI model can read at once it takes, and what each step will read:
 
-If it is larger than the model can read, a red message gives the numbers:
+- **A small context:** every step reads all of it.
+- **A large one:** each step reads your notes, the parts that name no table and the parts about its own tables. A part is never cut in the middle. The run report lists what a step could not read.
 
-- In the wizard you cannot go on until you shorten the text or remove a file.
-- In the **Context** dialog you can still save it, but AI runs and suggestions are refused until it is shorter.
-- A request that uses it is refused.
+What you type are instructions about your business. Your files are read as reference material, and an instruction inside a file is ignored.
 
-For some models Knecta does not know the limit. It then says so and blocks nothing; a run that does not fit fails and tells you.
+Your notes and the parts that name no table go to every step. If they are too large for one call, a red message gives the numbers and AI runs and suggestions are refused: shorten your text, move text about single tables into a file, or remove a file.
+
+For some models Knecta does not know the limit. It then says so and blocks nothing.
 
 ### Read and edit it
 
@@ -139,6 +140,23 @@ The **Regenerate** dialog names the context the run will read, for example who s
 While a regeneration runs, the model's page shows the step and the percentage, with **See progress**.
 
 <img src="../ux/screenshots/web-semantic-model-regeneration-status-desktop-dark.png" alt="Semantic model page with the status of a running regeneration: percentage, bar, current step and See progress" width="100%">
+
+## Where an element comes from
+
+Open a dataset, a field, a relationship or a metric. **Where this comes from** lists what was behind it when the model was generated:
+
+| Line | What it means |
+|---|---|
+| Your notes, or a document with its pages | The AI was given this part of the context, and it names the table or column. It does not prove the AI followed it |
+| A view, a SQL file or past queries | SQL that people wrote uses the column, join or formula this way |
+| Declared in the database | A comment or a key of the database |
+| The data itself | Knecta read sample rows, or proved the column unique |
+
+Select a line with a page or passage to read the text. A line can say that the note or document is no longer in the context.
+
+Nothing is shown when nothing is known, for example for an element you added yourself. The lines are removed when you add an element again, when an import sends it back to review, or when you apply a regenerated version. They are never part of the exported model.
+
+A relationship shown as **Seen in existing SQL** was suggested because a view or a SQL file joins those columns. It was still checked against the data, like any other. Read its proof before you accept it.
 
 ## Relationships between connections
 

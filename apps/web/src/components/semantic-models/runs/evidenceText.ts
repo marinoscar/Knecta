@@ -1,6 +1,8 @@
-// Every word of the run report about views, SQL files (#1347) and query history (#1349): what was read of each, and one
-// sentence with a next action for what was not. Pure.
+// Every word of the run report about what the agent read: views and SQL files (#1347), query
+// history (#1349) and the context (#1339), with one sentence for what was not used. Pure.
 import type { EvidenceClaimKind, EvidenceFailure, EvidenceSourceReport } from '../../../services/semanticModelEvidence';
+import type { RunContextReport } from '../../../services/semanticModelRuns';
+import type { ContextReadCode } from '../../../services/semanticModelSuggestions';
 import { formatDate } from '../../../ui/time';
 import { n, plural } from './runReport';
 
@@ -84,7 +86,7 @@ export function evidenceNotes(source: EvidenceSourceReport, connection: string):
   const notes: EvidenceNote[] = [];
   const notRead = source.status === 'failed' || source.status === 'skipped';
   if (isFile(source)) {
-    if (notRead) notes.push({ text: 'The file was not read: Knecta cannot read SQL for the connections of this run. The AI model still reads it as context.', warning: false });
+    if (notRead) notes.push({ text: 'The file was not read: Knecta cannot read SQL for the connections of this run. It is still used as context.', warning: false });
   } else if (isHistory(source)) {
     // Also when nothing was read: a later run reads only what is newer than the last one
     const period = notRead ? null : historyPeriod(source);
@@ -125,3 +127,74 @@ export const CLAIM_LABELS: [EvidenceClaimKind, string][] = [
   ['grouping', 'Groupings'],
   ['expression', 'Calculations'],
 ];
+
+/** Why a file of the context was not read, after its name. */
+const FILE_NOT_READ: Record<ContextReadCode, string> = {
+  NO_TEXT: 'no text in the file. Add a version with selectable text to use it.',
+  ENCRYPTED: 'protected with a password. Add a copy without protection to use it.',
+  TOO_LARGE: 'larger than Knecta reads. Split it and add the part that matters.',
+  TOO_MANY_PAGES: 'more pages than Knecta reads. Split it and add the part that matters.',
+  READ_TOO_SLOW: 'reading it took too long. Split it, or add it as text.',
+  READER_STOPPED: 'the reading stopped before it ended. Remove the file and add it again.',
+  UNSUPPORTED_TYPE: 'not of a type Knecta reads. Add it as PDF or text.',
+  NOT_TEXT: 'not text in UTF-8. Save it as UTF-8 text and add it again.',
+};
+
+/** What the calls of a step do, for "did not fit in the step that ...". */
+const STEP_DOES: Record<string, string> = {
+  describe_datasets: 'describes tables',
+  prove_relationships: 'finds relationships',
+  cross_source_relationships: 'finds relationships across connections',
+  suggest_domains: 'suggests domains',
+  check_metrics: 'proposes metrics',
+  verify_and_save: 'reviews the model',
+};
+
+/** Why the other tables of the schemas could not be listed, after "because". */
+const NOT_LISTED: Record<string, string> = {
+  permission_denied: 'the login may not see them',
+  discovery_failed: 'the data source did not answer as expected',
+  no_warehouse: 'no warehouse was running',
+  unity_catalog_required: 'they are not in Unity Catalog',
+  timed_out: 'the data source did not answer in time',
+};
+
+const own = <T,>(table: Record<string, T>, key: string): T | undefined => (Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined);
+
+/** The rows about the context: what it held, and how the steps read it. */
+export function contextRows({ mode, notes, files, sections }: RunContextReport): [string, string][] {
+  return [
+    ...(notes.parts > 0 ? ([['Your notes', 'read by every step']] as [string, string][]) : []),
+    ...(files.total > 0 ? ([['Your files', files.read < files.total ? `${n(files.read)} of ${n(files.total)}` : n(files.total)]] as [string, string][]) : []),
+    ...(mode === 'selected' && sections
+      ? ([['Parts of your files', n(sections.total)], ['General parts', `${n(sections.general)}, read by every step`], ['Parts about tables', n(sections.targeted)]] as [string, string][])
+      : []),
+  ];
+}
+
+export const readingSentence = ({ mode }: RunContextReport): string =>
+  mode === 'selected' ? 'The context is large, so each step read your notes, the general parts and the parts about its tables.' : 'Every step read all of the context.';
+
+/** The files the report names by id. */
+export const namedParts = ({ files, notInRun }: RunContextReport): string[] => [...files.notRead.map((f) => f.partId), ...notInRun.partIds];
+
+/** What the run could not use of the context. `names`: the file names by part; a file that is gone has none. */
+export function contextNotUsed({ files, steps, notInRun }: RunContextReport, names: ReadonlyMap<string, string>): EvidenceNote[] {
+  const notes: EvidenceNote[] = files.notRead.map(({ partId, code }) => ({ text: `${names.get(partId) ?? 'A file'}: ${own(FILE_NOT_READ, code) ?? 'Knecta could not read it. Add it in another form to use it.'}`, warning: true }));
+  const held = steps.filter((s) => s.heldBack > 0);
+  for (const { step, heldBack } of held) {
+    const does = own(STEP_DOES, step);
+    notes.push({ text: `${plural(heldBack, 'part', 'parts')} of your files did not fit in ${does ? `the step that ${does}` : 'another step'}.`, warning: false });
+  }
+  if (held.length > 0) notes.push({ text: 'To use them, shorten the files, or ask an administrator for a model that reads more.', warning: false });
+  if (notInRun.sections > 0) {
+    const [only, ...others] = notInRun.partIds;
+    const file = others.length === 0 && only ? names.get(only) : undefined;
+    notes.push({ text: `${plural(notInRun.sections, 'part', 'parts')} of ${file ?? 'your files'} ${notInRun.sections === 1 ? 'is' : 'are'} about tables that are not in this run.`, warning: false });
+  }
+  if (notInRun.namesCode) {
+    const because = own(NOT_LISTED, notInRun.namesCode);
+    notes.push({ text: `Every step may have read parts about tables that are not in this run: Knecta could not list those tables${because ? `, because ${because}` : ''}.`, warning: false });
+  }
+  return notes;
+}

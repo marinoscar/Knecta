@@ -3,6 +3,7 @@
  * (`buildDescribeDatasetPrompt`). What only a draft has goes in the prompt's
  * "Instructions from the user" block; the generation context stays first. Pure.
  */
+import type { PromptContext } from '../../context/context-block';
 import { buildDescribeDatasetPrompt, type DescribeBatch } from '../../agent/prompts/describe-dataset-prompt';
 import type { TableProfile } from '../../agent/profile/table-profile';
 import type { DraftMode } from '../draft-types';
@@ -15,7 +16,7 @@ export interface DatasetDraftPromptParams {
   modelName: string;
   batch: DescribeBatch;
   mode: DraftMode;
-  context: string | null;
+  context: PromptContext;
   request: string;
 }
 

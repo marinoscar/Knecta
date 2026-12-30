@@ -74,6 +74,29 @@ export interface CrossSourceReport {
   reasons: Record<string, number>;
 }
 
+/** `report.context` (#1339): what the run read of its context. Ids, codes and counts; never a title or a text. */
+export interface RunContextReport {
+  /** `whole`: every step read all of it. `selected`: each step read the notes, the general parts and the parts about its tables. */
+  mode: 'whole' | 'selected';
+  estimatedTokens: number;
+  /** Null when the window of no model of the run is known. */
+  windowTokens: number | null;
+  /** The texts a person typed. */
+  notes: { parts: number };
+  /** A file read in part counts as read. */
+  files: { total: number; read: number; notRead: { partId: string; code: string }[] };
+  /** Pieces of the files; null in `whole` mode. */
+  sections: { total: number; general: number; targeted: number } | null;
+  /** Per step, the pieces about tables that were sent to a call, and those that fitted in none. Empty in `whole` mode. */
+  steps: { step: string; calls: number; sent: number; heldBack: number }[];
+  /**
+   * Pieces about tables that are not in the run, and the files they are of. `namesCode`: why the other tables of the
+   * schemas could not all be listed (`permission_denied|discovery_failed|no_warehouse|unity_catalog_required|timed_out`);
+   * a piece about one of them then went to every step as general text. Null when they were listed; absent on an older run.
+   */
+  notInRun: { sections: number; partIds: string[]; namesCode?: string | null };
+}
+
 /** `semantic_model_runs.report`, version 1 (docs/research/semantic-model-quality.md §5.4). Counts, names and reason codes; never a value. */
 export interface SemanticModelRunReport {
   version: 1;
@@ -111,8 +134,10 @@ export interface SemanticModelRunReport {
   profile?: { sampleRows: number; tables: { sampledRows: number | null; sampleKind?: 'random' | 'first_rows' }[] };
   /** SMQ.19: how the domain suggestion of the run went; absent on runs before it. */
   domains?: DomainsReport;
-  /** #1347: what the run learned from views and SQL files; absent when the step was skipped or had nothing to read. */
+  /** #1347: what the run learned from views, SQL files and query history (#1349); absent when the step was skipped or had nothing to read. */
   evidence?: RunEvidenceReport | null;
+  /** #1339: what was read of the context; absent without one and on older runs. */
+  context?: RunContextReport | null;
 }
 
 /** A run as `GET /semantic-models/runs/:runId` and `GET /semantic-models/:id/runs` return it. */

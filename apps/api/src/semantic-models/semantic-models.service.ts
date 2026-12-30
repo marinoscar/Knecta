@@ -48,6 +48,8 @@ import { fileView } from './context/context-file-facts';
 import { addRunParts, RunContextService } from './context/run-context.service';
 import { ContextSectionsService } from './context/sections/context-sections.service';
 import { DraftChangedError, ModelDraftsService, type DraftForRun } from './model-drafts/model-drafts.service';
+import { RunContextCheckService } from './context/run-context-check.service';
+import { selectionVocabulary } from './context/sections/section-vocabulary';
 import { countParts, countRunParts, runContextSummary } from './context/run-context-summary';
 import { sourceNotDiscoverable, assertCanListTables } from '../connections/source-discoverable';
 import { generationPlan, plannedContext, plannedDescription } from './sources/generation-plan';
@@ -140,6 +142,7 @@ export class SemanticModelsService {
     @Optional() private readonly drafts?: ModelDraftsService,
     @Optional() runContext?: RunContextService,
     @Optional() sections?: ContextSectionsService,
+    @Optional() private readonly contextCheck?: RunContextCheckService,
   ) {
     this.sections = sections ?? new ContextSectionsService(prisma);
     this.runContext = runContext ?? new RunContextService(prisma);
@@ -698,6 +701,12 @@ export class SemanticModelsService {
     const sources = sourcesOfSelection(selection);
     const plan = generationPlan(dto.description, draft?.parts.length || contextParts.length ? countParts(contextParts) : undefined);
     const instructions = joinContextParts(contextParts);
+    await this.contextCheck?.assertFits({
+      context: draft?.parts ?? contextParts.map((part, i) => ({ ...part, id: String(i) })),
+      vocabulary: () => selectionVocabulary(selection),
+      places: () => selection,
+      shape: { tables: selection.length, includeMetrics: true, isRegeneration: false },
+    });
     const { run, done } = await this.runJobs().start({
       userId,
       severalConnections: sources.length > 1,

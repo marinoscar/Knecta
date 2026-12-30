@@ -489,3 +489,149 @@ describe('SemanticModelSettingsForm, context files (#1337)', () => {
     expect(save()).toBeDisabled();
   });
 });
+
+describe('SemanticModelSettingsForm, statements before a join is suggested (#1348)', () => {
+  const onSave = vi.fn();
+  beforeEach(() => {
+    vi.clearAllMocks();
+    onSave.mockResolvedValue(undefined);
+  });
+  const renderForm = (props: Partial<React.ComponentProps<typeof SemanticModelSettingsForm>> = {}) =>
+    render(<SemanticModelSettingsForm domains={{ enabled: true, max: 12 }} onSave={onSave} {...props} />, { wrapperOptions: { user: mockAdminUser } });
+  const field = () => screen.getByLabelText('Statements that must show the same join before it is suggested');
+  const save = () => screen.getByRole('button', { name: 'Save Changes' });
+  const stored = (minFingerprints: number, enabled = true) => ({ evidence: { enabled, views: { enabled: true }, minFingerprints } });
+
+  it('loads the stored number, and 3 when the API returns none', () => {
+    const { unmount } = renderForm(stored(7));
+    expect(field()).toHaveValue(7);
+    expect(save()).toBeDisabled();
+    unmount();
+    renderForm();
+    expect(field()).toHaveValue(3);
+  });
+
+  it.each(['1', '100'])('saves %s, and only that key', async (text) => {
+    const user = userEvent.setup();
+    renderForm(stored(3));
+    await user.clear(field());
+    await user.type(field(), text);
+    await user.click(save());
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ evidence: { minFingerprints: Number(text) } }));
+  });
+
+  it.each(['', '0', '101', '2.5'])('refuses "%s": message, no save', async (text) => {
+    const user = userEvent.setup();
+    renderForm(stored(3));
+    await user.clear(field());
+    if (text) await user.type(field(), text);
+    expect(screen.getByText('A whole number from 1 to 100')).toBeInTheDocument();
+    expect(save()).toBeDisabled();
+  });
+
+  it('is disabled with "Learn from existing SQL" off, and a number out of range there does not block the save', async () => {
+    const user = userEvent.setup();
+    renderForm(stored(3));
+    await user.clear(field());
+    await user.type(field(), '500');
+    expect(save()).toBeDisabled();
+    await user.click(screen.getByLabelText('Learn from existing SQL'));
+
+    expect(field()).toBeDisabled();
+    expect(field()).toHaveValue(3);
+    await user.click(save());
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ evidence: { enabled: false } }));
+  });
+
+  it('is disabled when the form is, and when evidence is stored off', () => {
+    const { unmount } = renderForm({ ...stored(3), disabled: true });
+    expect(field()).toBeDisabled();
+    unmount();
+    renderForm(stored(3, false));
+    expect(field()).toBeDisabled();
+  });
+});
+
+describe('SemanticModelSettingsForm, large contexts (#1339)', () => {
+  const onSave = vi.fn();
+  beforeEach(() => {
+    vi.clearAllMocks();
+    onSave.mockResolvedValue(undefined);
+  });
+  const renderForm = (props: { wholeShare?: number; callShare?: number } = {}) =>
+    render(<SemanticModelSettingsForm domains={{ enabled: true, max: 12 }} onSave={onSave} {...props} />, { wrapperOptions: { user: mockAdminUser } });
+  const whole = () => screen.getByLabelText('Read all of a context up to (%)');
+  const call = () => screen.getByLabelText('Most context in one call (%)');
+  const save = () => screen.getByRole('button', { name: 'Save Changes' });
+  const type = async (user: ReturnType<typeof userEvent.setup>, field: HTMLElement, value: string) => {
+    await user.clear(field);
+    if (value) await user.type(field, value);
+  };
+
+  it('shows the shares as percentages, and the defaults when the API returns none', () => {
+    const { unmount } = renderForm();
+    expect(whole()).toHaveValue(25);
+    expect(call()).toHaveValue(40);
+    unmount();
+    renderForm({ wholeShare: 0.29, callShare: 0.575 });
+    expect(whole()).toHaveValue(29);
+    expect(call()).toHaveValue(57.5);
+    // A stored share that is not a whole percentage is no error until it is changed
+    expect(screen.queryByText(/A whole number/)).not.toBeInTheDocument();
+    expect(save()).toBeDisabled();
+  });
+
+  it.each([
+    ['wholeShare', whole, '30', { wholeShare: 0.3 }],
+    ['callShare', call, '55', { callShare: 0.55 }],
+  ])('saves only %s, as a share, when only it changed', async (_key, field, value, context) => {
+    const user = userEvent.setup();
+    renderForm({ wholeShare: 0.25, callShare: 0.4 });
+    await type(user, field(), value);
+    await user.click(save());
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ context }));
+  });
+
+  it.each([
+    ['wholeShare', whole, '4', 'A whole number from 5 to 90'],
+    ['wholeShare', whole, '91', 'A whole number from 5 to 90'],
+    ['wholeShare', whole, '', 'A whole number from 5 to 90'],
+    ['callShare', call, '9', 'A whole number from 10 to 90'],
+    ['callShare', call, '40.5', 'A whole number from 10 to 90'],
+  ])('refuses %s "%s"', async (_key, field, value, message) => {
+    const user = userEvent.setup();
+    renderForm();
+    await type(user, field(), value);
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(save()).toBeDisabled();
+  });
+
+  it('refuses a second share below the first, and takes an equal one', async () => {
+    const user = userEvent.setup();
+    renderForm();
+    await type(user, call(), '24');
+    expect(screen.getByText('Not less than the share above')).toBeInTheDocument();
+    expect(save()).toBeDisabled();
+    await type(user, call(), '25');
+    expect(screen.queryByText('Not less than the share above')).not.toBeInTheDocument();
+    await user.click(save());
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ context: { callShare: 0.25 } }));
+  });
+
+  it('refuses it also when only the first share was raised over the second', async () => {
+    const user = userEvent.setup();
+    renderForm();
+    await type(user, whole(), '50');
+    expect(screen.getByText('Not less than the share above')).toBeInTheDocument();
+    expect(save()).toBeDisabled();
+  });
+
+  it('sends the shares and the file limits that changed in one block', async () => {
+    const user = userEvent.setup();
+    renderForm();
+    await type(user, whole(), '10');
+    await type(user, screen.getByLabelText('Most pages of a PDF'), '300');
+    await user.click(save());
+    await waitFor(() => expect(onSave).toHaveBeenCalledWith({ context: { files: { maxPages: 300 }, wholeShare: 0.1 } }));
+  });
+});
