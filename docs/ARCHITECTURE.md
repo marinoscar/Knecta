@@ -655,7 +655,33 @@ this.jobs.start(REFRESH, job, async (job, signal) => {
 
 A resumed job does the same from `recover`: it takes the row over with a new token (a conditional update on `abandoned()`), then `await jobs.start(...).done`.
 
-### 5.8 Shared Request Limits
+### 5.8 Copies in memory and several servers
+
+API processes share PostgreSQL, Neo4j and file storage, and nothing tells one process what another did (epic #1401). So a copy in memory is either checked against a version in the database before use, or expires. Several servers are not supported for real users yet.
+
+**The graph of an ontology** (#1404). `ontologies.graph_version` is raised by an increment whenever the graph in Neo4j may have changed: with the outcome of a build, successful or failed; after a build that lost its claim or whose process ended; at the end of a retry of later steps; after a refresh of the business projection that wrote; and during a deletion. A process reads the version **before** it loads and keeps the entry under it, so a load that overlaps a change is never kept under the new number. A context pack reads it once and uses it for the catalog, the topology and the joins. There is no time to live: an unchanged ontology is read from Neo4j once, at the cost of one read by primary key per use.
+
+**Writes of the business projection** from several processes run one at a time, on the lock of the `OntologyBuildFence` node. The node also holds the layer version last written: a refresh that read an older one reads PostgreSQL again instead of writing over the newer one. At its end a refresh clears `projection_stale` and sets it again when the layer version changed meanwhile.
+
+| Copy | Kept | How it becomes current on another server | How late it can be |
+|---|---|---|---|
+| `GroundingService.catalogCache` | Names of datasets, fields, metrics; which nodes have a vector | `graph_version`, checked before use | Not late |
+| `JoinPathResolverService.cache` | Datasets and declared relationships | `graph_version`, checked before use | Not late |
+| `BusinessSlicesService.cache` | Index, summary and overview of the business layer | Key: layer version, `graph_version` and a per-process generation, all read before the load; nothing is kept while `projection_stale` | Not late |
+| `BusinessProjectionService.queues`, `generations`, `isRefreshing` | Order of the refreshes of this process | Not copies of data. Across processes: the lock and the layer version above, and `projection_stale`. `isRefreshing` does not see another process, which the stale mark and `graph_version` cover | Not late |
+| `StarterQuestionsService.templateCache` | Starter questions built from names | Key: built model hash, the model's update time, layer version and deny patterns, read on every call | Not late |
+| `BusinessItemsReader.entries` | Items of the business model | Layer version, checked before use | Not late |
+| `QueryColumnsCache` (`DatasetColumnsService`) | Columns of a query dataset's result | Key: model version and a digest of the dataset's source. A change in the warehouse or in the connection does not change the key | 10 minutes, the same on one server |
+| `LlmProviderService` | Decrypted provider settings; the provider list | Expiry only | 60 seconds: another server can still use a disabled provider that is chosen by name, or a replaced key, and list the old providers. The default provider is read on every call |
+| Password sign-in switch, API reference switch | One flag each | Expiry only | 5 seconds |
+| `CatalogListingCache` | Table listings of a connection | Key holds the connection's `updated_at`, and the connection row is read on every request: a changed connection has a new key and a deleted one answers 404 | Not late for a change of the connection; a change in the warehouse up to 5 minutes |
+| `WarehouseConnectionPool` | Open sessions | Key holds a hash of the connection settings, credentials included, read on every call | A changed or deleted connection is never reused; its old sessions close when idle |
+
+Request limits, unknown-email locks and one-time proofs are counted in PostgreSQL (5.9). The "Answer now" handle of a Deep research answer is still in one process (#1422).
+
+During a rolling update a server of the previous version does not raise `graph_version`: what it builds is seen by the others after the next change by a new server, or a restart.
+
+### 5.9 Shared Request Limits
 
 Request limits, the lock of unknown sign-in emails and the one-time use of client assertions are counted in PostgreSQL (`common/shared-limits/`), because any request can reach any API process. `SharedLimitStore` is the one interface; a route's limit is a `RateLimiter(name, limit, windowMs)` (`oauth/rate-limiter.ts`) whose `await limiter.hit(key)` is one statement. The name keeps limits apart and must be unique and stable. A request fails when the store cannot be reached. Tables, keys and clean-up: [SECURITY-ARCHITECTURE.md](SECURITY-ARCHITECTURE.md#request-limits-unknown-email-locks-and-one-time-proofs). Limits that protect the memory of one process stay in that process.
 

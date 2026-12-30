@@ -1623,6 +1623,8 @@ The Data Agent adds two checks in front of the read-only layers above. Neither r
 
 The row cap (500 rows) is applied at the warehouse by each driver (cursor or streamed result), so a large result is not transferred. The statement is not rewritten for the cap.
 
+**Several API processes** (#1404, [ARCHITECTURE](ARCHITECTURE.md#58-copies-in-memory-and-several-servers)). A change to who may use what reaches another process at these times: a changed or deleted connection at once (the row is read on every request, and pooled sessions and table listings are keyed by it); a disabled LLM provider chosen by name, or a replaced key, within 60 seconds; the password sign-in and API reference switches within 5 seconds. The joins and names an answer may use follow `ontologies.graph_version` at once. Rate limits and login attempt counts are per process until epic #1401 moves them to a shared store.
+
 **Pooled sessions.** `WarehouseConnectionPool` keeps sessions open between agent queries. A pooled session holds decrypted credentials in memory only, as any live connection does. Credentials and SQL are never logged. Updating or deleting a connection evicts its sessions. Details: `docs/specs/DATABASE-CONNECTIONS.md`, "Agent queries: dry run, row cap and connection pool".
 
 ### Datasets from a query

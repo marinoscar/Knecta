@@ -17,7 +17,7 @@ import { ApiProcess } from './harness';
 export const SUITE = 'knecta-fixture';
 
 export class World {
-  readonly database = process.env.LONG_RUNNING_IT_DATABASE!;
+  readonly database: string;
   readonly benchmarkDb = process.env.BENCHMARK_DB_NAME || 'knecta_benchmark_long_running_it';
   private readonly pg = {
     host: process.env.POSTGRES_HOST || '127.0.0.1',
@@ -26,10 +26,15 @@ export class World {
     password: process.env.POSTGRES_PASSWORD || 'postgres',
   };
   readonly dir = fs.mkdtempSync(path.join(os.tmpdir(), 'knecta-long-running-'));
-  readonly db = new PrismaClient({
-    datasourceUrl: `postgresql://${this.pg.user}:${encodeURIComponent(this.pg.password)}@${this.pg.host}:${this.pg.port}/${this.database}`,
-  });
-  private env!: NodeJS.ProcessEnv;
+  readonly db: PrismaClient;
+  env!: NodeJS.ProcessEnv;
+
+  constructor(database = process.env.LONG_RUNNING_IT_DATABASE!) {
+    this.database = database;
+    this.db = new PrismaClient({
+      datasourceUrl: `postgresql://${this.pg.user}:${encodeURIComponent(this.pg.password)}@${this.pg.host}:${this.pg.port}/${database}`,
+    });
+  }
   private token!: string;
   private readonly processes: ApiProcess[] = [];
   userId!: string;

@@ -17,6 +17,7 @@ import { LIVE_FIRST, type MyJobRow, type MyJobsQuery } from '../../common/jobs/m
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { PrismaService } from '../../prisma/prisma.service';
 import { assertNotDeleting } from '../deletion/deletion-guard';
+import { bumpGraphVersion } from '../graph-version';
 import { holdModelUnlessDeleting } from '../../semantic-models/deletion/model-deletion-guard';
 import { assertHasNoSemanticModel } from '../no-semantic-model';
 import { abandoned, CLAIM_STALE_MS } from '../worker-claim';
@@ -271,6 +272,7 @@ export class OntologyBuildService implements OnApplicationBootstrap, OnModuleDes
   async claimDeletion(ontologyId: string, record: (tx: Prisma.TransactionClient) => Promise<void>): Promise<void> {
     await this.whileIdle(ontologyId, ONTOLOGY_BUILDING_MESSAGE, async (tx) => {
       await tx.ontology.updateMany({ where: { id: ontologyId }, data: { status: 'deleting', errorMessage: null } });
+      await bumpGraphVersion(tx, ontologyId);
       await record(tx);
     });
   }
@@ -310,6 +312,8 @@ export class OntologyBuildService implements OnApplicationBootstrap, OnModuleDes
         data: { status, steps: asJson(steps), finishedAt: new Date(), claimToken: null },
       });
       if (count > 0 && wasCreating) await tx.ontology.updateMany({ where: { id: ontologyId }, data: INTERRUPTED });
+      // Its process may have written part of the graph, or vectors of a later step
+      if (count > 0) await bumpGraphVersion(tx, ontologyId);
       return count > 0;
     }, CLAIM_TX_OPTIONS);
   }
@@ -324,6 +328,7 @@ export class OntologyBuildService implements OnApplicationBootstrap, OnModuleDes
     const ids = ((await this.prisma.ontology.findMany({ where, select: { id: true } })) ?? []).map((row) => row.id);
     if (ids.length === 0) return;
     const { count } = await this.prisma.ontology.updateMany({ where: { ...where, id: { in: ids } }, data: INTERRUPTED });
+    for (const id of ids) await bumpGraphVersion(this.prisma, id);
     this.logger.warn(`Marked ${count} ontologies failed that no build was working on (${ids.join(', ')})`);
   }
 

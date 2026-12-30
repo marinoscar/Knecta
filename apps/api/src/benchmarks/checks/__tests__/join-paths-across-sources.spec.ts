@@ -3,6 +3,7 @@
  * over the suite's graph, with the review state of its relationships.
  */
 import { JoinPathResolverService } from '../../../ontologies/join-paths/join-path-resolver.service';
+import { unchangedGraphs } from '../../../ontologies/join-paths/fake-graph-versions.fixture';
 import { statedSourceKey } from '../../../semantic-models/sources/dataset-source';
 import { KNECTA_FIXTURE_PACK } from '../../packs/knecta-fixture/pack';
 import { KNECTA_TWO_SOURCES_PACK as PACK } from '../../packs/knecta-two-sources/pack';
@@ -15,7 +16,7 @@ const def = PACK.buildSemanticModel().semantic_model[0];
 
 async function check(checkStatus: string) {
   const crossing = PACK.sources!.crossingRelationships;
-  const joinPaths = new JoinPathResolverService({} as any);
+  const joinPaths = new JoinPathResolverService({} as any, unchangedGraphs);
   jest.spyOn(joinPaths, 'getTopology').mockResolvedValue({
     datasets: def.datasets.map((d) => d.name),
     edges: def.relationships!.map((r) => ({

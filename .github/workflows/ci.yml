@@ -430,6 +430,19 @@ jobs:
           LONG_RUNNING_IT_DATABASE: long_running_it
           BENCHMARK_DB_NAME: knecta_benchmark_long_running
 
+      - name: Apply migrations to the graph version database
+        run: npm run prisma:migrate
+        working-directory: apps/api
+        env:
+          POSTGRES_DB: graph_version_it
+
+      - name: Run the graph version test with two API processes
+        run: npx jest --config ./test/jest.config.js -w 1 'graph-version\.pg'
+        working-directory: apps/api
+        env:
+          GRAPH_VERSION_IT_DATABASE: graph_version_it
+          BENCHMARK_DB_NAME: knecta_benchmark_graph_version
+
       # Request limits, unknown-email locks and one-time proofs over two API
       # processes (#1406). It empties its limit tables, so it has its own database.
       - name: Apply migrations to the shared limits database

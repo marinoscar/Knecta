@@ -20,7 +20,7 @@ const freePort = () =>
 export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export interface Request {
-  method: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   url: string;
   body?: unknown;
 }
@@ -98,11 +98,11 @@ export class ApiProcess {
     }
   }
 
-  private command(cmd: string, gate?: string): Promise<unknown> {
+  private command(cmd: string, gate?: string, args?: unknown): Promise<unknown> {
     const id = ++this.nextId;
     return new Promise((resolve) => {
       this.replies.set(id, resolve);
-      this.child.send({ id, cmd, gate });
+      this.child.send({ id, cmd, gate, args });
     });
   }
 
@@ -120,6 +120,10 @@ export class ApiProcess {
   release = (gate: string) => this.command('release', gate);
   /** One round of the sweep of every job type; answers the names of the types. */
   sweep = () => this.command('sweep') as Promise<string[]>;
+
+  /** Calls a service of the process (`graph-version`): what no route answers directly. */
+  call = (cmd: 'loads' | 'join' | 'pack', args: unknown[] = []) =>
+    this.command(cmd, undefined, args) as Promise<any>;
 
   /** Resolves when one more call waits at the gate than at the last `reached` of it. */
   async reached(gate: string, timeoutMs = 60_000): Promise<void> {
