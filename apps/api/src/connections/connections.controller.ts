@@ -38,7 +38,7 @@ import { RequestBudget } from '../common/decorators/request-budget.decorator';
 const FOR_USE =
   'With access level `use`, only the name, type, database, description and capabilities. ' +
   'The connection of a data import shows its host, account and options to administrators only.';
-const RESTRICTED = { status: 403, description: `${CONNECTION_CREATION_RESTRICTED}: only an administrator can create a connection or test new settings` };
+const RESTRICTED = { status: 403, description: `${CONNECTION_CREATION_RESTRICTED}: only an administrator can create a connection or test new settings, or a Contributor while \`access.contributorsCreateConnections\` is on` };
 
 @ApiTag('CONNECTIONS')
 @Controller('connections')
@@ -56,7 +56,7 @@ export class ConnectionsController {
 
   @Get()
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ], access: 'in-service' })
-  @ApiOperation({ summary: 'List connections', description: `Those you have access to. ${FOR_USE}` })
+  @ApiOperation({ summary: 'List connections', description: `Those you have access to. \`canCreate\`: whether you can create a connection now. ${FOR_USE}` })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
   @ApiQuery({ name: 'search', required: false, type: String })
@@ -66,7 +66,7 @@ export class ConnectionsController {
   @ApiData(ConnectionPageSchema, { description: 'Paginated list of connections. `capabilities.discovery`: whether Knecta can list the databases, schemas and tables of this type' })
   async list(@Query() query: ConnectionQueryDto, @CurrentUser() user: RequestUser) {
     const page = await this.access.withAccessPage(user, 'connection', await this.connectionsService.list(query, user));
-    return { ...page, items: await this.connectionsService.asSeenBy(user, page.items) };
+    return { ...page, items: await this.connectionsService.asSeenBy(user, page.items), canCreate: await this.connectionsService.canCreate(user) };
   }
 
   @Get(':id')
@@ -81,7 +81,7 @@ export class ConnectionsController {
 
   @Post()
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_WRITE], guards: [ConnectionCreationGuard] })
-  @ApiOperation({ summary: 'Create a connection', description: 'For administrators. You are its owner, and it is private until you share it.' })
+  @ApiOperation({ summary: 'Create a connection', description: 'For administrators, and for Contributors while an administrator allows it. You are its owner, and it is private until you share it.' })
   @ApiResponse(RESTRICTED)
   @ApiData(ConnectionSchema, { status: 201, description: 'Connection created' })
   @ApiResponse({ status: 400, description: 'Invalid request data' })
@@ -98,11 +98,11 @@ export class ConnectionsController {
     summary: 'Update a connection',
     description:
       'An absent field keeps its value. `null` or a blank string clears `description`, `databaseName` and `username`. ' +
-      'For now only an administrator changes a setting: every field but `name` and `description`. One sent with its stored value is no change.',
+      'Every field but `name` and `description` is a setting: its owner changes one only while they may also create connections. One sent with its stored value is no change.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(ConnectionSchema, { description: 'Connection updated' })
-  @ApiResponse({ status: 403, description: `${CONNECTION_CREATION_RESTRICTED}: only an administrator can change a setting, always so for the connection of a data import. Nothing is changed` })
+  @ApiResponse({ status: 403, description: `${CONNECTION_CREATION_RESTRICTED}: you may not change a setting. That of a connection made by a data import is for administrators only. Nothing is changed` })
   @ApiResponse({ status: 404, description: 'Connection not found' })
   @ApiResponse({ status: 400, description: `Invalid request data. ${CONNECTION_PASSWORD_REQUIRED}: the stored password is not used with another type, host, port, TLS setting or option; send it again` })
   async update(
@@ -138,7 +138,7 @@ export class ConnectionsController {
   @Post('test')
   @RequestBudget()
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_TEST], guards: [ConnectionCreationGuard] })
-  @ApiOperation({ summary: 'Test connection settings without saving them', description: 'For administrators.' })
+  @ApiOperation({ summary: 'Test connection settings without saving them', description: 'For administrators, and for Contributors while an administrator allows it.' })
   @ApiResponse(RESTRICTED)
   @ApiData(ConnectionTestResultSchema, { status: 201, description: 'Test result: `success`, `message`, `latencyMs` and, for PostgreSQL, the `database` it opened' })
   @ApiResponse({ status: 400, description: 'Invalid request data' })
