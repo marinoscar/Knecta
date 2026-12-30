@@ -13,7 +13,7 @@
  */
 import neo4j, { type Driver } from 'neo4j-driver';
 import { ApiProcess, sleep } from './harness';
-import { SUITE, World } from './world';
+import { World } from './world';
 
 const describeIf = process.env.GRAPH_VERSION_IT_DATABASE ? describe : describe.skip;
 
@@ -32,46 +32,31 @@ describeIf('The graph in memory is current on every server (#1404)', () => {
   const post = (api: ApiProcess, url: string, body?: unknown) =>
     api.ok({ method: 'POST', url, body });
 
-  /** Waits until no build of the ontology runs, and answers it. */
-  const built = async (api: ApiProcess, id = ontologyId) => {
-    let ontology: any;
-    await api.until(
-      'the build to end',
-      async () => {
-        ontology = await get(api, `/ontologies/${id}`);
-        return ontology.status !== 'creating' && ontology.build?.status !== 'running';
-      },
-      3 * 60_000
-    );
-    return ontology;
-  };
+  const built = (api: ApiProcess, id = ontologyId) => world.built(api, id);
   const rebuild = async () => {
     await post(a, `/ontologies/${ontologyId}/rebuild`);
     return built(a);
   };
 
   /** Renames a dataset of the semantic model everywhere, and keeps or drops its join with the stores. */
-  const editModel = async (from: string, to: string, joinWithStores: boolean | object) => {
-    const stored = await get(a, `/semantic-models/${modelId}`);
-    const model = stored.model;
-    const osi = model.semantic_model[0];
-    const rename = (text: string) => text.replace(new RegExp(`\\b${from}\\.`, 'g'), `${to}.`);
-    for (const dataset of osi.datasets) if (dataset.name === from) dataset.name = to;
-    for (const relationship of osi.relationships) {
-      if (relationship.from === from) relationship.from = to;
-      if (relationship.to === from) relationship.to = to;
-    }
-    for (const metric of osi.metrics ?? []) {
-      for (const dialect of metric.expression.dialects)
-        dialect.expression = rename(dialect.expression);
-    }
-    if (joinWithStores === false) {
-      osi.relationships = osi.relationships.filter((r: any) => r.name !== 'inventory_to_stores');
-    } else if (typeof joinWithStores === 'object') {
-      osi.relationships.push(joinWithStores);
-    }
-    await a.ok({ method: 'PATCH', url: `/semantic-models/${modelId}`, body: { model } });
-  };
+  const editModel = (from: string, to: string, joinWithStores: boolean | object) =>
+    world.changeModel(a, (osi) => {
+      const rename = (text: string) => text.replace(new RegExp(`\\b${from}\\.`, 'g'), `${to}.`);
+      for (const dataset of osi.datasets) if (dataset.name === from) dataset.name = to;
+      for (const relationship of osi.relationships) {
+        if (relationship.from === from) relationship.from = to;
+        if (relationship.to === from) relationship.to = to;
+      }
+      for (const metric of osi.metrics ?? []) {
+        for (const dialect of metric.expression.dialects)
+          dialect.expression = rename(dialect.expression);
+      }
+      if (joinWithStores === false) {
+        osi.relationships = osi.relationships.filter((r: any) => r.name !== 'inventory_to_stores');
+      } else if (typeof joinWithStores === 'object') {
+        osi.relationships.push(joinWithStores);
+      }
+    });
 
   const join = (api: ApiProcess, dataset: string, id = ontologyId) =>
     api.call('join', [id, [dataset, 'stores']]);
@@ -86,18 +71,9 @@ describeIf('The graph in memory is current on every server (#1404)', () => {
     world = new World(process.env.GRAPH_VERSION_IT_DATABASE!);
     await world.open();
     [a, b] = [await world.start('graph-a'), await world.start('graph-b')];
-    await post(a, `/benchmarks/suites/${SUITE}/install`);
-    await a.until(
-      'the suite to be installed',
-      async () =>
-        (await world.db.benchmarkSuiteInstall.findUnique({ where: { suiteKey: SUITE } }))?.status ===
-        'ready',
-      3 * 60_000
-    );
-    await world.readFixture(a);
+    await world.installFixture(a);
     ontologyId = world.fixture.ontologyId;
     modelId = world.fixture.semanticModelId;
-    await built(a);
     driver = neo4j.driver(
       `bolt://${process.env.NEO4J_HOST || '127.0.0.1'}:${process.env.NEO4J_PORT || '7687'}`,
       neo4j.auth.basic(world.env.NEO4J_USER!, world.env.NEO4J_PASSWORD!)

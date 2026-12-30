@@ -191,6 +191,42 @@ export class World {
     };
   }
 
+  /** Installs the fixture suite on `api`, waits until it and its ontology are ready, and reads it. */
+  async installFixture(api: ApiProcess): Promise<void> {
+    await api.ok({ method: 'POST', url: `/benchmarks/suites/${SUITE}/install` });
+    await api.until(
+      'the suite to be installed',
+      async () =>
+        (await this.db.benchmarkSuiteInstall.findUnique({ where: { suiteKey: SUITE } }))?.status ===
+        'ready',
+      3 * 60_000
+    );
+    await this.readFixture(api);
+    await this.built(api, this.fixture.ontologyId);
+  }
+
+  /** Waits until no build of the ontology runs, and answers it. */
+  async built(api: ApiProcess, ontologyId: string): Promise<any> {
+    let ontology: any;
+    await api.until(
+      'the build to end',
+      async () => {
+        ontology = await api.ok({ method: 'GET', url: `/ontologies/${ontologyId}` });
+        return ontology.status !== 'creating' && ontology.build?.status !== 'running';
+      },
+      3 * 60_000
+    );
+    return ontology;
+  }
+
+  /** Changes the Ossie model of the fixture's semantic model in place, and saves it. */
+  async changeModel(api: ApiProcess, change: (osi: any) => void): Promise<void> {
+    const url = `/semantic-models/${this.fixture.semanticModelId}`;
+    const { model } = await api.ok({ method: 'GET', url });
+    change(model.semantic_model[0]);
+    await api.ok({ method: 'PATCH', url, body: { model } });
+  }
+
   /** A workbook of three sheets, as the multipart body of an upload. */
   async upload(api: ApiProcess): Promise<string> {
     const book = XLSX.utils.book_new();
