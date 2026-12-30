@@ -141,6 +141,9 @@ export default function OntologyDetailPage() {
     setConnectOpen(true);
     setSearchParams((params) => { params.delete('connect'); return params; }, { replace: true });
   }, [searchParams, setSearchParams]);
+  /** The ontology whose steps to data the person closed on a phone: until the next visit (#1507). */
+  const [stepsClosedFor, setStepsClosedFor] = useState<string | null>(null);
+  const [graphContentHeight, setGraphContentHeight] = useState(0);
   /** The YAML or JSON file "New ontology" left for this ontology (#1295): its import opens by itself. */
   const [pendingFile, setPendingFile] = useState<{ id: string; file: File } | null>(null);
   useEffect(() => {
@@ -881,7 +884,7 @@ export default function OntologyDetailPage() {
             role="region"
             aria-label="Ontology graph"
             variant="outlined"
-            sx={{ position: 'relative', flex: '1 1 auto', minHeight: { xs: GRAPH_MIN_HEIGHT.xs + noticeExtra, sm: GRAPH_MIN_HEIGHT.sm + noticeExtra, md: GRAPH_MIN_HEIGHT.md + noticeExtra }, overflow: 'hidden', display: 'flex', flexDirection: 'column', scrollMarginTop: APP_BAR_HEIGHT + 8, '&:focus': { outline: 'none' } }}
+            sx={{ position: 'relative', flex: '1 1 auto', minHeight: { xs: Math.max(GRAPH_MIN_HEIGHT.xs + noticeExtra, graphContentHeight), sm: Math.max(GRAPH_MIN_HEIGHT.sm + noticeExtra, graphContentHeight), md: Math.max(GRAPH_MIN_HEIGHT.md + noticeExtra, graphContentHeight) }, overflow: 'hidden', display: 'flex', flexDirection: 'column', scrollMarginTop: APP_BAR_HEIGHT + 8, '&:focus': { outline: 'none' } }}
           >
             <Box sx={{ flex: '1 1 0', minHeight: 0, position: 'relative' }}>
               <Box sx={{ position: 'absolute', inset: 0 }}>
@@ -899,6 +902,11 @@ export default function OntologyDetailPage() {
                   onDatasetOverview={connections.keep}
                   onFullscreenChange={setGraphFullscreen}
                   onNoticeHeightChange={setGraphNoticeHeight}
+                  onChooseModel={offerConnect ? () => setConnectOpen(true) : undefined}
+                  ownerName={ontology.access?.owner?.displayName}
+                  stepsClosed={stepsClosedFor === ontology.id}
+                  onCloseSteps={() => setStepsClosedFor(ontology.id)}
+                  onContentHeightChange={setGraphContentHeight}
                 />
               </Box>
             </Box>

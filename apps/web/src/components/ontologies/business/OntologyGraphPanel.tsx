@@ -95,7 +95,8 @@ import { download, type DownloadChoice } from './downloads';
 import { LayerNotice, neighbourhoodLinksCut, overviewLinksCut } from './LayerNotice';
 import { GraphFullscreenFrame } from './GraphFullscreenFrame';
 import { useGraphFullscreenContext } from './graphFullscreen';
-import { NoDataNotice, WaitsForData } from '../businessOnly';
+import { WaitsForData } from '../businessOnly';
+import { DataSteps } from '../DataSteps';
 import { GraphToolbar } from './GraphToolbar';
 import { UnmappedConceptsNotice } from './UnmappedConceptsNotice';
 
@@ -157,6 +158,15 @@ export interface OntologyGraphPanelProps {
    * grows its panel by it, so the view keeps the height it has without the notice.
    */
   onNoticeHeightChange?: (height: number) => void;
+  /** Opens the choice of a semantic model, from the steps of an ontology without one (#1507). */
+  onChooseModel?: () => void;
+  /** Named in those steps to a person who cannot choose one. */
+  ownerName?: string | null;
+  /** The person closed the steps (on a phone) for this visit. */
+  stepsClosed?: boolean;
+  onCloseSteps?: () => void;
+  /** The height in px the steps need when there is no graph below them, else 0. */
+  onContentHeightChange?: (height: number) => void;
 }
 
 function Centered({ children }: { children: React.ReactNode }) {
@@ -187,6 +197,11 @@ function GraphPanelBody({
   graphCounts,
   onDatasetOverview,
   onNoticeHeightChange,
+  onChooseModel,
+  ownerName,
+  stepsClosed,
+  onCloseSteps,
+  onContentHeightChange,
 }: Omit<OntologyGraphPanelProps, 'ontologyName' | 'onFullscreenChange'>) {
   const [params, setParams] = useSearchParams();
   const { isPhone } = useBreakpoint();
@@ -474,6 +489,25 @@ function GraphPanelBody({
       noticeHeightRef.current?.(0);
     };
   }, [noticeSlot]);
+  // The steps of an ontology without a concept are all there is: the page makes room for them.
+  const [stepsBox, setStepsBox] = useState<HTMLElement | null>(null);
+  const contentHeightRef = useRef(onContentHeightChange);
+  contentHeightRef.current = onContentHeightChange;
+  useEffect(() => {
+    if (!stepsBox) return undefined;
+    // With the 1px border of the panel around it, so it needs no scroll bar of its own.
+    const report = () => contentHeightRef.current?.(Math.ceil(stepsBox.getBoundingClientRect().height) + 2);
+    report();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(report);
+    observer?.observe(stepsBox);
+    return () => {
+      observer?.disconnect();
+      contentHeightRef.current?.(0);
+    };
+  }, [stepsBox]);
+  // Full screen is for the graph; on a phone the person can close the steps.
+  const showSteps = businessOnly && !fullscreen && !(isPhone && stepsClosed);
+  const stepsProps = { canConnect, onChooseModel, ownerName, onClose: isPhone ? onCloseSteps : undefined };
   const handleDownload = useCallback(
     (choice: DownloadChoice) => {
       setDownloadError(null);
@@ -679,18 +713,54 @@ function GraphPanelBody({
       </>
     ) : undefined;
 
+  const emptyText = canWrite
+    ? 'Start with the areas of your business, or write the first concept. You can do both in Excel with your team. No data is needed.'
+    : 'Nobody has added business concepts to this ontology yet.';
+  /** The ways to add the first concept, inside step 1 (#1507). */
+  const describeActions = (empty: boolean) =>
+    canWrite ? (
+      <>
+        <Button variant="contained" startIcon={<AddIcon />} onClick={() => openNewConcept()} sx={{ minHeight: 44 }}>
+          {/* With domains the toolbar below has "New concept": not the same name twice. */}
+          {empty ? 'New concept' : 'Write the first concept'}
+        </Button>
+        {empty && (
+          <Button variant="outlined" startIcon={<AddIcon />} onClick={firstDomain.add} sx={{ minHeight: 44 }}>
+            Add domain
+          </Button>
+        )}
+        {onStartFromExcel && (
+          <Button variant="outlined" startIcon={<WorkbookIcon />} onClick={onStartFromExcel} sx={{ minHeight: 44 }}>
+            Start from Excel
+          </Button>
+        )}
+        {templateLink && <Box sx={{ flexBasis: '100%' }}>{templateLink}</Box>}
+      </>
+    ) : undefined;
+
   if (!hasConcepts && !domainsOnly && businessOnly) {
+    if (showSteps) {
+      return (
+        <>
+          <Box sx={{ height: '100%', overflow: 'auto' }}>
+            <Box ref={setStepsBox}>
+              <GraphToolbar view={view} onViewChange={handleViewChange} views={VIEWS} search={null} />
+              <Box sx={{ p: { xs: 1, sm: 1.5 } }}>
+                <DataSteps concepts={0} describe={{ text: emptyText, actions: describeActions(true) }} {...stepsProps} />
+              </Box>
+            </Box>
+          </Box>
+          {firstDomain.overlays}
+        </>
+      );
+    }
     return (
       <>
         {waiting(
           <EmptyState
             Icon={ConceptIcon}
             title="No concepts yet"
-            body={
-              canWrite
-                ? 'Start with the areas of your business, or write the first concept. You can do both in Excel with your team. No data is needed.'
-                : 'Nobody has added business concepts to this ontology yet.'
-            }
+            body={emptyText}
             action={{ key: 'new-concept', label: 'New concept', Icon: AddIcon, onClick: openNewConcept, hidden: !canWrite }}
             secondary={[{ key: 'add-domain', label: 'Add domain', Icon: AddIcon, onClick: firstDomain.add, hidden: !canWrite }, startFromExcel]}
             footer={templateLink}
@@ -754,7 +824,14 @@ function GraphPanelBody({
         data-testid="graph-notice-slot"
         sx={{ flex: 'none', display: fullscreen ? 'none' : 'block', '&:not(:empty)': { px: { xs: 1, sm: 1.5 }, pt: { xs: 1, sm: 1.5 } }, '& > * + *': { mt: 1 } }}
       >
-        {businessOnly && <NoDataNotice />}
+        {showSteps && (
+          <DataSteps
+            concepts={conceptCount}
+            emptyTitle="Your business has no concepts yet"
+            describe={{ text: 'Write the first concept in one of your domains.', actions: describeActions(false) }}
+            {...stepsProps}
+          />
+        )}
         <LayerNotice slice={slice} linksCut={linksCut} />
         {canWrite && !businessOnly && <UnmappedConceptsNotice ontologyId={ontologyId} canConnect={canConnect} unmapped={unmapped} onMapped={handleMapped} />}
       </Box>

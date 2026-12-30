@@ -26,6 +26,7 @@ import {
   AccountTreeOutlined as ModelIcon,
   Close as CloseIcon,
   DescriptionOutlined as DocumentIcon,
+  Link as LinkIcon,
   TableChartOutlined as FileIcon,
 } from '@mui/icons-material';
 import type { SvgIconComponent } from '@mui/icons-material';
@@ -388,9 +389,9 @@ export function CreateOntologyDialog({ open, onClose, onCreated }: CreateOntolog
               </Select>
             </FormControl>
           )}
-          {start === 'business' && (
-            <Alert severity="info" sx={{ mt: 1.5 }}>
-              It is ready at once. You add the concepts and how they relate, search them, see their history and ask the Data Agent about them. What needs data starts when data is connected.
+          {start !== 'model' && (
+            <Alert severity="info" variant="outlined" icon={<LinkIcon fontSize="inherit" aria-hidden />} role="note" sx={{ mt: 1.5 }}>
+              <Box component="strong">To answer with data, you will choose a semantic model later.</Box> It describes the tables of your databases. Definitions, relationships and search work without it.
             </Alert>
           )}
         </DialogContent>
