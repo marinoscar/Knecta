@@ -976,7 +976,9 @@ The summary is shown as `llm_thinking` activity (throttled, latest 280 character
 | Databricks | `max_tokens` |
 | OpenAI-compatible server | `maxTokensField`: `max_tokens` (default) or `max_completion_tokens` |
 
-- **Model maximums.** A provider refuses a request above the model's own maximum, so the limit is lowered to it for the models listed in `apps/api/src/llm/output-limit.ts` (for example 4,096 for `gpt-4-turbo`, 16,384 for `gpt-4o`, 8,192 for `claude-3-5-*`). A model that is not listed gets the setting: lower the setting when a provider refuses it.
+- **Model maximums.** A provider refuses a request above the model's own maximum, so the limit is lowered to it for the models listed in `apps/api/src/llm/output-limit.ts` (for example 4,096 for `gpt-4-turbo`, 16,384 for `gpt-4o`, 8,192 for `claude-3-5-*`). A model that is not listed gets the setting: lower the setting when a provider refuses it. The table is not read for an OpenAI-compatible server, where a name says nothing.
+- **Stated window** (#1455). When an administrator stated the context window of a model, the limit is at most a quarter of it: 4,096 for 16,384 tokens, the default of 16,000 from 64,000 tokens on. Many servers refuse a prompt that is over the window together with the limit. A window under 1,024 tokens still gives 256. A window from the built-in table lowers nothing, and a limit of `0` stays none.
+- **Each step by its own model.** `LlmService.getChatModel` lowers the limit where the client is built (`outputTokenLimit`), by the model that client calls. An arm of a benchmark on a registered model uses the windows kept at its start. The provider test keeps its 2,000.
 - **A cut reply** is recognised by `outputLimitReached(message)`: `finish_reason: "length"`, `stop_reason: "max_tokens"` or `incomplete_details.reason: "max_output_tokens"`. `ExplicitReasoningResponses` passes on the last event of a cut streamed Responses reply, which the library drops together with the token usage.
 
 ### Type Aliases
@@ -1057,10 +1059,11 @@ An administrator can state `contextWindow` and `prices` on a registered model (`
 | Value | Read by | Order |
 |---|---|---|
 | `contextWindow` | Semantic model generation, suggestions, drafts, domain suggestions, `context/measure` | stated, built-in table |
+| `contextWindow` | The [output limit](#output-token-limit-da61) of every chat call: at most a quarter of it | stated only |
 | `prices` | Deep research `budgetUsd`, diagnostics | stated, `benchmarks.prices`, built-in table |
 | `prices` | Benchmarks: estimate, trials, generated semantics; and the two above for an answer that names no registered model | `benchmarks.prices`, stated, built-in table |
 
-- `LlmService.modelFacts(provider)` reads the models of the one provider a run uses, once per run and not cached. Diagnostics use the provider of the model that answered (`modelFactsOfAnswer`), once per download; a deleted model states nothing.
+- `LlmService.modelFacts(provider)` gives what is stated on the models of one provider. It is read once and kept as long as the provider itself: 60 seconds, or until a provider or model changes on this server. Diagnostics use the provider of the model that answered (`modelFactsOfAnswer`), once per download; a deleted model states nothing.
 - A benchmark keeps the stated prices of its arms' providers at its start (`settings_snapshot.benchmarks.modelPrices`, absent without any). An arm on a registered model keeps those of its own provider with the model, so one name can have one price on each of two providers.
 - In benchmarks `benchmarks.prices` comes first because an administrator writes it for benchmarks; in the other uses the price stated on the model is the closer one. A stated price of 0 is a known price.
 - The price of a model a step names is the one stated on the registered model of that name, not that of the model the step belongs to. Without one its calls have no price.

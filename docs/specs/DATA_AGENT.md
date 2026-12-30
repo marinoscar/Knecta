@@ -1080,7 +1080,7 @@ A call made after such a stop in the same scope (the run, or the sub-question) f
 
 ### Output-token limit (DA6.1)
 
-Every Data Agent model call has a maximum number of output tokens, `dataAgent.llm.maxOutputTokens` (16,000; 0 = none; otherwise 1,000-128,000), sent with the request, so a reply that degenerates stops there and not at the provider's maximum. Reasoning tokens count as output tokens. The limit is the same for every phase of a run; what each provider is sent is in [LLM-PROVIDERS.md](LLM-PROVIDERS.md#output-token-limit-da61).
+Every Data Agent model call has a maximum number of output tokens, `dataAgent.llm.maxOutputTokens` (16,000; 0 = none; otherwise 1,000-128,000), sent with the request, so a reply that degenerates stops there and not at the provider's maximum. Reasoning tokens count as output tokens. The setting is the same for every phase of a run; a step on a model that allows less, or with a small stated context window, asks for less (#1455). What each provider is sent is in [LLM-PROVIDERS.md](LLM-PROVIDERS.md#output-token-limit-da61).
 
 - **Recorded.** `outputLimitReached` (`apps/api/src/llm/output-limit.ts`) reads the reason the provider gives for the end of the reply. `DataAgentTracer` sets `outputLimit: true` on the collected trace of a cut reply. The mark is not on the stored trace row.
 - **A cut structured reply is asked for once more** (DA6.2, #846), whatever `LLM_MAX_RETRIES` is, with `llm_retry` reason `output_limit`: part of a structured reply is never used. Cut again, the call fails with "The model's reply was cut at the output limit while ...", and the step does what it does for any failed call, without asking again (the Router escalates to the Planner). A cut text is used, with the caveat below.

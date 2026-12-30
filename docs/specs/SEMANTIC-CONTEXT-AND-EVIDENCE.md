@@ -284,7 +284,7 @@ flowchart TD
 **The budget of a call** (`callBudgetTokens`) is the smaller of:
 
 - `semanticModel.context.callShare` × W (default 0.40);
-- W − the answer allowance − the prompt without its context (SCE.20). The allowance is `semanticModel.llm.maxOutputTokens`, capped by the model's own maximum; 16,000 is used when that setting is 0.
+- W − the answer allowance − the prompt without its context (SCE.20). The allowance is `semanticModel.llm.maxOutputTokens`, capped by the model's own maximum and by a quarter of a stated window, as in the request (#1455); 16,000 is used when that setting is 0.
 
 With an unknown window it is `callShare` × 120,000; the prompt is not subtracted.
 
