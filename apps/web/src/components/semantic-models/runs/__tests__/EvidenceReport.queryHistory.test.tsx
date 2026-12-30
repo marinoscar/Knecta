@@ -6,7 +6,7 @@ import { server } from '../../../../__tests__/mocks/server';
 import { render, mockUser } from '../../../../__tests__/utils/test-utils';
 import type { RunSourceInfo } from '../../../../types';
 import { RunReportView } from '../RunReportView';
-import { evidenceCount, evidenceNotes } from '../evidenceText';
+import { evidenceCount, evidenceDetail, evidenceNotes, hasFileInstead } from '../evidenceText';
 import { formatDate } from '../../../../ui/time';
 import { ACROSS_REPORT, EVIDENCE, evidenceSource, run } from './fixtures';
 
@@ -30,11 +30,17 @@ describe('evidenceText for a query history', () => {
 
   it('says who ran the queries and from when to when, also when a later run had none to read', () => {
     const period = `Run by 37 people, from ${formatDate(SINCE)} to ${formatDate(UNTIL)}.`;
-    expect(notes()).toEqual([{ text: period, warning: false }]);
-    expect(notes({ read: 0, parsed: 0 })).toEqual([{ text: period, warning: false }]);
-    expect(notes({ people: 1, since: null })).toEqual([{ text: 'Run by 1 person.', warning: false }]);
-    expect(notes({ people: null })).toEqual([{ text: `From ${formatDate(SINCE)} to ${formatDate(UNTIL)}.`, warning: false }]);
-    expect(notes({ people: null, since: null, until: null })).toEqual([]);
+    const detail = (over = {}) => evidenceDetail(history(over));
+    expect(detail()).toBe(period);
+    expect(detail({ read: 0, parsed: 0 })).toBe(period);
+    expect(detail({ status: 'partial', code: 'timeout' })).toBe(period);
+    expect(detail({ people: 1, since: null })).toBe('Run by 1 person.');
+    expect(detail({ people: null })).toBe(`From ${formatDate(SINCE)} to ${formatDate(UNTIL)}.`);
+    expect(detail({ people: null, since: null, until: null })).toBeNull();
+    // Not one that was not read, and not a reason for something unused
+    expect(detail({ status: 'failed' })).toBeNull();
+    expect(detail({ status: 'skipped' })).toBeNull();
+    expect(notes()).toEqual([]);
   });
 
   it.each([
@@ -44,16 +50,25 @@ describe('evidenceText for a query history', () => {
     ['timeout', 'the data source did not answer in time. Generate again later.'],
     ['connection_failed', 'the connection failed. Test the connection, then generate again.'],
     ['something_else', 'the data source refused the request. Generate again, or add SQL files your team uses.'],
-  ])('says why %s kept it from being read, and what to do, without a period', (code, rest) => {
+  ])('says why %s kept it from being read, and what to do', (code, rest) => {
     expect(notes({ status: 'failed', code, read: 0, parsed: 0 })).toEqual([{ text: `The query history of Ventas was not read: ${rest}`, warning: true }]);
-    const partial = notes({ status: 'partial', code });
-    expect(partial).toContainEqual({ text: `The query history of Ventas was read in part: ${rest}`, warning: true });
-    expect(partial[0].text).toMatch(/^Run by 37 people/);
+    expect(notes({ status: 'partial', code })).toEqual([{ text: `The query history of Ventas was read in part: ${rest}`, warning: true }]);
   });
 
   it('does not warn of a type without query history', () => {
     expect(notes({ status: 'skipped', code: 'not_supported', read: 0, parsed: 0 })).toEqual([
       { text: 'Query history is not available for Ventas yet. Add SQL files your team uses to the context instead.', warning: false },
+    ]);
+  });
+
+  it('says that the SQL file of the connection was used instead, and does not ask for one', () => {
+    const skipped = history({ status: 'skipped', code: 'not_supported', read: 0, parsed: 0 });
+    const file = evidenceSource({ sourceKind: 'sql_file', sourceKey: null, partId: 'p', read: 2, parsed: 2, sourceKeys: ['sales'] });
+    expect(hasFileInstead(skipped, [skipped, file])).toBe(true);
+    expect(evidenceNotes(skipped, 'Ventas', true).map((n) => n.text)).toEqual(['Query history is not available for Ventas yet.', 'Its SQL file was used instead.']);
+    expect(evidenceNotes(history({ status: 'failed', code: 'something_else' }), 'Ventas', true).map((n) => n.text)).toEqual([
+      'The query history of Ventas was not read: the data source refused the request. Generate again later.',
+      'Its SQL file was used instead.',
     ]);
   });
 
@@ -65,14 +80,14 @@ describe('evidenceText for a query history', () => {
 
   it('says how many older queries were left out at the limit', () => {
     const limit = 'left out: a run reads only so many. An administrator can change the limit.';
-    const only = (over: object) => notes({ people: null, since: null, ...over }).map((n) => n.text);
+    const only = (over: object) => notes(over).map((n) => n.text);
     expect(only({ status: 'partial', leftOut: 507 })).toEqual([`507 older queries were ${limit}`]);
     expect(only({ status: 'partial', leftOut: 1 })).toEqual([`1 older query was ${limit}`]);
     expect(only({ status: 'partial', code: 'limit_reached' })).toEqual([`Older queries were ${limit}`]);
   });
 
   it('says why queries were not used', () => {
-    const texts = notes({ parsed: 45, failed: { parse_failed: 2, too_long: 1 }, people: null, since: null }).map((n) => n.text);
+    const texts = notes({ parsed: 45, failed: { parse_failed: 2, too_long: 1 } }).map((n) => n.text);
     expect(texts.join(' ')).toMatch(/2 queries are written in a way Knecta cannot read yet\./);
     expect(texts).toHaveLength(2);
   });
@@ -84,18 +99,39 @@ describe('the run report with a query history', () => {
     render(<RunReportView run={run({ report: { ...ACROSS_REPORT, evidence: { ...EVIDENCE, sources } }, sources: SOURCES })} modelId="model-1" isLatest={false} canWrite />, { wrapperOptions: { user } });
   };
 
+  const read = () => screen.getByRole('list', { name: 'Query history, views and SQL files' });
+
   it('lists it first, under a name that says so', () => {
     show([evidenceSource({ sourceKind: 'view', sourceKey: 'sales' }), history()]);
 
-    const rows = within(screen.getByRole('list', { name: 'Query history, views and SQL files' })).getAllByRole('listitem');
-    expect(rows[0]).toHaveTextContent('Query history48 queries');
-    expect(rows[0]).toHaveTextContent('Run by 37 people');
+    const rows = within(read()).getAllByRole('listitem');
+    // The period stands under the label
+    expect(rows[0].textContent).toBe(`Query historyRun by 37 people, from ${formatDate(SINCE)} to ${formatDate(UNTIL)}.48 queries`);
     expect(rows[1]).toHaveTextContent('Views');
   });
 
   it('names the connection of each when there are several', () => {
     show([history(), history({ sourceKey: 'other' })]);
 
-    expect(screen.getByText('Query history of Almacén de ventas')).toBeInTheDocument();
+    expect(within(read()).getByText('Query history of Almacén de ventas')).toBeInTheDocument();
+  });
+
+  it('keeps who ran the queries out of what it could not use', () => {
+    show([history()]);
+    expect(read()).toHaveTextContent('Run by 37 people');
+    expect(screen.queryByText('What it could not use')).not.toBeInTheDocument();
+  });
+
+  it('lists there only the reason of a history that was read in part', () => {
+    show([history({ status: 'partial', leftOut: 507 })]);
+    const items = within(screen.getByRole('list', { name: 'Query history, views and SQL files that were not used' })).getAllByRole('listitem');
+    expect(items.map((i) => i.textContent)).toEqual(['Query history507 older queries were left out: a run reads only so many. An administrator can change the limit.']);
+    expect(within(read()).getByText(/^Run by 37 people/)).toBeInTheDocument();
+  });
+
+  it('shows no period for a history that was not read', () => {
+    show([history({ status: 'failed', code: 'timeout', read: 0, parsed: 0 })]);
+    expect(read()).toHaveTextContent('Query historyNot read');
+    expect(screen.queryByText(/Run by 37 people/)).not.toBeInTheDocument();
   });
 });
