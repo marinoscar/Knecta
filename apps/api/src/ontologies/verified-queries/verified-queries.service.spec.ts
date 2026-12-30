@@ -185,8 +185,15 @@ describe('VerifiedQueriesService (DA2.15)', () => {
       );
     });
 
+    it('says that the connection failed, without the text of the driver', async () => {
+      discovery.validateQuery.mockRejectedValue(new Error('no route to secret_name'));
+      const refused = await service.create(ONTOLOGY, { question: 'Q', sql: 'SELECT 1 FROM sales' }, USER).catch((e) => e);
+      expect(refused.getResponse().details.error).toBe('The database did not judge the statement: the connection failed.');
+      expect(JSON.stringify(refused.getResponse())).not.toContain('secret_name');
+    });
+
     it('stores a failing query only as disabled, with its error', async () => {
-      discovery.validateQuery.mockRejectedValue(new Error('syntax error'));
+      discovery.validateQuery.mockResolvedValue({ data: { ok: false, error: 'syntax error' }, timings: {} });
       await service.create(ONTOLOGY, { question: 'Draft', sql: 'SELECT regoin FROM sales', status: 'disabled' }, USER);
       expect(prisma.dataAgentVerifiedQuery.create.mock.calls[0][0].data).toMatchObject({
         status: 'disabled',
@@ -352,7 +359,7 @@ describe('VerifiedQueriesService (DA2.15)', () => {
     });
 
     it('validate stores the result and disables a failing active query', async () => {
-      discovery.validateQuery.mockRejectedValue(new Error('column gone'));
+      discovery.validateQuery.mockResolvedValue({ data: { ok: false, error: 'column gone' }, timings: {} });
       const { validation, item } = await service.validate(ONTOLOGY, 'vq-1', USER);
       expect(validation).toEqual({ ok: false, stage: 'dry_run', error: 'column gone' });
       expect(item).toMatchObject({ status: 'disabled', lastValidationError: 'column gone' });
@@ -366,7 +373,7 @@ describe('VerifiedQueriesService (DA2.15)', () => {
       await service.create(ONTOLOGY, { question: 'Already off', sql: 'SELECT x', status: 'disabled' }, USER);
       discovery.validateQuery.mockReset();
       discovery.validateQuery.mockImplementation(async (_c: string, sql: string) => {
-        if (sql.includes('gone')) throw new Error('column "gone" does not exist');
+        if (sql.includes('gone')) return { data: { ok: false, error: 'column "gone" does not exist' }, timings: {} };
         return { data: { ok: true }, timings: {} };
       });
 

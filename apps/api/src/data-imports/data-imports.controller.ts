@@ -230,7 +230,7 @@ export class DataImportsController {
   @ApiBareData(SheetPreviewSchema, { status: 201, description: 'Sheet preview data' })
   @ApiResponse({ status: 400, description: 'Not an Excel file or invalid request' })
   @ApiResponse({ status: 404, description: 'Import not found, or another person\'s' })
-  @ApiResponse({ status: 422, description: 'FILE_TOO_COMPLEX: reading the file needs more memory than allowed. FILE_READER_STOPPED: the process that read the file stopped; try again. FILE_READ_TOO_SLOW: over 40 seconds' })
+  @ApiResponse({ status: 422, description: 'FILE_TOO_COMPLEX: reading the file needs more memory than allowed. FILE_READER_STOPPED: the process that read the file stopped; try again. FILE_READ_TOO_SLOW: over 40 seconds. FILE_UNREADABLE: not a workbook that can be read. SHEET_NOT_FOUND: the file has no such sheet' })
   async getSheetPreview(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: PreviewRequestDto,

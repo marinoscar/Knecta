@@ -30,8 +30,8 @@ import { encrypt, getEncryptionKey } from '../common/utils/encryption.util';
 import { errorKind } from '../common/utils/error-kind';
 import { writeParquetBatches } from '../common/utils/duckdb-writer';
 import { JOB_STARTER_SELECT } from '../common/jobs/job-steps';
-import { csvTableName, plannedTables } from './data-imports.parser';
-import { ImportFileReader, ImportFileReadError } from './import-file-reader.service';
+import { csvTableName, plannedTables, sheetNotFound } from './data-imports.parser';
+import { ImportFileContentError, ImportFileReader, ImportFileReadError } from './import-file-reader.service';
 import { CANCELLED_MESSAGE, finalEvent, publicRun, type PublicImportRun } from './import-run-view';
 import {
   LIVE_IMPORT_RUN,
@@ -325,6 +325,12 @@ export class DataImportsService {
     } catch (error) {
       if (error instanceof ImportFileReadError) {
         throw new UnprocessableEntityException({ code: error.code.toUpperCase(), message: error.message });
+      }
+      if (error instanceof ImportFileContentError) {
+        const { code, message } = new ImportFileReadError('file_unreadable');
+        throw new UnprocessableEntityException(
+          error.message === sheetNotFound(dto.sheetName) ? { code: 'SHEET_NOT_FOUND', message: error.message } : { code: code.toUpperCase(), message },
+        );
       }
       throw error;
     }

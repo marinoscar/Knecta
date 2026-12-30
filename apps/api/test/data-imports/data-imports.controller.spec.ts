@@ -21,7 +21,7 @@ import {
   createMockViewerUser,
   authHeader,
 } from '../helpers/auth-mock.helper';
-import { ImportFileReader, ImportFileReadError } from '../../src/data-imports/import-file-reader.service';
+import { ImportFileReader, ImportFileContentError, ImportFileReadError } from '../../src/data-imports/import-file-reader.service';
 
 // ---------------------------------------------------------------------------
 // Factories
@@ -428,6 +428,26 @@ describe('Data Imports — Controller Integration', () => {
         .expect(422);
 
       expect(response.body).toMatchObject({ code: expected, message: expect.any(String) });
+    });
+  });
+
+  describe('POST /data-imports/:id/preview, a file the reader refuses', () => {
+    it.each([
+      ["Sheet 'Sheet1' not found in workbook", 'SHEET_NOT_FOUND', "Sheet 'Sheet1' not found in workbook"],
+      ['text of the library', 'FILE_UNREADABLE', expect.stringMatching(/^This file could not be read/)],
+    ])('answers 422 for "%s" as %s', async (text, code, message) => {
+      const contributor = await createMockContributorUser(context);
+      const excelImport = createMockExcelImport();
+      context.prismaMock.dataImport.findUnique.mockResolvedValue(excelImport);
+      jest.spyOn(ImportFileReader.prototype, 'previewRange').mockRejectedValue(new ImportFileContentError(text));
+
+      const response = await request(context.app.getHttpServer())
+        .post(`/api/data-imports/${excelImport.id}/preview`)
+        .set(authHeader(contributor.accessToken))
+        .send({ sheetName: 'Sheet1' })
+        .expect(422);
+
+      expect(response.body).toMatchObject({ code, message });
     });
   });
 
