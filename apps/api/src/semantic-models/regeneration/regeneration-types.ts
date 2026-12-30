@@ -8,6 +8,7 @@
  * the stored model with `mergeRegeneration` instead of creating a new model.
  */
 
+import type { Prisma } from '@prisma/client';
 import { SourceRef, TableKeys, isQueryDataset } from '../sources/dataset-source';
 
 export const REGENERATION_SCOPES = ['datasets', 'failed_tables', 'new_tables'] as const;
@@ -91,8 +92,17 @@ export interface OutstandingFailedTable {
 }
 
 /**
- * Tables that failed in a completed run of the model and are still not in it
- * (SMQ.16): the newest run's reason wins. A table retried with success is in
+ * The runs whose failed tables count: completed ones, and those that failed
+ * because no table gave a dataset (#1370).
+ */
+export const runsWithFailedTables = (semanticModelId: string): Prisma.SemanticModelRunWhereInput => ({
+  semanticModelId,
+  OR: [{ status: 'completed' }, { status: 'failed', report: { path: ['datasets', 'generated'], equals: 0 } }],
+});
+
+/**
+ * Tables that failed in a run of the model (`runsWithFailedTables`) and are
+ * still not in it (SMQ.16): the newest run's reason wins. A table retried with success is in
  * the model and so drops off the list. A failed table without a source is in
  * the first one: its run knew no other. Pure; `runs` newest first.
  *
@@ -115,6 +125,8 @@ export function outstandingFailedTables(
   const settled = new Set<string>();
   for (const run of Array.isArray(runs) ? runs : []) {
     const failed = (run.report as any)?.datasets?.failed;
+    // Stopped before its end: it settled no table
+    if ((run.report as any)?.datasets?.generated === 0 && Array.isArray(failed) && failed.length === 0) continue;
     const planned: unknown = (run.plan as any)?.queryDatasets;
     const failedQueries = new Set<string>();
     for (const f of Array.isArray(failed) ? failed : []) {

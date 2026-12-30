@@ -1,6 +1,5 @@
 import { Logger } from '@nestjs/common';
 import {
-  messageOf,
   runLockedCombine,
   sqlFromReply,
   stripTrailingSemicolons,
@@ -20,6 +19,7 @@ import type {
   ResearchStop,
   ResearchSubQuestion,
 } from './types';
+import { traceErrorText } from '../../../llm/credential-redaction';
 
 /**
  * Combine findings in SQL (DA4.12, #345; docs/specs/DATA_AGENT_RESEARCH.md
@@ -327,7 +327,7 @@ export async function combineFindings(req: CombineRequest, deps: CombineDeps): P
     return finish({ data });
   } catch (err) {
     if (err instanceof ResearchBudgetStopError) return finish({ data: null, stoppedBy: err.stop });
-    return finish({ data: null, error: `the combine step failed: ${messageOf(err)}` });
+    return finish({ data: null, error: `the combine step failed: ${traceErrorText(err)}` });
   }
 }
 

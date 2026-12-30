@@ -19,6 +19,7 @@ import {
   type ToolCallingMode,
 } from './openai-chat-factory';
 import { anthropicLimitFields, outputTokenLimit } from './output-limit';
+import { credentialsOf, rememberCredentials } from './credential-redaction';
 import type { ProviderTestModels } from './provider-test';
 import {
   getOpenAiCapability,
@@ -588,6 +589,7 @@ export class LlmService {
     client?: ChatClientOptions,
   ): BaseChatModel {
     const resolvedType = (TYPE_ALIASES[type] || type) as ProviderType;
+    rememberCredentials(...credentialsOf(resolvedType, dbConfig));
     // DA5.1: the request time limit, passed to each provider client
     const timeout = client?.timeoutMs && client.timeoutMs > 0 ? client.timeoutMs : undefined;
 
@@ -780,6 +782,7 @@ export class LlmService {
     maxRetries: number,
     client?: ChatClientOptions,
   ): BaseChatModel {
+    rememberCredentials(...['openai', 'anthropic', 'azure'].map((name) => this.configService.get(`llm.${name}.apiKey`)));
     // DA5.1: the request time limit, passed to each provider client
     const timeout = client?.timeoutMs && client.timeoutMs > 0 ? client.timeoutMs : undefined;
     switch (provider) {

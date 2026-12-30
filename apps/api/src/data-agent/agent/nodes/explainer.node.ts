@@ -34,6 +34,7 @@ import { buildRowFallbackAnswer, checkAnswerNumbers } from '../utils/answer-numb
 import { leftOutSentences } from '../partial-answer/partial-answer';
 import { buildLeftOutAnswerSection } from '../partial-answer/partial-answer.prompt';
 import { buildAnswerRewritePrompt } from '../prompts/answer-rewrite.prompt';
+import { traceErrorText } from '../../../llm/credential-redaction';
 
 const logger = new Logger('DataAgentExplainer');
 
@@ -558,7 +559,7 @@ export function createExplainerNode(
         tokensUsed: nodeTokens,
       };
     } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
+      const msg = traceErrorText(error);
       const fallbackOutput: ExplainerOutput = {
         narrative: `I encountered an error while synthesizing the answer: ${msg}`,
         dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: null },

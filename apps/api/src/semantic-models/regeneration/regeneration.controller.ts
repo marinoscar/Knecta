@@ -63,7 +63,7 @@ export class SemanticModelRegenerationController {
   })
   @ApiResponse({
     status: 409,
-    description: 'MODEL_VERSION_STALE, MODEL_EMPTY, RUN_IN_PROGRESS (details.runId), NO_FAILED_TABLES, TABLES_IN_MODEL (details.keys) or SEMANTIC_MODEL_DELETING',
+    description: 'MODEL_VERSION_STALE, MODEL_EMPTY, RUN_IN_PROGRESS (details.runId), NO_FAILED_TABLES, TABLES_IN_MODEL (details.keys), LLM_NOT_CONFIGURED (there is no AI provider) or SEMANTIC_MODEL_DELETING',
   })
   @ApiResponse({ status: 429, description: TOKEN_BUDGET_429 })
   async createRun(

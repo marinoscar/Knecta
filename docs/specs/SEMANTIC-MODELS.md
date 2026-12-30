@@ -1397,7 +1397,7 @@ The older body (`connectionId`, `databaseName`, `selectedSchemas`, `selectedTabl
 
 **Response (201):** the run, already started, with `selection`, `description` (null when none was given), `status: "executing"`, `progress` ([progress view](#progress-of-a-run)) and the deprecated `connectionId` and `databaseName` of its first source.
 
-**Errors:** 400 invalid body or `DRAFT_INCOMPLETE`; 403 missing permission; 404 connection, data import or draft (`DRAFT_NOT_FOUND`) not found; 409 `SEMANTIC_MODEL_NAME_TAKEN`, `CONTEXT_FILE_READING`, `DRAFT_CHANGED` or `RUN_IN_PROGRESS` (`details.runId`, see [One live run per new model](#background-runs-821); no run is created); 413 `PAYLOAD_TOO_LARGE` over 20 MB; 422 `SELECTION_TOO_LARGE` or `SOURCE_NOT_DISCOVERABLE`.
+**Errors:** 400 invalid body or `DRAFT_INCOMPLETE`; 403 missing permission; 404 connection, data import or draft (`DRAFT_NOT_FOUND`) not found; 409 `SEMANTIC_MODEL_NAME_TAKEN`, `CONTEXT_FILE_READING`, `DRAFT_CHANGED`, `LLM_NOT_CONFIGURED` or `RUN_IN_PROGRESS` (`details.runId`, see [One live run per new model](#background-runs-821)); no run is created; 413 `PAYLOAD_TOO_LARGE` over 20 MB; 422 `SELECTION_TOO_LARGE` or `SOURCE_NOT_DISCOVERABLE`.
 
 **Side Effects:**
 - Creates a `SemanticModelRun` record and starts it as a [background job](#background-runs-821). No stream request is needed
@@ -1718,6 +1718,8 @@ POST /api/semantic-models/runs/:runId/stream
 
 **One live run.** A regeneration is refused while the model has a live run. A new model is refused while the same person has a live run with the same name, compared trimmed and without case. Both are 409 `RUN_IN_PROGRESS` with `details.runId`, checked under an advisory lock, so a request whose answer was lost can be sent again and the client follows the run it names. The benchmark's generated semantics are exempt from the name rule.
 
+**An AI provider (#1370).** Both routes answer 409 `LLM_NOT_CONFIGURED` when there is no provider, or a setting of the default one is missing. This comes before anything is stored: no run, no audit row, no saved context, and a draft stays. Only settings are read. A key the provider refuses is found by the first model call.
+
 #### Progress of a run
 
 `progress` of a run is the progress view every background job has (`kind` `generate` or `regenerate`, `status`, `percent`, `stepIndex`, `stepCount`, `steps[]`, `startedAt`, `finishedAt`, `updatedAt`, `startedBy`, `errorCode`, `canCancel`, `canRetry`), plus `errorDetails`, `failedTables`, `tokensUsed` and, with several connections, `relationships` (checked so far). `status` is `queued`, `running`, `completed`, `partial` (the model was saved, but a step failed; the run's own `status` is `completed`), `failed` or `cancelled`. `percent` is weighted, never goes down, and is 100 only when the run completed. `canRetry` is false.
@@ -1741,8 +1743,11 @@ A step's `state` is `waiting`, `running`, `done`, `failed` or `skipped`. Its `er
 | `switched_off` | Skipped: a setting switches the step off |
 | `nothing_to_do` | Skipped: nothing for it in these tables |
 | `not_requested` | Skipped: a regeneration without metrics |
-| `no_tables_read`, `no_tables_described` | No table could be profiled, or described |
-| `llm_error` | The model call failed |
+| `no_tables_read` | No table could be read from the data source |
+| `no_tables_described` | Tables were read, and no answer of the AI model could be used |
+| `llm_error` | The model call failed: the provider could not be reached, or answered with an error |
+| `llm_key_refused` | The provider refused the key (HTTP 401 or 403) |
+| `llm_not_configured` | There was no provider any more when the run began to work |
 | `model_invalid` | The generated model failed validation and was not saved |
 | `merge_failed` | The regenerated part no longer fits the model, which is unchanged |
 | `model_not_found` | The model being regenerated is gone |
@@ -1750,6 +1755,8 @@ A step's `state` is `waiting`, `running`, `done`, `failed` or `skipped`. Its `er
 | `TOKEN_BUDGET_EXCEEDED` | The person who started the run reached their daily token cap before its next model call ([AI-USAGE.md](AI-USAGE.md#daily-caps)) |
 | `interrupted`, `abandoned` | Ended by the API, see below |
 | `internal` | Anything else |
+
+**No table read or described (#1370).** When no table of the run could be read, or the AI model described none, the run ends there, `failed`: with `no_tables_read`, or with `llm_key_refused` if a call was refused, else `llm_error` if a call failed, else `no_tables_described` (`describeFailure`, `agent/describe/describe-failure.ts`). So does a regeneration: its model and model version are unchanged. `errorMessage` is a fixed sentence for each, never the text of the provider, which can quote the key.
 
 The fields `currentStep`, `currentStepLabel`, `profiledTables`, `completedTables`, `totalTables` and `percentComplete` are deprecated, derived from the steps and kept for one release.
 
@@ -1785,7 +1792,7 @@ Every ended run stores a report in `semantic_model_runs.report` (version 1; `app
 ```
 
 - **outcome**: `failed` when validation found a fatal issue or no model was produced (the run is `failed`, no `ready` model is saved); `completed_with_warnings` when the model was saved but a table failed, a check warned or the review did not run; otherwise `completed`. `interrupted` and `abandoned` are written by the [sweep](#interrupted-and-abandoned-runs-819) on a `failed` run.
-- **failed table reason codes**: `discovery_failed` (a warehouse query failed), `llm_error` (provider error or timeout, after one retry), `invalid_response` (the answer did not match the output schema, after one retry with the error fed back), `unknown_error`.
+- **failed table reason codes**: `discovery_failed` (a warehouse query failed), `llm_error` (provider error or timeout, after one retry), `llm_key_refused` (the provider refused the key), `invalid_response` (the answer did not match the output schema, after one retry with the error fed back), `unknown_error`.
 - **profile** (SMQ.6): present when tables were profiled. Counts, flags and column names only, never a sample value. Each table has `sampleKind` `random` or `first_rows` (#1345; absent in older reports, which read the first rows). Table `status` is `profiled`, `inconclusive` or `failed`; `reasonCode` is `query_failed`, `no_rows` or `timeout` (#756: a statement on the table ran out of time and nothing more was read of it). `uniqueKeys` gives each key its basis, and `uniqueKeysLeftOut` (absent when empty) names the columns that were unique in the sample and are no key, with a reason ([unique keys](#unique-keys-775)); neither changes the table `status`. Phases are named `profile_tables` and `describe_datasets` (the latter maps to the `describe` model phase).
 - **describe** (SMQ.6): `calls`, `batches`, `retries`, `droppedNames` (invented names removed), `needsReview` (`all_empty` or `not_described`), capped like the validation lists, and `fieldsWithoutSynonyms` (fields of the described datasets left with no synonym after sanitizing; SMS.5, absent in older reports).
 - **relationships** (SMQ.7): `kept` and `rejected` as before, plus the selection and proof counts: `candidates` built in code, `declared` keys, `picked` and `modelProposed` relationships, `unknownIds` and `droppedNames` (invented ids or names removed), `duplicateProposals`, `notPicked`, `retried`, `selectionFailed`, `proofEnabled`, `checks` (`passed`, `inconclusive`, `failed`, `notChecked`), `reasons` (count per reason code) and `junctionDatasets`. Counts only, never a value. The phase `prove_relationships` is `skipped` when the setting is off or there is nothing to prove, `partial` when a statement could not run.
@@ -1812,7 +1819,7 @@ Every run records the tokens it spent on its `semantic_model_runs` row, so its c
 ### Per-phase models and LLM traces (SMQ.3, #311)
 
 - **Models per phase.** `LlmService.getSemanticModelPhaseModels` builds one chat model per phase from `agentConfigs.semanticModel[provider].phases` (`describe`, `relationships`, `metrics`, `verifier`, `repair`, `domains`, and `suggest` for the suggestion endpoint, SMS.2; [AI drafts](#ai-drafts-sma4) use `describe`, `relationships` and `metrics` too; `docs/specs/SETTINGS.md`). `agent/phase-models.ts` maps nodes to phases: `describe_datasets` to `describe`, `generate_relationships` to `relationships`, `verify_model` to `verifier`, `repair_model` to `repair` (SMQ.9), `suggest_domains` to `domains` (SMQ.19). A phase override wins over the provider-level model, effort and temperature; no default effort is set. On Anthropic thinking is off for `relationships`, `domains` and `suggest` (structured output).
-- **One trace per LLM call.** A LangChain callback (`agent/utils/semantic-model-tracer.ts`) writes one `llm_traces` row per call of a generation run: phase, purpose, provider, model, reasoning effort, prompts, response, tokens and timing. `llm_traces.message_id` is nullable and `semantic_model_run_id` (FK to `semantic_model_runs`, cascade) is new; a check constraint requires exactly one of the two owners (since SMS.2 one of three: suggestion and draft calls outside a run set `semantic_model_id`, see [Suggestions](#suggestions-sms2)).
+- **One trace per LLM call.** A LangChain callback (`agent/utils/semantic-model-tracer.ts`) writes one `llm_traces` row per call of a generation run: phase, purpose, provider, model, reasoning effort, prompts, response, tokens and timing. `llm_traces.message_id` is nullable and `semantic_model_run_id` (FK to `semantic_model_runs`, cascade) is new; a check constraint requires exactly one of the two owners (since SMS.2 one of three: suggestion and draft calls outside a run set `semantic_model_id`, see [Suggestions](#suggestions-sms2)). `error` keeps the provider's message with its status, and anything that is or may be a credential reads `[hidden]` (`llm/credential-redaction.ts`, #1370; Data Agent traces too).
 - **Read them** with `GET /api/semantic-models/runs/:runId/traces` (`semantic_models:read`; `{ "data": [...] }` in call order; 404 for an unknown run). Prompts hold dataset samples and column values from the warehouse: the response is sensitive and traces are never logged or audited.
 
 ### Use by the benchmark (generated semantics)
@@ -3305,7 +3312,7 @@ A person can regenerate one or more datasets of a stored model, retry the tables
 
 A table of a connection or database the model does not have adds a source. The connection is checked as for a new run: 404 when it does not exist, 422 `SOURCE_NOT_DISCOVERABLE` when it cannot list tables or was never tested. 422 `SELECTION_TOO_LARGE` applies the run limits. The source is stored at merge, not before; if the model's sources changed while the run worked, the merge fails and the model is unchanged. A failed table keeps its source for the retry.
 
-The scope is stored in the run's `plan` column: `{ kind: "regeneration", scope, datasets, tables, includeMetrics, baseModelVersion }`; `selection` says where each table is and `selectedTables` holds their names. An optional `If-Match: <modelVersion>` is checked (409 `MODEL_VERSION_STALE`). Errors: 404 unknown model; 409 `MODEL_EMPTY` (no document), `RUN_IN_PROGRESS` (`details.runId`: the live run of this model), `NO_FAILED_TABLES`, `TABLES_IN_MODEL` (`details.keys`); 400 `UNKNOWN_DATASETS`, `DATASET_WITHOUT_TABLE`, `NOT_FAILED_TABLES` (`details.keys`), or a body that fails validation, and the source errors below. Audited `semantic_models:run:create` with `{ semanticModelId, scope, datasets, tables, includeMetrics, baseModelVersion }` (counts, not names).
+The scope is stored in the run's `plan` column: `{ kind: "regeneration", scope, datasets, tables, includeMetrics, baseModelVersion }`; `selection` says where each table is and `selectedTables` holds their names. An optional `If-Match: <modelVersion>` is checked (409 `MODEL_VERSION_STALE`). Errors: 404 unknown model; 409 `MODEL_EMPTY` (no document), `RUN_IN_PROGRESS` (`details.runId`: the live run of this model), `NO_FAILED_TABLES`, `TABLES_IN_MODEL` (`details.keys`), `LLM_NOT_CONFIGURED`; 400 `UNKNOWN_DATASETS`, `DATASET_WITHOUT_TABLE`, `NOT_FAILED_TABLES` (`details.keys`), or a body that fails validation, and the source errors below. Audited `semantic_models:run:create` with `{ semanticModelId, scope, datasets, tables, includeMetrics, baseModelVersion }` (counts, not names).
 
 **Generation context (SMS.1).** Three more fields choose the context the run reads:
 
@@ -3317,7 +3324,7 @@ The scope is stored in the run's `plan` column: `{ kind: "regeneration", scope, 
 
 The run's `instructions` column stores what the run reads: the context, a blank line, then the one-off `instructions` (either may be absent). Without a context it holds the one-off instructions unchanged, so every prompt is byte-identical to a run without the feature. The audit meta of `semantic_models:run:create` adds `contextMode`, `contextLength` and `contextSaved` (never the text).
 
-**Failed tables.** A table is an outstanding failed table when a completed run of the model reported it in `report.datasets.failed` and no dataset of the model has it as its source. `GET /api/semantic-models/:id` returns them as `failedTables: [{ table, sourceKey?, database?, reasonCode, message, runId }]` (newest first); retrying one that succeeds removes it from the list.
+**Failed tables.** A table is an outstanding failed table when a completed run of the model, or one that failed because all its tables did (#1370), reported it in `report.datasets.failed` and no dataset of the model has it as its source. `GET /api/semantic-models/:id` returns them as `failedTables: [{ table, sourceKey?, database?, reasonCode, message, runId }]` (newest first); retrying one that succeeds removes it from the list.
 
 **Query datasets.** `datasets` and `failed_tables` take a [query dataset](#reading-a-query-dataset-673). The run names it `(query).<dataset>` in `plan.tables`, `selectedTables`, progress and failed entries, and lists it in `plan.queryDatasets`; it is never in the stored selection of tables. Its fields are described from a profile of the query, read in the read-only session with the usual sample size and deny patterns. The run never rewrites the query: `source`, `source_keys` and `primary_key` stay as stored (`unique_keys` can change with the sample). A field whose column left the result is flagged `column_missing`. A query that cannot be read fails with a reason code (such as `query_not_read_only`, `query_fails`, `query_column_missing`, `timeout`), stays in the model and is listed in `failedTables` with `sourceKind: "query"` until a later run describes it. `new_tables` takes tables only; a table that only a query reads is not in the model.
 

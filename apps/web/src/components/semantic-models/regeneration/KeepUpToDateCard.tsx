@@ -6,10 +6,12 @@
  */
 import { Box, Button, Card, CardContent, Typography } from '@mui/material';
 import { Replay as RetryIcon, Sync as DriftIcon } from '@mui/icons-material';
+import { useCanOpenLlmProviders } from '../../../hooks/useCanOpenLlmProviders';
 import type { OutstandingFailedTable } from '../../../services/semanticModelRegeneration';
 import type { SemanticModelSource } from '../../../types';
 import { scopeLabel, tableId } from '../modelSources';
 import { EntryName, failedCountWords, failedNoun, queryDatasetOf } from '../queryEntries';
+import { ProviderPageLink } from '../runs/ProviderPageLink';
 import { queryReasonSentence, reasonSentence } from '../review/reasonSentences';
 import type { RegenerationTarget } from './RegenerateDialog';
 
@@ -28,6 +30,7 @@ export function failedHeading(failed: OutstandingFailedTable[]): string {
 }
 
 export function KeepUpToDateCard({ failedTables, sources, canGenerate, onRegenerate, onCheckDrift }: KeepUpToDateCardProps) {
+  const canOpenProviders = useCanOpenLlmProviders();
   return (
     <Card variant="outlined" component="section" aria-labelledby="keep-up-to-date-title">
       <CardContent sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
@@ -51,7 +54,7 @@ export function KeepUpToDateCard({ failedTables, sources, canGenerate, onRegener
                     <Box component="span" sx={{ color: 'text.secondary' }}>
                       {where && ` · ${where}`}
                       {' · '}
-                      {queryDatasetOf(t) === null ? reasonSentence(t.reasonCode) : queryReasonSentence(t.reasonCode)}
+                      <ProviderPageLink text={(queryDatasetOf(t) === null ? reasonSentence : queryReasonSentence)(t.reasonCode, { canOpenProviders }) ?? ''} />
                     </Box>
                   </Typography>
                 );

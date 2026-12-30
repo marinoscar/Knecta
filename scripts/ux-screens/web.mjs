@@ -1142,6 +1142,18 @@ const SM_STOPPED_RUN = smRunOnly('r-stopped', 64, {
   name: 'Inventario', status: 'failed', completedAt: ago(41),
   progress: runProgress('prove_relationships', 58, { profile_tables: [120, 120], describe_datasets: [120, 120], prove_relationships: [14, 61] }, { status: 'failed', errorCode: 'interrupted', startedAt: ago(64), finishedAt: ago(41) }),
 });
+/** #1370: the AI provider refused the key, so no table was described. */
+const SM_KEY_TABLES = ['SALES.ORDERS', 'SALES.CUSTOMERS', 'SALES.PRODUCTS'];
+const SM_KEY_REFUSED_RUN = smRunOnly('r-key', 9, {
+  name: 'Pedidos y clientes', status: 'failed', selectedTables: SM_KEY_TABLES, completedAt: ago(8), updatedAt: ago(8),
+  progress: runProgress('describe_datasets', 24, { profile_tables: [3, 3], collect_evidence: [18, 18], describe_datasets: [3, 3] }, { status: 'failed', errorCode: 'llm_key_refused', startedAt: ago(9), finishedAt: ago(8), failedTables: SM_KEY_TABLES, tokensUsed: null }),
+  report: {
+    ...SM_REPORT, outcome: 'failed', phases: SM_PHASES.slice(0, 3).map((ph, i) => ({ ...ph, status: i === 2 ? 'failed' : 'done', promptTokens: 0, completionTokens: 0 })), domains: undefined,
+    datasets: { selected: 3, generated: 0, failed: SM_KEY_TABLES.map((table) => ({ table, reasonCode: 'llm_key_refused', message: 'The AI provider refused the key' })) },
+    relationships: { kept: 0, rejected: 0, proofEnabled: true }, metrics: { kept: 0, rejected: 0, answer: 'skipped', items: [] },
+    validation: { fatal: [], warnings: [], autoFixes: [] }, review: { ran: false, findings: [] },
+  },
+});
 /** The model page finds the live regeneration; `show` opens its view. */
 const regenerationShot = (name, { mock, action }) => ({
   name, path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, mock, action,
@@ -3806,6 +3818,7 @@ const SHOTS = [
   { name: 'semantic-model-run-running', path: '/semantic-models/runs/r-live', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
   { name: 'semantic-model-run-connection-lost', path: '/semantic-models/runs/r-live', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, ...connectionLost(/\/semantic-models\/runs\/r-live(\/stream)?$/) },
   { name: 'semantic-model-run-stopped', path: '/semantic-models/runs/r-stopped', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
+  { name: 'semantic-model-run-key-refused', path: '/semantic-models/runs/r-key', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: (method, path) => (/\/semantic-models\/runs\/r-key$/.test(path) ? SM_KEY_REFUSED_RUN : undefined) },
   regenerationShot('semantic-model-regeneration-status', {}),
   regenerationShot('semantic-model-regeneration-running', { action: seeRegeneration }),
   regenerationShot('semantic-model-regeneration-connection-lost', connectionLost(REGENERATION, { action: seeRegeneration })),
@@ -3830,6 +3843,12 @@ const SHOTS = [
   wizardShot('semantic-model-wizard-context-over', { path: '/semantic-models/new?draft=d-context-over', viewports: ['desktop', 'phone'], tall: true, contextWindow: 16_000, action: wizardLongNotes }),
   wizardShot('semantic-model-wizard-connections', { path: '/semantic-models/new?draft=d-connections', tall: true }),
   wizardShot('semantic-model-wizard-generate', { path: '/semantic-models/new?draft=d-generate', tall: true, settle: 2000 }),
+  // #1370: a start that is refused because there is no AI provider
+  wizardShot('semantic-model-wizard-generate-no-provider', {
+    path: '/semantic-models/new?draft=d-generate', viewports: ['desktop', 'phone'], tall: true, settle: 1500,
+    mock: (method, p) => (method === 'POST' && /\/semantic-models\/runs$/.test(p) ? { status: 409, json: { code: 'LLM_NOT_CONFIGURED', message: 'No AI provider is configured' } } : undefined),
+    action: async (p) => { await p.getByRole('button', { name: 'Generate', exact: true }).click(); await p.getByText('No AI provider is set up.').waitFor(); },
+  }),
   wizardShot('semantic-model-wizard-generate-reading', { path: '/semantic-models/new?draft=d-reading', viewports: ['desktop', 'phone'], tall: true, settle: 2000 }),
   wizardShot('semantic-model-wizard-resume', {
     path: '/semantic-models/new', viewports: ['desktop', 'phone'],
