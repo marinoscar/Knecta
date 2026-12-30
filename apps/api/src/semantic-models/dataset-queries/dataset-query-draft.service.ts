@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import type { Prisma } from '@prisma/client';
+import type { PersonActor } from '../../access/access-actor';
 import { itemNotFound } from '../../access/access-items';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import type { ForeignKeyInfo, TableInfo } from '../../connections/drivers/driver.interface';
@@ -181,13 +182,13 @@ export class DatasetQueryDraftService {
     }
   }
 
-  async draft(modelId: string, req: QueryDraftRequest, userId: string): Promise<QueryDraftResponse> {
-    return startAiUsage({ userId, feature: 'semantic_model_drafts', sourceType: 'semantic_model', sourceId: modelId }, () =>
-      this.draftQuery(modelId, req, userId),
+  async draft(modelId: string, req: QueryDraftRequest, person: PersonActor): Promise<QueryDraftResponse> {
+    return startAiUsage({ userId: person.id, feature: 'semantic_model_drafts', sourceType: 'semantic_model', sourceId: modelId }, () =>
+      this.draftQuery(modelId, req, person),
     );
   }
 
-  private async draftQuery(modelId: string, req: QueryDraftRequest, userId: string): Promise<QueryDraftResponse> {
+  private async draftQuery(modelId: string, req: QueryDraftRequest, person: PersonActor): Promise<QueryDraftResponse> {
     const { queryDatasets } = resolveSemanticModelSettings((await this.systemSettingsService.getSettings()).semanticModel);
     if (!queryDatasets.enabled) {
       throw new ForbiddenException({ code: 'QUERY_DATASETS_DISABLED', message: 'Datasets from a query are switched off' });
@@ -205,9 +206,9 @@ export class DatasetQueryDraftService {
 
     const progress: DraftProgress = { meta: { semanticModelId: modelId }, calls: 0, traceId: null, audited: false };
     try {
-      return await this.draftOf(stored, req, userId, queryDatasets, progress);
+      return await this.draftOf(stored, req, person, queryDatasets, progress);
     } catch (error) {
-      if (!progress.audited) await this.auditFailure(userId, modelId, progress, outcomeOfError(error));
+      if (!progress.audited) await this.auditFailure(person.id, modelId, progress, outcomeOfError(error));
       throw error;
     }
   }
@@ -215,7 +216,7 @@ export class DatasetQueryDraftService {
   private async draftOf(
     stored: { id: string; model: unknown; generationContext: string | null },
     req: QueryDraftRequest,
-    userId: string,
+    person: PersonActor,
     queryDatasets: { maxQueryLength: number },
     progress: DraftProgress,
   ): Promise<QueryDraftResponse> {
@@ -230,7 +231,7 @@ export class DatasetQueryDraftService {
     }
 
     const modelSources: RunSource[] = await this.sources.sourcesOf(modelId);
-    const choice = req.datasetSource ? await this.sourceChoice.choose(modelSources, req.datasetSource) : null;
+    const choice = req.datasetSource ? await this.sourceChoice.choose(modelSources, req.datasetSource, person) : null;
     const sources = choice?.sources ?? modelSources;
     const chosen = choice ? [choice.source] : this.sourcesOf(sources, req.sourceKeys ?? null);
     // The source reads every database of its connection: the query has to name the one asked for
@@ -329,7 +330,7 @@ export class DatasetQueryDraftService {
     progress.meta = auditBase;
     const finish = async (outcome: Outcome, calls: number, traceId: string | null, problems: QueryDraftProblem[]) => {
       progress.audited = true;
-      await this.audit(userId, modelId, { ...auditBase, outcome, calls, problemCodes: [...new Set(problems.map((p) => p.code))], traceId });
+      await this.audit(person.id, modelId, { ...auditBase, outcome, calls, problemCodes: [...new Set(problems.map((p) => p.code))], traceId });
       this.logger.log(
         `Query draft on model ${modelId}: ${outcome}, ${calls} call(s), ${auditBase.tableCount} of ${auditBase.catalogTables} table(s) in the prompt`,
       );

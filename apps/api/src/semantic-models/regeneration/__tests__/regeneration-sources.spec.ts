@@ -16,6 +16,8 @@ import { NO_PROGRESS } from '../../agent/run-progress';
 import { storedRuns } from '../../runs/__tests__/helpers/stored-runs';
 import { SemanticModelRegenerationService } from '../regeneration.service';
 import { SemanticModelRegenerationController } from '../regeneration.controller';
+import { openAccess } from '../../../../test/helpers/open-access';
+import { asAdmin } from '../../../../test/helpers/people';
 
 const SHOP = '11111111-1111-4111-8111-111111111111';
 const OPS = '22222222-2222-4222-8222-222222222222';
@@ -36,7 +38,7 @@ async function storedModel() {
   ];
   prisma.dataConnection = {
     findUnique: async ({ where }: any) => connections.find((c) => c.id === where.id) ?? null,
-    findMany: async ({ where }: any) => connections.filter((c) => where.id.in.includes(c.id)),
+    findMany: async ({ where }: any) => connections.filter((c) => (where.AND ? where.AND[0] : where).id.in.includes(c.id)),
   };
   prisma.dataImport = { findFirst: async () => null };
   prisma.ontology = { findMany: async () => [] };
@@ -68,6 +70,7 @@ const sourceRow = (key: string, connectionId: string, position: number) => ({
 function servicesFor(prisma: any) {
   const semanticModels = Object.assign(Object.create(SemanticModelsService.prototype), {
     prisma,
+    access: openAccess(prisma),
     getRun: async (id: string) => prisma.runs.find((r: any) => r.id === id),
   });
   const context = { saveFromRun: jest.fn() };
@@ -171,7 +174,7 @@ describe('refusals', () => {
     prisma = await storedModel();
     regeneration = servicesFor(prisma).regeneration;
   });
-  const create = (tables: unknown[]) => regeneration.createRun(MODEL, body({ scope: 'new_tables', tables }), 'user-1');
+  const create = (tables: unknown[]) => regeneration.createRun(MODEL, body({ scope: 'new_tables', tables }), asAdmin('user-1'));
 
   afterEach(() => {
     expect(prisma.runs).toEqual([]);
@@ -190,7 +193,10 @@ describe('refusals', () => {
 
   it('422 SELECTION_TOO_LARGE over twenty connections', async () => {
     const many = Array.from({ length: 21 }, (_, i) => table(`55555555-0000-4000-8000-${String(i).padStart(12, '0')}`, 'items'));
+    const { findMany } = prisma.dataConnection;
+    prisma.dataConnection.findMany = async () => many.map(({ connectionId }) => ({ id: connectionId, dbType: 'postgresql', lastTestResult: true }));
     const { body: response } = await failure(create(many));
+    prisma.dataConnection.findMany = findMany;
     expect(response).toMatchObject({ code: 'SELECTION_TOO_LARGE', details: { limit: 'connections', max: 20 } });
   });
 
@@ -222,7 +228,7 @@ describe('adding a second source', () => {
     def.relationships = [];
     expect(keysOf(prisma.models[0])).toEqual([['orders', null]]);
 
-    const run = await servicesFor(prisma).regeneration.createRun(MODEL, body({ scope: 'new_tables', tables: [table(OPS, 'orders')] }), 'user-1');
+    const run = await servicesFor(prisma).regeneration.createRun(MODEL, body({ scope: 'new_tables', tables: [table(OPS, 'orders')] }), asAdmin('user-1'));
     expect(prisma.sources).toHaveLength(1);
     const result = await execute(prisma, run);
 
@@ -243,7 +249,7 @@ describe('adding a second source', () => {
   it('leaves no source row when the merge is rolled back', async () => {
     const prisma = await storedModel();
     const before = JSON.stringify(prisma.models[0].model);
-    const run = await servicesFor(prisma).regeneration.createRun(MODEL, body({ scope: 'new_tables', tables: [table(OPS, 'orders')] }), 'user-1');
+    const run = await servicesFor(prisma).regeneration.createRun(MODEL, body({ scope: 'new_tables', tables: [table(OPS, 'orders')] }), asAdmin('user-1'));
     prisma.semanticModel.updateMany = async () => {
       throw new Error('write failed');
     };
@@ -261,7 +267,7 @@ describe('adding a second source', () => {
     const prisma = await storedModel();
     const before = JSON.stringify(prisma.models[0].model);
     const input = scope === 'datasets' ? { scope, datasets: ['orders'] } : { scope, tables: [table(OPS, 'orders')] };
-    const run = await servicesFor(prisma).regeneration.createRun(MODEL, body(input), 'user-1');
+    const run = await servicesFor(prisma).regeneration.createRun(MODEL, body(input), asAdmin('user-1'));
 
     const result = await execute(prisma, run, () => prisma.sources.push(row()));
 
@@ -288,7 +294,7 @@ describe('failed_tables with one name in two sources', () => {
     });
   });
   const connectionsFor = async (tables?: unknown[]) => {
-    const run: any = await servicesFor(prisma).regeneration.createRun(MODEL, body({ scope: 'failed_tables', ...(tables ? { tables } : {}) }), 'user-1');
+    const run: any = await servicesFor(prisma).regeneration.createRun(MODEL, body({ scope: 'failed_tables', ...(tables ? { tables } : {}) }), asAdmin('user-1'));
     prisma.runs.splice(prisma.runs.findIndex((r: any) => r.id === run.id), 1);
     return selectionOfRun(run).map((t) => t.connectionId);
   };

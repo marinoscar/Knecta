@@ -192,7 +192,7 @@ describe('Data Imports — Controller Integration', () => {
         .expect(200);
 
       const findManyCall = context.prismaMock.dataImport.findMany.mock.calls[0][0];
-      expect(findManyCall.where).toMatchObject({ status: 'ready' });
+      expect(findManyCall.where.AND).toEqual([{ status: 'ready' }, { createdByUserId: contributor.id }]);
     });
 
     it('should pass search term to prisma as OR clause', async () => {
@@ -206,7 +206,7 @@ describe('Data Imports — Controller Integration', () => {
         .expect(200);
 
       const findManyCall = context.prismaMock.dataImport.findMany.mock.calls[0][0];
-      expect(findManyCall.where.OR).toBeDefined();
+      expect(findManyCall.where.AND).toEqual([{ OR: expect.any(Array) }, { createdByUserId: contributor.id }]);
     });
 
     it('should default to page=1 and pageSize=20', async () => {

@@ -23,6 +23,7 @@ import type { RunProgress } from '../src/semantic-models/agent/run-progress';
 import { SemanticRunJobs } from '../src/semantic-models/runs/semantic-run-jobs.service';
 import { SemanticModelsService } from '../src/semantic-models/semantic-models.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
+import { asAdmin } from './helpers/people';
 
 const DB_A = process.env.SMC_BACKGROUND_IT_DATABASE_A || 'knecta_smc_background_a';
 const DB_B = process.env.SMC_BACKGROUND_IT_DATABASE_B || 'knecta_smc_background_b';
@@ -192,7 +193,7 @@ describeSourcesPg('A generation run in the background over two PostgreSQL databa
           [connA, DB_A],
           [connB, DB_B],
         ].flatMap(([connectionId, database]) => ['orders', 'customers'].map((table) => ({ connectionId, database, schema: 'shop', table })));
-        return models.createRun({ name, selection } as any, userId);
+        return models.createRun({ name, selection } as any, asAdmin(userId));
       },
       /** The run ended and its worker wrote the last of it. */
       async ended(runId: string) {

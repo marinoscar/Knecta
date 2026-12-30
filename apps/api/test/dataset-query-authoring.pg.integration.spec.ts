@@ -30,6 +30,7 @@ import { ElementCheckService } from '../src/semantic-models/elements/element-che
 import { FieldRemapService } from '../src/semantic-models/elements/field-remap.service';
 import { SemanticModelElementsService } from '../src/semantic-models/elements/semantic-model-elements.service';
 import { SourceChoiceService } from '../src/semantic-models/sources/source-choice';
+import { asAdmin } from './helpers/people';
 
 const database = process.env.DATASET_QUERY_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -173,9 +174,9 @@ describeIfDb('A dataset from a query: create, check, replace (PostgreSQL integra
       row,
       dataset,
       snapshot: () => JSON.stringify([prisma.models, prisma.elements]),
-      fromQuery: (body: unknown) => authoring.createFromQuery(id, datasetFromQuerySchema.parse(body), version(), USER),
+      fromQuery: (body: unknown) => authoring.createFromQuery(id, datasetFromQuerySchema.parse(body), version(), asAdmin(USER)),
       check: (fragment: unknown, elementId?: string) =>
-        checks.check(id, checkElementSchema.parse({ kind: 'dataset', fragment, ...(elementId ? { elementId } : {}) }), undefined, USER),
+        checks.check(id, checkElementSchema.parse({ kind: 'dataset', fragment, ...(elementId ? { elementId } : {}) }), undefined, asAdmin(USER)),
       put: (key: string, fragment: unknown, dryRun = false) =>
         authoring.replace(id, row('dataset', key).id, replaceElementSchema.parse({ fragment, dryRun }), version(), USER),
       remap: (key: string, toColumn: string) =>

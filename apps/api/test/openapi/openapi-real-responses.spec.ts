@@ -220,8 +220,7 @@ describe('Real responses match the API reference', () => {
       const document = { semantic_model: [{ name: 'ventas', datasets: [{ name: 'orders', source: 'old.public.orders', fields: [field] }] }] };
       const body = { name: 'Ventas', document, sourceMap: { old: { connectionId: ID, database: 'sales' } } };
       db.semanticModel.findMany.mockResolvedValue([]);
-      db.dataConnection.findUnique.mockResolvedValue(connection({ lastTestResult: true }));
-      db.dataConnection.findMany.mockResolvedValue([connection()]);
+      db.dataConnection.findMany.mockResolvedValue([connection({ lastTestResult: true })]);
       const listTables = jest.spyOn(context.module.get(DiscoveryService, { strict: false }), 'listTables').mockResolvedValue({ data: [] });
 
       const dry = (await matches('post', path, 200, { body: { ...body, dryRun: true } })).data;

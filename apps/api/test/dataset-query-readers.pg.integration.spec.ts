@@ -34,6 +34,7 @@ import { prepareDatasetRelation, withDatasetRelation } from '../src/semantic-mod
 import { isQueryDataset, setDatasetQuery, statedSourceKeys } from '../src/semantic-models/sources/dataset-source';
 import { SourceChoiceService } from '../src/semantic-models/sources/source-choice';
 import { hashSemanticModel } from '../src/semantic-models/utils/semantic-model-hash';
+import { asAdmin } from './helpers/people';
 
 const database = process.env.QUERY_READERS_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -272,7 +273,7 @@ describeIfDb('The readers of a model and a dataset from a query (PostgreSQL inte
   describe('tables that are not in the model', () => {
     it('lists a table that only a query reads, and not a table dataset', async () => {
       const t = await setup();
-      const out = await t.tables.listAvailable(t.id, { schema: SCHEMA, page: 1, pageSize: 50 } as any);
+      const out = await t.tables.listAvailable(t.id, { schema: SCHEMA, page: 1, pageSize: 50 } as any, asAdmin());
       const names = out.items.map((i: any) => i.table).sort();
       expect(names).toEqual(['audit_trail', 'customers', 'regions']);
     });

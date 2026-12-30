@@ -33,6 +33,7 @@ import { createFreshDatabase, dropDatabase, migrateDatabase, pgSettings } from '
 import { openClient, prismaFor } from '../helpers/semantic-sources-pg.helper';
 import { loadHardSchema } from '../fixtures/semantic-hard/load';
 import { describeIfDb } from './hard-schema.harness';
+import { asAdmin } from '../helpers/people';
 
 const DB = 'knecta_sce_evidence_run';
 const ROLE = 'sce1347_run_reader';
@@ -151,7 +152,7 @@ describeIfDb('A generation run learns from views and SQL files (#1347)', () => {
         selection: TABLES.map((table) => ({ connectionId, database: DB, schema: SCHEMA, table })),
         contextParts: [{ kind: 'sql', title: 'bookings.sql', text: SQL_FILE }],
       } as never,
-      userId,
+      asAdmin(userId),
     );
     return execute(id);
   }
@@ -286,7 +287,7 @@ describeIfDb('A generation run learns from views and SQL files (#1347)', () => {
       const regeneration = new SemanticModelRegenerationService(
         asPrisma(), discovery, new SemanticModelsService(asPrisma()), new GenerationContextService(asPrisma()), storedRuns(asPrisma()),
       );
-      const run = await regeneration.createRun(modelId, createRegenerationRunSchema.parse({ scope: 'datasets', datasets: ['shipments'] }), userId);
+      const run = await regeneration.createRun(modelId, createRegenerationRunSchema.parse({ scope: 'datasets', datasets: ['shipments'] }), asAdmin(userId));
 
       const again = await execute(run.id);
 

@@ -1395,6 +1395,7 @@ const draftFields = {
   description: z.string(),
   step: z.enum(DRAFT_STEPS).describe('The step of the wizard the person was at.'),
   connectionIds: z.array(z.string()),
+  unavailableConnections: z.number().describe('Chosen connections that no longer exist or that you have no access to any more: left out, with their tables. A run from the draft answers 404 until they are taken out.'),
 };
 const draftTimes = {
   createdAt: dateTime(),

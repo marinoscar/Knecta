@@ -50,12 +50,12 @@ export class DatasetQueryTestController {
       'and the problem names the table. `readOnlySession` is `in_place` only when every connection read in a read-only session.' })
   @ApiResponse({ status: 400, description: 'Invalid body (also `sourceKeys` and `datasetSource` together), or UNKNOWN_SOURCE (details.keys): `datasetSource` names a key the model does not have' })
   @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED, no `semantic_models:write`, or no `connections:read` when `datasetSource` names a connection' })
-  @ApiResponse({ status: 404, description: 'Model not found, or `datasetSource` names a connection that does not exist' })
+  @ApiResponse({ status: 404, description: 'Model not found, or `datasetSource` names a connection that does not exist or that you have no access to' })
   @ApiResponse({ status: 422, description: 'QUERY_TOO_LONG, SOURCE_REQUIRED, SOURCE_NOT_FOUND or SOURCE_NOT_DISCOVERABLE (details: { connectionId, reason })' })
   @ApiResponse({ status: 429, description: 'RATE_LIMITED (details.retryAfterSeconds)' })
   async test(@Param('id', ParseUUIDPipe) id: string, @Body() body: DatasetQueryTestDto, @CurrentUser() user: RequestUser) {
     assertMayNameConnection(user, namesConnection(body));
     this.service.checkRateLimit(user.id);
-    return this.service.test(id, body, user.id);
+    return this.service.test(id, body, user);
   }
 }

@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import type { PersonActor } from '../../access/access-actor';
 import { classifyWarehouseError } from '../../connections/drivers/warehouse-error';
 import type { DatasetQueryTestBody } from '../dto/dataset-query-test.dto';
 import { datasetRelationSql } from '../sources/dataset-query';
@@ -85,8 +86,8 @@ export class DatasetQueryCheckService {
   }
 
   /** The test of #669, run on the server for a create: its result is never taken from the client. */
-  test(modelId: string, body: DatasetQueryTestBody, userId: string, scope?: ChosenSource | null): Promise<DatasetQueryTestResponse> {
-    return this.tester.test(modelId, body, userId, scope);
+  test(modelId: string, body: DatasetQueryTestBody, person: PersonActor, scope?: ChosenSource | null): Promise<DatasetQueryTestResponse> {
+    return this.tester.test(modelId, body, person, scope);
   }
 
   /** The read-only rules alone: no connection is opened. 403 `QUERY_DATASETS_DISABLED` when switched off. */

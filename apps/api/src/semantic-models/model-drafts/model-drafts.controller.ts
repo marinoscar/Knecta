@@ -34,8 +34,8 @@ export class ModelDraftsController {
     description: 'Your own drafts of new semantic models, the last changed first, with counts in place of the tables and the context.',
   })
   @ApiData(ModelDraftListSchema, { description: 'Your drafts, and the most a person can have' })
-  async list(@CurrentUser('id') userId: string) {
-    return this.drafts.list(userId);
+  async list(@CurrentUser() user: RequestUser) {
+    return this.drafts.list(user);
   }
 
   @Post()
@@ -60,7 +60,7 @@ export class ModelDraftsController {
   @ApiResponse({ status: 503, description: 'BULK_TIMEOUT: the write took too long and nothing was changed' })
   async create(@Body() body: CreateModelDraftDto, @CurrentUser() user: RequestUser) {
     if (body.fromRunId && !user.permissions.includes(PERMISSIONS.SEMANTIC_MODELS_READ)) throw new ForbiddenException('Reading a run requires semantic_models:read');
-    return this.drafts.create(body, user.id);
+    return this.drafts.create(body, user);
   }
 
   @Get(':id')
@@ -69,8 +69,8 @@ export class ModelDraftsController {
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(ModelDraftSchema, { description: 'The draft; its context has a route of its own' })
   @ApiResponse({ status: 404, description: NOT_FOUND })
-  async get(@Param('id', ParseUUIDPipe) id: string, @CurrentUser('id') userId: string) {
-    return this.drafts.get(id, userId);
+  async get(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser) {
+    return this.drafts.get(id, user);
   }
 
   @Patch(':id')
@@ -84,8 +84,8 @@ export class ModelDraftsController {
   @ApiResponse({ status: 400, description: SELECTION_400 })
   @ApiResponse({ status: 404, description: NOT_FOUND })
   @ApiResponse({ status: 422, description: SELECTION_422 })
-  async update(@Param('id', ParseUUIDPipe) id: string, @Body() body: UpdateModelDraftDto, @CurrentUser('id') userId: string) {
-    return this.drafts.update(id, body, userId);
+  async update(@Param('id', ParseUUIDPipe) id: string, @Body() body: UpdateModelDraftDto, @CurrentUser() user: RequestUser) {
+    return this.drafts.update(id, body, user);
   }
 
   @Delete(':id')

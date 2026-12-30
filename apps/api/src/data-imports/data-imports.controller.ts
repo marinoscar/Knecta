@@ -25,6 +25,7 @@ import { FastifyReply, FastifyRequest } from 'fastify';
 
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import type { RequestUser } from '../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 import { DataImportsService } from './data-imports.service';
@@ -116,13 +117,13 @@ export class DataImportsController {
   })
   @ApiBareData(DataImportRunSchema, { status: 201, description: 'Run created and started' })
   @ApiResponse({ status: 400, description: 'Invalid request or import not in a runnable state' })
-  @ApiResponse({ status: 404, description: 'Import not found' })
+  @ApiResponse({ status: 404, description: 'Import not found, or another person\'s' })
   @ApiResponse({ status: 409, description: 'IMPORT_RUN_IN_PROGRESS: a run of this import is live; its id is in details.runId' })
   async createRun(
     @Body() dto: CreateImportRunDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    const run = await this.service.createRun(dto, userId);
+    const run = await this.service.createRun(dto, user);
     return { data: run };
   }
 
@@ -135,9 +136,9 @@ export class DataImportsController {
   })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
   @ApiBareData(DataImportRunSchema, { description: 'Run found' })
-  @ApiResponse({ status: 404, description: 'Run not found' })
-  async getRun(@Param('runId', ParseUUIDPipe) runId: string) {
-    const run = await this.service.getRun(runId);
+  @ApiResponse({ status: 404, description: 'Run not found, or of another person\'s import' })
+  async getRun(@Param('runId', ParseUUIDPipe) runId: string, @CurrentUser() user: RequestUser) {
+    const run = await this.service.getRun(runId, user);
     return { data: run };
   }
 
@@ -150,10 +151,10 @@ export class DataImportsController {
   })
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
   @ApiBareData(DataImportRunSchema, { status: 202, description: 'Run cancelled' })
-  @ApiResponse({ status: 404, description: 'Run not found' })
+  @ApiResponse({ status: 404, description: 'Run not found, or of another person\'s import' })
   @ApiResponse({ status: 409, description: 'IMPORT_RUN_NOT_LIVE: the run has already ended' })
-  async cancelRun(@Param('runId', ParseUUIDPipe) runId: string) {
-    const run = await this.service.cancelRun(runId);
+  async cancelRun(@Param('runId', ParseUUIDPipe) runId: string, @CurrentUser() user: RequestUser) {
+    const run = await this.service.cancelRun(runId, user);
     return { data: run };
   }
 
@@ -164,9 +165,9 @@ export class DataImportsController {
   @ApiParam({ name: 'runId', type: String, format: 'uuid' })
   @ApiResponse({ status: 204, description: 'Run deleted' })
   @ApiResponse({ status: 400, description: 'Only failed or cancelled runs can be deleted' })
-  @ApiResponse({ status: 404, description: 'Run not found' })
-  async deleteRun(@Param('runId', ParseUUIDPipe) runId: string) {
-    await this.service.deleteRun(runId);
+  @ApiResponse({ status: 404, description: 'Run not found, or of another person\'s import' })
+  async deleteRun(@Param('runId', ParseUUIDPipe) runId: string, @CurrentUser() user: RequestUser) {
+    await this.service.deleteRun(runId, user);
   }
 
   // ============================================================================
@@ -175,7 +176,7 @@ export class DataImportsController {
 
   @Get()
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_READ] })
-  @ApiOperation({ summary: 'List data imports', description: 'Each with liveRun: its live run, or null.' })
+  @ApiOperation({ summary: 'List data imports', description: 'Your own imports; an administrator sees all. Each with liveRun: its live run, or null.' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
   @ApiQuery({ name: 'search', required: false, type: String })
@@ -191,8 +192,8 @@ export class DataImportsController {
   })
   @ApiQuery({ name: 'sortOrder', required: false, enum: ['asc', 'desc'] })
   @ApiBareData(DataImportPageSchema, { description: 'Paginated list of data imports' })
-  async list(@Query() query: ImportQueryDto) {
-    const result = await this.service.list(query);
+  async list(@Query() query: ImportQueryDto, @CurrentUser() user: RequestUser) {
+    const result = await this.service.list(query, user);
     return { data: result };
   }
 
@@ -205,9 +206,9 @@ export class DataImportsController {
   @ApiOperation({ summary: 'Get a data import', description: 'liveRun is its live run, as GET runs/{runId} returns it, or null.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiBareData(DataImportDetailSchema, { description: 'Import found' })
-  @ApiResponse({ status: 404, description: 'Import not found' })
-  async getById(@Param('id', ParseUUIDPipe) id: string) {
-    const item = await this.service.getById(id);
+  @ApiResponse({ status: 404, description: 'Import not found, or another person\'s' })
+  async getById(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser) {
+    const item = await this.service.getById(id, user);
     return { data: item };
   }
 
@@ -216,9 +217,9 @@ export class DataImportsController {
   @ApiOperation({ summary: 'Get the detected structure of a file' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiBareData(ImportParseResultSchema.nullable(), { description: 'Parse result' })
-  @ApiResponse({ status: 404, description: 'Import not found' })
-  async getPreview(@Param('id', ParseUUIDPipe) id: string) {
-    const result = await this.service.getPreview(id);
+  @ApiResponse({ status: 404, description: 'Import not found, or another person\'s' })
+  async getPreview(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser) {
+    const result = await this.service.getPreview(id, user);
     return { data: result };
   }
 
@@ -228,14 +229,15 @@ export class DataImportsController {
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiBareData(SheetPreviewSchema, { status: 201, description: 'Sheet preview data' })
   @ApiResponse({ status: 400, description: 'Not an Excel file or invalid request' })
-  @ApiResponse({ status: 404, description: 'Import not found' })
+  @ApiResponse({ status: 404, description: 'Import not found, or another person\'s' })
   @ApiResponse({ status: 422, description: 'FILE_TOO_COMPLEX: reading the file needs more memory than allowed. FILE_READER_STOPPED: the process that read the file stopped; try again. FILE_READ_TOO_SLOW: over 40 seconds' })
   async getSheetPreview(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: PreviewRequestDto,
+    @CurrentUser() user: RequestUser,
     @Res({ passthrough: true }) reply: FastifyReply,
   ) {
-    const result = await this.service.getSheetPreview(id, dto, whileWaiting(reply));
+    const result = await this.service.getSheetPreview(id, dto, user, whileWaiting(reply));
     return { data: result };
   }
 
@@ -245,24 +247,25 @@ export class DataImportsController {
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiBareData(DataImportSchema, { description: 'Import updated' })
   @ApiResponse({ status: 400, description: 'Invalid request data' })
-  @ApiResponse({ status: 404, description: 'Import not found' })
+  @ApiResponse({ status: 404, description: 'Import not found, or another person\'s' })
   async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateImportDto,
+    @CurrentUser() user: RequestUser,
   ) {
-    const updated = await this.service.update(id, dto);
+    const updated = await this.service.update(id, dto, user);
     return { data: updated };
   }
 
   @Delete(':id')
   @Auth({ permissions: [PERMISSIONS.DATA_IMPORTS_DELETE] })
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Delete a data import and its resources' })
+  @ApiOperation({ summary: 'Delete a data import and its resources', description: 'With its files, and with its connection when that is yours and no semantic model uses it.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiResponse({ status: 204, description: 'Import deleted' })
-  @ApiResponse({ status: 404, description: 'Import not found' })
-  async delete(@Param('id', ParseUUIDPipe) id: string) {
-    await this.service.delete(id);
+  @ApiResponse({ status: 404, description: 'Import not found, or another person\'s' })
+  async delete(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser) {
+    await this.service.delete(id, user);
   }
 
   @Get(':id/runs')
@@ -273,12 +276,13 @@ export class DataImportsController {
   @ApiQuery({ name: 'pageSize', required: false, type: Number })
   @ApiQuery({ name: 'status', required: false, type: String })
   @ApiBareData(DataImportRunPageSchema, { description: 'Paginated list of runs' })
-  @ApiResponse({ status: 404, description: 'Import not found' })
+  @ApiResponse({ status: 404, description: 'Import not found, or another person\'s' })
   async listRuns(
     @Param('id', ParseUUIDPipe) id: string,
     @Query() query: RunQueryDto,
+    @CurrentUser() user: RequestUser,
   ) {
-    const result = await this.service.listRuns(id, query);
+    const result = await this.service.listRuns(id, query, user);
     return { data: result };
   }
 }

@@ -6,6 +6,7 @@ import { setDatasetQuery } from '../../sources/dataset-source';
 import { fakeSuggestLlm, type FakeSuggestLlm } from '../../suggestions/__tests__/fake-suggest-llm';
 import { DatasetQueryDraftService } from '../dataset-query-draft.service';
 import { QUERY_DRAFT_RATE_LIMIT } from '../dataset-query-draft.types';
+import { asAdmin } from '../../../../test/helpers/people';
 
 /**
  * QDS.5 (#671): the dataset query draft with a model stand-in. No live model
@@ -145,13 +146,13 @@ describe('DatasetQueryDraftService (QDS.5)', () => {
     };
     agentService = { resolveAgentConfig: jest.fn(async () => ({ provider: 'openai', agentConfig: { temperature: 0.2 } })) };
     const systemSettings: any = { getSettings: jest.fn(async () => settings) };
-    service = new DatasetQueryDraftService(store, llmService, agentService, systemSettings, discovery, sources, new SourceChoiceService(store, { assertNewSources: async () => undefined } as never));
+    service = new DatasetQueryDraftService(store, llmService, agentService, systemSettings, discovery, sources, new SourceChoiceService(store, { connectionsToUse: async () => [], assertNewSources: async () => undefined } as never));
     answers(answer(GOOD_SQL));
   });
 
   afterEach(() => jest.restoreAllMocks());
 
-  const draft = (body: Record<string, unknown> = {}) => service.draft(MODEL_ID, { request: REQUEST, ...body } as any, USER_ID);
+  const draft = (body: Record<string, unknown> = {}) => service.draft(MODEL_ID, { request: REQUEST, ...body } as any, asAdmin(USER_ID));
   const rejection = async (promise: Promise<unknown>) => {
     const err: any = await promise.then(
       () => null,
@@ -452,7 +453,7 @@ describe('DatasetQueryDraftService (QDS.5)', () => {
     });
 
     it('answers 404 for a model that does not exist', async () => {
-      expect(await rejection(service.draft('missing', { request: REQUEST }, USER_ID))).toMatchObject({ status: 404 });
+      expect(await rejection(service.draft('missing', { request: REQUEST }, asAdmin(USER_ID)))).toMatchObject({ status: 404 });
     });
 
     it('answers 409 without an LLM provider, before the catalog is read', async () => {

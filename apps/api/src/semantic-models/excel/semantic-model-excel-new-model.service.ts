@@ -10,6 +10,7 @@
  * only: never a cell, a name of an element or of a file.
  */
 import { ConflictException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
+import type { PersonActor } from '../../access/access-actor';
 import { WorkbookProcess } from '../../common/excel/workbook-process';
 import type { ReadWorkbook } from '../../common/excel/workbook.types';
 import { ExcelJobError, type ExcelJob, type ExcelJobFile, type ExcelJobKind, type ExcelJobSubject } from '../../excel-jobs/excel-job';
@@ -58,7 +59,7 @@ export interface NewModelOutcome {
 export type NewModelCreator = (
   read: ReadDocument,
   request: SourceChoices & { name: string; dryRun: boolean; fileName?: string },
-  userId: string,
+  person: PersonActor,
   hooks: NewModelHooks,
 ) => Promise<NewModelOutcome>;
 
@@ -90,17 +91,17 @@ export class SemanticModelExcelNewModelService {
    * `CHECK_NOT_COMPLETED`; 404 `EXCEL_JOB_NOT_FOUND` or a connection; 422
    * `SOURCE_NOT_DISCOVERABLE`.
    */
-  async check(input: { file?: ExcelJobFile; checkJobId?: string; choices: NewModelChoices }, userId: string, create: NewModelCreator) {
+  async check(input: { file?: ExcelJobFile; checkJobId?: string; choices: NewModelChoices }, person: PersonActor, create: NewModelCreator) {
     const { file, checkJobId, choices } = input;
     await this.semanticModels.assertNameFree(choices.name);
-    await this.assertConnections(choices);
+    await this.assertConnections(choices, person);
     return this.jobs.start({
       kind: 'check',
       subject: subjectOf(choices.name),
-      userId,
+      userId: person.id,
       file,
       checkJobId,
-      work: (job) => this.runCheck(job, choices, userId, create),
+      work: (job) => this.runCheck(job, choices, person, create),
     });
   }
 
@@ -110,7 +111,8 @@ export class SemanticModelExcelNewModelService {
    * `CHECK_NOT_COMPLETED`, `CHECK_HAS_PROBLEMS`, `SEMANTIC_MODEL_NAME_TAKEN`,
    * `EXCEL_JOB_RUNNING`, 429.
    */
-  async import(body: { checkJobId: string } & Partial<NewModelChoices>, userId: string, create: NewModelCreator) {
+  async import(body: { checkJobId: string } & Partial<NewModelChoices>, person: PersonActor, create: NewModelCreator) {
+    const userId = person.id;
     this.imports.assert(userId);
     const report = await this.requireCheck(body.checkJobId, userId);
     if (!report.valid || !report.choices) {
@@ -125,13 +127,13 @@ export class SemanticModelExcelNewModelService {
       defaultSource: body.defaultSource ?? report.choices.defaultSource,
     };
     await this.semanticModels.assertNameFree(choices.name);
-    await this.assertConnections(choices);
+    await this.assertConnections(choices, person);
     return this.jobs.start({
       kind: 'import',
       subject: subjectOf(choices.name),
       userId,
       checkJobId: body.checkJobId,
-      work: (job) => this.runImport(job, choices, userId, create),
+      work: (job) => this.runImport(job, choices, person, create),
     });
   }
 
@@ -158,10 +160,10 @@ export class SemanticModelExcelNewModelService {
     return report;
   }
 
-  /** Told at once, not by a failed job: each chosen connection exists and its tables can be listed. */
-  private async assertConnections({ sourceMap = {}, defaultSource }: NewModelChoices): Promise<void> {
+  /** Told at once, not by a failed job: the person reaches each chosen connection and its tables can be listed. */
+  private async assertConnections({ sourceMap = {}, defaultSource }: NewModelChoices, person: PersonActor): Promise<void> {
     const targets = [...Object.values(sourceMap), ...(defaultSource ? [defaultSource] : [])];
-    if (targets.length > 0) await this.semanticModels.assertNewSources(targets.map((t) => t.connectionId.toLowerCase()));
+    if (targets.length > 0) await this.semanticModels.assertNewSources(targets.map((t) => t.connectionId), person);
   }
 
   // ─── The jobs ──────────────────────────────────────────────────────────────
@@ -171,7 +173,7 @@ export class SemanticModelExcelNewModelService {
     return rowsOf(file, workbook, name);
   }
 
-  private async runCheck(job: ExcelJob, choices: NewModelChoices, userId: string, create: NewModelCreator): Promise<void> {
+  private async runCheck(job: ExcelJob, choices: NewModelChoices, person: PersonActor, create: NewModelCreator): Promise<void> {
     await job.stepStarted('read_file');
     const { file, workbook } = await readModelWorkbook(job, this.workbooks);
     await job.stepEnded('read_file', 'done');
@@ -188,7 +190,7 @@ export class SemanticModelExcelNewModelService {
     if ((definitionOf(rows.overlay.document)?.datasets as unknown[] | undefined)?.length) {
       const steps = stepsOf(job);
       try {
-        outcome = await this.run(rows, choices, userId, create, { onStep: steps.start }, true);
+        outcome = await this.run(rows, choices, person, create, { onStep: steps.start }, true);
       } catch (error) {
         const { code, details } = refusalOf(error);
         // Not a failure of the check: the person says where each source is and checks again
@@ -224,7 +226,7 @@ export class SemanticModelExcelNewModelService {
     await job.stepEnded('compare', 'done');
   }
 
-  private async runImport(job: ExcelJob, choices: NewModelChoices, userId: string, create: NewModelCreator): Promise<void> {
+  private async runImport(job: ExcelJob, choices: NewModelChoices, person: PersonActor, create: NewModelCreator): Promise<void> {
     await job.stepStarted('read_file');
     const rows = await this.readRows(job, choices.name);
     job.record({ counts: { rows: rows.file.rows } });
@@ -234,7 +236,7 @@ export class SemanticModelExcelNewModelService {
     const steps = stepsOf(job);
     let outcome: NewModelOutcome;
     try {
-      outcome = await this.run(rows, choices, userId, create, { onStep: steps.start, onCreated: (tx, id) => job.adoptModel(tx, id) }, false);
+      outcome = await this.run(rows, choices, person, create, { onStep: steps.start, onCreated: (tx, id) => job.adoptModel(tx, id) }, false);
     } catch (error) {
       throw jobErrorOf(error);
     }
@@ -250,9 +252,9 @@ export class SemanticModelExcelNewModelService {
   }
 
   /** The new model from the rows: a dry run, or the model itself. */
-  private run({ overlay, file }: Rows, choices: NewModelChoices, userId: string, create: NewModelCreator, hooks: NewModelHooks, dryRun: boolean) {
+  private run({ overlay, file }: Rows, choices: NewModelChoices, person: PersonActor, create: NewModelCreator, hooks: NewModelHooks, dryRun: boolean) {
     const read = readRequestDocument({ document: overlay.document });
-    return create(read, { ...choices, dryRun, fileName: file.name }, userId, { ...hooks, format: 'xlsx' });
+    return create(read, { ...choices, dryRun, fileName: file.name }, person, { ...hooks, format: 'xlsx' });
   }
 
   private report({ overlay, file }: Rows, choices: NewModelChoices, outcome: NewModelOutcome | null): ModelWorkbookReport {

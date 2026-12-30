@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import { SourceChoiceService } from '../../sources/source-choice';
 import { DATASET_QUERY_TEST_RATE_LIMIT, DatasetQueryTestService } from '../dataset-query-test.service';
+import { asAdmin } from '../../../../test/helpers/people';
 
 const MODEL = '7b0e9a34-3f5f-4f7e-9d4e-3a2f7d0c1a11';
 const USER = 'user-1';
@@ -97,7 +98,7 @@ describe('DatasetQueryTestService (#669)', () => {
 
     it.each(refused)('answers blocked for %s and makes no driver call', async (_name, sql, code) => {
       const h = harness();
-      const response = await h.service.test(MODEL, { sql }, USER);
+      const response = await h.service.test(MODEL, { sql }, asAdmin(USER));
 
       expect(response.status).toBe('blocked');
       expect(response.checks[0]).toMatchObject({ name: 'read_only', outcome: 'failed' });
@@ -113,7 +114,7 @@ describe('DatasetQueryTestService (#669)', () => {
 
     it('answers failed, not blocked, for a table without a schema, and still opens no connection', async () => {
       const h = harness();
-      const response = await h.service.test(MODEL, { sql: 'SELECT customer_id FROM customers' }, USER);
+      const response = await h.service.test(MODEL, { sql: 'SELECT customer_id FROM customers' }, asAdmin(USER));
 
       expect(response.status).toBe('failed');
       expect(outcomes(response)).toEqual({ read_only: 'passed', tables_exist: 'failed', runs: 'not_run', column_names: 'not_run' });
@@ -125,7 +126,7 @@ describe('DatasetQueryTestService (#669)', () => {
   describe('a query that passes', () => {
     it('returns columns with data types, the first rows, the row count and the duration', async () => {
       const h = harness();
-      const response = await h.service.test(MODEL, { sql: GOOD_SQL }, USER);
+      const response = await h.service.test(MODEL, { sql: GOOD_SQL }, asAdmin(USER));
 
       expect(response.status).toBe('passed');
       expect(response.checks).toEqual([
@@ -151,7 +152,7 @@ describe('DatasetQueryTestService (#669)', () => {
 
     it('hides every value of a column that matches a deny pattern, email included', async () => {
       const h = harness();
-      const response = await h.service.test(MODEL, { sql: GOOD_SQL }, USER);
+      const response = await h.service.test(MODEL, { sql: GOOD_SQL }, asAdmin(USER));
 
       expect(response.rows).toEqual([
         [1042, '[hidden]', ROW_MARKER],
@@ -162,7 +163,7 @@ describe('DatasetQueryTestService (#669)', () => {
 
     it('runs every statement in one session of its own, with the limits of the settings, and closes it', async () => {
       const h = harness({ queryDatasets: { testRowLimit: 7, testTimeoutSeconds: 45 } });
-      await h.service.test(MODEL, { sql: `${GOOD_SQL} ;` }, USER);
+      await h.service.test(MODEL, { sql: `${GOOD_SQL} ;` }, asAdmin(USER));
 
       expect(h.discovery.openReadOnlySession).toHaveBeenCalledTimes(1);
       expect(h.discovery.openReadOnlySession).toHaveBeenCalledWith(CONNECTION, 'shop', { statementTimeoutMs: 45_000 });
@@ -175,15 +176,15 @@ describe('DatasetQueryTestService (#669)', () => {
     it('says a login that may write the tables is not read-only, and unknown where the engine cannot tell', async () => {
       const writes = harness();
       writes.discovery.canWriteTables.mockResolvedValue(true);
-      expect((await writes.service.test(MODEL, { sql: GOOD_SQL }, USER)).readOnlyLogin).toBe(false);
+      expect((await writes.service.test(MODEL, { sql: GOOD_SQL }, asAdmin(USER))).readOnlyLogin).toBe(false);
 
       const silent = harness();
       silent.discovery.canWriteTables.mockResolvedValue(null);
-      expect((await silent.service.test(MODEL, { sql: GOOD_SQL }, USER)).readOnlyLogin).toBe('unknown');
+      expect((await silent.service.test(MODEL, { sql: GOOD_SQL }, asAdmin(USER))).readOnlyLogin).toBe('unknown');
 
       const down = harness();
       down.discovery.canWriteTables.mockRejectedValue(new Error('connection terminated'));
-      expect((await down.service.test(MODEL, { sql: GOOD_SQL }, USER)).readOnlyLogin).toBe('unknown');
+      expect((await down.service.test(MODEL, { sql: GOOD_SQL }, asAdmin(USER))).readOnlyLogin).toBe('unknown');
     });
 
     it('keeps the answer and gives no count when the count does not finish', async () => {
@@ -193,7 +194,7 @@ describe('DatasetQueryTestService (#669)', () => {
         if (sql.startsWith('SELECT COUNT(*)')) throw Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' });
         return rows(sql, maxRows);
       });
-      const response = await h.service.test(MODEL, { sql: GOOD_SQL }, USER);
+      const response = await h.service.test(MODEL, { sql: GOOD_SQL }, asAdmin(USER));
 
       expect(response.status).toBe('passed');
       expect(response.rowCount).toBeNull();
@@ -206,7 +207,7 @@ describe('DatasetQueryTestService (#669)', () => {
       h.session.readOnlySession = undefined;
       h.discovery.listTableAccess.mockResolvedValue(null);
       h.discovery.canWriteTables.mockResolvedValue(null);
-      const response = await h.service.test(MODEL, { sql: 'SELECT c.customer_id FROM PUBLIC.CUSTOMERS c' }, USER);
+      const response = await h.service.test(MODEL, { sql: 'SELECT c.customer_id FROM PUBLIC.CUSTOMERS c' }, asAdmin(USER));
 
       expect(response.status).toBe('passed');
       expect(response.readOnlySession).toBe('not_offered');
@@ -219,7 +220,7 @@ describe('DatasetQueryTestService (#669)', () => {
   describe('a query that fails', () => {
     it('answers failed for a table the catalog lacks, with the nearest name, and runs nothing', async () => {
       const h = harness();
-      const response = await h.service.test(MODEL, { sql: 'SELECT c.customer_id FROM public.custmers c' }, USER);
+      const response = await h.service.test(MODEL, { sql: 'SELECT c.customer_id FROM public.custmers c' }, asAdmin(USER));
 
       expect(response.status).toBe('failed');
       expect(outcomes(response)).toEqual({ read_only: 'passed', tables_exist: 'failed', runs: 'not_run', column_names: 'not_run' });
@@ -233,7 +234,7 @@ describe('DatasetQueryTestService (#669)', () => {
       h.session.describe!.mockImplementation(async (sent: string) => {
         throw Object.assign(new Error('column c.emial does not exist'), { code: '42703', position: String(sent.indexOf('c.emial') + 1) });
       });
-      const response = await h.service.test(MODEL, { sql }, USER);
+      const response = await h.service.test(MODEL, { sql }, asAdmin(USER));
 
       expect(response.status).toBe('failed');
       expect(outcomes(response)).toEqual({ read_only: 'passed', tables_exist: 'passed', runs: 'failed', column_names: 'not_run' });
@@ -250,7 +251,7 @@ describe('DatasetQueryTestService (#669)', () => {
         { name: 'customer_id', dataType: 'integer' },
         { name: 'customer_id', dataType: 'integer' },
       ]);
-      const response = await h.service.test(MODEL, { sql: 'SELECT c.customer_id, c.customer_id FROM public.customers c' }, USER);
+      const response = await h.service.test(MODEL, { sql: 'SELECT c.customer_id, c.customer_id FROM public.customers c' }, asAdmin(USER));
 
       expect(response.status).toBe('failed');
       expect(outcomes(response)).toMatchObject({ runs: 'passed', column_names: 'failed' });
@@ -262,7 +263,7 @@ describe('DatasetQueryTestService (#669)', () => {
     it('answers blocked when the read-only session of the database refuses a write', async () => {
       const h = harness();
       h.session.query.mockRejectedValue(Object.assign(new Error('cannot execute nextval() in a read-only transaction'), { code: '25006' }));
-      const response = await h.service.test(MODEL, { sql: 'SELECT c.customer_id FROM public.customers c' }, USER);
+      const response = await h.service.test(MODEL, { sql: 'SELECT c.customer_id FROM public.customers c' }, asAdmin(USER));
 
       expect(response.status).toBe('blocked');
       expect(response.checks[0]).toEqual({ name: 'read_only', outcome: 'failed', code: 'write_refused' });
@@ -273,7 +274,7 @@ describe('DatasetQueryTestService (#669)', () => {
     it('returns a code for any other error of the database, never its text', async () => {
       const h = harness();
       h.session.query.mockRejectedValue(Object.assign(new Error(`invalid input syntax for type integer: "${ROW_MARKER}"`), { code: '22P02' }));
-      const response = await h.service.test(MODEL, { sql: GOOD_SQL }, USER);
+      const response = await h.service.test(MODEL, { sql: GOOD_SQL }, asAdmin(USER));
 
       expect(response.status).toBe('failed');
       expect(response.problems).toEqual([{ code: 'query_failed', engineCode: '22P02' }]);
@@ -285,7 +286,7 @@ describe('DatasetQueryTestService (#669)', () => {
     it('answers inconclusive, not failed and not passed, when the connection is down', async () => {
       const h = harness();
       h.discovery.listTableAccess.mockRejectedValue(Object.assign(new Error('connect ECONNREFUSED 10.0.0.5:5432'), { code: 'ECONNREFUSED' }));
-      const response = await h.service.test(MODEL, { sql: GOOD_SQL }, USER);
+      const response = await h.service.test(MODEL, { sql: GOOD_SQL }, asAdmin(USER));
 
       expect(response.status).toBe('inconclusive');
       expect(response.checks).toEqual([
@@ -302,7 +303,7 @@ describe('DatasetQueryTestService (#669)', () => {
     it('answers inconclusive when no session opens, whatever the error says', async () => {
       const h = harness();
       h.discovery.openReadOnlySession.mockRejectedValue(new Error('something nobody expected'));
-      const response = await h.service.test(MODEL, { sql: GOOD_SQL }, USER);
+      const response = await h.service.test(MODEL, { sql: GOOD_SQL }, asAdmin(USER));
 
       expect(response.status).toBe('inconclusive');
       expect(outcomes(response)).toEqual({ read_only: 'passed', tables_exist: 'passed', runs: 'inconclusive', column_names: 'not_run' });
@@ -315,7 +316,7 @@ describe('DatasetQueryTestService (#669)', () => {
     ])('answers inconclusive for %s during the run', async (_name, error, code) => {
       const h = harness();
       h.session.query.mockRejectedValue(Object.assign(new Error(error.message), { code: error.code }));
-      const response = await h.service.test(MODEL, { sql: GOOD_SQL }, USER);
+      const response = await h.service.test(MODEL, { sql: GOOD_SQL }, asAdmin(USER));
 
       expect(response.status).toBe('inconclusive');
       expect(response.checks[2]).toEqual({ name: 'runs', outcome: 'inconclusive', code });
@@ -327,7 +328,7 @@ describe('DatasetQueryTestService (#669)', () => {
       const h = harness();
       h.session.describe = undefined;
       h.session.query.mockResolvedValue({ columns: [], rows: [], rowCount: 0, truncated: false });
-      const response = await h.service.test(MODEL, { sql: GOOD_SQL }, USER);
+      const response = await h.service.test(MODEL, { sql: GOOD_SQL }, asAdmin(USER));
 
       expect(response.status).toBe('inconclusive');
       expect(response.checks[3]).toEqual({ name: 'column_names', outcome: 'inconclusive', code: 'columns_unknown' });
@@ -349,7 +350,7 @@ describe('DatasetQueryTestService (#669)', () => {
     it.each(scenarios)('keeps the query text and the row values out of the log and the audit row for %s', async (_name, arrange, sql) => {
       const h = harness();
       arrange(h);
-      const response = await h.service.test(MODEL, { sql }, USER);
+      const response = await h.service.test(MODEL, { sql }, asAdmin(USER));
 
       const written = JSON.stringify({ logged, audit: h.auditRows });
       for (const secret of [QUERY_MARKER, ROW_MARKER, 'example.com', 'customer_id', 'SELECT', 'DELETE']) expect(written).not.toContain(secret);
@@ -374,14 +375,14 @@ describe('DatasetQueryTestService (#669)', () => {
     it('still answers when the audit row cannot be written', async () => {
       const h = harness();
       h.prisma.auditEvent.create.mockRejectedValue(new Error('database is down'));
-      expect((await h.service.test(MODEL, { sql: GOOD_SQL }, USER)).status).toBe('passed');
+      expect((await h.service.test(MODEL, { sql: GOOD_SQL }, asAdmin(USER))).status).toBe('passed');
     });
   });
 
   describe('refusals before any work', () => {
     it('answers 403 QUERY_DATASETS_DISABLED when the setting is off', async () => {
       const h = harness({ queryDatasets: { enabled: false } });
-      await expect(h.service.test(MODEL, { sql: GOOD_SQL }, USER)).rejects.toMatchObject({
+      await expect(h.service.test(MODEL, { sql: GOOD_SQL }, asAdmin(USER))).rejects.toMatchObject({
         status: 403,
         response: { code: 'QUERY_DATASETS_DISABLED' },
       });
@@ -393,7 +394,7 @@ describe('DatasetQueryTestService (#669)', () => {
     it('answers 422 QUERY_TOO_LONG over the setting, without the text', async () => {
       const h = harness({ queryDatasets: { maxQueryLength: 1000 } });
       const sql = `SELECT c.customer_id FROM public.customers c WHERE c.note = '${QUERY_MARKER.repeat(80)}'`;
-      const error = await h.service.test(MODEL, { sql }, USER).catch((e) => e);
+      const error = await h.service.test(MODEL, { sql }, asAdmin(USER)).catch((e) => e);
       expect(error).toMatchObject({ status: 422, response: { code: 'QUERY_TOO_LONG' } });
       expect(JSON.stringify(error.response)).not.toContain(QUERY_MARKER);
       expect(h.driverCalls()).toBe(0);
@@ -402,12 +403,12 @@ describe('DatasetQueryTestService (#669)', () => {
     it('answers 404 for a model that does not exist', async () => {
       const h = harness();
       h.prisma.semanticModel.findUnique.mockResolvedValue(null as any);
-      await expect(h.service.test(MODEL, { sql: GOOD_SQL }, USER)).rejects.toMatchObject({ status: 404 });
+      await expect(h.service.test(MODEL, { sql: GOOD_SQL }, asAdmin(USER))).rejects.toMatchObject({ status: 404 });
     });
 
     it('a query written for one source does not pass the rules of a query over several (#676), and nothing is sent', async () => {
       const h = harness({ sources: [source, { ...source, key: 'crm' }] });
-      const res = await h.service.test(MODEL, { sql: GOOD_SQL, sourceKeys: ['shop-warehouse', 'crm'] }, USER);
+      const res = await h.service.test(MODEL, { sql: GOOD_SQL, sourceKeys: ['shop-warehouse', 'crm'] }, asAdmin(USER));
       // Each table of such a query is written with its source in front; the run is in dataset-query-test.cross-source.spec.ts
       expect(res.status).toBe('failed');
       expect(res.problems[0]).toMatchObject({ code: 'unknown_table', reason: 'source_missing' });
@@ -416,14 +417,14 @@ describe('DatasetQueryTestService (#669)', () => {
 
     it('answers 422 SOURCE_REQUIRED when the model has several sources and none is named', async () => {
       const h = harness({ sources: [source, { ...source, key: 'crm' }] });
-      await expect(h.service.test(MODEL, { sql: GOOD_SQL }, USER)).rejects.toMatchObject({ status: 422, response: { code: 'SOURCE_REQUIRED' } });
-      const named = await h.service.test(MODEL, { sql: GOOD_SQL, sourceKeys: ['shop-warehouse'] }, USER);
+      await expect(h.service.test(MODEL, { sql: GOOD_SQL }, asAdmin(USER))).rejects.toMatchObject({ status: 422, response: { code: 'SOURCE_REQUIRED' } });
+      const named = await h.service.test(MODEL, { sql: GOOD_SQL, sourceKeys: ['shop-warehouse'] }, asAdmin(USER));
       expect(named.status).toBe('passed');
     });
 
     it('answers 422 SOURCE_NOT_FOUND for a key the model lacks', async () => {
       const h = harness();
-      await expect(h.service.test(MODEL, { sql: GOOD_SQL, sourceKeys: ['nope'] }, USER)).rejects.toMatchObject({
+      await expect(h.service.test(MODEL, { sql: GOOD_SQL, sourceKeys: ['nope'] }, asAdmin(USER))).rejects.toMatchObject({
         status: 422,
         response: { code: 'SOURCE_NOT_FOUND' },
       });
@@ -431,7 +432,7 @@ describe('DatasetQueryTestService (#669)', () => {
 
     it('answers 422 SOURCE_NOT_DISCOVERABLE for an engine without a catalog', async () => {
       const h = harness({ dbType: 'mysql' });
-      await expect(h.service.test(MODEL, { sql: GOOD_SQL }, USER)).rejects.toMatchObject({ status: 422, response: { code: 'SOURCE_NOT_DISCOVERABLE' } });
+      await expect(h.service.test(MODEL, { sql: GOOD_SQL }, asAdmin(USER))).rejects.toMatchObject({ status: 422, response: { code: 'SOURCE_NOT_DISCOVERABLE' } });
       expect(h.driverCalls()).toBe(0);
     });
   });

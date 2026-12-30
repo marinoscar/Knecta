@@ -246,7 +246,7 @@ export class SampleDataService {
     }
 
     const connectionId = await step(job, 'create_connection', () => this.ensureConnection(job, db));
-    const semanticModelId = await this.ensureModel(job, connectionId);
+    const semanticModelId = await this.ensureModel(job, person, connectionId);
     const embeddings = this.embeddingsAvailable();
     let added = 0;
     if (embeddings) {
@@ -327,7 +327,7 @@ export class SampleDataService {
     return id;
   }
 
-  private async ensureModel(job: SampleJob, connectionId: string): Promise<string> {
+  private async ensureModel(job: SampleJob, person: PersonActor, connectionId: string): Promise<string> {
     const known = job.install.semanticModelId;
     if (known) {
       await job.skip('create_model', 'unchanged');
@@ -339,7 +339,7 @@ export class SampleDataService {
         .create(
           // The tables of the file name the database, and its quota query a source key
           { name: SAMPLE_NAME, document: modelDocument(), format: 'yaml', sourceMap: { [SAMPLE_DATABASE]: source, [SOURCE_KEY]: source } },
-          job.userId,
+          person,
         )
         .catch((error: unknown) => {
           if (!(error instanceof HttpException)) throw error;

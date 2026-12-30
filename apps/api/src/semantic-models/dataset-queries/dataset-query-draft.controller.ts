@@ -64,6 +64,6 @@ export class DatasetQueryDraftController {
   async draft(@Param('id', ParseUUIDPipe) id: string, @Body() body: DatasetQueryDraftDto, @CurrentUser() user: RequestUser) {
     assertMayNameConnection(user, namesConnection(body));
     this.service.checkRateLimit(user.id);
-    return this.service.draft(id, body, user.id);
+    return this.service.draft(id, body, user);
   }
 }

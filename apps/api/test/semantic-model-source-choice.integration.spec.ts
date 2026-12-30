@@ -117,7 +117,7 @@ describe('Source of a table on the authoring routes (Integration, #647)', () => 
     (context.prismaMock.$transaction as jest.Mock).mockImplementation(async (fn: any) => store.$transaction(fn));
     (context.prismaMock.dataConnection.findUnique as jest.Mock).mockImplementation(async ({ where }: any) => CONNECTIONS[where.id] ?? null);
     (context.prismaMock.dataConnection.findMany as jest.Mock).mockImplementation(async ({ where }: any) =>
-      [where.id].flatMap((id: any) => (typeof id === 'string' ? [id] : id.in)).flatMap((id: string) => CONNECTIONS[id] ?? []),
+      [(where.AND ? where.AND[0] : where).id].flatMap((id: any) => (typeof id === 'string' ? [id] : id.in)).flatMap((id: string) => CONNECTIONS[id] ?? []),
     );
     (context.prismaMock.dataImport.findFirst as jest.Mock).mockResolvedValue(null);
     const user = await createMockContributorUser(context);

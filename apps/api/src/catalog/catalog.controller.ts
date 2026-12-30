@@ -2,6 +2,7 @@ import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query } from 
 import { ApiBody, ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import type { RequestUser } from '../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 import { CatalogService } from './catalog.service';
@@ -21,7 +22,7 @@ import { RequestBudget } from '../common/decorators/request-budget.decorator';
 
 const COMMON = 'Requires `connections:read`; 120 catalog requests per user per minute; not audited.';
 const TOO_MANY = { status: 429, description: 'TOO_MANY_REQUESTS (details.retryAfterSeconds)' };
-const UNKNOWN = { status: 404, description: 'Connection not found, or DATABASE_NOT_FOUND' };
+const UNKNOWN = { status: 404, description: 'Connection not found, or you have no access to it; or DATABASE_NOT_FOUND' };
 const NOT_DISCOVERABLE = { status: 422, description: 'SOURCE_NOT_DISCOVERABLE (details.connectionId, details.reason: no_discovery or unity_catalog_required)' };
 const UNAVAILABLE = { status: 503, description: 'CATALOG_UNAVAILABLE (details.reason: permission_denied, discovery_failed, timeout or no_warehouse)' };
 
@@ -32,25 +33,25 @@ export class CatalogController {
   constructor(private readonly service: CatalogService) {}
 
   @Get('connections')
-  @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ] })
+  @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ], access: 'in-service' })
   @ApiOperation({
     summary: 'List the connections tables can be picked from',
     description:
-      'By name. `capabilities.discovery` false: Knecta cannot list the tables of this type. `tableCountEstimate` is there only when all its tables were counted or listed in the last 5 minutes: this route reads no data source. ' +
+      'Those you have access to, by name. `capabilities.discovery` false: Knecta cannot list the tables of this type. `tableCountEstimate` is there only when all its tables were counted or listed in the last 5 minutes: this route reads no data source. ' +
       COMMON,
   })
   @ApiQuery({ name: 'q', required: false, type: String, description: 'Text in the connection name' })
   @ApiQuery({ name: 'kind', required: false, enum: ['warehouse', 'files'] })
   @ApiData(CatalogConnectionItemSchema.array(), { description: '[{ id, name, dbType, kind: warehouse|files, databaseName, capabilities: { discovery }, lastTestedAt, tableCountEstimate? }]' })
   @ApiResponse(TOO_MANY)
-  async connections(@Query() query: CatalogConnectionsQueryDto, @CurrentUser('id') userId: string) {
-    this.service.checkRateLimit(userId);
-    return this.service.listConnections(query as any);
+  async connections(@Query() query: CatalogConnectionsQueryDto, @CurrentUser() user: RequestUser) {
+    this.service.checkRateLimit(user.id);
+    return this.service.listConnections(query as any, user);
   }
 
   @Get('connections/:id/tree')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ] })
+  @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ], access: { type: 'connection', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'List the databases of a connection, or the schemas of one database',
     description:
@@ -68,14 +69,14 @@ export class CatalogController {
   @ApiResponse(NOT_DISCOVERABLE)
   @ApiResponse(TOO_MANY)
   @ApiResponse(UNAVAILABLE)
-  async tree(@Param('id', ParseUUIDPipe) id: string, @Query() query: CatalogTreeQueryDto, @CurrentUser('id') userId: string) {
-    this.service.checkRateLimit(userId);
-    return this.service.tree(id, query as any);
+  async tree(@Param('id', ParseUUIDPipe) id: string, @Query() query: CatalogTreeQueryDto, @CurrentUser() user: RequestUser) {
+    this.service.checkRateLimit(user.id);
+    return this.service.tree(id, query as any, user);
   }
 
   @Get('tables')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ] })
+  @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ], access: 'in-service' })
   @ApiOperation({
     summary: 'Search the tables of one or more connections',
     description:
@@ -97,15 +98,15 @@ export class CatalogController {
   @ApiResponse(UNKNOWN)
   @ApiResponse(NOT_DISCOVERABLE)
   @ApiResponse(TOO_MANY)
-  async tables(@Query() query: CatalogTablesQueryDto, @CurrentUser('id') userId: string) {
-    this.service.checkRateLimit(userId);
-    return this.service.listTables(query as any);
+  async tables(@Query() query: CatalogTablesQueryDto, @CurrentUser() user: RequestUser) {
+    this.service.checkRateLimit(user.id);
+    return this.service.listTables(query as any, user);
   }
 
   @Post('tables/resolve')
   @RequestBudget()
   @HttpCode(HttpStatus.OK)
-  @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ] })
+  @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ], access: 'in-service' })
   @ApiOperation({
     summary: 'List every table a filter matches',
     description:
@@ -117,14 +118,14 @@ export class CatalogController {
   @ApiResponse(UNKNOWN)
   @ApiResponse({ status: 422, description: 'SELECTION_TOO_LARGE (details.total, null when not known, and details.max) or SOURCE_NOT_DISCOVERABLE' })
   @ApiResponse(TOO_MANY)
-  async resolve(@Body() body: ResolveTablesDto, @CurrentUser('id') userId: string) {
-    this.service.checkRateLimit(userId);
-    return this.service.resolveTables(body.filter as any);
+  async resolve(@Body() body: ResolveTablesDto, @CurrentUser() user: RequestUser) {
+    this.service.checkRateLimit(user.id);
+    return this.service.resolveTables(body.filter as any, user);
   }
 
   @Get('tables/columns')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ] })
+  @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ], access: 'in-service' })
   @ApiOperation({ summary: 'List the columns of a table', description: `The database is any the login can read, saved on the connection or not. Schema and table are matched exactly. ${COMMON}` })
   @ApiQuery({ name: 'connectionId', type: String, format: 'uuid', required: true })
   @ApiQuery({ name: 'database', type: String, required: true })
@@ -136,8 +137,8 @@ export class CatalogController {
   @ApiResponse(NOT_DISCOVERABLE)
   @ApiResponse(TOO_MANY)
   @ApiResponse(UNAVAILABLE)
-  async columns(@Query() query: CatalogColumnsQueryDto, @CurrentUser('id') userId: string) {
-    this.service.checkRateLimit(userId);
-    return this.service.listColumns(query as any);
+  async columns(@Query() query: CatalogColumnsQueryDto, @CurrentUser() user: RequestUser) {
+    this.service.checkRateLimit(user.id);
+    return this.service.listColumns(query as any, user);
   }
 }

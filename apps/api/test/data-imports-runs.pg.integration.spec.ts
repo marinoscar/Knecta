@@ -23,6 +23,7 @@ import type { AddressInfo } from 'net';
 import { join } from 'path';
 import { Readable } from 'stream';
 import * as XLSX from 'xlsx';
+import { asAdmin } from './helpers/people';
 import { JobRecorder } from '../src/common/jobs/job-recorder';
 import type { JobStep } from '../src/common/jobs/job-steps';
 import { JwtAuthGuard } from '../src/auth/guards/jwt-auth.guard';
@@ -120,7 +121,7 @@ describeIfDb('data import runs (PostgreSQL)', () => {
     service = new DataImportsService(db, { get: () => undefined } as never, storage as never, fileReader, new LiveImportRunsService(db));
     const signedIn = {
       canActivate: (context: { switchToHttp(): { getRequest(): { user?: unknown } } }) => {
-        context.switchToHttp().getRequest().user = { id: userId };
+        context.switchToHttp().getRequest().user = { id: userId, roles: ['contributor'], permissions: [] };
         return true;
       },
     };
@@ -276,7 +277,7 @@ describeIfDb('data import runs (PostgreSQL)', () => {
     const runId = await newRun(importId);
     await hold.reached();
 
-    const listed = (await service.list({ page: 1, pageSize: 100, sortBy: 'createdAt', sortOrder: 'desc' } as never)).items.find((i: { id: string }) => i.id === importId);
+    const listed = (await service.list({ page: 1, pageSize: 100, sortBy: 'createdAt', sortOrder: 'desc' } as never, asAdmin())).items.find((i: { id: string }) => i.id === importId);
     for (const shown of [(await call('GET', `/data-imports/${importId}`)).body.data, listed]) {
       expect(shown.status).toBe('importing');
       expect(shown.liveRun).toMatchObject({ id: runId, status: 'uploading', progress: { kind: 'import', status: 'running', stepIndex: 3, canCancel: true } });

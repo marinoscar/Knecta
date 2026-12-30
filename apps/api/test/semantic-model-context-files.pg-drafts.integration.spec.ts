@@ -92,7 +92,7 @@ describeIfDb('Drafts of the wizard (PostgreSQL, #1340)', () => {
 
   async function makeConnection(lastTestResult: boolean | null = true): Promise<string> {
     const id = randomUUID();
-    await db.dataConnection.create({ data: { id, name: `c-${id}`, dbType: 'postgresql', host: 'localhost', port: 5432, lastTestResult } });
+    await db.dataConnection.create({ data: { id, name: `c-${id}`, dbType: 'postgresql', host: 'localhost', port: 5432, lastTestResult, ownerUserId: ana.id } });
     return id;
   }
 

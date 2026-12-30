@@ -7,6 +7,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
+import type { PersonActor } from '../../access/access-actor';
 import { itemNotFound } from '../../access/access-items';
 import { resolveDataAgentSettings, resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { supportsDiscovery } from '../../connections/drivers';
@@ -33,7 +34,7 @@ import { datasetQueryDialect } from '../sources/dataset-relation';
 import { formatDatasetSource } from '../sources/dataset-source';
 import { SemanticModelSourcesService } from '../sources/semantic-model-sources.service';
 import type { RunSource } from '../sources/run-sources';
-import { ChosenSource, SourceChoiceService, databaseToName } from '../sources/source-choice';
+import { ChosenSource, type SourceChoice, SourceChoiceService, databaseToName } from '../sources/source-choice';
 import type { DatasetQueryInspection } from './dataset-query-check';
 import {
   columnNameProblems,
@@ -190,9 +191,10 @@ export class DatasetQueryTestService {
    * for a create that has to run, check and store in the very same source:
    * only code gives it.
    */
-  async test(modelId: string, body: DatasetQueryTestBody, userId: string, scope?: ChosenSource | null): Promise<DatasetQueryTestResponse> {
+  async test(modelId: string, body: DatasetQueryTestBody, person: PersonActor, scope?: ChosenSource | null): Promise<DatasetQueryTestResponse> {
+    const userId = person.id;
     const started = Date.now();
-    const prepared = await this.prepare(modelId, body, scope);
+    const prepared = await this.prepare(modelId, body, scope, person);
     const { source } = prepared;
     const draft = this.newDraft();
 
@@ -281,7 +283,7 @@ export class DatasetQueryTestService {
   }
 
   /** The switch, the length limit, the model and the one source: whatever refuses a request before it is looked at. */
-  private async prepare(modelId: string, body: DatasetQueryTestBody, scope?: ChosenSource | null): Promise<Prepared> {
+  private async prepare(modelId: string, body: DatasetQueryTestBody, scope?: ChosenSource | null, person?: PersonActor): Promise<Prepared> {
     const settings = await this.systemSettingsService.getSettings();
     const limits = resolveSemanticModelSettings(settings.semanticModel).queryDatasets;
     if (!limits.enabled) throw queryDatasetsDisabled();
@@ -298,7 +300,7 @@ export class DatasetQueryTestService {
     if (!model) throw itemNotFound('semantic_model', modelId);
     assertModelNotDeleting(model);
     const modelSources: RunSource[] = scope ? [] : await this.sources.sourcesOf(model.id);
-    const chosen = scope ?? (body.datasetSource ? await this.sourceChoice.choose(modelSources, body.datasetSource) : null);
+    const chosen = scope ?? (body.datasetSource ? await this.choose(modelSources, body.datasetSource, person) : null);
     const sources = chosen?.sources ?? modelSources;
     // A chosen source is the only one the query reads: it is never combined with others
     const cross = chosen ? null : this.sourcesOfCrossQuery(sources, body.sourceKeys);
@@ -319,6 +321,12 @@ export class DatasetQueryTestService {
       database: databaseToName(chosen),
       inputRowCap: resolveDataAgentSettings(settings.dataAgent).research.intermediateRowCap,
     };
+  }
+
+  /** Only a test takes a `datasetSource`: code that checks a dataset resolves it first and gives the `scope`. */
+  private choose(sources: RunSource[], choice: SourceChoice, person: PersonActor | undefined): Promise<ChosenSource> {
+    if (!person) throw new Error('A query on a chosen source was asked for without a person');
+    return this.sourceChoice.choose(sources, choice, person);
   }
 
   private newDraft(): Draft {

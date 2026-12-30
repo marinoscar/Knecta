@@ -132,7 +132,7 @@ describe('Semantic Models — Import-Based Run Validation', () => {
         createdByUserId: contributor.id,
       });
 
-      context.prismaMock.dataConnection.findUnique.mockResolvedValue(mockConnection);
+      context.prismaMock.dataConnection.findMany.mockResolvedValue([mockConnection]);
       context.prismaMock.dataImport.findUnique.mockResolvedValue(mockImport);
       context.prismaMock.semanticModelRun.create.mockResolvedValue(mockRun);
       context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
@@ -148,7 +148,7 @@ describe('Semantic Models — Import-Based Run Validation', () => {
 
       // Verify the import was looked up
       expect(context.prismaMock.dataImport.findUnique).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { id: dataImportId } }),
+        expect.objectContaining({ where: { id: dataImportId, createdByUserId: contributor.id } }),
       );
     });
 
@@ -157,9 +157,7 @@ describe('Semantic Models — Import-Based Run Validation', () => {
       const connectionId = randomUUID();
       const dataImportId = randomUUID();
 
-      context.prismaMock.dataConnection.findUnique.mockResolvedValue(
-        createMockConnection({ id: connectionId, createdByUserId: contributor.id }),
-      );
+      context.prismaMock.dataConnection.findMany.mockResolvedValue([createMockConnection({ id: connectionId, createdByUserId: contributor.id })]);
       context.prismaMock.dataImport.findUnique.mockResolvedValue(
         createMockDataImport({ id: dataImportId, status: 'ready', connectionId }),
       );
@@ -208,7 +206,7 @@ describe('Semantic Models — Import-Based Run Validation', () => {
         createdByUserId: contributor.id,
       });
 
-      context.prismaMock.dataConnection.findUnique.mockResolvedValue(mockConnection);
+      context.prismaMock.dataConnection.findMany.mockResolvedValue([mockConnection]);
       context.prismaMock.semanticModelRun.create.mockResolvedValue(mockRun);
       context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
 
@@ -240,9 +238,7 @@ describe('Semantic Models — Import-Based Run Validation', () => {
       const connectionId = randomUUID();
       const dataImportId = randomUUID();
 
-      context.prismaMock.dataConnection.findUnique.mockResolvedValue(
-        createMockConnection({ id: connectionId, createdByUserId: contributor.id }),
-      );
+      context.prismaMock.dataConnection.findMany.mockResolvedValue([createMockConnection({ id: connectionId, createdByUserId: contributor.id })]);
       // Import does not exist
       context.prismaMock.dataImport.findUnique.mockResolvedValue(null);
 
@@ -268,9 +264,7 @@ describe('Semantic Models — Import-Based Run Validation', () => {
         const connectionId = randomUUID();
         const dataImportId = randomUUID();
 
-        context.prismaMock.dataConnection.findUnique.mockResolvedValue(
-          createMockConnection({ id: connectionId, createdByUserId: contributor.id }),
-        );
+        context.prismaMock.dataConnection.findMany.mockResolvedValue([createMockConnection({ id: connectionId, createdByUserId: contributor.id })]);
         context.prismaMock.dataImport.findUnique.mockResolvedValue(
           createMockDataImport({ id: dataImportId, status, connectionId }),
         );
@@ -298,9 +292,7 @@ describe('Semantic Models — Import-Based Run Validation', () => {
       const dataImportId = randomUUID();
 
       // The connection in the request exists
-      context.prismaMock.dataConnection.findUnique.mockResolvedValue(
-        createMockConnection({ id: requestConnectionId, createdByUserId: contributor.id }),
-      );
+      context.prismaMock.dataConnection.findMany.mockResolvedValue([createMockConnection({ id: requestConnectionId, createdByUserId: contributor.id })]);
       // The import is ready but points to a different connection
       context.prismaMock.dataImport.findUnique.mockResolvedValue(
         createMockDataImport({
@@ -325,9 +317,7 @@ describe('Semantic Models — Import-Based Run Validation', () => {
       const connectionId = randomUUID();
       const dataImportId = randomUUID();
 
-      context.prismaMock.dataConnection.findUnique.mockResolvedValue(
-        createMockConnection({ id: connectionId, createdByUserId: contributor.id }),
-      );
+      context.prismaMock.dataConnection.findMany.mockResolvedValue([createMockConnection({ id: connectionId, createdByUserId: contributor.id })]);
       // Import is "ready" but has no connectionId (edge-case data inconsistency)
       context.prismaMock.dataImport.findUnique.mockResolvedValue(
         createMockDataImport({
@@ -354,7 +344,7 @@ describe('Semantic Models — Import-Based Run Validation', () => {
       const dataImportId = randomUUID();
 
       // Connection doesn't exist
-      context.prismaMock.dataConnection.findUnique.mockResolvedValue(null);
+      context.prismaMock.dataConnection.findMany.mockResolvedValue([]);
 
       await request(context.app.getHttpServer())
         .post('/api/semantic-models/runs')

@@ -85,12 +85,13 @@ export const DataImportSchema = component('DataImport', z.object({
   plannedTables: z.array(z.object({ tableName: z.string(), sheetName: z.string().optional().describe('Absent for a CSV file') })).nullable()
     .describe('The tables a run would make with the saved configuration, with their final names: when two sheets would give one name, the second gets a suffix (`_2`). Without a choice of sheets, all of them. A sheet known to have no data is left out; null when the sheets of the file are not known.'),
   totalRowCount: z.number().nullable(), totalSizeBytes: z.number().nullable(), errorMessage: z.string().nullable(),
-  createdByUserId: z.string().nullable(), connectionId: z.string().nullable(), createdAt: dateTime(), updatedAt: dateTime(),
+  createdByUserId: z.string().nullable(), connectionId: z.string().nullable().describe('Also null when you have no access to the connection any more.'), createdAt: dateTime(), updatedAt: dateTime(),
 }));
 
 export const DataImportDetailSchema = component('DataImportDetail', DataImportSchema.extend({
   _count: z.object({ runs: z.number() }),
-  connection: z.object({ id: z.string(), name: z.string(), dbType: z.string(), options: openObject('Options of the storage connection the import created.').nullable() }).nullable(),
+  connection: z.object({ id: z.string(), name: z.string(), dbType: z.string(), options: openObject('Options of the storage connection the import created. Null unless the connection is yours.').nullable() }).nullable()
+    .describe('Null before the first run, and when you have no access to the connection any more.'),
   liveRun: DataImportRunSchema.nullable().describe('The pending or active run of the import, or null.'),
 }));
 

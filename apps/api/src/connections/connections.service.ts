@@ -4,7 +4,10 @@ import {
   Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import type { PersonActor } from '../access/access-actor';
 import { itemNotFound } from '../access/access-items';
+import { AccessService } from '../access/access.service';
+import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateConnectionDto } from './dto/create-connection.dto';
 import { UpdateConnectionDto } from './dto/update-connection.dto';
@@ -27,36 +30,39 @@ function blankToNull(value: string | null | undefined): string | null | undefine
 export class ConnectionsService {
   private readonly logger = new Logger(ConnectionsService.name);
   private encryptionKey: Buffer;
+  private readonly access: AccessService;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     @Optional() private readonly warehousePool?: WarehouseConnectionPool,
     @Optional() private readonly catalogCache?: CatalogListingCache,
+    @Optional() access?: AccessService,
   ) {
+    this.access = access ?? new AccessService(prisma);
     this.encryptionKey = getEncryptionKey();
   }
 
   /**
-   * List data connections with pagination and filtering
+   * List the data connections the person has access to, with pagination and filtering
    */
-  async list(query: ConnectionQueryDto) {
+  async list(query: ConnectionQueryDto, person: PersonActor) {
     const { page, pageSize, search, dbType, sortBy, sortOrder } = query;
     const skip = (page - 1) * pageSize;
 
-    // Build where clause
-    const where: any = {};
+    const filters: Prisma.DataConnectionWhereInput = {};
 
     if (search) {
-      where.OR = [
+      filters.OR = [
         { name: { contains: search, mode: 'insensitive' } },
         { description: { contains: search, mode: 'insensitive' } },
       ];
     }
 
     if (dbType) {
-      where.dbType = dbType;
+      filters.dbType = dbType;
     }
+    const where = { AND: [filters, this.access.where(person, 'connection')] };
 
     // Execute query
     const [items, total] = await Promise.all([
@@ -127,10 +133,10 @@ export class ConnectionsService {
       'connections:create',
       'data_connection',
       connection.id,
-      { name: connection.name, dbType: connection.dbType },
+      { dbType: connection.dbType },
     );
 
-    this.logger.log(`Connection ${connection.name} created by user ${userId}`);
+    this.logger.log(`Connection ${connection.id} created by user ${userId}`);
 
     return this.mapConnection(connection);
   }
@@ -194,10 +200,10 @@ export class ConnectionsService {
       'connections:update',
       'data_connection',
       connection.id,
-      { name: connection.name },
+      {},
     );
 
-    this.logger.log(`Connection ${connection.name} updated by user ${userId}`);
+    this.logger.log(`Connection ${id} updated by user ${userId}`);
 
     return this.mapConnection(connection);
   }
@@ -211,9 +217,11 @@ export class ConnectionsService {
   }
 
   /**
-   * Delete a connection that nothing uses (else 409 `CONNECTION_IN_USE`)
+   * Delete a connection that nothing uses (else 409 `CONNECTION_IN_USE`, whose
+   * details name only the models `reader` has access to). Without `reader`: the
+   * uninstall of a benchmark suite or of the sample data, an administrator's.
    */
-  async delete(id: string, userId: string) {
+  async delete(id: string, userId: string, reader?: PersonActor) {
     // Find connection
     const connection = await this.prisma.dataConnection.findUnique({
       where: { id },
@@ -223,7 +231,7 @@ export class ConnectionsService {
       throw itemNotFound('connection', id);
     }
 
-    await removeConnection(this.prisma, id);
+    await removeConnection(this.prisma, id, reader && { person: reader, access: this.access });
     this.catalogCache?.evict(id);
     await this.warehousePool?.evict(id);
 
@@ -233,10 +241,10 @@ export class ConnectionsService {
       'connections:delete',
       'data_connection',
       id,
-      { name: connection.name },
+      {},
     );
 
-    this.logger.log(`Connection ${connection.name} deleted by user ${userId}`);
+    this.logger.log(`Connection ${id} deleted by user ${userId}`);
   }
 
   /**
@@ -291,10 +299,10 @@ export class ConnectionsService {
       'connections:test',
       'data_connection',
       connection.id,
-      { name: connection.name, success: result.success },
+      { success: result.success },
     );
 
-    this.logger.log(`Connection ${connection.name} tested by user ${userId}: ${result.success ? 'success' : 'failed'}`);
+    this.logger.log(`Connection ${id} tested by user ${userId}: ${result.success ? 'success' : 'failed'}`);
 
     return result;
   }

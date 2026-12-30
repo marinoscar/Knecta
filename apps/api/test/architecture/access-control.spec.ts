@@ -22,14 +22,29 @@ const PROTECTED = ['connections', 'catalog', 'data-imports', 'semantic-models', 
 
 /**
  * Areas whose routes are still open, by the first word of their path, wherever
- * the controller is. ACC.4 (#1378) takes out `connections`, `catalog` and
- * `data-imports`, ACC.5 (#1379) `semantic-models`; the last of the two takes out
- * this list. Never add to it.
+ * the controller is. ACC.5 (#1379) takes out `semantic-models`, and this list
+ * with it. Never add to it.
  */
-const NOT_YET_ENFORCED: readonly string[] = ['connections', 'catalog', 'data-imports', 'semantic-models'];
+const NOT_YET_ENFORCED: readonly string[] = ['semantic-models'];
 
 /** Routes that reach no item, or that have a check of their own. They declare no `access`. */
 const NO_ITEM: Readonly<Record<string, string>> = {
+  'POST /connections': 'a new connection: ConnectionCreationGuard',
+  'POST /connections/test': 'settings that are not saved: ConnectionCreationGuard',
+  // An import has no grants: its creator and administrators, in DataImportsService (`importsOf`)
+  'POST /data-imports/upload': 'a new import of the caller',
+  'GET /data-imports': 'the imports of the caller',
+  'GET /data-imports/:id': 'an own import',
+  'PATCH /data-imports/:id': 'an own import',
+  'DELETE /data-imports/:id': 'an own import',
+  'GET /data-imports/:id/preview': 'an own import',
+  'POST /data-imports/:id/preview': 'an own import',
+  'GET /data-imports/:id/runs': 'the runs of an own import',
+  'POST /data-imports/runs': 'a run of an own import',
+  'GET /data-imports/runs/:runId': 'a run of an own import',
+  'DELETE /data-imports/runs/:runId': 'a run of an own import',
+  'POST /data-imports/runs/:runId/cancel': 'a run of an own import',
+  'POST /data-imports/runs/:runId/stream': 'a run of an own import',
   'GET /semantic-models/excel/template': 'a blank workbook',
   'GET /ontologies/excel/template': 'a blank workbook',
   'GET /ontologies/business/template': 'a starter file with made-up examples',

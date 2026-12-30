@@ -4,6 +4,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { ZodValidationException } from 'nestjs-zod';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { AcceptsLargeBody } from '../../common/body-limit/large-body';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
@@ -69,20 +70,20 @@ export class SemanticModelExcelController {
   })
   @ApiData(ExcelJobStartedSchema, { status: 202, description: 'The job that checks the file' })
   @ApiResponse({ status: 400, description: 'A field is not valid, the file is not an .xlsx workbook, or there is both or neither of `file` and `checkJobId`' })
-  @ApiResponse({ status: 404, description: 'EXCEL_JOB_NOT_FOUND: no such check of yours; or a chosen connection is not known' })
+  @ApiResponse({ status: 404, description: 'EXCEL_JOB_NOT_FOUND: no such check of yours; or a chosen connection is not known, or you have no access to it' })
   @ApiResponse({ status: 409, description: 'SEMANTIC_MODEL_NAME_TAKEN, CHECK_NOT_COMPLETED, or EXCEL_JOB_RUNNING (`details.jobId`): you have a new model job running, or 2 Excel jobs (details.jobId null)' })
   @ApiResponse({ status: 413, description: 'The workbook is larger than 10 MB' })
   @ApiResponse({ status: 422, description: 'SOURCE_NOT_DISCOVERABLE: the tables of a chosen connection cannot be listed' })
   @ApiResponse({ status: 429, description: 'More than 10 checks of new models in one minute' })
-  async checkNewModel(@Req() req: FastifyRequest, @CurrentUser('id') userId: string) {
-    this.newModels.assertMayCheck(userId);
+  async checkNewModel(@Req() req: FastifyRequest, @CurrentUser() user: RequestUser) {
+    this.newModels.assertMayCheck(user.id);
     const { file, fields } = await readParts(req);
     const parsed = excelNewCheckSchema.safeParse(fields);
     if (!parsed.success) throw new ZodValidationException(parsed.error);
     const { checkJobId, ...choices } = parsed.data;
     if (!file === !checkJobId) throw new BadRequestException('Send either a file or a checkJobId');
     if (file) assertWorkbook(file);
-    return this.newModels.check({ file, checkJobId, choices }, userId, this.createModel);
+    return this.newModels.check({ file, checkJobId, choices }, user, this.createModel);
   }
 
   @Post('excel/import')
@@ -95,19 +96,19 @@ export class SemanticModelExcelController {
       '`defaultSource` are those of the check unless given. The job view has `semanticModelId` once the model exists.',
   })
   @ApiData(ExcelJobStartedSchema, { status: 202, description: 'The job that creates the model' })
-  @ApiResponse({ status: 404, description: 'EXCEL_JOB_NOT_FOUND: no such check of yours; or a chosen connection is not known' })
+  @ApiResponse({ status: 404, description: 'EXCEL_JOB_NOT_FOUND: no such check of yours; or a chosen connection is not known, or you have no access to it' })
   @ApiResponse({
     status: 409,
     description: 'CHECK_NOT_COMPLETED, CHECK_HAS_PROBLEMS, SEMANTIC_MODEL_NAME_TAKEN, or EXCEL_JOB_RUNNING (`details.jobId`; null when 2 Excel jobs of yours run)',
   })
   @ApiResponse({ status: 422, description: 'SOURCE_NOT_DISCOVERABLE: the tables of a chosen connection cannot be listed' })
   @ApiResponse({ status: 429, description: 'More than 10 imports of new models in one minute' })
-  async importNewModel(@Body() body: ExcelNewImportDto, @CurrentUser('id') userId: string) {
-    return this.newModels.import(body, userId, this.createModel);
+  async importNewModel(@Body() body: ExcelNewImportDto, @CurrentUser() user: RequestUser) {
+    return this.newModels.import(body, user, this.createModel);
   }
 
   /** A new model from a file is a person's action: only their request gets here. */
-  private readonly createModel: NewModelCreator = (read, request, userId, hooks) => this.fromFile.createFromRead(read, request, userId, hooks);
+  private readonly createModel: NewModelCreator = (read, request, person, hooks) => this.fromFile.createFromRead(read, request, person, hooks);
 
   // Before `:jobId`, which would take it
   @Get('excel/jobs/latest')
