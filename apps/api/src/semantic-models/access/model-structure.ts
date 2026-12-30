@@ -56,9 +56,10 @@ export const TEXT_KEYS: Readonly<Record<'model' | ElementKind, TextKeys>> = {
   // `domains`: the business domains, a grouping for the screen
   model: { own: ['name', 'description'], knecta: ['domains'] },
   dataset: { own: ['description', 'label'], knecta: ['label', 'domain', 'domain_reason'] },
-  field: { own: ['label', 'description'], knecta: [] },
+  // `number_format` (NF.4): how a value is shown, not what it is
+  field: { own: ['label', 'description'], knecta: ['number_format'] },
   relationship: { own: ['description'], knecta: [] },
-  metric: { own: ['description'], knecta: ['label'] },
+  metric: { own: ['description'], knecta: ['label', 'number_format'] },
 };
 
 /** One side of a write: the document, and what the model keeps of its rejected elements. */

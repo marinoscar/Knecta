@@ -62,9 +62,9 @@ describe('texts', () => {
     expect(TEXT_KEYS).toEqual({
       model: { own: ['name', 'description'], knecta: ['domains'] },
       dataset: { own: ['description', 'label'], knecta: ['label', 'domain', 'domain_reason'] },
-      field: { own: ['label', 'description'], knecta: [] },
+      field: { own: ['label', 'description'], knecta: ['number_format'] },
       relationship: { own: ['description'], knecta: [] },
-      metric: { own: ['description'], knecta: ['label'] },
+      metric: { own: ['description'], knecta: ['label', 'number_format'] },
     });
     expect(AI_CONTEXT_TEXT_KEYS).toEqual(['instructions', 'synonyms', 'examples']);
   });

@@ -572,6 +572,23 @@ export const ElementReviewResultSchema = component(
   }),
 );
 
+/** A few values of one element, by kind; never the whole fragment (`summarizeFragment`). */
+const elementSummarySchema = z
+  .object({
+    numberFormat: z
+      .object({
+        kind: z.enum(['year', 'code', 'count', 'amount', 'percent', 'unit', 'number']),
+        decimals: z.number().int().optional(),
+        currency: z.string().optional(),
+        percentScale: z.enum(['fraction', 'percent']).optional(),
+        unit: z.string().optional(),
+        source: z.literal('model'),
+      })
+      .optional()
+      .describe('The number format stored on a field or metric; absent when none is set'),
+  })
+  .passthrough();
+
 export const ModelElementSchema = component(
   'ModelElement',
   z.object({
@@ -586,7 +603,7 @@ export const ModelElementSchema = component(
     key: z.string(),
     name: z.string(),
     dataset: z.string().nullable(),
-    summary: z.record(z.unknown()),
+    summary: elementSummarySchema,
     origin: z.enum(['user', 'declared', 'inferred', 'model_suggested', 'generated', 'imported']),
     reviewStatus: z.enum(['needs_review', 'accepted', 'rejected']),
     checkStatus: z.enum(['failed', 'passed', 'inconclusive', 'not_checked']),
@@ -602,7 +619,7 @@ export const ModelElementSchema = component(
     updatedAt: dateTime(),
     regeneratedProposal: z.object({
       runId: z.string().nullable(),
-      summary: z.record(z.unknown()),
+      summary: elementSummarySchema,
     }).nullable(),
   }),
 );
@@ -759,7 +776,7 @@ export const RecheckResultSchema = component(
       key: z.string(),
       name: z.string(),
       dataset: z.string().nullable(),
-      summary: z.record(z.unknown()),
+      summary: elementSummarySchema,
       origin: z.enum(['user', 'declared', 'inferred', 'model_suggested', 'generated', 'imported']),
       reviewStatus: z.enum(['needs_review', 'accepted', 'rejected']),
       checkStatus: z.enum(['failed', 'passed', 'inconclusive', 'not_checked']),
@@ -1206,7 +1223,7 @@ export const AuthoredElementSchema = component(
     key: z.string(),
     name: z.string(),
     dataset: z.string().nullable(),
-    summary: z.record(z.unknown()),
+    summary: elementSummarySchema,
     origin: z.enum(['user', 'declared', 'inferred', 'model_suggested', 'generated', 'imported']),
     reviewStatus: z.enum(['needs_review', 'accepted', 'rejected']),
     checkStatus: z.enum(['failed', 'passed', 'inconclusive', 'not_checked']),
