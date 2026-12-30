@@ -40,6 +40,7 @@ import { POLL_MS, usePolling } from '../hooks/usePolling';
 import { OntologyGraphPanel } from '../components/ontologies/business/OntologyGraphPanel';
 import { BUSINESS_ONLY, BusinessIcon, NO_DATA_CONNECTED, STARTS_WITH_DATA, WaitsForData, isBusinessOnly } from '../components/ontologies/businessOnly';
 import { OntologyCounts } from '../components/ontologies/OntologyCounts';
+import { OntologyDataFlow } from '../components/ontologies/OntologyDataFlow';
 import { ConnectDataDialog } from '../components/ontologies/connect/ConnectDataDialog';
 import { ConnectedBanner, connectedResultOf } from '../components/ontologies/connect/ConnectedBanner';
 import { CONNECT_DATA } from '../components/ontologies/connect/connectText';
@@ -134,6 +135,12 @@ export default function OntologyDetailPage() {
   const [graphNoticeHeight, setGraphNoticeHeight] = useState(0);
   const [importOpen, setImportOpen] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
+  // "Connect data" asked for by a link of this page, from a concept (#1509).
+  useEffect(() => {
+    if (searchParams.get('connect') !== 'data') return;
+    setConnectOpen(true);
+    setSearchParams((params) => { params.delete('connect'); return params; }, { replace: true });
+  }, [searchParams, setSearchParams]);
   /** The YAML or JSON file "New ontology" left for this ontology (#1295): its import opens by itself. */
   const [pendingFile, setPendingFile] = useState<{ id: string; file: File } | null>(null);
   useEffect(() => {
@@ -722,6 +729,19 @@ export default function OntologyDetailPage() {
         <Alert severity="info" sx={{ mb: 2 }}>
           The ontology is being built. This can take a few minutes for a large model. This page updates when it is ready.
         </Alert>
+      )}
+
+      {ontology.status !== 'creating' && (
+        <OntologyDataFlow
+          key={ontology.id}
+          ontology={ontology}
+          counts={businessCounts}
+          canWrite={canWrite}
+          canConnect={canConnect}
+          reloadKey={`${businessKey}:${conceptsKey}`}
+          onConnectData={() => setConnectOpen(true)}
+          onEditDefinition={(concept) => setSearchParams(concept ? { concept } : { section: 'glossary' })}
+        />
       )}
 
       {ontology.status !== 'creating' && (
