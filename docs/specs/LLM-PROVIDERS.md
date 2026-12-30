@@ -692,6 +692,7 @@ Full requests, responses and codes: [`docs/API.md`](../API.md#llm-models). A mod
 - The name at the provider cannot be changed: another model is another row.
 - **Tests** take 10 per person per minute per API process, over all routes that run one (429 `RATE_LIMITED`), and count as [AI usage](AI-USAGE.md) `provider_test`, so they stop at the daily cap.
 - **`GET /api/llm/models`** is what anyone may choose from: name, description and provider name of models that are on, of providers that are on. Never the name at the provider, a step, a price or a test. Which of them a person gets is below.
+- **`available`** in the same answer is true when a question of the person finds something to answer with (#1394): a model of the list, or, when it is empty, what `ModelChoiceService` falls back to. `LlmService.canAnswer` then makes the client of that run, and sends nothing: a provider counts with a configuration that can be read, an environment type with its key. The answer names nothing of it. `AvailableModelsService` holds this, and home's `no_llm_provider` reads the same.
 
 ### Who can use a model
 
@@ -768,23 +769,25 @@ A model that goes off between the last check and the start of the run ends the a
 
 In 2 to 4 a model the person can no longer use (off, deleted, or no longer shared with them) is skipped, and the answer says so: `modelNotice` `{ code: 'model_unavailable', from, to }` with the display names. `from` is the first one that was lost, by its name of then, also when it was deleted.
 
+**A lost default of a person is reported once** (#1394), by the first question it is lost for; later ones skip it silently, on the web and through MCP. The choice is kept: when the model is back, it is the default again. After the question is stored (or its answer starts on another model), `noteDefault` sets `default_model_name` to null and keeps `default_model_id`: an id without a name means "reported". The first question that runs on the model again sets the name, so the next loss is reported too. A deleted model leaves neither. Reading a chat never marks it. `version` of the settings does not change. Questions at the same moment, also on two servers, can each show the notice; so can one after a failed write, which never fails the question.
+
 - **Twice.** It is decided when the question is stored, and the stored model is checked again when its answer starts. Nothing in the stream request names a model. One lost in between is replaced by the person's default, else the platform's, with the same notice; the question was accepted, so it is not refused then.
 - **Order of the checks of a question:** the chat (404), access to its ontology (403 `ONTOLOGY_ACCESS_REMOVED`), its switch (409 `ONTOLOGY_NOT_AVAILABLE`), the model (403 `MODEL_NOT_AVAILABLE`). The daily token cap (429) comes when the answer starts. MCP checks the ontology, the model and the cap before it creates the chat. So nobody learns about a model through an ontology that is closed to them, and a wrong model does not count as use.
 - **Several servers.** Who may use what is read from the database each time (`ModelAccessService`), so a change made on another server counts at once. Settings of the model (its steps, its key) are up to 60 seconds old ([caching](#caching)).
 - **Benchmarks** name the model of an arm; nothing here is asked for them.
 
-**Where it is stored.** `data_chats.llm_model_id` with `last_model_name`, and `user_settings.default_model_id` with `default_model_name`. The keys are set null when the model is deleted; the names stay, for the notice. `data_chat_messages.model_choice` holds the decision for one answer. It is a column of its own because claiming, stopping and ending a pending answer compare its whole `metadata`, also in the version before. No response holds these columns: a chat has `model` and `modelNotice`, an answer `metadata.answerModel` and `metadata.modelNotice`.
+**Where it is stored.** `data_chats.llm_model_id` with `last_model_name`, and `user_settings.default_model_id` with `default_model_name`. The keys are set null when the model is deleted; the names stay, for the notice (that of a person until it was given). `data_chat_messages.model_choice` holds the decision for one answer. It is a column of its own because claiming, stopping and ending a pending answer compare its whole `metadata`, also in the version before. No response holds these columns: a chat has `model` and `modelNotice`, an answer `metadata.answerModel` and `metadata.modelNotice`.
 
-**From before a question could name a model.** `data_chats.llm_provider` and `defaultProvider` of the user settings name a provider, by id or type. They are read as a model when a question is asked, and nothing is copied: the models of existing providers are made at the start of the API (above), possibly by another server, and a server of the version before may still write either one during an update.
+**From before a question could name a model.** `data_chats.llm_provider` and `defaultProvider` of the user settings name a provider, by id or type. They are read as a model at every question: the models of existing providers are made at the start of the API (above), possibly by another server, and a server of the version before may still write either one during an update.
 
 | The provider | Read as |
 |---|---|
 | is on and has models the person can use | the oldest of them, which is the one the upgrade made; of a type, the default provider first |
 | has models, none of them for this person | lost |
 | is on without a model, and waits for the upgrade, or no model at all is the default | the provider itself, as before |
-| is off, or was deleted | lost; for a type, the environment while no model at all is the default |
+| is off, or was deleted | lost; for a type, the environment while no model at all is the default and it has a key of that type |
 
-For a lost provider `from` is the model name the chat's last answer recorded, else the provider's name, else "The earlier model". The next question of a chat stores its model on it, so the provider is not read again. A `defaultProvider` still in the settings is newer than the model beside it, because choosing a model removes it. Requests that send `llmProvider` for a chat or `defaultProvider` are accepted for one release, and the value is ignored.
+For a lost provider `from` is the model name the chat's last answer recorded, else the provider's name, else "The earlier model". The next question of a chat stores its model on it, so the provider is not read again. A `defaultProvider` still in the settings is newer than the model beside it, because choosing a model removes it. When a question reports it as lost, it becomes the id of the model it stood for (none when the provider is gone), so that it counts again when that is back; a server of the version before then sees no default, and one it writes is read again. Requests that send `llmProvider` for a chat or `defaultProvider` are accepted for one release, and the value is ignored.
 
 **Name, effort and temperature of a step of a registered model.**
 
@@ -1271,7 +1274,7 @@ Both are cards in `apps/web/src/config/adminSections.ts`; saving settings needs 
 
 The question box on home and in a chat lists the models of `GET /api/llm/models`, in the order of the answer and under one heading per provider: in its plus menu, and behind the name of the model in use. Look and keyboard: `docs/UX-DESIGN-SYSTEM.md`, "Ask composer".
 
-- **Two or more models:** the list and the name. **One:** neither, and no request names a model. **None:** the same as one, because a provider set up by environment variables, or one that waits for its upgrade, answers without a model in the list. Only then the web reads `GET /api/llm/providers`: when that names no provider either, the box is off and says so (`useLlmModels` → `noProvider`, `NoLlmProviderBanner`). When it cannot be read, the person can ask.
+- **Two or more models:** the list and the name. **One:** neither, and no request names a model. **None:** the same as one, because a provider set up by environment variables, or one that waits for its upgrade, answers without a model in the list. When `available` is false, the box is off and says so (`useLlmModels` → `noProvider`, `NoLlmProviderBanner`). When the list cannot be read, the person can ask.
 - **A new chat** starts with the person's default (`defaultModelId`), else the last model used in this browser (`localStorage`, `knecta.ask.modelId`, the id only), else the platform's default. A model the person no longer has is skipped.
 - **An open chat** starts with its `model`, and follows the model that gave the last answer.
 - **`modelId` goes with a question** only when the person chose a model, here or earlier in this browser. Otherwise the server decides. Follow-ups, clarification answers, **Investigate further** and **Try again** ask with the model in use.
