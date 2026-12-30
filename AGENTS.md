@@ -713,7 +713,6 @@ Browse and search the tables of the connections you can use (`connections:read`;
 - `GET /api/data-agent/chats/:id` - Get chat with messages and `ontologyAccess` (`ok|none|off`); without access a new message or stream is 403 `ONTOLOGY_ACCESS_REMOVED`
 - `PATCH /api/data-agent/chats/:id` - Update chat name
 - `DELETE /api/data-agent/chats/:id` - Delete chat
-- `GET /api/data-agent/chats/:id/messages` - List messages (paginated)
 - `POST /api/data-agent/chats/:id/messages` - Send message (creates the user message and a pending assistant message; `mode` `standard` (default) or `deep_research`)
 - `POST /api/data-agent/chats/:chatId/messages/:messageId/stream` - Run the agent for the pending message and stream SSE events (`data_agent:write`, chat owner; not in the API reference; a `deep_research` message runs the research graph and streams its events, `docs/specs/DATA_AGENT_RESEARCH.md`; 409 `ANSWER_IN_PROGRESS` as JSON when the message is claimed or has ended; an answer that cannot start ends `failed` with `setup_failed` or `no_user_message`; 429 `TOKEN_BUDGET_EXCEEDED` before the stream opens at the daily cap, the message ending `budget_exceeded`)
 - `POST /api/data-agent/chats/:chatId/messages/:messageId/stop` - Stop a running answer, Standard or Deep research, on any API instance; it ends `cancelled` with what was written (`data_agent:write`, chat owner; 202 `stopping`, 409 `ANSWER_NOT_RUNNING`; audited `data_agent.answer_stopped`, ids only)

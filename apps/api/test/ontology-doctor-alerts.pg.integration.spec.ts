@@ -38,6 +38,7 @@ describeDoctorPg('Ontology Doctor home item and email on PostgreSQL (OD.14, #582
   let runs: any;
   let admin: string;
   let viewer: string;
+  let viewerId: string;
   let adminId: string;
   let secondAdminId: string;
   let connectionId: string;
@@ -159,7 +160,7 @@ describeDoctorPg('Ontology Doctor home item and email on PostgreSQL (OD.14, #582
     const gone = await signIn('elena@example.com', 'Elena Vargas', 'admin');
     await prisma.user.update({ where: { id: gone.id }, data: { isActive: false } });
     await signIn('diego@example.com', 'Diego Ramírez', 'contributor');
-    viewer = (await signIn('mateo@example.com', 'Mateo García', 'viewer')).token;
+    ({ id: viewerId, token: viewer } = await signIn('mateo@example.com', 'Mateo García', 'viewer'));
 
     const { encrypt, getEncryptionKey } = require('../src/common/utils/encryption.util');
     connectionId = (
@@ -291,6 +292,10 @@ describeDoctorPg('Ontology Doctor home item and email on PostgreSQL (OD.14, #582
       at: expect.any(String),
       count: breaking.length,
     };
+    // A reader sees it only for an ontology shared with them (ACC.7, #1381)
+    expect(await attention(viewer)).toEqual([]);
+    const shared = await send('put', `ontologies/${ontologyId}/access`, admin, { subject: { kind: 'user', id: viewerId }, level: 'use' });
+    expect(shared.status).toBe(200);
     expect(await attention(viewer)).toEqual([item]);
     expect(await attention()).toEqual([item]);
 
