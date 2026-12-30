@@ -1,8 +1,8 @@
 # Access control
 
-Who may see, use, change and share a connection, a semantic model and an ontology. Epic [#1372](https://github.com/marinoscar/knecta/issues/1372). This is the design of record. Approved screens: [`docs/ux/mocks/access-control/`](../ux/mocks/access-control/README.md) (sample data, dark theme).
+Who may see, use, change and share a connection, a semantic model and an ontology, and who may use a model of an LLM provider. Epic [#1372](https://github.com/marinoscar/knecta/issues/1372). This is the design of record. Approved screens: [`docs/ux/mocks/access-control/`](../ux/mocks/access-control/README.md) (sample data, dark theme).
 
-**Status: in force on the Share API, on every route under `/api/ontologies`, in the Data Agent, through MCP, on home and in work in progress.** Built: the tables and owner columns ([ACC.1](https://github.com/marinoscar/knecta/issues/1375)), the groups API ([ACC.2](https://github.com/marinoscar/knecta/issues/1376)), the access check, Share API and route declaration ([ACC.3](https://github.com/marinoscar/knecta/issues/1377)), ontologies ([ACC.6](https://github.com/marinoscar/knecta/issues/1380), [section 8](#8-ontologies)), and the ways to ask ([ACC.7](https://github.com/marinoscar/knecta/issues/1381), sections [9](#9-data-agent) and [10](#10-mcp-home-and-work-in-progress)). **Not enforced yet:** connections, the catalog and data imports ([ACC.4](https://github.com/marinoscar/knecta/issues/1378)) and semantic models ([ACC.5](https://github.com/marinoscar/knecta/issues/1379)): there the role permission alone decides. A person who lost access to an ontology can still make a public link to an old chat until [ACC.8](https://github.com/marinoscar/knecta/issues/1382). There is no row-level security. Everything below that is not marked built in [Status](#18-status) is the design to build, not what Knecta does today.
+**Status: in force on the Share API, on every route under `/api/ontologies`, in the Data Agent, through MCP, on home and in work in progress.** Built: the tables and owner columns ([ACC.1](https://github.com/marinoscar/knecta/issues/1375)), the groups API ([ACC.2](https://github.com/marinoscar/knecta/issues/1376)), the access check, Share API and route declaration ([ACC.3](https://github.com/marinoscar/knecta/issues/1377)), ontologies ([ACC.6](https://github.com/marinoscar/knecta/issues/1380), [section 8](#8-ontologies)), and the ways to ask ([ACC.7](https://github.com/marinoscar/knecta/issues/1381), sections [9](#9-data-agent) and [10](#10-mcp-home-and-work-in-progress)). Who can use an LLM model ([#1392](https://github.com/marinoscar/knecta/issues/1392)) is built for the Share API and `GET /api/llm/models`; a question is not checked against it until [MDL.7](https://github.com/marinoscar/knecta/issues/1373). **Not enforced yet:** connections, the catalog and data imports ([ACC.4](https://github.com/marinoscar/knecta/issues/1378)) and semantic models ([ACC.5](https://github.com/marinoscar/knecta/issues/1379)): there the role permission alone decides. A person who lost access to an ontology can still make a public link to an old chat until [ACC.8](https://github.com/marinoscar/knecta/issues/1382). There is no row-level security. Everything below that is not marked built in [Status](#18-status) is the design to build, not what Knecta does today.
 
 ## Contents
 
@@ -60,9 +60,19 @@ A new connection, semantic model or ontology is private to its owner until share
 | **Ontology** | See it, ask questions, export | Change it, rebuild it, concepts, verified queries | Share, delete, change owner (administrators only) |
 | **Semantic model** | See it, export it, build an ontology on it | Change it. Anything that reads the warehouse or changes what is read also needs the connection | Share, delete, change owner (administrators only) |
 | **Connection** | Browse its tables, build semantic models on it. Never the password | Not offered | Edit, test, share, delete, change owner (administrators only) |
+| **LLM model** | Choose it for a question, while it and its provider are on | Not offered | It has no owner: administrators manage and share it |
 
 - **An ontology works without its model or connection.** A business user is given the ontology only. Knecta queries the warehouse for them.
 - **"Can edit" on a semantic model never opens its connection** ([section 7](#the-connection-rule)).
+
+### LLM models
+
+A model of an LLM provider (`ai_model`, [#1392](https://github.com/marinoscar/knecta/issues/1392)) differs from the three items above:
+
+- **It has no owner.** Only an administrator has level `owner` on it. There is no owner route and no owner column.
+- **The default model is open to everyone.** A grant on it is stored and has no effect while it is the default. Choosing another default changes no grant: whoever had the old one only as the default loses it.
+- **A new model is shared with nobody.** Administrators can use it and share it.
+- **"Shared" and "on" are two things.** `AccessService` decides who may; `ModelAccessService` ([LLM providers](LLM-PROVIDERS.md#who-can-use-a-model)) adds that the model and its provider are on. So an administrator can share a model that is off, and nobody, an administrator included, can use it.
 
 ## 2. Tables
 
@@ -95,16 +105,16 @@ Groups are not nested.
 | `id` | UUID |
 | `subject` | Enum `everyone`, `user`, `group` |
 | `user_id`, `group_id` | Optional, cascade |
-| `connection_id`, `semantic_model_id`, `ontology_id` | Optional, real foreign keys, cascade |
+| `connection_id`, `semantic_model_id`, `ontology_id`, `llm_model_id` | Optional, real foreign keys, cascade |
 | `level` | Enum `use`, `edit` |
 | `created_by_user_id` | Optional, set null |
 | `created_at`, `updated_at` | |
 
 Constraints, added by hand in the migration:
 
-- Exactly one of `connection_id`, `semantic_model_id`, `ontology_id`. Written so that a fourth item can be added: model selection (#1373) adds AI models.
+- Exactly one of the four item columns. `llm_model_id` came with the migration `model_access` (#1392).
 - `user_id` is set for `subject = user` and only then; `group_id` for `group` and only then.
-- A connection grant has `level = use`.
+- A grant on a connection or an LLM model has `level = use`.
 - One grant per item and subject (partial unique indexes).
 - Indexes on `user_id`, `group_id` and each item column.
 
@@ -121,8 +131,8 @@ Every path that creates one of the three sets `ownerUserId` to the person it set
 `apps/api/src/access/access.service.ts`, in the global module `AccessModule`. It is the only code that decides, and only `access/` queries `access_grants`.
 
 ```ts
-type AccessItemType = 'connection' | 'semantic_model' | 'ontology'; // 'ai_model' comes with #1373
-type AccessLevel = 'use' | 'edit' | 'owner';                        // in this order
+type AccessItemType = 'connection' | 'semantic_model' | 'ontology' | 'ai_model';
+type AccessLevel = 'use' | 'edit' | 'owner'; // in this order
 ```
 
 An `actor` is a person (`{ id, roles }`; `RequestUser` fits) or `systemActor()`.
@@ -140,6 +150,7 @@ An `actor` is a person (`{ id, roles }`; `RequestUser` fits) or `systemActor()`.
 | `systemActor()` | A function in `access-actor.ts`, not a method: the actor of work without a person (scheduled and triggered check-ups, retention, projections). It passes every check. Only files listed in the architecture test may use it; the list is empty so far |
 
 - `itemNotFound(type, id)` (`access-items.ts`) builds the 404 of an unknown id: `Connection`, `Semantic model` or `Ontology` `with ID <id> not found`. The services of the three areas use it for unknown ids too, so the two answers cannot differ.
+- `ACCESS_ITEMS` (`access-items.ts`) says what differs per type: the table, the levels a grant may hold (`grantLevels`), and for a type without an owner (`unowned`) the column that opens a row to everyone: `is_default` of an LLM model. The three methods that read the database take the owner or this column from there, so the rule stays in one place.
 - "Administrator" is the role `admin` (`ROLES.ADMIN`), read from `RequestUser.roles`.
 - A person without an id is refused with an error, never matched against every item.
 - No cache between requests, so a removed grant works on the next request without a sign-out. Inside one request a result may be reused.
@@ -182,7 +193,8 @@ The Data Agent has its own order: no access, then 409 `ONTOLOGY_NOT_AVAILABLE`, 
 - Every route whose path starts with `ontologies`, `semantic-models`, `connections`, `catalog`, `data-imports` or `data-agent`, whatever folder its controller is in, declares `access`.
 - A declared `param` is in the path, right after the word of its type (`/ontologies/:id`), so the id of something else, such as a run, cannot be used. `AccessGuard` runs last and `PermissionsGuard` is there.
 - An `in-service` route reaches `assert`, `levelOf`, `levelsOf`, `where` or `sqlWhere`.
-- The twelve Share routes always declare, with the levels of [section 11](#11-share-api).
+- The fifteen Share routes always declare, with the levels of [section 11](#11-share-api): twelve of the three items, three of an LLM model, which has no owner route.
+- `GET /api/llm/models` is `in-service`, and `llm/model-access.service.ts` asks `AccessService.where` and keeps no answer. Only the upgrade of the providers shares a model without a person asking.
 - The areas still open are in a list `NOT_YET_ENFORCED`, apart from the Share routes: `connections`, `catalog`, `data-imports` (ACC.4) and `semantic-models` (ACC.5). ACC.6 took out `ontologies` and ACC.7 `data-agent`. The last of ACC.4 and ACC.5 removes the list. Never add to it.
 - Only `access/` queries `access_grants`, and only the listed files use `systemActor()`.
 
@@ -317,10 +329,11 @@ Built (ACC.3). The same routes for `/api/connections/:id/access`, `/api/semantic
 | Route | Rule |
 |---|---|
 | `GET` | Level `use`. With `owner`: `{ owner, myLevel, canShare, everyone, everyoneGrantId, grants }`. With `use` or `edit`: `owner`, `myLevel` and `canShare: false` only |
-| `PUT` `{ subject: { kind, id? }, level }` | Level `owner`. Adds or changes one grant; the same level again changes nothing. 422 `LEVEL_NOT_ALLOWED` (`edit` on a connection), `SUBJECT_IS_OWNER`, `SUBJECT_NOT_FOUND` (no group, or no active user) |
+| `PUT` `{ subject: { kind, id? }, level }` | Level `owner`. Adds or changes one grant; the same level again changes nothing. 422 `LEVEL_NOT_ALLOWED` (`edit` on a connection or an LLM model), `SUBJECT_IS_OWNER`, `SUBJECT_NOT_FOUND` (no group, or no active user) |
 | `DELETE /:grantId` | Level `owner`. 204. 404 `GRANT_NOT_FOUND` when the item has no grant with this id |
 | `PUT /owner` `{ userId }` | Administrators only (403 for the owner too), web session only. The new owner is active and holds the write permission of the item (or has the role `admin`), else 422 `OWNER_NOT_ALLOWED`. A grant the new owner had is removed; other grants stay. The current owner changes nothing |
 
+- **An LLM model:** `GET` and `PUT /api/llm/models/:id/access` and `DELETE .../:grantId`, all with `llm_providers:write`, so for administrators only; no `PUT /owner`. `level` is `use`. `owner` is always null, and the answer adds `isDefault`: while it is true, everyone may use the model whatever its grants say.
 - `GET` needs the read permission of the area. Writes need its write permission and a web session: a personal access token may not change access (403 `WEB_SESSION_REQUIRED`).
 - `owner` is `{ id, displayName }` or null; `everyone` is null, `use` or `edit`; `everyoneGrantId` is the id to delete to stop sharing with everyone. `grants` holds people and groups only, oldest first: `{ id, subject: { kind, id, name, detail }, level, grantedBy, createdAt }`.
 - `canShare` is true for level `owner` with the write permission of the item.
@@ -368,6 +381,8 @@ Permission `rbac:manage`. It answers "who can see what?".
 - `GET /api/access/review?q=&type=&ownerId=&subjectKind=&subjectId=&shared=&page=&pageSize=`: one row per item `{ type, id, name, owner, everyone, grants (first 5), grantCount, peopleCount }`. `peopleCount` counts the active people who reach the item, the owner included, administrators left out, each once; a caption says that administrators reach everything. A filter by a person answers "what can this person see?", through groups and everyone too, and equals what `where` gives that person. Items without an owner are a filter and are marked "No owner".
 - `GET /api/access/review/export?format=csv|xlsx`: one row per item and person, with how they got it (owner, person, group name, everyone) and the level; at most 100,000 rows, headers `X-Access-Count`, `-Total`, `-Truncated`; text is never a formula; 10 per user per minute; audited `access.review_exported`, counts only.
 
+LLM models (#1392) become one more `type` here when this API is built.
+
 A page of the review of 2,000 items and 1,000 people answers in under 1 s.
 
 ## 14. Switches
@@ -401,7 +416,7 @@ Not built yet. ACC.7 added only the types and the sentence for `ontology_access_
 
 | Action | Meta |
 |---|---|
-| `access.granted`, `access.changed`, `access.revoked` | Target: the item (`data_connection`, `semantic_model` or `ontology`). `subjectKind`, `subjectId` (null for everyone), `from`, `to` (levels; null for none). A request that changes nothing records nothing |
+| `access.granted`, `access.changed`, `access.revoked` | Target: the item (`data_connection`, `semantic_model`, `ontology` or `llm_model`). `subjectKind`, `subjectId` (null for everyone), `from`, `to` (levels; null for none). A request that changes nothing records nothing |
 | `access.owner_changed` | Target: the item. `fromUserId`, `toUserId`, `removedLevel` (the grant the new owner had, or null) |
 | `group.created`, `group.updated`, `group.members_changed`, `group.deleted` | Target: the group. `group.created`: `memberIds`; `group.updated`: `changed` (field names, never values); `group.members_changed`: `added`, `removed` (ids); `group.deleted`: `name`, `memberCount`, `grantCount`. A request that changes nothing records nothing |
 | `access.review_exported` | Counts only |
@@ -441,6 +456,8 @@ The migration that adds the tables also:
 
 A fresh installation has no grants, so new items are private.
 
+**LLM models** (#1392). Everyone could choose every provider, so the model that the upgrade makes of an existing provider gets `everyone / use`, once, in the transaction that makes it ([LLM providers](LLM-PROVIDERS.md#upgrade-of-existing-providers)). Every other model starts shared with nobody.
+
 **Not kept, on purpose.** Once enforcement is in force:
 
 - A Contributor who edited, tested or deleted a connection made by someone else can no longer do it.
@@ -473,5 +490,6 @@ And one thing is added: Viewers can ask questions. Release notes say all of this
 | [ACC.10 #1384](https://github.com/marinoscar/knecta/issues/1384) | Groups page, Access review | No |
 | [ACC.11 #1385](https://github.com/marinoscar/knecta/issues/1385) | What a person without access sees | No |
 | [ACC.12 #1386](https://github.com/marinoscar/knecta/issues/1386) | End-to-end proof, documents, epic to `main` | No |
+| [MDL.6 #1392](https://github.com/marinoscar/knecta/issues/1392) (epic #1373) | LLM models as items | The grant, the Share API, `GET /api/llm/models` and the upgrade. Not the Share dialog (ACC.9) and not Access review (ACC.10) |
 
 Each issue updates its row and the status line at the top. The epic reaches `main` as one change: access that is only partly enforced looks secure and is not.

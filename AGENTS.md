@@ -484,7 +484,8 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 - `DELETE /api/groups/:id` - 204, its grants with it (`users:write`, web session; audited `group.deleted`, id, name and counts)
 - Sharing, the same under `/api/connections/:id/access`, `/api/semantic-models/:id/access` and `/api/ontologies/:id/access` (the area's read or write permission plus a level on the item: none is 404 as an unknown id, too low is 403 `ACCESS_LEVEL_REQUIRED`; `docs/specs/ACCESS-CONTROL.md` §11; lists and details of the three items carry `access: { level, owner, shared? }`, `shared` only for level `owner`):
 - `GET .../access` - Level `use`: `{ owner, myLevel, canShare }`, and for level `owner` also `everyone`, `everyoneGrantId`, `grants`
-- `PUT .../access` `{ subject: { kind: everyone|user|group, id? }, level: use|edit }`, `DELETE .../access/:grantId` (204; 404 `GRANT_NOT_FOUND`) and `PUT .../access/owner` `{ userId }` (administrators only) - Level `owner`, web session only; 422 `LEVEL_NOT_ALLOWED` (`edit` on a connection), `SUBJECT_NOT_FOUND`, `SUBJECT_IS_OWNER`, `OWNER_NOT_ALLOWED`; the area's 409 while being deleted; audited `access.granted|changed|revoked|owner_changed`
+- `PUT .../access` `{ subject: { kind: everyone|user|group, id? }, level: use|edit }`, `DELETE .../access/:grantId` (204; 404 `GRANT_NOT_FOUND`) and `PUT .../access/owner` `{ userId }` (administrators only) - Level `owner`, web session only; 422 `LEVEL_NOT_ALLOWED` (`edit` on a connection or an LLM model), `SUBJECT_NOT_FOUND`, `SUBJECT_IS_OWNER`, `OWNER_NOT_ALLOWED`; the area's 409 while being deleted; audited `access.granted|changed|revoked|owner_changed`
+- `GET|PUT /api/llm/models/:id/access` and `DELETE .../:grantId` - Who can use an LLM model, as above with `llm_providers:write` (`level` `use` only; no owner and no owner route; `isDefault` true: everyone may use it whatever its grants; `docs/specs/LLM-PROVIDERS.md`, "Who can use a model")
 - `GET /api/access/subjects?q=&limit=` - Active users and groups to share with, `{ kind: user|group, id, name, detail }` (`detail`: a user's email, a group's member count; one of `connections:write`, `semantic_models:write`, `ontologies:write`; `q` at least 2 characters, redacted in request logs; at most 20; 60 per user per minute, 429 `RATE_LIMITED`; `docs/specs/ACCESS-CONTROL.md` §12)
 
 ### Settings
@@ -698,8 +699,8 @@ Browse and search the tables of all connections (`connections:read`; read-only, 
 - `POST /api/llm/providers/test` - The same on settings that are not saved (Admin): `{ type, config, model?, providerId? }`; stores nothing; `openai_compatible` without `model` only reads the server's list of models; `providerId` gives masked or left-out secrets, to its stored address only (else 400)
 - `GET|POST /api/llm/providers/:id/models` and `PATCH|DELETE .../models/:modelId` - The registered models of a provider (#1390; `llm_providers:write`, `DELETE` `llm_providers:delete`; `{ model, name, description?, steps?, contextWindow?, prices?, testToken?, test? }`; the name at the provider never changes; a new model is off, unless it passed its test and nothing is the default yet; `needsTest` until a passed test fits the model, steps and provider config as they are now; switching on then is 409 `MODEL_NOT_TESTED`; 409 `MODEL_EXISTS`, `MODEL_IS_DEFAULT`, `MODEL_USED_BY_STEPS`; 422 `STEP_MODEL_UNKNOWN`; audited `llm_model.*`, ids, field names and outcomes only; `docs/API.md`, "LLM models")
 - `POST /api/llm/providers/:id/models/:modelId/test` and `POST /api/llm/providers/:id/models/test` - The three checks with this model and its steps, stored, or for `{ model, steps? }` not saved, with a `testToken` (15 minutes) when all passed, and for `openai_compatible` `structuredOutputProposal` as above (`llm_providers:write`; 422 `STEP_MODEL_UNKNOWN`; 10 per user per minute (429), `test: true` of a create or update included)
-- `PUT /api/llm/default-model` - Choose the default model `{ modelId }`, on and tested; its provider becomes the default one (`llm_providers:write`; 409 `MODEL_NOT_TESTED`)
-- `GET /api/llm/models` - Models that are on: `{ id, name, description, provider: { id, name }, isDefault }` (any signed-in user; only the default one without `llm_providers:write`; never a name at the provider, step, price or test)
+- `PUT /api/llm/default-model` - Choose the default model `{ modelId }`, on and tested; its provider becomes the default one, and no grant changes (`llm_providers:write`; 409 `MODEL_NOT_TESTED`)
+- `GET /api/llm/models` - Models that are on and that the caller may use (the default one, those shared with them; an administrator all), read at each call: `{ id, name, description, provider: { id, name }, isDefault }` (any signed-in user; never a name at the provider, step, price or test)
 
 ### Data Agent
 - `GET /api/data-agent/chats` - List chats (paginated; `?mode=deep_research` keeps the chats whose last answer is Deep research)
@@ -877,7 +878,7 @@ At the daily cap every route that calls a model, or starts a job that does, answ
 - `data_agent:diagnostics` - Read and export every user's Data Agent diagnostics and answers (Admin only)
 - `ai_usage:read` - Read the AI usage and token budget of every user (Admin only)
 - `data_imports:read/write/delete` - Data import management
-- `llm_providers:read/write/delete` - LLM provider management
+- `llm_providers:read/write/delete` - LLM provider management (`write` also shares models)
 - `oauth_clients:read/write` - OAuth client management for hosted AI apps (Admin only)
 - `benchmarks:read/run` - View benchmarks and suites; start and manage them (Admin only; `run` because a benchmark spends LLM budget)
 
@@ -889,7 +890,7 @@ At the daily cap every route that calls a model, or starts a job that does, answ
 - `roles` / `permissions` / `role_permissions` - RBAC
 - `user_groups` - Groups of users that items are shared with (name unique without case; `docs/specs/ACCESS-CONTROL.md`)
 - `user_group_members` - Members of a group (cascade with the group and the user)
-- `access_grants` - A grant of `use` or `edit` to everyone, a user or a group on exactly one connection, semantic model or ontology (a connection takes `use` only; cascade with the item, user and group). So far the Share API, the `/api/ontologies` routes, the Data Agent, MCP, home and jobs check it (epic #1372)
+- `access_grants` - A grant of `use` or `edit` to everyone, a user or a group on exactly one connection, semantic model, ontology or LLM model (a connection and an LLM model take `use` only; cascade with the item, user and group). So far the Share API, the `/api/ontologies` routes, the Data Agent, MCP, home and jobs check it (epic #1372)
 - `user_roles` - User-to-role assignments
 - `system_settings` - Global app settings (JSONB)
 - `user_settings` - Per-user settings (JSONB)
@@ -1110,6 +1111,7 @@ Read `docs/specs/ACCESS-CONTROL.md` before changing `apps/api/src/access/` or `g
 - **Lists, counts, pickers, home and MCP take `AccessService.where`**: nothing about an unreachable item is returned.
 - **Every way to ask needs `use` on the ontology**, read on each request and never cached: `assertOntologyAvailableForAgent` takes the person. No access comes before `ONTOLOGY_NOT_AVAILABLE` and the budget: 404 for a new chat, 403 `ONTOLOGY_ACCESS_REMOVED` in an own chat. MCP answers `not_found`. A benchmark uses the access of the administrator who started it.
 - **"Can edit" on a semantic model never opens its connection**: without it a person changes texts and review decisions only.
+- **An LLM model is an item without an owner** (`ai_model`, #1392): the default one is open to everyone, a new one to administrators only. Code that lets a person use a model asks `ModelAccessService` (`apps/api/src/llm/model-access.service.ts`) at each use, never its own rule, and keeps no answer.
 - **Every path that creates a connection, semantic model or ontology sets `ownerUserId`** next to `createdByUserId`.
 - **`systemActor()` only for work without a person**, in the files the test lists.
 - **Every change of access, group or switch is audited**, ids and levels only.

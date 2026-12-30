@@ -1077,17 +1077,20 @@ Search the active people and the groups an item can be shared with. Needs **one 
 
 ### Sharing
 
-Who owns a connection, a semantic model or an ontology, and whom it is shared with. Design: [Access control](specs/ACCESS-CONTROL.md). **Besides these routes, every route under `/ontologies` checks the access** ([Ontologies](#ontologies)), and so do the [Data Agent](#data-agent), MCP, [home](#get-homesummary) and [work in progress](#get-jobsmine). The other routes of connections, the catalog, data imports and semantic models still decide by the role permission alone.
+Who owns a connection, a semantic model or an ontology, and whom it is shared with; and who can use an LLM model. Design: [Access control](specs/ACCESS-CONTROL.md). **Besides these routes, every route under `/ontologies` checks the access** ([Ontologies](#ontologies)), and so do the [Data Agent](#data-agent), MCP, [home](#get-homesummary) and [work in progress](#get-jobsmine). The other routes of connections, the catalog, data imports and semantic models still decide by the role permission alone.
 
-The same four routes exist under three prefixes:
+The same four routes exist under the first three prefixes, and three of them, without the owner route, for an LLM model:
 
 | Prefix | Read permission | Write permission |
 |--------|-----------------|------------------|
 | `/connections/:id/access` | `connections:read` | `connections:write` |
 | `/semantic-models/:id/access` | `semantic_models:read` | `semantic_models:write` |
 | `/ontologies/:id/access` | `ontologies:read` | `ontologies:write` |
+| `/llm/models/:id/access` | `llm_providers:write` | `llm_providers:write` |
 
-Your level on an item is `use`, `edit` or `owner`, in that order. `owner` is for its owner and for every administrator; `use` and `edit` come from a grant to you, to a group of yours or to everyone, and the highest wins. A connection is shared with `use` only.
+Your level on an item is `use`, `edit` or `owner`, in that order. `owner` is for its owner and for every administrator; `use` and `edit` come from a grant to you, to a group of yours or to everyone, and the highest wins. A connection and an LLM model are shared with `use` only.
+
+**An LLM model** has no owner: administrators manage it. The default model can be used by everyone, so a grant on it is stored and has no effect while it is the default; choosing another default changes no grant. A model that is off, or whose provider is off, can be shared and is used by nobody.
 
 A route checks, in this order: sign-in (401); the web session, for writes (403 `WEB_SESSION_REQUIRED`); the permission (403); the id (400); your access to the item, where **no access answers 404 with the same body as an unknown id**; your level (403 `ACCESS_LEVEL_REQUIRED` with `details: { required, level }`).
 
@@ -1118,7 +1121,8 @@ Needs the read permission and level `use`. A personal access token is accepted.
 
 With level `use` or `edit` the answer holds `owner`, `myLevel` and `canShare: false` only.
 
-- `owner` is null when the owner was deleted: administrators manage the item.
+- `owner` is null when the owner was deleted, and always for an LLM model: administrators manage the item.
+- `isDefault` is there for an LLM model only: true while it is the default model, which everyone may use whatever the grants say. Read it, with `everyone` and `grants`, before choosing another default: the people who are not in them lose this model.
 - `canShare` is true for level `owner` with the write permission.
 - `everyone` is what everyone who can sign in may do, or null. `everyoneGrantId` is the id to `DELETE` to stop that, or null.
 - `grants` holds people and groups, oldest first. `detail` is the email of a person and the member count of a group; `name` is the email for a person without a name. `grantedBy` is who shared it first, or null.
@@ -1132,7 +1136,7 @@ Share with one subject, or change its level. Needs the write permission, level `
 
 `subject.kind` is `everyone` (no `id`), `user` or `group`; `level` is `use` or `edit`. Unknown keys answer 400. The same level again changes nothing.
 
-**Error Cases:** 422 `LEVEL_NOT_ALLOWED` (`edit` on a connection), `SUBJECT_IS_OWNER`, `SUBJECT_NOT_FOUND` (no group, or no active user, has the id); 409 while the semantic model or ontology is being deleted (`SEMANTIC_MODEL_DELETING`, `ONTOLOGY_DELETING`)
+**Error Cases:** 422 `LEVEL_NOT_ALLOWED` (`edit` on a connection or an LLM model), `SUBJECT_IS_OWNER`, `SUBJECT_NOT_FOUND` (no group, or no active user, has the id); 409 while the semantic model or ontology is being deleted (`SEMANTIC_MODEL_DELETING`, `ONTOLOGY_DELETING`)
 
 #### DELETE .../access/:grantId
 Remove one grant, that to everyone included (204). Needs the write permission, level `owner` and a web session.
@@ -1140,11 +1144,11 @@ Remove one grant, that to everyone included (204). Needs the write permission, l
 **Error Cases:** 404 `GRANT_NOT_FOUND`; the same 409 while being deleted
 
 #### PUT .../access/owner
-Give the item to another person: `{ "userId": "uuid" }`. **Administrators only** (403 `FORBIDDEN` for anyone else, the owner included), web session only, with the write permission. The new owner must be an active user whose role has the write permission of the item (or is `admin`). A grant the new owner had is removed, the other grants stay, and the previous owner keeps no access of their own. Naming the current owner changes nothing. Answers 200 with the body of `GET`.
+Not for an LLM model. Give the item to another person: `{ "userId": "uuid" }`. **Administrators only** (403 `FORBIDDEN` for anyone else, the owner included), web session only, with the write permission. The new owner must be an active user whose role has the write permission of the item (or is `admin`). A grant the new owner had is removed, the other grants stay, and the previous owner keeps no access of their own. Naming the current owner changes nothing. Answers 200 with the body of `GET`.
 
 **Error Cases:** 422 `OWNER_NOT_ALLOWED`; the same 409 while being deleted
 
-**Audit** (`targetType` `data_connection`, `semantic_model` or `ontology`, `targetId` the item, ids and levels only, in the same transaction; a request that changes nothing records nothing): `access.granted`, `access.changed`, `access.revoked` (`subjectKind`, `subjectId`, `from`, `to`), `access.owner_changed` (`fromUserId`, `toUserId`, `removedLevel`).
+**Audit** (`targetType` `data_connection`, `semantic_model`, `ontology` or `llm_model`, `targetId` the item, ids and levels only, in the same transaction; a request that changes nothing records nothing): `access.granted`, `access.changed`, `access.revoked` (`subjectKind`, `subjectId`, `from`, `to`), `access.owner_changed` (`fromUserId`, `toUserId`, `removedLevel`).
 
 #### `access` in lists and details
 
@@ -2832,8 +2836,9 @@ The registered models of the providers and the one default (#1390). Rules: [`doc
 | DELETE | `/llm/providers/:id/models/:modelId` | `llm_providers:delete` | 204 |
 | POST | `/llm/providers/:id/models/:modelId/test` | `llm_providers:write` | 201 as [the provider test](#post-llmprovidersidtest), whatever the outcome; stored on the model |
 | POST | `/llm/providers/:id/models/test` | `llm_providers:write` | The same for `{ model, steps? }` that is not saved; stores nothing; `testToken` when all three checks passed, else for `openai_compatible` possibly `structuredOutputProposal` |
-| PUT | `/llm/default-model` | `llm_providers:write` | 200, the model. Body `{ modelId }`. Its provider becomes the default provider |
-| GET | `/llm/models` | Any signed-in user | 200 `{ models: [{ id, name, description, provider: { id, name }, isDefault }] }`: the models that are on. Only the default one without `llm_providers:write` |
+| PUT | `/llm/default-model` | `llm_providers:write` | 200, the model. Body `{ modelId }`. Its provider becomes the default provider. No grant changes: the old default stays with administrators and those it is [shared with](#sharing) |
+| GET | `/llm/models` | Any signed-in user | 200 `{ models: [{ id, name, description, provider: { id, name }, isDefault }] }`: the models that are on, of providers that are on, that you may use: the default one and those [shared](#sharing) with you, a group of yours or everyone; every one for an administrator. Read at each call |
+| GET, PUT, DELETE | `/llm/models/:id/access` | `llm_providers:write` | Who can use a model: [Sharing](#sharing) |
 
 **A model:**
 ```json
