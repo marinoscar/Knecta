@@ -62,7 +62,7 @@ import { SchemaTablesService } from './context/schema-tables.service';
 import { CatalogCacheModule } from '../connections/catalog-cache/catalog-cache.module';
 import { ModelContextService } from './context/model-context.service';
 import { RunContextCheckService } from './context/run-context-check.service';
-import { SemanticModelSourcesService } from './sources/semantic-model-sources.service';
+import { SemanticModelSourcesModule } from './sources/semantic-model-sources.module';
 import { DatasetQueryTestController } from './dataset-queries/dataset-query-test.controller';
 import { DatasetQueryTestService } from './dataset-queries/dataset-query-test.service';
 import { DatasetQueryCheckService } from './dataset-queries/dataset-query-check.service';
@@ -87,7 +87,7 @@ import { SemanticModelExcelImportService } from './excel/semantic-model-excel-im
 import { SemanticModelExcelNewModelService } from './excel/semantic-model-excel-new-model.service';
 
 @Module({
-  imports: [PrismaModule, CatalogModule, DiscoveryModule, LlmModule, SettingsModule, LargeBodyModule, ExcelJobsModule, CatalogCacheModule],
+  imports: [PrismaModule, CatalogModule, DiscoveryModule, LlmModule, SettingsModule, LargeBodyModule, ExcelJobsModule, CatalogCacheModule, SemanticModelSourcesModule],
   controllers: [
     // Before the routes of one model, whose id `drafts` is not
     ModelDraftsController,
@@ -152,7 +152,6 @@ import { SemanticModelExcelNewModelService } from './excel/semantic-model-excel-
     DatasetQueryCheckService,
     DatasetColumnsService,
     TimeFlagFixService,
-    SemanticModelSourcesService,
     ModelConnections,
     EvidenceStore,
     RunHistoryService,
@@ -177,7 +176,7 @@ import { SemanticModelExcelNewModelService } from './excel/semantic-model-excel-
     SemanticModelDeletionService,
     AgentService,
     SemanticModelElementsService,
-    SemanticModelSourcesService,
+    SemanticModelSourcesModule,
     // The sample data an administrator installs (#1007) makes its model from the file Knecta ships
     ModelFromFileService,
   ],
