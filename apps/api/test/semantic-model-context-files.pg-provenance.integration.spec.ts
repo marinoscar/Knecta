@@ -35,6 +35,7 @@ import { prismaFor } from './helpers/semantic-sources-pg.helper';
  */
 jest.mock('../src/llm/model-windows', () => ({ modelWindowTokens: (_provider: string, model: string) => (model === 'small' ? 30_000 : 1_000_000) }));
 jest.mock('../src/semantic-models/context/phase-windows', () => ({
+  ...jest.requireActual('../src/semantic-models/context/phase-windows'),
   readPhaseWindows: async () =>
     Object.fromEntries(
       ['describe', 'relationships', 'domains', 'metrics', 'verifier', 'repair'].map((phase) => [

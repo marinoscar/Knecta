@@ -39,6 +39,8 @@ describeIfDb('Context files of a semantic model (PostgreSQL, #1337)', () => {
   let admin: { id: string; token: string };
   let connectionId: string;
   let folder: string;
+  /** The temporary folder of the API under test: other specs write their uploads to the shared one. */
+  let ownTmp: jest.SpyInstance;
   let workerFile: string;
   /** The reader of the API, which a test replaces to hold a file in the reading. */
   let documents: any;
@@ -104,7 +106,12 @@ describeIfDb('Context files of a semantic model (PostgreSQL, #1337)', () => {
     return { id, token: real.module.get(JwtService, { strict: false }).sign({ sub: id, email, roles: [role] }) };
   }
 
+  const temporary = async () => (await readdir(tmpdir())).filter((n) => n.startsWith('knecta-document-')).length;
+
   beforeAll(async () => {
+    const os = require('os') as typeof import('os');
+    const own = mkdtempSync(join(os.tmpdir(), 'ctx-files-tmp-'));
+    ownTmp = jest.spyOn(os, 'tmpdir').mockReturnValue(own);
     useEnvironment(database!, {});
     await createFreshDatabase(database!);
     migrateDatabase(database!);
@@ -138,6 +145,9 @@ describeIfDb('Context files of a semantic model (PostgreSQL, #1337)', () => {
     await db?.$disconnect();
     if (folder) rmSync(folder, { recursive: true, force: true });
     if (database) await dropDatabase(database);
+    const own = tmpdir();
+    ownTmp?.mockRestore();
+    if (own !== tmpdir()) rmSync(own, { recursive: true, force: true });
   });
 
   describe('an upload that joins the context', () => {
@@ -227,7 +237,6 @@ describeIfDb('Context files of a semantic model (PostgreSQL, #1337)', () => {
 
     it('422 for a type that is not read, 400 without a file; nothing is stored or left behind', async () => {
       const id = await makeModel();
-      const temporary = async () => (await readdir(tmpdir())).filter((n) => n.startsWith('knecta-document-')).length;
       const before = await temporary();
 
       for (const [name, body] of [['a.docx', 'PK'], ['no-es.pdf', 'plain text']]) {
@@ -453,6 +462,8 @@ describeIfDb('Context files of a semantic model (PostgreSQL, #1337)', () => {
       hold();
       const running = (await upload(ana, id, 'leyendo.md', 'x', '?staged=true').expect(202)).body.data;
       await db.semanticModelContextPart.update({ where: { id: running.fileId }, data: { stagedAt: old } });
+      // The file being read is in the folder that the other tests count in
+      expect(await temporary()).toBeGreaterThan(0);
       const leftover = await mkdtemp(join(tmpdir(), 'knecta-document-'));
       await utimes(leftover, old, old);
 
