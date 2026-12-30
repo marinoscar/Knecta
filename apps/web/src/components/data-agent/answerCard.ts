@@ -3,7 +3,8 @@
  * the headline split, the result table's sort and export, and the browser-side
  * chart switch. Nothing here calls the server.
  */
-import type { ChartSpec, DataChatMessage, ResultCell, ResultColumn, StepResultMetadata } from '../../types';
+import type { ChartSpec, DataChatMessage, NumberFormat, ResultCell, ResultColumn, StepResultMetadata } from '../../types';
+import { fallbackFormat, formatNumberCell } from '../../ui/numberFormat';
 import { answeringSteps } from './answerSources';
 
 /** Rows the API stores per step (`STATE_ROW_LIMIT`). */
@@ -130,19 +131,49 @@ export function sortRows(rows: ResultCell[][], column: number | null, type: Resu
 
 // ─── Cell text and export ───
 
-/** A cell as the table shows it. Numbers keep their full value; the table does not round. */
-export function cellText(value: ResultCell, type: ResultColumn['type']): string {
+/**
+ * The number format of a column, worked out once per column: its own, else the
+ * fallback over the stored rows (a chat from before NF.1). Undefined for a
+ * column that is not a number.
+ */
+export function columnFormat(column: Pick<ResultColumn, 'name' | 'type' | 'format'>, values: ResultCell[]): NumberFormat | undefined {
+  if (column.type !== 'number') return undefined;
+  return column.format ?? fallbackFormat(column.name, values);
+}
+
+/** A cell as the table and the live preview show it; a number in its column's format. */
+export function cellText(value: ResultCell, column: Pick<ResultColumn, 'type'>, format?: NumberFormat): string {
   if (value === null) return '';
-  if (type === 'number') {
-    const n = numberOf(value);
-    if (!Number.isNaN(n) && Math.abs(n) < 1e15) return n.toLocaleString(undefined, { maximumFractionDigits: 10 });
-  }
-  if (type === 'date' && typeof value === 'string') {
+  if (column.type === 'number' && format) return formatNumberCell(value, format);
+  if (column.type === 'date' && typeof value === 'string') {
     // Midnight UTC timestamps read as a date
     const m = /^(\d{4}-\d{2}-\d{2})T00:00:00(\.0+)?Z$/.exec(value);
     if (m) return m[1];
   }
   return String(value);
+}
+
+/** A year or a code is a label: written left, header included. Other numbers go right. */
+export function alignsRight(column: Pick<ResultColumn, 'type'>, format?: NumberFormat): boolean {
+  return column.type === 'number' && format?.kind !== 'year' && format?.kind !== 'code';
+}
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
+
+/**
+ * The type of a preview column, which arrives without one: what the API would
+ * give it (`inferColumnType`), for numbers and dates.
+ */
+export function previewType(values: ResultCell[]): ResultColumn['type'] {
+  const present = values.filter((v) => v !== null && v !== '');
+  if (present.length === 0) return 'string';
+  if (present.every((v) => typeof v === 'string' && ISO_DATE.test(v.trim()))) return 'date';
+  const numeric = present.every((v) => {
+    if (typeof v === 'number') return true;
+    // A leading zero (`02134`) is an identifier
+    return typeof v === 'string' && /^[+-]?(\d+(\.\d*)?|\.\d+|\d{1,3}(,\d{3})+(\.\d+)?)([eE][+-]?\d+)?$/.test(v.trim()) && !/^0\d/.test(v.trim());
+  });
+  return numeric ? 'number' : 'string';
 }
 
 function rawText(value: ResultCell): string {

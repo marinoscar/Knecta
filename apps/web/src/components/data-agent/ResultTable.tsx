@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type KeyboardEvent } from 'react';
 import {
   Box,
   Button,
@@ -14,7 +14,8 @@ import {
 } from '@mui/material';
 import { ContentCopy as CopyIcon, DownloadOutlined as DownloadIcon } from '@mui/icons-material';
 import type { ResultCell, ResultColumn } from '../../types';
-import { cellText, displayLabel, downloadBlob, fileNameFrom, sortRows, toCsv, toTsv, type SortDirection } from './answerCard';
+import { exactValueOf } from '../../ui/numberFormat';
+import { alignsRight, cellText, columnFormat, displayLabel, downloadBlob, fileNameFrom, sortRows, toCsv, toTsv, type SortDirection } from './answerCard';
 
 interface ResultTableProps {
   columns: ResultColumn[];
@@ -43,10 +44,43 @@ function rowsText(n: number): string {
 export function ResultTable({ columns, rows, rowCount, truncated, title }: ResultTableProps) {
   const [sort, setSort] = useState<{ column: number; direction: SortDirection } | null>(null);
   const [copied, setCopied] = useState(false);
+  // One format per column, from all the stored rows
+  const formats = useMemo(
+    () => columns.map((column, i) => columnFormat(column, rows.map((row) => row[i] ?? null))),
+    [columns, rows],
+  );
+  // Cells with an exact value share one tab stop; arrows move between them
+  const [focusCell, setFocusCell] = useState<string | null>(null);
   const sorted = useMemo(
     () => (sort ? sortRows(rows, sort.column, columns[sort.column]?.type ?? 'string', sort.direction) : rows),
     [rows, columns, sort],
   );
+
+  // `row:column` of every cell that has an exact value, in reading order
+  const exactCells = useMemo(
+    () =>
+      sorted.flatMap((row, r) =>
+        columns.flatMap((_, c) => {
+          const format = formats[c];
+          return format && exactValueOf(row[c] ?? null, format) !== null ? [`${r}:${c}`] : [];
+        }),
+      ),
+    [sorted, columns, formats],
+  );
+  const tabCell = focusCell && exactCells.includes(focusCell) ? focusCell : exactCells[0];
+
+  const handleCellKey = (event: KeyboardEvent<HTMLElement>, key: string) => {
+    const [row, column] = key.split(':').map(Number);
+    const at = exactCells.indexOf(key);
+    let next: string | undefined;
+    if (event.key === 'ArrowRight') next = exactCells[at + 1];
+    else if (event.key === 'ArrowLeft') next = exactCells[at - 1];
+    else if (event.key === 'ArrowDown') next = exactCells.find((k) => k.endsWith(`:${column}`) && Number(k.split(':')[0]) > row);
+    else if (event.key === 'ArrowUp') next = [...exactCells].reverse().find((k) => k.endsWith(`:${column}`) && Number(k.split(':')[0]) < row);
+    else return;
+    event.preventDefault();
+    if (next) event.currentTarget.closest('table')?.querySelector<HTMLElement>(`[data-exact="${next}"]`)?.focus();
+  };
 
   const handleSort = (index: number) => {
     setSort((current) => {
@@ -85,7 +119,7 @@ export function ResultTable({ columns, rows, rowCount, truncated, title }: Resul
             <TableHead>
               <TableRow>
                 {columns.map((column, i) => {
-                  const numeric = column.type === 'number';
+                  const numeric = alignsRight(column, formats[i]);
                   const active = sort?.column === i;
                   return (
                     <TableCell
@@ -119,21 +153,44 @@ export function ResultTable({ columns, rows, rowCount, truncated, title }: Resul
                 <TableRow key={r}>
                   {columns.map((column, c) => {
                     const value = row[c] ?? null;
-                    const numeric = column.type === 'number';
-                    return (
+                    const format = formats[c];
+                    const numeric = alignsRight(column, format);
+                    const text = value === null ? '—' : cellText(value, column, format);
+                    const exact = format ? exactValueOf(value, format) : null;
+                    const key = `${r}:${c}`;
+                    const cell = (
                       <TableCell
                         key={c}
                         align={numeric ? 'right' : 'left'}
+                        {...(exact !== null
+                          ? {
+                              'aria-label': `${text}, exact value ${exact}`,
+                              'data-exact': key,
+                              tabIndex: key === tabCell ? 0 : -1,
+                              onFocus: () => setFocusCell(key),
+                              onKeyDown: (event: KeyboardEvent<HTMLElement>) => handleCellKey(event, key),
+                            }
+                          : {})}
                         sx={{
-                          ...(numeric ? tabular : {}),
+                          ...(column.type === 'number' ? tabular : {}),
                           ...(value === null ? { color: 'text.disabled' } : {}),
                           ...(c === 0
                             ? { position: 'sticky', left: 0, zIndex: 1, bgcolor: 'background.paper', fontWeight: 500 }
                             : {}),
+                          ...(exact !== null
+                            ? { '&:focus-visible': { outline: 2, outlineStyle: 'solid', outlineColor: 'primary.main', outlineOffset: -2 } }
+                            : {}),
                         }}
                       >
-                        {value === null ? '—' : cellText(value, column.type)}
+                        {text}
                       </TableCell>
+                    );
+                    return exact === null ? (
+                      cell
+                    ) : (
+                      <Tooltip key={c} title={exact} placement="top">
+                        {cell}
+                      </Tooltip>
                     );
                   })}
                 </TableRow>
