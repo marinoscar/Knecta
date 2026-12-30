@@ -1637,10 +1637,10 @@ export interface FollowUp {
 /** Data Agent mode of a message: absent on a message means `standard`. */
 export type AgentMode = 'standard' | 'deep_research';
 
-/** `GET /api/data-agent/features`: switches the chat needs (any user with `data_agent:read`). */
 /** Whether a person can ask in their chat: `none`, no access to its ontology; `off`, the ontology is switched off for the Data Agent. */
 export type OntologyAccess = 'ok' | 'none' | 'off';
 
+/** `GET /api/data-agent/features`: switches the chat needs (any user with `data_agent:read`). */
 export interface DataAgentFeatures {
   webSearch: { enabled: boolean };
   suggestions: { enabled: boolean };
