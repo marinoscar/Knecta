@@ -3136,11 +3136,12 @@ Each is marked `@AcceptsLargeBody()` (`common/body-limit/`) and listed in `infra
 | Mode | When | A call reads |
 |---|---|---|
 | `whole` | The whole context is at most `semanticModel.context.wholeShare` (0.25) of the model's window | All of it |
-| `selected` | It is larger | The notes, the general sections in document order, then the sections about the call's tables, most matches first, up to `context.callShare` (0.40) of the window |
+| `selected` | It is larger | The notes, the general sections in document order, then the sections about the call's tables, most matches first, up to the budget of the call: `context.callShare` (0.40) of the window, or less (below) |
 
 The mode is chosen per phase, by the window of that phase's model. An unknown window counts as 120,000 tokens, and nothing is refused.
 
 - **The notes and general sections are the same bytes in every call of a step** and come first, so a prompt cache still hits.
+- **The prompt and the answer are counted** (#1418). With a known window, the budget of a call is the smaller of `callShare` × window and window − answer allowance − prompt without its context. The allowance is `semanticModel.llm.maxOutputTokens`, capped by the model's maximum; 16,000 when the setting is 0. Sections held back for this are counted like the others. Notes and general sections are never dropped, and a context that goes whole is not cut, so a very large prompt can still end with `CONTEXT_EXCEEDS_MODEL_WINDOW`.
 - **Nothing is cut inside a section.** A section that does not fit is held back and counted; a smaller one ranked after it can still go in.
 - **A section that names only tables that were not chosen** (known from the listing of the schemas of the chosen tables) is not sent by a run, does not count as general, and is counted in the report's `notInRun`. The names of the other tables come from the listing of the schemas of the chosen tables (`context/schema-tables.service.ts`), read only for a context that is not sent whole: at most 10 s at the start request and 60 s in the run. A name of a table that was not chosen counts only when it clearly means the table: in a heading, with its schema, in quotes, written as an identifier, beside the word "table", or as a list or cell entry. A section that names a chosen and an unchosen table goes to the chosen one. When the listing cannot be read, `notInRun.namesCode` says why (`permission_denied`, `discovery_failed`, `no_warehouse`, `unity_catalog_required` or `timed_out`), a section about such a table is sent as a general one, and the start request does not refuse the run because of the files (the run decides). A call on a stored model reads the other names only when the general sections do not fit, and then leaves those sections out.
 
@@ -3165,7 +3166,7 @@ Dataset query drafts read the sections about the tables they are shown. On a sto
 
 A line of a file that reads as one of these headings gets a backslash before its `#`; the stored text does not change. An older context stored as one text is notes. Every prompt builder takes the block from `contextBlock` (`context/context-block.ts`). A generation run's notes include its one-off `instructions`.
 
-The token budgets that split a prompt (metrics, verifier) and that trim the datasets of a draft do not count the context.
+The token budgets that split a prompt (metrics, verifier) and that trim the datasets of a draft measure the prompt without the context. Metrics and verifier prompts are also split when the prompt with the notes and general sections (or a whole context) would not fit the window beside the answer allowance.
 
 **Prompt caching.** The part that is the same in every call comes first so a provider can cache it.
 
