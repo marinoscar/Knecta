@@ -323,7 +323,7 @@ describe('Answer review (Integration)', () => {
     it('a warehouse that cannot be reached is SQL_CHECK_FAILED, not a pass', async () => {
       validateQuery.mockRejectedValue(new Error('BOOM connection refused'));
       const res = await (await reviewer()).put({ rootCause: 'wrong_sql', correctedSql: SQL }).expect(422);
-      expect(res.body.details.problems[0]).toMatchObject({ code: 'SQL_CHECK_FAILED', message: 'BOOM connection refused' });
+      expect(res.body.details.problems[0]).toMatchObject({ code: 'SQL_CHECK_FAILED', message: 'The database did not judge the statement: the connection failed.' });
     });
 
     it('stores SQL the engine cannot dry-run without a check time', async () => {

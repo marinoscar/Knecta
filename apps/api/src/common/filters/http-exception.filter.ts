@@ -20,6 +20,15 @@ interface ErrorResponse {
   path: string;
 }
 
+/**
+ * A request that Fastify or one of its plugins refused inside a handler (not a
+ * multipart body, a file over the limit): their own fixed text, for the client.
+ */
+function isRefusedByFastify(exception: unknown): exception is Error & { statusCode: number } {
+  const { code, statusCode } = (exception ?? {}) as { code?: unknown; statusCode?: unknown };
+  return exception instanceof Error && typeof code === 'string' && code.startsWith('FST_') && typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500;
+}
+
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(HttpExceptionFilter.name);
@@ -67,9 +76,12 @@ export class HttpExceptionFilter implements ExceptionFilter {
         }
         details = resp.details;
       }
-    } else if (exception instanceof Error) {
+    } else if (isRefusedByFastify(exception)) {
+      status = exception.statusCode;
+      code = this.getCodeFromStatus(status);
       message = exception.message;
-      // Don't expose stack traces in production
+    } else if (exception instanceof Error) {
+      // Its text was written for no client and can name a host or a login. Outside production it is in the stack
       if (process.env.NODE_ENV !== 'production') {
         details = exception.stack;
       }

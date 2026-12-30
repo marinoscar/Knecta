@@ -54,6 +54,8 @@ Some routes answer `{ "data": ... }` alone, without `meta`. An answer with no re
 
 `code` is derived from the status (`BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, ...; `ERROR` for a status without one) unless the route sets its own (see [Error Codes](#error-codes)). `details` is present only when the error has some.
 
+An unexpected error answers 500 `INTERNAL_ERROR` with the fixed message `An unexpected error occurred`, never the text of the error. Outside production `details` holds the stack.
+
 A request whose path, query or body fails schema validation answers 400 `BAD_REQUEST` and names each field:
 
 ```json
@@ -2442,7 +2444,7 @@ One level at a time (`connections:read`):
 | `GET /connections/:id/databases/:database/schemas/:schema/tables` | Tables and views of a schema |
 | `GET /connections/:id/databases/:database/schemas/:schema/tables/:table/columns` | Columns of a table |
 
-All four need level `use` on the connection. 400 when the connection type has no discovery; 404 unknown connection or no access to it. On a [storage connection](specs/CLOUD-STORAGE-CONNECTIONS.md#what-a-storage-connection-can-read), a database, schema or table name that leads outside what it reads is also 404. All four also answer 422 `SOURCE_NOT_DISCOVERABLE` (`details: { connectionId, reason: unity_catalog_required }`) and 503 `CATALOG_UNAVAILABLE` (`details.reason: no_warehouse`). Both are Databricks only, whose discovery is [switched off](specs/DATABASE-CONNECTIONS.md#databricks-discovery-switched-off): today it gets the 400.
+All four need level `use` on the connection. 400 when the connection type has no discovery; 404 unknown connection or no access to it. On a [storage connection](specs/CLOUD-STORAGE-CONNECTIONS.md#what-a-storage-connection-can-read), a database, schema or table name that leads outside what it reads is also 404. A data source that fails is 503 `CATALOG_UNAVAILABLE`, for every type, with `details.reason` `permission_denied`, `discovery_failed` or `no_warehouse`; the answer holds no text of the data source. Run `POST /connections/:id/test` to see what it says. 422 `SOURCE_NOT_DISCOVERABLE` (`details: { connectionId, reason: unity_catalog_required }`) and the reason `no_warehouse` are Databricks only, whose discovery is [switched off](specs/DATABASE-CONNECTIONS.md#databricks-discovery-switched-off): today it gets the 400.
 
 A column has `isKeyEnforced: false` when it is in a primary key the engine does not enforce.
 
@@ -2467,7 +2469,7 @@ Fields of an import that depend on the caller:
 | GET | `/data-imports` | `data_imports:read` | Your own imports; an administrator gets all. Each item with `liveRun`. `page`, `pageSize` (20, at most 100), `search`, `status` (`draft`, `pending`, `importing`, `ready`, `partial`, `failed`), `sortBy` (`createdAt`, `name`, `status`, `sourceFileType`), `sortOrder` |
 | GET | `/data-imports/:id` | `data_imports:read` | With `liveRun`: its live run, as `GET runs/:runId` returns it, or `null`; 404 unknown |
 | GET | `/data-imports/:id/preview` | `data_imports:read` | The parse result stored at upload; `null` while the file is still looked into |
-| POST | `/data-imports/:id/preview` | `data_imports:read` | Excel sheet or range preview, `{ sheetName, range?, hasHeader?, limit? }` (50, at most 200); stores nothing; 201; 400 for a CSV; 422 `FILE_TOO_COMPLEX`, `FILE_READER_STOPPED`, or `FILE_READ_TOO_SLOW` after 40 seconds |
+| POST | `/data-imports/:id/preview` | `data_imports:read` | Excel sheet or range preview, `{ sheetName, range?, hasHeader?, limit? }` (50, at most 200); stores nothing; 201; 400 for a CSV; 422 `FILE_TOO_COMPLEX`, `FILE_READER_STOPPED`, `FILE_READ_TOO_SLOW` after 40 seconds, `FILE_UNREADABLE` (not a workbook that can be read) or `SHEET_NOT_FOUND` (the file has no such sheet) |
 | PATCH | `/data-imports/:id` | `data_imports:write` | `{ name?, config? }`: CSV options and columns, or `sheets[]` |
 | DELETE | `/data-imports/:id` | `data_imports:delete` | 204. Its connection goes too when you own it and no semantic model uses it; another person's connection stays |
 | GET | `/data-imports/:id/runs` | `data_imports:read` | Runs of an import, paged |
@@ -3746,7 +3748,7 @@ A draft holds what a person prepares before a semantic model is generated (#1340
 
 ##### Tables named in the documents
 
-`GET /semantic-models/drafts/:id/tables-in-documents?page=&pageSize=` (#1343) lists the tables of the draft's connections that its notes and files name. It needs `semantic_models:generate` and `connections:read`, and only the owner reads it. It calls no model, stores nothing and is not audited. 30 requests per user per minute.
+`GET /semantic-models/drafts/:id/tables-in-documents?page=&pageSize=` (#1343) lists the tables of the draft's connections that its notes and files name. A connection you no longer reach is left out. It needs `semantic_models:generate` and `connections:read`, and only the owner reads it. It calls no model, stores nothing and is not audited. 30 requests per user per minute.
 
 | Parameter | Default | Max | |
 |---|---|---|---|
@@ -3772,7 +3774,7 @@ A draft holds what a person prepares before a semantic model is generated (#1340
 
 `partial` is as in `GET /catalog/tables`: tables may be missing from those connections.
 
-**Errors:** 400 (query); 404 `DRAFT_NOT_FOUND`, and 404 when a connection of the draft no longer exists; 422 `SOURCE_NOT_DISCOVERABLE` (`details.connectionId`, `details.reason`); 429 `TOO_MANY_REQUESTS` (`details.retryAfterSeconds`); the time budget of a request (504 `REQUEST_TIMED_OUT`).
+**Errors:** 400 (query); 404 `DRAFT_NOT_FOUND`; 422 `SOURCE_NOT_DISCOVERABLE` (`details.connectionId`, `details.reason`); 429 `TOO_MANY_REQUESTS` (`details.retryAfterSeconds`); the time budget of a request (504 `REQUEST_TIMED_OUT`).
 
 #### Generation context size
 
@@ -4339,6 +4341,8 @@ A verified query is a question and the SQL that answers it, approved for one ont
   "sourceKey": "erp (optional, for a model with several connections)"
 }
 ```
+**Dry run errors.** The text of a failed dry run (the answer's message and `lastValidationError`) keeps the database's text when the database refused the SQL itself, with addresses replaced by `(address not shown)`. Any other failure (connection, permission, timeout, an unavailable database) gives a fixed sentence: `The database did not judge the statement: ...`.
+
 `question` 3-2000 characters, `sql` 1-20000, `notes` up to 4000 or null, `status` `active` (default) or `disabled`, `sourceKey` 1-200 or null.
 
 **Item:** `id`, `ontologyId`, `question`, `sql`, `notes`, `sourceKey`, `status`, `sourceMessageId`, `lastValidatedAt`, `lastValidationError`, `createdByUserId`, `createdByUser { id, email, displayName }`, `createdAt`, `updatedAt`. The embedding is never returned.
@@ -4460,6 +4464,7 @@ A reviewer records what the right answer was and why the agent missed it: one re
 - `correctedSqlCheckedAt` is when the dry run accepted the SQL. It is null without SQL, when the engine cannot dry-run the statement, and when a model with several connections cannot tell from the SQL which one it reads (it is then saved after the read-only check only).
 - With several connections the dry run is on the connection of the SQL's tables. SQL across connections gives `SQL_CROSS_SOURCE` and is not saved.
 - An unreachable warehouse gives `SQL_CHECK_FAILED`: the SQL is not saved.
+- The `message` of an SQL error keeps the database's text, with addresses replaced by `(address not shown)`. Any other failure (connection, permission, timeout, an unavailable database) gives a fixed sentence: `The database did not judge the statement: ...`.
 
 **422 `REVIEW_INVALID`:** `details.problems` lists every problem; nothing is saved.
 

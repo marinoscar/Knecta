@@ -4,7 +4,7 @@
  * catalog reads, the routes, schema drift and the Ontology Doctor say them.
  * On fakes; not verified on a real workspace.
  */
-import { HttpException } from '@nestjs/common';
+import { HttpException, NotFoundException } from '@nestjs/common';
 import { NoWarehouseError, UnityCatalogRequiredError } from '../../../connections/drivers/warehouse-error';
 import { doctorFixture } from '../../../ontologies/doctor/__tests__/doctor-fixture';
 import { readCatalog as doctorCatalog, warehouseOf } from '../../../ontologies/doctor/__tests__/fake-warehouse';
@@ -67,7 +67,14 @@ describe.each(CASES)('%s', (reason, error, status) => {
   });
 });
 
-it('leaves any other error of a discovery route as it is', () => {
-  const error = new Error('boom');
-  expect(catalogCallError('c', error)).toBe(error);
+it('answers any other failure of the data source without its text, and leaves an answer of Knecta as it is', () => {
+  const answer = catalogCallError('c', new Error('getaddrinfo ENOTFOUND host-of-the-connection'));
+  expect(answer.getStatus()).toBe(503);
+  expect(answer.getResponse()).toEqual({
+    code: 'CATALOG_UNAVAILABLE',
+    message: 'The catalog of the data source could not be read',
+    details: { reason: 'discovery_failed' },
+  });
+  const own = new NotFoundException('Connection not found');
+  expect(catalogCallError('c', own)).toBe(own);
 });

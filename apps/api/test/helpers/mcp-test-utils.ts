@@ -2,6 +2,7 @@
  * Shared helpers for MCP unit tests. Not imported by production code.
  */
 import { McpAuthContext } from '../../src/mcp/mcp-auth.types';
+import type { AuthService } from '../../src/auth/auth.service';
 
 export function makeMcpAuth(
   overrides: Partial<McpAuthContext> = {},
@@ -22,6 +23,16 @@ export function makeMcpAuth(
     permissions: overrides.permissions ?? scopes,
     ...overrides,
   };
+}
+
+/**
+ * The context of a stored person, for a spec that calls a tool directly: the
+ * user and their permissions are loaded as `McpAuthGuard` loads them.
+ */
+export async function storedMcpAuth(auth: Pick<AuthService, 'validateJwtPayload'>, userId: string): Promise<McpAuthContext> {
+  const user = (await auth.validateJwtPayload({ sub: userId, email: '', roles: [] }))!;
+  const permissions = user.userRoles.flatMap((ur) => ur.role.rolePermissions.map((rp) => rp.permission.name));
+  return makeMcpAuth({ user, userId, permissions: [...new Set(permissions)] });
 }
 
 type Row = Record<string, any>;

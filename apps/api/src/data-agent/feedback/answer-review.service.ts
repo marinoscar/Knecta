@@ -12,6 +12,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { BusinessOntologyReadService } from '../../ontologies/business/business-ontology-read.service';
 import { isReadOnlyViolation, validateReadOnly } from '../../connections/drivers/read-only-sql';
+import { shownWarehouseError } from '../../connections/drivers/warehouse-error';
 import { sqlDialectForDatabaseType } from '../../ontologies/verified-queries/verified-query-match';
 import { decideQuerySource, sourceRefusal } from '../../ontologies/verified-queries/verified-query-source';
 import { PutAnswerReviewDto } from './answer-review.dto';
@@ -25,7 +26,7 @@ import {
   toAnswerReviewView,
 } from './answer-review.types';
 import { MODEL_SOURCES_INCLUDE, toModelSources, type ModelSource } from '../../semantic-models/sources/source-rows';
-import { QueryDatasets } from '../../semantic-models/sources/dataset-statement';
+import { isDatasetStatementRefused, QueryDatasets } from '../../semantic-models/sources/dataset-statement';
 import { withQueryDatasets } from '../../semantic-models/sources/dataset-statement-discovery';
 import { commitWithinBudget, transactionLimits } from '../../common/request-budget';
 import { noSemanticModel } from '../../ontologies/no-semantic-model';
@@ -261,9 +262,10 @@ export class AnswerReviewService {
       // Through the one boundary that sends such a statement: a refusal and a database error come back with names and codes only
       const discoveryService = withQueryDatasets(this.discoveryService, new QueryDatasets(ontology.model, ontology.sources));
       const { data } = await discoveryService.validateQuery(decision.source.connectionId, sql, decision.database);
-      return data.ok ? { dryRun: data.skipped !== true } : problem('SQL_CHECK_FAILED', data.error);
+      return data.ok ? { dryRun: data.skipped !== true } : problem('SQL_CHECK_FAILED', shownWarehouseError({ code: data.code, message: data.error }));
     } catch (error) {
-      return problem(isReadOnlyViolation(error) ? 'SQL_NOT_READ_ONLY' : 'SQL_CHECK_FAILED', error);
+      if (isReadOnlyViolation(error)) return problem('SQL_NOT_READ_ONLY', error);
+      return problem('SQL_CHECK_FAILED', isDatasetStatementRefused(error) ? error : shownWarehouseError(error, { opening: true }));
     }
   }
 

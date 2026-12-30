@@ -16,9 +16,10 @@ import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants';
 import { ModulesContainer } from '@nestjs/core';
 import type { PrismaClient } from '@prisma/client';
 import request from 'supertest';
+import { toRequestUser } from '../src/auth/interfaces/authenticated-user.interface';
+import { storedMcpAuth } from './helpers/mcp-test-utils';
 import { ResponseSchemas } from './helpers/response-schema.helper';
 import { bootRealApp, seedDatabase, useEnvironment, type BootOptions, type RealApp } from './helpers/auth-pg.helper';
-import { asAdmin } from './helpers/people';
 
 const database = process.env.CHANGE_HISTORY_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -439,7 +440,8 @@ describeIfDb('An ontology without a semantic model (PostgreSQL integration, #122
       expect(summary.state).toBe('ready');
       expect(summary.ontologies.find((o: any) => o.id === id)).toMatchObject({ datasetCount: 0, conceptCount: 2, verifiedAnswerCount: 0, outOfDate: false });
       expect(summary.ontologies.map((o: any) => o.id)).toContain(summary.defaultOntologyId);
-      const kinds = await provider('../src/home/home.service', 'HomeService').computeAttention(asAdmin(userId), () => true);
+      const { user } = await storedMcpAuth(provider('../src/auth/auth.service', 'AuthService'), userId);
+      const kinds = await provider('../src/home/home.service', 'HomeService').computeAttention(toRequestUser(user), () => true);
       expect(kinds.filter((i: any) => i.entityId === id && i.kind !== 'draft_concepts')).toEqual([]);
     });
 
@@ -450,8 +452,8 @@ describeIfDb('An ontology without a semantic model (PostgreSQL integration, #122
 
     it('MCP: unknown while it is switched off; its lists, counts and concepts can be read when it is on', async () => {
       const mcp = provider('../src/mcp/mcp-tools.service', 'McpToolsService');
-      const auth = { userId, user: { id: userId, userRoles: [{ role: { name: 'admin', rolePermissions: [] } }] } };
       const id = await closed((await fixture()).id);
+      const auth = await storedMcpAuth(provider('../src/auth/auth.service', 'AuthService'), userId);
       const listed = async () => (await mcp.listOntologies({ includeAll: true }, auth)).result.structuredContent.ontologies.find((o: any) => o.id === id);
       expect(await listed()).toBeUndefined();
       await expect(mcp.getOntology({ ontologyId: id }, auth)).rejects.toMatchObject({ code: 'not_found' });
