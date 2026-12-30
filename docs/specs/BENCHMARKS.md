@@ -348,7 +348,7 @@ Uninstall (`DELETE /api/benchmarks/suites/:key`, 202, in the background, §4.8) 
 
 A new switch on every ontology, **Available in the Data Agent**. It is a general feature, not only for benchmarks: it lets an owner keep a draft, a retired or a benchmark ontology out of people's way without deleting it.
 
-- Column `ontologies.data_agent_enabled boolean not null default true`. Ontologies are system-level today (no owner check), so the switch applies to every user.
+- Column `ontologies.data_agent_enabled boolean not null default true`. The switch is a property of the ontology, so it applies to everyone who has access to it ([access control](ACCESS-CONTROL.md)).
 - `PATCH /api/ontologies/:id` (added for this switch) takes `{ "dataAgentEnabled": boolean }` (permission `ontologies:write`) and writes the audit event `ontology.data_agent_availability_changed` with the id and the new value (house style: `ontology.rebuilt`, `verified_query.created`).
 - `GET /api/ontologies` and `GET /api/ontologies/:id` return the field; the list accepts `?dataAgentEnabled=true|false`.
 

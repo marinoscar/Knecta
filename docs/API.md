@@ -1233,7 +1233,7 @@ The lists and details of connections, semantic models and ontologies, and the an
 "access": { "level": "owner", "owner": { "id": "uuid", "displayName": "Ana Torres" }, "shared": "some" }
 ```
 
-`shared` (`private`, `some` or `everyone`) is there only for level `owner`. A connection you have no access to is not returned. While the routes of semantic models do not check access yet, a semantic model you have no access to is still returned, without `access`.
+`shared` (`private`, `some` or `everyone`) is there only for level `owner`. A connection, semantic model or ontology you have no access to is not returned: lists leave it out, also from `total`, and its routes answer 404 as for an unknown id. `GET /semantic-models/:id` also answers `access.canReadWarehouse`, and from level `edit` `access.missingSources` ([the connection rule](specs/ACCESS-CONTROL.md#the-connection-rule)).
 
 ### Allowlist
 

@@ -31,7 +31,7 @@ The Semantic Models feature enables users to automatically generate semantic mod
 - **OSI Compliance**: Generated models follow the Open Semantic Interface specification
 - **Import, export and validate**: Ossie 0.1.1 and 0.3.0.dev0 documents are imported (replace or merge, with a dry run) or become a [new model](#a-new-model-from-a-file-958), exported as YAML or JSON, and validated against Ossie and Knecta's checks on demand (SMQ.15)
 - **Run Tracking**: Complete audit trail of agent execution with status, progress, and results
-- **System-Level Shared Resources**: All authorized users can view and manage semantic models based on RBAC permissions
+- **Access per model**: each model has an owner and is private until shared; the RBAC permission is needed too ([Access to a model](#access-to-a-model-1379))
 - **After generation**: [review](#element-review-state-smq5), [authoring by hand](#authoring-by-hand), [datasets from a query](#query-as-a-dataset-source-668), [several connections](#sources-of-a-model-638), [regeneration and schema drift](#regenerating-part-of-a-model-smq16)
 
 ### Use Cases
@@ -1839,7 +1839,7 @@ Semantic models contain database metadata (table/column names, relationships) bu
 
 - **No Credential Storage**: Models reference connections via `connectionId` but don't duplicate credentials
 - **Metadata Only**: Models contain schema names, table structures, relationships (not row data)
-- **RBAC-Based Access**: Models are accessible to all authorized users based on RBAC permissions
+- **Two locks**: a model needs the RBAC permission and a level on the model ([Access to a model](#access-to-a-model-1379))
 
 ### Agent Safety
 
@@ -4333,7 +4333,7 @@ File: `apps/api/test/semantic-models.integration.spec.ts`
 - ✅ 403 for viewer (no permission)
 - ✅ Empty list when no models
 - ✅ Paginated results
-- ✅ Returns all models (system-level access)
+- ✅ Returns the models the caller has access to
 - ✅ Search by name/description
 - ✅ Filter by status
 - ✅ Filter by connectionId

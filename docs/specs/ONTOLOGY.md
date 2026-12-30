@@ -630,7 +630,7 @@ PATCH /api/ontologies/:id
 
 #### Availability in the Data Agent
 
-"Available in the Data Agent" (BM.2, `docs/specs/BENCHMARKS.md` §6) lets an owner keep a draft, retired or benchmark ontology out of people's way without deleting it. Ontologies are system-level, so the switch applies to every user. When it is off:
+"Available in the Data Agent" (BM.2, `docs/specs/BENCHMARKS.md` §6) lets an owner keep a draft, retired or benchmark ontology out of people's way without deleting it. The switch is a property of the ontology, so it applies to everyone who has access to it. When it is off:
 
 | Surface | Behaviour |
 |---|---|
@@ -1906,7 +1906,7 @@ Ontologies contain the same data as semantic models (metadata only, no credentia
 
 - **No Credential Storage**: Ontologies reference semantic models which reference connections
 - **Metadata Only**: Graph contains schema names, table structures, relationships (not row data)
-- **RBAC-Based Access**: All authorized users can see all ontologies, controlled by RBAC permissions
+- **Two locks**: an ontology needs the RBAC permission and a level on the ontology ([access per ontology](ACCESS-CONTROL.md#8-ontologies))
 - **Namespace Isolation**: All Neo4j nodes tagged with `ontologyId` for multi-tenancy
 
 ### Neo4j Security
@@ -2352,7 +2352,7 @@ File: `apps/api/test/ontologies.integration.spec.ts`
 - ✅ 403 without read permission
 - ✅ Empty list when no ontologies
 - ✅ Paginated results
-- ✅ Returns all ontologies (system-level, no ownership filter)
+- ✅ Returns the ontologies the caller has access to
 - ✅ Search by name/description
 - ✅ Filter by status
 
