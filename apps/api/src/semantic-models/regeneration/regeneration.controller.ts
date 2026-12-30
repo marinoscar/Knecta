@@ -76,7 +76,7 @@ export class SemanticModelRegenerationController {
   ) {
     const namesConnection = (body.tables ?? []).some((t) => typeof t !== 'string' && 'connectionId' in t);
     assertMayNameConnection(user, namesConnection);
-    return this.service.createRun(id, body as any, user.id, parseModelVersion(ifMatch));
+    return this.service.createRun(id, body as any, user, parseModelVersion(ifMatch));
   }
 
   @Get(':id/drift')

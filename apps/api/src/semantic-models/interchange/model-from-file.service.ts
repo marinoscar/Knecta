@@ -1,5 +1,6 @@
 import { Injectable, Logger, UnprocessableEntityException } from '@nestjs/common';
 import { type DatabaseType, Prisma } from '@prisma/client';
+import type { PersonActor } from '../../access/access-actor';
 import { itemNotFound } from '../../access/access-items';
 import { recordModelCreated } from '../../change-history/model-history';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -77,19 +78,19 @@ export class ModelFromFileService {
     private readonly interchange: SemanticModelInterchangeService,
   ) {}
 
-  async create(request: NewModelRequest, userId: string): Promise<NewModelResult> {
+  async create(request: NewModelRequest, person: PersonActor): Promise<NewModelResult> {
     await this.semanticModels.assertNameFree(request.name);
     const format = typeof request.document === 'string' ? (request.format ?? 'yaml') : 'object';
-    return this.build(readRequestDocument(request), request, userId, { format });
+    return this.build(readRequestDocument(request), request, person, { format });
   }
 
   /** `create` for a document that is already read, for example from the rows of a workbook (#1263): the same checks, history and audit. */
-  async createFromRead(read: ReadDocument, request: Omit<NewModelRequest, 'document' | 'format'>, userId: string, hooks: NewModelHooks = {}): Promise<NewModelResult> {
+  async createFromRead(read: ReadDocument, request: Omit<NewModelRequest, 'document' | 'format'>, person: PersonActor, hooks: NewModelHooks = {}): Promise<NewModelResult> {
     await this.semanticModels.assertNameFree(request.name);
-    return this.build(read, request, userId, hooks);
+    return this.build(read, request, person, hooks);
   }
 
-  private async build(read: ReadDocument, request: Omit<NewModelRequest, 'document' | 'format'>, userId: string, hooks: NewModelHooks): Promise<NewModelResult> {
+  private async build(read: ReadDocument, request: Omit<NewModelRequest, 'document' | 'format'>, person: PersonActor, hooks: NewModelHooks): Promise<NewModelResult> {
     const result: NewModelResult = {
       dryRun: request.dryRun === true,
       valid: false,
@@ -116,7 +117,7 @@ export class ModelFromFileService {
     result.warnings = relocate(own.warnings, read);
     if (own.errors.length > 0) return this.refused(result, relocate(own.errors, read));
 
-    const placed = await this.place(own.checked.document, request);
+    const placed = await this.place(own.checked.document, request, person);
     own.checked.document = placed.document;
     result.modelSources = placed.sources;
     result.sourceMapping = placed.mapping;
@@ -139,8 +140,8 @@ export class ModelFromFileService {
     if (result.dryRun) return result;
 
     await hooks.onStep?.('save');
-    result.semanticModel = await this.store(request.name, own, placed.sources, userId, request.fileName, hooks.onCreated);
-    await this.recordCreated(result, hooks.format, userId);
+    result.semanticModel = await this.store(request.name, own, placed.sources, person.id, request.fileName, hooks.onCreated);
+    await this.recordCreated(result, hooks.format, person.id);
     return result;
   }
 
@@ -153,7 +154,7 @@ export class ModelFromFileService {
   }
 
   /** The document over the connections the request gives; 422 when a source has none, 404 or 422 for one that cannot be used. */
-  private async place(document: Record<string, unknown>, request: SourceChoices): Promise<PlacedSources> {
+  private async place(document: Record<string, unknown>, request: SourceChoices, person: PersonActor): Promise<PlacedSources> {
     const plan = planSources(document, request);
     if (plan.unmapped.length > 0) {
       this.logger.warn(`New semantic model from a file refused: ${plan.unmapped.length} dataset(s) without a connection`);
@@ -172,7 +173,7 @@ export class ModelFromFileService {
       });
     }
     const ids = [...new Set(plan.targets.map((t) => t.connectionId))];
-    await this.semanticModels.assertNewSources(ids);
+    await this.semanticModels.assertNewSources(ids, person);
     const connections = await this.prisma.dataConnection.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, dbType: true } });
     const byId = new Map(connections.map((c) => [c.id, c]));
     const lost = ids.find((id) => !byId.has(id));

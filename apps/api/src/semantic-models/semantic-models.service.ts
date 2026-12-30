@@ -1,4 +1,6 @@
+import { isAdministrator, type PersonActor } from '../access/access-actor';
 import { itemNotFound } from '../access/access-items';
+import { AccessService } from '../access/access.service';
 import { definitionOf } from './elements/element-document';
 import { parseDatasetSource, tableKey } from './sources/dataset-source';
 import {
@@ -132,6 +134,7 @@ export class SemanticModelsService {
   private readonly deletions: SemanticModelDeletionService;
   private readonly runContext: RunContextService;
   private readonly sections: ContextSectionsService;
+  private readonly access: AccessService;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -143,8 +146,10 @@ export class SemanticModelsService {
     @Optional() private readonly drafts?: ModelDraftsService,
     @Optional() runContext?: RunContextService,
     @Optional() sections?: ContextSectionsService,
+    @Optional() access?: AccessService,
     @Optional() private readonly contextCheck?: RunContextCheckService,
   ) {
+    this.access = access ?? new AccessService(prisma);
     this.sections = sections ?? new ContextSectionsService(prisma);
     this.runContext = runContext ?? new RunContextService(prisma);
     this.deletions = deletions ?? new SemanticModelDeletionService(prisma);
@@ -621,8 +626,8 @@ export class SemanticModelsService {
   }
 
   /** Creates and starts a run (`startRun`); the answer does not wait for its end. */
-  async createRun(dto: CreateRunDto, userId: string) {
-    return dto.draftId ? this.startFromDraft(dto.draftId, userId) : (await this.startRun(dto, userId)).run;
+  async createRun(dto: CreateRunDto, person: PersonActor) {
+    return dto.draftId ? this.startFromDraft(dto.draftId, person) : (await this.startRun(dto, person)).run;
   }
 
   /**
@@ -630,13 +635,13 @@ export class SemanticModelsService {
    * gone once the run exists. A run that is refused leaves it as it was. One
    * that changes while its run is checked is checked again.
    */
-  private async startFromDraft(draftId: string, userId: string) {
+  private async startFromDraft(draftId: string, person: PersonActor) {
     if (!this.drafts) throw new Error('ModelDraftsService is not available');
     for (let attempt = 1; attempt <= 3; attempt++) {
-      const draft = await this.drafts.forRun(draftId, userId);
+      const draft = await this.drafts.forRun(draftId, person.id);
       const { name, description, selection } = draft;
       try {
-        return (await this.startRun({ name, description, selection }, userId, { draft })).run;
+        return (await this.startRun({ name, description, selection }, person, { draft })).run;
       } catch (error) {
         if (!(error instanceof DraftChangedError)) throw error;
       }
@@ -651,8 +656,11 @@ export class SemanticModelsService {
    * callers inside Knecta that made the connection themselves (a benchmark
    * suite): it need not have been tested by a person. `allowTakenName` lets such
    * a caller build a new model next to the one of the same name it will replace.
+   * `person` needs every connection of the selection; the run then works on it
+   * as checked here.
    */
-  async startRun(dto: CreateRunDto, userId: string, options: { trustedConnections?: boolean; allowTakenName?: boolean; partOfJob?: boolean; draft?: DraftForRun } = {}) {
+  async startRun(dto: CreateRunDto, person: PersonActor, options: { trustedConnections?: boolean; allowTakenName?: boolean; partOfJob?: boolean; draft?: DraftForRun } = {}) {
+    const userId = person.id;
     // The DTO holds exactly one of the two forms
     const selection = normalizeSelection(dto.selection ?? selectionOfLegacyBody(dto as LegacySelection));
     assertSelectionSize(selection);
@@ -661,7 +669,7 @@ export class SemanticModelsService {
     // The DTO requires a name without `draftId`
     const name = dto.name!;
 
-    const connections = await this.connectionsToRead(connectionIds);
+    const connections = await this.connectionsToUse(connectionIds, person);
 
     // Knecta makes the connection of a data import itself and never tests it: the import wrote its files
     let importConnectionId: string | null = null;
@@ -669,7 +677,7 @@ export class SemanticModelsService {
     // If dataImportId is provided, verify the import exists and is ready
     if (dto.dataImportId) {
       const dataImport = await this.prisma.dataImport.findUnique({
-        where: { id: dto.dataImportId },
+        where: { id: dto.dataImportId, ...(isAdministrator(person) ? {} : { createdByUserId: userId }) },
       });
       if (!dataImport) {
         throw new NotFoundException(`Data import '${dto.dataImportId}' not found`);
@@ -746,23 +754,31 @@ export class SemanticModelsService {
     return this.runs;
   }
 
-  /** The connections a run names; 404 for one that does not exist. */
-  private connectionsToRead(ids: readonly string[]) {
-    return Promise.all(
-      ids.map(async (id) => {
-        const connection = await this.prisma.dataConnection.findUnique({
-          where: { id },
-          select: { id: true, dbType: true, lastTestResult: true },
-        });
-        if (!connection) throw itemNotFound('connection', id);
-        return connection;
-      }),
-    );
+  /**
+   * The connections a request names (#1378): every way to name one comes here,
+   * directly or through `assertNewSources` and `SourceChoiceService`. The person
+   * needs `use` on each; 404 for the first they do not reach, as for an unknown
+   * id. Read from PostgreSQL each time. Call it before anything else that the
+   * answer to the connection could show in.
+   */
+  async connectionsToUse(ids: readonly string[], person: PersonActor) {
+    const wanted = [...new Set(ids.map((id) => id.toLowerCase()))];
+    if (wanted.length === 0) return [];
+    const found = await this.prisma.dataConnection.findMany({
+      where: { AND: [{ id: { in: wanted } }, this.access.where(person, 'connection')] },
+      select: { id: true, dbType: true, lastTestResult: true },
+    });
+    const byId = new Map(found.map((connection) => [connection.id, connection]));
+    return wanted.map((id) => {
+      const connection = byId.get(id);
+      if (!connection) throw itemNotFound('connection', id);
+      return connection;
+    });
   }
 
   /** 422 `SOURCE_NOT_DISCOVERABLE` for a connection that cannot list its tables, or was never tested successfully. */
   private async assertDiscoverable(
-    connections: Awaited<ReturnType<SemanticModelsService['connectionsToRead']>>,
+    connections: Awaited<ReturnType<SemanticModelsService['connectionsToUse']>>,
     isTrusted: (connectionId: string) => boolean = () => false,
   ): Promise<void> {
     for (const connection of connections) {
@@ -773,8 +789,8 @@ export class SemanticModelsService {
   }
 
   /** What a run on these connections needs, for a model that gets a new source (#644): the checks of `createRun`. */
-  async assertNewSources(connectionIds: readonly string[]): Promise<void> {
-    await this.assertDiscoverable(await this.connectionsToRead([...new Set(connectionIds)]));
+  async assertNewSources(connectionIds: readonly string[], person: PersonActor): Promise<void> {
+    await this.assertDiscoverable(await this.connectionsToUse(connectionIds, person));
   }
 
   /**

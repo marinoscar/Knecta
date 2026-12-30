@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { ItemAccessSchema } from '../access/access.responses';
 import { component, dateTime, openObject, pageOf } from '../openapi/response-schema';
 
+const OWNER_SETTING = 'Only with access level `owner`; for the connection of a data import, administrators only.';
+
 export const ConnectionSchema = component(
   'Connection',
   z.object({
@@ -10,22 +12,22 @@ export const ConnectionSchema = component(
     name: z.string(),
     description: z.string().nullable(),
     dbType: z.enum(['databricks', 'postgresql', 'mysql', 'sqlserver', 'snowflake', 's3', 'azure_blob']),
-    host: z.string(),
-    port: z.number(),
+    host: z.string().optional().describe(OWNER_SETTING),
+    port: z.number().optional().describe(OWNER_SETTING),
     databaseName: z.string().nullable(),
-    username: z.string().nullable(),
-    hasCredential: z.boolean(),
-    useSsl: z.boolean(),
-    options: openObject('Options of the database type, such as the Snowflake account or the storage bucket. Never a secret.').nullable(),
+    username: z.string().nullable().optional().describe(OWNER_SETTING),
+    hasCredential: z.boolean().optional().describe('Only with access level `owner`.'),
+    useSsl: z.boolean().optional().describe(OWNER_SETTING),
+    options: openObject('Options of the database type, such as the Snowflake account or the storage bucket. Never a secret. ' + OWNER_SETTING).nullable().optional(),
     capabilities: z.object({
       discovery: z.boolean(),
     }),
-    lastTestedAt: dateTime().nullable(),
-    lastTestResult: z.boolean().nullable(),
-    lastTestMessage: z.string().nullable(),
-    createdAt: dateTime(),
-    updatedAt: dateTime(),
-    createdByUserId: z.string().nullable(),
+    lastTestedAt: dateTime().nullable().optional().describe('Only with access level `owner`.'),
+    lastTestResult: z.boolean().nullable().optional().describe('Only with access level `owner`.'),
+    lastTestMessage: z.string().nullable().optional().describe(OWNER_SETTING),
+    createdAt: dateTime().optional().describe('Only with access level `owner`.'),
+    updatedAt: dateTime().optional().describe('Only with access level `owner`.'),
+    createdByUserId: z.string().nullable().optional().describe('Only with access level `owner`.'),
   }),
 );
 

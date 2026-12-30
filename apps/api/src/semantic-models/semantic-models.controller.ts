@@ -106,7 +106,7 @@ export class SemanticModelsController {
   @ApiData(SemanticModelRunSchema, { status: 201, description: 'The run, which has started, with its `selection` and `progress`; `contextParts` is answered by GET /runs/{runId} only' })
   @ApiResponse({ status: 400, description: 'Invalid request data, both `selection` and the older fields, more than one of contextParts, context and instructions, another field with draftId, or DRAFT_INCOMPLETE: the draft has no name or no tables (details.missing)' })
   @ApiResponse({ status: 403, description: 'Missing semantic_models:generate or connections:read' })
-  @ApiResponse({ status: 404, description: 'A connection or the data import does not exist, or DRAFT_NOT_FOUND: the draft is gone, or another person\'s' })
+  @ApiResponse({ status: 404, description: 'A connection does not exist or you have no access to it, the data import does not exist or is not yours, or DRAFT_NOT_FOUND: the draft is gone, or another person\'s' })
   @ApiResponse({
     status: 409,
     description:
@@ -127,9 +127,9 @@ export class SemanticModelsController {
   @ApiResponse({ status: 503, description: 'BULK_TIMEOUT: storing the run with its context took too long; no run is created' })
   async createRun(
     @Body() dto: CreateRunDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.service.createRun(dto, userId);
+    return this.service.createRun(dto, user);
   }
 
   @Get('runs/:runId')
@@ -395,7 +395,7 @@ export class SemanticModelsController {
   @ApiData(NewModelFromFileSchema, { status: 200, description: 'Dry run: what would be created, or the problems. Nothing is written' })
   @ApiData(NewModelFromFileSchema, { status: 201, description: 'The model was created' })
   @ApiResponse({ status: 400, description: 'Invalid request body, more than 100 entries in `sourceMap` or more than 20 connections' })
-  @ApiResponse({ status: 404, description: 'A connection does not exist' })
+  @ApiResponse({ status: 404, description: 'A connection does not exist, or you have no access to it' })
   @ApiResponse({ status: 409, description: 'SEMANTIC_MODEL_NAME_TAKEN: a semantic model already has the name, compared trimmed and without case; on a dry run too' })
   @ApiResponse({ status: 413, description: 'The request body is over the 1 MiB limit' })
   @ApiResponse({
@@ -411,10 +411,10 @@ export class SemanticModelsController {
   @ApiResponse({ status: 503, description: 'BULK_TIMEOUT: the write took too long, nothing was created' })
   async createFromFile(
     @Body() dto: ImportNewModelDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
     @Res({ passthrough: true }) res: FastifyReply,
   ) {
-    const result = await this.fromFile.create(dto, userId);
+    const result = await this.fromFile.create(dto, user);
     res.status(result.dryRun ? HttpStatus.OK : HttpStatus.CREATED);
     return result;
   }

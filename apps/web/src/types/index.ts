@@ -537,26 +537,30 @@ export interface DataConnection {
   name: string;
   description: string | null;
   dbType: DatabaseType;
-  host: string;
-  port: number;
+  // The optional fields are there only with access level `owner`
+  host?: string;
+  port?: number;
   databaseName: string | null;
-  username: string | null;
-  hasCredential: boolean;
-  useSsl: boolean;
-  options: Record<string, unknown> | null;
-  lastTestedAt: string | null;
-  lastTestResult: boolean | null;
-  lastTestMessage: string | null;
+  username?: string | null;
+  hasCredential?: boolean;
+  useSsl?: boolean;
+  options?: Record<string, unknown> | null;
+  lastTestedAt?: string | null;
+  lastTestResult?: boolean | null;
+  lastTestMessage?: string | null;
   /** What Knecta can do with this connection type; `discovery` false: it cannot list databases and tables. */
   capabilities?: { discovery: boolean };
-  createdByUserId: string | null;
-  createdAt: string;
-  updatedAt: string;
+  createdByUserId?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 /** `details` of the 409 `CONNECTION_IN_USE` that refuses a delete. */
 export interface ConnectionInUseDetails {
+  /** Those the person has access to. */
   semanticModels: { id: string; name: string }[];
+  /** Models that use the connection and that the person has no access to. */
+  hidden?: number;
   /** Live generation runs on the connection that have no semantic model yet. */
   activeRuns: number;
 }

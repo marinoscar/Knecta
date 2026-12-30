@@ -36,8 +36,8 @@ export class ModelDraftsController {
     description: 'Your own drafts of new semantic models, the last changed first, with counts in place of the tables and the context.',
   })
   @ApiData(ModelDraftListSchema, { description: 'Your drafts, and the most a person can have' })
-  async list(@CurrentUser('id') userId: string) {
-    return this.drafts.list(userId);
+  async list(@CurrentUser() user: RequestUser) {
+    return this.drafts.list(user);
   }
 
   @Post()
@@ -62,7 +62,7 @@ export class ModelDraftsController {
   @ApiResponse({ status: 503, description: 'BULK_TIMEOUT: the write took too long and nothing was changed' })
   async create(@Body() body: CreateModelDraftDto, @CurrentUser() user: RequestUser) {
     if (body.fromRunId && !user.permissions.includes(PERMISSIONS.SEMANTIC_MODELS_READ)) throw new ForbiddenException('Reading a run requires semantic_models:read');
-    return this.drafts.create(body, user.id);
+    return this.drafts.create(body, user);
   }
 
   @Get(':id')
@@ -71,8 +71,8 @@ export class ModelDraftsController {
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(ModelDraftSchema, { description: 'The draft; its context has a route of its own' })
   @ApiResponse({ status: 404, description: NOT_FOUND })
-  async get(@Param('id', ParseUUIDPipe) id: string, @CurrentUser('id') userId: string) {
-    return this.drafts.get(id, userId);
+  async get(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser) {
+    return this.drafts.get(id, user);
   }
 
   @Patch(':id')
@@ -86,8 +86,8 @@ export class ModelDraftsController {
   @ApiResponse({ status: 400, description: SELECTION_400 })
   @ApiResponse({ status: 404, description: NOT_FOUND })
   @ApiResponse({ status: 422, description: SELECTION_422 })
-  async update(@Param('id', ParseUUIDPipe) id: string, @Body() body: UpdateModelDraftDto, @CurrentUser('id') userId: string) {
-    return this.drafts.update(id, body, userId);
+  async update(@Param('id', ParseUUIDPipe) id: string, @Body() body: UpdateModelDraftDto, @CurrentUser() user: RequestUser) {
+    return this.drafts.update(id, body, user);
   }
 
   @Delete(':id')
@@ -126,18 +126,18 @@ export class ModelDraftsController {
     description:
       'Looks up the names in the notes and files of the draft on its connections, by the exact name without letter case, and returns those that are tables. ' +
       'A table counts for a section that holds its name as a whole word; a name that is short or a common word counts only with its schema before it. ' +
-      'Each connection is searched as in `GET /catalog/tables` without a database. A file that is still being read adds nothing yet. Calls no model and stores nothing; 30 per user per minute; not audited.',
+      'A connection that you do not reach any more is left out. Each connection is searched as in `GET /catalog/tables` without a database. A file that is still being read adds nothing yet. Calls no model and stores nothing; 30 per user per minute; not audited.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number, description: 'Default 25, at most 100' })
   @ApiData(DraftDocumentTablesSchema, { description: 'One page of the tables, and what could not be looked up' })
   @ApiResponse({ status: 400, description: 'Invalid query' })
-  @ApiResponse({ status: 404, description: `${NOT_FOUND}; or a connection of the draft no longer exists` })
+  @ApiResponse({ status: 404, description: NOT_FOUND })
   @ApiResponse({ status: 422, description: 'SOURCE_NOT_DISCOVERABLE: Knecta cannot list the tables of a connection of the draft (details.connectionId, details.reason)' })
   @ApiResponse({ status: 429, description: 'TOO_MANY_REQUESTS (details.retryAfterSeconds)' })
-  async tablesInDocuments(@Param('id', ParseUUIDPipe) id: string, @Query() query: DraftDocumentTablesQueryDto, @CurrentUser('id') userId: string) {
-    return this.documentTables.list(id, query, userId);
+  async tablesInDocuments(@Param('id', ParseUUIDPipe) id: string, @Query() query: DraftDocumentTablesQueryDto, @CurrentUser() user: RequestUser) {
+    return this.documentTables.list(id, query, user);
   }
 
   @Put(':id/context')
