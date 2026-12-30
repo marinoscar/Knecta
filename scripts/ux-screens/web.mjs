@@ -1148,7 +1148,7 @@ const SM_KEY_REFUSED_RUN = smRunOnly('r-key', 9, {
   name: 'Pedidos y clientes', status: 'failed', selectedTables: SM_KEY_TABLES, completedAt: ago(8), updatedAt: ago(8),
   progress: runProgress('describe_datasets', 24, { profile_tables: [3, 3], collect_evidence: [18, 18], describe_datasets: [3, 3] }, { status: 'failed', errorCode: 'llm_key_refused', startedAt: ago(9), finishedAt: ago(8), failedTables: SM_KEY_TABLES, tokensUsed: null }),
   report: {
-    ...SM_REPORT, outcome: 'failed', phases: SM_PHASES.slice(0, 3).map((ph, i) => ({ ...ph, status: i === 2 ? 'failed' : 'done', promptTokens: 0, completionTokens: 0 })), domains: undefined,
+    ...SM_REPORT, outcome: 'failed', phases: [{ ...SM_PHASES[0], name: 'read_context', warehouseQueries: 0 }, ...SM_PHASES.slice(0, 3)].map((ph, i) => ({ ...ph, status: i === 3 ? 'failed' : 'done', llmCalls: i === 3 ? 3 : 0, promptTokens: 0, completionTokens: 0 })), domains: undefined,
     datasets: { selected: 3, generated: 0, failed: SM_KEY_TABLES.map((table) => ({ table, reasonCode: 'llm_key_refused', message: 'The AI provider refused the key' })) },
     relationships: { kept: 0, rejected: 0, proofEnabled: true }, metrics: { kept: 0, rejected: 0, answer: 'skipped', items: [] },
     validation: { fatal: [], warnings: [], autoFixes: [] }, review: { ran: false, findings: [] },
@@ -1183,7 +1183,8 @@ const CAT_CONNECTIONS = [
 const queryHistory = (over = {}) => ({ supported: true, access: 'yes', windowDays: 365, available: true, enabled: false, days: 90, excludeLogins: [], grantSql: null, summary: null, ...over });
 const QUERY_HISTORY_OFF = queryHistory({ available: false, access: 'not_supported', windowDays: null });
 const QUERY_HISTORY_NONE = queryHistory({ supported: false, access: 'not_supported', windowDays: null });
-const QUERY_HISTORY_GRANT = 'GRANT IMPORTED PRIVILEGES ON DATABASE SNOWFLAKE TO ROLE KNECTA_READER;';
+// As `historyGrant` of apps/api/src/connections/drivers/snowflake-query-history.ts writes it
+const QUERY_HISTORY_GRANT = 'USE ROLE ACCOUNTADMIN;\nGRANT DATABASE ROLE SNOWFLAKE.GOVERNANCE_VIEWER TO ROLE KNECTA_READER;';
 const QUERY_HISTORY_ON = queryHistory({ enabled: true, summary: { queries: 48_200, people: 37, days: 90 } });
 const QUERY_HISTORY_ASK = queryHistory({ access: 'needs_permission', windowDays: null, grantSql: QUERY_HISTORY_GRANT });
 /** The cards of mock 03: w-1 can be read, w-2 and w-6 are of a type without it, w-3 holds files, w-8 lacks the permission. */
@@ -3005,11 +3006,12 @@ const toWhereFrom = async (p) => {
 };
 /** #1341: the Context card of the model page, the editor, what a change affects and the update (mocks 07 to 12). */
 const CARD_NOTES = `Net sales exclude returns and orders with STATUS = 'TEST'.
-Fiscal year starts on October 1.
+Fiscal year starts on July 1.
 An "order" is a customer order. A "purchase order" is what we send a supplier.`;
 const CARD_NEW_NOTE = 'A customer is active when it has an order in the last 12 months.';
 /** Uploaded again: a file replaces the one of its own name. */
 const CARD_POLICY = 'Política de devoluciones.pdf';
+const CARD_ACTIVE = 'Clientes activos.md';
 const cardContext = (parts, over = {}) => {
   const context = parts.map((x) => x.text).filter(Boolean).join('\n\n') || null;
   return { ...SMS_CONTEXT, createdBy: { id: 'u-2', name: 'María López' }, updatedBy: { id: 'u-2', name: 'María López' }, updatedAt: ago(200), context, length: context?.length ?? 0, parts, ...over };
@@ -3021,12 +3023,12 @@ const cardParts = (notes, { newPolicy = false } = {}) => [
   newPolicy ? contextFile('cf-10', CARD_POLICY, { pages: 61 }) : contextFile('cp-4', CARD_POLICY, { pages: 58 }),
 ];
 const CARD_BEFORE = cardContext(cardParts(CARD_NOTES));
-const CARD_AFTER = cardContext(cardParts(`${CARD_NOTES}\n${CARD_NEW_NOTE}`, { newPolicy: true }), { updatedAt: ago(0), modelVersion: 8 });
+const CARD_AFTER = cardContext([...cardParts(CARD_NOTES, { newPolicy: true }), contextFile('cf-11', CARD_ACTIVE, { mime: 'text/markdown', bytes: 2_400, words: 380 })], { updatedAt: ago(0), modelVersion: 8 });
 const CARD_EMPTY = cardContext([], { createdBy: null, updatedBy: null, updatedAt: null });
 const CARD_IMPACT = {
   changes: [
     { kind: 'file_replaced', partId: 'cp-4', title: CARD_POLICY, everything: false, datasets: ['returns', 'order_lines'], metrics: ['net_sales', 'return_rate'] },
-    { kind: 'file_added', partId: null, title: 'Clientes activos.md', everything: false, datasets: ['customers'], metrics: ['active_customers', 'orders_per_customer'] },
+    { kind: 'file_added', partId: null, title: CARD_ACTIVE, everything: false, datasets: ['customers'], metrics: ['active_customers', 'orders_per_customer'] },
   ],
   everything: false, datasets: ['customers', 'order_lines', 'returns'], metrics: ['active_customers', 'net_sales', 'orders_per_customer', 'return_rate'], unchanged: false,
 };
@@ -3053,12 +3055,16 @@ const cardWaitingRow = ([kind, key], i) => ({
 /** `after`: the page after a save; the GET answers the new context once it is written. */
 const contextCard = ({ context = CARD_BEFORE, impact = CARD_IMPACT, runs = SM_RUNS, runRefused } = {}) => {
   let saved = false;
+  let uploads = 0;
   return (method, path) => {
     const p = path.split('?')[0];
     const q = new URLSearchParams(path.split('?')[1] ?? '');
     // The page is loaded again for the next size
-    if (p.endsWith('/auth/refresh')) saved = false;
+    if (p.endsWith('/auth/refresh')) { saved = false; uploads = 0; }
     if (/\/m-1\/context\/impact$/.test(p)) return impact;
+    // `cardAddFile` adds CARD_ACTIVE after the policy
+    if (method === 'POST' && /\/m-1\/context\/files$/.test(p)) uploads += 1;
+    if (p.endsWith('/context/files/cf-11') || (method === 'POST' && /\/m-1\/context\/files$/.test(p) && uploads > 1)) return { fileId: 'cf-11', jobId: 'cj-11', staged: true, kind: 'file', fileName: CARD_ACTIVE, mime: 'text/markdown', bytes: 2_400, pages: null, pagesRead: null, pagesWithoutText: null, chars: 2_300, words: 380, readStatus: 'read', progress: null };
     if (/\/m-1\/context\/files/.test(p)) return { fileId: 'cf-10', jobId: 'cj-10', staged: true, kind: 'file', fileName: CARD_POLICY, mime: 'application/pdf', bytes: 2_100_000, pages: 61, pagesRead: 61, pagesWithoutText: 0, chars: 150_000, words: 24_000, readStatus: 'read', progress: null };
     if (/\/m-1\/context$/.test(p)) {
       if (method !== 'GET') { saved = true; return CARD_AFTER; }
@@ -3068,7 +3074,7 @@ const contextCard = ({ context = CARD_BEFORE, impact = CARD_IMPACT, runs = SM_RU
     if (method !== 'GET') return undefined;
     if (/\/semantic-models\/runs\/r-ctx$/.test(p)) return CARD_UPDATE_RUN;
     if (/\/m-1\/runs$/.test(p)) return saved && !runRefused ? [CARD_UPDATE_RUN, ...SM_RUNS] : runs;
-    if (saved && !runRefused && /\/m-1\/elements$/.test(p)) {
+    if (saved && !runRefused && /\/m-1\/elements$/.test(p) && q.get('sort') !== 'review') {
       const items = CARD_WAITING.map(cardWaitingRow).filter((r) => r.kind === q.get('kind'));
       return { items, total: items.length, page: 1, pageSize: 100, totalPages: 1, modelVersion: 9 };
     }
@@ -3076,22 +3082,35 @@ const contextCard = ({ context = CARD_BEFORE, impact = CARD_IMPACT, runs = SM_RU
     return undefined;
   };
 };
-const cardEdit = async (p) => {
-  await p.getByRole('button', { name: 'Edit context' }).click();
-  await p.getByRole('dialog', { name: /Edit context/ }).getByRole('textbox', { name: 'Context' }).press('Control+End');
-  await p.getByRole('textbox', { name: 'Context' }).pressSequentially(`\n${CARD_NEW_NOTE}`);
+const cardNewPolicy = async (p) => {
   await p.getByLabel('Files to add', { exact: true }).setInputFiles({ name: CARD_POLICY, mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7') });
   await p.getByText('New', { exact: true }).waitFor();
   // The stored one: the new one is under it
   await p.getByRole('button', { name: `Remove ${CARD_POLICY}` }).first().click();
   await p.waitForTimeout(900);
 };
-const cardImpact = async (p) => {
-  await cardEdit(p);
+/** A changed note and a file uploaded again. */
+const cardEdit = async (p) => {
+  await p.getByRole('button', { name: 'Edit context' }).click();
+  await p.getByRole('dialog', { name: /Edit context/ }).getByRole('textbox', { name: 'Context' }).press('Control+End');
+  await p.getByRole('textbox', { name: 'Context' }).pressSequentially(`\n${CARD_NEW_NOTE}`);
+  await cardNewPolicy(p);
+};
+/** Files only: a changed note would affect the whole model. */
+const cardAddFile = async (p) => {
+  await p.getByRole('button', { name: 'Edit context' }).click();
+  await cardNewPolicy(p);
+  await p.getByLabel('Files to add', { exact: true }).setInputFiles({ name: CARD_ACTIVE, mimeType: 'text/markdown', buffer: Buffer.from('# Clientes activos') });
+  await p.getByRole('button', { name: `Remove ${CARD_ACTIVE}` }).waitFor();
+  await p.getByText('New', { exact: true }).nth(1).waitFor();
+};
+const cardImpactOf = (edit) => async (p) => {
+  await edit(p);
   await p.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
   await p.getByRole('radio', { name: /Save only/ }).waitFor();
   await p.waitForTimeout(500);
 };
+const cardImpact = cardImpactOf(cardAddFile);
 const cardSave = async (p) => {
   await cardImpact(p);
   await p.getByRole('button', { name: 'Save and update' }).click();
@@ -3099,6 +3118,7 @@ const cardSave = async (p) => {
 /** The history with a changed context and the update after it, as its two newest versions. */
 const contextHistory = (method, path) => {
   const body = HISTORY.respond(method, path);
+  if (method === 'GET' && /\/semantic-models\/m-1$/.test(path)) return { ...body, modelVersion: 50 };
   if (!body?.items || !/\/history$/.test(path.split('?')[0])) return body;
   const [newest] = body.items;
   const maria = { id: 'u-maria', displayName: 'María López' };
@@ -3107,7 +3127,7 @@ const contextHistory = (method, path) => {
     ...body, currentVersion: 50, total: body.total + 2,
     items: [
       own(50, 2, 'regenerated', { regenerationScope: 'context_change', current: true, labels: [{ kind: 'dataset', key: 'returns', fields: ['description'] }], counts: { dataset: { added: 0, changed: 3, removed: 0, affected: 0 }, metric: { added: 0, changed: 4, removed: 0, affected: 0 } }, elementCount: 7 }),
-      own(49, 6, 'context_updated', { contextChange: { notesAdded: 0, notesChanged: 1, notesRemoved: 0, filesAdded: 0, filesReplaced: 1, filesRemoved: 0 } }),
+      own(49, 6, 'context_updated', { contextChange: { notesAdded: 0, notesChanged: 0, notesRemoved: 0, filesAdded: 1, filesReplaced: 1, filesRemoved: 0 } }),
       { ...newest, current: false }, ...body.items.slice(1),
     ],
   };
@@ -4114,7 +4134,7 @@ const SHOTS = [
   regenerationShot('semantic-model-regeneration-status', {}),
   regenerationShot('semantic-model-regeneration-running', { action: seeRegeneration }),
   regenerationShot('semantic-model-regeneration-connection-lost', connectionLost(REGENERATION, { action: seeRegeneration })),
-  regenerationShot('semantic-model-regeneration-stopped', thenEnds(REGENERATION, SM_REGENERATION_ENDS.stopped, 'The run stopped at step 3', { action: seeRegeneration })),
+  regenerationShot('semantic-model-regeneration-stopped', thenEnds(REGENERATION, SM_REGENERATION_ENDS.stopped, 'The run stopped at step 5', { action: seeRegeneration })),
   regenerationShot('semantic-model-regeneration-done', thenEnds(REGENERATION, SM_REGENERATION_ENDS.done, 'The model is up to date', { action: seeRegeneration })),
   { name: 'semantic-model-runs', path: '/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1000, action: async (p) => { await p.getByRole('tab', { name: 'Runs' }).click(); await p.waitForTimeout(800); } },
   // #1340: the steps of the wizard (docs/ux/mocks/semantic-model-context-and-evidence/01-name to 05-generate), and the offer of an unfinished one.
@@ -4135,7 +4155,7 @@ const SHOTS = [
   wizardShot('semantic-model-wizard-context-over', { path: '/semantic-models/new?draft=d-context-over', viewports: ['desktop', 'phone'], tall: true, contextWindow: 16_000, action: wizardLongNotes }),
   wizardShot('semantic-model-wizard-connections', { path: '/semantic-models/new?draft=d-connections', tall: true }),
   // #1349: query history on the cards (mock 03): each state, what to ask for, and SQL files instead
-  wizardShot('semantic-model-wizard-query-history', { tall: true, path: '/semantic-models/new?draft=d-history', modes: ['dark'], respond: wizardHistories() }),
+  wizardShot('semantic-model-wizard-query-history', { tall: true, path: '/semantic-models/new?draft=d-history', respond: wizardHistories() }),
   wizardShot('semantic-model-wizard-query-history-ask', {
     tall: true, path: '/semantic-models/new?draft=d-history', viewports: ['desktop', 'phone'], modes: ['dark'], respond: wizardHistories({ 'w-1': queryHistory({ access: 'unknown', windowDays: null }) }),
     action: async (p) => {
@@ -4514,7 +4534,7 @@ const SHOTS = [
   }),
   cardShot('card-edit', { dialog: true, sizes: { desktop: { width: 1440, height: 1200 }, phone: { width: 390, height: 1200 } }, respond: contextCard(), action: cardEdit }),
   cardShot('impact', { dialog: true, sizes: { desktop: { width: 1440, height: 1200 }, phone: { width: 390, height: 1100 } }, respond: contextCard(), action: cardImpact }),
-  cardShot('impact-everything', { modes: ['dark'], dialog: true, sizes: { desktop: { width: 1440, height: 1200 }, phone: { width: 390, height: 1100 } }, respond: contextCard({ impact: CARD_IMPACT_ALL }), action: cardImpact }),
+  cardShot('impact-everything', { modes: ['dark'], dialog: true, sizes: { desktop: { width: 1440, height: 1200 }, phone: { width: 390, height: 1100 } }, respond: contextCard({ impact: CARD_IMPACT_ALL }), action: cardImpactOf(cardEdit) }),
   cardShot('updated', {
     tall: true, respond: contextCard(),
     action: async (p) => {
