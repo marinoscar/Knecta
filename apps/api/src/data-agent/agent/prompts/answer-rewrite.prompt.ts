@@ -11,6 +11,8 @@ export function buildAnswerRewritePrompt(
   plan: PlanArtifact,
   steps: Array<{ stepId: number; description: string; data: StepResultData }>,
   caveats: string[],
+  /** `buildNumberFormatsSection` of the answering steps (NF.8); empty: the prompt is unchanged. */
+  numberFormats: string = '',
 ): string {
   const resultsSection = steps
     .map(({ stepId, description, data }) => {
@@ -38,7 +40,7 @@ Grain: ${plan.grain}
 
 ## Result rows
 ${resultsSection}
-${caveatsSection}
+${caveatsSection}${numberFormats}
 ## Instructions
 
 1. Start with a direct answer to the question.

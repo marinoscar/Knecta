@@ -1,6 +1,6 @@
 # Number formats of result columns
 
-Status: the format is worked out and sent (NF.1, #1485) and can be stored on a field or metric of a semantic model (NF.4, #1488; epic #1484). Editors and drawing: see "Not built yet".
+Status: the format is worked out and sent (NF.1, #1485), can be stored on a field or metric of a semantic model (NF.4, #1488), is drawn by the web result table and live preview (NF.2, #1486), and the answer text and the Deep research report write numbers in it (NF.8, #1492; epic #1484). Charts and editors: see "Not built yet".
 
 An answer once showed the year 2023 as `2,023`. A number alone does not say what it is, so the API decides, for every numeric column of a result, what the number means. The web and later consumers only draw it.
 
@@ -118,6 +118,15 @@ No other key is allowed. A format on a dataset, relationship or concept means no
 
 **In an answer** (`apps/api/src/data-agent/agent/utils/model-formats.ts`): built once per answer from the model as it is now, so no rebuild is needed; no query, no cache. A result column traced to a table and column finds the dataset among those of the step's connection, then the field that reads the column (for a query dataset also the field of that name). The rules for aggregates apply to the format: `SUM(net_amount)` keeps an amount in USD, `COUNT` is a count, `net_amount / orders` gets none. A calculated column (not a plain one) with the name of a metric that states a format, without case, takes the metric's. Two metrics of one name with different formats state nothing. Standard and Deep research do the same.
 
+## In the web
+
+`apps/web/src/ui/numberFormat.ts` (design system §8.15):
+
+- `formatNumberValue` behaves as the API's and runs the same vectors; its locale is the browser's.
+- The result table (also in a shared chat) and the live preview write a numeric cell with `formatNumberCell`: the column's format, else `fallbackFormat` (rules 3 and 4 over the stored rows; the SQL is not read). A value of 1e15 or more is shown as it is.
+- `year` and `code` columns are left-aligned. Where the shown text says something else than the value (rounded, `%`, currency, unit), the table gives the exact value on hover, focus and to assistive technology.
+- The research report shows no table of stored rows.
+
 ## Where it is
 
 - `stepResults[].columns[].format` in message metadata (Standard mode, the joined result of several connections included), absent when a column has none.
@@ -126,6 +135,14 @@ No other key is allowed. A format on a dataset, relationship or concept means no
 - For a result joined from several results (`duckdb`), a column takes the format of the input column of the same name, unless two inputs differ.
 
 Types and formats are worked out over all returned rows, not only the 100 stored. If working them out fails, the step goes on without a format.
+
+## In the text the API and the model write
+
+**Answer text.** The model that writes a data answer sees raw rows. When a column has a format whose `source` is not `default`, its prompt has the block **How to write the numbers**: one line per column (at most 30), by name, with a fixed description of the format and, for a percent, whether the values are fractions or already percents. An amount without a currency says not to add one. The block holds no value of the result, and without a line the prompt is unchanged. The rewrite after a failed answer numbers check gets the same block (`DATA_AGENT.md`, "The Explainer").
+
+**Deep research report.** Code writes every figure of the report: each value slot is formatted with `formatNumberValue` in `en-US`. A `year` or `code` column is a label: it is never summed, averaged or compared (`DATA_AGENT_RESEARCH.md`, "Report as built").
+
+The rows fallback of both (`column = value` lines) shows the raw values.
 
 ## Rules that must hold
 
@@ -141,9 +158,7 @@ Types and formats are worked out over all returned rows, not only the 100 stored
 
 ## Not built yet
 
-- NF.2 (#1486): the web result table and preview draw the formats.
 - NF.3 (#1487): charts.
 - NF.5 (#1489): editors.
 - NF.6 (#1490): proposed at generation.
 - NF.7 (#1491): Excel.
-- NF.8 (#1492): the answer text and the research report.

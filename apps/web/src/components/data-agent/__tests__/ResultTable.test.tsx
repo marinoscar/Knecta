@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, fireEvent, within, waitFor } from '@testing-library/react';
+import { screen, fireEvent, within, waitFor, act } from '@testing-library/react';
 import { render } from '../../../__tests__/utils/test-utils';
 import { ResultTable } from '../ResultTable';
 import type { ResultColumn } from '../../../types';
@@ -92,5 +92,100 @@ describe('ResultTable', () => {
     expect(screen.getByTestId('result-table-note')).toHaveTextContent('1,240 rows · showing the first 3; Copy and Download CSV give these 3');
     rerender(<ResultTable columns={columns} rows={rows} rowCount={3} truncated />);
     expect(screen.getByTestId('result-table-note')).toHaveTextContent('the query stopped at its row limit');
+  });
+});
+
+describe('ResultTable number formats (NF.2)', () => {
+  const yearColumns: ResultColumn[] = [
+    { name: 'order_year', label: 'Order year', type: 'number', format: { kind: 'year', source: 'sql' } },
+    { name: 'total', label: 'Total', type: 'number', format: { kind: 'amount', decimals: 2, source: 'sql' } },
+    { name: 'share', label: 'Share', type: 'number', format: { kind: 'percent', decimals: 1, percentScale: 'fraction', source: 'model' } },
+  ];
+  const yearRows = [
+    [2023, '900', 0.125],
+    [2024, '1200.5', 0.5],
+    [2025, '1000', 0.3333],
+  ];
+  const cells = (index: number) =>
+    within(screen.getByRole('table'))
+      .getAllByRole('row')
+      .slice(1)
+      .map((r) => within(r).getAllByRole('cell')[index]);
+  const texts = (index: number) => cells(index).map((c) => c.textContent);
+
+  let writeText: ReturnType<typeof vi.fn>;
+  beforeEach(() => {
+    writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('writes a year without a separator, left-aligned with its header, and a column with one number of decimals', () => {
+    render(<ResultTable columns={yearColumns} rows={yearRows} rowCount={3} />);
+    expect(texts(0)).toEqual(['2023', '2024', '2025']);
+    expect(cells(0)[0]).toHaveClass('MuiTableCell-alignLeft');
+    expect(screen.getByRole('columnheader', { name: /Order year/ })).toHaveClass('MuiTableCell-alignLeft');
+    expect(cells(1)[0]).toHaveClass('MuiTableCell-alignRight');
+    expect(texts(1)).toEqual(['900.00', '1,200.50', '1,000.00']);
+    expect(texts(2)).toEqual(['12.5%', '50.0%', '33.3%']);
+  });
+
+  it('formats a stored result without formats', () => {
+    render(
+      <ResultTable
+        columns={[
+          { name: 'order_year', label: 'order_year', type: 'number' },
+          { name: 'total_net_amount', label: 'total_net_amount', type: 'number' },
+        ]}
+        rows={[
+          [2023, '9874120.5'],
+          [2026, '12480350.75'],
+        ]}
+        rowCount={2}
+      />,
+    );
+    expect(texts(0)).toEqual(['2023', '2026']);
+    expect(texts(1)).toEqual(['9,874,120.50', '12,480,350.75']);
+  });
+
+  it('gives the exact value on hover, on focus and in the accessible name, with one tab stop', async () => {
+    render(<ResultTable columns={yearColumns} rows={yearRows} rowCount={3} />);
+    const cell = screen.getByRole('cell', { name: '33.3%, exact value 0.3333' });
+    fireEvent.mouseOver(cell);
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('0.3333');
+    fireEvent.mouseLeave(cell);
+    // No exact value, no tooltip or tab stop
+    expect(cells(1)[0]).not.toHaveAttribute('aria-label');
+    expect(cells(1)[0]).not.toHaveAttribute('tabindex');
+    const shares = cells(2);
+    expect(shares.map((c) => c.getAttribute('tabindex'))).toEqual(['0', '-1', '-1']);
+    act(() => shares[0].focus());
+    fireEvent.keyDown(shares[0], { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(shares[1]);
+    fireEvent.keyDown(shares[1], { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(shares[2]);
+    fireEvent.keyDown(shares[2], { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(shares[1]);
+    expect(shares.map((c) => c.getAttribute('tabindex'))).toEqual(['-1', '0', '-1']);
+  });
+
+  it('copies and downloads raw values and sorts by the value', async () => {
+    const createObjectURL = vi.fn().mockReturnValue('blob:x');
+    Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    render(<ResultTable columns={yearColumns} rows={yearRows} rowCount={3} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Total' }));
+    expect(texts(1)).toEqual(['1,200.50', '1,000.00', '900.00']);
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+    expect((writeText.mock.calls[0][0] as string).split('\n')[1]).toBe('2024\t1200.5\t0.5');
+    fireEvent.click(screen.getByRole('button', { name: 'Download CSV' }));
+    const blob = createObjectURL.mock.calls[0][0] as Blob;
+    const csv = await new Promise<string>((done) => {
+      const reader = new FileReader();
+      reader.onload = () => done(String(reader.result));
+      reader.readAsText(blob);
+    });
+    expect(csv.replace(/^\uFEFF/, '').split('\r\n')[1]).toBe('2024,1200.5,0.5');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument());
   });
 });
