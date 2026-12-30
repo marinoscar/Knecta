@@ -9,6 +9,9 @@ export const CHECK_STATUS_VALUES = ['passed', 'failed', 'inconclusive', 'not_che
 
 export const ELEMENT_ORIGIN_VALUES = ['declared', 'inferred', 'model_suggested', 'generated', 'imported', 'user'] as const;
 
+export const ELEMENT_SORT_VALUES = ['review', 'name'] as const;
+export const ELEMENT_SOURCE_VALUES = ['names_only'] as const;
+
 /** One value or several: `failed`, `failed,inconclusive` (query) or an array (body). */
 const oneOrMany = <T extends readonly [string, ...string[]]>(values: T) =>
   z.preprocess(
@@ -28,6 +31,10 @@ const elementFilterShape = {
 export const elementQuerySchema = z.object({
   kind: z.enum(ELEMENT_KIND_VALUES).optional(),
   ...elementFilterShape,
+  /** #1350: no provenance beyond the database itself. */
+  source: z.enum(ELEMENT_SOURCE_VALUES).optional(),
+  /** #1350: absent is `name`: by kind, then key. */
+  sort: z.enum(ELEMENT_SORT_VALUES).optional(),
   page: z.coerce.number().int().min(1).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(50),
 });

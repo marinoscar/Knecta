@@ -18,6 +18,8 @@ export interface EvidenceSourceReport {
   sourceKey: string | null;
   /** Of a SQL file: the part of the context. */
   partId: string | null;
+  /** #1350: of a SQL file that was read, the sources whose tables it names. */
+  sourceKeys?: string[];
   status: EvidenceReadStatus;
   /** Why the source was not read, or not all of it; the sentences are in `runs/evidenceText.ts`. */
   code: string | null;

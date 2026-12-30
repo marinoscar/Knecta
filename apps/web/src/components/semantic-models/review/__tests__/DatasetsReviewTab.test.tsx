@@ -762,3 +762,75 @@ describe('DatasetsReviewTab, a dataset from a query', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });
+
+describe('DatasetsReviewTab: order and source (#1350)', () => {
+  beforeEach(() => {
+    datasets = DATASETS;
+    fields = FIELDS;
+    serve();
+  });
+  afterEach(() => {
+    restoreViewport?.();
+    restoreViewport = null;
+  });
+
+  it('asks for review order by default, offers Name, and filters each list on its own (#1350)', async () => {
+    viewport(1400);
+    const user = userEvent.setup();
+    datasets = Array.from({ length: 60 }, (_, i) => element({ id: `d-${i}`, key: i === 0 ? 'orders' : `t${i}`, name: i === 0 ? 'orders' : `t${i}` }));
+    renderTab({ lastRun: null });
+    await screen.findByRole('table', { name: 'Fields of orders' });
+    const last = (kind: string) => Object.fromEntries(calls.filter((c) => c.get('kind') === kind).at(-1)!);
+    expect(last('dataset')).toMatchObject({ sort: 'review' });
+    expect(last('field')).toMatchObject({ sort: 'review' });
+    expect(last('dataset').source).toBeUndefined();
+    expect(last('field').source).toBeUndefined();
+
+    await user.click(within(screen.getByRole('navigation', { name: 'Pages of datasets' })).getByRole('button', { name: 'Go to page 2' }));
+    await waitFor(() => expect(last('dataset').page).toBe('2'));
+    await user.click(screen.getByRole('combobox', { name: 'Order' }));
+    await user.click(await screen.findByRole('option', { name: 'Name' }));
+    await waitFor(() => expect(last('dataset')).toMatchObject({ sort: 'name', page: '1' }));
+    await waitFor(() => expect(last('field')).toMatchObject({ sort: 'name' }));
+
+    await user.click(screen.getByRole('checkbox', { name: 'No source beyond names, datasets' }));
+    await waitFor(() => expect(last('dataset')).toMatchObject({ source: 'names_only', page: '1' }));
+    expect(last('field').source).toBeUndefined();
+
+    await user.click(screen.getByRole('checkbox', { name: 'No source beyond names, fields' }));
+    await waitFor(() => expect(last('field')).toMatchObject({ source: 'names_only', sort: 'name' }));
+  });
+
+  it('reads the order and both filters from the address, and says when a filter leaves nothing (#1350)', async () => {
+    viewport(1400);
+    fields = [];
+    renderTab({}, `/semantic-models/${MODEL}/datasets?sort=name&fieldSource=names_only`);
+    expect(await screen.findByText('Every field of this dataset has a source beyond its name.')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'No source beyond names, fields' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'No source beyond names, datasets' })).not.toBeChecked();
+    expect(screen.getByRole('combobox', { name: 'Order' })).toHaveTextContent('Name');
+    expect(calls.find((c) => c.get('kind') === 'dataset')!.get('source')).toBeNull();
+    expect(calls.find((c) => c.get('kind') === 'field')!.get('source')).toBe('names_only');
+  });
+
+  it('says when every dataset has a source, and hides the failed tables then (#1350)', async () => {
+    viewport(1400);
+    datasets = [];
+    renderTab({}, `/semantic-models/${MODEL}/datasets?source=names_only`);
+    expect(await screen.findByText('Every dataset here has a source beyond its names.')).toBeInTheDocument();
+    expect(screen.queryByText('inventory_snapshots')).not.toBeInTheDocument();
+  });
+
+  it('says where each dataset and field comes from, and nothing for a row that does not say (#1350)', async () => {
+    viewport(1400);
+    datasets = [{ ...DATASETS[0], provenance: [{ kind: 'query_history', statements: 14 }] }, DATASETS[1]];
+    fields = [{ ...FIELDS[0], provenance: null }, FIELDS[1]];
+    renderTab();
+    const table = await screen.findByRole('table', { name: 'Fields of orders' });
+    expect(within(datasetList()).getAllByRole('button')[0]).toHaveTextContent('Seen in 14 queries');
+    expect(within(datasetList()).getAllByRole('button')[1]).toHaveTextContent(/^customersReviewed$/);
+    const rows = within(table).getAllByRole('row');
+    expect(rows[1]).toHaveTextContent('From names only');
+    expect(rows[2]).not.toHaveTextContent('From names only');
+  });
+});

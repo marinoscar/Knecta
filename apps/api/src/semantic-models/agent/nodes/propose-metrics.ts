@@ -24,7 +24,8 @@ import { callTablesOf, givenCall } from '../../context/given-context';
 import { tableIdsOf } from '../../evidence/run-tables';
 import { extractTokenUsage } from '../utils';
 import { lengthWithoutContext } from '../../context/context-block';
-import { contextOfCall } from '../../context/run-call-context';
+import { promptOfCall } from '../../context/run-call-context';
+import { promptBudgetTokens } from '../../context/context-selection';
 import { tablesOfDatasets } from '../../context/sections/section-vocabulary';
 import { ContextCall, PhaseWindow, endsAllCalls, runWithContext } from '../../context/context-window';
 import { warehouseEngineName } from '../metrics/warehouse-engine';
@@ -35,7 +36,7 @@ import { byDataset } from '../../sources/dataset-source';
 
 const logger = new Logger('ProposeMetrics');
 
-/** Prompt size without the generation context (estimated tokens, 4 characters each) above which the model is split into connected groups. */
+/** Prompt size without the generation context (estimated tokens, 4 characters each) above which the model is split into connected groups; less when the context every call carries leaves less of the window. */
 export const METRICS_PROMPT_TOKEN_BUDGET = 30000;
 
 export interface ProposeMetricsSettings {
@@ -167,12 +168,8 @@ export function createProposeMetricsNode(
     const build = (datasets: OSIDataset[]) => {
       const names = new Set(datasets.map((d) => d.name));
       const rels = relationships.filter((r) => names.has(r.from) && names.has(r.to));
-      const context = contextOfCall(state, {
-        step: 'check_metrics',
-        phase: 'metrics',
-        tables: tablesOfDatasets(datasets, state.sources ?? []),
-      });
-      const prompt = buildProposeMetricsPrompt({
+      const call = { step: 'check_metrics', phase: 'metrics', tables: tablesOfDatasets(datasets, state.sources ?? []) } as const;
+      return promptOfCall(state, call, (context) => buildProposeMetricsPrompt({
         modelName,
         datasets: metricPromptDatasets(datasets, rels, state.tableProfiles ?? [], (d) => promptConnectionOfDataset(d, state.sources ?? [], { stated: true })),
         relationships: promptRelationships(rels),
@@ -181,14 +178,13 @@ export function createProposeMetricsNode(
         usage: metricUsageBlock(state.usage ?? [], tableIdsOf(datasets, state.sources ?? [])),
         // #563: the engine the formulas must run on; with several sources each dataset names its own
         engine: severalSources(state.sources) ? null : warehouseEngineName(state.sources[0]?.dbType),
-      });
-      return { prompt, context };
+      }));
     };
 
     let prompts = [build(state.datasets)];
     let groups = 1;
     let calledWith = [state.datasets];
-    if (lengthWithoutContext(prompts[0].prompt, prompts[0].context) / 4 > METRICS_PROMPT_TOKEN_BUDGET) {
+    if (lengthWithoutContext(prompts[0].prompt, prompts[0].context) / 4 > promptBudgetTokens(METRICS_PROMPT_TOKEN_BUDGET, settings.window, prompts[0].context)) {
       const split = connectedDatasetGroups(state.datasets, relationships);
       if (split.length > 1) {
         prompts = split.map(build);

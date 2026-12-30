@@ -8,7 +8,7 @@ import type { CallContext, PromptContext } from './context-block';
 import type { ContextContent, MatchedSection, MatchedSections, PhasePlans } from './context-content';
 import { isSelected } from './context-content';
 import type { SchemaNamesCode } from './schema-tables.service';
-import { SectionIndex, chooseSections, selectedPrefix, targetedBlock, wholeContext, type CallTable, type ChosenSections, type ContextMode, type ContextSection } from './context-selection';
+import { SectionIndex, callBudgetTokens, chooseSections, selectedPrefix, targetedBlock, wholeContext, type CallTable, type ChosenSections, type ContextMode, type ContextSection } from './context-selection';
 import { estimateContextTokens } from './context-window';
 
 /** `report.context` of a run. */
@@ -39,6 +39,8 @@ export interface RunCall {
   phase: string;
   /** The tables the call is about; none for a call about no table. */
   tables: readonly CallTable[];
+  /** Size of the prompt without its context (SCE.20); read only when sections are chosen. A call about no table has none to choose. */
+  promptCharacters?: () => number;
 }
 
 interface StepCount {
@@ -80,10 +82,10 @@ export class RunCallContext {
   }
 
   /** Null when the calls of the phase read the whole context. */
-  private choose({ phase, tables }: Omit<RunCall, 'step'>): (ChosenSections & { context: CallContext }) | null {
+  private choose({ phase, tables, promptCharacters }: Omit<RunCall, 'step'>): (ChosenSections & { context: CallContext }) | null {
     const plan = this.plans[phase];
     if (!plan || !isSelected(plan) || !this.sections) return null;
-    const chosen = chooseSections(this.index.about(tables), plan.budgetTokens, this.prefix.length);
+    const chosen = chooseSections(this.index.about(tables), callBudgetTokens(plan, promptCharacters?.() ?? 0), this.prefix.length);
     const sections = [...chosen.sent, ...this.sections.general].map(({ id }) => id);
     return { ...chosen, context: { prefix: this.prefix, targeted: targetedBlock(chosen.sent, this.sections.textOf), sections } };
   }
@@ -147,3 +149,16 @@ export class RunCallContext {
 /** The context of a call of a run; without `read_context` (a test, a replay of one node) the text of the run. */
 export const contextOfCall = (state: { context?: RunCallContext | null; instructions?: string | null }, call: RunCall): PromptContext =>
   state.context ? state.context.contextFor(call) : (state.instructions ?? null);
+
+/**
+ * The prompt of a call with its context first. `build` is asked for the prompt
+ * without a context too, so that the two together fit the window.
+ */
+export function promptOfCall(
+  state: Parameters<typeof contextOfCall>[0],
+  call: Omit<RunCall, 'promptCharacters'>,
+  build: (context: PromptContext) => string,
+): { prompt: string; context: PromptContext } {
+  const context = contextOfCall(state, { ...call, promptCharacters: () => build(null).length });
+  return { prompt: build(context), context };
+}

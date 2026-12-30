@@ -48,6 +48,8 @@ export interface EvidenceSourceReport extends EvidenceReadSummary {
   sourceKey: string | null;
   /** Of a SQL file: the part of the context. */
   partId: string | null;
+  /** Of a SQL file: the sources whose tables its claims name (#1350). Absent when it was not read. */
+  sourceKeys?: string[];
   status: EvidenceReadRecord['status'];
   code: EvidenceReadCode | null;
   /** Views the login may not read. */
@@ -282,7 +284,7 @@ export async function collectRunEvidence(input: CollectRunEvidenceInput, deps: C
     const source = sourceReport({ ...f, code: reader ? null : 'not_supported', unreadable: 0, leftOut: 0, databasesFailed: 0, durationMs: f.durationMs + Date.now() - started }, 'sql_file', summary);
     if (!reader) await store.recordRead({ runId }, record(source, null));
     else await store.replaceClaims({ runId }, { sourceKind: 'sql_file', sourceRefs: [f.partId] }, claims, record(source, null));
-    add(source);
+    add(reader ? { ...source, sourceKeys: [...new Set(claims.flatMap((c) => c.subject.tables.map((t) => t.sourceKey)))].sort() } : source);
   }
   return report;
 }
