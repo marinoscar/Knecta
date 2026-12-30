@@ -87,6 +87,8 @@ describeIfDb('Answers on a business-only ontology (PostgreSQL integration, #1232
     throw new Error('not written');
   };
 
+  const mcpAuth = () => ({ userId, user: { id: userId, userRoles: [{ role: { name: 'admin', rolePermissions: [] } }] } });
+
   beforeAll(async () => {
     seedDatabase(database!);
     useEnvironment(database!, { OPENAI_API_KEY: undefined, ANTHROPIC_API_KEY: undefined, AZURE_OPENAI_API_KEY: undefined });
@@ -212,7 +214,7 @@ describeIfDb('Answers on a business-only ontology (PostgreSQL integration, #1232
 
   it('MCP ask_question returns cannot_answer with the reason, and a definition as an answer', async () => {
     const mcp = provider('../src/mcp/mcp-tools.service', 'McpToolsService');
-    const tool = async (question: string) => (await mcp.askQuestion({ ontologyId, question }, { userId })).result.structuredContent;
+    const tool = async (question: string) => (await mcp.askQuestion({ ontologyId, question }, mcpAuth())).result.structuredContent;
     expect(await tool(DATA_QUESTION)).toMatchObject({ status: 'cannot_answer', reason: 'no_data_yet', missingConcepts: ['Supplier', 'Supplier · Risk level'] });
     expect(await tool('What was the rainfall?')).toMatchObject({ status: 'cannot_answer', reason: 'no_matching_data', missingConcepts: ['rainfall'] });
     const defined = await tool('What is a Supplier?');
@@ -224,7 +226,7 @@ describeIfDb('Answers on a business-only ontology (PostgreSQL integration, #1232
     const around = (await answered(200, 'get', `/ontologies/${ontologyId}/business/concepts/Supplier/neighbourhood`)).body.data;
     expect(JSON.stringify(around)).toContain('Supplier');
     const mcp = provider('../src/mcp/mcp-tools.service', 'McpToolsService');
-    expect((await mcp.getOntology({ ontologyId })).result.structuredContent).toMatchObject({ datasets: [], conceptCount: 3 });
+    expect((await mcp.getOntology({ ontologyId }, mcpAuth())).result.structuredContent).toMatchObject({ datasets: [], conceptCount: 3 });
   });
 
   it('home offers it for asking, with questions about its terms', async () => {

@@ -2029,7 +2029,7 @@ describe('Real responses match the API reference', () => {
         const { data } = await matches('get', path, 200, { query: asked });
         expect(data).toEqual({ items: [expect.objectContaining({ id: ID })], runs: data.items, total: 41, page, pageSize, totalPages });
         const where = asked.includes('failed') ? { status: 'failed' } : {};
-        expect(db.semanticModelRun.findMany).toHaveBeenCalledWith(expect.objectContaining({ where, skip: (page - 1) * pageSize, take: pageSize }));
+        expect(db.semanticModelRun.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining(where), skip: (page - 1) * pageSize, take: pageSize }));
       });
 
       it.each(['?page=0', '?page=x', '?pageSize=0', '?pageSize=-1', '?status=nothing'])('refuses "%s"', (asked) => matches('get', path, 400, { query: asked }));
@@ -2294,9 +2294,31 @@ describe('Real responses match the API reference', () => {
       for (const level of ['owner', 'use'] as const) {
         access.levelFor = () => level;
         const expected = { level, owner: null, ...(level === 'owner' && { shared: 'private' }) };
-        expect((await matches('get', `/api/${area}/{id}`, 200, { params: { id: ID } })).data.access).toEqual(expected);
+        expect((await matches('get', `/api/${area}/{id}`, 200, { params: { id: ID } })).data.access).toEqual({
+          ...expected,
+          // What the connections of the model add for the person (ACC.5): `missingSources` with `edit` only
+          ...(type === 'semantic_model' && (level === 'owner' ? { canReadWarehouse: true, missingSources: [] } : { canReadWarehouse: true })),
+        });
         expect((await matches('get', `/api/${area}`, 200)).data.items[0].access).toEqual(expected);
       }
+    });
+
+    it('a semantic model says which connections an editor lacks, and a refused change names their keys (ACC.5)', async () => {
+      const credential = authHeader((await createMockContributorUser(context)).accessToken);
+      const row = model();
+      db.semanticModel.findUnique.mockResolvedValue({ ...row, model: { version: '0.1.1', semantic_model: [{ name: 's', datasets: [{ name: 'orders', source: 'db.public.orders', fields: [] }] }] }, sources: [{ key: 'shop', connectionId: ID, databaseName: 'db', position: 0, connection: { name: 'Shop', dbType: 'postgresql' } }] });
+      db.dataConnection.findMany.mockResolvedValue([{ id: ID, owner: { displayName: 'Ana Pérez', providerDisplayName: null } }]);
+      access.levelFor = (type) => (type === 'connection' ? null : 'edit');
+      expect((await matches('get', '/api/semantic-models/{id}', 200, { params: { id: ID }, credential })).data.access).toEqual({
+        level: 'edit',
+        owner: null,
+        canReadWarehouse: false,
+        missingSources: [{ sourceKey: 'shop', connectionName: 'Shop', ownerName: 'Ana Pérez' }],
+      });
+      expect(await matches('get', '/api/semantic-models/{id}/drift', 403, { params: { id: ID }, credential })).toMatchObject({
+        code: 'CONNECTION_ACCESS_REQUIRED',
+        details: { sourceKeys: ['shop'] },
+      });
     });
   });
 

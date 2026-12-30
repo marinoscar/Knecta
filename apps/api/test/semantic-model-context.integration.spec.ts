@@ -176,6 +176,8 @@ describe('Semantic model generation context (Integration, SMS.1)', () => {
     model().generationContext = SECRET_TEXT;
     model().connection = { name: 'Shop DB', dbType: 'postgresql' };
     (context.prismaMock.semanticModel.count as jest.Mock).mockResolvedValue(1);
+    // Which models the person reaches is a condition of the database
+    (context.prismaMock.semanticModel.findMany as jest.Mock).mockResolvedValue([model()]);
     const list = await request(server()).get('/api/semantic-models').set(authHeader(user.accessToken)).expect(200);
     expect(list.body.data.items[0]).toMatchObject({ id: MODEL_ID, hasGenerationContext: true });
     expect(JSON.stringify(list.body)).not.toContain('Fiscal');

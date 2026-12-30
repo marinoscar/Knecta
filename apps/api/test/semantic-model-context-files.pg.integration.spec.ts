@@ -62,6 +62,8 @@ describeIfDb('Context files of a semantic model (PostgreSQL, #1337)', () => {
         status: 'ready',
         connectionId,
         databaseName: 'ventas',
+        ownerUserId: ana.id,
+        grants: { create: [{ subject: 'user', userId: luis.id, level: 'edit' }, { subject: 'user', userId: viewer.id, level: 'use' }] },
         sources: { create: [{ connectionId, databaseName: 'ventas', key: 'ventas', position: 0 }] },
         model: { version: '0.1.1', semantic_model: [{ name: 'ventas', datasets: [{ name: 'pedidos', source: 'ventas.public.pedidos' }] }] },
       },
@@ -371,13 +373,14 @@ describeIfDb('Context files of a semantic model (PostgreSQL, #1337)', () => {
     });
 
     it('429 after 60 uploads of one person in a minute, not for another person', async () => {
-      const unknown = randomUUID();
-      for (let i = 0; i < 60; i++) await api(ana, 'post', files(unknown)).expect(404);
+      // A model the person does not reach is 404 before the limit counts: these requests lack the file
+      const id = await makeModel();
+      for (let i = 0; i < 60; i++) await api(ana, 'post', files(id)).expect(400);
 
-      const limited = await api(ana, 'post', files(unknown)).expect(429);
+      const limited = await api(ana, 'post', files(id)).expect(429);
 
       expect(limited.body).toMatchObject({ code: 'RATE_LIMITED', details: { retryAfterSeconds: expect.any(Number) } });
-      await api(luis, 'post', files(unknown)).expect(404);
+      await api(luis, 'post', files(id)).expect(400);
     });
 
     it('401 without a token; a viewer reads and does not write', async () => {

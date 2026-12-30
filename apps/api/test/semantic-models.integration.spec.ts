@@ -1241,7 +1241,7 @@ describe('Semantic Models (Integration)', () => {
         phases: [],
       };
       context.prismaMock.semanticModelRun.findUnique.mockResolvedValue(
-        { ...createMockSemanticModelRun({ connectionId: '123e4567-e89b-12d3-a456-426614174001', id: '123e4567-e89b-12d3-a456-426614174021', status: 'completed' }), report },
+        { ...createMockSemanticModelRun({ connectionId: '123e4567-e89b-12d3-a456-426614174001', id: '123e4567-e89b-12d3-a456-426614174021', status: 'completed', createdByUserId: contributor.id }), report },
       );
 
       const response = await request(context.app.getHttpServer())
@@ -1254,7 +1254,7 @@ describe('Semantic Models (Integration)', () => {
 
     it('should return report null for a run recorded before reports existed', async () => {
       const contributor = await createMockContributorUser(context);
-      const run: any = createMockSemanticModelRun({ id: '123e4567-e89b-12d3-a456-426614174021', status: 'completed' });
+      const run: any = createMockSemanticModelRun({ id: '123e4567-e89b-12d3-a456-426614174021', status: 'completed', createdByUserId: contributor.id });
       delete run.report;
       context.prismaMock.semanticModelRun.findUnique.mockResolvedValue(run);
 

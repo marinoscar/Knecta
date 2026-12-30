@@ -89,6 +89,7 @@ describeIfDb('Restoring one element of a semantic model (PostgreSQL integration,
   let token: string;
   let userId: string;
   let connectionId: string;
+  const editors: string[] = [];
   let reference: ResponseSchemas;
 
   const provider = (path: string, name: string) => real.module.get(require(path)[name], { strict: false });
@@ -141,7 +142,7 @@ describeIfDb('Restoring one element of a semantic model (PostgreSQL integration,
       await db.semanticModel.deleteMany({ where: { connectionId } });
       await db.dataConnection.deleteMany({ where: { id: connectionId } });
       await db.auditEvent.deleteMany({ where: { actorUserId: userId } });
-      await db.user.deleteMany({ where: { id: userId } });
+      await db.user.deleteMany({ where: { id: { in: [userId, ...editors] } } });
     }
     await real?.close();
     await client?.query('DROP SCHEMA IF EXISTS ventas CASCADE');
@@ -167,6 +168,18 @@ describeIfDb('Restoring one element of a semantic model (PostgreSQL integration,
     const res = await http.send('get', `/api/semantic-models/${id}/history`, { token });
     expect(res.status).toBe(200);
     return id;
+  }
+
+  /** A contributor with `edit` on the model and no access to its connection (#1379). */
+  async function editorOf(id: string): Promise<string> {
+    const role = await db.role.findUniqueOrThrow({ where: { name: 'contributor' } });
+    const user = await db.user.create({
+      data: { email: `acc5-${randomUUID()}@example.test`, displayName: 'Elena Vargas', userRoles: { create: { roleId: role.id } } },
+      include: { userRoles: { include: { role: true } } },
+    });
+    editors.push(user.id);
+    await db.accessGrant.create({ data: { subject: 'user', userId: user.id, semanticModelId: id, level: 'edit' } });
+    return (await provider('../src/auth/auth.service', 'AuthService').generateTokens(user)).accessToken;
   }
 
   const stored = (id: string) => db.semanticModel.findUniqueOrThrow({ where: { id } });
@@ -755,11 +768,30 @@ describeIfDb('Restoring one element of a semantic model (PostgreSQL integration,
     expect(await everything(id)).toEqual([{ ...before[0], updatedAt: expect.anything() }, ...before.slice(1)]);
   });
 
+  it('without use on the connection an editor brings back texts, never what the model reads (#1379)', async () => {
+    const id = await newModel();
+    const metric = (await def(id)).metrics.find((m: any) => m.name === 'revenue');
+    const at = await lineage(id, START, 'metric', 'revenue');
+    const editor = await editorOf(id);
+    const restore = async (body: object = {}) =>
+      http.send('post', `/api/semantic-models/${id}/history/${START}/elements/${at}/restore`, { token: editor, body, headers: { 'If-Match': String(await version(id)) } });
+
+    await replace(id, 'metric', 'revenue', { ...metric, description: 'Money' });
+    expect((await restore()).status).toBe(200);
+    expect((await def(id)).metrics.find((m: any) => m.name === 'revenue').description).toBe('Revenue');
+
+    await replace(id, 'metric', 'revenue', { ...metric, expression: expr('MAX(orders.amount)') });
+    const before = await everything(id);
+    const res = await restore();
+    expect([res.status, res.body.code, res.body.details]).toEqual([403, 'CONNECTION_ACCESS_REQUIRED', { sourceKeys: ['shop'] }]);
+    expect(await everything(id)).toEqual(before);
+  });
+
   it('allows 30 requests per user per minute, dry runs included', async () => {
     jest.restoreAllMocks();
     const answers: number[] = [];
-    const nobody = path(randomUUID(), 1, randomUUID());
-    for (let i = 0; i < 31; i++) answers.push((await call('post', nobody, 1, { dryRun: true })).status);
+    const unknown = path(await newModel(), 99, randomUUID());
+    for (let i = 0; i < 31; i++) answers.push((await call('post', unknown, START, { dryRun: true })).status);
     expect(answers.slice(0, 30)).toEqual(Array(30).fill(404));
     expect(answers[30]).toBe(429);
   });

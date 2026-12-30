@@ -24,6 +24,7 @@ import { stableJson } from '../src/semantic-models/elements/element-document';
 import { loadState } from '../src/change-history/change-store';
 import { documentFromState, MODEL_ELEMENT_SELECT } from '../src/change-history/model-state';
 import { stateHash } from '../src/change-history/rebuild';
+import { asAdmin } from './helpers/people';
 
 const database = process.env.CHANGE_HISTORY_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -116,6 +117,7 @@ describeIfDb('Restoring a whole semantic model (PostgreSQL integration, #1168)',
   let token: string;
   let userId: string;
   let connectionId: string;
+  const editors: string[] = [];
   let reference: ResponseSchemas;
 
   const provider = (path: string, name: string) => real.module.get(require(path)[name], { strict: false });
@@ -169,7 +171,7 @@ describeIfDb('Restoring a whole semantic model (PostgreSQL integration, #1168)',
       await db.semanticModelRun.deleteMany({ where: { createdByUserId: userId } });
       await db.dataConnection.deleteMany({ where: { id: connectionId } });
       await db.auditEvent.deleteMany({ where: { actorUserId: userId } });
-      await db.user.deleteMany({ where: { id: userId } });
+      await db.user.deleteMany({ where: { id: { in: [userId, ...editors] } } });
     }
     await real?.close();
     await client?.query('DROP SCHEMA IF EXISTS ventas CASCADE');
@@ -195,6 +197,18 @@ describeIfDb('Restoring a whole semantic model (PostgreSQL integration, #1168)',
     const res = await http.send('get', `/api/semantic-models/${id}/history`, { token });
     expect(res.status).toBe(200);
     return id;
+  }
+
+  /** A contributor with `edit` on the model and no access to its connection (#1379). */
+  async function editorOf(id: string): Promise<string> {
+    const role = await db.role.findUniqueOrThrow({ where: { name: 'contributor' } });
+    const user = await db.user.create({
+      data: { email: `acc5-${randomUUID()}@example.test`, displayName: 'Elena Vargas', userRoles: { create: { roleId: role.id } } },
+      include: { userRoles: { include: { role: true } } },
+    });
+    editors.push(user.id);
+    await db.accessGrant.create({ data: { subject: 'user', userId: user.id, semanticModelId: id, level: 'edit' } });
+    return (await provider('../src/auth/auth.service', 'AuthService').generateTokens(user)).accessToken;
   }
 
   const stored = (id: string) => db.semanticModel.findUniqueOrThrow({ where: { id } });
@@ -563,6 +577,7 @@ describeIfDb('Restoring a whole semantic model (PostgreSQL integration, #1168)',
         { code: 'CHECK_NOT_RUN', message: expect.any(String), details: { fromVersion: START } },
         { code: 'MAPPING_TARGET_MISSING', message: expect.any(String), details: { concepts: 1 } },
       ],
+      hidden: { concepts: 0, ontologiesOutOfDate: 0, verifiedQueries: 0 },
     });
     expect(await kept()).toBe(before);
     expect(isOutOfDate(ontology.sourceModelHash, (await stored(id)).model)).toBe(true);
@@ -701,10 +716,28 @@ describeIfDb('Restoring a whole semantic model (PostgreSQL integration, #1168)',
     expect(await everything(id)).toEqual([{ ...before[0], updatedAt: expect.anything() }, ...before.slice(1)]);
   });
 
+  it('without use on the connection an editor brings back texts, never what the model reads (#1379)', async () => {
+    const id = await newModel();
+    const metric = (await def(id)).metrics.find((m: any) => m.name === 'revenue');
+    const editor = await editorOf(id);
+    const asEditor = async () => http.send('post', `/api/semantic-models/${path(id, START)}`, { token: editor, body: {}, headers: { 'If-Match': String(await version(id)) } });
+
+    await replace(id, 'metric', 'revenue', { ...metric, description: 'Money' });
+    expect((await asEditor()).status).toBe(200);
+    expect((await def(id)).metrics.find((m: any) => m.name === 'revenue').description).toBe('Revenue');
+
+    await replace(id, 'metric', 'revenue', { ...metric, expression: expr('MAX(orders.amount)') });
+    const before = await everything(id);
+    const res = await asEditor();
+    expect([res.status, res.body.code, res.body.details]).toEqual([403, 'CONNECTION_ACCESS_REQUIRED', { sourceKeys: ['shop'] }]);
+    expect(await everything(id)).toEqual(before);
+  });
+
   it('allows 10 requests per user per minute, dry runs included', async () => {
     jest.restoreAllMocks();
     const answers: number[] = [];
-    for (let i = 0; i < 11; i++) answers.push((await call('post', path(randomUUID(), 1), 1, { dryRun: true })).status);
+    const unknown = path(await newModel(), 99);
+    for (let i = 0; i < 11; i++) answers.push((await call('post', unknown, START, { dryRun: true })).status);
     expect(answers).toEqual([...Array(10).fill(404), 429]);
   });
 
@@ -721,7 +754,7 @@ describeIfDb('Restoring a whole semantic model (PostgreSQL integration, #1168)',
     for (const d of definition.datasets) d.description = `${d.description}, imported`;
     // Past the size of a request: the service of the route
     const interchange = provider('../src/semantic-models/interchange/semantic-model-interchange.service', 'SemanticModelInterchangeService');
-    await interchange.importDocument(id, { document, mode: 'replace' }, START, userId);
+    await interchange.importDocument(id, { document, mode: 'replace' }, START, asAdmin(userId));
     const from = await version(id);
     const ontology = await db.ontology.create({ data: { name: `ch1168-${randomUUID()}`, semanticModelId: id, status: 'ready', createdByUserId: userId } });
     await db.ontologyBusinessModel.create({ data: { ontologyId: ontology.id, name: 'Large' } });

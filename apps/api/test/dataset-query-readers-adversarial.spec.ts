@@ -24,6 +24,7 @@ import { RelationshipRecheckService } from '../src/semantic-models/elements/rela
 import { SemanticModelElementsService } from '../src/semantic-models/elements/semantic-model-elements.service';
 import { readQueryDatasetDrift } from '../src/semantic-models/regeneration/query-drift';
 import { setDatasetQuery, setSourceKey } from '../src/semantic-models/sources/dataset-source';
+import { asAdmin } from './helpers/people';
 
 /** Every statement handed to `pg`, with its protocol. */
 const mockSent: { text: string; extended: boolean }[] = [];
@@ -174,11 +175,11 @@ async function setup(sql: string) {
 
   /** Each reader of a stored query dataset, run to its end; an HTTP refusal is an answer. */
   const readers: Record<string, () => Promise<unknown>> = {
-    'relationship proof on one connection': () => relationships.recheck(id, row('relationship', 'same').id, 1, USER),
-    'relationship proof across connections': () => relationships.recheck(id, row('relationship', 'cross').id, 1, USER),
-    'metric dry run': () => metrics.recheck(id, row('metric', 'customers_twice').id, 1, USER),
-    'columns route': () => columns.ofElement(id, row('dataset', 'customer_q').id),
-    'field remap (dry run)': () => remaps.remap(id, row('field', 'name').id, { toColumn: 'email_2', dryRun: true }, 1, { id: USER, canReadOntologies: true }),
+    'relationship proof on one connection': () => relationships.recheck(id, row('relationship', 'same').id, 1, asAdmin(USER)),
+    'relationship proof across connections': () => relationships.recheck(id, row('relationship', 'cross').id, 1, asAdmin(USER)),
+    'metric dry run': () => metrics.recheck(id, row('metric', 'customers_twice').id, 1, asAdmin(USER)),
+    'columns route': () => columns.ofElement(id, row('dataset', 'customer_q').id, asAdmin(USER)),
+    'field remap (dry run)': () => remaps.remap(id, row('field', 'name').id, { toColumn: 'email_2', dryRun: true }, 1, { ...asAdmin(USER), canReadOntologies: true }),
     drift: () =>
       readQueryDatasetDrift(dataset(), {
         discovery,

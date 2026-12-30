@@ -222,7 +222,7 @@ describe('Generation context and the model window (Integration, SMC.7)', () => {
     });
 
     const expectSent = () => {
-      expect(opened[0]).toEqual({ semanticModelId: MODEL_ID, context: CONTEXT, contextUsed: 'model', windowTokens: 128_000 });
+      expect(opened[0]).toEqual({ semanticModelId: MODEL_ID, context: CONTEXT, contextUsed: 'model', windowTokens: 128_000, person: expect.objectContaining({ roles: ['contributor'] }) });
       expect(prompts.length).toBeGreaterThan(0);
       for (const prompt of prompts) {
         expect(prompt).toMatch(/PREFIX_MARK\n\nTARGETED_MARK [a-z_,]*\n\n## Task\n/);

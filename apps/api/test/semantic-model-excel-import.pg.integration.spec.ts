@@ -48,6 +48,7 @@ describeIfDb('Semantic model workbook import (PostgreSQL, #1262)', () => {
         status: 'ready',
         connectionId,
         databaseName: sources[0],
+        ownerUserId: userId,
         sources: { create: sources.map((key, position) => ({ connectionId, databaseName: key, key, position })) },
         model: document as any,
       },
@@ -115,7 +116,7 @@ describeIfDb('Semantic model workbook import (PostgreSQL, #1262)', () => {
     const { JwtService } = require('@nestjs/jwt') as typeof import('@nestjs/jwt');
     token = real.module.get(JwtService, { strict: false }).sign({ sub: userId, email: 'ana.morales@example.test', roles: ['contributor'] });
     connectionId = randomUUID();
-    await db.dataConnection.create({ data: { id: connectionId, name: 'xl5', dbType: 'postgresql', host: 'localhost', port: 5432 } });
+    await db.dataConnection.create({ data: { id: connectionId, name: 'xl5', ownerUserId: userId, dbType: 'postgresql', host: 'localhost', port: 5432 } });
   });
 
   // Exports, checks and imports are each limited to ten per person and minute: every test starts anew
