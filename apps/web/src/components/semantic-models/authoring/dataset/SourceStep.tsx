@@ -7,7 +7,7 @@
  * query names its database itself, so a source of a whole connection is
  * chosen without one, and its connection is not offered as another one.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, IconButton, Link, MenuItem, Radio, RadioGroup, Skeleton, TextField, Typography } from '@mui/material';
 import { alpha, type Theme } from '@mui/material/styles';
 import { ArrowBack as BackIcon, Close as CloseIcon } from '@mui/icons-material';
@@ -19,6 +19,8 @@ import { useCatalogTree, type CatalogTree } from '../../wizard/useCatalogTree';
 import { modelSourceOfEntry, type ModelSource } from './modelSource';
 
 export interface SourceStepProps {
+  /** Why the table is added (OSL.3). */
+  notice?: ReactNode;
   sources: readonly SemanticModelSource[];
   /** `connections:read`: offers another connection. */
   canReadConnections: boolean;
@@ -53,7 +55,7 @@ function WithCatalog(props: SourceStepProps) {
   return <SourceDialog {...props} tree={useCatalogTree()} />;
 }
 
-function SourceDialog({ sources, chosen, forQuery = false, onContinue, onBack, onClose, tree }: SourceStepProps & { tree: CatalogTree | null }) {
+function SourceDialog({ notice, sources, chosen, forQuery = false, onContinue, onBack, onClose, tree }: SourceStepProps & { tree: CatalogTree | null }) {
   const { isPhone } = useBreakpoint();
   const before = chosen?.choice;
   const [value, setValue] = useState(() => {
@@ -104,6 +106,7 @@ function SourceDialog({ sources, chosen, forQuery = false, onContinue, onBack, o
         </IconButton>
       </Box>
       <DialogContent dividers>
+        {notice && <Box sx={{ mb: 2 }}>{notice}</Box>}
         <RadioGroup aria-label="Connection" value={value} onChange={(e) => choose(e.target.value)} sx={{ gap: 1.5, flexWrap: 'nowrap' }}>
           {sources.map((s) => (
             <Option key={s.key} value={own(s.key)} on={value === own(s.key)} title={s.connectionName} text={`${dbTypeLabel(s.dbType)} · ${s.databaseName ? `database ${s.databaseName}` : 'all databases'}`}>

@@ -200,7 +200,10 @@ const ontologyBuild: Process = {
   },
   progress: (page) => page.getByRole('region', { name: 'Ontology build' }),
   finished: async (page) => {
-    await expect(page.getByText(/^Nodes: [1-9]/)).toBeVisible();
+    // Concepts with data in the header, and the graph's nodes in the Physical view (#1508)
+    await expect(page.getByTestId('ontology-counts')).toContainText(/[1-9]\d* concepts? · [1-9]\d* with data/);
+    await page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Physical' }).click();
+    await expect(page.getByTestId('graph-counts')).toContainText(/Nodes: [1-9]/);
     await expect(page.getByRole('progressbar', { name: /Progress of the build/ })).toHaveCount(0);
   },
 };

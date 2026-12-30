@@ -165,7 +165,10 @@ test('a shared connection, a shared ontology, and the access taken away again', 
     await page.getByRole('button', { name: `View ${ONTOLOGY}` }).click();
     await page.waitForURL(/\/ontologies\/[0-9a-f-]{36}/);
     ontologyId = new URL(page.url()).pathname.split('/')[2];
-    await expect(page.getByText(/^Nodes: [1-9]/)).toBeVisible({ timeout: 120_000 });
+    // Concepts with data in the header, and the graph's nodes in the Physical view (#1508)
+    await expect(page.getByTestId('ontology-counts')).toContainText(/[1-9]\d* concepts? · [1-9]\d* with data/, { timeout: 120_000 });
+    await page.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Physical' }).click();
+    await expect(page.getByTestId('graph-counts')).toContainText(/Nodes: [1-9]/);
   });
 
   await test.step('the builder shares the ontology with the Viewer, "Can use"', async () => {

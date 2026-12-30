@@ -307,6 +307,18 @@ export function useConnectData(ontologyId: string, userId: string, active: boole
     };
   }, [active, reload]);
 
+  const fieldsRef = useRef(new Set<string>());
+  /** Forgets what was read, never the choices: the graph is about to change (OSL.3). */
+  const reset = useCallback(() => {
+    round.current += 1;
+    dataRef.current = null;
+    fieldsRef.current.clear();
+    setData(null);
+    setFields({});
+    setProblems({});
+    setNotice(null);
+  }, []);
+
   const loadMore = async () => {
     const now = dataRef.current;
     if (!now || loadingMore) return;
@@ -353,7 +365,6 @@ export function useConnectData(ontologyId: string, userId: string, active: boole
   };
   const takeBack = (concept: string) => change(concept, (c) => ({ ...c, confirmed: false }));
 
-  const fieldsRef = useRef(new Set<string>());
   /** The fields of a table, once; again after a failure. */
   const loadFields = useCallback(
     (dataset: string) => {
@@ -432,6 +443,7 @@ export function useConnectData(ontologyId: string, userId: string, active: boole
     ready: items.length,
     loadError,
     reload,
+    reset,
     notice,
     clearNotice: () => setNotice(null),
     problems,

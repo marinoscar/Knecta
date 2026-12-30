@@ -160,6 +160,14 @@ Suggestions compare names, other names, descriptions, kinds of value and keys. T
 
 A relationship can be connected only when the semantic model has a join for it.
 
+**When no table fits**, the concept asks what you want to do:
+
+- **Choose a table**, if you know where this is kept.
+- **Open semantic model**, if the table is not there. Add it, choose **Go back to …**, then choose **Rebuild ontology** on this screen. Your choices are kept. If you may not edit the semantic model, the screen tells you to ask a person who can.
+- **Nothing**, if there is no data for it yet.
+
+![The three choices for a concept that no table looks like](../ux/screenshots/web-ontology-connect-no-table-desktop-dark.png)
+
 ### 3. Connect
 
 Choose **Connect**, for example **Connect 3 concepts**. Nothing is written before this button, and only the concepts you confirmed are connected, all together. What you left out stays as a data gap:

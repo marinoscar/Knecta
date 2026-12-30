@@ -272,7 +272,13 @@ test('2. the broken row is listed by sheet and row; fixed, the import makes exac
   await expect(changes.filter({ hasText: 'Renamed' })).toContainText(`Fields, row ${renamedRow}`);
   await expect(changes.filter({ hasText: 'Description' })).toContainText('Datasets, row');
   await expect(changes.filter({ hasText: 'New metric' })).toContainText('Pedidos de Lucía');
-  const done = await confirmImport(page, dialog, /^Import 3 changes$/);
+  // The renamed field is one a concept uses: the dialog says which before the button does it (#1512)
+  const impact = dialog.getByRole('region', { name: 'Concepts that lose their data' });
+  await expect(impact.getByRole('alert')).toContainText('1 concept loses its data');
+  await expect(impact.getByRole('listitem')).toHaveCount(1);
+  await expect(impact.getByRole('listitem')).toContainText(`A field it uses in the table ${renamed.dataset} is renamed.`);
+  await expect(impact.getByRole('listitem')).toContainText(`to the field ${renamed.to} after you rebuild the ontology.`);
+  const done = await confirmImport(page, dialog, /^Import and affect 1 concept$/);
   await expect(done.getByText('Imported 3 changes')).toBeVisible();
 
   const history = await read(page.request, `/semantic-models/${MODEL}/history`);
