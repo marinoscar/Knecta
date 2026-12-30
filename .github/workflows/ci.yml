@@ -877,6 +877,15 @@ jobs:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
 
+      # Where the data of an ontology lives and which ontologies use a model
+      # (#1504), with Neo4j. The spec drops and creates its own database.
+      - name: Run the data link spec
+        if: matrix.part == 2
+        run: npx jest --config ./test/jest.config.js -w 1 'data-link\.pg'
+        working-directory: apps/api
+        env:
+          DATA_LINK_IT_DATABASE: data_link
+
       # Change history (#1163, #1164, #1165, #1166, #1167, #1168, #1169, #1170): versions recorded, rebuilt, read, restored
       # and pinned, the one an ontology was built from, the graph after a restore, and a restore after retention (#1178), on a real PostgreSQL.
       # Also every route of an ontology without a semantic model (#1228), the answers on one (#1232), and connecting one (#1236).
