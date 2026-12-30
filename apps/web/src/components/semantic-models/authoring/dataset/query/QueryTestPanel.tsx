@@ -301,7 +301,7 @@ function Rows({ result }: { result: QueryTestResult }) {
     <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
       {rows.length === 0 ? (
         <Typography variant="body2" role="status" sx={{ border: 1, borderStyle: 'dashed', borderColor: 'divider', borderRadius: 1, p: 2 }}>
-          The query runs and returns no row. Its columns still become the fields of the dataset.
+          The query runs and returns no row. Its columns still become the fields of the table.
         </Typography>
       ) : isPhone ? (
         <Box component="ul" aria-label="First rows of the result" sx={{ m: 0, p: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 1, maxHeight: 360, overflowY: 'auto' }}>

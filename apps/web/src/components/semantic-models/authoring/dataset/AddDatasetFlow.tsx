@@ -242,7 +242,7 @@ const CHOICES: { value: Start; title: string; text: string; Icon: typeof TableIc
   {
     value: 'hand',
     title: 'By hand',
-    text: 'Start from an empty dataset. Type the name, the source and the fields yourself, in a form or in YAML.',
+    text: 'Start from an empty table. Type the name, the source and the fields yourself, in a form or in YAML.',
     Icon: HandIcon,
   },
 ];
@@ -254,7 +254,7 @@ function ChooseStart({ subtitle, hasConnection, withQuery, start, onStart, onCon
       <Box component="header" sx={{ display: 'flex', alignItems: 'flex-start', gap: 1, px: { xs: 2, sm: 3 }, pt: 2, pb: 1.5 }}>
         <Box sx={{ flex: '1 1 0', minWidth: 0 }}>
           <Typography id="add-dataset-title" component="h2" variant="h6">
-            Add dataset
+            Add table
           </Typography>
           <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
             {subtitle}
@@ -307,11 +307,11 @@ function ChooseStart({ subtitle, hasConnection, withQuery, start, onStart, onCon
           })}
         </RadioGroup>
         <Alert severity="info" sx={{ mt: 2 }}>
-          The dataset starts as <strong>Needs review</strong> and <strong>Not checked</strong>, like a generated one. You can ask AI to draft descriptions in the editor.
+          The table starts as <strong>Needs review</strong> and <strong>Not checked</strong>, like a generated one. You can ask AI to draft descriptions in the editor.
         </Alert>
         {withQuery && (
           <Alert severity="info" sx={{ mt: 1.5 }}>
-            Tables that hold <strong>different things</strong> (orders, customers, products) are better as one dataset each, connected by relationships.
+            Tables that hold <strong>different things</strong> (orders, customers, products) are better as one table each, connected by relationships.
           </Alert>
         )}
       </DialogContent>
@@ -343,7 +343,7 @@ function TableLoader({ modelId, table, choice, onLoaded, onOther, onClose }: { m
     <Dialog open onClose={onClose} fullWidth maxWidth="md" fullScreen={isPhone} aria-labelledby="table-loader-title">
       <DialogContent>
         <Typography id="table-loader-title" component="h2" variant="h6" sx={{ mb: 2, overflowWrap: 'anywhere' }}>
-          {error ? `The dataset of ${table} could not be made` : `Reading ${table} from the database catalog`}
+          {error ? `The table of ${table} could not be made` : `Reading ${table} from the database catalog`}
         </Typography>
         {error ? <ErrorBanner error={error} onRetry={() => setAttempt((a) => a + 1)} /> : <ListSkeleton rows={6} />}
       </DialogContent>

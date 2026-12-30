@@ -48,7 +48,7 @@ export function mapUnmappedSentence(result: Pick<MapUnmappedResult, 'mapped' | '
   else parts.push('Nothing was mapped: no concept without a mapping was found.');
   if (skipped > 0) {
     parts.push(
-      `${nf.format(skipped)} could not be mapped: the semantic model has no matching dataset, or the concept's relationships have changed. Map ${skipped === 1 ? 'it' : 'them'} in the Data tab of the concept.`,
+      `${nf.format(skipped)} could not be mapped: the semantic model has no matching table, or the concept's relationships have changed. Map ${skipped === 1 ? 'it' : 'them'} in the Data tab of the concept.`,
     );
   }
   return parts.join(' ');

@@ -76,12 +76,12 @@ describe('the way back without an undo', () => {
 describe('refusals', () => {
   const model = { layer: 'model', kind: 'metric', version: 44 } as const;
   it.each([
-    ['RESTORE_PARENT_MISSING', { missing: ['orders'] }, 'The dataset it belongs to, orders, is not in the model now. Restore the dataset first.'],
+    ['RESTORE_PARENT_MISSING', { missing: ['orders'] }, 'The table it belongs to, orders, is not in the model now. Restore the table first.'],
     ['RESTORE_REFERENCE_MISSING', { missing: ['orders.discount', 'orders.tax'] }, 'In version 44 it uses orders.discount and orders.tax, which the model does not have now. Restore that first.'],
     ['RESTORE_COLUMN_MISSING', { missing: ['discount'] }, 'The data source no longer has what it reads: discount.'],
     ['RESTORE_COLUMN_MISSING', { missing: [] }, 'The data source no longer has the table it reads.'],
     ['RESTORE_NAME_TAKEN', { kind: 'metric', key: 'net_revenue', pointer: '/name' }, 'Another metric is named net_revenue now. Rename that one first.'],
-    ['RESTORE_NAME_TAKEN', { kind: 'dataset', key: 'orders', pointer: '/source' }, 'The dataset orders already reads this table or query.'],
+    ['RESTORE_NAME_TAKEN', { kind: 'dataset', key: 'orders', pointer: '/source' }, 'The table orders already reads this table of the database or query.'],
     ['RESTORE_INVALID', { problems: [{ message: 'A name is empty' }] }, 'The model would not be valid after it. A name is empty.'],
     ['RESTORE_ELEMENT_ABSENT', {}, 'It was not in the model in version 44. To take it out of the model, reject it.'],
     ['RESTORE_NOTHING_TO_CHANGE', {}, 'It is already as it was in version 44.'],

@@ -13,7 +13,7 @@ export type ContextSaveChoice = 'affected' | 'save' | 'rebuild';
 const count = (n: number, one: string, many: string) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 /** "3 datasets and 4 metrics"; empty when there is none of either. */
 const sizeWords = ({ datasets, metrics }: Pick<ContextImpact, 'datasets' | 'metrics'>) =>
-  [datasets.length > 0 && count(datasets.length, 'dataset', 'datasets'), metrics.length > 0 && count(metrics.length, 'metric', 'metrics')].filter(Boolean).join(' and ');
+  [datasets.length > 0 && count(datasets.length, 'table', 'tables'), metrics.length > 0 && count(metrics.length, 'metric', 'metrics')].filter(Boolean).join(' and ');
 
 const CHANGE_WORDS: Record<ContextChangeKind, string> = {
   note_added: 'New note',
@@ -41,7 +41,7 @@ export const updateTitle = ({ scope }: Pick<RegenerationRequest, 'scope'>) => (s
 function affects(impact: ContextImpact): string {
   const size = sizeWords(impact);
   if (impact.everything) return 'Your change affects the whole model';
-  return size ? `Your change affects ${size}` : 'Your change affects no dataset or metric of this model';
+  return size ? `Your change affects ${size}` : 'Your change affects no table or metric of this model';
 }
 
 function Change({ change }: { change: ContextChange }) {
@@ -91,7 +91,7 @@ export function ContextImpactStep({ impact, choice, onChoice, canGenerate, block
         ]
       : []),
     { value: 'save', label: 'Save only', help: 'Nothing is rebuilt now. The next run uses the new context.' },
-    ...(canUpdate ? [{ value: 'rebuild' as const, label: 'Rebuild the whole model', help: 'Every dataset, relationship and metric is generated again.' }] : []),
+    ...(canUpdate ? [{ value: 'rebuild' as const, label: 'Rebuild the whole model', help: 'Every table, relationship and metric is generated again.' }] : []),
   ];
 
   return (

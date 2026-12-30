@@ -79,7 +79,7 @@ describe('regeneration flow', () => {
 
     const dialog = await screen.findByRole('dialog', { name: 'Regenerate orders' });
     expect(within(dialog).getByText(/Elements you accepted or edited are kept as they are/)).toBeInTheDocument();
-    expect(within(dialog).getByText(/Other datasets are not changed/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Other tables are not changed/)).toBeInTheDocument();
     await user.type(within(dialog).getByLabelText('Instructions for this run (optional)'), 'Amounts are in cents');
     await user.click(within(dialog).getByRole('checkbox', { name: /Propose metrics again/ }));
     await user.click(within(dialog).getByRole('button', { name: 'Regenerate' }));
@@ -93,7 +93,7 @@ describe('regeneration flow', () => {
     expect(within(run).getByRole('button', { name: 'Hide' })).toBeInTheDocument();
     await user.click(within(run).getByRole('button', { name: 'finish run' }));
 
-    const summary = await within(run).findByRole('region', { name: 'Regenerated datasets' });
+    const summary = await within(run).findByRole('region', { name: 'Regenerated tables' });
     expect(within(summary).getByText('Version 7 → 8')).toBeInTheDocument();
     expect(within(summary).getByText('New versions to compare').nextSibling).toHaveTextContent('2');
     expect(within(summary).getByText('Needs your attention')).toBeInTheDocument();
@@ -166,7 +166,7 @@ describe('regeneration flow', () => {
     const user = userEvent.setup();
     render(<Harness target={{ scope: 'datasets', datasets: ['orders', 'customers'] }} onFinished={vi.fn()} />);
     await user.click(screen.getByRole('button', { name: 'open' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Regenerate 2 datasets' });
+    const dialog = await screen.findByRole('dialog', { name: 'Regenerate 2 tables' });
     const box = within(dialog).getByLabelText('Instructions for this run (optional)');
     expect(box).not.toHaveAttribute('maxlength');
     const long = `${'x'.repeat(100_000)}END`;

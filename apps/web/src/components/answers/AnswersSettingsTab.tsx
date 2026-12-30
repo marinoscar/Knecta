@@ -295,7 +295,7 @@ export function AnswersSettingsTab({ onSwitchesChanged }: Pick<AnswersTabProps, 
       />
       <SwitchCard
         title="Record question usage"
-        body="Records which metrics, fields and datasets each answer used, for the Questions tab. It changes no answer and stores no question, query or value."
+        body="Records which metrics, fields and tables each answer used, for the Questions tab. It changes no answer and stores no question, query or value."
         stored={stored.usage}
         states={{
           on: `New answers are recorded. The Questions tab is ${stored.answers ? 'shown' : 'hidden while Answers for administrators is off'}.`,

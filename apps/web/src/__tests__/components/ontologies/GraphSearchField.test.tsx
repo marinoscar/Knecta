@@ -11,7 +11,7 @@ import type { OntologyGraphSearchItem, OntologyGraphSearchResponse } from '../..
 const item = (o: Partial<OntologyGraphSearchItem> & { name: string }): OntologyGraphSearchItem => ({ type: 'dataset', label: null, dataset: null, ...o });
 const found = (items: OntologyGraphSearchItem[], truncated = false): OntologyGraphSearchResponse => ({ items, truncated });
 
-const input = () => screen.getByRole('combobox', { name: 'Find a dataset, field or metric' });
+const input = () => screen.getByRole('combobox', { name: 'Find a table, field or metric' });
 const type = (value: string) => {
   fireEvent.focus(input());
   fireEvent.change(input(), { target: { value } });
@@ -71,7 +71,7 @@ describe('GraphSearchField', () => {
     type('order');
     await pause();
     expect(options()).toEqual(['Ordersorders', 'order_idorders.order_id', 'order_total']);
-    for (const group of ['Datasets', 'Fields', 'Metrics']) expect(screen.getByText(group)).toBeInTheDocument();
+    for (const group of ['Tables', 'Fields', 'Metrics']) expect(screen.getByText(group)).toBeInTheDocument();
     expect(screen.getByText('Only the first matches are listed. Type more to narrow them.')).toBeInTheDocument();
   });
 

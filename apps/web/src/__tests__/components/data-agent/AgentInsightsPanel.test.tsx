@@ -816,7 +816,7 @@ describe('AgentInsightsPanel', () => {
             ],
           },
         ],
-        notes: 'Found 2 datasets and 1 join path',
+        notes: 'Found 2 tables and 1 join path',
       };
 
       const message = makeAssistantMessage({
@@ -838,7 +838,7 @@ describe('AgentInsightsPanel', () => {
 
       expect(screen.getByText('Join Graph')).toBeInTheDocument();
       // The Data used header repeats the count
-      expect(screen.getAllByText('2 datasets').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('2 tables').length).toBeGreaterThan(0);
       expect(screen.getByText('1 join paths')).toBeInTheDocument();
       expect(screen.getByText('View')).toBeInTheDocument();
     });
@@ -870,7 +870,7 @@ describe('AgentInsightsPanel', () => {
             ],
           },
         ],
-        notes: 'Found 2 datasets and 1 join path',
+        notes: 'Found 2 tables and 1 join path',
       };
 
       const events: DataAgentStreamEvent[] = [
@@ -889,7 +889,7 @@ describe('AgentInsightsPanel', () => {
 
       expect(screen.getByText('Join Graph')).toBeInTheDocument();
       // The Data used header repeats the count
-      expect(screen.getAllByText('2 datasets').length).toBeGreaterThan(0);
+      expect(screen.getAllByText('2 tables').length).toBeGreaterThan(0);
       expect(screen.getByText('1 join paths')).toBeInTheDocument();
     });
 
@@ -897,7 +897,7 @@ describe('AgentInsightsPanel', () => {
       const joinPlanEmpty = {
         relevantDatasets: [],
         joinPaths: [],
-        notes: 'No datasets',
+        notes: 'No tables',
       };
 
       const message = makeAssistantMessage({
@@ -944,9 +944,9 @@ describe('AgentInsightsPanel', () => {
         />
       );
 
-      expect(screen.getByText('Dataset Discovery')).toBeInTheDocument();
+      expect(screen.getByText('Table Discovery')).toBeInTheDocument();
       expect(screen.getByText('running')).toBeInTheDocument();
-      expect(screen.getByText('Searching for relevant datasets...')).toBeInTheDocument();
+      expect(screen.getByText('Searching for relevant tables...')).toBeInTheDocument();
     });
 
     it('shows matched dataset chips with scores when discovery_complete event received', () => {
@@ -983,7 +983,7 @@ describe('AgentInsightsPanel', () => {
         />
       );
 
-      expect(screen.getByText('Dataset Discovery')).toBeInTheDocument();
+      expect(screen.getByText('Table Discovery')).toBeInTheDocument();
       expect(screen.getByText('complete')).toBeInTheDocument();
       expect(screen.getByText('og_field_dw (92%)')).toBeInTheDocument();
       expect(screen.getByText('og_well_dw (87%)')).toBeInTheDocument();
@@ -1055,7 +1055,7 @@ describe('AgentInsightsPanel', () => {
         />
       );
 
-      expect(screen.getByText('Dataset Discovery')).toBeInTheDocument();
+      expect(screen.getByText('Table Discovery')).toBeInTheDocument();
       expect(screen.getByText('complete')).toBeInTheDocument();
       expect(screen.getByText('og_field_dw (92%)')).toBeInTheDocument();
       expect(screen.getByText('og_well_dw (87%)')).toBeInTheDocument();
@@ -1080,7 +1080,7 @@ describe('AgentInsightsPanel', () => {
         />
       );
 
-      expect(screen.queryByText('Dataset Discovery')).not.toBeInTheDocument();
+      expect(screen.queryByText('Table Discovery')).not.toBeInTheDocument();
     });
 
     it('shows summary stats with datasets loaded and preferences', () => {

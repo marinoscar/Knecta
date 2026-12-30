@@ -207,7 +207,7 @@ describe('BenchmarksPage', () => {
     const tiles = await screen.findByRole('list', { name: 'Component checks' });
     const recall = within(tiles).getByRole('listitem', { name: 'Context-pack recall' });
     expect(within(recall).getByText('98.8%')).toBeInTheDocument();
-    expect(within(recall).getByText(/^82 of 83 questions had every needed dataset in the pack/)).toBeInTheDocument();
+    expect(within(recall).getByText(/^82 of 83 questions had every needed table in the pack/)).toBeInTheDocument();
     expect(within(recall).getByText('Failed')).toBeInTheDocument();
     const joins = within(tiles).getByRole('listitem', { name: 'Join paths' });
     expect(within(joins).getByText('96.1%')).toBeInTheDocument();

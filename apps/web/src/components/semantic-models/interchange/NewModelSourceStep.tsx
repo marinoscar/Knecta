@@ -20,7 +20,7 @@ export interface NewModelSourceStepProps {
   intro?: string;
 }
 
-const forSource = (source: SourceName) => (source.name === UNNAMED ? 'datasets without a source' : source.name);
+const forSource = (source: SourceName) => (source.name === UNNAMED ? 'tables without a source' : source.name);
 
 function documentNote({ name, databases }: SourceName): string | undefined {
   if (name === UNNAMED) return 'The document does not say where they are.';

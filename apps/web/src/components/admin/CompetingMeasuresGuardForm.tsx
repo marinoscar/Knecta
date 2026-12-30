@@ -34,19 +34,19 @@ export function CompetingMeasuresGuardForm({ settings, onSave, disabled }: Compe
   return (
     <Box component="section" aria-labelledby="competing-measures-title">
       <Typography id="competing-measures-title" variant="h6" component="h2" gutterBottom>
-        Measures held by several datasets
+        Measures held by several tables
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2, maxWidth: '80ch' }}>
-        When several datasets hold what a question measures and the question does not say which, the agent asks which one to use before it
+        When several tables hold what a question measures and the question does not say which, the agent asks which one to use before it
         answers. A metric, a saved preference or the previous answer can decide it without a question.
       </Typography>
       <FormControlLabel
         control={<Switch checked={enabled} onChange={(e) => setEnabled(e.target.checked)} disabled={disabled} inputProps={{ role: 'switch' }} />}
-        label="Ask which dataset to use"
+        label="Ask which table to use"
         sx={{ minHeight: 44 }}
       />
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2, maxWidth: '80ch' }}>
-        Off, the agent chooses a dataset itself. After three rounds of questions it chooses one and says so in the answer. A Deep research
+        Off, the agent chooses a table itself. After three rounds of questions it chooses one and says so in the answer. A Deep research
         sub-question never asks: it states its choice.
       </Typography>
       <Button

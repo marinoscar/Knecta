@@ -111,7 +111,7 @@ type Open =
   | null;
 
 /** A field and a relationship are written on their own, and a write takes the whole dataset's draft along: save that first. */
-const SAVE_FIRST = 'Save the dataset first';
+const SAVE_FIRST = 'Save the table first';
 
 /** A name typed over in the YAML would rename or remove a stored field with the dataset, which the API refuses. */
 function storedFieldGone(fragment: Fragment, stored: string[]): string | null {
@@ -165,7 +165,7 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
     initialFragment,
     canWrite,
     textsOnly,
-    fallbackName: 'the new dataset',
+    fallbackName: 'the new table',
     // A new dataset from a query: the query was written and tested before this editor opened
     unsavedWork: query !== undefined,
     missing: (f, stored) =>
@@ -240,7 +240,7 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
     if (!answer) return;
     // Typed over in the YAML while the AI was answering: what a person wrote stays
     if (latest.current !== asked) setNotice({ text: 'The draft changed while the AI was answering, so its answer was left out. Ask again to use it.', severity: 'info' });
-    else if (answer.drafts.length === 0) setNotice({ text: 'The AI proposed nothing for this dataset.', severity: 'info' });
+    else if (answer.drafts.length === 0) setNotice({ text: 'The AI proposed nothing for this table.', severity: 'info' });
     else editor.applyAiDraft(answer.drafts[0].fragment);
   };
 
@@ -308,7 +308,7 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
     if (!element || !storedFields.includes(field)) return editor.update((f) => removeFieldAt(f, index));
     const ok = await confirm({
       title: `Reject ${field}?`,
-      body: 'The model already has this field, so removing it rejects it. It leaves the model now, not when you save the dataset. It stays in the review list as Rejected, where you can restore it.',
+      body: 'The model already has this field, so removing it rejects it. It leaves the model now, not when you save the table. It stays in the review list as Rejected, where you can restore it.',
       confirmLabel: 'Reject field',
       destructive: true,
     });
@@ -377,10 +377,10 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
   const failed = ticked.filter((r) => result?.rows?.[r.id]?.check?.status === 'failed').length;
   const blocked = editor.stale || editor.reloading || editor.gone !== null;
   const settled = !blocked && !element && ticked.length > 0 && result?.valid === true && editor.busy === null && editor.step === null && editor.missing === null && !editor.yamlInvalid;
-  const saves = `Saves the dataset and ${count(ticked.length, 'relationship', 'relationships')}.`;
+  const saves = `Saves the table and ${count(ticked.length, 'relationship', 'relationships')}.`;
   const footerHint =
     settled && status === 'failed'
-      ? `${saves} ${failed === 0 ? 'The dataset can be saved, not accepted.' : failed === 1 ? 'The failed one can be saved, not accepted.' : 'The failed ones can be saved, not accepted.'}`
+      ? `${saves} ${failed === 0 ? 'The table can be saved, not accepted.' : failed === 1 ? 'The failed one can be saved, not accepted.' : 'The failed ones can be saved, not accepted.'}`
       : settled && status === 'inconclusive'
         ? `${saves} What could not be checked can be saved, and accepted later from the review list.`
         : undefined;
@@ -398,7 +398,7 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
       From a query{reads.length > 0 && <> over {listOf(reads.map(shortTable))}</>} · {editor.tab === 'yaml' ? 'the YAML is the same draft as the form' : 'filled from the query result'}
     </>
   ) : element ? (
-    'The dataset, its fields and its relationships'
+    'The table, its fields and its relationships'
   ) : (
     'By hand, in a form or in YAML'
   );
@@ -477,7 +477,7 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
         />
       ) : query ? (
         <Typography variant="body2" color="text.secondary">
-          Relationships of this dataset are added after it is saved, from the dataset or the Relationships tab.
+          Relationships of this table are added after it is saved, from the table or the Relationships tab.
         </Typography>
       ) : (
         <DraftRelationships
@@ -501,7 +501,7 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
     <>
       <ElementEditorDialog
         editor={editor}
-        title={element ? (canWrite ? `Edit ${element.name}` : element.name) : 'New dataset'}
+        title={element ? (canWrite ? `Edit ${element.name}` : element.name) : 'New table'}
         subtitle={from}
         form={form}
         checkView={
@@ -535,8 +535,8 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
             : "Check looks at the Ossie schema, the model's rules, and the source and columns on the connection."
         }
         footerHint={footerHint && <Typography variant="body2" color="text.secondary">{footerHint}</Typography>}
-        saveLabel={!element && ticked.length > 0 ? `Save dataset and ${count(ticked.length, 'relationship', 'relationships')}` : 'Save'}
-        yamlNote="One dataset in Ossie 0.1.1. A change here is also in the form."
+        saveLabel={!element && ticked.length > 0 ? `Save table and ${count(ticked.length, 'relationship', 'relationships')}` : 'Save'}
+        yamlNote="One table in Ossie 0.1.1. A change here is also in the form."
       />
       {open?.kind === 'field' && (
         <FieldEditor
@@ -555,7 +555,7 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
                   open.index !== null && storedFields.includes(nameOf(fieldsOf(fragment)[open.index] ?? {}))
                     ? `${SAVE_FIRST} to rename this field`
                     : open.index !== null && queryColumns.includes(nameOf(fieldsOf(fragment)[open.index] ?? {}))
-                      ? 'A field of a new query dataset is named after its column. Rename the column in the query with AS, or rename the field after the save.'
+                      ? 'A field of a new table from a query is named after its column. Rename the column in the query with AS, or rename the field after the save.'
                       : null,
               })}
           canWrite={canWrite}
@@ -600,7 +600,7 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
                 otherDrafts,
                 onReload,
                 apply: {
-                  label: open.row ? 'Apply' : 'Add to the dataset',
+                  label: open.row ? 'Apply' : 'Add to the table',
                   onApply: (f: Fragment) => {
                     const made = draftRelationship(f, 'user', name, { ticked: true });
                     const edited = open.row;

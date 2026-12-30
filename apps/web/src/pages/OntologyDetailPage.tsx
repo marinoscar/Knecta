@@ -38,7 +38,8 @@ import { ShareDialog } from '../components/access/ShareDialog';
 import { useItemAccess } from '../components/access/useItemAccess';
 import { POLL_MS, usePolling } from '../hooks/usePolling';
 import { OntologyGraphPanel } from '../components/ontologies/business/OntologyGraphPanel';
-import { BUSINESS_ONLY, BusinessIcon, NO_DATA_CONNECTED, STARTS_WITH_DATA, WaitsForData, isBusinessOnly, modelNameOf } from '../components/ontologies/businessOnly';
+import { BUSINESS_ONLY, BusinessIcon, NO_DATA_CONNECTED, STARTS_WITH_DATA, WaitsForData, isBusinessOnly } from '../components/ontologies/businessOnly';
+import { OntologyCounts } from '../components/ontologies/OntologyCounts';
 import { ConnectDataDialog } from '../components/ontologies/connect/ConnectDataDialog';
 import { ConnectedBanner, connectedResultOf } from '../components/ontologies/connect/ConnectedBanner';
 import { CONNECT_DATA } from '../components/ontologies/connect/connectText';
@@ -167,7 +168,7 @@ export default function OntologyDetailPage() {
   const businessOnly = isBusinessOnly(ontology);
   /** Bumped after a write in the graph panel that can change the counts of the header. */
   const [conceptsKey, setConceptsKey] = useState(0);
-  const businessCounts = useBusinessCounts(id, (businessOnly || (tab === 'gaps' && canConnect)) && ontology?.status === 'ready', `${businessKey}:${conceptsKey}`);
+  const businessCounts = useBusinessCounts(id, ontology?.status === 'ready', `${businessKey}:${conceptsKey}`);
 
   // Read with the page, not with the tab: the tab's badge shows the breaking findings.
   const excelSubject = useMemo(() => ontologyExcelSubject(id ?? '', ontology?.name ?? ''), [id, ontology?.name]);
@@ -660,11 +661,7 @@ export default function OntologyDetailPage() {
               </Typography>
             </>
           ) : (
-            <>
-              {ontology.status === 'ready' && <Chip label={`Nodes: ${ontology.nodeCount}`} variant="outlined" />}
-              {ontology.status === 'ready' && <Chip label={`Relationships: ${ontology.relationshipCount}`} variant="outlined" />}
-              <Chip label={`Model: ${modelNameOf(ontology) || 'Unknown'}`} variant="outlined" sx={{ maxWidth: '100%' }} />
-            </>
+            <OntologyCounts ontology={ontology} counts={ontology.status === 'ready' ? businessCounts : null} canReadModels={hasPermission('semantic_models:read')} />
           )}
           {ontology.status === 'ready' && !businessOnly && (
             <ValueIndexStatus
@@ -876,6 +873,7 @@ export default function OntologyDetailPage() {
                   canConnect={canConnect}
                   semanticModelName={ontology.semanticModel?.name ?? null}
                   ontologyName={ontology.name}
+                  graphCounts={ontology.status === 'ready' ? { nodes: ontology.nodeCount, relationships: ontology.relationshipCount } : undefined}
                   onStartFromExcel={canImport ? excel.openImport : undefined}
                   onConceptsChanged={() => setConceptsKey((k) => k + 1)}
                   onDatasetOverview={connections.keep}

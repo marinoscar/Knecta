@@ -56,7 +56,7 @@ describe('NodeInspector', () => {
     };
     const onSelectNode = vi.fn();
     render(<NodeInspector node={joined.nodes[0]} graph={joined} open onClose={() => {}} onSelectNode={onSelectNode} />);
-    const list = screen.getByRole('list', { name: 'Related datasets' });
+    const list = screen.getByRole('list', { name: 'Related tables' });
     expect(list).toHaveTextContent('Customers');
     expect(list).toHaveTextContent('customer_id = id');
     expect(list).toHaveTextContent('order_items');
@@ -88,8 +88,8 @@ describe('NodeInspector with details loaded on demand (#698)', () => {
 
   it('shows a failure with a retry', () => {
     const onRetry = vi.fn();
-    render(inspector({ detail: detail({ error: 'Dataset not available', onRetry }) }));
-    expect(screen.getByText('Dataset not available')).toBeInTheDocument();
+    render(inspector({ detail: detail({ error: 'Table not available', onRetry }) }));
+    expect(screen.getByText('Table not available')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /retry|try again/i }));
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
@@ -125,7 +125,7 @@ describe('NodeInspector over several connections (#648)', () => {
     show(withSources('crm', 'lake', true));
     expect(screen.getByText('Connection')).toBeInTheDocument();
     expect(screen.getByText('Sales warehouse')).toBeInTheDocument();
-    expect(screen.getByRole('list', { name: 'Related datasets' })).toHaveTextContent('Links two connections');
+    expect(screen.getByRole('list', { name: 'Related tables' })).toHaveTextContent('Links two connections');
   });
 
   it.each([

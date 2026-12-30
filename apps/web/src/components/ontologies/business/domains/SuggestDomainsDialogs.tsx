@@ -62,7 +62,7 @@ export function SuggestScopeDialog({ open, busy, onClose, onSuggest }: SuggestSc
       <DialogTitle id="suggest-scope-title">Suggest domains with AI</DialogTitle>
       <DialogContent>
         <DialogContentText sx={{ mb: 1 }}>
-          A concept with data first takes the domain of its dataset in the semantic model. For the rest, the AI reads the names and descriptions of the concepts and
+          A concept with data first takes the domain of its table in the semantic model. For the rest, the AI reads the names and descriptions of the concepts and
           proposes domains. This uses AI tokens. Nothing changes until you apply what you want to keep.
         </DialogContentText>
         <RadioGroup aria-label="Concepts to place" value={scope} onChange={(e) => setScope(e.target.value as DomainSuggestionScope)}>

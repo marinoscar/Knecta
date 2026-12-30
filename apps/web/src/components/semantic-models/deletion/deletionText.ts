@@ -22,7 +22,7 @@ export const isModelDeletionRunning = (model: Deletable): boolean => isModelDele
 
 const STEP: Record<string, { title: string; detail: string }> = {
   take_out_of_use: { title: 'Take it out of use', detail: 'It can no longer be edited, regenerated or used for a new ontology' },
-  delete_review: { title: 'Delete the review history', detail: 'Decisions and checks of every dataset, field, relationship and metric' },
+  delete_review: { title: 'Delete the review history', detail: 'Decisions and checks of every table, field, relationship and metric' },
   delete_runs: { title: 'Delete runs and AI traces', detail: 'Generation runs, suggestions and drafts' },
   delete_model: { title: 'Delete the model', detail: 'With its generation context and its sources' },
 };

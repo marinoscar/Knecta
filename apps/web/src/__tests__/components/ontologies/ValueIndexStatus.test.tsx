@@ -204,7 +204,7 @@ describe('ValueIndexStatus over several connections (#648)', () => {
     render(<ValueIndexStatus ontologyId="onto-1" canRefresh connectionOf={(d) => (d === 'invoices' ? 'Billing lake' : null)} />);
     const list = await screen.findByRole('list', { name: 'Values that are not indexed' });
     expect(list).toHaveTextContent('The connection Billing lake could not be opened, so the values of 2 fields are not indexed.');
-    expect(list).toHaveTextContent('does not say which connection the dataset stores is on, so the values of 1 field are not indexed.');
+    expect(list).toHaveTextContent('does not say which connection the table stores is on, so the values of 1 field are not indexed.');
   });
 
   it('still says so when the name is not known', async () => {
@@ -219,7 +219,7 @@ describe('ValueIndexStatus over several connections (#648)', () => {
     render(<ValueIndexStatus ontologyId="onto-1" canRefresh />);
     const list = await screen.findByRole('list', { name: 'Values that are not indexed' });
     expect(list).toHaveTextContent(
-      'The dataset customers_360 has a query over several connections, and a table its query reads is over the row limit, so the values of 2 fields are not indexed.',
+      'The table customers_360 has a query over several connections, and a table its query reads is over the row limit, so the values of 2 fields are not indexed.',
     );
     expect(within(list).getAllByRole('listitem')).toHaveLength(1);
   });
@@ -227,17 +227,17 @@ describe('ValueIndexStatus over several connections (#648)', () => {
   it('says it once for several datasets', () => {
     const one = (dataset: string) => skipped(dataset, 'stage', 'input_too_large');
     expect(connectionProblems(status({ fields: [one('b_set'), one('a_set')] }) as never)).toEqual([
-      'The datasets a_set and b_set have queries over several connections, and a table their queries read is over the row limit, so the values of 2 fields are not indexed.',
+      'The tables a_set and b_set have queries over several connections, and a table their queries read is over the row limit, so the values of 2 fields are not indexed.',
     ]);
   });
 
   it('says when a column of such a table cannot be carried into the join, and what to do (#676)', () => {
     const one = (dataset: string, f: string) => skipped(dataset, f, 'input_type_not_supported');
     expect(connectionProblems(status({ fields: [one('customers_360', 'stage'), one('customers_360', 'owner')] }) as never)).toEqual([
-      'The dataset customers_360 has a query over several connections, and a column of a table its query reads has a type or a value that Knecta cannot carry exactly into the join, so the values of 2 fields are not indexed. Leave the column out of the query, or create a view in that database that casts it.',
+      'The table customers_360 has a query over several connections, and a column of a table its query reads has a type or a value that Knecta cannot carry exactly into the join, so the values of 2 fields are not indexed. Leave the column out of the query, or create a view in that database that casts it.',
     ]);
     expect(connectionProblems(status({ fields: [one('b_set', 'stage'), one('a_set', 'stage')] }) as never)[0]).toMatch(
-      /^The datasets a_set and b_set have queries over several connections, and a column of a table their queries read has a type/,
+      /^The tables a_set and b_set have queries over several connections, and a column of a table their queries read has a type/,
     );
   });
 

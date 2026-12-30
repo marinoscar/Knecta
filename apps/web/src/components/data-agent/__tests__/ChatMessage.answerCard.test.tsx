@@ -141,7 +141,7 @@ describe('ChatMessage answer card (DA4.21)', () => {
     render(<ChatMessage message={cardMessage()} onViewSql={onViewSql} answerActions={<button type="button">Helpful</button>} />);
     const row = screen.getByTestId('answer-status-row');
     expect(row).toHaveTextContent('Verified');
-    expect(row).toHaveTextContent('2 datasets');
+    expect(row).toHaveTextContent('2 tables');
     expect(row).toHaveTextContent('Based on a verified query');
     fireEvent.click(within(row).getByRole('button', { name: 'View SQL' }));
     expect(onViewSql).toHaveBeenCalledTimes(1);

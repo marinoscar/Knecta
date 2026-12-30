@@ -359,7 +359,7 @@ function InsightsPanelBody({
   const hasJoinGraph = Boolean(joinPlan && joinPlan.relevantDatasets.length > 0);
   const hasDataUsed = connections.length > 1 || Boolean(dataLineage) || hasJoinGraph;
   const datasetCount = dataLineage?.datasets?.length ?? (hasJoinGraph ? joinPlan!.relevantDatasets.length : 0);
-  const dataUsedHint = datasetCount > 0 ? `${datasetCount} ${datasetCount === 1 ? 'dataset' : 'datasets'}` : null;
+  const dataUsedHint = datasetCount > 0 ? `${datasetCount} ${datasetCount === 1 ? 'table' : 'tables'}` : null;
 
   // Checks and limitations
   const limitations: string[] = ((metadata as any)?.caveats ?? []).filter(
@@ -515,7 +515,7 @@ function InsightsPanelBody({
                 <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
                   <Box>
                     <Typography variant="caption" color="text.secondary">
-                      Datasets:
+                      Tables:
                     </Typography>
                     <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mt: 0.5 }}>
                       {dataLineage.datasets.map((dataset: string) => (
@@ -587,7 +587,7 @@ function InsightsPanelBody({
                 <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
                   <Chip
                     size="small"
-                    label={`${joinPlan.relevantDatasets.length} datasets`}
+                    label={`${joinPlan.relevantDatasets.length} tables`}
                     variant="outlined"
                   />
                   <Chip
@@ -751,7 +751,7 @@ function InsightsPanelBody({
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
                   <TravelExplore sx={{ fontSize: 18, color: 'text.secondary' }} />
                   <Typography variant="subtitle2" component="h4" fontWeight={600}>
-                    Dataset Discovery
+                    Table Discovery
                   </Typography>
                   {discovery.status === 'running' && (
                     <Chip size="small" label="running" color="primary" sx={{ fontSize: '0.7rem', height: 20 }} />
@@ -763,14 +763,14 @@ function InsightsPanelBody({
 
                 {discovery.status === 'running' ? (
                   <Typography variant="body2" color="text.secondary">
-                    Searching for relevant datasets...
+                    Searching for relevant tables...
                   </Typography>
                 ) : (
                   <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
                     {discovery.matchedDatasets.length > 0 && (
                       <Box>
                         <Typography variant="caption" color="text.secondary">
-                          Matched Datasets ({discovery.matchedDatasets.length})
+                          Matched Tables ({discovery.matchedDatasets.length})
                         </Typography>
                         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mt: 0.5 }}>
                           {discovery.matchedDatasets.map((ds) => (

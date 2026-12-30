@@ -357,11 +357,11 @@ describe('answerFacts', () => {
         evidence: fullEvidence(),
         dataLineage: { datasets: ['x'], rowCount: 99, grain: 'old' },
       }),
-    ).toBe('2 dataset(s) · 4 rows · region');
+    ).toBe('2 table(s) · 4 rows · region');
   });
 
   it('falls back to the data lineage', () => {
-    expect(answerFacts({ dataLineage: { datasets: ['orders'], rowCount: 7, grain: 'day' } })).toBe('1 dataset(s) · 7 rows · day');
+    expect(answerFacts({ dataLineage: { datasets: ['orders'], rowCount: 7, grain: 'day' } })).toBe('1 table(s) · 7 rows · day');
     expect(answerFacts({})).toBeNull();
   });
 });
@@ -383,7 +383,7 @@ describe('ChatMessage with evidence', () => {
     );
     expect(screen.getByTestId('answer-limitations')).toHaveTextContent('December is not complete.');
     expect(screen.getByTestId('evidence-receipt')).toBeInTheDocument();
-    expect(screen.getByText('2 dataset(s) · 4 rows · region')).toBeInTheDocument();
+    expect(screen.getByText('2 table(s) · 4 rows · region')).toBeInTheDocument();
   });
 
   it('falls back to the caveats of the evidence', () => {
@@ -402,7 +402,7 @@ describe('ChatMessage with evidence', () => {
     );
     expect(screen.queryByTestId('answer-limitations')).not.toBeInTheDocument();
     expect(screen.queryByTestId('evidence-receipt')).not.toBeInTheDocument();
-    expect(screen.getByText('1 dataset(s) · 3 rows · day')).toBeInTheDocument();
+    expect(screen.getByText('1 table(s) · 3 rows · day')).toBeInTheDocument();
   });
 
   it('shows neither while the answer is being written', () => {

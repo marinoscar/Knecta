@@ -8,6 +8,7 @@ import type { ModelElement } from '../../../../services/semanticModelElements';
 import { replaceElement, type ElementDependent, type Fragment } from '../../../../services/semanticModelAuthoring';
 import type { Confirm } from '../../../../ui';
 import { nameOf } from './datasetDraft';
+import { kindWord } from '../../../shell/flowText';
 
 const CHANGE_TEXT: Record<ElementDependent['change'], string> = {
   rewritten: 'is rewritten for the new name',
@@ -19,12 +20,12 @@ function Dependents({ noun, items }: { noun: string; items: ElementDependent[] }
   return (
     <>
       <Typography variant="body2" sx={{ mb: 1 }}>
-        The model uses this {noun} in {items.length.toLocaleString('en-US')} other {items.length === 1 ? 'place' : 'places'}:
+        The model uses this {kindWord(noun)} in {items.length.toLocaleString('en-US')} other {items.length === 1 ? 'place' : 'places'}:
       </Typography>
       <Box component="ul" sx={{ m: 0, pl: 2.5, maxHeight: 280, overflowY: 'auto' }}>
         {items.map((d) => (
           <Typography component="li" variant="body2" key={`${d.kind}:${d.key}`} sx={{ overflowWrap: 'anywhere' }}>
-            {d.kind}{' '}
+            {kindWord(d.kind)}{' '}
             <Box component="span" sx={{ fontFamily: 'monospace' }}>
               {d.key}
             </Box>{' '}

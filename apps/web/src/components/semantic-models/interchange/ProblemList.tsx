@@ -6,6 +6,7 @@
 import { Box, Chip, Link, Typography } from '@mui/material';
 import { Link as RouterLink } from 'react-router-dom';
 import type { LocatedProblem } from '../../../services/semanticModelInterchange';
+import { kindWord } from '../../shell/flowText';
 
 const SOURCE_LABEL: Record<LocatedProblem['source'], string> = {
   ossie: 'Ossie schema',
@@ -63,11 +64,11 @@ export function ProblemList({ problems, linkFor, lineFor, onNavigate, max = 50, 
                       onClick={onNavigate}
                       sx={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, px: 0.5, verticalAlign: 'middle' }}
                     >
-                      {`Go to ${p.element.kind} ${p.element.key}`}
+                      {`Go to ${kindWord(p.element.kind)} ${p.element.key}`}
                     </Link>
                   ) : (
                     <Typography component="span" variant="body2" color="text.secondary">
-                      {`(${p.element.kind} ${p.element.key})`}
+                      {`(${kindWord(p.element.kind)} ${p.element.key})`}
                     </Typography>
                   )}
                 </>

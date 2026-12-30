@@ -30,7 +30,7 @@ describe('the card of a query dataset', () => {
     expect(tables.getByText('public.customer_details')).toBeInTheDocument();
     expect(screen.queryByText(SQL)).not.toBeInTheDocument();
     // #673: a regeneration run describes a query dataset again from the result of its query
-    await userEvent.click(screen.getByRole('button', { name: 'Regenerate this dataset' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Regenerate this table' }));
     expect(onRegenerate).toHaveBeenCalledTimes(1);
   });
 

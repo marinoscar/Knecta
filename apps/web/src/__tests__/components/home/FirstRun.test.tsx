@@ -183,10 +183,10 @@ describe('FirstRun, steps', () => {
     expect(stepStates()).toEqual(['current', 'pending', 'pending']);
   });
 
-  it('shows the disabled composer under "Then you ask here" with when it unlocks', () => {
+  it('shows the disabled composer under "Then you ask the Data Agent" with when it unlocks', () => {
     renderFirstRun(SETUPS.model);
 
-    expect(screen.getByRole('heading', { level: 2, name: 'Then you ask here' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Then you ask the Data Agent' })).toBeInTheDocument();
     expect(screen.getByText('Unlocks when your first ontology is ready')).toBeInTheDocument();
     expect(screen.getByRole('textbox')).toBeDisabled();
   });

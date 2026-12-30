@@ -76,8 +76,8 @@ export async function saveNewQueryDataset(modelId: string, draft: Fragment, star
     throw inWords(err, at.datasetSource !== undefined);
   }
   const notes: string[] = [];
-  if (created.check.status === 'failed') notes.push(`Its check failed: ${queryReasonSentence(created.check.reasonCode) ?? 'see the dataset in the review list.'}`);
-  else if (created.check.status === 'inconclusive') notes.push('Its check could not be finished: check it again from the dataset.');
+  if (created.check.status === 'failed') notes.push(`Its check failed: ${queryReasonSentence(created.check.reasonCode) ?? 'see the table in the review list.'}`);
+  else if (created.check.status === 'inconclusive') notes.push('Its check could not be finished: check it again from the table.');
 
   // "Save and accept" accepts only what the check the API ran on the stored dataset passed
   const notAccepted = created.check.status === 'failed' ? 'its check failed when it was stored' : created.check.status === 'inconclusive' ? 'its check could not be finished when it was stored' : null;
@@ -88,7 +88,7 @@ export async function saveNewQueryDataset(modelId: string, draft: Fragment, star
       written = { ...written, modelVersion: replaced.modelVersion, element: replaced.element };
     } catch (err) {
       const why = gotNoAnswer(err) ? 'the server did not answer' : writeErrorMessage(err).replace(/\.$/, '');
-      notes.push(`The descriptions and other texts you wrote were not stored: ${why}. Open the dataset to write them again.`);
+      notes.push(`The descriptions and other texts you wrote were not stored: ${why}. Open the table to write them again.`);
     }
   }
   return { written, notes };

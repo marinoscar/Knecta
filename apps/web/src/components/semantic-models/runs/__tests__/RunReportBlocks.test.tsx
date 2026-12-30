@@ -26,7 +26,7 @@ describe('what it built and checked', () => {
   it('counts metrics by their check when the report says how many ran', () => {
     const report: SemanticModelRunReport = { ...WARNINGS_REPORT, metrics: { ...WARNINGS_REPORT.metrics, ran: 6, checks: { passed: 4, failed: 2, inconclusive: 1, notChecked: 3 } } };
     expect(built(report)).toEqual({
-      Datasets: '12 described · 1 failed',
+      Tables: '12 described · 1 failed',
       Relationships: '13 proven · 1 not proven · 3 rejected',
       Metrics: '6 run on the warehouse · 2 failed · 1 not certain · 3 not checked',
     });
@@ -43,7 +43,7 @@ describe('what it built and checked', () => {
   it('is in its block on the page', () => {
     show(WARNINGS_REPORT);
     expect(block('What it built and checked')).toHaveTextContent(
-      'Datasets12 described · 1 failedRelationships13 proven · 1 not proven · 3 rejectedMetrics5 kept · 5 rejected',
+      'Tables12 described · 1 failedRelationships13 proven · 1 not proven · 3 rejectedMetrics5 kept · 5 rejected',
     );
   });
 });

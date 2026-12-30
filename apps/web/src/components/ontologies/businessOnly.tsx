@@ -29,7 +29,7 @@ export const modelNameOf = ({ semanticModel }: Pick<Ontology, 'semanticModel'>):
 /** What the person will find there, per area. */
 const AREA_TEXT = {
   mapping: 'This view will show which data each concept comes from.',
-  physical: 'This view will show the datasets, how they join and the metrics.',
+  physical: 'This view will show the tables, how they join and the metrics.',
   verified: 'Here you will approve questions and their queries for the Data Agent to learn from.',
   doctor: 'The Doctor will check that the concepts still match the data.',
   concept: 'This tab will show which data the concept comes from.',

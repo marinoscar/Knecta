@@ -87,7 +87,7 @@ export function MetricForm({ editor: e, modelId, document, suggestFor }: MetricF
   const formula = e.fieldProps(
     '/expression',
     <>
-      ANSI SQL over <code>dataset.field</code>
+      ANSI SQL over <code>table.field</code>
     </>,
     true,
   );

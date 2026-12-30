@@ -148,9 +148,9 @@ describe('runVerifiedQueryDryRuns over a model with query datasets (#675)', () =
       expect(prepared.causedBy).toBeNull();
       expect(prepared.treatment).toMatchObject({ action: 'edit_query', params: { dataset: 'top_customers' }, alternatives: [{ action: 'edit_verified_query', params: { queryId: ID } }] });
       const text = findingText(prepared);
-      expect(text.title).toBe('A verified query reads a dataset whose query fails');
-      expect(text.sentence).toContain('The query of dataset top_customers fails on the warehouse');
-      expect(treatmentText(prepared.treatment, prepared)).toBe('Edit the query of dataset top_customers, test it, then run the check-up again.');
+      expect(text.title).toBe('A verified query reads a table whose query fails');
+      expect(text.sentence).toContain('The query of table top_customers fails on the warehouse');
+      expect(treatmentText(prepared.treatment, prepared)).toBe('Edit the query of table top_customers, test it, then run the check-up again.');
     });
 
     it.each([
@@ -327,7 +327,7 @@ describe('runVerifiedQueryDryRuns over a model with query datasets (#675)', () =
     expect(json).toContain('"reason":"query_dataset_fails"');
     expect(json).toContain('"datasets":["top_customers"]');
     expect(json).toContain('"reason":"table_not_a_dataset"');
-    expect(markdown).toContain('The query of dataset top_customers fails on the warehouse');
+    expect(markdown).toContain('The query of table top_customers fails on the warehouse');
     expect(markdown).toContain('can no longer be validated as written');
     for (const text of [json, markdown]) {
       expect(text).not.toContain(MARKER);

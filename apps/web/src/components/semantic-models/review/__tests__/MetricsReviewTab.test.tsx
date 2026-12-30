@@ -139,7 +139,7 @@ describe('MetricsReviewTab', () => {
     expect(within(rows[1]).getByText('Model metric')).toBeInTheDocument();
     expect(within(rows[1]).getByText('Passed 8 of 8 checks. Dry run returned one value.')).toBeInTheDocument();
     expect(within(rows[1]).getByText('Needs review')).toBeInTheDocument();
-    expect(within(rows[2]).getByText('Dataset metric · orders')).toBeInTheDocument();
+    expect(within(rows[2]).getByText('Table metric · orders')).toBeInTheDocument();
     expect(within(rows[2]).getByText('No business question given')).toBeInTheDocument();
     expect(within(rows[2]).getByText('It sums or averages orders.store_id, a key (a foreign key). The result has no meaning.')).toBeInTheDocument();
     expect(within(rows[2]).getByText('Rejected by checks')).toBeInTheDocument();
@@ -441,7 +441,7 @@ describe('MetricsReviewTab', () => {
   });
 
   describe('metrics that do not run on the data source (#563)', () => {
-    const REASON = 'This formula does not run on the data source, so it cannot be used. Check it again, or regenerate its dataset.';
+    const REASON = 'This formula does not run on the data source, so it cannot be used. Check it again, or regenerate its table.';
     const BROKEN = 'COUNT(*) FILTER (WHERE orders.amount > 0)';
     const broken = metric({
       id: 'm-3',

@@ -209,8 +209,8 @@ export function DomainsTab({ modelId, modelVersion, canWrite, canGenerate, onCha
       title: `Remove ${domain.name}?`,
       body:
         domain.datasetCount > 0
-          ? `Its ${plural(domain.datasetCount, 'dataset becomes', 'datasets become')} ${UNASSIGNED_LABEL}. The datasets stay in the model.`
-          : 'It holds no datasets. Nothing else changes.',
+          ? `Its ${plural(domain.datasetCount, 'table becomes', 'tables become')} ${UNASSIGNED_LABEL}. The tables stay in the model.`
+          : 'It holds no tables. Nothing else changes.',
       confirmLabel: 'Remove',
       destructive: true,
     });
@@ -222,7 +222,7 @@ export function DomainsTab({ modelId, modelVersion, canWrite, canGenerate, onCha
     const ok =
       picking.kind === 'merge'
         ? target !== null && (await write(mergeBody(view, picking.from.name, target), `${picking.from.name} merged into ${target}`))
-        : await write(moveBody(view, picking.datasets, target), `${plural(picking.datasets.length, 'dataset', 'datasets')} moved to ${target ?? UNASSIGNED_LABEL}`);
+        : await write(moveBody(view, picking.datasets, target), `${plural(picking.datasets.length, 'table', 'tables')} moved to ${target ?? UNASSIGNED_LABEL}`);
     if (ok) setPicking(null);
   };
 
@@ -235,7 +235,7 @@ export function DomainsTab({ modelId, modelVersion, canWrite, canGenerate, onCha
     if (!view) return;
     const ok = await confirm({
       title: 'Suggest domains with AI',
-      body: 'The AI reads the names and descriptions of the datasets and proposes domains. This uses AI tokens. Nothing changes until you apply what you want to keep.',
+      body: 'The AI reads the names and descriptions of the tables and proposes domains. This uses AI tokens. Nothing changes until you apply what you want to keep.',
       confirmLabel: 'Suggest',
     });
     if (!ok) return;
@@ -247,7 +247,7 @@ export function DomainsTab({ modelId, modelVersion, canWrite, canGenerate, onCha
       if (report.answer === 'skipped') {
         setNotice({ severity: 'info', text: `No domains were suggested. ${reasonSentence(report.skippedReason ?? 'unknown_error') ?? ''}`.trim() });
       } else if (report.answer === 'failed') {
-        setNotice({ severity: 'warning', text: 'The AI could not suggest domains, and the datasets have no database schema to group them by.' });
+        setNotice({ severity: 'warning', text: 'The AI could not suggest domains, and the tables have no database schema to group them by.' });
       } else {
         setReview({ suggestion, plan: planSuggestion(view, suggestion) });
       }
@@ -261,7 +261,7 @@ export function DomainsTab({ modelId, modelVersion, canWrite, canGenerate, onCha
 
   const applySuggestion = async (ticked: Set<string>) => {
     if (!view || !review) return;
-    await write(applySuggestionBody(view, review.plan, ticked), `${plural(ticked.size, 'dataset', 'datasets')} moved`);
+    await write(applySuggestionBody(view, review.plan, ticked), `${plural(ticked.size, 'table', 'tables')} moved`);
     // Saved or not, the review closes: after a failed write its message shows on the tab
     setReview(null);
   };
@@ -344,10 +344,10 @@ export function DomainsTab({ modelId, modelVersion, canWrite, canGenerate, onCha
       <DomainEditDialog open={editing !== null} domain={editing?.domain ?? null} view={view} busy={busy} onClose={() => setEditing(null)} onSave={(form) => void saveDomain(form)} />
       <PickDomainDialog
         open={picking !== null}
-        title={picking?.kind === 'merge' ? `Merge ${picking.from.name} into…` : `Move ${plural(picking?.kind === 'move' ? picking.datasets.length : 0, 'dataset', 'datasets')} to…`}
+        title={picking?.kind === 'merge' ? `Merge ${picking.from.name} into…` : `Move ${plural(picking?.kind === 'move' ? picking.datasets.length : 0, 'table', 'tables')} to…`}
         body={
           picking?.kind === 'merge'
-            ? `Its ${plural(picking.from.datasetCount, 'dataset moves', 'datasets move')} to the domain you pick, and ${picking.from.name} is removed.`
+            ? `Its ${plural(picking.from.datasetCount, 'table moves', 'tables move')} to the domain you pick, and ${picking.from.name} is removed.`
             : undefined
         }
         domains={picking?.kind === 'merge' ? domainNames.filter((n) => !sameDomain(n, picking.from.name)) : domainNames}
@@ -377,8 +377,8 @@ export function DomainsTab({ modelId, modelVersion, canWrite, canGenerate, onCha
             title="No domains yet"
             body={
               hasData
-                ? 'A domain groups the datasets of one part of the business, such as Sales or Purchasing. Domains only change how the model is shown.'
-                : 'Domains group the datasets of a model. This model has no datasets yet.'
+                ? 'A domain groups the tables of one part of the business, such as Sales or Purchasing. Domains only change how the model is shown.'
+                : 'Domains group the tables of a model. This model has no tables yet.'
             }
           />
           {(canSuggest || canAdd) && (
@@ -430,7 +430,7 @@ export function DomainsTab({ modelId, modelVersion, canWrite, canGenerate, onCha
   const columns: Column<DomainDataset>[] = [
     {
       key: 'dataset',
-      header: 'Dataset',
+      header: 'Table',
       width: '28%',
       render: (d) => (
         <Box sx={{ minWidth: 0, whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
@@ -514,15 +514,15 @@ export function DomainsTab({ modelId, modelVersion, canWrite, canGenerate, onCha
         <Box sx={{ flex: 1, minWidth: 0 }}>
           <Typography variant="subtitle1" component="h2" sx={{ fontWeight: 600 }}>
             {suggested.length > 0
-              ? `AI suggested ${plural(suggested.length, 'domain', 'domains')} for ${plural(suggestedDatasets, 'dataset', 'datasets')}`
-              : `${plural(view.domains.length, 'domain', 'domains')} for ${plural(view.datasets.length - view.unassignedCount, 'dataset', 'datasets')}`}
+              ? `AI suggested ${plural(suggested.length, 'domain', 'domains')} for ${plural(suggestedDatasets, 'table', 'tables')}`
+              : `${plural(view.domains.length, 'domain', 'domains')} for ${plural(view.datasets.length - view.unassignedCount, 'table', 'tables')}`}
           </Typography>
           <Typography variant="body2" color="text.secondary">
             {suggested.length > 0
               ? 'Accept the ones that fit, or change them. Domains only change how the model is shown.'
               : view.unassignedCount > 0
-                ? `${plural(view.unassignedCount, 'dataset has', 'datasets have')} no domain yet.`
-                : 'Every dataset has a domain.'}
+                ? `${plural(view.unassignedCount, 'table has', 'tables have')} no domain yet.`
+                : 'Every table has a domain.'}
           </Typography>
         </Box>
         {(canWrite || canSuggest) && (
@@ -563,9 +563,9 @@ export function DomainsTab({ modelId, modelVersion, canWrite, canGenerate, onCha
 
       <Box component="section" aria-labelledby="domain-datasets-title" ref={tableRef} sx={{ scrollMarginTop: 80 }}>
         <Typography id="domain-datasets-title" variant="h6" component="h2" sx={{ mb: 1.5 }}>
-          Datasets
+          Tables
         </Typography>
-        <Box role="group" aria-label="Filter datasets by domain" sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mb: 2 }}>
+        <Box role="group" aria-label="Filter tables by domain" sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, mb: 2 }}>
           {chip('All', view.datasets.length, filter.kind === 'all', { kind: 'all' })}
           {view.domains.map((d) => chip(d.name, d.datasetCount, filter.kind === 'domain' && sameDomain(filter.name, d.name), { kind: 'domain', name: d.name }))}
           {chip(UNASSIGNED_LABEL, view.unassignedCount, filter.kind === 'unassigned', { kind: 'unassigned' })}
@@ -580,7 +580,7 @@ export function DomainsTab({ modelId, modelVersion, canWrite, canGenerate, onCha
               setPage(1);
             }}
             placeholder="Search by name"
-            inputProps={{ 'aria-label': 'Search datasets by name' }}
+            inputProps={{ 'aria-label': 'Search tables by name' }}
             InputProps={{
               startAdornment: (
                 <InputAdornment position="start">
@@ -606,13 +606,13 @@ export function DomainsTab({ modelId, modelVersion, canWrite, canGenerate, onCha
         {rows.length === 0 ? (
           <EmptyState
             Icon={DomainIcon}
-            title="No datasets match"
-            body={search.trim() ? 'Try another search or domain.' : filter.kind === 'unassigned' ? 'Every dataset has a domain.' : 'This domain holds no datasets yet.'}
+            title="No tables match"
+            body={search.trim() ? 'Try another search or domain.' : filter.kind === 'unassigned' ? 'Every table has a domain.' : 'This domain holds no tables yet.'}
           />
         ) : (
           <Paper variant="outlined" sx={{ overflow: 'hidden', border: isDesktop ? undefined : 0, bgcolor: isDesktop ? undefined : 'transparent' }}>
             <ResponsiveList
-              aria-label="Datasets and their domains"
+              aria-label="Tables and their domains"
               items={pageRows}
               columns={columns}
               renderCard={renderCard}
@@ -625,7 +625,7 @@ export function DomainsTab({ modelId, modelVersion, canWrite, canGenerate, onCha
                     {`${((currentPage - 1) * DOMAIN_DATASETS_PAGE_SIZE + 1).toLocaleString('en-US')}–${Math.min(currentPage * DOMAIN_DATASETS_PAGE_SIZE, rows.length).toLocaleString('en-US')} of ${rows.length.toLocaleString('en-US')}`}
                   </Typography>
                   {totalPages > 1 && (
-                    <Pagination count={totalPages} page={currentPage} onChange={(_e, p) => setPage(p)} size={isPhone ? 'large' : 'medium'} aria-label="Pages of datasets" />
+                    <Pagination count={totalPages} page={currentPage} onChange={(_e, p) => setPage(p)} size={isPhone ? 'large' : 'medium'} aria-label="Pages of tables" />
                   )}
                 </Box>
               }

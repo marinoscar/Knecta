@@ -8,6 +8,7 @@ import type { ModelElement } from '../../../services/semanticModelElements';
 import { getWaitingProposals, type RegenerationReport } from '../../../services/semanticModelRegeneration';
 import { useBreakpoint } from '../../../ui';
 import { ProposalCompareDialog } from './ProposalCompare';
+import { kindWord } from '../../shell/flowText';
 
 export interface WaitingVersionsProps {
   modelId: string;
@@ -84,7 +85,7 @@ export function WaitingVersions({ modelId, modelVersion, report, canWrite, onRes
                         {el.key}
                       </Typography>
                       <Typography variant="caption" color="text.secondary">
-                        {el.kind}
+                        {kindWord(el.kind)}
                       </Typography>
                     </Box>
                     <Button onClick={() => setComparing(el)} aria-label={`Compare ${el.key}`} sx={{ minHeight: 44, flex: 'none' }}>
@@ -96,7 +97,7 @@ export function WaitingVersions({ modelId, modelVersion, report, canWrite, onRes
             )}
             {unnamed > 0 && (
               <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }}>
-                {things(unnamed)} more had a new version. The Datasets, Relationships and Metrics tabs mark those that wait with &quot;New version available&quot;.
+                {things(unnamed)} more had a new version. The Tables, Relationships and Metrics tabs mark those that wait with &quot;New version available&quot;.
               </Typography>
             )}
           </DialogContent>

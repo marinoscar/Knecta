@@ -37,10 +37,10 @@ function CountLink({ count, name, onShow }: { count: number; name: string; onSho
       type="button"
       variant="body2"
       onClick={onShow}
-      aria-label={`Show the ${plural(count, 'dataset', 'datasets')} of ${name}`}
+      aria-label={`Show the ${plural(count, 'table', 'tables')} of ${name}`}
       sx={{ minHeight: 44, textAlign: 'left', alignSelf: 'flex-start' }}
     >
-      {plural(count, 'dataset', 'datasets')}
+      {plural(count, 'table', 'tables')}
     </Link>
   );
 }
@@ -111,7 +111,7 @@ export function UnassignedCard({ count, active, onShow }: { count: number; activ
         {UNASSIGNED_LABEL}
       </Typography>
       <Typography variant="body2" color="text.secondary">
-        {count === 0 ? 'Every dataset has a domain.' : 'Datasets with no domain yet. Pick one for each in the table below.'}
+        {count === 0 ? 'Every table has a domain.' : 'Tables with no domain yet. Pick one for each in the list below.'}
       </Typography>
       <Box sx={{ mt: 'auto' }}>
         <CountLink count={count} name={UNASSIGNED_LABEL} onShow={onShow} />

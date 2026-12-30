@@ -12,9 +12,9 @@ export const GRAPH_SEARCH_DEBOUNCE_MS = 300;
 export const GRAPH_SEARCH_MIN_QUERY = 2;
 export const GRAPH_SEARCH_LIMIT = 30;
 
-const GROUPS: Record<OntologyGraphSearchItem['type'], string> = { dataset: 'Datasets', field: 'Fields', metric: 'Metrics' };
+const GROUPS: Record<OntologyGraphSearchItem['type'], string> = { dataset: 'Tables', field: 'Fields', metric: 'Metrics' };
 const TYPES = Object.keys(GROUPS) as Array<OntologyGraphSearchItem['type']>;
-const LABEL = 'Find a dataset, field or metric';
+const LABEL = 'Find a table, field or metric';
 
 const titleOf = (item: OntologyGraphSearchItem) => item.label || item.name;
 /** Under the label: the technical name, with the dataset of a field. */
