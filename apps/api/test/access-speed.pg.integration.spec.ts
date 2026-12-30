@@ -175,7 +175,6 @@ describeSpeed('Speed with 2,000 items, 200 groups and 1,000 people (#1386)', () 
     process.stdout.write(`speed: ${guarded ? 'with' : 'without'} access control, ${mine} groups, ${(await db.query(guarded ? 'SELECT count(*)::int AS n FROM access_grants' : 'SELECT 0 AS n')).rows[0].n} grants\n`);
 
     real = await bootRealApp();
-    await real.app.listen(0, '127.0.0.1');
     port = (real.app.getHttpServer().address() as AddressInfo).port;
     const jwt = real.module.get(JwtService, { strict: false });
     for (const [who, role] of [['administrator', 'admin'], ['in 50 groups', 'contributor'], ['nothing', 'contributor']] as const) {
