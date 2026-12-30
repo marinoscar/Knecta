@@ -39,16 +39,23 @@ What Knecta did with items that existed before:
 - **Everyone keeps access.** Semantic models and ontologies are shared with everyone as "Can edit", connections with everyone as "Can use".
 - **Viewers can ask questions** on the ontologies shared with them. This can use more AI tokens. The default daily cap is no limit; to set one, see [AI usage and daily token caps](AI-USAGE.md).
 - **Public chat links stay on.** On a new installation they are off.
-- **Only administrators create connections**, until you allow Contributors.
+- **Only administrators create connections and change their settings**, until you allow Contributors.
+
+What people can no longer do with items of others:
+
+- Edit, test or delete a connection they do not own. They can still use it.
+- Delete a semantic model or an ontology. Only its owner or an administrator deletes it.
+- See the data imports of other people. Only the creator and administrators see them.
 
 What to do:
 
 1. Create a [group](#create-groups) for each team.
-2. Open **Administration > Access review**. Choose Owner **No owner** and give each item an owner.
-3. Choose Shared **Everyone**. For each item, decide who needs it: choose **Manage**, then **Share**, add the groups, and set **Everyone else** to **No access**. Do this for the semantic model and the connection too, not only for the ontology.
+2. Open **Administration > Access review**. Choose Owner **No owner** and give each item an owner. This includes items made while some servers still ran the earlier version.
+3. Choose Shared **With everyone**. For each item, decide who needs it: choose **Manage**, then **Share**, add the groups, and set **Everyone else** to **No access**. Do this for the semantic model and the connection too, not only for the ontology.
 4. Decide on the two [switches](#the-two-switches).
+5. To limit what questions cost, set a daily token cap ([AI usage and daily token caps](AI-USAGE.md)).
 
-On a new installation every item starts private, so only steps 1 and 4 apply.
+On a new installation every item starts private, so only steps 1, 4 and 5 apply.
 
 ## Create groups
 
@@ -65,7 +72,7 @@ Open **Administration > Groups**. You need `users:read` to see groups and `users
 
 ## Share an item
 
-The owner or an administrator opens the item and chooses **Share**.
+The owner or an administrator opens a semantic model or an ontology and chooses **Share**. For a connection, use the share button on its row in **Connections**.
 
 ![The Share dialog of an ontology](../ux/screenshots/web-access-share-ontology-desktop-dark.png)
 
@@ -92,7 +99,7 @@ Each row is one item, with its owner, who has access, and how many people reach 
 | What one person can reach | **Who can reach it**, or **Users**, the row menu, **What this person can access** |
 | What a group can reach | **Who can reach it** |
 | Items without an owner | **Owner**, **No owner** |
-| Items open to everyone | **Shared**, **Everyone** |
+| Items open to everyone | **Shared**, **With everyone** |
 
 The address of the page keeps the filters, so you can send it to another administrator.
 

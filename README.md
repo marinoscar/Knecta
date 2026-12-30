@@ -30,7 +30,7 @@ No data for a process yet? Describe the business first and connect the data when
 - **Keep it healthy**: the [Ontology Doctor](docs/guides/ONTOLOGY-DOCTOR.md) tells you what broke when a source database changes, and how to fix it.
 - **Measure** accuracy, cost and speed with benchmarks inside the product.
 - **Control AI use**: see the tokens each person, feature and model used, set a daily token budget per person and download the figures.
-- **Control access** (planned): share each connection, semantic model and ontology with the people who need it. See [planned access control](#planned-access-control-for-connections-semantic-models-and-ontologies).
+- **Control access**: share each connection, semantic model and ontology with the people and groups who need it. See [access per item](#access-per-connection-semantic-model-and-ontology).
 - **Choose the model** (planned): pick which AI model answers a question. See [planned model selection](#planned-model-selection).
 
 ---
@@ -360,7 +360,7 @@ Setup and troubleshooting: [docs/MCP-CLIENTS.md](docs/MCP-CLIENTS.md). Technical
 ## Security and sign-in
 
 - **Sign-in** with Google or Microsoft single sign-on and/or email and password. Passwords need no email service, so they work air-gapped.
-- **Access** is limited by an email allowlist and three roles: Admin, Contributor and Viewer.
+- **Access** is limited by an email allowlist and three roles (Admin, Contributor and Viewer), and by [sharing of each item](#access-per-connection-semantic-model-and-ontology).
 - **Personal access tokens** for the web API.
 - **Encrypted credentials** (AES-256-GCM) for connections and LLM providers.
 - **Audit trail** of security and data actions.
@@ -375,28 +375,27 @@ Setup and troubleshooting: [docs/MCP-CLIENTS.md](docs/MCP-CLIENTS.md). Technical
 
 Details: [docs/SECURITY-ARCHITECTURE.md](docs/SECURITY-ARCHITECTURE.md) and [docs/guides/PASSWORD-SIGN-IN.md](docs/guides/PASSWORD-SIGN-IN.md).
 
-### Planned: access control for connections, semantic models and ontologies
+### Access per connection, semantic model and ontology
 
-This is planned and not complete yet. Enforced so far: access to each ontology, in its pages and API, in the Data Agent, through MCP and on home; Viewers can ask. Not enforced yet: connections, the catalog, data imports and semantic models, where the role alone decides, and public chat links. Until it is complete, treat every signed-in user with such a role as able to reach all connections and semantic models.
+A role says what a person may do. Sharing says to which items.
 
-- A new item is private to its owner until the owner shares it.
+- A new item is private to its owner. Items that existed before this feature stay shared with everyone until an owner narrows them.
 - Share with a person, a group or everyone, as "Can use" or "Can edit". A connection has "Can use" only.
-- Administrators see everything and manage groups.
-- Access review shows who can see what.
-- Viewers may ask questions on what is shared with them.
-- Public chat links can be switched off.
+- Administrators see everything, manage groups and have an **Access review** page that shows who can reach what.
+- Viewers can ask questions on the ontologies shared with them.
+- Public chat links have their own switch. It is off on a new installation.
 - The web app, the API and MCP apply the same check.
 
-This is not row-level security. Everyone who can use an ontology sees all the data it reaches.
+Knecta has no row-level security. Everyone who can use an ontology sees all the data it reaches.
 
 <p align="center">
-  <a href="docs/ux/mocks/access-control/README.md"><img src="docs/ux/mocks/access-control/05-share-ontology.png" alt="Planned design: sharing an ontology with a group, with the access level of each person" width="49%"></a>
-  <a href="docs/ux/mocks/access-control/README.md"><img src="docs/ux/mocks/access-control/12-access-review.png" alt="Planned design: access review listing each item, its owner and who can reach it" width="49%"></a>
+  <a href="docs/guides/ACCESS-CONTROL.md"><img src="docs/ux/screenshots/web-access-share-ontology-desktop-dark.png" alt="Share dialog of an ontology with its owner, people and groups and their access" width="49%"></a>
+  <a href="docs/guides/ACCESS-CONTROL.md"><img src="docs/ux/screenshots/web-access-review-desktop-dark.png" alt="Access review page listing each item, its owner and who can reach it" width="49%"></a>
   <br>
-  <sub>Planned: sharing an ontology and reviewing access (approved design, sample data).</sub>
+  <sub>Sharing an ontology and reviewing access.</sub>
 </p>
 
-Details: [epic #1372](https://github.com/marinoscar/knecta/issues/1372) and [the approved mocks](docs/ux/mocks/access-control/README.md).
+Details: [guide for administrators](docs/guides/ACCESS-CONTROL.md) and [specification](docs/specs/ACCESS-CONTROL.md).
 
 ## Phone and command line
 

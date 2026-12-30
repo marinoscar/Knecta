@@ -610,19 +610,19 @@ The source of truth is `apps/api/prisma/seed.ts` (names in `apps/api/src/common/
 
 ### Shared resources
 
-Connections, semantic models and ontologies need the role permission and [access to the item](#access-per-item-epic-1372-partly-in-force). A data import belongs to the person who created it: only they and administrators see it and its runs. Storage objects belong to their uploader ([File Storage Security](#7-file-storage-security)).
+Connections, semantic models and ontologies need the role permission and [access to the item](#access-per-item). A data import belongs to the person who created it: only they and administrators see it and its runs. Storage objects belong to their uploader ([File Storage Security](#7-file-storage-security)).
 
-### Access per item (epic #1372, partly in force)
+### Access per item
 
-The design of access to single connections, semantic models and ontologies is in [ACCESS-CONTROL](specs/ACCESS-CONTROL.md) (for administrators: [the guide](guides/ACCESS-CONTROL.md)): the role permission and a grant (or ownership, or the role Admin) are both needed; no access answers 404 like an unknown id; access is given to a person, a group or everyone. It is not row-level security.
+The design of access to single connections, semantic models and ontologies is in [ACCESS-CONTROL](specs/ACCESS-CONTROL.md) (for administrators: [the guide](guides/ACCESS-CONTROL.md)): two locks, both needed. The role permission says what a person may do. The level on the item (`use`, `edit` or `owner`, from ownership, a grant or the role Admin) says on which items. No access answers 404, like an unknown id. A level that is too low answers 403 `ACCESS_LEVEL_REQUIRED`. Access is given to a person, a group or everyone. There is no row-level security.
 
-- **In force:** the Share API (`/api/{connections,semantic-models,ontologies}/:id/access`, [API.md](API.md#sharing)), every route under `/api/ontologies` (reads `use`, writes `edit`, deletion and sharing `owner`; [rules](specs/ACCESS-CONTROL.md#8-ontologies)), and every way to ask: the Data Agent and MCP need `use` on the ontology, and home and work in progress show only what the person reaches ([rules](specs/ACCESS-CONTROL.md#9-data-agent)).
+- **What checks it:** the Share API (`/api/{connections,semantic-models,ontologies}/:id/access`, [API.md](API.md#sharing)), every route under `/api/ontologies` (reads `use`, writes `edit`, deletion and sharing `owner`; [rules](specs/ACCESS-CONTROL.md#8-ontologies)), and every way to ask: the Data Agent and MCP need `use` on the ontology, and home and work in progress show only what the person reaches ([rules](specs/ACCESS-CONTROL.md#9-data-agent)).
 - **Connections, the catalog, schema discovery and data imports** ([rules](specs/ACCESS-CONTROL.md#6-connections-catalog-discovery-and-data-imports)): reading a connection, its tables and naming it in a semantic model need `use`; changing, testing, deleting and sharing it need `owner`. With `use` only the name, type, database, description and capabilities are shown. Only administrators create a connection, test unsaved settings or change settings, and Contributors on their own connections while `access.contributorsCreateConnections` is on (default off). **With it on, Knecta's server connects to addresses that Contributors choose, internal ones included:** limit what the server can reach with network rules. The switch is read from the database when it decides, for a change of settings in the transaction that writes it, and one that cannot be read refuses. An owner who is not an administrator sends the password again to change where a connection points. A data import is visible to its creator and administrators only, and the storage settings of its connection to administrators only.
 - **Storage connections:** with a `pathPrefix` the connection reads that folder only. Without one it reads what its login may, other buckets included ([rules](specs/CLOUD-STORAGE-CONNECTIONS.md#what-a-storage-connection-can-read)).
 - **A failing data source:** its text reaches a person only through "Test connection", or as an SQL error about their own statement, with addresses replaced. Schema discovery answers a reason code, and the logs of these failures hold ids, reasons and codes ([rules](specs/ACCESS-CONTROL.md#what-a-failing-data-source-says)).
 - **How:** one service decides (`AccessService`), with no cache between requests. A route declares what it needs in `@Auth({ access })`, and `AccessGuard` checks it after the permissions and the feature switches.
 - **Semantic models** ([rules](specs/ACCESS-CONTROL.md#7-semantic-models)): reads need `use`, writes `edit`, deletion `owner`. "Can edit" never opens a connection: without `use` on a connection the model reads, a person changes texts and review decisions only (403 `CONNECTION_ACCESS_REQUIRED`), judged inside the write's transaction.
-- There is no row-level security.
+- **Public chat links** need `data_agent:share`, the switch `access.publicChatLinks.enabled` and the owner's access to the ontology ([Public share view](#public-share-view)).
 - **Work without a person** (scheduled and triggered check-ups, retention, projections) passes no access check.
 - **Reviewing access** needs `rbac:manage`: who reaches which item, and an export with names and emails of people, 10 per person per minute, audited `access.review_exported` with counts only ([API.md](API.md#access-review)).
 - **Changing access** needs level `owner`, the write permission and a web session (never a personal access token or MCP). Each change is audited with ids and levels only; the right to share is read again under a lock on the item.
@@ -712,6 +712,10 @@ flowchart TD
    - Checks if user has **ALL** required permissions
    - Returns 403 with list of missing permissions if check fails
    - Example: `@Permissions('users:read', 'users:write')` - user needs BOTH
+
+4. **AccessGuard** (level on the item)
+   - Runs on routes of a connection, semantic model or ontology that declare `@Auth({ access })`, after the permissions ([Access per item](#access-per-item))
+   - 404 without access, 403 `ACCESS_LEVEL_REQUIRED` when the level is too low
 
 **Why OR for Roles but AND for Permissions?**
 - **Roles** are broad categories - "any admin or contributor can access"

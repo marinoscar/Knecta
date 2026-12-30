@@ -1793,6 +1793,11 @@ The spec (`tests/e2e/specs/time-zones.spec.ts`) checks that:
 
 - `apps/api/test/architecture/access-control.spec.ts` - Every route of the protected areas declares `access`; only `access/` reads grants ([ACCESS-CONTROL](specs/ACCESS-CONTROL.md#5-route-declaration-and-architecture-test)). No database.
 - `apps/api/test/access-*.pg.integration.spec.ts` - The decision, the groups, the upgrade and what the database refuses, on a real PostgreSQL. Skipped unless `ACCESS_CONTROL_IT=1`; each creates and drops a database of its own. CI runs them.
+- `apps/api/test/access-matrix.pg.integration.spec.ts` - The leak test: every route of the protected areas, by every kind of person, with a session, a personal access token and MCP. A new route without an expected answer fails it ([what it checks](specs/ACCESS-CONTROL.md#proof)).
+- `apps/api/test/access-upgrade.pg.integration.spec.ts` - A database of the release before access control, migrated: each person reaches what the spec says.
+- `apps/api/test/access-speed.pg.integration.spec.ts` - A measurement of lists, home and the stream start with 2,000 items of each kind. Needs `ACCESS_SPEED_IT=1` instead; CI does not run it:
+  `cd apps/api && ACCESS_SPEED_IT=1 AUTH_E2E_PG_HOST=127.0.0.1 npx jest --config ./test/jest.config.js access-speed -w 1`
+- The flow through the screens: [access control flow](#in-the-browser-access-control-flow-1386).
 
 ```bash
 cd apps/api && ACCESS_CONTROL_IT=1 npx jest --config ./test/jest.config.js -w 1 'test/access-.*\.pg'
