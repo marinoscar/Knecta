@@ -1745,7 +1745,7 @@ A step's `state` is `waiting`, `running`, `done`, `failed` or `skipped`. Its `er
 | `context_exceeds_model_window` | The generation context does not fit; the numbers are in `errorDetails` |
 | `TOKEN_BUDGET_EXCEEDED` | The person who started the run reached their daily token cap before its next model call ([AI-USAGE.md](AI-USAGE.md#daily-caps)) |
 | `interrupted`, `abandoned` | Ended by the API, see below |
-| `internal` | Anything else |
+| `internal` | Anything else. `errorMessage` and `report.validation.fatal` then hold a fixed sentence, never the text of the error |
 
 The fields `currentStep`, `currentStepLabel`, `profiledTables`, `completedTables`, `totalTables` and `percentComplete` are deprecated, derived from the steps and kept for one release.
 

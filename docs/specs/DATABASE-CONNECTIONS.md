@@ -379,7 +379,7 @@ POST /api/connections
 PATCH /api/connections/:id
 ```
 
-**Permission:** `connections:write`
+**Permission:** `connections:write`. [Changing settings](#changing-settings) has further rules.
 
 **Request Body:** Partial update (all fields optional)
 ```json
@@ -395,6 +395,15 @@ PATCH /api/connections/:id
 ```json
 { "databaseName": null }
 ```
+
+#### Changing settings
+
+Every field but `name` and `description` is a setting. A setting sent with its stored value is no change.
+
+- A person who is not an administrator sends `password` again when `dbType`, `host`, `port`, `useSsl` or `options` changes while a password is stored: else 400 `CONNECTION_PASSWORD_REQUIRED`. An empty string clears the stored password.
+- Only an administrator changes the settings of a connection that a data import made: else 403 `CONNECTION_CREATION_RESTRICTED`. Its name and description stay open.
+
+The rules are checked and the row written under one row lock, so they hold with several API servers (`connections/connection-settings.ts`).
 
 **Password Handling:**
 - `password` not provided: Existing credential preserved
