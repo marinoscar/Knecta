@@ -2,7 +2,7 @@
 
 Who may see, use, change and share a connection, a semantic model and an ontology. Epic [#1372](https://github.com/marinoscar/knecta/issues/1372). This is the design of record. Approved screens: [`docs/ux/mocks/access-control/`](../ux/mocks/access-control/README.md) (sample data, dark theme).
 
-**Status: in force on the Share API, on connections, the catalog, schema discovery and data imports, on every route under `/api/semantic-models` and `/api/ontologies`, in the Data Agent, through MCP, on home and in work in progress.** Built: the tables and owner columns ([ACC.1](https://github.com/marinoscar/knecta/issues/1375)), the groups API ([ACC.2](https://github.com/marinoscar/knecta/issues/1376)), the access check, Share API and route declaration ([ACC.3](https://github.com/marinoscar/knecta/issues/1377)), connections, the catalog and data imports ([ACC.4](https://github.com/marinoscar/knecta/issues/1378), [section 6](#6-connections-catalog-discovery-and-data-imports)), semantic models ([ACC.5](https://github.com/marinoscar/knecta/issues/1379), [section 7](#7-semantic-models)), ontologies ([ACC.6](https://github.com/marinoscar/knecta/issues/1380), [section 8](#8-ontologies)), the ways to ask ([ACC.7](https://github.com/marinoscar/knecta/issues/1381), sections [9](#9-data-agent) and [10](#10-mcp-home-and-work-in-progress)), and the switches for public links and new connections ([ACC.8](https://github.com/marinoscar/knecta/issues/1382), [section 14](#14-switches)). There is no row-level security. Everything below that is not marked built in [Status](#18-status) is the design to build, not what Knecta does today.
+**Status: in force on the Share API, on connections, the catalog, schema discovery and data imports, on every route under `/api/semantic-models` and `/api/ontologies`, in the Data Agent, through MCP, on home and in work in progress. The web shows owner and access, and has the Share dialog.** Built: the tables and owner columns ([ACC.1](https://github.com/marinoscar/knecta/issues/1375)), the groups API ([ACC.2](https://github.com/marinoscar/knecta/issues/1376)), the access check, Share API and route declaration ([ACC.3](https://github.com/marinoscar/knecta/issues/1377)), connections, the catalog and data imports ([ACC.4](https://github.com/marinoscar/knecta/issues/1378), [section 6](#6-connections-catalog-discovery-and-data-imports)), semantic models ([ACC.5](https://github.com/marinoscar/knecta/issues/1379), [section 7](#7-semantic-models)), ontologies ([ACC.6](https://github.com/marinoscar/knecta/issues/1380), [section 8](#8-ontologies)), the ways to ask ([ACC.7](https://github.com/marinoscar/knecta/issues/1381), sections [9](#9-data-agent) and [10](#10-mcp-home-and-work-in-progress)), the switches for public links and new connections ([ACC.8](https://github.com/marinoscar/knecta/issues/1382), [section 14](#14-switches)), and the Share dialog, owner and access in the web ([ACC.9](https://github.com/marinoscar/knecta/issues/1383), [section 15](#15-web-app-and-cli)). There is no row-level security. Everything below that is not marked built in [Status](#18-status) is the design to build, not what Knecta does today.
 
 ## Contents
 
@@ -527,12 +527,28 @@ System settings block `access`, with defaults for a missing block. Both are buil
 
 The screens and their texts are those of the [approved mocks](../ux/mocks/access-control/README.md), built with the kit (`apps/web/src/ui`), on phones too.
 
-Not built yet. ACC.8 hides "Share" in a chat and "New connection" on the Connections page from a person who cannot use them. ACC.7 added only the types and the sentence for `ontology_access_removed`. Until ACC.11, home treats `nothing_shared` as a setup state and shows its first-run page.
+### Built (ACC.9)
 
-- **One Share dialog** (`components/access/ShareDialog.tsx`) for the three items: person or group search, a level per grant, a row "Everyone else" (asks first), each change saved at once. A "Share" button only for level `owner`.
-- **Lists** show owner ("You" for your own) and access, with a filter All, Mine, Shared with me.
-- **Actions follow the level:** what it does not allow is hidden. On a model page without the connection the actions stay, disabled, under a banner that says why and whom to ask.
-- One helper, `components/access/useItemAccess.ts`, reads `access` from the API. No screen works out rights by itself. Pickers show only what the API returns.
+The parts are in `apps/web/src/components/access/`; the screenshots are `docs/ux/screenshots/web-access-*`.
+
+- **One helper.** `useItemAccess.ts` reads `access` from the API and joins it with the role permissions: what a person may do needs both. No screen works out rights by itself. An item in another item's screen (the ontology of a chat, the model of a run) is read first with `useReadAccess.ts`; until it is read, nothing is allowed.
+- **Share dialog** (`ShareDialog.tsx`) for the three items: person or group search (from 2 characters), a level per grant, a row "Everyone else" (No access, Can use, Can edit; giving access to everyone asks first), each change saved at once. A change that fails puts the row back and says why. A table in the file holds what differs per item type: title, levels (a connection takes "Can use" only), whether it has an owner, note. "Share" is offered in headers and list rows only for level `owner` with the write permission. It is not the dialog of a chat's public link (`components/data-agent/ShareDialog.tsx`).
+- **Lists** show the owner ("You" for your own, "No owner") and an access chip: for your own items Private, Shared or Everyone, for the others your level. On a phone both are in the card. The filter All, Mine, Shared with me is worked out in the web, because the list routes have no such parameter: it reads the first 1,000 items and says so when there are more (`services/ownedItems.ts`).
+- **Actions follow the level:** what it does not allow is hidden. With "Can use" there is no edit, rebuild, share or delete.
+- **A connection** with "Can use" shows name, type and database, and "Not tested" without a test result; Edit is not offered. An owner who may not change the settings sees them read-only and saves name and description only. Another destination needs the password again, said at its field. `canCreate` of `GET /api/connections` decides whether "New connection" is offered in the list, the wizard and on home, and whether `/connections/new` shows its form; while the answer has no `canCreate`, only administrators are offered it.
+- **A semantic model without its connection** (`WarehouseAccess.tsx`; `access.canReadWarehouse`, `access.missingSources`): a banner names the connection and whom to ask. Texts, names and reviews stay possible. What reads the data source stays visible and disabled, with the reason in its tooltip. In a model with several connections, an action on one dataset is off only when that dataset's connection is missing; what adds to the model or reads all of it is off.
+- **Counts of what the reader cannot see:** a refused deletion says "and 2 more you cannot see"; so do the notice of ontologies out of date and what a restore touches. Names are never shown.
+- **A draft of the wizard** with connections that are no longer available says so in place of the steps, and keeps them until the person chooses "Go on without them". Until then the wizard saves no change of connections, tables or query history.
+- **Pickers** show only what the API returns.
+
+### Chat links and new connections (ACC.8)
+
+"Share" in a chat and "New connection" on the Connections page are hidden from a person who cannot use them.
+
+### Not built yet
+
+Until ACC.11, home treats `nothing_shared` as a setup state and shows its first-run page.
+
 - **Administration**, "People & access": Groups (`/admin/settings/groups`, `users:read`) and Access review (`/admin/settings/access-review`, `rbac:manage`). Manage opens Share, or Change owner.
 - **Without access:** home shows `nothing_shared`; Connections, Semantic models and Data import are hidden for a person who can neither create nor reach one; a detail page shows the same text for an item without access and for an unknown id; a chat whose ontology was taken away stays readable, a notice replaces the question box, and the chat list shows "No access".
 - **CLI:** 404 and 403 are plain sentences.
@@ -619,7 +635,7 @@ And one thing is added: Viewers can ask questions. Release notes say all of this
 | [ACC.6 #1380](https://github.com/marinoscar/knecta/issues/1380) | Ontologies | Built: every route under `/api/ontologies` |
 | [ACC.7 #1381](https://github.com/marinoscar/knecta/issues/1381) | Data Agent, MCP, home; Viewers ask | Built |
 | [ACC.8 #1382](https://github.com/marinoscar/knecta/issues/1382) | Switches, public links | Built: the API. The screen of the switches is ACC.10 |
-| [ACC.9 #1383](https://github.com/marinoscar/knecta/issues/1383) | Share dialog, owner and access in the web | No |
+| [ACC.9 #1383](https://github.com/marinoscar/knecta/issues/1383) | Share dialog, owner and access in the web | Built: [section 15](#15-web-app-and-cli), except what it lists as not built |
 | [ACC.10 #1384](https://github.com/marinoscar/knecta/issues/1384) | Groups page, Access review | No |
 | [ACC.11 #1385](https://github.com/marinoscar/knecta/issues/1385) | What a person without access sees | No |
 | [ACC.12 #1386](https://github.com/marinoscar/knecta/issues/1386) | End-to-end proof, documents, epic to `main` | No |
