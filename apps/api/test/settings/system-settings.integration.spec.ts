@@ -429,6 +429,54 @@ describe('System Settings Integration', () => {
       });
     });
   });
+  describe('the shares of a semantic model context (SCE.5, #1339)', () => {
+    const MESSAGE = 'semanticModel.context.callShare must not be smaller than semanticModel.context.wholeShare';
+    const row = (semanticModel: unknown) => ({
+      id: 'settings-1',
+      key: 'global',
+      value: { ...DEFAULT_SYSTEM_SETTINGS, semanticModel } as any,
+      version: 1,
+      updatedAt: new Date(),
+      updatedByUserId: null,
+      updatedByUser: null,
+    });
+    const stored = (share: Record<string, number>) => context.prismaMock.systemSettings.findUnique.mockResolvedValue(row({ context: share }) as any);
+    const send = async (method: 'put' | 'patch', body: object) => {
+      const admin = await createMockAdminUser(context);
+      return request(context.app.getHttpServer())[method]('/api/system-settings').set(authHeader(admin.accessToken)).send(body);
+    };
+    const written = () => [context.prismaMock.systemSettings.update, context.prismaMock.systemSettings.upsert].flatMap((f: any) => f.mock.calls);
+
+    it.each<[string, Record<string, number>, Record<string, number>]>([
+      ['callShare under the stored wholeShare', { wholeShare: 0.5, callShare: 0.6 }, { callShare: 0.4 }],
+      ['wholeShare over the stored callShare', { wholeShare: 0.25, callShare: 0.4 }, { wholeShare: 0.5 }],
+      ['both, in the wrong order', { wholeShare: 0.25, callShare: 0.4 }, { wholeShare: 0.6, callShare: 0.5 }],
+    ])('PATCH refuses %s with 400, and writes nothing', async (_case, before, patch) => {
+      stored(before);
+      const res = await send('patch', { semanticModel: { context: patch } });
+      expect(res.status).toBe(400);
+      expect(JSON.stringify(res.body)).toContain(MESSAGE);
+      expect(written()).toHaveLength(0);
+    });
+
+    it('PATCH takes one share that agrees with the stored other one', async () => {
+      stored({ wholeShare: 0.5, callShare: 0.6 });
+      (context.prismaMock.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({ ...row({}), value: data.value }));
+      const res = await send('patch', { semanticModel: { context: { callShare: 0.5 } } });
+      expect(res.status).toBe(200);
+      expect(res.body.data.semanticModel.context).toMatchObject({ wholeShare: 0.5, callShare: 0.5 });
+    });
+
+    // PUT replaces the block: the share that is not sent is the default, not the stored one
+    it('PUT refuses a callShare under the default wholeShare, whatever is stored', async () => {
+      stored({ wholeShare: 0.1, callShare: 0.2 });
+      const res = await send('put', { ...DEFAULT_SYSTEM_SETTINGS, semanticModel: { context: { callShare: 0.2 } } });
+      expect(res.status).toBe(400);
+      expect(JSON.stringify(res.body)).toContain(MESSAGE);
+      expect(written()).toHaveLength(0);
+    });
+  });
+
   describe('mcp block (epic #92)', () => {
     const MCP_DEFAULTS = {
       enabled: true,
@@ -530,6 +578,58 @@ describe('System Settings Integration', () => {
         .set(authHeader(viewer.accessToken))
         .send({ mcp: { enabled: false } })
         .expect(403);
+    });
+  });
+
+  // #1348: `semanticModel.evidence.minFingerprints` through both routes
+  describe('semanticModel.evidence.minFingerprints (#1348)', () => {
+    const row = (value: unknown, version = 1) => ({ id: 'settings-1', key: 'global', value: value as any, version, updatedAt: new Date(), updatedByUserId: null, updatedByUser: null });
+
+    async function setup() {
+      const admin = await createMockAdminUser(context);
+      let value: any = { ...DEFAULT_SYSTEM_SETTINGS };
+      context.prismaMock.systemSettings.findUnique.mockImplementation((async () => row(value)) as any);
+      const write = (async (args: any) => {
+        value = args.data?.value ?? args.update.value;
+        return row(value, 2);
+      }) as any;
+      context.prismaMock.systemSettings.update.mockImplementation(write);
+      context.prismaMock.systemSettings.upsert.mockImplementation(write);
+      context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
+      const send = (method: 'patch' | 'put', body: object) => request(context.app.getHttpServer())[method]('/api/system-settings').set(authHeader(admin.accessToken)).send(body);
+      const read = () => request(context.app.getHttpServer()).get('/api/system-settings').set(authHeader(admin.accessToken)).expect(200);
+      return { send, read, stored: () => value };
+    }
+    const evidenceOf = (res: request.Response) => res.body.data.semanticModel.evidence;
+
+    it('is 3 until set, and PATCH keeps the switches beside it', async () => {
+      const t = await setup();
+      expect(evidenceOf(await t.read())).toMatchObject({ minFingerprints: 3 });
+
+      const res = await t.send('patch', { semanticModel: { evidence: { minFingerprints: 100 } } }).expect(200);
+
+      expect(evidenceOf(res)).toMatchObject({ enabled: true, views: { enabled: true }, minFingerprints: 100 });
+      await t.send('patch', { semanticModel: { evidence: { enabled: false } } }).expect(200);
+      expect(evidenceOf(await t.read())).toMatchObject({ enabled: false, minFingerprints: 100 });
+    });
+
+    it('PUT stores it', async () => {
+      const t = await setup();
+      const body = { ui: DEFAULT_SYSTEM_SETTINGS.ui, features: {}, semanticModel: { evidence: { enabled: true, views: { enabled: true }, minFingerprints: 7 } } };
+
+      await t.send('put', body).expect(200);
+
+      expect(evidenceOf(await t.read())).toMatchObject({ minFingerprints: 7 });
+    });
+
+    it.each([0, 101, 2.5, '3', null])('refuses %p and stores nothing', async (minFingerprints) => {
+      const t = await setup();
+      const before = JSON.stringify(t.stored());
+
+      await t.send('patch', { semanticModel: { evidence: { minFingerprints } } }).expect(400);
+      await t.send('put', { ui: DEFAULT_SYSTEM_SETTINGS.ui, features: {}, semanticModel: { evidence: { minFingerprints } } }).expect(400);
+
+      expect(JSON.stringify(t.stored())).toBe(before);
     });
   });
 });

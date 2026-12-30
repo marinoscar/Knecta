@@ -1,4 +1,6 @@
+import { isAdministrator, type PersonActor } from '../access/access-actor';
 import { itemNotFound } from '../access/access-items';
+import { AccessService } from '../access/access.service';
 import { definitionOf } from './elements/element-document';
 import { parseDatasetSource, tableKey } from './sources/dataset-source';
 import {
@@ -21,7 +23,7 @@ import { validateAndFixModel } from './agent/validation/structural-validator';
 import { summarizeStoredReport } from './agent/report/run-report';
 import { endLiveRun } from './agent/run-cancellation';
 import { SemanticRunJobs } from './runs/semantic-run-jobs.service';
-import { runProgressView } from './runs/run-steps';
+import { runProgressView, shownFailure } from './runs/run-steps';
 import { JOB_STARTER_SELECT } from '../common/jobs/job-steps';
 import { announceModelChange } from './semantic-model-events';
 import { assertModelNotDeleting, lockModelUnlessDeleting } from './deletion/model-deletion-guard';
@@ -43,11 +45,17 @@ import {
 } from './agent/osi/ossie-03';
 import type { OssieSchemaProblem } from './agent/osi/ossie-schema-validator';
 import type { ExportModelQuery } from './dto/export-model-query.dto';
-import { outstandingFailedTables } from './regeneration/regeneration-types';
-import { joinContextParts, readableParts, storedRunParts, textAsParts } from './context/context-parts';
+import { outstandingFailedTables, runsWithFailedTables } from './regeneration/regeneration-types';
+import { joinContextParts, readableParts, textAsParts } from './context/context-parts';
+import { fileView } from './context/context-file-facts';
+import { addRunParts, RunContextService } from './context/run-context.service';
+import { ContextSectionsService } from './context/sections/context-sections.service';
+import { DraftChangedError, ModelDraftsService, type DraftForRun } from './model-drafts/model-drafts.service';
+import { RunContextCheckService } from './context/run-context-check.service';
+import { selectionVocabulary } from './context/sections/section-vocabulary';
 import { countParts, countRunParts, runContextSummary } from './context/run-context-summary';
 import { sourceNotDiscoverable, assertCanListTables } from '../connections/source-discoverable';
-import { generationPlan, plannedDescription } from './sources/generation-plan';
+import { generationPlan, plannedContext, plannedDescription } from './sources/generation-plan';
 import { MODEL_SOURCES_INCLUDE, modelsOnConnection, toModelSources, type ModelSourceRow } from './sources/source-rows';
 import { checkChangedQueries, IMPORT_QUERY_CODES } from './interchange/import-queries';
 import { resolveSemanticModelSettings } from '../common/schemas/settings.schema';
@@ -64,6 +72,7 @@ import {
   sourcesOfSelection,
   StoredRun,
 } from './sources/run-selection';
+import { removeEndedRun } from './runs/remove-ended-run';
 import { commitWithinBudget } from '../common/request-budget';
 import { totalPagesOf } from '../common/utils/paging';
 
@@ -81,7 +90,7 @@ const RUN_LIST_SELECT = {
 } as Prisma.SemanticModelRunSelect;
 
 /** A run as the lists read it: what its sources and the size of its context are told from. */
-type ListedRun = StoredRun & { id: string; semanticModelId: string | null; instructions: string | null };
+type ListedRun = StoredRun & { id: string; semanticModelId: string | null; instructions: string | null; plan: unknown };
 
 /** What `mapModel` reads besides the columns of the model. */
 const MODEL_INCLUDE = {
@@ -123,6 +132,9 @@ export interface SemanticModelExport {
 export class SemanticModelsService {
   private readonly logger = new Logger(SemanticModelsService.name);
   private readonly deletions: SemanticModelDeletionService;
+  private readonly runContext: RunContextService;
+  private readonly sections: ContextSectionsService;
+  private readonly access: AccessService;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -131,7 +143,15 @@ export class SemanticModelsService {
     @Optional() private readonly discovery?: DiscoveryService,
     @Optional() private readonly runs?: SemanticRunJobs,
     @Optional() deletions?: SemanticModelDeletionService,
+    @Optional() private readonly drafts?: ModelDraftsService,
+    @Optional() runContext?: RunContextService,
+    @Optional() sections?: ContextSectionsService,
+    @Optional() access?: AccessService,
+    @Optional() private readonly contextCheck?: RunContextCheckService,
   ) {
+    this.access = access ?? new AccessService(prisma);
+    this.sections = sections ?? new ContextSectionsService(prisma);
+    this.runContext = runContext ?? new RunContextService(prisma);
     this.deletions = deletions ?? new SemanticModelDeletionService(prisma);
   }
 
@@ -262,14 +282,14 @@ export class SemanticModelsService {
       ? { id: latestRun.id, ...summarizeStoredReport(latestRun.report) }
       : null;
 
-    // SMQ.16: tables that failed in any completed run and are still not in the model
-    const completedRuns = await this.prisma.semanticModelRun.findMany({
-      where: { semanticModelId: id, status: 'completed' },
+    // SMQ.16: tables that failed in any run and are still not in the model
+    const runs = await this.prisma.semanticModelRun.findMany({
+      where: runsWithFailedTables(id),
       orderBy: { createdAt: 'desc' },
       select: { id: true, report: true },
       take: 50,
     });
-    const failedTables = outstandingFailedTables(model.model, completedRuns, toModelSources(model.sources));
+    const failedTables = outstandingFailedTables(model.model, runs, toModelSources(model.sources));
 
     return { ...this.mapModel(model), lastRun, failedTables };
   }
@@ -606,8 +626,27 @@ export class SemanticModelsService {
   }
 
   /** Creates and starts a run (`startRun`); the answer does not wait for its end. */
-  async createRun(dto: CreateRunDto, userId: string) {
-    return (await this.startRun(dto, userId)).run;
+  async createRun(dto: CreateRunDto, person: PersonActor) {
+    return dto.draftId ? this.startFromDraft(dto.draftId, person) : (await this.startRun(dto, person)).run;
+  }
+
+  /**
+   * #1340: name, description, tables and context come from the draft, which is
+   * gone once the run exists. A run that is refused leaves it as it was. One
+   * that changes while its run is checked is checked again.
+   */
+  private async startFromDraft(draftId: string, person: PersonActor) {
+    if (!this.drafts) throw new Error('ModelDraftsService is not available');
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const draft = await this.drafts.forRun(draftId, person.id);
+      const { name, description, selection } = draft;
+      try {
+        return (await this.startRun({ name, description, selection }, person, { draft })).run;
+      } catch (error) {
+        if (!(error instanceof DraftChangedError)) throw error;
+      }
+    }
+    throw new ConflictException({ code: 'DRAFT_CHANGED', message: 'The draft is being changed; try again' });
   }
 
   /**
@@ -617,14 +656,20 @@ export class SemanticModelsService {
    * callers inside Knecta that made the connection themselves (a benchmark
    * suite): it need not have been tested by a person. `allowTakenName` lets such
    * a caller build a new model next to the one of the same name it will replace.
+   * `person` needs every connection of the selection; the run then works on it
+   * as checked here.
    */
-  async startRun(dto: CreateRunDto, userId: string, options: { trustedConnections?: boolean; allowTakenName?: boolean; partOfJob?: boolean } = {}) {
+  async startRun(dto: CreateRunDto, person: PersonActor, options: { trustedConnections?: boolean; allowTakenName?: boolean; partOfJob?: boolean; draft?: DraftForRun } = {}) {
+    const userId = person.id;
     // The DTO holds exactly one of the two forms
     const selection = normalizeSelection(dto.selection ?? selectionOfLegacyBody(dto as LegacySelection));
     assertSelectionSize(selection);
     const connectionIds = [...new Set(selection.map((t) => t.connectionId))];
 
-    const connections = await this.connectionsToRead(connectionIds);
+    // The DTO requires a name without `draftId`
+    const name = dto.name!;
+
+    const connections = await this.connectionsToUse(connectionIds, person);
 
     // Knecta makes the connection of a data import itself and never tests it: the import wrote its files
     let importConnectionId: string | null = null;
@@ -632,7 +677,7 @@ export class SemanticModelsService {
     // If dataImportId is provided, verify the import exists and is ready
     if (dto.dataImportId) {
       const dataImport = await this.prisma.dataImport.findUnique({
-        where: { id: dto.dataImportId },
+        where: { id: dto.dataImportId, ...(isAdministrator(person) ? {} : { createdByUserId: userId }) },
       });
       if (!dataImport) {
         throw new NotFoundException(`Data import '${dto.dataImportId}' not found`);
@@ -650,17 +695,27 @@ export class SemanticModelsService {
       importConnectionId = dataImport.connectionId;
     }
 
+    // A draft holds connections only: the import is told from the one it made
+    const dataImportId = dto.dataImportId ?? (options.draft ? await this.importOf(connectionIds) : null);
+
     await this.assertDiscoverable(connections, (id) => !!options.trustedConnections || id === importConnectionId);
 
-    if (!options.allowTakenName) await this.assertNameFree(dto.name);
+    if (!options.allowTakenName) await this.assertNameFree(name);
 
     // SMC.7: contextParts, context or instructions, the last two as one text
-    const contextParts = dto.contextParts ? readableParts(dto.contextParts) : textAsParts(dto.context ?? dto.instructions);
+    const { draft } = options;
+    const contextParts = draft || dto.contextParts ? readableParts((draft?.parts ?? dto.contextParts)!) : textAsParts(dto.context ?? dto.instructions);
 
     // Create run
     const sources = sourcesOfSelection(selection);
-    const plan = generationPlan(dto.description);
+    const plan = generationPlan(dto.description, draft?.parts.length || contextParts.length ? countParts(contextParts) : undefined);
     const instructions = joinContextParts(contextParts);
+    await this.contextCheck?.assertFits({
+      context: draft?.parts ?? contextParts.map((part, i) => ({ ...part, id: String(i) })),
+      vocabulary: () => selectionVocabulary(selection),
+      places: () => selection,
+      shape: { tables: selection.length, includeMetrics: true, isRegeneration: false },
+    });
     const { run, done } = await this.runJobs().start({
       userId,
       severalConnections: sources.length > 1,
@@ -668,18 +723,24 @@ export class SemanticModelsService {
       partOfJob: options.partOfJob,
       data: {
         ...runSelectionColumns(selection),
-        name: dto.name,
-        // The joined text is what the agent reads; the parts become the model's when it is saved
+        name,
+        // The joined text is what the agent reads; the parts of the run become the model's when it is saved
         instructions,
-        ...(contextParts.length > 0 ? { contextParts: contextParts as unknown as Prisma.InputJsonValue } : {}),
         ...(plan ? { plan } : {}),
+        ...(draft && Object.keys(draft.queryHistory).length > 0 ? { queryHistory: draft.queryHistory } : {}),
+      },
+      // A file that could not be read goes with the others: the run shows it
+      attach: async (tx, runId) => {
+        await (draft ? draft.handOver(tx, runId) : addRunParts(tx, runId, contextParts, userId));
+        // The parts of a draft keep their sections
+        await this.sections.splitPending(tx, { runId });
       },
       auditMeta: {
         ...sources[0],
         ...(sources.length > 1 ? { sources: sources.map((source) => ({ ...source })) } : {}),
         contextParts: contextParts.length,
         contextLength: instructions?.length ?? 0,
-        ...(dto.dataImportId ? { dataImportId: dto.dataImportId } : {}),
+        ...(dataImportId ? { dataImportId } : {}),
       },
     });
 
@@ -693,23 +754,31 @@ export class SemanticModelsService {
     return this.runs;
   }
 
-  /** The connections a run names; 404 for one that does not exist. */
-  private connectionsToRead(ids: readonly string[]) {
-    return Promise.all(
-      ids.map(async (id) => {
-        const connection = await this.prisma.dataConnection.findUnique({
-          where: { id },
-          select: { id: true, dbType: true, lastTestResult: true },
-        });
-        if (!connection) throw itemNotFound('connection', id);
-        return connection;
-      }),
-    );
+  /**
+   * The connections a request names (#1378): every way to name one comes here,
+   * directly or through `assertNewSources` and `SourceChoiceService`. The person
+   * needs `use` on each; 404 for the first they do not reach, as for an unknown
+   * id. Read from PostgreSQL each time. Call it before anything else that the
+   * answer to the connection could show in.
+   */
+  async connectionsToUse(ids: readonly string[], person: PersonActor) {
+    const wanted = [...new Set(ids.map((id) => id.toLowerCase()))];
+    if (wanted.length === 0) return [];
+    const found = await this.prisma.dataConnection.findMany({
+      where: { AND: [{ id: { in: wanted } }, this.access.where(person, 'connection')] },
+      select: { id: true, dbType: true, lastTestResult: true },
+    });
+    const byId = new Map(found.map((connection) => [connection.id, connection]));
+    return wanted.map((id) => {
+      const connection = byId.get(id);
+      if (!connection) throw itemNotFound('connection', id);
+      return connection;
+    });
   }
 
   /** 422 `SOURCE_NOT_DISCOVERABLE` for a connection that cannot list its tables, or was never tested successfully. */
   private async assertDiscoverable(
-    connections: Awaited<ReturnType<SemanticModelsService['connectionsToRead']>>,
+    connections: Awaited<ReturnType<SemanticModelsService['connectionsToUse']>>,
     isTrusted: (connectionId: string) => boolean = () => false,
   ): Promise<void> {
     for (const connection of connections) {
@@ -720,8 +789,8 @@ export class SemanticModelsService {
   }
 
   /** What a run on these connections needs, for a model that gets a new source (#644): the checks of `createRun`. */
-  async assertNewSources(connectionIds: readonly string[]): Promise<void> {
-    await this.assertDiscoverable(await this.connectionsToRead([...new Set(connectionIds)]));
+  async assertNewSources(connectionIds: readonly string[], person: PersonActor): Promise<void> {
+    await this.assertDiscoverable(await this.connectionsToUse(connectionIds, person));
   }
 
   /**
@@ -741,6 +810,12 @@ export class SemanticModelsService {
         message: 'A semantic model already has this name; choose another one',
       });
     }
+  }
+
+  /** The data import that made one of the connections; null when there is none or more than one. */
+  private async importOf(connectionIds: string[]): Promise<string | null> {
+    const imports = await this.prisma.dataImport.findMany({ where: { connectionId: { in: connectionIds } }, select: { id: true }, take: 2 });
+    return imports.length === 1 ? imports[0].id : null;
   }
 
   /** Whether a data import made the connection. */
@@ -773,13 +848,13 @@ export class SemanticModelsService {
   async getRunWithContext(runId: string) {
     const run = await this.prisma.semanticModelRun.findUnique({ where: { id: runId }, include: RUN_INCLUDE });
     if (!run) throw new NotFoundException(`Semantic model run with ID ${runId} not found`);
-    const contextParts = storedRunParts(run.contextParts);
+    const contextParts = await this.runContext.storedPartsOf(run);
     const [sources] = await describeRunSources(this.prisma, [run]);
     return {
       ...this.mapRun(run),
       sources,
-      contextSummary: runContextSummary(run.instructions, contextParts && countParts(contextParts)),
-      contextParts,
+      contextSummary: runContextSummary(run.instructions, plannedContext(run.plan) ?? (contextParts && countParts(readableParts(contextParts)))),
+      contextParts: contextParts && contextParts.map(({ id, kind, title, text, ...columns }) => ({ id, kind, title, text, ...fileView(columns) })),
     };
   }
 
@@ -877,16 +952,7 @@ export class SemanticModelsService {
    * Delete a semantic model run (only failed or cancelled)
    */
   async deleteRun(runId: string, userId: string) {
-    const run = await this.prisma.semanticModelRun.findUnique({
-      where: { id: runId },
-    });
-    if (!run) {
-      throw new NotFoundException('Run not found');
-    }
-    if (!['failed', 'cancelled'].includes(run.status)) {
-      throw new BadRequestException('Only failed or cancelled runs can be deleted');
-    }
-    await this.prisma.semanticModelRun.delete({ where: { id: runId } });
+    const status = await removeEndedRun(this.prisma, runId);
 
     // Create audit event
     await this.createAuditEvent(
@@ -894,7 +960,7 @@ export class SemanticModelsService {
       'semantic_models:run:delete',
       'semantic_model_run',
       runId,
-      { status: run.status },
+      { status },
     );
 
     this.logger.log(`Semantic model run ${runId} deleted by user ${userId}`);
@@ -941,6 +1007,9 @@ export class SemanticModelsService {
    * Map Prisma semantic model run to API response
    */
   private mapRun(run: any) {
+    // #821: also of the runs from before it
+    const progress = runProgressView(run);
+    const { errorMessage, report } = shownFailure(run, progress.errorCode);
     return {
       id: run.id,
       semanticModelId: run.semanticModelId,
@@ -954,9 +1023,8 @@ export class SemanticModelsService {
       instructions: run.instructions,
       status: run.status,
       plan: run.plan,
-      // #821: also of the runs from before it
-      progress: runProgressView(run),
-      errorMessage: run.errorMessage,
+      progress,
+      errorMessage,
       promptTokens: run.promptTokens ?? null,
       completionTokens: run.completionTokens ?? null,
       totalTokens: run.totalTokens ?? null,
@@ -964,7 +1032,7 @@ export class SemanticModelsService {
       cachedTokens: run.cachedTokens ?? null,
       llmProvider: run.llmProvider ?? null,
       llmModel: run.llmModel ?? null,
-      report: run.report ?? null,
+      report,
       startedAt: run.startedAt,
       completedAt: run.completedAt,
       createdByUserId: run.createdByUserId,
@@ -982,7 +1050,7 @@ export class SemanticModelsService {
     return runs.map((run, i) => ({
       ...this.mapRun(run),
       sources: sources[i],
-      contextSummary: runContextSummary(run.instructions, parts.get(run.id) ?? null),
+      contextSummary: runContextSummary(run.instructions, plannedContext(run.plan) ?? parts.get(run.id) ?? null),
     }));
   }
 

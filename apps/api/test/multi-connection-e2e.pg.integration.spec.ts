@@ -63,6 +63,13 @@ import { validateOssieDocument } from '../src/semantic-models/agent/osi/ossie-sc
 import { validateOssie03Document } from '../src/semantic-models/agent/osi/ossie-03/schema-validator';
 import { readKnectaExtension } from '../src/semantic-models/agent/osi/knecta-extensions';
 import { statedSourceKey } from '../src/semantic-models/sources/dataset-source';
+import {
+  CONTEXT_HEADING,
+  DOCUMENTS_HEADING,
+  DOCUMENTS_NOTE,
+  TARGETED_HEADING,
+  documentText,
+} from '../src/semantic-models/context/context-block';
 import { useMemoryGraph } from './helpers/memory-graph';
 
 const describeIf = process.env.BENCHMARK_E2E_IT === '1' ? describe : describe.skip;
@@ -146,7 +153,12 @@ const QUESTION = 'What is the total order amount of the customers of each sales 
 // The generation context, in two parts, the second long. Every AI step must get all of it.
 const NOTE = 'This model is about sales: customers and their regions are kept by the CRM, orders by the sales system. Context marker alpha.';
 const GLOSSARY = `${Array.from({ length: 400 }, (_, i) => `Term ${i}: a line of the glossary that no step may cut off.`).join('\n')}\nContext marker omega.`;
-const CONTEXT = `${NOTE}\n\n### File: glossary.md\n${GLOSSARY}`;
+/** A small context goes whole into every call: the notes under their heading, then the file among the documents. */
+const CONTEXT = [
+  `${CONTEXT_HEADING}\n${NOTE}`,
+  `${DOCUMENTS_HEADING}\n${DOCUMENTS_NOTE}\n\n${documentText('glossary.md', GLOSSARY)}`,
+  '## Task\n',
+].join('\n\n');
 
 const METRIC = {
   name: 'total_order_amount',
@@ -519,11 +531,13 @@ describeIf('One semantic model across two connections, end to end (PostgreSQL + 
       data: { name: `e2e-multi-connection-${randomUUID()}`, rolePermissions: { create: permissions.map((p) => ({ permissionId: p.id })) } },
     });
     roleId = role.id;
+    // Only an administrator may create a connection (#1378)
+    const admin = await prisma.role.upsert({ where: { name: 'admin' }, update: {}, create: { name: 'admin' } });
     const user = await prisma.user.create({
-      data: { email: `multi-connection-e2e-${randomUUID()}@example.com`, isActive: true, userRoles: { create: { roleId } } },
+      data: { email: `multi-connection-e2e-${randomUUID()}@example.com`, isActive: true, userRoles: { create: [{ roleId }, { roleId: admin.id }] } },
     });
     userId = user.id;
-    token = app.get(JwtService, { strict: false }).sign({ sub: user.id, email: user.email, roles: [role.name] });
+    token = app.get(JwtService, { strict: false }).sign({ sub: user.id, email: user.email, roles: [role.name, admin.name] });
 
     await createWarehouses();
   });
@@ -611,6 +625,8 @@ describeIf('One semantic model across two connections, end to end (PostgreSQL + 
     );
     expect(CONTEXT.length).toBeGreaterThan(20_000);
     expect(generationLlm.prompts.filter((p) => !p.prompt.includes(CONTEXT)).map((p) => p.name)).toEqual([]);
+    // Nothing held back for the calls about some tables only
+    expect(generationLlm.prompts.filter((p) => p.prompt.includes(TARGETED_HEADING)).map((p) => p.name)).toEqual([]);
   });
 
   it('3. stores valid Ossie with two sources and a proven relationship between them, and exports it', async () => {

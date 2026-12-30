@@ -44,6 +44,7 @@ import { YamlCodeEditor, useConfirm } from '../../../ui';
 import { YamlDocumentEditor } from '../../ontologies/business/YamlDocumentEditor';
 import { PanelField, ReopenButton, ReviewStatusChip, decisionMessage } from './ReviewParts';
 import { reasonSentence } from './reasonSentences';
+import { WhereFrom } from './WhereFrom';
 import {
   applyFieldEdit,
   fieldEvidenceLines,
@@ -460,6 +461,7 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
                   variant="outlined"
                   onDelete={readOnly ? undefined : () => set('synonyms', values.synonyms.filter((x) => x !== s))}
                   deleteIcon={readOnly ? undefined : <CloseIcon aria-label={`Remove ${s}`} />}
+                  sx={readOnly ? undefined : { height: { xs: 44, sm: 32 }, borderRadius: { xs: '22px', sm: '16px' }, '& .MuiChip-deleteIcon': { width: { xs: 44, sm: 22 }, height: { xs: 44, sm: 22 }, p: { xs: '11px', sm: 0 }, mr: { xs: 0, sm: '4px' }, ml: { xs: '-8px', sm: '-6px' } } }}
                 />
               ))}
             </Box>
@@ -529,6 +531,8 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
         ) : (
           <YamlCodeEditor value={yamlText} readOnly minHeight="240px" maxHeight="56vh" aria-label={`YAML of ${field.key}`} />
         ))}
+
+      {(notInModel || tab === 'form') && <WhereFrom modelId={modelId} element={field} />}
 
       {canWrite && (
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, '& .MuiButton-root': { minHeight: 44 } }}>

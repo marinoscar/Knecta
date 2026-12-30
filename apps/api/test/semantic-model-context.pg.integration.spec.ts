@@ -12,7 +12,7 @@
  *
  *   ELEMENT_AUTHORING_IT=1 npx jest --config ./test/jest.config.js semantic-model-context.pg -w 1
  */
-import { randomUUID } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 import { readFileSync, readdirSync } from 'fs';
 import { join, resolve } from 'path';
 import { HttpException } from '@nestjs/common';
@@ -20,6 +20,19 @@ import { PrismaClient } from '@prisma/client';
 import { createFreshDatabase, dropDatabase, migrateDatabase, pgSettings } from './helpers/doctor-pg.helper';
 import { GenerationContextService } from '../src/semantic-models/context/generation-context.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
+import { encrypt, getEncryptionKey } from '../src/common/utils/encryption.util';
+import { DiscoveryService } from '../src/discovery/discovery.service';
+import { AgentService } from '../src/semantic-models/agent/agent.service';
+import { stubLlm } from '../src/semantic-models/agent/__tests__/helpers/generation-stubs';
+import { NO_PROGRESS } from '../src/semantic-models/agent/run-progress';
+import { ContextImpactService } from '../src/semantic-models/context/context-impact.service';
+import { SchemaTablesService } from '../src/semantic-models/context/schema-tables.service';
+import { createRegenerationRunSchema } from '../src/semantic-models/dto/create-regeneration-run.dto';
+import { loadRegenerationContext } from '../src/semantic-models/regeneration/load-context';
+import { SemanticModelRegenerationService } from '../src/semantic-models/regeneration/regeneration.service';
+import { storedRuns } from '../src/semantic-models/runs/__tests__/helpers/stored-runs';
+import { SemanticModelsService } from '../src/semantic-models/semantic-models.service';
+import { selectionOfRun } from '../src/semantic-models/sources/run-selection';
 
 const PROVIDED = process.env.CONTEXT_IT_DATABASE;
 const describeIf = PROVIDED || process.env.ELEMENT_AUTHORING_IT === '1' ? describe : describe.skip;
@@ -49,6 +62,7 @@ describeIf('Generation context parts on PostgreSQL (SMC.7)', () => {
     users.push(user.id);
     return user.id;
   };
+  const asContributor = () => ({ id: author, roles: ['contributor'] });
   const newModel = async (data: Record<string, unknown> = {}) => {
     const model = await prisma.semanticModel.create({ data: { name: 'ctx-it', connectionId, databaseName: 'db', sources: { create: { key: 'main', connectionId, databaseName: 'db', position: 0 } }, ...data } });
     models.push(model.id);
@@ -173,5 +187,180 @@ describeIf('Generation context parts on PostgreSQL (SMC.7)', () => {
     expect(of(creatorOnly)).toEqual([expect.objectContaining({ text: '   ', addedById: author, addedAt: createdAt })]);
     expect(of(empty)).toEqual([]);
     expect(of(none)).toEqual([]);
+  });
+
+  // SCE.7 (#1341): the real run, discovery and merge on a warehouse in the same database; the chat model is a stub
+  describe('what a changed context updates (#1341)', () => {
+    const SCHEMA = 'sce_change';
+    const settings = { getSettings: async () => ({}) } as any;
+    let discovery: DiscoveryService;
+    let regeneration: SemanticModelRegenerationService;
+    let warehouseId: string;
+
+    const metric = (name: string, expression: string, dataset: string) => ({
+      name, expression, datasets: [dataset], description: `${name} metric`, question: `What is ${name}?`, synonyms: [],
+    });
+    const metrics = (orders: string, customers: string) => ({
+      metrics: [metric('average_order', orders, 'orders'), metric('customer_reach', customers, 'customers')],
+    });
+    const BEFORE = metrics(
+      'SUM(orders.amount) / NULLIF(COUNT(DISTINCT orders.customer_id), 0)',
+      'SUM(LENGTH(customers.name)) / NULLIF(COUNT(customers.id), 0)',
+    );
+    const AFTER = metrics(
+      'SUM(orders.amount) / NULLIF(COUNT(orders.id), 0)',
+      'MAX(LENGTH(customers.name)) / NULLIF(COUNT(customers.id), 0)',
+    );
+
+    /** The stubbed chat model; `suffix` ends every description it writes, so a new version differs. */
+    function chatModel(suffix: string, proposed: unknown, described: string[]) {
+      const llm = stubLlm({}, proposed);
+      const structured = llm.withStructuredOutput;
+      (llm as any).withStructuredOutput = (schema: unknown, options?: { name?: string }) => {
+        const runnable = structured(schema, options);
+        if (options?.name !== 'describe_dataset') return runnable;
+        return {
+          invoke: async (messages: Array<{ content: unknown }>) => {
+            const out: any = await runnable.invoke(messages);
+            described.push(out.parsed.dataset.name);
+            out.parsed.dataset.description += suffix;
+            for (const field of out.parsed.fields) field.description += suffix;
+            return out;
+          },
+        };
+      };
+      return llm;
+    }
+
+    async function execute(runId: string, llm: ReturnType<typeof chatModel>) {
+      const run = await prisma.semanticModelRun.findUniqueOrThrow({ where: { id: runId } });
+      const agent = new AgentService(
+        discovery,
+        prisma as unknown as PrismaService,
+        { getDefaultProvider: async () => 'openai', modelFacts: async () => [], getSemanticModelPhaseModels: async () => ({ models: llm, info: {} }) } as any,
+        settings,
+        { getSpecText: async () => '' } as any,
+      );
+      const loaded = await loadRegenerationContext(prisma as unknown as PrismaService, run);
+      const { graph, initialState } = await agent.createAgentGraph(
+        selectionOfRun(run), author, runId, NO_PROGRESS, () => undefined, undefined, run.name ?? undefined, undefined, loaded,
+      );
+      await graph.invoke(initialState as any);
+      return prisma.semanticModelRun.findUniqueOrThrow({ where: { id: runId } });
+    }
+
+    beforeAll(async () => {
+      process.env.ENCRYPTION_KEY ||= randomBytes(32).toString('base64');
+      await prisma.$executeRawUnsafe(`DROP SCHEMA IF EXISTS ${SCHEMA} CASCADE`);
+      for (const statement of [
+        `CREATE SCHEMA ${SCHEMA}`,
+        `CREATE TABLE ${SCHEMA}.customers (id integer PRIMARY KEY, name varchar(100))`,
+        `CREATE TABLE ${SCHEMA}.orders (id integer PRIMARY KEY, customer_id integer REFERENCES ${SCHEMA}.customers (id), status varchar(30), amount numeric(10,2))`,
+        `INSERT INTO ${SCHEMA}.customers SELECT i, 'Cliente ' || i FROM generate_series(1, 3) i`,
+        `INSERT INTO ${SCHEMA}.orders SELECT i, 1 + i % 3, 'open', 10 * i FROM generate_series(1, 9) i`,
+      ]) {
+        await prisma.$executeRawUnsafe(statement);
+      }
+      warehouseId = (
+        await prisma.dataConnection.create({
+          data: {
+            name: `ctx-change-${randomUUID()}`, dbType: 'postgresql', host: pgSettings.host, port: pgSettings.port, databaseName: DATABASE,
+            username: pgSettings.user, encryptedCredential: encrypt(pgSettings.password, getEncryptionKey()), useSsl: false, lastTestResult: true, ownerUserId: author,
+          },
+        })
+      ).id;
+      discovery = new DiscoveryService(prisma as unknown as PrismaService);
+      regeneration = new SemanticModelRegenerationService(
+        prisma as unknown as PrismaService,
+        discovery,
+        new SemanticModelsService(prisma as unknown as PrismaService),
+        service,
+        storedRuns(prisma),
+      );
+    }, 60_000);
+
+    afterAll(async () => {
+      if (!warehouseId) return;
+      const built = await prisma.semanticModel.findMany({ where: { connectionId: warehouseId }, select: { id: true } });
+      models.push(...built.map((m) => m.id));
+      await prisma.semanticModelRun.deleteMany({ where: { connectionId: warehouseId } });
+      await prisma.semanticModel.deleteMany({ where: { connectionId: warehouseId } });
+      await prisma.dataConnection.deleteMany({ where: { id: warehouseId } });
+      await prisma.$executeRawUnsafe(`DROP SCHEMA IF EXISTS ${SCHEMA} CASCADE`);
+    }, 60_000);
+
+    it('regenerates only the affected datasets and their metrics; an accepted element stays and its new version waits', async () => {
+      const described: string[] = [];
+      const { id: firstRun } = await new SemanticModelsService(prisma as unknown as PrismaService, undefined, undefined, undefined, storedRuns(prisma))
+        .createRun(
+          { name: `ctx-change-${randomUUID()}`, selection: ['orders', 'customers'].map((table) => ({ connectionId: warehouseId, database: DATABASE, schema: SCHEMA, table })) } as any,
+          asContributor(),
+        );
+      const first = await execute(firstRun, chatModel('', BEFORE, described));
+      expect(first.status).toBe('completed');
+      expect(described.sort()).toEqual(['customers', 'orders']);
+      const modelId = first.semanticModelId!;
+      const stored = async () => (await prisma.semanticModel.findUniqueOrThrow({ where: { id: modelId } })) as any;
+      const definition = async () => (await stored()).model.semantic_model[0];
+      const datasetOf = async (name: string) => (await definition()).datasets.find((d: any) => d.name === name);
+      const metricOf = async (name: string) => (await definition()).metrics.find((m: any) => m.name === name);
+      const amountRow = () =>
+        prisma.semanticModelElement.findUniqueOrThrow({ where: { semanticModelId_kind_key: { semanticModelId: modelId, kind: 'field', key: 'orders.amount' } } });
+      await prisma.semanticModelElement.update({ where: { id: (await amountRow()).id }, data: { reviewStatus: 'accepted' } });
+      const customers = await datasetOf('customers');
+      const reach = await metricOf('customer_reach');
+      const average = await metricOf('average_order');
+      const amount = (await datasetOf('orders')).fields.find((f: any) => f.name === 'amount');
+      expect([reach, average, amount]).not.toContain(undefined);
+
+      const parts = [{ kind: 'file' as const, title: 'orders.md', text: `## Table ${SCHEMA}.orders\n\nAmounts in ${SCHEMA}.orders are in colones.\n` }];
+      const impacts = new ContextImpactService(
+        prisma as unknown as PrismaService,
+        service,
+        new SchemaTablesService(prisma as unknown as PrismaService, discovery),
+      );
+      const impact = await impacts.impact(modelId, parts, author);
+      expect(impact).toMatchObject({ everything: false, datasets: ['orders'], metrics: ['average_order'], unchanged: false });
+
+      const saved = await service.put(modelId, { parts }, (await stored()).modelVersion, author);
+      const run = await regeneration.createRun(
+        modelId,
+        createRegenerationRunSchema.parse({ scope: 'context_change', datasets: impact.datasets }),
+        asContributor(),
+        saved.modelVersion,
+      );
+      expect((await prisma.semanticModelRun.findUniqueOrThrow({ where: { id: run.id } })).plan).toMatchObject({
+        kind: 'regeneration', scope: 'context_change', datasets: ['orders'], tables: [`${SCHEMA}.orders`], includeMetrics: true,
+      });
+
+      described.length = 0;
+      const second = await execute(run.id, chatModel(' (in colones)', AFTER, described));
+
+      expect(second.status).toBe('completed');
+      expect((second.report as any).regeneration).toMatchObject({ scope: 'context_change', datasets: ['orders'] });
+      expect(described).toEqual(['orders']);
+      // The other dataset and its metric are as they were
+      expect(await datasetOf('customers')).toEqual(customers);
+      expect(await metricOf('customer_reach')).toEqual(reach);
+      // What nobody decided on is the new version, the metric of the affected dataset too
+      const orders = await datasetOf('orders');
+      expect(orders.fields.find((f: any) => f.name === 'status').description).toContain('(in colones)');
+      expect((await metricOf('average_order')).expression).not.toEqual(average.expression);
+      // The accepted field did not change; its new version waits to be compared
+      expect(orders.fields.find((f: any) => f.name === 'amount')).toEqual(amount);
+      const row = await amountRow();
+      expect(row.reviewStatus).toBe('accepted');
+      expect(row.proposal).toMatchObject({ source: 'regeneration', runId: run.id });
+      expect(JSON.stringify((row.proposal as any).fragment)).toContain('(in colones)');
+
+      // Two versions of the history: the context change with its counts, then the update
+      const versions = await prisma.changeVersion.findMany({ where: { semanticModelId: modelId }, orderBy: { version: 'desc' }, take: 2 });
+      expect(versions.map((v) => v.action)).toEqual(['regenerated', 'context_updated']);
+      expect(versions[0].summary).toMatchObject({ regenerationScope: 'context_change' });
+      expect(versions[0].summary).not.toHaveProperty('contextChange');
+      expect((versions[1].summary as any).contextChange).toEqual({
+        notesAdded: 0, notesChanged: 0, notesRemoved: 0, filesAdded: 1, filesReplaced: 0, filesRemoved: 0,
+      });
+    });
   });
 });

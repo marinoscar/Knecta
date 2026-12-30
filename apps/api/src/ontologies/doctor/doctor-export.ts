@@ -171,7 +171,7 @@ type ReasonCode =
   | CatalogReadReason
   | Exclude<ProofReasonCode, QueryDatasetReason>
   | Exclude<CrossSourceReasonCode, QueryDatasetReason>
-  | MetricReasonCode
+  | Exclude<MetricReasonCode, 'fan_out' | 'filter_value_unknown'> // the Doctor runs the dry run only
   | Exclude<DryRunInconclusiveReason, QueryDatasetReason>
   | VerifiedQueryDryRunErrorCode
   | NotCheckedReason
@@ -225,6 +225,8 @@ const REASONS: Readonly<Record<ReasonCode, true>> = {
   unreachable: true,
   connection_failed: true,
   discovery_failed: true,
+  no_warehouse: true,
+  unity_catalog_required: true,
   target_not_unique: true,
   join_empty: true,
   low_containment: true,

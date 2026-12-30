@@ -17,7 +17,7 @@ import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
 import { runValidatedQuery } from '../utils/validated-query';
-import { datasetsIn, sqlDialectOf, tableRef } from '../sql/sql-analysis';
+import { datasetsIn, sqlDialectOf, tableRef } from '../../../common/sql/sql-analysis';
 import { fillStepRefs, findStepRefs, StepValueUse } from '../sql/step-values';
 import type { SqlErrorContext, SqlErrorLog, SqlFailure } from '../../diagnostics/sql-error-log';
 import { dialectOf, ExecutedQueryRecorder } from '../executed-queries/recorder';
@@ -44,6 +44,7 @@ import {
 import { datasetSourceLabel, queryDatasetFields } from '../utils/dataset-queries';
 import { checkPeriodCoverage, hasNoData, readPeriods, type PeriodReadInput } from '../utils/period-coverage';
 import { utcDay } from '../prompts/output-rules.prompt';
+import { traceErrorText } from '../../../llm/credential-redaction';
 
 // ─── Chart Specification Validation Schema ───
 
@@ -906,7 +907,7 @@ export function createExecutorNode(
               trackedToolCalls.push({ phase: 'executor', stepId: step.id, name: 'run_python', args: { code: code.substring(0, 200) }, result: stdout.substring(0, 500) });
             }
           } catch (pyError) {
-            const pyMsg = pyError instanceof Error ? pyError.message : String(pyError);
+            const pyMsg = traceErrorText(pyError);
             if (!stepResult.error) stepResult.error = '';
             stepResult.error += `Python Error: ${pyMsg}`;
             emit({ type: 'tool_error', phase: 'executor', stepId: step.id, name: 'run_python', error: pyMsg });
@@ -934,7 +935,7 @@ export function createExecutorNode(
         tokensUsed: nodeTokens,
       };
     } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
+      const msg = traceErrorText(error);
       emit({ type: 'phase_complete', phase: 'executor' });
       return {
         stepResults,

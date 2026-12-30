@@ -22,10 +22,12 @@ import {
 import type { CheckStatus, ModelElement, ReviewStatus } from '../../../services/semanticModelElements';
 import { AcrossConnectionsChip } from '../AcrossConnectionsChip';
 import { isCrossSource } from './crossSourceProof';
-import { CheckOutcome, CodeText, PanelField, ReopenButton } from './ReviewParts';
-import { cardinalityLabel, joinConditions, originLabel, proofSteps, relationshipStatus, relationshipVerdict, relationshipEvidence } from './relationshipEvidence';
+import { CheckOutcome, CodeText, PanelField, PanelStatus, ReopenButton } from './ReviewParts';
+import { cardinalityLabel, foundLabel, joinConditions, proofSteps, relationshipStatus, relationshipVerdict, relationshipEvidence } from './relationshipEvidence';
+import { WhereFrom } from './WhereFrom';
 
 export interface RelationshipPanelProps {
+  modelId: string;
   relationship: ModelElement;
   canWrite: boolean;
   /** A write is in flight: the buttons wait. */
@@ -73,7 +75,7 @@ export function relationshipTitle(r: Pick<ModelElement, 'summary' | 'name'>): st
   return r.summary.from && r.summary.to ? `${r.summary.from} to ${r.summary.to}` : r.name;
 }
 
-export function RelationshipPanel({ relationship: r, canWrite, busy = false, rechecking = false, onAccept, onReject, onReopen, onEdit, onRecheck, onClose, headingId, acrossConnections = false, proposalSlot, historySlot }: RelationshipPanelProps) {
+export function RelationshipPanel({ modelId, relationship: r, canWrite, busy = false, rechecking = false, onAccept, onReject, onReopen, onEdit, onRecheck, onClose, headingId, acrossConnections = false, proposalSlot, historySlot }: RelationshipPanelProps) {
   const steps = proofSteps(r);
   const ev = relationshipEvidence(r);
   const notInModel = !r.inModel;
@@ -82,8 +84,8 @@ export function RelationshipPanel({ relationship: r, canWrite, busy = false, rec
 
   return (
     <Stack spacing={2} sx={{ p: { xs: 2, sm: 2.5 }, minWidth: 0 }} aria-busy={rechecking}>
-      <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start' }}>
-        <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+      <Box sx={{ display: 'flex', flexWrap: { xs: 'wrap', sm: 'nowrap' }, gap: 1, alignItems: 'flex-start' }}>
+        <Box sx={{ flex: '1 1 0', minWidth: 0 }}>
           <Typography id={headingId} variant="h6" component="h2" sx={{ overflowWrap: 'anywhere' }}>
             {relationshipTitle(r)}
           </Typography>
@@ -91,7 +93,9 @@ export function RelationshipPanel({ relationship: r, canWrite, busy = false, rec
             {r.name}
           </Typography>
         </Box>
-        <RelationshipStatusChip reviewStatus={r.reviewStatus} checkStatus={r.checkStatus} />
+        <PanelStatus>
+          <RelationshipStatusChip reviewStatus={r.reviewStatus} checkStatus={r.checkStatus} />
+        </PanelStatus>
         <IconButton aria-label="Close" onClick={onClose} sx={{ width: 44, height: 44, mt: -1, mr: -1 }}>
           <CloseIcon />
         </IconButton>
@@ -112,7 +116,7 @@ export function RelationshipPanel({ relationship: r, canWrite, busy = false, rec
           <Typography variant="body2">{cardinalityLabel(r)}</Typography>
         </PanelField>
         <PanelField label="How it was found">
-          <Typography variant="body2">{originLabel(r.origin)}</Typography>
+          <Typography variant="body2">{foundLabel(r)}</Typography>
         </PanelField>
       </Box>
 
@@ -157,6 +161,8 @@ export function RelationshipPanel({ relationship: r, canWrite, busy = false, rec
           {r.summary.note ?? 'None'}
         </Typography>
       </PanelField>
+
+      <WhereFrom modelId={modelId} element={r} />
 
       {canWrite && (
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, '& .MuiButton-root': { minHeight: 44 } }}>

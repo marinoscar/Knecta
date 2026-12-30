@@ -1,3 +1,4 @@
+import type { PersonActor } from '../../access/access-actor';
 import {
   BadRequestException,
   ConflictException,
@@ -87,6 +88,7 @@ const NEW_ROW = {
   checkStatus: 'not_checked',
   reasonCode: null,
   evidence: {},
+  provenance: Prisma.DbNull,
   proposal: Prisma.DbNull,
   inModel: true,
   editedByUser: false,
@@ -127,13 +129,17 @@ export class ElementAuthoringService {
 
   // ---------------------------------------------------------------- create
 
-  create(semanticModelId: string, body: CreateElementBody, expectedVersion: number | undefined, userId: string): Promise<CreatedElement> {
-    return this.createElement(semanticModelId, body, expectedVersion, userId) as Promise<CreatedElement>;
+  create(semanticModelId: string, body: CreateElementBody, expectedVersion: number | undefined, person: PersonActor): Promise<CreatedElement> {
+    return this.createElement(semanticModelId, body, expectedVersion, person) as Promise<CreatedElement>;
   }
 
-  /** CH.6 (#1167): the same create for a restore, which says how it is recorded; null when `prepare` says to write nothing. */
-  createPrepared(semanticModelId: string, body: CreateElementBody, version: number, userId: string, prepare: PrepareWrite): Promise<CreatedElement | null> {
-    return this.createElement(semanticModelId, body, version, userId, undefined, prepare);
+  /**
+   * CH.6 (#1167): the same create for a restore, which says how it is recorded;
+   * null when `prepare` says to write nothing. It names no connection, so the
+   * roles of the person are not asked for.
+   */
+  createPrepared(semanticModelId: string, body: Omit<CreateElementBody, 'datasetSource'>, version: number, userId: string, prepare: PrepareWrite): Promise<CreatedElement | null> {
+    return this.createElement(semanticModelId, body, version, { id: userId, roles: [] }, undefined, prepare);
   }
 
   /**
@@ -151,14 +157,14 @@ export class ElementAuthoringService {
     semanticModelId: string,
     body: DatasetFromQueryBody,
     expectedVersion: number | undefined,
-    userId: string,
+    person: PersonActor,
   ): Promise<CreatedQueryDataset> {
     const version = requireModelVersion(expectedVersion);
     const queryChecks = this.queries();
     const document = await this.currentDocument(semanticModelId, version);
     const primaryKey = [...new Set(body.primaryKey ?? [])];
     if (primaryKey.length === 0) throw primaryKeyRequired();
-    const place = body.datasetSource ? await this.placeOfQuery(semanticModelId, document, body.datasetSource) : undefined;
+    const place = body.datasetSource ? await this.placeOfQuery(semanticModelId, document, body.datasetSource, person) : undefined;
     const choice = place?.choice ?? null;
     const draft: Obj = { name: body.name, source: body.sql };
     setQuerySources(draft, choice ? [choice.source.key] : (body.sourceKeys ?? []));
@@ -168,7 +174,7 @@ export class ElementAuthoringService {
       : { document, fragment: draft, sources: await this.sources.sourcesOf(semanticModelId) };
     assertNoConflict(at.document, { kind: 'dataset', fragment: at.fragment, sources: at.sources });
 
-    const tested = await queryChecks.test(semanticModelId, { sql: body.sql, ...(body.sourceKeys && !choice ? { sourceKeys: body.sourceKeys } : {}) }, userId, choice);
+    const tested = await queryChecks.test(semanticModelId, { sql: body.sql, ...(body.sourceKeys && !choice ? { sourceKeys: body.sourceKeys } : {}) }, person, choice);
     if (tested.status !== 'passed') throw testRefused(tested);
     const keyColumns = primaryKey.map((name) => resultColumn(tested.columns, name)?.name);
     const unknown = primaryKey.filter((_, i) => keyColumns[i] === undefined);
@@ -189,7 +195,7 @@ export class ElementAuthoringService {
     // A key that is not unique, or could not be proven in time, does not stop the create: the row says so
     const check = await queryChecks.check(semanticModelId, fragment, choice);
 
-    const created = (await this.createElement(semanticModelId, { kind: 'dataset', fragment }, version, userId, check, undefined, place)) as CreatedElement;
+    const created = (await this.createElement(semanticModelId, { kind: 'dataset', fragment }, version, person, check, undefined, place)) as CreatedElement;
     return {
       ...created,
       fragment: created.element.fragment,
@@ -207,10 +213,10 @@ export class ElementAuthoringService {
   }
 
   /** Where a query goes: the sources of the model, and the chosen one among them. Nothing connects. */
-  private async placeOfQuery(semanticModelId: string, document: Obj, datasetSource: SourceChoice): Promise<QueryPlace> {
+  private async placeOfQuery(semanticModelId: string, document: Obj, datasetSource: SourceChoice, person: PersonActor): Promise<QueryPlace> {
     await this.queries().assertEnabled();
     const modelSources = await this.sources.sourcesOf(semanticModelId);
-    const choice = await this.sourceChoice.choose(modelSources, datasetSource);
+    const choice = await this.sourceChoice.choose(modelSources, datasetSource, person);
     // The datasets of a model that lost its source would all be read in the new one
     if (modelSources.length === 0 && extractElements(document).some((e) => e.kind === 'dataset')) requireSources([]);
     return { modelSources, choice };
@@ -220,13 +226,14 @@ export class ElementAuthoringService {
     semanticModelId: string,
     body: CreateElementBody,
     expectedVersion: number | undefined,
-    userId: string,
+    person: PersonActor,
     /** The check a dataset from a query was given before it is stored. */
     datasetCheck?: QueryDatasetCheck,
     prepare?: PrepareWrite,
     /** #1325: where the query of the dataset was run; it is stored there and nowhere else. */
     place?: QueryPlace,
   ): Promise<CreatedElement | null> {
+    const userId = person.id;
     const version = requireModelVersion(expectedVersion);
     if (body.kind === 'metric' && body.dataset && !prepare) {
       throw new BadRequestException({ code: 'METRIC_SCOPE_NOT_SUPPORTED', message: 'A metric belongs to the model, not to a dataset' });
@@ -249,7 +256,7 @@ export class ElementAuthoringService {
     let base = document;
     let added: RunSource[] = [];
     if (candidate.kind === 'dataset') {
-      const choice: ChosenSource | null = place ? place.choice : body.datasetSource && !ofQuery ? await this.sourceChoice.choose(modelSources, body.datasetSource) : null;
+      const choice: ChosenSource | null = place ? place.choice : body.datasetSource && !ofQuery ? await this.sourceChoice.choose(modelSources, body.datasetSource, person) : null;
       const placed = placeDataset(document, candidate.fragment, modelSources, choice);
       base = placed.document;
       Object.assign(candidate, { fragment: placed.fragment, sources: placed.sources });

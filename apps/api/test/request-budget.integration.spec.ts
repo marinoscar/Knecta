@@ -29,6 +29,7 @@ import { SemanticModelSourcesService } from '../src/semantic-models/sources/sema
 import { SystemSettingsService } from '../src/settings/system-settings/system-settings.service';
 import { DatasetQueryTestService } from '../src/semantic-models/dataset-queries/dataset-query-test.service';
 import { BusinessOntologyReadService } from '../src/ontologies/business/business-ontology-read.service';
+import { asAdmin } from './helpers/people';
 
 const BUDGET_MS = 300;
 const MODEL_ID = '123e4567-e89b-12d3-a456-426614174828';
@@ -53,6 +54,8 @@ const DISCOVERY_CALLS = [
   'listDatabases',
   'listSchemas',
   'listTables',
+  'searchTables',
+  'countTables',
   'listColumns',
   'openReadOnlySession',
   'listTableAccess',
@@ -177,7 +180,7 @@ describe('Request budget over HTTP (#828)', () => {
       createMockConnection({ id: where.id, dbType: 'postgresql', databaseName: 'db' } as any),
     );
     (context.prismaMock.dataConnection.findMany as jest.Mock).mockImplementation(async (args: any) =>
-      (args?.where?.id?.in ?? []).map((id: string) => createMockConnection({ id, dbType: 'postgresql', databaseName: 'db' } as any)),
+      ((args?.where?.AND?.[0] ?? args?.where)?.id?.in ?? []).map((id: string) => createMockConnection({ id, dbType: 'postgresql', databaseName: 'db' } as any)),
     );
     (context.prismaMock.llmTrace.create as jest.Mock).mockResolvedValue({ id: randomUUID() });
 
@@ -414,7 +417,7 @@ describe('Request budget over HTTP (#828)', () => {
     });
 
     it('is the setting outside a request', async () => {
-      await context.app.get(DatasetQueryTestService).test(MODEL_ID, queryBody(), user.id);
+      await context.app.get(DatasetQueryTestService).test(MODEL_ID, queryBody(), asAdmin(user.id));
       expect(limitsSent()).toEqual([300_000]);
     });
   });

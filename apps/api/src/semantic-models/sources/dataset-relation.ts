@@ -12,7 +12,8 @@
  *
  * Nothing here holds or returns the query text but the SQL to run.
  */
-import type { SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
+import type { SqlDialect } from '../../common/sql/sql-analysis';
+import { supportsDiscovery } from '../../connections/drivers';
 import { checkDatasetQuery, datasetCteSql, datasetRelationRef, DatasetRelationError } from './dataset-query';
 import { QUERY_DATASET_NOT_SUPPORTED_YET, parseDatasetSource, sourceOfDataset, type SourceRef } from './dataset-source';
 
@@ -66,6 +67,9 @@ export function datasetQueryDialect(dbType: string | null | undefined): SqlDiale
     case 'postgresql':
     case 'snowflake':
       return dbType;
+    case 'databricks':
+      // Follows the one switch of its driver (`NOT_OFFERED`)
+      return supportsDiscovery(dbType) ? dbType : null;
     case 's3':
     case 'azure_blob':
       return 'duckdb';

@@ -480,7 +480,7 @@ export class GeneratedSemanticsService {
           selectedTables: manifest.tableOrder.map((t) => `${manifest.schemaName}.${t}`),
           name: title,
         },
-        userId,
+        person,
         // The suite install made this connection; nobody tests it by hand. The variant
         // being replaced has the same name until the new one is ready.
         { trustedConnections: true, allowTakenName: true, partOfJob: true },

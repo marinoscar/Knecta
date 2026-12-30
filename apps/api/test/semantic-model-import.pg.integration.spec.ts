@@ -196,6 +196,12 @@ describeIfDb('Semantic model import, validate and export on PostgreSQL (integrat
       data: ['customers', 'orders'].map((name) => ({ name, schema: 'public', database: 'db', type: 'TABLE' })),
     }));
 
+    // #1348: where elements came from, as a generation run records it
+    const from = [{ kind: 'view', viewName: 'public.zz_provenance_marker' }];
+    for (const key of ['orders.amount', 'orders.order_id']) {
+      await prisma.semanticModelElement.update({ where: { semanticModelId_kind_key: { semanticModelId: modelId, kind: 'field', key } }, data: { provenance: from } });
+    }
+
     const v = (await stored()).modelVersion;
     const out = await interchange.importDocument(modelId, { document: await changedCopy(), mode: 'replace' }, v, userId);
     expect(out).toMatchObject({ dryRun: false, valid: true, documentChanged: true, modelVersion: v + 1 });
@@ -210,7 +216,13 @@ describeIfDb('Semantic model import, validate and export on PostgreSQL (integrat
     expect(after.specValid).toBe(true);
     expect(await row('dataset', 'products')).toMatchObject({ origin: 'imported', reviewStatus: 'needs_review', checkStatus: 'not_checked' });
     expect(await row('field', 'orders.amount')).toMatchObject({ origin: 'imported', reviewStatus: 'needs_review', checkStatus: 'not_checked', decidedByUserId: null });
-    expect(await row('dataset', 'notes')).toBeNull();
+    // A changed element loses its provenance, an unchanged one keeps it, and it is never in the document or the history
+    expect((await row('field', 'orders.amount'))!.provenance).toBeNull();
+    expect((await row('field', 'orders.order_id'))!.provenance).toEqual(from);
+    const history = await prisma.changeItem.findMany({ where: { version: { semanticModelId: modelId } } });
+    expect(history.length).toBeGreaterThan(0);
+    expect(JSON.stringify([after.model, history])).not.toMatch(/zz_provenance_marker|"provenance"/);
+    expect((await row('dataset', 'notes'))).toBeNull();
     expect(await row('field', 'customers.name')).toMatchObject({ reviewStatus: 'needs_review' });
     const last = (await audits('semantic_model.imported')).pop()!;
     expect(last.meta).toMatchObject({ added: 4, changed: 1, removed: 3, sourcesMissing: 1, modelVersion: v + 1 });

@@ -1,18 +1,19 @@
 import { createZodDto } from 'nestjs-zod';
 import { z } from 'zod';
-import { contextPartSchema, contextTextSchema } from '../context/context-parts';
+import { contextPartSchema, contextPartWriteSchema, contextTextSchema } from '../context/context-parts';
 
 const oneOf = (body: Record<string, unknown>, keys: [string, string]) => keys.filter((k) => body[k] !== undefined).length === 1;
 
 /**
  * Body of `PUT /api/semantic-models/:id/context` (SMS.1, SMC.7): the whole
  * list of parts, or one text. An empty list or an empty text clears the
- * context. A part with the id of a stored one keeps who added it and when.
+ * context. A part with the id of a stored one keeps who added it and when, and
+ * with an id and no text it stays as it is stored.
  * No length limit; the route accepts a body of up to 20 MB (transport limit).
  */
 export const updateGenerationContextSchema = z
   .object({
-    parts: z.array(contextPartSchema.extend({ id: z.string().uuid().optional() }).strict()).optional(),
+    parts: z.array(contextPartWriteSchema).optional(),
     context: contextTextSchema.optional(),
   })
   .strict()
@@ -20,6 +21,11 @@ export const updateGenerationContextSchema = z
 
 export class UpdateGenerationContextDto extends createZodDto(updateGenerationContextSchema) {}
 export type UpdateGenerationContextBody = z.infer<typeof updateGenerationContextSchema>;
+
+/** Body of `POST /api/semantic-models/:id/context/impact` (SCE.7, #1341): the parts as the `PUT` would take them. Nothing of it is stored. */
+export const contextImpactSchema = z.object({ parts: z.array(contextPartWriteSchema) }).strict();
+
+export class ContextImpactDto extends createZodDto(contextImpactSchema) {}
 
 /** Body of `POST /api/semantic-models/context/measure` (SMC.7). Nothing of it is stored. */
 export const measureContextSchema = z

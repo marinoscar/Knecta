@@ -7,7 +7,7 @@
  */
 import request from 'supertest';
 import { randomBytes } from 'crypto';
-import { Logger } from '@nestjs/common';
+import { BadRequestException, Logger } from '@nestjs/common';
 import { TestContext, createTestApp, closeTestApp } from './helpers/test-app.helper';
 import { resetPrismaMock } from './mocks/prisma.mock';
 import { setupBaseMocks } from './fixtures/mock-setup.helper';
@@ -16,6 +16,8 @@ import { createFakePrisma } from '../src/semantic-models/elements/__tests__/fake
 import { shopModel } from '../src/semantic-models/elements/__tests__/fixtures';
 import { checkOssieDocument } from '../src/semantic-models/agent/osi/ossie-document';
 import { validateAndFixModel } from '../src/semantic-models/agent/validation/structural-validator';
+import { AgentService } from '../src/semantic-models/agent/agent.service';
+import { LlmService } from '../src/llm/llm.service';
 
 const MODEL_ID = '123e4567-e89b-12d3-a456-4266141740bb';
 const SECRET_TEXT = 'Fiscal year starts in July; revenue excludes refunds.';
@@ -33,6 +35,9 @@ describe('Semantic model generation context (Integration, SMS.1)', () => {
       .filter((d: any) => d.action === 'semantic_model.context_updated');
 
   beforeAll(async () => {
+    // A run starts only with a provider (#1370); no model is called
+    process.env.OPENAI_API_KEY = randomBytes(32).toString('base64');
+    jest.spyOn(AgentService.prototype, 'createAgentGraph').mockReturnValue(new Promise(() => undefined) as never);
     process.env.ENCRYPTION_KEY = randomBytes(32).toString('base64');
     context = await createTestApp({ useMockDatabase: true });
   });
@@ -51,7 +56,7 @@ describe('Semantic model generation context (Integration, SMS.1)', () => {
     await store.semanticModel.create({
       data: { id: MODEL_ID, name: 'shop', connectionId: 'c0a80101-0000-4000-8000-000000000001', databaseName: 'db', model: doc, modelVersion: 1 },
     });
-    for (const t of ['semanticModel', 'semanticModelContextPart', 'semanticModelElement', 'semanticModelRun', 'auditEvent'] as const) {
+    for (const t of ['semanticModel', 'semanticModelContextPart', 'semanticModelContextSection', 'semanticModelElement', 'semanticModelRun', 'auditEvent'] as const) {
       for (const op of ['findUnique', 'findFirst', 'findMany', 'count', 'create', 'createMany', 'update', 'updateMany', 'deleteMany', 'groupBy']) {
         if (context.prismaMock[t][op] && store[t][op]) {
           const impl = store[t][op];
@@ -97,6 +102,7 @@ describe('Semantic model generation context (Integration, SMS.1)', () => {
     const res = await request(server()).get(url).set(authHeader(user.accessToken)).expect(200);
     expect(res.body.data).toEqual({
       semanticModelId: MODEL_ID, context: null, parts: [], length: 0, createdBy: null, updatedBy: null, updatedAt: null, modelVersion: 1,
+      limits: { maxPdfMb: 50, maxPages: 1000, maxFiles: 50 },
     });
     await request(server())
       .get('/api/semantic-models/00000000-0000-4000-8000-000000000000/context')
@@ -205,6 +211,27 @@ describe('Semantic model generation context (Integration, SMS.1)', () => {
       expect(run().instructions).toBe('Amounts are in cents.');
       expect(model().generationContext).toBe(SECRET_TEXT);
       expect(contextAudits()).toHaveLength(0);
+    });
+
+    it('409 LLM_NOT_CONFIGURED without an AI provider: no run, and the context is not saved (#1370)', async () => {
+      const user = await createMockContributorUser(context);
+      const none = jest
+        .spyOn(context.module.get(LlmService, { strict: false }), 'getSemanticModelPhaseModels')
+        .mockRejectedValue(new BadRequestException('OpenAI API key not configured'));
+      try {
+        const refused = await request(server())
+          .post(runs)
+          .set(authHeader(user.accessToken))
+          .set('If-Match', '1')
+          .send({ scope: 'datasets', datasets: ['orders'], contextMode: 'override', context: 'Amounts are in cents.', saveContext: true })
+          .expect(409);
+        expect(refused.body.code).toBe('LLM_NOT_CONFIGURED');
+      } finally {
+        none.mockRestore();
+      }
+      expect(store.semanticModelRun.rows).toHaveLength(0);
+      expect(model().modelVersion).toBe(1);
+      expect(contextAudits()).toEqual([]);
     });
 
     it('saveContext saves the override to the model, audited without the text', async () => {

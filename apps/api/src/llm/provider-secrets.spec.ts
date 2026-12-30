@@ -1,4 +1,5 @@
-import { maskSecrets, secretTexts, SECRET_MASK, withStoredSecrets } from './provider-secrets';
+import { credentialsOf } from './credential-redaction';
+import { maskSecrets, SECRET_MASK, withStoredSecrets } from './provider-secrets';
 import type { ProviderType } from './types/provider-config.types';
 
 const own = { baseUrl: 'https://models.example.internal/v1', apiKey: 'stored-key', headers: { 'X-Team': 'stored-team', 'X-Zone': 'stored-zone' } };
@@ -6,7 +7,7 @@ const own = { baseUrl: 'https://models.example.internal/v1', apiKey: 'stored-key
 describe('secrets of a provider in a request (#1389)', () => {
   it('masks the key and each header value, and keeps the names', () => {
     expect(maskSecrets('openai_compatible', own)).toEqual({ baseUrl: own.baseUrl, apiKey: SECRET_MASK, headers: { 'X-Team': SECRET_MASK, 'X-Zone': SECRET_MASK } });
-    expect(secretTexts('openai_compatible', own)).toEqual(['stored-key', 'stored-team', 'stored-zone']);
+    expect(credentialsOf('openai_compatible', own)).toEqual(['stored-key', 'stored-team', 'stored-zone']);
   });
 
   it.each([

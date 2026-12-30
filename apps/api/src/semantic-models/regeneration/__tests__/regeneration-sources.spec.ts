@@ -16,6 +16,8 @@ import { NO_PROGRESS } from '../../agent/run-progress';
 import { storedRuns } from '../../runs/__tests__/helpers/stored-runs';
 import { SemanticModelRegenerationService } from '../regeneration.service';
 import { SemanticModelRegenerationController } from '../regeneration.controller';
+import { openAccess } from '../../../../test/helpers/open-access';
+import { asAdmin } from '../../../../test/helpers/people';
 
 const SHOP = '11111111-1111-4111-8111-111111111111';
 const OPS = '22222222-2222-4222-8222-222222222222';
@@ -36,7 +38,7 @@ async function storedModel() {
   ];
   prisma.dataConnection = {
     findUnique: async ({ where }: any) => connections.find((c) => c.id === where.id) ?? null,
-    findMany: async ({ where }: any) => connections.filter((c) => where.id.in.includes(c.id)),
+    findMany: async ({ where }: any) => connections.filter((c) => (where.AND ? where.AND[0] : where).id.in.includes(c.id)),
   };
   prisma.dataImport = { findFirst: async () => null };
   prisma.ontology = { findMany: async () => [] };
@@ -68,6 +70,7 @@ const sourceRow = (key: string, connectionId: string, position: number) => ({
 function servicesFor(prisma: any) {
   const semanticModels = Object.assign(Object.create(SemanticModelsService.prototype), {
     prisma,
+    access: openAccess(prisma),
     getRun: async (id: string) => prisma.runs.find((r: any) => r.id === id),
   });
   const context = { saveFromRun: jest.fn() };
@@ -78,10 +81,9 @@ function servicesFor(prisma: any) {
 const body = (input: Record<string, unknown>) => createRegenerationRunSchema.parse(input);
 
 /** What the job of a run does. `meanwhile` happens while the run works. */
-async function execute(prisma: any, run: any, meanwhile?: () => void) {
-  const llm = stubLlm({});
+async function execute(prisma: any, run: any, meanwhile?: () => void, { llm = stubLlm({}), discovery = stubDiscovery() } = {}) {
   const agent = new AgentService(
-    stubDiscovery() as any,
+    discovery as any,
     prisma,
     { getDefaultProvider: async () => 'openai', modelFacts: async () => [], getSemanticModelPhaseModels: async () => ({ models: llm, info: {} }) } as any,
     { getSettings: async () => ({}) } as any,
@@ -171,7 +173,7 @@ describe('refusals', () => {
     prisma = await storedModel();
     regeneration = servicesFor(prisma).regeneration;
   });
-  const create = (tables: unknown[]) => regeneration.createRun(MODEL, body({ scope: 'new_tables', tables }), 'user-1');
+  const create = (tables: unknown[]) => regeneration.createRun(MODEL, body({ scope: 'new_tables', tables }), asAdmin('user-1'));
 
   afterEach(() => {
     expect(prisma.runs).toEqual([]);
@@ -190,7 +192,10 @@ describe('refusals', () => {
 
   it('422 SELECTION_TOO_LARGE over twenty connections', async () => {
     const many = Array.from({ length: 21 }, (_, i) => table(`55555555-0000-4000-8000-${String(i).padStart(12, '0')}`, 'items'));
+    const { findMany } = prisma.dataConnection;
+    prisma.dataConnection.findMany = async () => many.map(({ connectionId }) => ({ id: connectionId, dbType: 'postgresql', lastTestResult: true }));
     const { body: response } = await failure(create(many));
+    prisma.dataConnection.findMany = findMany;
     expect(response).toMatchObject({ code: 'SELECTION_TOO_LARGE', details: { limit: 'connections', max: 20 } });
   });
 
@@ -211,6 +216,55 @@ describe('refusals', () => {
   });
 });
 
+describe('a regeneration that cannot describe or read a table (#1370)', () => {
+  const start = async (prisma: any) =>
+    servicesFor(prisma).regeneration.createRun(MODEL, body({ scope: 'datasets', datasets: ['orders'] }), asAdmin('user-1'));
+  const refusing = () => {
+    const llm = stubLlm({});
+    llm.withStructuredOutput = jest.fn(() => ({
+      invoke: jest.fn(async () => Promise.reject(Object.assign(new Error('Unauthorized'), { status: 401 }))),
+    })) as never;
+    return { llm };
+  };
+  const unreadable = () => {
+    const discovery = stubDiscovery();
+    discovery.listColumns.mockRejectedValue(new Error('permission denied'));
+    return { discovery };
+  };
+
+  it.each([
+    ['the provider refuses the key', refusing, 'No table could be described: the AI provider refused the key'],
+    ['the table cannot be read', unreadable, 'No table could be read from the data source'],
+  ])('ends failed and leaves the model and its version as they were when %s', async (_name, fault, sentence) => {
+    const prisma = await storedModel();
+    const before = JSON.stringify([prisma.models[0].model, prisma.elements]);
+    const run = await start(prisma);
+
+    const result = await execute(prisma, run, undefined, fault());
+
+    expect(result.run).toMatchObject({ status: 'failed', errorMessage: sentence });
+    expect(result.stored.modelVersion).toBe(1);
+    expect(JSON.stringify([result.stored.model, prisma.elements])).toBe(before);
+  });
+});
+
+describe('a regeneration that would save its context, without a provider (#1370)', () => {
+  it('is refused before the context is saved or a run stored', async () => {
+    const prisma = await storedModel();
+    const semanticModels = Object.assign(Object.create(SemanticModelsService.prototype), { prisma });
+    const context = { saveFromRun: jest.fn() };
+    const jobs = { ...storedRuns(prisma), assertLlmConfigured: async () => Promise.reject(new ConflictException({ code: 'LLM_NOT_CONFIGURED' })) };
+    const regeneration = new SemanticModelRegenerationService(prisma, {} as any, semanticModels, context as any, jobs as any);
+    const input = body({ scope: 'datasets', datasets: ['orders'], contextMode: 'override', context: 'Ventas netas', saveContext: true });
+
+    const { body: response } = await failure(regeneration.createRun(MODEL, input, asAdmin('user-1')));
+
+    expect(response.code).toBe('LLM_NOT_CONFIGURED');
+    expect(context.saveFromRun).not.toHaveBeenCalled();
+    expect(prisma.runs).toEqual([]);
+  });
+});
+
 describe('adding a second source', () => {
   it('takes a table of the same name in another connection and names the source of every dataset', async () => {
     const prisma = await storedModel();
@@ -222,7 +276,7 @@ describe('adding a second source', () => {
     def.relationships = [];
     expect(keysOf(prisma.models[0])).toEqual([['orders', null]]);
 
-    const run = await servicesFor(prisma).regeneration.createRun(MODEL, body({ scope: 'new_tables', tables: [table(OPS, 'orders')] }), 'user-1');
+    const run = await servicesFor(prisma).regeneration.createRun(MODEL, body({ scope: 'new_tables', tables: [table(OPS, 'orders')] }), asAdmin('user-1'));
     expect(prisma.sources).toHaveLength(1);
     const result = await execute(prisma, run);
 
@@ -243,7 +297,7 @@ describe('adding a second source', () => {
   it('leaves no source row when the merge is rolled back', async () => {
     const prisma = await storedModel();
     const before = JSON.stringify(prisma.models[0].model);
-    const run = await servicesFor(prisma).regeneration.createRun(MODEL, body({ scope: 'new_tables', tables: [table(OPS, 'orders')] }), 'user-1');
+    const run = await servicesFor(prisma).regeneration.createRun(MODEL, body({ scope: 'new_tables', tables: [table(OPS, 'orders')] }), asAdmin('user-1'));
     prisma.semanticModel.updateMany = async () => {
       throw new Error('write failed');
     };
@@ -261,7 +315,7 @@ describe('adding a second source', () => {
     const prisma = await storedModel();
     const before = JSON.stringify(prisma.models[0].model);
     const input = scope === 'datasets' ? { scope, datasets: ['orders'] } : { scope, tables: [table(OPS, 'orders')] };
-    const run = await servicesFor(prisma).regeneration.createRun(MODEL, body(input), 'user-1');
+    const run = await servicesFor(prisma).regeneration.createRun(MODEL, body(input), asAdmin('user-1'));
 
     const result = await execute(prisma, run, () => prisma.sources.push(row()));
 
@@ -288,7 +342,7 @@ describe('failed_tables with one name in two sources', () => {
     });
   });
   const connectionsFor = async (tables?: unknown[]) => {
-    const run: any = await servicesFor(prisma).regeneration.createRun(MODEL, body({ scope: 'failed_tables', ...(tables ? { tables } : {}) }), 'user-1');
+    const run: any = await servicesFor(prisma).regeneration.createRun(MODEL, body({ scope: 'failed_tables', ...(tables ? { tables } : {}) }), asAdmin('user-1'));
     prisma.runs.splice(prisma.runs.findIndex((r: any) => r.id === run.id), 1);
     return selectionOfRun(run).map((t) => t.connectionId);
   };

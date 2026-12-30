@@ -28,6 +28,9 @@ export const OntologyRebuildReportSchema = component(
       gaps: z.array(z.string()),
       descriptionsBehind: z.number().optional().describe('Seeded draft concepts whose description differs from the description of their dataset or field in the semantic model; `mode: "refresh_descriptions"` of `POST /business/seed` looks at them. Absent when not counted.'),
     }).optional().describe('Business concepts checked, the names of those mapped to a table or field the semantic model lacks, and how many seeded drafts have a description behind the semantic model. A rebuild changes no concept.'),
+    relationships: z.object({
+      heldBack: z.number(),
+    }).optional().describe('Relationships that are in the graph but join no answer until a person accepts them: their check was inconclusive. Absent when there are none; also in the report of a first build.'),
   }).describe('Result of a rebuild: counts, ids and concept names only, never a question, SQL or an error message. A part that did not run is absent.'),
 );
 

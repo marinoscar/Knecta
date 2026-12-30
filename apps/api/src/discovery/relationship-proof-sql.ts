@@ -6,8 +6,8 @@
  * Each statement here returns counts only: never a warehouse value leaves the
  * database (the dense-range check returns a span and a distinct count, not a
  * minimum or a maximum). All columns of a composite key take part in every
- * statement. Identifiers are double-quoted (`quoteIdent`), which PostgreSQL,
- * Snowflake and DuckDB accept; table references come from `profileTableRef`.
+ * statement. Identifiers, casts and type names are those of the engine
+ * (`profileSyntax`); table references come from `profileTableRef`.
  * The statements still go through the shared read-only validator.
  *
  * Unlike profiling, the proof reads whole tables, not a sample: a sample of
@@ -15,7 +15,7 @@
  * stopped at `PROOF_STATEMENT_TIMEOUT_MS` and the relationship is `inconclusive`.
  */
 import type { DatasetRelation } from '../semantic-models/sources/dataset-relation';
-import { quoteIdent } from './table-profile-sql';
+import { profileSyntax, type ProfileSyntax } from './table-profile-sql';
 
 /**
  * Time limit the engine puts on one statement of a relationship proof or a key
@@ -91,15 +91,16 @@ export interface KeyCopyCounts {
 
 export type RelationshipProofResult = UniquenessCounts | ContainmentCounts | ProbeResult | IntegerRangeCounts | KeyCopyCounts;
 
-const col = (alias: string, name: string, castToText: boolean) => {
-  const ref = `${alias}.${quoteIdent(name)}`;
-  return castToText ? `CAST(${ref} AS VARCHAR)` : ref;
+const col = (syntax: ProfileSyntax, alias: string, name: string, castToText: boolean) => {
+  const ref = `${alias}.${syntax.name(name)}`;
+  return castToText ? syntax.text(ref) : ref;
 };
 
-const notNull = (alias: string, columns: string[]) => columns.map((c) => `${alias}.${quoteIdent(c)} IS NOT NULL`).join(' AND ');
+const notNull = (syntax: ProfileSyntax, alias: string, columns: string[]) =>
+  columns.map((c) => `${alias}.${syntax.name(c)} IS NOT NULL`).join(' AND ');
 
-function match(from: ProofSide, to: ProofSide, castToText: boolean): string {
-  return from.columns.map((c, i) => `${col('t', to.columns[i], castToText)} = ${col('f', c, castToText)}`).join(' AND ');
+function match(syntax: ProfileSyntax, from: ProofSide, to: ProofSide, castToText: boolean): string {
+  return from.columns.map((c, i) => `${col(syntax, 't', to.columns[i], castToText)} = ${col(syntax, 'f', c, castToText)}`).join(' AND ');
 }
 
 function assertSameWidth(from: ProofSide, to: ProofSide): void {
@@ -113,12 +114,13 @@ function assertSameWidth(from: ProofSide, to: ProofSide): void {
  * is unique when both counts are equal. The relation is read once (#759): it
  * can be a view that is expensive to compute.
  */
-export function buildUniquenessSql(side: ProofSide): string {
+export function buildUniquenessSql(side: ProofSide, dialect?: string): string {
   if (side.columns.length === 0) throw new Error('A uniqueness check needs at least one column');
-  const cols = side.columns.map((c) => `t.${quoteIdent(c)}`).join(', ');
+  const syntax = profileSyntax(dialect);
+  const cols = side.columns.map((c) => `t.${syntax.name(c)}`).join(', ');
   return [
     'SELECT SUM(g.n) AS key_rows, COUNT(*) AS key_distinct',
-    `FROM (SELECT COUNT(*) AS n FROM ${side.tableRef} t WHERE ${notNull('t', side.columns)} GROUP BY ${cols}) g`,
+    `FROM (SELECT COUNT(*) AS n FROM ${side.tableRef} t WHERE ${notNull(syntax, 't', side.columns)} GROUP BY ${cols}) g`,
   ].join('\n');
 }
 
@@ -136,13 +138,14 @@ export function buildUniquenessSql(side: ProofSide): string {
  * `WITH` clause of a query dataset in front. The sums are NULL over no rows,
  * which `parseContainmentRow` reads as 0.
  */
-export function buildContainmentSql(from: ProofSide, to: ProofSide, castToText: boolean): string {
+export function buildContainmentSql(from: ProofSide, to: ProofSide, castToText: boolean, dialect?: string): string {
   assertSameWidth(from, to);
+  const syntax = profileSyntax(dialect);
   const list = (item: (column: string, i: number) => string, columns: string[]) => columns.map(item).join(', ');
-  const fromKeys = list((c, i) => `f.${quoteIdent(c)} AS k${i}`, from.columns);
-  const fromGroup = list((c) => `f.${quoteIdent(c)}`, from.columns);
-  const toKeys = list((c, i) => `${col('t', c, castToText)} AS k${i}`, to.columns);
-  const on = from.columns.map((_, i) => `tk.k${i} = ${castToText ? `CAST(fk.k${i} AS VARCHAR)` : `fk.k${i}`}`).join(' AND ');
+  const fromKeys = list((c, i) => `f.${syntax.name(c)} AS k${i}`, from.columns);
+  const fromGroup = list((c) => `f.${syntax.name(c)}`, from.columns);
+  const toKeys = list((c, i) => `${col(syntax, 't', c, castToText)} AS k${i}`, to.columns);
+  const on = from.columns.map((_, i) => `tk.k${i} = ${castToText ? syntax.text(`fk.k${i}`) : `fk.k${i}`}`).join(' AND ');
   return [
     'SELECT',
     '  SUM(m.n) AS from_rows,',
@@ -151,41 +154,46 @@ export function buildContainmentSql(from: ProofSide, to: ProofSide, castToText: 
     '  SUM(CASE WHEN m.found = 0 THEN m.n ELSE 0 END) AS orphan_rows',
     'FROM (',
     '  SELECT MAX(fk.n) AS n, MAX(CASE WHEN tk.k0 IS NULL THEN 0 ELSE 1 END) AS found',
-    `  FROM (SELECT ${fromKeys}, COUNT(*) AS n FROM ${from.tableRef} f WHERE ${notNull('f', from.columns)} GROUP BY ${fromGroup}) fk`,
-    `  LEFT JOIN (SELECT DISTINCT ${toKeys} FROM ${to.tableRef} t WHERE ${notNull('t', to.columns)}) tk ON ${on}`,
+    `  FROM (SELECT ${fromKeys}, COUNT(*) AS n FROM ${from.tableRef} f WHERE ${notNull(syntax, 'f', from.columns)} GROUP BY ${fromGroup}) fk`,
+    `  LEFT JOIN (SELECT DISTINCT ${toKeys} FROM ${to.tableRef} t WHERE ${notNull(syntax, 't', to.columns)}) tk ON ${on}`,
     `  GROUP BY ${list((_, i) => `fk.k${i}`, from.columns)}`,
     ') m',
   ].join('\n');
 }
 
 /** Join probe: one row when the join of `from` and `to` returns anything. */
-export function buildJoinProbeSql(from: ProofSide, to: ProofSide, castToText: boolean): string {
+export function buildJoinProbeSql(from: ProofSide, to: ProofSide, castToText: boolean, dialect?: string): string {
   assertSameWidth(from, to);
-  return `SELECT 1 AS hit FROM ${from.tableRef} f JOIN ${to.tableRef} t ON ${match(from, to, castToText)} LIMIT 1`;
+  return `SELECT 1 AS hit FROM ${from.tableRef} f JOIN ${to.tableRef} t ON ${match(profileSyntax(dialect), from, to, castToText)} LIMIT 1`;
 }
 
 /**
  * Distinct count and span (max - min + 1) of an integer column. The minimum
  * and maximum stay in the database: only their difference is returned.
  */
-export function buildIntegerRangeSql(side: ProofSide): string {
+export function buildIntegerRangeSql(side: ProofSide, dialect?: string): string {
   if (side.columns.length !== 1) throw new Error('An integer range check takes one column');
-  const c = `t.${quoteIdent(side.columns[0])}`;
+  const syntax = profileSyntax(dialect);
+  const c = `t.${syntax.name(side.columns[0])}`;
   return [
     'SELECT',
     `  COUNT(DISTINCT ${c}) AS value_distinct,`,
-    `  CAST(MAX(${c}) AS DOUBLE PRECISION) - CAST(MIN(${c}) AS DOUBLE PRECISION) + 1 AS value_span`,
+    `  CAST(MAX(${c}) AS ${syntax.double}) - CAST(MIN(${c}) AS ${syntax.double}) + 1 AS value_span`,
     `FROM ${side.tableRef} t WHERE ${c} IS NOT NULL`,
   ].join('\n');
 }
 
 /** Rows of `tableRef` with a non-null key, and those where `other` equals the key in the same row (#758). One read of the table. */
-export function buildKeyCopySql({ tableRef, column, other, castToText }: { tableRef: string; column: string; other: string; castToText: boolean }): string {
+export function buildKeyCopySql(
+  { tableRef, column, other, castToText }: { tableRef: string; column: string; other: string; castToText: boolean },
+  dialect?: string,
+): string {
+  const syntax = profileSyntax(dialect);
   return [
     'SELECT',
     '  COUNT(*) AS key_rows,',
-    `  SUM(CASE WHEN ${col('t', column, castToText)} = ${col('t', other, castToText)} THEN 1 ELSE 0 END) AS same_rows`,
-    `FROM ${tableRef} t WHERE ${notNull('t', [column])}`,
+    `  SUM(CASE WHEN ${col(syntax, 't', column, castToText)} = ${col(syntax, 't', other, castToText)} THEN 1 ELSE 0 END) AS same_rows`,
+    `FROM ${tableRef} t WHERE ${notNull(syntax, 't', [column])}`,
   ].join('\n');
 }
 

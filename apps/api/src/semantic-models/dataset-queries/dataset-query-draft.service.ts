@@ -6,17 +6,19 @@ import {
   HttpStatus,
   Injectable,
   Logger,
+  Optional,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import type { Prisma } from '@prisma/client';
+import type { PersonActor } from '../../access/access-actor';
 import { itemNotFound } from '../../access/access-items';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import type { ForeignKeyInfo, TableInfo } from '../../connections/drivers/driver.interface';
-import { sqlDialectOf, type SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
+import { sqlDialectOf, type SqlDialect } from '../../common/sql/sql-analysis';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { LlmService, type PhaseModelInfo } from '../../llm/llm.service';
-import type { RegisteredModelFacts } from '../../llm/registered-model-facts';
+import { windowOf, type RegisteredModelFacts } from '../../llm/registered-model-facts';
 import { RateLimiter } from '../../oauth/rate-limiter';
 import { startAiUsage } from '../../ai-usage/ai-usage-context';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -26,6 +28,7 @@ import { warehouseEngineName } from '../agent/metrics/warehouse-engine';
 import { createConcurrencyLimiter } from '../agent/utils/concurrency';
 import {
   CATALOG_CONCURRENCY,
+  catalogReadFailed,
   catalogUnavailable,
   readCatalog,
   readSchemas,
@@ -33,7 +36,9 @@ import {
   type CatalogReadOptions,
   type CatalogTarget,
 } from '../catalog/catalog-listing';
-import { normalizeGenerationContext } from '../context/generation-context';
+import type { PromptContext } from '../context/context-block';
+import { ModelContextService, typedContext } from '../context/model-context.service';
+import { resolveRequestContext } from '../context/generation-context';
 import { definitionOf } from '../elements/element-document';
 import type { CatalogRead } from '../regeneration/schema-drift';
 import {
@@ -164,6 +169,7 @@ export class DatasetQueryDraftService {
     private readonly discovery: DiscoveryService,
     private readonly sources: SemanticModelSourcesService,
     private readonly sourceChoice: SourceChoiceService,
+    @Optional() private readonly modelContext?: ModelContextService,
   ) {}
 
   /** Counts one draft request for the user; 429 `RATE_LIMITED` over the limit. */
@@ -181,13 +187,13 @@ export class DatasetQueryDraftService {
     }
   }
 
-  async draft(modelId: string, req: QueryDraftRequest, userId: string): Promise<QueryDraftResponse> {
-    return startAiUsage({ userId, feature: 'semantic_model_drafts', sourceType: 'semantic_model', sourceId: modelId }, () =>
-      this.draftQuery(modelId, req, userId),
+  async draft(modelId: string, req: QueryDraftRequest, person: PersonActor): Promise<QueryDraftResponse> {
+    return startAiUsage({ userId: person.id, feature: 'semantic_model_drafts', sourceType: 'semantic_model', sourceId: modelId }, () =>
+      this.draftQuery(modelId, req, person),
     );
   }
 
-  private async draftQuery(modelId: string, req: QueryDraftRequest, userId: string): Promise<QueryDraftResponse> {
+  private async draftQuery(modelId: string, req: QueryDraftRequest, person: PersonActor): Promise<QueryDraftResponse> {
     const { queryDatasets } = resolveSemanticModelSettings((await this.systemSettingsService.getSettings()).semanticModel);
     if (!queryDatasets.enabled) {
       throw new ForbiddenException({ code: 'QUERY_DATASETS_DISABLED', message: 'Datasets from a query are switched off' });
@@ -205,9 +211,9 @@ export class DatasetQueryDraftService {
 
     const progress: DraftProgress = { meta: { semanticModelId: modelId }, calls: 0, traceId: null, audited: false };
     try {
-      return await this.draftOf(stored, req, userId, queryDatasets, progress);
+      return await this.draftOf(stored, req, person, queryDatasets, progress);
     } catch (error) {
-      if (!progress.audited) await this.auditFailure(userId, modelId, progress, outcomeOfError(error));
+      if (!progress.audited) await this.auditFailure(person.id, modelId, progress, outcomeOfError(error));
       throw error;
     }
   }
@@ -215,7 +221,7 @@ export class DatasetQueryDraftService {
   private async draftOf(
     stored: { id: string; model: unknown; generationContext: string | null },
     req: QueryDraftRequest,
-    userId: string,
+    person: PersonActor,
     queryDatasets: { maxQueryLength: number },
     progress: DraftProgress,
   ): Promise<QueryDraftResponse> {
@@ -230,7 +236,7 @@ export class DatasetQueryDraftService {
     }
 
     const modelSources: RunSource[] = await this.sources.sourcesOf(modelId);
-    const choice = req.datasetSource ? await this.sourceChoice.choose(modelSources, req.datasetSource) : null;
+    const choice = req.datasetSource ? await this.sourceChoice.choose(modelSources, req.datasetSource, person) : null;
     const sources = choice?.sources ?? modelSources;
     const chosen = choice ? [choice.source] : this.sourcesOf(sources, req.sourceKeys ?? null);
     // The source reads every database of its connection: the query has to name the one asked for
@@ -292,6 +298,7 @@ export class DatasetQueryDraftService {
         text: {
           text: parts.map((c) => c.text.text).filter((t) => t).join('\n\n'),
           considered: parts.flatMap((c) => c.text.considered),
+          tables: parts.flatMap((c) => c.text.tables),
           omitted: parts.reduce((n, c) => n + c.text.omitted, 0),
           shortened: parts.reduce((n, c) => n + c.text.shortened, 0),
         },
@@ -302,8 +309,16 @@ export class DatasetQueryDraftService {
       catalog = await catalogOf(source);
     }
 
-    const context = normalizeGenerationContext(stored.generationContext);
-    const prompt = buildQueryDraftPrompt({
+    const request = {
+      semanticModelId: modelId,
+      ...resolveRequestContext(stored.generationContext, undefined),
+      ...windowOf(chat),
+    };
+    // The files about the tables the prompt shows, each on its own source
+    const shown = cross
+      ? chosen.flatMap((s) => (catalog.bySource?.get(s.key)?.text.tables ?? []).map((table) => ({ ...table, sourceKey: s.key })))
+      : catalog.text.tables.map((table) => ({ ...table, sourceKey: source.key }));
+    const promptWith = (context: PromptContext) => buildQueryDraftPrompt({
       engine: cross ? 'DuckDB' : (warehouseEngineName(source.dbType) ?? 'ANSI SQL'),
       database: cross ? null : (askedDatabase ?? source.databaseName),
       nameDatabase: askedDatabase !== null,
@@ -317,6 +332,8 @@ export class DatasetQueryDraftService {
       history,
       context,
     });
+    const context = await (this.modelContext ? await this.modelContext.open(request) : typedContext(request)).forTables(shown, promptWith(null).length);
+    const prompt = promptWith(context);
 
     const auditBase = {
       semanticModelId: modelId,
@@ -329,7 +346,7 @@ export class DatasetQueryDraftService {
     progress.meta = auditBase;
     const finish = async (outcome: Outcome, calls: number, traceId: string | null, problems: QueryDraftProblem[]) => {
       progress.audited = true;
-      await this.audit(userId, modelId, { ...auditBase, outcome, calls, problemCodes: [...new Set(problems.map((p) => p.code))], traceId });
+      await this.audit(person.id, modelId, { ...auditBase, outcome, calls, problemCodes: [...new Set(problems.map((p) => p.code))], traceId });
       this.logger.log(
         `Query draft on model ${modelId}: ${outcome}, ${calls} call(s), ${auditBase.tableCount} of ${auditBase.catalogTables} table(s) in the prompt`,
       );
@@ -467,7 +484,7 @@ export class DatasetQueryDraftService {
     const limit = createConcurrencyLimiter(CATALOG_CONCURRENCY);
 
     const schemasRead = await readSchemas(this.discovery, target, options);
-    if (schemasRead.status !== 'checked') throw catalogUnavailable(schemasRead.reasonCode);
+    if (schemasRead.status !== 'checked') throw catalogReadFailed(source.connectionId, schemasRead.reasonCode);
     const schemaNames = schemasRead.items.map((s) => s.name);
     const queryTables = new Set(want.queryReads.map(draftTableKey));
     const modelTables = new Set(want.modelTables.map(draftTableKey));
@@ -490,7 +507,7 @@ export class DatasetQueryDraftService {
     );
     const reads = [...listed.values()];
     if (reads.length > 0 && reads.every((r) => r.status !== 'checked')) {
-      throw catalogUnavailable(reads[0].status === 'inconclusive' ? reads[0].reasonCode : 'discovery_failed');
+      throw catalogReadFailed(source.connectionId, reads[0].status === 'inconclusive' ? reads[0].reasonCode : 'discovery_failed');
     }
     // In the order of the schemas, whatever order the listings came back in
     const tables: DraftCatalogTable[] = schemas.flatMap((schema) => {
@@ -593,7 +610,8 @@ export class DatasetQueryDraftService {
 /** `database.` as a query of the engine writes it: quoted when the bare name would mean another one. */
 function databasePrefix(database: string, dialect: SqlDialect): string {
   const bare = /^[A-Za-z_][A-Za-z0-9_]*$/.test(database) && foldName(database, false, dialect) === database;
-  return `${bare ? database : `"${database.replace(/"/g, '""')}"`}.`;
+  const quoted = dialect === 'databricks' ? `\`${database.replace(/`/g, '``')}\`` : `"${database.replace(/"/g, '""')}"`;
+  return `${bare ? database : quoted}.`;
 }
 
 function datasetsOf(doc: unknown): unknown[] {

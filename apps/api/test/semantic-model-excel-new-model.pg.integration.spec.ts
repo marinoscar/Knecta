@@ -131,6 +131,7 @@ describeIfDb('A new semantic model from a workbook (PostgreSQL, #1263)', () => {
         encryptedCredential: encrypt(pgSettings.password, getEncryptionKey()),
         useSsl: false,
         lastTestResult: true,
+        ownerUserId: userId,
       },
     });
     template = (await api('get', '/excel/template').buffer(true).parse(binary).expect(200)).body as Buffer;

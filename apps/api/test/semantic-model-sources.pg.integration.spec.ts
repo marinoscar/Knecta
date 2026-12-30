@@ -23,6 +23,7 @@ import { DataImportsService } from '../src/data-imports/data-imports.service';
 import { SuiteInstallService } from '../src/benchmarks/suites/suite-install.service';
 import { SuiteRegistry } from '../src/benchmarks/suites/suite-registry';
 import type { PrismaService } from '../src/prisma/prisma.service';
+import { asAdmin } from './helpers/people';
 
 const DB = 'knecta_smc_sources';
 
@@ -92,7 +93,7 @@ describeSourcesPg('Model sources on PostgreSQL (integration, #638)', () => {
     const create = async (name: string, options = {}) =>
       service.startRun(
         { name, selection: [{ connectionId: await newConnection(), database: 'db', schema: 'public', table: 't' }] },
-        userId,
+        asAdmin(userId),
         options,
       );
 
@@ -275,7 +276,7 @@ describeSourcesPg('Model sources on PostgreSQL (integration, #638)', () => {
       const body = await refusal(remove(second));
 
       expect(body.code).toBe('CONNECTION_IN_USE');
-      expect(body.details).toEqual({ semanticModels: [{ id: model.id, name: 'second source' }], activeRuns: 0 });
+      expect(body.details).toEqual({ semanticModels: [{ id: model.id, name: 'second source' }], hidden: 0, activeRuns: 0 });
       expect(await exists(second)).toBe(true);
     });
 
@@ -286,7 +287,7 @@ describeSourcesPg('Model sources on PostgreSQL (integration, #638)', () => {
       // The id as a person may type it
       const use = await findConnectionUse(asPrisma(), second.toUpperCase());
       expect(use.activeRuns).toBe(1);
-      expect((await refusal(remove(second))).details).toEqual({ semanticModels: [], activeRuns: 1 });
+      expect((await refusal(remove(second))).details).toEqual({ semanticModels: [], hidden: 0, activeRuns: 1 });
       await prisma.semanticModelRun.delete({ where: { id: run.id } });
     });
 
@@ -336,7 +337,7 @@ describeSourcesPg('Model sources on PostgreSQL (integration, #638)', () => {
 
       // A new run of the import first clears the previous one; then the import goes
       await (imports as any).cleanupPreviousRun(dataImport);
-      await imports.delete(dataImport.id);
+      await imports.delete(dataImport.id, asAdmin());
 
       expect(removal).not.toHaveBeenCalled();
       removal.mockRestore();

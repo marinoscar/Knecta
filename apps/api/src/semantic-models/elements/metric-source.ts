@@ -54,11 +54,11 @@ export function metricSource(
   return {
     context,
     databaseType: inEngine ? CROSS_SOURCE_ENGINE_TYPE : engineAt(at, sources),
-    dryRunInEngine: (sql) => createEngineMetricDryRunner(discovery, { semantic_model: [{ name: 'check', datasets: context.datasets }] }, sources, engineOptions)(sql),
-    dryRun: async (sql, datasets) => {
+    dryRunInEngine: (sql, _datasets, onRow) => createEngineMetricDryRunner(discovery, { semantic_model: [{ name: 'check', datasets: context.datasets }] }, sources, engineOptions, onRow)(sql),
+    dryRun: async (sql, datasets, onRow) => {
       const target = datasets.length > 0 ? connectionOf(document, datasets, sources) : at;
       if (!target) throw new Error('The source of the metric is not known');
-      return createValidatedMetricDryRunner(discovery, target.connectionId, target.database)(sql);
+      return createValidatedMetricDryRunner(discovery, target.connectionId, target.database, onRow)(sql);
     },
   };
 }

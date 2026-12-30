@@ -5,7 +5,7 @@ import type { EmitFn } from '../graph';
 import type { AnswerCheckMetadata, CannotAnswerArtifact, CollectedTrace, StepResultData } from '../types';
 import { buildRowFallbackAnswer, extractNumbers, isSupported, supportedValues } from '../utils/answer-numbers';
 import { executedSqlByStep } from '../sql/sql-lineage';
-import { sqlDialectOf } from '../sql/sql-analysis';
+import { sqlDialectOf } from '../../../common/sql/sql-analysis';
 import { extractTextContent } from '../utils/content-extractor';
 import type { DataAgentTracer } from '../utils/data-agent-tracer';
 import { ANSWER_FALLBACK_CAVEAT, ANSWER_REWRITTEN_CAVEAT, outputLimitCaveats } from '../utils/result-caveats';

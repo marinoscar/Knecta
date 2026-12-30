@@ -121,6 +121,8 @@ export function subjectName(s: DoctorSubject): string {
 const REASONS: Record<string, string> = {
   permission_denied: 'Permission was denied for the Knecta warehouse role.',
   discovery_failed: 'Reading the list of columns failed.',
+  no_warehouse: 'The SQL warehouse of the connection is not running.',
+  unity_catalog_required: 'The tables of the connection are not in Unity Catalog.',
   timeout: 'The warehouse did not answer in time.',
   check_failed: 'The check itself did not finish.',
   connection_failed: 'The connection was refused or its settings are wrong.',

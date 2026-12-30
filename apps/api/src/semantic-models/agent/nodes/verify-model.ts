@@ -25,8 +25,11 @@ import type { ZodTypeAny } from 'zod';
 import { validateAndFixModel } from '../validation/structural-validator';
 import { buildVerifierPrompt } from '../prompts/verify-prompt';
 import { extractTokenUsage } from '../utils';
-import { contextBlock } from '../../context/context-block';
-import { ContextCall, PhaseWindow, endsAllCalls, runWithContext } from '../../context/context-window';
+import { lengthWithoutContext } from '../../context/context-block';
+import { promptOfCall } from '../../context/run-call-context';
+import { promptBudgetTokens } from '../../context/context-selection';
+import { tablesOfDatasets } from '../../context/sections/section-vocabulary';
+import { ContextCall, PhaseWindow, endsAllCalls, estimateContextTokens, runWithContext } from '../../context/context-window';
 import { checkOssieDocument } from '../osi/ossie-document';
 import { summarizeOssieProblems } from '../osi/ossie-schema-validator';
 import { candidateFromRaw } from '../describe/describe-table';
@@ -39,7 +42,6 @@ import {
   combinePasses,
   compactView,
   consistencyFindings,
-  estimateTokens,
   sanitiseReviewerFindings,
   storedFinding,
 } from '../verify/verify-findings';
@@ -223,29 +225,27 @@ export function createVerifyModelNode(
         .filter((f) => !f.informational)
         .filter((f) => !names || names.has(f.elementKey.split('.')[0]))
         .map((f) => ({ elementKey: f.elementKey, kind: f.kind, message: f.message }));
-    const promptFor = (names?: Set<string>) =>
-      buildVerifierPrompt({
+    const def = definitionOf(semanticModel) as any;
+    const promptFor = (names?: Set<string>) => {
+      const shown = (def?.datasets ?? []).filter((d: any) => !names || names.has(d.name));
+      const call = { step: 'verify_and_save', phase: 'verifier', tables: tablesOfDatasets(shown, state.sources ?? []) } as const;
+      const { prompt, context } = promptOfCall(state, call, (instructions) => buildVerifierPrompt({
         modelName,
         view: compactView(semanticModel, names, (d) => promptConnectionOfDataset(d, state.sources ?? [], { stated: true })),
         severalConnections: severalSources(state.sources),
         knownIssues: knownFor(names),
-        instructions: state.instructions || undefined,
-      });
+        instructions,
+      }));
+      // The context has its own limits: the budget is for the view of the model
+      return { prompt, context, ownTokens: estimateContextTokens(lengthWithoutContext(prompt, context)) };
+    };
 
-    // The context is always sent whole: the budget is for the view of the model
-    const contextLength = contextBlock(state.instructions).length;
-    const ownTokens = (prompt: string) => estimateTokens(prompt.slice(contextLength));
-    let prompts: (string | null)[] = [promptFor()];
-    if (ownTokens(prompts[0]!) > settings.tokenBudget) {
-      const def = definitionOf(semanticModel) as any;
+    let prompts: (ReturnType<typeof promptFor> | null)[] = [promptFor()];
+    // Also split when the context every call carries leaves less of the window than the budget
+    if (prompts[0]!.ownTokens > promptBudgetTokens(settings.tokenBudget, settings.window, prompts[0]!.context)) {
       const groups = connectedDatasetGroups(def?.datasets ?? [], def?.relationships ?? []);
-      prompts =
-        groups.length > 1
-          ? groups.map((g) => {
-              const p = promptFor(new Set(g.map((d) => d.name)));
-              return ownTokens(p) > settings.tokenBudget ? null : p;
-            })
-          : [null];
+      if (groups.length > 1) prompts = groups.map((g) => promptFor(new Set(g.map((d) => d.name))));
+      prompts = prompts.map((p) => (p!.ownTokens > settings.tokenBudget ? null : p));
     }
 
     let tokensUsed = state.tokensUsed;
@@ -264,14 +264,14 @@ export function createVerifyModelNode(
       inconclusiveChecks: consistency.inconclusive,
     };
     let failureReason: string | undefined;
-    for (const prompt of prompts) {
-      if (prompt === null) continue;
+    for (const call of prompts) {
+      if (call === null) continue;
       entry.calls += 1;
       try {
-        const { candidate, raw } = await invokeStructured(llm, ReviewerOutputSchema, 'verify_model', prompt, {
+        const { candidate, raw } = await invokeStructured(llm, ReviewerOutputSchema, 'verify_model', call.prompt, {
           phase: 'verifier',
           ...settings.window,
-          context: state.instructions,
+          context: call.context,
           cache: prompts.filter((p) => p !== null).length > 1,
         });
         const usage = extractTokenUsage(raw ?? {});

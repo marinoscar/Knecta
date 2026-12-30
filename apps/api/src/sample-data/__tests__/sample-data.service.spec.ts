@@ -168,7 +168,7 @@ describe('install', () => {
     expect(t.fetched).not.toHaveBeenCalled();
     expect(t.db.load).not.toHaveBeenCalled();
     expect(t.semanticModels.assertNameFree).not.toHaveBeenCalled();
-    expect(t.connections.update).toHaveBeenCalledWith('c1', expect.not.objectContaining({ name: expect.anything() }), USER);
+    expect(t.connections.update).toHaveBeenCalledWith('c1', expect.not.objectContaining({ name: expect.anything() }), expect.objectContaining({ id: USER }));
     expect(t.writer.create).toHaveBeenCalledTimes(2);
   });
 

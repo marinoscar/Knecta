@@ -19,12 +19,16 @@ import {
   createMockSemanticModelRun,
 } from './fixtures/test-data.factory';
 import { randomBytes } from 'crypto';
+import { AgentService } from '../src/semantic-models/agent/agent.service';
 
 describe('Semantic Models (Integration)', () => {
   let context: TestContext;
 
   beforeAll(async () => {
     // Set encryption key for tests
+    // A run starts only with a provider (#1370); no model is called
+    process.env.OPENAI_API_KEY = randomBytes(32).toString('base64');
+    jest.spyOn(AgentService.prototype, 'createAgentGraph').mockReturnValue(new Promise(() => undefined) as never);
     process.env.ENCRYPTION_KEY = randomBytes(32).toString('base64');
     context = await createTestApp({ useMockDatabase: true });
   });
@@ -666,6 +670,7 @@ describe('Semantic Models (Integration)', () => {
       const tables = [
         prisma.semanticModelElement, prisma.changeItem, prisma.changeSnapshot, prisma.changeVersion, prisma.changeBlob,
         prisma.semanticModelRun, prisma.llmTrace, prisma.semanticModelContextPart, prisma.excelJob,
+        prisma.semanticModelEvidenceClaim, prisma.semanticModelEvidenceRead,
       ];
       for (const table of tables as any[]) {
         table.count.mockResolvedValue(0);
@@ -1056,9 +1061,7 @@ describe('Semantic Models (Integration)', () => {
         createdByUserId: contributor.id,
       });
 
-      context.prismaMock.dataConnection.findUnique.mockResolvedValue(
-        mockConnection,
-      );
+      context.prismaMock.dataConnection.findMany.mockResolvedValue([mockConnection]);
       context.prismaMock.semanticModelRun.findMany.mockResolvedValue([]);
       context.prismaMock.semanticModelRun.create.mockResolvedValue(mockRun);
       context.prismaMock.auditEvent.create.mockResolvedValue({} as any);
@@ -1131,7 +1134,7 @@ describe('Semantic Models (Integration)', () => {
     it('should return 404 if connection doesn\'t exist', async () => {
       const contributor = await createMockContributorUser(context);
 
-      context.prismaMock.dataConnection.findUnique.mockResolvedValue(null);
+      context.prismaMock.dataConnection.findMany.mockResolvedValue([]);
 
       await request(context.app.getHttpServer())
         .post('/api/semantic-models/runs')

@@ -30,7 +30,9 @@ export class SemanticModelRegenerationController {
     summary: 'Start a run that regenerates part of a semantic model',
     description:
       'Starts a run bound to the model. It works in the background; follow it with GET /semantic-models/runs/{runId}. ' +
-      'Body `{ scope: datasets | failed_tables | new_tables, datasets?, tables?, instructions?, includeMetrics?, contextMode?, context?, saveContext? }`. ' +
+      'Body `{ scope: datasets | context_change | failed_tables | new_tables, datasets?, tables?, instructions?, includeMetrics?, contextMode?, context?, saveContext? }`. ' +
+      'Scope `context_change` is `datasets` for the datasets that a changed context is about (POST /semantic-models/{id}/context/impact): it proposes metrics ' +
+      'again unless `includeMetrics` is false, and the change history names it. ' +
       'A table is `schema.table` (in the first source of the model), `{ sourceKey, schema, table }`, or `{ connectionId, database, schema, table }`, ' +
       'which also needs connections:read. A table of a connection or database the model does not have adds that source when the run is merged; ' +
       'the connection must have been tested successfully and be able to list its tables. ' +
@@ -39,7 +41,7 @@ export class SemanticModelRegenerationController {
       'model version). The run stores the context and the one-off instructions together in `instructions` (context first). ' +
       'The run regenerates only the tables in scope and merges the result into the model: accepted or edited elements ' +
       'are kept (the new version becomes a proposal), rejected elements stay rejected, elements of other datasets are ' +
-      'not touched. A dataset whose source is a query is in scope like any other (scopes `datasets` and `failed_tables`): its fields are described again ' +
+      'not touched. A dataset whose source is a query is in scope like any other (all scopes but `new_tables`): its fields are described again ' +
       'from a profile of the query, read in a read-only session; the run never rewrites the query, its `source`, `source_keys` and `primary_key` stay as stored, ' +
       'and the run names it `(query).<dataset>` in its tables. Scope `new_tables` takes tables only: a table that only a query reads is not in the model. ' +
       'Audited `semantic_models:run:create` (ids and counts). ' +
@@ -57,11 +59,13 @@ export class SemanticModelRegenerationController {
     status: 422,
     description:
       'SOURCE_NOT_DISCOVERABLE (details: { connectionId, reason: not_tested|no_discovery }) for a new source, or ' +
-      'SELECTION_TOO_LARGE (details: { limit: tables|connections, max })',
+      'SELECTION_TOO_LARGE (details: { limit: tables|connections, max }), or ' +
+      'CONTEXT_EXCEEDS_MODEL_WINDOW (details: { generalTokens, budgetTokens, window }): the typed text and the sections of the files that name no ' +
+      'table are too large for a call of a model whose window is known. No run is created',
   })
   @ApiResponse({
     status: 409,
-    description: 'MODEL_VERSION_STALE, MODEL_EMPTY, RUN_IN_PROGRESS (details.runId), NO_FAILED_TABLES, TABLES_IN_MODEL (details.keys) or SEMANTIC_MODEL_DELETING',
+    description: 'MODEL_VERSION_STALE, MODEL_EMPTY, RUN_IN_PROGRESS (details.runId), NO_FAILED_TABLES, TABLES_IN_MODEL (details.keys), LLM_NOT_CONFIGURED (there is no AI provider) or SEMANTIC_MODEL_DELETING',
   })
   @ApiResponse({ status: 429, description: TOKEN_BUDGET_429 })
   async createRun(
@@ -72,7 +76,7 @@ export class SemanticModelRegenerationController {
   ) {
     const namesConnection = (body.tables ?? []).some((t) => typeof t !== 'string' && 'connectionId' in t);
     assertMayNameConnection(user, namesConnection);
-    return this.service.createRun(id, body as any, user.id, parseModelVersion(ifMatch));
+    return this.service.createRun(id, body as any, user, parseModelVersion(ifMatch));
   }
 
   @Get(':id/drift')

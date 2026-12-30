@@ -132,7 +132,7 @@ describe('Daily token caps (integration)', () => {
 
     beforeEach(() => {
       stored({ ...DEFAULT_SYSTEM_SETTINGS, aiUsage: { defaultDailyTokenCap: 10_000 } }, 10_000);
-      db.dataConnection.findUnique.mockResolvedValue(prismaRow('DataConnection', { id: UNKNOWN, dbType: 'postgresql', lastTestResult: true }));
+      db.dataConnection.findMany.mockResolvedValue([prismaRow('DataConnection', { id: UNKNOWN, dbType: 'postgresql', lastTestResult: true })]);
       db.semanticModel.findUnique.mockResolvedValue(prismaRow('SemanticModel', { id: UNKNOWN, status: 'ready', model: { semantic_model: [{ name: 'shop', datasets: [] }] } }));
       db.semanticModelElement.count.mockResolvedValue(1);
       db.semanticModelElement.findMany.mockResolvedValue([]);

@@ -21,6 +21,7 @@ import { checkOssieDocument } from '../src/semantic-models/agent/osi/ossie-docum
 import { validateAndFixModel } from '../src/semantic-models/agent/validation/structural-validator';
 import { SourceChoiceService } from '../src/semantic-models/sources/source-choice';
 import { AuthoringTablesService } from '../src/semantic-models/authoring-tables/authoring-tables.service';
+import { asAdmin } from './helpers/people';
 
 const database = process.env.SMA_TABLES_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -124,7 +125,7 @@ describeIfDb('Catalog reads for a dataset from a table (PostgreSQL integration)'
   });
 
   it('lists the tables and views of a schema that are not in the model', async () => {
-    const res = await service.listAvailable('model-it', { schema: 'sma_tables_a', page: 1, pageSize: 50 });
+    const res = await service.listAvailable('model-it', { schema: 'sma_tables_a', page: 1, pageSize: 50 }, asAdmin());
     expect(res.items.map((i) => [i.table, i.type])).toEqual([
       ['outside', 'TABLE'],
       ['returns', 'TABLE'],
@@ -134,7 +135,7 @@ describeIfDb('Catalog reads for a dataset from a table (PostgreSQL integration)'
   });
 
   it('builds the dataset and its relationships from the catalog, and it fits the model', async () => {
-    const { fragment, relationships, warnings } = await service.datasetFromTable('model-it', { table: 'sma_tables_a.returns' });
+    const { fragment, relationships, warnings } = await service.datasetFromTable('model-it', { table: 'sma_tables_a.returns' }, asAdmin());
     expect(warnings).toEqual([]);
     expect(fragment).toMatchObject({
       name: 'returns',
@@ -160,7 +161,7 @@ describeIfDb('Catalog reads for a dataset from a table (PostgreSQL integration)'
   });
 
   it('names a table whose name a dataset has after its schema, with its own columns', async () => {
-    const { fragment } = await service.datasetFromTable('model-it', { table: 'sma_tables_b.orders' });
+    const { fragment } = await service.datasetFromTable('model-it', { table: 'sma_tables_b.orders' }, asAdmin());
     expect(fragment.name).toBe('sma_tables_b_orders');
     expect(fragment.fields!.map((f) => f.name)).toEqual(['id', 'order_id', 'placed']);
   });

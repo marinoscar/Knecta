@@ -6,12 +6,13 @@ import {
   systemSettingsSchema,
 } from './settings.schema';
 
+const QUERY_HISTORY_DEFAULTS = { enabled: false, defaultDays: 90, maxStatements: 50000 };
 const QUERY_DATASETS_DEFAULTS = { enabled: true, maxQueryLength: 20000, testRowLimit: 50, testTimeoutSeconds: 30, ai: { enabled: true } };
 
 describe('semanticModel settings block (SMQ.6)', () => {
   it('defaults profiling and describe settings', () => {
     expect(resolveSemanticModelSettings(undefined)).toEqual({
-      profiling: { sampleRows: 1000, maxSampleValues: 5 },
+      profiling: { sampleRows: 1000, maxSampleValues: 5, randomSample: true },
       describe: { columnsPerCall: 40 },
       proveRelationships: { enabled: true },
       metrics: { maxPerModel: 15, dryRun: { enabled: true } },
@@ -21,8 +22,10 @@ describe('semanticModel settings block (SMQ.6)', () => {
       crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 },
       traces: { retentionDays: 90 },
       llm: { callTimeoutSeconds: 120, maxOutputTokens: 16000 },
+      context: { wholeShare: 0.25, callShare: 0.4, files: { maxPdfMb: 50, maxPages: 1000 } },
+      evidence: { enabled: true, views: { enabled: true }, minFingerprints: 3, queryHistory: QUERY_HISTORY_DEFAULTS },
     });
-    expect(resolveSemanticModelSettings({ profiling: { sampleRows: 200 } }).profiling).toEqual({ sampleRows: 200, maxSampleValues: 5 });
+    expect(resolveSemanticModelSettings({ profiling: { sampleRows: 200 } }).profiling).toEqual({ sampleRows: 200, maxSampleValues: 5, randomSample: true });
   });
 
   it('falls back to the defaults for an invalid stored block', () => {
@@ -40,7 +43,7 @@ describe('semanticModel settings block (SMQ.6)', () => {
     const current = resolveSemanticModelSettings({ profiling: { sampleRows: 500, maxSampleValues: 3 } });
     const patch = semanticModelSettingsPatchSchema.parse({ profiling: { maxSampleValues: 0 } });
     expect(mergeSemanticModelSettings(current, patch)).toEqual({
-      profiling: { sampleRows: 500, maxSampleValues: 0 },
+      profiling: { sampleRows: 500, maxSampleValues: 0, randomSample: true },
       describe: { columnsPerCall: 40 },
       proveRelationships: { enabled: true },
       metrics: { maxPerModel: 15, dryRun: { enabled: true } },
@@ -50,7 +53,71 @@ describe('semanticModel settings block (SMQ.6)', () => {
       crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 },
       traces: { retentionDays: 90 },
       llm: { callTimeoutSeconds: 120, maxOutputTokens: 16000 },
+      context: { wholeShare: 0.25, callShare: 0.4, files: { maxPdfMb: 50, maxPages: 1000 } },
+      evidence: { enabled: true, views: { enabled: true }, minFingerprints: 3, queryHistory: QUERY_HISTORY_DEFAULTS },
     });
+  });
+
+  it('switches evidence from SQL and its views apart, each keeping the other (#1347)', () => {
+    const parse = (patch: unknown) => semanticModelSettingsPatchSchema.parse(patch);
+    const noViews = mergeSemanticModelSettings(resolveSemanticModelSettings(undefined), parse({ evidence: { views: { enabled: false } } }));
+    expect(noViews.evidence).toEqual({ enabled: true, views: { enabled: false }, minFingerprints: 3, queryHistory: QUERY_HISTORY_DEFAULTS });
+    expect(mergeSemanticModelSettings(noViews, parse({ evidence: { enabled: false } })).evidence).toEqual({ enabled: false, views: { enabled: false }, minFingerprints: 3, queryHistory: QUERY_HISTORY_DEFAULTS });
+    expect(semanticModelSettingsPatchSchema.safeParse({ evidence: { enabled: 'no' } }).success).toBe(false);
+  });
+
+  it('bounds the statements a query history needs before a join is tried (#1348): 3 by default, 1 to 100', () => {
+    expect(resolveSemanticModelSettings({ evidence: { enabled: false } }).evidence.minFingerprints).toBe(3);
+    for (const [minFingerprints, ok] of [[1, true], [100, true], [0, false], [101, false], [2.5, false], ['3', false]] as const) {
+      expect(semanticModelSettingsSchema.safeParse({ evidence: { minFingerprints } }).success).toBe(ok);
+      expect(semanticModelSettingsPatchSchema.safeParse({ evidence: { minFingerprints } }).success).toBe(ok);
+    }
+    const parse = (patch: unknown) => semanticModelSettingsPatchSchema.parse(patch);
+    const five = mergeSemanticModelSettings(resolveSemanticModelSettings(undefined), parse({ evidence: { minFingerprints: 5 } }));
+    expect(five.evidence).toEqual({ enabled: true, views: { enabled: true }, minFingerprints: 5, queryHistory: QUERY_HISTORY_DEFAULTS });
+    // Neither a patch of another key of the block nor of another block brings the default back
+    expect(mergeSemanticModelSettings(five, parse({ evidence: { views: { enabled: false } } })).evidence.minFingerprints).toBe(5);
+    expect(mergeSemanticModelSettings(five, parse({ domains: { max: 5 } })).evidence.minFingerprints).toBe(5);
+  });
+
+  it('keeps query history off until switched on, bounds it, and merges one of its keys without losing the others (#1349)', () => {
+    expect(resolveSemanticModelSettings({ evidence: { enabled: true } }).evidence.queryHistory).toEqual(QUERY_HISTORY_DEFAULTS);
+    const bounds = { defaultDays: [7, 365, 6, 366, 7.5], maxStatements: [1000, 500000, 999, 500001, 1000.5] } as const;
+    for (const [key, [low, high, ...outside]] of Object.entries(bounds)) {
+      for (const [value, ok] of [[low, true], [high, true], ...outside.map((v) => [v, false] as const)] as const) {
+        const block = { evidence: { queryHistory: { [key]: value } } };
+        expect(semanticModelSettingsSchema.safeParse(block).success).toBe(ok);
+        expect(semanticModelSettingsPatchSchema.safeParse(block).success).toBe(ok);
+      }
+    }
+    const parse = (patch: unknown) => semanticModelSettingsPatchSchema.parse(patch);
+    const on = mergeSemanticModelSettings(resolveSemanticModelSettings(undefined), parse({ evidence: { queryHistory: { enabled: true, defaultDays: 30 } } }));
+    expect(on.evidence.queryHistory).toEqual({ enabled: true, defaultDays: 30, maxStatements: 50000 });
+    // A patch of another key of either block brings no default back
+    const more = mergeSemanticModelSettings(on, parse({ evidence: { queryHistory: { maxStatements: 2000 } } }));
+    expect(more.evidence.queryHistory).toEqual({ enabled: true, defaultDays: 30, maxStatements: 2000 });
+    expect(mergeSemanticModelSettings(more, parse({ evidence: { views: { enabled: false } } })).evidence.queryHistory).toEqual(more.evidence.queryHistory);
+  });
+
+  it('turns the random sample off and keeps that through other patches (#1345)', () => {
+    const off = mergeSemanticModelSettings(resolveSemanticModelSettings(undefined), semanticModelSettingsPatchSchema.parse({ profiling: { randomSample: false } }));
+    expect(off.profiling).toEqual({ sampleRows: 1000, maxSampleValues: 5, randomSample: false });
+    expect(mergeSemanticModelSettings(off, semanticModelSettingsPatchSchema.parse({ profiling: { sampleRows: 200 } })).profiling.randomSample).toBe(false);
+    expect(semanticModelSettingsPatchSchema.safeParse({ profiling: { randomSample: 'no' } }).success).toBe(false);
+  });
+
+  it('bounds the context file limits and merges one without losing the other (#1337)', () => {
+    for (const files of [{ maxPdfMb: 0 }, { maxPdfMb: 51 }, { maxPages: 9 }, { maxPages: 5001 }, { maxPages: 10.5 }]) {
+      expect(semanticModelSettingsSchema.safeParse({ context: { files } }).success).toBe(false);
+      expect(semanticModelSettingsPatchSchema.safeParse({ context: { files } }).success).toBe(false);
+    }
+    const current = resolveSemanticModelSettings({ context: { files: { maxPdfMb: 10, maxPages: 200 } } });
+    const merged = (patch: unknown) => mergeSemanticModelSettings(current, semanticModelSettingsPatchSchema.parse(patch)).context;
+
+    expect(merged({ context: { files: { maxPages: 300 } } })).toEqual({ wholeShare: 0.25, callShare: 0.4, files: { maxPdfMb: 10, maxPages: 300 } });
+    expect(merged({ context: { files: { maxPdfMb: 5 } } })).toEqual({ wholeShare: 0.25, callShare: 0.4, files: { maxPdfMb: 5, maxPages: 200 } });
+    expect(merged({ context: {} })).toEqual(current.context);
+    expect(merged({ llm: { callTimeoutSeconds: 60 } })).toEqual(current.context);
   });
 
   it('is an optional block of the system settings', () => {
@@ -58,7 +125,7 @@ describe('semanticModel settings block (SMQ.6)', () => {
     expect(systemSettingsSchema.safeParse(base).success).toBe(true);
     const parsed = systemSettingsSchema.parse({ ...base, semanticModel: { describe: { columnsPerCall: 20 } } });
     expect(parsed.semanticModel).toEqual({
-      profiling: { sampleRows: 1000, maxSampleValues: 5 },
+      profiling: { sampleRows: 1000, maxSampleValues: 5, randomSample: true },
       describe: { columnsPerCall: 20 },
       proveRelationships: { enabled: true },
       metrics: { maxPerModel: 15, dryRun: { enabled: true } },
@@ -68,6 +135,8 @@ describe('semanticModel settings block (SMQ.6)', () => {
       crossSource: { enabled: true, sampleKeys: 5000, maxCandidates: 40 },
       traces: { retentionDays: 90 },
       llm: { callTimeoutSeconds: 120, maxOutputTokens: 16000 },
+      context: { wholeShare: 0.25, callShare: 0.4, files: { maxPdfMb: 50, maxPages: 1000 } },
+      evidence: { enabled: true, views: { enabled: true }, minFingerprints: 3, queryHistory: QUERY_HISTORY_DEFAULTS },
     });
   });
 
@@ -156,5 +225,28 @@ describe('semanticModel settings block (SMQ.6)', () => {
     // A patch leaves the other blocks alone, and a row stored before the block reads with the defaults
     expect(mergeSemanticModelSettings(current, off).domains).toEqual({ enabled: true, max: 12 });
     expect(resolveSemanticModelSettings({ domains: { max: 5 } }).queryDatasets).toEqual(QUERY_DATASETS_DEFAULTS);
+  });
+
+  it('bounds the shares of the context, and never lets a call get less than a whole context (SCE.5, #1339)', () => {
+    for (const [context, ok] of [
+      [{ wholeShare: 0.05 }, true], [{ wholeShare: 0.04 }, false], [{ wholeShare: 0.9 }, true], [{ wholeShare: 0.91 }, false],
+      [{ callShare: 0.1 }, true], [{ callShare: 0.09 }, false], [{ callShare: 0.9 }, true], [{ callShare: 0.91 }, false],
+    ] as const) {
+      expect([context, semanticModelSettingsPatchSchema.safeParse({ context }).success]).toEqual([context, ok]);
+    }
+    // The stored block has both, so the pair is checked there
+    expect(semanticModelSettingsSchema.safeParse({ context: { wholeShare: 0.4, callShare: 0.4 } }).success).toBe(true);
+    for (const context of [{ wholeShare: 0.5, callShare: 0.4 }, { wholeShare: 0.41 }, { callShare: 0.2 }]) {
+      const parsed = semanticModelSettingsSchema.safeParse({ context });
+      expect([context, parsed.success]).toEqual([context, false]);
+      expect(parsed.error!.issues).toEqual([expect.objectContaining({ path: ['context', 'callShare'] })]);
+    }
+    // A patch holds one of the two at times: it is checked once merged
+    expect(semanticModelSettingsPatchSchema.safeParse({ context: { wholeShare: 0.8 } }).success).toBe(true);
+    const current = resolveSemanticModelSettings({ context: { wholeShare: 0.3, callShare: 0.5 } });
+    const patch = semanticModelSettingsPatchSchema.parse({ context: { callShare: 0.6 } });
+    expect(mergeSemanticModelSettings(current, patch).context).toEqual({ wholeShare: 0.3, callShare: 0.6, files: { maxPdfMb: 50, maxPages: 1000 } });
+    // An invalid stored pair reads as the defaults
+    expect(resolveSemanticModelSettings({ context: { wholeShare: 0.8, callShare: 0.2 } }).context).toMatchObject({ wholeShare: 0.25, callShare: 0.4 });
   });
 });

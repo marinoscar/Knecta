@@ -1,5 +1,5 @@
 /** #673: a doubled quote inside a quoted name is read as part of the name, not misread by the grammar parser. */
-import type { SqlDialect } from '../../../data-agent/agent/sql/sql-analysis';
+import type { SqlDialect } from '../../../common/sql/sql-analysis';
 import { analyzeDatasetQuery, checkDatasetQuery, datasetQueryReads, datasetRelationRef, datasetRelationSql } from '../dataset-query';
 import type { SourceRef } from '../dataset-source';
 

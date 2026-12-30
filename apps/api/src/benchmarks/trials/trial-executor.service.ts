@@ -78,6 +78,7 @@ import { readModelSources } from '../../semantic-models/sources/source-rows';
 import { BUILT_IN_PACKS } from '../packs';
 import { suiteSchemaTypes } from '../generated/suite-column-types';
 import { discoveryOverOntology } from '../../ontologies/sources/load-query-datasets';
+import { traceErrorText } from '../../llm/credential-redaction';
 
 /** Rows the reference and the re-run final SQL may return. */
 export const TRIAL_RESULT_ROW_CAP = 10_000;
@@ -301,7 +302,7 @@ export class TrialExecutor {
         : this.agentService.executeAgent(chatId, messageId, asked, userId, onEvent, model, false, { todayZone: 'UTC' });
     const agentRun = run
       .catch((err) => {
-        if (collecting) events.push({ at: Date.now(), event: { type: 'message_error', message: messageOf(err) } });
+        if (collecting) events.push({ at: Date.now(), event: { type: 'message_error', message: traceErrorText(err) } });
       });
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<'timeout'>((resolve) => {

@@ -15,6 +15,7 @@ import type { CandidateSource } from '../../types/relationship-candidate';
 import { extractFKSuffix, matchTableName, singularize } from '../../utils/naming-heuristics';
 import { columnTypeOf, declaredUnique } from '../prove-relationship';
 import { ProposedRelationship, RelationshipOrigin, hasNameEvidence, relationshipName, tableOfDataset } from '../relationship-proposals';
+import { byUsage, datasetsByTable, type JoinUsage, type ObservedUsage } from '../../../evidence/observed-usage';
 import { isNumberKind, keyColumnKind } from './key-columns';
 import type { KeyColumnKind } from '../../../../discovery/key-read-sql';
 
@@ -30,6 +31,8 @@ export interface CrossSourceCandidate extends RelationshipEnds {
   origin: RelationshipOrigin;
   source?: CandidateSource;
   score: number;
+  /** #1348: how often SQL that people wrote joins it so. */
+  usage?: JoinUsage;
 }
 
 /** A field that can be one side of such a relationship. */
@@ -153,7 +156,36 @@ export function isTargetSide(a: { dataset: SourceDataset; keys: KeyField[] }, b:
   return (b.dataset.rows ?? 0) >= (a.dataset.rows ?? 0);
 }
 
-export function codeCandidates(datasets: SourceDataset[]): CrossSourceCandidate[] {
+/** The candidates of joins in SQL that people wrote between tables of two sources (#1348). */
+function queryJoinCandidates(datasets: SourceDataset[], joins: readonly ObservedUsage[], sources: readonly RunSource[]): CrossSourceCandidate[] {
+  const datasetOf = datasetsByTable(datasets.map((d) => d.dataset), sources);
+  return joins.flatMap(({ subject, statements, fingerprints }): CrossSourceCandidate[] => {
+    const [a, b] = subject.tables.map((table) => {
+      const at = datasetOf(table)?.dataset;
+      const dataset = at && datasets.find((d) => d.dataset === at);
+      // A column that cannot be a key has no field here
+      const keys = table.columns.map((c) => dataset?.fields.find((f) => f.column === c));
+      return dataset && keys.every((k) => k !== undefined) ? { dataset, keys: keys as KeyField[] } : null;
+    });
+    if (!a || !b || a.dataset.sourceKey === b.dataset.sourceKey || (!a.dataset.inRun && !b.dataset.inRun)) return [];
+    const [from, to] = isTargetSide(a, b) ? [a, b] : [b, a];
+    return [
+      {
+        from: from.dataset.name,
+        fromColumns: from.keys.map((k) => k.name),
+        to: to.dataset.name,
+        toColumns: to.keys.map((k) => k.name),
+        origin: 'inferred',
+        source: 'query_join',
+        score: 0,
+        usage: { statements, fingerprints },
+      },
+    ];
+  });
+}
+
+/** What code finds: by names, types and value shapes, and, with `joins`, in SQL that people wrote. The most used first, then the best names. */
+export function codeCandidates(datasets: SourceDataset[], joins: readonly ObservedUsage[] = [], sources: readonly RunSource[] = []): CrossSourceCandidate[] {
   const out: CrossSourceCandidate[] = [];
   datasets.forEach((a, i) => {
     for (const b of datasets.slice(i + 1)) {
@@ -180,7 +212,13 @@ export function codeCandidates(datasets: SourceDataset[]): CrossSourceCandidate[
       }
     }
   });
-  return out.sort((x, y) => y.score - x.score || endsText(x).localeCompare(endsText(y)));
+  const byEnds = new Map(out.map((c) => [endsKey(c), c]));
+  for (const c of queryJoinCandidates(datasets, joins, sources)) {
+    const known = byEnds.get(endsKey(c));
+    if (known) known.usage = c.usage;
+    else out.push(c);
+  }
+  return out.sort((x, y) => byUsage(x.usage, y.usage) || y.score - x.score || endsText(x).localeCompare(endsText(y)));
 }
 
 const endsText = (e: RelationshipEnds) => JSON.stringify([e.from, e.fromColumns, e.to, e.toColumns]);

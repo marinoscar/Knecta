@@ -16,6 +16,7 @@ function prismaWithStatus(status: string) {
     semanticModel: { create: jest.fn() },
   };
   const prisma = {
+    semanticModelContextPart: { findMany: jest.fn().mockResolvedValue([]) },
     semanticModelRun: {
       findUnique: jest.fn().mockResolvedValue({ status, report: null }),
       update: jest.fn(),

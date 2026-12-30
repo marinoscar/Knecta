@@ -13,7 +13,7 @@ export interface ModelNameCheck {
 
 /** `refusedName`: a name the server already refused as taken. */
 export function useModelNameCheck(refusedName: string | null = null): ModelNameCheck {
-  const [takenName, setTakenName] = useState(refusedName);
+  const [takenName, setTakenName] = useState<string | null>(null);
   const last = useRef<{ name: string; answer: Promise<boolean> } | null>(refusedName === null ? null : { name: refusedName, answer: Promise.resolve(true) });
 
   const check = useCallback((name: string): Promise<boolean> => {
@@ -35,5 +35,5 @@ export function useModelNameCheck(refusedName: string | null = null): ModelNameC
     return answer;
   }, []);
 
-  return { taken: (name) => takenName !== null && same(takenName, name), check };
+  return { taken: (name) => [takenName, refusedName].some((v) => v !== null && same(v, name)), check };
 }

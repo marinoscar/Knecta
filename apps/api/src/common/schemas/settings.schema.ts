@@ -281,6 +281,7 @@ export const MAX_OUTPUT_TOKENS_DEFAULT = 16000;
  * it existed still parse. Later SMQ issues add their own sub-blocks.
  * - `profiling` (SMQ.6, #314): rows read per table by `profile_tables`, and
  *   the most sample values a low-cardinality text column passes to the model.
+ *   `randomSample` (#1345): random rows instead of the first ones.
  * - `describe` (SMQ.6): columns per `describe_datasets` call for wide tables.
  * - `proveRelationships` (SMQ.7, #315): prove each relationship in SQL before
  *   it enters the model; off, every relationship is kept `not_checked`.
@@ -317,10 +318,22 @@ export const MAX_OUTPUT_TOKENS_DEFAULT = 16000;
  *   common/request-budget.ts) ends the call sooner when it is longer.
  *   `maxOutputTokens` (DA6.1, #845), the most output tokens of one model call,
  *   reasoning included. 0 = no limit; otherwise 1,000-128,000.
+ * - `evidence` (SCE.13, #1347): a run also learns from SQL people wrote: view
+ *   definitions and the SQL files of its context. `enabled` off: nothing is
+ *   read. `views.enabled` off: no view definition is read. `minFingerprints`
+ *   (SCE.14, #1348): distinct statements of a query history from which a join
+ *   is tried as a relationship; one in a view or a file is enough.
+ *   `queryHistory` (SCE.15, #1349): what people queried, from the data source's
+ *   own history. `enabled` is off by default: no history is read and none can
+ *   be switched on for a connection. `defaultDays`: the window a connection
+ *   starts with. `maxStatements`: the most statements a run reads of one
+ *   connection.
  */
 export const semanticModelProfilingSettingsSchema = z.object({
   sampleRows: z.number().int().min(10).max(100000).default(1000),
   maxSampleValues: z.number().int().min(0).max(20).default(5),
+  /** #1345: profile random rows of a table where the engine can take them; off reads its first rows. */
+  randomSample: z.boolean().default(true),
 });
 
 export const semanticModelDescribeSettingsSchema = z.object({
@@ -390,6 +403,54 @@ export const semanticModelLlmSettingsSchema = z.object({
   maxOutputTokens: maxOutputTokensSchema.default(MAX_OUTPUT_TOKENS_DEFAULT),
 });
 
+/** SCE.3 (#1337): the files a person adds as context of a semantic model. A PDF can never be over 50 MB: the transport takes no more. */
+export const semanticModelContextFilesSettingsSchema = z.object({
+  maxPdfMb: z.number().int().min(1).max(50).default(50),
+  maxPages: z.number().int().min(10).max(5000).default(1000),
+});
+
+/**
+ * SCE.5 (#1339): how much of the window of a model the context may take. Up to
+ * `wholeShare` it goes whole into every call; above, each call gets the notes,
+ * the general sections and those of its tables, up to `callShare`.
+ */
+const contextWholeShareSchema = z.number().min(0.05).max(0.9);
+const contextCallShareSchema = z.number().min(0.1).max(0.9);
+
+/** A context that may go whole must be within what a call may take. */
+export const contextSharesInOrder = (context: { wholeShare: number; callShare: number }) => context.callShare >= context.wholeShare;
+export const CONTEXT_SHARES_MESSAGE = 'semanticModel.context.callShare must not be smaller than semanticModel.context.wholeShare';
+
+export const semanticModelContextSettingsSchema = z
+  .object({
+    files: semanticModelContextFilesSettingsSchema.default({}),
+    wholeShare: contextWholeShareSchema.default(0.25),
+    callShare: contextCallShareSchema.default(0.4),
+  })
+  .refine(contextSharesInOrder, { message: CONTEXT_SHARES_MESSAGE, path: ['callShare'] });
+
+/** Distinct statements that must join two columns before a query history proposes the join. */
+export const DEFAULT_MIN_FINGERPRINTS = 3;
+
+/** SCE.15 (#1349): the query history of a connection. Off until it was seen to work on a real account. */
+export const semanticModelQueryHistorySettingsSchema = z.object({
+  enabled: z.boolean().default(false),
+  defaultDays: z.number().int().min(7).max(365).default(90),
+  maxStatements: z.number().int().min(1000).max(500000).default(50000),
+});
+
+/**
+ * SCE.13 (#1347): what a run learns from the SQL people wrote. SCE.14 (#1348):
+ * a join of a view or a SQL file is always tried as a relationship; one that
+ * only other queries show, from `minFingerprints` distinct statements on.
+ */
+export const semanticModelEvidenceSettingsSchema = z.object({
+  enabled: z.boolean().default(true),
+  views: z.object({ enabled: z.boolean().default(true) }).default({}),
+  minFingerprints: z.number().int().min(1).max(100).default(DEFAULT_MIN_FINGERPRINTS),
+  queryHistory: semanticModelQueryHistorySettingsSchema.default({}),
+});
+
 export const semanticModelSettingsSchema = z.object({
   profiling: semanticModelProfilingSettingsSchema.default({}),
   describe: semanticModelDescribeSettingsSchema.default({}),
@@ -401,6 +462,8 @@ export const semanticModelSettingsSchema = z.object({
   crossSource: semanticModelCrossSourceSettingsSchema.default({}),
   traces: semanticModelTracesSettingsSchema.default({}),
   llm: semanticModelLlmSettingsSchema.default({}),
+  context: semanticModelContextSettingsSchema.default({}),
+  evidence: semanticModelEvidenceSettingsSchema.default({}),
 });
 
 export type SemanticModelSettings = z.infer<typeof semanticModelSettingsSchema>;
@@ -448,6 +511,32 @@ export const semanticModelSettingsPatchSchema = z.object({
   llm: z
     .object({ callTimeoutSeconds: llmCallTimeoutSecondsSchema.optional(), maxOutputTokens: maxOutputTokensSchema.optional() })
     .optional(),
+  context: z
+    .object({
+      files: z
+        .object({
+          maxPdfMb: semanticModelContextFilesSettingsSchema.shape.maxPdfMb.removeDefault().optional(),
+          maxPages: semanticModelContextFilesSettingsSchema.shape.maxPages.removeDefault().optional(),
+        })
+        .optional(),
+      wholeShare: contextWholeShareSchema.optional(),
+      callShare: contextCallShareSchema.optional(),
+    })
+    .optional(),
+  evidence: z
+    .object({
+      enabled: z.boolean().optional(),
+      views: z.object({ enabled: z.boolean() }).optional(),
+      minFingerprints: z.number().int().min(1).max(100).optional(),
+      queryHistory: z
+        .object({
+          enabled: z.boolean().optional(),
+          defaultDays: semanticModelQueryHistorySettingsSchema.shape.defaultDays.removeDefault().optional(),
+          maxStatements: semanticModelQueryHistorySettingsSchema.shape.maxStatements.removeDefault().optional(),
+        })
+        .optional(),
+    })
+    .optional(),
 });
 
 export type SemanticModelSettingsPatch = z.infer<typeof semanticModelSettingsPatchSchema>;
@@ -467,6 +556,11 @@ export function mergeSemanticModelSettings(
   for (const [key, value] of Object.entries(patch ?? {})) {
     if (value === undefined) continue;
     merged[key] = { ...(current as Record<string, object>)[key], ...value };
+  }
+  // The blocks with several keys below a key: a patch of one keeps the others
+  if (patch?.context?.files) merged.context = { ...(merged.context as object), files: { ...current.context?.files, ...patch.context.files } };
+  if (patch?.evidence?.queryHistory) {
+    merged.evidence = { ...(merged.evidence as object), queryHistory: { ...current.evidence?.queryHistory, ...patch.evidence.queryHistory } };
   }
   return merged as SemanticModelSettings;
 }

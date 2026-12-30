@@ -21,22 +21,33 @@ export interface MeasureScope {
   columns: number;
 }
 
+/** The size of a context, with what the web knows of it. */
+export interface SizedContext extends ContextMeasure {
+  /** The typed text, in tokens: every step reads all of it, also of a large context (#1339). */
+  notesTokens: number;
+}
+
 export interface ContextSize {
   /** `empty`: nothing written. `failed`: not known, `error` says why. */
   status: 'empty' | 'measuring' | 'measured' | 'failed';
   /** The last answer; while `measuring` it is about an earlier text. */
-  measure: ContextMeasure | null;
+  measure: SizedContext | null;
   error: string | null;
 }
 
 export interface ContextMeter extends ContextSize {
-  /** The context alone is larger than a model of the run reads in one call. */
+  /** What every call must read is larger than one call may read. */
   over: boolean;
   /** Measures what is written now, and answers once it is known (or cannot be). */
   settle: () => Promise<ContextSize>;
   /** Asks again after a failure. */
   retry: () => Promise<void>;
 }
+
+const isEmpty = (draft: ContextDraft) => {
+  const { parts, readCharacters } = draft.measurable();
+  return parts.length === 0 && readCharacters === 0;
+};
 
 const EMPTY: ContextSize = { status: 'empty', measure: null, error: null };
 
@@ -51,7 +62,7 @@ function partProblems(err: ApiError, parts: readonly ContextPartInput[]): string
   for (const field of fields as { path?: unknown; message?: unknown }[]) {
     const part = parts[Number(/^parts\.(\d+)\./.exec(String(field?.path))?.[1])];
     if (!part || typeof field.message !== 'string') return null;
-    const name = part.title || (part.kind === 'file' ? 'File without a name' : 'Text without a name');
+    const name = part.title || (part.kind !== 'text' ? 'File without a name' : 'Text without a name');
     named.set(field.message, (named.get(field.message) ?? new Set()).add(name));
   }
   return [...named].map(([message, names]) => `${[...names].join(', ')}: ${message}`).join(' ') || null;
@@ -70,7 +81,39 @@ function measureErrorMessage(err: unknown, parts: readonly ContextPartInput[]): 
   return 'The size of the context could not be checked. You can go on: the run checks it before it starts.';
 }
 
-export const isOver = (size: ContextSize) => size.measure?.fitsOneCall === false;
+/** `semanticModel.context.wholeShare` as the API ships it, for an API that does not answer `limits`. */
+const WHOLE_SHARE = 0.25;
+
+/**
+ * Adds the files the API read: their length is known, and their text is never
+ * sent back only to be counted. The same estimate as the API's.
+ */
+export function withReadFiles(measure: ContextMeasure, readCharacters: number): ContextMeasure {
+  if (readCharacters === 0) return measure;
+  const { modelWindowTokens: window, perRunCalls, mode, limits } = measure;
+  const wholeTokens = limits?.wholeTokens ?? (window === null ? null : window * WHOLE_SHARE);
+  const characters = measure.characters + readCharacters;
+  const tokensEstimate = Math.ceil(characters / 4);
+  return {
+    ...measure,
+    characters,
+    tokensEstimate,
+    share: window === null ? null : tokensEstimate / window,
+    fitsOneCall: window !== null && tokensEstimate > window ? false : measure.fitsOneCall,
+    // Of a large context a call reads no more than its room for it
+    perRunTokensEstimate: perRunCalls === null ? null : perRunCalls * Math.min(tokensEstimate, limits?.callTokens ?? tokensEstimate),
+    ...(mode === 'whole' && { mode: wholeTokens === null ? null : tokensEstimate > wholeTokens ? ('selected' as const) : mode }),
+  };
+}
+
+/** A large context is read in parts, but the notes go whole into every call: the API refuses them over `callTokens` of a window it knows. */
+export const areNotesOver = ({ mode, modelWindowTokens: window, notesTokens, limits }: SizedContext) =>
+  limits ? limits.windowKnown && notesTokens > limits.callTokens : mode === 'selected' && window !== null && notesTokens > window;
+
+/** Over the room of an assumed window: they may not fit, and nothing is refused before the model is asked. */
+export const mayNotesBeOver = ({ notesTokens, limits }: SizedContext) => limits?.windowKnown === false && notesTokens > limits.callTokens;
+
+export const isOver = ({ measure }: ContextSize) => measure !== null && (measure.limits || measure.mode === 'selected' ? areNotesOver(measure) : measure.fitsOneCall === false);
 
 export function useContextMeasure(draft: ContextDraft, scope?: MeasureScope): ContextMeter {
   const scopeKey = scope ? `${scope.tables}/${scope.columns}` : '';
@@ -91,18 +134,20 @@ export function useContextMeasure(draft: ContextDraft, scope?: MeasureScope): Co
     clearTimeout(timer.current);
     const { draft: d, scope: s } = current.current;
     const key = keyNow();
-    const parts = d.parts();
+    const { parts, readCharacters } = d.measurable();
     const settle = (next: ContextSize) => {
       settled.current = { key, size: next };
       if (alive.current) setSize(key === keyNow() ? next : { ...next, status: 'measuring', error: null });
     };
-    if (parts.length === 0) {
+    if (parts.length === 0 && readCharacters === 0) {
       settle(EMPTY);
       return Promise.resolve();
     }
     setSize((v) => ({ status: 'measuring', measure: v.measure, error: null }));
     inFlight.current = measureContext({ parts, ...(s ?? {}) })
-      .then((measure) => {
+      .then((answer) => {
+        const typed = parts.reduce((sum, p) => sum + (p.kind === 'text' ? p.text.length : 0), 0);
+        const measure: SizedContext = { ...withReadFiles(answer, readCharacters), notesTokens: Math.ceil(typed / 4) };
         inFlight.current = null;
         d.measured = { key, measure };
         settle({ status: 'measured', measure, error: null });
@@ -136,7 +181,7 @@ export function useContextMeasure(draft: ContextDraft, scope?: MeasureScope): Co
       }
       // An empty context sends nothing, so it need not wait
       const quiet = (draft.quietUntil ?? 0) - Date.now();
-      if (quiet > 0 && draft.parts().length > 0) {
+      if (quiet > 0 && !isEmpty(draft)) {
         setSize((v) => (v.status === 'empty' ? { ...v, status: 'measuring' } : v));
         clearTimeout(timer.current);
         timer.current = setTimeout(measureRested, quiet);
@@ -144,7 +189,11 @@ export function useContextMeasure(draft: ContextDraft, scope?: MeasureScope): Co
       }
       void measureNow();
     };
+    let asked = draft.version();
     const schedule = () => {
+      // The progress of a file is no change of the text
+      if (draft.version() === asked) return;
+      asked = draft.version();
       clearTimeout(timer.current);
       // The same object while it stays "measuring", so a key stroke renders nothing
       setSize((v) => (v.status === 'measuring' ? v : { status: 'measuring', measure: v.measure, error: null }));

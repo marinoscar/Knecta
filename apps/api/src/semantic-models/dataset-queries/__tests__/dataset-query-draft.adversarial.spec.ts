@@ -5,6 +5,7 @@ import { analyzeDatasetQuery } from '../../sources/dataset-query';
 import { fakeSuggestLlm, type FakeSuggestLlm } from '../../suggestions/__tests__/fake-suggest-llm';
 import { DRAFT_CATALOG_TOKEN_BUDGET, MAX_DRAFT_TABLES } from '../dataset-query-draft.catalog';
 import { DatasetQueryDraftService } from '../dataset-query-draft.service';
+import { asAdmin } from '../../../../test/helpers/people';
 
 /**
  * QDS.5 (#671), adversarial: what may reach the prompt, what may come back,
@@ -138,13 +139,13 @@ describe('DatasetQueryDraftService, adversarial (QDS.5)', () => {
     agentService = { resolveAgentConfig: jest.fn(async () => ({ provider: 'openai', agentConfig: undefined })) };
     const settings: any = { getSettings: jest.fn(async () => ({})) };
     const sources: any = { sourcesOf: jest.fn(async () => [SOURCE]) };
-    service = new DatasetQueryDraftService(store, llmService, agentService, settings, discovery, sources, new SourceChoiceService(store, { assertNewSources: async () => undefined } as never));
+    service = new DatasetQueryDraftService(store, llmService, agentService, settings, discovery, sources, new SourceChoiceService(store, { connectionsToUse: async () => [], assertNewSources: async () => undefined } as never));
     answers(reply(GOOD));
   });
 
   afterEach(() => jest.restoreAllMocks());
 
-  const draft = (body: Record<string, unknown> = {}) => service.draft(MODEL_ID, { request: 'customers', ...body } as any, USER_ID);
+  const draft = (body: Record<string, unknown> = {}) => service.draft(MODEL_ID, { request: 'customers', ...body } as any, asAdmin(USER_ID));
   const everyPrompt = () => [...fake.prompts, ...traces.map((t) => t.promptMessages[0].content as string)];
 
   // ─── Names, never data ─────────────────────────────────────────────────────

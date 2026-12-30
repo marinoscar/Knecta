@@ -74,6 +74,19 @@ export function contextWindowOf(provider: string, model: string | null | undefin
   return stated && stated > 0 ? stated : modelWindowTokens(provider, model);
 }
 
+/** The model an AI step answers on, with the facts of its provider. */
+export interface AnsweringModel {
+  provider: string;
+  info: { model: string } | null | undefined;
+  facts: readonly RegisteredModelFacts[];
+}
+
+/** Its name and its window. Every step on a semantic model reads a window here, so that none forgets the stated one. */
+export const windowOf = ({ provider, info, facts }: AnsweringModel): { model: string | null; windowTokens: number | null } => ({
+  model: info?.model ?? null,
+  windowTokens: contextWindowOf(provider, info?.model, facts),
+});
+
 /** The stated prices as entries of `benchmarks.prices`. */
 export function statedPrices(facts: Facts): PriceOverride[] {
   return (facts ?? []).flatMap(({ provider, model, prices }) =>

@@ -13,16 +13,19 @@ import { errorKind } from '../../common/utils/error-kind';
 import { assertAiBudget, startAiUsage, withAiUsageDefault, type AiUsageContext } from '../../ai-usage/ai-usage-context';
 import { TOKEN_BUDGET_EXCEEDED, TokenBudgetExceededException } from '../../ai-usage/token-budget.exception';
 import { PrismaService } from '../../prisma/prisma.service';
+import { LlmNotConfiguredException } from '../../llm/provider-failure';
 import { AgentService } from '../agent/agent.service';
+import { describeFailure } from '../agent/describe/describe-failure';
 import { buildErrorRunReport, mergeRunReport } from '../agent/report/run-report';
 import { LIVE_RUN_STATUSES } from '../agent/run-cancellation';
 import { ContextExceedsModelWindowError } from '../context/context-window';
+import { runBulkTransaction } from '../elements/element-batch';
 import { holdModelUnlessDeleting } from '../deletion/model-deletion-guard';
 import { loadRegenerationContext, RegeneratedModelGoneError } from '../regeneration/load-context';
 import { selectionOfRun } from '../sources/run-selection';
 import { RunUsageCounter } from '../utils/run-usage';
 import { RunRecorder, type RunState } from './run-recorder';
-import { interruptedProgress, newRunSteps, NO_EXTRAS, runProgressView, storedProgress, type RunCode } from './run-steps';
+import { INTERNAL_FAILURE, interruptedProgress, newRunSteps, NO_EXTRAS, runProgressView, storedProgress, type RunCode } from './run-steps';
 
 export const SEMANTIC_MODEL_RUN = 'semantic_model_run';
 
@@ -37,8 +40,6 @@ const ROW_STATUS: Record<JobOutcome, 'completed' | 'failed' | 'cancelled'> = {
   stopped: 'failed',
   cancelled: 'cancelled',
 };
-/** Longest `errorMessage` of a run whose work threw. */
-const MAX_ERROR_MESSAGE = 2000;
 
 export interface NewRun {
   userId: string;
@@ -50,6 +51,8 @@ export interface NewRun {
   allowSecond?: boolean;
   /** Part of another job of this person, which stands for it in their list of jobs (#830): the run names no starter, its audit row does. Its model calls are recorded as that job's (#989). */
   partOfJob?: boolean;
+  /** Last in the transaction that creates the run: gives it its context parts (#1340). What it throws leaves everything as it was. */
+  attach?: (tx: Prisma.TransactionClient, runId: string) => Promise<void>;
 }
 
 /** What the work leaves for whoever waits for it. */
@@ -131,14 +134,16 @@ export class SemanticRunJobs {
    * live already: of the same model, or, for a new model, of the same person
    * and name. So a request whose answer was lost can be sent again. 429
    * `TOKEN_BUDGET_EXCEEDED` at the daily cap of the person, unless the run is
-   * part of another job.
+   * part of another job. 409 `LLM_NOT_CONFIGURED` without an AI provider.
    */
-  async start({ userId, data, severalConnections, auditMeta, allowSecond, partOfJob }: NewRun) {
+  async start({ userId, data, severalConnections, auditMeta, allowSecond, partOfJob, attach }: NewRun) {
     if (!partOfJob) await assertAiBudget({ userId, feature: 'semantic_model_generation' });
+    await this.assertLlmConfigured();
     const now = new Date();
     const claimToken = randomUUID();
     const steps = newRunSteps(data.selectedTables.length, severalConnections);
-    const run = await this.prisma.$transaction(async (tx) => {
+    // The sections of a long context are made in `attach` (#1338)
+    const run = await runBulkTransaction(this.prisma, async (tx) => {
       if (data.semanticModelId) await holdModelUnlessDeleting(tx, data.semanticModelId);
       if (!allowSecond) await this.assertNoneLive(tx, userId, data);
       const created = await tx.semanticModelRun.create({
@@ -156,6 +161,7 @@ export class SemanticRunJobs {
       await tx.auditEvent.create({
         data: { actorUserId: userId, action: 'semantic_models:run:create', targetType: 'semantic_model_run', targetId: created.id, meta: auditMeta },
       });
+      await attach?.(tx, created.id);
       return created;
     });
     const recorder = new RunRecorder({ id: run.id, token: claimToken, since: now }, steps, this.hooks(run.id, claimToken), (event) =>
@@ -175,6 +181,11 @@ export class SemanticRunJobs {
       return partOfJob ? withAiUsageDefault(usage, work) : startAiUsage(usage, work);
     });
     return { run, done };
+  }
+
+  /** `start` asks this first; a caller that saves something before it starts the run asks earlier. */
+  assertLlmConfigured(): Promise<void> {
+    return this.agent.assertLlmConfigured();
   }
 
   /** Under a lock, so that the second of two requests at the same time sees the run of the first. */
@@ -245,8 +256,7 @@ export class SemanticRunJobs {
       return agentError ?? 'The run failed';
     }
 
-    const { errorCode, errorDetails } = thrown ? failureOf(thrown) : { errorCode: refusalCode(final), errorDetails: undefined };
-    const errorMessage = ((thrown as Error | null)?.message || agentError || 'Agent execution failed').slice(0, MAX_ERROR_MESSAGE);
+    const { errorCode, errorDetails, errorMessage }: Failure = thrown ? failureOf(thrown) : { errorCode: refusalCode(final), errorMessage: agentError ?? 'Agent execution failed' };
     this.logger.error(`Agent execution failed for run ${run.id} (${thrown ? errorKind(thrown) : errorCode})`);
     // SMQ.2: every ended run has a report; one that no node ended gets a minimal one
     const report = row?.report ?? mergeRunReport(null, buildErrorRunReport({ selectedTables: run.selectedTables.length, errorMessage }));
@@ -385,15 +395,23 @@ function toRow(state: RunState): Prisma.SemanticModelRunUpdateManyMutationInput 
 
 /** Why the graph ended without a model although nothing threw. */
 function refusalCode(final: any): Exclude<RunCode, 'interrupted'> {
-  if (Array.isArray(final?.datasets) && final.datasets.length === 0) return 'no_tables_read';
+  if (Array.isArray(final?.datasets) && final.datasets.length === 0) return describeFailure(final) ?? 'no_tables_read';
   if (final?.regeneration && final.validation?.fatal?.length === 0) return 'merge_failed';
   return 'model_invalid';
 }
 
-function failureOf(error: unknown): { errorCode: RunCode; errorDetails?: unknown } {
-  if (error instanceof TokenBudgetExceededException) return { errorCode: TOKEN_BUDGET_EXCEEDED };
+interface Failure {
+  errorCode: RunCode;
+  errorDetails?: unknown;
+  errorMessage: string;
+}
+
+/** The text of an error of our own; any other one can name the host or the login of a connection, and stays out of the row (#1379). */
+function failureOf(error: unknown): Failure {
+  if (error instanceof TokenBudgetExceededException) return { errorCode: TOKEN_BUDGET_EXCEEDED, errorMessage: error.message };
+  if (error instanceof LlmNotConfiguredException) return { errorCode: 'llm_not_configured', errorMessage: error.message };
   // Phase, model name and token numbers
-  if (error instanceof ContextExceedsModelWindowError) return { errorCode: 'context_exceeds_model_window', errorDetails: error.details };
-  if (error instanceof RegeneratedModelGoneError) return { errorCode: 'model_not_found' };
-  return { errorCode: 'internal' };
+  if (error instanceof ContextExceedsModelWindowError) return { errorCode: 'context_exceeds_model_window', errorDetails: error.details, errorMessage: error.message };
+  if (error instanceof RegeneratedModelGoneError) return { errorCode: 'model_not_found', errorMessage: error.message };
+  return { errorCode: 'internal', errorMessage: INTERNAL_FAILURE };
 }

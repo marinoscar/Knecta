@@ -113,7 +113,7 @@ describe('POST /api/semantic-models/import (integration)', () => {
     prisma.semanticModelElement.findMany.mockResolvedValue([]);
     prisma.semanticModelElement.createMany.mockResolvedValue({ count: 0 });
     prisma.dataConnection.findUnique.mockImplementation(async ({ where }: any) => CONNECTIONS[where.id] ?? null);
-    prisma.dataConnection.findMany.mockImplementation(async ({ where }: any) => (where.id.in as string[]).map((id) => CONNECTIONS[id]).filter(Boolean));
+    prisma.dataConnection.findMany.mockImplementation(async ({ where }: any) => ((where.AND ? where.AND[0] : where).id.in as string[]).map((id) => CONNECTIONS[id]).filter(Boolean));
     prisma.dataImport.findFirst.mockResolvedValue(null);
     prisma.auditEvent.create.mockResolvedValue({});
 

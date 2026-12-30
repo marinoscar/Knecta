@@ -4,6 +4,7 @@
  * The end is told once, whoever sees it first: a poll, or the person's Stop.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCanOpenLlmProviders } from '../../../hooks/useCanOpenLlmProviders';
 import { usePolling } from '../../../hooks/usePolling';
 import { hasErrorStatus } from '../../../services/errorCodes';
 import { getRun, isRunLive, type RunWithReport } from '../../../services/semanticModelRuns';
@@ -29,19 +30,19 @@ export interface RunEnd {
 }
 
 /** Why a run failed: the sentence of its code, else what an older API said. */
-function failureOf(run: RunWithReport): string {
+function failureOf(run: RunWithReport, canOpenProviders: boolean): string {
   const code = run.progress?.errorCode;
-  return code ? runErrorText(code) : (leftBehindText(run.report?.outcome) ?? (run.errorMessage || NOT_SAVED_TEXT));
+  return code ? runErrorText(code, canOpenProviders) : (leftBehindText(run.report?.outcome) ?? (run.errorMessage || NOT_SAVED_TEXT));
 }
 
 /** How `run` ended; null while the API does not say that it did. */
-export function endOfRun(run: RunWithReport): RunEnd | null {
+export function endOfRun(run: RunWithReport, canOpenProviders = false): RunEnd | null {
   const { status } = run;
   if (status !== 'completed' && status !== 'failed' && status !== 'cancelled') return null;
   return {
     outcome: status,
     semanticModelId: run.semanticModelId ?? null,
-    message: status === 'failed' ? failureOf(run) : null,
+    message: status === 'failed' ? failureOf(run, canOpenProviders) : null,
     failedTables: run.progress?.failedTables ?? (run.report?.datasets?.failed ?? []).map((f) => f.table),
     durationMs: runDurationMs(run) ?? 0,
     run,
@@ -76,8 +77,9 @@ export interface FollowedRun {
 
 /** One run for the life of the component: give it `key={runId}`. */
 export function useFollowRun(runId: string, { initial = null, intervalMs = RUN_POLL_MS, onRun, onEnded }: FollowRunOptions = {}): FollowedRun {
+  const canOpenProviders = useCanOpenLlmProviders();
   const [run, setRun] = useState(initial);
-  const [end, setEnd] = useState<RunEnd | null>(() => (initial ? endOfRun(initial) : null));
+  const [end, setEnd] = useState<RunEnd | null>(() => (initial ? endOfRun(initial, canOpenProviders) : null));
   /** The run ended, or the view was left: whatever arrives now is too late. */
   const over = useRef(end !== null);
   const endedAtStart = useRef(end !== null);
@@ -102,11 +104,11 @@ export function useFollowRun(runId: string, { initial = null, intervalMs = RUN_P
     (next: RunWithReport) => {
       if (over.current) return;
       setRun(next);
-      const e = endOfRun(next);
+      const e = endOfRun(next, canOpenProviders);
       if (e) finish(e);
       else if (isRunLive(next.status)) callbacks.current.onRun?.(next);
     },
-    [finish],
+    [finish, canOpenProviders],
   );
 
   const read = useCallback(async () => {

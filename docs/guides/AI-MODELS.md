@@ -79,6 +79,8 @@ A step setting wins over the effort and temperature on **Administration > Agent 
 
 **Advanced settings (optional)** of a model holds its context window in tokens and its prices in US dollars per million tokens. Knecta has list prices for some OpenAI and Anthropic models. For any other model, and for a server of your own, state them here.
 
+Semantic model generation and AI suggestions use a stated context window too. With it, Knecta knows how much of a model's context each call can take.
+
 A model without a price has the cost "Unknown", never zero. Knecta's [daily token caps](AI-USAGE.md) count tokens, not money.
 
 ## Compare models in a benchmark

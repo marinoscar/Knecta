@@ -13,7 +13,7 @@ import { answeringPlan, answeringSteps, databaseTypeOfStep } from '../utils/step
 import { isSourceRefusal } from '../utils/source-routing';
 import { SOURCE_CHANGED, sourceChangedText, type SourceChangeGuard } from '../utils/source-changes';
 import { buildDataLineage } from '../sql/sql-lineage';
-import { tableRef } from '../sql/sql-analysis';
+import { tableRef } from '../../../common/sql/sql-analysis';
 import { buildEvidence, conformanceEvidenceCheck, executedStatements, metricConformanceOutcome, metricsInReach, metricUsage } from '../evidence/build-evidence';
 import { METRIC_CONFORMANCE_CHECK } from '../verification/metric-conformance-check';
 import type { MetricConformanceOutcome } from '../evidence/types';
@@ -34,6 +34,7 @@ import { buildRowFallbackAnswer, checkAnswerNumbers } from '../utils/answer-numb
 import { leftOutSentences } from '../partial-answer/partial-answer';
 import { buildLeftOutAnswerSection } from '../partial-answer/partial-answer.prompt';
 import { buildAnswerRewritePrompt } from '../prompts/answer-rewrite.prompt';
+import { traceErrorText } from '../../../llm/credential-redaction';
 
 const logger = new Logger('DataAgentExplainer');
 
@@ -558,7 +559,7 @@ export function createExplainerNode(
         tokensUsed: nodeTokens,
       };
     } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
+      const msg = traceErrorText(error);
       const fallbackOutput: ExplainerOutput = {
         narrative: `I encountered an error while synthesizing the answer: ${msg}`,
         dataLineage: { datasets: [], joins: [], timeWindow: null, filters: [], grain: '', rowCount: null },

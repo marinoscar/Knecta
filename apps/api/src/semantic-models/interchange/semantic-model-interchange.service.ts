@@ -207,6 +207,7 @@ async function resetToImported(tx: Prisma.TransactionClient, semanticModelId: st
         checkStatus: 'not_checked',
         reasonCode: null,
         evidence: {},
+        provenance: Prisma.DbNull,
         editedByUser: false,
         decidedAt: null,
         decidedByUserId: null,

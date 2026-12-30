@@ -21,7 +21,7 @@ import {
   createMockViewerUser,
   authHeader,
 } from '../helpers/auth-mock.helper';
-import { ImportFileReader, ImportFileReadError } from '../../src/data-imports/import-file-reader.service';
+import { ImportFileReader, ImportFileContentError, ImportFileReadError } from '../../src/data-imports/import-file-reader.service';
 
 // ---------------------------------------------------------------------------
 // Factories
@@ -192,7 +192,7 @@ describe('Data Imports — Controller Integration', () => {
         .expect(200);
 
       const findManyCall = context.prismaMock.dataImport.findMany.mock.calls[0][0];
-      expect(findManyCall.where).toMatchObject({ status: 'ready' });
+      expect(findManyCall.where.AND).toEqual([{ status: 'ready' }, { createdByUserId: contributor.id }]);
     });
 
     it('should pass search term to prisma as OR clause', async () => {
@@ -206,7 +206,7 @@ describe('Data Imports — Controller Integration', () => {
         .expect(200);
 
       const findManyCall = context.prismaMock.dataImport.findMany.mock.calls[0][0];
-      expect(findManyCall.where.OR).toBeDefined();
+      expect(findManyCall.where.AND).toEqual([{ OR: expect.any(Array) }, { createdByUserId: contributor.id }]);
     });
 
     it('should default to page=1 and pageSize=20', async () => {
@@ -253,12 +253,14 @@ describe('Data Imports — Controller Integration', () => {
         .set(authHeader(contributor.accessToken))
         .expect(200);
 
-      expect(res.body.data.items[0].connection).toEqual({
-        id: 'conn-1',
-        name: 'Import: Test',
-        dbType: 's3',
-        options: { bucket: 'my-bucket', region: 'us-east-1' },
-      });
+      // The bucket is Knecta's own storage: not even the owner of the connection sees it (#1378)
+      const connection = { id: 'conn-1', name: 'Import: Test', dbType: 's3', options: null };
+      expect(res.body.data.items[0]).toMatchObject({ connectionId: 'conn-1', connection });
+      expect(JSON.stringify(res.body)).not.toContain('my-bucket');
+
+      const admin = await createMockAdminUser(context);
+      const all = await request(context.app.getHttpServer()).get('/api/data-imports').set(authHeader(admin.accessToken)).expect(200);
+      expect(all.body.data.items[0].connection.options).toEqual({ bucket: 'my-bucket', region: 'us-east-1' });
     });
   });
 
@@ -426,6 +428,26 @@ describe('Data Imports — Controller Integration', () => {
         .expect(422);
 
       expect(response.body).toMatchObject({ code: expected, message: expect.any(String) });
+    });
+  });
+
+  describe('POST /data-imports/:id/preview, a file the reader refuses', () => {
+    it.each([
+      ["Sheet 'Sheet1' not found in workbook", 'SHEET_NOT_FOUND', "Sheet 'Sheet1' not found in workbook"],
+      ['text of the library', 'FILE_UNREADABLE', expect.stringMatching(/^This file could not be read/)],
+    ])('answers 422 for "%s" as %s', async (text, code, message) => {
+      const contributor = await createMockContributorUser(context);
+      const excelImport = createMockExcelImport();
+      context.prismaMock.dataImport.findUnique.mockResolvedValue(excelImport);
+      jest.spyOn(ImportFileReader.prototype, 'previewRange').mockRejectedValue(new ImportFileContentError(text));
+
+      const response = await request(context.app.getHttpServer())
+        .post(`/api/data-imports/${excelImport.id}/preview`)
+        .set(authHeader(contributor.accessToken))
+        .send({ sheetName: 'Sheet1' })
+        .expect(422);
+
+      expect(response.body).toMatchObject({ code, message });
     });
   });
 

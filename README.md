@@ -379,7 +379,7 @@ Details: [docs/SECURITY-ARCHITECTURE.md](docs/SECURITY-ARCHITECTURE.md) and [doc
 
 ### Planned: access control for connections, semantic models and ontologies
 
-This is planned and not complete yet. Enforced so far: access to each ontology, in its pages and API, in the Data Agent, through MCP and on home; Viewers can ask. Not enforced yet: connections, the catalog, data imports and semantic models, where the role alone decides, and public chat links. Until it is complete, treat every signed-in user with such a role as able to reach all connections and semantic models.
+This is planned and not complete yet. Enforced so far: access to each connection, with its tables in the catalog, and to each ontology, in its pages and API, in the Data Agent, through MCP and on home; a data import is for its creator and administrators; Viewers can ask. Not enforced yet: semantic models, where the role alone decides (naming a connection in one still needs access to it), and public chat links. Until it is complete, treat every signed-in user with such a role as able to reach all semantic models.
 
 - A new item is private to its owner until the owner shares it.
 - Share with a person, a group or everyone, as "Can use" or "Can edit". A connection has "Can use" only.

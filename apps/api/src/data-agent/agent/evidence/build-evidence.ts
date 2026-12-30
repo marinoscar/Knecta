@@ -3,8 +3,8 @@ import type { ContextPack } from '../../../ontologies/grounding/grounding.types'
 import type { JoinTreeEdge } from '../../../ontologies/join-paths/join-path-resolver';
 import { normalizeSql } from '../../../ontologies/verified-queries/verified-query-match';
 import type { JoinPlanArtifact, PlanArtifact, QuerySpec, StepResult, VerificationReport } from '../types';
-import { analyzeSql, datasetOfTable, datasetsIn, sqlDialectOf, tableKey, tableRef } from '../sql/sql-analysis';
-import type { DatasetTableRef, SqlAnalysis, SqlAnalysisResult } from '../sql/sql-analysis';
+import { analyzeSql, datasetOfTable, datasetsIn, sqlDialectOf, tableKey, tableRef } from '../../../common/sql/sql-analysis';
+import type { DatasetTableRef, SqlAnalysis, SqlAnalysisResult } from '../../../common/sql/sql-analysis';
 import { matchingEdges } from '../utils/join-check';
 import { METRIC_CONFORMANCE_CHECK } from '../verification/metric-conformance-check';
 import { canonicalMetricSql } from './metric-equivalence';

@@ -178,3 +178,26 @@ describe('a semantic model the reader has no access to (#1380)', () => {
     expect(say({ action: 'data_connected', ...nothing, semanticModel: { hidden: true } }, 'business')).toBe('Connected a semantic model');
   });
 });
+
+describe('the sentences of a changed context (#1341)', () => {
+  const none = { notesAdded: 0, notesChanged: 0, notesRemoved: 0, filesAdded: 0, filesReplaced: 0, filesRemoved: 0 };
+
+  it('counts what was done to notes and files, one or several', () => {
+    expect(say({ ...nothing, action: 'context_updated', contextChange: { ...none, notesAdded: 1, filesReplaced: 2 } })).toBe(
+      'Context changed: 1 note added, 2 files replaced',
+    );
+    expect(
+      say({ ...nothing, action: 'context_updated', contextChange: { notesAdded: 2, notesChanged: 1, notesRemoved: 1, filesAdded: 1, filesReplaced: 1, filesRemoved: 3 } }),
+    ).toBe('Context changed: 2 notes added, 1 note changed, 1 note removed, 1 file added, 1 file replaced, 3 files removed');
+  });
+
+  it('says that it changed when the version has no counts', () => {
+    expect(say({ ...nothing, action: 'context_updated' })).toBe('Changed the generation context');
+    expect(say({ ...nothing, action: 'context_updated', contextChange: none })).toBe('Changed the generation context');
+  });
+
+  it('tells an update after a changed context from another regeneration', () => {
+    expect(say({ ...nothing, action: 'regenerated', regenerationScope: 'context_change' })).toMatch(/^Updated what a changed context affects, with AI/);
+    expect(say({ ...nothing, action: 'regenerated', regenerationScope: 'datasets' })).toMatch(/^Regenerated a part of the model with AI/);
+  });
+});

@@ -29,6 +29,7 @@ import { RelationshipRecheckService } from '../src/semantic-models/elements/rela
 import { SemanticRunJobs } from '../src/semantic-models/runs/semantic-run-jobs.service';
 import { SemanticModelsService } from '../src/semantic-models/semantic-models.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
+import { asAdmin } from './helpers/people';
 
 const DB_A = process.env.SMC_CROSS_IT_DATABASE_A || 'knecta_smc_cross_a';
 const DB_B = process.env.SMC_CROSS_IT_DATABASE_B || 'knecta_smc_cross_b';
@@ -183,7 +184,7 @@ describeSourcesPg('Relationships between two PostgreSQL databases (integration, 
       const jobs = new SemanticRunJobs(asPrisma(), agent);
       const models = new SemanticModelsService(asPrisma(), undefined, undefined, undefined, jobs);
       events = [];
-      const started = await models.startRun({ name: 'Cross', selection, context: CONTEXT } as any, userId);
+      const started = await models.startRun({ name: 'Cross', selection, context: CONTEXT } as any, asAdmin(userId));
       const { id } = started.run;
       jobs.follow(id, { event: (e) => void events.push(e), ended: () => undefined });
       await started.done;

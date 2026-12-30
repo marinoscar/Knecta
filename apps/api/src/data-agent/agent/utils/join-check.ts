@@ -1,8 +1,8 @@
 import type { GroundedStep, JoinCheckSource, JoinPath, JoinPlanArtifact, QuerySpec } from '../types';
 import type { JoinTreeEdge } from '../../../ontologies/join-paths/join-path-resolver';
 import { stepDatasetScope } from '../nodes/grounding.node';
-import { analyzeSql, datasetOfTable, datasetsIn, hasNaturalJoin, tableKey, tableRef } from '../sql/sql-analysis';
-import type { DatasetTableRef, SqlAnalysis, SqlDialect } from '../sql/sql-analysis';
+import { analyzeSql, datasetOfTable, datasetsIn, hasNaturalJoin, tableKey, tableRef } from '../../../common/sql/sql-analysis';
+import type { DatasetTableRef, SqlAnalysis, SqlDialect } from '../../../common/sql/sql-analysis';
 import { neutraliseStepRefs } from '../sql/step-values';
 import { inlinedQueryTableViolations, inlinedQueryTables, schemaQualifiedQueryDatasets, schemaQualifiedViolations } from './dataset-queries';
 

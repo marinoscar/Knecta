@@ -1,12 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { createMemoryRouter, RouterProvider, useLocation } from 'react-router-dom';
 import { AuthContext } from '../../contexts/AuthContext';
-import { createContextDraft } from '../../components/semantic-models/context/contextDraft';
-import { tableKey } from '../../components/semantic-models/wizard/useTableSelection';
-import { clearWizardDraft, FROM_WIZARD, readWizardDraft, writeWizardDraft } from '../../components/semantic-models/wizard/wizardDraft';
+import { FROM_WIZARD } from '../../components/semantic-models/wizard/newConnectionLink';
 import NewConnectionPage from '../../pages/NewConnectionPage';
 import { server } from '../mocks/server';
 import { mockAdminUser } from '../utils/test-utils';
@@ -14,7 +12,7 @@ import { mockAdminUser } from '../utils/test-utils';
 const ALL = ['connections:read', 'connections:write', 'connections:test'];
 
 /** The page at its address, with stubs that show where the person was taken. */
-function open({ fromWizard = false, permissions = ALL }: { fromWizard?: boolean; permissions?: string[] } = {}) {
+function open({ fromWizard = false, permissions = ALL }: { fromWizard?: boolean | ReturnType<typeof wizardState>; permissions?: string[] } = {}) {
   function Elsewhere() {
     const { pathname, search, state } = useLocation();
     return <p data-testid="elsewhere">{JSON.stringify({ at: pathname + search, state })}</p>;
@@ -24,7 +22,7 @@ function open({ fromWizard = false, permissions = ALL }: { fromWizard?: boolean;
       { path: '/connections/new', element: <NewConnectionPage /> },
       { path: '*', element: <Elsewhere /> },
     ],
-    { initialEntries: ['/before', { pathname: '/connections/new', state: fromWizard ? FROM_WIZARD : null }] },
+    { initialEntries: ['/before', { pathname: '/connections/new', state: fromWizard === true ? wizardState() : fromWizard || null }] },
   );
   render(
     <AuthContext.Provider value={{ user: { ...mockAdminUser, permissions } } as never}>
@@ -35,15 +33,9 @@ function open({ fromWizard = false, permissions = ALL }: { fromWizard?: boolean;
 }
 const landed = async () => JSON.parse((await screen.findByTestId('elsewhere')).textContent ?? '');
 
-function keepSelection(tables: [connectionId: string, database: string, table: string][]) {
-  const selection = new Map(tables.map(([connectionId, database, table]) => {
-    const t = { connectionId, database, schema: 'public', table };
-    return [tableKey(t), t] as const;
-  }));
-  const draft = { selection, place: { screen: 'sources' as const }, step: 0, name: 'Ventas y clientes', description: 'Pedidos', context: createContextDraft() };
-  writeWizardDraft(draft);
-  return draft;
-}
+/** What the wizard says of its draft when it sends the person here. */
+const wizardState = (tables = 3, sources = 2) => ({ ...FROM_WIZARD, draftId: 'd-1', tables, sources });
+const BACK = '/semantic-models/new?draft=d-1';
 
 const user = userEvent.setup({ delay: null });
 const field = (name: RegExp) => screen.getByLabelText(name);
@@ -68,11 +60,9 @@ describe('NewConnectionPage', () => {
       }),
     );
   });
-  afterEach(clearWizardDraft);
 
   describe('opened directly', () => {
     it('is a page, not a dialog, that leads back to the connections', async () => {
-      keepSelection([['c-1', 'ventas', 'orders']]);
       open();
 
       expect(screen.getByRole('heading', { level: 1, name: 'New connection' })).toBeInTheDocument();
@@ -148,43 +138,34 @@ describe('NewConnectionPage', () => {
   });
 
   describe('from the New semantic model wizard', () => {
-    it('leads back to the wizard and says that the selection is kept', async () => {
-      const draft = keepSelection([
-        ['c-1', 'ventas', 'orders'],
-        ['c-1', 'ventas', 'customers'],
-        ['c-1', 'inventario', 'stock'],
-      ]);
+    it('leads back to the draft and says that the selection is kept', async () => {
       open({ fromWizard: true });
 
-      expect(screen.getByRole('link', { name: /Back to New semantic model/ })).toHaveAttribute('href', '/semantic-models/new');
+      expect(screen.getByRole('link', { name: /Back to New semantic model/ })).toHaveAttribute('href', BACK);
       expect(screen.getByRole('status')).toHaveTextContent('Your selection is kept while you are here: 3 tables from 2 sources.');
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 
       await user.click(screen.getByRole('button', { name: 'Cancel' }));
-      expect(await landed()).toEqual({ at: '/semantic-models/new', state: null });
-      expect(readWizardDraft()).toBe(draft);
+      expect(await landed()).toEqual({ at: BACK, state: null });
     });
 
     it('counts one table from one source in the singular', () => {
-      keepSelection([['c-1', 'ventas', 'orders']]);
-      open({ fromWizard: true });
+      open({ fromWizard: wizardState(1, 1) });
       expect(screen.getByRole('status')).toHaveTextContent('here: 1 table from 1 source.');
     });
 
-    it('has no selection line without a table, or without a draft', () => {
-      keepSelection([]);
-      open({ fromWizard: true });
+    it('has no selection line without a table', () => {
+      open({ fromWizard: wizardState(0, 0) });
       expect(screen.queryByText(/Your selection is kept/)).not.toBeInTheDocument();
     });
 
     const save = async () => {
-      await user.click(screen.getByRole('button', { name: 'Save and choose tables' }));
+      await user.click(screen.getByRole('button', { name: 'Save and go back' }));
       return landed();
     };
     const test = () => user.click(screen.getByRole('button', { name: 'Test connection' }));
 
-    it('returns with the connection, the draft intact, after a test that saved nothing', async () => {
-      const draft = keepSelection([['c-1', 'ventas', 'orders']]);
+    it('returns to the draft with the connection, after a test that saved nothing', async () => {
       answerTest({ data: { success: true, message: 'Connection successful', latencyMs: 42 } });
       open({ fromWizard: true });
       await fill();
@@ -192,8 +173,7 @@ describe('NewConnectionPage', () => {
       expect(await screen.findByText('Connection successful (42ms)')).toBeInTheDocument();
       expect(created).toEqual([]);
 
-      expect(await save()).toEqual({ at: '/semantic-models/new', state: { addedConnection: 'conn-new' } });
-      expect(readWizardDraft()).toBe(draft);
+      expect(await save()).toEqual({ at: BACK, state: { addedConnection: 'conn-new' } });
     });
 
     it('shows a test that failed, or could not run, and still saves', async () => {
@@ -219,7 +199,7 @@ describe('NewConnectionPage', () => {
     open({ fromWizard: true, permissions: ['connections:read', 'connections:write'] });
     expect(screen.queryByRole('button', { name: 'Test connection' })).not.toBeInTheDocument();
     await fill();
-    await user.click(screen.getByRole('button', { name: 'Save and choose tables' }));
+    await user.click(screen.getByRole('button', { name: 'Save and go back' }));
     await waitFor(async () => expect((await landed()).state).toEqual({ addedConnection: 'conn-new' }));
   });
 });

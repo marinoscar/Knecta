@@ -19,6 +19,7 @@ type Route = [method: 'post' | 'put', path: string, fields: Record<string, unkno
 const ROUTES: Route[] = [
   ['put', `${BASE}/${ID}/context`, {}, 'context'],
   ['post', `${BASE}/context/measure`, {}, 'text'],
+  ['post', `${BASE}/${ID}/context/impact`, {}, 'context'],
   ['post', `${BASE}/runs`, { connectionId: ID, databaseName: 'db', selectedSchemas: ['s'], selectedTables: ['s.t'], name: 'n' }, 'context'],
   ['post', `${BASE}/${ID}/runs`, { scope: 'failed_tables', contextMode: 'override' }, 'context'],
   ['post', `${BASE}/${ID}/elements/draft`, { kind: 'metric', request: 'r' }, 'context'],

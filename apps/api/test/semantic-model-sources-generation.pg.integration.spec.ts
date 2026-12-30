@@ -34,6 +34,7 @@ import { SemanticModelsService } from '../src/semantic-models/semantic-models.se
 import { statedSourceKey } from '../src/semantic-models/sources/dataset-source';
 import { selectionOfRun } from '../src/semantic-models/sources/run-selection';
 import type { PrismaService } from '../src/prisma/prisma.service';
+import { asAdmin } from './helpers/people';
 
 const DB_A = process.env.SMC_GENERATION_IT_DATABASE_A || 'knecta_smc_generation_a';
 const DB_B = process.env.SMC_GENERATION_IT_DATABASE_B || 'knecta_smc_generation_b';
@@ -112,7 +113,7 @@ describeSourcesPg('Generation over two PostgreSQL databases (integration, #644, 
   }
 
   async function generate(name: string, tables: ReturnType<typeof selection>) {
-    const { id } = await models.createRun({ name, selection: tables } as any, userId);
+    const { id } = await models.createRun({ name, selection: tables } as any, asAdmin(userId));
     const result = await execute(id);
     const model = result.run.semanticModelId
       ? await prisma.semanticModel.findUniqueOrThrow({ where: { id: result.run.semanticModelId } })
@@ -327,7 +328,7 @@ describeSourcesPg('Generation over two PostgreSQL databases (integration, #644, 
       regeneration.createRun(
         modelId,
         createRegenerationRunSchema.parse({ scope: 'new_tables', tables: selection(connB, DB_B, ['orders']) }),
-        userId,
+        asAdmin(userId),
       );
 
     beforeAll(async () => {

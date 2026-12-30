@@ -307,7 +307,7 @@ Response:
 
 `context` on `POST /:id/runs` (override), `POST /:id/elements/:elementId/suggestions`, `POST /:id/suggestions/synonyms` and the draft route of epic #618 (`POST /:id/elements/draft`) loses its limit; an override stays one text. `instructions` of `POST /:id/runs` loses its limit too: it joins the same prompt block.
 
-**Transport limit.** These routes, `POST runs`, `PUT context` and `POST context/measure` accept bodies up to 20 MB. Fastify's default is 1 MB, and so is nginx's `client_max_body_size`, which `infra/nginx/nginx.conf` does not set: **both** must be raised for these routes. A larger body is 413. The API docs call it a transport limit. A host proxy in front of the stack needs at least the same (`infra/deploy/knecta.conf` allows 110 MB).
+**Transport limit.** These routes, `POST runs`, `PUT context` and `POST context/measure` accept bodies up to 20 MB. Fastify's default is 1 MB, and so is nginx's `client_max_body_size`, which `infra/nginx/nginx.conf` does not set: **both** must be raised for these routes. A larger body is 413. The API docs call it a transport limit. A host proxy in front of the stack needs at least 52 MB, since context files are uploaded through it (`infra/deploy/knecta.conf` allows 110 MB).
 
 ### 8.7 Regeneration (#644, #647)
 

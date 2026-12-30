@@ -6,6 +6,7 @@
  * current and 428 without it.
  */
 import { api, ApiError } from './api';
+import { catalogFailureMessage } from './catalogFailure';
 
 export type ElementKind = 'dataset' | 'field' | 'relationship' | 'metric';
 export type ReviewStatus = 'needs_review' | 'accepted' | 'rejected';
@@ -35,6 +36,24 @@ export interface ElementSummary {
   note?: string;
 }
 
+export type ProvenanceKind = 'note' | 'document' | 'view' | 'sql_file' | 'query_history' | 'catalog' | 'profile';
+
+/** One source of an element's meaning (#1348): ids, names and counts, never a text. */
+export interface ProvenanceEntry {
+  kind: ProvenanceKind;
+  /** The context part of a note, a document or a SQL file; it may be deleted by now. */
+  partId?: string;
+  /** The section of the part; absent when the whole part was given. */
+  sectionId?: string;
+  pageFrom?: number;
+  pageTo?: number;
+  viewName?: string;
+  /** Statements of a SQL file or of past queries that show it, and distinct ones. */
+  statements?: number;
+  fingerprints?: number;
+  lastSeen?: string;
+}
+
 export interface ModelElement {
   id: string;
   kind: ElementKind;
@@ -50,6 +69,10 @@ export interface ModelElement {
   reasonCode: string | null;
   /** Counts, ratios and check outcomes; never a warehouse row. */
   evidence: Record<string, unknown> | null;
+  /** #1348: where it comes from; null when nothing is known. An older API leaves it out. */
+  provenance?: ProvenanceEntry[] | null;
+  /** #1350: how much a review matters; absent from an older API and from the answer of a write. */
+  review?: ElementReview;
   inModel: boolean;
   editedByUser: boolean;
   decidedByUserId: string | null;
@@ -87,6 +110,18 @@ export interface ElementSummaryCounts extends ElementCounts {
 /** How an element was found. */
 export type ElementOrigin = 'declared' | 'inferred' | 'model_suggested' | 'generated' | 'imported' | 'user';
 
+/** #1350: how much a review of an element matters, worked out when it is read. */
+export interface ElementReview {
+  rank: 'high' | 'medium' | 'low';
+  /** Reason codes, the most important first; the sentences are in `review/reviewReasons.ts`. */
+  reasons: string[];
+  /** How often queries and answers used it; null when that is not known. */
+  uses: number | null;
+}
+
+/** #1350: `review` puts what needs a review first, by risk and use. */
+export type ElementSort = 'review' | 'name';
+
 export interface ElementQuery {
   kind?: ElementKind;
   status?: ReviewStatus;
@@ -96,6 +131,10 @@ export interface ElementQuery {
   origin?: ElementOrigin[];
   q?: string;
   dataset?: string;
+  /** By name when absent. */
+  sort?: ElementSort;
+  /** Only elements with no source beyond the names and the data. */
+  source?: 'names_only';
   page?: number;
   /** 50 by default, at most 100: no screen loads more than one page. */
   pageSize?: number;
@@ -210,12 +249,14 @@ export function isStaleVersion(err: unknown): boolean {
 /** The message every review screen shows for a stale model version. */
 export const STALE_VERSION_MESSAGE = 'Someone changed this model since you opened it. Reload to see the latest version, then try again.';
 
-/** Words for a connection a request names, or should name (#647); null for any other error. */
+/** Words for a connection a request names, or should name (#647), or whose tables cannot be read as it is now (#1344); null for any other error. */
 export function sourceErrorMessage(err: unknown): string | null {
   if (!(err instanceof ApiError)) return null;
   if (err.status === 403 && err.message.includes('connections:read')) {
     return 'You need the permission to read connections to use another connection. Choose one the model already uses.';
   }
+  const failure = catalogFailureMessage(err);
+  if (failure) return failure;
   const details = (err.details ?? {}) as { reason?: string; dataset?: string };
   switch (err.code) {
     case 'UNKNOWN_SOURCE':

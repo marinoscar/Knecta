@@ -1,5 +1,6 @@
 import type { ColumnInfo } from '../../../../connections/drivers/driver.interface';
 import { DEFAULT_VALUE_INDEX_DENY_PATTERNS } from '../../../../common/schemas/settings.schema';
+import { RandomSampleFailedError } from '../../../../discovery/table-profile-sql';
 import { CrossSourceError } from '../../../sources/cross-source-relation';
 import { describeColumnLine } from '../../prompts/describe-dataset-prompt';
 import {
@@ -534,5 +535,71 @@ describe('profileTable', () => {
     }
     expect(evidence[0]).not.toHaveProperty('min');
     expect(evidence[0]).not.toHaveProperty('sampleValues');
+  });
+});
+
+describe('the random sample (#1345)', () => {
+  const columns = [col('id', 'integer'), col('status', 'character varying')];
+  const rows = rowsOf(30);
+
+  /** `answer`: what a statistics statement over random rows gives in place of the usual result. */
+  function setup(answer: 'random' | 'first_rows' | 'too_few' | 'fails' | 'times_out') {
+    const fake = fakeDiscovery(columns, rows);
+    const inner = fake.discovery.profileColumnStats;
+    const asked: unknown[] = [];
+    fake.discovery.profileColumnStats = jest.fn(async (...args: Parameters<ProfileDiscovery['profileColumnStats']>) => {
+      const random = args[6];
+      asked.push(random);
+      if (random && answer === 'fails') throw new RandomSampleFailedError(new Error('TABLESAMPLE is not allowed here'));
+      if (random && answer === 'times_out') throw new RandomSampleFailedError(Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' }));
+      const res = await inner(...args);
+      if (!random) return res;
+      return { data: { ...res.data, sampleKind: answer === 'first_rows' ? ('first_rows' as const) : ('random' as const), ...(answer === 'too_few' ? { tooFewRows: true } : {}) } };
+    });
+    const profile = (extra: Record<string, unknown> = {}) =>
+      profileTable(fake.discovery, {
+        connectionId: 'c', databaseName: 'db', tableFQN: 's.t', foreignKeys: [], rowCountEstimate: 5000, settings: { ...settings, ...extra },
+      });
+    /** The last argument of the values statement: the request for random rows, or the limit. */
+    const valuesArgs = () => jest.mocked(fake.discovery.getTopValuesOfColumns).mock.calls[0].slice(7);
+    return { fake, asked, profile, valuesArgs };
+  }
+
+  it('asks for random rows, with the row estimate, for both statements and records the kind', async () => {
+    const t = setup('random');
+    const profile = await t.profile();
+    expect(t.asked).toEqual([{ rowCountEstimate: 5000 }]);
+    expect(t.valuesArgs()).toEqual([{ rowCountEstimate: 5000 }]);
+    expect(profile.sampleKind).toBe('random');
+    expect(summarizeTableProfile(profile).sampleKind).toBe('random');
+    // Random rows are never the whole table, however few they are
+    expect(profile.readWhole).toBeUndefined();
+  });
+
+  it('asks for none with the setting off', async () => {
+    const t = setup('random');
+    const profile = await t.profile({ randomSample: false });
+    expect(t.asked).toEqual([undefined]);
+    expect(t.valuesArgs()).toEqual([]);
+    expect(profile.sampleKind).toBe('first_rows');
+  });
+
+  it.each(['first_rows', 'too_few', 'fails'] as const)('reads the first rows in every statement when the random sample is %s', async (answer) => {
+    const t = setup(answer);
+    const profile = await t.profile();
+    // One extra statement at most, and none when the first one already read the first rows
+    expect(t.asked).toEqual(answer === 'first_rows' ? [{ rowCountEstimate: 5000 }] : [{ rowCountEstimate: 5000 }, undefined]);
+    expect(t.valuesArgs()).toEqual([]);
+    expect(profile.sampleKind).toBe('first_rows');
+    expect(profile.status).toBe('profiled');
+    expect(profile.sampledRows).toBe(30);
+  });
+
+  it('reads the first rows, which cost little, when the random sample ran out of time', async () => {
+    const t = setup('times_out');
+    const profile = await t.profile();
+    expect(t.asked).toEqual([{ rowCountEstimate: 5000 }, undefined]);
+    expect(profile.sampleKind).toBe('first_rows');
+    expect(profile.status).toBe('profiled');
   });
 });

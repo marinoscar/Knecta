@@ -79,10 +79,3 @@ export function withStoredSecrets(type: ProviderType, sent: Config, stored: Conf
   }
   return result;
 }
-
-/** Every secret of a config as text, those inside a list of headers included. */
-export function secretTexts(type: ProviderType, config: Config): string[] {
-  return (SENSITIVE_FIELDS[type] ?? [])
-    .flatMap((field) => (isRecord(config[field]) ? Object.values(config[field] as object) : [config[field]]))
-    .filter((value): value is string => typeof value === 'string' && value.trim() !== '');
-}
