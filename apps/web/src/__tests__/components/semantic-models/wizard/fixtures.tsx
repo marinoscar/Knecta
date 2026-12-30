@@ -551,9 +551,11 @@ export async function review() {
   fireEvent.click(within(bar()).getByRole('button', { name: /^See the / }));
   return screen.findByRole('dialog', { name: 'Selected tables' });
 }
+/** Closes it and waits until it has left the document: while it slides away a role query no longer finds it, a text query still does. */
 export async function closeReview() {
-  fireEvent.click(within(screen.getByRole('dialog', { name: 'Selected tables' })).getByRole('button', { name: 'Close' }));
-  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Selected tables' })).not.toBeInTheDocument());
+  const sheet = screen.getByRole('dialog', { name: 'Selected tables' });
+  fireEvent.click(within(sheet).getByRole('button', { name: 'Close' }));
+  await waitFor(() => expect(sheet).not.toBeInTheDocument());
 }
 
 export const type = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
