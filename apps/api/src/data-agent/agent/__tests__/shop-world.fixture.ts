@@ -8,6 +8,7 @@ import { dump } from 'js-yaml';
 import { GroundingService } from '../../../ontologies/grounding/grounding.service';
 import type { ContextPack, GroundingOptions } from '../../../ontologies/grounding/grounding.types';
 import { JoinPathResolverService } from '../../../ontologies/join-paths/join-path-resolver.service';
+import { unchangedGraphs } from '../../../ontologies/join-paths/fake-graph-versions.fixture';
 import type { OntologyTopology } from '../../../ontologies/join-paths/join-path-resolver';
 import { queryDatasetView } from '../../../semantic-models/sources/dataset-statement';
 import { twoSourceDatasets } from '../../../semantic-models/sources/__tests__/two-sources.fixture';
@@ -85,7 +86,7 @@ export function grounding(edges = OWN_EDGES) {
       }),
     ),
   };
-  const resolver = new JoinPathResolverService({} as any);
+  const resolver = new JoinPathResolverService({} as any, unchangedGraphs);
   jest.spyOn(resolver, 'getTopology').mockResolvedValue(topology);
   const verified: any = {
     findSimilar: jest.fn(async () => VERIFIED.map(({ embedding: _e, sourceKey, ...v }) => ({ ...v, score: 0.9, datasets: [], ...(sourceKey ? { sourceKey } : {}) }))),

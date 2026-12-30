@@ -17,7 +17,7 @@ import { LlmService, PhaseModelInfo } from '../../llm/llm.service';
 import { SUGGEST_CREATIVE_TEMPERATURE_BOOST } from '../../llm/phase-defaults';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { resolveDataAgentSettings, resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
-import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { RateLimiter } from '../../oauth/rate-limiter';
 import { AgentService } from '../agent/agent.service';
 import { modelWindowTokens } from '../../llm/model-windows';
 import { assertContextFits } from '../context/context-window';
@@ -173,9 +173,9 @@ function bulkAnswers(batches: BulkTarget[][], runs: Array<BatchRun | undefined>)
 @Injectable()
 export class SuggestionsService {
   private readonly logger = new Logger(SuggestionsService.name);
-  readonly limiter = new InMemoryRateLimiter(SUGGESTIONS_RATE_LIMIT, SUGGESTIONS_RATE_WINDOW_MS);
+  readonly limiter = new RateLimiter('semantic-model.suggestions', SUGGESTIONS_RATE_LIMIT, SUGGESTIONS_RATE_WINDOW_MS);
   /** SMS.4: bulk requests have their own limit (each runs up to five model calls per 200 fields). */
-  readonly bulkLimiter = new InMemoryRateLimiter(BULK_SUGGESTIONS_RATE_LIMIT, SUGGESTIONS_RATE_WINDOW_MS);
+  readonly bulkLimiter = new RateLimiter('semantic-model.suggestions.bulk', BULK_SUGGESTIONS_RATE_LIMIT, SUGGESTIONS_RATE_WINDOW_MS);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -185,8 +185,8 @@ export class SuggestionsService {
   ) {}
 
   /** Counts one request for the user; 429 (details.retryAfterSeconds) over 30 per minute. */
-  checkRateLimit(userId: string): void {
-    const hit = this.limiter.hit(userId);
+  async checkRateLimit(userId: string): Promise<void> {
+    const hit = await this.limiter.hit(userId);
     if (!hit.allowed) {
       throw new HttpException(
         {
@@ -365,8 +365,8 @@ export class SuggestionsService {
   }
 
   /** Counts one bulk request for the user; 429 (details.retryAfterSeconds) over 5 per minute. */
-  checkBulkRateLimit(userId: string): void {
-    const hit = this.bulkLimiter.hit(userId);
+  async checkBulkRateLimit(userId: string): Promise<void> {
+    const hit = await this.bulkLimiter.hit(userId);
     if (!hit.allowed) {
       throw new HttpException(
         {

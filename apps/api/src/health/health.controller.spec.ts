@@ -1,6 +1,9 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { HealthCheckService, HealthCheckResult } from '@nestjs/terminus';
 import { HealthController } from './health.controller';
+import { isDraining } from '../common/shutdown';
+
+jest.mock('../common/shutdown', () => ({ isDraining: jest.fn(() => false) }));
 import { DatabaseHealthIndicator } from './indicators/database.indicator';
 import { Neo4jHealthIndicator } from './indicators/neo4j.indicator';
 
@@ -54,6 +57,13 @@ describe('HealthController', () => {
   });
 
   describe('readiness', () => {
+    it('answers 503 without checking anything while the process drains (#1405)', async () => {
+      jest.mocked(isDraining).mockReturnValueOnce(true);
+      await expect(controller.readiness()).rejects.toMatchObject({ status: 503 });
+      expect(mockHealthCheckService.check).not.toHaveBeenCalled();
+      expect(controller.liveness()).toMatchObject({ status: 'ok' });
+    });
+
     it('should call health check service with database and neo4j indicators', async () => {
       const mockResult: HealthCheckResult = {
         status: 'ok',

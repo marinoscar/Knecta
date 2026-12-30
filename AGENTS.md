@@ -436,7 +436,7 @@ The Google Cloud Console must also have `https://knecta.dev.marin.cr/api/auth/go
 - `GET /api/auth/google/callback` - OAuth callback (302 to `/auth/callback`; a refused sign-in carries a fixed `error`: `sign_in_cancelled`, `sign_in_expired`, `authentication_failed`; `docs/SECURITY-ARCHITECTURE.md`, "Single sign-on callbacks")
 - `GET /api/auth/microsoft` - Initiate Microsoft OAuth
 - `GET /api/auth/microsoft/callback` - Microsoft OAuth callback (the same)
-- `POST /api/auth/login` - Email and password sign-in (Public; 404 while password sign-in is off, see "Authentication rules"; one 401 `INVALID_CREDENTIALS` for every failure, 423 `ACCOUNT_LOCKED` after 5 failures for 15 minutes, unknown emails too; 429 over 10 per address per minute; `passwordChangeRequired` and JWT `pcr: true` when the password must change). Only `apps/api/src/auth/password/credential.service.ts` touches `user_credentials` (`apps/api/test/architecture/password-credentials.spec.ts`); first administrator by `INITIAL_ADMIN_AUTH`: `docs/SECURITY-ARCHITECTURE.md`
+- `POST /api/auth/login` - Email and password sign-in (Public; 404 while password sign-in is off, see "Authentication rules"; one 401 `INVALID_CREDENTIALS` for every failure, 423 `ACCOUNT_LOCKED` after 5 failures for 15 minutes, unknown emails too; both counted in PostgreSQL over all API processes, as every request limit, and 503 `LIMITS_UNAVAILABLE` when they cannot be; 429 over 10 per address per minute; `passwordChangeRequired` and JWT `pcr: true` when the password must change). Only `apps/api/src/auth/password/credential.service.ts` touches `user_credentials` (`apps/api/test/architecture/password-credentials.spec.ts`); first administrator by `INITIAL_ADMIN_AUTH`: `docs/SECURITY-ARCHITECTURE.md`
 - `POST /api/auth/refresh` - Refresh access token
 - `POST /api/auth/logout` - Logout and invalidate session
 - `POST /api/auth/logout-all` - Logout from all devices
@@ -835,7 +835,7 @@ At the daily cap every route that calls a model, or starts a job that does, answ
 
 ### Health
 - `GET /api/health/live` - Liveness check
-- `GET /api/health/ready` - Readiness check (includes DB)
+- `GET /api/health/ready` - Readiness check (includes DB); 503 with `details.shutdown` while a process told to stop finishes its answers (#1405)
 
 ## RBAC Model
 
@@ -876,6 +876,9 @@ At the daily cap every route that calls a model, or starts a job that does, answ
 - `refresh_tokens` - JWT refresh tokens (hashed; `device_code_id`: the device session a token was issued to, kept across rotation, set null when the device code is deleted)
 - `allowed_emails` - Allowlist for access control (`invited_role`: optional role name an invited single-sign-on user gets at first sign-in; null means the default role)
 - `device_codes` - Device authorization codes (RFC 8628)
+- `rate_limit_windows` - Request count of one limiter and key in its current fixed window, shared by all API processes (keyed hash of the user id or address; deleted once the window ended)
+- `unknown_login_attempts` - Failed sign-ins of emails without a credential (keyed hash of the email, count, lock, last failure; at most 10,000; old ones deleted)
+- `client_assertion_proofs` - `jti` of a used `private_key_jwt` assertion (keyed hash of client and `jti`, end time)
 - `personal_access_tokens` - Personal access tokens (SHA-256 hash, prefix, expiry, last used, revoked; cascade with the user)
 - `storage_objects` - File metadata, status, storage references
 - `storage_object_chunks` - Multipart upload chunk tracking
@@ -893,7 +896,7 @@ At the daily cap every route that calls a model, or starts a job that does, answ
 - `change_items` - One element a version changed (kind, `lineage_id` that follows it through renames, key, changed field names, whole state `before` and `after`: descriptions, expressions and query text, never logged or audited; cascade with the version)
 - `change_snapshots` - The whole state at some versions, gzip JSON (sensitive like the items; cascade with the version)
 - `change_blobs` - Texts of generation context parts, once per content and model (never logged or audited; cascade with the model)
-- `ontologies` - Graph ontology metadata (status `creating|ready|failed|deleting`, counts, link to semantic model, `data_agent_enabled`, `source_model_hash` of the model the graph was last built from, `source_model_version` its version number, read when the build started, null for a graph built before it was recorded; the semantic model key is Restrict and null for an ontology with business concepts only)
+- `ontologies` - Graph ontology metadata (status `creating|ready|failed|deleting`, counts, link to semantic model, `data_agent_enabled`, `source_model_hash` of the model the graph was last built from, `source_model_version` its version number, read when the build started, null for a graph built before it was recorded; `graph_version`, raised whenever the graph in Neo4j may have changed (#1404); the semantic model key is Restrict and null for an ontology with business concepts only)
 - `ontology_field_values` - Value index: distinct values of low-cardinality text columns per ontology (warehouse data: never logged; cascade with the ontology; all deleted when `dataAgent.valueIndex.enabled` is turned off)
 - `ontology_field_value_stats` - Value index: per field, distinct count, indexed or reason skipped, refresh time; for a time field the earliest and latest date in the warehouse (`range_min`, `range_max`, `range_refreshed_at`; warehouse data like the values: never logged, never returned by a route, deleted with them)
 - `ontology_value_refreshes` - Last value index refresh per ontology (status `running|completed|failed|cancelled`, one step with counts, error code, claim token and heartbeat, who started it; never a value or field name; cascade with the ontology)
@@ -908,7 +911,7 @@ At the daily cap every route that calls a model, or starts a job that does, answ
 - `ontology_doctor_acknowledgements` - A finding snoozed by a person, by ontology and fingerprint, with its end time (cascade with the ontology)
 - `ontology_doctor_schedules` - Per-ontology check-up switches: quick, full, on change, email (a missing row means the defaults: quick and on change on, full and email off; cascade with the ontology)
 - `data_chats` - Data Agent chat conversations (owner, ontology, LLM provider; `benchmark_id` marks a benchmark trial chat, never listed)
-- `data_chat_messages` - Chat messages with metadata (phase artifacts, clarification; `activity` also while the answer is written). Status `generating|complete|failed|clarification_needed|cancelled` (`cancelled`: the owner stopped it, #817); `heartbeat_at` of the process writing the answer (#819); `stop_requested_at`, the stored stop request (#817)
+- `data_chat_messages` - Chat messages with metadata (phase artifacts, clarification; `activity` also while the answer is written). Status `generating|complete|failed|clarification_needed|cancelled` (`cancelled`: the owner stopped it, #817); `heartbeat_at` of the process writing the answer (#819), every 5 s with `heartbeat_fast` set, so that a silent one is ended after 20 s (#1405); `stop_requested_at`, the stored stop request (#817)
 - `data_agent_preferences` - Per-user agent preferences (global and ontology-scoped)
 - `data_agent_verified_queries` - Approved question and SQL pairs per ontology (embedding, status, last validation, `source_key` when the SQL alone does not tell the connection)
 - `data_agent_answer_feedback` - A user's rating of one assistant message (`up`/`down`, reason, comment ≤ 1,000, review requested, review status `none|open|resolved|dismissed`, resolved by/at; unique per message and user; cascade with message, chat, ontology and user)
@@ -1001,10 +1004,11 @@ The generation context of a semantic model is never cut and has no length limit 
 Knecta is built to run as several identical API processes behind a load balancer, sharing PostgreSQL, Neo4j and file storage. Several servers are not supported for real users yet: epic #1401 repairs the places that still assume one process, and a load and failure test must follow. New work adds no such place.
 
 - **Shared state is in PostgreSQL.** Memory holds only what can be lost, or what protects that one process (its connection pools, its reader processes).
-- **A copy in memory says how it becomes current on another server**: a version from the database that is checked before use, or a short expiry. Clearing it in the process that made the change is not enough. Never keep an answer about who may see what without such a check.
+- **A copy in memory says how it becomes current on another server**: a version from the database that is checked before use, or a short expiry. Clearing it in the process that made the change is not enough. Never keep an answer about who may see what without such a check. The copies are listed in `docs/ARCHITECTURE.md`, "Copies in memory and several servers"; add a new one there.
+- **A write that changes the graph of an ontology raises `ontologies.graph_version`** (`bumpGraphVersion`, `apps/api/src/ontologies/graph-version.ts`) after the graph is written; a cache of the graph is kept under the version read before its load.
 - **No sticky sessions.** Start, progress, stop and result of the same work can each reach a different server. A stream is a view; polling a `GET` must work without it.
 - **A local file is a cache.** Whatever another request needs is in file storage or the database.
-- **"Only once" and "at most N" are decided in the database** (a unique key, a conditional update, an advisory lock), never by a `Map`, a flag or a timer in one process. A new limit for each person or address follows the shared store of #1401 once it is merged; until then it uses `InMemoryRateLimiter`.
+- **"Only once" and "at most N" are decided in the database** (a unique key, a conditional update, an advisory lock), never by a `Map`, a flag or a timer in one process. A limit for each person or address is a `RateLimiter` with its own stable name (`apps/api/src/oauth/rate-limiter.ts`), counted in PostgreSQL, and every call is awaited (`apps/api/test/architecture/shared-limits.spec.ts`); a one-time proof uses `SharedLimitStore.useProof`. Only limits that protect the memory of one process stay in it.
 - **A scheduled task runs in every process**: running it twice at the same time is harmless, or one process claims the slot.
 - **Old and new versions run side by side during an update.** A migration works with the previous version: add first, remove in a later release.
 - **A process can end at any moment.** Work it leaves behind is ended or taken over by another (see "Background job rules").
@@ -1311,6 +1315,9 @@ Both OAuth variables are passed to the API container by `infra/compose/base.comp
 - `AZURE_OPENAI_API_KEY` / `AZURE_OPENAI_ENDPOINT` / `AZURE_OPENAI_DEPLOYMENT` / `AZURE_OPENAI_API_VERSION` - Azure OpenAI configuration (env var fallback)
 
 Note: Snowflake Cortex and Databricks providers are DB-only (no env var fallback).
+
+**Stopping (#1405):**
+- `SHUTDOWN_DRAIN_SECONDS` - Longest time a process told to stop (SIGTERM, SIGINT) takes to finish the Data Agent answers it is writing (web and MCP `ask_question`, both modes) before it exits (default: 0, which ends them at once and exits within 3 s; a whole number, anything else is 0). Above 0: `/api/health/ready` answers 503 at once, other background jobs are given back at once, and the process waits at least 10 s. Keep 0 with one server; 360 covers Deep research at its default limit. The platform's time before it kills the container must be longer (`stop_grace_period`, 390s in both compose files). Passed to the API container by `base.compose.yml` and `infra/deploy/compose.yml`
 
 **Warehouse connection pool (Data Agent queries):**
 - `WAREHOUSE_POOL_MAX_PER_KEY` - Sessions per connection (default: 4)

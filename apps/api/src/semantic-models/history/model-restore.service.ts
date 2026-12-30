@@ -10,7 +10,7 @@ import { versionViewOf, type HistoryVersionView } from '../../change-history/his
 import { openModelHistory, readModelState, withModelHistory } from '../../change-history/model-history';
 import { documentFromState } from '../../change-history/model-state';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
-import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { RateLimiter } from '../../oauth/rate-limiter';
 import { countsOf, type RestoreCounts } from '../../ontologies/business/business-restore';
 import { readUsersOfChange, type ElementUsers } from '../../ontologies/field-dependents';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -97,7 +97,7 @@ function refusalFrom(error: unknown): RestoreRefusal {
 @Injectable()
 export class ModelRestoreService {
   private readonly logger = new Logger(ModelRestoreService.name);
-  private readonly limiter = new InMemoryRateLimiter(RESTORES_PER_MINUTE, 60_000);
+  private readonly limiter = new RateLimiter('semantic-model.restore.model', RESTORES_PER_MINUTE, 60_000);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -113,7 +113,7 @@ export class ModelRestoreService {
     expectedVersion: number | undefined,
     userId: string,
   ): Promise<ModelRestorePreview | RestoredModel> {
-    this.checkRateLimit(userId);
+    await this.checkRateLimit(userId);
     const model = await this.elements.ensureRows(id);
     assertModelNotDeleting(model);
     if (!dryRun) requireModelVersion(expectedVersion);
@@ -142,8 +142,8 @@ export class ModelRestoreService {
     return { version, counts, impact };
   }
 
-  private checkRateLimit(userId: string): void {
-    const hit = this.limiter.hit(userId);
+  private async checkRateLimit(userId: string): Promise<void> {
+    const hit = await this.limiter.hit(userId);
     if (hit.allowed) return;
     throw new HttpException(
       { code: 'TOO_MANY_REQUESTS', message: 'Too many restores; try again later', details: { retryAfterSeconds: hit.retryAfterSeconds } },

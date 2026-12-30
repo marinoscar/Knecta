@@ -49,7 +49,7 @@ describe('Usage rebuild routes (#1055)', () => {
   beforeEach(async () => {
     resetPrismaMock();
     setupBaseMocks();
-    context.app.get(AnswerUsageJobsController).startLimiter.reset();
+    await context.app.get(AnswerUsageJobsController).startLimiter.reset();
     db = context.prismaMock;
     db.$transaction.mockImplementation((work: any) => (typeof work === 'function' ? work(db) : Promise.all(work)));
     db.$queryRaw.mockImplementation(async (sql: any) => ((sql.strings ?? sql).join('').includes('FOR SHARE') ? [{ status: 'ready' }] : [{ total: 0 }]));

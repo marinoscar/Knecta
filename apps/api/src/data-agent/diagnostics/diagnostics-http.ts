@@ -1,6 +1,6 @@
 import { HttpException, HttpStatus } from '@nestjs/common';
 import type { FastifyReply } from 'fastify';
-import type { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import type { RateLimiter } from '../../oauth/rate-limiter';
 
 /**
  * What the owner routes (DIAG.3, #517) and the administrator routes (DIAG.4,
@@ -32,13 +32,13 @@ export const DIAGNOSTICS_LEVEL_NOTE =
   '(the answer among them) is replaced by a marker; level full is the stored record unchanged and is sensitive.';
 
 /** One hit of the caller's limit; 429 `TOO_MANY_REQUESTS` with `Retry-After` when over it. */
-export function countDiagnosticsDownload(
-  limiter: InMemoryRateLimiter,
+export async function countDiagnosticsDownload(
+  limiter: RateLimiter,
   userId: string,
   res: FastifyReply,
   message = 'Too many diagnostics downloads; try again later',
-): void {
-  const limit = limiter.hit(userId);
+): Promise<void> {
+  const limit = await limiter.hit(userId);
   if (limit.allowed) return;
   res.header('Retry-After', String(limit.retryAfterSeconds));
   throw new HttpException(

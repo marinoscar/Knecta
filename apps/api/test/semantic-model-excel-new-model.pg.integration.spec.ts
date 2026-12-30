@@ -137,10 +137,8 @@ describeIfDb('A new semantic model from a workbook (PostgreSQL, #1263)', () => {
   });
 
   // Checks and imports are each limited to ten per person and minute: every test starts anew
-  beforeEach(() => {
-    const { SemanticModelExcelNewModelService } = require('../src/semantic-models/excel/semantic-model-excel-new-model.service');
-    const { ExcelRateLimit } = require('../src/excel-jobs/excel-rate-limit');
-    Object.assign(real.module.get(SemanticModelExcelNewModelService, { strict: false }), { checks: new ExcelRateLimit(), imports: new ExcelRateLimit() });
+  beforeEach(async () => {
+    await db.rateLimitWindow.deleteMany();
   });
 
   afterAll(async () => {

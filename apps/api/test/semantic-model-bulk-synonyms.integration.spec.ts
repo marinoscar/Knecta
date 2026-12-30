@@ -59,8 +59,8 @@ describe('Bulk synonym suggestions and add_synonyms (Integration, SMS.4)', () =>
     resetPrismaMock();
     setupBaseMocks();
     jest.restoreAllMocks();
-    context.app.get(SuggestionsService).limiter.reset();
-    context.app.get(SuggestionsService).bulkLimiter.reset();
+    await context.app.get(SuggestionsService).limiter.reset();
+    await context.app.get(SuggestionsService).bulkLimiter.reset();
     failFor = null;
     store = createFakePrisma();
     traces = [];

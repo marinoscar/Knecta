@@ -158,10 +158,10 @@ describeIfDb('Data gaps on PostgreSQL (integration, #1234)', () => {
     await settings({ diagnostics: { enabled: true }, usage: { enabled: true } });
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
     const limited = provider('../src/data-agent/usage/data-gaps.controller', 'DataGapsController');
-    limited.listLimiter.reset();
-    limited.exportLimiter.reset();
+    await limited.listLimiter.reset();
+    await limited.exportLimiter.reset();
   });
 
   afterAll(async () => {
@@ -221,7 +221,7 @@ describeIfDb('Data gaps on PostgreSQL (integration, #1234)', () => {
     const usageController = provider('../src/data-agent/usage/answer-usage.controller', 'AnswerUsageController');
     const period = { from: new Date(Date.now() - 5 * DAY).toISOString(), to: new Date().toISOString() };
     const everything = async () => {
-      for (const limiter of ['summaryLimiter', 'patternsLimiter', 'elementsLimiter', 'exportLimiter']) usageController[limiter].reset();
+      for (const limiter of ['summaryLimiter', 'patternsLimiter', 'elementsLimiter', 'exportLimiter']) await usageController[limiter].reset();
       const seen: Record<string, unknown> = {
         summary: await data(`${id}/answers/usage/summary`, period, 'admin'),
         patterns: await data(`${id}/answers/usage/patterns`, period, 'admin'),

@@ -231,6 +231,18 @@ Another proxy or load balancer in front needs at least the same limit.
 
 See [UPDATE.md](UPDATE.md) for full details, options (`--no-cache`, `--skip-proxy`), rollback procedures, and troubleshooting.
 
+### Stopping the API without cutting off answers (#1405)
+
+By default an update ends the Data Agent answers being written (they show as interrupted and can be asked again) and the old API exits within 3 seconds. `SHUTDOWN_DRAIN_SECONDS` in `.env` lets it finish them first:
+
+| | |
+|---|---|
+| Default `0` | As before. **Keep it with one server**: while the old API waits, the new one has not started, so Knecta is unavailable to everyone for that time |
+| Above `0` | On SIGTERM `/api/health/ready` answers 503 at once, requests are still served, background jobs are given back, and the API waits for the answers, at least 10 and at most this many seconds. What still runs then ends as interrupted |
+| Several servers | `360` covers Deep research at its default limit of 300 seconds |
+
+The platform must give the container longer than that before it kills it: `compose.yml` sets `stop_grace_period: 390s` on `api` (Kubernetes: `terminationGracePeriodSeconds`; ECS: `stopTimeout`, at most 120 seconds on Fargate). Raise it if you set more than 360. A load balancer must take a server out within 10 seconds of `/api/health/ready` answering 503.
+
 ### Data import streaming location (#818)
 
 `knecta.conf` now serves `/api/data-imports/runs/.../stream` from the same long-timeout, unbuffered location as the semantic model stream:

@@ -37,11 +37,13 @@ export interface ClaimHooks<W = undefined> {
   onClosed?: () => void;
   /** A database that cannot be reached is an error for whoever awaits a proof or a step. Without it the job goes on for `CLAIM_STALE_MS`, when another process may have it. */
   strict?: boolean;
+  /** How often the sign of life is given; `HEARTBEAT_INTERVAL_MS` without it. */
+  everyMs?: number;
 }
 
 /**
  * The proof that this process holds a job (#772): a token in its row, renewed
- * every `HEARTBEAT_INTERVAL_MS` until the job ends, the claim is lost or
+ * every `HEARTBEAT_INTERVAL_MS` (or `everyMs`) until the job ends, the claim is lost or
  * `close`. Whoever takes the job away replaces or clears the token, so every
  * write that is conditional on it fails afterwards.
  *
@@ -68,7 +70,7 @@ export class JobClaim<W = undefined> {
     this.id = job.id;
     this.token = job.token;
     this.confirmedAt = (job.since ?? new Date()).getTime();
-    this.heartbeat = setInterval(() => void this.isHeld(), HEARTBEAT_INTERVAL_MS);
+    this.heartbeat = setInterval(() => void this.isHeld(), hooks.everyMs ?? HEARTBEAT_INTERVAL_MS);
     this.heartbeat.unref?.();
   }
 

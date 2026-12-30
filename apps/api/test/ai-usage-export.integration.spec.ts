@@ -35,7 +35,7 @@ describe('AI usage export (integration)', () => {
   beforeEach(async () => {
     resetPrismaMock();
     setupBaseMocks();
-    context.module.get(AiUsageController, { strict: false }).exportLimiter.reset();
+    await context.module.get(AiUsageController, { strict: false }).exportLimiter.reset();
     service.limits = { ...defaults };
     admin = await createMockAdminUser(context);
   });

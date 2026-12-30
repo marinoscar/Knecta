@@ -542,6 +542,7 @@ Work runs inside the API process; there is no job queue or worker container.
 | Ontology deletion (resumed after a restart) | After the request returns | `ontologies/deletion/` |
 | Semantic model deletion (resumed after a restart) | After the request returns | `semantic-models/deletion/` |
 | Bulk synonym suggestions (interrupted, not resumed, after a restart); their rows are deleted hourly, 24 hours after they ended | After the request returns | `semantic-models/suggestions/` |
+| Clean-up of the shared request limits (ended windows and proofs, old unknown-email locks) | Every 15 minutes, in every process | `common/shared-limits/` |
 | Excel export, check and import of workbooks (interrupted after a restart); their rows, files and reports are deleted hourly, 24 hours after they ended. Exports, checks and imports of a semantic model and of an ontology start one, as do the check and the creation of a new semantic model from a workbook (`docs/specs/EXCEL-WORKBOOKS.md` §7) | After the request returns | `excel-jobs/` |
 | Ontology Doctor check-ups (a background job with named steps; one without a sign of life for 2 minutes is ended by any process) | On request, on a schedule (every 15 minutes), after a rebuild or model change | `ontologies/doctor/`, `common/jobs/` |
 | Semantic model generation and regeneration runs | After the request returns; ended as `interrupted` after a restart | `semantic-models/runs/`, `common/jobs/` |
@@ -563,9 +564,9 @@ Work runs inside the API process; there is no job queue or worker container.
 | File | Does |
 |---|---|
 | `job-steps.ts` | Typed steps, the weighted percentage and the view `JobProgressView` |
-| `job-claim.ts` | The claim: a token in the row, a heartbeat every 20 s, stale after 2 minutes |
+| `job-claim.ts` | The claim: a token in the row, a heartbeat every 20 s, stale after 2 minutes (answers: every 5 s, 20 s) |
 | `job-recorder.ts` | Writes progress (at most once a second, and on every step change) and the end of the job |
-| `job-sweep.ts` | One timer, at start-up and every 30 s: asks each registered job type to end or resume its abandoned rows |
+| `job-sweep.ts` | At start-up and every 30 s (answers: every 5 s, `sweepEveryMs`): asks each registered job type to end or resume its abandoned rows |
 | `job-runner.ts` | `JobRunner`: starts the work outside the request, cancels it, gives its rows back on shutdown |
 | `my-jobs.ts` | What a type gives as `mine` in its registration, so that `GET /api/jobs/mine` (`src/jobs/`, #830) lists a person's own jobs of it |
 
@@ -587,7 +588,8 @@ To cancel, the route writes a flag into the row (202) and calls `jobs.cancel(typ
 #### Restart and shutdown
 
 - **Shutdown.** On SIGTERM or SIGINT, `main.ts` calls `JobRunner.shutdown()`: each held job stops and its type's `release` gives back or ends its rows, within 3 s (`common/shutdown.ts`).
-- **Crash.** A `running` row with no token, or no sign of life for 2 minutes, is abandoned. The sweep of any API process takes it, by a conditional write, so only one wins.
+- **Shutdown with a drain (#1405).** With `SHUTDOWN_DRAIN_SECONDS` above 0 (default 0), in this order: `GET /api/health/ready` answers 503 (`/live` stays 200); requests are still served; `JobRunner.beginDrain()` gives back the jobs of every type except those marked `drains` (Data Agent answers) and stops every sweep, and no scheduled or triggered check-up starts; the process waits until no answer is being written and every response that carries one (web stream, MCP `ask_question`) is sent, at least 10 s and at most the limit, answers started meanwhile included and benchmark trials not waited for; then `JobRunner.shutdown()` ends what is left as `interrupted`, within 3 s, and the process exits. A second signal changes nothing. A job that a request starts on a draining process runs until that last step. The platform's time before it kills the process must be longer than the limit plus 3 s (`stop_grace_period`).
+- **Crash.** A `running` row with no token, or no sign of life for 2 minutes, is abandoned. The sweep of any API process takes it, by a conditional write, so only one wins. A Data Agent answer has its own timing, so that a person who waits learns of it within 30 s: a sign of life every 5 s, stale after 20 s, a sweep every 5 s (`job-timing.ts`). Both are written and compared in the database's time, and only a row marked `heartbeat_fast` has the short limit: the version that runs beside this one during an update keeps 2 minutes. A living process can be stalled for about 15 s before an answer is taken for dead; its own end is then refused.
 - **Interrupt or resume.** `onAbandoned: 'interrupt'` ends the work with the code `interrupted` (ontology builds and the #819 rows). `'resume'` takes it over and goes on, for steps that can be repeated (ontology deletions).
 - A maintenance command without an HTTP server sweeps nothing.
 
@@ -652,6 +654,51 @@ this.jobs.start(REFRESH, job, async (job, signal) => {
 ```
 
 A resumed job does the same from `recover`: it takes the row over with a new token (a conditional update on `abandoned()`), then `await jobs.start(...).done`.
+
+### 5.8 Copies in memory and several servers
+
+API processes share PostgreSQL, Neo4j and file storage, and nothing tells one process what another did (epic #1401). So a copy in memory is either checked against a version in the database before use, or expires. Several servers are not supported for real users yet.
+
+**The graph of an ontology** (#1404). `ontologies.graph_version` is raised by an increment whenever the graph in Neo4j may have changed: with the outcome of a build, successful or failed; after a build that lost its claim or whose process ended; at the end of a retry of later steps; after a refresh of the business projection that wrote; and during a deletion. A process reads the version **before** it loads and keeps the entry under it, so a load that overlaps a change is never kept under the new number. A context pack reads it once and uses it for the catalog, the topology and the joins. There is no time to live: an unchanged ontology is read from Neo4j once, at the cost of one read by primary key per use.
+
+**Writes of the business projection** from several processes run one at a time, on the lock of the `OntologyBuildFence` node. The node also holds the layer version last written: a refresh that read an older one reads PostgreSQL again instead of writing over the newer one. At its end a refresh clears `projection_stale` and sets it again when the layer version changed meanwhile.
+
+| Copy | Kept | How it becomes current on another server | How late it can be |
+|---|---|---|---|
+| `GroundingService.catalogCache` | Names of datasets, fields, metrics; which nodes have a vector | `graph_version`, checked before use | Not late |
+| `JoinPathResolverService.cache` | Datasets and declared relationships | `graph_version`, checked before use | Not late |
+| `BusinessSlicesService.cache` | Index, summary and overview of the business layer | Key: layer version, `graph_version` and a per-process generation, all read before the load; nothing is kept while `projection_stale` | Not late |
+| `BusinessProjectionService.queues`, `generations`, `isRefreshing` | Order of the refreshes of this process | Not copies of data. Across processes: the lock and the layer version above, and `projection_stale`. `isRefreshing` does not see another process, which the stale mark and `graph_version` cover | Not late |
+| `StarterQuestionsService.templateCache` | Starter questions built from names | Key: built model hash, the model's update time, layer version and deny patterns, read on every call | Not late |
+| `BusinessItemsReader.entries` | Items of the business model | Layer version, checked before use | Not late |
+| `QueryColumnsCache` (`DatasetColumnsService`) | Columns of a query dataset's result | Key: model version and a digest of the dataset's source. A change in the warehouse or in the connection does not change the key | 10 minutes, the same on one server |
+| `ClientMetadataDocumentsService.jwksCache` | Public keys of an AI app that signs in with `private_key_jwt` | Expiry only (the cache headers of the keys, 5 minutes to 24 hours). A refreshed client document drops them on that process only; a signature with an unknown key fetches them again | Up to 24 hours: another server can still accept a key the app has withdrawn |
+| `LlmProviderService` | Decrypted provider settings; the provider list | Expiry only | 60 seconds: another server can still use a disabled provider that is chosen by name, or a replaced key, and list the old providers. The default provider is read on every call |
+| Password sign-in switch, API reference switch | One flag each | Expiry only | 5 seconds |
+| `CatalogListingCache` | Table listings of a connection | Key holds the connection's `updated_at`, and the connection row is read on every request: a changed connection has a new key and a deleted one answers 404 | Not late for a change of the connection; a change in the warehouse up to 5 minutes |
+| `WarehouseConnectionPool` | Open sessions | Key holds a hash of the connection settings, credentials included, read on every call | A changed or deleted connection is never reused; its old sessions close when idle |
+
+Request limits, unknown-email locks and one-time proofs are counted in PostgreSQL (5.9). The "Answer now" handle of a Deep research answer is still in one process (#1422).
+
+During a rolling update a server of the previous version does not raise `graph_version`: what it builds is seen by the others after the next change by a new server, or a restart.
+
+### 5.9 Shared Request Limits
+
+Request limits, the lock of unknown sign-in emails and the one-time use of client assertions are counted in PostgreSQL (`common/shared-limits/`), because any request can reach any API process. `SharedLimitStore` is the one interface; a route's limit is a `RateLimiter(name, limit, windowMs)` (`oauth/rate-limiter.ts`) whose `await limiter.hit(key)` is one statement. The name keeps limits apart and must be unique and stable. A request fails when the store cannot be reached. Tables, keys and clean-up: [SECURITY-ARCHITECTURE.md](SECURITY-ARCHITECTURE.md#request-limits-unknown-email-locks-and-one-time-proofs). Limits that protect the memory of one process stay in that process.
+
+### 5.10 Before several servers serve real users
+
+**Several servers are not supported.** Epic #1401 made three things right for more than one process: the copies of an ontology (5.8), answers that finish before a process stops (5.7) and the shared limits (5.9). The list below is what is still missing. It may be incomplete: only the load and failure test can show that.
+
+| Missing | Today |
+|---|---|
+| Load balancer setup | The compose files run one `api` container, and `infra/deploy/knecta.conf` sends to one address. No setup or operator guide for several servers exists. A balancer needs: the health check on `GET /api/health/ready`; a server taken out within 10 seconds of a 503 (draining); `SHUTDOWN_DRAIN_SECONDS` above 0 (360 covers Deep research at its default limit), 0 by default; a stop grace period longer than it (`stop_grace_period: 390s` in the compose files); the long timeouts, unbuffered streams and body size limits of the provided Nginx configuration. No sticky sessions |
+| Neo4j recovery and readiness | A process does not start while Neo4j cannot be reached. `/api/health/ready` checks Neo4j, so while it is down every server answers 503 at once, and a balancer would take all of them out, also for work that needs no graph. Recovery of Neo4j under several servers is neither designed nor tested |
+| Load and failure test | None with the planned number of active users, and none that kills a server under load |
+| Warehouse sessions | Counted per server: `WAREHOUSE_POOL_MAX_PER_KEY` (default 4) for each connection and its parameters, so N servers can open N times as many on a warehouse |
+| Deep research "Answer now" | The run's handle is in the memory of the process that writes the answer (`data-agent/agent/research/run-registry.ts`); a request that reaches another server answers 409 `RESEARCH_NOT_RUNNING` (#1422). Stop works from any server |
+| Answer benchmarks | A process that starts resumes every live benchmark, and its runner records any trial marked `running` as interrupted, also one that another server is running (`benchmarks/runner/benchmarks.service.ts`). Two servers can then run one benchmark, with trials recorded as errors |
+| Device sign-in polling | The `slow_down` answer to a device that polls too often is decided in the memory of each process (`device-auth/device-auth.service.ts`), so it is looser with more servers |
 
 ---
 
