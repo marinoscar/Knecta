@@ -21,6 +21,7 @@ import { CatalogService } from '../../src/catalog/catalog.service';
 import { LlmService } from '../../src/llm/llm.service';
 import { AgentService } from '../../src/semantic-models/agent/agent.service';
 import { DocumentProcess } from '../../src/common/documents/document-process';
+import { GraphSlicesService } from '../../src/ontologies/graph-slices.service';
 import { mockChangeHistoryTables } from '../helpers/change-history-tables';
 import type { OpenAccessService } from '../helpers/open-access';
 import { copy, itemByKey, read, rowsFor, salesDocument } from '../../src/change-history/__tests__/fixtures';
@@ -1127,6 +1128,40 @@ describe('Real responses match the API reference', () => {
       db.ontology.findUnique.mockResolvedValue({ ...ontology(), status: 'deleting', build: { ...build(), status: 'failed' }, deletion });
       const deleting = (await get()).data;
       expect([deleting.deletion.canRetry, deleting.build.canRetry]).toEqual([true, false]);
+    });
+
+    it('data link and the ontologies of a model (OSL.1)', async () => {
+      const stored = {
+        version: '0.1.1',
+        semantic_model: [{ name: 'sales', datasets: [{ name: 'orders', source: 'sales.public.orders', fields: [{ name: 'id' }] }] }],
+      };
+      const graph = jest
+        .spyOn(context.app.get(GraphSlicesService, { strict: false }), 'datasetTables')
+        .mockResolvedValue({ tables: [{ name: 'orders', kind: 'table', fieldCount: 1 }], more: false });
+      db.ontology.findUnique.mockResolvedValue({ ...ontology(), sourceModelHash: null, semanticModel: { id: ID, name: 'Sales', modelVersion: 3, model: stored } });
+      db.semanticModel.findUnique.mockResolvedValue({ ...model(), model: stored });
+      db.semanticModelSource.findMany.mockResolvedValue([source()]);
+
+      const link = (await matches('get', '/api/ontologies/{id}/data-link', 200, { params: { id: ID } })).data;
+      expect(link).toMatchObject({ graph: 'unknown', semanticModel: { id: ID, canEdit: true }, tables: [{ name: 'orders', inGraph: true }] });
+      expect(link.sources).toHaveLength(1);
+
+      db.ontology.findUnique.mockResolvedValue({ ...ontology(), semanticModelId: null, semanticModel: null });
+      expect((await matches('get', '/api/ontologies/{id}/data-link', 200, { params: { id: ID } })).data.semanticModel).toBeNull();
+
+      db.ontology.findMany.mockResolvedValue([{ id: ID, name: 'Sales', status: 'ready', sourceModelHash: null, dataAgentEnabled: true }]);
+      db.ontologyConcept.findMany.mockResolvedValue([
+        prismaRow('OntologyConcept', {
+          ontologyId: ID,
+          name: 'Order',
+          type: 'EntityType',
+          relationships: [],
+          mapping: { objectMappings: [{ expression: 'orders.id' }], linkMappings: [] },
+        }),
+      ]);
+      const used = (await matches('get', '/api/semantic-models/{id}/ontologies', 200, { params: { id: ID } })).data;
+      expect(used).toMatchObject({ hidden: 0, items: [{ concepts: { total: 1, withData: 1 } }], tables: [{ dataset: 'orders', concepts: [{ name: 'Order' }] }] });
+      graph.mockRestore();
     });
 
     describe('value index', () => {

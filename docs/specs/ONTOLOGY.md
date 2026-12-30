@@ -922,6 +922,21 @@ Rules:
 
 How the web app uses them: [`docs/ONTOLOGY-EXPERIENCE.md`](../ONTOLOGY-EXPERIENCE.md), "Physical view".
 
+### 5b. Data link and the ontologies of a model (OSL.1)
+
+```http
+GET /api/ontologies/:id/data-link          # ontologies:read, level use
+GET /api/semantic-models/:id/ontologies    # semantic_models:read, level use
+```
+
+The facts that link an ontology to its data. Code: `data-link.service.ts`, `data-link.controller.ts` and `model-ontologies.controller.ts` in `apps/api/src/ontologies/` (the second route lives here because the semantic models do not import the ontologies). Fields and examples: [`docs/API.md`](../API.md), "GET /ontologies/:id/data-link". Both only read PostgreSQL and the graph: no warehouse, no model call, not audited, never a description, expression or query text.
+
+- **Whether the graph is current** is told by `sourceModelHash` alone (`graphState`): `current`, `out_of_date` or `unknown` (no model or no recorded hash). `sourceModelVersion` is not compared: a version also rises for changes that leave the graph as it is.
+- **`data-link`** lists the datasets of the stored model, with their source read through `dataset-source.ts` and `SemanticModelSourcesService` (`sourceKey: null` when it cannot be told) and `inGraph` from the dataset names of the graph. It answers for an ontology of any status; at most 5,000 tables (`truncated`).
+- **A hidden model** (no `use` on it): `semanticModel: { "hidden": true }`, no `sources`, and `tables` from the graph only, with `sourceKey: null` and `notInGraph: 0`. No connection name reaches the person.
+- **`.../ontologies`** lists the ontologies on the model that the person reaches and counts the others in `hidden`; without `ontologies:read` all are counted there and `items` and `tables` are empty. `tables` has every dataset of the stored model, with the concepts whose stored mapping reads it (`[]` when none).
+- **Concept counts** come from `conceptDataCounts` (`business/mapping-status.ts`): entity concepts that are not calculated, and those of them that are `mapped` or `partial` ([Mapping status](#mapping-status-bo6)).
+
 ---
 
 ### 6. Export Ontology as RDF

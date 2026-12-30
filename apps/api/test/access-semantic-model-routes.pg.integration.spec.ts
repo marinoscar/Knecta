@@ -48,6 +48,7 @@ const MODEL_ROUTES: Record<string, Level> = {
     'use',
     `GET
      GET /access
+     GET /ontologies
      GET /yaml
      GET /export
      GET /runs

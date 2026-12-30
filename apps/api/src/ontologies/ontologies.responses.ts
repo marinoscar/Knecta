@@ -87,6 +87,70 @@ export const OntologyPageSchema = component(
   }),
 );
 
+const GraphStateSchema = z
+  .enum(['current', 'out_of_date', 'unknown'])
+  .describe('Whether the graph is the one of the stored semantic model, told by its hash and never by a version. `unknown`: no semantic model, or no hash recorded.');
+
+export const OntologyDataLinkSchema = component(
+  'OntologyDataLink',
+  z.object({
+    semanticModel: z
+      .union([
+        z.object({ id: z.string(), name: z.string(), version: z.number(), canEdit: z.boolean().describe('You may change it: level `edit` on it and `semantic_models:write`.') }),
+        HiddenSemanticModelSchema,
+      ])
+      .nullable()
+      .describe('Null when the ontology has business concepts only.'),
+    graph: GraphStateSchema,
+    sources: z
+      .array(z.object({ key: z.string(), connectionName: z.string().nullable(), dbType: z.string(), databaseName: z.string().nullable() }))
+      .describe('The connections of the semantic model, first first. Empty when the model is hidden or there is none.'),
+    tables: z
+      .array(
+        z.object({
+          name: z.string(),
+          kind: z.enum(['table', 'query']),
+          sourceKey: z.string().nullable().describe('Key in `sources`; null when it cannot be told, or the model is hidden.'),
+          fieldCount: z.number(),
+          inGraph: z.boolean(),
+        }),
+      )
+      .describe('The tables of the stored semantic model; when the model is hidden, those of the graph only.'),
+    notInGraph: z.number().describe('Tables of the stored model that the graph does not have yet; 0 when the model is hidden.'),
+    truncated: z.boolean().describe('More than 5,000 tables: only the first 5,000 are listed.'),
+  }),
+);
+
+export const SemanticModelOntologiesSchema = component(
+  'SemanticModelOntologies',
+  z.object({
+    items: z
+      .array(
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          status: z.enum(['ready', 'failed', 'creating', 'deleting']),
+          graph: GraphStateSchema,
+          canEdit: z.boolean().describe('You may change it: level `edit` on it and `ontologies:write`.'),
+          dataAgentEnabled: z.boolean(),
+          concepts: z
+            .object({ total: z.number(), withData: z.number() })
+            .describe('Entity concepts that are not calculated, and those of them whose mapping status is `mapped` or `partial`.'),
+        }),
+      )
+      .describe('The ontologies on the model that you can reach, by name.'),
+    hidden: z.number().describe('How many more use the model that you cannot reach; all of them without `ontologies:read`.'),
+    tables: z
+      .array(
+        z.object({
+          dataset: z.string(),
+          concepts: z.array(z.object({ ontologyId: z.string(), name: z.string(), displayName: z.string() })),
+        }),
+      )
+      .describe('Every dataset of the stored model, with the concepts of the reachable ontologies whose mapping reads it. Empty without `ontologies:read`.'),
+  }),
+);
+
 export const GraphNodeSchema = component(
   'GraphNode',
   z.object({
