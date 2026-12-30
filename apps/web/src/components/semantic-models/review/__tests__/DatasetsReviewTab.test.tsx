@@ -308,6 +308,34 @@ describe('DatasetsReviewTab', () => {
     expect(await screen.findByText('orders.order_date saved and accepted')).toBeInTheDocument();
   });
 
+  it('sets the number format of a field with no data type, and not for a date (#1489)', async () => {
+    viewport(1400);
+    const user = userEvent.setup();
+    const bodies: any[] = [];
+    server.use(
+      http.patch('*/api/semantic-models/:id', async ({ request }) => {
+        bodies.push(await request.json());
+        return HttpResponse.json({ data: { id: MODEL, modelVersion: VERSION + 1 } });
+      }),
+    );
+    renderTab();
+    await user.click(await screen.findByText('order_date'));
+    let panel = await screen.findByRole('complementary');
+    expect(within(panel).queryByRole('region', { name: 'Number format' })).not.toBeInTheDocument();
+    await user.click(screen.getByText('legacy_flag'));
+    panel = await screen.findByRole('complementary');
+    const section = await within(panel).findByRole('region', { name: 'Number format' });
+    await user.click(within(section).getByRole('combobox', { name: 'Kind' }));
+    await user.click(await screen.findByRole('option', { name: 'Percent' }));
+    expect(within(panel).getByRole('button', { name: 'Save' })).toBeDisabled();
+    expect(panel).toHaveTextContent('Choose how the value is stored to save.');
+    await user.click(within(section).getByRole('radio', { name: '12.5 means 12.5%' }));
+    await user.click(within(panel).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    const field = bodies[0].model.semantic_model[0].datasets[0].fields[2];
+    expect(field.custom_extensions).toEqual(knecta({ number_format: { kind: 'percent', decimals: 1, percent_scale: 'percent' } }));
+  });
+
   it('lists the problems of a 422 and offers Reload on a stale version', async () => {
     viewport(1400);
     const user = userEvent.setup();

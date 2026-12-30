@@ -1023,3 +1023,49 @@ describe('MetricEditor: phone', () => {
     expect(within(editor()).getByText('turnover')).toBeInTheDocument();
   });
 });
+
+describe('MetricEditor: number format (#1489)', () => {
+  const choose = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+    await user.click(within(editor()).getByRole('combobox', { name: 'Kind' }));
+    await user.click(await screen.findByRole('option', { name }));
+  };
+
+  it('stores the chosen format and keeps the other entries', async () => {
+    const user = userEvent.setup();
+    edit();
+    await choose(user, 'Amount');
+    await user.click(button('Save'));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    const extensions = writes().find((s) => s.method === 'PUT')!.body.fragment.custom_extensions;
+    expect(extensions[0]).toEqual(FOREIGN);
+    expect(JSON.parse(extensions[1].data)).toEqual({ knecta: { number_format: { kind: 'amount', decimals: 2 } } });
+  });
+
+  it('cannot save a percent until the person says how it is stored', async () => {
+    const user = userEvent.setup();
+    edit();
+    await choose(user, 'Percent');
+    expect(button('Save')).toBeDisabled();
+    expect(editor()).toHaveTextContent('Choose how the value is stored to save.');
+    await user.click(within(editor()).getByRole('radio', { name: '0.125 means 12.5%' }));
+    expect(button('Save')).toBeEnabled();
+  });
+
+  it('shows a number_format problem at its section, not at the display name', async () => {
+    const user = userEvent.setup();
+    serve({
+      check: () => ({
+        valid: false,
+        problems: [{ pointer: '/custom_extensions', message: 'number_format: "currency" must be three capital letters' }],
+        documentProblems: [],
+        warnings: [],
+        check: null,
+      }),
+    });
+    edit();
+    await user.click(button('Check'));
+    const section = within(editor()).getByRole('region', { name: 'Number format' });
+    await waitFor(() => expect(section).toHaveTextContent('must be three capital letters'));
+    expect(input('Display name')).toHaveAttribute('aria-invalid', 'false');
+  });
+});

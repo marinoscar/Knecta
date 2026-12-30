@@ -21,7 +21,7 @@ describe('number format in change history', () => {
     const format = diffs.find((d) => d.field === 'number_format')!;
     expect(format.label).toBe('Number format');
     expect(format.before.lines).toEqual([]);
-    expect(format.after.lines).toEqual(['kind: amount', 'decimals: 2', 'currency: USD']);
+    expect(format.after.lines).toEqual(['Amount, 2 decimals, USD']);
     expect(diffs.find((d) => d.field === 'other')!.after.lines.join('\n')).not.toContain('number_format');
   });
 });

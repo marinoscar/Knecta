@@ -11,6 +11,7 @@
  * the dataset `label` at the top). Readers accept both places.
  */
 
+import { storedNumberFormat, type StoredNumberFormat } from '../authoring/numberFormatValue';
 import { sourceNames } from '../sourceNames';
 
 type Obj = Record<string, any>;
@@ -199,6 +200,8 @@ export interface FieldValues {
   instructions: string;
   /** `ai_context.examples`, one per line in the form. */
   examples: string[];
+  /** The Knecta extension value `number_format`; null is "Automatic". */
+  numberFormat: StoredNumberFormat | null;
 }
 
 export function fieldValues(field: Obj | null): FieldValues {
@@ -212,6 +215,7 @@ export function fieldValues(field: Obj | null): FieldValues {
     synonyms: strings(ctx.synonyms),
     instructions: text(ctx.instructions),
     examples: strings(ctx.examples),
+    numberFormat: storedNumberFormat(knectaValue(field, 'number_format')),
   };
 }
 
@@ -273,6 +277,11 @@ export function applyFieldEdit(doc: unknown, key: string, edit: FieldValues): Ob
   setText(field, 'label', edit.label);
   setText(field, 'description', edit.description);
   if (!text(knectaValue(field, 'data_type')) && edit.dataType.trim()) setKnectaValue(field, 'data_type', edit.dataType.trim());
+
+  // Only a changed format is written, so an unchanged one is sent as it is stored
+  if (JSON.stringify(edit.numberFormat) !== JSON.stringify(storedNumberFormat(knectaValue(field, 'number_format')))) {
+    setKnectaValue(field, 'number_format', edit.numberFormat ?? undefined);
+  }
 
   const dimension: Obj = isObj(field.dimension) ? { ...field.dimension } : {};
   if (edit.isTime) dimension.is_time = true;
