@@ -4,6 +4,7 @@ import { AiUsageRecorder } from '../ai-usage/ai-usage-recorder';
 import { RecordingEmbeddingProvider } from '../ai-usage/recording-embedding-provider';
 import { EmbeddingProvider, EmbeddingProviderInfo } from './providers/embedding-provider.interface';
 import { OpenAIEmbeddingProvider } from './providers/openai-embedding.provider';
+import { rememberCredentials } from '../llm/credential-redaction';
 
 @Injectable()
 export class EmbeddingService {
@@ -43,6 +44,7 @@ export class EmbeddingService {
       case 'openai': {
         const apiKey = this.configService.get<string>('llm.openai.apiKey');
         if (!apiKey) throw new BadRequestException('OpenAI API key not configured');
+        rememberCredentials(apiKey);
         return new OpenAIEmbeddingProvider(apiKey);
       }
 

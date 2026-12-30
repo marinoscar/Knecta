@@ -33,6 +33,7 @@ import { isReadOnlyViolation, validateReadOnly } from '../../connections/drivers
 import { MODEL_SOURCES_INCLUDE, toModelSources, type ModelSource } from '../../semantic-models/sources/source-rows';
 import { datasetsOnlyCheckOf, discoveryOverModel } from '../sources/load-query-datasets';
 import { commitWithinBudget } from '../../common/request-budget';
+import { traceErrorText } from '../../llm/credential-redaction';
 
 /** Body code of the 409 of a save from an answer that already has an active verified query (ANS.16, #1062). */
 export const ANSWER_ALREADY_VERIFIED = 'ANSWER_ALREADY_VERIFIED';
@@ -558,7 +559,7 @@ export class VerifiedQueriesService {
     } catch (error) {
       // Only in a job that checks each call: a save by itself is never refused
       if (error instanceof TokenBudgetExceededException) throw error;
-      this.logger.warn(`Embedding a verified question failed: ${errorText(error)}`);
+      this.logger.warn(`Embedding a verified question failed: ${traceErrorText(error)}`);
       throw new BadGatewayException('Could not embed the question; check the embedding provider and try again');
     }
   }
@@ -579,8 +580,4 @@ export class VerifiedQueriesService {
       data: { actorUserId, action, targetType: 'verified_query', targetId, meta: meta as any },
     });
   }
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

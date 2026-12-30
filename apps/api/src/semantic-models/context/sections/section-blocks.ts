@@ -46,7 +46,9 @@ export function* wholeOrLines(text: string, range: Range): Generator<Range> {
 export const headingText = (text: string): string =>
   [...text.slice(0, 400).replace(/\p{Surrogate}/gu, '').replace(/\s+/g, ' ').trim()].slice(0, 200).join('');
 
-export const joinHeadings = (parts: readonly (string | null)[]): string | null => parts.filter(Boolean).join(' > ') || null;
+/** Between the headings of a path. */
+export const HEADING_SEPARATOR = ' > ';
+export const joinHeadings = (parts: readonly (string | null)[]): string | null => parts.filter(Boolean).join(HEADING_SEPARATOR) || null;
 
 export interface Packing {
   min: number;

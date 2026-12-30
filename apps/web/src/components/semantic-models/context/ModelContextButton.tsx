@@ -6,18 +6,20 @@
 import { useState } from 'react';
 import type { GenerationContext } from '../../../services/semanticModelSuggestions';
 import { ContextButton } from './ContextButton';
-import { GenerationContextDialog } from './GenerationContextDialog';
+import { GenerationContextDialog, type ContextUpdateOptions } from './GenerationContextDialog';
 
 export interface ModelContextButtonProps {
   modelId: string;
   modelName: string;
   modelVersion: number;
   canWrite: boolean;
-  onSaved: (ctx: GenerationContext) => void;
+  /** What a save can bring up to date (#1341). */
+  update?: ContextUpdateOptions;
+  onSaved: (ctx: GenerationContext, before: GenerationContext | null) => void;
   onReload: () => void;
 }
 
-export function ModelContextButton({ modelId, modelName, modelVersion, canWrite, onSaved, onReload }: ModelContextButtonProps) {
+export function ModelContextButton({ modelId, modelName, modelVersion, canWrite, update, onSaved, onReload }: ModelContextButtonProps) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -29,6 +31,7 @@ export function ModelContextButton({ modelId, modelName, modelVersion, canWrite,
         purpose="model"
         modelVersion={modelVersion}
         canEdit={canWrite}
+        update={update}
         onClose={() => setOpen(false)}
         onSaved={onSaved}
         onReload={() => {

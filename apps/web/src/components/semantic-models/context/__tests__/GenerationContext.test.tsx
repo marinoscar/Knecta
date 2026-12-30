@@ -90,7 +90,8 @@ describe('model Context button (mock 04)', () => {
 
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0]).toEqual({ body: { parts: [{ id: 'p-1', kind: 'text', title: '', text: 'New text' }] }, ifMatch: `"${VERSION}"` });
-    expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ modelVersion: VERSION + 1, context: 'New text' }));
+    // With what was stored before, so the page can mark what is new (#1341)
+    expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ modelVersion: VERSION + 1, context: 'New text' }), expect.objectContaining({ modelVersion: VERSION }));
     // Back to read mode with the stored text
     expect(await within(dialog).findByTestId('context-text')).toHaveTextContent('New text');
   });
@@ -196,7 +197,7 @@ describe('model Context button (mock 04)', () => {
     [
       '422 CONTEXT_EXCEEDS_MODEL_WINDOW',
       () => HttpResponse.json({ code: 'CONTEXT_EXCEEDS_MODEL_WINDOW', message: 'too big', details: { modelWindowTokens: 200000 } }, { status: 422 }),
-      /does not fit the AI model, which reads at most 200,000 tokens in one call\. Knecta never cuts it/,
+      /does not fit the AI model, which reads at most 200,000 tokens in one call, so nothing was sent\. Shorten the context, or ask an administrator for a model that reads more\./,
     ],
   ])('a save refused with %s says so and keeps the text', async (_name, respond, words) => {
     serve(respond);

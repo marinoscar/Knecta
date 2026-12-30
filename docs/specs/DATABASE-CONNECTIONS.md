@@ -955,12 +955,12 @@ This holds for discovery, profiling, relationship proofs, metric dry runs, the v
 
 ### Troubleshooting: the table step is empty for a Snowflake database
 
-Step 1 of the new semantic model wizard says what is missing, on the Databases and Tables screens:
+Step **Tables** of the new semantic model wizard says what is missing, under **browse**:
 
 | Message (start) | Cause |
 |---|---|
-| No database is visible | The connection's role can read no database |
-| No tables here. The connection's role can read no table here | The role lacks `USAGE` on the schemas or `SELECT` on the tables and views, or there are none |
+| No databases are visible | The connection's role can read no database |
+| No schemas are visible, or There is nothing to choose in this schema | The role lacks `USAGE` on the schemas or `SELECT` on the tables and views, or there are none |
 
 A database or schema that cannot be read says why and offers **Try again**.
 
@@ -1038,8 +1038,8 @@ Then, in one change:
 
 `/api/catalog` (`apps/api/src/catalog/`) lists and searches the tables of the connections the caller can use. One `connectionId` they cannot use answers 404 before anything is read, the memory cache included. Routes, shapes and codes: [API.md](../API.md#catalog). It reads through the discovery drivers and the listing functions of `semantic-models/catalog/catalog-listing.ts`. It reads catalog metadata only, never a data value, and writes nothing of a catalog to Knecta's database.
 
-![The New semantic model wizard showing the tables of one database by schema](../ux/screenshots/web-semantic-model-wizard-tables-desktop-dark.png)
-*The catalog as the New semantic model wizard shows it.*
+![The table step of the New semantic model wizard: search, results, databases, schemas and the selection](../ux/mocks/semantic-model-context-and-evidence/04-tables.png)
+*The catalog as the New semantic model wizard shows it (design mock).*
 
 **What a table listing or search gives**
 

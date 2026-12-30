@@ -27,6 +27,7 @@ import { informationNoMatchingData, informationPackIsEmpty } from '../utils/info
 import { groundRequirements, QuestionRequirementsSchema } from '../utils/question-requirements';
 import { buildRequirementsSection } from '../prompts/requirements.prompt';
 import { placeholderToNull } from '../utils/placeholder-text';
+import { traceErrorText } from '../../../llm/credential-redaction';
 
 const PlanStepSchema = z.object({
   id: z.number().describe('Step number (1, 2, 3, ...)'),
@@ -318,7 +319,7 @@ export function createPlannerNode(
         } catch (invokeError) {
           // A model call past its time limit ends the answer (DA5.1)
           if (isLlmTimeoutError(invokeError)) throw invokeError;
-          lastFailure = invokeError instanceof Error ? invokeError.message : String(invokeError);
+          lastFailure = traceErrorText(invokeError);
           if (endsNodeRetries(invokeError)) break;
         }
       }
@@ -443,7 +444,7 @@ export function createPlannerNode(
         tokensUsed: nodeTokens,
       };
     } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
+      const msg = traceErrorText(error);
       return planningFailed(msg, spent);
     }
   };

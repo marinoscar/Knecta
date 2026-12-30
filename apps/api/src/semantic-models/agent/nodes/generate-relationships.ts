@@ -1,4 +1,5 @@
 import { TableKeys, isQueryDataset } from '../../sources/dataset-source';
+import { tablesOfDatasets } from '../../context/sections/section-vocabulary';
 import { candidateEnds } from '../types/relationship-candidate';
 import { z } from 'zod';
 import { AgentStateType } from '../state';
@@ -12,6 +13,7 @@ import {
   sanitiseSelection,
 } from '../relationships/relationship-proposals';
 import { extractJson, extractTokenUsage } from '../utils';
+import { contextOfCall } from '../../context/run-call-context';
 import { ContextCall, PhaseWindow, endsAllCalls, runWithContext } from '../../context/context-window';
 import { extractTextContent } from '../../../data-agent/agent/utils/content-extractor';
 import { Logger } from '@nestjs/common';
@@ -92,17 +94,23 @@ export function createGenerateRelationshipsNode(
       .filter((d) => junctionKeys.has(keys.ofDataset(d)))
       .map((d) => d.name);
 
+    // One call shows every dataset
+    const context = contextOfCall(state, {
+      step: 'prove_relationships',
+      phase: 'relationships',
+      tables: tablesOfDatasets(state.datasets, state.sources ?? []),
+    });
     const prompt = buildGenerateRelationshipsPrompt({
       modelName: state.modelName || fallbackModelName(state.sources),
       databaseName: databasesLabel(state.sources),
       datasetSummaries,
       candidates: numbered,
       junctionDatasets,
-      instructions: state.instructions || undefined,
+      instructions: context,
       osiSpecText: state.osiSpecText || undefined,
     });
 
-    const call: ContextCall = { phase: 'relationships', ...window, context: state.instructions };
+    const call: ContextCall = { phase: 'relationships', ...window, context };
     let selectionFailed = false;
     let parsed: z.infer<typeof RelationshipOutputSchema> | null = null;
     let rawResponse: any = null;

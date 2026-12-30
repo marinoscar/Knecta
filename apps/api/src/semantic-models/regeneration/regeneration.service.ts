@@ -15,11 +15,17 @@ import { LIVE_RUN_STATUSES } from '../agent/run-cancellation';
 import { SemanticRunJobs } from '../runs/semantic-run-jobs.service';
 import type { CreateRegenerationRunBody, RegenerationTable } from '../dto/create-regeneration-run.dto';
 import { effectiveRunInstructions, normalizeGenerationContext } from '../context/generation-context';
+import { textAsParts } from '../context/context-parts';
+import { RunContextCheckService } from '../context/run-context-check.service';
+import { RunContextService } from '../context/run-context.service';
+import { modelVocabulary, placesOf, runVocabulary } from '../context/sections/section-vocabulary';
 import { GenerationContextService } from '../context/generation-context.service';
 import {
   OutstandingFailedTable,
   RegenerationPlan,
+  namesDatasets,
   outstandingFailedTables,
+  runsWithFailedTables,
   tableNameKey,
 } from './regeneration-types';
 import { readModelDrift } from './source-drift';
@@ -89,6 +95,8 @@ export class SemanticModelRegenerationService {
     private readonly generationContext: GenerationContextService,
     private readonly runs: SemanticRunJobs,
     @Optional() private readonly systemSettings?: SystemSettingsService,
+    @Optional() private readonly contextCheck?: RunContextCheckService,
+    @Optional() private readonly runContext?: RunContextService,
   ) {}
 
   /** `semanticModel.queryDatasets`: the time limit of a read of a stored query. Reading one needs no switch. */
@@ -151,8 +159,17 @@ export class SemanticModelRegenerationService {
     // in the same prompt block as the one-off instructions (context first)
     const contextMode = body.contextMode ?? 'model';
     const runContext = contextMode === 'override' ? body.context ?? '' : model.generationContext;
+    await this.contextCheck?.assertFits({
+      context: (contextMode === 'model' && (await this.runContext?.sourcesOfModel(modelId))) || textAsParts(runContext).map((part) => ({ ...part, id: contextMode })),
+      own: body.instructions,
+      vocabulary: () => runVocabulary(selection, model.model, sources),
+      places: () => [...placesOf(modelVocabulary(model.model, sources), sources), ...selection],
+      shape: { tables: selection.length + queryDatasets.length, includeMetrics: body.includeMetrics ?? false, isRegeneration: true },
+    });
     let baseModelVersion = model.modelVersion;
     if (contextMode === 'override' && body.saveContext) {
+      // `SemanticRunJobs.start` asks again; a refused run saves no context
+      await this.runs.assertLlmConfigured();
       baseModelVersion = await this.generationContext.saveFromRun(modelId, body.context ?? '', userId);
     }
     const instructions = effectiveRunInstructions(runContext, body.instructions);
@@ -167,6 +184,9 @@ export class SemanticModelRegenerationService {
       includeMetrics: body.includeMetrics ?? false,
       baseModelVersion,
       ...(contextMode === 'override' ? { contextMode } : {}),
+      ...(contextMode === 'model' && instructions && body.instructions?.trim()
+        ? { instructionsFrom: normalizeGenerationContext(runContext) ? instructions.length - body.instructions.trim().length : 0 }
+        : {}),
     };
     // A run of query datasets only reads no table: it is on the connection of the first of them
     const first = definitionOf(model.model)!.datasets?.find((d: unknown) => isObj(d) && d.name === queryDatasets[0]);
@@ -216,7 +236,7 @@ export class SemanticModelRegenerationService {
   ): Promise<{ datasets: string[]; selection: TableReference[]; queryDatasets: string[] }> {
     const def = definitionOf(doc)!;
     const modelDatasets: Obj[] = (Array.isArray(def.datasets) ? def.datasets : []).filter(isObj);
-    if (body.scope === 'datasets') {
+    if (namesDatasets(body.scope)) {
       const names = [...new Set(body.datasets ?? [])];
       const unknown = names.filter((n) => !modelDatasets.some((d) => d.name === n));
       if (unknown.length > 0) {
@@ -310,7 +330,7 @@ export class SemanticModelRegenerationService {
     return tableIn(source, table.schema, table.table);
   }
 
-  /** Tables that failed in a completed run of the model and are still not in it. */
+  /** Tables that failed in a run of the model and are still not in it. */
   async failedTables(modelId: string, doc?: unknown, sources?: readonly SourceRef[]): Promise<OutstandingFailedTable[]> {
     if (doc === undefined || !sources) {
       const model = await this.prisma.semanticModel.findUnique({
@@ -321,7 +341,7 @@ export class SemanticModelRegenerationService {
       sources = toModelSources(model?.sources);
     }
     const runs = await this.prisma.semanticModelRun.findMany({
-      where: { semanticModelId: modelId, status: 'completed' },
+      where: runsWithFailedTables(modelId),
       orderBy: { createdAt: 'desc' },
       select: { id: true, report: true, plan: true },
       take: 50,

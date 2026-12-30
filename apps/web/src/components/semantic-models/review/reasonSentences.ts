@@ -9,6 +9,7 @@
  * hidden: it reads "Reason: <code in words>".
  */
 import { NO_WAREHOUSE_SENTENCE, UNITY_CATALOG_SENTENCE } from '../../../services/catalogFailure';
+import { providerFaultText } from '../../../utils/providerFault';
 import type { CheckStatus, ReviewStatus } from '../../../services/semanticModelElements';
 
 /** Values a sentence can name (names and counts only, never a warehouse value). */
@@ -33,6 +34,8 @@ export interface ReasonParams {
   filterFields?: string[];
   /** A short parser reason. */
   detail?: string;
+  /** The person can open the page of the AI providers (`useCanOpenLlmProviders`). */
+  canOpenProviders?: boolean;
 }
 
 type Sentence = string | ((p: ReasonParams) => string);
@@ -144,6 +147,7 @@ export const REASON_SENTENCES: Record<string, Sentence> = {
   no_warehouse: NO_WAREHOUSE_SENTENCE,
   unity_catalog_required: UNITY_CATALOG_SENTENCE,
   llm_error: 'The model call failed (a provider error or a timeout).',
+  llm_key_refused: ({ canOpenProviders }) => providerFaultText('llm_key_refused', canOpenProviders) ?? '',
   invalid_response: 'The model did not answer in the expected shape, even after one retry.',
   // Fields (SMQ.6, SMQ.12)
   all_empty: 'The column is empty in every profiled row.',
@@ -223,9 +227,9 @@ export function queryNotCheckedSentence(code: string | null | undefined): string
 }
 
 /** Why a query dataset could not be generated again, or read: the same reasons without "Not checked". */
-export function queryReasonSentence(code: string | null | undefined): string | null {
+export function queryReasonSentence(code: string | null | undefined, params: ReasonParams = {}): string | null {
   if (!code) return null;
-  return QUERY_SENTENCES[code] ?? reasonSentence(code);
+  return QUERY_SENTENCES[code] ?? reasonSentence(code, params);
 }
 
 /** "aggregates_key" → "Aggregates key". */

@@ -57,6 +57,7 @@ import type {
   RetrievalHit,
   RetrievalMode,
 } from './grounding.types';
+import { traceErrorText } from '../../llm/credential-redaction';
 
 /** What a Deep research sub-question adds to the normal retrieval (#343). */
 export interface SubQuestionPackInput {
@@ -405,7 +406,7 @@ export class GroundingService {
       queryEmbedding = await this.embeddingService.getProvider().generateEmbedding(question);
     } catch (error) {
       warnings.push('question_embedding_failed');
-      this.logger.warn(`Question embedding failed for ontology ${ontologyId}, using lexical match only: ${errorText(error)}`);
+      this.logger.warn(`Question embedding failed for ontology ${ontologyId}, using lexical match only: ${traceErrorText(error)}`);
     }
     const embeddingMs = Date.now() - embeddingStart;
 
@@ -971,7 +972,7 @@ export class GroundingService {
       return { datasets, fields, metrics };
     } catch (error) {
       warnings.push('vector_search_failed');
-      this.logger.warn(`Scoped vector search failed for ontology ${ontologyId}, using lexical match only: ${errorText(error)}`);
+      this.logger.warn(`Scoped vector search failed for ontology ${ontologyId}, using lexical match only: ${traceErrorText(error)}`);
       return empty;
     }
   }

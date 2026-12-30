@@ -14,6 +14,9 @@ import { sampleQuestions } from '../../src/sample-data/adventure-works/kit';
 import { buildOsiModel } from '../../src/benchmarks/packs/knecta-fixture/osi-model';
 import { SampleDatabase } from '../../src/sample-data/sample-database';
 import { DiscoveryService } from '../../src/discovery/discovery.service';
+import { CatalogService } from '../../src/catalog/catalog.service';
+import { LlmService } from '../../src/llm/llm.service';
+import { AgentService } from '../../src/semantic-models/agent/agent.service';
 import { DocumentProcess } from '../../src/common/documents/document-process';
 import { mockChangeHistoryTables } from '../helpers/change-history-tables';
 import type { OpenAccessService } from '../helpers/open-access';
@@ -466,6 +469,22 @@ describe('Real responses match the API reference', () => {
       reading.mockRestore();
     });
 
+    it('what a changed context touches (#1341)', async () => {
+      db.semanticModel.findUnique.mockResolvedValue({ id: ID, status: 'ready', modelVersion: 2, generationContext: null, contextParts: [], model: salesDocument() });
+      db.semanticModelSource.findMany.mockResolvedValue([source()]);
+      db.dataConnection.findMany.mockResolvedValue([]);
+      const path = '/api/semantic-models/{id}/context/impact';
+      const params = { id: ID };
+      const body = { parts: [{ kind: 'text', title: '', text: 'A year starts in July.' }, { kind: 'file', title: 'rules.md', text: '## Refunds\n\nThey are excluded.' }] };
+      const { data } = await matches('post', path, 200, { params, body });
+      expect(data).toMatchObject({ everything: true, unchanged: false, changes: [{ kind: 'note_added', partId: null }, { kind: 'file_added', partId: null }] });
+      expect(data.datasets.length).toBeGreaterThan(0);
+      expect(data.metrics.length).toBeGreaterThan(0);
+      await matches('post', path, 400, { params, body: { context: 'x' } });
+      db.semanticModel.findUnique.mockResolvedValue(null);
+      await matches('post', path, 404, { params, body });
+    });
+
     it('Excel workbook check and import (#1262)', async () => {
       const report = { kind: 'semantic_model', mode: 'merge', valid: true, outdated: null };
       const job = (values = {}) =>
@@ -602,6 +621,25 @@ describe('Real responses match the API reference', () => {
       await matches('put', `${DRAFTS}/{id}/context`, 200, { params: { id: ID }, body: { parts: [{ id: ID }, { id: OTHER }] } });
     });
 
+    it('how a table was added, and the tables that the context names (#1343)', async () => {
+      const selection = [{ ...table, via: 'search', q: 'ord' }, { ...table, table: 'customers', via: 'documents' }];
+      db.semanticModelDraft.findFirst.mockResolvedValue(draft({ selection }));
+      expect((await matches('get', `${DRAFTS}/{id}`, 200, { params: { id: ID } })).data.selection).toEqual(selection);
+
+      db.semanticModelContextPart.findMany.mockResolvedValue([{ id: ID, sectionsSplitterVersion: 1 }]);
+      db.semanticModelContextSection.findMany.mockResolvedValue([{ heading: null, text: 'The orders table', position: 0 }]);
+      const named = jest.spyOn(context.module.get(CatalogService, { strict: false }), 'tablesNamed').mockResolvedValue({
+        tables: [{ connectionId: ID, connectionName: 'Sales', dbType: 'postgresql', database: 'sales', schema: 'public', name: 'orders', type: 'table' }],
+        partial: [{ connectionId: OTHER, reason: 'timeout' }],
+      });
+      const page = (await matches('get', `${DRAFTS}/{id}/tables-in-documents`, 200, { params: { id: ID } })).data;
+      expect(page).toMatchObject({ total: 1, partial: [{ connectionId: OTHER, reason: 'timeout' }], items: [{ table: 'orders', sections: 1 }] });
+      await matches('get', `${DRAFTS}/{id}/tables-in-documents`, 400, { params: { id: ID }, query: '?pageSize=101' });
+      db.semanticModelDraft.findFirst.mockResolvedValue(null);
+      expect((await matches('get', `${DRAFTS}/{id}/tables-in-documents`, 404, { params: { id: OTHER } })).code).toBe('DRAFT_NOT_FOUND');
+      named.mockRestore();
+    });
+
     it('its files: upload, how the reading went, and removal', async () => {
       const job = (values = {}) =>
         heldRow('SemanticModelContextFileJob', {
@@ -706,13 +744,20 @@ describe('Real responses match the API reference', () => {
       const tables = historyTables(db, { semanticModelId: ID });
       const after = read(next, before);
       await tables.record(before, null, {}, { actorUser: person });
-      await tables.record(after, before, {}, { actorUser: person, ...pin });
+      await tables.record(after, before, { action: 'regenerated', regenerationScope: 'context_change' }, { actorUser: person, ...pin });
 
       const metric = itemByKey(after, 'metric', 'net_revenue');
       await everyRoute('/api/semantic-models/{id}/history', 2, metric.lineageId, [
         '/api/semantic-models/{id}/elements/{elementId}/history',
         { id: ID, elementId: metric.elementId! },
       ]);
+
+      // #1341: the counts of a context change and the kind of run, in the list, the version and a comparison
+      const contextChange = { notesAdded: 0, notesChanged: 1, notesRemoved: 0, filesAdded: 0, filesReplaced: 0, filesRemoved: 0 };
+      const history = '/api/semantic-models/{id}/history';
+      expect((await matches('get', history, 200, { params: { id: ID } })).data.items[0]).toMatchObject({ contextChange, regenerationScope: 'context_change' });
+      expect((await matches('get', `${history}/{version}`, 200, { params: { id: ID, version: '2' } })).data).toMatchObject({ contextChange, regenerationScope: 'context_change' });
+      expect((await matches('get', `${history}/compare`, 200, { params: { id: ID }, query: '?from=1&to=2' })).data).toMatchObject({ contextChange });
 
       // A restore of the model's own properties runs no check, so a dry run and a refusal need no data source
       db.semanticModelElement.count.mockResolvedValue(next.rows.length);
@@ -1637,6 +1682,35 @@ describe('Real responses match the API reference', () => {
       db.semanticModelRun.findUnique.mockResolvedValue(run({ status: 'failed', progress: { errorCode: 'context_exceeds_model_window', errorDetails } }));
       const failed = (await matches('get', '/api/semantic-models/runs/{runId}', 200, { params: { runId: ID } })).data.progress;
       expect(failed).toMatchObject({ status: 'failed', errorDetails });
+    });
+
+    it('the context measure, whole and selected (SCE.5)', async () => {
+      const path = '/api/semantic-models/context/measure';
+      const window = jest.spyOn(context.module.get(LlmService, { strict: false }) as any, 'resolveModelName').mockResolvedValue('gpt-4o');
+      const provider = jest.spyOn(context.module.get(LlmService, { strict: false }) as any, 'getDefaultProvider').mockResolvedValue('openai');
+      const agent = jest.spyOn(context.module.get(AgentService, { strict: false }) as any, 'resolveAgentConfig').mockResolvedValue({ provider: 'openai', agentConfig: undefined });
+      const whole = (await matches('post', path, 200, { body: { text: 'a', tables: 1, columns: 3 } })).data;
+      expect(whole).toMatchObject({ mode: 'whole', limits: { windowTokens: 128_000, windowKnown: true, wholeTokens: 32_000, callTokens: 51_200 } });
+      const selected = (await matches('post', path, 200, { body: { text: 'x'.repeat(200_000) } })).data;
+      expect(selected).toMatchObject({ mode: 'selected', perRunTokensEstimate: null });
+      window.mockResolvedValue('a-model-nobody-knows');
+      expect((await matches('post', path, 200, { body: { text: 'a' } })).data).toMatchObject({ mode: null, limits: { windowTokens: 120_000, windowKnown: false } });
+      for (const spy of [window, provider, agent]) spy.mockRestore();
+    });
+
+    it('a run whose report says how the calls read its context (SCE.5)', async () => {
+      const report = {
+        outcome: 'completed',
+        context: {
+          mode: 'selected', estimatedTokens: 96_000, windowTokens: 200_000, notes: { parts: 1 },
+          files: { total: 2, read: 1, notRead: [{ partId: OTHER, code: 'NO_TEXT_LAYER' }] },
+          sections: { total: 43, general: 1, targeted: 42 },
+          steps: [{ step: 'describe_datasets', calls: 2, sent: 9, heldBack: 32 }],
+          notInRun: { sections: 1, partIds: [ID], namesCode: null },
+        },
+      };
+      db.semanticModelRun.findUnique.mockResolvedValue(run({ status: 'completed', report }));
+      expect((await matches('get', '/api/semantic-models/runs/{runId}', 200, { params: { runId: ID } })).data.report).toEqual(report);
     });
 
     it.each(['completed', 'interrupted', 'abandoned'])('a model whose last run is %s', async (outcome) => {

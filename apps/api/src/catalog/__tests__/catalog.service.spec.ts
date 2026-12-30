@@ -644,7 +644,8 @@ class SearchStub extends StubDiscovery {
     const fault = this.searchFaults.get(id)?.(statement);
     if (fault === 'hang') return new Promise<never>(() => undefined);
     if (fault) throw fault;
-    const { q, database, schema, types, limit, after } = request;
+    const { q, names, database, schema, types, limit, after } = request;
+    const asked = names?.map((name) => name.toLowerCase());
     const text = q?.toLowerCase() ?? '';
     const all = Object.entries(this.worlds.get(id)!)
       .filter(([name]) => database === undefined || name === database)
@@ -653,7 +654,7 @@ class SearchStub extends StubDiscovery {
           tables.map((t) => ({ ...t, database: databaseName, schema: schemaName })),
         ),
       )
-      .filter((t) => (!schema || t.schema === schema) && (!types || types.includes(t.type)) && t.name.toLowerCase().includes(text))
+      .filter((t) => (!schema || t.schema === schema) && (!types || types.includes(t.type)) && t.name.toLowerCase().includes(text) && (!asked || asked.includes(t.name.toLowerCase())))
       .sort((a, b) => a.name.localeCompare(b.name));
     const from = after === undefined ? 0 : Number(after);
     const items = all.slice(from, from + limit);
@@ -801,6 +802,71 @@ describe('CatalogService over data sources that search (#1342)', () => {
     expect(discovery.searches[0].limit).toBe(10_000);
     expect(page.items[0].name).toBe('t_09999');
     expect(page.partial).toEqual([{ connectionId: C1, reason: 'too_many_matches' }]);
+  });
+
+  describe('tables of some names (#1343)', () => {
+    const named = (names: string[], connectionIds = [C1, C2]) => service.tablesNamed(connectionIds, names);
+    const places = ({ tables }: Awaited<ReturnType<typeof named>>) => tables.map((t) => `${t.connectionName}.${t.schema}.${t.name}`).sort();
+
+    beforeEach(() => {
+      discovery.worlds.set(C1, { db: { public: [table('Orders'), table('order_lines'), table('customers')], sales: [table('orders'), table('leads')] } });
+      discovery.worlds.set(C2, { db: { public: [table('ORDERS'), table('orders_old')] } });
+    });
+
+    it('gives the tables with exactly one of the names, without case, with one search on each connection', async () => {
+      const found = await named(['orders', 'LEADS', 'absent']);
+
+      expect(places(found)).toEqual(['Alpha.public.Orders', 'Alpha.sales.leads', 'Alpha.sales.orders', 'Beta.public.ORDERS']);
+      expect(found.partial).toEqual([]);
+      expect(discovery.searches).toHaveLength(2);
+      expect(discovery.searches.map((s) => [s.q, s.names, s.limit])).toEqual([
+        [undefined, ['orders', 'LEADS', 'absent'], 10_000],
+        [undefined, ['orders', 'LEADS', 'absent'], 10_000],
+      ]);
+      expect(listings()).toEqual([]);
+    });
+
+    it('lists schema by schema when the search is refused; a schema of that name does not take all its tables', async () => {
+      discovery.searchFaults.set(C1, () => refused());
+
+      const found = await named(['orders', 'sales'], [C1]);
+
+      expect(places(found)).toEqual(['Alpha.public.Orders', 'Alpha.sales.orders']);
+      expect(found.partial).toEqual([]);
+      expect(listings()).toContain(`tables ${C1} db sales`);
+    });
+
+    it('keeps the tables of the other connection and names the one that was not reached', async () => {
+      discovery.searchFaults.set(C1, () => lost());
+
+      const found = await named(['orders']);
+
+      expect(places(found)).toEqual(['Beta.public.ORDERS']);
+      expect(found.partial).toEqual([{ connectionId: C1, reason: 'discovery_failed' }]);
+    });
+
+    it('says so when the data source cut the search, or has more than one statement gives', async () => {
+      discovery.cut.add(C1);
+      discovery.worlds.set(C2, { db: Object.fromEntries(Array.from({ length: 10_001 }, (_, i) => [`s${i}`, [table('orders')]])) });
+
+      const found = await named(['orders']);
+
+      expect(found.partial).toEqual([
+        { connectionId: C1, reason: 'too_many_matches' },
+        { connectionId: C2, reason: 'too_many_matches' },
+      ]);
+      expect(found.tables).toHaveLength(10_002);
+      expect(discovery.searches.filter((s) => (s as { id?: string }).id === C2)).toHaveLength(1);
+    });
+
+    it('logs no name', async () => {
+      discovery.searchFaults.set(C1, () => refused());
+      await named(['zzclientes_secretos']);
+
+      const logged = JSON.stringify([(Logger.prototype.log as jest.Mock).mock.calls, (Logger.prototype.warn as jest.Mock).mock.calls]);
+      expect(logged).toContain('Catalog search');
+      expect(logged).not.toContain('zzclientes');
+    });
   });
 
   describe('counts of the tree', () => {

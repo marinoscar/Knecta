@@ -5,6 +5,7 @@ import { isRunLive } from '../../../services/semanticModelRuns';
 import type { SemanticModelRun } from '../../../types';
 import type { JobProgressStep } from '../../../types/jobProgress';
 import { CATCHES_UP, type JobStatusCompactProps } from '../../../ui';
+import { providerFaultText } from '../../../utils/providerFault';
 import { BUDGET_STOP_STATUS, BUDGET_STOP_TEXT, isBudgetStop } from '../../ai-usage/budgetText';
 import { shareText } from '../review/crossSourceProof';
 import { proofSentence } from '../review/relationshipEvidence';
@@ -12,8 +13,10 @@ import { n, plural } from './runReport';
 
 const ACROSS = 'cross_source_relationships';
 const EVIDENCE = 'collect_evidence';
+const CONTEXT = 'read_context';
 
 const STEP_WORDS: Record<string, { title: string; description: string; missing: string }> = {
+  [CONTEXT]: { title: 'Read your context', description: 'Your notes and files, matched to the tables of the run', missing: 'your context was not read' },
   profile_tables: { title: 'Profile the tables', description: 'Row counts, keys and sample values of each table', missing: 'some tables were not read' },
   [EVIDENCE]: { title: 'Learn from how the data is used', description: 'Joins, filters and calculations in your views and SQL files', missing: 'views and SQL files were not used' },
   describe_datasets: { title: 'Describe tables and fields', description: 'Names, descriptions and synonyms written with the AI model', missing: 'some tables have no description' },
@@ -30,13 +33,12 @@ const CODE_SENTENCE: Record<string, string> = {
   nothing_to_do: 'There was nothing to do in this step.',
   not_requested: 'This run was not asked to do this step.',
   no_tables_read: 'None of the tables could be read: check the connection and what it may read, then start again.',
-  no_tables_described: 'The AI model described none of the tables: check the AI provider, then start again.',
-  llm_error: 'The AI model did not answer as expected: check the AI provider, then start again.',
+  no_tables_described: 'The AI model answered, but no answer could be used. Try again or choose another model.',
   TOKEN_BUDGET_EXCEEDED: BUDGET_STOP_TEXT,
   model_invalid: 'The generated model has a problem that Knecta could not repair: start again.',
   merge_failed: 'The new version could not be put into the model: start again.',
   model_not_found: 'The semantic model was deleted while the run worked.',
-  context_exceeds_model_window: 'The generation context does not fit the AI model: shorten it, or choose a model with a larger window, then start again.',
+  context_exceeds_model_window: 'Your notes and the general parts of your files do not fit the AI model: shorten them, or choose a model with a larger window, then start again.',
   interrupted: 'Knecta restarted while the run worked: start again.',
   abandoned: 'The run was asked for but never started: start again.',
   internal: 'Something went wrong on the server: start again, and tell your administrator if it happens again.',
@@ -45,12 +47,14 @@ const CODE_SENTENCE: Record<string, string> = {
 const known = <T,>(table: Record<string, T>, key: string | null | undefined): T | undefined =>
   key && Object.prototype.hasOwnProperty.call(table, key) ? table[key] : undefined;
 
-/** One sentence with a next action. An unknown code gets a general sentence, never the code. */
-export const runErrorText = (code: string | null | undefined): string => known(CODE_SENTENCE, code) ?? CODE_SENTENCE.internal;
+/** What happened, with a next action. An unknown code gets a general sentence, never the code. `canOpenProviders`: `useCanOpenLlmProviders()`. */
+export const runErrorText = (code: string | null | undefined, canOpenProviders = false): string =>
+  providerFaultText(code, canOpenProviders) ?? known(CODE_SENTENCE, code) ?? CODE_SENTENCE.internal;
 
 /** What a step that failed in a run that was saved means: the model lacks it. */
 const lostStepText = (code: string | null): string => {
   if (isBudgetStop(code)) return `${BUDGET_STOP_TEXT} The rest of the model is saved.`;
+  // Here the code also stands for an answer that could not be used
   return code === 'llm_error' ? 'The AI model did not answer as expected. The rest of the model is saved.' : 'This step did not finish. The rest of the model is saved.';
 };
 
@@ -70,15 +74,22 @@ function failedOf(step: JobProgressStep, progress: RunProgress): number {
   return step.key === 'describe_datasets' || (step.key === 'profile_tables' && step.state !== 'done') ? failed : 0;
 }
 
+/** What a step counts, where a bare number would not say it. */
+const COUNTED: Record<string, string> = { [EVIDENCE]: ' queries', [CONTEXT]: ' sources' };
+
 /** "46 of 120, 2 failed"; null while nothing is counted. */
 export function countText(step: JobProgressStep, progress: RunProgress): string | null {
-  return step.total ? `${n(step.done ?? 0)} of ${n(step.total)}${step.key === EVIDENCE ? ' queries' : ''}${failedText(failedOf(step, progress))}` : null;
+  return step.total ? `${n(step.done ?? 0)} of ${n(step.total)}${known(COUNTED, step.key) ?? ''}${failedText(failedOf(step, progress))}` : null;
 }
 
 /** "120 tables", "118 tables, 2 failed", "14 checked": what a finished step did. */
 function doneText(step: JobProgressStep, progress: RunProgress): string | null {
   if (!step.total) return null;
   if (step.key === EVIDENCE) return `${plural(step.total, 'query', 'queries')} read`;
+  if (step.key === CONTEXT) {
+    const read = step.done ?? step.total;
+    return read < step.total ? `${n(read)} of ${n(step.total)} sources read` : `${plural(step.total, 'source', 'sources')} read`;
+  }
   if (step.key !== 'profile_tables' && step.key !== 'describe_datasets') return `${n(step.total)} checked`;
   const failed = failedOf(step, progress);
   return `${plural(Math.max(0, step.total - failed), 'table', 'tables')}${failedText(failed)}`;
@@ -104,7 +115,7 @@ export function stepStateText(step: JobProgressStep, progress: RunProgress): str
 
 /** The line under the title of a step: what it does, why it was skipped, or what the model lacks. */
 export function stepDetail(step: JobProgressStep, progress: RunProgress): string | null {
-  if (step.state === 'skipped') return runErrorText(step.errorCode);
+  if (step.state === 'skipped') return step.key === CONTEXT && step.errorCode === 'nothing_to_do' ? 'This run has no context.' : runErrorText(step.errorCode);
   // The reason of a failed run is under the card's title
   if (step.state === 'failed') return progress.status === 'failed' ? null : lostStepText(step.errorCode);
   return known(STEP_WORDS, step.key)?.description ?? null;
@@ -144,7 +155,7 @@ const keptText = (progress: RunProgress, canStartAgain: boolean): string => {
 };
 
 /** Under the title: the step while the run works, then the outcome. */
-export function cardStatus(progress: RunProgress, canStartAgain = false): string {
+export function cardStatus(progress: RunProgress, canStartAgain = false, canOpenProviders = false): string {
   switch (progress.status) {
     case 'queued':
       return 'Waiting to start';
@@ -154,7 +165,7 @@ export function cardStatus(progress: RunProgress, canStartAgain = false): string
     case 'failed':
       // Without its model there is nothing that was kept
       if (progress.errorCode === 'model_not_found') return runErrorText(progress.errorCode);
-      return `${isBudgetStop(progress.errorCode) ? BUDGET_STOP_STATUS : runErrorText(progress.errorCode)} ${keptText(progress, canStartAgain)}`;
+      return `${isBudgetStop(progress.errorCode) ? BUDGET_STOP_STATUS : runErrorText(progress.errorCode, canOpenProviders)} ${keptText(progress, canStartAgain)}`;
     case 'cancelled':
       return keptText(progress, canStartAgain);
     case 'partial':

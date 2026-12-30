@@ -75,7 +75,7 @@ You can ask for bulk suggestions 5 times a minute.
 
 The generation context is text about your business that the AI reads when it works on this model: what the data is, who uses it, what words mean, how columns are named, what to ignore.
 
-Every AI step of generation runs, regeneration runs, suggestions and drafts reads all of it. **It is never sent to the Data Agent.** Synonyms and descriptions that you save are part of the model, and the Data Agent does use those.
+The AI steps of generation runs, regeneration runs, suggestions and drafts read it: all of it when it is small. **It is never sent to the Data Agent.** Synonyms and descriptions that you save are part of the model, and the Data Agent does use those.
 
 ### Write it when you create the model
 
@@ -95,23 +95,40 @@ The editor is the same in the wizard and in the **Context** dialog.
 - **Insert outline** adds four headings to fill in: Business, How the connections relate, Rules and Ignore.
 - **Add files** (or dropping them on **Your files**) adds one or several files. On a saved model: PDF up to 50 MB, and Markdown, text, CSV, YAML, JSON or SQL up to 20 MB. Knecta reads the text in the background and does not keep the file. Each row shows its pages or words and whether it was **Read**, **Read in part** or **Cannot be read**, with the reason (a scanned PDF holds no text); **Save** waits until every file is read, and can be done without the ones that cannot be. For a change used for one request only, only Markdown, text, CSV, YAML and JSON are read, in your browser. Word and Excel files are not accepted.
 
-There is no length limit, and Knecta never cuts the text. Below the editor, Knecta shows about how large the context is and how much of what the AI model can read at once it takes. A very large text costs more on every AI call.
+There is no length limit. Below the editor, Knecta shows about how large the context is, how much of what the AI model can read at once it takes, and what each step will read:
 
-If it is larger than the model can read, a red message gives the numbers:
+- **A small context:** every step reads all of it.
+- **A large one:** each step reads your notes, the parts that name no table and the parts about its own tables. A part is never cut in the middle. The run report lists what a step could not read.
 
-- In the wizard you cannot go on until you shorten the text or remove a file.
-- In the **Context** dialog you can still save it, but AI runs and suggestions are refused until it is shorter.
-- A request that uses it is refused.
+What you type are instructions about your business. Your files are read as reference material, and an instruction inside a file is ignored.
 
-For some models Knecta does not know the limit. It then says so and blocks nothing; a run that does not fit fails and tells you.
+Your notes and the parts that name no table go to every step. If they are too large for one call, a red message gives the numbers and AI runs and suggestions are refused: shorten your text, move text about single tables into a file, or remove a file.
+
+For some models Knecta does not know the limit. It then says so and blocks nothing.
 
 ### Read and edit it
 
-Press **Context** in the model header.
+The model's **Overview** starts with the **Context** card: your notes, your files, and who edited them last. Press **Edit context**. With no context yet, press **Add context** or **Add files**. You can also press **Context** in the model header.
 
 <img src="../ux/screenshots/web-semantic-model-context-desktop-dark.png" alt="Generation context dialog showing the saved text, who saved and edited it, and a character count" width="100%">
 
-The dialog shows the text, who saved it, who last edited it and when. **Edit** lets you change it. If someone else changed the model in the meantime, press **Reload** and try again.
+The dialog shows the text, who saved it, who last edited it and when. **Edit** lets you change it (the card opens the editor at once). If someone else changed the model in the meantime, press **Reload** and try again.
+
+### After you change it
+
+When you press **Save**, Knecta first says what your change affects: which datasets and metrics. Nothing is saved yet. A changed note, or text that names no table, affects the whole model. Then choose:
+
+| Choice | What happens |
+|---|---|
+| **Update only what it affects** (recommended) | The context is saved and only those datasets are generated again |
+| **Save only** | The context is saved. Nothing is rebuilt now; the next run uses it |
+| **Rebuild the whole model** | The context is saved and every dataset, relationship and metric is generated again |
+
+What you accepted or edited is kept. Where Knecta now proposes something else, the card says how many items have a new version: compare each and keep the one you want. An update uses AI tokens, and needs the permission to generate semantic models.
+
+If the page says **The context is saved, but the update did not start**, press **Start the update**. The message is gone after you reload the page; you can then use **Regenerate**.
+
+A file counts as replaced only when the new one has the same name. **History** shows the change to the context and the update as two versions.
 
 **Edit** shows the files of the context as files, so you can add and remove them. **Save** keeps the text and the files.
 

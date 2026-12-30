@@ -8,13 +8,12 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { runBulkTransaction } from '../elements/element-batch';
 import { CONTEXT_FILE_JOB, LAST_JOB, LOST } from '../context/context-file-job';
 import { contextFileReading, PART_SELECT } from '../context/context-part-rows';
-import type { ContextPartContent } from '../context/context-parts';
 import { changedAfter, draftNotFound, isBeingRead, isLost, lockDraft } from '../context/draft-context.service';
-import { NO_FILE, RUN_CONTEXT_SELECT, RunContextService } from '../context/run-context.service';
+import { NO_FILE, RUN_CONTEXT_SELECT, RunContextService, toSource, type RunContextSource } from '../context/run-context.service';
 import { ContextSectionsService } from '../context/sections/context-sections.service';
 import type { CreateModelDraftBody, ModelDraftFields } from '../dto/model-draft.dto';
 import { plannedDescription } from '../sources/generation-plan';
-import { assertSelectionSize, normalizeSelection, selectionOfRun, type TableReference } from '../sources/run-selection';
+import { assertSelectionSize, normalizeDraftSelection, normalizeSelection, selectionOfRun, type DraftTable, type TableReference } from '../sources/run-selection';
 import { ProcessTurns } from '../../common/utils/process-turns';
 
 /** Drafts one person can have. */
@@ -34,12 +33,12 @@ const DRAFT_SELECT = {
 } as const satisfies Prisma.SemanticModelDraftSelect;
 type DraftRow = Prisma.SemanticModelDraftGetPayload<{ select: typeof DRAFT_SELECT }>;
 
-const asJson = (selection: TableReference[]) => selection as unknown as Prisma.InputJsonValue;
-const tablesOf = (row: Pick<DraftRow, 'selection'>) => row.selection as unknown as TableReference[];
+const asJson = (selection: DraftTable[]) => selection as unknown as Prisma.InputJsonValue;
+const tablesOf = (row: Pick<DraftRow, 'selection'>) => row.selection as unknown as DraftTable[];
 
 /** `GET /api/semantic-models/drafts/:id`. */
 export interface ModelDraftView extends Omit<DraftRow, 'selection'> {
-  selection: TableReference[];
+  selection: DraftTable[];
   /** Chosen connections that are left out, here and in `selection`: deleted, or taken from the person. */
   unavailableConnections: number;
   /** When it is deleted unless it is changed before. */
@@ -74,7 +73,7 @@ export interface DraftForRun {
   name: string;
   description: string;
   selection: TableReference[];
-  parts: ContextPartContent[];
+  parts: RunContextSource[];
   /** In the transaction that creates the run: its parts become those of the run and the draft is gone. */
   handOver: (tx: Prisma.TransactionClient, runId: string) => Promise<void>;
 }
@@ -258,8 +257,9 @@ export class ModelDraftsService {
     return {
       name: draft.name,
       description: draft.description,
-      selection,
-      parts: draft.contextParts,
+      // Without how each table was added
+      selection: normalizeSelection(selection),
+      parts: draft.contextParts.map(toSource),
       handOver: async (tx, runId) => {
         const last = await lockDraft(tx, id, userId);
         if (last.getTime() !== draft.updatedAt.getTime()) throw new DraftChangedError();
@@ -300,8 +300,8 @@ export class ModelDraftsService {
 const given = (fields: ModelDraftFields) => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as ModelDraftFields;
 
 /** Each table and connection once, within the limits of a run, and no table of a connection that is not chosen. */
-function checked<T extends ModelDraftFields>(fields: T): T & { selection: TableReference[]; connectionIds: string[] } {
-  const selection = normalizeSelection(fields.selection ?? []);
+function checked<T extends ModelDraftFields>(fields: T): T & { selection: DraftTable[]; connectionIds: string[] } {
+  const selection = normalizeDraftSelection(fields.selection ?? []);
   const connectionIds = [...new Set((fields.connectionIds ?? []).map((id) => id.toLowerCase()))];
   assertSelectionSize(selection, connectionIds);
   const chosen = new Set(connectionIds);

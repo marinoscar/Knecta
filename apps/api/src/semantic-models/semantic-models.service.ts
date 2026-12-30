@@ -45,12 +45,14 @@ import {
 } from './agent/osi/ossie-03';
 import type { OssieSchemaProblem } from './agent/osi/ossie-schema-validator';
 import type { ExportModelQuery } from './dto/export-model-query.dto';
-import { outstandingFailedTables } from './regeneration/regeneration-types';
+import { outstandingFailedTables, runsWithFailedTables } from './regeneration/regeneration-types';
 import { joinContextParts, readableParts, textAsParts } from './context/context-parts';
 import { fileView } from './context/context-file-facts';
 import { addRunParts, RunContextService } from './context/run-context.service';
 import { ContextSectionsService } from './context/sections/context-sections.service';
 import { DraftChangedError, ModelDraftsService, type DraftForRun } from './model-drafts/model-drafts.service';
+import { RunContextCheckService } from './context/run-context-check.service';
+import { selectionVocabulary } from './context/sections/section-vocabulary';
 import { countParts, countRunParts, runContextSummary } from './context/run-context-summary';
 import { sourceNotDiscoverable, assertCanListTables } from '../connections/source-discoverable';
 import { generationPlan, plannedContext, plannedDescription } from './sources/generation-plan';
@@ -145,6 +147,7 @@ export class SemanticModelsService {
     @Optional() runContext?: RunContextService,
     @Optional() sections?: ContextSectionsService,
     @Optional() access?: AccessService,
+    @Optional() private readonly contextCheck?: RunContextCheckService,
   ) {
     this.access = access ?? new AccessService(prisma);
     this.sections = sections ?? new ContextSectionsService(prisma);
@@ -279,14 +282,14 @@ export class SemanticModelsService {
       ? { id: latestRun.id, ...summarizeStoredReport(latestRun.report) }
       : null;
 
-    // SMQ.16: tables that failed in any completed run and are still not in the model
-    const completedRuns = await this.prisma.semanticModelRun.findMany({
-      where: { semanticModelId: id, status: 'completed' },
+    // SMQ.16: tables that failed in any run and are still not in the model
+    const runs = await this.prisma.semanticModelRun.findMany({
+      where: runsWithFailedTables(id),
       orderBy: { createdAt: 'desc' },
       select: { id: true, report: true },
       take: 50,
     });
-    const failedTables = outstandingFailedTables(model.model, completedRuns, toModelSources(model.sources));
+    const failedTables = outstandingFailedTables(model.model, runs, toModelSources(model.sources));
 
     return { ...this.mapModel(model), lastRun, failedTables };
   }
@@ -707,6 +710,12 @@ export class SemanticModelsService {
     const sources = sourcesOfSelection(selection);
     const plan = generationPlan(dto.description, draft?.parts.length || contextParts.length ? countParts(contextParts) : undefined);
     const instructions = joinContextParts(contextParts);
+    await this.contextCheck?.assertFits({
+      context: draft?.parts ?? contextParts.map((part, i) => ({ ...part, id: String(i) })),
+      vocabulary: () => selectionVocabulary(selection),
+      places: () => selection,
+      shape: { tables: selection.length, includeMetrics: true, isRegeneration: false },
+    });
     const { run, done } = await this.runJobs().start({
       userId,
       severalConnections: sources.length > 1,

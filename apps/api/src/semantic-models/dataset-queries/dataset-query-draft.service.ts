@@ -6,6 +6,8 @@ import {
   HttpStatus,
   Injectable,
   Logger,
+  NotFoundException,
+  Optional,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
@@ -17,6 +19,7 @@ import type { ForeignKeyInfo, TableInfo } from '../../connections/drivers/driver
 import { sqlDialectOf, type SqlDialect } from '../../common/sql/sql-analysis';
 import { DiscoveryService } from '../../discovery/discovery.service';
 import { LlmService, type PhaseModelInfo } from '../../llm/llm.service';
+import { modelWindowTokens } from '../../llm/model-windows';
 import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
 import { startAiUsage } from '../../ai-usage/ai-usage-context';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -34,7 +37,8 @@ import {
   type CatalogReadOptions,
   type CatalogTarget,
 } from '../catalog/catalog-listing';
-import { normalizeGenerationContext } from '../context/generation-context';
+import { ModelContextService, typedContext } from '../context/model-context.service';
+import { resolveRequestContext } from '../context/generation-context';
 import { definitionOf } from '../elements/element-document';
 import type { CatalogRead } from '../regeneration/schema-drift';
 import {
@@ -165,6 +169,7 @@ export class DatasetQueryDraftService {
     private readonly discovery: DiscoveryService,
     private readonly sources: SemanticModelSourcesService,
     private readonly sourceChoice: SourceChoiceService,
+    @Optional() private readonly modelContext?: ModelContextService,
   ) {}
 
   /** Counts one draft request for the user; 429 `RATE_LIMITED` over the limit. */
@@ -293,6 +298,7 @@ export class DatasetQueryDraftService {
         text: {
           text: parts.map((c) => c.text.text).filter((t) => t).join('\n\n'),
           considered: parts.flatMap((c) => c.text.considered),
+          tables: parts.flatMap((c) => c.text.tables),
           omitted: parts.reduce((n, c) => n + c.text.omitted, 0),
           shortened: parts.reduce((n, c) => n + c.text.shortened, 0),
         },
@@ -303,7 +309,16 @@ export class DatasetQueryDraftService {
       catalog = await catalogOf(source);
     }
 
-    const context = normalizeGenerationContext(stored.generationContext);
+    const request = {
+      semanticModelId: modelId,
+      ...resolveRequestContext(stored.generationContext, undefined),
+      windowTokens: modelWindowTokens(chat.provider, chat.info?.model),
+    };
+    // The files about the tables the prompt shows, each on its own source
+    const shown = cross
+      ? chosen.flatMap((s) => (catalog.bySource?.get(s.key)?.text.tables ?? []).map((table) => ({ ...table, sourceKey: s.key })))
+      : catalog.text.tables.map((table) => ({ ...table, sourceKey: source.key }));
+    const context = await (this.modelContext ? await this.modelContext.open(request) : typedContext(request)).forTables(shown);
     const prompt = buildQueryDraftPrompt({
       engine: cross ? 'DuckDB' : (warehouseEngineName(source.dbType) ?? 'ANSI SQL'),
       database: cross ? null : (askedDatabase ?? source.databaseName),

@@ -66,6 +66,7 @@ export async function startedRun(work: (call: AgentCall) => Promise<unknown>, da
       };
     }),
     describeLlm: jest.fn(async () => ({ provider: 'anthropic', model: 'claude-sonnet-5-5' })),
+    assertLlmConfigured: jest.fn(async () => undefined),
   };
   const jobs = new SemanticRunJobs(store.prisma, agent as any);
   const service = new SemanticModelsService(store.prisma, undefined, undefined, undefined, jobs);

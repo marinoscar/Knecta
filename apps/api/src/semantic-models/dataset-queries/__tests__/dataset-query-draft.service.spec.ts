@@ -241,6 +241,21 @@ describe('DatasetQueryDraftService (QDS.5)', () => {
       expect(prompt).toContain('    full_name text');
     });
 
+    it('asks for the context of the tables the catalog block shows, and starts the prompt with what it gets (SCE.5)', async () => {
+      const forTables = jest.fn(async () => ({ prefix: 'PREFIX_MARK\n\n', targeted: 'TARGETED_MARK\n\n' }));
+      const open = jest.fn(async () => ({ forTables, forDatasets: jest.fn() }));
+      const sources_ = new SourceChoiceService(store, { assertNewSources: async () => undefined } as never);
+      service = new DatasetQueryDraftService(store, llmService, agentService, { getSettings: async () => settings } as any, discovery, sources, sources_, {
+        open,
+      } as any);
+      await service.draft(MODEL_ID, { request: REQUEST }, USER_ID);
+      expect(open).toHaveBeenCalledWith({ semanticModelId: MODEL_ID, context: CONTEXT, contextUsed: 'model', windowTokens: null });
+      expect(forTables).toHaveBeenCalledTimes(1);
+      const asked = (forTables.mock.calls[0] as any[])[0];
+      expect(asked.map((t: any) => `${t.sourceKey} ${t.schema}.${t.table}`).sort()).toEqual(tables.map((t) => `${SOURCE.key} public.${t}`).sort());
+      expect(fake.prompts[0].startsWith('PREFIX_MARK\n\nTARGETED_MARK\n\n## Task\n')).toBe(true);
+    });
+
     it('holds no data value of the fixture', async () => {
       await draft({ currentSql: 'SELECT c.id FROM public.customers c' });
       answers(answer('DELETE FROM public.customers'), answer(GOOD_SQL));
