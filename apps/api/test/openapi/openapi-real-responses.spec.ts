@@ -331,6 +331,36 @@ describe('Real responses match the API reference', () => {
       await matches('get', '/api/semantic-models/{id}/evidence/summary', 404, { params: { id: ID } });
     });
 
+    it('elements to review, in the list and one of them (#1350)', async () => {
+      const element = (values: object) => prismaRow('SemanticModelElement', { semanticModelId: ID, runId: OTHER, evidence: {}, provenance: null, proposal: null, reasonCode: null, editedByUser: false, inModel: true, ...values });
+      const rows = [
+        element({ id: ID, kind: 'relationship', key: 'orders_to_customers', origin: 'model_suggested', checkStatus: 'failed', reasonCode: 'fan_out' }),
+        element({ id: OTHER, kind: 'dataset', key: 'orders', provenance: [{ kind: 'view', viewName: 'public.v_orders' }] }),
+      ];
+      const dataset = { name: 'orders', source: 'sales.public.orders', fields: [] };
+      const relationship = { name: 'orders_to_customers', from: 'orders', to: 'orders', from_columns: ['id'], to_columns: ['id'] };
+      db.semanticModel.findUnique.mockResolvedValue({ ...model(), model: { semantic_model: [{ datasets: [dataset], relationships: [relationship] }] } });
+      db.semanticModelElement.findFirst.mockResolvedValue(rows[0]);
+      db.semanticModelElement.findMany.mockResolvedValue(rows);
+      db.semanticModelElement.count.mockResolvedValue(2);
+      // The ids of the page in order, then the lists of the document
+      db.$queryRaw.mockResolvedValueOnce(rows.map(({ id }: any) => ({ id }))).mockResolvedValueOnce([{ datasets: [dataset], relationships: [relationship], metrics: [] }]);
+      db.semanticModelEvidenceRead.findMany.mockResolvedValue([{ runId: OTHER, sourceKey: null }]);
+
+      const { data } = await matches('get', '/api/semantic-models/{id}/elements', 200, { params: { id: ID }, query: '?sort=review&source=names_only' });
+      expect(data.items.map((i: any) => i.review)).toEqual([
+        { rank: 'high', reasons: ['check_failed', 'fan_out', 'model_suggested', 'names_only'], uses: 0 },
+        { rank: 'low', reasons: [], uses: 1 },
+      ]);
+      const one = await matches('get', '/api/semantic-models/{id}/elements/{elementId}', 200, { params: { id: ID, elementId: ID } });
+      expect(one.data.review).toEqual(data.items[0].review);
+      // Without statements read, its use is not known
+      db.semanticModelEvidenceRead.findMany.mockResolvedValue([]);
+      const unknown = await matches('get', '/api/semantic-models/{id}/elements/{elementId}', 200, { params: { id: ID, elementId: ID } });
+      expect(unknown.data.review.uses).toBeNull();
+      for (const query of ['?sort=risk', '?source=names']) await matches('get', '/api/semantic-models/{id}/elements', 400, { params: { id: ID }, query });
+    });
+
     it('synonym suggestion jobs', async () => {
       const suggestion = { text: 'purchase date', kind: 'creative', reason: 'Common term', conflict: { kind: 'field', name: 'orders.bought_on', matchedOn: 'label' } };
       const result = {
