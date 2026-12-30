@@ -89,7 +89,7 @@ describe('Bulk synonym suggestions (SMS.4)', () => {
     const { jobId, progress } = await jobs.start(MODEL_ID, req, asAdmin(userId));
     expect(progress.status).toBe('running');
     await runner.held(SYNONYM_JOB).get(jobId)?.run?.done;
-    return jobs.get(MODEL_ID, jobId, { id: userId, permissions: [] });
+    return jobs.get(MODEL_ID, jobId, { id: userId, roles: [], permissions: [] });
   }
 
   async function suggest(req: BulkSynonymsRequest, userId?: string) {
