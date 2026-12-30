@@ -333,7 +333,11 @@ export interface SemanticModelSystemSettings {
   profiling?: { randomSample?: boolean };
   /** A limit an older API does not know is absent. */
   llm?: Partial<SemanticModelLlmSettings>;
-  context?: { files?: Partial<SemanticModelContextFilesSettings> };
+  /**
+   * `wholeShare` and `callShare` (#1339): parts of the model's window. Up to the first, every step reads the whole
+   * context; the second is the most of it one call reads. An older API does not know them.
+   */
+  context?: { files?: Partial<SemanticModelContextFilesSettings>; wholeShare?: number; callShare?: number };
   /** #1347, #1348: learning from view definitions and SQL files; an older API does not know it, or not every key. */
   evidence?: { enabled?: boolean; views?: { enabled?: boolean }; minFingerprints?: number };
   [key: string]: unknown;
@@ -766,14 +770,8 @@ export interface TableReference {
 }
 
 export interface CreateRunPayload {
-  name: string;
-  /** 1 to 2,000 tables of at most 20 connections. */
-  selection: TableReference[];
-  /** At most 1,000 characters; without one the generated description is stored. */
-  description?: string;
-  /** The generation context, in order; no length limit. */
-  contextParts?: ContextPartInput[];
-  dataImportId?: string;
+  /** Its name, tables and context become those of the run; the draft is deleted when the run starts. */
+  draftId: string;
 }
 
 // ==========================================

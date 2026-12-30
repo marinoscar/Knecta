@@ -2,7 +2,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { mockViewportWidth } from '../../../utils/viewport';
-import { LAKE, WAREHOUSE, bar, card, click, closeReview, findCard, many, openWarehouse, ref, renderWizard, retryOf, review, serveCatalog, tableBox } from './fixtures';
+import { LAKE, WAREHOUSE, bar, card, click, closeReview, findCard, many, openWarehouse, ref, renderWizard, draftOf, review, serveCatalog, tableBox } from './fixtures';
 
 let restore = () => {};
 afterEach(() => restore());
@@ -25,7 +25,7 @@ describe.each([390, 900, 1440])('at %i px', (width) => {
     expect(screen.queryByRole('tab')).not.toBeInTheDocument();
   });
 
-  it('shows the bar with Next off until a table is ticked, and Cancel, on every screen', async () => {
+  it('shows the bar with Next off until a table is ticked, and Back, on every screen', async () => {
     at(width);
     serveCatalog();
     renderWizard();
@@ -34,14 +34,14 @@ describe.each([390, 900, 1440])('at %i px', (width) => {
     expect(getComputedStyle(bar()).position).toBe('sticky');
     expect(bar()).toHaveTextContent('No tables yet');
     expect(next()).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument();
 
     await openWarehouse();
-    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument();
     fireEvent.click(tableBox('orders'));
     expect(within(bar()).getByRole('status')).toHaveTextContent('1 table from 1 source');
     fireEvent.click(next());
-    expect(screen.getByLabelText('Model name *')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Summary' })).toBeInTheDocument();
   });
 });
 
@@ -58,9 +58,17 @@ describe('the bar', () => {
     expect(screen.queryByRole('button', { name: 'Add from another source' })).not.toBeInTheDocument();
   });
 
-  it('leads to another source from a wider screen, but not on the sources', async () => {
+  it('offers no other source when one connection is chosen', async () => {
     at(900);
     serveCatalog();
+    renderWizard();
+    await openWarehouse();
+    expect(screen.queryByRole('button', { name: 'Add from another source' })).not.toBeInTheDocument();
+  });
+
+  it('leads to another source from a wider screen, but not on the sources', async () => {
+    at(900);
+    serveCatalog({ connections: [WAREHOUSE, LAKE] });
     renderWizard();
     await findCard('Warehouse');
     expect(screen.queryByRole('button', { name: 'Add from another source' })).not.toBeInTheDocument();
@@ -72,8 +80,7 @@ describe('the bar', () => {
   it('opens the selection, where tables can be removed', async () => {
     at(390);
     serveCatalog();
-    renderWizard({ state: retryOf([ref('orders'), ref('customers')]) });
-    fireEvent.click(await screen.findByRole('button', { name: 'Back to tables' }));
+    renderWizard({ draft: draftOf([ref('orders'), ref('customers')]) });
     await waitFor(() => expect(card('Warehouse')).toHaveAccessibleName(/2 selected/));
     await review();
     click('Remove customers');
@@ -99,8 +106,7 @@ describe('the panel beside the screens, from 1200 px', () => {
   it('is there on every screen, and the count in the bar is plain text', async () => {
     at(1440);
     serveCatalog({ connections: [WAREHOUSE, LAKE] });
-    renderWizard({ state: retryOf([ref('orders'), ref('orders', { connectionId: 'lake', database: 'raw', schema: '_root' })]) });
-    fireEvent.click(await screen.findByRole('button', { name: 'Back to tables' }));
+    renderWizard({ draft: draftOf([ref('orders'), ref('orders', { connectionId: 'lake', database: 'raw', schema: '_root' })]) });
     await findCard('Warehouse');
     expect(within(bar()).queryByRole('button', { name: /Review/ })).not.toBeInTheDocument();
     expect(bar()).toHaveTextContent('2 tables from 2 sources');
@@ -122,8 +128,7 @@ describe('the panel beside the screens, from 1200 px', () => {
   it('starts with five tables of a source, and never scrolls inside the page', async () => {
     at(1440);
     serveCatalog();
-    renderWizard({ state: retryOf(many(60).map((t) => ref(t))) });
-    fireEvent.click(await screen.findByRole('button', { name: 'Back to tables' }));
+    renderWizard({ draft: draftOf(many(60).map((t) => ref(t))) });
     await findCard('Warehouse');
     const rows = () => within(panel()).getAllByRole('listitem');
     expect(rows()).toHaveLength(5);

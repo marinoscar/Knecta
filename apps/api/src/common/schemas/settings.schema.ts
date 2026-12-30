@@ -403,9 +403,25 @@ export const semanticModelContextFilesSettingsSchema = z.object({
   maxPages: z.number().int().min(10).max(5000).default(1000),
 });
 
-export const semanticModelContextSettingsSchema = z.object({
-  files: semanticModelContextFilesSettingsSchema.default({}),
-});
+/**
+ * SCE.5 (#1339): how much of the window of a model the context may take. Up to
+ * `wholeShare` it goes whole into every call; above, each call gets the notes,
+ * the general sections and those of its tables, up to `callShare`.
+ */
+const contextWholeShareSchema = z.number().min(0.05).max(0.9);
+const contextCallShareSchema = z.number().min(0.1).max(0.9);
+
+/** A context that may go whole must be within what a call may take. */
+export const contextSharesInOrder = (context: { wholeShare: number; callShare: number }) => context.callShare >= context.wholeShare;
+export const CONTEXT_SHARES_MESSAGE = 'semanticModel.context.callShare must not be smaller than semanticModel.context.wholeShare';
+
+export const semanticModelContextSettingsSchema = z
+  .object({
+    files: semanticModelContextFilesSettingsSchema.default({}),
+    wholeShare: contextWholeShareSchema.default(0.25),
+    callShare: contextCallShareSchema.default(0.4),
+  })
+  .refine(contextSharesInOrder, { message: CONTEXT_SHARES_MESSAGE, path: ['callShare'] });
 
 /** Distinct statements that must join two columns before a query history proposes the join. */
 export const DEFAULT_MIN_FINGERPRINTS = 3;
@@ -489,6 +505,8 @@ export const semanticModelSettingsPatchSchema = z.object({
           maxPages: semanticModelContextFilesSettingsSchema.shape.maxPages.removeDefault().optional(),
         })
         .optional(),
+      wholeShare: contextWholeShareSchema.optional(),
+      callShare: contextCallShareSchema.optional(),
     })
     .optional(),
   evidence: z
@@ -515,7 +533,7 @@ export function mergeSemanticModelSettings(
     merged[key] = { ...(current as Record<string, object>)[key], ...value };
   }
   // The one block with two keys below a key: a patch of one keeps the other
-  if (patch?.context?.files) merged.context = { files: { ...current.context?.files, ...patch.context.files } };
+  if (patch?.context?.files) merged.context = { ...(merged.context as object), files: { ...current.context?.files, ...patch.context.files } };
   return merged as SemanticModelSettings;
 }
 

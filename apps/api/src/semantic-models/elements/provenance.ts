@@ -74,7 +74,12 @@ function usageEntries(usage: readonly ObservedUsage[]): ProvenanceEntry[] {
 function limited(entries: readonly ProvenanceEntry[]): ProvenanceEntry[] {
   const counted = new Set(entries.filter((e) => e.kind === 'sql_file' && e.statements !== undefined).map((e) => e.partId));
   const kept = entries.filter((e) => e.kind !== 'sql_file' || e.statements !== undefined || !counted.has(e.partId));
-  return [...new Map(kept.map((e) => [JSON.stringify(e), e])).values()].slice(0, MAX_PROVENANCE_ENTRIES);
+  const once = [...new Map(kept.map((e) => [JSON.stringify(e), e])).values()];
+  // Many sections of a large file can name one table: they do not push out what SQL and the data say
+  const others = once.filter((e) => !e.sectionId).length;
+  const room = Math.max(MAX_PROVENANCE_ENTRIES - others, MAX_PROVENANCE_ENTRIES / 2);
+  const sections = new Set(once.filter((e) => e.sectionId).slice(0, room));
+  return once.filter((e) => !e.sectionId || sections.has(e)).slice(0, MAX_PROVENANCE_ENTRIES);
 }
 
 const names = (section: GivenSection, table: CallTable, column?: string): boolean =>

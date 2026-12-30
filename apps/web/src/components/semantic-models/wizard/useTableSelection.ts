@@ -26,6 +26,8 @@ export interface TableSelection {
   /** Adds tables, all or none: the words of the limit it would pass, or null. */
   add: (tables: readonly SelectedTable[]) => string | null;
   remove: (keys: readonly string[]) => void;
+  /** Takes away the tables of a connection, for good. */
+  dropConnection: (connectionId: string) => void;
   clear: () => void;
   /** Brings back what the last `clear` took away. */
   undoClear: () => void;
@@ -67,6 +69,14 @@ export function useTableSelection(initial: readonly TableReference[] = []): Tabl
     },
     [set],
   );
+  const dropConnection = useCallback(
+    (connectionId: string) => {
+      const others = (from: ReadonlyMap<string, SelectedTable>) => new Map([...from].filter(([, t]) => t.connectionId !== connectionId));
+      if (cleared.current) cleared.current = others(cleared.current);
+      set(others(current.current));
+    },
+    [set],
+  );
   const clear = useCallback(() => {
     cleared.current = current.current;
     set(new Map());
@@ -94,5 +104,5 @@ export function useTableSelection(initial: readonly TableReference[] = []): Tabl
     return { connectionIds: [...ids], counts: perKey };
   }, [tables]);
 
-  return { tables, connectionIds, counts, add, remove, clear, undoClear, learn };
+  return { tables, connectionIds, counts, add, remove, dropConnection, clear, undoClear, learn };
 }

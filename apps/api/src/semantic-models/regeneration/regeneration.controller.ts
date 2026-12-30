@@ -57,7 +57,9 @@ export class SemanticModelRegenerationController {
     status: 422,
     description:
       'SOURCE_NOT_DISCOVERABLE (details: { connectionId, reason: not_tested|no_discovery }) for a new source, or ' +
-      'SELECTION_TOO_LARGE (details: { limit: tables|connections, max })',
+      'SELECTION_TOO_LARGE (details: { limit: tables|connections, max }), or ' +
+      'CONTEXT_EXCEEDS_MODEL_WINDOW (details: { generalTokens, budgetTokens, window }): the typed text and the sections of the files that name no ' +
+      'table are too large for a call of a model whose window is known. No run is created',
   })
   @ApiResponse({
     status: 409,

@@ -48,6 +48,7 @@ model User {
   semanticModelContextPartsAdded SemanticModelContextPart[] @relation("UserSemanticModelContextParts")
   semanticModelSuggestionJobs SemanticModelSuggestionJob[] @relation("UserSemanticModelSuggestionJobs")
   semanticModelContextFileJobs SemanticModelContextFileJob[] @relation("UserSemanticModelContextFileJobs")
+  semanticModelDrafts         SemanticModelDraft[] @relation("UserSemanticModelDrafts")
   excelJobs                   ExcelJob[]                   @relation("UserExcelJobs")
   decidedSemanticModelElements SemanticModelElement[] @relation("UserDecidedSemanticModelElements")
   ontologies                Ontology[]       @relation("UserOntologies")
@@ -781,13 +782,17 @@ model SemanticModelDeletion {
 // file that cannot be read is a part with an empty text, so that it can be
 // named. A part with `stagedAt` set is read but not yet saved into the context
 // by a person, and is not part of it: every read of the context leaves it out.
-// Positions are unique per model among saved parts only: the migration adds, by
-// hand (Prisma cannot declare a partial index), the unique index
-// semantic_model_context_parts_position_key on (semantic_model_id, position)
-// WHERE staged_at IS NULL.
+// SCE.6 (#1340): a part has exactly one owner, a model, a draft or a run that has
+// not saved its model yet: a CHECK the migration adds by hand. Positions are
+// unique per owner among saved parts only: the migrations add, by hand (Prisma
+// cannot declare a partial index), semantic_model_context_parts_position_key on
+// (semantic_model_id, position), ..._draft_position_key on (draft_id, position)
+// and ..._run_position_key on (run_id, position), each WHERE staged_at IS NULL.
 model SemanticModelContextPart {
   id              String                  @id @default(uuid()) @db.Uuid
-  semanticModelId String                  @map("semantic_model_id") @db.Uuid
+  semanticModelId String?                 @map("semantic_model_id") @db.Uuid
+  draftId         String?                 @map("draft_id") @db.Uuid
+  runId           String?                 @map("run_id") @db.Uuid
   position        Int
   kind            SemanticContextPartKind @default(text)
   title           String                  @default("") // file name, or empty
@@ -811,12 +816,16 @@ model SemanticModelContextPart {
   // it is split. Tells a part not yet split from one whose text gives no section.
   sectionsSplitterVersion Int? @map("sections_splitter_version")
 
-  semanticModel SemanticModel @relation(fields: [semanticModelId], references: [id], onDelete: Cascade)
+  semanticModel SemanticModel?      @relation(fields: [semanticModelId], references: [id], onDelete: Cascade)
+  draft         SemanticModelDraft? @relation(fields: [draftId], references: [id], onDelete: Cascade)
+  run           SemanticModelRun?   @relation(fields: [runId], references: [id], onDelete: Cascade)
   addedBy       User?         @relation("UserSemanticModelContextParts", fields: [addedById], references: [id], onDelete: SetNull)
   fileJobs      SemanticModelContextFileJob[]
   sections      SemanticModelContextSection[]
 
   @@index([semanticModelId, stagedAt])
+  @@index([draftId, stagedAt])
+  @@index([runId, stagedAt])
   @@index([addedById])
   @@map("semantic_model_context_parts")
 }
@@ -896,7 +905,8 @@ model SemanticModelSuggestionJob {
 
 // SCE.3 (#1337): reading one context file in the background. Ids, codes, counts
 // and times only: never a file name or text. At most one running job per person
-// is kept in code. The model is null only for a job that has no model yet.
+// is kept in code. A job belongs to exactly one of a model and a draft (SCE.6):
+// a CHECK in the migration.
 enum SemanticModelContextFileJobStatus {
   running
   completed
@@ -907,6 +917,7 @@ enum SemanticModelContextFileJobStatus {
 model SemanticModelContextFileJob {
   id                String                            @id @default(uuid()) @db.Uuid
   semanticModelId   String?                           @map("semantic_model_id") @db.Uuid
+  draftId           String?                           @map("draft_id") @db.Uuid
   // The part the file is read into; null once that part is removed
   partId            String?                           @map("part_id") @db.Uuid
   // True when the part is staged: a person still has to save it into the context
@@ -926,15 +937,51 @@ model SemanticModelContextFileJob {
   updatedAt         DateTime                          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
 
   semanticModel SemanticModel?            @relation(fields: [semanticModelId], references: [id], onDelete: Cascade)
+  draft         SemanticModelDraft?       @relation(fields: [draftId], references: [id], onDelete: Cascade)
   part          SemanticModelContextPart? @relation(fields: [partId], references: [id], onDelete: SetNull)
   user          User                      @relation("UserSemanticModelContextFileJobs", fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([semanticModelId, userId, startedAt(sort: Desc)])
+  @@index([draftId, userId, startedAt(sort: Desc)])
   @@index([userId, status])
   @@index([status, heartbeatAt])
   @@index([partId])
   @@index([finishedAt])
   @@map("semantic_model_context_file_jobs")
+}
+
+// SCE.6 (#1340): the New semantic model wizard saved on the server, one person's
+// own. Its context parts and file jobs hang on it. A draft is deleted when a run
+// starts from it, and by a task 7 days after `updatedAt`. The limit of 10 drafts
+// per person, 20 connections and 2,000 tables is kept in code. Name and
+// description are never logged or audited.
+enum SemanticModelDraftStep {
+  name
+  context
+  connections
+  tables
+  generate
+}
+
+model SemanticModelDraft {
+  id            String                 @id @default(uuid()) @db.Uuid
+  ownerId       String                 @map("owner_id") @db.Uuid
+  name          String                 @default("")
+  description   String                 @default("") @db.Text
+  step          SemanticModelDraftStep @default(name)
+  connectionIds String[]               @default([]) @map("connection_ids") @db.Uuid
+  // [{ connectionId, database, schema, table }]
+  selection     Json                   @default("[]") @db.JsonB
+  createdAt     DateTime               @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt     DateTime               @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+
+  owner        User                          @relation("UserSemanticModelDrafts", fields: [ownerId], references: [id], onDelete: Cascade)
+  contextParts SemanticModelContextPart[]
+  fileJobs     SemanticModelContextFileJob[]
+
+  @@index([ownerId, updatedAt(sort: Desc)])
+  @@index([updatedAt])
+  @@map("semantic_model_drafts")
 }
 
 // #1260 (epic #1257): a background job of the Excel workbooks. Exactly one of
@@ -1129,6 +1176,9 @@ model SemanticModelRun {
   evidenceClaims SemanticModelEvidenceClaim[]
   evidenceReads  SemanticModelEvidenceRead[]
   llmTraces     LlmTrace[]     @relation("SemanticModelRunTraces")
+  // SCE.6: context parts the run holds until its model exists (`contextParts` is
+  // the older JSON column)
+  ownedContextParts SemanticModelContextPart[]
 
   @@index([createdByUserId])
   @@index([semanticModelId])

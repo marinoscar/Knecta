@@ -21,6 +21,8 @@ export function stepEnd(
   settings: { crossSource: { enabled: boolean; maxCandidates: number }; evidence: { enabled: boolean } },
 ): StepEnd | null {
   switch (node) {
+    case 'read_context':
+      return status === 'skipped' ? skipped(false) : DONE;
     case 'profile_tables':
       return status === 'failed' ? failed('no_tables_read') : DONE;
     case 'collect_evidence':

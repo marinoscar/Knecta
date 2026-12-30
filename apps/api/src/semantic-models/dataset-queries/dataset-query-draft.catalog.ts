@@ -259,6 +259,8 @@ export interface DraftCatalogText {
   text: string;
   /** The tables in the block, as `schema.table`, in prompt order. */
   considered: string[];
+  /** The same tables by schema and name. */
+  tables: { schema: string; table: string }[];
   /** Tables of the catalog that are not in the block. */
   omitted: number;
   /** Tables of the block that are shown by column name and type only, some without all their columns. */
@@ -285,11 +287,13 @@ export function catalogText(
   const budget = (limits.tokenBudget ?? DRAFT_CATALOG_TOKEN_BUDGET) * CHARS_PER_TOKEN;
   const blocks: string[] = [];
   const considered: string[] = [];
+  const tables: { schema: string; table: string }[] = [];
   let used = 0;
   let shortened = 0;
   const add = (table: DraftCatalogTable, block: string) => {
     blocks.push(block);
     considered.push(`${table.prefix ?? ''}${table.schema}.${table.table}`);
+    tables.push({ schema: table.schema, table: table.table });
     used += block.length + 2;
   };
   const readable = ranked.filter(({ table }) => (table.columns?.length ?? 0) > 0);
@@ -309,7 +313,7 @@ export function catalogText(
       shortened += 1;
     }
   }
-  return { text: blocks.join('\n\n'), considered, omitted: ranked.length - considered.length, shortened };
+  return { text: blocks.join('\n\n'), considered, tables, omitted: ranked.length - considered.length, shortened };
 }
 
 // ─── Tables of a text that does not parse ────────────────────────────────────

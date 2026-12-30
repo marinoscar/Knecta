@@ -184,8 +184,8 @@ describe('withProvenance: relationships and metrics (#1348)', () => {
 describe('what a call was given of the context (#1348)', () => {
   const tables = [{ ...ORDERS, columns: ['status'] }, { ...CUSTOMERS, columns: ['region'] }];
 
-  it('gives every part with the tables it names, also a note that names all of them, and no text', () => {
-    const given = givenSections(
+  it('gives every part with the tables it names, also a note that names all of them, and no text', async () => {
+    const given = await givenSections(
       [
         { id: 'a', kind: 'text', title: 'Note', text: 'sales.orders and sales.customers are what the shop keeps.', fileName: null },
         { id: 'b', kind: 'sql', title: 'x.sql', text: 'SELECT 1;', fileName: null },
@@ -195,14 +195,25 @@ describe('what a call was given of the context (#1348)', () => {
 
     expect(given.map((g) => [g.kind, g.partId, g.targets.map((t) => t.table)])).toEqual([['note', 'a', ['orders', 'customers']], ['sql_file', 'b', []]]);
     expect(JSON.stringify(given)).not.toContain('what the shop keeps');
-    expect(givenSections([], tables)).toEqual([]);
+    expect(await givenSections([], tables)).toEqual([]);
   });
 
-  it('records a call with all parts of the run, and matches tables of one source and database only', () => {
-    const contextGiven = [section('a', [])];
-    expect(givenCall({ contextGiven }, 'propose_metrics', [ORDERS])).toEqual({ step: 'propose_metrics', tables: [ORDERS], sections: contextGiven });
-    expect(givenCall({}, 'propose_metrics', []).sections).toEqual([]);
+  it('records a call that read the whole context with all parts, and one of a large context with the notes and the sections in its prompt', () => {
+    const note = section('note', []);
+    const file = section('file', [], { kind: 'document' });
+    const [general, sent, heldBack] = ['general', 'sent', 'held-back'].map((sectionId) => section('file', [names(ORDERS)], { kind: 'document', sectionId, pageFrom: 2, pageTo: 3 }));
+    const state = { contextGiven: [note, file, general, sent, heldBack] };
 
+    for (const whole of ['the notes', null, { prefix: 'notes and files', targeted: '' }]) {
+      expect(givenCall(state, 'propose_metrics', [ORDERS], whole)).toEqual({ step: 'propose_metrics', tables: [ORDERS], sections: [note, file] });
+    }
+    expect(givenCall(state, 'propose_metrics', [ORDERS], { prefix: 'p', targeted: 't', sections: ['sent', 'general'] }).sections).toEqual([note, sent, general]);
+    // Nothing was found about the tables of the call, and nothing is general
+    expect(givenCall(state, 'propose_metrics', [ORDERS], { prefix: 'p', targeted: '', sections: [] }).sections).toEqual([note]);
+    expect(givenCall({}, 'propose_metrics', [], null).sections).toEqual([]);
+  });
+
+  it('matches tables of one source and database only', () => {
     expect(callTableOf(purchases(), SHOP_SOURCES)).toEqual(ORDERS);
     const query = callTableOf({ name: 'open_orders', source: 'SELECT 1', custom_extensions: [{ vendor_name: 'COMMON', data: JSON.stringify({ knecta: { source_kind: 'query' } }) }] } as never, SHOP_SOURCES);
     expect(query).toMatchObject({ table: 'open_orders' });

@@ -1,0 +1,2578 @@
+diff --git a/apps/web/src/App.tsx b/apps/web/src/App.tsx
+index b23054f2..9fb2cca1 100644
+--- a/apps/web/src/App.tsx
++++ b/apps/web/src/App.tsx
+@@ -54,6 +54,8 @@ const OntologyElementHistoryPage = lazy(() => import('./pages/OntologyHistoryPag
+ const ConceptHistoryRedirect = lazy(() => import('./pages/OntologyHistoryPages').then((m) => ({ default: m.ConceptHistoryRedirect })));
+ const DataAgentPage = lazy(() => import('./pages/DataAgentPage'));
+ const AdminSettingsHubPage = lazy(() => import('./pages/admin/AdminSettingsHubPage'));
++const GroupsPage = lazy(() => import('./pages/admin/GroupsPage'));
++const AccessReviewPage = lazy(() => import('./pages/admin/AccessReviewPage'));
+ const UsersPage = lazy(() => import('./pages/admin/UsersPage'));
+ const AllowlistPage = lazy(() => import('./pages/admin/AllowlistPage'));
+ const AuthenticationPage = lazy(() => import('./pages/admin/AuthenticationPage'));
+@@ -175,6 +177,8 @@ function AppRoutes() {
+                 <Route element={<RequireSettingsCard sections={ADMIN_SECTIONS} hubPath={ADMIN_HUB_PATH} />}>
+                   <Route path="/admin/settings" element={<AdminSettingsHubPage />} />
+                   <Route path="/admin/settings/users" element={<UsersPage />} />
++                  <Route path="/admin/settings/groups" element={<GroupsPage />} />
++                  <Route path="/admin/settings/access-review" element={<AccessReviewPage />} />
+                   <Route path="/admin/settings/allowlist" element={<AllowlistPage />} />
+                   <Route path="/admin/settings/authentication" element={<AuthenticationPage />} />
+                   <Route path="/admin/settings/llm-providers" element={<LlmProvidersPage />} />
+diff --git a/apps/web/src/components/access/AccessChip.tsx b/apps/web/src/components/access/AccessChip.tsx
+new file mode 100644
+index 00000000..9a1d038b
+--- /dev/null
++++ b/apps/web/src/components/access/AccessChip.tsx
+@@ -0,0 +1,14 @@
++import { Chip } from '@mui/material';
++import { EditOutlined, GroupOutlined, LockOutlined, PublicOutlined, VisibilityOutlined } from '@mui/icons-material';
++
++import { LEVEL_LABEL, sharedWith, type ItemAccess } from './accessData';
++
++/** What the viewer needs to know: who their own item reaches, or what they may do with someone else's. */
++export function AccessChip({ access, size = 'small' }: { access: ItemAccess; size?: 'small' | 'medium' }) {
++  if (access.level !== 'owner') {
++    return <Chip size={size} variant="outlined" icon={access.level === 'edit' ? <EditOutlined /> : <VisibilityOutlined />} label={LEVEL_LABEL[access.level]} />;
++  }
++  const text = sharedWith(access);
++  const Icon = text === 'Private' ? LockOutlined : access.everyone ? PublicOutlined : GroupOutlined;
++  return <Chip size={size} variant="outlined" icon={<Icon />} label={text} />;
++}
+diff --git a/apps/web/src/components/access/ChangeOwnerDialog.tsx b/apps/web/src/components/access/ChangeOwnerDialog.tsx
+new file mode 100644
+index 00000000..dc65bcdc
+--- /dev/null
++++ b/apps/web/src/components/access/ChangeOwnerDialog.tsx
+@@ -0,0 +1,42 @@
++import { Autocomplete, Box, Button, Dialog, DialogActions, DialogContent, DialogContentText, DialogTitle, TextField } from '@mui/material';
++import { useId, useState } from 'react';
++
++import { useBreakpoint } from '../../ui';
++import { PEOPLE, type Principal } from './accessData';
++import { PrincipalOption } from './PrincipalParts';
++
++export function ChangeOwnerDialog({ open, name, owner, onClose }: { open: boolean; name: string; owner: string; onClose: () => void }) {
++  const { isPhone } = useBreakpoint();
++  const titleId = useId();
++  const [next, setNext] = useState<Principal | null>(null);
++  const width = isPhone ? { width: '100%', m: '0 !important' } : {};
++  return (
++    <Dialog open={open} onClose={onClose} fullWidth maxWidth="xs" aria-labelledby={titleId}>
++      <DialogTitle id={titleId}>Change the owner of “{name}”?</DialogTitle>
++      <DialogContent>
++        <DialogContentText sx={{ mb: 2.5 }}>Use this when someone leaves or changes teams. Access already granted stays as it is.</DialogContentText>
++        <Autocomplete
++          options={PEOPLE.filter((p) => p.name !== owner)}
++          value={next}
++          onChange={(_, v) => setNext(v)}
++          getOptionLabel={(o) => o.name}
++          isOptionEqualToValue={(a, b) => a.id === b.id}
++          renderOption={(props, o) => (
++            <Box component="li" {...props} key={o.id}>
++              <PrincipalOption principal={o} />
++            </Box>
++          )}
++          renderInput={(params) => <TextField {...params} label="New owner" placeholder="Name or email" helperText={`The current owner is ${owner}.`} />}
++        />
++      </DialogContent>
++      <DialogActions sx={{ px: 3, pb: 2, ...(isPhone ? { flexDirection: 'column-reverse', gap: 1 } : {}) }}>
++        <Button onClick={onClose} sx={{ minHeight: 44, ...width }}>
++          Cancel
++        </Button>
++        <Button variant="contained" onClick={onClose} disabled={!next} sx={{ minHeight: 44, ...width }}>
++          Change owner
++        </Button>
++      </DialogActions>
++    </Dialog>
++  );
++}
+diff --git a/apps/web/src/components/access/GroupDialog.tsx b/apps/web/src/components/access/GroupDialog.tsx
+new file mode 100644
+index 00000000..5c37a1ad
+--- /dev/null
++++ b/apps/web/src/components/access/GroupDialog.tsx
+@@ -0,0 +1,56 @@
++import { Autocomplete, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, Stack, TextField } from '@mui/material';
++import { useId, useState } from 'react';
++
++import { useBreakpoint } from '../../ui';
++import { PEOPLE, type Principal } from './accessData';
++import { PrincipalAvatar, PrincipalOption } from './PrincipalParts';
++
++/** A new group: its name, a description and who is in it. */
++export function GroupDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
++  const { isPhone } = useBreakpoint();
++  const titleId = useId();
++  const [name, setName] = useState('');
++  const [members, setMembers] = useState<Principal[]>([]);
++  return (
++    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm" fullScreen={isPhone} aria-labelledby={titleId}>
++      <DialogTitle id={titleId}>New group</DialogTitle>
++      <DialogContent>
++        <Stack spacing={2.5} sx={{ pt: 1 }}>
++          <TextField label="Name" required fullWidth value={name} onChange={(e) => setName(e.target.value)} />
++          <TextField label="Description (optional)" fullWidth multiline minRows={2} />
++          <Autocomplete
++            multiple
++            options={PEOPLE}
++            value={members}
++            onChange={(_, v) => setMembers(v)}
++            getOptionLabel={(o) => o.name}
++            isOptionEqualToValue={(a, b) => a.id === b.id}
++            filterSelectedOptions
++            renderOption={(props, o) => (
++              <Box component="li" {...props} key={o.id}>
++                <PrincipalOption principal={o} />
++              </Box>
++            )}
++            renderTags={(value, getTagProps) => value.map((o, index) => <Chip {...getTagProps({ index })} key={o.id} avatar={<PrincipalAvatar principal={o} size={24} />} label={o.name} />)}
++            renderInput={(params) => (
++              <TextField
++                {...params}
++                label="Members"
++                placeholder={members.length === 0 ? 'Name or email' : ''}
++                helperText="Members get everything that is shared with the group. You can change them later."
++              />
++            )}
++          />
++        </Stack>
++      </DialogContent>
++      <DialogActions sx={{ px: 3, pb: 2 }}>
++        <Button onClick={onClose} sx={{ minHeight: 44 }}>
++          Cancel
++        </Button>
++        <Button variant="contained" onClick={onClose} disabled={!name.trim()} sx={{ minHeight: 44 }}>
++          Create group
++        </Button>
++      </DialogActions>
++    </Dialog>
++  );
++}
+diff --git a/apps/web/src/components/access/PageNotFound.tsx b/apps/web/src/components/access/PageNotFound.tsx
+new file mode 100644
+index 00000000..98589fb0
+--- /dev/null
++++ b/apps/web/src/components/access/PageNotFound.tsx
+@@ -0,0 +1,20 @@
++import { SearchOffOutlined } from '@mui/icons-material';
++import { Box } from '@mui/material';
++
++import { EmptyState, PageContainer } from '../../ui';
++
++/** A page that is not there, or that the viewer may not see: the page never says which. */
++export function PageNotFound({ to, label }: { to: string; label: string }) {
++  return (
++    <PageContainer>
++      <Box sx={{ '& p': { textWrap: 'balance' } }}>
++      <EmptyState
++        Icon={SearchOffOutlined}
++        title="Page not found"
++        body="This page doesn’t exist, or you don’t have access to it. If someone sent you the link, ask them to share it with you."
++        action={{ key: 'back', label, to }}
++      />
++      </Box>
++    </PageContainer>
++  );
++}
+diff --git a/apps/web/src/components/access/PrincipalParts.tsx b/apps/web/src/components/access/PrincipalParts.tsx
+new file mode 100644
+index 00000000..28f39fb0
+--- /dev/null
++++ b/apps/web/src/components/access/PrincipalParts.tsx
+@@ -0,0 +1,52 @@
++import { Avatar, Box, Typography } from '@mui/material';
++import { GroupOutlined } from '@mui/icons-material';
++import type { ReactNode } from 'react';
++
++import { secondaryOf, type Principal } from './accessData';
++
++export function initialsOf(name: string): string {
++  return name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
++}
++
++export function PrincipalAvatar({ principal, size = 36 }: { principal: Principal; size?: number }) {
++  return (
++    <Avatar aria-hidden sx={{ width: size, height: size, fontSize: size * 0.38 }}>
++      {principal.kind === 'group' ? <GroupOutlined sx={{ fontSize: size * 0.58 }} /> : initialsOf(principal.name)}
++    </Avatar>
++  );
++}
++
++/** Who (an avatar, a name, a second line) and, at the end, what they may do. */
++export function PrincipalRow({ avatar, name, secondary, end }: { avatar: ReactNode; name: ReactNode; secondary?: ReactNode; end: ReactNode }) {
++  return (
++    <Box component="li" sx={{ display: 'flex', alignItems: 'center', gap: 1.5, minHeight: 60, py: 0.75 }}>
++      {avatar}
++      <Box sx={{ flexGrow: 1, minWidth: 0 }}>
++        <Typography variant="body2" sx={{ fontWeight: 500, overflowWrap: 'anywhere' }}>
++          {name}
++        </Typography>
++        {secondary && (
++          <Typography variant="caption" color="text.secondary" component="p" sx={{ overflowWrap: 'anywhere' }}>
++            {secondary}
++          </Typography>
++        )}
++      </Box>
++      <Box sx={{ flexShrink: 0, display: 'flex', alignItems: 'center', gap: 0.5 }}>{end}</Box>
++    </Box>
++  );
++}
++
++/** One choice of a person or group picker. */
++export function PrincipalOption({ principal }: { principal: Principal }) {
++  return (
++    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, minWidth: 0 }}>
++      <PrincipalAvatar principal={principal} size={32} />
++      <Box sx={{ minWidth: 0 }}>
++        <Typography variant="body2">{principal.name}</Typography>
++        <Typography variant="caption" color="text.secondary">
++          {secondaryOf(principal)}
++        </Typography>
++      </Box>
++    </Box>
++  );
++}
+diff --git a/apps/web/src/components/access/ShareAccessDialog.tsx b/apps/web/src/components/access/ShareAccessDialog.tsx
+new file mode 100644
+index 00000000..3763e0e5
+--- /dev/null
++++ b/apps/web/src/components/access/ShareAccessDialog.tsx
+@@ -0,0 +1,209 @@
++import {
++  Alert,
++  Autocomplete,
++  Avatar,
++  Box,
++  Button,
++  Chip,
++  Dialog,
++  DialogActions,
++  DialogContent,
++  DialogTitle,
++  Divider,
++  IconButton,
++  MenuItem,
++  TextField,
++  Tooltip,
++  Typography,
++} from '@mui/material';
++import { Close as RemoveIcon, PublicOutlined } from '@mui/icons-material';
++import { useId, useState } from 'react';
++
++import { useBreakpoint } from '../../ui';
++import { GROUPS, LEVEL_LABEL, PEOPLE, byName, secondaryOf, type AccessLevel, type Grant, type ItemAccess, type Principal, type SharedKind } from './accessData';
++import { PrincipalAvatar, PrincipalOption, PrincipalRow } from './PrincipalParts';
++
++const TITLE: Record<SharedKind, string> = { connection: 'connection', semantic_model: 'semantic model', ontology: 'ontology' };
++
++const NOTE: Record<SharedKind, string> = {
++  connection:
++    'People who can use this connection can browse every table its login can read, and build semantic models on it. They never see the password.',
++  semantic_model:
++    'Can use: view it and build ontologies on it, which can answer from any data it reaches. Can edit: also change it. Adding tables or testing queries also needs access to its connection.',
++  ontology:
++    'Can use: view it and ask questions. Can edit: also change it. People see its datasets and fields, and answers can include any data this ontology reaches. They don’t need access to the connection.',
++};
++
++/** Room for the longest level, so the selects of the dialog line up. */
++const LEVEL_WIDTH = { xs: 118, sm: 132 };
++/** The remove button's room, kept in the rows that have none. */
++const END_GAP = '40px';
++
++export interface ShareAccessDialogProps {
++  open: boolean;
++  kind: SharedKind;
++  name: string;
++  access: ItemAccess;
++  onClose: () => void;
++}
++
++/** Who can reach a connection, semantic model or ontology, and what they may do. */
++export function ShareAccessDialog({ open, kind, name, access, onClose }: ShareAccessDialogProps) {
++  const { isPhone } = useBreakpoint();
++  const titleId = useId();
++  const [grants, setGrants] = useState<Grant[]>(access.grants);
++  const [everyone, setEveryone] = useState<AccessLevel | 'none'>(access.everyone ?? 'none');
++  const [chosen, setChosen] = useState<Principal | null>(null);
++  const [level, setLevel] = useState<AccessLevel>('use');
++  // A connection has one level: nothing to choose.
++  const levels: AccessLevel[] = kind === 'connection' ? ['use'] : ['use', 'edit'];
++  const several = levels.length > 1;
++  const owner = byName(access.owner);
++  const offered = [...GROUPS, ...PEOPLE].filter((p) => p.name !== access.owner && !grants.some((g) => g.name === p.name));
++
++  const add = () => {
++    if (!chosen) return;
++    setGrants((g) => [...g, { name: chosen.name, level }]);
++    setChosen(null);
++  };
++
++  const levelItems = levels.map((l) => (
++    <MenuItem key={l} value={l} sx={{ minHeight: 44 }}>
++      {LEVEL_LABEL[l]}
++    </MenuItem>
++  ));
++
++  return (
++    <Dialog open={open} onClose={onClose} fullWidth maxWidth="sm" fullScreen={isPhone} aria-labelledby={titleId}>
++      <DialogTitle id={titleId} sx={{ overflowWrap: 'anywhere' }}>
++        Share {TITLE[kind]} “{name}”
++      </DialogTitle>
++      <DialogContent>
++        {/* The top padding keeps the field's label inside the scrolling content. */}
++        <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, gap: { xs: 1.5, sm: 1 }, pt: 1 }}>
++          <Autocomplete
++            options={offered}
++            value={chosen}
++            onChange={(_, v) => setChosen(v)}
++            getOptionLabel={(o) => o.name}
++            isOptionEqualToValue={(a, b) => a.id === b.id}
++            renderOption={(props, o) => (
++              <Box component="li" {...props} key={o.id}>
++                <PrincipalOption principal={o} />
++              </Box>
++            )}
++            renderInput={(params) => <TextField {...params} label="Person or group" size="small" placeholder="Name or email" />}
++            sx={{ flexGrow: 1, minWidth: 0, '& .MuiInputBase-root': { minHeight: 44 } }}
++          />
++          <Box sx={{ display: 'flex', gap: 1 }}>
++            {several && (
++              <TextField
++                select
++                size="small"
++                label="Access"
++                value={level}
++                onChange={(e) => setLevel(e.target.value as AccessLevel)}
++                sx={{ width: { xs: 'auto', sm: LEVEL_WIDTH.sm }, flexGrow: { xs: 1, sm: 0 }, '& .MuiInputBase-root': { minHeight: 44 } }}
++              >
++                {levelItems}
++              </TextField>
++            )}
++            <Button variant="contained" onClick={add} disabled={!chosen} sx={{ minHeight: 44, flexGrow: { xs: several ? 0 : 1, sm: 0 } }}>
++              Add
++            </Button>
++          </Box>
++        </Box>
++
++        <Typography variant="subtitle2" component="h3" sx={{ mt: 3, mb: 0.5 }}>
++          People with access
++        </Typography>
++        <Box component="ul" sx={{ listStyle: 'none', p: 0, m: 0 }}>
++          <PrincipalRow
++            avatar={<PrincipalAvatar principal={owner} />}
++            name={access.mine ? `${owner.name} (you)` : owner.name}
++            secondary={secondaryOf(owner)}
++            end={
++              <Typography variant="body2" color="text.secondary" sx={{ mr: { xs: 0, sm: END_GAP }, px: { xs: 0, sm: 1.75 }, width: { xs: 'auto', sm: LEVEL_WIDTH.sm } }}>
++                Owner
++              </Typography>
++            }
++          />
++          {grants.map((g) => {
++            const p = byName(g.name);
++            return (
++              <PrincipalRow
++                key={g.name}
++                avatar={<PrincipalAvatar principal={p} />}
++                name={p.name}
++                secondary={secondaryOf(p)}
++                end={
++                  <>
++                    {several ? (
++                      <TextField
++                        select
++                        size="small"
++                        value={g.level}
++                        onChange={(e) => setGrants((all) => all.map((x) => (x.name === g.name ? { ...x, level: e.target.value as AccessLevel } : x)))}
++                        SelectProps={{ inputProps: { 'aria-label': `Access of ${p.name}` } }}
++                        sx={{ width: LEVEL_WIDTH, '& .MuiInputBase-root': { minHeight: { xs: 44, sm: 40 }, fontSize: { xs: 14, sm: 16 } } }}
++                      >
++                        {levelItems}
++                      </TextField>
++                    ) : (
++                      <Box sx={{ width: LEVEL_WIDTH, pl: 1.75 }}>
++                        <Chip size="small" variant="outlined" label={LEVEL_LABEL[g.level]} />
++                      </Box>
++                    )}
++                    <Tooltip title={`Remove ${p.name}`}>
++                      <IconButton
++                        aria-label={`Remove ${p.name}`}
++                        onClick={() => setGrants((all) => all.filter((x) => x.name !== g.name))}
++                        sx={{ width: { xs: 44, sm: 36 }, height: { xs: 44, sm: 36 }, mr: { xs: -1, sm: 0 } }}
++                      >
++                        <RemoveIcon fontSize="small" />
++                      </IconButton>
++                    </Tooltip>
++                  </>
++                }
++              />
++            );
++          })}
++          <Divider component="li" aria-hidden sx={{ my: 0.5 }} />
++          <PrincipalRow
++            avatar={
++              <Avatar aria-hidden sx={{ width: 36, height: 36 }}>
++                <PublicOutlined sx={{ fontSize: 21 }} />
++              </Avatar>
++            }
++            name="Everyone else"
++            secondary="Anyone who can sign in to Knecta"
++            end={
++              <TextField
++                select
++                size="small"
++                value={everyone}
++                onChange={(e) => setEveryone(e.target.value as AccessLevel | 'none')}
++                SelectProps={{ inputProps: { 'aria-label': 'Access of everyone else' } }}
++                sx={{ width: LEVEL_WIDTH, mr: END_GAP, '& .MuiInputBase-root': { minHeight: { xs: 44, sm: 40 }, fontSize: { xs: 14, sm: 16 } } }}
++              >
++                <MenuItem value="none" sx={{ minHeight: 44 }}>
++                  No access
++                </MenuItem>
++                {levelItems}
++              </TextField>
++            }
++          />
++        </Box>
++
++        <Alert severity="info" sx={{ mt: 2 }}>
++          {NOTE[kind]}
++        </Alert>
++      </DialogContent>
++      <DialogActions sx={{ px: 3, pb: 2 }}>
++        <Button variant="contained" onClick={onClose} fullWidth={isPhone} sx={{ minHeight: 44 }}>
++          Done
++        </Button>
++      </DialogActions>
++    </Dialog>
++  );
++}
+diff --git a/apps/web/src/components/access/accessData.ts b/apps/web/src/components/access/accessData.ts
+new file mode 100644
+index 00000000..2ff7ff94
+--- /dev/null
++++ b/apps/web/src/components/access/accessData.ts
+@@ -0,0 +1,61 @@
++// Prototype (access control): sample people, groups and the fields a list or page reads.
++export type AccessLevel = 'use' | 'edit';
++export type SharedKind = 'connection' | 'semantic_model' | 'ontology';
++
++export const LEVEL_LABEL: Record<AccessLevel, string> = { use: 'Can use', edit: 'Can edit' };
++export const KIND_LABEL: Record<SharedKind, string> = { connection: 'Connection', semantic_model: 'Semantic model', ontology: 'Ontology' };
++
++export interface Principal {
++  id: string;
++  kind: 'person' | 'group';
++  name: string;
++  /** A person's email. */
++  email?: string;
++  /** The names of a group's members. */
++  members?: string[];
++}
++
++export const PEOPLE: Principal[] = [
++  { id: 'u-javier', kind: 'person', name: 'Javier Castillo', email: 'javier.castillo@example.com' },
++  { id: 'u-maria', kind: 'person', name: 'María López', email: 'maria.lopez@example.com' },
++  { id: 'u-andres', kind: 'person', name: 'Andrés Vega', email: 'andres.vega@example.com' },
++  { id: 'u-diego', kind: 'person', name: 'Diego Morales', email: 'diego.morales@example.com' },
++  { id: 'u-sofia', kind: 'person', name: 'Sofía Ramírez', email: 'sofia.ramirez@example.com' },
++  { id: 'u-lucia', kind: 'person', name: 'Lucía Herrera', email: 'lucia.herrera@example.com' },
++];
++
++export const GROUPS: Principal[] = [
++  { id: 'g-modelers', kind: 'group', name: 'Data modelers', members: ['María López', 'Andrés Vega'] },
++  { id: 'g-finance', kind: 'group', name: 'Finance analysts', members: ['Sofía Ramírez', 'Lucía Herrera'] },
++  { id: 'g-operations', kind: 'group', name: 'Operations', members: ['Diego Morales'] },
++];
++
++export const peopleCount = (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`;
++export const secondaryOf = (p: Principal) => (p.kind === 'group' ? `Group · ${peopleCount(p.members?.length ?? 0)}` : (p.email ?? ''));
++export const byName = (name: string): Principal => [...PEOPLE, ...GROUPS].find((p) => p.name === name) ?? { id: name, kind: 'person', name };
++
++export interface Grant {
++  name: string;
++  level: AccessLevel;
++}
++
++/** What an item of a list or a page says about access. */
++export interface ItemAccess {
++  owner: string;
++  mine: boolean;
++  /** What the viewer has: their own, or a level given to them. */
++  level: 'owner' | AccessLevel;
++  grants: Grant[];
++  everyone?: AccessLevel | null;
++  /** The model's connection the viewer has no access to, and who can share it. */
++  missingConnection?: { name: string; owner: string } | null;
++}
++
++export const accessOf = (item: unknown): ItemAccess | null => (item as { access?: ItemAccess } | null)?.access ?? null;
++
++/** "Private", "Everyone", or who it is shared with. */
++export function sharedWith(a: Pick<ItemAccess, 'grants' | 'everyone'>): string {
++  if (a.everyone) return 'Everyone';
++  if (a.grants.length === 0) return 'Private';
++  return a.grants.map((g) => g.name).join(', ');
++}
+diff --git a/apps/web/src/components/ask/AnswerOptions.tsx b/apps/web/src/components/ask/AnswerOptions.tsx
+new file mode 100644
+index 00000000..70c8363b
+--- /dev/null
++++ b/apps/web/src/components/ask/AnswerOptions.tsx
+@@ -0,0 +1,356 @@
++import { useId, useState, type KeyboardEvent, type ReactNode } from 'react';
++import {
++  Box,
++  Button,
++  Chip,
++  Divider,
++  Drawer,
++  IconButton,
++  ListItemIcon,
++  ListItemText,
++  ListSubheader,
++  Menu,
++  MenuItem,
++  MenuList,
++  Switch,
++  Tooltip,
++  Typography,
++} from '@mui/material';
++import {
++  Add as AddIcon,
++  ArrowBack as ArrowBackIcon,
++  Check as CheckIcon,
++  ChevronRight as ChevronRightIcon,
++  Close as CloseIcon,
++  ExpandMore as ExpandMoreIcon,
++} from '@mui/icons-material';
++import { useBreakpoint } from '../../ui';
++
++export type AskMode = 'standard' | 'deep_research';
++
++export const MODE_LABEL: Record<AskMode, string> = {
++  standard: 'Standard',
++  deep_research: 'Deep research',
++};
++
++const MODE_DESCRIPTION: Record<AskMode, string> = {
++  standard: 'A direct answer, usually in seconds',
++  deep_research: 'A report with its evidence, takes a few minutes',
++};
++
++const MODES: AskMode[] = ['standard', 'deep_research'];
++
++export interface AskModel {
++  id: string;
++  name: string;
++  description?: string;
++  isDefault?: boolean;
++}
++
++/** The models the person may use, grouped by provider, and the chosen one. */
++export interface AskModels {
++  groups: { provider: string; models: AskModel[] }[];
++  selectedId: string | null;
++  onChange: (id: string) => void;
++}
++
++export interface AskWebSearch {
++  checked: boolean;
++  onToggle: () => void;
++  disabled?: boolean;
++}
++
++/** The chosen model, or null when there is nothing to choose (fewer than two models). */
++export function chosenModel(models: AskModels | undefined): AskModel | null {
++  const all = models?.groups.flatMap((g) => g.models) ?? [];
++  return all.length > 1 ? (all.find((m) => m.id === models?.selectedId) ?? all[0]) : null;
++}
++
++const MENU_WIDTH = 392;
++const MODEL_LIST_WIDTH = 340;
++/** The least distance (px) to the edge of the window, and the gap between the menu and its flyout. */
++const WINDOW_MARGIN = 16;
++const FLYOUT_GAP = 4;
++
++const headerSx = { bgcolor: 'transparent', lineHeight: '32px', pt: 0.5 } as const;
++const rowSx = { minHeight: { xs: 56, sm: 48 } } as const;
++
++function subheader(label: string) {
++  return (
++    <ListSubheader key={`header-${label}`} disableSticky role="presentation" sx={headerSx}>
++      {label}
++    </ListSubheader>
++  );
++}
++
++function radioRow(key: string, checked: boolean, primary: ReactNode, secondary: string | undefined, onClick: () => void) {
++  return (
++    <MenuItem key={key} role="menuitemradio" aria-checked={checked} selected={checked} autoFocus={checked} onClick={onClick} sx={rowSx}>
++      <ListItemIcon>{checked ? <CheckIcon fontSize="small" /> : null}</ListItemIcon>
++      <ListItemText primary={primary} secondary={secondary} secondaryTypographyProps={{ sx: { whiteSpace: 'normal' } }} />
++    </MenuItem>
++  );
++}
++
++/** The model list, the same in the flyout, the menu of the model name and the sheet. */
++function modelRows(models: AskModels, chosen: AskModel, onChosen: () => void) {
++  return models.groups.flatMap((g) => [
++    subheader(g.provider),
++    ...g.models.map((m) =>
++      radioRow(
++        m.id,
++        m.id === chosen.id,
++        <Box component="span" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
++          {m.name}
++          {m.isDefault && <Chip component="span" label="Default" size="small" variant="outlined" sx={{ height: 20 }} />}
++        </Box>,
++        m.description,
++        () => {
++          models.onChange(m.id);
++          onChosen();
++        },
++      ),
++    ),
++  ]);
++}
++
++type SheetPage = 'main' | 'model';
++
++interface AnswerOptionsState {
++  plusAnchor: HTMLElement | null;
++  modelAnchor: HTMLElement | null;
++  sheet: SheetPage | null;
++}
++
++interface UseAnswerOptionsProps {
++  /** Absent: no answer mode to choose. */
++  mode?: AskMode;
++  onModeChange: (mode: AskMode) => void;
++  models?: AskModels;
++  webSearch?: AskWebSearch;
++  disabled?: boolean;
++  /** The docked composer sits at the bottom of the window: its menus open upwards. */
++  openUp?: boolean;
++}
++
++/**
++ * The plus button and the model name of the question box. From `sm` up the plus opens a menu whose
++ * "Model" row has a flyout; on a phone both open one bottom sheet, with the models on its second page.
++ * A control with nothing to offer is null.
++ */
++export function useAnswerOptions({ mode, onModeChange, models, webSearch, disabled = false, openUp = false }: UseAnswerOptionsProps) {
++  const { isPhone } = useBreakpoint();
++  const baseId = useId();
++  const menuId = `${baseId}-menu`;
++  const flyoutId = `${baseId}-models`;
++  const sheetTitleId = `${baseId}-sheet`;
++  const [state, setState] = useState<AnswerOptionsState>({ plusAnchor: null, modelAnchor: null, sheet: null });
++  const [flyoutAnchor, setFlyoutAnchor] = useState<HTMLElement | null>(null);
++  /** The window has no room beside the menu: the models take the menu's place. */
++  const [modelsInMenu, setModelsInMenu] = useState(false);
++
++  const model = chosenModel(models);
++  const hasOptions = mode !== undefined || !!model || !!webSearch;
++
++  const close = () => {
++    setState((s) => ({ ...s, plusAnchor: null, modelAnchor: null, sheet: null }));
++    setFlyoutAnchor(null);
++  };
++
++  const openModels = (row: HTMLElement) => {
++    if (isPhone) {
++      setState((s) => ({ ...s, sheet: 'model' }));
++      return;
++    }
++    const room = window.innerWidth - row.getBoundingClientRect().right;
++    if (room >= MODEL_LIST_WIDTH + FLYOUT_GAP + WINDOW_MARGIN) setFlyoutAnchor(row);
++    else setModelsInMenu(true);
++  };
++
++  const mainRows: ReactNode[] = [];
++  if (mode !== undefined) {
++    mainRows.push(
++      subheader('How to answer'),
++      ...MODES.map((m) =>
++        radioRow(m, m === mode, MODE_LABEL[m], MODE_DESCRIPTION[m], () => {
++          onModeChange(m);
++          close();
++        }),
++      ),
++    );
++  }
++  if (model) {
++    if (mainRows.length > 0) mainRows.push(<Divider key="model-divider" />);
++    mainRows.push(
++      <MenuItem
++        key="model"
++        aria-haspopup="menu"
++        aria-expanded={flyoutAnchor ? 'true' : undefined}
++        aria-controls={flyoutAnchor ? flyoutId : undefined}
++        onClick={(e) => openModels(e.currentTarget)}
++        onKeyDown={(e: KeyboardEvent<HTMLElement>) => {
++          if (e.key !== 'ArrowRight') return;
++          e.preventDefault();
++          openModels(e.currentTarget);
++        }}
++        sx={{ ...rowSx, gap: 1, ...(flyoutAnchor ? { bgcolor: 'action.hover' } : {}) }}
++      >
++        <ListItemText primary="Model" sx={{ flex: 'none' }} />
++        <Typography variant="body2" color="text.secondary" noWrap sx={{ flex: 1, minWidth: 0, textAlign: 'right' }}>
++          {model.name}
++        </Typography>
++        <ChevronRightIcon fontSize="small" sx={{ color: 'text.secondary', mr: -0.5 }} />
++      </MenuItem>,
++    );
++  }
++  if (webSearch) {
++    if (mainRows.length > 0) mainRows.push(<Divider key="web-divider" />);
++    mainRows.push(
++      <MenuItem key="web" role="menuitemcheckbox" aria-checked={webSearch.checked} disabled={webSearch.disabled} onClick={webSearch.onToggle} sx={rowSx}>
++        <ListItemText primary="Web search" />
++        <Switch edge="end" checked={webSearch.checked} tabIndex={-1} inputProps={{ 'aria-hidden': true, tabIndex: -1 }} sx={{ pointerEvents: 'none' }} />
++      </MenuItem>,
++    );
++  }
++
++  const vertical = openUp ? ({ anchor: 'top', transform: 'bottom' } as const) : ({ anchor: 'bottom', transform: 'top' } as const);
++  const expanded = !!state.plusAnchor || state.sheet !== null;
++
++  const plusControl = hasOptions ? (
++    <>
++      <Tooltip title="Answer options">
++        <Box component="span" sx={{ display: 'inline-flex', flex: 'none' }}>
++          <IconButton
++            aria-label="Answer options"
++            aria-haspopup="menu"
++            aria-expanded={expanded ? 'true' : undefined}
++            aria-controls={state.plusAnchor ? menuId : undefined}
++            onClick={(e) => {
++              setModelsInMenu(false);
++              if (isPhone) setState((s) => ({ ...s, sheet: 'main' }));
++              else setState((s) => ({ ...s, plusAnchor: e.currentTarget }));
++            }}
++            disabled={disabled}
++            data-testid="ask-options"
++            sx={{ width: { xs: 44, sm: 36 }, height: { xs: 44, sm: 36 }, border: 1, borderColor: 'divider', borderRadius: 1, color: 'text.primary' }}
++          >
++            <AddIcon fontSize="small" />
++          </IconButton>
++        </Box>
++      </Tooltip>
++      <Menu
++        id={menuId}
++        anchorEl={state.plusAnchor}
++        open={!!state.plusAnchor}
++        onClose={close}
++        anchorOrigin={{ vertical: vertical.anchor, horizontal: 'left' }}
++        transformOrigin={{ vertical: vertical.transform, horizontal: 'left' }}
++        MenuListProps={{ 'aria-label': modelsInMenu ? 'Model' : 'Answer options', dense: true }}
++        slotProps={{ paper: { sx: { width: modelsInMenu ? MODEL_LIST_WIDTH : MENU_WIDTH, maxWidth: 'calc(100vw - 32px)' } } }}
++      >
++        {modelsInMenu && models && model ? modelRows(models, model, close) : mainRows}
++      </Menu>
++      {models && model && (
++        <Menu
++          id={flyoutId}
++          anchorEl={flyoutAnchor}
++          open={!!flyoutAnchor}
++          onClose={(_e, reason) => {
++            // Escape goes back to the menu; a click elsewhere closes both.
++            if (reason === 'backdropClick') close();
++            else setFlyoutAnchor(null);
++          }}
++          anchorOrigin={{ vertical: 'top', horizontal: 'right' }}
++          transformOrigin={{ vertical: 'top', horizontal: 'left' }}
++          marginThreshold={WINDOW_MARGIN}
++          MenuListProps={{
++            'aria-label': 'Model',
++            dense: true,
++            onKeyDown: (e) => {
++              if (e.key === 'ArrowLeft') setFlyoutAnchor(null);
++            },
++          }}
++          slotProps={{ paper: { sx: { width: MODEL_LIST_WIDTH, ml: `${FLYOUT_GAP}px`, mt: -1 } } }}
++        >
++          {modelRows(models, model, close)}
++        </Menu>
++      )}
++      <Drawer
++        anchor="bottom"
++        open={state.sheet !== null}
++        onClose={close}
++        PaperProps={{
++          role: 'dialog',
++          'aria-modal': true,
++          'aria-labelledby': sheetTitleId,
++          sx: { borderTopLeftRadius: 16, borderTopRightRadius: 16, maxHeight: '80%', pb: 'env(safe-area-inset-bottom)' },
++        }}
++      >
++        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, pl: state.sheet === 'model' ? 0.5 : 2, pr: 1, pt: 1 }}>
++          {state.sheet === 'model' && (
++            <IconButton aria-label="Back to the answer options" onClick={() => setState((s) => ({ ...s, sheet: 'main' }))} sx={{ width: 44, height: 44 }}>
++              <ArrowBackIcon />
++            </IconButton>
++          )}
++          <Typography id={sheetTitleId} variant="h6" component="h2" sx={{ flex: 1 }}>
++            {state.sheet === 'model' ? 'Model' : 'Answer options'}
++          </Typography>
++          <IconButton aria-label="Close" onClick={close} sx={{ width: 44, height: 44 }}>
++            <CloseIcon />
++          </IconButton>
++        </Box>
++        <MenuList key={state.sheet ?? 'closed'} aria-labelledby={sheetTitleId} autoFocusItem sx={{ pt: 0, overflowY: 'auto' }}>
++          {state.sheet === 'model' && models && model ? modelRows(models, model, close) : mainRows}
++        </MenuList>
++      </Drawer>
++    </>
++  ) : null;
++
++  const modelControl =
++    models && model ? (
++      <>
++        <Button
++          color="inherit"
++          aria-label={`Model: ${model.name}`}
++          aria-haspopup="menu"
++          aria-expanded={state.modelAnchor ? 'true' : undefined}
++          onClick={(e) => {
++            if (isPhone) setState((s) => ({ ...s, sheet: 'model' }));
++            else setState((s) => ({ ...s, modelAnchor: e.currentTarget }));
++          }}
++          disabled={disabled}
++          endIcon={<ExpandMoreIcon fontSize="small" />}
++          data-testid="ask-model"
++          sx={{
++            textTransform: 'none',
++            fontWeight: 400,
++            color: 'text.secondary',
++            px: { xs: 0.5, sm: 1 },
++            minWidth: 0,
++            minHeight: { xs: 44, sm: 36 },
++            maxWidth: 220,
++            // On a phone the ontology's name shortens first.
++            flex: '0 1 auto',
++            '& .MuiButton-endIcon': { ml: 0.25, mr: 0 },
++          }}
++        >
++          <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
++            {model.name}
++          </Box>
++        </Button>
++        <Menu
++          anchorEl={state.modelAnchor}
++          open={!!state.modelAnchor}
++          onClose={close}
++          anchorOrigin={{ vertical: vertical.anchor, horizontal: 'right' }}
++          transformOrigin={{ vertical: vertical.transform, horizontal: 'right' }}
++          MenuListProps={{ 'aria-label': 'Model', dense: true }}
++          slotProps={{ paper: { sx: { width: MODEL_LIST_WIDTH, maxWidth: 'calc(100vw - 32px)' } } }}
++        >
++          {modelRows(models, model, close)}
++        </Menu>
++      </>
++    ) : null;
++
++  return { plusControl, modelControl };
++}
+diff --git a/apps/web/src/components/ask/AskComposer.tsx b/apps/web/src/components/ask/AskComposer.tsx
+index bd4cea3e..73891034 100644
+--- a/apps/web/src/components/ask/AskComposer.tsx
++++ b/apps/web/src/components/ask/AskComposer.tsx
+@@ -6,27 +6,25 @@ import {
+   InputBase,
+   ListItemIcon,
+   ListItemText,
+-  Menu,
+   MenuItem,
+   MenuList,
+   Popover,
+   TextField,
+-  ToggleButton,
+-  ToggleButtonGroup,
+-  Tooltip,
+   Typography,
+ } from '@mui/material';
+ import { visuallyHidden } from '@mui/utils';
+ import {
+   ArrowForward as ArrowForwardIcon,
+   Check as CheckIcon,
++  Close as CloseIcon,
+   ExpandMore as ExpandMoreIcon,
+   StopRounded as StopIcon,
+-  Tune as TuneIcon,
++  TravelExplore as ResearchIcon,
+ } from '@mui/icons-material';
+ import { ErrorBanner, useBreakpoint } from '../../ui';
++import { MODE_LABEL, useAnswerOptions, type AskMode, type AskModels, type AskWebSearch } from './AnswerOptions';
+ 
+-export type AskMode = 'standard' | 'deep_research';
++export { MODE_LABEL, type AskMode } from './AnswerOptions';
+ 
+ export interface AskSubmission {
+   text: string;
+@@ -58,30 +56,26 @@ export interface AskComposerProps {
+   disabledReason?: string;
+   placeholder?: string;
+   autoFocus?: boolean;
+-  /** The options menu content (model selector, web search). */
+-  options?: ReactNode;
++  /** The models the person may use. With fewer than two, nothing about models is shown. */
++  models?: AskModels;
++  /** The web search switch of the options menu; absent, there is no such row. */
++  webSearch?: AskWebSearch;
+   /** Receives the text area, so the page can focus it (home's starter questions). */
+   inputRef?: MutableRefObject<HTMLTextAreaElement | null>;
+ }
+ 
+-export const MODE_LABEL: Record<AskMode, string> = {
+-  standard: 'Standard',
+-  deep_research: 'Deep research',
+-};
+-
+-export const MODE_HINT: Record<AskMode, string> = {
+-  standard: 'Standard gives a direct answer with the query behind it, usually in seconds.',
+-  deep_research:
+-    'Deep research plans the work through your business concepts, runs several queries and returns a report with its evidence. Takes a few minutes.',
+-};
++/** Shown under the box while Deep research is on. Standard is explained in the menu. */
++export const DEEP_RESEARCH_HINT =
++  'Deep research plans the work through your business concepts, runs several queries and returns a report with its evidence. Takes a few minutes.';
+ 
+ /** Past this many ontologies the scope menu gets a search field. */
+ export const SCOPE_SEARCH_THRESHOLD = 8;
+ 
+ /** The docked composer is one row only when it is itself at least this wide (px); narrower, the controls go under the text. */
+-const ONE_ROW_MIN_WIDTH = 600;
+-/** The same, when the Standard / Deep research switch is shown. */
+-const ONE_ROW_MIN_WIDTH_WITH_MODES = 760;
++const ONE_ROW_MIN_WIDTH = 560;
++/** What the model name and the Deep research chip add to it; the chip leaves room for a whole question. */
++const ONE_ROW_MODEL_WIDTH = 140;
++const ONE_ROW_CHIP_WIDTH = 300;
+ /** The least width (px) the text keeps on one row. */
+ const ONE_ROW_TEXT_MIN_WIDTH = 160;
+ /** Below this composer width (px) the controls may wrap to a further row. */
+@@ -95,7 +89,7 @@ function isPromiseLike(v: unknown): v is PromiseLike<unknown> {
+ 
+ /**
+  * The one question box of the product (epic #397, HOME.3): text, data scope,
+- * answer mode and "Ask". Home uses the hero variant; the chat docks it.
++ * answer options (mode, model, web search) and "Ask". Home uses the hero variant; the chat docks it.
+  */
+ export function AskComposer({
+   variant,
+@@ -113,7 +107,8 @@ export function AskComposer({
+   disabledReason,
+   placeholder,
+   autoFocus = false,
+-  options,
++  models,
++  webSearch,
+   inputRef: externalInputRef,
+ }: AskComposerProps) {
+   const { isPhone } = useBreakpoint();
+@@ -121,9 +116,7 @@ export function AskComposer({
+   const inputId = `${baseId}-question`;
+   const hintId = `${baseId}-hint`;
+   const reasonId = `${baseId}-reason`;
+-  const optionsId = `${baseId}-options`;
+   const scopeMenuId = `${baseId}-scope`;
+-  const modeMenuId = `${baseId}-mode`;
+ 
+   const isControlled = value !== undefined;
+   const [internalValue, setInternalValue] = useState('');
+@@ -249,11 +242,15 @@ export function AskComposer({
+             gap: 1,
+             minHeight: { xs: 44, sm: 36 },
+             maxWidth: { xs: 180, sm: 280 },
+-            flex: '0 1 auto',
++            // On a phone this name shortens before the model's, but stays readable.
++            minWidth: { xs: 84, sm: 0 },
++            flex: { xs: '0 1000 auto', sm: '0 1 auto' },
++            ...(isPhone ? { gap: 0.25, px: 0.75, '& .MuiButton-endIcon': { ml: 0, mr: 0 } } : {}),
+             '& .ask-scope-label': { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+           }}
+         >
+-          {scopeDot}
++          {/* A phone has no room for the dot. */}
++          {!isPhone && scopeDot}
+           <Box component="span" className="ask-scope-label">
+             {scopeText}
+           </Box>
+@@ -326,7 +323,7 @@ export function AskComposer({
+           typography: 'body2',
+           minWidth: 0,
+           maxWidth: { xs: 180, sm: 280 },
+-          flex: '0 1 auto',
++          flex: { xs: '0 1000 auto', sm: '0 1 auto' },
+         }}
+       >
+         {scopeDot}
+@@ -337,94 +334,32 @@ export function AskComposer({
+     );
+   }
+ 
+-  // --- Mode control -------------------------------------------------------
+-  const [modeAnchor, setModeAnchor] = useState<HTMLElement | null>(null);
+-  let modeControl: ReactNode = null;
+-  if (showModes) {
+-    modeControl = isPhone ? (
+-      <>
+-        <Button
+-          variant="outlined"
+-          color="inherit"
+-          aria-label={`Answer mode: ${MODE_LABEL[effectiveMode]}`}
+-          aria-haspopup="menu"
+-          aria-expanded={modeAnchor ? 'true' : undefined}
+-          aria-controls={modeAnchor ? modeMenuId : undefined}
+-          onClick={(e) => setModeAnchor(e.currentTarget)}
+-          disabled={disabled}
+-          endIcon={<ExpandMoreIcon fontSize="small" />}
+-          sx={{ textTransform: 'none', borderColor: 'divider', minHeight: 44, flex: 'none', whiteSpace: 'nowrap' }}
+-        >
+-          {MODE_LABEL[effectiveMode]}
+-        </Button>
+-        <Menu id={modeMenuId} anchorEl={modeAnchor} open={!!modeAnchor} onClose={() => setModeAnchor(null)}>
+-          {(['standard', 'deep_research'] as AskMode[]).map((m) => (
+-            <MenuItem
+-              key={m}
+-              role="menuitemradio"
+-              aria-checked={m === effectiveMode}
+-              selected={m === effectiveMode}
+-              onClick={() => {
+-                setMode(m);
+-                setModeAnchor(null);
+-              }}
+-              sx={{ minHeight: 44 }}
+-            >
+-              {MODE_LABEL[m]}
+-            </MenuItem>
+-          ))}
+-        </Menu>
+-      </>
+-    ) : (
+-      <ToggleButtonGroup
+-        exclusive
+-        size="small"
+-        value={effectiveMode}
+-        onChange={(_, m: AskMode | null) => {
+-          if (m) setMode(m);
+-        }}
+-        aria-label="Answer mode"
+-        disabled={disabled}
+-        sx={{ flex: 'none', '& .MuiToggleButton-root': { textTransform: 'none', px: 1.5, minHeight: 36, whiteSpace: 'nowrap' } }}
+-      >
+-        <ToggleButton value="standard">{MODE_LABEL.standard}</ToggleButton>
+-        <ToggleButton value="deep_research">{MODE_LABEL.deep_research}</ToggleButton>
+-      </ToggleButtonGroup>
+-    );
+-  }
+-
+-  // --- Options ------------------------------------------------------------
+-  const [optionsAnchor, setOptionsAnchor] = useState<HTMLElement | null>(null);
+-  const hasOptions = options !== undefined && options !== null && options !== false && options !== '';
+-  const optionsControl = hasOptions ? (
+-    <>
+-      <Tooltip title="More options">
+-        <span>
+-          <IconButton
+-            aria-label="More options"
+-            aria-haspopup="dialog"
+-            aria-expanded={optionsAnchor ? 'true' : undefined}
+-            aria-controls={optionsAnchor ? optionsId : undefined}
+-            onClick={(e) => setOptionsAnchor(e.currentTarget)}
+-            disabled={disabled}
+-            sx={{ width: { xs: 44, sm: 36 }, height: { xs: 44, sm: 36 }, flex: 'none' }}
+-          >
+-            <TuneIcon fontSize="small" />
+-          </IconButton>
+-        </span>
+-      </Tooltip>
+-      <Popover
+-        id={optionsId}
+-        open={!!optionsAnchor}
+-        anchorEl={optionsAnchor}
+-        onClose={() => setOptionsAnchor(null)}
+-        anchorOrigin={{ vertical: 'top', horizontal: 'right' }}
+-        transformOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+-        slotProps={{ paper: { role: 'dialog', 'aria-label': 'More options', sx: { p: 2, minWidth: 240 } } as object }}
+-      >
+-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>{options}</Box>
+-      </Popover>
+-    </>
++  // --- Answer options -----------------------------------------------------
++  const { plusControl, modelControl } = useAnswerOptions({
++    mode: showModes ? effectiveMode : undefined,
++    onModeChange: setMode,
++    models,
++    webSearch,
++    disabled,
++    openUp: variant === 'docked',
++  });
++
++  // Standard shows nothing; Deep research shows as a chip that turns it off again.
++  const deepResearch = effectiveMode === 'deep_research';
++  const modeChip = deepResearch ? (
++    <Button
++      variant="outlined"
++      color="secondary"
++      aria-label="Deep research is on. Turn it off"
++      onClick={() => setMode('standard')}
++      disabled={disabled}
++      startIcon={<ResearchIcon fontSize="small" />}
++      endIcon={<CloseIcon fontSize="small" />}
++      data-testid="ask-mode-chip"
++      sx={{ textTransform: 'none', minHeight: { xs: 44, sm: 36 }, borderRadius: 5, px: 1.5, flex: 'none', whiteSpace: 'nowrap' }}
++    >
++      {MODE_LABEL.deep_research}
++    </Button>
+   ) : null;
+ 
+   // --- Ask / Stop ---------------------------------------------------------
+@@ -489,14 +424,14 @@ export function AskComposer({
+   }
+ 
+   // --- Layout -------------------------------------------------------------
+-  const describedBy = [showModes ? hintId : null, disabled && disabledReason ? reasonId : null]
++  const describedBy = [deepResearch ? hintId : null, disabled && disabledReason ? reasonId : null]
+     .filter(Boolean)
+     .join(' ') || undefined;
+ 
+   // Docked from `sm` up: one row, but only while the composer itself is wide enough for it.
+   const oneRowQuery =
+     variant === 'docked' && !isPhone
+-      ? `@container (min-width: ${showModes ? ONE_ROW_MIN_WIDTH_WITH_MODES : ONE_ROW_MIN_WIDTH}px)`
++      ? `@container (min-width: ${ONE_ROW_MIN_WIDTH + (modelControl ? ONE_ROW_MODEL_WIDTH : 0) + (deepResearch ? ONE_ROW_CHIP_WIDTH : 0)}px)`
+       : null;
+ 
+   const textArea = (
+@@ -555,33 +490,47 @@ export function AskComposer({
+         }}
+       >
+         {textArea}
++        {isPhone && modeChip && <Box sx={{ display: 'flex' }}>{modeChip}</Box>}
+         <Box
+           data-testid="ask-controls"
+           sx={{
+             display: 'flex',
+             alignItems: 'center',
+-            gap: 1,
++            gap: isPhone ? 0.5 : 1,
+             minWidth: 0,
+-            // The scope label shrinks (ellipsis) before anything wraps; a row too narrow
+-            // even for that wraps. Nothing may leave the box.
+-            flexWrap: isPhone ? 'wrap' : 'nowrap',
+-            [`@container (max-width: ${CONTROLS_WRAP_BELOW - 1}px)`]: { flexWrap: 'wrap' },
++            // A phone keeps one row: the ontology's name shortens, then the model's. A narrow
++            // docked composer beside a panel may wrap instead. Nothing may leave the box.
++            flexWrap: 'nowrap',
++            ...(isPhone ? {} : { [`@container (max-width: ${CONTROLS_WRAP_BELOW - 1}px)`]: { flexWrap: 'wrap' } }),
++            // On one row the controls join the text's row: the plus before the text, the rest after it.
+             ...(oneRowQuery
+-              ? { [oneRowQuery]: { flex: '0 1 auto', '& > .ask-spacer': { display: 'none' } } }
++              ? {
++                  [oneRowQuery]: {
++                    display: 'contents',
++                    '& > *': { order: 1 },
++                    '& > .ask-plus': { order: -1 },
++                    '& > .ask-spacer': { display: 'none' },
++                  },
++                }
+               : {}),
+           }}
+         >
++          {plusControl && (
++            <Box className="ask-plus" sx={{ display: 'flex', flex: 'none' }}>
++              {plusControl}
++            </Box>
++          )}
+           {scopeControl}
+-          {modeControl}
++          {!isPhone && modeChip}
+           <Box className="ask-spacer" sx={{ flex: 1 }} />
+-          {optionsControl}
++          {modelControl}
+           {actionControl}
+         </Box>
+       </Box>
+ 
+-      {showModes && (
++      {deepResearch && (
+         <Typography id={hintId} variant="body2" color="text.secondary" sx={{ mt: 1, px: 0.5 }}>
+-          {MODE_HINT[effectiveMode]}
++          {DEEP_RESEARCH_HINT}
+         </Typography>
+       )}
+       {disabled && disabledReason && (
+diff --git a/apps/web/src/components/ask/index.ts b/apps/web/src/components/ask/index.ts
+index 0d12bec5..8d44d05a 100644
+--- a/apps/web/src/components/ask/index.ts
++++ b/apps/web/src/components/ask/index.ts
+@@ -1,9 +1,10 @@
+ export {
+   AskComposer,
+-  MODE_HINT,
++  DEEP_RESEARCH_HINT,
+   MODE_LABEL,
+   SCOPE_SEARCH_THRESHOLD,
+   type AskComposerProps,
+   type AskMode,
+   type AskSubmission,
+ } from './AskComposer';
++export { type AskModel, type AskModels, type AskWebSearch } from './AnswerOptions';
+diff --git a/apps/web/src/components/data-agent/ChatInput.tsx b/apps/web/src/components/data-agent/ChatInput.tsx
+index cdd90e03..72dec6f4 100644
+--- a/apps/web/src/components/data-agent/ChatInput.tsx
++++ b/apps/web/src/components/data-agent/ChatInput.tsx
+@@ -1,7 +1,6 @@
+ import { useEffect, useState } from 'react';
+-import { FormControlLabel, Stack, Switch, Typography } from '@mui/material';
++import { Stack } from '@mui/material';
+ import { AskComposer } from '../ask';
+-import { ModelSelector } from './ModelSelector';
+ import type { AgentMode, LLMProviderInfo } from '../../types';
+ import { CHAT_COLUMN_MAX_WIDTH, CHAT_COLUMN_PX } from './layout';
+ 
+@@ -73,38 +72,13 @@ export function ChatInput({
+         : 'Ask a question about your data...';
+ 
+   const showModel = !!providers && providers.length > 1 && !!onProviderChange;
+-  const options =
+-    globalWebSearchEnabled || showModel ? (
+-      <Stack spacing={2}>
+-        {showModel && (
+-          <Stack spacing={0.5}>
+-            <Typography variant="caption" color="text.secondary">
+-              Model
+-            </Typography>
+-            <ModelSelector
+-              providers={providers!}
+-              selectedProvider={selectedProvider}
+-              onChange={onProviderChange!}
+-              disabled={disabled || isStreaming}
+-              ariaLabel="Model"
+-            />
+-          </Stack>
+-        )}
+-        {globalWebSearchEnabled && (
+-          <FormControlLabel
+-            control={
+-              <Switch
+-                checked={webSearchEnabled}
+-                onChange={() => onToggleWebSearch?.()}
+-                disabled={disabled || isStreaming}
+-              />
+-            }
+-            label="Web search"
+-            sx={{ minHeight: 44, mr: 0 }}
+-          />
+-        )}
+-      </Stack>
+-    ) : undefined;
++  const models = showModel
++    ? {
++        groups: [{ provider: 'AI provider', models: providers.map((p) => ({ id: p.type, name: p.name })) }],
++        selectedId: selectedProvider,
++        onChange: onProviderChange,
++      }
++    : undefined;
+ 
+   return (
+     <Stack
+@@ -135,7 +109,12 @@ export function ChatInput({
+           disabledReason={disabledReason}
+           placeholder={placeholder}
+           autoFocus
+-          options={options}
++          models={models}
++          webSearch={
++            globalWebSearchEnabled
++              ? { checked: webSearchEnabled, onToggle: () => onToggleWebSearch?.(), disabled: disabled || isStreaming }
++              : undefined
++          }
+         />
+       </Stack>
+     </Stack>
+diff --git a/apps/web/src/components/semantic-models/review/DatasetDetail.tsx b/apps/web/src/components/semantic-models/review/DatasetDetail.tsx
+index d8310487..cfbec4a3 100644
+--- a/apps/web/src/components/semantic-models/review/DatasetDetail.tsx
++++ b/apps/web/src/components/semantic-models/review/DatasetDetail.tsx
+@@ -42,6 +42,7 @@ export interface DatasetDetailProps {
+   onEdit: () => void;
+   /** SMQ.16: `semantic_models:generate`, for "Regenerate this dataset" and "Retry this table". */
+   canGenerate?: boolean;
++  warehouseBlocked?: boolean;
+   onRegenerate?: () => void;
+   onRetry?: () => void;
+   /** SMQ.16: the "New version available" notice of the dataset, when one waits. */
+@@ -79,17 +80,17 @@ function Connection({ name }: { name: string }) {
+   );
+ }
+ 
+-function RegenerateButton({ onClick }: { onClick: () => void }) {
++function RegenerateButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
+   return (
+-    <Button variant="outlined" startIcon={<RegenerateIcon aria-hidden />} onClick={onClick} sx={{ minHeight: 44 }}>
++    <Button variant="outlined" startIcon={<RegenerateIcon aria-hidden />} disabled={disabled} onClick={onClick} sx={{ minHeight: 44 }}>
+       Regenerate this dataset
+     </Button>
+   );
+ }
+ 
+-function RetryButton({ onClick }: { onClick: () => void }) {
++function RetryButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
+   return (
+-    <Button variant="contained" startIcon={<RetryIcon aria-hidden />} onClick={onClick} sx={{ minHeight: 44 }}>
++    <Button variant="contained" startIcon={<RetryIcon aria-hidden />} disabled={disabled} onClick={onClick} sx={{ minHeight: 44 }}>
+       Retry this table
+     </Button>
+   );
+@@ -104,6 +105,7 @@ export function DatasetDetail({
+   canWrite,
+   onEdit,
+   canGenerate = false,
++  warehouseBlocked = false,
+   onRegenerate,
+   onRetry,
+   proposalSlot,
+@@ -143,7 +145,7 @@ export function DatasetDetail({
+             {canWrite && unloaded && edit}
+             {!failed && reopen}
+             {history}
+-            {canGenerate && failed && onRetry && <RetryButton onClick={onRetry} />}
++            {canGenerate && failed && onRetry && <RetryButton disabled={warehouseBlocked} onClick={onRetry} />}
+           </Box>
+         </Box>
+         {errorSlot && <Box sx={{ mb: 1.5 }}>{errorSlot}</Box>}
+@@ -199,7 +201,7 @@ export function DatasetDetail({
+           {canWrite && edit}
+           {reopen}
+           {history}
+-          {canGenerate && onRegenerate && view.source && <RegenerateButton onClick={onRegenerate} />}
++          {canGenerate && onRegenerate && view.source && <RegenerateButton disabled={warehouseBlocked} onClick={onRegenerate} />}
+           {canWrite && onAcceptAll && (
+             <Button
+               variant="contained"
+diff --git a/apps/web/src/components/semantic-models/review/DatasetsReviewTab.tsx b/apps/web/src/components/semantic-models/review/DatasetsReviewTab.tsx
+index a2fba7a7..c7aeadab 100644
+--- a/apps/web/src/components/semantic-models/review/DatasetsReviewTab.tsx
++++ b/apps/web/src/components/semantic-models/review/DatasetsReviewTab.tsx
+@@ -140,6 +140,8 @@ export interface DatasetsReviewTabProps {
+   sources?: readonly SemanticModelSource[];
+   /** #623: opens "Add dataset"; the page owns that dialog. */
+   onAddDataset?: () => void;
++  /** The viewer has no access to the model's connection: what reads it is disabled. */
++  warehouseBlocked?: boolean;
+ }
+ 
+ /** Values of the connection filter that are not the key of a source. */
+@@ -198,6 +200,7 @@ export function DatasetsReviewTab({
+   source = null,
+   sources,
+   onAddDataset,
++  warehouseBlocked = false,
+ }: DatasetsReviewTabProps) {
+   const theme = useTheme();
+   const { isPhone, isDesktop } = useBreakpoint();
+@@ -476,7 +479,7 @@ export function DatasetsReviewTab({
+   };
+ 
+   /** The column a field can be moved from; null when it cannot (no permission, rejected, or computed). */
+-  const remapColumn = (f: ModelElement) => (canWrite && f.inModel ? fieldSourceColumn(findField(document, f.key)) : null);
++  const remapColumn = (f: ModelElement) => (canWrite && !warehouseBlocked && f.inModel ? fieldSourceColumn(findField(document, f.key)) : null);
+   const openRemap = async (field: ModelElement, column: string) => {
+     if (!(await guard())) return;
+     setRemapping({ field, column });
+@@ -683,7 +686,7 @@ export function DatasetsReviewTab({
+   const listColumn = (
+     <Paper variant="outlined" component="nav" aria-label="Datasets" sx={{ p: 1.5 }}>
+       {canWrite && onAddDataset && (
+-        <Button fullWidth variant="outlined" startIcon={<AddIcon aria-hidden />} onClick={() => void openEditor(onAddDataset)} sx={{ minHeight: 44, mb: 1.5 }}>
++        <Button fullWidth variant="outlined" disabled={warehouseBlocked} startIcon={<AddIcon aria-hidden />} onClick={() => void openEditor(onAddDataset)} sx={{ minHeight: 44, mb: 1.5 }}>
+           Add dataset
+         </Button>
+       )}
+@@ -804,6 +807,7 @@ export function DatasetsReviewTab({
+           fullWidth
+           variant="outlined"
+           startIcon={<RetryIcon aria-hidden />}
++          disabled={warehouseBlocked}
+           onClick={() => onRegenerate({ scope: 'failed_tables' })}
+           sx={{ mt: 1, minHeight: 44 }}
+         >
+@@ -821,7 +825,7 @@ export function DatasetsReviewTab({
+     <Paper variant="outlined" component="section" aria-label="Fields" sx={{ overflow: 'hidden', border: isDesktop ? undefined : 0, bgcolor: isDesktop ? undefined : 'transparent' }}>
+       {canWrite && (
+         <Box sx={{ display: 'flex', justifyContent: 'flex-end', p: { xs: 0, md: 1 }, pb: { xs: 1, md: 1 } }}>
+-          <Button size="small" startIcon={<AddIcon aria-hidden />} onClick={() => void openEditor(() => setAddingField(true))} sx={{ minHeight: { xs: 44, md: 36 } }}>
++          <Button size="small" disabled={warehouseBlocked} startIcon={<AddIcon aria-hidden />} onClick={() => void openEditor(() => setAddingField(true))} sx={{ minHeight: { xs: 44, md: 36 } }}>
+             Add field
+           </Button>
+         </Box>
+@@ -869,6 +873,7 @@ export function DatasetsReviewTab({
+         canWrite={canWrite}
+         onEdit={() => void openEditor(() => void editDataset(datasetKey))}
+         canGenerate={canGenerate && !!onRegenerate}
++        warehouseBlocked={warehouseBlocked}
+         onRegenerate={() => onRegenerate?.({ scope: 'datasets', datasets: [datasetKey] })}
+         onRetry={failedSelected ? () => onRegenerate?.({ scope: 'failed_tables', tables: [failedTableRequest(failedSelected, sources)] }) : undefined}
+         onAcceptAll={datasetInModel ? () => void openAcceptAll('dataset') : undefined}
+diff --git a/apps/web/src/components/shell/navigation.ts b/apps/web/src/components/shell/navigation.ts
+index ddd8c84f..ec1135f2 100644
+--- a/apps/web/src/components/shell/navigation.ts
++++ b/apps/web/src/components/shell/navigation.ts
+@@ -82,7 +82,7 @@ export const NAVIGATION: ShellNavigation = {
+   destinations: [
+     { key: 'home', label: 'Home', compactLabel: 'Home', Icon: HomeOutlinedIcon, path: '/' },
+     { key: 'agent', label: 'Chats', compactLabel: 'Chats', Icon: ChatBubbleOutlineIcon, path: '/agent', permission: 'data_agent:read' },
+-    { key: 'connections', label: 'Connections', compactLabel: 'Connections', Icon: StorageOutlinedIcon, path: '/connections', group: 'build' },
++    { key: 'connections', label: 'Connections', compactLabel: 'Connections', Icon: StorageOutlinedIcon, path: '/connections', permission: 'connections:read', group: 'build' },
+     {
+       key: 'semantic-models',
+       label: 'Semantic models',
+diff --git a/apps/web/src/config/adminSections.ts b/apps/web/src/config/adminSections.ts
+index 665a9bb6..f2d23b12 100644
+--- a/apps/web/src/config/adminSections.ts
++++ b/apps/web/src/config/adminSections.ts
+@@ -9,6 +9,7 @@ import DatasetOutlinedIcon from '@mui/icons-material/DatasetOutlined';
+ import DashboardCustomizeOutlinedIcon from '@mui/icons-material/DashboardCustomizeOutlined';
+ import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
+ import FactCheckOutlinedIcon from '@mui/icons-material/FactCheckOutlined';
++import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
+ import HistoryOutlinedIcon from '@mui/icons-material/HistoryOutlined';
+ import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
+ import LockPersonOutlinedIcon from '@mui/icons-material/LockPersonOutlined';
+@@ -16,6 +17,7 @@ import MemoryOutlinedIcon from '@mui/icons-material/MemoryOutlined';
+ import MonitorHeartOutlinedIcon from '@mui/icons-material/MonitorHeartOutlined';
+ import PeopleOutlineIcon from '@mui/icons-material/PeopleOutline';
+ import PlaylistAddCheckOutlinedIcon from '@mui/icons-material/PlaylistAddCheckOutlined';
++import PolicyOutlinedIcon from '@mui/icons-material/PolicyOutlined';
+ import PublicOutlinedIcon from '@mui/icons-material/PublicOutlined';
+ import SpeedOutlinedIcon from '@mui/icons-material/SpeedOutlined';
+ import TravelExploreOutlinedIcon from '@mui/icons-material/TravelExploreOutlined';
+@@ -46,6 +48,22 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
+         permission: 'users:read',
+         adminOnly: true,
+       },
++      {
++        title: 'Groups',
++        description: 'Teams you share ontologies, semantic models and connections with',
++        Icon: GroupsOutlinedIcon,
++        path: '/admin/settings/groups',
++        permission: 'users:read',
++        adminOnly: true,
++      },
++      {
++        title: 'Access review',
++        description: 'Everything that can be shared, its owner and who can reach it',
++        Icon: PolicyOutlinedIcon,
++        path: '/admin/settings/access-review',
++        permission: 'users:read',
++        adminOnly: true,
++      },
+       {
+         title: 'Allowlist',
+         description: 'The email addresses allowed to sign in.',
+diff --git a/apps/web/src/pages/ConnectionsPage.tsx b/apps/web/src/pages/ConnectionsPage.tsx
+index 7263929a..a1cce1bb 100644
+--- a/apps/web/src/pages/ConnectionsPage.tsx
++++ b/apps/web/src/pages/ConnectionsPage.tsx
+@@ -25,11 +25,15 @@ import {
+   PlayArrow as PlayArrowIcon,
+   Add as AddIcon,
+   Storage as StorageIcon,
++  PersonAddAltOutlined as ShareIcon,
+ } from '@mui/icons-material';
+ import { getConnection } from '../services/api';
+ import { useConnections } from '../hooks/useConnections';
+ import { usePermissions } from '../hooks/usePermissions';
+ import type { ConnectionInUseDetails, DataConnection, DatabaseType } from '../types';
++import { AccessChip } from '../components/access/AccessChip';
++import { ShareAccessDialog } from '../components/access/ShareAccessDialog';
++import { accessOf } from '../components/access/accessData';
+ import { ConnectionDialog } from '../components/connections/ConnectionDialog';
+ import { ConnectionInUseDialog, connectionInUseDetails } from '../components/connections/ConnectionInUseDialog';
+ import {
+@@ -227,6 +231,13 @@ export default function ConnectionsPage() {
+ 
+   const formatLastTested = (lastTestedAt: string | null) => (lastTestedAt ? <RelativeTime value={lastTestedAt} /> : '-');
+ 
++  const [sharing, setSharing] = useState<DataConnection | null>(null);
++  const ownerText = (c: DataConnection) => (accessOf(c)?.mine ? 'You' : (accessOf(c)?.owner ?? '-'));
++  const accessChip = (c: DataConnection) => {
++    const access = accessOf(c);
++    return access && <AccessChip access={access} />;
++  };
++
+   const rowActions = (connection: DataConnection) => (
+     <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end' }}>
+       {canTest && (
+@@ -243,6 +254,13 @@ export default function ConnectionsPage() {
+           </span>
+         </Tooltip>
+       )}
++      {accessOf(connection) && (
++        <Tooltip title="Share connection">
++          <IconButton size="small" aria-label={`Share connection ${connection.name}`} onClick={() => setSharing(connection)}>
++            <ShareIcon />
++          </IconButton>
++        </Tooltip>
++      )}
+       {canWrite && (
+         <Tooltip title="Edit connection">
+           <IconButton size="small" aria-label={`Edit connection ${connection.name}`} onClick={() => openEdit(connection)}>
+@@ -279,11 +297,23 @@ export default function ConnectionsPage() {
+   );
+ 
+   const columns: Column<DataConnection>[] = [
+-    { key: 'name', header: 'Name', render: nameCell },
++    {
++      key: 'name',
++      header: 'Name',
++      render: (c) => (
++        <Box sx={{ minWidth: 200 }}>
++          {nameCell(c)}
++          <Typography variant="caption" color="text.secondary" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
++            {c.host}:{c.port}
++            {c.databaseName ? ` · ${c.databaseName}` : ''}
++          </Typography>
++        </Box>
++      ),
++    },
+     { key: 'type', header: 'Type', render: typeChip },
+-    { key: 'host', header: 'Host', render: (c) => `${c.host}:${c.port}` },
+-    { key: 'database', header: 'Database', render: (c) => c.databaseName || '-' },
+     { key: 'status', header: 'Status', render: getStatusChip },
++    { key: 'owner', header: 'Owner', render: ownerText },
++    { key: 'access', header: 'Access', render: accessChip },
+     { key: 'lastTested', header: 'Last Tested', hideBelow: 'lg', render: (c) => formatLastTested(c.lastTestedAt) },
+     { key: 'actions', header: 'Actions', align: 'right', render: rowActions },
+   ];
+@@ -297,6 +327,7 @@ export default function ConnectionsPage() {
+         </Stack>
+         <Stack direction="row" spacing={1} useFlexGap sx={{ mt: 1, flexWrap: 'wrap', alignItems: 'center' }}>
+           {typeChip(connection)}
++          {accessChip(connection)}
+           <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+             {connection.host}:{connection.port}
+             {connection.databaseName ? ` · ${connection.databaseName}` : ''}
+@@ -419,6 +450,8 @@ export default function ConnectionsPage() {
+         </Alert>
+       </Snackbar>
+ 
++      {sharing && accessOf(sharing) && <ShareAccessDialog open kind="connection" name={sharing.name} access={accessOf(sharing)!} onClose={() => setSharing(null)} />}
++
+       <ConnectionInUseDialog
+         open={inUse.open}
+         connectionName={inUse.name}
+diff --git a/apps/web/src/pages/DataAgentPage.tsx b/apps/web/src/pages/DataAgentPage.tsx
+index 9ca7795e..fc87b6c2 100644
+--- a/apps/web/src/pages/DataAgentPage.tsx
++++ b/apps/web/src/pages/DataAgentPage.tsx
+@@ -1,6 +1,7 @@
+ import { useState, useEffect, useCallback, useRef } from 'react';
+-import { Box, useTheme, Drawer, useMediaQuery, Snackbar } from '@mui/material';
++import { Alert, Box, useTheme, Drawer, useMediaQuery, Snackbar } from '@mui/material';
+ import { useParams, useNavigate, useLocation } from 'react-router-dom';
++import { CHAT_COLUMN_MAX_WIDTH, CHAT_COLUMN_PX } from '../components/data-agent/layout';
+ import { ChatSidebar } from '../components/data-agent/ChatSidebar';
+ import { namesConnections } from '../components/data-agent/answerSources';
+ import { ConnectionNames } from '../components/data-agent/ConnectionNames';
+@@ -397,6 +398,8 @@ export default function DataAgentPage() {
+     seenRefusal.current = budgetRefusal;
+     budgetRefused(budgetRefusal.details);
+   }, [budgetRefusal, budgetRefused]);
++  // The owner took the ontology back: the chat stays readable, with no question box.
++  const accessRemoved = (chat as unknown as { accessRemoved?: boolean } | null)?.accessRemoved === true;
+   const noQuestions = ontologyUnavailable || budgetReached;
+   useShellMainVariant(showHistory ? 'padded' : 'full-bleed');
+ 
+@@ -487,9 +490,9 @@ export default function DataAgentPage() {
+               onClarificationAnswer={handleClarificationAnswer}
+               onProceedWithAssumptions={handleProceedWithAssumptions}
+               onOpenPreferences={() => setPreferencesDialogOpen(true)}
+-              onShare={() => setShareDialogOpen(true)}
+-              onFollowUp={noQuestions ? undefined : (question) => sendMessage(question)}
+-              onInvestigateFurther={noQuestions ? undefined : handleInvestigateFurther}
++              onShare={accessRemoved ? undefined : () => setShareDialogOpen(true)}
++              onFollowUp={noQuestions || accessRemoved ? undefined : (question) => sendMessage(question)}
++              onInvestigateFurther={noQuestions || accessRemoved ? undefined : handleInvestigateFurther}
+               onAnswerNow={answerNow}
+               answerNowState={answerNowState}
+               onViewFindingQueries={handleViewFindingQueries}
+@@ -514,6 +517,15 @@ export default function DataAgentPage() {
+                 />
+               )}
+               {chat && ontologyUnavailable && <OntologyUnavailableNotice ontologyName={chat.ontology?.name} deleting={ontologyDeleting} />}
++              {accessRemoved ? (
++                <Box sx={{ px: CHAT_COLUMN_PX, pt: 1.5, pb: 2 }}>
++                  <Alert severity="warning" sx={{ width: '100%', maxWidth: CHAT_COLUMN_MAX_WIDTH, mx: 'auto' }}>
++                    You no longer have access to this ontology. You can read this chat, but not ask new questions. Ask its owner or an administrator if you
++                    still need it.
++                  </Alert>
++                </Box>
++              ) : (
++                <>
+               <AiBudgetNotice budget={budget} sx={{ mx: 2, mb: 1 }} />
+               <ChatInput
+                 onSend={sendMessage}
+@@ -531,6 +543,8 @@ export default function DataAgentPage() {
+                 selectedProvider={chat?.llmProvider ?? defaultProvider ?? null}
+                 onProviderChange={changeProvider}
+               />
++                </>
++              )}
+             </Box>
+           </ConnectionNames>
+         )}
+diff --git a/apps/web/src/pages/HomePage.tsx b/apps/web/src/pages/HomePage.tsx
+index 90eabb8d..9a889865 100644
+--- a/apps/web/src/pages/HomePage.tsx
++++ b/apps/web/src/pages/HomePage.tsx
+@@ -1,6 +1,6 @@
+ import { useEffect, useRef, useState } from 'react';
+ import { Link as RouterLink, useNavigate } from 'react-router-dom';
+-import { Box, Button, Skeleton, Stack, Typography } from '@mui/material';
++import { Box, Button, Paper, Skeleton, Stack, Typography } from '@mui/material';
+ import { useAuth } from '../contexts/AuthContext';
+ import { createDataChat } from '../services/api';
+ import { TOKEN_BUDGET_EXCEEDED, hasErrorCode } from '../services/errorCodes';
+@@ -22,7 +22,8 @@ import { StarterQuestions } from '../components/home/StarterQuestions';
+ import { YourDataFooter } from '../components/home/YourDataFooter';
+ import { SectionLoadError } from '../components/home/HomeSection';
+ import { LLM_PROVIDERS_ADMIN_PATH } from '../components/data-agent/NoLlmProviderBanner';
+-import { ErrorBanner, ListSkeleton, PageContainer, useBreakpoint, useDisplayTimeZone } from '../ui';
++import { HubOutlined } from '@mui/icons-material';
++import { EmptyState, ErrorBanner, ListSkeleton, PageContainer, useBreakpoint, useDisplayTimeZone } from '../ui';
+ import { wallClock } from '../ui/timeZone';
+ 
+ /** Where home remembers the data the user last chose to ask. */
+@@ -146,6 +147,26 @@ export default function HomePage() {
+     );
+   }
+ 
++  // --- Nothing is shared with this person (access control) --------------------
++  if (summary && summary.ontologies?.length === 0 && !summary.sectionErrors.includes('ontologies') && !hasPermission('ontologies:write')) {
++    return (
++      <PageContainer>
++        <Box sx={{ maxWidth: COLUMN_MAX_WIDTH, minWidth: 0 }}>
++          <Typography variant="h4" component="h1" sx={{ fontSize: { xs: '1.75rem', sm: '2.5rem' }, overflowWrap: 'anywhere', mb: 3 }}>
++            {greetingLine}
++          </Typography>
++          <Paper variant="outlined">
++            <EmptyState
++              Icon={HubOutlined}
++              title="Nothing has been shared with you yet"
++              body="Ask a colleague who builds ontologies, or your Knecta administrator, to share one with you."
++            />
++          </Paper>
++        </Box>
++      </PageContainer>
++    );
++  }
++
+   // --- Ready to ask ---------------------------------------------------------
+   const failed = (section: HomeSectionName) => summary?.sectionErrors.includes(section) ?? false;
+ 
+diff --git a/apps/web/src/pages/OntologiesPage.tsx b/apps/web/src/pages/OntologiesPage.tsx
+index 6fee92b5..73c92691 100644
+--- a/apps/web/src/pages/OntologiesPage.tsx
++++ b/apps/web/src/pages/OntologiesPage.tsx
+@@ -26,6 +26,7 @@ import {
+   Visibility as VisibilityIcon,
+   Delete as DeleteIcon,
+   AccountTree as AccountTreeIcon,
++  PersonAddAltOutlined as ShareIcon,
+ } from '@mui/icons-material';
+ import { useOntologies } from '../hooks/useOntologies';
+ import { POLL_MS, usePolling } from '../hooks/usePolling';
+@@ -55,6 +56,9 @@ import {
+ } from '../ui';
+ import { getOntology } from '../services/api';
+ import type { Ontology, OntologyStatus } from '../types';
++import { AccessChip } from '../components/access/AccessChip';
++import { ShareAccessDialog } from '../components/access/ShareAccessDialog';
++import { accessOf } from '../components/access/accessData';
+ 
+ const STATUS_OPTIONS: OntologyStatus[] = ['creating', 'ready', 'failed', 'deleting'];
+ 
+@@ -65,7 +69,7 @@ const firstBuild = (o: Ontology) => isBuildRunning(o.build) && o.build.kind ===
+ const hasProgressLine = (o: Ontology) => (isOntologyDeleting(o) ? Boolean(o.deletion) : Boolean(o.build && listLine(o.build)));
+ /** Not built yet, or its build failed: no graph to count. */
+ const noGraphYet = (o: Ontology) => o.status !== 'ready';
+-const countOf = (o: Ontology, count: number) => (noGraphYet(o) || isBusinessOnly(o) ? '–' : formatCount(count));
++const isMine = (o: Ontology) => accessOf(o)?.mine !== false;
+ 
+ const modelText = (o: Ontology) => (isBusinessOnly(o) ? BUSINESS_ONLY : (o.semanticModel?.name ?? '-'));
+ 
+@@ -92,6 +96,7 @@ export default function OntologiesPage() {
+ 
+   const [search, setSearch] = useState('');
+   const [statusFilter, setStatusFilter] = useState<string>('');
++  const [sharing, setSharing] = useState<Ontology | null>(null);
+   const [createDialogOpen, setCreateDialogOpen] = useState(false);
+   // The skeleton is for the first load only; a later fetch keeps the list and shows a progress bar.
+   const [firstLoadDone, setFirstLoadDone] = useState(false);
+@@ -195,7 +200,7 @@ export default function OntologiesPage() {
+   const availabilitySwitch = (o: Ontology) => (
+     <OntologyAvailabilitySwitch
+       ontology={o}
+-      canWrite={canWrite}
++      canWrite={canWrite && accessOf(o)?.level !== 'use'}
+       onChanged={(updated) => {
+         replaceOntology(updated);
+         setSnackbar({
+@@ -237,7 +242,14 @@ export default function OntologiesPage() {
+             <VisibilityIcon />
+           </IconButton>
+         </Tooltip>
+-        {canDelete && (
++        {isMine(ontology) && (
++          <Tooltip title="Share ontology">
++            <IconButton size="small" aria-label={`Share ${ontology.name}`} onClick={() => setSharing(ontology)}>
++              <ShareIcon />
++            </IconButton>
++          </Tooltip>
++        )}
++        {canDelete && isMine(ontology) && (
+           // Kept focusable while blocked, so the keyboard and a screen reader reach the reason.
+           <Tooltip title={blocked ?? 'Delete ontology'} describeChild>
+             <IconButton
+@@ -256,6 +268,12 @@ export default function OntologiesPage() {
+     );
+   };
+ 
++  const ownerText = (o: Ontology) => (isMine(o) ? 'You' : (accessOf(o)?.owner ?? '-'));
++  const accessChip = (o: Ontology) => {
++    const access = accessOf(o);
++    return access && <AccessChip access={access} />;
++  };
++
+   const columns: Column<Ontology>[] = [
+     {
+       key: 'name',
+@@ -278,10 +296,10 @@ export default function OntologiesPage() {
+     },
+     { key: 'model', header: 'Semantic Model', render: (o) => wrapped(modelText(o), 110) },
+     { key: 'status', header: 'Status', render: (o) => <JobStatusCompact {...ontologyJobStatus(o)} /> },
+-    { key: 'nodes', header: 'Nodes', align: 'right', render: (o) => countOf(o, o.nodeCount) },
+-    { key: 'relationships', header: 'Relationships', align: 'right', render: (o) => countOf(o, o.relationshipCount) },
++    { key: 'owner', header: 'Owner', render: ownerText },
++    { key: 'access', header: 'Access', render: accessChip },
+     { key: 'dataAgent', header: wrapped(AVAILABILITY_LABEL, 110), render: availability },
+-    { key: 'created', header: 'Created', hideBelow: 'lg', render: (o) => wrapped(<RelativeTime value={o.createdAt} interactive={false} />, 90) },
++    { key: 'created', header: 'Created', hideBelow: 'lg', render: (o) => wrapped(<RelativeTime value={o.createdAt} interactive={false} />, 94) },
+     { key: 'actions', header: 'Actions', align: 'right', render: rowActions },
+   ];
+ 
+@@ -413,6 +431,8 @@ export default function OntologiesPage() {
+         </Box>
+       )}
+ 
++      {sharing && accessOf(sharing) && <ShareAccessDialog open kind="ontology" name={sharing.name} access={accessOf(sharing)!} onClose={() => setSharing(null)} />}
++
+       <CreateOntologyDialog
+         open={createDialogOpen}
+         onClose={() => setCreateDialogOpen(false)}
+diff --git a/apps/web/src/pages/OntologyDetailPage.tsx b/apps/web/src/pages/OntologyDetailPage.tsx
+index 5d1736d4..b073732d 100644
+--- a/apps/web/src/pages/OntologyDetailPage.tsx
++++ b/apps/web/src/pages/OntologyDetailPage.tsx
+@@ -18,6 +18,11 @@ import { AccountTree as AccountTreeIcon, Delete as DeleteIcon, Download as Downl
+ import { ontologyExcelSubject } from '../components/excel/excelSubject';
+ import { useExcelPanel } from '../components/excel/useExcelPanel';
+ import { getOntology, continueOntologyDeletion, exportOntologyRdf, rebuildOntology, retryOntologyBuild } from '../services/api';
++import { PersonAddAltOutlined as ShareIcon } from '@mui/icons-material';
++import { AccessChip } from '../components/access/AccessChip';
++import { ShareAccessDialog } from '../components/access/ShareAccessDialog';
++import { PageNotFound } from '../components/access/PageNotFound';
++import { accessOf } from '../components/access/accessData';
+ import { hasErrorCode, hasErrorStatus } from '../services/errorCodes';
+ import type { Ontology } from '../types';
+ import { VerifiedQueriesPanel } from '../components/ontologies/VerifiedQueriesPanel';
+@@ -111,6 +116,8 @@ export default function OntologyDetailPage() {
+   const [ontology, setOntology] = useState<Ontology | null>(null);
+   const [loading, setLoading] = useState(true);
+   const [error, setError] = useState<string | null>(null);
++  const [notFound, setNotFound] = useState(false);
++  const [shareOpen, setShareOpen] = useState(false);
+   const [startingBuild, setStartingBuild] = useState<'rebuild' | 'retry' | null>(null);
+   const rebuilding = startingBuild !== null;
+   const [exporting, setExporting] = useState(false);
+@@ -219,6 +226,7 @@ export default function OntologyDetailPage() {
+         setOntology(result);
+       } catch (err) {
+         if (seq !== readSeq.current || leaveIfDeleted(err)) return;
++        setNotFound(hasErrorStatus(err, 404));
+         setError(err instanceof Error ? err.message : 'Failed to load ontology');
+       }
+       setLoading(false);
+@@ -461,6 +469,7 @@ export default function OntologyDetailPage() {
+     );
+   }
+ 
++  if (!ontology && notFound) return <PageNotFound to="/ontologies" label="Go to ontologies" />;
+   if (!ontology) {
+     return (
+       <Box>
+@@ -572,7 +581,9 @@ export default function OntologyDetailPage() {
+   const canImport = canWrite && ontology.status === 'ready' && !buildRunning;
+   const rdfOffered = ontology.status === 'ready' && !businessOnly;
+   const connectPath = `/ontologies/${ontology.id}/connect`;
++  const access = accessOf(ontology);
+   const actions: PageAction[] = [
++    { key: 'share', label: 'Share', Icon: ShareIcon, onClick: () => setShareOpen(true), hidden: access?.level !== 'owner' },
+     {
+       key: 'connect',
+       label: CONNECT_DATA,
+@@ -582,6 +593,7 @@ export default function OntologyDetailPage() {
+     },
+     {
+       key: 'import',
++      lesser: true,
+       label: 'Import business model',
+       Icon: ImportIcon,
+       onClick: excel.openImport,
+@@ -608,6 +620,7 @@ export default function OntologyDetailPage() {
+     },
+     {
+       key: 'rebuild',
++      lesser: true,
+       label: rebuildLabel(build, startingBuild),
+       Icon: RebuildIcon,
+       onClick: () => void handleRebuild(),
+@@ -616,6 +629,7 @@ export default function OntologyDetailPage() {
+     },
+     {
+       key: 'delete',
++      lesser: true,
+       label: 'Delete',
+       Icon: DeleteIcon,
+       color: 'error',
+@@ -646,6 +660,7 @@ export default function OntologyDetailPage() {
+             </>
+           ) : (
+             <>
++              {access && <AccessChip access={access} size="medium" />}
+               {ontology.status === 'ready' && <Chip label={`Nodes: ${ontology.nodeCount}`} variant="outlined" />}
+               {ontology.status === 'ready' && <Chip label={`Relationships: ${ontology.relationshipCount}`} variant="outlined" />}
+               <Chip label={`Model: ${ontology.semanticModel?.name || 'Unknown'}`} variant="outlined" sx={{ maxWidth: '100%' }} />
+@@ -676,6 +691,7 @@ export default function OntologyDetailPage() {
+           )}
+         </Stack>
+       </PageHeader>
++      {access && shareOpen && <ShareAccessDialog open kind="ontology" name={ontology.name} access={access} onClose={() => setShareOpen(false)} />}
+ 
+       {/* The card says why a recorded build failed. */}
+       {ontology.status === 'failed' && ontology.errorMessage && build?.status !== 'failed' && <ErrorBanner error={ontology.errorMessage} />}
+diff --git a/apps/web/src/pages/SemanticModelDetailPage.tsx b/apps/web/src/pages/SemanticModelDetailPage.tsx
+index 60efdb04..c9767d14 100644
+--- a/apps/web/src/pages/SemanticModelDetailPage.tsx
++++ b/apps/web/src/pages/SemanticModelDetailPage.tsx
+@@ -18,6 +18,10 @@
+  * #1223: "Instructions for AI" first on Overview (the model's own `ai_context`).
+  * #1173: the History tab (who changed the model and what), for every reader.
+  */
++import { PersonAddAltOutlined as ShareIcon } from '@mui/icons-material';
++import { AccessChip } from '../components/access/AccessChip';
++import { ShareAccessDialog } from '../components/access/ShareAccessDialog';
++import { accessOf } from '../components/access/accessData';
+ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+ import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom';
+ import {
+@@ -261,6 +265,7 @@ export default function SemanticModelDetailPage() {
+   });
+   const { hasPermission } = usePermissions();
+   const canDelete = hasPermission('semantic_models:delete');
++  const [shareOpen, setShareOpen] = useState(false);
+   const canWrite = hasPermission('semantic_models:write');
+   const canGenerate = hasPermission('semantic_models:generate');
+   const [driftOpen, setDriftOpen] = useState(false);
+@@ -590,6 +595,8 @@ export default function SemanticModelDetailPage() {
+     );
+   }
+ 
++  const access = accessOf(model);
++  const missing = access?.missingConnection ?? null;
+   const tabCount = (t: ModelTab): number | null => {
+     if (!summary) return null;
+     if (t === 'datasets') return summary.byKind.dataset.total;
+@@ -607,8 +614,10 @@ export default function SemanticModelDetailPage() {
+         subtitle={model.description || undefined}
+         back={BACK}
+         actions={[
++          { key: 'share', label: 'Share', Icon: ShareIcon, onClick: () => setShareOpen(true), hidden: access?.level !== 'owner' },
+           {
+             key: 'validate',
++            lesser: true,
+             label: validating ? 'Validating…' : 'Validate against Ossie',
+             Icon: ValidateIcon,
+             onClick: () => void handleValidate(),
+@@ -617,12 +626,13 @@ export default function SemanticModelDetailPage() {
+           },
+           {
+             key: 'import',
++            lesser: true,
+             label: 'Import',
+             Icon: ImportIcon,
+             onClick: excel.openImport,
+             hidden: !canWrite,
+           },
+-          { key: 'drift', label: 'Schema changes', Icon: DriftIcon, onClick: () => setDriftOpen(true), disabled: !model.model },
++          { key: 'drift', label: 'Schema changes', Icon: DriftIcon, onClick: () => setDriftOpen(true), disabled: !model.model || missing !== null, tooltip: missing ? `Needs access to the connection “${missing.name}”` : undefined },
+           {
+             key: 'export',
+             label: 'Export',
+@@ -641,10 +651,11 @@ export default function SemanticModelDetailPage() {
+               ...EXPORT_CHOICES.map((c) => ({ key: c.key, label: c.label, onClick: () => void handleExport(c) })),
+             ],
+           },
+-          { key: 'delete', label: 'Delete', Icon: DeleteIcon, color: 'error', onClick: () => void askToDelete(model), hidden: !canDelete },
++          { key: 'delete', label: 'Delete', Icon: DeleteIcon, color: 'error', lesser: true, onClick: () => void askToDelete(model), hidden: !canDelete || (access !== null && !access.mine) },
+         ]}
+       >
+         <OssieChips model={model}>
++          {access && <AccessChip access={access} />}
+           <ModelContextButton
+             modelId={model.id}
+             modelName={model.name}
+@@ -660,6 +671,13 @@ export default function SemanticModelDetailPage() {
+         <ModelSourcesLine sources={sourcesOfModel(model)} />
+       </PageHeader>
+ 
++      {access && shareOpen && <ShareAccessDialog open kind="semantic_model" name={model.name} access={access} onClose={() => setShareOpen(false)} />}
++      {missing && (
++        <Alert severity="info" sx={{ mb: 3 }}>
++          You can edit names, descriptions and synonyms. Adding tables, testing queries and checks need access to the connection “{missing.name}”. Ask{' '}
++          {missing.owner} to share it with you.
++        </Alert>
++      )}
+       {regeneration.status}
+       {excel.status}
+       <ReviewProgressCard summary={summary} lastRun={model.lastRun} error={summaryError} />
+@@ -732,6 +750,7 @@ export default function SemanticModelDetailPage() {
+             source={modelSource(model)}
+             sources={model.sources}
+             onAddDataset={openAddDataset}
++            warehouseBlocked={missing !== null}
+             waitingCount={summary ? summary.byKind.dataset.needs_review + summary.byKind.field.needs_review : null}
+           />
+         )}
+diff --git a/apps/web/src/pages/admin/AccessReviewPage.tsx b/apps/web/src/pages/admin/AccessReviewPage.tsx
+new file mode 100644
+index 00000000..83d7e0aa
+--- /dev/null
++++ b/apps/web/src/pages/admin/AccessReviewPage.tsx
+@@ -0,0 +1,216 @@
++import { useState } from 'react';
++import {
++  Box,
++  Button,
++  Card,
++  CardContent,
++  Chip,
++  FormControlLabel,
++  ListItemIcon,
++  ListItemText,
++  Menu,
++  MenuItem,
++  Paper,
++  Stack,
++  Switch,
++  TablePagination,
++  TextField,
++  Typography,
++} from '@mui/material';
++import {
++  ArrowDropDown as ArrowDropDownIcon,
++  Download as DownloadIcon,
++  LockOutlined,
++  ManageAccountsOutlined as OwnerIcon,
++  PersonAddAltOutlined as ShareIcon,
++} from '@mui/icons-material';
++import { visuallyHidden } from '@mui/utils';
++
++import { KIND_LABEL, LEVEL_LABEL, byName, peopleCount, type Grant, type ItemAccess, type SharedKind } from '../../components/access/accessData';
++import { ChangeOwnerDialog } from '../../components/access/ChangeOwnerDialog';
++import { ShareAccessDialog } from '../../components/access/ShareAccessDialog';
++import { SettingsPage } from '../../components/settings/SettingsPage';
++import { settingsCard } from '../../components/settings/registry';
++import { ADMIN_SECTIONS } from '../../config/adminSections';
++import { ResponsiveList, type Column } from '../../ui';
++import { ADMIN_BACK } from './AdminSettingsPage';
++
++interface Item {
++  id: string;
++  name: string;
++  kind: SharedKind;
++  owner: string;
++  grants: Grant[];
++  everyone?: 'use' | 'edit';
++}
++
++const ITEMS: Item[] = [
++  { id: 'o-f', name: 'Finance', kind: 'ontology', owner: 'María López', grants: [{ name: 'Finance analysts', level: 'use' }] },
++  { id: 'o-o', name: 'Operations', kind: 'ontology', owner: 'Diego Morales', grants: [] },
++  { id: 'o-s', name: 'Sales', kind: 'ontology', owner: 'Andrés Vega', grants: [], everyone: 'use' },
++  { id: 'm-f', name: 'Finance model', kind: 'semantic_model', owner: 'María López', grants: [{ name: 'Andrés Vega', level: 'edit' }] },
++  { id: 'm-o', name: 'Operations model', kind: 'semantic_model', owner: 'Diego Morales', grants: [] },
++  { id: 'm-s', name: 'Sales model', kind: 'semantic_model', owner: 'Andrés Vega', grants: [{ name: 'Data modelers', level: 'edit' }] },
++  { id: 'c-f', name: 'Finance warehouse', kind: 'connection', owner: 'Javier Castillo', grants: [{ name: 'María López', level: 'use' }] },
++  { id: 'c-o', name: 'Operations warehouse', kind: 'connection', owner: 'Javier Castillo', grants: [{ name: 'Operations', level: 'use' }] },
++];
++const OWNERS = [...new Set(ITEMS.map((i) => i.owner))].sort();
++const ALL_PEOPLE = 6;
++
++function reach(i: Item): number {
++  if (i.everyone) return ALL_PEOPLE;
++  const names = new Set([i.owner]);
++  for (const g of i.grants) for (const n of byName(g.name).members ?? [g.name]) names.add(n);
++  return names.size;
++}
++
++function ManageButton({ item, onShare, onOwner }: { item: Item; onShare: () => void; onOwner: () => void }) {
++  const [anchor, setAnchor] = useState<HTMLElement | null>(null);
++  const choose = (then: () => void) => () => {
++    setAnchor(null);
++    then();
++  };
++  return (
++    <>
++      <Button size="small" endIcon={<ArrowDropDownIcon />} aria-label={`Manage ${item.name}`} aria-haspopup="menu" onClick={(e) => setAnchor(e.currentTarget)} sx={{ minHeight: { xs: 44, md: 36 } }}>
++        Manage
++      </Button>
++      <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}>
++        <MenuItem onClick={choose(onShare)} sx={{ minHeight: 44 }}>
++          <ListItemIcon>
++            <ShareIcon fontSize="small" />
++          </ListItemIcon>
++          <ListItemText>Share</ListItemText>
++        </MenuItem>
++        <MenuItem onClick={choose(onOwner)} sx={{ minHeight: 44 }}>
++          <ListItemIcon>
++            <OwnerIcon fontSize="small" />
++          </ListItemIcon>
++          <ListItemText>Change owner</ListItemText>
++        </MenuItem>
++      </Menu>
++    </>
++  );
++}
++
++/** Who can reach an item: "Private", or each name with its level. */
++function Who({ item }: { item: Item }) {
++  const rows = item.everyone ? [{ name: 'Everyone', level: item.everyone }] : item.grants;
++  if (rows.length === 0) return <Chip size="small" variant="outlined" icon={<LockOutlined />} label="Private" />;
++  return (
++    <>
++      {rows.map((g) => (
++        <Typography key={g.name} variant="body2">
++          {g.name}
++          <Box component="span" sx={{ color: 'text.secondary' }}>
++            {` · ${LEVEL_LABEL[g.level]}`}
++          </Box>
++        </Typography>
++      ))}
++    </>
++  );
++}
++
++/** `/admin/settings/access-review`: every shared item, its owner and who can reach it. */
++export default function AccessReviewPage() {
++  const [search, setSearch] = useState('');
++  const [kind, setKind] = useState('');
++  const [owner, setOwner] = useState('');
++  const [links, setLinks] = useState(false);
++  const [sharing, setSharing] = useState<Item | null>(null);
++  const [changing, setChanging] = useState<Item | null>(null);
++  const shown = ITEMS.filter((i) => (!kind || i.kind === kind) && (!owner || i.owner === owner) && i.name.toLowerCase().includes(search.trim().toLowerCase()));
++
++  const manage = (i: Item) => <ManageButton item={i} onShare={() => setSharing(i)} onOwner={() => setChanging(i)} />;
++  const accessFor = (i: Item): ItemAccess => ({ owner: i.owner, mine: i.owner === 'Javier Castillo', level: 'owner', grants: i.grants, everyone: i.everyone });
++
++  const columns: Column<Item>[] = [
++    { key: 'item', header: 'Item', render: (i) => <Typography variant="body2" sx={{ fontWeight: 500, minWidth: 130 }}>{i.name}</Typography> },
++    { key: 'type', header: 'Type', render: (i) => KIND_LABEL[i.kind] },
++    { key: 'owner', header: 'Owner', render: (i) => i.owner },
++    { key: 'who', header: 'Who has access', render: (i) => <Who item={i} /> },
++    { key: 'people', header: 'People', align: 'right', render: reach },
++    { key: 'actions', header: <Box sx={visuallyHidden}>Actions</Box>, align: 'right', render: manage },
++  ];
++
++  const filterSx = { minWidth: { sm: 170 }, '& .MuiInputBase-root': { minHeight: { xs: 44, sm: 40 } } };
++  return (
++    <SettingsPage
++      card={settingsCard(ADMIN_SECTIONS, '/admin/settings/access-review')}
++      back={ADMIN_BACK}
++      width="wide"
++      actions={[{ key: 'export', label: 'Export', Icon: DownloadIcon, onClick: () => undefined }]}
++    >
++      <Paper variant="outlined" component="section" aria-labelledby="public-links-title" sx={{ px: { xs: 2, sm: 3 }, py: 2, mb: { xs: 2, sm: 3 } }}>
++        <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 2 }}>
++          <Box sx={{ minWidth: 0 }}>
++            <Typography id="public-links-title" variant="subtitle1" component="h2">
++              Public chat links
++            </Typography>
++            <Typography variant="body2" color="text.secondary" sx={{ textWrap: 'balance' }}>
++              Anyone with a public link can read that chat without signing in.
++            </Typography>
++          </Box>
++          <FormControlLabel
++            control={<Switch checked={links} onChange={(e) => setLinks(e.target.checked)} inputProps={{ 'aria-labelledby': 'public-links-title' }} />}
++            label={links ? 'On' : 'Off'}
++            sx={{ flexShrink: 0, mr: 0, minHeight: 44 }}
++          />
++        </Box>
++      </Paper>
++
++      <Paper variant="outlined" sx={{ p: { xs: 2, sm: 3 }, minWidth: 0 }}>
++        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 2 }}>
++          <TextField label="Search by name" size="small" fullWidth value={search} onChange={(e) => setSearch(e.target.value)} sx={{ '& .MuiInputBase-root': { minHeight: { xs: 44, sm: 40 } } }} />
++          <TextField select label="Type" size="small" value={kind} onChange={(e) => setKind(e.target.value)} InputLabelProps={{ shrink: true }} SelectProps={{ displayEmpty: true }} sx={filterSx}>
++            <MenuItem value="">All types</MenuItem>
++            {(Object.keys(KIND_LABEL) as SharedKind[]).map((k) => (
++              <MenuItem key={k} value={k}>
++                {KIND_LABEL[k]}
++              </MenuItem>
++            ))}
++          </TextField>
++          <TextField select label="Owner" size="small" value={owner} onChange={(e) => setOwner(e.target.value)} InputLabelProps={{ shrink: true }} SelectProps={{ displayEmpty: true }} sx={filterSx}>
++            <MenuItem value="">All owners</MenuItem>
++            {OWNERS.map((o) => (
++              <MenuItem key={o} value={o}>
++                {o}
++              </MenuItem>
++            ))}
++          </TextField>
++        </Stack>
++        <ResponsiveList
++          aria-label="Items that can be shared"
++          items={shown}
++          columns={columns}
++          getKey={(i) => i.id}
++          renderCard={(i) => (
++            <Card variant="outlined">
++              <CardContent sx={{ p: 2, '&:last-child': { pb: 1 } }}>
++                <Typography variant="subtitle1" component="h2" sx={{ fontWeight: 600 }}>
++                  {i.name}
++                </Typography>
++                <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
++                  {KIND_LABEL[i.kind]} · {i.owner}
++                </Typography>
++                <Who item={i} />
++                <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mt: 0.5 }}>
++                  <Typography variant="caption" color="text.secondary">
++                    {peopleCount(reach(i))}
++                  </Typography>
++                  {manage(i)}
++                </Box>
++              </CardContent>
++            </Card>
++          )}
++          footer={<TablePagination component="div" count={shown.length} page={0} rowsPerPage={20} rowsPerPageOptions={[10, 20, 50]} onPageChange={() => undefined} />}
++        />
++        <Typography variant="caption" color="text.secondary" component="p">
++          People counts the owner and everyone it is shared with. Administrators can reach every item.
++        </Typography>
++      </Paper>
++      {sharing && <ShareAccessDialog open kind={sharing.kind} name={sharing.name} access={accessFor(sharing)} onClose={() => setSharing(null)} />}
++      {changing && <ChangeOwnerDialog open name={changing.name} owner={changing.owner} onClose={() => setChanging(null)} />}
++    </SettingsPage>
++  );
++}
+diff --git a/apps/web/src/pages/admin/GroupsPage.tsx b/apps/web/src/pages/admin/GroupsPage.tsx
+new file mode 100644
+index 00000000..91f32f08
+--- /dev/null
++++ b/apps/web/src/pages/admin/GroupsPage.tsx
+@@ -0,0 +1,100 @@
++import { useState } from 'react';
++import { useSearchParams } from 'react-router-dom';
++import { Box, Button, Card, CardContent, IconButton, Stack, TablePagination, TextField, Tooltip, Typography } from '@mui/material';
++import { Add as AddIcon, Delete as DeleteIcon, Edit as EditIcon } from '@mui/icons-material';
++import { visuallyHidden } from '@mui/utils';
++
++import { GROUPS, peopleCount, type Principal } from '../../components/access/accessData';
++import { GroupDialog } from '../../components/access/GroupDialog';
++import { ResponsiveList, type Column } from '../../ui';
++import { AdminSettingsPage } from './AdminSettingsPage';
++
++const DESCRIPTION: Record<string, string> = {
++  'g-modelers': 'Build semantic models and ontologies',
++  'g-finance': 'Ask about revenue, costs and invoices',
++  'g-operations': 'Work orders, sites and crews',
++};
++
++/** `/admin/settings/groups`: teams things are shared with. */
++export default function GroupsPage() {
++  const [params] = useSearchParams();
++  const [open, setOpen] = useState(false);
++  const [search, setSearch] = useState('');
++  // Prototype: the picture of "New group" shows the list before the group exists.
++  const without = params.get('without');
++  const groups = GROUPS.filter((g) => g.id !== without && g.name.toLowerCase().includes(search.trim().toLowerCase()));
++
++  const name = (g: Principal) => (
++    <Box sx={{ minWidth: 180 }}>
++      <Typography variant="body2" sx={{ fontWeight: 500 }}>
++        {g.name}
++      </Typography>
++      <Typography variant="caption" color="text.secondary">
++        {DESCRIPTION[g.id]}
++      </Typography>
++    </Box>
++  );
++  const actions = (g: Principal) => (
++    <Box sx={{ display: 'flex', gap: 0.5, justifyContent: 'flex-end' }}>
++      <Tooltip title="Edit group">
++        <IconButton aria-label={`Edit ${g.name}`} sx={{ width: 44, height: 44 }}>
++          <EditIcon />
++        </IconButton>
++      </Tooltip>
++      <Tooltip title="Delete group">
++        <IconButton aria-label={`Delete ${g.name}`} color="error" sx={{ width: 44, height: 44 }}>
++          <DeleteIcon />
++        </IconButton>
++      </Tooltip>
++    </Box>
++  );
++  const columns: Column<Principal>[] = [
++    { key: 'name', header: 'Name', width: '40%', render: name },
++    {
++      key: 'members',
++      header: 'Members',
++      grow: true,
++      render: (g) => (
++        <Box>
++          <Typography variant="body2">{peopleCount(g.members!.length)}</Typography>
++          <Typography variant="caption" color="text.secondary">
++            {g.members!.join(', ')}
++          </Typography>
++        </Box>
++      ),
++    },
++    { key: 'actions', header: <Box sx={visuallyHidden}>Actions</Box>, align: 'right', render: actions },
++  ];
++
++  return (
++    <AdminSettingsPage path="/admin/settings/groups">
++      <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ mb: 2 }}>
++        <TextField label="Search by name" size="small" fullWidth value={search} onChange={(e) => setSearch(e.target.value)} />
++        <Button variant="contained" startIcon={<AddIcon />} onClick={() => setOpen(true)} sx={{ minHeight: 44, flexShrink: 0 }}>
++          New group
++        </Button>
++      </Stack>
++      <ResponsiveList
++        aria-label="Groups"
++        items={groups}
++        columns={columns}
++        getKey={(g) => g.id}
++        renderCard={(g) => (
++          <Card variant="outlined">
++            <CardContent>
++              {name(g)}
++              <Typography variant="body2" sx={{ mt: 1 }}>
++                {g.members!.join(', ')}
++              </Typography>
++              {actions(g)}
++            </CardContent>
++          </Card>
++        )}
++        footer={
++          <TablePagination component="div" count={groups.length} page={0} rowsPerPage={20} rowsPerPageOptions={[10, 20, 50]} onPageChange={() => undefined} />
++        }
++      />
++      {open && <GroupDialog open onClose={() => setOpen(false)} />}
++    </AdminSettingsPage>
++  );
++}
+diff --git a/scripts/ux-screens/access-fixtures.mjs b/scripts/ux-screens/access-fixtures.mjs
+new file mode 100644
+index 00000000..ca2e3708
+--- /dev/null
++++ b/scripts/ux-screens/access-fixtures.mjs
+@@ -0,0 +1,250 @@
++// Prototype (access control): the shots of docs/ux/mocks/access-control, with people, items and access of their own.
++// Invented sample data only.
++
++const VIEWER = ['user_settings:read', 'user_settings:write', 'storage:read', 'ontologies:read', 'data_agent:read', 'data_agent:write', 'llm_providers:read'];
++const CONTRIBUTOR = [
++  'user_settings:read', 'user_settings:write', 'storage:read', 'storage:write', 'connections:read', 'connections:write', 'connections:delete', 'connections:test',
++  'semantic_models:read', 'semantic_models:write', 'semantic_models:delete', 'semantic_models:generate', 'ontologies:read', 'ontologies:write', 'ontologies:delete',
++  'data_agent:read', 'data_agent:write', 'data_agent:delete', 'data_imports:read', 'data_imports:write', 'data_imports:delete', 'llm_providers:read',
++];
++
++export function accessShots({ ago, page, adminPermissions, smField, smExt, smRow, smCounts, concept, link, baseAnswer }) {
++  const person = (id, email, displayName, role, permissions) => ({
++    id, email, displayName, profileImageUrl: null, roles: [{ name: role }], permissions, isActive: true, createdAt: ago(60 * 24 * 90), isSuperAdmin: role === 'admin',
++    signInMethods: [{ provider: 'google', email, linkedAt: ago(60 * 24 * 60) }], password: { set: false, changedAt: null, mustChange: false },
++    activeSessions: 1, passwordChangeRequired: false, timeZone: null,
++  });
++  const javier = person('u-javier', 'javier.castillo@example.com', 'Javier Castillo', 'admin', adminPermissions);
++  const maria = person('u-maria', 'maria.lopez@example.com', 'María López', 'contributor', CONTRIBUTOR);
++  const andres = person('u-andres', 'andres.vega@example.com', 'Andrés Vega', 'contributor', CONTRIBUTOR);
++  const diego = person('u-diego', 'diego.morales@example.com', 'Diego Morales', 'contributor', CONTRIBUTOR);
++  const sofia = person('u-sofia', 'sofia.ramirez@example.com', 'Sofía Ramírez', 'viewer', VIEWER);
++  const lucia = person('u-lucia', 'lucia.herrera@example.com', 'Lucía Herrera', 'viewer', VIEWER);
++
++  /** The access of an item as one person sees it. */
++  const access = (viewer, owner, grants = [], level = 'use', extra = {}) => ({ owner, mine: viewer.displayName === owner, level: viewer.displayName === owner ? 'owner' : level, grants, ...extra });
++
++  const connection = (id, name, description, host, databaseName, minutes, grants) => ({
++    id, name, description, dbType: 'postgresql', host, port: 5432, databaseName, username: 'knecta_reader', hasCredential: true, useSsl: true, options: null,
++    lastTestedAt: ago(minutes), lastTestResult: true, lastTestMessage: 'Connected', createdAt: ago(60 * 24 * 40), updatedAt: ago(minutes), capabilities: { discovery: true },
++    access: access(javier, 'Javier Castillo', grants),
++  });
++  const connections = [
++    connection('c-fin', 'Finance warehouse', 'Invoices, budgets and the general ledger', 'finance-db.example.internal', 'finance', 42, [{ name: 'María López', level: 'use' }]),
++    connection('c-ops', 'Operations warehouse', 'Work orders, sites and crews', 'operations-db.example.internal', 'operations', 60 * 5, [{ name: 'Operations', level: 'use' }]),
++  ];
++
++  // --- The semantic model "Finance model" -------------------------------------------------------------------------
++  const invoiceFields = [
++    smField('invoice_id', 'Invoice id', 'integer', 'Identifier of the invoice.', { pk: true }),
++    smField('invoice_date', 'Invoice date', 'date', 'Day the supplier issued the invoice.', { time: true, ai: { synonyms: ['billing date'] } }),
++    smField('supplier_id', 'Supplier id', 'integer', 'Supplier who sent the invoice.'),
++    smField('cost_center_id', 'Cost center id', 'integer', 'Cost center the invoice is charged to.'),
++    smField('status', 'Status', 'varchar', 'Stage of the invoice: received, approved or paid.'),
++    smField('net_amount', 'Net amount', 'numeric', 'Amount of the invoice before tax.'),
++  ];
++  const dataset = (name, label, domain, extra = {}) => ({
++    name, source: `finance.public.${name}`, primary_key: [`${name.replace(/ies$/, 'y').replace(/s$/, '')}_id`], fields: [], metrics: [], custom_extensions: smExt({ label, domain }), ...extra,
++  });
++  const datasets = [
++    dataset('invoices', 'Invoices', 'Payables', { description: 'One row per supplier invoice, with its status, cost center and amount.', ai_context: { synonyms: ['bills', 'supplier invoices'], instructions: 'Use net amount for costs. Tax is in its own column.' }, fields: invoiceFields }),
++    dataset('invoice_lines', 'Invoice lines', 'Payables'), dataset('suppliers', 'Suppliers', 'Payables'),
++    dataset('cost_centers', 'Cost centers', 'Budgets'), dataset('budgets', 'Budgets', 'Budgets'), dataset('revenue', 'Revenue', 'Revenue'),
++  ];
++  const datasetRows = [['invoices', 6, 2], ['invoice_lines', 8, 0], ['suppliers', 7, 0], ['cost_centers', 5, 0], ['budgets', 6, 1], ['revenue', 9, 0]].map(([name, total, open], i) =>
++    smRow(`ads-${i}`, 'dataset', name, name, name, {
++      status: open ? 'needs_review' : 'accepted', counts: { total, needs_review: open, accepted: total - open, rejected: 0 },
++      evidence: name === 'invoices' ? { profileStatus: 'profiled', rowCountEstimate: 38640, sampledRows: 1000 } : {},
++    }));
++  const fieldRows = invoiceFields.map((f, i) => smRow(`afd-${i}`, 'field', `invoices.${f.name}`, f.name, 'invoices', {
++    status: ['invoice_date', 'net_amount'].includes(f.name) ? 'needs_review' : 'accepted',
++    summary: { dataType: JSON.parse(f.custom_extensions[0].data).knecta.data_type, description: f.description, ...(f.dimension ? { isTime: true } : {}) },
++    evidence: { profileStatus: 'profiled', sampledRows: 1000 },
++  }));
++  const listOf = (rows, q) => {
++    const pageSize = Number(q.get('pageSize') ?? 50);
++    return { items: rows.slice(0, pageSize), total: rows.length, page: 1, pageSize, totalPages: Math.max(1, Math.ceil(rows.length / pageSize)), modelVersion: 7 };
++  };
++  const financeModel = (viewer) => ({
++    id: 'am-fin', name: 'Finance model', description: 'Invoices, suppliers, budgets, cost centers and revenue', connectionId: 'c-fin', databaseName: 'finance', status: 'ready',
++    model: { version: '0.1.1', semantic_model: [{
++      name: 'Finance model', datasets, relationships: [], metrics: [],
++      ai_context: { instructions: 'Covers supplier invoices, budgets and revenue since 2023. Amounts are in USD. The fiscal year is the calendar year.', examples: ['Operating costs by quarter', 'Budget and actual cost by cost center'] },
++      custom_extensions: smExt({ domains: [{ name: 'Payables', description: 'Invoices and suppliers', origin: 'ai', status: 'accepted' }, { name: 'Budgets', description: 'Budgets and cost centers', origin: 'ai', status: 'accepted' }, { name: 'Revenue', description: 'Income by month', origin: 'ai', status: 'accepted' }] }),
++    }] },
++    modelVersion: 7, tableCount: 6, fieldCount: 41, relationshipCount: 7, metricCount: 9, createdByUserId: maria.id, createdAt: ago(60 * 24 * 12), updatedAt: ago(90),
++    connection: { name: 'Finance warehouse', dbType: 'postgresql' }, specVersion: '0.1.1', specValid: true, specProblems: [], failedTables: [],
++    lastRun: { id: 'ar-1', outcome: 'completed', failedTables: [] },
++    access: access(viewer, 'María López', [{ name: 'Andrés Vega', level: 'edit' }], 'edit', viewer === andres ? { missingConnection: { name: 'Finance warehouse', owner: 'Javier Castillo' } } : {}),
++  });
++  const summary = { modelVersion: 7, ...smCounts(63, 5, 58, 0, 0), byKind: { dataset: smCounts(6, 2, 4, 0, 0), field: smCounts(41, 3, 38, 0, 0), relationship: smCounts(7, 0, 7, 0, 0), metric: smCounts(9, 0, 9, 0, 0) } };
++
++  // --- The ontology "Finance" -------------------------------------------------------------------------------------
++  const ontology = (id, name, description, modelName, nodes, rels, minutes, a) => ({
++    id, name, description, semanticModelId: id === 'ao-fin' ? 'am-fin' : `am-${id}`, semanticModel: { name: modelName, status: 'ready' }, status: 'ready', nodeCount: nodes, relationshipCount: rels,
++    errorMessage: null, createdByUserId: maria.id, createdAt: ago(minutes), updatedAt: ago(minutes), dataAgentEnabled: true, access: a,
++  });
++  const finance = (viewer, grants) => ontology('ao-fin', 'Finance', 'Revenue, costs, invoices and cost centers', 'Finance model', 56, 57, 60 * 24 * 9, access(viewer, 'María López', grants));
++  const salesOntology = (viewer) => ontology('ao-sales', 'Sales', 'Customers, orders and products', 'Sales model', 84, 96, 60 * 24 * 6, access(viewer, 'Andrés Vega', [], 'use', { everyone: 'use' }));
++  const analysts = [{ name: 'Finance analysts', level: 'use' }];
++
++  const fin = (name, label, text, source, extra = {}) => concept(name, label, text, 'mapped', [source], { domain: 'Payables', ...extra });
++  const concepts = [
++    fin('Invoice', 'Invoice', 'A bill a supplier sends us', 'invoices', { linkCount: 4 }), fin('Supplier', 'Supplier', 'A company we buy from', 'suppliers'),
++    fin('InvoiceLine', 'Invoice Line', 'One item of an invoice', 'invoice_lines'), fin('CostCenter', 'Cost Center', 'A team or site that costs are charged to', 'cost_centers', { linkCount: 2, domain: 'Budgets' }),
++    fin('Budget', 'Budget', 'What a cost center plans to spend in a quarter', 'budgets', { domain: 'Budgets' }), fin('Payment', 'Payment', 'Money paid for an invoice', 'invoices'),
++    fin('Revenue', 'Revenue', 'Income by month and cost center', 'revenue', { domain: 'Revenue' }),
++  ];
++  const relationships = [
++    link('Supplier.sends', '{Supplier} sends {Invoice}', 'Supplier', 'Invoice', 'mapped', null), link('Invoice.has', '{Invoice} has {InvoiceLine}', 'Invoice', 'InvoiceLine', 'mapped', null),
++    link('Invoice.charged_to', '{Invoice} is charged to {CostCenter}', 'Invoice', 'CostCenter', 'mapped'), link('CostCenter.has', '{CostCenter} has {Budget}', 'CostCenter', 'Budget', 'mapped', null),
++    link('Payment.settles', '{Payment} settles {Invoice}', 'Payment', 'Invoice', 'mapped'), link('CostCenter.earns', '{CostCenter} earns {Revenue}', 'CostCenter', 'Revenue', 'mapped', null),
++  ];
++  const domains = ['Payables', 'Budgets', 'Revenue'];
++  const names = concepts.map((c) => c.name);
++  const pairs = relationships.map((r) => r.roles.map((x) => names.indexOf(x.concept)).sort((a, b) => a - b));
++  const business = (p, q) => {
++    if (/\/business$/.test(p)) return { ontologyId: 'ao-fin', exists: true, name: 'Finance', description: null, specVersion: '0.3.0.dev0', version: 4, counts: { concepts: 7, entityTypes: 7, valueTypes: 0, relationships: 6, mappings: 7 }, updatedAt: ago(80) };
++    if (/\/business\/summary$/.test(p)) return { concepts: 7, valueTypes: 0, attributes: 28, links: 6, domains: domains.map((d) => ({ name: d, concepts: concepts.filter((c) => c.domain === d).length, attention: { none: 0, partial: 0, conflicting: 0 } })), domainLinks: [], status: { mapped: 7, partial: 0, conflicting: 0, none: 0 }, notConnected: 0, calculated: 0 };
++    if (/\/business\/domains$/.test(p)) return { layerVersion: 4, domains: domains.map((d) => ({ name: d, description: null, concepts: concepts.filter((c) => c.domain === d).length })), unassigned: 0 };
++    if (/\/business\/overview$/.test(p)) return { names, domain: concepts.map((c) => domains.indexOf(c.domain)), degree: names.map((_, i) => pairs.filter((l) => l.includes(i)).length), status: names.map(() => 3), domains, links: pairs.flat() };
++    if (/\/business\/attributes$/.test(p)) return { layerVersion: 4, items: q.getAll('concept').map((c) => ({ concept: c, total: 3, attributes: [{ name: 'number', valueType: 'Text', identifier: true }, { name: 'name', valueType: 'Text', identifier: false }, { name: 'amount', valueType: 'Money', identifier: false }] })) };
++    if (/\/business\/hierarchy$/.test(p)) return [];
++    if (/\/neighbourhood$/.test(p)) return { center: 'Invoice', truncated: false, concepts, relationships, groups: [] };
++    if (/\/business\/concepts$/.test(p)) {
++      const rows = (q.get('connected') === 'false' ? [] : q.get('sort') === 'degree' ? [concepts[0]] : concepts).map((c) => ({ type: 'entity', degree: c.linkCount, statusReason: null, ...c }));
++      return { items: rows, total: rows.length, page: 1, pageSize: 50, totalPages: 1 };
++    }
++    return undefined;
++  };
++  const graphOverview = {
++    ontologyId: 'ao-fin', datasets: datasets.map((d, i) => ({ name: d.name, label: ['Invoices', 'Invoice lines', 'Suppliers', 'Cost centers', 'Budgets', 'Revenue'][i], fieldCount: [6, 8, 7, 5, 6, 9][i] })),
++    relationships: [['invoices_to_suppliers', 0, 2], ['invoice_lines_to_invoices', 1, 0], ['invoices_to_cost_centers', 0, 3], ['budgets_to_cost_centers', 4, 3], ['revenue_to_cost_centers', 5, 3]].map(([name, from, to]) => ({ name, from, to })),
++    metrics: [{ name: 'operating_cost', label: 'Operating cost', datasets: [0] }], totals: { datasets: 6, fields: 41, relationships: 5, metrics: 1 }, truncated: false,
++  };
++
++  // --- Home and chats ---------------------------------------------------------------------------------------------
++  const homeOntology = { id: 'ao-fin', name: 'Finance', description: 'Revenue, costs, invoices and cost centers', conceptCount: 7, datasetCount: 6, verifiedAnswerCount: 8, valuesRefreshedAt: ago(120), outOfDate: false };
++  const answered = (verified, caveatCount = 0) => ({ status: 'answered', mode: 'standard', verified, caveatCount });
++  const recentChats = [
++    { id: 'ach-1', name: 'Operating costs by quarter', ontologyId: 'ao-fin', ontologyName: 'Finance', updatedAt: ago(25), lastAnswer: answered(true) },
++    { id: 'ach-2', name: 'Invoices over 30 days old by supplier', ontologyId: 'ao-fin', ontologyName: 'Finance', updatedAt: ago(60 * 3), lastAnswer: answered(false) },
++    { id: 'ach-3', name: 'Budget and actual cost by cost center', ontologyId: 'ao-fin', ontologyName: 'Finance', updatedAt: ago(60 * 27), lastAnswer: answered(false) },
++  ];
++  const home = (list, chats) => ({ state: 'ready', defaultOntologyId: list[0]?.id ?? null, ontologies: list, recentChats: chats, attention: [], counts: { connections: null, semanticModels: null, ontologies: list.length }, setup: null, sectionErrors: [] });
++  const starters = ['Operating costs by quarter', 'Unpaid invoices by supplier', 'Budget and actual cost by cost center', 'Revenue by month this year'].map((text, i) => ({ text, source: i < 2 ? 'verified_query' : 'template' }));
++
++  const rows = [['Q1 2026', 412300], ['Q2 2026', 438900], ['Q3 2026', 465200], ['Q4 2026', 431700]];
++  const sql = "SELECT CONCAT('Q', EXTRACT(QUARTER FROM i.invoice_date), ' 2026') AS quarter,\n  SUM(i.net_amount) AS operating_cost\nFROM public.invoices i\nWHERE i.invoice_date >= DATE '2026-01-01' AND i.invoice_date < DATE '2027-01-01'\nGROUP BY 1\nORDER BY 1";
++  const base = baseAnswer.messages[1].metadata;
++  const costChat = {
++    id: 'ach-1', name: 'Operating costs by quarter', ontologyId: 'ao-fin', ontology: { id: 'ao-fin', name: 'Finance', status: 'ready', datasetCount: 6, semanticModelId: 'am-fin' }, ownerId: sofia.id,
++    createdAt: ago(60 * 26), updatedAt: ago(60 * 26), accessRemoved: true,
++    messages: [
++      { id: 'amsg-1', chatId: 'ach-1', role: 'user', content: 'What were operating costs by quarter in 2026?', status: 'complete', createdAt: ago(60 * 26) },
++      {
++        id: 'amsg-2', chatId: 'ach-1', role: 'assistant', status: 'complete', createdAt: ago(60 * 26 - 1),
++        content: `Operating costs were highest in the third quarter: **$465,200**.\n\nThey rose from $412,300 in the first quarter and fell to $431,700 in the fourth.\n\n| Quarter | Operating cost |\n|---|---:|\n${rows.map(([a, b]) => `| ${a} | $${b.toLocaleString('en-US')} |`).join('\n')}`,
++        metadata: {
++          ...base, datasetsUsed: ['invoices'], toolCalls: [{ phase: 'executor', name: 'query_database', args: { sql }, result: '4 rows' }], verifiedQueryUsed: { id: 'avq-1', question: 'Operating costs by quarter' }, caveats: [],
++          dataLineage: { datasets: ['invoices'], joins: [], grain: 'quarter', rowCount: 4, timeWindow: '1 January to 31 December 2026' },
++          evidence: {
++            ...base.evidence, concepts: [{ name: 'Invoice', definition: 'A bill a supplier sends us.', rulesApplied: [] }], path: [], mappings: [{ concept: 'Invoice', dataset: 'invoices', fields: ['invoice_date', 'net_amount'] }],
++            metrics: [{ name: 'operating_cost', expression: 'SUM(net_amount)', fingerprint: 'f1', usage: 'verbatim' }], datasets: ['invoices'], columns: ['invoices.invoice_date', 'invoices.net_amount'], joins: [],
++            filters: [], timeWindow: '1 January to 31 December 2026', grain: 'quarter', queries: [{ queryId: 'step-1', sql, engine: 'warehouse', rowCount: 4, truncated: false, executedAt: ago(60 * 26 - 1) }],
++            verifiedQuery: { id: 'avq-1', question: 'Operating costs by quarter', verifiedBy: 'María López', verifiedAt: ago(60 * 24 * 12) }, checks: [{ name: 'row_count', outcome: 'ok', detail: '4 rows' }], caveats: [],
++          },
++          stepResults: [{
++            stepId: 1, description: 'Operating costs by quarter', strategy: 'sql', sqlResult: { rowCount: 4, columns: ['quarter', 'operating_cost'], data: '', truncated: false, rows },
++            columns: [{ name: 'quarter', label: 'Quarter', type: 'string' }, { name: 'operating_cost', label: 'Operating cost', type: 'number' }],
++            chartSpec: { type: 'bar', title: 'Operating costs by quarter', xAxisLabel: 'Quarter', yAxisLabel: 'Operating cost', layout: 'vertical', categories: rows.map((r) => r[0]), series: [{ label: 'Operating cost', data: rows.map((r) => r[1]) }], alternatives: ['bar', 'line'] },
++          }],
++        },
++      },
++    ],
++  };
++  const chatList = recentChats.map((c) => ({ ...c, updatedAt: c.id === 'ach-1' ? ago(60 * 26) : c.updatedAt, ontology: { id: c.ontologyId, name: c.ontologyName }, createdAt: c.updatedAt, ownerId: sofia.id }));
++
++  /** Answers of one signed-in person; `own` comes first. */
++  const as = (user, own = () => undefined) => (method, path) => {
++    const p = path.replace(/^\/api/, '').split('?')[0];
++    const q = new URLSearchParams(path.split('?')[1] ?? '');
++    const mine = own(p, q);
++    if (mine !== undefined) return mine;
++    if (p === '/auth/me') return user;
++    if (p === '/user-settings') return { theme: 'dark', profile: { displayName: user.displayName, useProviderImage: true, customImageUrl: null }, defaultProvider: 'p-1', updatedAt: ago(60), version: 3 };
++    if (p === '/connections') return page(connections);
++    if (/\/starter-questions$/.test(p)) return { ontologyId: 'ao-fin', questions: starters };
++    if (p.startsWith('/ontologies/ao-fin/business')) return business(p, q);
++    if (/^\/ontologies\/ao-fin\/graph\/overview$/.test(p)) return graphOverview;
++    if (/^\/ontologies\/ao-fin\/(verified-queries|answer-feedback)$/.test(p)) return { items: [], total: 0, page: 1, pageSize: 20, totalPages: 1 };
++    if (/^\/semantic-models\/am-fin\/elements\/summary$/.test(p)) return summary;
++    if (/^\/semantic-models\/am-fin\/elements$/.test(p)) {
++      const kind = q.get('kind');
++      let rows = kind === 'dataset' ? datasetRows : kind === 'field' ? fieldRows : [];
++      const ds = q.get('dataset');
++      if (ds) rows = rows.filter((r) => r.dataset === ds);
++      return listOf(rows, q);
++    }
++    const el = p.match(/^\/semantic-models\/am-fin\/elements\/([^/]+)$/);
++    if (el) {
++      const row = [...fieldRows, ...datasetRows].find((r) => r.id === el[1]) ?? fieldRows[0];
++      return { ...row, fragment: invoiceFields.find((f) => `invoices.${f.name}` === row.key) ?? null, regeneratedProposal: null, modelVersion: 7 };
++    }
++    if (/^\/semantic-models\/am-fin\/runs$/.test(p)) return [];
++    if (/^\/semantic-models\/am-fin$/.test(p)) return financeModel(user);
++    return undefined;
++  };
++  const items = (viewer, list) => as(viewer, (p) => (p === '/ontologies' ? page(list) : undefined));
++  const financePage = as(maria, (p) => (p === '/ontologies/ao-fin' ? finance(maria, analysts) : undefined));
++
++  const chooseOption = async (p, label, typed, option) => {
++    await p.getByRole('combobox', { name: label }).fill(typed);
++    await p.getByRole('option', { name: option }).click();
++    await p.waitForTimeout(250);
++  };
++  /** Nothing has the pointer or the keyboard in the picture. */
++  const rest = async (p) => { await p.mouse.move(2, 2); await p.waitForTimeout(500); };
++  const openShare = async (p, vp) => {
++    if (vp === 'phone') { await p.locator('main').getByRole('button', { name: 'More', exact: true }).first().click(); await p.getByRole('menuitem', { name: 'Share', exact: true }).click(); }
++    else await p.getByRole('button', { name: 'Share', exact: true }).click();
++    await p.waitForTimeout(400);
++    await rest(p);
++  };
++  const shot = (name, path, user, extra = {}) => ({ name, file: name, path, viewports: ['desktop'], modes: ['dark'], respond: as(user), ...extra });
++
++  return [
++    shot('01-groups', '/admin/settings/groups', javier),
++    shot('02-new-group', '/admin/settings/groups?without=g-finance', javier, { action: async (p) => {
++      await p.getByRole('button', { name: 'New group' }).click();
++      await p.getByLabel(/^Name/).fill('Finance analysts');
++      await chooseOption(p, 'Members', 'Sof', /Sofía/);
++      await chooseOption(p, 'Members', 'Luc', /Lucía/);
++      await p.getByRole('heading', { name: 'New group' }).click();
++      await rest(p);
++    } }),
++    shot('03-share-connection', '/connections', javier, { action: async (p) => { await p.getByRole('button', { name: 'Share connection Finance warehouse' }).click(); await rest(p); } }),
++    shot('04-ontologies-private', '/ontologies', maria, { respond: items(maria, [finance(maria, []), salesOntology(maria)]), action: rest }),
++    shot('05-share-ontology', '/ontologies/ao-fin', maria, { settle: 2500, respond: financePage, action: openShare }),
++    shot('06-share-semantic-model', '/semantic-models/am-fin', maria, { settle: 1500, action: openShare }),
++    shot('07-viewer-home', '/', sofia, { respond: as(sofia, (p) => (p === '/home/summary' ? home([homeOntology], recentChats) : undefined)) }),
++    shot('08-viewer-nothing-shared', '/', lucia, { respond: as(lucia, (p) => (p === '/home/summary' ? home([], []) : undefined)) }),
++    shot('09-no-access', '/ontologies/ao-fin', diego, { mock: (m, p) => (/^\/api\/ontologies\/ao-fin/.test(p) ? { status: 404, json: { code: 'NOT_FOUND', message: 'Ontology not found' } } : undefined) }),
++    shot('10-access-removed-chat', '/agent/ach-1', sofia, { settle: 2000, respond: as(sofia, (p) => {
++      if (p === '/data-agent/chats') return page(chatList);
++      if (/^\/data-agent\/chats\/ach-\d$/.test(p)) return costChat;
++      return p === '/ontologies' ? page([]) : undefined;
++    }), action: rest }),
++    shot('11-edit-without-connection', '/semantic-models/am-fin/datasets?dataset=invoices', andres, { settle: 1500, action: rest }),
++    shot('12-access-review', '/admin/settings/access-review', javier, { action: rest }),
++    shot('13-change-owner', '/admin/settings/access-review', javier, { action: async (p) => {
++      await p.getByRole('button', { name: 'Manage Finance', exact: true }).click();
++      await p.getByRole('menuitem', { name: 'Change owner' }).click();
++      await chooseOption(p, 'New owner', 'Andr', /Andrés/);
++      await p.getByRole('heading', { name: /Change the owner/ }).click();
++      await rest(p);
++    } }),
++    shot('14-share-ontology-phone', '/ontologies/ao-fin', maria, { viewports: ['phone'], settle: 2500, respond: financePage, action: openShare }),
++    shot('15-access-review-phone', '/admin/settings/access-review', javier, { viewports: ['phone'], action: rest }),
++  ];
++}
+diff --git a/scripts/ux-screens/web.mjs b/scripts/ux-screens/web.mjs
+index b70c7fdf..5c785fb0 100644
+--- a/scripts/ux-screens/web.mjs
++++ b/scripts/ux-screens/web.mjs
+@@ -33,6 +33,7 @@ import { doctorFixtures } from './doctor-fixtures.mjs';
+ import { businessFirstHistoryFixtures, businessHistoryFixtures, historyFixtures } from './history-fixtures.mjs';
+ import { largeGraphRespond } from './large-graph-fixture.mjs';
+ import { crossSourceFixtures } from './cross-source-fixtures.mjs';
++import { accessShots } from './access-fixtures.mjs';
+ import { queryDatasetFixtures, QD_CROSS_SQL, QD_FAILING_SQL, QD_TESTS } from './query-dataset-fixtures.mjs';
+ 
+ const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+@@ -4694,6 +4695,8 @@ const SHOTS = [
+   },
+   ...EXCEL_SHOTS,
+   ...EXCEL_ONTOLOGY_SHOTS,
++  // Prototype: the mocks of access control, written as `<name>.png`.
++  ...accessShots({ ago, page, adminPermissions: ADMIN_PERMISSIONS, smField, smExt, smRow, smCounts, concept, link, baseAnswer: answerCardChatDetail }),
+ ];
+ const VIEWPORTS = {
+   desktop: DESKTOP, phone: PHONE, tablet: { width: 768, height: 900 },
+@@ -4779,7 +4782,7 @@ try {
+         }
+         // The pointer rests where the last click was; on step 1's screens its hover would be in the picture.
+         if (shot.sizes) { await p.mouse.move(0, 0); await p.waitForTimeout(300); }
+-        const file = `web-${shot.name}-${vp}-${mode}.png`;
++        const file = shot.file ? `${shot.file}.png` : `web-${shot.name}-${vp}-${mode}.png`;
+         // No sideways page scroll below desktop width (docs/UX-DESIGN-SYSTEM.md §1).
+         if (size.width < DESKTOP.width) {
+           const { scrollWidth, innerWidth } = await p.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }));

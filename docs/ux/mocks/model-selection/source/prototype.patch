@@ -1,0 +1,1812 @@
+diff --git a/apps/web/src/components/ask/AnswerOptions.tsx b/apps/web/src/components/ask/AnswerOptions.tsx
+new file mode 100644
+index 00000000..70c8363b
+--- /dev/null
++++ b/apps/web/src/components/ask/AnswerOptions.tsx
+@@ -0,0 +1,356 @@
++import { useId, useState, type KeyboardEvent, type ReactNode } from 'react';
++import {
++  Box,
++  Button,
++  Chip,
++  Divider,
++  Drawer,
++  IconButton,
++  ListItemIcon,
++  ListItemText,
++  ListSubheader,
++  Menu,
++  MenuItem,
++  MenuList,
++  Switch,
++  Tooltip,
++  Typography,
++} from '@mui/material';
++import {
++  Add as AddIcon,
++  ArrowBack as ArrowBackIcon,
++  Check as CheckIcon,
++  ChevronRight as ChevronRightIcon,
++  Close as CloseIcon,
++  ExpandMore as ExpandMoreIcon,
++} from '@mui/icons-material';
++import { useBreakpoint } from '../../ui';
++
++export type AskMode = 'standard' | 'deep_research';
++
++export const MODE_LABEL: Record<AskMode, string> = {
++  standard: 'Standard',
++  deep_research: 'Deep research',
++};
++
++const MODE_DESCRIPTION: Record<AskMode, string> = {
++  standard: 'A direct answer, usually in seconds',
++  deep_research: 'A report with its evidence, takes a few minutes',
++};
++
++const MODES: AskMode[] = ['standard', 'deep_research'];
++
++export interface AskModel {
++  id: string;
++  name: string;
++  description?: string;
++  isDefault?: boolean;
++}
++
++/** The models the person may use, grouped by provider, and the chosen one. */
++export interface AskModels {
++  groups: { provider: string; models: AskModel[] }[];
++  selectedId: string | null;
++  onChange: (id: string) => void;
++}
++
++export interface AskWebSearch {
++  checked: boolean;
++  onToggle: () => void;
++  disabled?: boolean;
++}
++
++/** The chosen model, or null when there is nothing to choose (fewer than two models). */
++export function chosenModel(models: AskModels | undefined): AskModel | null {
++  const all = models?.groups.flatMap((g) => g.models) ?? [];
++  return all.length > 1 ? (all.find((m) => m.id === models?.selectedId) ?? all[0]) : null;
++}
++
++const MENU_WIDTH = 392;
++const MODEL_LIST_WIDTH = 340;
++/** The least distance (px) to the edge of the window, and the gap between the menu and its flyout. */
++const WINDOW_MARGIN = 16;
++const FLYOUT_GAP = 4;
++
++const headerSx = { bgcolor: 'transparent', lineHeight: '32px', pt: 0.5 } as const;
++const rowSx = { minHeight: { xs: 56, sm: 48 } } as const;
++
++function subheader(label: string) {
++  return (
++    <ListSubheader key={`header-${label}`} disableSticky role="presentation" sx={headerSx}>
++      {label}
++    </ListSubheader>
++  );
++}
++
++function radioRow(key: string, checked: boolean, primary: ReactNode, secondary: string | undefined, onClick: () => void) {
++  return (
++    <MenuItem key={key} role="menuitemradio" aria-checked={checked} selected={checked} autoFocus={checked} onClick={onClick} sx={rowSx}>
++      <ListItemIcon>{checked ? <CheckIcon fontSize="small" /> : null}</ListItemIcon>
++      <ListItemText primary={primary} secondary={secondary} secondaryTypographyProps={{ sx: { whiteSpace: 'normal' } }} />
++    </MenuItem>
++  );
++}
++
++/** The model list, the same in the flyout, the menu of the model name and the sheet. */
++function modelRows(models: AskModels, chosen: AskModel, onChosen: () => void) {
++  return models.groups.flatMap((g) => [
++    subheader(g.provider),
++    ...g.models.map((m) =>
++      radioRow(
++        m.id,
++        m.id === chosen.id,
++        <Box component="span" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
++          {m.name}
++          {m.isDefault && <Chip component="span" label="Default" size="small" variant="outlined" sx={{ height: 20 }} />}
++        </Box>,
++        m.description,
++        () => {
++          models.onChange(m.id);
++          onChosen();
++        },
++      ),
++    ),
++  ]);
++}
++
++type SheetPage = 'main' | 'model';
++
++interface AnswerOptionsState {
++  plusAnchor: HTMLElement | null;
++  modelAnchor: HTMLElement | null;
++  sheet: SheetPage | null;
++}
++
++interface UseAnswerOptionsProps {
++  /** Absent: no answer mode to choose. */
++  mode?: AskMode;
++  onModeChange: (mode: AskMode) => void;
++  models?: AskModels;
++  webSearch?: AskWebSearch;
++  disabled?: boolean;
++  /** The docked composer sits at the bottom of the window: its menus open upwards. */
++  openUp?: boolean;
++}
++
++/**
++ * The plus button and the model name of the question box. From `sm` up the plus opens a menu whose
++ * "Model" row has a flyout; on a phone both open one bottom sheet, with the models on its second page.
++ * A control with nothing to offer is null.
++ */
++export function useAnswerOptions({ mode, onModeChange, models, webSearch, disabled = false, openUp = false }: UseAnswerOptionsProps) {
++  const { isPhone } = useBreakpoint();
++  const baseId = useId();
++  const menuId = `${baseId}-menu`;
++  const flyoutId = `${baseId}-models`;
++  const sheetTitleId = `${baseId}-sheet`;
++  const [state, setState] = useState<AnswerOptionsState>({ plusAnchor: null, modelAnchor: null, sheet: null });
++  const [flyoutAnchor, setFlyoutAnchor] = useState<HTMLElement | null>(null);
++  /** The window has no room beside the menu: the models take the menu's place. */
++  const [modelsInMenu, setModelsInMenu] = useState(false);
++
++  const model = chosenModel(models);
++  const hasOptions = mode !== undefined || !!model || !!webSearch;
++
++  const close = () => {
++    setState((s) => ({ ...s, plusAnchor: null, modelAnchor: null, sheet: null }));
++    setFlyoutAnchor(null);
++  };
++
++  const openModels = (row: HTMLElement) => {
++    if (isPhone) {
++      setState((s) => ({ ...s, sheet: 'model' }));
++      return;
++    }
++    const room = window.innerWidth - row.getBoundingClientRect().right;
++    if (room >= MODEL_LIST_WIDTH + FLYOUT_GAP + WINDOW_MARGIN) setFlyoutAnchor(row);
++    else setModelsInMenu(true);
++  };
++
++  const mainRows: ReactNode[] = [];
++  if (mode !== undefined) {
++    mainRows.push(
++      subheader('How to answer'),
++      ...MODES.map((m) =>
++        radioRow(m, m === mode, MODE_LABEL[m], MODE_DESCRIPTION[m], () => {
++          onModeChange(m);
++          close();
++        }),
++      ),
++    );
++  }
++  if (model) {
++    if (mainRows.length > 0) mainRows.push(<Divider key="model-divider" />);
++    mainRows.push(
++      <MenuItem
++        key="model"
++        aria-haspopup="menu"
++        aria-expanded={flyoutAnchor ? 'true' : undefined}
++        aria-controls={flyoutAnchor ? flyoutId : undefined}
++        onClick={(e) => openModels(e.currentTarget)}
++        onKeyDown={(e: KeyboardEvent<HTMLElement>) => {
++          if (e.key !== 'ArrowRight') return;
++          e.preventDefault();
++          openModels(e.currentTarget);
++        }}
++        sx={{ ...rowSx, gap: 1, ...(flyoutAnchor ? { bgcolor: 'action.hover' } : {}) }}
++      >
++        <ListItemText primary="Model" sx={{ flex: 'none' }} />
++        <Typography variant="body2" color="text.secondary" noWrap sx={{ flex: 1, minWidth: 0, textAlign: 'right' }}>
++          {model.name}
++        </Typography>
++        <ChevronRightIcon fontSize="small" sx={{ color: 'text.secondary', mr: -0.5 }} />
++      </MenuItem>,
++    );
++  }
++  if (webSearch) {
++    if (mainRows.length > 0) mainRows.push(<Divider key="web-divider" />);
++    mainRows.push(
++      <MenuItem key="web" role="menuitemcheckbox" aria-checked={webSearch.checked} disabled={webSearch.disabled} onClick={webSearch.onToggle} sx={rowSx}>
++        <ListItemText primary="Web search" />
++        <Switch edge="end" checked={webSearch.checked} tabIndex={-1} inputProps={{ 'aria-hidden': true, tabIndex: -1 }} sx={{ pointerEvents: 'none' }} />
++      </MenuItem>,
++    );
++  }
++
++  const vertical = openUp ? ({ anchor: 'top', transform: 'bottom' } as const) : ({ anchor: 'bottom', transform: 'top' } as const);
++  const expanded = !!state.plusAnchor || state.sheet !== null;
++
++  const plusControl = hasOptions ? (
++    <>
++      <Tooltip title="Answer options">
++        <Box component="span" sx={{ display: 'inline-flex', flex: 'none' }}>
++          <IconButton
++            aria-label="Answer options"
++            aria-haspopup="menu"
++            aria-expanded={expanded ? 'true' : undefined}
++            aria-controls={state.plusAnchor ? menuId : undefined}
++            onClick={(e) => {
++              setModelsInMenu(false);
++              if (isPhone) setState((s) => ({ ...s, sheet: 'main' }));
++              else setState((s) => ({ ...s, plusAnchor: e.currentTarget }));
++            }}
++            disabled={disabled}
++            data-testid="ask-options"
++            sx={{ width: { xs: 44, sm: 36 }, height: { xs: 44, sm: 36 }, border: 1, borderColor: 'divider', borderRadius: 1, color: 'text.primary' }}
++          >
++            <AddIcon fontSize="small" />
++          </IconButton>
++        </Box>
++      </Tooltip>
++      <Menu
++        id={menuId}
++        anchorEl={state.plusAnchor}
++        open={!!state.plusAnchor}
++        onClose={close}
++        anchorOrigin={{ vertical: vertical.anchor, horizontal: 'left' }}
++        transformOrigin={{ vertical: vertical.transform, horizontal: 'left' }}
++        MenuListProps={{ 'aria-label': modelsInMenu ? 'Model' : 'Answer options', dense: true }}
++        slotProps={{ paper: { sx: { width: modelsInMenu ? MODEL_LIST_WIDTH : MENU_WIDTH, maxWidth: 'calc(100vw - 32px)' } } }}
++      >
++        {modelsInMenu && models && model ? modelRows(models, model, close) : mainRows}
++      </Menu>
++      {models && model && (
++        <Menu
++          id={flyoutId}
++          anchorEl={flyoutAnchor}
++          open={!!flyoutAnchor}
++          onClose={(_e, reason) => {
++            // Escape goes back to the menu; a click elsewhere closes both.
++            if (reason === 'backdropClick') close();
++            else setFlyoutAnchor(null);
++          }}
++          anchorOrigin={{ vertical: 'top', horizontal: 'right' }}
++          transformOrigin={{ vertical: 'top', horizontal: 'left' }}
++          marginThreshold={WINDOW_MARGIN}
++          MenuListProps={{
++            'aria-label': 'Model',
++            dense: true,
++            onKeyDown: (e) => {
++              if (e.key === 'ArrowLeft') setFlyoutAnchor(null);
++            },
++          }}
++          slotProps={{ paper: { sx: { width: MODEL_LIST_WIDTH, ml: `${FLYOUT_GAP}px`, mt: -1 } } }}
++        >
++          {modelRows(models, model, close)}
++        </Menu>
++      )}
++      <Drawer
++        anchor="bottom"
++        open={state.sheet !== null}
++        onClose={close}
++        PaperProps={{
++          role: 'dialog',
++          'aria-modal': true,
++          'aria-labelledby': sheetTitleId,
++          sx: { borderTopLeftRadius: 16, borderTopRightRadius: 16, maxHeight: '80%', pb: 'env(safe-area-inset-bottom)' },
++        }}
++      >
++        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, pl: state.sheet === 'model' ? 0.5 : 2, pr: 1, pt: 1 }}>
++          {state.sheet === 'model' && (
++            <IconButton aria-label="Back to the answer options" onClick={() => setState((s) => ({ ...s, sheet: 'main' }))} sx={{ width: 44, height: 44 }}>
++              <ArrowBackIcon />
++            </IconButton>
++          )}
++          <Typography id={sheetTitleId} variant="h6" component="h2" sx={{ flex: 1 }}>
++            {state.sheet === 'model' ? 'Model' : 'Answer options'}
++          </Typography>
++          <IconButton aria-label="Close" onClick={close} sx={{ width: 44, height: 44 }}>
++            <CloseIcon />
++          </IconButton>
++        </Box>
++        <MenuList key={state.sheet ?? 'closed'} aria-labelledby={sheetTitleId} autoFocusItem sx={{ pt: 0, overflowY: 'auto' }}>
++          {state.sheet === 'model' && models && model ? modelRows(models, model, close) : mainRows}
++        </MenuList>
++      </Drawer>
++    </>
++  ) : null;
++
++  const modelControl =
++    models && model ? (
++      <>
++        <Button
++          color="inherit"
++          aria-label={`Model: ${model.name}`}
++          aria-haspopup="menu"
++          aria-expanded={state.modelAnchor ? 'true' : undefined}
++          onClick={(e) => {
++            if (isPhone) setState((s) => ({ ...s, sheet: 'model' }));
++            else setState((s) => ({ ...s, modelAnchor: e.currentTarget }));
++          }}
++          disabled={disabled}
++          endIcon={<ExpandMoreIcon fontSize="small" />}
++          data-testid="ask-model"
++          sx={{
++            textTransform: 'none',
++            fontWeight: 400,
++            color: 'text.secondary',
++            px: { xs: 0.5, sm: 1 },
++            minWidth: 0,
++            minHeight: { xs: 44, sm: 36 },
++            maxWidth: 220,
++            // On a phone the ontology's name shortens first.
++            flex: '0 1 auto',
++            '& .MuiButton-endIcon': { ml: 0.25, mr: 0 },
++          }}
++        >
++          <Box component="span" sx={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
++            {model.name}
++          </Box>
++        </Button>
++        <Menu
++          anchorEl={state.modelAnchor}
++          open={!!state.modelAnchor}
++          onClose={close}
++          anchorOrigin={{ vertical: vertical.anchor, horizontal: 'right' }}
++          transformOrigin={{ vertical: vertical.transform, horizontal: 'right' }}
++          MenuListProps={{ 'aria-label': 'Model', dense: true }}
++          slotProps={{ paper: { sx: { width: MODEL_LIST_WIDTH, maxWidth: 'calc(100vw - 32px)' } } }}
++        >
++          {modelRows(models, model, close)}
++        </Menu>
++      </>
++    ) : null;
++
++  return { plusControl, modelControl };
++}
+diff --git a/apps/web/src/components/ask/AskComposer.tsx b/apps/web/src/components/ask/AskComposer.tsx
+index bd4cea3e..73891034 100644
+--- a/apps/web/src/components/ask/AskComposer.tsx
++++ b/apps/web/src/components/ask/AskComposer.tsx
+@@ -6,27 +6,25 @@ import {
+   InputBase,
+   ListItemIcon,
+   ListItemText,
+-  Menu,
+   MenuItem,
+   MenuList,
+   Popover,
+   TextField,
+-  ToggleButton,
+-  ToggleButtonGroup,
+-  Tooltip,
+   Typography,
+ } from '@mui/material';
+ import { visuallyHidden } from '@mui/utils';
+ import {
+   ArrowForward as ArrowForwardIcon,
+   Check as CheckIcon,
++  Close as CloseIcon,
+   ExpandMore as ExpandMoreIcon,
+   StopRounded as StopIcon,
+-  Tune as TuneIcon,
++  TravelExplore as ResearchIcon,
+ } from '@mui/icons-material';
+ import { ErrorBanner, useBreakpoint } from '../../ui';
++import { MODE_LABEL, useAnswerOptions, type AskMode, type AskModels, type AskWebSearch } from './AnswerOptions';
+ 
+-export type AskMode = 'standard' | 'deep_research';
++export { MODE_LABEL, type AskMode } from './AnswerOptions';
+ 
+ export interface AskSubmission {
+   text: string;
+@@ -58,30 +56,26 @@ export interface AskComposerProps {
+   disabledReason?: string;
+   placeholder?: string;
+   autoFocus?: boolean;
+-  /** The options menu content (model selector, web search). */
+-  options?: ReactNode;
++  /** The models the person may use. With fewer than two, nothing about models is shown. */
++  models?: AskModels;
++  /** The web search switch of the options menu; absent, there is no such row. */
++  webSearch?: AskWebSearch;
+   /** Receives the text area, so the page can focus it (home's starter questions). */
+   inputRef?: MutableRefObject<HTMLTextAreaElement | null>;
+ }
+ 
+-export const MODE_LABEL: Record<AskMode, string> = {
+-  standard: 'Standard',
+-  deep_research: 'Deep research',
+-};
+-
+-export const MODE_HINT: Record<AskMode, string> = {
+-  standard: 'Standard gives a direct answer with the query behind it, usually in seconds.',
+-  deep_research:
+-    'Deep research plans the work through your business concepts, runs several queries and returns a report with its evidence. Takes a few minutes.',
+-};
++/** Shown under the box while Deep research is on. Standard is explained in the menu. */
++export const DEEP_RESEARCH_HINT =
++  'Deep research plans the work through your business concepts, runs several queries and returns a report with its evidence. Takes a few minutes.';
+ 
+ /** Past this many ontologies the scope menu gets a search field. */
+ export const SCOPE_SEARCH_THRESHOLD = 8;
+ 
+ /** The docked composer is one row only when it is itself at least this wide (px); narrower, the controls go under the text. */
+-const ONE_ROW_MIN_WIDTH = 600;
+-/** The same, when the Standard / Deep research switch is shown. */
+-const ONE_ROW_MIN_WIDTH_WITH_MODES = 760;
++const ONE_ROW_MIN_WIDTH = 560;
++/** What the model name and the Deep research chip add to it; the chip leaves room for a whole question. */
++const ONE_ROW_MODEL_WIDTH = 140;
++const ONE_ROW_CHIP_WIDTH = 300;
+ /** The least width (px) the text keeps on one row. */
+ const ONE_ROW_TEXT_MIN_WIDTH = 160;
+ /** Below this composer width (px) the controls may wrap to a further row. */
+@@ -95,7 +89,7 @@ function isPromiseLike(v: unknown): v is PromiseLike<unknown> {
+ 
+ /**
+  * The one question box of the product (epic #397, HOME.3): text, data scope,
+- * answer mode and "Ask". Home uses the hero variant; the chat docks it.
++ * answer options (mode, model, web search) and "Ask". Home uses the hero variant; the chat docks it.
+  */
+ export function AskComposer({
+   variant,
+@@ -113,7 +107,8 @@ export function AskComposer({
+   disabledReason,
+   placeholder,
+   autoFocus = false,
+-  options,
++  models,
++  webSearch,
+   inputRef: externalInputRef,
+ }: AskComposerProps) {
+   const { isPhone } = useBreakpoint();
+@@ -121,9 +116,7 @@ export function AskComposer({
+   const inputId = `${baseId}-question`;
+   const hintId = `${baseId}-hint`;
+   const reasonId = `${baseId}-reason`;
+-  const optionsId = `${baseId}-options`;
+   const scopeMenuId = `${baseId}-scope`;
+-  const modeMenuId = `${baseId}-mode`;
+ 
+   const isControlled = value !== undefined;
+   const [internalValue, setInternalValue] = useState('');
+@@ -249,11 +242,15 @@ export function AskComposer({
+             gap: 1,
+             minHeight: { xs: 44, sm: 36 },
+             maxWidth: { xs: 180, sm: 280 },
+-            flex: '0 1 auto',
++            // On a phone this name shortens before the model's, but stays readable.
++            minWidth: { xs: 84, sm: 0 },
++            flex: { xs: '0 1000 auto', sm: '0 1 auto' },
++            ...(isPhone ? { gap: 0.25, px: 0.75, '& .MuiButton-endIcon': { ml: 0, mr: 0 } } : {}),
+             '& .ask-scope-label': { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+           }}
+         >
+-          {scopeDot}
++          {/* A phone has no room for the dot. */}
++          {!isPhone && scopeDot}
+           <Box component="span" className="ask-scope-label">
+             {scopeText}
+           </Box>
+@@ -326,7 +323,7 @@ export function AskComposer({
+           typography: 'body2',
+           minWidth: 0,
+           maxWidth: { xs: 180, sm: 280 },
+-          flex: '0 1 auto',
++          flex: { xs: '0 1000 auto', sm: '0 1 auto' },
+         }}
+       >
+         {scopeDot}
+@@ -337,94 +334,32 @@ export function AskComposer({
+     );
+   }
+ 
+-  // --- Mode control -------------------------------------------------------
+-  const [modeAnchor, setModeAnchor] = useState<HTMLElement | null>(null);
+-  let modeControl: ReactNode = null;
+-  if (showModes) {
+-    modeControl = isPhone ? (
+-      <>
+-        <Button
+-          variant="outlined"
+-          color="inherit"
+-          aria-label={`Answer mode: ${MODE_LABEL[effectiveMode]}`}
+-          aria-haspopup="menu"
+-          aria-expanded={modeAnchor ? 'true' : undefined}
+-          aria-controls={modeAnchor ? modeMenuId : undefined}
+-          onClick={(e) => setModeAnchor(e.currentTarget)}
+-          disabled={disabled}
+-          endIcon={<ExpandMoreIcon fontSize="small" />}
+-          sx={{ textTransform: 'none', borderColor: 'divider', minHeight: 44, flex: 'none', whiteSpace: 'nowrap' }}
+-        >
+-          {MODE_LABEL[effectiveMode]}
+-        </Button>
+-        <Menu id={modeMenuId} anchorEl={modeAnchor} open={!!modeAnchor} onClose={() => setModeAnchor(null)}>
+-          {(['standard', 'deep_research'] as AskMode[]).map((m) => (
+-            <MenuItem
+-              key={m}
+-              role="menuitemradio"
+-              aria-checked={m === effectiveMode}
+-              selected={m === effectiveMode}
+-              onClick={() => {
+-                setMode(m);
+-                setModeAnchor(null);
+-              }}
+-              sx={{ minHeight: 44 }}
+-            >
+-              {MODE_LABEL[m]}
+-            </MenuItem>
+-          ))}
+-        </Menu>
+-      </>
+-    ) : (
+-      <ToggleButtonGroup
+-        exclusive
+-        size="small"
+-        value={effectiveMode}
+-        onChange={(_, m: AskMode | null) => {
+-          if (m) setMode(m);
+-        }}
+-        aria-label="Answer mode"
+-        disabled={disabled}
+-        sx={{ flex: 'none', '& .MuiToggleButton-root': { textTransform: 'none', px: 1.5, minHeight: 36, whiteSpace: 'nowrap' } }}
+-      >
+-        <ToggleButton value="standard">{MODE_LABEL.standard}</ToggleButton>
+-        <ToggleButton value="deep_research">{MODE_LABEL.deep_research}</ToggleButton>
+-      </ToggleButtonGroup>
+-    );
+-  }
+-
+-  // --- Options ------------------------------------------------------------
+-  const [optionsAnchor, setOptionsAnchor] = useState<HTMLElement | null>(null);
+-  const hasOptions = options !== undefined && options !== null && options !== false && options !== '';
+-  const optionsControl = hasOptions ? (
+-    <>
+-      <Tooltip title="More options">
+-        <span>
+-          <IconButton
+-            aria-label="More options"
+-            aria-haspopup="dialog"
+-            aria-expanded={optionsAnchor ? 'true' : undefined}
+-            aria-controls={optionsAnchor ? optionsId : undefined}
+-            onClick={(e) => setOptionsAnchor(e.currentTarget)}
+-            disabled={disabled}
+-            sx={{ width: { xs: 44, sm: 36 }, height: { xs: 44, sm: 36 }, flex: 'none' }}
+-          >
+-            <TuneIcon fontSize="small" />
+-          </IconButton>
+-        </span>
+-      </Tooltip>
+-      <Popover
+-        id={optionsId}
+-        open={!!optionsAnchor}
+-        anchorEl={optionsAnchor}
+-        onClose={() => setOptionsAnchor(null)}
+-        anchorOrigin={{ vertical: 'top', horizontal: 'right' }}
+-        transformOrigin={{ vertical: 'bottom', horizontal: 'right' }}
+-        slotProps={{ paper: { role: 'dialog', 'aria-label': 'More options', sx: { p: 2, minWidth: 240 } } as object }}
+-      >
+-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>{options}</Box>
+-      </Popover>
+-    </>
++  // --- Answer options -----------------------------------------------------
++  const { plusControl, modelControl } = useAnswerOptions({
++    mode: showModes ? effectiveMode : undefined,
++    onModeChange: setMode,
++    models,
++    webSearch,
++    disabled,
++    openUp: variant === 'docked',
++  });
++
++  // Standard shows nothing; Deep research shows as a chip that turns it off again.
++  const deepResearch = effectiveMode === 'deep_research';
++  const modeChip = deepResearch ? (
++    <Button
++      variant="outlined"
++      color="secondary"
++      aria-label="Deep research is on. Turn it off"
++      onClick={() => setMode('standard')}
++      disabled={disabled}
++      startIcon={<ResearchIcon fontSize="small" />}
++      endIcon={<CloseIcon fontSize="small" />}
++      data-testid="ask-mode-chip"
++      sx={{ textTransform: 'none', minHeight: { xs: 44, sm: 36 }, borderRadius: 5, px: 1.5, flex: 'none', whiteSpace: 'nowrap' }}
++    >
++      {MODE_LABEL.deep_research}
++    </Button>
+   ) : null;
+ 
+   // --- Ask / Stop ---------------------------------------------------------
+@@ -489,14 +424,14 @@ export function AskComposer({
+   }
+ 
+   // --- Layout -------------------------------------------------------------
+-  const describedBy = [showModes ? hintId : null, disabled && disabledReason ? reasonId : null]
++  const describedBy = [deepResearch ? hintId : null, disabled && disabledReason ? reasonId : null]
+     .filter(Boolean)
+     .join(' ') || undefined;
+ 
+   // Docked from `sm` up: one row, but only while the composer itself is wide enough for it.
+   const oneRowQuery =
+     variant === 'docked' && !isPhone
+-      ? `@container (min-width: ${showModes ? ONE_ROW_MIN_WIDTH_WITH_MODES : ONE_ROW_MIN_WIDTH}px)`
++      ? `@container (min-width: ${ONE_ROW_MIN_WIDTH + (modelControl ? ONE_ROW_MODEL_WIDTH : 0) + (deepResearch ? ONE_ROW_CHIP_WIDTH : 0)}px)`
+       : null;
+ 
+   const textArea = (
+@@ -555,33 +490,47 @@ export function AskComposer({
+         }}
+       >
+         {textArea}
++        {isPhone && modeChip && <Box sx={{ display: 'flex' }}>{modeChip}</Box>}
+         <Box
+           data-testid="ask-controls"
+           sx={{
+             display: 'flex',
+             alignItems: 'center',
+-            gap: 1,
++            gap: isPhone ? 0.5 : 1,
+             minWidth: 0,
+-            // The scope label shrinks (ellipsis) before anything wraps; a row too narrow
+-            // even for that wraps. Nothing may leave the box.
+-            flexWrap: isPhone ? 'wrap' : 'nowrap',
+-            [`@container (max-width: ${CONTROLS_WRAP_BELOW - 1}px)`]: { flexWrap: 'wrap' },
++            // A phone keeps one row: the ontology's name shortens, then the model's. A narrow
++            // docked composer beside a panel may wrap instead. Nothing may leave the box.
++            flexWrap: 'nowrap',
++            ...(isPhone ? {} : { [`@container (max-width: ${CONTROLS_WRAP_BELOW - 1}px)`]: { flexWrap: 'wrap' } }),
++            // On one row the controls join the text's row: the plus before the text, the rest after it.
+             ...(oneRowQuery
+-              ? { [oneRowQuery]: { flex: '0 1 auto', '& > .ask-spacer': { display: 'none' } } }
++              ? {
++                  [oneRowQuery]: {
++                    display: 'contents',
++                    '& > *': { order: 1 },
++                    '& > .ask-plus': { order: -1 },
++                    '& > .ask-spacer': { display: 'none' },
++                  },
++                }
+               : {}),
+           }}
+         >
++          {plusControl && (
++            <Box className="ask-plus" sx={{ display: 'flex', flex: 'none' }}>
++              {plusControl}
++            </Box>
++          )}
+           {scopeControl}
+-          {modeControl}
++          {!isPhone && modeChip}
+           <Box className="ask-spacer" sx={{ flex: 1 }} />
+-          {optionsControl}
++          {modelControl}
+           {actionControl}
+         </Box>
+       </Box>
+ 
+-      {showModes && (
++      {deepResearch && (
+         <Typography id={hintId} variant="body2" color="text.secondary" sx={{ mt: 1, px: 0.5 }}>
+-          {MODE_HINT[effectiveMode]}
++          {DEEP_RESEARCH_HINT}
+         </Typography>
+       )}
+       {disabled && disabledReason && (
+diff --git a/apps/web/src/components/ask/index.ts b/apps/web/src/components/ask/index.ts
+index 0d12bec5..8d44d05a 100644
+--- a/apps/web/src/components/ask/index.ts
++++ b/apps/web/src/components/ask/index.ts
+@@ -1,9 +1,10 @@
+ export {
+   AskComposer,
+-  MODE_HINT,
++  DEEP_RESEARCH_HINT,
+   MODE_LABEL,
+   SCOPE_SEARCH_THRESHOLD,
+   type AskComposerProps,
+   type AskMode,
+   type AskSubmission,
+ } from './AskComposer';
++export { type AskModel, type AskModels, type AskWebSearch } from './AnswerOptions';
+diff --git a/apps/web/src/components/data-agent/AnswerStatusRow.tsx b/apps/web/src/components/data-agent/AnswerStatusRow.tsx
+index b1b8aadf..16e83cbe 100644
+--- a/apps/web/src/components/data-agent/AnswerStatusRow.tsx
++++ b/apps/web/src/components/data-agent/AnswerStatusRow.tsx
+@@ -1,5 +1,5 @@
+ import type { ReactNode } from 'react';
+-import { Box, Button, Chip, Tooltip } from '@mui/material';
++import { Box, Button, Chip, Tooltip, Typography } from '@mui/material';
+ import { BookmarkAddOutlined as SaveQueryIcon, Code as CodeIcon } from '@mui/icons-material';
+ import type { DataChatMessage } from '../../types';
+ import { StatusChip } from '../../ui';
+@@ -27,6 +27,8 @@ export function AnswerStatusRow({ message, onViewSql, onMarkVerified, actions }:
+   const metadata = message.metadata;
+   const display = verificationMessageDisplay(metadata?.verificationReport);
+   const datasetCount = metadata?.evidence?.datasets?.length ?? metadata?.datasetsUsed?.length ?? 0;
++  // PROTOTYPE: the name of the model that wrote the answer
++  const modelName = (metadata as { modelName?: string } | undefined)?.modelName;
+   const verified = verifiedQueryLabelOf(message);
+ 
+   return (
+@@ -56,6 +58,11 @@ export function AnswerStatusRow({ message, onViewSql, onMarkVerified, actions }:
+           </span>
+         </Tooltip>
+       )}
++      {modelName && (
++        <Typography variant="body2" color="text.secondary" aria-label={`Answered with ${modelName}`} sx={{ px: 0.5 }}>
++          {modelName}
++        </Typography>
++      )}
+       {onViewSql && (
+         <Button size="small" variant="outlined" startIcon={<CodeIcon />} onClick={onViewSql} sx={{ minHeight: 44 }}>
+           View SQL
+diff --git a/apps/web/src/components/data-agent/ChatInput.tsx b/apps/web/src/components/data-agent/ChatInput.tsx
+index cdd90e03..67ba1d46 100644
+--- a/apps/web/src/components/data-agent/ChatInput.tsx
++++ b/apps/web/src/components/data-agent/ChatInput.tsx
+@@ -1,8 +1,8 @@
+ import { useEffect, useState } from 'react';
+-import { FormControlLabel, Stack, Switch, Typography } from '@mui/material';
++import { Alert, Stack } from '@mui/material';
+ import { AskComposer } from '../ask';
+-import { ModelSelector } from './ModelSelector';
+-import type { AgentMode, LLMProviderInfo } from '../../types';
++import { useMyModels } from '../models/models';
++import type { AgentMode } from '../../types';
+ import { CHAT_COLUMN_MAX_WIDTH, CHAT_COLUMN_PX } from './layout';
+ 
+ /** Stands in for the chat's ontology id when the caller does not pass one: the scope is fixed anyway. */
+@@ -29,10 +29,6 @@ interface ChatInputProps {
+   /** The chat's ontology, shown as the fixed scope and in the placeholder. */
+   ontologyId?: string;
+   ontologyName?: string;
+-  /** Model choice for the chat, offered in the options menu when there is more than one provider. */
+-  providers?: LLMProviderInfo[];
+-  selectedProvider?: string | null;
+-  onProviderChange?: (provider: string) => void;
+ }
+ 
+ /** The chat's question box: the shared composer, docked, with the scope fixed to the chat's ontology. */
+@@ -48,9 +44,6 @@ export function ChatInput({
+   onStop,
+   ontologyId,
+   ontologyName,
+-  providers,
+-  selectedProvider = null,
+-  onProviderChange,
+ }: ChatInputProps) {
+   const scopeId = ontologyId ?? CURRENT_CHAT_SCOPE;
+ 
+@@ -72,39 +65,7 @@ export function ChatInput({
+         ? `Ask a follow-up about ${ontologyName}…`
+         : 'Ask a question about your data...';
+ 
+-  const showModel = !!providers && providers.length > 1 && !!onProviderChange;
+-  const options =
+-    globalWebSearchEnabled || showModel ? (
+-      <Stack spacing={2}>
+-        {showModel && (
+-          <Stack spacing={0.5}>
+-            <Typography variant="caption" color="text.secondary">
+-              Model
+-            </Typography>
+-            <ModelSelector
+-              providers={providers!}
+-              selectedProvider={selectedProvider}
+-              onChange={onProviderChange!}
+-              disabled={disabled || isStreaming}
+-              ariaLabel="Model"
+-            />
+-          </Stack>
+-        )}
+-        {globalWebSearchEnabled && (
+-          <FormControlLabel
+-            control={
+-              <Switch
+-                checked={webSearchEnabled}
+-                onChange={() => onToggleWebSearch?.()}
+-                disabled={disabled || isStreaming}
+-              />
+-            }
+-            label="Web search"
+-            sx={{ minHeight: 44, mr: 0 }}
+-          />
+-        )}
+-      </Stack>
+-    ) : undefined;
++  const { askModels, selected, removed } = useMyModels();
+ 
+   return (
+     <Stack
+@@ -117,6 +78,11 @@ export function ChatInput({
+     >
+       {/* The same column as the thread's messages. */}
+       <Stack sx={{ width: '100%', maxWidth: CHAT_COLUMN_MAX_WIDTH, mx: 'auto' }}>
++        {removed && selected && (
++          <Alert severity="info" role="status" sx={{ mb: 1.5 }}>
++            {removed.name} is no longer available to you. New questions use {selected.name}.
++          </Alert>
++        )}
+         <AskComposer
+           variant="docked"
+           scopeLocked
+@@ -129,13 +95,18 @@ export function ChatInput({
+             return answer instanceof Promise ? answer.then(sent) : sent(answer);
+           }}
+           modes={CHAT_MODES}
++          models={askModels}
++          webSearch={
++            globalWebSearchEnabled
++              ? { checked: webSearchEnabled, onToggle: () => onToggleWebSearch?.(), disabled: disabled || isStreaming }
++              : undefined
++          }
+           busy={isStreaming}
+           onStop={onStop}
+           disabled={disabled}
+           disabledReason={disabledReason}
+           placeholder={placeholder}
+           autoFocus
+-          options={options}
+         />
+       </Stack>
+     </Stack>
+diff --git a/apps/web/src/components/models/AddModelDialog.tsx b/apps/web/src/components/models/AddModelDialog.tsx
+new file mode 100644
+index 00000000..3c8d67fb
+--- /dev/null
++++ b/apps/web/src/components/models/AddModelDialog.tsx
+@@ -0,0 +1,99 @@
++import { useState } from 'react';
++import {
++  Accordion,
++  AccordionDetails,
++  AccordionSummary,
++  Alert,
++  Box,
++  Button,
++  Dialog,
++  DialogActions,
++  DialogContent,
++  DialogTitle,
++  FormControl,
++  MenuItem,
++  Select,
++  Stack,
++  TextField,
++  Typography,
++} from '@mui/material';
++import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
++import { DATA_AGENT_PHASES } from '../admin/DataAgentPhaseSettings';
++import { LlmProviderTestChecks } from '../admin/LlmProviderTestChecks';
++import { PROVIDERS } from './models';
++
++const PASSED = { status: 'passed' } as const;
++
++export function AddModelDialog({ provider, onClose }: { provider: string | null; onClose: () => void }) {
++  const [modelId, setModelId] = useState('');
++  const [name, setName] = useState('');
++  const [description, setDescription] = useState('');
++  const [steps, setSteps] = useState(false);
++  const [tested, setTested] = useState(false);
++  const others = PROVIDERS.find((p) => p.name === provider)?.models.filter((m) => m.id !== modelId) ?? [];
++  const field = (set: (v: string) => void) => (e: { target: { value: string } }) => set(e.target.value);
++
++  return (
++    <Dialog open={provider !== null} onClose={onClose} maxWidth="sm" fullWidth aria-labelledby="add-model-title">
++      <DialogTitle id="add-model-title">Add a model to {provider}</DialogTitle>
++      <DialogContent dividers={steps}>
++        <Stack spacing={2} sx={{ mt: 1 }}>
++          <TextField label="Model ID" required fullWidth value={modelId} onChange={field(setModelId)} helperText="The exact name the provider uses" />
++          <TextField label="Display name" required fullWidth value={name} onChange={field(setName)} />
++          <TextField label="Short description" fullWidth value={description} onChange={field(setDescription)} helperText="People see it when they choose a model" />
++          <Accordion expanded={steps} onChange={(_e, open) => setSteps(open)} variant="outlined" disableGutters sx={{ bgcolor: 'transparent', borderRadius: 1, '&::before': { display: 'none' } }}>
++            <AccordionSummary expandIcon={<ExpandMoreIcon />} aria-controls="step-settings">
++              <Typography variant="subtitle2">Step settings (optional)</Typography>
++            </AccordionSummary>
++            <AccordionDetails id="step-settings" sx={{ pt: 0 }}>
++              <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
++                One answer takes several steps. Each can use another model of this provider.
++              </Typography>
++              <Stack spacing={1.5}>
++                {DATA_AGENT_PHASES.map((phase) => (
++                  <Box key={phase.key} sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, columnGap: 2, rowGap: 0.5, alignItems: 'center' }}>
++                    <Box>
++                      <Typography variant="body2" fontWeight={500}>
++                        {phase.label}
++                      </Typography>
++                      {phase.deepResearchOnly && (
++                        <Typography variant="caption" color="text.secondary">
++                          Deep research only
++                        </Typography>
++                      )}
++                    </Box>
++                    <FormControl size="small" fullWidth sx={{ '& .MuiInputBase-root': { minHeight: { xs: 44, sm: 40 } } }}>
++                      <Select defaultValue="" displayEmpty SelectDisplayProps={{ 'aria-label': `${phase.label} model` }}>
++                        <MenuItem value="">Same model</MenuItem>
++                        {others.map((m) => (
++                          <MenuItem key={m.id} value={m.id}>
++                            {m.name}
++                          </MenuItem>
++                        ))}
++                      </Select>
++                    </FormControl>
++                  </Box>
++                ))}
++              </Stack>
++            </AccordionDetails>
++          </Accordion>
++          {tested && (
++            <Alert severity="success">
++              Test passed
++              <LlmProviderTestChecks checks={{ connection: PASSED, structuredOutput: PASSED, toolCalling: PASSED }} />
++            </Alert>
++          )}
++        </Stack>
++      </DialogContent>
++      <DialogActions sx={{ px: 3, pb: 2, pt: steps ? 2 : 1 }}>
++        <Button onClick={onClose}>Cancel</Button>
++        <Button variant="outlined" onClick={() => setTested(true)}>
++          Test
++        </Button>
++        <Button variant="contained" onClick={onClose}>
++          Add model
++        </Button>
++      </DialogActions>
++    </Dialog>
++  );
++}
+diff --git a/apps/web/src/components/models/AddProviderDialog.tsx b/apps/web/src/components/models/AddProviderDialog.tsx
+new file mode 100644
+index 00000000..7b69fa33
+--- /dev/null
++++ b/apps/web/src/components/models/AddProviderDialog.tsx
+@@ -0,0 +1,75 @@
++import { useState } from 'react';
++import {
++  Alert,
++  Button,
++  Dialog,
++  DialogActions,
++  DialogContent,
++  DialogTitle,
++  FormControl,
++  IconButton,
++  InputAdornment,
++  InputLabel,
++  MenuItem,
++  Select,
++  Stack,
++  TextField,
++} from '@mui/material';
++import { Visibility } from '@mui/icons-material';
++
++export function AddProviderDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
++  const [name, setName] = useState('');
++  const [address, setAddress] = useState('');
++  const [key, setKey] = useState('');
++  const [tested, setTested] = useState(false);
++  return (
++    <Dialog open={open} onClose={onClose} maxWidth="sm" fullWidth aria-labelledby="add-provider-title">
++      <DialogTitle id="add-provider-title">Add provider</DialogTitle>
++      <DialogContent>
++        <Stack spacing={2} sx={{ mt: 1 }}>
++          <FormControl required fullWidth>
++            <InputLabel id="provider-type">Provider type</InputLabel>
++            <Select labelId="provider-type" label="Provider type" defaultValue="compatible">
++              <MenuItem value="openai">OpenAI</MenuItem>
++              <MenuItem value="anthropic">Anthropic</MenuItem>
++              <MenuItem value="azure_openai">Azure OpenAI</MenuItem>
++              <MenuItem value="snowflake_cortex">Snowflake Cortex</MenuItem>
++              <MenuItem value="databricks">Databricks</MenuItem>
++              <MenuItem value="compatible">OpenAI-compatible (your own server)</MenuItem>
++            </Select>
++          </FormControl>
++          <TextField label="Name" required fullWidth value={name} onChange={(e) => setName(e.target.value)} />
++          <TextField label="Server address" required fullWidth value={address} onChange={(e) => setAddress(e.target.value)} />
++          <TextField
++            label="API key (optional)"
++            type="password"
++            autoComplete="new-password"
++            fullWidth
++            value={key}
++            onChange={(e) => setKey(e.target.value)}
++            helperText="Stored encrypted and never shown again"
++            InputProps={{
++              endAdornment: (
++                <InputAdornment position="end">
++                  <IconButton aria-label="Show API key" edge="end" size="small">
++                    <Visibility />
++                  </IconButton>
++                </InputAdornment>
++              ),
++            }}
++          />
++          {tested && <Alert severity="success">Test passed. The server answered.</Alert>}
++        </Stack>
++      </DialogContent>
++      <DialogActions sx={{ px: 3, pb: 2 }}>
++        <Button onClick={onClose}>Cancel</Button>
++        <Button variant="outlined" onClick={() => setTested(true)}>
++          Test
++        </Button>
++        <Button variant="contained" onClick={onClose}>
++          Add provider
++        </Button>
++      </DialogActions>
++    </Dialog>
++  );
++}
+diff --git a/apps/web/src/components/models/DefaultModelSettings.tsx b/apps/web/src/components/models/DefaultModelSettings.tsx
+new file mode 100644
+index 00000000..02a9dc36
+--- /dev/null
++++ b/apps/web/src/components/models/DefaultModelSettings.tsx
+@@ -0,0 +1,54 @@
++import { Box, Card, CardContent, Chip, FormControlLabel, Radio, RadioGroup, Typography } from '@mui/material';
++import { useMyModels } from './models';
++
++/** Settings > AI model: the model a person's new questions start with. Saved on change, like the theme. */
++export function DefaultModelSettings({ onSaved }: { onSaved: () => void }) {
++  const { groups, selected, setModel } = useMyModels();
++  return (
++    <Card variant="outlined">
++      <CardContent>
++        <Typography variant="h6" component="h2" gutterBottom id="default-model">
++          Your default model
++        </Typography>
++        <Typography variant="body2" color="text.secondary">
++          You can still choose another one with the plus button.
++        </Typography>
++        <RadioGroup
++          aria-labelledby="default-model"
++          value={selected?.id ?? ''}
++          onChange={(_, id) => {
++            setModel(id);
++            onSaved();
++          }}
++        >
++          {groups.map((g) => (
++            <Box key={g.provider} role="group" aria-label={g.provider} sx={{ mt: 2 }}>
++              <Typography variant="subtitle2" component="h3" color="text.secondary" sx={{ mb: 0.5 }}>
++                {g.provider}
++              </Typography>
++              {g.models.map((m) => (
++                <FormControlLabel
++                  key={m.id}
++                  value={m.id}
++                  control={<Radio />}
++                  sx={{ display: 'flex', minHeight: 56, mr: 0 }}
++                  label={
++                    <>
++                      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
++                        <Typography variant="body1">{m.name}</Typography>
++                        {m.isDefault && <Chip label="Default" size="small" variant="outlined" sx={{ height: 20 }} />}
++                      </Box>
++                      <Typography variant="body2" color="text.secondary">
++                        {m.description}
++                      </Typography>
++                    </>
++                  }
++                />
++              ))}
++            </Box>
++          ))}
++        </RadioGroup>
++      </CardContent>
++    </Card>
++  );
++}
+diff --git a/apps/web/src/components/models/ModelAccessDialog.tsx b/apps/web/src/components/models/ModelAccessDialog.tsx
+new file mode 100644
+index 00000000..de70cbf9
+--- /dev/null
++++ b/apps/web/src/components/models/ModelAccessDialog.tsx
+@@ -0,0 +1,81 @@
++import {
++  Autocomplete,
++  Box,
++  Button,
++  Dialog,
++  DialogActions,
++  DialogContent,
++  DialogTitle,
++  IconButton,
++  List,
++  ListItem,
++  ListItemIcon,
++  ListItemText,
++  Stack,
++  Switch,
++  TextField,
++  Tooltip,
++  Typography,
++} from '@mui/material';
++import { Close as RemoveIcon, GroupOutlined as GroupIcon } from '@mui/icons-material';
++
++const PEOPLE_AND_GROUPS = ['Data modelers', 'Finance analysts', 'Javier Castillo', 'María López', 'Sofía Ramírez'];
++
++export function ModelAccessDialog({ model, onClose }: { model: string | null; onClose: () => void }) {
++  return (
++    <Dialog open={model !== null} onClose={onClose} maxWidth="sm" fullWidth aria-labelledby="model-access-title">
++      <DialogTitle id="model-access-title">Who can use {model}?</DialogTitle>
++      <DialogContent>
++        <Stack spacing={2}>
++          <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, minHeight: 44 }}>
++            <Box sx={{ flex: 1, minWidth: 0 }}>
++              <Typography variant="body1" id="access-everyone">
++                Everyone
++              </Typography>
++              <Typography variant="body2" color="text.secondary">
++                Turn on to let every person use this model
++              </Typography>
++            </Box>
++            <Switch inputProps={{ 'aria-labelledby': 'access-everyone' }} />
++          </Box>
++          <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
++            <Autocomplete
++              options={PEOPLE_AND_GROUPS}
++              size="small"
++              fullWidth
++              renderInput={(params) => <TextField {...params} label="Add a person or a group" />}
++              sx={{ '& .MuiInputBase-root': { minHeight: { xs: 44, sm: 40 } } }}
++            />
++            <Button variant="outlined" sx={{ minHeight: { xs: 44, sm: 40 }, flexShrink: 0 }}>
++              Add
++            </Button>
++          </Box>
++          <List disablePadding aria-label={`People and groups who can use ${model}`} sx={{ border: 1, borderColor: 'divider', borderRadius: 1 }}>
++            <ListItem
++              secondaryAction={
++                <Tooltip title="Remove">
++                  <IconButton edge="end" aria-label="Remove Data modelers">
++                    <RemoveIcon fontSize="small" />
++                  </IconButton>
++                </Tooltip>
++              }
++            >
++              <ListItemIcon sx={{ minWidth: 40 }}>
++                <GroupIcon />
++              </ListItemIcon>
++              <ListItemText primary="Data modelers" secondary="Group · 2 people" />
++            </ListItem>
++          </List>
++          <Typography variant="body2" color="text.secondary">
++            Admins can always use every model.
++          </Typography>
++        </Stack>
++      </DialogContent>
++      <DialogActions sx={{ px: 3, pb: 2 }}>
++        <Button variant="contained" onClick={onClose}>
++          Done
++        </Button>
++      </DialogActions>
++    </Dialog>
++  );
++}
+diff --git a/apps/web/src/components/models/ModelSettingsPage.tsx b/apps/web/src/components/models/ModelSettingsPage.tsx
+new file mode 100644
+index 00000000..070bd54f
+--- /dev/null
++++ b/apps/web/src/components/models/ModelSettingsPage.tsx
+@@ -0,0 +1,201 @@
++import { useState } from 'react';
++import { Box, Button, Chip, IconButton, Paper, Stack, Switch, Tooltip, Typography } from '@mui/material';
++import {
++  Add as AddIcon,
++  Delete as DeleteIcon,
++  Edit as EditIcon,
++  GroupOutlined as AccessIcon,
++  PlayArrow as TestIcon,
++  Star as DefaultIcon,
++  StarBorder as MakeDefaultIcon,
++} from '@mui/icons-material';
++import { SettingsPage } from '../settings/SettingsPage';
++import { settingsCard } from '../settings/registry';
++import { ADMIN_SECTIONS } from '../../config/adminSections';
++import { ADMIN_BACK } from '../../pages/admin/AdminSettingsPage';
++import { LlmProviderLastTest } from '../admin/LlmProviderTestChecks';
++import { ResponsiveList, useBreakpoint, type Column } from '../../ui';
++import { useProviders, type RegisteredModel, type RegisteredProvider } from './models';
++import { AddModelDialog } from './AddModelDialog';
++import { AddProviderDialog } from './AddProviderDialog';
++import { ModelAccessDialog } from './ModelAccessDialog';
++import type { LLMProviderInfo } from '../../types';
++
++const PASSED = { status: 'passed' } as const;
++const TARGET = { width: { xs: 44, md: 34 }, height: { xs: 44, md: 34 } };
++
++function lastTest(p: RegisteredProvider): LLMProviderInfo {
++  return {
++    id: p.id, type: 'openai', name: p.name, enabled: true, isDefault: false, model: '', lastTestedAt: new Date(Date.now() - 3_600_000).toISOString(),
++    lastTestResult: true, lastTestMessage: 'OK', lastTestChecks: { connection: PASSED, structuredOutput: PASSED, toolCalling: PASSED },
++  } as unknown as LLMProviderInfo;
++}
++
++/** `/admin/settings/llm-providers`: the providers, their models and who may use each. */
++export function ModelSettingsPage() {
++  const { isPhone } = useBreakpoint();
++  const providers = useProviders();
++  const [addingProvider, setAddingProvider] = useState(false);
++  const [addingTo, setAddingTo] = useState<string | null>(null);
++  const [accessOf, setAccessOf] = useState<string | null>(null);
++
++  const enabledSwitch = (m: RegisteredModel) => (
++    <Tooltip title={m.isDefault ? 'The default model is always on' : 'Turn off this model'}>
++      <span>
++        <Switch size="small" defaultChecked disabled={m.isDefault} inputProps={{ 'aria-label': `${m.name} enabled` }} />
++      </span>
++    </Tooltip>
++  );
++  const star = (m: RegisteredModel) => (
++    <Tooltip title={m.isDefault ? 'Default model' : 'Make this the default model'}>
++      <IconButton size="small" aria-label={m.isDefault ? `${m.name} is the default model` : `Make ${m.name} the default model`} sx={TARGET}>
++        {m.isDefault ? <DefaultIcon fontSize="small" color="warning" /> : <MakeDefaultIcon fontSize="small" sx={{ color: 'text.secondary' }} />}
++      </IconButton>
++    </Tooltip>
++  );
++  const rowActions = (m: RegisteredModel) => (
++    <Box sx={{ display: 'flex', justifyContent: 'flex-end', gap: 0.5 }}>
++      <Tooltip title={m.isDefault ? 'Everyone can always use the default model' : 'Who can use it'}>
++        <span>
++          <IconButton size="small" aria-label={`Who can use ${m.name}`} disabled={m.isDefault} onClick={() => setAccessOf(m.name)} sx={TARGET}>
++            <AccessIcon fontSize="small" />
++          </IconButton>
++        </span>
++      </Tooltip>
++      <Tooltip title="Edit model">
++        <IconButton size="small" aria-label={`Edit ${m.name}`} sx={TARGET}>
++          <EditIcon fontSize="small" />
++        </IconButton>
++      </Tooltip>
++      <Tooltip title={m.isDefault ? 'Choose another default model first' : 'Remove model'}>
++        <span>
++          <IconButton size="small" color="error" aria-label={`Remove ${m.name}`} disabled={m.isDefault} sx={TARGET}>
++            <DeleteIcon fontSize="small" />
++          </IconButton>
++        </span>
++      </Tooltip>
++    </Box>
++  );
++  const nameOf = (m: RegisteredModel) => (
++    <>
++      <Typography variant="body2" fontWeight={600}>
++        {m.name}
++      </Typography>
++      <Typography variant="body2" color="text.secondary">
++        {m.description}
++      </Typography>
++    </>
++  );
++  const audience = (m: RegisteredModel) => <Chip size="small" variant="outlined" label={m.audience.label} />;
++
++  const columns: Column<RegisteredModel>[] = [
++    { key: 'model', header: 'Model', render: nameOf },
++    { key: 'audience', header: 'Who can use it', render: audience, width: 200 },
++    { key: 'enabled', header: 'Enabled', render: enabledSwitch, width: 110 },
++    { key: 'default', header: 'Default', render: star, width: 100 },
++    { key: 'actions', header: 'Actions', render: rowActions, width: 150, align: 'right' },
++  ];
++
++  const providerActions = (p: RegisteredProvider) => (
++    <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5, flexShrink: 0 }}>
++      <Box sx={{ mr: 1, display: 'flex', alignItems: 'center', gap: 1 }}>
++        {!isPhone && (
++          <Typography variant="body2" color="text.secondary">
++            Last test
++          </Typography>
++        )}
++        <LlmProviderLastTest provider={lastTest(p)} />
++      </Box>
++      {isPhone && <Box sx={{ flex: 1 }} />}
++      <Tooltip title="Turn off this provider">
++        <Switch size="small" defaultChecked inputProps={{ 'aria-label': `${p.name} enabled` }} />
++      </Tooltip>
++      <Tooltip title="Test connection">
++        <IconButton size="small" aria-label={`Test ${p.name}`} sx={TARGET}>
++          <TestIcon fontSize="small" />
++        </IconButton>
++      </Tooltip>
++      <Tooltip title="Edit provider">
++        <IconButton size="small" aria-label={`Edit ${p.name}`} sx={TARGET}>
++          <EditIcon fontSize="small" />
++        </IconButton>
++      </Tooltip>
++      <Tooltip title="Delete provider">
++        <IconButton size="small" color="error" aria-label={`Delete ${p.name}`} sx={TARGET}>
++          <DeleteIcon fontSize="small" />
++        </IconButton>
++      </Tooltip>
++    </Box>
++  );
++  const addModel = (p: RegisteredProvider) => (
++    <Button
++      variant="outlined"
++      size="small"
++      startIcon={<AddIcon />}
++      aria-label={`Add model to ${p.name}`}
++      onClick={() => setAddingTo(p.name)}
++      fullWidth={isPhone}
++      sx={{ minHeight: { xs: 44, sm: 36 }, ml: { sm: 1 }, flexShrink: 0 }}
++    >
++      Add model
++    </Button>
++  );
++
++  return (
++    <SettingsPage
++      card={settingsCard(ADMIN_SECTIONS, '/admin/settings/llm-providers')}
++      back={ADMIN_BACK}
++      width="wide"
++      primary={{ key: 'add', label: 'Add provider', Icon: AddIcon, onClick: () => setAddingProvider(true) }}
++    >
++      <Stack spacing={{ xs: 2, sm: 3 }}>
++        {providers.map((p) => (
++          <Paper key={p.id} variant="outlined" component="section" aria-label={p.name} sx={{ p: { xs: 2, sm: 2.5 }, minWidth: 0 }}>
++            <Box sx={{ display: 'flex', flexDirection: { xs: 'column', md: 'row' }, alignItems: { md: 'center' }, gap: { xs: 1, md: 2 }, mb: 1.5 }}>
++              <Box sx={{ flex: 1, minWidth: 0 }}>
++                <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', columnGap: 1.5, rowGap: 0.5 }}>
++                  <Typography variant="h6" component="h2">
++                    {p.name}
++                  </Typography>
++                  <Chip label={p.type} size="small" variant="outlined" />
++                </Box>
++                {p.address && (
++                  <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, overflowWrap: 'anywhere' }}>
++                    {p.address}
++                  </Typography>
++                )}
++              </Box>
++              {providerActions(p)}
++              {!isPhone && addModel(p)}
++            </Box>
++            <ResponsiveList
++              aria-label={`Models of ${p.name}`}
++              items={p.models}
++              columns={columns}
++              getKey={(m) => m.id}
++              getLabel={(m) => m.name}
++              renderCard={(m) => (
++                <Box sx={{ borderTop: 1, borderColor: 'divider', pt: 1.5 }}>
++                  <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start' }}>
++                    <Box sx={{ flex: 1, minWidth: 0 }}>{nameOf(m)}</Box>
++                    <Box sx={{ minHeight: 44, display: 'flex', alignItems: 'center' }}>{enabledSwitch(m)}</Box>
++                  </Box>
++                  <Box sx={{ display: 'flex', alignItems: 'center', mt: 0.5 }}>
++                    {audience(m)}
++                    <Box sx={{ flex: 1 }} />
++                    {star(m)}
++                    {rowActions(m)}
++                  </Box>
++                </Box>
++              )}
++            />
++            {isPhone && <Box sx={{ mt: 1.5 }}>{addModel(p)}</Box>}
++          </Paper>
++        ))}
++      </Stack>
++      <AddModelDialog provider={addingTo} onClose={() => setAddingTo(null)} />
++      <AddProviderDialog open={addingProvider} onClose={() => setAddingProvider(false)} />
++      <ModelAccessDialog model={accessOf} onClose={() => setAccessOf(null)} />
++    </SettingsPage>
++  );
++}
+diff --git a/apps/web/src/components/models/models.ts b/apps/web/src/components/models/models.ts
+new file mode 100644
+index 00000000..836fd655
+--- /dev/null
++++ b/apps/web/src/components/models/models.ts
+@@ -0,0 +1,81 @@
++// PROTOTYPE: hard-coded sample data for the model selection mocks. Never merged.
++import { useState } from 'react';
++import { useAuth } from '../../contexts/AuthContext';
++
++export type AudienceKind = 'everyone' | 'group' | 'user' | 'admins';
++
++export interface RegisteredModel {
++  id: string;
++  name: string;
++  description: string;
++  audience: { kind: AudienceKind; label: string };
++  isDefault?: boolean;
++}
++
++export interface RegisteredProvider {
++  id: string;
++  name: string;
++  type: string;
++  address?: string;
++  models: RegisteredModel[];
++}
++
++export interface ModelGroup {
++  provider: string;
++  models: RegisteredModel[];
++}
++
++const DATA_MODELERS = { kind: 'group', label: 'Data modelers' } as const;
++
++export const PROVIDERS: RegisteredProvider[] = [
++  {
++    id: 'p-1',
++    name: 'Anthropic',
++    type: 'Anthropic',
++    models: [
++      { id: 'claude-sonnet', name: 'Claude Sonnet', description: 'Balanced, for everyday questions', audience: { kind: 'everyone', label: 'Everyone' }, isDefault: true },
++      { id: 'claude-opus', name: 'Claude Opus', description: 'Best for hard analysis', audience: DATA_MODELERS },
++      { id: 'claude-haiku', name: 'Claude Haiku', description: 'Fastest, for simple lookups', audience: { kind: 'admins', label: 'Admins only' } },
++    ],
++  },
++  {
++    id: 'p-2',
++    name: 'Azure OpenAI, East US',
++    type: 'Azure OpenAI',
++    models: [{ id: 'gpt-prod', name: 'GPT', description: 'Strong general model', audience: DATA_MODELERS }],
++  },
++  {
++    id: 'p-3',
++    name: 'In-house models',
++    type: 'OpenAI-compatible',
++    address: 'https://models.example.internal/v1',
++    models: [{ id: 'analyst-70b', name: 'In-house model', description: 'Runs inside our own network', audience: DATA_MODELERS }],
++  },
++];
++
++/** The providers as they are; a shot that adds a model or a provider is taken before it exists (`notYet`). */
++export function useProviders(): RegisteredProvider[] {
++  const { user } = useAuth();
++  const notYet = (user as { notYet?: string } | null)?.notYet;
++  return PROVIDERS.filter((p) => p.id !== notYet).map((p) => ({ ...p, models: p.models.filter((m) => m.id !== notYet) }));
++}
++
++/** The models the signed-in person may use, grouped by provider, and the one chosen. */
++export function useMyModels(initial = 'claude-opus') {
++  const { user } = useAuth();
++  // Fixture fields: which groups the person is in, and a model taken away from them.
++  const access = user as { modelGroups?: string[]; withoutModel?: string } | null;
++  const groups: ModelGroup[] = PROVIDERS.map((p) => ({
++    provider: p.name,
++    models: p.models.filter(
++      (m) => (m.audience.kind === 'everyone' || (access?.modelGroups ?? []).includes(m.audience.label)) && m.id !== access?.withoutModel,
++    ),
++  })).filter((g) => g.models.length > 0);
++  const all = groups.flatMap((g) => g.models);
++  const [chosen, setChosen] = useState(initial);
++  const selected = all.find((m) => m.id === chosen) ?? all.find((m) => m.isDefault) ?? null;
++  const removed = access?.withoutModel ? PROVIDERS.flatMap((p) => p.models).find((m) => m.id === access.withoutModel) : undefined;
++  /** What the question box takes; it shows nothing about models when there is only one. */
++  const askModels = { groups, selectedId: selected?.id ?? null, onChange: setChosen };
++  return { groups, selected, setModel: setChosen, askModels, removed };
++}
+diff --git a/apps/web/src/components/shell/navigation.ts b/apps/web/src/components/shell/navigation.ts
+index ddd8c84f..ec1135f2 100644
+--- a/apps/web/src/components/shell/navigation.ts
++++ b/apps/web/src/components/shell/navigation.ts
+@@ -82,7 +82,7 @@ export const NAVIGATION: ShellNavigation = {
+   destinations: [
+     { key: 'home', label: 'Home', compactLabel: 'Home', Icon: HomeOutlinedIcon, path: '/' },
+     { key: 'agent', label: 'Chats', compactLabel: 'Chats', Icon: ChatBubbleOutlineIcon, path: '/agent', permission: 'data_agent:read' },
+-    { key: 'connections', label: 'Connections', compactLabel: 'Connections', Icon: StorageOutlinedIcon, path: '/connections', group: 'build' },
++    { key: 'connections', label: 'Connections', compactLabel: 'Connections', Icon: StorageOutlinedIcon, path: '/connections', permission: 'connections:read', group: 'build' },
+     {
+       key: 'semantic-models',
+       label: 'Semantic models',
+diff --git a/apps/web/src/config/adminSections.ts b/apps/web/src/config/adminSections.ts
+index 665a9bb6..124c8be5 100644
+--- a/apps/web/src/config/adminSections.ts
++++ b/apps/web/src/config/adminSections.ts
+@@ -70,7 +70,7 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
+     cards: [
+       {
+         title: 'LLM providers',
+-        description: 'Add, test and choose the default AI providers.',
++        description: 'The AI providers, their models and who can use each model.',
+         Icon: MemoryOutlinedIcon,
+         path: '/admin/settings/llm-providers',
+         // Every role can read the enabled providers (the chat's model picker),
+diff --git a/apps/web/src/config/userSettingsSections.ts b/apps/web/src/config/userSettingsSections.ts
+index 4bb4c5b4..6b6499fe 100644
+--- a/apps/web/src/config/userSettingsSections.ts
++++ b/apps/web/src/config/userSettingsSections.ts
+@@ -51,8 +51,8 @@ export const USER_SETTINGS_SECTIONS: SettingsSectionDef[] = [
+     label: 'AI',
+     cards: [
+       {
+-        title: 'Default AI provider',
+-        description: 'The provider new conversations and agent runs use.',
++        title: 'AI model',
++        description: 'The model your new questions start with.',
+         Icon: SmartToyOutlinedIcon,
+         path: '/settings/ai-provider',
+       },
+diff --git a/apps/web/src/pages/DataAgentPage.tsx b/apps/web/src/pages/DataAgentPage.tsx
+index 9ca7795e..36ca10b8 100644
+--- a/apps/web/src/pages/DataAgentPage.tsx
++++ b/apps/web/src/pages/DataAgentPage.tsx
+@@ -68,7 +68,6 @@ export default function DataAgentPage() {
+   const [activityLogOpen, setActivityLogOpen] = useActivityLogPreference(userSettings, updateUserSettings);
+   const {
+     providers,
+-    defaultProvider,
+     isLoading: providersLoading,
+     error: providersError,
+   } = useLlmProviders(userSettings?.defaultProvider);
+@@ -103,7 +102,6 @@ export default function DataAgentPage() {
+     answersInProgress,
+     loadChat,
+     sendMessage,
+-    changeProvider,
+     answerNow,
+     answerNowState,
+     toggleWebSearch,
+@@ -527,9 +525,6 @@ export default function DataAgentPage() {
+                 onStop={cancelStream}
+                 ontologyId={chat?.ontologyId}
+                 ontologyName={chat?.ontology?.name}
+-                providers={providers}
+-                selectedProvider={chat?.llmProvider ?? defaultProvider ?? null}
+-                onProviderChange={changeProvider}
+               />
+             </Box>
+           </ConnectionNames>
+diff --git a/apps/web/src/pages/HomePage.tsx b/apps/web/src/pages/HomePage.tsx
+index 90eabb8d..3cc87b83 100644
+--- a/apps/web/src/pages/HomePage.tsx
++++ b/apps/web/src/pages/HomePage.tsx
+@@ -6,6 +6,7 @@ import { createDataChat } from '../services/api';
+ import { TOKEN_BUDGET_EXCEEDED, hasErrorCode } from '../services/errorCodes';
+ import { useAiBudget } from '../hooks/useAiBudget';
+ import { useHomeSummary } from '../hooks/useHomeSummary';
++import { useMyModels } from '../components/models/models';
+ import { useLlmProviders } from '../hooks/useLlmProviders';
+ import { useUserSettings } from '../hooks/useUserSettings';
+ import { usePermissions } from '../hooks/usePermissions';
+@@ -96,6 +97,8 @@ export default function HomePage() {
+     error: providersError,
+   } = useLlmProviders(settings?.defaultProvider ?? undefined);
+ 
++  const myModels = useMyModels();
++
+   const [question, setQuestion] = useState('');
+   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
+   const [chosenOntologyId, setChosenOntologyId] = useState<string | null>(readStoredOntologyId);
+@@ -250,6 +253,7 @@ export default function HomePage() {
+                   ontologyId={selectedId}
+                   onOntologyChange={handleOntologyChange}
+                   modes={ASK_MODES}
++                  models={myModels.askModels}
+                   inputRef={composerInputRef}
+                   disabled={noProvider || ontologies.length === 0 || budgetReached}
+                   disabledReason={disabledReason}
+diff --git a/apps/web/src/pages/admin/LlmProvidersPage.tsx b/apps/web/src/pages/admin/LlmProvidersPage.tsx
+index f69ba66d..c3abb2bb 100644
+--- a/apps/web/src/pages/admin/LlmProvidersPage.tsx
++++ b/apps/web/src/pages/admin/LlmProvidersPage.tsx
+@@ -1,11 +1,4 @@
+-import { LlmProviderSettings } from '../../components/admin/LlmProviderSettings';
+-import { AdminSettingsPage } from './AdminSettingsPage';
++import { ModelSettingsPage } from '../../components/models/ModelSettingsPage';
+ 
+-/** `/admin/settings/llm-providers`: add, test and choose the default AI providers. */
+-export default function LlmProvidersPage() {
+-  return (
+-    <AdminSettingsPage path="/admin/settings/llm-providers">
+-      <LlmProviderSettings />
+-    </AdminSettingsPage>
+-  );
+-}
++/** `/admin/settings/llm-providers`: providers, their models and who may use each. */
++export default ModelSettingsPage;
+diff --git a/apps/web/src/pages/settings/AiProviderSettingsPage.tsx b/apps/web/src/pages/settings/AiProviderSettingsPage.tsx
+index 047006f2..28c72d52 100644
+--- a/apps/web/src/pages/settings/AiProviderSettingsPage.tsx
++++ b/apps/web/src/pages/settings/AiProviderSettingsPage.tsx
+@@ -1,24 +1,11 @@
+-import { DefaultProviderSettings } from '../../components/settings/DefaultProviderSettings';
++import { DefaultModelSettings } from '../../components/models/DefaultModelSettings';
+ import { UserSettingsFrame } from './UserSettingsFrame';
+ 
+-/** `/settings/ai-provider`: the default AI provider. */
++/** `/settings/ai-provider`: the default AI model. */
+ export default function AiProviderSettingsPage() {
+   return (
+     <UserSettingsFrame path="/settings/ai-provider">
+-      {({ settings, isSaving, updateDefaultProvider, succeed, fail }) => (
+-        <DefaultProviderSettings
+-          currentProvider={settings.defaultProvider}
+-          disabled={isSaving}
+-          onProviderChange={async (provider) => {
+-            try {
+-              await updateDefaultProvider(provider);
+-              succeed('Default provider updated');
+-            } catch (err) {
+-              fail(err, 'Failed to update default provider');
+-            }
+-          }}
+-        />
+-      )}
++      {({ succeed }) => <DefaultModelSettings onSaved={() => succeed('Default model updated')} />}
+     </UserSettingsFrame>
+   );
+ }
+diff --git a/scripts/ux-screens/models-fixtures.mjs b/scripts/ux-screens/models-fixtures.mjs
+new file mode 100644
+index 00000000..4fc7fd56
+--- /dev/null
++++ b/scripts/ux-screens/models-fixtures.mjs
+@@ -0,0 +1,130 @@
++// PROTOTYPE: fixtures and shots of the model selection mocks. All content is invented.
++export function modelShots({ ago }) {
++  const READ = ['connections:read', 'semantic_models:read', 'ontologies:read', 'data_agent:read', 'data_imports:read', 'llm_providers:read', 'storage:read'];
++  const OWN = ['user_settings:read', 'user_settings:write'];
++  const CONTRIBUTOR = [...OWN, ...READ, 'storage:write', 'connections:write', 'connections:delete', 'connections:test', 'semantic_models:write', 'semantic_models:delete',
++    'semantic_models:generate', 'ontologies:write', 'ontologies:delete', 'data_agent:write', 'data_agent:delete', 'data_imports:write', 'data_imports:delete'];
++  const ADMIN = [...CONTRIBUTOR, 'system_settings:read', 'system_settings:write', 'users:read', 'users:write', 'rbac:manage', 'allowlist:read', 'allowlist:write',
++    'llm_providers:write', 'llm_providers:delete', 'oauth_clients:read', 'oauth_clients:write', 'benchmarks:read', 'benchmarks:run', 'data_agent:diagnostics', 'ai_usage:read'];
++  const person = (id, displayName, email, role, permissions, more = {}) => ({
++    id, email, displayName, profileImageUrl: null, roles: [{ name: role }], permissions, isActive: true, createdAt: ago(60 * 24 * 90), isSuperAdmin: role === 'admin',
++    signInMethods: [{ provider: 'google', email, linkedAt: ago(60 * 24 * 60) }], password: { set: false, changedAt: null, mustChange: false },
++    activeSessions: 1, passwordChangeRequired: false, ...more,
++  });
++  const JAVIER = person('u-1', 'Javier Castillo', 'javier.castillo@example.com', 'admin', ADMIN);
++  const MARIA = person('u-2', 'María López', 'maria.lopez@example.com', 'contributor', CONTRIBUTOR, { modelGroups: ['Data modelers'] });
++  const MARIA_WITHOUT_OPUS = { ...MARIA, withoutModel: 'claude-opus' };
++  const SOFIA = person('u-3', 'Sofía Ramírez', 'sofia.ramirez@example.com', 'viewer',
++    // Nothing of these kinds is shared with her, so the rail leaves them out (the access control work).
++    [...OWN, ...READ.filter((p) => !/^(connections|semantic_models|data_imports):/.test(p))]);
++
++  const FINANCE = { id: 'o-1', name: 'Finance', status: 'ready', datasetCount: 14, semanticModelId: 'm-1' };
++  const PURCHASING = { id: 'o-2', name: 'Purchasing', status: 'ready', datasetCount: 9, semanticModelId: 'm-2' };
++  const answered = (verified = false) => ({ status: 'answered', mode: 'standard', verified, caveatCount: 0 });
++  const chat = (id, name, ontology, minutes, lastAnswer) => ({ id, name, ontologyId: ontology.id, ontology, ownerId: 'u-2', createdAt: ago(minutes + 3), updatedAt: ago(minutes), lastAnswer });
++  const chats = [
++    chat('ch-1', 'Spend against budget', FINANCE, 6, answered()),
++    chat('ch-2', 'Open invoices by age', FINANCE, 60 * 3, answered()),
++    chat('ch-3', 'Suppliers with late deliveries', PURCHASING, 60 * 26, answered()),
++    chat('ch-4', 'Travel cost by department', FINANCE, 60 * 27, answered(true)),
++    chat('ch-5', 'Orders waiting for approval', PURCHASING, 60 * 24 * 6, answered()),
++  ];
++  const card = (o, description, conceptCount, verifiedAnswerCount) => ({ id: o.id, name: o.name, description, conceptCount, datasetCount: o.datasetCount, verifiedAnswerCount, valuesRefreshedAt: ago(120), outOfDate: false });
++  const home = {
++    state: 'ready', defaultOntologyId: 'o-1',
++    ontologies: [card(FINANCE, 'Budgets, invoices, payments and cost centers', 68, 12), card(PURCHASING, 'Suppliers, contracts and purchase orders', 41, 5)],
++    recentChats: chats.slice(0, 4).map((c) => ({ id: c.id, name: c.name, ontologyId: c.ontologyId, ontologyName: c.ontology.name, updatedAt: c.updatedAt, lastAnswer: c.lastAnswer })),
++    attention: [], counts: { connections: 2, semanticModels: 2, ontologies: 2 }, setup: null, sectionErrors: [],
++  };
++  const starters = [
++    { text: 'Spend against budget by department', source: 'verified_query' },
++    { text: 'Open invoices by age', source: 'verified_query' },
++    { text: 'Travel cost by department', source: 'template' },
++  ];
++  const QUESTION = 'Which departments spent more than their budget last quarter?';
++  const sql = 'SELECT d.name, SUM(s.amount) AS spend, SUM(b.amount) AS budget\nFROM finance.department_spend s\nJOIN finance.budgets b ON b.department_id = s.department_id\nJOIN finance.departments d ON d.id = s.department_id\nGROUP BY d.name';
++  const rows = [['Marketing', 412000, 380000], ['Facilities', 268000, 255000], ['Field services', 731000, 719000]];
++  const detail = {
++    ...chats[0],
++    messages: [
++      { id: 'msg-1', chatId: 'ch-1', role: 'user', content: QUESTION, status: 'complete', createdAt: ago(7) },
++      {
++        id: 'msg-2', chatId: 'ch-1', role: 'assistant', status: 'complete', createdAt: ago(6), feedback: null,
++        content: 'Three departments spent more than their budget last quarter. **Marketing** is furthest over, by $32,000 (8%).\n\n| Department | Spend | Budget |\n|---|---:|---:|\n' + rows.map((r) => `| ${r.join(' | ')} |`).join('\n'),
++        metadata: {
++          modelName: 'Claude Opus', datasetsUsed: ['department_spend', 'budgets', 'departments'], durationMs: 7200, tokensUsed: { prompt: 4100, completion: 520, total: 4620 },
++          toolCalls: [{ phase: 'executor', name: 'query_database', args: { sql }, result: '3 rows' }],
++          verificationReport: { status: 'passed', passed: true, checks: [{ name: 'row_count', passed: true, message: '3 rows' }] },
++          dataLineage: { datasets: ['department_spend', 'budgets', 'departments'], joins: [], grain: 'department', rowCount: 3 },
++          stepResults: [{
++            stepId: 1, description: 'Departments over budget', strategy: 'sql',
++            sqlResult: { rowCount: 3, columns: ['department', 'spend', 'budget'], data: '', truncated: false, rows },
++            columns: [{ name: 'department', label: 'Department', type: 'string' }, { name: 'spend', label: 'Spend', type: 'number' }, { name: 'budget', label: 'Budget', type: 'number' }],
++          }],
++        },
++      },
++    ],
++  };
++  const as = (user) => (method, path) => {
++    if (/\/auth\/me/.test(path)) return user;
++    if (/\/user-settings/.test(path)) return { theme: 'dark', profile: { displayName: user.displayName, useProviderImage: true, customImageUrl: null }, updatedAt: ago(60), version: 2 };
++    if (/\/home\/summary/.test(path)) return user === SOFIA ? { ...home, recentChats: [], counts: null } : home;
++    if (/\/starter-questions/.test(path)) return { ontologyId: 'o-1', questions: starters };
++    if (/\/data-agent\/chats\/ch-1(\?|$)/.test(path)) return detail;
++    if (/\/data-agent\/chats(\?|$)/.test(path)) return { items: chats, total: chats.length, page: 1, pageSize: 20, totalPages: 1 };
++    if (/\/ontologies\/o-1(\?|$)/.test(path)) return { ...FINANCE, description: 'Budgets, invoices, payments and cost centers', dataAgentEnabled: true, build: null, deletion: null };
++    return undefined;
++  };
++  // Only an admin may read the system settings, so nobody else has the web search option.
++  const forbidden = (method, path) => (/\/system-settings$/.test(path) ? { status: 403, json: { code: 'FORBIDDEN', message: 'Forbidden' } } : undefined);
++  const still = async (p) => { await p.mouse.move(0, 0); await p.waitForTimeout(500); };
++  const openPlus = async (p) => { await p.getByRole('button', { name: 'Answer options' }).click(); await still(p); };
++  const openModels = async (p) => { await openPlus(p); await p.getByRole('menuitem', { name: /^Model/ }).click(); await still(p); };
++  const deepResearch = async (p) => { await openPlus(p); await p.getByRole('menuitemradio', { name: /^Deep research/ }).click(); await p.waitForTimeout(300); await type(p); };
++  const type = async (p) => { await p.locator('textarea:visible').first().fill(QUESTION); await still(p); };
++  const blur = async (p) => { await p.evaluate(() => document.activeElement?.blur()); await still(p); };
++  const openAddModel = async (p) => {
++    await p.getByRole('button', { name: 'Add model to Anthropic' }).click();
++    await p.getByLabel('Model ID').fill('claude-haiku');
++    await p.getByLabel('Display name').fill('Claude Haiku');
++    await p.getByLabel('Short description').fill('Fastest, for simple lookups');
++  };
++  const dialogEnd = async (p) => { await p.evaluate(() => { const d = document.querySelector('.MuiDialogContent-root'); d.scrollTop = d.scrollHeight; }); await blur(p); };
++  const shot = (file, user, path, more = {}) => ({ name: file, file, path, viewports: ['desktop'], modes: ['dark'], respond: as(user), mock: user.isSuperAdmin ? undefined : forbidden, action: still, ...more });
++  const PROVIDERS = '/admin/settings/llm-providers';
++  return [
++    shot('01-providers-and-models', JAVIER, PROVIDERS, { tall: true }),
++    shot('02-add-model', { ...JAVIER, notYet: 'claude-haiku' }, PROVIDERS, { action: async (p) => { await openAddModel(p); await p.getByRole('button', { name: 'Test', exact: true }).click(); await dialogEnd(p); } }),
++    shot('03-step-settings', { ...JAVIER, notYet: 'claude-haiku' }, PROVIDERS, {
++      action: async (p) => {
++        await openAddModel(p);
++        await p.getByRole('button', { name: 'Step settings (optional)' }).click();
++        await p.waitForTimeout(500);
++        await p.getByRole('button', { name: 'Step settings (optional)' }).evaluate((el) => { const box = document.querySelector('.MuiDialogContent-root'); box.scrollTop += el.getBoundingClientRect().top - box.getBoundingClientRect().top - 16; });
++        await blur(p);
++      },
++    }),
++    shot('04-add-provider', { ...JAVIER, notYet: 'p-3' }, PROVIDERS, {
++      action: async (p) => {
++        await p.getByRole('button', { name: 'Add provider' }).click();
++        await p.getByLabel('Name', { exact: false }).last().fill('In-house models');
++        await p.getByLabel('Server address').fill('https://models.example.internal/v1');
++        await p.getByLabel('API key (optional)').fill('sample-key-0000000000');
++        await p.getByRole('button', { name: 'Test', exact: true }).click();
++        await blur(p);
++      },
++    }),
++    shot('05-model-access', JAVIER, PROVIDERS, { action: async (p) => { await p.getByRole('button', { name: 'Who can use Claude Opus' }).click(); await blur(p); } }),
++    shot('06-no-picker', SOFIA, '/', { action: openPlus }),
++    shot('07-plus-menu-open', MARIA, '/', { action: openPlus }),
++    shot('08-model-list-open', MARIA, '/', { action: openModels }),
++    shot('09-deep-research-on', MARIA, '/', { action: deepResearch }),
++    shot('10-answer-model', MARIA, '/agent/ch-1'),
++    shot('11-model-removed', MARIA_WITHOUT_OPUS, '/agent/ch-1'),
++    shot('12-my-default-model', MARIA, '/settings/ai-provider'),
++    shot('13-plus-menu-phone', MARIA, '/', { viewports: ['phone'], action: openPlus }),
++    shot('14-model-list-phone', MARIA, '/', { viewports: ['phone'], action: openModels }),
++    shot('15-question-box-phone', MARIA, '/', { viewports: ['phone'], action: blur }),
++    shot('16-providers-phone', JAVIER, PROVIDERS, { viewports: ['phone'], tall: true }),
++  ];
++}
+diff --git a/scripts/ux-screens/web.mjs b/scripts/ux-screens/web.mjs
+index b70c7fdf..3de9d377 100644
+--- a/scripts/ux-screens/web.mjs
++++ b/scripts/ux-screens/web.mjs
+@@ -27,6 +27,7 @@ const { chromium } = require('playwright');
+ import { aiUsageFixtures } from './ai-usage-fixtures.mjs';
+ import { benchmarkFixtures } from './benchmark-fixtures.mjs';
+ import { confirmThree, connectAll, connectDataFixtures } from './connect-data-fixtures.mjs';
++import { modelShots } from './models-fixtures.mjs';
+ import { businessFirstFixtures } from './business-first-fixtures.mjs';
+ import { SUPPLIER_WITH_DATA, SUPPLIER_WITH_DATA_DETAIL, conceptFormFixtures, editSupplier, writeSupplier } from './concept-form-fixtures.mjs';
+ import { doctorFixtures } from './doctor-fixtures.mjs';
+@@ -2511,15 +2512,10 @@ const askAndWaitForAnswer = async (p) => {
+ };
+ 
+ // DA4.16: the mode control set to Deep research, with its hint, under a Standard answer.
+-// The composer's mode control (HOME.10): a toggle from `sm` up, a menu on a phone.
++// The mode is in the composer's plus menu, a bottom sheet on a phone.
+ const pickDeepResearch = async (p) => {
+-  const toggle = p.getByRole('button', { name: 'Deep research', exact: true });
+-  if (await toggle.isVisible().catch(() => false)) {
+-    await toggle.click();
+-  } else {
+-    await p.getByRole('button', { name: /^Answer mode:/ }).click();
+-    await p.getByRole('menuitemradio', { name: 'Deep research' }).click();
+-  }
++  await p.getByRole('button', { name: 'Answer options' }).click();
++  await p.getByRole('menuitemradio', { name: /^Deep research/ }).click();
+   await p.getByText(/^Deep research plans the work/).waitFor();
+ };
+ const chooseDeepResearch = async (p) => {
+@@ -4694,6 +4690,7 @@ const SHOTS = [
+   },
+   ...EXCEL_SHOTS,
+   ...EXCEL_ONTOLOGY_SHOTS,
++  ...modelShots({ ago }),
+ ];
+ const VIEWPORTS = {
+   desktop: DESKTOP, phone: PHONE, tablet: { width: 768, height: 900 },
+@@ -4779,7 +4776,7 @@ try {
+         }
+         // The pointer rests where the last click was; on step 1's screens its hover would be in the picture.
+         if (shot.sizes) { await p.mouse.move(0, 0); await p.waitForTimeout(300); }
+-        const file = `web-${shot.name}-${vp}-${mode}.png`;
++        const file = shot.file ? `${shot.file}.png` : `web-${shot.name}-${vp}-${mode}.png`;
+         // No sideways page scroll below desktop width (docs/UX-DESIGN-SYSTEM.md §1).
+         if (size.width < DESKTOP.width) {
+           const { scrollWidth, innerWidth } = await p.evaluate(() => ({ scrollWidth: document.documentElement.scrollWidth, innerWidth: window.innerWidth }));

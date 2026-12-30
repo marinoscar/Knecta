@@ -60,7 +60,7 @@ export class SuggestionsController {
   @ApiResponse({ status: 404, description: 'Model or element not found' })
   @ApiResponse({ status: 409, description: 'ELEMENT_NOT_IN_MODEL (a rejected element) or MODEL_EMPTY' })
   @ApiResponse({ status: 413, description: LARGE_BODY_413 })
-  @ApiResponse({ status: 422, description: 'CONTEXT_EXCEEDS_MODEL_WINDOW: the context does not fit the configured model (details.contextTokens, promptTokens, modelWindowTokens, phase, model)' })
+  @ApiResponse({ status: 422, description: 'CONTEXT_EXCEEDS_MODEL_WINDOW: what a call reads of the context does not fit the configured model (details.contextTokens, promptTokens, modelWindowTokens, phase, model), or the typed text and the sections of the files that name no table are too large for every call (details.generalTokens, budgetTokens, window)' })
   @ApiResponse({ status: 429, description: `Over 30 requests per minute (details.retryAfterSeconds). ${TOKEN_BUDGET_429}` })
   @ApiResponse({ status: 502, description: 'SUGGESTIONS_FAILED (model call failed) or SUGGESTIONS_INVALID_RESPONSE' })
   async suggest(
@@ -99,7 +99,7 @@ export class SuggestionsController {
   @ApiResponse({ status: 404, description: 'Model not found' })
   @ApiResponse({ status: 409, description: 'MODEL_EMPTY, or SUGGESTIONS_RUNNING: a job of yours on this model runs (details.jobId)' })
   @ApiResponse({ status: 413, description: LARGE_BODY_413 })
-  @ApiResponse({ status: 422, description: 'CONTEXT_EXCEEDS_MODEL_WINDOW: the context does not fit the configured model (details.contextTokens, promptTokens, modelWindowTokens, phase, model). A refusal by the provider ends the job with context_exceeds_model_window' })
+  @ApiResponse({ status: 422, description: 'CONTEXT_EXCEEDS_MODEL_WINDOW: what a call reads of the context does not fit the configured model (details.contextTokens, promptTokens, modelWindowTokens, phase, model), or the typed text and the sections of the files that name no table are too large for every call (details.generalTokens, budgetTokens, window). A refusal by the provider ends the job with context_exceeds_model_window' })
   @ApiResponse({ status: 429, description: `Over 5 bulk requests per minute (details.retryAfterSeconds). ${TOKEN_BUDGET_429}` })
   async suggestSynonymsBulk(
     @Param('id', ParseUUIDPipe) id: string,

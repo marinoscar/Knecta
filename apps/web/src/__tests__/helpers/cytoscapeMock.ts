@@ -290,7 +290,9 @@ export class FakeCollection {
     return String(this.items[0]?.data.id ?? '');
   }
 
-  data(): Record<string, unknown> {
+  /** Data of the first element; with a value, merges it into every element. */
+  data(patch?: Record<string, unknown>): Record<string, unknown> {
+    if (patch) for (const el of this.items) Object.assign(el.data, patch);
     return this.items[0]?.data ?? {};
   }
 
@@ -357,6 +359,11 @@ export class FakeCy {
     const added = defs.map(toFakeElement);
     this.store.push(...added);
     return new FakeCollection(this, added);
+  }
+
+  /** No drawing: the fake knows no endpoints or curves of lines. */
+  container(): null {
+    return null;
   }
 
   /** An empty collection. */
@@ -544,6 +551,12 @@ export class FakeCy {
   /** Fire a core event such as 'scrollzoom' (handlers may listen to several, space-separated). */
   emit(event: string): void {
     for (const h of this.handlers) if (!h.selector && h.event.split(/\s+/).includes(event)) h.handler({ target: this });
+  }
+
+  /** Drop a node somewhere else, as at the end of a drag: fires the `dragfree` handlers. */
+  dropNode(id: string, position: { x: number; y: number }): void {
+    this.moveNode(id, position);
+    for (const h of this.handlers) if (h.event === 'dragfree') h.handler({ target: { id: () => id } });
   }
 
   /** Fire a tap on the empty canvas. */

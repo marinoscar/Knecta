@@ -39,6 +39,25 @@ export const PIN_NAME_INVALID = 'PIN_NAME_INVALID';
 /** 409 on a write or preview of a semantic model over a version that is not the current one. */
 export const MODEL_VERSION_STALE = 'MODEL_VERSION_STALE';
 
+/** 409 on a new draft of a semantic model for a person who has as many as Knecta keeps (#1340). */
+export const DRAFT_LIMIT = 'DRAFT_LIMIT';
+
+/** 404 on a draft that was deleted, whose run started, or that is somebody else's (#1340). */
+export const DRAFT_NOT_FOUND = 'DRAFT_NOT_FOUND';
+/** A run was asked for while the draft kept changing. */
+export const DRAFT_CHANGED = 'DRAFT_CHANGED';
+/** A draft without a name or without tables cannot start a run. */
+export const DRAFT_INCOMPLETE = 'DRAFT_INCOMPLETE';
+
+/** 409 on a context that is saved, or a run that is started, while one of its files is read (#1337, #1340). */
+export const CONTEXT_FILE_READING = 'CONTEXT_FILE_READING';
+
+/** 404 on a file of a context that was removed (#1337). */
+export const CONTEXT_FILE_NOT_FOUND = 'CONTEXT_FILE_NOT_FOUND';
+
+/** 409 on a new model with the name of another one. */
+export const SEMANTIC_MODEL_NAME_TAKEN = 'SEMANTIC_MODEL_NAME_TAKEN';
+
 /** True when `err` is an HTTP answer with this status. */
 export function hasErrorStatus(err: unknown, status: number): boolean {
   return typeof err === 'object' && err !== null && (err as { status?: unknown }).status === status;

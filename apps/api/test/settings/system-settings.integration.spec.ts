@@ -429,6 +429,54 @@ describe('System Settings Integration', () => {
       });
     });
   });
+  describe('the shares of a semantic model context (SCE.5, #1339)', () => {
+    const MESSAGE = 'semanticModel.context.callShare must not be smaller than semanticModel.context.wholeShare';
+    const row = (semanticModel: unknown) => ({
+      id: 'settings-1',
+      key: 'global',
+      value: { ...DEFAULT_SYSTEM_SETTINGS, semanticModel } as any,
+      version: 1,
+      updatedAt: new Date(),
+      updatedByUserId: null,
+      updatedByUser: null,
+    });
+    const stored = (share: Record<string, number>) => context.prismaMock.systemSettings.findUnique.mockResolvedValue(row({ context: share }) as any);
+    const send = async (method: 'put' | 'patch', body: object) => {
+      const admin = await createMockAdminUser(context);
+      return request(context.app.getHttpServer())[method]('/api/system-settings').set(authHeader(admin.accessToken)).send(body);
+    };
+    const written = () => [context.prismaMock.systemSettings.update, context.prismaMock.systemSettings.upsert].flatMap((f: any) => f.mock.calls);
+
+    it.each<[string, Record<string, number>, Record<string, number>]>([
+      ['callShare under the stored wholeShare', { wholeShare: 0.5, callShare: 0.6 }, { callShare: 0.4 }],
+      ['wholeShare over the stored callShare', { wholeShare: 0.25, callShare: 0.4 }, { wholeShare: 0.5 }],
+      ['both, in the wrong order', { wholeShare: 0.25, callShare: 0.4 }, { wholeShare: 0.6, callShare: 0.5 }],
+    ])('PATCH refuses %s with 400, and writes nothing', async (_case, before, patch) => {
+      stored(before);
+      const res = await send('patch', { semanticModel: { context: patch } });
+      expect(res.status).toBe(400);
+      expect(JSON.stringify(res.body)).toContain(MESSAGE);
+      expect(written()).toHaveLength(0);
+    });
+
+    it('PATCH takes one share that agrees with the stored other one', async () => {
+      stored({ wholeShare: 0.5, callShare: 0.6 });
+      (context.prismaMock.systemSettings.update as jest.Mock).mockImplementation(async ({ data }: any) => ({ ...row({}), value: data.value }));
+      const res = await send('patch', { semanticModel: { context: { callShare: 0.5 } } });
+      expect(res.status).toBe(200);
+      expect(res.body.data.semanticModel.context).toMatchObject({ wholeShare: 0.5, callShare: 0.5 });
+    });
+
+    // PUT replaces the block: the share that is not sent is the default, not the stored one
+    it('PUT refuses a callShare under the default wholeShare, whatever is stored', async () => {
+      stored({ wholeShare: 0.1, callShare: 0.2 });
+      const res = await send('put', { ...DEFAULT_SYSTEM_SETTINGS, semanticModel: { context: { callShare: 0.2 } } });
+      expect(res.status).toBe(400);
+      expect(JSON.stringify(res.body)).toContain(MESSAGE);
+      expect(written()).toHaveLength(0);
+    });
+  });
+
   describe('mcp block (epic #92)', () => {
     const MCP_DEFAULTS = {
       enabled: true,

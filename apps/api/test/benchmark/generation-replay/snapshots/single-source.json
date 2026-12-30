@@ -5909,6 +5909,15 @@
      "completionTokens": 0,
      "llmCalls": 0,
      "ms": "<ms>",
+     "name": "read_context",
+     "promptTokens": 0,
+     "status": "skipped",
+     "warehouseQueries": 0
+    },
+    {
+     "completionTokens": 0,
+     "llmCalls": 0,
+     "ms": "<ms>",
      "name": "profile_tables",
      "promptTokens": 0,
      "status": "done",
@@ -11477,6 +11486,15 @@
      "completionTokens": 0,
      "llmCalls": 0,
      "ms": "<ms>",
+     "name": "read_context",
+     "promptTokens": 0,
+     "status": "skipped",
+     "warehouseQueries": 0
+    },
+    {
+     "completionTokens": 0,
+     "llmCalls": 0,
+     "ms": "<ms>",
      "name": "profile_tables",
      "promptTokens": 0,
      "status": "done",
@@ -16149,6 +16167,15 @@
      "completionTokens": 0,
      "llmCalls": 0,
      "ms": "<ms>",
+     "name": "read_context",
+     "promptTokens": 0,
+     "status": "skipped",
+     "warehouseQueries": 0
+    },
+    {
+     "completionTokens": 0,
+     "llmCalls": 0,
+     "ms": "<ms>",
      "name": "profile_tables",
      "promptTokens": 0,
      "status": "done",
@@ -16953,6 +16980,15 @@
    },
    "outcome": "completed",
    "phases": [
+    {
+     "completionTokens": 0,
+     "llmCalls": 0,
+     "ms": "<ms>",
+     "name": "read_context",
+     "promptTokens": 0,
+     "status": "skipped",
+     "warehouseQueries": 0
+    },
     {
      "completionTokens": 0,
      "llmCalls": 0,
