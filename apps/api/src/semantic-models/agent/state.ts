@@ -15,6 +15,7 @@ import type { SourceScope } from '../sources/dataset-source';
 import type { RunEvidenceReport } from '../evidence/collect-run-evidence';
 import type { ObservedUsage } from '../evidence/observed-usage';
 import type { GivenCall, GivenSection } from '../context/given-context';
+import type { RunCallContext } from '../context/run-call-context';
 import type { DomainProposal } from './nodes/suggest-domains';
 
 export const AgentState = Annotation.Root({
@@ -39,6 +40,11 @@ export const AgentState = Annotation.Root({
     default: () => null,
   }),
   instructions: Annotation<string | null>({
+    reducer: (_, next) => next,
+    default: () => null,
+  }),
+  // SCE.5: what each model call reads of the context (`read_context`); without it the calls read `instructions`
+  context: Annotation<RunCallContext | null>({
     reducer: (_, next) => next,
     default: () => null,
   }),

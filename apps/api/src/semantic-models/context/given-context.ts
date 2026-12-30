@@ -1,6 +1,6 @@
 /**
  * What of the generation context a model call of a run was given (#1348): the
- * parts, or their sections, by id, with the tables they name. The provenance
+ * parts, or their sections (#1339), by id, with the tables they name. The provenance
  * of an element is made from this, never from what a model says it used. Ids
  * and names only: a text is read once, to find the names in it. Pure.
  */
@@ -8,15 +8,19 @@ import type { OSIDataset } from '../agent/osi/types';
 import { evidenceTableOf } from '../evidence/run-tables';
 import { isQueryDataset } from '../sources/dataset-source';
 import { QUERY_TABLE_SCHEMA, type RunSource, type RunTable } from '../sources/run-sources';
+import type { PromptContext } from './context-block';
+import type { MatchedSection } from './context-content';
 import type { ContextPartKind } from './context-parts';
 import type { RunContextPart } from './run-context.service';
-import { sectionMatcher, type SectionTarget } from './sections/match-sections';
+import { pacer } from './sections/context-sections.service';
+import { sectionMatcher, type MatchableSection, type SectionTarget } from './sections/match-sections';
 import { selectionVocabulary, type SelectedTable } from './sections/section-vocabulary';
 
 /** A part of the context, or one section of it. */
 export interface GivenSection {
   kind: 'note' | 'document' | 'sql_file';
-  partId: string;
+  /** Absent for a text that is no part of the model's context (`RunContextPart.unsaved`). */
+  partId?: string;
   /** Absent for a whole part. */
   sectionId?: string;
   /** Of a PDF. */
@@ -40,26 +44,60 @@ export interface GivenCall {
 
 const KINDS: Readonly<Record<ContextPartKind, GivenSection['kind']>> = { text: 'note', file: 'document', sql: 'sql_file' };
 
-/** The parts of the context of a run, each with what it names of `tables`. */
-export function givenSections(parts: readonly RunContextPart[], tables: readonly SelectedTable[]): GivenSection[] {
+/**
+ * The parts of the context of a run, and the sections its calls choose from
+ * when they do not read it whole, each with what it names of `tables`. The
+ * columns are known only now that the tables are profiled, so what a section
+ * names is looked up again. Other work runs in between.
+ */
+export async function givenSections(
+  parts: readonly RunContextPart[],
+  tables: readonly SelectedTable[],
+  sections: Iterable<{ section: MatchedSection; text: string }> = [],
+): Promise<GivenSection[]> {
   if (parts.length === 0) return [];
-  // A note that names every table is still about each of them
+  // A text that names every table is still about each of them
   const match = sectionMatcher(selectionVocabulary(tables), { generalShare: 1 });
-  return parts.map(({ id, kind, title, text }) => ({
-    kind: KINDS[kind],
-    partId: id,
-    targets: match({ heading: title, text }).targets.map(({ matches: _matches, ...target }) => target),
-  }));
+  const targetsOf = (section: MatchableSection) => match(section).targets.map(({ matches: _matches, ...target }) => target);
+  const pause = pacer();
+  const given: GivenSection[] = [];
+  for (const { id, kind, title, text, unsaved } of parts) {
+    given.push({ kind: KINDS[kind], ...(unsaved ? {} : { partId: id }), targets: targetsOf({ heading: title, text }) });
+    await pause();
+  }
+  for (const { section, text } of sections) {
+    const { id, partId, kind, heading, pageFrom, pageTo } = section;
+    given.push({
+      kind: KINDS[kind],
+      partId,
+      sectionId: id,
+      ...(pageFrom === null ? {} : { pageFrom }),
+      ...(pageTo === null ? {} : { pageTo }),
+      targets: targetsOf({ heading, text }),
+    });
+    await pause();
+  }
+  return given;
 }
 
 /**
- * What a call was given of the context. Every call of a run reads the whole
- * context, so each is given every part. The one place that knows it.
+ * What a call was given of the context, told from the very context its prompt
+ * starts with: every part, or the notes and the sections that were chosen for
+ * it. The one place that knows it.
  */
-export const sectionsOfCall = (state: { contextGiven?: GivenSection[] }, _call: Pick<GivenCall, 'step' | 'tables'>): readonly GivenSection[] => state.contextGiven ?? [];
+export function sectionsOfCall({ contextGiven = [] }: { contextGiven?: GivenSection[] }, context: PromptContext): readonly GivenSection[] {
+  const chosen = typeof context === 'object' ? context?.sections : undefined;
+  if (!chosen) return contextGiven.filter((s) => s.sectionId === undefined);
+  const known = new Map(contextGiven.map((s) => [s.sectionId, s]));
+  return [...contextGiven.filter((s) => s.kind === 'note' && s.sectionId === undefined), ...chosen.flatMap((id) => known.get(id) ?? [])];
+}
 
-/** The record of a call, for the state of the run. */
-export const givenCall = (state: { contextGiven?: GivenSection[] }, step: ProvenanceStep, tables: CallTable[]): GivenCall => ({ step, tables, sections: sectionsOfCall(state, { step, tables }) });
+/** The record of a call, for the state of the run. `context`: what its prompt starts with. */
+export const givenCall = (state: { contextGiven?: GivenSection[] }, step: ProvenanceStep, tables: CallTable[], context: PromptContext): GivenCall => ({
+  step,
+  tables,
+  sections: sectionsOfCall(state, context),
+});
 
 /** The table of a dataset as a call names it; null when its source cannot be told. */
 export function callTableOf(dataset: OSIDataset, sources: readonly RunSource[]): CallTable | null {

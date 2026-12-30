@@ -1,10 +1,12 @@
-/** What a finished run learned from views and SQL files (#1347): how much of each was read and what was found. Why the rest was not is in `EvidenceNotUsed`. */
+/** What a finished run read of views and SQL files (#1347), with how much of each and what was found, and what it could not use of its context (#1339). What it could not use of the SQL is in `EvidenceNotUsed`. */
 import { useEffect, useState } from 'react';
 import { Box, Typography } from '@mui/material';
 import { getEvidenceSummary, type EvidenceSourceReport, type RunEvidenceReport } from '../../../services/semanticModelEvidence';
+import type { RunContextReport } from '../../../services/semanticModelRuns';
+import { getGenerationContext } from '../../../services/semanticModelSuggestions';
 import type { SemanticModelSource } from '../../../types';
 import { keyLabel } from '../modelSources';
-import { CLAIM_LABELS, evidenceCount, evidenceNotes, hasFileInstead, type EvidenceNote } from './evidenceText';
+import { CLAIM_LABELS, evidenceCount, evidenceNotes, hasFileInstead, namedParts, type EvidenceNote } from './evidenceText';
 import { n, plural } from './runReport';
 
 /** Sources listed; the rest are counted. */
@@ -26,6 +28,37 @@ export function useFileNames(modelId: string | null, evidence: RunEvidenceReport
     };
   }, [modelId, wanted]);
   return names;
+}
+
+/** The names of the files of the context, by part; asked for only when the report names one. */
+export function useContextFileNames(modelId: string | null, context: RunContextReport | null): Map<string, string> {
+  const [names, setNames] = useState<Map<string, string>>(new Map());
+  const wanted = context !== null && namedParts(context).length > 0;
+  useEffect(() => {
+    if (!modelId || !wanted) return;
+    let live = true;
+    getGenerationContext(modelId)
+      .then(({ parts }) => live && setNames(new Map((parts ?? []).flatMap((p) => (p.fileName || p.title ? [[p.id, p.fileName || p.title] as const] : [])))))
+      // They are then "A file"
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [modelId, wanted]);
+  return names;
+}
+
+/** `notes`: of `contextNotUsed`. */
+export function ContextNotUsed({ notes }: { notes: readonly EvidenceNote[] }) {
+  return (
+    <Box component="ul" aria-label="Context that was not used" sx={{ m: 0, p: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+      {notes.map((note, i) => (
+        <Typography key={i} component="li" variant="body2" sx={{ color: note.warning ? 'warning.main' : 'text.secondary', overflowWrap: 'anywhere' }}>
+          {note.text}
+        </Typography>
+      ))}
+    </Box>
+  );
 }
 
 export interface EvidenceRow {

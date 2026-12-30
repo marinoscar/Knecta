@@ -33,6 +33,7 @@ export const RUN_CODES = [
 export type RunCode = (typeof RUN_CODES)[number] | CommonJobCode;
 
 export type RunStepKey =
+  | 'read_context'
   | 'profile_tables'
   | 'collect_evidence'
   | 'describe_datasets'
@@ -46,9 +47,10 @@ export type RunStep = JobStep<RunStepKey, RunCode>;
 /** The weights follow how long a step takes: one model call per table is most of a run. */
 export const RUN_STEPS = new JobSteps<RunStepKey, (typeof RUN_CODES)[number]>(
   [
+    { key: 'read_context', weight: 2 },
     { key: 'profile_tables', weight: 15 },
     { key: 'collect_evidence', weight: 5 },
-    { key: 'describe_datasets', weight: 40 },
+    { key: 'describe_datasets', weight: 38 },
     { key: 'prove_relationships', weight: 12 },
     { key: 'cross_source_relationships', weight: 10 },
     { key: 'suggest_domains', weight: 3 },
@@ -60,6 +62,7 @@ export const RUN_STEPS = new JobSteps<RunStepKey, (typeof RUN_CODES)[number]>(
 
 /** The nodes of the graph: the step each belongs to, and the words of its `step_start` event. */
 export const RUN_NODES: Record<string, { step: RunStepKey; label: string }> = {
+  read_context: { step: 'read_context', label: 'Read your context' },
   profile_tables: { step: 'profile_tables', label: 'Profiling Tables' },
   collect_evidence: { step: 'collect_evidence', label: 'Learn from how the data is used' },
   describe_datasets: { step: 'describe_datasets', label: 'Describing Datasets' },

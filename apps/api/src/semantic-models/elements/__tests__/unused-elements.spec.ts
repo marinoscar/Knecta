@@ -82,6 +82,12 @@ describe('unusedElements (#1350)', () => {
       expect((await unused([metric(['orders', 'customers'])])).ids).toEqual(['x']);
     });
 
+    it('say nothing of a metric with CASE, which a view shows in another form (#1348)', async () => {
+      const formula = (expression: string) => ({ expression: { dialects: [{ dialect: 'ANSI_SQL', expression }] } });
+      expect((await unused([metric(['orders'])], { fragment: formula("SUM(case when orders.status = 'paid' THEN orders.total END)") })).ids).toEqual([]);
+      expect((await unused([metric(['orders'])], { fragment: formula('SUM(orders.case_total)') })).ids).toEqual(['x']);
+    });
+
     it.each([
       ['a relationship without a fragment', join, null],
       ['a relationship with a dataset that is not in the model', join, { from: 'orders', to: 'gone' }],

@@ -333,7 +333,11 @@ export interface SemanticModelSystemSettings {
   profiling?: { randomSample?: boolean };
   /** A limit an older API does not know is absent. */
   llm?: Partial<SemanticModelLlmSettings>;
-  context?: { files?: Partial<SemanticModelContextFilesSettings> };
+  /**
+   * `wholeShare` and `callShare` (#1339): parts of the model's window. Up to the first, every step reads the whole
+   * context; the second is the most of it one call reads. An older API does not know them.
+   */
+  context?: { files?: Partial<SemanticModelContextFilesSettings>; wholeShare?: number; callShare?: number };
   /** #1347, #1348: learning from view definitions and SQL files; an older API does not know it, or not every key. */
   evidence?: { enabled?: boolean; views?: { enabled?: boolean }; minFingerprints?: number };
   [key: string]: unknown;

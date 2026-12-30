@@ -13,7 +13,7 @@
  * stored in the run's LLM traces and never logged.
  */
 import type { ColumnProfile, TableProfile } from '../profile/table-profile';
-import { contextBlock } from '../../context/context-block';
+import { contextBlock, type PromptContext } from '../../context/context-block';
 
 export interface DescribeBatch {
   /** 1-based batch number and batch count */
@@ -29,8 +29,8 @@ export interface DescribePromptParams {
   connection?: string;
   modelName: string;
   batch: DescribeBatch;
-  /** The generation context (and run instructions): first in the prompt, whole. */
-  context?: string | null;
+  /** The generation context (and run instructions): first in the prompt. */
+  context?: PromptContext;
   /** `describeUsageBlock`: after the context, before the rest. */
   usage?: string;
   /** Notes for this call only (a draft request). */

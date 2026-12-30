@@ -27,6 +27,8 @@ export interface VocabularyTable {
   columns: readonly VocabularyColumn[];
   /** What else it is called: the names and labels of its datasets. */
   aliases?: readonly string[];
+  /** It is in the schema of a table of the run, and nobody chose it (#1339). */
+  notInRun?: boolean;
 }
 
 /** The tables a section can be about. */
@@ -53,6 +55,8 @@ export interface SectionMatch {
   scope: 'general' | 'targeted';
   /** In the order of the vocabulary, a table before its columns; empty when general. */
   targets: SectionTarget[];
+  /** The section names tables, and none of them is in the run; it then has no target. */
+  notInRun?: true;
 }
 
 /** A section that names more of the tables than this is about no table in particular. */
@@ -81,6 +85,33 @@ function words(): Uint8Array {
 const startOf = (text: string, at: number, end: number) => (text.charCodeAt(at) * 31 + (at + 1 < end ? text.charCodeAt(at + 1) : 0)) & 0xffff;
 
 const lower = (text: string) => text.toLowerCase();
+
+/** Written as no word of a sentence is: `order_lines`, `T001`, `OrderLines`, `ORDERS`. */
+const isIdentifier = (written: string) => /[_$\d]|\p{Ll}\p{Lu}/u.test(written) || (written !== lower(written) && written === written.toUpperCase());
+/** From the start of its line: marks of a list, a heading or a cell only. */
+const LINE_STARTS = /(?:^|[\r\n])[\s|#*>+•\-–—\d.)]*$/;
+const AFTER_TABLE = /(?<![\p{L}\p{N}_])(?:table|view|tabla|vista)[ \t]+$/iu;
+const BEFORE_TABLE = /^[ \t]+(?:table|view)(?![\p{L}\p{N}_])/iu;
+/** The name ends there: the end of a cell or a line, or a description of it begins. */
+const NAME_ENDS = /^[ \t*]*(?:[|:;=(\t]|,(?=\S)|[-–—][ \t]|[\r\n]|$)/;
+/** Characters looked at before and after a name. */
+const AROUND_NAME = 40;
+
+/**
+ * Whether the text means the table and not the word: `customers` in a sentence
+ * can be either. Asked only for a table that is not in the run, where a wrong
+ * yes would leave out what every call should read.
+ */
+function namesTheTable(text: string, start: number, end: number): boolean {
+  if (isIdentifier(text.slice(start, end))) return true;
+  if (text[start - 1] in OPENING && text[end] === CLOSING[text[start - 1]]) return true;
+  const from = Math.max(0, start - AROUND_NAME);
+  const before = text.slice(from, start);
+  // A cut line has no start
+  const line = from === 0 || /[\r\n]/.test(before) ? before : `x${before}`;
+  const after = text.slice(end, end + AROUND_NAME);
+  return AFTER_TABLE.test(before) || BEFORE_TABLE.test(after) || (LINE_STARTS.test(line) && NAME_ENDS.test(after));
+}
 const plain = (name: string) => lower(name).replace(/\s+/g, ' ').trim();
 
 interface IndexedName {
@@ -98,6 +129,8 @@ interface IndexedName {
 interface Found {
   matches: number;
   columns: Map<string, number>;
+  /** For a table that is not in the run: the name can mean nothing but the table. */
+  certain: boolean;
 }
 
 /** A name in the text: a word, or what stands in quotes. */
@@ -159,16 +192,22 @@ class SectionMatcher {
   match({ heading, text, kind }: MatchableSection): SectionMatch {
     if (kind === 'text' || this.tables.length === 0) return { scope: 'general', targets: [] };
     const found = new Map<number, Found>();
-    this.read(text, found);
+    this.read(text, found, false);
     if (heading) {
       // The heading is mostly in the text already: it only adds the tables that the text does not name
       const above = new Map<number, Found>();
-      this.read(heading, above);
-      for (const [table, what] of above) if (!found.has(table)) found.set(table, what);
+      this.read(heading, above, true);
+      for (const [table, what] of above) {
+        const inText = found.get(table);
+        if (inText) inText.certain ||= what.certain;
+        else found.set(table, what);
+      }
     }
+    const inRun = [...found].filter(([table]) => !this.tables[table].notInRun);
+    if (inRun.length === 0) return { scope: 'general', targets: [], ...([...found.values()].some((what) => what.certain) ? { notInRun: true as const } : {}) };
     const tooMany = found.size > 1 && found.size > this.tables.length * this.generalShare;
-    if (found.size === 0 || tooMany) return { scope: 'general', targets: [] };
-    return { scope: 'targeted', targets: [...found].sort(([a], [b]) => a - b).flatMap(([table, what]) => this.targetsOf(table, what)) };
+    if (tooMany) return { scope: 'general', targets: [] };
+    return { scope: 'targeted', targets: inRun.sort(([a], [b]) => a - b).flatMap(([table, what]) => this.targetsOf(table, what)) };
   }
 
   private targetsOf(at: number, { matches, columns }: Found): SectionTarget[] {
@@ -180,7 +219,7 @@ class SectionMatcher {
     ];
   }
 
-  private read(source: string, found: Map<number, Found>): void {
+  private read(source: string, found: Map<number, Found>, isHeading: boolean): void {
     // Markdown writes `ORDER\_LINES`
     const text = source.includes('\\_') ? source.replaceAll('\\_', '_') : source;
     // Once for the whole text; a few letters are longer in lower case, and then each word is lowered
@@ -194,12 +233,12 @@ class SectionMatcher {
       const end = this.wordEnd(text, i);
       const canBeName = end - i <= this.longestWord && (!lowered || this.starts[startOf(lowered, i, end)]);
       const names = canBeName ? this.names.get(lowered ? lowered.slice(i, end) : lower(text.slice(i, end))) : undefined;
-      i = (names && this.nameAt(text, i, end, names, found)) || end;
+      i = (names && this.nameAt(text, i, end, names, found, isHeading)) || end;
     }
   }
 
   /** Records the longest of `names` that stands here, and gives the place after it and its column; 0 when none counts. */
-  private nameAt(text: string, start: number, wordEnd: number, names: readonly IndexedName[], found: Map<number, Found>): number {
+  private nameAt(text: string, start: number, wordEnd: number, names: readonly IndexedName[], found: Map<number, Found>, isHeading: boolean): number {
     for (const name of names) {
       const end = this.endOf(text, wordEnd, name.rest);
       if (end < 0) continue;
@@ -217,7 +256,12 @@ class SectionMatcher {
         return after!.end;
       }
       if (!qualified && !name.alone) continue;
-      for (const t of tables) this.foundOf(found, t).matches++;
+      let certain: boolean | undefined = isHeading || !!qualified || !!after || undefined;
+      for (const t of tables) {
+        const what = this.foundOf(found, t);
+        what.matches++;
+        if (this.tables[t].notInRun && !what.certain) what.certain = certain ??= namesTheTable(text, start, end);
+      }
       return end;
     }
     return 0;
@@ -225,7 +269,7 @@ class SectionMatcher {
 
   private foundOf(found: Map<number, Found>, table: number): Found {
     let what = found.get(table);
-    if (!what) found.set(table, (what = { matches: 0, columns: new Map() }));
+    if (!what) found.set(table, (what = { matches: 0, columns: new Map(), certain: false }));
     return what;
   }
 

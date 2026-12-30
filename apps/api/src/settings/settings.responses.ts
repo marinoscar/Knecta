@@ -296,6 +296,8 @@ export const SystemSettingsSchema = component(
           maxPdfMb: z.number().describe('Largest PDF that can be added as context, in MB.'),
           maxPages: z.number().describe('Most pages of such a PDF.'),
         }),
+        wholeShare: z.number().describe('Up to this part of the window of a model, the context goes whole into every call.'),
+        callShare: z.number().describe('The most of the window that the context of one call takes when it does not go whole.'),
       }),
       evidence: z.object({
         enabled: z.boolean().describe('A run also learns from the SQL people wrote: views and SQL files.'),

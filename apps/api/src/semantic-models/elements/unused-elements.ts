@@ -28,6 +28,10 @@ function canTell(row: Row): boolean {
   return !Array.isArray(row.provenance) || row.provenance.length < MAX_PROVENANCE_ENTRIES;
 }
 
+/** PostgreSQL prints a CASE in a view with casts, so a view with the same formula matches no metric (#1348). */
+const canMatch = (row: Row, fragment: Obj | null): boolean =>
+  row.kind !== 'metric' || !/\bcase\b/i.test(String(fragment?.expression?.dialects?.[0]?.expression ?? ''));
+
 /** The datasets an element is about; empty when that is not known. */
 function datasetNamesOf(row: Row, fragment: Obj | null): unknown[] {
   if (row.kind === 'dataset') return [row.key];
@@ -68,7 +72,8 @@ export async function unusedElements(
   return new Set(
     candidates
       .filter((row) => {
-        const key = sourceKeyOf(datasetNamesOf(row, fragmentOf(row)), datasets, sources);
+        const fragment = fragmentOf(row);
+        const key = canMatch(row, fragment) ? sourceKeyOf(datasetNamesOf(row, fragment), datasets, sources) : null;
         return key !== null && readKeys.has(`${row.runId}:${key}`);
       })
       .map((row) => row.id),

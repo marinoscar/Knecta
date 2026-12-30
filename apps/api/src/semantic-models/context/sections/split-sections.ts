@@ -4,13 +4,15 @@
  * call. The texts of the sections of a part, one after the other, are the text
  * of the part, character for character.
  */
+import { createHash } from 'crypto';
 import type { ContextPartKind } from '../context-parts';
+import { contentId } from '../content-id';
 import { csvBlocks, CSV_ROWS, jsonBlocks, yamlBlocks } from './data-blocks';
 import { markdownBlocks, plainBlocks } from './prose-blocks';
 import { packBlocks, PARAGRAPHS, type Block, type Range } from './section-blocks';
 
-/** Raised with every change of these rules: older sections are then made again. */
-export const SECTIONS_SPLITTER_VERSION = 1;
+/** Raised with every change of these rules: older sections are then made again. 2: their ids are made from their text (#1348). */
+export const SECTIONS_SPLITTER_VERSION = 2;
 
 export interface SectionSource {
   kind: ContextPartKind;
@@ -27,6 +29,15 @@ export interface SectionDraft {
   pageTo: number | null;
   text: string;
 }
+
+export const sectionHash = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
+
+/**
+ * The id of a section: the same in a run, which splits in memory, and in the
+ * rows of the part. So the provenance of an element can name a section that is
+ * stored only later; another text at its place has another id (#1348).
+ */
+export const sectionIdOf = (partId: string, position: number, contentHash: string): string => contentId(`semantic-model-context-section:${partId}:${position}:${contentHash}`);
 
 function sectionsOf({ kind, title, text, pageStarts }: SectionSource): Iterable<Range & { heading: string | null }> {
   // What a person typed is never split

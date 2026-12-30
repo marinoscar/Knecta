@@ -128,7 +128,7 @@ const DEPRECATED = 'Deprecated: read `steps`, `stepIndex` and `percent`.';
 export const SemanticModelRunProgressSchema = component(
   'SemanticModelRunProgress',
   JobProgressSchema.extend({
-    errorDetails: openObject('The numbers behind `context_exceeds_model_window`; null otherwise.').nullable(),
+    errorDetails: openObject('The numbers behind `context_exceeds_model_window`: `generalTokens`, `budgetTokens` and `window` when what goes to every call is too large, else the size of the prompt and of the window; null otherwise.').nullable(),
     failedTables: z.array(z.string()).describe('Tables that could not be profiled or described.'),
     tokensUsed: z.object({ prompt: z.number(), completion: z.number(), total: z.number() }),
     relationships: z.array(CheckedRelationshipSchema).optional().describe('Relationships checked so far; only of a run over several connections.'),
@@ -165,7 +165,7 @@ export const SemanticModelRunSchema = component(
     cachedTokens: z.number().nullable(),
     llmProvider: z.string().nullable(),
     llmModel: z.string().nullable(),
-    report: openObject('Report of the run: outcome, failed tables, validation, review and phases. Its keys depend on the version that wrote it.').nullable(),
+    report: openObject('Report of the run: outcome, failed tables, validation, review, phases and `context` (whole or selected, files read, per step how many sections were sent and held back, and those about tables that are not in the run, with a code when the other tables of its schemas could not all be listed; counts, codes and ids only). Its keys depend on the version that wrote it.').nullable(),
     startedAt: dateTime().nullable(),
     completedAt: dateTime().nullable(),
     createdByUserId: z.string().nullable(),
@@ -220,7 +220,7 @@ export const SemanticModelRunSummarySchema = component(
     cachedTokens: z.number().nullable(),
     llmProvider: z.string().nullable(),
     llmModel: z.string().nullable(),
-    report: openObject('Report of the run: outcome, failed tables, validation, review and phases. Its keys depend on the version that wrote it.').nullable(),
+    report: openObject('Report of the run: outcome, failed tables, validation, review, phases and `context` (whole or selected, files read, per step how many sections were sent and held back, and those about tables that are not in the run, with a code when the other tables of its schemas could not all be listed; counts, codes and ids only). Its keys depend on the version that wrote it.').nullable(),
     startedAt: dateTime().nullable(),
     completedAt: dateTime().nullable(),
     createdByUserId: z.string().nullable(),
@@ -274,7 +274,7 @@ export const SemanticModelRunDetailSchema = component(
     cachedTokens: z.number().nullable(),
     llmProvider: z.string().nullable(),
     llmModel: z.string().nullable(),
-    report: openObject('Report of the run: outcome, failed tables, validation, review and phases. Its keys depend on the version that wrote it.').nullable(),
+    report: openObject('Report of the run: outcome, failed tables, validation, review, phases and `context` (whole or selected, files read, per step how many sections were sent and held back, and those about tables that are not in the run, with a code when the other tables of its schemas could not all be listed; counts, codes and ids only). Its keys depend on the version that wrote it.').nullable(),
     startedAt: dateTime().nullable(),
     completedAt: dateTime().nullable(),
     createdByUserId: z.string().nullable(),
@@ -313,7 +313,7 @@ export const SemanticModelRunListItemSchema = component(
     cachedTokens: z.number().nullable(),
     llmProvider: z.string().nullable(),
     llmModel: z.string().nullable(),
-    report: openObject('Report of the run: outcome, failed tables, validation, review and phases. Its keys depend on the version that wrote it.').nullable(),
+    report: openObject('Report of the run: outcome, failed tables, validation, review, phases and `context` (whole or selected, files read, per step how many sections were sent and held back, and those about tables that are not in the run, with a code when the other tables of its schemas could not all be listed; counts, codes and ids only). Its keys depend on the version that wrote it.').nullable(),
     startedAt: dateTime().nullable(),
     completedAt: dateTime().nullable(),
     createdByUserId: z.string().nullable(),
@@ -458,7 +458,7 @@ const ProvenanceSchema = jsonColumn(
     .array(
       z.object({
         kind: z.enum(PROVENANCE_KINDS),
-        partId: z.string().optional().describe('The context part of a note, a document or a SQL file. It may be deleted by now.'),
+        partId: z.string().optional().describe('The context part of a note, a document or a SQL file. It may be deleted by now. Absent for a text that was given to one run only.'),
         sectionId: z.string().optional().describe('The section of the part; absent when the whole part was given.'),
         pageFrom: z.number().optional().describe('First page, of a PDF.'),
         pageTo: z.number().optional(),
@@ -967,7 +967,7 @@ export const GenerationContextUpdatedSchema = component(
   'GenerationContextUpdated',
   z.object({
     semanticModelId: z.string(),
-    context: z.string().nullable().describe('The joined text of the parts, as the AI reads it.'),
+    context: z.string().nullable().describe('The joined text of the parts. The AI reads it whole, or of a large one the parts each call needs.'),
     parts: z.array(ContextPartSchema),
     length: z.number(),
     createdBy: ContextUserSchema.nullable(),
@@ -1385,8 +1385,15 @@ export const ContextMeasureSchema = component(
     modelWindowTokens: z.number().nullable().describe('Smallest known window among the models that read the context; null when none is known.'),
     share: z.number().nullable().describe('Part of that window the context takes (over 1 when it does not fit).'),
     fitsOneCall: z.boolean().nullable().describe('Null when it cannot be said: a model whose window is not known.'),
+    mode: z.enum(['whole', 'selected']).nullable().describe('`whole`: every call reads the whole context. `selected`: the calls of at least one phase read the typed text, the general sections of the files and the sections about their tables. Null when no window is known.'),
+    limits: z.object({
+      windowTokens: z.number().describe('Smallest window among the models that read the context; 120,000 is assumed for one that is not known.'),
+      windowKnown: z.boolean().describe('False when that window is the assumed one.'),
+      wholeTokens: z.number().describe('The largest context that goes whole to every call (`semanticModel.context.wholeShare`).'),
+      callTokens: z.number().describe('The most one call gets of a larger context (`semanticModel.context.callShare`).'),
+    }),
     perRunCalls: z.number().nullable(),
-    perRunTokensEstimate: z.number().nullable(),
+    perRunTokensEstimate: z.number().nullable().describe('Of the context, over all calls; the most it can be when calls read a part of it.'),
   }),
 );
 
@@ -1394,7 +1401,7 @@ export const GenerationContextSchema = component(
   'GenerationContext',
   z.object({
     semanticModelId: z.string(),
-    context: z.string().nullable().describe('The joined text of the parts, as the AI reads it.'),
+    context: z.string().nullable().describe('The joined text of the parts. The AI reads it whole, or of a large one the parts each call needs.'),
     parts: z.array(ContextPartSchema),
     length: z.number(),
     createdBy: ContextUserSchema.nullable(),
@@ -1403,6 +1410,21 @@ export const GenerationContextSchema = component(
     modelVersion: z.number(),
     limits: ContextLimitsSchema,
   }).describe('`GET`/`PUT /api/semantic-models/:id/context`.'),
+);
+
+export const ContextSectionSchema = component(
+  'ContextSection',
+  z.object({
+    id: z.string(),
+    partId: z.string(),
+    title: z.string(),
+    fileName: z.string().nullable().describe('Of a file Knecta read.'),
+    kind: z.enum(['text', 'file', 'sql']),
+    heading: z.string().nullable(),
+    pageFrom: z.number().nullable().describe('First page, of a PDF.'),
+    pageTo: z.number().nullable(),
+    text: z.string(),
+  }).describe('`GET /api/semantic-models/:id/context/sections/:sectionId`.'),
 );
 
 export const DraftContextSchema = component(

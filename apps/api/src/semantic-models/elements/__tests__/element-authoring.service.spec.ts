@@ -141,10 +141,11 @@ describe('ElementAuthoringService.create (#620)', () => {
     const t = await setup();
     const old = t.row('metric', 'total_revenue');
     await t.elements.review(t.id, old.id, 'rejected', t.version(), USER);
-    Object.assign(t.row('metric', 'total_revenue'), { origin: 'generated', checkStatus: 'failed', reasonCode: 'dry_run_failed', evidence: { a: 1 }, editedByUser: true, runId: 'run' });
+    Object.assign(t.row('metric', 'total_revenue'), { origin: 'generated', checkStatus: 'failed', reasonCode: 'dry_run_failed', evidence: { a: 1 }, editedByUser: true, runId: 'run', provenance: [{ kind: 'profile' }] });
     const r = await t.create({ kind: 'metric', fragment: metric('total_revenue') });
     expect(r.element.id).toBe(old.id);
-    expect(t.row('metric', 'total_revenue')).toMatchObject(FRESH);
+    // #1348: what was known of the old one is not of the one a person wrote
+    expect(t.row('metric', 'total_revenue')).toMatchObject({ ...FRESH, provenance: null });
   });
 
   it('a re-created dataset resets its fields and drops the orphans nothing can restore', async () => {

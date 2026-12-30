@@ -21,7 +21,7 @@ import {
   type NextPart,
   type StoredPart,
 } from './context-part-rows';
-import { ContextPartContent, countWords, joinContextParts, sameParts, textAsParts, type ContextPartWrite } from './context-parts';
+import { ContextPartContent, countWords, joinContextParts, sameParts, textAsParts, type ContextPartKind, type ContextPartWrite } from './context-parts';
 import { assertModelNotDeleting } from '../deletion/model-deletion-guard';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { ContextSectionsService, type SectionCounts } from './sections/context-sections.service';
@@ -72,6 +72,20 @@ export interface GenerationContextView {
   limits: ContextLimits;
 }
 
+/** `GET /api/semantic-models/:id/context/sections/:sectionId`: one section of the saved context. */
+export interface ContextSectionView {
+  id: string;
+  partId: string;
+  title: string;
+  fileName: string | null;
+  kind: ContextPartKind;
+  heading: string | null;
+  /** Of a PDF. */
+  pageFrom: number | null;
+  pageTo: number | null;
+  text: string;
+}
+
 /** Where a context write came from (audit meta). */
 export type ContextWriteSource = 'context_route' | 'regeneration_run' | 'restore';
 
@@ -102,6 +116,8 @@ type ContextRow = {
   contextParts: StoredPart[];
 };
 
+const modelNotFound = (modelId: string) => new NotFoundException(`Semantic model with ID ${modelId} not found`);
+
 /**
  * SMS.1 (#460), SMC.7 (#642): read and write the generation context of a
  * semantic model, an ordered list of parts without a length limit.
@@ -131,6 +147,15 @@ export class GenerationContextService {
   async get(modelId: string): Promise<GenerationContextView> {
     const row = await this.load(modelId);
     return this.view(row);
+  }
+
+  /** 404 `CONTEXT_SECTION_NOT_FOUND` for one that is no longer in the saved context of this model. */
+  async section(modelId: string, sectionId: string): Promise<ContextSectionView> {
+    if ((await this.prisma.semanticModel.count({ where: { id: modelId } })) === 0) throw modelNotFound(modelId);
+    const section = await this.sections.sectionOf(modelId, sectionId);
+    if (!section) throw new NotFoundException({ code: 'CONTEXT_SECTION_NOT_FOUND', message: 'This text is no longer in the context of the model' });
+    const { id, heading, pageFrom, pageTo, text, part } = section;
+    return { id, partId: part.id, title: part.title, fileName: part.fileName, kind: part.kind, heading, pageFrom, pageTo, text };
   }
 
   /**
@@ -338,7 +363,7 @@ export class GenerationContextService {
 
   private async load(modelId: string): Promise<ContextRow> {
     const row = (await this.prisma.semanticModel.findUnique({ where: { id: modelId }, select: CONTEXT_SELECT })) as ContextRow | null;
-    if (!row) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
+    if (!row) throw modelNotFound(modelId);
     return row;
   }
 
