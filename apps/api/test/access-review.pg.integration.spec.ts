@@ -65,8 +65,10 @@ describeAccessPg('Access review on PostgreSQL (#1384)', () => {
     subject: !to ? ('everyone' as const) : 'userId' in to ? ('user' as const) : ('group' as const),
     ...to,
   });
+  /** Grants are listed by time, then id: each one made here is a second later than the one before, so none tie. */
+  let grantedAt = Date.UTC(2026, 0, 1);
   const grant = async (...args: Parameters<typeof grantData>) => {
-    await prisma.accessGrant.create({ data: grantData(...args) });
+    await prisma.accessGrant.create({ data: { ...grantData(...args), createdAt: new Date((grantedAt += 1000)) } });
   };
 
   const get = (path: string, who: Person = admin) => request(real.app.getHttpServer()).get(`/api/access/review${path}`).set('Authorization', `Bearer ${who.token}`);
