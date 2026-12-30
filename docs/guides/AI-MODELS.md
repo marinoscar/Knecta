@@ -45,7 +45,26 @@ A model needs a new test after its step settings or its provider's settings chan
 
 A model must also be on, and so must its provider. The **Who can use it** column of the providers page shows **Everyone**, **Some people** or **Admins only**.
 
-**Sharing has no screen yet.** Use the API, with the sign-in of an administrator. A personal access token cannot change who has access.
+Only administrators change who can use a model.
+
+1. Open **Administration > LLM providers**.
+2. On the model's row, press **Who can use it** (the people icon), or the chip in the **Who can use it** column.
+3. To add someone, search in **Person or group**, pick the name and press **Add**.
+4. To give the model to everyone who can sign in, set **Everyone else** to **Can use**, and confirm with **Share with everyone**.
+5. To stop sharing, press the cross beside a name, or set **Everyone else** to **No access**.
+6. Press **Done**. Each change is saved as you make it.
+
+![Who can use a model: a group, a person and no access for everyone else](../ux/screenshots/web-admin-llm-model-access-desktop-dark.png)
+
+*Sample data.*
+
+- **Administrators** can always use every model that is on. They do not need to be added.
+- **The default model** is open to everyone. What you set for it has no effect until another model is the default. The dialog says so.
+- A model that is off can be shared. It is used once it and its provider are on.
+
+Groups have no screen yet: create them and set their members through the API (`/api/groups`).
+
+To automate sharing, use these routes. They need an administrator. A personal access token can read them but cannot change who has access.
 
 | Request | What it does |
 |---|---|
@@ -55,7 +74,7 @@ A model must also be on, and so must its provider. The **Who can use it** column
 | `PUT /api/llm/models/{id}/access` | Shares it: `{ "subject": { "kind": "group", "id": "<id>" }, "level": "use" }`. `kind` can be `user`, `group` or `everyone` (no `id`) |
 | `DELETE /api/llm/models/{id}/access/{grantId}` | Stops sharing |
 
-Groups are also managed through the API (`/api/groups`). See [access control](../specs/ACCESS-CONTROL.md#llm-models).
+More in [access control](../specs/ACCESS-CONTROL.md#llm-models).
 
 ## Choose the default model
 

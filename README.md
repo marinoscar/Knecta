@@ -328,7 +328,7 @@ Details: [the administrator guide](docs/guides/AI-USAGE.md) and [the specificati
 An administrator decides which AI models answer questions and who may use each one. People with several pick one for each question.
 
 - Several providers, also of one type, each with its own models. A model must pass a test (connection, structured output, tool calling) before it can be switched on.
-- One default model that everyone may use. A new model is for administrators until it is shared with people or groups. Sharing is done through the API for now; there is no screen for it yet.
+- One default model that everyone may use. A new model is for administrators until it is shared with people or groups. Administrators share it on the LLM providers page.
 - The plus menu in the question box holds Standard or Deep research and the model. With one model there is nothing to choose.
 - Every answer shows its model. A model taken away never stops a question: another one the person may use answers, and the chat says so.
 - Models inside the company's network can be used through an OpenAI-compatible server.

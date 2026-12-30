@@ -711,7 +711,8 @@ A person may use a model when it and its provider are on and one of these holds:
 - Choosing another default changes no grant. Who had the old default only as the default loses it; `GET /api/llm/models/:id/access` of the old one says who keeps it, for the warning before the change.
 - Models the environment variables set up, and the models a benchmark arm names, have no row and are not items.
 - The Data Agent and MCP ask it for every question ([which model a question runs on](#which-model-a-question-runs-on-1393)).
-- **Not built yet:** the web app has no screen to share a model. The providers page shows who can use each one; the Share dialog and Access review come with epic #1372. Until then a model is shared through the API.
+- **On the screen:** an administrator shares a model in the Share dialog of the providers page ([LlmProvidersPage](#llmproviderspage-and-llmprovidersettings)).
+- **Not built yet:** Access review does not list models ([#1384](https://github.com/marinoscar/knecta/issues/1384)).
 
 ### Audit
 
@@ -1189,7 +1190,8 @@ await updateSettings({
 `/admin/settings/llm-providers` shows one card per provider, disabled ones too (`GET /api/llm/providers?scope=all`), and in each card the models of the provider (#1391). **Add provider** is the primary action of the page.
 
 - **Provider:** name, type, address (own server), last test with its details, switch, test, edit, delete, **Add model**.
-- **Models:** a table from `md`, cards below it: name and description, "Who can use it" (**Everyone** for the default model and for one shared with everyone, **Some people** for `sharedWith` `some`, **Admins only** for `administrators`), switch, default (star), edit, delete.
+- **Models:** a table from `md`, cards below it: name and description, "Who can use it" (**Everyone** for the default model and for one shared with everyone, **Some people** for `sharedWith` `some`, **Admins only** for `administrators`), switch, default (star), who can use it, edit, delete.
+- **Who can use it:** the chip and the row action open the Share dialog (`components/access/ShareDialog.tsx`, type `ai_model`, [access control](ACCESS-CONTROL.md#15-web-app-and-cli)) under "Who can use <model>?". After a change the chip follows without reading the providers again (`showSharedWith`).
 - **Default:** the star of another model asks first, names both models and says who can still use the previous default (from its `sharedWith`), then calls `PUT /api/llm/default-model`. The switch and the delete of the default model are off.
 - **"Test again"** stands in a row whose model has `needsTest`: a change of the model's steps or of its provider makes the last test old. A model that was never tested shows **Test**.
 - A refused change is explained in the card it belongs to (`llmErrors.ts`):
@@ -1275,6 +1277,8 @@ Both are cards in `apps/web/src/config/adminSections.ts`; saving settings needs 
 ![The LLM providers page: one card per provider with its models, who can use them, switches, the default model and actions](../ux/screenshots/web-admin-llm-providers-desktop-dark.png)
 
 ![Adding a model after a passed test](../ux/screenshots/web-admin-llm-model-add-desktop-dark.png)
+
+![The Share dialog of a model: people and groups who can use it, and everyone else](../ux/screenshots/web-admin-llm-model-access-desktop-dark.png)
 
 ![Adding a server of one's own as a provider](../ux/screenshots/web-admin-llm-provider-add-desktop-dark.png)
 
