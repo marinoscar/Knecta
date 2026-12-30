@@ -156,6 +156,38 @@ describe('the filters', () => {
     expect(address().get('subjectId')).toBe(ANALYSTS);
   });
 
+  it('ask nothing when a chosen one is opened, and take another typed over it', async () => {
+    const user = await open(`?ownerId=${MARIA}&subjectKind=group&subjectId=${ANALYSTS}`);
+    const owner = screen.getByRole('combobox', { name: 'Owner' });
+    const reach = screen.getByRole('combobox', { name: 'Who can reach it' });
+    await waitFor(() => expect(owner).toHaveValue('María López'));
+    await waitFor(() => expect(reach).toHaveValue('Finance analysts'));
+
+    // A click selects the whole name, so what is typed next goes over it
+    await user.click(owner);
+    await user.click(reach);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(searchPeople).not.toHaveBeenCalled();
+    expect(searchSubjects).not.toHaveBeenCalled();
+
+    await user.keyboard('and');
+    await user.click(await screen.findByRole('option', { name: /Andrés Vega/ }));
+    await waitFor(() => expect(address().get('subjectId')).toBe(andres.id));
+    expect(reach).toHaveValue('Andrés Vega');
+
+    vi.mocked(searchPeople).mockResolvedValue([andres]);
+    await user.click(owner);
+    await user.keyboard('and');
+    await screen.findByRole('option', { name: /Andrés Vega/ });
+    await user.tab();
+    expect(owner).toHaveValue('María López');
+    expect(address().get('ownerId')).toBe(MARIA);
+    await user.click(owner);
+    await user.keyboard('and');
+    await user.click(await screen.findByRole('option', { name: /Andrés Vega/ }));
+    await waitFor(() => expect(address().get('ownerId')).toBe(andres.id));
+  });
+
   it('can be cleared together when nothing matches', async () => {
     vi.mocked(getAccessReview).mockImplementation(async ({ q }) => (q ? pageOf([]) : pageOf(ROWS)));
     render(<AccessReviewPage />, { wrapperOptions: { user: mockAdminUser, route: '/admin/settings/access-review?q=nothing' } });
@@ -205,6 +237,22 @@ describe('Manage', () => {
     expect(changeOwner).toHaveBeenCalledWith('ontology', 'o1', andres.id);
     expect(await screen.findByText('Andrés Vega now owns “Finance”')).toBeInTheDocument();
     expect(getAccessReview).toHaveBeenCalledTimes(2);
+  });
+
+  it('takes another new owner typed over the first one', async () => {
+    vi.mocked(changeOwner).mockResolvedValue({ owner: null, myLevel: 'owner', canShare: true });
+    const luis = { ...andres, id: '5a000000-0000-4000-8000-000000000003', name: 'Luis Rojas', detail: 'luis.rojas@example.com' };
+    const user = await open();
+    await user.click(screen.getByRole('button', { name: 'Manage Finance' }));
+    await user.click(await screen.findByRole('menuitem', { name: /owner/i }));
+    const field = await screen.findByRole<HTMLInputElement>('combobox', { name: 'New owner' });
+    await user.type(field, 'an');
+    await user.click(await screen.findByRole('option', { name: /Andrés Vega/ }));
+    vi.mocked(searchActivePeople).mockResolvedValue([luis]);
+    await user.type(field, 'lui', { initialSelectionStart: 0, initialSelectionEnd: field.value.length });
+    await user.click(await screen.findByRole('option', { name: /Luis Rojas/ }));
+    await user.click(screen.getByRole('button', { name: 'Change owner' }));
+    await waitFor(() => expect(changeOwner).toHaveBeenCalledWith('ontology', 'o1', luis.id));
   });
 
   it('says why a person cannot own it, and stays open', async () => {

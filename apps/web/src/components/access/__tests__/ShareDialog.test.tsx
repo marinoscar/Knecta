@@ -108,6 +108,55 @@ describe('ShareDialog', () => {
     expect(await screen.findByText('No person or group found.')).toBeInTheDocument();
   });
 
+  describe('typing over the one that is chosen', () => {
+    const luis = { kind: 'user' as const, id: 'luis', name: 'Luis Rojas', detail: 'luis.rojas@example.com' };
+    const typeOver = (user: ReturnType<typeof userEvent.setup>, field: HTMLElement, text: string) =>
+      user.type(field, text, { initialSelectionStart: 0, initialSelectionEnd: (field as HTMLInputElement).value.length });
+    async function openChosen() {
+      const user = await open();
+      const field = screen.getByRole('combobox', { name: 'Person or group' });
+      await user.type(field, 'and');
+      await user.click(await screen.findByRole('option', { name: /Andrés Vega/ }));
+      expect(field).toHaveValue('Andrés Vega');
+      vi.mocked(searchSubjects).mockClear().mockResolvedValue([luis]);
+      return { user, field };
+    }
+
+    it('searches once for the new text, and the pick replaces the choice', async () => {
+      const { user, field } = await openChosen();
+      await typeOver(user, field, 'lui');
+      expect(screen.queryByText(/Type at least 2 characters/)).not.toBeInTheDocument();
+      await user.click(await screen.findByRole('option', { name: /Luis Rojas/ }));
+      expect(field).toHaveValue('Luis Rojas');
+      expect(vi.mocked(searchSubjects).mock.calls.map(([q]) => q)).toEqual(['lui']);
+
+      vi.mocked(putGrant).mockResolvedValue({ id: 'g2', subject: luis, level: 'use' });
+      await user.click(screen.getByRole('button', { name: 'Add' }));
+      expect(vi.mocked(putGrant).mock.lastCall).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'luis' })]));
+    });
+
+    it.each([
+      ['Tab', '{Tab}'],
+      ['Escape', '{Escape}'],
+    ])('%s without a pick keeps the chosen one and its name', async (_, key) => {
+      const { user, field } = await openChosen();
+      await typeOver(user, field, 'lui');
+      await screen.findByRole('option', { name: /Luis Rojas/ });
+      await user.keyboard(key);
+      expect(field).toHaveValue('Andrés Vega');
+      expect(screen.getByRole('button', { name: 'Add' })).toBeEnabled();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it('an emptied field has nobody chosen', async () => {
+      const { user, field } = await openChosen();
+      await user.clear(field);
+      expect(screen.getByRole('button', { name: 'Add' })).toBeDisabled();
+      await user.tab();
+      expect(field).toHaveValue('');
+    });
+  });
+
   it('changes a level at once and says so', async () => {
     vi.mocked(putGrant).mockResolvedValue(state({ grants: [{ id: 'g1', subject: analysts, level: 'edit' }] }));
     const user = await open();
