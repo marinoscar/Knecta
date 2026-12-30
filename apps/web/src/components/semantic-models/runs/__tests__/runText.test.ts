@@ -65,7 +65,7 @@ describe('the outcome', () => {
   });
 
   it.each([
-    'switched_off', 'nothing_to_do', 'not_requested', 'no_tables_read', 'no_tables_described', 'llm_error', 'model_invalid', 'merge_failed',
+    'switched_off', 'nothing_to_do', 'not_requested', 'no_tables_read', 'no_tables_described', 'llm_error', 'llm_key_refused', 'llm_not_configured', 'model_invalid', 'merge_failed',
     'model_not_found', 'context_exceeds_model_window', 'abandoned', 'interrupted',
   ])('has its own sentence for %s, without the code', (code) => {
     expect(runErrorText(code)).not.toBe(runErrorText('internal'));

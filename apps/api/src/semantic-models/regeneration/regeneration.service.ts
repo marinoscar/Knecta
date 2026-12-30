@@ -23,6 +23,7 @@ import {
   RegenerationPlan,
   namesDatasets,
   outstandingFailedTables,
+  runsWithFailedTables,
   tableNameKey,
 } from './regeneration-types';
 import { readModelDrift } from './source-drift';
@@ -162,6 +163,8 @@ export class SemanticModelRegenerationService {
     });
     let baseModelVersion = model.modelVersion;
     if (contextMode === 'override' && body.saveContext) {
+      // `SemanticRunJobs.start` asks again; a refused run saves no context
+      await this.runs.assertLlmConfigured();
       baseModelVersion = await this.generationContext.saveFromRun(modelId, body.context ?? '', userId);
     }
     const instructions = effectiveRunInstructions(runContext, body.instructions);
@@ -322,7 +325,7 @@ export class SemanticModelRegenerationService {
     return tableIn(source, table.schema, table.table);
   }
 
-  /** Tables that failed in a completed run of the model and are still not in it. */
+  /** Tables that failed in a run of the model and are still not in it. */
   async failedTables(modelId: string, doc?: unknown, sources?: readonly SourceRef[]): Promise<OutstandingFailedTable[]> {
     if (doc === undefined || !sources) {
       const model = await this.prisma.semanticModel.findUnique({
@@ -333,7 +336,7 @@ export class SemanticModelRegenerationService {
       sources = toModelSources(model?.sources);
     }
     const runs = await this.prisma.semanticModelRun.findMany({
-      where: { semanticModelId: modelId, status: 'completed' },
+      where: runsWithFailedTables(modelId),
       orderBy: { createdAt: 'desc' },
       select: { id: true, report: true, plan: true },
       take: 50,

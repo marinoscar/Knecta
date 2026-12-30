@@ -1073,15 +1073,12 @@ This is identical to the permission matrix for relational database connections. 
 
 The Semantic Model agent works with cloud storage connections through the existing `DiscoveryService` interface. The agent calls the same service methods regardless of the underlying connection type.
 
-![The New semantic model wizard with one card per source, warehouses and an S3 data lake](../ux/screenshots/web-semantic-model-wizard-sources-desktop-dark.png)
-*The wizard's sources: an S3 connection is a source like the warehouses.*
-
 ### Full Flow
 
 ```
 1. User opens the "New semantic model" wizard
-2. Names the model, adds context (optional) and ticks connections; step Tables then picks an S3 or Azure Blob source, then its bucket or container
-   (skipped when there is one)  GET /api/catalog/connections/:id/tree
+2. Names the model, adds context (optional) and ticks connections; step Tables then searches, or browses an S3 or Azure Blob source by bucket or container
+                                GET /api/catalog/connections/:id/tree
                                 → buckets / containers, then folders (`_root` reads "Top folder")
 3. Opens a folder, or searches, and ticks Parquet files and partitioned folders
                                 GET /api/catalog/tables
@@ -1525,7 +1522,7 @@ The table columns, pagination, search, and action buttons require no changes.
 
 ### 3. Semantic Model Wizard
 
-The wizard treats `s3` and `azure_blob` like other sources: their cards count buckets, and their folders are listed as schemas. See [SEMANTIC-MODELS.md](SEMANTIC-MODELS.md#2-newsemanticmodelpage).
+The wizard treats `s3` and `azure_blob` like other sources: its step Tables calls the two levels buckets (or containers) and folders. See [SEMANTIC-MODELS.md](SEMANTIC-MODELS.md#2-newsemanticmodelpage).
 
 ---
 

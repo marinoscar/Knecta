@@ -23,7 +23,8 @@ import { estimateContextTokens } from './context-window';
 import type { RequestContextSource } from './generation-context';
 import { RunContextService } from './run-context.service';
 import { NAMES_WAIT_IN_REQUEST_MS, SchemaTablesService } from './schema-tables.service';
-import { ContextSectionsService, pacer } from './sections/context-sections.service';
+import { pacer } from '../../common/utils/yield-to-event-loop';
+import { ContextSectionsService } from './sections/context-sections.service';
 import { sectionMatcher, type SectionMatch } from './sections/match-sections';
 import { modelVocabulary, placesOf, tablesOfDatasets } from './sections/section-vocabulary';
 

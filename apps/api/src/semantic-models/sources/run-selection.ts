@@ -38,12 +38,29 @@ export function selectionOfLegacyBody(body: LegacySelection): TableReference[] {
  * The selection as it is stored: each table once, connection ids in lower case
  * (PostgreSQL writes UUIDs so, and `selectionNames` compares text).
  */
-export function normalizeSelection(selection: readonly TableReference[]): TableReference[] {
-  const byKey = new Map<string, TableReference>();
-  for (const { connectionId, database, schema, table } of selection) {
+export const normalizeSelection = (selection: readonly TableReference[]): TableReference[] => tablesOnce(selection, (reference) => reference);
+
+/** What the wizard added a table of a draft with (#1343); absent: the person picked it alone. */
+export const SELECTED_VIA = ['schema', 'search', 'documents'] as const;
+
+/** A table of a draft (`semantic_model_drafts.selection`). `via` and `q` are not part of a run, and `q` is never logged. */
+export interface DraftTable extends TableReference {
+  via?: (typeof SELECTED_VIA)[number];
+  /** The search text, with `via` `search`. */
+  q?: string;
+}
+
+/** `normalizeSelection` for a draft: a table keeps how it was added first. */
+export const normalizeDraftSelection = (selection: readonly DraftTable[]): DraftTable[] =>
+  tablesOnce(selection, (reference, { via, q }) => ({ ...reference, ...(via ? { via } : {}), ...(via === 'search' && q ? { q } : {}) }));
+
+function tablesOnce<T extends TableReference>(selection: readonly T[], entry: (reference: TableReference, table: T) => T): T[] {
+  const byKey = new Map<string, T>();
+  for (const selected of selection) {
+    const { connectionId, database, schema, table } = selected;
     const reference = { connectionId: connectionId.toLowerCase(), database, schema, table };
     const key = JSON.stringify(Object.values(reference));
-    if (!byKey.has(key)) byKey.set(key, reference);
+    if (!byKey.has(key)) byKey.set(key, entry(reference, selected));
   }
   return [...byKey.values()];
 }

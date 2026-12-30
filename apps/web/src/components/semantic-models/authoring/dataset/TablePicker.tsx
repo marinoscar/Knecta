@@ -128,7 +128,6 @@ export function TablePicker({ modelId, source, onUse, pick, onBack, onClose }: T
   else
     list = (
       <TableList
-        mode="single"
         label="Tables that are not in the model"
         cards={isPhone}
         items={data.items.map((t) => ({ key: keyOf(t), name: t.table, type: typeLabel(t.type), rows: t.rowCountEstimate }))}

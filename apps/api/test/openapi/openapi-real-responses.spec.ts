@@ -13,6 +13,7 @@ import { sampleQuestions } from '../../src/sample-data/adventure-works/kit';
 import { buildOsiModel } from '../../src/benchmarks/packs/knecta-fixture/osi-model';
 import { SampleDatabase } from '../../src/sample-data/sample-database';
 import { DiscoveryService } from '../../src/discovery/discovery.service';
+import { CatalogService } from '../../src/catalog/catalog.service';
 import { LlmService } from '../../src/llm/llm.service';
 import { AgentService } from '../../src/semantic-models/agent/agent.service';
 import { DocumentProcess } from '../../src/common/documents/document-process';
@@ -617,6 +618,25 @@ describe('Real responses match the API reference', () => {
       db.semanticModelContextPart.deleteMany.mockResolvedValue({ count: 0 });
       db.semanticModelDraft.update.mockResolvedValue(draft());
       await matches('put', `${DRAFTS}/{id}/context`, 200, { params: { id: ID }, body: { parts: [{ id: ID }, { id: OTHER }] } });
+    });
+
+    it('how a table was added, and the tables that the context names (#1343)', async () => {
+      const selection = [{ ...table, via: 'search', q: 'ord' }, { ...table, table: 'customers', via: 'documents' }];
+      db.semanticModelDraft.findFirst.mockResolvedValue(draft({ selection }));
+      expect((await matches('get', `${DRAFTS}/{id}`, 200, { params: { id: ID } })).data.selection).toEqual(selection);
+
+      db.semanticModelContextPart.findMany.mockResolvedValue([{ id: ID, sectionsSplitterVersion: 1 }]);
+      db.semanticModelContextSection.findMany.mockResolvedValue([{ heading: null, text: 'The orders table', position: 0 }]);
+      const named = jest.spyOn(context.module.get(CatalogService, { strict: false }), 'tablesNamed').mockResolvedValue({
+        tables: [{ connectionId: ID, connectionName: 'Sales', dbType: 'postgresql', database: 'sales', schema: 'public', name: 'orders', type: 'table' }],
+        partial: [{ connectionId: OTHER, reason: 'timeout' }],
+      });
+      const page = (await matches('get', `${DRAFTS}/{id}/tables-in-documents`, 200, { params: { id: ID } })).data;
+      expect(page).toMatchObject({ total: 1, partial: [{ connectionId: OTHER, reason: 'timeout' }], items: [{ table: 'orders', sections: 1 }] });
+      await matches('get', `${DRAFTS}/{id}/tables-in-documents`, 400, { params: { id: ID }, query: '?pageSize=101' });
+      db.semanticModelDraft.findFirst.mockResolvedValue(null);
+      expect((await matches('get', `${DRAFTS}/{id}/tables-in-documents`, 404, { params: { id: OTHER } })).code).toBe('DRAFT_NOT_FOUND');
+      named.mockRestore();
     });
 
     it('its files: upload, how the reading went, and removal', async () => {

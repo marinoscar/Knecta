@@ -14,12 +14,14 @@ import { Replay as RetryIcon } from '@mui/icons-material';
 import { Assessment as ReportIcon, Block as CancelledIcon } from '@mui/icons-material';
 import type { RunWithReport, SemanticModelRunReport } from '../../../services/semanticModelRuns';
 import { listElements, type ModelElement } from '../../../services/semanticModelElements';
+import { useCanOpenLlmProviders } from '../../../hooks/useCanOpenLlmProviders';
 import { usePermissions } from '../../../hooks/usePermissions';
 import { EmptyState, StatusChip, formatDateTime, useDisplayTimeZone } from '../../../ui';
 import type { SemanticModelSource } from '../../../types';
 import { leftBehindText } from '../../../utils/leftBehind';
 import { keyLabel, scopeLabel, tableId, type TableScope } from '../modelSources';
 import { EntryName, failedCountWords, queryDatasetOf } from '../queryEntries';
+import { ProviderPageLink } from './ProviderPageLink';
 import { queryReasonSentence, reasonSentence } from '../review/reasonSentences';
 import { CodeText } from '../review/ReviewParts';
 import { AcrossConnectionsReport } from './AcrossConnectionsReport';
@@ -202,6 +204,7 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
   useDisplayTimeZone();
   const sources = modelSources ?? keyedSourcesOfRun(run);
   const { hasPermission } = usePermissions();
+  const canOpenProviders = useCanOpenLlmProviders();
   const canReadTraces = hasPermission('semantic_models:read');
   const canRetry = Boolean(onRetryTable && modelId && hasPermission('semantic_models:generate'));
   const retryable = (entry: TableScope) => canRetry && (!retryableTables || retryableTables.includes(tableId(entry)));
@@ -274,9 +277,13 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
           </>
         }
         body={
-          queryDatasetOf(t) === null
-            ? `${reasonSentence(t.reasonCode) ?? ''}${report.outcome === 'failed' ? '' : ' The model is saved without this table.'}`.trim()
-            : `${queryReasonSentence(t.reasonCode) ?? ''} The dataset stays in the model as it was.`.trim()
+          <ProviderPageLink
+            text={
+              queryDatasetOf(t) === null
+                ? `${reasonSentence(t.reasonCode, { canOpenProviders }) ?? ''}${report.outcome === 'failed' ? '' : ' The model is saved without this table.'}`.trim()
+                : `${queryReasonSentence(t.reasonCode, { canOpenProviders }) ?? ''} The dataset stays in the model as it was.`.trim()
+            }
+          />
         }
         action={
           retryable(t) ? (

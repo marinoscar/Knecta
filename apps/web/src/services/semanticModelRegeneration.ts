@@ -10,6 +10,7 @@
  *   fragment and its regenerated proposal; `POST .../proposal` applies or
  *   dismisses it with `If-Match`.
  */
+import { providerFaultText } from '../utils/providerFault';
 import { api, ApiError } from './api';
 import { catalogFailureMessage } from './catalogFailure';
 import type { SemanticModelRun, TableRequest } from '../types';
@@ -208,11 +209,13 @@ export function runInProgressOf(err: unknown): string | null {
   return (err.details as { runId?: string } | undefined)?.runId ?? null;
 }
 
-/** Words for a refused regeneration request, by the API's code. */
-export function regenerationErrorMessage(err: unknown): string {
+/** Words for a refused regeneration request, by the API's code. `canOpenProviders`: `useCanOpenLlmProviders()`. */
+export function regenerationErrorMessage(err: unknown, canOpenProviders = false): string {
   if (!(err instanceof ApiError)) return err instanceof Error ? err.message : 'The run could not be started';
   const size = contextSizeMessage(err);
   if (size) return size;
+  const provider = providerFaultText(err.code, canOpenProviders);
+  if (provider) return provider;
   const keys = ((err.details as { keys?: string[] } | undefined)?.keys ?? []).join(', ');
   switch (err.code) {
     case 'MODEL_VERSION_STALE':

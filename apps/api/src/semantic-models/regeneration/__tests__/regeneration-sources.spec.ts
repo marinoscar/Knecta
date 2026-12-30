@@ -78,10 +78,9 @@ function servicesFor(prisma: any) {
 const body = (input: Record<string, unknown>) => createRegenerationRunSchema.parse(input);
 
 /** What the job of a run does. `meanwhile` happens while the run works. */
-async function execute(prisma: any, run: any, meanwhile?: () => void) {
-  const llm = stubLlm({});
+async function execute(prisma: any, run: any, meanwhile?: () => void, { llm = stubLlm({}), discovery = stubDiscovery() } = {}) {
   const agent = new AgentService(
-    stubDiscovery() as any,
+    discovery as any,
     prisma,
     { getDefaultProvider: async () => 'openai', getSemanticModelPhaseModels: async () => ({ models: llm, info: {} }) } as any,
     { getSettings: async () => ({}) } as any,
@@ -208,6 +207,55 @@ describe('refusals', () => {
     const { error, body: response } = await failure(create([value]));
     expect(error).toBeInstanceOf(ConflictException);
     expect(response).toMatchObject({ code: 'TABLES_IN_MODEL', details: { keys: ['public.orders'] } });
+  });
+});
+
+describe('a regeneration that cannot describe or read a table (#1370)', () => {
+  const start = async (prisma: any) =>
+    servicesFor(prisma).regeneration.createRun(MODEL, body({ scope: 'datasets', datasets: ['orders'] }), 'user-1');
+  const refusing = () => {
+    const llm = stubLlm({});
+    llm.withStructuredOutput = jest.fn(() => ({
+      invoke: jest.fn(async () => Promise.reject(Object.assign(new Error('Unauthorized'), { status: 401 }))),
+    })) as never;
+    return { llm };
+  };
+  const unreadable = () => {
+    const discovery = stubDiscovery();
+    discovery.listColumns.mockRejectedValue(new Error('permission denied'));
+    return { discovery };
+  };
+
+  it.each([
+    ['the provider refuses the key', refusing, 'No table could be described: the AI provider refused the key'],
+    ['the table cannot be read', unreadable, 'No table could be read from the data source'],
+  ])('ends failed and leaves the model and its version as they were when %s', async (_name, fault, sentence) => {
+    const prisma = await storedModel();
+    const before = JSON.stringify([prisma.models[0].model, prisma.elements]);
+    const run = await start(prisma);
+
+    const result = await execute(prisma, run, undefined, fault());
+
+    expect(result.run).toMatchObject({ status: 'failed', errorMessage: sentence });
+    expect(result.stored.modelVersion).toBe(1);
+    expect(JSON.stringify([result.stored.model, prisma.elements])).toBe(before);
+  });
+});
+
+describe('a regeneration that would save its context, without a provider (#1370)', () => {
+  it('is refused before the context is saved or a run stored', async () => {
+    const prisma = await storedModel();
+    const semanticModels = Object.assign(Object.create(SemanticModelsService.prototype), { prisma });
+    const context = { saveFromRun: jest.fn() };
+    const jobs = { ...storedRuns(prisma), assertLlmConfigured: async () => Promise.reject(new ConflictException({ code: 'LLM_NOT_CONFIGURED' })) };
+    const regeneration = new SemanticModelRegenerationService(prisma, {} as any, semanticModels, context as any, jobs as any);
+    const input = body({ scope: 'datasets', datasets: ['orders'], contextMode: 'override', context: 'Ventas netas', saveContext: true });
+
+    const { body: response } = await failure(regeneration.createRun(MODEL, input, 'user-1'));
+
+    expect(response.code).toBe('LLM_NOT_CONFIGURED');
+    expect(context.saveFromRun).not.toHaveBeenCalled();
+    expect(prisma.runs).toEqual([]);
   });
 });
 

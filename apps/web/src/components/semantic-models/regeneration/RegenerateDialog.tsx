@@ -35,7 +35,9 @@ import {
 import type { SemanticModelSource, TableRequest } from '../../../types';
 import { failedTableRequest, requestId, requestLabel, scopeLabel } from '../modelSources';
 import { EntryName, failedNoun, queryDatasetOf } from '../queryEntries';
+import { ProviderPageLink } from '../runs/ProviderPageLink';
 import { queryReasonSentence, reasonSentence } from '../review/reasonSentences';
+import { useCanOpenLlmProviders } from '../../../hooks/useCanOpenLlmProviders';
 import { contextSummary, getGenerationContext, type GenerationContext } from '../../../services/semanticModelSuggestions';
 import { ContextButton } from '../context/ContextButton';
 import { GenerationContextDialog } from '../context/GenerationContextDialog';
@@ -100,6 +102,7 @@ export function RegenerateDialog({ modelId, target, failedTables = [], sources, 
   const [instructions, setInstructions] = useState('');
   const [includeMetrics, setIncludeMetrics] = useState(false);
   const [selected, setSelected] = useState<TableRequest[]>([]);
+  const canOpenProviders = useCanOpenLlmProviders();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const failedRequests = failedTables.map((t) => failedTableRequest(t, sources));
@@ -152,7 +155,7 @@ export function RegenerateDialog({ modelId, target, failedTables = [], sources, 
     try {
       await onConfirm(request);
     } catch (err) {
-      setError(regenerationErrorMessage(err));
+      setError(regenerationErrorMessage(err, canOpenProviders));
       setBusy(false);
     }
   };
@@ -216,7 +219,7 @@ export function RegenerateDialog({ modelId, target, failedTables = [], sources, 
                           </Typography>
                           <Typography variant="caption" color="text.secondary">
                             {where && `${where} · `}
-                            {queryDatasetOf(t) === null ? reasonSentence(t.reasonCode) : queryReasonSentence(t.reasonCode)}
+                            {queryDatasetOf(t) === null ? reasonSentence(t.reasonCode, { canOpenProviders }) : queryReasonSentence(t.reasonCode, { canOpenProviders })}
                           </Typography>
                         </Box>
                       }
@@ -263,7 +266,7 @@ export function RegenerateDialog({ modelId, target, failedTables = [], sources, 
         </Typography>
         {error && (
           <Alert severity="error" role="alert">
-            {error}
+            <ProviderPageLink text={error} />
           </Alert>
         )}
         {modelId && (
