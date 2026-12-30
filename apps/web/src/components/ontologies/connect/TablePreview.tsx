@@ -9,6 +9,7 @@ import { MONO_FONT } from '../business/businessGraphStyle';
 import { knectaValue } from '../../semantic-models/review/datasetDocument';
 import { parseColumns } from '../graph/graphModel';
 import { countOf } from './connectText';
+import { FromQueryChip } from './FromQueryChip';
 
 const FIELDS_SHOWN = 8;
 const mono = { fontFamily: MONO_FONT, overflowWrap: 'anywhere' } as const;
@@ -35,6 +36,7 @@ export interface PreviewState {
 export interface TablePreviewProps {
   name: string;
   connection: string | null;
+  fromQuery: boolean;
   /** Why it was suggested; empty for another table. */
   reason: string;
   /** Null while it is read. */
@@ -43,7 +45,7 @@ export interface TablePreviewProps {
   headingRef?: React.Ref<HTMLHeadingElement>;
 }
 
-export function TablePreview({ name, connection, reason, state, onRetry, headingRef }: TablePreviewProps) {
+export function TablePreview({ name, connection, fromQuery, reason, state, onRetry, headingRef }: TablePreviewProps) {
   const data = state?.data;
   const keys = data ? parseColumns(data.dataset.properties?.primaryKey) : [];
   const all = data?.fields ?? [];
@@ -57,10 +59,15 @@ export function TablePreview({ name, connection, reason, state, onRetry, heading
       <Typography ref={headingRef} tabIndex={-1} variant="h6" component="h3" sx={{ ...mono, outline: 'none' }}>
         {name}
       </Typography>
-      {connection && (
-        <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
-          {connection}
-        </Typography>
+      {(connection || fromQuery) && (
+        <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1, rowGap: 0.5 }}>
+          {connection && (
+            <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+              {connection}
+            </Typography>
+          )}
+          {fromQuery && <FromQueryChip />}
+        </Box>
       )}
       {reason && (
         <Typography variant="body2" sx={{ mt: 1.5, overflowWrap: 'anywhere' }}>

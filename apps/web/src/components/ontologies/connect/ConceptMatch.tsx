@@ -8,6 +8,7 @@ import { ErrorBanner, useBreakpoint } from '../../../ui';
 import { MONO_FONT } from '../business/businessGraphStyle';
 import { DataPicker } from './DataPicker';
 import { StrengthChip } from './StrengthChip';
+import { FromQueryChip } from './FromQueryChip';
 import { TableChooser } from './TableChooser';
 import { attributeReason, datasetReason, problemText, readsOtherText, relationshipReason } from './connectText';
 import type { ConceptView } from './connectModel';
@@ -178,10 +179,15 @@ export function ConceptMatch({ view, connect, next }: ConceptMatchProps) {
               {dataset}
             </Typography>
           )}
-          {connection && (
-            <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
-              {connection}
-            </Typography>
+          {(connection || table?.kind === 'query') && (
+            <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 1, rowGap: 0.5 }}>
+              {connection && (
+                <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+                  {connection}
+                </Typography>
+              )}
+              {table?.kind === 'query' && <FromQueryChip />}
+            </Box>
           )}
         </Box>
         {!waiting && <StrengthChip strength={view.strength} own={view.ownDataset} />}

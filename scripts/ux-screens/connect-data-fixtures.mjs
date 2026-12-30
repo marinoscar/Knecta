@@ -27,7 +27,7 @@ const ITEMS = [
 ];
 const DATASETS = [['vendor_master', 9], ['contract', 8], ['purchase_requisition', 8], ['plant', 6]];
 const JOINS = [['contract_to_vendor', 1, 0], ['requisition_to_vendor', 2, 0], ['requisition_to_plant', 2, 3]];
-const FIELDS = { vendor_master: ['vendor_no', 'vendor_name', 'cntry_cd', 'tax_cntry_cd', 'city', 'created_on', 'status', 'phone', 'email'] };
+const FIELDS = { active_suppliers: ['vendor_no', 'vendor_name', 'cntry_cd', 'city', 'contract_count', 'last_contract_on', 'status'], vendor_master: ['vendor_no', 'vendor_name', 'cntry_cd', 'tax_cntry_cd', 'city', 'created_on', 'status', 'phone', 'email'] };
 
 // What "Choose a table" lists: two connections, a table from a query, and names that are alike.
 const SOURCES = [
@@ -102,7 +102,10 @@ export function connectDataFixtures({ ago, business, build }) {
     if (rest === '/business/overview') return { names: ITEMS.map((i) => i.concept), domains: [], domain: [], degree: [], status: ITEMS.map(() => 0), links: [] };
     if (method === 'POST' && rest === '/business/mapping-suggestions') {
       const asked = JSON.parse(body || '{}');
-      const items = ITEMS.filter((i) => !asked.concepts || asked.concepts.includes(i.concept));
+      // The table from a query, once it is chosen, is matched with fields of its own.
+      const chosen = (asked.choices ?? []).some((c) => c.concept === 'Supplier' && c.dataset === 'active_suppliers');
+      const items = ITEMS.filter((i) => !asked.concepts || asked.concepts.includes(i.concept))
+        .map((i) => (chosen && i.concept === 'Supplier' ? { ...i, suggestion: { ...VENDOR, dataset: 'active_suppliers', strength: 'check', reasons: ['similar_name'], relationships: [] } } : i));
       return { items, total: items.length, page: 1, pageSize: 50, totalPages: 1 };
     }
     if (method === 'POST' && rest === '/business/mappings/apply') return { layerVersion: 14, connected: 4, concepts: [] };
@@ -122,6 +125,20 @@ export async function previewTable(p) {
   await p.getByRole('button', { name: 'Change table' }).click();
   await p.getByRole('option', { name: /^vendor_master(?!_)/ }).click();
   await p.getByRole('button', { name: 'Use this table' }).waitFor();
+  await p.waitForTimeout(700);
+}
+
+/** The table from a query, highlighted: in the list and its preview on a wide screen, the preview on a phone. */
+export async function previewQueryTable(p) {
+  await p.getByRole('button', { name: 'Change table' }).click();
+  await p.getByRole('option', { name: /^active_suppliers/ }).click();
+  await p.getByRole('list', { name: 'Fields of active_suppliers' }).waitFor();
+  await p.waitForTimeout(700);
+}
+export async function chooseQueryTable(p) {
+  await previewQueryTable(p);
+  await p.getByRole('button', { name: 'Use this table' }).click();
+  await p.getByRole('dialog').waitFor({ state: 'hidden' });
   await p.waitForTimeout(700);
 }
 

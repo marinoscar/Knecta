@@ -26,7 +26,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 import { aiUsageFixtures } from './ai-usage-fixtures.mjs';
 import { benchmarkFixtures } from './benchmark-fixtures.mjs';
-import { chooseTable, confirmThree, connectAll, connectDataFixtures, previewTable } from './connect-data-fixtures.mjs';
+import { chooseQueryTable, chooseTable, confirmThree, connectAll, connectDataFixtures, previewQueryTable, previewTable } from './connect-data-fixtures.mjs';
 import { businessFirstFixtures } from './business-first-fixtures.mjs';
 import { SUPPLIER_WITH_DATA, SUPPLIER_WITH_DATA_DETAIL, conceptFormFixtures, editSupplier, writeSupplier } from './concept-form-fixtures.mjs';
 import { doctorFixtures } from './doctor-fixtures.mjs';
@@ -4983,6 +4983,8 @@ const SHOTS = [
   // OSL.2 (#1505): the table of a concept is chosen in a panel with search, connections and a preview.
   { name: 'ontology-connect-choose-table', path: '/ontologies/o-supply/connect?concept=Supplier', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, respond: CONNECT_DATA.respond('ready'), action: chooseTable },
   { name: 'ontology-connect-table-preview', path: '/ontologies/o-supply/connect?concept=Supplier', viewports: ['phone'], modes: ['light', 'dark'], settle: 1500, respond: CONNECT_DATA.respond('ready'), action: previewTable },
+  { name: 'ontology-connect-query-table', path: '/ontologies/o-supply/connect?concept=Supplier', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, respond: CONNECT_DATA.respond('ready'), action: previewQueryTable },
+  { name: 'ontology-connect-query-table-chosen', path: '/ontologies/o-supply/connect?concept=Supplier', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, respond: CONNECT_DATA.respond('ready'), action: chooseQueryTable },
   { name: 'ontology-connect-field', path: '/ontologies/o-supply/connect?concept=Supplier', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: CONNECT_DATA.respond('ready'), action: async (p) => { await p.getByRole('combobox', { name: 'Field for Country' }).click(); await p.waitForTimeout(700); } },
   {
     name: 'ontology-connect-changed', path: '/ontologies/o-supply/connect', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1500, respond: CONNECT_DATA.respond('ready'), action: connectAll,
