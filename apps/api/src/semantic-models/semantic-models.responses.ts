@@ -1488,7 +1488,15 @@ export const DraftTableSchema = component(
   }).describe('A table of a draft, with how it was added.'),
 );
 
-export const ModelDraftSchema = component('ModelDraft', z.object({ ...draftFields, selection: z.array(DraftTableSchema), ...draftTimes }));
+export const ModelDraftSchema = component(
+  'ModelDraft',
+  z.object({
+    ...draftFields,
+    selection: z.array(DraftTableSchema),
+    queryHistory: z.record(z.string(), z.boolean()).describe('Whether the run reads the query history, by connection id. A connection that is absent follows its own switch.'),
+    ...draftTimes,
+  }),
+);
 
 export const DraftDocumentTablesSchema = component(
   'DraftDocumentTables',
@@ -1857,7 +1865,7 @@ export const EvidenceSummarySchema = component(
       .array(
         z.object({
           sourceKind: z.enum(['view', 'sql_file', 'query_history']),
-          sourceKey: z.string().nullable().describe('The source of the model; null for a SQL file, which belongs to none.'),
+          sourceKey: z.string().nullable().describe('The source of the model; null for a SQL file, which belongs to none. A query history is of a connection: the first source on it.'),
           connectionId: z.string().nullable(),
           partId: z.string().nullable().describe('The part of the generation context that holds the SQL file; else null.'),
           title: z.string().nullable().describe('The title of that part.'),
@@ -1866,7 +1874,7 @@ export const EvidenceSummarySchema = component(
             .string()
             .nullable()
             .describe(
-              'Why it was not read, or not all of it: `permission_denied`, `no_warehouse`, `not_supported`, `limit_reached`, `timeout`, `connection_failed` or `query_failed`.',
+              'Why it was not read, or not all of it: `permission_denied`, `no_warehouse`, `not_supported`, `limit_reached`, `timeout`, `connection_failed`, `query_failed` or, for a query history whose settings changed during the read, `settings_changed`.',
             ),
           statementsRead: z.number(),
           statementsParsed: z.number(),

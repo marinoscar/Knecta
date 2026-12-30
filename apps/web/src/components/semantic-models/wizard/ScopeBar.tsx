@@ -1,4 +1,4 @@
-/** Where the search looks (#1343): connection, database, schema and type, and the tables the documents name. */
+/** Where the search looks (#1343): connection, database, schema and type, the tables people query (#1349), and those the documents name. */
 import { useId, useState, type ReactNode } from 'react';
 import { Box, Button, Chip, Menu, MenuItem, Popover, Typography } from '@mui/material';
 import { ArrowDropDown as OpenIcon, Check as CheckIcon } from '@mui/icons-material';
@@ -7,6 +7,7 @@ import { LevelList } from './LevelList';
 import { levelWords } from './levelWords';
 import { useCatalogLevel } from './useCatalogLevel';
 import type { TablePicker } from './useTablePicker';
+import { queriedLabel, type UsedConnection } from './useTableUsage';
 
 const n = (v: number) => v.toLocaleString('en-US');
 
@@ -109,9 +110,28 @@ function LevelScope({ label, value, blocked, children }: { label: string; value:
 
 const capital = (word: string) => word[0].toUpperCase() + word.slice(1);
 
-export function ScopeBar({ picker }: { picker: TablePicker }) {
+/** A filter that is on or off. */
+function ToggleChip({ label, on, onToggle }: { label: string; on: boolean; onToggle: () => void }) {
+  return (
+    <Chip
+      component="button"
+      type="button"
+      clickable
+      variant="outlined"
+      color={on ? 'primary' : 'default'}
+      label={label}
+      aria-pressed={on}
+      onClick={onToggle}
+      sx={{ height: 44, borderRadius: 22, px: 0.75, typography: 'body2', fontWeight: 600, ...(on && { bgcolor: 'action.selected' }) }}
+    />
+  );
+}
+
+/** `used`: the connections in scope whose query history can be read. */
+export function ScopeBar({ picker, used }: { picker: TablePicker; used: readonly UsedConnection[] }) {
   const { finder, sources } = picker;
   const { scope, documents } = finder;
+  const queried = finder.queried && used.length > 0;
   const connection = sources.find((c) => c.id === scope.connectionId);
   const words = levelWords(connection);
   // A connection with a saved database may be searched in that one only
@@ -170,18 +190,10 @@ export function ScopeBar({ picker }: { picker: TablePicker }) {
           )
         }
       </LevelScope>
-      {types.length > 1 && <ScopeMenu label="Type" value={types.some((t) => t.value === scope.type) ? scope.type : null} choices={types} onChoose={(type) => finder.setScope({ type })} />}
-      <Chip
-        component="button"
-        type="button"
-        clickable
-        variant="outlined"
-        color={documents ? 'primary' : 'default'}
-        label="In your documents"
-        aria-pressed={documents}
-        onClick={() => finder.setDocuments(!documents)}
-        sx={{ height: 44, borderRadius: 22, px: 0.75, typography: 'body2', fontWeight: 600, ...(documents && { bgcolor: 'action.selected' }) }}
-      />
+      {/* The query history does not tell a table from a view */}
+      {types.length > 1 && !queried && <ScopeMenu label="Type" value={types.some((t) => t.value === scope.type) ? scope.type : null} choices={types} onChoose={(type) => finder.setScope({ type })} />}
+      {used.length > 0 && <ToggleChip label={queriedLabel(used)} on={queried} onToggle={() => finder.setQueried(!queried)} />}
+      <ToggleChip label="In your documents" on={documents} onToggle={() => finder.setDocuments(!documents)} />
     </Box>
   );
 }

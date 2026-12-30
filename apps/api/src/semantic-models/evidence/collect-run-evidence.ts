@@ -7,13 +7,13 @@
  * A source that cannot be read is recorded with a code and the others go on.
  * An abort is no failure of a source: it ends the step.
  */
-import { classifyWarehouseError, isWarehouseTimeout } from '../../connections/drivers/warehouse-error';
+import { classifyWarehouseError, isWarehouseTimeout, NoWarehouseError } from '../../connections/drivers/warehouse-error';
 import type { DiscoveryService } from '../../discovery/discovery.service';
 import { sqlDialectOf, type SqlDialect } from '../../common/sql/sql-analysis';
 import type { RunContextPart } from '../context/run-context.service';
 import type { RunSource } from '../sources/run-sources';
 import { collectClaims, type EvidenceStatement } from './aggregate';
-import type { ClaimKind, EvidenceClaim, EvidenceReadSummary } from './claims';
+import type { ClaimKind, EvidenceClaim, EvidenceReadSummary, EvidenceSourceKind } from './claims';
 import type { EvidenceReadRecord, EvidenceStore } from './evidence-store';
 import { evidenceTableId } from './run-tables';
 import { createFileReader, type FileReader } from './statement-reader';
@@ -33,6 +33,8 @@ export const EVIDENCE_READ_CODES = [
   'not_supported',
   /** More views than one run reads. */
   'limit_reached',
+  /** Query history: its settings changed during the read, or it was switched off. */
+  'settings_changed',
   'timeout',
   'connection_failed',
   'query_failed',
@@ -41,8 +43,8 @@ export type EvidenceReadCode = (typeof EVIDENCE_READ_CODES)[number];
 
 /** One source of the run, as its report holds it. Ids, codes and counts only. */
 export interface EvidenceSourceReport extends EvidenceReadSummary {
-  sourceKind: 'view' | 'sql_file';
-  /** Of views. */
+  sourceKind: EvidenceSourceKind;
+  /** Of views, and of a query history the first source on its connection. */
   sourceKey: string | null;
   /** Of a SQL file: the part of the context. */
   partId: string | null;
@@ -52,10 +54,14 @@ export interface EvidenceSourceReport extends EvidenceReadSummary {
   code: EvidenceReadCode | null;
   /** Views the login may not read. */
   unreadable: number;
-  /** Views over the limit of a run. */
+  /** Views, or past statements, over the limits of a run. */
   leftOut: number;
   /** Databases whose views could not be listed. */
   databasesFailed: number;
+  /** Of a query history: how many people ran what was read, and the time it covers. */
+  people?: number;
+  since?: string;
+  until?: string;
   durationMs: number;
 }
 
@@ -88,7 +94,8 @@ export interface CollectRunEvidenceDeps {
   onProgress?: (done: number, total: number) => void;
 }
 
-function codeOfError(error: unknown): EvidenceReadCode {
+export function codeOfError(error: unknown): EvidenceReadCode {
+  if (error instanceof NoWarehouseError) return 'no_warehouse';
   if (isWarehouseTimeout(error)) return 'timeout';
   switch (classifyWarehouseError(error).class) {
     case 'permission':
@@ -177,6 +184,23 @@ async function readViews(
   };
 }
 
+const emptyReport = (): RunEvidenceReport => ({ statementsRead: 0, statementsParsed: 0, claims: {}, sources: [] });
+
+function addSource(report: RunEvidenceReport, source: EvidenceSourceReport): void {
+  report.sources.push(source);
+  report.statementsRead += source.read;
+  report.statementsParsed += source.parsed;
+  for (const [kind, n] of Object.entries(source.claims) as Array<[ClaimKind, number]>) report.claims[kind] = (report.claims[kind] ?? 0) + n;
+}
+
+/** The report with more sources: those of the query history (#1349). */
+export function withSources(report: RunEvidenceReport | null, sources: readonly EvidenceSourceReport[]): RunEvidenceReport | null {
+  if (sources.length === 0) return report;
+  const all = emptyReport();
+  for (const source of [...(report?.sources ?? []), ...sources]) addSource(all, source);
+  return all;
+}
+
 /** Null when there is no source to read: no views and no SQL file. */
 export async function collectRunEvidence(input: CollectRunEvidenceInput, deps: CollectRunEvidenceDeps): Promise<RunEvidenceReport | null> {
   const { signal, store, onProgress } = deps;
@@ -228,7 +252,7 @@ export async function collectRunEvidence(input: CollectRunEvidenceInput, deps: C
     return null;
   }
 
-  const report: RunEvidenceReport = { statementsRead: 0, statementsParsed: 0, claims: {}, sources: [] };
+  const report = emptyReport();
   const aboutTheRun = (claim: EvidenceClaim) => claim.subject.tables.some((t) => own.has(evidenceTableId({ ...t, name: t.table })));
   const learn = async (statements: EvidenceStatement[], vocabulary: FileReader['vocabulary'], read?: FileReader['read']) => {
     const { claims, summary } = await collectClaims(statements, vocabulary, {
@@ -239,12 +263,7 @@ export async function collectRunEvidence(input: CollectRunEvidenceInput, deps: C
     const kept = claims.filter(aboutTheRun);
     return { claims: kept, summary: { ...summary, claims: countByKind(kept) } };
   };
-  const add = (source: EvidenceSourceReport) => {
-    report.sources.push(source);
-    report.statementsRead += source.read;
-    report.statementsParsed += source.parsed;
-    for (const [kind, n] of Object.entries(source.claims) as Array<[ClaimKind, number]>) report.claims[kind] = (report.claims[kind] ?? 0) + n;
-  };
+  const add = (source: EvidenceSourceReport) => addSource(report, source);
 
   onProgress?.(0, total);
   for (const v of views) {
@@ -274,7 +293,7 @@ export async function collectRunEvidence(input: CollectRunEvidenceInput, deps: C
 export const allViewsListed = (report: RunEvidenceReport | null): string[] =>
   (report?.sources ?? []).flatMap((s) => (s.sourceKind === 'view' && s.sourceKey && (s.status === 'read' || s.status === 'partial') && s.leftOut + s.databasesFailed === 0 ? [s.sourceKey] : []));
 
-const NOTHING_READ: EvidenceReadSummary = { read: 0, parsed: 0, failed: {}, claims: {}, claimsLeftOut: 0 };
+export const NOTHING_READ: EvidenceReadSummary = { read: 0, parsed: 0, failed: {}, claims: {}, claimsLeftOut: 0 };
 
 function sourceReport(
   from: Pick<ReadViews, 'status' | 'code' | 'unreadable' | 'leftOut' | 'databasesFailed' | 'durationMs'> & { source?: RunSource; partId?: string },
@@ -289,6 +308,13 @@ function record(source: EvidenceSourceReport, connectionId: string | null): Evid
   const { sourceKind, sourceKey, partId, status, code, read, parsed, failed, claims, claimsLeftOut, durationMs } = source;
   return { sourceKind, sourceKey, sourceRef: partId, connectionId, status, code, summary: { read, parsed, failed, claims, claimsLeftOut }, durationMs };
 }
+
+/** With the end of what has been read, from which the next run goes on once the claims are the model's. */
+export const historyRecord = (source: EvidenceSourceReport, connectionId: string, watermark: Date | null, windowDays: number | null): EvidenceReadRecord => ({
+  ...record(source, connectionId),
+  watermark,
+  windowDays,
+});
 
 function countByKind(claims: readonly EvidenceClaim[]): EvidenceReadSummary['claims'] {
   const counts: EvidenceReadSummary['claims'] = {};

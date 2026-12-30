@@ -34,6 +34,8 @@ export const partialText = (partial: readonly CatalogPartial[], nameOf: (connect
 interface Found {
   items: readonly SelectedTable[];
   partial: readonly CatalogPartial[];
+  /** What was found and cannot be added, in words. */
+  leftOut?: string;
 }
 
 export function useSelectMany(selection: TableSelection, tell: (notice: Notice | null) => void, nameOf: (connectionId: string) => string) {
@@ -48,7 +50,7 @@ export function useSelectMany(selection: TableSelection, tell: (notice: Notice |
     tell(null);
     setPending((p) => new Set(p).add(key));
     try {
-      const { items, partial } = await find();
+      const { items, partial, leftOut } = await find();
       if (mine !== generation.current) return;
       if (whole && partial.length > 0) {
         tell({ severity: 'error', text: `${whole} could not be read as a whole, so nothing was added. ${partialText(partial, nameOf)}.` });
@@ -59,7 +61,7 @@ export function useSelectMany(selection: TableSelection, tell: (notice: Notice |
       const said = items.length === 0 ? 'There is no table to select.' : added === 0 ? 'All of these tables were selected already.' : `${countedTables(added)} added.${known > 0 ? ` ${n(known)} ${known === 1 ? 'was' : 'were'} selected already.` : ''}`;
       if (refused) tell({ severity: 'warning', text: refused });
       else if (partial.length > 0) tell({ severity: 'warning', text: `${said} Not everything could be searched. ${partialText(partial, nameOf, key === DOCUMENTS)}.` });
-      else tell({ severity: 'info', text: said });
+      else tell({ severity: leftOut ? 'warning' : 'info', text: leftOut ? `${said} ${leftOut}` : said });
     } catch (err) {
       if (mine !== generation.current) return;
       if (hasErrorCode(err, 'SELECTION_TOO_LARGE')) setTooLarge((t) => new Set(t).add(key));
@@ -94,10 +96,14 @@ export function useSelectMany(selection: TableSelection, tell: (notice: Notice |
       return { items: [...found.values()], partial: [...partial.values()] };
     });
 
+  /** The queried tables of a search that still exist (#1349); without a search text they count as picked. */
+  const addQueried = (key: string, q: string, find: () => Promise<Found>) => run(key, q ? { via: 'search', q } : {}, find);
+
   return {
     addFilter,
     addDocuments,
-    isAdding: (what: CatalogFilter | typeof DOCUMENTS) => pending.has(what === DOCUMENTS ? DOCUMENTS : filterKey(what)),
+    addQueried,
+    isAdding: (what: CatalogFilter | string) => pending.has(typeof what === 'string' ? what : filterKey(what)),
     adding: pending.size > 0,
     isTooLarge: (filter: CatalogFilter) => tooLarge.has(filterKey(filter)),
     dropPending: () => {

@@ -18,6 +18,7 @@ import type { RegenerationContext } from '../regeneration/regeneration-types';
 import { resolveSemanticModelAgentConfig } from '../domains/domains-llm';
 import { EvidenceStore } from '../evidence/evidence-store';
 import { RunContextService } from '../context/run-context.service';
+import { RunHistoryService } from '../evidence/run-history.service';
 import { SchemaTablesService } from '../context/schema-tables.service';
 import { phaseWindow, type PhaseWindows } from '../context/phase-windows';
 
@@ -32,6 +33,7 @@ export class AgentService {
     @Optional() private readonly events?: EventEmitter2,
     @Optional() private readonly evidenceStore?: EvidenceStore,
     @Optional() private readonly runContext?: RunContextService,
+    @Optional() private readonly runHistory?: RunHistoryService,
     @Optional() private readonly schemaTables?: SchemaTablesService,
   ) {}
 
@@ -137,7 +139,7 @@ export class AgentService {
       domainsMax: semanticModelSettings.domains.max,
       // SMC.10: relationships between connections
       crossSource: semanticModelSettings.crossSource,
-      // SCE.13: what the run learns from views and SQL files
+      // SCE.13: what the run learns from views, SQL files and query history
       evidence: { ...semanticModelSettings.evidence, maxValuesPerField },
       // SMC.7: checked before the first model call and at each call
       windows,
@@ -156,7 +158,7 @@ export class AgentService {
       runId,
       emitProgress,
       generationSettings,
-      this.evidenceStore && this.runContext ? { store: this.evidenceStore, context: this.runContext } : undefined,
+      this.evidenceStore && this.runContext ? { store: this.evidenceStore, context: this.runContext, history: this.runHistory } : undefined,
       (semanticModelId) => announceModelChange(this.events, semanticModelId, userId),
       this.runContext && { parts: this.runContext, schemaTables: this.schemaTables },
     );

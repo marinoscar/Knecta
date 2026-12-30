@@ -26,6 +26,7 @@ const DRAFT_SELECT = {
   step: true,
   connectionIds: true,
   selection: true,
+  queryHistory: true,
   createdAt: true,
   updatedAt: true,
 } as const satisfies Prisma.SemanticModelDraftSelect;
@@ -34,15 +35,20 @@ type DraftRow = Prisma.SemanticModelDraftGetPayload<{ select: typeof DRAFT_SELEC
 const asJson = (selection: DraftTable[]) => selection as unknown as Prisma.InputJsonValue;
 const tablesOf = (row: Pick<DraftRow, 'selection'>) => row.selection as unknown as DraftTable[];
 
+/** Whether a run reads the query history, by connection id. */
+export type HistoryChoice = Record<string, boolean>;
+const choiceOf = (row: { queryHistory: Prisma.JsonValue }) => (row.queryHistory ?? {}) as HistoryChoice;
+
 /** `GET /api/semantic-models/drafts/:id`. */
-export interface ModelDraftView extends Omit<DraftRow, 'selection'> {
+export interface ModelDraftView extends Omit<DraftRow, 'selection' | 'queryHistory'> {
   selection: DraftTable[];
+  queryHistory: HistoryChoice;
   /** When it is deleted unless it is changed before. */
   expiresAt: Date;
 }
 
 /** `GET /api/semantic-models/drafts`. */
-export interface ModelDraftSummary extends Omit<ModelDraftView, 'selection'> {
+export interface ModelDraftSummary extends Omit<ModelDraftView, 'selection' | 'queryHistory'> {
   tables: number;
   contextParts: number;
   /** Of the context parts, those that are files. */
@@ -50,7 +56,7 @@ export interface ModelDraftSummary extends Omit<ModelDraftView, 'selection'> {
 }
 
 const expiresAt = ({ updatedAt }: Pick<DraftRow, 'updatedAt'>) => new Date(updatedAt.getTime() + DRAFT_KEPT_MS);
-const toView = (row: DraftRow): ModelDraftView => ({ ...row, selection: tablesOf(row), expiresAt: expiresAt(row) });
+const toView = (row: DraftRow): ModelDraftView => ({ ...row, selection: tablesOf(row), queryHistory: choiceOf(row), expiresAt: expiresAt(row) });
 
 /** The draft was changed between the checks of a run and its start: the run is checked again. */
 export class DraftChangedError extends Error {}
@@ -60,6 +66,7 @@ export interface DraftForRun {
   name: string;
   description: string;
   selection: TableReference[];
+  queryHistory: HistoryChoice;
   parts: RunContextSource[];
   /** In the transaction that creates the run: its parts become those of the run and the draft is gone. */
   handOver: (tx: Prisma.TransactionClient, runId: string) => Promise<void>;
@@ -99,7 +106,7 @@ export class ModelDraftsService {
       select: { ...DRAFT_SELECT, contextParts: { select: { kind: true } } },
     });
     return {
-      items: rows.map(({ contextParts, selection, ...row }) => ({
+      items: rows.map(({ contextParts, selection, queryHistory: _choice, ...row }) => ({
         ...row,
         expiresAt: expiresAt(row),
         tables: tablesOf({ selection }).length,
@@ -118,7 +125,7 @@ export class ModelDraftsService {
 
   async create({ fromRunId, ...sent }: CreateModelDraftBody, userId: string): Promise<ModelDraftView> {
     const copied = fromRunId ? await this.copyOfRun(fromRunId) : null;
-    const { name = '', description = '', step = 'name', connectionIds = [], selection = [] } = checked({ ...copied?.fields, ...given(sent) });
+    const { name = '', description = '', step = 'name', connectionIds = [], selection = [], queryHistory } = checked({ ...copied?.fields, ...given(sent) });
     const row = await this.creating.run(userId, () => runBulkTransaction(this.prisma, async (tx) => {
       // The second of two requests at the same time counts the draft of the first
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`semantic_model_drafts:${userId}`}::text, 0))`;
@@ -131,7 +138,7 @@ export class ModelDraftsService {
         });
       }
       const created = await tx.semanticModelDraft.create({
-        data: { ownerId: userId, name, description, step, connectionIds, selection: asJson(selection) },
+        data: { ownerId: userId, name, description, step, connectionIds, selection: asJson(selection), queryHistory },
         select: DRAFT_SELECT,
       });
       if (copied && copied.parts.length > 0) {
@@ -157,7 +164,7 @@ export class ModelDraftsService {
     const row = await this.prisma.$transaction(async (tx) => {
       const last = await lockDraft(tx, id, userId);
       const stored = await tx.semanticModelDraft.findUniqueOrThrow({ where: { id }, select: DRAFT_SELECT });
-      const { selection, ...rest } = checked({ connectionIds: stored.connectionIds, selection: tablesOf(stored), ...given(changes) });
+      const { selection, ...rest } = checked({ connectionIds: stored.connectionIds, selection: tablesOf(stored), queryHistory: choiceOf(stored), ...given(changes) });
       return tx.semanticModelDraft.update({ where: { id }, data: { ...rest, selection: asJson(selection), updatedAt: changedAfter(last) }, select: DRAFT_SELECT });
     });
     return toView(row);
@@ -213,6 +220,7 @@ export class ModelDraftsService {
       description: draft.description,
       // Without how each table was added
       selection: normalizeSelection(selection),
+      queryHistory: choiceOf(draft),
       parts: draft.contextParts.map(toSource),
       handOver: async (tx, runId) => {
         const last = await lockDraft(tx, id, userId);
@@ -230,7 +238,7 @@ export class ModelDraftsService {
   private async copyOfRun(runId: string) {
     const run = await this.prisma.semanticModelRun.findUnique({
       where: { id: runId },
-      select: { ...RUN_CONTEXT_SELECT, status: true, name: true, selection: true, connectionId: true, databaseName: true, selectedTables: true },
+      select: { ...RUN_CONTEXT_SELECT, status: true, name: true, selection: true, connectionId: true, databaseName: true, selectedTables: true, queryHistory: true },
     });
     if (!run) throw new NotFoundException(`Semantic model run with ID ${runId} not found`);
     if (!['failed', 'cancelled'].includes(run.status) || run.semanticModelId) {
@@ -243,6 +251,7 @@ export class ModelDraftsService {
       step: 'generate',
       connectionIds: selection.map((table) => table.connectionId),
       selection,
+      queryHistory: choiceOf(run),
     };
     // An older run recorded its parts, or only one text
     const parts = (await this.runContext.storedPartsOf(run)) ?? (await this.runContext.partsOf(run)).map((part) => ({ ...NO_FILE, ...part }));
@@ -254,7 +263,7 @@ export class ModelDraftsService {
 const given = (fields: ModelDraftFields) => Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)) as ModelDraftFields;
 
 /** Each table and connection once, within the limits of a run, and no table of a connection that is not chosen. */
-function checked<T extends ModelDraftFields>(fields: T): T & { selection: DraftTable[]; connectionIds: string[] } {
+function checked<T extends ModelDraftFields>(fields: T): T & { selection: DraftTable[]; connectionIds: string[]; queryHistory: HistoryChoice } {
   const selection = normalizeDraftSelection(fields.selection ?? []);
   const connectionIds = [...new Set((fields.connectionIds ?? []).map((id) => id.toLowerCase()))];
   assertSelectionSize(selection, connectionIds);
@@ -267,5 +276,6 @@ function checked<T extends ModelDraftFields>(fields: T): T & { selection: DraftT
       details: { connectionIds: others },
     });
   }
-  return { ...fields, selection, connectionIds };
+  const queryHistory = Object.fromEntries(Object.entries(fields.queryHistory ?? {}).flatMap(([id, isRead]) => (chosen.has(id.toLowerCase()) ? [[id.toLowerCase(), isRead]] : [])));
+  return { ...fields, selection, connectionIds, queryHistory };
 }

@@ -1160,6 +1160,73 @@ A read that does not finish in time has the reason `timeout`. A read that fails 
 
 ---
 
+## Query history (#1349)
+
+A generation run can learn from what people queried on a connection: how tables are joined, filtered, grouped and calculated. What a run does with it: [SEMANTIC-CONTEXT-AND-EVIDENCE.md](SEMANTIC-CONTEXT-AND-EVIDENCE.md#51-sources). Routes: [API.md](../API.md#get-connectionsidquery-history) (`apps/api/src/connections/query-history/`). **Snowflake only. Off by default. Not verified on a Snowflake account.**
+
+`GET /catalog/usage` counts the tables of those queries for the step Tables of the model wizard: the filter "Queried in 90 days" and the use on a row ([how](SEMANTIC-CONTEXT-AND-EVIDENCE.md#64-usage-and-documents-filters)).
+
+### Switches
+
+| Switch | Where | Default |
+|---|---|---|
+| `semanticModel.evidence.queryHistory.enabled` | System setting | off |
+| The connection's `enabled` (with `days`, 7-365, and `excludeLogins`, at most 100) | `connection_query_history`; the edit dialog of a connection, or a card of the model wizard | off (no row) |
+
+With the system setting off no data source is asked, no history is read and no connection can be switched on. A run reads both switches from the database before and after each connection, on whichever server it runs; a change during a read throws that read away ([details](SEMANTIC-CONTEXT-AND-EVIDENCE.md#51-sources)). A new connection has no history settings; they are in the edit dialog.
+
+### Sources in Snowflake
+
+| Source | Read | Window | Delay allowed for |
+|---|---|---|---|
+| `account` | View `SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY`, when the login may read it | 365 days | A read ends 2 hours before now |
+| `recent` | Table function `INFORMATION_SCHEMA.QUERY_HISTORY` of the connection's saved database, else | 7 days | A read ends 60 seconds before now |
+
+A statement that appears in the source only after the read has passed its end time is never read.
+
+The function gives at most 10,000 rows per call, own and failed statements included. A run calls it again for older rows; the count on a card covers only the newest 10,000. It needs a saved database on the connection. A role sees other people's statements there only on warehouses it may monitor: a login that sees none counts as `needs_permission`.
+
+The grant for the view, shown by Knecta and never run by it:
+
+```sql
+USE ROLE ACCOUNTADMIN;
+GRANT DATABASE ROLE SNOWFLAKE.GOVERNANCE_VIEWER TO ROLE <role of the connection>;
+```
+
+### What is read
+
+Only statements that succeeded, of query type `SELECT`, ending in the window. Left out:
+
+- statements with the query tag `knecta`;
+- statements of the login of the connection (`CURRENT_USER()` and the saved user name);
+- statements of an excluded login, which is the Snowflake **user name**, without letter case;
+- for a run, statements whose session database (`DATABASE_NAME`) is not a database of the run's tables. A statement that reads such a database from a session in another one is missed. The count on a card and the usage route do not filter by database.
+
+A text over the length limit of the reader (50,000 characters) stays in Snowflake; it counts as `too_long`.
+
+| Limit | Run | Card count | `GET /catalog/usage` |
+|---|---|---|---|
+| Statements | `maxStatements` (50,000), newest first | A count statement | 20,000 |
+| Characters | 256,000,000 | | 100,000,000 |
+| Time | 10 minutes per connection | 25 s | 28 s |
+| Kept | Claims ([storage](SEMANTIC-CONTEXT-AND-EVIDENCE.md#54-storage)) | Memory 15 minutes | Memory 15 minutes |
+
+Statements over the limit of a run are counted as left out and are **not read later**. Memory is per API process. An answer in it belongs to the stored version of the connection and its history settings, so a change of either counts at once on every server; a change in the data source, such as a permission taken back, within 15 minutes.
+
+### The query tag
+
+Only while the system setting is on, each new Snowflake session of Knecta is tagged `knecta` (`session-tag.ts`): `SHOW PARAMETERS LIKE 'QUERY_TAG' IN SESSION`, then `ALTER SESSION SET QUERY_TAG`. A tag already set stays. A failure, or no answer within 5 seconds, changes nothing. A change of the setting applies at once in the process that made it and within 30 seconds in another. Sessions opened before stay untagged; the connection's login is left out anyway.
+
+### Not verified
+
+All of it was written from the engine's documentation and tested against stubs:
+
+- the columns and values filtered on (`EXECUTION_STATUS`, `QUERY_TYPE`, `QUERY_TAG`, `USER_NAME`, `DATABASE_NAME`, `SCHEMA_NAME`, `END_TIME`);
+- the arguments of the table function, its row limit, whether the end of its range is included, and what a role sees there;
+- the grant, the error class of a missing one, and the delay of the view;
+- the two session statements of the tag;
+- streaming a large result of the view.
+
 ## Frontend Components
 
 ### 1. ConnectionsPage

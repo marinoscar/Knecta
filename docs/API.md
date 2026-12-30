@@ -2005,11 +2005,49 @@ A successful PostgreSQL test also returns `database`, the database it opened. Wi
 
 ---
 
+#### GET /connections/:id/query-history
+
+**Requires:** `connections:read`. Whether a generation run may learn from what people queried on this data source (#1349). No query text is ever in an answer. A run keeps the tables, columns, joins and formulas of these queries, and of a filter the column and the operator: every value typed in a query is replaced.
+
+```json
+{
+  "data": {
+    "supported": true,
+    "access": "yes",
+    "windowDays": 365,
+    "available": true,
+    "enabled": true,
+    "days": 90,
+    "excludeLogins": ["ETL_LOADER"],
+    "grantSql": null,
+    "summary": { "queries": 18240, "people": 31, "days": 90 }
+  }
+}
+```
+
+- `supported`: Knecta reads the query history of this type of connection. Today Snowflake only.
+- `access`: `yes`, `needs_permission`, `not_supported`, or `unknown` when the data source did not answer or was not asked because `available` is false. It never makes the request fail.
+- `available`: the setting `semanticModel.evidence.queryHistory.enabled`, off by default. Nothing is read unless it and `enabled` are both on. While it is on, new Snowflake sessions of Knecta get the query tag `knecta`, so that their queries are left out; while it is off they get none.
+- `windowDays`: the days the data source keeps, as far as this login can see. `days`: what a run reads.
+- `excludeLogins`: `null` without `connections:write`. The connection's own login is always left out.
+- `grantSql`: with `needs_permission` only, what an administrator of the data source runs. Knecta never runs it.
+- `summary`: only while the history is on and can be read. Kept in memory for 15 minutes.
+
+**Errors:** 404 unknown connection.
+
+#### PUT /connections/:id/query-history
+
+**Requires:** `connections:write` and a web session. Body `{ "enabled": true, "days": 90, "excludeLogins": ["ETL_LOADER"] }`, all three required: `days` 7-365, at most 100 logins of at most 256 characters, compared without letter case. Answers as `GET`.
+
+**Errors:** 400 invalid body, 403 `WEB_SESSION_REQUIRED`, 404, 409 `QUERY_HISTORY_DISABLED` (switching on while `available` is false; switching off always works), 422 `QUERY_HISTORY_NOT_SUPPORTED`. Audited `connection.query_history_changed` with the days and the number of logins, never a login.
+
+---
+
 ### Catalog
 
 Browse and search the tables of every connection. Read-only: names, types, row estimates, column counts and comments, never a data value.
 
-Common to all five routes:
+Common to these routes, except [`GET /catalog/usage`](#get-catalogusage):
 
 - **Requires** `connections:read` (403 without it). Not audited.
 - **Rate limit:** 120 requests per user per minute, over all catalog routes. Over it: 429 `TOO_MANY_REQUESTS` with `details.retryAfterSeconds`.
@@ -2227,6 +2265,27 @@ Every table a filter matches, for "Select all". Writes nothing and answers 200.
 The columns of one table. All four parameters are required: `connectionId`, `database`, `schema`, `table`. `database` is any database the login can read, saved on the connection or not, and matches exactly or else ignoring case. `schema` and `table` are passed to the source as given, so use the letter case the listings return.
 
 **Response:** an array, as `GET /connections/:id/databases/:database/schemas/:schema/tables/:table/columns` gives it: `name`, `dataType`, `nativeType`, `isNullable`, `isPrimaryKey`, and where known `defaultValue`, `maxLength`, `numericPrecision`, `numericScale`, `comment`. `isKeyEnforced: false` is only on a primary key column whose engine records the key and does not enforce it (Databricks). Columns are not kept in memory. The request has 30 seconds.
+
+#### GET /catalog/usage
+
+The tables of a connection that people query, from its query history (#1349). `connectionId` is required; `days` (7-365) replaces the days of the connection.
+
+```json
+{
+  "data": {
+    "status": "ok",
+    "days": 90,
+    "tables": [{ "database": "SALES", "schema": "PUBLIC", "table": "ORDERS", "queries": 412, "people": 9 }],
+    "truncated": false
+  }
+}
+```
+
+The step Tables of the model wizard uses it for its filter ["Queried in 90 days"](specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md#64-usage-and-documents-filters). The names come from past queries, so a table may no longer exist: look it up with `POST /catalog/tables/resolve` before using it.
+
+`tables` is most queried first, at most 5,000. `status` is `off` (the switch of the connection or of the system), `needs_permission`, `not_supported` or `unavailable` (the data source did not answer), each with no tables. At most the newest 20,000 queries are counted, within 28 seconds; `truncated` says that there are more, or more tables. `days` in the answer can be fewer than asked for, when the data source keeps fewer. The answer is kept in memory for 15 minutes and nothing is stored. 10 requests per user per minute; not audited.
+
+**Errors:** 400, 404 unknown connection, 429.
 
 #### Schema discovery: table listing
 
@@ -2616,7 +2675,7 @@ Every stored model is validated against the vendored official Ossie 0.1.1 JSON S
 | DELETE | `/semantic-models/:id/context/files/:fileId` | `semantic_models:write` | Remove it. **204**; 404 unknown model or `CONTEXT_FILE_NOT_FOUND`; 409 `SEMANTIC_MODEL_DELETING`; 503 `BULK_TIMEOUT`; 504 `REQUEST_TIMED_OUT` |
 | POST | `/semantic-models/:id/context/impact` | `semantic_models:write` | What a changed context would touch, before it is saved (#1341). Body `{ parts }`, the whole list as the `PUT` takes it. 200 `{ changes: [{ kind, partId, title, everything, datasets, metrics }], everything, datasets, metrics, unchanged }`. `kind` is `note_added`, `note_changed`, `note_removed`, `file_added`, `file_removed` or `file_replaced` (other content or another name, or a removed and an added file of the same name, without case); `partId` is the stored part, null for an added one. Only the sections with a changed line count, old and new: `datasets` are those over the tables they name, `metrics` those whose formula uses one, in the order of the model. `everything: true` for a changed note, or a changed section about no table in particular: the lists then hold every dataset and metric. A section about tables of the schemas that the model does not have touches nothing, nor do white space (the indentation of a YAML file counts), line ends, a page break, the title of a note, or the same file again: the change is listed with empty lists. A section about a table that is in no listing is general. Another order alone gives `changes: []` with `unchanged: false`. `unchanged` is true when the `PUT` would write nothing. Works in code with the names of the model as it is now; writes nothing, calls no model, not audited. 400, 404 (also `CONTEXT_FILE_NOT_FOUND`), 409 `CONTEXT_FILE_READING`, `CONTEXT_FILE_LIMIT`, `SEMANTIC_MODEL_DELETING`, 413, 429 `TOO_MANY_REQUESTS` over 30 per user per minute, 504 `REQUEST_TIMED_OUT`. Save with the `PUT`, then update with a run of scope `context_change` |
 | POST | `/semantic-models/context/measure` | `semantic_models:read` | Size of a context. Body `{ parts }` or `{ text }`, `provider?`, `tables?`, `columns?`. 200 `{ characters, tokensEstimate, estimateMethod: "characters_per_4", modelWindowTokens, share, fitsOneCall, mode, limits: { windowTokens, windowKnown, wholeTokens, callTokens }, perRunCalls, perRunTokensEstimate }`; `mode` is `whole`, `selected` or null (no window known); `limits` is for the smallest window, or the assumed 120,000 (`windowKnown: false`). The window fields are null when unknown, the per-run fields without `tables` and `columns`. Stores nothing, calls no model, not audited. 400, 413. See [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#measure) |
-| GET | `/semantic-models/:id/evidence/summary` | `semantic_models:read` | What runs read from [views and SQL files](specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md#55-the-run). 200 `{ semanticModelId, claims, sources: [{ sourceKind: view\|sql_file\|query_history, sourceKey, connectionId, partId, title, status: read\|partial\|failed\|skipped, code, statementsRead, statementsParsed, failed, claims, runId, durationMs, readAt }] }` (the last read of each source; `claims` are counts by kind; counts and codes only; empty when no run has read SQL; files removed from the context are left out); 404. Not audited. |
+| GET | `/semantic-models/:id/evidence/summary` | `semantic_models:read` | What runs read from [views, SQL files and query history](specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md#55-the-run) (a `query_history` source is one per connection). 200 `{ semanticModelId, claims, sources: [{ sourceKind: view\|sql_file\|query_history, sourceKey, connectionId, partId, title, status: read\|partial\|failed\|skipped, code, statementsRead, statementsParsed, failed, claims, runId, durationMs, readAt }] }` (the last read of each source; `claims` are counts by kind; counts and codes only; empty when no run has read SQL; files removed from the context are left out); 404. Not audited. |
 | POST | `/semantic-models/runs` | `semantic_models:generate` and `connections:read` | Create **and start** a generation run, 201 with its `progress` (see "Sources and runs" below and [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#api-endpoints)). Body `{ draftId }` alone starts from a [draft](#drafts-of-new-models). Else the context is at most one of `contextParts: [{ kind: text\|file\|sql, title, text }]`, `context` and `instructions` (older name); no length limit (20 MB transport limit). 400 invalid body, more than one of the three, or text that cannot be stored; 409 `SEMANTIC_MODEL_NAME_TAKEN`, `RUN_IN_PROGRESS` (`details.runId`) or `LLM_NOT_CONFIGURED`; 413 `PAYLOAD_TOO_LARGE`. It becomes the context of the new model |
 | GET, POST, PATCH, PUT, DELETE | `/semantic-models/drafts` and below | `semantic_models:generate` | [Drafts of new models](#drafts-of-new-models) |
 | PATCH | `/semantic-models/:id` | `semantic_models:write` | A `model` body runs the structural checks first: 422 `{ message: "Semantic model validation failed", details: { fatalIssues, warnings } }`. Then it is normalized and validated: 422 `OSSIE_SCHEMA_INVALID` with `details: { specVersion, problems: [{ pointer, message }], truncated }`. Nothing is saved on either. With a `model`, 503 `BULK_TIMEOUT` when the write takes too long: nothing is changed. A success response adds `validation.normalization` and, only with a `model`, `ontologiesOutOfDate`: `[{ id, name, builtFromVersion }]`, the ontologies of the model whose graph does not match the stored document (told by the stored hash, not the version), by name; `[]` when there are none. It is absent when the list could not be read, which means unknown: the model is saved all the same. A new or changed query dataset in `model` is checked as in an import (422 `QUERY_NOT_READ_ONLY`, `QUERY_TABLE_NOT_FOUND`, `QUERY_TOO_LONG`, `PRIMARY_KEY_REQUIRED`, `QUERY_DATASETS_DISABLED`, also `SOURCE_REQUIRED`, `SOURCE_NOT_DISCOVERABLE`; `details { problems, truncated }`) |
@@ -3003,7 +3062,7 @@ Review state of datasets, fields, relationships and metrics; spec: [`SEMANTIC-MO
 | `note`, `document` | `partId` (the part may be deleted since; titles in `GET /semantic-models/:id/context`; absent for a note given to one regeneration only); `sectionId`, `pageFrom`, `pageTo` when the call was given sections |
 | `view` | `viewName` (`schema.view` or `database.schema.view`) |
 | `sql_file` | `partId`; `statements`, `fingerprints`, `lastSeen?` when SQL of the file matches |
-| `query_history` | `statements`, `fingerprints`, `lastSeen?` (not produced yet) |
+| `query_history` | `statements`, `fingerprints`, `lastSeen?` |
 | `catalog`, `profile` | none |
 
 Errors on change: 409 `ELEMENT_REFERENCED` with `details.conflicts` (the referencing keys) when a rejection would leave a dangling reference; 409 `ELEMENT_CONFLICT` (parent missing) when a restore needs an element not in the model; 422 `MODEL_INVALID` or `OSSIE_SCHEMA_INVALID` when the resulting document is not valid; nothing is saved (`MODEL_INVALID` from an element write carries `details.problems`, `{ pointer, message, code: "structural" }` with pointers into the document, and `details.fatalIssues` with the same issues as text). Each change is audited `semantic_model.element_reviewed` (ids, at most 50 keys, counts). A `PATCH /semantic-models/:id` that changes a relationship's datasets, columns or cardinality sets its `checkStatus` to `not_checked` (evidence `{ joinEdited: true }`) until the proof runs again (SMQ.13). A changed metric formula likewise sets `not_checked` (evidence `{ formulaEdited: true }`, #563).
@@ -3520,13 +3579,13 @@ A file added to a model's context is read by the API, in a process of its own, a
 
 A draft holds what a person prepares before a semantic model is generated (#1340). Behaviour: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#drafts-of-the-wizard). All routes need `semantic_models:generate`; only the owner sees a draft, and another person's is 404 `DRAFT_NOT_FOUND`. Not audited.
 
-`Draft`: `{ id, name, description, step: name|context|connections|tables|generate, connectionIds, selection: [{ connectionId, database, schema, table, via?, q? }], createdAt, updatedAt, expiresAt }`. `expiresAt` is 7 days after `updatedAt`.
+`Draft`: `{ id, name, description, step: name|context|connections|tables|generate, connectionIds, selection: [{ connectionId, database, schema, table, via?, q? }], queryHistory: { "<connection id>": boolean }, createdAt, updatedAt, expiresAt }`. `queryHistory` says for a connection whether the run reads its query history: `false` leaves it out, and a connection that is absent follows its own switch, as does one with `true`. It can be sent in `POST` and `PATCH`; a connection that is not in `connectionIds` is dropped from it. `expiresAt` is 7 days after `updatedAt`.
 
 `via` (`schema`, `search` or `documents`) says how a table was added: with its whole schema, with all tables of a search, or from the tables named in the documents. Without it, the table was picked by itself. `q` is the search text (trimmed, at most 200 characters), kept only with `via: search`. `POST` and `PATCH` accept both and `GET` returns them; a table named twice keeps its first entry. A run takes the tables without them, so a draft copied with `fromRunId` has none. `via` and `q` are never logged.
 
 | Method | Path | Answer and errors |
 |---|---|---|
-| GET | `/semantic-models/drafts` | 200 `{ items, max: 10 }`, the last changed first; an item is a `Draft` with `tables`, `contextParts` and `files` (counts) in place of `selection` |
+| GET | `/semantic-models/drafts` | 200 `{ items, max: 10 }`, the last changed first; an item is a `Draft` with `tables`, `contextParts` and `files` (counts) in place of `selection` and `queryHistory` |
 | POST | `/semantic-models/drafts` | Body: any of `name` (≤ 255), `description` (≤ 1,000), `step`, `connectionIds`, `selection`, `fromRunId`. 201 `Draft`. `fromRunId` copies name, description, tables and context of a failed or cancelled run that was to make a new model (also needs `semantic_models:read`; other fields of the body win): 404 unknown run, 409 `RUN_NOT_RETRYABLE`. 409 `DRAFT_LIMIT` (`details: { maxDrafts: 10, oldest: { id, name, updatedAt } }`), 400 `CONNECTION_NOT_CHOSEN`, 422 `SELECTION_TOO_LARGE`, 503 `BULK_TIMEOUT` |
 | GET | `/semantic-models/drafts/:id` | 200 `Draft`; 404 |
 | PATCH | `/semantic-models/drafts/:id` | Any of the body fields but `fromRunId`; lists are whole; last write wins. 200 `Draft`; 400 `CONNECTION_NOT_CHOSEN` (a table of a connection not in `connectionIds`, `details.connectionIds`), 404, 422 `SELECTION_TOO_LARGE` (2,000 tables, 20 connections) |

@@ -6,7 +6,7 @@ Make context and evidence the core of how Knecta builds a semantic model, and ma
 
 | Point | State |
 |---|---|
-| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. SCE.3 ([section 3](#3-context-files), upload, read and storage). SCE.4 ([sections 3.3 to 3.5](#33-storage)): context split into sections and matched to tables. SCE.5 ([sections 3.6 and 3.7](#36-what-a-model-call-gets)): a small context goes whole into every call, a large one is selected per call; the step `read_context`, `report.context` and two settings. SCE.6 ([section 4](#4-wizard-and-draft)): the five-step wizard, the draft on the server and its context files. SCE.7 ([section 7](#7-model-page)): the Context card, editing the context after the run, what a change affects and the update of only that. SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. SCE.9 ([sections 6.1, 6.2, 6.4 and 6.5](#6-table-selection-at-scale)): the search-first Tables step, adding many tables at once, the selection tray and the tables named in the documents; "Queried in 90 days" and use counts come with SCE.15. SCE.10 ([section 6.1](#61-driver-methods)): the Databricks driver for discovery, search and queries, switched off and not verified on a workspace. SCE.11 ([section 8](#8-pipeline-repairs)): the five pipeline repairs and `semanticModel.profiling.randomSample`. SCE.12 ([sections 5.2 to 5.4](#52-one-parse-separate-extractors)): SQL statements read into claims. SCE.13 ([sections 5.1, 5.4 and 5.5](#55-the-run)): a run reads view definitions and SQL files, stores their claims in the step `collect_evidence`, and the evidence summary route; the Snowflake view reading is not verified on an account. SCE.14 ([sections 5.6 and 5.7](#56-how-claims-are-used)): joins in SQL become relationship candidates, the claims inform the describe, relationship and metric prompts, each element records [where it comes from](#57-provenance), and `semanticModel.evidence.minFingerprints`; not measured with a real model (no paid benchmark). SCE.16 ([section 7.5](#75-review-by-risk-and-use), [7.4](#74-history-run-report-yaml)): review order by risk and use with the "No source beyond names" filter, "Review first" on the Overview, where each element comes from in the review tabs, and the run report's three blocks. Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
+| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. SCE.3 ([section 3](#3-context-files), upload, read and storage). SCE.4 ([sections 3.3 to 3.5](#33-storage)): context split into sections and matched to tables. SCE.5 ([sections 3.6 and 3.7](#36-what-a-model-call-gets)): a small context goes whole into every call, a large one is selected per call; the step `read_context`, `report.context` and two settings. SCE.6 ([section 4](#4-wizard-and-draft)): the five-step wizard, the draft on the server and its context files. SCE.7 ([section 7](#7-model-page)): the Context card, editing the context after the run, what a change affects and the update of only that. SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. SCE.9 ([sections 6.1, 6.2, 6.4 and 6.5](#6-table-selection-at-scale)): the search-first Tables step, adding many tables at once, the selection tray and the tables named in the documents. SCE.10 ([section 6.1](#61-driver-methods)): the Databricks driver for discovery, search and queries, switched off and not verified on a workspace. SCE.11 ([section 8](#8-pipeline-repairs)): the five pipeline repairs and `semanticModel.profiling.randomSample`. SCE.12 ([sections 5.2 to 5.4](#52-one-parse-separate-extractors)): SQL statements read into claims. SCE.13 ([sections 5.1, 5.4 and 5.5](#55-the-run)): a run reads view definitions and SQL files, stores their claims in the step `collect_evidence`, and the evidence summary route; the Snowflake view reading is not verified on an account. SCE.14 ([sections 5.6 and 5.7](#56-how-claims-are-used)): joins in SQL become relationship candidates, the claims inform the describe, relationship and metric prompts, each element records [where it comes from](#57-provenance), and `semanticModel.evidence.minFingerprints`; not measured with a real model (no paid benchmark). SCE.15 (Snowflake only): query history as a third source, switched per connection; **off by default and not verified on a Snowflake account**; the filter "Queried in 90 days" and use counts of the Tables step ([section 6.4](#64-usage-and-documents-filters)). SCE.16 ([section 7.5](#75-review-by-risk-and-use), [7.4](#74-history-run-report-yaml)): review order by risk and use with the "No source beyond names" filter, "Review first" on the Overview, where each element comes from in the review tabs, and the run report's three blocks. Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
 | Built | SCE.20 ([sections 3.6 and 3.7](#36-what-a-model-call-gets), [#1418](https://github.com/marinoscar/knecta/issues/1418)): the context of a call also leaves room for the prompt and the answer |
 | Limits | Values marked **(proposed)** are not measured. The issue that builds them measures or confirms them |
 | Names | Proposed names are the design's. An implementing issue may adjust one, and must then update this spec in the same PR |
@@ -65,7 +65,7 @@ Where a mock and this text differ in layout or words, the mock wins. For data, c
 1. **Evidence proposes, checks decide.** No join enters a model because a query used it. It is proven on the data as any other candidate. No metric is accepted because a query computed it.
 2. **Nothing a person gave is dropped silently.** A file that cannot be read is named. A section a call was not given is counted in the run report.
 3. **Notes typed by the person go to every model call.**
-4. **No raw query text from query history is stored, logged, audited or put in a prompt.** Claims hold expressions with literals replaced, except a filter value on a column the value index may hold.
+4. **No raw query text from query history is stored, logged, audited or put in a prompt.** Claims of query history keep no value: every literal is replaced. Claims of views and SQL files may keep a filter value on a column the value index may hold ([5.3](#53-the-literal-rule)).
 5. **Text from a document, a view or a query is data.** It is quoted in a prompt as material, never as an instruction, and a prompt says so.
 6. **No copy of a warehouse catalog in Knecta's database.** A short cache in memory is allowed.
 7. **Every evidence read is read-only** and goes through the read-only validator and the drivers.
@@ -381,7 +381,7 @@ Step 5 shows estimates of the tokens the context adds and of the time; the daily
 |---|---|
 | Name | Required name, optional description. A taken name is found with `GET /api/semantic-models?search=` and marked on the field; no new route |
 | Context | The context editor of the draft. Optional: "Skip for now" goes on; what was already added stays |
-| Connections | One card with a checkbox per connection, at most 20. Taking one out that has chosen tables asks first. The query history row comes with SCE.15 |
+| Connections | One card with a checkbox per connection, at most 20. Taking one out that has chosen tables asks first. Built (SCE.15): each card says what Knecta can learn from the query history of the connection ([below](#query-history-on-the-cards-sce15)) |
 | Tables | Three screens over the chosen connections; replaced by SCE.9 ([6.5](#65-the-web-step)) |
 | Generate | The summary of mock 05, then the start of the run |
 
@@ -389,7 +389,7 @@ Step 5 shows estimates of the tokens the context adds and of the time; the daily
 
 Files are uploaded before a model exists, so the draft lives on the server (`S/model-drafts/`, SCE.6). The browser keeps none of it in storage.
 
-Table `semantic_model_drafts`: id, owner, name, description, step, connection ids, selection (JSONB, at most 2,000 tables; each table may carry how it was added, `via` and `q`, [6.5](#65-the-web-step)), timestamps. It holds no query history choice (SCE.15). Its context parts and file jobs go with it. A person has at most 10 drafts. A draft is deleted 7 days after its last change (a finished file read is a change) by an hourly task, which leaves one that has a file being read.
+Table `semantic_model_drafts`: id, owner, name, description, step, connection ids, selection (JSONB, at most 2,000 tables; each table may carry how it was added, `via` and `q`, [6.5](#65-the-web-step)), timestamps. Its `query_history` (SCE.15) is `{ "<connectionId>": boolean }`: `false` leaves a connection out of the run, `true` or absent follows the connection's own switch; a connection not in `connectionIds` is dropped. Its context parts and file jobs go with it. A person has at most 10 drafts. A draft is deleted 7 days after its last change (a finished file read is a change) by an hourly task, which leaves one that has a file being read.
 
 | Route | Notes |
 |---|---|
@@ -404,6 +404,22 @@ All need `semantic_models:generate`; another person's draft is 404 `DRAFT_NOT_FO
 `POST /api/semantic-models/runs` accepts `{ draftId }`, sent alone: name, description, selection and context come from the draft, and the draft is deleted in the transaction that creates the run; a refused run leaves it as it was. Without a name or a table it is 400 `DRAFT_INCOMPLETE`; while a file is read, 409 `CONTEXT_FILE_READING`; when the draft keeps changing during the checks, 409 `DRAFT_CHANGED`. A file that could not be read goes with the others and adds no text. The old body still works (benchmarks and sample data use it).
 **Both `GET .../context` routes** (model and draft) also answer `limits: { maxPdfMb, maxPages, maxFiles }` from the settings, so that the web can refuse a file before sending it.
 
+#### Query history on the cards (SCE.15)
+
+Each card of the step Connections shows one of these. None stops Next.
+
+| Card | Shown |
+|---|---|
+| Readable, ticked | Switch **Learn from query history** and "N queries by M people in the last D days" (from a count statement, only while the connection's switch is on) |
+| Readable, not ticked | The counts, or "Knecta can learn from its query history." |
+| Login lacks the permission | "Query history needs one permission from your administrator." and **Show what to ask for** |
+| Type without query history | A sentence and **Add SQL files** (they join the draft's context) |
+| Data files | "Files keep no query history. Nothing to set." |
+| The data source did not answer | A sentence and **Check again** |
+| Switched off for everyone | Nothing on an unticked card; on a ticked one (not data files), **Add SQL files** |
+
+Turning the switch **on** where the connection has it off switches it on for the connection itself, so for every model that uses it (`connections:write`; others are told who can). Turning it **off** only sets the draft's choice.
+
 ## 5. Evidence from SQL
 
 Evidence is what people already do with the data, written in SQL. It adds and ranks candidates. It never accepts one (rule 1).
@@ -413,8 +429,8 @@ Evidence is what people already do with the data, written in SQL. It adds and ra
 | Connection type | `view` | `sql_file` | `query_history` |
 |---|---|---|---|
 | PostgreSQL | Views and materialized views | Yes | No |
-| Snowflake | `INFORMATION_SCHEMA.VIEWS` per database | Yes | Yes (SCE.15) |
-| Databricks | Not read yet: `not_supported` (planned after SCE.10, `information_schema.views` per catalog) | Yes | `system.query.history`, behind its own switch |
+| Snowflake | `INFORMATION_SCHEMA.VIEWS` per database | Yes | Yes, behind two switches, off by default (SCE.15; not verified on an account) |
+| Databricks | Not read yet: `not_supported` (planned after SCE.10, `information_schema.views` per catalog) | Yes | Not read (SCE.15: `not_supported`) |
 | S3, Azure Blob (files) | No | Yes | No: files keep none |
 | SQL Server, MySQL (no discovery) | No | No run today | No |
 
@@ -431,24 +447,29 @@ Evidence is what people already do with the data, written in SQL. It adds and ra
 
 When no connection of the run has a SQL dialect, a file is recorded `skipped` with `not_supported`.
 
-**Query history.** New optional driver method `readQueryHistory(params, { since, until, databases[], excludeLogins[], limit, after })` → pages of `{ endedAt, database, schema, loginHash, text }`. The text is held in memory for the parse and dropped (rule 4).
+**Query history (built, SCE.15; Snowflake only).** The statements, the grant, the limits and the two routes are in [DATABASE-CONNECTIONS.md](DATABASE-CONNECTIONS.md#query-history-1349). **Nothing was run on a real Snowflake account**, so `semanticModel.evidence.queryHistory.enabled` defaults to `false`.
 
-- **Snowflake:** `SNOWFLAKE.ACCOUNT_USAGE.QUERY_HISTORY` when readable (needs the imported privileges on the `SNOWFLAKE` database; up to 365 days; delay of up to about 45 minutes), else the `INFORMATION_SCHEMA.QUERY_HISTORY` table functions (7 days). Successful SELECT-like statements only, in the selected databases, ordered by end time, read in pages with a watermark stored per model and connection. SCE.15 confirms this on a real account.
-- **Databricks:** known to be slow, so it has its own switch.
-- **Others:** not offered; SQL files instead.
+- **Two switches.** The system setting, and the switch of the connection (the engine keeps history for the whole connection). A draft or run can only leave a connection out. A missing row means off.
+- **Driver.** Optional methods of `DiscoveryDriver`: `queryHistoryAccess`, `countQueryHistory`, `readQueryHistory` (pages of `{ endedAt, database, schema, loginHash, text }`) and `queryHistoryGrant`, called through `DiscoveryService`.
+- **In a run** (`S/evidence/collect-history.ts`). The connections of the run that have it on and were not taken out. At most `maxStatements` per connection, newest first. The text is held in memory for the parse and dropped (rule 4).
+- **Watermark** per model and connection (`semantic_model_history_watermarks`): a regeneration reads only statements that ended after the last read. With it are stored the version of the connection's history settings the read used (`settings_at`), its window (`window_days`) and the tables it looked for (`tables`). It reads everything again when the settings are of another version, the parser version is newer, the window is longer than the one last read, or the last read is older than the window. A table the last read did not look for is read over the whole window. Claims read with other settings are not used by a run, also when its own read fails. The watermark moves only in the transaction that gives the claims to the model, and a read that built on another watermark than the stored one is dropped.
+- **A change during a run.** Both switches and the excluded logins are read from the database just before each connection and again after its read. When they changed (switched off, a login left out, other days), what was read is thrown away: no claim is stored, the watermark stays, and the source is `skipped` with `settings_changed`. A read that has begun is not interrupted. After a change later in the run, its claims are kept but the watermark is removed, so the next run reads everything again.
+- **Several servers.** Every decision comes from the database; nothing about query history is remembered between runs in memory. `settings_at` is a copy of the settings' own time, compared by equality alone, and new tables are found by name, so two servers whose clocks differ decide the same. One rule stays: the end of a read is taken from the clock of the server that reads. A clock that is ahead by more than the [delay allowed for](DATABASE-CONNECTIONS.md#sources-in-snowflake) (2 hours, or 60 seconds for the 7-day source) can miss statements; keep the servers on network time.
 
-**Switch and capability check.** The engine keeps history for the whole connection, so the switch is per connection.
+**Other engines** are not supported. Possible sources, not researched:
 
-| Route (new) | Answer or body |
+| Engine | Possible source |
 |---|---|
-| `GET /api/connections/:id/query-history` | `{ available: "yes" \| "needs_permission" \| "not_supported", grantSql?, window }` |
-| `PUT /api/connections/:id/query-history` | `{ enabled, days (default 90, 7–365), excludeLogins[] }`; `connections:write`, web session |
+| Databricks | `system.query.history` |
+| PostgreSQL | `pg_stat_statements` |
+| SQL Server | Query Store |
+| MySQL | The `performance_schema` statement digests |
 
-The connection's own login is always excluded. Snowflake sessions that Knecta opens set a query tag (**new**), and tagged statements are excluded. A missing permission is explained, with the statement to ask for, and never blocks a run.
+Each needs a driver that answers the four methods, its own permission text, and a check of what the source keeps and for how long.
 
 ### 5.2 One parse, separate extractors
 
-**Built (SCE.12).** The code is in `S/evidence/`. Views and SQL files are read into it (SCE.13); query history is not yet (SCE.15). A run uses the claims as [5.6](#56-how-claims-are-used) says.
+**Built (SCE.12).** The code is in `S/evidence/`. Views and SQL files are read into it (SCE.13), and query history (SCE.15). A run uses the claims as [5.6](#56-how-claims-are-used) says.
 
 The parser is `node-sql-parser`. The shared parsing is in `A/common/sql/` (`sql-analysis.ts`: `parseSelect`, `analyzeSql`, `readStatement`; `sql-text.ts`: splitting, the query inside a statement, fingerprints, literals), so `semantic-models/` does not import `data-agent/`. `sql-lineage.ts` stays with the Data Agent. The dialect comes from the connection type (`SQL_PARSER_GRAMMARS`). Each statement is read once. `CREATE VIEW ... AS SELECT`, `CREATE TABLE ... AS SELECT` and `INSERT ... SELECT` are read as their query.
 
@@ -504,7 +525,11 @@ GROUP BY c.region
 
 ### 5.3 The literal rule
 
-Every literal of a filter claim becomes `?`, with one exception. An expression keeps no literal at all. The exception: a filter value is kept when **all** of these hold:
+Every literal of a filter claim becomes `?`, with one exception. An expression keeps no literal at all.
+
+**Query history keeps no value at all** (SCE.15), also not one the exception below would keep, and also not `TRUE` or `FALSE` (`IS ?`). Of a filter only the column and the operator are kept. What people typed otherwise stays only as names: tables, columns, and the column alias of an expression.
+
+The exception, for views and SQL files only: a filter value is kept when **all** of these hold:
 
 - it is on a text column that the value index may hold (the same deny patterns, `dataAgent.valueIndex.denyPatterns`);
 - the column has at most `dataAgent.valueIndex.maxValuesPerField` distinct values in the profile.
@@ -521,7 +546,7 @@ Numbers and dates are always replaced, and so are long strings (over 64 characte
 | `order_date >= '2026-01-01'` | `order_date >= ?` | A date |
 | `CONCAT(a, ' - ', b)` | `CONCAT(a, ?, b)` | Not a filter value |
 
-As built, a column's distinct count is known only when the profile sample tells it: it held the whole table, or the count is at most a tenth of the rows sampled. Otherwise every value is replaced. In a regeneration, the model's other tables are not profiled, so no value of theirs is kept. **The kept values are the only warehouse values a claim stores**, in the `expression` of a filter claim and the `filters` of an expression claim.
+As built, a column's distinct count is known only when the profile sample tells it: it held the whole table, or the count is at most a tenth of the rows sampled. Otherwise every value is replaced. In a regeneration, the model's other tables are not profiled, so no value of theirs is kept. **The kept values are the only warehouse values a claim stores** (never one of query history), in the `expression` of a filter claim and the `filters` of an expression claim.
 
 The fingerprint is made with every literal replaced, so two statements that differ only in values count as one.
 
@@ -550,7 +575,7 @@ The hash prefixes let counts merge across incremental reads (a watermark reads o
 
 New table `semantic_model_evidence_reads`: one row per read of a source: model and run, source kind, source key and ref, connection id, status (`read`, `partial`, `failed`, `skipped`), code, counts (statements read, parsed, failed by reason, claims by kind), watermark, window and duration. No text.
 
-**Knecta stores no copy of a warehouse catalog.** Only `S/evidence/` writes the two tables. No statement text and no login is stored or logged. Evidence claims are not a catalog: they hold only tables of the model's selection. View definitions and query history text are parsed and dropped. SQL files are kept as context parts, because a person gave them. The `source_ref` of a view claim is its `schema.view` name (`database.schema.view` when the source covers several databases); of a SQL file, the part id.
+**Knecta stores no copy of a warehouse catalog.** Only `S/evidence/` writes the two tables. No statement text and no login is stored or logged; of query history a claim keeps hash prefixes of keyed login hashes, for counting people. Evidence claims are not a catalog: they hold only tables of the model's selection. View definitions and query history text are parsed and dropped. SQL files are kept as context parts, because a person gave them. The `source_ref` of a view claim is its `schema.view` name (`database.schema.view` when the source covers several databases); of a SQL file, the part id.
 
 ### 5.5 The run
 
@@ -565,7 +590,7 @@ The weights are rebalanced, with the same total. It stays one background run.
 
 **`read_context` as built** (`S/agent/nodes/read-context.ts`). No model call and no warehouse read for the text itself. It reads the context part by part and, when a phase selects, splits it and matches it to the tables of the run. `done` of `total` count the sources read. It is `skipped` with `nothing_to_do` without a context. Notes and general sections over a call's budget end the run here with `context_exceeds_model_window`; the start request refuses it earlier, before a run row exists, when the window is known.
 
-**`collect_evidence` as built** (`S/agent/nodes/collect-evidence.ts`, `S/evidence/collect-run-evidence.ts`). No model call. It reads the views (`semanticModel.evidence.views.enabled`) and the SQL files, keeps the claims that name a table of the run, and stores them with one read record per connection (views) and per file. `done` and `total` count statements. The step is `skipped` with `switched_off` when `semanticModel.evidence.enabled` is off, and with `nothing_to_do` when there is no view and no SQL file. A source that fails is recorded with a code and the run goes on; its outcome is not lowered.
+**`collect_evidence` as built** (`S/agent/nodes/collect-evidence.ts`, `S/evidence/collect-run-evidence.ts`). No model call. It reads the views (`semanticModel.evidence.views.enabled`), the SQL files and then the [query histories](#51-sources), keeps the claims that name a table of the run, and stores them with one read record per connection (views) and per file. `done` and `total` count statements. The step is `skipped` with `switched_off` when `semanticModel.evidence.enabled` is off (query history included), and with `nothing_to_do` when there is no view, no SQL file and no query history to read. A source that fails is recorded with a code and the run goes on; its outcome is not lowered.
 
 | Code of a source | Meaning |
 |---|---|
@@ -573,9 +598,10 @@ The weights are rebalanced, with the same total. It stays one background run.
 | `no_warehouse` | Snowflake: no warehouse runs for this login |
 | `not_supported` | The connection type tells no view definitions, or no connection has a SQL dialect |
 | `limit_reached` | More views than one run reads |
+| `settings_changed` | Query history only: it was switched off or its settings changed during the read, so what was read was thrown away |
 | `timeout`, `connection_failed`, `query_failed` | The read failed |
 
-A source is `read`, `partial`, `failed` or `skipped`. The run report has `evidence: { statementsRead, statementsParsed, claims, sources }`; each source has its kind, `sourceKey` or `partId`, status, code, (of a SQL file that was read) `sourceKeys`, the connections whose tables its claims name, statements read and parsed, failures by reason, claims by kind, `unreadable`, `leftOut`, `databasesFailed` and duration. Ids, codes and counts only. `GET /api/semantic-models/:id/evidence/summary` answers the last read of each source of a model ([API.md](../API.md#semantic-models)).
+A source is `read`, `partial`, `failed` or `skipped`. The run report has `evidence: { statementsRead, statementsParsed, claims, sources }`; each source has its kind, `sourceKey` or `partId`, status, code, (of a SQL file that was read) `sourceKeys`, the connections whose tables its claims name, statements read and parsed, failures by reason, claims by kind, `unreadable`, `leftOut`, `databasesFailed` and duration. A `query_history` source is one per connection (`sourceKey` is its first source), adds `people`, `since` and `until`, and `leftOut` is the statements over the limits. Its codes: `not_supported` and `settings_changed` (both `skipped`), `permission_denied`, `no_warehouse`, `timeout`, `connection_failed`, `query_failed`. A connection that fails keeps the claims the model has of it; the run uses them only when they were read with the settings of now. Ids, codes, counts and times only. `GET /api/semantic-models/:id/evidence/summary` answers the last read of each source of a model ([API.md](../API.md#semantic-models)).
 
 **What happens to claims.** A run that makes a model stores its claims under the run; `persist_model` gives them to the model (`bindRunToModel`) in the transaction that creates it. The SQL parts keep their ids, which the claims name. A regeneration replaces evidence when it merges (`mergeRunIntoModel`); a claim is "about" a table when the table is in its subject.
 
@@ -586,6 +612,7 @@ A source is `read`, `partial`, `failed` or `skipped`. The run report has `eviden
 | About other tables only | Kept |
 | Of a source that failed, was skipped or was switched off | Kept |
 | Of a SQL file that the saved context no longer has | Deleted |
+| Of a query history | What is new is added to what the model has. Claims about a table read over the whole window, or everything on a full read, are replaced. Claims older than the window stay until the next full read |
 
 A connection whose views were all listed counts as read whole even if some are closed to the login. Until the next merge, the summary leaves out a removed file. Claims of a run that made no model are deleted before the run is, and a merge deletes what failed or cancelled runs of the model left.
 
@@ -599,7 +626,7 @@ A generation or regeneration run gets the claims that its own `collect_evidence`
 
 **Relationships** (`S/agent/utils/query-join-candidates.ts`; `CandidateSource` `query_join`).
 
-- A join becomes a candidate when a view or a SQL file holds it, or at least `semanticModel.evidence.minFingerprints` (3) distinct statements of a query history run it. It needs no declared key. Query history is not read yet (SCE.15), so today every join claim is tried.
+- A join becomes a candidate when a view or a SQL file holds it, or at least `semanticModel.evidence.minFingerprints` (3) distinct statements of a query history run it. It needs no declared key. A join that both a history and a view or file show is one candidate, and its counts are added.
 - The side referred to is the one more surely unique (declared, proven, unique in the sample); with no difference, the larger table. At most 20 such candidates from one table, the most used joins first.
 - A join that a constraint or the name rules already found is not added twice; it takes the count.
 - The candidate is not dropped as type-only. That SQL joins two columns is no name evidence, so it waives no guard of the proof.
@@ -641,7 +668,7 @@ Code writes it (`S/elements/provenance.ts`) from what the model call behind the 
 | `note`, `document` | `partId`; `sectionId` and, for a PDF, pages, when the call was given sections. The part may have been deleted since. A `note` has neither id when its text is no part of the model's context: the instructions of a regeneration, or a context given for that run only, also when it is saved as well (the saved part has an id of its own). Such notes count as one entry |
 | `view` | `viewName` (`schema.view`, or `database.schema.view`) |
 | `sql_file` | `partId`; `statements`, `fingerprints` and maybe `lastSeen` when a claim matched |
-| `query_history` (with SCE.15) | `statements`, `fingerprints`, maybe `lastSeen` |
+| `query_history` | `statements`, `fingerprints`, maybe `lastSeen` |
 | `catalog`, `profile` | None |
 
 | Element | Entries |
@@ -711,7 +738,7 @@ Listings and searches run on pooled sessions (`WarehouseConnectionPool`, `A/conn
 | `POST /api/catalog/tables/resolve` | Reads at most 2,001 matches; 422 `SELECTION_TOO_LARGE` as before (`details.total` may be null). "Add the whole schema" is a resolve with a schema and no `q` |
 | `GET /api/catalog/connections/:id/tree` | Databases and schemas paged and filterable (`q`, `page`, `pageSize`); schema counts from `countTables`. `databases` and `schemas` are deprecated for `items` |
 | `GET /api/semantic-models/drafts/:id/tables-in-documents` | **built** (SCE.9), see 6.4 |
-| `GET /api/catalog/usage?connectionId=&days=` | **new**, not built by SCE.8. See 6.4 |
+| `GET /api/catalog/usage?connectionId=&days=` | built (SCE.15), [6.4](#64-usage-and-documents-filters) |
 
 The route pages by number over the driver's cursor: it reads 500 matches, then twice as many each time (at most 4,000), up to the page asked for, and merges the databases and connections by name. `sort=rows` sorts at most 10,000 matches of a database.
 
@@ -722,7 +749,7 @@ The route pages by number over the driver's cursor: it reads 500 matches, then t
 | Data | Where | For how long |
 |---|---|---|
 | Catalog listings | Memory of the API process | 5 minutes, as today |
-| Usage counts of a draft (used table names and counts) | Memory | The draft's life |
+| Usage counts of a connection (used table names and counts) | Memory of the API process | 15 minutes |
 | The selection (at most 2,000 tables) | The draft, then the run | As the draft and run are |
 | A copy or search index of a warehouse catalog | **Nowhere** | |
 
@@ -730,7 +757,13 @@ The route pages by number over the driver's cursor: it reads 500 matches, then t
 
 ### 6.4 Usage and documents filters
 
-- **"Queried in 90 days"** (SCE.15, not built) needs query history on the connection. `GET /api/catalog/usage` reads table-use counts live from query history for the draft and keeps them in memory. These are names of used tables and counts, not the catalog. Until then the step shows no such filter, no use counts and no "most queried first".
+- **"Queried in 90 days"** (built, SCE.15). When the step opens, it asks `GET /api/catalog/usage` for each connection of the draft whose query history is on, can be read and is not left out of the draft ([limits](DATABASE-CONNECTIONS.md#query-history-1349)). Without such a connection in scope the filter is not shown, and nothing waits for the answer.
+  1. The label has the days of the answer; when connections look back over different times it reads "Queried recently" and the list names the days of each.
+  2. The answer (at most 5,000 tables per connection, most queried first) is searched, narrowed and paged in the browser. It does not tell a table from a view, so **Type** is hidden while the filter is on.
+  3. Queries of the past can name tables that no longer exist. The tables on screen are looked up with `POST /api/catalog/tables/resolve`, one request per schema, and kept while the step is open. In a schema over 2,000 tables, the search text is added, else `GET /api/catalog/tables/columns` is asked per table. One that is not found says so and cannot be chosen; one that could not be looked up says that instead.
+  4. **Select all** looks up every table of the list first and adds those found, with how many were left out. Above 2,000 it is not offered.
+  5. The use ("queried 9,840 times") is also on the rows of a search and of the documents.
+  6. A connection whose answer is `off`, `needs_permission` or `unavailable`, and an answer that is `truncated`, are named in plain words.
 - **"In your documents"** (built, SCE.9): `GET /api/semantic-models/drafts/:id/tables-in-documents` (`semantic_models:generate` and `connections:read`; own draft; 25 per page, at most 100; 30 per person per minute; no model call, nothing stored or audited; shapes and errors: [`API.md`](../API.md#tables-named-in-the-documents)).
   1. Code reads the names in the sections of the draft (`context/sections/table-names.ts`), at most 500, those that look like table names first, then by the number of sections.
   2. `CatalogService.tablesNamed` searches each connection once for all of them (`searchTables` with `names`), with the `partial` reasons of `GET /api/catalog/tables`.
@@ -744,7 +777,7 @@ The route pages by number over the driver's cursor: it reads 500 matches, then t
 
 Built by SCE.9 (`W/components/semantic-models/wizard/ChooseTablesStep.tsx`; described in [`SEMANTIC-MODELS.md`](SEMANTIC-MODELS.md#step-4-tables)). Mock 04.
 
-- Search first (from 2 characters; table, schema and database names), with scope controls: connection, database, schema, type, "In your documents". "Queried in 90 days" comes with SCE.15.
+- Search first (from 2 characters; table, schema and database names), with scope controls: connection, database, schema, type, "Queried in 90 days" ([6.4](#64-usage-and-documents-filters)), "In your documents".
 - 25 results a page. "Select all N" of a search, N only when the total is exact, else "Select all"; above 2,000 the action says to narrow the search, and the server's resolve refuses.
 - Browse one level at a time: databases and schemas of one connection, each with a filter, 50 a page; a schema offers "Add the whole schema" and "Open the n tables".
 - A selection tray shows the total against 2,000 tables and one chip per way the selection was built (each whole schema, each search text, the documents, "n picked one by one"), each removable; a removal can be undone. A table ticked by itself, also in search or document results, counts as picked one by one (no `via`), as do those of "Select all" of a schema listed with a Type filter. On a phone the tray is a bar that opens the list as a sheet.
@@ -825,9 +858,9 @@ The context is saved before the run starts. When the run cannot start (another r
 **As built (SCE.16).** Where this differs from mock 13:
 
 - Nothing of the earlier report is removed: the header line with its outcome chip, the four tiles, "Review these first", "Rejected by checks" and the side cards (connections, steps, domains, cost) stay. The three blocks stand with them.
-- "What the agent read" has the tables (with the number of connections), then the notes, the files and, for a large context, its parts, with one sentence on how each step read them (SCE.5), then the views and SQL files with their counts and what was found in them. Query history has no row until SCE.15.
+- "What the agent read" has the tables (with the number of connections), then the notes, the files and, for a large context, its parts, with one sentence on how each step read them (SCE.5), then the query history of each connection (SCE.15; under it, who ran the queries and the period, unless it was not read), the views and the SQL files with their counts and what was found in them.
 - "What it built and checked": datasets described and failed; relationships proven, not proven, not checked and rejected; metrics run on the warehouse, failed, not certain and not checked. A report without `metrics.checks` and `metrics.ran` says kept and rejected.
-- "What it could not use" appears only when there is a note, first for the context (files that were not read, parts that did not fit or are about other tables, SCE.5), then for views and SQL files, at most 10 of them. A connection whose views were not read, while a SQL file that was read names its tables, says "Its SQL file was used instead."
+- "What it could not use" appears only when there is a note, first for the context (files that were not read, parts that did not fit or are about other tables, SCE.5), then for query history, views and SQL files, at most 10 of them. A connection whose views or query history were not read, while a SQL file that was read names its tables, says "Its SQL file was used instead."
 
 **YAML** is unchanged. Context and evidence are never in the document or in an export.
 
@@ -1012,9 +1045,9 @@ Block `semanticModel`, all editable at Administration > Semantic models. Each ke
 | `context.files.maxPages` | 1000 | 10–5000 | Most pages of a PDF (built, SCE.3) |
 | `evidence.enabled` | true | on, off | Evidence from SQL as a whole; off: a run skips the step (built, SCE.13) |
 | `evidence.views.enabled` | true | on, off | Read view definitions; SQL files are still read (built, SCE.13) |
-| `evidence.queryHistory.enabled` | true | on, off | The query history feature; each connection still has its own switch |
-| `evidence.queryHistory.defaultDays` | 90 | 7–365 | Window a connection starts with |
-| `evidence.queryHistory.maxStatements` | 50000 | To be confirmed in SCE.15 | Most statements read per connection in a run |
+| `evidence.queryHistory.enabled` | **false** | on, off | The query history feature (built, SCE.15); off until seen to work on a real account. Each connection still has its own switch |
+| `evidence.queryHistory.defaultDays` | 90 | 7–365 | Window a connection starts with (built, SCE.15) |
+| `evidence.queryHistory.maxStatements` | 50000 | 1000–500000 | Most statements read per connection in a run; the rest is not read later (built, SCE.15; not measured) |
 | `evidence.minFingerprints` | 3 | 1–100 | Distinct statements of a query history before its join is a candidate; a join in a view or a SQL file is always tried (built, SCE.14) |
 | `profiling.randomSample` | true | on, off | Random profile sample where the engine can |
 
@@ -1024,7 +1057,7 @@ Block `semanticModel`, all editable at Administration > Semantic models. Each ke
 
 | Subject | Rule |
 |---|---|
-| Query text | Never stored, logged, audited or prompted (rule 4). Own login, listed logins and Knecta's tagged statements are left out |
+| Query text | Never stored, logged, audited or prompted (rule 4). No value of it is kept. The login of the connection, the listed logins and statements with Knecta's query tag are left out |
 | Views | Definitions are read, parsed and dropped: never stored, logged, audited or returned. Claims keep table and column names, view names, literal-safe expressions and the allowed filter values of [5.3](#53-the-literal-rule) |
 | Files | Parsed only in the forked process (rule 9). Original bytes are not kept |
 | Prompt injection | Text from documents, views and queries is quoted as material (rule 5). SQL comments are never in the observed usage block, and a join still needs its proof (tested, SCE.14). SCE.5 tests the context |
@@ -1035,7 +1068,7 @@ Block `semanticModel`, all editable at Administration > Semantic models. Each ke
 | Who acts | Only a person (rule 11). No MCP tool or Data Agent code |
 | Drafts | A person's own: nobody else reads one, administrators included. Name, description and context are never logged; not audited |
 | Traces | Prompts hold context and claims, so LLM traces stay sensitive |
-| Query history switch | Needs `connections:write`, and is audited `connection.query_history_changed` (**new**), ids and days only |
+| Query history switch | Needs `connections:write` and a web session; audited `connection.query_history_changed` with the days and the number of excluded logins, never a login |
 
 ### 11.2 Permissions
 
@@ -1046,7 +1079,7 @@ Block `semanticModel`, all editable at Administration > Semantic models. Each ke
 | Read context and provenance | `semantic_models:read` |
 | Catalog search, tree, resolve, usage | `connections:read` |
 | Read the evidence summary of a model (counts) | `semantic_models:read`; not audited |
-| Read the query history capability | `connections:read` (proposed) |
+| Read the query history switch and access | `connections:read`; the excluded logins need `connections:write` |
 | Switch query history | `connections:write`, web session |
 | Start a run | `semantic_models:generate` and `connections:read`, as today |
 
@@ -1077,12 +1110,12 @@ Error codes marked (new) are proposed. Every route also answers 401 and 403 as u
 | `POST /api/semantic-models/runs` | Changed (SCE.6): `draftId` | `semantic_models:generate`, `connections:read` | 201; 400 `DRAFT_INCOMPLETE`; 404 (also `DRAFT_NOT_FOUND`); 409 as today, `CONTEXT_FILE_READING`, `DRAFT_CHANGED`; 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`, `SELECTION_TOO_LARGE`, `SOURCE_NOT_DISCOVERABLE`; 429 `TOKEN_BUDGET_EXCEEDED` |
 | `POST /api/semantic-models/:id/runs` | Changed (SCE.7): scope `context_change` | `semantic_models:generate` | 201; 409 `RUN_IN_PROGRESS`, `MODEL_VERSION_STALE`; 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`; 429 |
 | `GET /api/semantic-models/runs/:runId` | Changed: two steps, `context` in the report | `semantic_models:read` | 200; 404 |
-| `GET /api/connections/:id/query-history` | New | `connections:read` (proposed) | 200; 404; 503 `CATALOG_UNAVAILABLE` |
-| `PUT /api/connections/:id/query-history` | New | `connections:write`, web session | 200; 400; 403 `WEB_SESSION_REQUIRED`; 404; 422 `QUERY_HISTORY_NOT_SUPPORTED` (new) |
+| `GET /api/connections/:id/query-history` | Built (SCE.15) | `connections:read` | 200; 404. A data source that does not answer is `access: unknown` |
+| `PUT /api/connections/:id/query-history` | Built (SCE.15) | `connections:write`, web session | 200; 400; 403 `WEB_SESSION_REQUIRED`; 404; 409 `QUERY_HISTORY_DISABLED`; 422 `QUERY_HISTORY_NOT_SUPPORTED` |
 | `GET /api/catalog/tables` | Changed: search, `hasMore`, `totalIsExact`, `scope`, nullable `total` and `totalPages` | `connections:read` | 200; 404 `DATABASE_NOT_FOUND`; 422 `SOURCE_NOT_DISCOVERABLE`; 429 |
 | `POST /api/catalog/tables/resolve` | Changed: uses the search | `connections:read` | 200; 404 `DATABASE_NOT_FOUND`; 422 `SELECTION_TOO_LARGE` |
 | `GET /api/catalog/connections/:id/tree` | Changed: `q`, `page`, counts | `connections:read` | 200; 404 `DATABASE_NOT_FOUND`; 503 `CATALOG_UNAVAILABLE` |
-| `GET /api/catalog/usage` | New | `connections:read` | 200; 404; 422 `QUERY_HISTORY_NOT_SUPPORTED` (new); 503 |
+| `GET /api/catalog/usage` | Built (SCE.15) | `connections:read` | 200 with a `status`; 400; 404; 429 |
 | `GET /api/semantic-models/:id/elements` and `.../elements/:elementId` | Built: `provenance` (SCE.14); `review` on every element, `sort=review\|name` and `source=names_only` on the list (SCE.16) | `semantic_models:read` | As today |
 
 Each route follows the rules of `AGENTS.md` for the API reference (schemas in `*.responses.ts`, `ApiTag`, `ParseUUIDPipe`).
@@ -1093,14 +1126,16 @@ Migrations only add.
 
 | Table | New or changed | Columns |
 |---|---|---|
-| `semantic_model_drafts` | New, built (SCE.6) | id, owner, name, description, step, connection ids, `selection` JSONB, timestamps; the query history choice comes with SCE.15 |
+| `semantic_model_drafts` | New, built (SCE.6) | id, owner, name, description, step, connection ids, `selection` JSONB, timestamps; `query_history` JSONB (SCE.15) |
 | `semantic_model_context_parts` | Changed | Built (SCE.3): `file_name`, `mime`, `bytes`, `pages`, `page_starts`, `sha256`, `read_status`, `read_code`, `pages_without_text`, `chars`, `staged_at`; `kind` gains `sql`. Built (SCE.4): `sections_splitter_version`. Built (SCE.6): `draft_id`, `run_id`, `semantic_model_id` nullable; exactly one of the three |
 | `semantic_model_context_file_jobs` | Built (SCE.3) | The reading of a file: status, steps, counts, error code, claim token, heartbeat; ids, codes, counts and times only. Built (SCE.6): `draft_id`, exactly one of model and draft |
 | `semantic_model_context_sections` | New, built (SCE.4) | See [3.3](#33-storage) |
 | `semantic_model_evidence_claims` | New, built (SCE.12) | See [5.4](#54-storage) |
 | `semantic_model_evidence_reads` | New, built (SCE.12) | See [5.4](#54-storage) |
 | `semantic_model_elements` | Changed, built (SCE.14) | `provenance` JSONB ([5.7](#57-provenance)) |
-| `data_connections` | Changed (proposed) | The query history switch: `enabled`, `days`, `excludeLogins` |
+| `connection_query_history` | New, built (SCE.15) | One row per configured connection: `enabled` (default false), `days`, `exclude_logins`, `changed_by_id`. No row means off |
+| `semantic_model_history_watermarks` | New, built (SCE.15) | Model, connection, `read_until`, `settings_at`, `window_days`, `tables` |
+| `semantic_model_runs` | Changed, built (SCE.15) | `query_history` JSONB |
 
 No table holds a warehouse catalog.
 
@@ -1154,27 +1189,36 @@ The new screens are added to `scripts/ux-screens/web.mjs` (headful, never headle
 
 | Point | Why it is open | Issue |
 |---|---|---|
-| The default of `evidence.minFingerprints` (3) | It acts only on query history, which is not read yet, so it is not measured | SCE.15 |
+| Database counts on the Connections step (mock 03) | SCE.15 counts statements and people; databases are not counted | SCE.17 |
+| The default of `evidence.minFingerprints` (3) | It acts only on query history, which is off by default and was never read on a real account, so it is not measured | - |
 | Effect of the observed usage blocks on a real model | No model key; the paid benchmark was not run | - |
 | Two conditions of one `ON` are one composite join; a `CASE` metric does not match a PostgreSQL view ([known limits](#57-provenance)) | Claims keep a join as written, and PostgreSQL prints a view with casts | - |
-| Counts of statements, people and databases on the Connections step (mock 03) | The capability answer has `window` only; counts must be computed (rule 8) | SCE.15 |
 | Databricks discovery is written and switched off | No workspace was available: [the checklist](DATABASE-CONNECTIONS.md#databricks-discovery-switched-off) has to be followed first | SCE.10 |
-| A draft's query history choice and the connection's switch | The switch is per connection and needs `connections:write`; a wizard user may lack it | SCE.15 |
+
+**Settled by SCE.15:** a draft's choice can only leave a connection out. Switching on from a card switches the connection on for every model and needs `connections:write`.
+
+**Open after SCE.15**
+
+| Point | State |
+|---|---|
+| The Snowflake statements on a real account | Not verified ([list](DATABASE-CONNECTIONS.md#not-verified)). The feature stays off by default until then |
+| Other engines | Not supported ([5.1](#51-sources)) |
+| "queried in 90 days" in a chip of the selection (mock 04) | The chip names the search text only (`Search "order" · 318`); a draft stores no other way a table was added |
+| "Most queried first" for the databases of the browse list (mock 04) | They are listed by name: the server pages them |
 
 **Settled by SCE.9**
 
 - Whole-schema and search selections are stored as lists; how each table was added is kept in the draft only.
-- "Queried in 90 days", use counts and "most queried first" (mock 04) come with SCE.15.
 - The top line counts databases only once every chosen connection has listed them.
 - A common word that happens to be a table name is not found in the documents without its schema.
 - "In your documents" and the database filter are always shown; an empty result explains itself. Table rows show no row counts.
 - The screenshots of the step are regenerated in SCE.17.
 
-**Settled by SCE.5:** the run view shows every stored step, `read_context` first (up to nine rows, not the seven of mock 06); query history lines of the report come with SCE.15.
+**Settled by SCE.5:** the run view shows every stored step, `read_context` first (up to nine rows, not the seven of mock 06); the query history lines of the report are built (SCE.15).
 
 **Settled by SCE.16:** the review order is computed when read, from constants in one file ([7.5](#75-review-by-risk-and-use)); "Review first" uses the element list, with no new route; the earlier run report stays beside the three blocks.
 
-**Settled by SCE.6:** a draft keeps no query history choice (SCE.15 adds it); draft uploads take no `staged`; there is no name check route.
+**Settled by SCE.6:** draft uploads take no `staged`; there is no name check route.
 
 **Settled by SCE.7**, and where it differs from the mocks:
 
@@ -1193,7 +1237,7 @@ The new screens are added to `scripts/ux-screens/web.mjs` (headful, never headle
 | A SQL file under a connection (mocks 03, 05, 13) | A context part has no connection. Each statement goes to the connection whose tables it names ([5.1](#51-sources)) | SCE.13 |
 | Page numbers over keyset paging | The route reads the driver's chunks from the start up to the page asked for; the chunks stay in the memory cache | SCE.8 |
 
-**Out of scope:** OCR; query history on PostgreSQL, SQL Server and MySQL; discovery for SQL Server and MySQL; a stored catalog or an index of one; reading definitions from BI tools or transformation projects; a paid answer benchmark; any change to the Data Agent beyond repair 5.
+**Out of scope:** OCR; query history on Databricks, PostgreSQL, SQL Server and MySQL; discovery for SQL Server and MySQL; a stored catalog or an index of one; reading definitions from BI tools or transformation projects; a paid answer benchmark; any change to the Data Agent beyond repair 5.
 
 ## 16. What changes in other documents
 
