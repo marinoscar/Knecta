@@ -15,6 +15,7 @@ import { useBreakpoint } from '../../../ui';
 import { MONO_FONT } from '../business/businessGraphStyle';
 import { StrengthChip } from './StrengthChip';
 import { countOf, datasetReason } from './connectText';
+import { FromQueryChip } from './FromQueryChip';
 import { connectionOf, foundBy, groupTables, sourceNames, suggestedTables, type LinkedTable, type SuggestedTable } from './tableList';
 import { TablePreview, type PreviewState } from './TablePreview';
 
@@ -162,7 +163,7 @@ export function TableChooser({ ontologyId, label, item, link, current, fieldName
             <Typography variant="caption" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
               {[where, countOf(table.fieldCount, 'field')].filter(Boolean).join(' · ')}
             </Typography>
-            {table.kind === 'query' && <Chip size="small" variant="outlined" label="From a query" />}
+            {table.kind === 'query' && <FromQueryChip />}
           </Box>
           {field && (
             <Typography variant="caption" color="text.secondary" component="div" sx={{ overflowWrap: 'anywhere' }}>
@@ -194,6 +195,7 @@ export function TableChooser({ ontologyId, label, item, link, current, fieldName
       key={previewed}
       name={previewed}
       connection={connectionOf(tables.find((t) => t.name === previewed), sources)}
+      fromQuery={tables.find((t) => t.name === previewed)?.kind === 'query'}
       reason={suggestion ? datasetReason({ reasons: suggestion.reasons, attributes: suggestion.attributes, ownDataset: false }) : ''}
       state={previews[previewed]}
       onRetry={() => read(previewed)}

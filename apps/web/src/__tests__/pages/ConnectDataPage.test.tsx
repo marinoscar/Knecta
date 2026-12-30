@@ -146,6 +146,22 @@ describe('Connect concepts to data', () => {
     expect(window.localStorage.getItem('knecta:connect-data:test-user-id:o-1')).toBeNull();
   });
 
+  it('labels a chosen table that is made from a query, and connects it like any other', async () => {
+    api.link = { tables: ['contract', 'vendor_master', 'supplier_old'].map((name) => ({ name, kind: name === 'supplier_old' ? 'query' : 'table', sourceKey: 'procurement', fieldCount: 3, inGraph: true })) };
+    const user = userEvent.setup();
+    open('/ontologies/o-1/connect?concept=Supplier');
+    await screen.findByRole('button', { name: 'Change table' });
+    expect(screen.queryByText('From a query')).not.toBeInTheDocument();
+    await chooseTable(user, 'supplier_old');
+    expect(tableShown()).toBe('supplier_old');
+    expect(screen.getByText('From a query')).toBeInTheDocument();
+
+    await user.click(await screen.findByRole('button', { name: 'Confirm Supplier' }));
+    await user.click(screen.getByRole('button', { name: 'Connect 1 concept' }));
+    await screen.findByTestId('after');
+    expect(api.applied[0].body.items[0]).toMatchObject({ concept: 'Supplier', dataset: 'supplier_old' });
+  });
+
   it('changes a field, and leaves one without data', async () => {
     const user = userEvent.setup();
     open('/ontologies/o-1/connect?concept=Supplier');

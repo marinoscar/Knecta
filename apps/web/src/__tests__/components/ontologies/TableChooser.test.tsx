@@ -104,6 +104,25 @@ describe('TableChooser', () => {
     expect(onChoose).toHaveBeenCalledWith('vendor_master');
   });
 
+  it('labels a table from a query in the suggestions, the list and the preview, and no other', async () => {
+    const onChoose = vi.fn();
+    const one = link();
+    const { user, dialog } = await start({ onChoose, link: { ...one, tables: [...one.tables, table('open_orders', 'buy', { kind: 'query' })] } });
+    expect(dialog.getByRole('option', { name: /^active_suppliers.*From a query/ })).toBeInTheDocument();
+    expect(dialog.getByRole('option', { name: /^open_orders.*From a query/ })).toBeInTheDocument();
+    expect(dialog.getAllByText('From a query')).toHaveLength(2);
+
+    await user.click(dialog.getByRole('option', { name: /^vendor_master/ }));
+    await dialog.findByRole('list', { name: 'Fields of vendor_master' });
+    expect(dialog.getAllByText('From a query')).toHaveLength(2);
+
+    await user.click(dialog.getByRole('option', { name: /^active_suppliers/ }));
+    await dialog.findByRole('list', { name: 'Fields of active_suppliers' });
+    expect(dialog.getAllByText('From a query')).toHaveLength(3);
+    await user.click(dialog.getByRole('button', { name: 'Use this table' }));
+    expect(onChoose).toHaveBeenCalledWith('active_suppliers');
+  });
+
   it('leaves the concept without data', async () => {
     const onChoose = vi.fn();
     const { user, dialog } = await start({ onChoose });
