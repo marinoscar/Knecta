@@ -69,7 +69,7 @@ export class AgentService {
   private async phaseModels(llmProvider?: string) {
     const { provider, agentConfig, client } = await this.resolveAgentConfig(llmProvider);
     try {
-      return { provider, ...(await this.llmService.getSemanticModelPhaseModels(provider, agentConfig, { ...client, timeoutMs: undefined })) };
+      return { provider, maxOutputTokens: client.maxOutputTokens, ...(await this.llmService.getSemanticModelPhaseModels(provider, agentConfig, { ...client, timeoutMs: undefined })) };
     } catch (error) {
       // What `LlmService` throws for a provider that is missing or lacks a setting
       if (error instanceof BadRequestException) throw new LlmNotConfiguredException('semantic model generation');
@@ -104,7 +104,7 @@ export class AgentService {
     }
     const selectedTables = tables.map(runTableName);
 
-    const { provider, models, info } = await this.phaseModels(llmProvider);
+    const { provider, models, info, maxOutputTokens } = await this.phaseModels(llmProvider);
 
     // One llm_traces row per LLM call of the run, written as each call ends.
     const tracer = new SemanticModelTracer(runId, provider, info, (row) =>
@@ -115,7 +115,7 @@ export class AgentService {
     const systemSettings = await this.systemSettingsService.getSettings();
     const semanticModelSettings = resolveSemanticModelSettings(systemSettings?.semanticModel);
     const windows = Object.fromEntries(
-      Object.entries(info ?? {}).map(([phase, i]) => [phase, phaseWindow(phase, provider, i.model, client.maxOutputTokens)]),
+      Object.entries(info ?? {}).map(([phase, i]) => [phase, phaseWindow(phase, provider, i.model, maxOutputTokens)]),
     ) as PhaseWindows;
     const { denyPatterns, maxValuesPerField } = resolveDataAgentSettings(systemSettings?.dataAgent).valueIndex;
     const generationSettings = {
