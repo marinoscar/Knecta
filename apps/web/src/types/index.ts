@@ -1254,6 +1254,8 @@ export interface DataChat {
     /** False when the ontology is switched off for the Data Agent: the chat is read-only. */
     dataAgentEnabled?: boolean;
   };
+  /** On one chat only (#1381): whether the owner can still ask its ontology; `off` is switched off for the Data Agent. */
+  ontologyAccess?: 'ok' | 'none' | 'off';
   ownerId: string;
   createdAt: string;
   updatedAt: string;
@@ -2503,7 +2505,8 @@ export interface AboutInfo {
 
 // ─── Home summary (GET /api/home/summary, HOME.2) ───
 
-export type HomeState = 'new' | 'setup' | 'ready';
+/** `nothing_shared`: no ontology is shared with the person, and they may not create one (#1381). */
+export type HomeState = 'new' | 'setup' | 'ready' | 'nothing_shared';
 
 export type HomeSectionName = 'state' | 'ontologies' | 'recentChats' | 'attention' | 'counts' | 'setup';
 
