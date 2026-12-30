@@ -57,6 +57,8 @@ export {
   fallbackFormat,
   formatNumberCell,
   formatNumberValue,
+  compactNumber,
+  tickLabeller,
   type NumberFormat,
   type NumberFormatKind,
 } from './numberFormat';
