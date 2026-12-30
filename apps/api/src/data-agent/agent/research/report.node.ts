@@ -3,6 +3,7 @@ import { HumanMessage, SystemMessage, type BaseMessage } from '@langchain/core/m
 import type { Evidence } from '../evidence/types';
 import type { EmitFn } from '../graph';
 import type { AnswerCheckMetadata, CannotAnswerArtifact, CollectedTrace, StepResultData } from '../types';
+import type { NumberFormat } from '../../../common/format/number-format';
 import { buildRowFallbackAnswer, extractNumbers, isSupported, supportedValues } from '../utils/answer-numbers';
 import { executedSqlByStep } from '../sql/sql-lineage';
 import { sqlDialectOf } from '../../../common/sql/sql-analysis';
@@ -27,7 +28,6 @@ import {
   placeSlots,
   slotIndex,
   withoutSlots,
-  type ColumnUnit,
   type FindingSlotTable,
   type ValueSlot,
 } from './report/value-slots';
@@ -106,8 +106,6 @@ export interface ResearchReportInput {
   startedAt?: number;
   /** The sentence that says the data has nothing for the period (#855): code writes it first. */
   noDataText?: string;
-  /** Units of result columns by name, when known. */
-  columnUnits?: Record<string, ColumnUnit>;
   /**
    * Measures used in place of the one asked for (#1140). Code states each one
    * whose sub-question has a result: first under "Assumptions" and in the
@@ -181,17 +179,35 @@ const STATUS_WORDS: Record<Finding['status'], string> = {
 
 // ─── Inputs built in code ───
 
-/** The rows of a finding's result (the last step with rows), or null. Reads a combined finding (#345) the same way. */
-export function findingData(raw: ResearchFindingRaw | undefined): StepResultData | null {
+/** The step a finding's rows are read from (the last one with rows) and those rows, or null. */
+function findingResult(raw: ResearchFindingRaw | undefined): { stepId: number; data: StepResultData } | null {
   if (!raw?.resultData) return null;
   const withRows = (raw.stepResults ?? []).filter((s) => raw.resultData[s.stepId]);
   const last = withRows[withRows.length - 1];
-  if (last) return raw.resultData[last.stepId];
+  if (last) return { stepId: last.stepId, data: raw.resultData[last.stepId] };
   const keys = Object.keys(raw.resultData)
     .map(Number)
     .filter((k) => Number.isFinite(k))
     .sort((a, b) => a - b);
-  return keys.length ? raw.resultData[keys[keys.length - 1]] ?? null : null;
+  const key = keys[keys.length - 1];
+  return keys.length && raw.resultData[key] ? { stepId: key, data: raw.resultData[key] } : null;
+}
+
+/** The rows of a finding's result (the last step with rows), or null. Reads a combined finding (#345) the same way. */
+export function findingData(raw: ResearchFindingRaw | undefined): StepResultData | null {
+  return findingResult(raw)?.data ?? null;
+}
+
+/**
+ * The number formats of the columns of `findingData`, by position (NF.1,
+ * NF.8): those of the same step, or of the combine. Null when that step has
+ * no column list.
+ */
+export function findingFormats(raw: ResearchFindingRaw | undefined): Array<NumberFormat | null> | null {
+  const found = findingResult(raw);
+  if (!found) return null;
+  const step = (raw!.stepResults ?? []).filter((s) => s.stepId === found.stepId).pop();
+  return step?.columns?.map((c) => c.format ?? null) ?? null;
 }
 
 /**
@@ -506,7 +522,7 @@ export function createResearchReportNode(deps: ResearchReportDeps) {
       const data = findingData(rawById.get(f.id));
       if (!data) continue;
       dataOf.set(f.id, data);
-      tables.push(buildValueSlots({ findingId: f.id, data, units: input.columnUnits }));
+      tables.push(buildValueSlots({ findingId: f.id, data, formats: findingFormats(rawById.get(f.id)) }));
     }
     const index = slotIndex(tables);
     const allSlots = tables.flatMap((t) => t.slots);

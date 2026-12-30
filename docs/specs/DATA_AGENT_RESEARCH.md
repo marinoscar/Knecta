@@ -472,7 +472,6 @@ createResearchReportNode({
   stop?,          // the ResearchStop of the loop, or null
   caveats?,       // run-level caveats (scope, reflection fallbacks)
   startedAt?,     // run start (ms), for totals.durationMs
-  columnUnits?,   // units by result column name, when known
   substitutedMeasure?,    // of the loop (#1140)
   restatedSubQuestions?,  // of the loop (#1140)
 }) => Promise<{
@@ -489,13 +488,14 @@ createResearchReportNode({
 | Slot id | Value |
 |---|---|
 | `{{f1.row_count}}` | rows of the result |
-| `{{f1.<col>.sum}}`, `.min`, `.max`, `.avg` | per numeric column |
+| `{{f1.<col>.sum}}`, `.min`, `.max`, `.avg` | per numeric column; a `year` or `code` column has `.min` and `.max` only |
 | `{{f1.r<n>.<col>}}` | cells, rows from 1 (text cells as text, braces removed, cut at 120 characters, `TEXT_SLOT_MAX_CHARS`): every cell of a result of at most 20 rows (`SLOT_CELL_MAX_ROWS`); of a larger result, only the first 10 rows (`SLOT_HEAD_ROWS`) in the order the statement returned them |
 | `{{f1.rows.count}}`, `{{f1.rows.shown}}`, `{{f1.rows.not_shown}}` | only for a result of more than 20 rows: the rows of the result, the rows listed with cell slots, and the rows that are not listed |
-| `{{f1.<col>.diff}}`, `.ratio`, `.pct_change` | two-row result: the change from row 1 to row 2 (row 2 − row 1, row 2 / row 1, in percent of row 1); no ratio or percent change over zero |
-| `{{f1.r<n>.<b>_vs_<a>.diff}}` (and `.ratio`, `.pct_change`), `{{f1.<b>_vs_<a>.*}}` | exactly two numeric columns `a` then `b` (at most 20 rows): the change from `a` to `b` per row, and on the column sums |
+| `{{f1.<col>.diff}}`, `.ratio`, `.pct_change` | two-row result: the change from row 1 to row 2 (row 2 − row 1, row 2 / row 1, in percent of row 1); no ratio or percent change over zero; not for a `year` or `code` column |
+| `{{f1.r<n>.<b>_vs_<a>.diff}}` (and `.ratio`, `.pct_change`), `{{f1.<b>_vs_<a>.*}}` | exactly two numeric columns `a` then `b`, not counting `year` and `code` columns (at most 20 rows): the change from `a` to `b` per row, and on the column sums |
 
-A column key is the column name in lower case with other characters as `_` (a duplicate gets `_2`). A result cut at its row cap offers no aggregate and no comparison: only `row_count`, labelled as cut, and, when it has more than 20 rows, the three `rows.*` slots and the cells of its first 10 rows, their labels stating the cut (there `rows.count` counts the rows returned). Formatting: thousands separators; integers with no decimals, otherwise 2 decimals (3 or 4 below 1); a percent column (`columnUnits`, or a name with `pct`, `percent` or `percentage`) with `%`; a currency unit with its symbol and 2 decimals; a ratio with 2 decimals; a percent change with its sign and 1 decimal (`+25%`).
+A column key is the column name in lower case with other characters as `_` (a duplicate gets `_2`). A result cut at its row cap offers no aggregate and no comparison: only `row_count`, labelled as cut, and, when it has more than 20 rows, the three `rows.*` slots and the cells of its first 10 rows, their labels stating the cut (there `rows.count` counts the rows returned). 
+**Formatting (NF.8).** Each numeric column is written in its number format ([NUMBER-FORMATS.md](NUMBER-FORMATS.md)) with `formatNumberValue` in `en-US`: a year reads `2023`, an amount in USD `$12,480,350.75`, a fraction stated as a percent `12.5%`. `report.node.ts` (`findingFormats`) takes the formats, by column position, from `stepResults[].columns[].format` of the step whose rows the finding shows (its last step with rows, or the combine step). Sum, minimum, maximum and difference keep the column's format; the average of a count, or of a column that is whole numbers only by default, has at most 2 decimals. Two compared columns of different kinds, currencies, percent scales or units are compared without a format. A `year` or `code` column is a label, not a measure: besides the exclusions above, its value names a row in the slot labels when the result has no text column. Without a format a number has thousands separators, no decimals when whole, else 2 (3 or 4 below 1). A column name never makes a percent: `margin_pct` has `%` only when the SQL multiplies a division by 100 or the semantic model states it. A ratio has 2 decimals; a percent change its sign and 1 decimal (`+25%`).
 
 **A result shown in part (#960).** A result of more than 20 rows is shown to the writer in part, so that the report can name and rank its first rows. It still gets no comparison slots. Code adds a note to that finding's block of the prompt (`headRowsNote`):
 
@@ -870,7 +870,7 @@ The benchmark (#350) grades a research trial on one result table. The **primary 
 
 ### Report numbers
 
-The report text never holds a figure typed by a model. Code builds, per finding, value slots (`{{f2.total_revenue.sum}}`): each cell of a result of at most 20 rows, the cells of the first 10 rows of a larger result (#960), the row counts, column sums, minimum, maximum, average, and, for a result of at most 20 rows, two-row or two-column comparisons as the difference, ratio and percent change. A result cut at its row cap has no sums, minima, maxima, averages or comparisons. The model writes slot ids; code replaces them. A slot id that does not exist is removed with its sentence flagged and counted. A bare figure outside a slot that the rows do not support triggers one rewrite, then a fallback that shows the rows (#347). The slot ids, formatting and placement rules are in section 2, "Report as built".
+The report text never holds a figure typed by a model. Code builds, per finding, value slots (`{{f2.total_revenue.sum}}`): each cell of a result of at most 20 rows, the cells of the first 10 rows of a larger result (#960), the row counts, column sums, minimum, maximum, average, and, for a result of at most 20 rows, two-row or two-column comparisons as the difference, ratio and percent change. Each number is written in its column's format, and a year or code column has no sum, average or comparison ([NUMBER-FORMATS.md](NUMBER-FORMATS.md)). A result cut at its row cap has no sums, minima, maxima, averages or comparisons. The model writes slot ids; code replaces them. A slot id that does not exist is removed with its sentence flagged and counted. A bare figure outside a slot that the rows do not support triggers one rewrite, then a fallback that shows the rows (#347). The slot ids, formatting and placement rules are in section 2, "Report as built".
 
 ---
 
