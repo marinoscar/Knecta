@@ -23,8 +23,10 @@ interface AccessItem {
   grantKey: 'connectionId' | 'semanticModelId' | 'ontologyId' | 'llmModelId';
   /** The levels a grant can hold; the database has the same check. */
   grantLevels: readonly AccessGrantLevel[];
-  /** For an item without an owner: the flag column that lets everyone use it without a grant (the default model). */
-  unowned?: { openToAll: string };
+  /** Null for a type of item that nobody owns. */
+  ownerColumn: 'owner_user_id' | null;
+  /** The flag column that lets everyone use an item without a grant (the default model). */
+  openToAll?: 'is_default';
   /** What a role needs to change the access of an item, and to own one. */
   writePermission: PermissionName;
   auditTarget: string;
@@ -37,6 +39,7 @@ export const ACCESS_ITEMS: Readonly<Record<AccessItemType, AccessItem>> = {
     grantColumn: 'connection_id',
     grantKey: 'connectionId',
     grantLevels: ['use'],
+    ownerColumn: 'owner_user_id',
     writePermission: PERMISSIONS.CONNECTIONS_WRITE,
     auditTarget: 'data_connection',
   },
@@ -46,6 +49,7 @@ export const ACCESS_ITEMS: Readonly<Record<AccessItemType, AccessItem>> = {
     grantColumn: 'semantic_model_id',
     grantKey: 'semanticModelId',
     grantLevels: ['use', 'edit'],
+    ownerColumn: 'owner_user_id',
     writePermission: PERMISSIONS.SEMANTIC_MODELS_WRITE,
     auditTarget: 'semantic_model',
   },
@@ -55,6 +59,7 @@ export const ACCESS_ITEMS: Readonly<Record<AccessItemType, AccessItem>> = {
     grantColumn: 'ontology_id',
     grantKey: 'ontologyId',
     grantLevels: ['use', 'edit'],
+    ownerColumn: 'owner_user_id',
     writePermission: PERMISSIONS.ONTOLOGIES_WRITE,
     auditTarget: 'ontology',
   },
@@ -65,11 +70,15 @@ export const ACCESS_ITEMS: Readonly<Record<AccessItemType, AccessItem>> = {
     grantColumn: 'llm_model_id',
     grantKey: 'llmModelId',
     grantLevels: ['use'],
-    unowned: { openToAll: 'is_default' },
+    ownerColumn: null,
+    openToAll: 'is_default',
     writePermission: PERMISSIONS.LLM_PROVIDERS_WRITE,
     auditTarget: 'llm_model',
   },
 };
+
+/** In the order of `ACCESS_ITEMS`. */
+export const ACCESS_ITEM_TYPES = Object.keys(ACCESS_ITEMS) as [AccessItemType, ...AccessItemType[]];
 
 /**
  * The 404 of an unknown id and of an item the person has no access to: one

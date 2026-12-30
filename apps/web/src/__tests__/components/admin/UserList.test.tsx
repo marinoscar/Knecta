@@ -3,6 +3,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useLocation } from 'react-router-dom';
 
 import { render, mockAdminUser } from '../../utils/test-utils';
 import { mockViewportWidth } from '../../utils/viewport';
@@ -75,6 +76,10 @@ function mockUsers(users: UserListItem[], over: Partial<ReturnType<typeof useUse
   });
 }
 
+const Where = () => {
+  const { pathname, search } = useLocation();
+  return <output data-testid="address">{pathname + search}</output>;
+};
 const renderList = () => render(<UserList />, { wrapperOptions: { user: { ...mockAdminUser, id: 'u-1' } } });
 const row = (email: string) => screen.getByText(email).closest('tr')!;
 
@@ -283,6 +288,51 @@ describe('UserList', () => {
       expect(patchUser).toHaveBeenCalledExactlyOnceWith('u-2', { dailyTokenCap: 2_000_000 });
       expect(fetchUsers).toHaveBeenCalledOnce();
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+  });
+
+  describe('what a person can access and owns', () => {
+    const REVIEW = '/admin/settings/access-review';
+
+    it('links to the access review of the person', async () => {
+      renderList();
+      const { menu } = await openMenu('daniel.rojas@example.com');
+      expect(within(menu).getByRole('menuitem', { name: 'What this person can access' })).toHaveAttribute('href', `${REVIEW}?subjectKind=user&subjectId=u-2`);
+    });
+
+    it('does not offer it without rbac:manage, or for an invitation', async () => {
+      render(<UserList />, { wrapperOptions: { user: { ...mockAdminUser, permissions: ['users:read', 'users:write'] } } });
+      const { user, menu } = await openMenu('daniel.rojas@example.com');
+      expect(within(menu).queryByRole('menuitem', { name: 'What this person can access' })).toBeNull();
+      await user.keyboard('{Escape}');
+      expect(within((await openMenu('lucas.herrera@example.com')).menu).queryByRole('menuitem', { name: 'What this person can access' })).toBeNull();
+    });
+
+    it('says how many items a person owns before they are disabled, and leads to them', async () => {
+      mockUsers([maria, { ...daniel, ownedItemCount: 3 }]);
+      render(
+        <>
+          <UserList />
+          <Where />
+        </>,
+        { wrapperOptions: { user: { ...mockAdminUser, id: 'u-1' } } },
+      );
+      const { user, menu } = await openMenu('daniel.rojas@example.com');
+      await user.click(within(menu).getByRole('menuitem', { name: 'Disable user' }));
+      const dialog = within(await screen.findByRole('dialog'));
+      expect(dialog.getByText(/They own 3 items, which keep working for the people they are shared with\./)).toBeInTheDocument();
+      await user.click(dialog.getByRole('button', { name: 'Show the 3 items' }));
+      await waitFor(() => expect(screen.getByTestId('address')).toHaveTextContent(`${REVIEW}?ownerId=u-2`));
+      expect(updateUser).not.toHaveBeenCalled();
+    });
+
+    it('says nothing about items when a person owns none', async () => {
+      mockUsers([maria, { ...daniel, ownedItemCount: 0 }]);
+      renderList();
+      const { user, menu } = await openMenu('daniel.rojas@example.com');
+      await user.click(within(menu).getByRole('menuitem', { name: 'Disable user' }));
+      expect(await screen.findByText('They can no longer sign in, with any method, until an administrator enables them again.')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Show the/ })).toBeNull();
     });
   });
 

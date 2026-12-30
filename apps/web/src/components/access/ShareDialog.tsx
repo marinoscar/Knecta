@@ -72,6 +72,9 @@ export const KINDS: Record<SharedItemType, Kind> = {
   },
 };
 
+/** "Ontology": the kind as a word of its own. */
+export const kindLabel = (type: SharedItemType): string => KINDS[type].title[0].toUpperCase() + KINDS[type].title.slice(1);
+
 /** Room for the longest level, so the selects of the dialog line up. */
 const LEVEL_WIDTH = { xs: 118, sm: 132 };
 /** The remove button's room, kept in the rows that have none. */

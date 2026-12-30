@@ -11,6 +11,7 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { isAdministrator, isSystemActor, type AccessActor, type PersonActor } from './access-actor';
 import { ACCESS_ITEMS, itemNotFound, reaches, type AccessItemType, type AccessLevel, type OwnedItemType } from './access-items';
+import { grantsOf, openToAll, ownerIdOf, sharedWith } from './access-sql';
 
 export const ACCESS_LEVEL_REQUIRED = 'ACCESS_LEVEL_REQUIRED';
 
@@ -55,17 +56,6 @@ const reachesPerson = (userId: string): Prisma.Sql => Prisma.sql`(
   OR ag.user_id = ${userId}::uuid
   OR ag.group_id IN (SELECT agm.group_id FROM user_group_members agm WHERE agm.user_id = ${userId}::uuid)
 )`;
-
-/** The grants `ag` of the row `item`, for a `FROM`. */
-const grantsOf = (type: AccessItemType): Prisma.Sql =>
-  Prisma.sql`access_grants ag WHERE ag.${Prisma.raw(ACCESS_ITEMS[type].grantColumn)} = item.id`;
-
-/** Whom these grants reach, whoever asks. */
-const sharedWith = (grantsOfItem: Prisma.Sql): Prisma.Sql => Prisma.sql`CASE
-          WHEN EXISTS (SELECT 1 FROM ${grantsOfItem} AND ag.subject = 'everyone') THEN 'everyone'
-          WHEN EXISTS (SELECT 1 FROM ${grantsOfItem}) THEN 'some'
-          ELSE 'private'
-        END`;
 
 @Injectable()
 export class AccessService {
@@ -117,7 +107,7 @@ export class AccessService {
         },
       },
     } satisfies AccessWhere[AccessItemType];
-    const reachable = ACCESS_ITEMS[type].unowned
+    const reachable = !ACCESS_ITEMS[type].ownerColumn
       ? ({ OR: [{ isDefault: true }, granted] } satisfies Prisma.LlmModelWhereInput)
       : ({ OR: [{ ownerUserId: person.id }, granted] } satisfies AccessWhere[OwnedItemType]);
     return { AND: [reachable] } as AccessWhere[T];
@@ -132,12 +122,10 @@ export class AccessService {
     if (!/^[a-z][a-z0-9_]*$/.test(alias) || alias === 'ag' || alias === 'agm') throw new Error(`Not usable as the alias of a table: ${alias}`);
     const person = limitedTo(actor);
     if (!person) return Prisma.sql`TRUE`;
-    const item = Prisma.raw(alias);
-    const { unowned } = ACCESS_ITEMS[type];
-    const ungranted = unowned ? Prisma.sql`${item}.${Prisma.raw(unowned.openToAll)}` : Prisma.sql`${item}.owner_user_id = ${person.id}::uuid`;
     return Prisma.sql`(
-      ${ungranted}
-      OR EXISTS (SELECT 1 FROM access_grants ag WHERE ag.${Prisma.raw(ACCESS_ITEMS[type].grantColumn)} = ${item}.id AND ${reachesPerson(person.id)})
+      ${ownerIdOf(type, alias)} = ${person.id}::uuid
+      OR ${openToAll(type, alias)}
+      OR EXISTS (SELECT 1 FROM ${grantsOf(type, alias)} AND ${reachesPerson(person.id)})
     )`;
   }
 
@@ -161,7 +149,7 @@ export class AccessService {
   async sharedOf(type: 'ai_model', ids: readonly string[]): Promise<Map<string, AccessRow['shared']>> {
     if (ids.length === 0) return new Map();
     const rows = await this.prisma.$queryRaw<Pick<AccessRow, 'id' | 'shared'>[]>`
-      SELECT item.id, ${sharedWith(grantsOf(type))} AS shared
+      SELECT item.id, ${sharedWith(type, 'item')} AS shared
       FROM ${Prisma.raw(ACCESS_ITEMS[type].table)} item
       WHERE item.id = ANY(${[...ids]}::uuid[])`;
     return new Map(rows.map((row) => [row.id, row.shared]));
@@ -194,27 +182,27 @@ export class AccessService {
   /** The one query behind every answer about a person but the two filters. No row for an unknown id. `protected` for the tests with a mocked database. */
   protected async read(actor: AccessActor, type: AccessItemType, ids: readonly string[], db: Db = this.prisma): Promise<AccessRow[]> {
     if (ids.length === 0) return [];
-    const { unowned } = ACCESS_ITEMS[type];
     const table = Prisma.raw(ACCESS_ITEMS[type].table);
-    const owner = unowned ? Prisma.sql`NULL::uuid` : Prisma.sql`item.owner_user_id`;
-    const grantsOfItem = grantsOf(type);
     const person = limitedTo(actor);
     // `max` follows the order of the enum: use, edit
-    const granted = person && Prisma.sql`(SELECT max(ag.level)::text FROM ${grantsOfItem} AND ${reachesPerson(person.id)})`;
-    const level = !person
-      ? Prisma.sql`'owner'`
-      : unowned
-        ? Prisma.sql`coalesce(${granted}, CASE WHEN item.${Prisma.raw(unowned.openToAll)} THEN 'use' END)`
-        : Prisma.sql`CASE WHEN ${owner} = ${person.id}::uuid THEN 'owner' ELSE ${granted} END`;
+    const level = person
+      ? Prisma.sql`CASE
+          WHEN ${ownerIdOf(type, 'item')} = ${person.id}::uuid THEN 'owner'
+          ELSE coalesce(
+            (SELECT max(ag.level)::text FROM ${grantsOf(type, 'item')} AND ${reachesPerson(person.id)}),
+            CASE WHEN ${openToAll(type, 'item')} THEN 'use' END
+          )
+        END`
+      : Prisma.sql`'owner'`;
     return db.$queryRaw<AccessRow[]>`
       SELECT
         item.id,
         ${level} AS level,
         owner.id AS "ownerId",
         coalesce(nullif(owner.display_name, ''), nullif(owner.provider_display_name, '')) AS "ownerName",
-        ${sharedWith(grantsOfItem)} AS shared
+        ${sharedWith(type, 'item')} AS shared
       FROM ${table} item
-      LEFT JOIN users owner ON owner.id = ${owner}
+      LEFT JOIN users owner ON owner.id = ${ownerIdOf(type, 'item')}
       WHERE item.id = ANY(${[...ids]}::uuid[])`;
   }
 }

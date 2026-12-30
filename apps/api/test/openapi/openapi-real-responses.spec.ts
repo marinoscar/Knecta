@@ -2448,8 +2448,10 @@ describe('Real responses match the API reference', () => {
       db.user.count.mockResolvedValue(1);
       db.allowedEmail.findMany.mockResolvedValue([prismaRow('AllowedEmail', { id: OTHER })]);
       db.allowedEmail.count.mockResolvedValue(1);
+      db.$queryRaw.mockResolvedValue([{ ownerId: ID, total: 3 }]);
       const { items } = (await matches('get', '/api/users', 200)).data;
       expect(items.map((item: any) => item.dailyTokenCap)).toEqual([2_000_000, null]);
+      expect(items.map((item: any) => item.ownedItemCount)).toEqual([3, 0]);
 
       const signedIn = db.user.findUnique.getMockImplementation();
       db.user.findUnique.mockImplementation(async (args: any) => (args.where.id === ID ? user() : signedIn?.(args)));
@@ -2534,6 +2536,24 @@ describe('Real responses match the API reference', () => {
     await matches('put', '/api/groups/{id}/members', 422, { params, body: { memberIds: [ID] } });
     await matches('delete', '/api/groups/{id}', 204, { params });
     await matches('get', '/api/access/subjects', 200, { query: '?q=fi' });
+  });
+
+  it('access review: a page, and what the file needs (#1384)', async () => {
+    const item = { type: 'ontology', id: ID };
+    db.$queryRaw.mockImplementation(async (strings: TemplateStringsArray) => {
+      const sql = strings.join('');
+      if (sql.includes('AS total FROM (')) return [{ total: 1 }];
+      if (sql.includes('row_number')) return [
+        { type: 'ontology', itemId: ID, id: OTHER, kind: 'user', subjectId: OTHER, name: 'Lucía Herrera', email: 'lucia@example.com', members: null, level: 'edit', total: 2 },
+        { type: 'ontology', itemId: ID, id: ID, kind: 'group', subjectId: ID, name: 'Finance', email: null, members: 3, level: 'use', total: 2 },
+      ];
+      if (sql.includes('"ownerName"')) return [{ ...item, name: 'Sales', ownerId: OTHER, ownerName: 'Lucía Herrera', everyone: null, people: 4 }];
+      if (sql.includes('AS named')) return [];
+      return [item];
+    });
+    const { items } = (await matches('get', '/api/access/review', 200, { query: '?ownerId=none' })).data;
+    expect(items).toMatchObject([{ grantCount: 2, peopleCount: 4, grants: [{ subject: { detail: 'lucia@example.com' } }, { subject: { detail: 3 } }] }]);
+    await matches('get', '/api/access/review', 400, { query: '?subjectKind=user' });
   });
 
   describe('access (#1377)', () => {

@@ -792,6 +792,8 @@ Administration (`ADMIN_SECTIONS`; hub `/admin/settings`, title "Administration",
 | Group | Card | Description | Icon | Path | Gate |
 |---|---|---|---|---|---|
 | People & access | Users | Add people, see how each one signs in, and help someone who is locked out. | `PeopleOutline` | `/admin/settings/users` | `users:read` **and** admin |
+| People & access | Groups | Teams you share ontologies, semantic models and connections with. | `GroupsOutlined` | `/admin/settings/groups` | `users:read` (changes need `users:write`) |
+| People & access | Access review | Everything that can be shared, its owner and who can reach it. | `PolicyOutlined` | `/admin/settings/access-review` | `rbac:manage` (the switches need `system_settings:write`) |
 | People & access | Allowlist | The email addresses allowed to sign in. | `PlaylistAddCheckOutlined` | `/admin/settings/allowlist` | `allowlist:read` |
 | People & access | Authentication | Sign-in methods and password rules. | `LockPersonOutlined` | `/admin/settings/authentication` | `system_settings:read` (saving the password rules needs `system_settings:write`; the password switch is the super administrator's) |
 | AI | LLM providers | The AI providers, their models and who can use each model. | `MemoryOutlined` | `/admin/settings/llm-providers` | `llm_providers:read` **and** admin |
@@ -975,6 +977,8 @@ All inside `<Route element={<ConfirmProvider><ProtectedRoute /></ConfirmProvider
 | `/settings/connected-apps` | `ConnectedAppsPage` | none | list of the viewer's grants, MCP URL with copy |
 | `/admin/settings` | `AdminSettingsHubPage` | `RequireSettingsCard` | hub |
 | `/admin/settings/users` | `UsersPage` | `RequireSettingsCard` | The row menu's "Set daily token cap" opens `DailyTokenCapDialog` |
+| `/admin/settings/groups` | `GroupsPage` | `RequireSettingsCard` | |
+| `/admin/settings/access-review` | `AccessReviewPage` | `RequireSettingsCard` | The filters and the page are in the address |
 | `/admin/settings/allowlist` | `AllowlistPage` | `RequireSettingsCard` | |
 | `/admin/settings/authentication` | `AuthenticationPage` | `RequireSettingsCard` | sign-in methods, password rules, first administrator |
 | `/admin/settings/llm-providers` | `LlmProvidersPage` | `RequireSettingsCard` | |
@@ -1325,6 +1329,21 @@ When a new thing can start in two ways, the dialog asks first, with two radio ca
 <tr>
 <td align="center"><b>Share dialog</b><br><img src="ux/screenshots/web-access-share-ontology-desktop-dark.png" width="420" alt="Share dialog of an ontology, dark"></td>
 <td align="center"><b>The same on a phone</b><br><img src="ux/screenshots/web-access-share-ontology-phone-dark.png" width="200" alt="Share dialog on a phone, full screen, dark"></td>
+</tr>
+</table>
+
+**Groups** (Administration, #1384; mocks `01-groups.png`, `02-new-group.png`; `components/admin/groups/`). One panel: search and **New group** in one row, then Name with the description under it, Members with the count and the first names, and Edit and Delete as icon buttons. One dialog creates and edits; members are chips with a search. Delete asks first, says how many items are shared with the group and links to them.
+
+**Access review** (Administration, #1384; mocks `12-access-review.png`, `13-change-owner.png`, `15-access-review-phone.png`; `components/admin/access-review/`). A panel with the two switches, each with its name, one sentence and the word On or Off beside it. Below it a panel with the filters (kept in the address), one line that says administrators are not counted, and the table. Access is written as "Finance analysts · Can use", one line each, at most five, then "and 3 more"; the Private chip when nobody has any. **Manage** is a small menu with Share and Change owner. **Export** is in the header, under More on a phone. Below `sm` the filters are stacked and each item is a card.
+
+<table>
+<tr>
+<td align="center"><b>Access review</b><br><img src="ux/screenshots/web-access-review-desktop-dark.png" width="420" alt="Access review with two switches, filters and the table of items, dark"></td>
+<td align="center"><b>Groups</b><br><img src="ux/screenshots/web-access-groups-desktop-dark.png" width="420" alt="Groups with members and actions, dark"></td>
+</tr>
+<tr>
+<td align="center"><b>Change owner</b><br><img src="ux/screenshots/web-access-change-owner-desktop-dark.png" width="420" alt="Change owner dialog, dark"></td>
+<td align="center"><b>New group on a phone</b><br><img src="ux/screenshots/web-access-new-group-phone-dark.png" width="200" alt="New group dialog on a phone, full screen, dark"></td>
 </tr>
 </table>
 
@@ -2671,6 +2690,10 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `access-share-search`, `access-share-everyone` | searching a person or group; the question before everyone | desktop, phone | dark |
 | `access-ontology-can-use`, `access-overview-without-connection` | an ontology with "Can use"; Overview of a model without its connection | desktop, phone | dark |
 | `access-model-without-connection` | a model without its connection | desktop, phone | light, dark |
+| `access-groups`, `access-new-group` | `/admin/settings/groups`; the dialog of a new group | desktop, phone | light, dark |
+| `access-delete-group` | `/admin/settings/groups` (the question before deleting) | desktop, phone | dark |
+| `access-review`, `access-change-owner` | `/admin/settings/access-review`; the Change owner dialog | desktop, phone | light, dark |
+| `access-review-manage`, `access-connections-switch` | `/admin/settings/access-review` (the Manage menu; the question before Contributors may create connections) | desktop, phone | dark |
 | `semantic-models` | `/semantic-models` (with live runs) | desktop, phone | light, dark |
 | `semantic-model-detail` | `/semantic-models/m-1` | desktop | light, dark |
 | `semantic-model-metrics` | `/semantic-models/m-1/metrics` | desktop, phone | light, dark |

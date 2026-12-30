@@ -83,6 +83,8 @@ describe('UsersService', () => {
 
   beforeEach(async () => {
     mockPrisma = createMockPrismaService();
+    // Nobody owns an item
+    mockPrisma.$queryRaw.mockResolvedValue([]);
     credentials = { getStatuses: jest.fn().mockResolvedValue(new Map()) };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -290,6 +292,16 @@ describe('UsersService', () => {
           },
         });
       });
+    });
+
+    it('says how many items each person owns', async () => {
+      mockPrisma.user.findMany.mockResolvedValue([mockAdminUser, mockOtherUser] as any);
+      mockPrisma.user.count.mockResolvedValue(2);
+      mockPrisma.$queryRaw.mockResolvedValue([{ ownerId: mockOtherUser.id, total: 3 }]);
+
+      const { items } = await service.listUsers({ page: 1, pageSize: 20, sortBy: 'createdAt', sortOrder: 'desc' });
+
+      expect(items.map(({ ownedItemCount }) => ownedItemCount)).toEqual([0, 3]);
     });
 
     describe('when filtering by role', () => {

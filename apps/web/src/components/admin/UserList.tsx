@@ -28,7 +28,9 @@ import {
 } from '@mui/material';
 import { useCallback, useEffect, useState, type ElementType } from 'react';
 import { visuallyHidden } from '@mui/utils';
+import { Link as RouterLink, useNavigate } from 'react-router-dom';
 
+import { itemsText } from '../access/PrincipalParts';
 import { methodLabel, ssoList } from '../account-security/signInLabels';
 import { useSaveFeedback } from '../settings/useSaveFeedback';
 import { formatTokensFull } from '../../utils/formatTokens';
@@ -41,6 +43,7 @@ import { requirePasswordChange, revokeUserSessions, unlockUser } from '../../ser
 import type { SystemSettings, UserListItem } from '../../types';
 import { PASSWORD_POLICY_DEFAULTS } from '../../types/account-security';
 import { EmptyState, ErrorBanner, ListSkeleton, ResponsiveList, useConfirm, type Column, RelativeTime } from '../../ui';
+import { accessReviewLink } from './access-review/useAccessReviewAddress';
 import { AddUserDialog } from './users/AddUserDialog';
 import { DailyTokenCapDialog } from './users/DailyTokenCapDialog';
 import { SetPasswordDialog, roleLabel, userName } from './users/SetPasswordDialog';
@@ -107,6 +110,8 @@ export function UserList() {
   const confirm = useConfirm();
   const { succeed, fail, feedback } = useSaveFeedback();
   const canWrite = hasPermission('users:write');
+  const canReview = hasPermission('rbac:manage');
+  const navigate = useNavigate();
 
   const [search, setSearch] = useState('');
   const [currentPage, setCurrentPage] = useState(0);
@@ -172,9 +177,16 @@ export function UserList() {
 
   const toggleActive = async (user: UserListItem) => {
     if (user.isActive) {
+      const owned = user.ownedItemCount ?? 0;
+      const ownsText =
+        owned === 0 ? '' : ` They own ${itemsText(owned)}, which ${owned === 1 ? 'keeps' : 'keep'} working for the people ${owned === 1 ? 'it is' : 'they are'} shared with.`;
       const ok = await confirm({
         title: `Disable ${userName(user)}?`,
-        body: 'They can no longer sign in, with any method, until an administrator enables them again.',
+        body: `They can no longer sign in, with any method, until an administrator enables them again.${ownsText}`,
+        alternative:
+          owned > 0 && canReview
+            ? { text: 'Give them to another owner first.', label: `Show the ${itemsText(owned)}`, onSelect: () => navigate(accessReviewLink({ ownerId: user.id })) }
+            : undefined,
         confirmLabel: 'Disable user',
         destructive: true,
       });
@@ -418,6 +430,11 @@ export function UserList() {
           >
             Set daily token cap
           </MenuItem>,
+          canReview && (
+            <MenuItem key="access" component={RouterLink} to={accessReviewLink({ subject: { kind: 'user', id: selected.id } })} onClick={closeMenu} sx={{ minHeight: 44 }}>
+              What this person can access
+            </MenuItem>
+          ),
           passwordItems && <Divider key="d1" />,
           passwordItems && !selectedIsMe && (
             <MenuItem

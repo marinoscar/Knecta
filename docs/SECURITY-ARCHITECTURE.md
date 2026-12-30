@@ -614,7 +614,7 @@ Connections, semantic models and ontologies need the role permission and [access
 
 ### Access per item (epic #1372, partly in force)
 
-The design of access to single connections, semantic models and ontologies is in [ACCESS-CONTROL](specs/ACCESS-CONTROL.md): the role permission and a grant (or ownership, or the role Admin) are both needed; no access answers 404 like an unknown id; access is given to a person, a group or everyone. It is not row-level security.
+The design of access to single connections, semantic models and ontologies is in [ACCESS-CONTROL](specs/ACCESS-CONTROL.md) (for administrators: [the guide](guides/ACCESS-CONTROL.md)): the role permission and a grant (or ownership, or the role Admin) are both needed; no access answers 404 like an unknown id; access is given to a person, a group or everyone. It is not row-level security.
 
 - **In force:** the Share API (`/api/{connections,semantic-models,ontologies}/:id/access`, [API.md](API.md#sharing)), every route under `/api/ontologies` (reads `use`, writes `edit`, deletion and sharing `owner`; [rules](specs/ACCESS-CONTROL.md#8-ontologies)), and every way to ask: the Data Agent and MCP need `use` on the ontology, and home and work in progress show only what the person reaches ([rules](specs/ACCESS-CONTROL.md#9-data-agent)).
 - **LLM models** ([rules](specs/ACCESS-CONTROL.md#llm-models)): who can use a model is checked by the Share API (`/api/llm/models/:id/access`, administrators only), by `GET /api/llm/models` and by every Data Agent question, when it is stored and again when its answer starts.
@@ -625,6 +625,7 @@ The design of access to single connections, semantic models and ontologies is in
 - **Semantic models** ([rules](specs/ACCESS-CONTROL.md#7-semantic-models)): reads need `use`, writes `edit`, deletion `owner`. "Can edit" never opens a connection: without `use` on a connection the model reads, a person changes texts and review decisions only (403 `CONNECTION_ACCESS_REQUIRED`), judged inside the write's transaction.
 - There is no row-level security.
 - **Work without a person** (scheduled and triggered check-ups, retention, projections) passes no access check.
+- **Reviewing access** needs `rbac:manage`: who reaches which item, and an export with names and emails of people, 10 per person per minute, audited `access.review_exported` with counts only ([API.md](API.md#access-review)).
 - **Changing access** needs level `owner`, the write permission and a web session (never a personal access token or MCP). Each change is audited with ids and levels only; the right to share is read again under a lock on the item.
 
 ### Request limits, unknown-email locks and one-time proofs

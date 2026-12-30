@@ -22,6 +22,8 @@ const SENSITIVE_QUERY_PARAMS: ReadonlyArray<{ path: RegExp; params: readonly str
   { path: /\/access\/subjects\/?$/, params: ['q'] },
   // #1393: the model filter of the answers and their export takes a display name, which can be any text.
   { path: /\/answers(?:\/export)?\/?$/, params: ['model'] },
+  // ACC.10 (#1384): the text typed to find an item in the access review.
+  { path: /\/access\/review(?:\/export)?\/?$/, params: ['q'] },
   // #1342: the text typed to find a database or a schema.
   { path: /\/catalog\/connections\/[^/]+\/tree\/?$/, params: ['q'] },
   // #877: what Google or Microsoft sends back: the authorization code, the state and its error text.
