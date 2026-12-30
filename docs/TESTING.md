@@ -628,7 +628,7 @@ Jobs marked `*` are the database and browser end-to-end jobs: on a pull request 
 | Password Sign-in End to End `*` | `apps/api/**`, `apps/web/**` and the same root files | The password API lifecycle and trace retention tests on PostgreSQL, then the browser end-to-end test, headful under a virtual display |
 | Long-running Work in the Browser (1/2 and 2/2) `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A dropped network and a reload in the middle of five processes, headful under a virtual display, in 2 parts; part 1 also runs the question usage test, and part 2 the change history test and the semantic context journey (see "Long-running Work") |
 | Time Zones in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | The time zone journey in a headful browser set to `America/Bogota`, under a virtual display, on PostgreSQL (see "Time zones") |
-| Business-first Ontology in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | The business-first journey, from a described business to answers with data, headful under a virtual display, on PostgreSQL and Neo4j (see "In the browser: business-first journey") |
+| Business-first Ontology in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | The business-first journey, from a described business to answers with data, and then the access control flow, headful under a virtual display, on PostgreSQL and Neo4j (see "In the browser: business-first journey" and "In the browser: access control flow") |
 | Ontology Start in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | New ontologies from a file and domains, headful under a virtual display, through nginx, on PostgreSQL and Neo4j (see "In the browser: ontology start and domains") |
 | Excel Workbooks in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | The Excel workbook journey through nginx, headful under a virtual display, on PostgreSQL and Neo4j (see "In the browser: Excel workbooks") |
 | Query Connection in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A dataset from a query on a connection the model does not read, headful under a virtual display, through nginx, on PostgreSQL and Neo4j (see "In the browser: a dataset from a query on another connection") |
@@ -1671,6 +1671,18 @@ A suite with a file `scripts/e2e/<suite>-setup.mjs` prepares its own data in pla
 The stand-in model gives the scripted replies of `scripts/e2e/business-first-questions.mjs`, and no provider is called. The test proves what Knecta does with a model's replies. It does not measure how well a model answers, nor what partial answers do to accuracy.
 
 **CI:** the `business-first-e2e` job, on the pushes and pull requests that get `full` and touch the API, the web app or these files.
+
+### In the browser: access control flow (#1386)
+
+`tests/e2e/specs/access-control.spec.ts` proves [access control](specs/ACCESS-CONTROL.md) through the screens, with one browser context per person: the administrator creates a group with a builder and shares one connection with it; the builder, who sees no other connection, generates a semantic model, makes an ontology and shares it with a Viewer, whose home said before that nothing is shared; the Viewer gets an answer and reaches neither the model nor the connection; the builder removes the access, the next question in the same chat is refused, the old answer stays readable and the ontology leaves the list; the administrator reads that state in Access review. It runs on the same kind of throwaway stack, with the same needs, ports and `E2E_*` variables as "Long-running Work":
+
+```bash
+xvfb-run -a node scripts/e2e/long-running.mjs --suite access-control
+```
+
+`scripts/e2e/access-control-setup.mjs` makes the data and two tested connections of the administrator; `scripts/e2e/access-control-questions.mjs` holds the one scripted statement. No provider is called.
+
+**CI:** the second run of the `business-first-e2e` job.
 
 **PostgreSQL specs.** `apps/api/test/answer-usage.pg.integration.spec.ts` (writer, concurrency, what stays), `answer-usage-api.pg.integration.spec.ts` (the Questions API, with 50,000 records), `answer-usage-suggestions.pg.integration.spec.ts` and `usage-rebuild.pg.integration.spec.ts` (rebuild and retention) run on a database of their own, as does `data-gaps.pg.integration.spec.ts` (BF.7: what is recorded, that nothing else counts it, the list and its file, and its time on 3,000 concepts). CI runs them in part 2 of the "Semantic Model and Ontology Integration" job.
 
