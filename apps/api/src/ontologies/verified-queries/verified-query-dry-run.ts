@@ -5,7 +5,7 @@
  */
 import type { DiscoveryService } from '../../discovery/discovery.service';
 import { isReadOnlyViolation, validateReadOnly } from '../../connections/drivers/read-only-sql';
-import { classifyThrownDryRunError, classifyWarehouseError, type WarehouseFailure } from '../../connections/drivers/warehouse-error';
+import { classifyThrownDryRunError, classifyWarehouseError, shownWarehouseError, type WarehouseFailure } from '../../connections/drivers/warehouse-error';
 import {
   DATASET_NAME_REDEFINED,
   DATASET_REFERENCE_NOT_SUPPORTED,
@@ -107,7 +107,7 @@ export async function dryRunVerifiedQuery(
     if (!data.ok) {
       // A refusal of the statement over query datasets carries its code where a database has its own
       if (typeof data.code === 'string' && WRITTEN_REFUSALS.has(data.code)) return refused(data.code as StatementRefusalCode, [], clip(data.error));
-      return notOk(classifyWarehouseError({ code: data.code, message: data.error }), 'dry_run', clip(data.error));
+      return notOk(classifyWarehouseError({ code: data.code, message: data.error }), 'dry_run', clip(shownWarehouseError({ code: data.code, message: data.error })));
     }
     return {
       outcome: data.skipped ? 'skipped' : 'ok',
@@ -116,7 +116,7 @@ export async function dryRunVerifiedQuery(
   } catch (error) {
     if (isReadOnlyViolation(error)) return notOk({ class: 'read_only' }, 'read_only', error.message);
     if (isDatasetStatementRefused(error)) return refused(error.code, [...error.datasets], clip(error.message), error.input);
-    return notOk(classifyThrownDryRunError(error), 'dry_run', clip(errorText(error)));
+    return notOk(classifyThrownDryRunError(error), 'dry_run', clip(shownWarehouseError(error, { opening: true })));
   }
 }
 

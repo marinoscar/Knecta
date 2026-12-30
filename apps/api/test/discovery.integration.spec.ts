@@ -83,9 +83,9 @@ describe('Discovery (Integration)', () => {
         .set(authHeader(contributor.accessToken));
 
       // Note: This test validates the API layer (auth/RBAC/ownership)
-      // Without a real database, the driver connection will fail with 500
+      // Without a real database, the driver connection will fail with 503
       // In production with valid credentials, this would return 200
-      expect([200, 500]).toContain(response.status);
+      expect([200, 503]).toContain(response.status);
     });
   });
 
@@ -147,8 +147,8 @@ describe('Discovery (Integration)', () => {
         .set(authHeader(contributor.accessToken));
 
       // Note: This test validates the API layer (auth/RBAC/ownership)
-      // Without a real database, the driver connection will fail with 500
-      expect([200, 500]).toContain(response.status);
+      // Without a real database, the driver connection will fail with 503
+      expect([200, 503]).toContain(response.status);
     });
   });
 
@@ -210,8 +210,8 @@ describe('Discovery (Integration)', () => {
         .set(authHeader(contributor.accessToken));
 
       // Note: This test validates the API layer (auth/RBAC/ownership)
-      // Without a real database, the driver connection will fail with 500
-      expect([200, 500]).toContain(response.status);
+      // Without a real database, the driver connection will fail with 503
+      expect([200, 503]).toContain(response.status);
     });
   });
 
@@ -273,8 +273,8 @@ describe('Discovery (Integration)', () => {
         .set(authHeader(contributor.accessToken));
 
       // Note: This test validates the API layer (auth/RBAC/ownership)
-      // Without a real database, the driver connection will fail with 500
-      expect([200, 500]).toContain(response.status);
+      // Without a real database, the driver connection will fail with 503
+      expect([200, 503]).toContain(response.status);
     });
   });
 
@@ -282,6 +282,29 @@ describe('Discovery (Integration)', () => {
   // ==========================================================================
   // Invalid UUID Format
   // ==========================================================================
+
+  it('answers 404 to a name that is none in a storage connection, before the store is asked (#1378)', async () => {
+    const contributor = await createMockContributorUser(context);
+    const id = '123e4567-e89b-12d3-a456-426614174001';
+    context.prismaMock.dataConnection.findUnique.mockResolvedValue({
+      ...createMockConnection({ id, name: 'Import: sales', createdByUserId: contributor.id, encryptedCredential: null }),
+      dbType: 's3',
+      options: { bucket: 'lake', pathPrefix: 'data-imports/i1/tables/r1', region: 'us-east-1' },
+    } as any);
+    const e = encodeURIComponent;
+    const theirs = '../../../i2/tables/r2';
+    for (const path of [
+      '/other/schemas',
+      `/${e('lake/data-imports/i2')}/schemas`,
+      `/lake/schemas/${e(theirs)}/tables`,
+      `/lake/schemas/${e(theirs)}/tables/orders/columns`,
+      `/lake/schemas/_root/tables/${e(`${theirs}/orders`)}/columns`,
+      `/${e('lake/data-imports/i2/tables/r2/orders.parquet?b=c')}/schemas/_root/tables/orders/columns`,
+    ]) {
+      const response = await request(context.app.getHttpServer()).get(`/api/connections/${id}/databases${path}`).set(authHeader(contributor.accessToken));
+      expect({ path, status: response.status, message: response.body.message }).toEqual({ path, status: 404, message: expect.stringContaining('does not read that') });
+    }
+  });
 
   describe('Invalid UUID Format', () => {
     it('should return 400 for invalid UUID format', async () => {

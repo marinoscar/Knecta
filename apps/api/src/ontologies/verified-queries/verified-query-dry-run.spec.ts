@@ -34,7 +34,8 @@ describe('dryRunVerifiedQuery', () => {
       outcome,
       errorCode,
       engineCode: code,
-      validation: { ok: false, stage: 'dry_run', error: 'bad "x"' },
+      // The text of the database is kept only when it judged the statement
+      validation: { ok: false, stage: 'dry_run', error: outcome === 'failed' ? 'bad "x"' : expect.stringMatching(/^The database did not judge the statement: [^"]+\.$/) },
     });
   });
 
@@ -43,11 +44,11 @@ describe('dryRunVerifiedQuery', () => {
     expect(result.validation).toEqual({ ok: false, stage: 'dry_run', error: `${'x'.repeat(1000)}…` });
   });
 
-  it('takes an unrecognised throw for a connection failure and keeps its text for the routes', async () => {
+  it('takes an unrecognised throw for a connection failure and does not pass its text on', async () => {
     await expect(run(throwing(new Error('boom')))).resolves.toEqual({
       outcome: 'transient',
       errorCode: 'connection_failed',
-      validation: { ok: false, stage: 'dry_run', error: 'boom' },
+      validation: { ok: false, stage: 'dry_run', error: 'The database did not judge the statement: the connection failed.' },
     });
   });
 

@@ -22,7 +22,7 @@ import { loadRegenerationContext, RegeneratedModelGoneError } from '../regenerat
 import { selectionOfRun } from '../sources/run-selection';
 import { RunUsageCounter } from '../utils/run-usage';
 import { RunRecorder, type RunState } from './run-recorder';
-import { interruptedProgress, newRunSteps, NO_EXTRAS, runProgressView, storedProgress, type RunCode } from './run-steps';
+import { INTERNAL_FAILURE, interruptedProgress, newRunSteps, NO_EXTRAS, runProgressView, storedProgress, type RunCode } from './run-steps';
 
 export const SEMANTIC_MODEL_RUN = 'semantic_model_run';
 
@@ -37,8 +37,6 @@ const ROW_STATUS: Record<JobOutcome, 'completed' | 'failed' | 'cancelled'> = {
   stopped: 'failed',
   cancelled: 'cancelled',
 };
-/** Longest `errorMessage` of a run whose work threw. */
-const MAX_ERROR_MESSAGE = 2000;
 
 export interface NewRun {
   userId: string;
@@ -245,8 +243,7 @@ export class SemanticRunJobs {
       return agentError ?? 'The run failed';
     }
 
-    const { errorCode, errorDetails } = thrown ? failureOf(thrown) : { errorCode: refusalCode(final), errorDetails: undefined };
-    const errorMessage = ((thrown as Error | null)?.message || agentError || 'Agent execution failed').slice(0, MAX_ERROR_MESSAGE);
+    const { errorCode, errorDetails, errorMessage }: Failure = thrown ? failureOf(thrown) : { errorCode: refusalCode(final), errorMessage: agentError ?? 'Agent execution failed' };
     this.logger.error(`Agent execution failed for run ${run.id} (${thrown ? errorKind(thrown) : errorCode})`);
     // SMQ.2: every ended run has a report; one that no node ended gets a minimal one
     const report = row?.report ?? mergeRunReport(null, buildErrorRunReport({ selectedTables: run.selectedTables.length, errorMessage }));
@@ -390,10 +387,17 @@ function refusalCode(final: any): Exclude<RunCode, 'interrupted'> {
   return 'model_invalid';
 }
 
-function failureOf(error: unknown): { errorCode: RunCode; errorDetails?: unknown } {
-  if (error instanceof TokenBudgetExceededException) return { errorCode: TOKEN_BUDGET_EXCEEDED };
+interface Failure {
+  errorCode: RunCode;
+  errorDetails?: unknown;
+  errorMessage: string;
+}
+
+/** The text of an error of our own; any other one can name the host or the login of a connection, and stays out of the row (#1379). */
+function failureOf(error: unknown): Failure {
+  if (error instanceof TokenBudgetExceededException) return { errorCode: TOKEN_BUDGET_EXCEEDED, errorMessage: error.message };
   // Phase, model name and token numbers
-  if (error instanceof ContextExceedsModelWindowError) return { errorCode: 'context_exceeds_model_window', errorDetails: error.details };
-  if (error instanceof RegeneratedModelGoneError) return { errorCode: 'model_not_found' };
-  return { errorCode: 'internal' };
+  if (error instanceof ContextExceedsModelWindowError) return { errorCode: 'context_exceeds_model_window', errorDetails: error.details, errorMessage: error.message };
+  if (error instanceof RegeneratedModelGoneError) return { errorCode: 'model_not_found', errorMessage: error.message };
+  return { errorCode: 'internal', errorMessage: INTERNAL_FAILURE };
 }

@@ -9,6 +9,7 @@ import {
 import { CatalogListingCache } from '../connections/catalog-cache/catalog-listing-cache.service';
 import { supportsDiscovery } from '../connections/drivers';
 import type { ColumnInfo, TableInfo } from '../connections/drivers/driver.interface';
+import { OutsideLakeFolderError } from '../connections/drivers/lake-path';
 import { assertCanListTables } from '../connections/source-discoverable';
 import { DiscoveryService } from '../discovery/discovery.service';
 import { RateLimiter } from '../oauth/rate-limiter';
@@ -263,6 +264,7 @@ export class CatalogService {
   async listColumns(query: CatalogColumnsQuery): Promise<ColumnInfo[]> {
     const [connection] = await this.loadConnections([query.connectionId]);
     const started = Date.now();
+    let outside = false;
     const read = await withTimeLimit(this.timeLimits.single, async (signal) => {
       const discovery = this.discoveryOf(connection, { signal });
       const databaseName = await this.requireDatabase(connection, discovery, query.database, signal);
@@ -271,10 +273,11 @@ export class CatalogService {
           discovery,
           { connectionId: connection.id, databaseName },
           { schema: query.schema, table: query.table },
-          { signal },
+          { signal, onReadFailed: (name) => (outside = name === OutsideLakeFolderError.name) },
         ),
       );
     });
+    if (outside) throw new NotFoundException('This connection does not read that table');
     const columns = itemsOf(read);
     this.logger.log(`Catalog columns of connection ${connection.id}: ${columns.length} column(s) in ${Date.now() - started} ms`);
     return columns;

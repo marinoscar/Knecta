@@ -10,7 +10,7 @@
  * Plain functions over `DiscoveryService`, so that `semantic-models` and
  * `ontologies` share them without a module cycle.
  */
-import { ServiceUnavailableException } from '@nestjs/common';
+import { HttpException, ServiceUnavailableException } from '@nestjs/common';
 import type { ColumnInfo, DatabaseInfo, SchemaInfo, TableAccess, TableColumn, TableInfo } from '../../connections/drivers/driver.interface';
 import { definitionOf } from '../elements/element-document';
 import { datasetTable, tableKey } from '../sources/dataset-source';
@@ -113,6 +113,10 @@ export function orAborted<T>(promise: Promise<T>, signal?: AbortSignal): Promise
   });
 }
 
+function catalogReadReason(err: unknown): CatalogReadReason {
+  return /permission|denied|not authorized/i.test((err as Error)?.message ?? '') ? 'permission_denied' : 'discovery_failed';
+}
+
 /** One catalog read: its items, or `inconclusive` with a reason code when it fails. */
 export async function readCatalog<T>(fn: () => Promise<{ data: T[] }>, options: CatalogReadOptions): Promise<CatalogRead<T>> {
   options.signal?.throwIfAborted();
@@ -122,9 +126,7 @@ export async function readCatalog<T>(fn: () => Promise<{ data: T[] }>, options: 
   } catch (err) {
     // A cancelled read is not a finding about the warehouse
     options.signal?.throwIfAborted();
-    const reasonCode: CatalogReadReason = /permission|denied|not authorized/i.test((err as Error)?.message ?? '')
-      ? 'permission_denied'
-      : 'discovery_failed';
+    const reasonCode = catalogReadReason(err);
     options.onReadFailed?.((err as Error)?.name ?? 'Error', reasonCode);
     return { status: 'inconclusive', reasonCode };
   }
@@ -176,6 +178,11 @@ export function catalogUnavailable(reason: string): ServiceUnavailableException 
     message: 'The catalog of the data source could not be read',
     details: { reason },
   });
+}
+
+/** The same for the error of a discovery call. An answer of Knecta itself (no such connection, out of time) stays what it is. */
+export function catalogCallError(error: unknown): HttpException {
+  return error instanceof HttpException ? error : catalogUnavailable(catalogReadReason(error));
 }
 
 /**

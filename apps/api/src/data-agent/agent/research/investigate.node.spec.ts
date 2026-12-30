@@ -497,7 +497,7 @@ describe('research investigate loop (DA4.11)', () => {
     const out = await run(brief([sub('sq1', 'broken'), sub('sq2', 'total')]));
     const [a, b] = ['sq1', 'sq2'].map((id) => out.research.findingsRaw.find((f) => f.subQuestionId === id)!);
     expect(a.outcome).toBe('failed');
-    expect(a.reason).toContain('connection reset');
+    expect(a.reason).toContain('the connection failed');
     expect(b.outcome).toBe('answered');
   });
 

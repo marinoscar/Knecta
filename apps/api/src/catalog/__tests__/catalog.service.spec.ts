@@ -1,6 +1,7 @@
 import { HttpException, Logger } from '@nestjs/common';
 import { CatalogListingCache } from '../../connections/catalog-cache/catalog-listing-cache.service';
 import type { TableInfo } from '../../connections/drivers/driver.interface';
+import { OutsideLakeFolderError } from '../../connections/drivers/lake-path';
 import { CatalogService } from '../catalog.service';
 import { catalogTablesQuerySchema, resolveTablesSchema } from '../dto/catalog.dto';
 
@@ -407,6 +408,12 @@ describe('CatalogService (#640)', () => {
       await service.listTables(search({ q: 'o', refresh: 'true' }));
       expect(discovery.calls).toHaveLength(first * 2);
     });
+  });
+
+  it('answers 404 for a table that is outside what a storage connection reads (#1443)', async () => {
+    discovery.faults.set(`columns ${C1} db .. t`, new OutsideLakeFolderError('schema'));
+    const { status } = await httpError(service.listColumns({ connectionId: C1, database: 'db', schema: '..', table: 't' }));
+    expect(status).toBe(404);
   });
 
   describe('type filter', () => {

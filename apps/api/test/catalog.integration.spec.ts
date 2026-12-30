@@ -413,6 +413,7 @@ describe('Catalog (Integration)', () => {
     it('drops its listings when it is updated', async () => {
       const { c, other } = await warm();
       context.prismaMock.dataConnection.update.mockResolvedValue({ ...c, name: 'Renamed' });
+      context.prismaMock.dataImport.findMany.mockResolvedValue([]);
 
       await request(context.app.getHttpServer())
         .patch(`/api/connections/${c.id}`)

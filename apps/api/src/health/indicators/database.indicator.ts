@@ -34,7 +34,8 @@ export class DatabaseHealthIndicator extends HealthIndicator {
       throw new HealthCheckError(
         'Database check failed',
         this.getStatus(key, false, {
-          message: error instanceof Error ? error.message : 'Unknown error',
+          // The route is public: the text of the error can name the host
+          message: 'The database did not answer',
           responseTime: `${responseTime}ms`,
         }),
       );
