@@ -398,7 +398,7 @@ describe('the Runs list', () => {
     run = stoppedRun('failed', { at: 'prove_relationships', errorCode: 'llm_error' }, { id: 'r1' });
     await advance(3100);
     expect(list).toHaveTextContent('Run stoppedStopped at step 3 of 6');
-    expect(list).toHaveTextContent('The AI model did not answer as expected');
+    expect(list).toHaveTextContent('The AI provider could not be reached or did not answer. Ask an administrator to test it, then try again.');
   });
 
   it('is read again only while a run is live', async () => {
