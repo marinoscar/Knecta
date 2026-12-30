@@ -124,7 +124,7 @@ beforeEach(() => {
     removePreference: vi.fn(),
     clearAll: vi.fn(),
   } as unknown as ReturnType<typeof useAgentPreferences>);
-  vi.mocked(useLlmModels).mockReturnValue({ models: [SONNET], isLoading: false, error: null, refresh: vi.fn() });
+  vi.mocked(useLlmModels).mockReturnValue({ models: [SONNET], isLoading: false, error: null, noProvider: false, refresh: vi.fn() });
   vi.mocked(useUserSettings).mockReturnValue({ settings: null } as unknown as ReturnType<typeof useUserSettings>);
   vi.mocked(useSystemSettings).mockReturnValue({ settings: null } as unknown as ReturnType<typeof useSystemSettings>);
 });

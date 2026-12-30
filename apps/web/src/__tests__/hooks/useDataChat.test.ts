@@ -425,9 +425,17 @@ describe('useDataChat — the model of a question (#1394)', () => {
   });
 
   it('shows the notice of the chat until the next question, whose answer does not bring it back', async () => {
-    const { result, ask } = await open({ modelNotice: notice });
+    const { result, ask } = await open({ modelNotice: notice, messages: [{ id: 'old', role: 'user', content: 'Before' } as any] });
     expect(result.current.modelNotice).toEqual(notice);
     await ask({ answerModel: { ...SONNET, provider: 'Anthropic' }, modelNotice: notice });
+    expect(result.current.modelNotice).toBeNull();
+  });
+
+  it('shows it after the first answer of a new chat, which home sends before anyone can read it', async () => {
+    const { result, ask } = await open({ modelNotice: notice, messages: [] });
+    await ask({ answerModel: { ...SONNET, provider: 'Anthropic' }, modelNotice: notice });
+    expect(result.current.modelNotice).toEqual(notice);
+    await ask({ answerModel: { ...SONNET, provider: 'Anthropic' } });
     expect(result.current.modelNotice).toBeNull();
   });
 

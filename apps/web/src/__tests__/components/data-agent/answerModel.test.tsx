@@ -42,6 +42,8 @@ describe('the model in an answer', () => {
   it('is in the status row', () => {
     render(<AnswerStatusRow message={message({ answerModel })} />);
     expect(screen.getByTestId('answer-model')).toHaveTextContent('Answered with Claude Opus');
+    // Holds its hidden words, which would else stretch the page around the thread
+    expect(screen.getByTestId('answer-model')).toHaveStyle({ position: 'relative' });
   });
 
   it('is absent when it is not known', () => {

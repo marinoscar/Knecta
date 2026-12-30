@@ -10,49 +10,26 @@ const providerAdmin = {
   permissions: [...mockAdminUser.permissions, 'llm_providers:read', 'llm_providers:write'],
 };
 
+// When there is no provider: `useLlmModels.test.ts`
 describe('NoLlmProviderBanner', () => {
-  it('renders nothing while providers are loading', () => {
-    render(<NoLlmProviderBanner isLoading error={null} modelCount={0} />);
+  it('renders nothing while there is a provider, or it is not known', () => {
+    render(<NoLlmProviderBanner noProvider={false} />);
     expect(screen.queryByText(MESSAGE)).not.toBeInTheDocument();
-  });
-
-  it('renders nothing when the provider fetch failed', () => {
-    render(<NoLlmProviderBanner isLoading={false} error="Network error" modelCount={0} />);
-    expect(screen.queryByText(MESSAGE)).not.toBeInTheDocument();
-  });
-
-  it('renders nothing when at least one provider exists', () => {
-    render(<NoLlmProviderBanner isLoading={false} error={null} modelCount={1} />);
-    expect(screen.queryByText(MESSAGE)).not.toBeInTheDocument();
-  });
-
-  it('shows the warning when providers loaded and the list is empty', () => {
-    render(<NoLlmProviderBanner isLoading={false} error={null} modelCount={0} />);
-    expect(screen.getByText(MESSAGE)).toBeInTheDocument();
   });
 
   it('gives a user with llm_providers:write a link to the LLM providers page', () => {
-    render(<NoLlmProviderBanner isLoading={false} error={null} modelCount={0} />, {
-      wrapperOptions: { user: providerAdmin },
-    });
-    const link = screen.getByRole('link', { name: 'Add a provider' });
-    expect(link).toHaveAttribute('href', '/admin/settings/llm-providers');
+    render(<NoLlmProviderBanner noProvider />, { wrapperOptions: { user: providerAdmin } });
+    expect(screen.getByText(MESSAGE)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Add a provider' })).toHaveAttribute('href', '/admin/settings/llm-providers');
     expect(screen.queryByText(/Ask an administrator to add one\./)).not.toBeInTheDocument();
   });
 
-  it('tells a user without llm_providers:write to ask an administrator', () => {
-    render(<NoLlmProviderBanner isLoading={false} error={null} modelCount={0} />, {
-      wrapperOptions: { user: mockUser },
-    });
+  it.each([
+    ['a user', mockUser],
+    ['an administrator without llm_providers:write', mockAdminUser],
+  ])('tells %s to ask an administrator', (_who, user) => {
+    render(<NoLlmProviderBanner noProvider />, { wrapperOptions: { user } });
     expect(screen.getByText(/Ask an administrator to add one\./)).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Add a provider' })).not.toBeInTheDocument();
-  });
-
-  it('does not show the link to an admin role without llm_providers:write', () => {
-    render(<NoLlmProviderBanner isLoading={false} error={null} modelCount={0} />, {
-      wrapperOptions: { user: mockAdminUser },
-    });
-    expect(screen.queryByRole('link', { name: 'Add a provider' })).not.toBeInTheDocument();
-    expect(screen.getByText(/Ask an administrator to add one\./)).toBeInTheDocument();
   });
 });

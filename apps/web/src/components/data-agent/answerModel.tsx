@@ -19,7 +19,8 @@ export function AnswerModelName({ metadata }: { metadata: DataChatMessage['metad
   const name = answerModelName(metadata);
   if (!name) return null;
   return (
-    <Typography variant="caption" color="text.secondary" component="span" data-testid="answer-model" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+    // Relative: the hidden words are absolute, and would stretch the page outside the thread that scrolls
+    <Typography variant="caption" color="text.secondary" component="span" data-testid="answer-model" sx={{ position: 'relative', minWidth: 0, overflowWrap: 'anywhere' }}>
       <Box component="span" sx={visuallyHidden}>
         Answered with{' '}
       </Box>

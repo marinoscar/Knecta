@@ -134,8 +134,8 @@ function mockSummary(summary: HomeSummary | null, extra: Partial<UseHomeSummaryR
   });
 }
 
-function mockModels(models: AvailableModel[]) {
-  vi.mocked(useLlmModels).mockReturnValue({ models, isLoading: false, error: null, refresh: vi.fn() });
+function mockModels(models: AvailableModel[], noProvider = false) {
+  vi.mocked(useLlmModels).mockReturnValue({ models, isLoading: false, error: null, noProvider, refresh: vi.fn() });
 }
 
 /** The setup file's Notification mock; home must never call it on load. */
@@ -460,7 +460,7 @@ describe('HomePage, asking', () => {
   });
 
   it('disables the composer with the reason when no AI provider is configured', () => {
-    mockModels([]);
+    mockModels([], true);
     renderAs(mockUser);
 
     expect(screen.getByLabelText('Your question')).toBeDisabled();
@@ -469,11 +469,32 @@ describe('HomePage, asking', () => {
   });
 
   it('gives someone who manages providers a link to add one', () => {
-    mockModels([]);
+    mockModels([], true);
     renderAs();
 
     expect(screen.getByLabelText('Your question')).toBeDisabled();
     expect(screen.getByRole('link', { name: 'Add a provider' })).toHaveAttribute('href', '/admin/settings/llm-providers');
+  });
+});
+
+describe('HomePage without a model in the list, while a provider answers (#1394)', () => {
+  it('asks as usual, and names no model', async () => {
+    mockModels([]);
+    window.localStorage.setItem(LAST_MODEL_STORAGE_KEY, OPUS.id);
+    vi.mocked(api.createDataChat).mockResolvedValue({ id: 'chat-env' } as any);
+    renderAs();
+
+    expect(screen.queryByText(/No AI provider is configured/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ask-model')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Answer options' }));
+    expect(screen.getByRole('menuitemradio', { name: /Deep research/ })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /Model/ })).not.toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+
+    await userEvent.type(screen.getByLabelText('Your question'), 'Q');
+    await userEvent.click(screen.getByRole('button', { name: 'Ask' }));
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/agent/chat-env', expect.anything()));
+    expect(mockNavigate.mock.calls[0][1].state).not.toHaveProperty('initialModel');
   });
 });
 

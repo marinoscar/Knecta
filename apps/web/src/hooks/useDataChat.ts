@@ -555,7 +555,7 @@ export function useDataChat(): UseDataChatResult {
     async (content: string, mode: AgentMode = 'standard'): Promise<void | false> => {
       const chatId = openIdRef.current;
       if (!chatId || sending.current.has(chatId)) return;
-      const { chat, isStreaming, chosenModel, modelNotice } = stateOf(chatId);
+      const { chat, messages, isStreaming, chosenModel, modelNotice } = stateOf(chatId);
       if (!chat || isStreaming) return;
 
       sending.current.add(chatId);
@@ -565,7 +565,8 @@ export function useDataChat(): UseDataChatResult {
         budgetRefusal: null,
         answerNowState: 'idle',
         modelNotice: null,
-        seenNotice: modelNotice,
+        // The first question of a chat can come from home: the notice was up for no time at all
+        seenNotice: messages.length > 0 ? modelNotice : null,
         streamEvents: [],
         preferenceSuggestions: [],
         autoSavedPreferences: [],

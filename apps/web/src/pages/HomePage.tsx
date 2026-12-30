@@ -89,7 +89,7 @@ export default function HomePage() {
   const { isPhone } = useBreakpoint();
   const { summary, isLoading, error, refresh } = useHomeSummary();
   const { settings } = useUserSettings();
-  const { models, isLoading: modelsLoading, error: modelsError } = useLlmModels();
+  const { models, noProvider } = useLlmModels();
   const [chosenModelId, setChosenModelId] = useState<string | null>(null);
   const [lastModelId] = useState(readLastModelId);
 
@@ -162,7 +162,6 @@ export default function HomePage() {
     storeOntologyId(id);
   };
 
-  const noProvider = !modelsLoading && !modelsError && models.length === 0;
   const canManageProviders = hasPermission('llm_providers:write');
   let disabledReason: string | undefined;
   if (noProvider) {

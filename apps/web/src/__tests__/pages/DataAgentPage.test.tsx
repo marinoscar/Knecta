@@ -137,7 +137,7 @@ beforeEach(() => {
     removePreference: vi.fn(),
     clearAll: vi.fn(),
   } as unknown as ReturnType<typeof useAgentPreferences>);
-  vi.mocked(useLlmModels).mockReturnValue({ models: [SONNET], isLoading: false, error: null, refresh: vi.fn() });
+  vi.mocked(useLlmModels).mockReturnValue({ models: [SONNET], isLoading: false, error: null, noProvider: false, refresh: vi.fn() });
   vi.mocked(useUserSettings).mockReturnValue({ settings: null } as unknown as ReturnType<typeof useUserSettings>);
   vi.mocked(useSystemSettings).mockReturnValue({ settings: null } as unknown as ReturnType<typeof useSystemSettings>);
   vi.mocked(getHomeSummary).mockResolvedValue(summary('ready'));
@@ -220,6 +220,35 @@ describe('DataAgentPage with a chat open', () => {
     renderAt('/agent/chat-1', 360);
     expect(screen.getByTestId('chat-view')).toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: 'Conversations' })).not.toBeInTheDocument();
+  });
+});
+
+describe('DataAgentPage without a model in the list (#1394)', () => {
+  const noModels = (noProvider: boolean) =>
+    vi.mocked(useLlmModels).mockReturnValue({ models: [], isLoading: false, error: null, noProvider, refresh: vi.fn() });
+
+  it('lets the person ask while a provider answers, with nothing to choose', async () => {
+    noModels(false);
+    renderAt('/agent/chat-1');
+    expect(screen.queryByText(/No AI provider is configured/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('ask-model')).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('Your question'), 'Q{Enter}');
+    expect(vi.mocked(useDataChat).mock.results[0].value.sendMessage).toHaveBeenCalledWith('Q', 'standard');
+  });
+
+  it('says so, and takes no question, when there is no provider at all', () => {
+    noModels(true);
+    renderAt('/agent/chat-1');
+    expect(screen.getByText(/No AI provider is configured/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Your question')).toBeDisabled();
+  });
+
+  it('drops a choice from before the list was empty', () => {
+    noModels(false);
+    const chat = vi.mocked(useDataChat)();
+    vi.mocked(useDataChat).mockReturnValue({ ...chat, chosenModel: { id: SONNET.id, name: SONNET.name } });
+    renderAt('/agent/chat-1');
+    expect(chat.chooseModel).toHaveBeenCalledWith(null);
   });
 });
 

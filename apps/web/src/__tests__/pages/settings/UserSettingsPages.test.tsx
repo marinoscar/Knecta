@@ -58,7 +58,7 @@ const PAGES = [
 
 function mockModels(models = MODELS) {
   const refresh = vi.fn().mockResolvedValue(undefined);
-  vi.mocked(useLlmModels).mockReturnValue({ models, isLoading: false, error: null, refresh });
+  vi.mocked(useLlmModels).mockReturnValue({ models, isLoading: false, error: null, noProvider: false, refresh });
   return refresh;
 }
 
@@ -223,8 +223,11 @@ describe('per-user settings pages', () => {
       expect(screen.getByRole('radio', { name: /^GPT/ })).toBeDisabled();
     });
 
-    it('is not there for someone with one model', () => {
-      mockModels([SONNET]);
+    it.each([
+      ['one model', [SONNET]],
+      ['no model in the list, while a provider answers', []],
+    ])('is not there for someone with %s', (_case, models) => {
+      mockModels(models);
       render(<AiModelSettingsPage />, { wrapperOptions: { route: '/settings/ai-model' } });
       expect(screen.queryByText('Your default model')).not.toBeInTheDocument();
     });
@@ -233,10 +236,13 @@ describe('per-user settings pages', () => {
       const { unmount } = render(<UserSettingsHubPage />);
       expect(screen.getByRole('button', { name: /^AI model/ })).toBeInTheDocument();
       unmount();
-      mockModels([SONNET]);
-      render(<UserSettingsHubPage />);
-      expect(screen.queryByRole('button', { name: /^AI model/ })).not.toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /^AI usage/ })).toBeInTheDocument();
+      for (const models of [[SONNET], []]) {
+        mockModels(models);
+        const { unmount: next } = render(<UserSettingsHubPage />);
+        expect(screen.queryByRole('button', { name: /^AI model/ })).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /^AI usage/ })).toBeInTheDocument();
+        next();
+      }
     });
   });
 });

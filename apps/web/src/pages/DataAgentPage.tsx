@@ -68,7 +68,7 @@ export default function DataAgentPage() {
   const { settings: userSettings, updateSettings: updateUserSettings } = useUserSettings();
   // The activity log under the line: open or closed is the user's choice (DA5.2)
   const [activityLogOpen, setActivityLogOpen] = useActivityLogPreference(userSettings, updateUserSettings);
-  const { models, isLoading: modelsLoading, error: modelsError, refresh: refreshModels } = useLlmModels();
+  const { models, isLoading: modelsLoading, error: modelsError, noProvider, refresh: refreshModels } = useLlmModels();
   const { settings: systemSettings } = useSystemSettings();
   const globalWebSearchEnabled = systemSettings?.features?.webSearchEnabled === true;
   const features = useDataAgentFeatures();
@@ -165,8 +165,8 @@ export default function DataAgentPage() {
   }, [modelNotice, refreshModels]);
   // A choice that the list no longer has is no choice
   useEffect(() => {
-    if (chosenModel && models.length > 0 && (models.length < 2 || !firstUsable(models, [chosenModel.id]))) chooseModel(null);
-  }, [chosenModel, models, chooseModel]);
+    if (chosenModel && !modelsLoading && !modelsError && (models.length < 2 || !firstUsable(models, [chosenModel.id]))) chooseModel(null);
+  }, [chosenModel, models, modelsLoading, modelsError, chooseModel]);
   const nextModel = firstUsable(models, [chosenModel?.id, chat?.model?.id, userSettings?.defaultModelId]) ?? platformDefault(models);
 
   // Load preferences when chat's ontology is available
@@ -410,7 +410,7 @@ export default function DataAgentPage() {
     seenRefusal.current = budgetRefusal;
     budgetRefused(budgetRefusal.details);
   }, [budgetRefusal, budgetRefused]);
-  const noQuestions = ontologyUnavailable || budgetReached;
+  const noQuestions = ontologyUnavailable || budgetReached || noProvider;
   useShellMainVariant(showHistory ? 'padded' : 'full-bleed');
 
   if (showHistory) {
@@ -461,11 +461,7 @@ export default function DataAgentPage() {
         <Box sx={{ flex: 'none', px: 2, pt: 2, '&:empty': { display: 'none' } }}>
           <ErrorBanner error={chatsError} />
           <ErrorBanner error={chatError} onClose={clearError} />
-          <NoLlmProviderBanner
-            isLoading={modelsLoading}
-            error={modelsError}
-            modelCount={models.length}
-          />
+          <NoLlmProviderBanner noProvider={noProvider} />
         </Box>
 
         {/* Content */}
@@ -534,7 +530,7 @@ export default function DataAgentPage() {
                 returnedQuestion={budgetRefusal}
                 isStreaming={isStreaming}
                 disabled={chatLoading || !chat || noQuestions}
-                disabledReason={budgetReached && !ontologyUnavailable ? ASK_AGAIN_TEXT : undefined}
+                disabledReason={budgetReached && !ontologyUnavailable && !noProvider ? ASK_AGAIN_TEXT : undefined}
                 webSearchEnabled={chat?.webSearchEnabled === true}
                 onToggleWebSearch={toggleWebSearch}
                 globalWebSearchEnabled={globalWebSearchEnabled}
