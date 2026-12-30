@@ -15,6 +15,7 @@ import { verifiedQueryLabelOf } from './verifiedQuery';
 import { StatusChip } from '../../ui';
 import { AnswerFeedback, GivenFeedback } from './AnswerFeedback';
 import { AnswerLimitations } from './AnswerLimitations';
+import { AnswerModelName, answerModelName } from './answerModel';
 import { EvidenceReceipt, answerFacts } from './EvidenceReceipt';
 import { HowIReadQuestion } from './HowIReadQuestion';
 import { ChartPanel } from './ChartPanel';
@@ -381,6 +382,7 @@ function MessageBody({
         >
           <ResearchReport
             view={research}
+            metadata={message.metadata}
             durationMs={message.metadata?.durationMs ?? null}
             onViewFindingQueries={onViewFindingQueries}
             ontologyId={ontologyId}
@@ -553,6 +555,12 @@ function MessageBody({
             {message.status === 'complete' && connectionsRead(message.metadata).length > 1 && (
               <Box sx={{ mt: 1 }}>
                 <ConnectionsChip sourceKeys={connectionsRead(message.metadata)} />
+              </Box>
+            )}
+
+            {message.status === 'complete' && answerModelName(message.metadata) && (
+              <Box sx={{ mt: 1 }}>
+                <AnswerModelName metadata={message.metadata} />
               </Box>
             )}
 

@@ -6,12 +6,12 @@ import { createDataChat } from '../services/api';
 import { TOKEN_BUDGET_EXCEEDED, hasErrorCode } from '../services/errorCodes';
 import { useAiBudget } from '../hooks/useAiBudget';
 import { useHomeSummary } from '../hooks/useHomeSummary';
-import { useLlmProviders } from '../hooks/useLlmProviders';
+import { useLlmModels } from '../hooks/useLlmModels';
 import { useUserSettings } from '../hooks/useUserSettings';
 import { usePermissions } from '../hooks/usePermissions';
 import { useNotifications } from '../contexts/NotificationContext';
 import type { HomeSectionName } from '../types';
-import { AskComposer, type AskMode, type AskSubmission } from '../components/ask';
+import { AskComposer, modelOfNewChat, readLastModelId, storeLastModelId, type AskMode, type AskSubmission } from '../components/ask';
 import { AiBudgetNotice } from '../components/ai-usage/AiBudgetNotice';
 import { ASK_AGAIN_TEXT } from '../components/ai-usage/budgetText';
 import { FirstRun } from '../components/home/FirstRun';
@@ -89,12 +89,9 @@ export default function HomePage() {
   const { isPhone } = useBreakpoint();
   const { summary, isLoading, error, refresh } = useHomeSummary();
   const { settings } = useUserSettings();
-  const {
-    providers,
-    defaultProvider,
-    isLoading: providersLoading,
-    error: providersError,
-  } = useLlmProviders(settings?.defaultProvider ?? undefined);
+  const { models, noProvider } = useLlmModels();
+  const [chosenModelId, setChosenModelId] = useState<string | null>(null);
+  const [lastModelId] = useState(readLastModelId);
 
   const [question, setQuestion] = useState('');
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -165,7 +162,6 @@ export default function HomePage() {
     storeOntologyId(id);
   };
 
-  const noProvider = !providersLoading && !providersError && providers.length === 0;
   const canManageProviders = hasPermission('llm_providers:write');
   let disabledReason: string | undefined;
   if (noProvider) {
@@ -191,16 +187,23 @@ export default function HomePage() {
     }
   };
 
+  const { model, send } = modelOfNewChat(models, { chosenId: chosenModelId, ownDefaultId: settings?.defaultModelId, lastUsedId: lastModelId });
+
   const handleAsk = async ({ text, ontologyId, mode }: AskSubmission) => {
     // A failure is thrown on to the composer, which shows it with "Try again" and keeps the text.
     try {
       const chat = await createDataChat({
         name: text.slice(0, 60),
         ontologyId,
-        llmProvider: defaultProvider,
       });
       storeOntologyId(ontologyId);
-      navigate(`/agent/${chat.id}`, { state: { initialQuestion: text, initialMode: mode } });
+      navigate(`/agent/${chat.id}`, {
+        state: {
+          initialQuestion: text,
+          initialMode: mode,
+          ...(model && send ? { initialModel: { id: model.id, name: model.name } } : {}),
+        },
+      });
     } catch (err) {
       if (!hasErrorCode(err, TOKEN_BUDGET_EXCEEDED)) throw err;
       budgetRefused((err as { details?: unknown }).details);
@@ -250,6 +253,14 @@ export default function HomePage() {
                   ontologyId={selectedId}
                   onOntologyChange={handleOntologyChange}
                   modes={ASK_MODES}
+                  models={{
+                    models,
+                    selectedId: model?.id ?? null,
+                    onChange: ({ id }) => {
+                      setChosenModelId(id);
+                      storeLastModelId(id);
+                    },
+                  }}
                   inputRef={composerInputRef}
                   disabled={noProvider || ontologies.length === 0 || budgetReached}
                   disabledReason={disabledReason}

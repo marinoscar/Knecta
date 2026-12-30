@@ -6,27 +6,23 @@ import {
   InputBase,
   ListItemIcon,
   ListItemText,
-  Menu,
   MenuItem,
   MenuList,
   Popover,
   TextField,
-  ToggleButton,
-  ToggleButtonGroup,
-  Tooltip,
   Typography,
 } from '@mui/material';
 import { visuallyHidden } from '@mui/utils';
 import {
   ArrowForward as ArrowForwardIcon,
   Check as CheckIcon,
+  Close as CloseIcon,
   ExpandMore as ExpandMoreIcon,
   StopRounded as StopIcon,
-  Tune as TuneIcon,
+  TravelExploreOutlined as ResearchIcon,
 } from '@mui/icons-material';
 import { ErrorBanner, useBreakpoint } from '../../ui';
-
-export type AskMode = 'standard' | 'deep_research';
+import { MODE_LABEL, useAnswerOptions, type AskMode, type AskModels, type AskWebSearch } from './AnswerOptions';
 
 export interface AskSubmission {
   text: string;
@@ -58,34 +54,34 @@ export interface AskComposerProps {
   disabledReason?: string;
   placeholder?: string;
   autoFocus?: boolean;
-  /** The options menu content (model selector, web search). */
-  options?: ReactNode;
+  /** The models the person may use. With fewer than two, nothing about models is shown. */
+  models?: AskModels;
+  /** The web search switch of the answer options; absent, there is no such row. */
+  webSearch?: AskWebSearch;
   /** Receives the text area, so the page can focus it (home's starter questions). */
   inputRef?: MutableRefObject<HTMLTextAreaElement | null>;
 }
 
-export const MODE_LABEL: Record<AskMode, string> = {
-  standard: 'Standard',
-  deep_research: 'Deep research',
-};
-
-export const MODE_HINT: Record<AskMode, string> = {
-  standard: 'Standard gives a direct answer with the query behind it, usually in seconds.',
-  deep_research:
-    'Deep research plans the work through your business concepts, runs several queries and returns a report with its evidence. Takes a few minutes.',
-};
+/** Shown under the box while Deep research is on. Standard needs no words: the menu explains it. */
+export const DEEP_RESEARCH_HINT =
+  'Deep research plans the work through your business concepts, runs several queries and returns a report with its evidence. Takes a few minutes.';
 
 /** Past this many ontologies the scope menu gets a search field. */
 export const SCOPE_SEARCH_THRESHOLD = 8;
 
 /** The docked composer is one row only when it is itself at least this wide (px); narrower, the controls go under the text. */
-const ONE_ROW_MIN_WIDTH = 600;
-/** The same, when the Standard / Deep research switch is shown. */
-const ONE_ROW_MIN_WIDTH_WITH_MODES = 760;
+const ONE_ROW_MIN_WIDTH = 560;
+/** What the model's name and the Deep research tag add to it; the tag leaves room for a whole question. */
+const ONE_ROW_MODEL_WIDTH = 140;
+const ONE_ROW_TAG_WIDTH = 300;
 /** The least width (px) the text keeps on one row. */
-const ONE_ROW_TEXT_MIN_WIDTH = 160;
+const ONE_ROW_TEXT_MIN_WIDTH = 260;
 /** Below this composer width (px) the controls may wrap to a further row. */
 const CONTROLS_WRAP_BELOW = 480;
+/** The ontology's name shortens to this width (px), no further. */
+const SCOPE_MIN_WIDTH = 84;
+/** The data's name gives way before the model's: a smaller factor takes part of a pixel from the model, which is enough for an ellipsis. */
+const SCOPE_SHRINKS_FIRST = '0 1000000 auto';
 
 const SCOPE_ACCESSIBLE_NAME = 'Change the data this question is asked of';
 
@@ -95,7 +91,7 @@ function isPromiseLike(v: unknown): v is PromiseLike<unknown> {
 
 /**
  * The one question box of the product (epic #397, HOME.3): text, data scope,
- * answer mode and "Ask". Home uses the hero variant; the chat docks it.
+ * answer options (mode, model, web search) and "Ask". Home uses the hero variant; the chat docks it.
  */
 export function AskComposer({
   variant,
@@ -113,7 +109,8 @@ export function AskComposer({
   disabledReason,
   placeholder,
   autoFocus = false,
-  options,
+  models,
+  webSearch,
   inputRef: externalInputRef,
 }: AskComposerProps) {
   const { isPhone } = useBreakpoint();
@@ -121,9 +118,7 @@ export function AskComposer({
   const inputId = `${baseId}-question`;
   const hintId = `${baseId}-hint`;
   const reasonId = `${baseId}-reason`;
-  const optionsId = `${baseId}-options`;
   const scopeMenuId = `${baseId}-scope`;
-  const modeMenuId = `${baseId}-mode`;
 
   const isControlled = value !== undefined;
   const [internalValue, setInternalValue] = useState('');
@@ -249,11 +244,14 @@ export function AskComposer({
             gap: 1,
             minHeight: { xs: 44, sm: 36 },
             maxWidth: { xs: 180, sm: 280 },
-            flex: '0 1 auto',
+            minWidth: SCOPE_MIN_WIDTH,
+            flex: SCOPE_SHRINKS_FIRST,
+            ...(isPhone ? { gap: 0.25, px: 0.75, '& .MuiButton-endIcon': { ml: 0, mr: 0 } } : {}),
             '& .ask-scope-label': { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
           }}
         >
-          {scopeDot}
+          {/* A phone has no room for the dot. */}
+          {!isPhone && scopeDot}
           <Box component="span" className="ask-scope-label">
             {scopeText}
           </Box>
@@ -262,6 +260,7 @@ export function AskComposer({
           open={!!scopeAnchor}
           anchorEl={scopeAnchor}
           onClose={closeScope}
+          disableScrollLock
           anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
           transformOrigin={{ vertical: 'top', horizontal: 'left' }}
           slotProps={{ paper: { sx: { minWidth: 240, maxWidth: 360, maxHeight: 420 } } }}
@@ -324,9 +323,9 @@ export function AskComposer({
           minHeight: { xs: 44, sm: 36 },
           px: 1,
           typography: 'body2',
-          minWidth: 0,
+          minWidth: SCOPE_MIN_WIDTH,
           maxWidth: { xs: 180, sm: 280 },
-          flex: '0 1 auto',
+          flex: SCOPE_SHRINKS_FIRST,
         }}
       >
         {scopeDot}
@@ -337,94 +336,36 @@ export function AskComposer({
     );
   }
 
-  // --- Mode control -------------------------------------------------------
-  const [modeAnchor, setModeAnchor] = useState<HTMLElement | null>(null);
-  let modeControl: ReactNode = null;
-  if (showModes) {
-    modeControl = isPhone ? (
-      <>
-        <Button
-          variant="outlined"
-          color="inherit"
-          aria-label={`Answer mode: ${MODE_LABEL[effectiveMode]}`}
-          aria-haspopup="menu"
-          aria-expanded={modeAnchor ? 'true' : undefined}
-          aria-controls={modeAnchor ? modeMenuId : undefined}
-          onClick={(e) => setModeAnchor(e.currentTarget)}
-          disabled={disabled}
-          endIcon={<ExpandMoreIcon fontSize="small" />}
-          sx={{ textTransform: 'none', borderColor: 'divider', minHeight: 44, flex: 'none', whiteSpace: 'nowrap' }}
-        >
-          {MODE_LABEL[effectiveMode]}
-        </Button>
-        <Menu id={modeMenuId} anchorEl={modeAnchor} open={!!modeAnchor} onClose={() => setModeAnchor(null)}>
-          {(['standard', 'deep_research'] as AskMode[]).map((m) => (
-            <MenuItem
-              key={m}
-              role="menuitemradio"
-              aria-checked={m === effectiveMode}
-              selected={m === effectiveMode}
-              onClick={() => {
-                setMode(m);
-                setModeAnchor(null);
-              }}
-              sx={{ minHeight: 44 }}
-            >
-              {MODE_LABEL[m]}
-            </MenuItem>
-          ))}
-        </Menu>
-      </>
-    ) : (
-      <ToggleButtonGroup
-        exclusive
-        size="small"
-        value={effectiveMode}
-        onChange={(_, m: AskMode | null) => {
-          if (m) setMode(m);
-        }}
-        aria-label="Answer mode"
-        disabled={disabled}
-        sx={{ flex: 'none', '& .MuiToggleButton-root': { textTransform: 'none', px: 1.5, minHeight: 36, whiteSpace: 'nowrap' } }}
-      >
-        <ToggleButton value="standard">{MODE_LABEL.standard}</ToggleButton>
-        <ToggleButton value="deep_research">{MODE_LABEL.deep_research}</ToggleButton>
-      </ToggleButtonGroup>
-    );
-  }
+  // --- Answer options -----------------------------------------------------
+  const { plusControl, modelControl, focusPlus } = useAnswerOptions({
+    mode: showModes ? effectiveMode : undefined,
+    onModeChange: setMode,
+    models,
+    webSearch,
+    disabled,
+    openUp: variant === 'docked',
+  });
 
-  // --- Options ------------------------------------------------------------
-  const [optionsAnchor, setOptionsAnchor] = useState<HTMLElement | null>(null);
-  const hasOptions = options !== undefined && options !== null && options !== false && options !== '';
-  const optionsControl = hasOptions ? (
-    <>
-      <Tooltip title="More options">
-        <span>
-          <IconButton
-            aria-label="More options"
-            aria-haspopup="dialog"
-            aria-expanded={optionsAnchor ? 'true' : undefined}
-            aria-controls={optionsAnchor ? optionsId : undefined}
-            onClick={(e) => setOptionsAnchor(e.currentTarget)}
-            disabled={disabled}
-            sx={{ width: { xs: 44, sm: 36 }, height: { xs: 44, sm: 36 }, flex: 'none' }}
-          >
-            <TuneIcon fontSize="small" />
-          </IconButton>
-        </span>
-      </Tooltip>
-      <Popover
-        id={optionsId}
-        open={!!optionsAnchor}
-        anchorEl={optionsAnchor}
-        onClose={() => setOptionsAnchor(null)}
-        anchorOrigin={{ vertical: 'top', horizontal: 'right' }}
-        transformOrigin={{ vertical: 'bottom', horizontal: 'right' }}
-        slotProps={{ paper: { role: 'dialog', 'aria-label': 'More options', sx: { p: 2, minWidth: 240 } } as object }}
-      >
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>{options}</Box>
-      </Popover>
-    </>
+  // Standard shows nothing; Deep research shows as a tag that turns it off again.
+  const deepResearch = effectiveMode === 'deep_research';
+  const modeTag = deepResearch ? (
+    <Button
+      variant="outlined"
+      color="secondary"
+      aria-label="Deep research is on. Turn it off"
+      onClick={() => {
+        setMode('standard');
+        // The tag is gone now: the focus stays in the box.
+        focusPlus();
+      }}
+      disabled={disabled}
+      startIcon={<ResearchIcon fontSize="small" />}
+      endIcon={<CloseIcon fontSize="small" />}
+      data-testid="ask-mode-tag"
+      sx={{ textTransform: 'none', minHeight: { xs: 44, sm: 36 }, borderRadius: 5, px: 1.5, flex: 'none', whiteSpace: 'nowrap' }}
+    >
+      {MODE_LABEL.deep_research}
+    </Button>
   ) : null;
 
   // --- Ask / Stop ---------------------------------------------------------
@@ -489,14 +430,14 @@ export function AskComposer({
   }
 
   // --- Layout -------------------------------------------------------------
-  const describedBy = [showModes ? hintId : null, disabled && disabledReason ? reasonId : null]
+  const describedBy = [deepResearch ? hintId : null, disabled && disabledReason ? reasonId : null]
     .filter(Boolean)
     .join(' ') || undefined;
 
   // Docked from `sm` up: one row, but only while the composer itself is wide enough for it.
   const oneRowQuery =
     variant === 'docked' && !isPhone
-      ? `@container (min-width: ${showModes ? ONE_ROW_MIN_WIDTH_WITH_MODES : ONE_ROW_MIN_WIDTH}px)`
+      ? `@container (min-width: ${ONE_ROW_MIN_WIDTH + (modelControl ? ONE_ROW_MODEL_WIDTH : 0) + (deepResearch ? ONE_ROW_TAG_WIDTH : 0)}px)`
       : null;
 
   const textArea = (
@@ -555,33 +496,47 @@ export function AskComposer({
         }}
       >
         {textArea}
+        {isPhone && modeTag && <Box sx={{ display: 'flex' }}>{modeTag}</Box>}
         <Box
           data-testid="ask-controls"
           sx={{
             display: 'flex',
             alignItems: 'center',
-            gap: 1,
+            gap: isPhone ? 0.5 : 1,
             minWidth: 0,
-            // The scope label shrinks (ellipsis) before anything wraps; a row too narrow
-            // even for that wraps. Nothing may leave the box.
-            flexWrap: isPhone ? 'wrap' : 'nowrap',
-            [`@container (max-width: ${CONTROLS_WRAP_BELOW - 1}px)`]: { flexWrap: 'wrap' },
+            // A phone keeps one row: the ontology's name shortens, then the model's. A narrow
+            // docked composer beside a panel may wrap instead. Nothing may leave the box.
+            flexWrap: 'nowrap',
+            ...(isPhone ? {} : { [`@container (max-width: ${CONTROLS_WRAP_BELOW - 1}px)`]: { flexWrap: 'wrap' } }),
+            // On one row the controls join the text's row: the plus before the text, the rest after it.
             ...(oneRowQuery
-              ? { [oneRowQuery]: { flex: '0 1 auto', '& > .ask-spacer': { display: 'none' } } }
+              ? {
+                  [oneRowQuery]: {
+                    display: 'contents',
+                    '& > *': { order: 1 },
+                    '& > .ask-plus': { order: -1 },
+                    '& > .ask-spacer': { display: 'none' },
+                  },
+                }
               : {}),
           }}
         >
+          {plusControl && (
+            <Box className="ask-plus" sx={{ display: 'flex', flex: 'none' }}>
+              {plusControl}
+            </Box>
+          )}
           {scopeControl}
-          {modeControl}
+          {!isPhone && modeTag}
           <Box className="ask-spacer" sx={{ flex: 1 }} />
-          {optionsControl}
+          {modelControl}
           {actionControl}
         </Box>
       </Box>
 
-      {showModes && (
+      {deepResearch && (
         <Typography id={hintId} variant="body2" color="text.secondary" sx={{ mt: 1, px: 0.5 }}>
-          {MODE_HINT[effectiveMode]}
+          {DEEP_RESEARCH_HINT}
         </Typography>
       )}
       {disabled && disabledReason && (

@@ -102,6 +102,7 @@ export const AvailableLlmModelsSchema = component(
         isDefault: z.boolean(),
       }),
     ),
+    available: z.boolean().describe('A question of yours finds something to answer with, also when `models` is empty.'),
   }),
 );
 

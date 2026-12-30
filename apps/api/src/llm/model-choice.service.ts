@@ -1,4 +1,4 @@
-import { ForbiddenException, Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { DataChat, Prisma } from '@prisma/client';
 import type { PersonActor } from '../access/access-actor';
@@ -22,6 +22,17 @@ export interface ModelChoice {
   /** With `model` null: the provider that answers, or null for the default one. */
   ref: ProviderRef | null;
   notice?: ModelNotice;
+  /** What `notice` is about, for `noteDefault`; never stored or returned. */
+  lost?: LostModel;
+}
+
+/** What a choice skipped. */
+export interface LostModel {
+  /** Null when it is gone. */
+  id: string | null;
+  name: string;
+  /** The `defaultProvider` of the person that stood for it. */
+  defaultProvider?: string;
 }
 
 /** `data_chat_messages.model_choice`. */
@@ -45,7 +56,7 @@ export class ModelNotAvailableException extends ForbiddenException {
 }
 
 /** One step of the order: a model, a provider without a registered model, or the name of what is gone. */
-type Candidate = { model: UsableModel } | { ref: ProviderRef; name: string } | { lost: string };
+type Candidate = { model: UsableModel } | { ref: ProviderRef; name: string } | { lost: LostModel };
 
 /** For something that is gone and whose name was never stored. */
 const EARLIER_MODEL = 'The earlier model';
@@ -62,12 +73,15 @@ const EARLIER_MODEL = 'The earlier model';
  * Everything is read from the database at every call (`ModelAccessService`),
  * so a change made on another server counts at once. A provider stored before
  * models could be chosen (`data_chats.llm_provider`, `defaultProvider`) is
- * read as the first model of that provider here, and nowhere copied: a server
- * of the version before can still write one, and its models may not exist yet.
+ * read as the first model of that provider here, at every question: a server of
+ * the version before can still write one, and its models may not exist yet.
+ * The loss of a person's default is reported by one question (`noteDefault`).
  * Benchmarks name their own model and are not decided here.
  */
 @Injectable()
 export class ModelChoiceService {
+  private readonly logger = new Logger(ModelChoiceService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly access: ModelAccessService,
@@ -82,7 +96,7 @@ export class ModelChoiceService {
       return choiceOf(model);
     }
 
-    let lost: string | undefined;
+    let lost: LostModel | undefined;
     for (const step of [async () => chat && this.ofChat(chat, usable), () => this.ofPerson(person.id, usable)]) {
       const found = await step();
       if (!found) continue;
@@ -109,7 +123,54 @@ export class ModelChoiceService {
     const name = stored.name ?? EARLIER_MODEL;
     if (await this.access.mayUseModel(person, id)) return { model: { id, name }, ref: null, ...(notice ? { notice } : {}) };
     const next = await this.decide(person);
-    return { ...next, notice: { code: 'model_unavailable', from: name, to: next.model?.name ?? next.notice?.to ?? this.environmentModelName() } };
+    const to = next.model?.name ?? next.notice?.to ?? this.environmentModelName();
+    return { ...next, notice: { code: 'model_unavailable', from: name, to }, lost: { id, name } };
+  }
+
+  /**
+   * After a question was stored with `choice`. A person's default whose loss it
+   * reported keeps its id and gives up its name: that means "reported", and
+   * later questions skip it silently. The name comes back with the first
+   * question that runs on the model again, so the next loss is reported too.
+   * Never fails the question: at worst the notice shows twice, as it can with
+   * two questions at once.
+   */
+  async noteDefault(userId: string, { model, lost }: ModelChoice): Promise<void> {
+    try {
+      if (model) {
+        await this.prisma.userSettings.updateMany({
+          where: { userId, defaultModelId: model.id, defaultModelName: null },
+          data: { defaultModelName: model.name },
+        });
+      }
+      if (lost?.defaultProvider) await this.replaceDefaultProvider(userId, lost.defaultProvider, lost.id);
+      else if (lost) {
+        // Deleted: the name is all there is, and then nothing is left
+        const deleted = { defaultModelId: null, defaultModelName: lost.name };
+        await this.prisma.userSettings.updateMany({
+          where: { userId, OR: [...(lost.id ? [{ defaultModelId: lost.id }] : []), deleted] },
+          data: { defaultModelName: null },
+        });
+      }
+    } catch (error) {
+      this.logger.warn(`The default model of user ${userId} could not be updated (${error instanceof Error ? error.name : 'Error'})`);
+    }
+  }
+
+  /**
+   * A lost `defaultProvider` becomes the id of the model it stood for, as a
+   * loss that is reported. A server of the version before then sees a person
+   * without a default. `version` keeps a change of the settings made since:
+   * every write of them raises it, this one does not.
+   */
+  private async replaceDefaultProvider(userId: string, ref: string, modelId: string | null): Promise<void> {
+    const row = await this.prisma.userSettings.findUnique({ where: { userId }, select: { value: true, version: true } });
+    if (!row || legacyDefault(row.value) !== ref) return;
+    const { defaultProvider: _reported, ...value } = row.value as Prisma.JsonObject;
+    await this.prisma.userSettings.updateMany({
+      where: { userId, version: row.version },
+      data: { value: value as Prisma.InputJsonObject, defaultModelId: modelId, defaultModelName: null },
+    });
   }
 
   /** The person's default as the settings show it: the stored id, or the model an earlier `defaultProvider` stands for. */
@@ -145,7 +206,7 @@ export class ModelChoiceService {
   private async ofChat(chat: ChatModelState, usable: UsableModel[]): Promise<Candidate | undefined> {
     const last = usable.find(({ id }) => id === chat.llmModelId);
     if (last) return { model: last };
-    if (chat.llmModelId || chat.lastModelName) return { lost: chat.lastModelName ?? EARLIER_MODEL };
+    if (chat.llmModelId || chat.lastModelName) return { lost: { id: chat.llmModelId, name: chat.lastModelName ?? EARLIER_MODEL } };
     return chat.llmProvider ? this.ofProvider(chat.llmProvider, usable, chat.id) : undefined;
   }
 
@@ -156,11 +217,14 @@ export class ModelChoiceService {
     });
     if (!settings) return undefined;
     const ref = legacyDefault(settings.value);
-    if (ref) return this.ofProvider(ref, usable);
+    if (ref) {
+      const found = await this.ofProvider(ref, usable);
+      return 'lost' in found ? { lost: { ...found.lost, defaultProvider: ref } } : found;
+    }
     const model = usable.find(({ id }) => id === settings.defaultModelId);
     if (model) return { model };
-    if (settings.defaultModelId || settings.defaultModelName) return { lost: settings.defaultModelName ?? EARLIER_MODEL };
-    return undefined;
+    // An id without a name: a question reported this loss already (`noteDefault`)
+    return settings.defaultModelName ? { lost: { id: settings.defaultModelId, name: settings.defaultModelName } } : undefined;
   }
 
   /**
@@ -178,19 +242,21 @@ export class ModelChoiceService {
         name: true,
         enabled: true,
         modelsUpgradePending: true,
-        models: { where: { enabled: true }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true } },
+        models: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true, enabled: true } },
       },
     });
     const on = providers.filter(({ enabled }) => enabled);
-    const models = on.flatMap((provider) => provider.models);
+    const models = on.flatMap((provider) => provider.models.filter(({ enabled }) => enabled));
     const model = models.flatMap(({ id }) => usable.find((m) => m.id === id) ?? [])[0];
     if (model) return { model };
 
     const nothingRegistered = !usable.some(({ isDefault }) => isDefault);
     // An id never falls back to the environment (`ProviderNotAvailableException`)
-    const answersItself = on.length > 0 ? nothingRegistered || on[0].modelsUpgradePending : nothingRegistered && !isProviderId(ref);
+    const answersItself = on.length > 0 ? nothingRegistered || on[0].modelsUpgradePending : nothingRegistered && this.inEnvironment(ref);
     if (models.length === 0 && answersItself) return { ref, name: on[0]?.name ?? this.environmentModelName(ref) };
-    return { lost: (chatId && (await this.lastAnswerModelName(chatId))) || providers[0]?.name || EARLIER_MODEL };
+    const name = (chatId && (await this.lastAnswerModelName(chatId))) || providers[0]?.name || EARLIER_MODEL;
+    const all = providers.flatMap((provider) => provider.models);
+    return { lost: { id: (all.find(({ enabled }) => enabled) ?? all[0])?.id ?? null, name } };
   }
 
   /** The name the last answer of a chat recorded (#1388). */
@@ -204,6 +270,11 @@ export class ModelChoiceService {
     return typeof name === 'string' && name ? name : null;
   }
 
+  /** Whether the environment has a key for this type. An id never means the environment. */
+  private inEnvironment(ref: ProviderRef): boolean {
+    return !isProviderId(ref) && environmentFacts(this.config).usableTypes.includes(TYPE_ALIASES[ref] ?? ref);
+  }
+
   private environmentModelName(ref?: ProviderRef): string {
     const type = ref ? (TYPE_ALIASES[ref] ?? ref) : environmentFacts(this.config).fallbackType;
     const provider = environmentProviders(this.config).find(({ name }) => (TYPE_ALIASES[name] ?? name) === type);
@@ -213,10 +284,10 @@ export class ModelChoiceService {
 
 const choiceOf = ({ id, name }: UsableModel): ModelChoice => ({ model: { id, name }, ref: null });
 
-function withNotice(found: { model: UsableModel } | { ref: ProviderRef | null; name: string }, lost: string | undefined): ModelChoice {
+function withNotice(found: { model: UsableModel } | { ref: ProviderRef | null; name: string }, lost: LostModel | undefined): ModelChoice {
   const choice: ModelChoice = 'model' in found ? choiceOf(found.model) : { model: null, ref: found.ref };
   if (lost === undefined) return choice;
-  return { ...choice, notice: { code: 'model_unavailable', from: lost, to: 'model' in found ? found.model.name : found.name } };
+  return { ...choice, notice: { code: 'model_unavailable', from: lost.name, to: 'model' in found ? found.model.name : found.name }, lost };
 }
 
 /** `defaultProvider` of the stored settings. Newer than the model beside it: choosing a model takes it out. */

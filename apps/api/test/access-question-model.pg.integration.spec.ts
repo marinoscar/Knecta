@@ -389,6 +389,157 @@ describeAccessPg('The model of a question, on PostgreSQL (#1393)', () => {
     });
   });
 
+  describe('a default that is lost is reported once', () => {
+    const saved = async () => {
+      const { value, defaultModelId, defaultModelName, version } = await prisma.userSettings.findUniqueOrThrow({ where: { userId: ana.id } });
+      return { value: value as any, defaultModelId, defaultModelName, version };
+    };
+    /** The notice of a question in a new chat, asked on one of the two servers. */
+    const reported = async (on = 0, body = {}) => (await send(await newChat(), body, { on })).data.assistantMessage.metadata.modelNotice ?? null;
+    const giveBack = () => grant('other');
+
+    it('by a question, never by opening a chat; then silent on both servers, and again after it was back in use', async () => {
+      await setDefault('other');
+      const { version } = await saved();
+      await revoke('other', 1);
+      const opened = await newChat();
+      for (const on of [0, 1]) expect((await call('get', `/data-agent/chats/${opened}`, undefined, { on })).data.modelNotice).toEqual(notice('other', 'standard'));
+      expect(await reported(0)).toEqual(notice('other', 'standard'));
+      expect(await saved()).toMatchObject({ defaultModelId: model.other, defaultModelName: null, version });
+      for (const on of [1, 0]) expect(await reported(on)).toBeNull();
+      expect((await call('get', `/data-agent/chats/${opened}`)).data).not.toHaveProperty('modelNotice');
+      expect((await call('get', '/user-settings')).data.defaultModelId).toBe(model.other);
+
+      await giveBack();
+      expect((await ask(await newChat())).answer.metadata.answerModel).toEqual(ranOn('other'));
+      expect(await saved()).toMatchObject({ defaultModelName: 'The other model', version });
+      await revoke('other', 0);
+      expect([await reported(1), await reported(1)]).toEqual([notice('other', 'standard'), null]);
+    });
+
+    it('a provider that is off for a while costs nobody their default', async () => {
+      await setDefault('other');
+      await prisma.llmProvider.update({ where: { id: provider.second }, data: { enabled: false } });
+      expect([await reported(), await reported()]).toEqual([notice('other', 'standard'), null]);
+      await prisma.llmProvider.update({ where: { id: provider.second }, data: { enabled: true } });
+      const chat = (await call('get', `/data-agent/chats/${await newChat()}`)).data;
+      expect(chat).toMatchObject({ model: { id: model.other } });
+      expect(chat).not.toHaveProperty('modelNotice');
+    });
+
+    it('deleted, before or after it was reported: nothing is left', async () => {
+      await setDefault('other');
+      await revoke('other', 0);
+      expect(await reported()).toEqual(notice('other', 'standard'));
+      await prisma.llmModel.delete({ where: { id: model.other } });
+      expect(await reported()).toBeNull();
+      expect(await saved()).toMatchObject({ defaultModelId: null, defaultModelName: null });
+      await setDefault('shared');
+      await prisma.llmModel.delete({ where: { id: model.shared } });
+      expect([await reported(), await reported(1)]).toEqual([notice('shared', 'standard'), null]);
+      expect(await saved()).toMatchObject({ defaultModelId: null, defaultModelName: null });
+    });
+
+    it('lost between the question and its stream on the other server: that answer reported it', async () => {
+      await setDefault('other');
+      const chatId = await newChat();
+      const { data } = await send(chatId);
+      await revoke('other', 0);
+      expect((await stream(chatId, data.assistantMessage.id, 1)).metadata.modelNotice).toEqual(notice('other', 'standard'));
+      expect(await reported()).toBeNull();
+    });
+
+    it('questions at the same time on two servers: each has the notice or none, and then it is over', async () => {
+      await setDefault('other');
+      await revoke('other', 0);
+      const all = await Promise.all([0, 1, 0, 1].map((on) => reported(on)));
+      expect(all).toContainEqual(notice('other', 'standard'));
+      for (const one of all) expect([null, notice('other', 'standard')]).toContainEqual(one);
+      expect(await reported()).toBeNull();
+    });
+
+    it('a question that is refused reports nothing', async () => {
+      await setDefault('other');
+      await revoke('other', 0);
+      expect(await send(await newChat(), { modelId: model.hidden })).toMatchObject(REFUSED);
+      expect(await reported()).toEqual(notice('other', 'standard'));
+    });
+
+    it('an earlier defaultProvider: the same, and a server of the version before can write it again', async () => {
+      const former = (value: object = {}) =>
+        prisma.userSettings.upsert({
+          where: { userId: ana.id },
+          create: { userId: ana.id, value: { theme: 'dark', profile: { useProviderImage: true }, ...value, defaultProvider: provider.second } },
+          update: { value: { theme: 'dark', profile: { useProviderImage: true }, defaultProvider: provider.second }, version: { increment: 1 } },
+        });
+      const lost = { code: 'model_unavailable', from: 'Second', to: 'The standard model' };
+      const off = (enabled: boolean) => prisma.llmProvider.update({ where: { id: provider.second }, data: { enabled } });
+      await former();
+      await off(false);
+      expect((await call('get', `/data-agent/chats/${await newChat()}`)).data.modelNotice).toEqual(lost);
+      expect((await saved()).value.defaultProvider).toBe(provider.second);
+      expect([await reported(1), await reported(0)]).toEqual([lost, null]);
+      const after = await saved();
+      expect(after).toMatchObject({ defaultModelId: model.other, defaultModelName: null, version: 1 });
+      expect(after.value).toEqual({ theme: 'dark', profile: { useProviderImage: true } });
+
+      await off(true);
+      expect((await ask(await newChat())).answer.metadata.answerModel).toEqual(ranOn('other'));
+      await former();
+      await off(false);
+      expect([await reported(), await reported(1)]).toEqual([lost, null]);
+
+      await former();
+      await prisma.llmProvider.delete({ where: { id: provider.second } });
+      expect([await reported(), await reported(1)]).toEqual([{ ...lost, from: 'The earlier model' }, null]);
+      expect(await saved()).toMatchObject({ defaultModelId: null, defaultModelName: null });
+    });
+  });
+
+  describe('whether a question would be answered', () => {
+    /** What the box asks, on both servers, and what home tells an administrator. */
+    const answering = async () => {
+      for (const app of apps) await forgetModels(app);
+      const lists = await Promise.all([0, 1].map((on) => call('get', '/llm/models', undefined, { on })));
+      const { attention } = (await call('get', '/home/summary', undefined, { as: adminToken })).data;
+      const [here, there] = lists.map(({ data }) => data);
+      expect(there).toEqual(here);
+      expect(attention.some(({ kind }: any) => kind === 'no_llm_provider')).toBe(!here.available);
+      return here;
+    };
+    const former = (config: object | null, over: object = {}) => {
+      const { encrypt, getEncryptionKey } = require('../src/common/utils/encryption.util');
+      const encryptedConfig = config ? encrypt(JSON.stringify(config), getEncryptionKey()) : 'unreadable';
+      return prisma.llmProvider.create({ data: { type: 'openai', name: 'Former', enabled: true, isDefault: true, modelsUpgradePending: true, encryptedConfig, ...over } });
+    };
+
+    it('a model that may be used', async () => {
+      expect(await answering()).toMatchObject({ available: true, models: { length: 3 } });
+    });
+
+    it('only the environment, with a key: yes, with no word of it', async () => {
+      await prisma.llmProvider.deleteMany();
+      expect(await answering()).toEqual({ models: [], available: true });
+      expect((await send(await newChat())).status).toBe(201);
+    });
+
+    it('a provider that waits for its upgrade: yes; one whose configuration cannot be read: no, though the environment has a key', async () => {
+      await prisma.llmProvider.deleteMany();
+      const { id } = await former({ apiKey: 'sk-x', model: 'x' });
+      expect(await answering()).toEqual({ models: [], available: true });
+      await prisma.llmProvider.delete({ where: { id } });
+      await former(null);
+      expect(await answering()).toEqual({ models: [], available: false });
+    });
+
+    it('is not stopped by a default that is gone, and reports nothing', async () => {
+      await setDefault('other');
+      await prisma.llmProvider.deleteMany();
+      expect(await answering()).toEqual({ models: [], available: true });
+      expect((await prisma.userSettings.findUniqueOrThrow({ where: { userId: ana.id } })).defaultModelName).toBe('The other model');
+    });
+  });
+
   describe('MCP ask_question', () => {
     const tool = async (args: object, person = ana, on = 0) => {
       const auth = await storedMcpAuth(of('../src/auth/auth.service', 'AuthService', on), person.id);
@@ -431,6 +582,9 @@ describeAccessPg('The model of a question, on PostgreSQL (#1393)', () => {
       await setDefault('other');
       await revoke('other', 1);
       expect((await tool({})).result.structuredContent).toMatchObject({ model: 'The standard model', modelNotice: { from: 'The other model', to: 'The standard model' } });
+      // Said once, whoever asks next: MCP on the other server, or the web
+      expect((await tool({}, ana, 1)).result.structuredContent).not.toHaveProperty('modelNotice');
+      expect((await ask(await newChat())).answer.metadata).not.toHaveProperty('modelNotice');
     });
   });
 

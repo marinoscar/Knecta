@@ -1123,7 +1123,7 @@ The commit comes from the Docker build args `GIT_SHA`, `GIT_REF` and `BUILD_TIME
 | Chats (Data Agent) | `/agent`, `/agent/:chatId` | Required | by permission | Questions and answers |
 | Build | `/connections`, `/semantic-models`, `/ontologies`, `/data-imports` | Required | by permission | Data sources, models, ontologies, imports |
 | Shared chat | `/share/:shareToken` | Public | - | Read-only shared chat |
-| Settings hub | `/settings` | Required | Any | Cards, each its own page (`/settings/profile`, `/settings/appearance`, `/settings/security`, `/settings/tokens`, `/settings/ai-provider`, `/settings/connected-apps`) |
+| Settings hub | `/settings` | Required | Any | Cards, each its own page (`/settings/profile`, `/settings/appearance`, `/settings/security`, `/settings/tokens`, `/settings/ai-model`, `/settings/connected-apps`) |
 | Administration hub | `/admin/settings` | Required | Admin | Cards, each its own page, guarded by its permission (`/admin/settings/users`, `allowlist`, `authentication`, `llm-providers`, `agents` and more; the list is `apps/web/src/config/adminSections.ts`) |
 | Device Activation | `/activate` | Required | Any | Device auth approval |
 | Test Login | `/testing/login` | Public | - | Test auth bypass (dev only) |

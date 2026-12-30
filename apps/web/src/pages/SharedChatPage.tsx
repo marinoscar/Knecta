@@ -108,6 +108,7 @@ export default function SharedChatPage() {
       createdAt: msg.createdAt,
       metadata: msg.metadata
         ? {
+            answerModel: msg.metadata.answerModel ? { id: null, name: msg.metadata.answerModel.name } : undefined,
             plan: msg.metadata.plan
               ? {
                   complexity: (msg.metadata.plan.complexity ?? 'simple') as

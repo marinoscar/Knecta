@@ -3,7 +3,8 @@ import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render } from '../../utils/test-utils';
 import { ChatInput } from '../../../components/data-agent/ChatInput';
-import { MODE_HINT } from '../../../components/ask';
+import { DEEP_RESEARCH_HINT } from '../../../components/ask';
+import { MODELS, OPUS } from '../../helpers/models';
 
 describe('ChatInput', () => {
   const mockOnSend = vi.fn();
@@ -208,12 +209,13 @@ describe('ChatInput', () => {
     });
   });
 
-  describe('Web Search Toggle (options menu)', () => {
+  describe('Web Search Toggle (answer options)', () => {
     const openOptions = async (user: ReturnType<typeof userEvent.setup>) => {
-      await user.click(screen.getByRole('button', { name: 'More options' }));
+      await user.click(screen.getByRole('button', { name: 'Answer options' }));
     };
 
-    it('renders no options menu when globalWebSearchEnabled is false', () => {
+    it('offers no web search when globalWebSearchEnabled is false', async () => {
+      const user = userEvent.setup();
       render(
         <ChatInput
           onSend={mockOnSend}
@@ -222,16 +224,18 @@ describe('ChatInput', () => {
         />
       );
 
-      expect(screen.queryByRole('button', { name: 'More options' })).not.toBeInTheDocument();
-      expect(screen.queryByRole('checkbox', { name: /web search/i })).not.toBeInTheDocument();
+      await openOptions(user);
+      expect(screen.queryByRole('menuitemcheckbox')).not.toBeInTheDocument();
     });
 
-    it('renders no options menu when globalWebSearchEnabled is not provided', () => {
+    it('offers no web search when globalWebSearchEnabled is not provided', async () => {
+      const user = userEvent.setup();
       render(
         <ChatInput onSend={mockOnSend} isStreaming={false} />
       );
 
-      expect(screen.queryByRole('button', { name: 'More options' })).not.toBeInTheDocument();
+      await openOptions(user);
+      expect(screen.queryByRole('menuitemcheckbox')).not.toBeInTheDocument();
     });
 
     it('offers the web search switch in the options menu when globalWebSearchEnabled is true', async () => {
@@ -245,7 +249,7 @@ describe('ChatInput', () => {
       );
 
       await openOptions(user);
-      expect(screen.getByRole('checkbox', { name: 'Web search' })).toBeInTheDocument();
+      expect(screen.getByRole('menuitemcheckbox', { name: 'Web search' })).toBeInTheDocument();
     });
 
     it('shows the switch off when webSearchEnabled is false', async () => {
@@ -260,7 +264,7 @@ describe('ChatInput', () => {
       );
 
       await openOptions(user);
-      expect(screen.getByRole('checkbox', { name: 'Web search' })).not.toBeChecked();
+      expect(screen.getByRole('menuitemcheckbox', { name: 'Web search' })).not.toBeChecked();
     });
 
     it('shows the switch on when webSearchEnabled is true', async () => {
@@ -275,7 +279,7 @@ describe('ChatInput', () => {
       );
 
       await openOptions(user);
-      expect(screen.getByRole('checkbox', { name: 'Web search' })).toBeChecked();
+      expect(screen.getByRole('menuitemcheckbox', { name: 'Web search' })).toBeChecked();
     });
 
     it('calls onToggleWebSearch when the switch is clicked', async () => {
@@ -293,7 +297,7 @@ describe('ChatInput', () => {
       );
 
       await openOptions(user);
-      await user.click(screen.getByRole('checkbox', { name: 'Web search' }));
+      await user.click(screen.getByRole('menuitemcheckbox', { name: 'Web search' }));
 
       expect(mockOnToggle).toHaveBeenCalledTimes(1);
     });
@@ -312,7 +316,7 @@ describe('ChatInput', () => {
         />
       );
 
-      expect(screen.getByRole('button', { name: 'More options' })).toBeDisabled();
+      expect(screen.getByRole('button', { name: 'Answer options' })).toBeDisabled();
       expect(mockOnToggle).not.toHaveBeenCalled();
     });
 
@@ -328,7 +332,7 @@ describe('ChatInput', () => {
       );
 
       await openOptions(user);
-      expect(screen.getByRole('checkbox', { name: 'Web search' })).toBeDisabled();
+      expect(screen.getByRole('menuitemcheckbox', { name: 'Web search' })).toHaveAttribute('aria-disabled', 'true');
     });
   });
 
@@ -346,61 +350,24 @@ describe('ChatInput', () => {
     });
   });
 
-  // #349's toggle now lives in the shared composer (HOME.10): ChatInput always
-  // passes `modes` to AskComposer (#540).
-  describe('Standard / Deep research in the composer (DA4.16, HOME.10)', () => {
-    it('starts on Standard, with the Standard hint', () => {
-      render(<ChatInput onSend={mockOnSend} isStreaming={false} />);
-      expect(screen.getByRole('group', { name: 'Answer mode' })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: 'Standard' })).toHaveAttribute('aria-pressed', 'true');
-      expect(screen.getByRole('button', { name: 'Deep research' })).toHaveAttribute('aria-pressed', 'false');
-      expect(screen.getByText(MODE_HINT.standard)).toBeInTheDocument();
-      expect(screen.queryByText(MODE_HINT.deep_research)).not.toBeInTheDocument();
-    });
-
-    it('shows the Deep research hint once it is chosen', async () => {
+  describe('Deep research and the model (DA4.16, #1394)', () => {
+    it('sends the chosen mode, then Standard again', async () => {
       const user = userEvent.setup();
       render(<ChatInput onSend={mockOnSend} isStreaming={false} />);
-      await user.click(screen.getByRole('button', { name: 'Deep research' }));
-      expect(screen.getByRole('button', { name: 'Deep research' })).toHaveAttribute('aria-pressed', 'true');
-      expect(screen.getByText(MODE_HINT.deep_research)).toBeInTheDocument();
-      // The hint describes the question box for screen readers
-      expect(screen.getByRole('textbox')).toHaveAccessibleDescription(MODE_HINT.deep_research);
-    });
-
-    it('sends the chosen mode and returns to Standard after sending', async () => {
-      const user = userEvent.setup();
-      render(<ChatInput onSend={mockOnSend} isStreaming={false} />);
-      await user.click(screen.getByRole('button', { name: 'Deep research' }));
+      await user.click(screen.getByRole('button', { name: 'Answer options' }));
+      await user.click(screen.getByRole('menuitemradio', { name: /^Deep research/ }));
+      expect(screen.getByText(DEEP_RESEARCH_HINT)).toBeInTheDocument();
       await user.type(screen.getByRole('textbox'), 'Why did cost rise?{Enter}');
       expect(mockOnSend).toHaveBeenCalledWith('Why did cost rise?', 'deep_research');
-      expect(screen.getByRole('button', { name: 'Standard' })).toHaveAttribute('aria-pressed', 'true');
-      expect(screen.queryByText(MODE_HINT.deep_research)).not.toBeInTheDocument();
+      expect(screen.queryByText(DEEP_RESEARCH_HINT)).not.toBeInTheDocument();
 
       await user.type(screen.getByRole('textbox'), 'And in Q2?{Enter}');
       expect(mockOnSend).toHaveBeenLastCalledWith('And in Q2?', 'standard');
     });
 
-    it('is keyboard accessible', async () => {
-      const user = userEvent.setup();
-      render(<ChatInput onSend={mockOnSend} isStreaming={false} />);
-      screen.getByRole('button', { name: 'Deep research' }).focus();
-      await user.keyboard('{Enter}');
-      expect(screen.getByRole('button', { name: 'Deep research' })).toHaveAttribute('aria-pressed', 'true');
-    });
-
-    it('sends Standard when no mode was chosen', async () => {
-      const user = userEvent.setup();
-      render(<ChatInput onSend={mockOnSend} isStreaming={false} />);
-      await user.type(screen.getByRole('textbox'), 'Hello{Enter}');
-      expect(mockOnSend).toHaveBeenCalledWith('Hello', 'standard');
-    });
-
-    it('is the only mode control: no separate toggle under the box', () => {
-      render(<ChatInput onSend={mockOnSend} isStreaming={false} />);
-      expect(screen.getAllByRole('group', { name: 'Answer mode' })).toHaveLength(1);
-      expect(screen.queryByTestId('mode-control')).not.toBeInTheDocument();
-      expect(screen.queryByTestId('deep-research-hint')).not.toBeInTheDocument();
+    it('names the model of the next question', () => {
+      render(<ChatInput onSend={mockOnSend} isStreaming={false} models={{ models: MODELS, selectedId: OPUS.id, onChange: vi.fn() }} />);
+      expect(screen.getByRole('button', { name: 'Model: Claude Opus' })).toBeInTheDocument();
     });
   });
 });

@@ -6,6 +6,7 @@ import { StatusChip } from '../../ui';
 import { verificationMessageDisplay } from './verificationStatus';
 import { verifiedQueryLabelOf } from './verifiedQuery';
 import { connectionsRead } from './answerSources';
+import { AnswerModelName } from './answerModel';
 import { ConnectionsChip } from './ConnectionsChip';
 
 interface AnswerStatusRowProps {
@@ -20,7 +21,7 @@ interface AnswerStatusRowProps {
 
 /**
  * The last row of the answer card (DA4.21, #355): verification, dataset count,
- * the verified-query badge and View SQL on the left; answer actions on the
+ * the verified-query badge, the model's name and View SQL on the left; answer actions on the
  * right. Wraps on a phone; every button is 44 px high.
  */
 export function AnswerStatusRow({ message, onViewSql, onMarkVerified, actions }: AnswerStatusRowProps) {
@@ -56,6 +57,7 @@ export function AnswerStatusRow({ message, onViewSql, onMarkVerified, actions }:
           </span>
         </Tooltip>
       )}
+      <AnswerModelName metadata={metadata} />
       {onViewSql && (
         <Button size="small" variant="outlined" startIcon={<CodeIcon />} onClick={onViewSql} sx={{ minHeight: 44 }}>
           View SQL

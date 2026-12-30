@@ -99,7 +99,7 @@ describe('HomeService sections without permission', () => {
       semanticModelRun: { findMany: jest.fn(), findFirst: jest.fn().mockResolvedValue(null) },
       ontologyConcept: { groupBy: jest.fn() },
     };
-    const llm: any = { getEnabledProviders: jest.fn().mockResolvedValue([]) };
+    const llm: any = { of: jest.fn().mockResolvedValue({ models: [], available: false }) };
     const settings: any = { getSettings: jest.fn().mockResolvedValue({}) };
     return { prisma, llm, service: new HomeService(prisma, llm, settings, { needingTreatment: jest.fn().mockResolvedValue([]) } as any, openAccess(prisma)) };
   };
@@ -134,7 +134,7 @@ describe('HomeService sections without permission', () => {
     expect(res.defaultOntologyId).toBeNull();
     expect(res.sectionErrors).toEqual([]);
     expect(prisma.dataChat.findMany).not.toHaveBeenCalled();
-    expect(llm.getEnabledProviders).not.toHaveBeenCalled();
+    expect(llm.of).not.toHaveBeenCalled();
   });
 
   it('data_agent:read alone gives recentChats but no ontologies', async () => {

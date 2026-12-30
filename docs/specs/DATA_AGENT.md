@@ -1464,7 +1464,7 @@ Components in `apps/web/src/components/data-agent/`:
 
 | Component | Role |
 |---|---|
-| `ChatView`, `ChatHeader`, `ChatMessage`, `ChatInput`, `ChatSidebar`, `ModelSelector` | The chat frame: header, thread, docked composer (`components/ask/AskComposer`) and chat list |
+| `ChatView`, `ChatHeader`, `ChatMessage`, `ChatInput`, `ChatSidebar`, `ModelNoticeBanner` | The chat frame: header, thread, docked composer (`components/ask/AskComposer`, with the model choice), the notice about a model that was taken away, and chat list |
 | `pages/ChatsPage.tsx` | The history of chats at `/agent`. A chat is started from home's `AskComposer`, not here |
 | `PhaseIndicator` | Phase progress (still knows `navigator` for old messages) |
 | `FollowUpSuggestions` | Follow-up questions under a data answer in the chat (section 8). Starter questions are on home (`components/home/StarterQuestions.tsx`) |
@@ -1494,7 +1494,7 @@ Components in `apps/web/src/components/data-agent/`:
 
 *The answer card of a data answer. Sample data.*
 
-**Standard and Deep research (DA4.16, #349).** The question box has an "Answer mode" control (Standard, selected by default, and Deep research, with the hint "Deep research plans the work through your business concepts, runs several queries and returns a report with its evidence. Takes a few minutes."); the mode is sent with the question and the control returns to Standard. A research run shows `ResearchRunPanel` (brief, progress feed, findings as they arrive, elapsed time, queries against the cap, **Answer now**), and the finished message shows `ResearchReport` (direct answer, findings with status, chart and evidence, what could not be answered, assumptions, outside context, the brief; **View queries** opens Insights on the finding's queries). A completed Standard data answer offers **Investigate further**, which asks the same question in Deep research mode. Deep research has no switch (#540), so the control is always shown; the button is left out when the chat's ontology is unavailable. The share page renders the same report read-only. Details: `docs/specs/DATA_AGENT_RESEARCH.md`, "Web view as built". Screenshots: `web-agent-research-*`.
+**Standard and Deep research (DA4.16, #349).** The plus menu of the question box offers Standard (the default) and Deep research, which shows as a tag in the box with the hint "Deep research plans the work through your business concepts, runs several queries and returns a report with its evidence. Takes a few minutes."); the mode is sent with the question and returns to Standard. A research run shows `ResearchRunPanel` (brief, progress feed, findings as they arrive, elapsed time, queries against the cap, **Answer now**), and the finished message shows `ResearchReport` (direct answer, findings with status, chart and evidence, what could not be answered, assumptions, outside context, the brief; **View queries** opens Insights on the finding's queries). A completed Standard data answer offers **Investigate further**, which asks the same question in Deep research mode. Deep research has no switch (#540), so the choice is always there; the button is left out when the chat's ontology is unavailable. The share page renders the same report read-only. Details: `docs/specs/DATA_AGENT_RESEARCH.md`, "Web view as built". Screenshots: `web-agent-research-*`.
 
 Hooks: `useDataAgent` (streaming), `useDataChat` (sends the mode, `answerNow`), `useDataAgentFeatures`, `useAgentPreferences`, `useChatShare`.
 

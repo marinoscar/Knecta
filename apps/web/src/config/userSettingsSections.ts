@@ -14,6 +14,9 @@ export const USER_SETTINGS_HUB_PATH = '/settings';
 export const USER_SETTINGS_HUB_TITLE = 'Settings';
 export const USER_SETTINGS_HUB_SUBTITLE = 'Your profile, appearance and AI preferences.';
 
+/** The person's default AI model (#1394). */
+export const AI_MODEL_SETTINGS_PATH = '/settings/ai-model';
+
 export const USER_SETTINGS_SECTIONS: SettingsSectionDef[] = [
   {
     label: 'Account',
@@ -51,10 +54,11 @@ export const USER_SETTINGS_SECTIONS: SettingsSectionDef[] = [
     label: 'AI',
     cards: [
       {
-        title: 'Default AI provider',
-        description: 'The provider new conversations and agent runs use.',
+        // Shown to a person with a choice of models only (`UserSettingsHubPage`).
+        title: 'AI model',
+        description: 'The model your new questions start with.',
         Icon: SmartToyOutlinedIcon,
-        path: '/settings/ai-provider',
+        path: AI_MODEL_SETTINGS_PATH,
       },
       {
         // Everyone: GET /api/ai-usage/me answers with the viewer's own figures only.

@@ -18,6 +18,9 @@ export const ANSWER_NOT_RUNNING = 'ANSWER_NOT_RUNNING';
 /** 404 on an answer older than the history that administrators can see (ANS.4, #975). */
 export const ANSWER_OUTSIDE_HISTORY = 'ANSWER_OUTSIDE_HISTORY';
 
+/** 403 on a question for a model the person may not use (any more); no message was made (#1394). */
+export const MODEL_NOT_AVAILABLE = 'MODEL_NOT_AVAILABLE';
+
 /** 409 on Stop for a generation run that has ended (#821). */
 export const RUN_ENDED = 'RUN_ENDED';
 

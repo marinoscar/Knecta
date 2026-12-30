@@ -11,7 +11,7 @@ import {
   createMockViewerUser,
   authHeader,
 } from './helpers/auth-mock.helper';
-import { LlmService } from '../src/llm/llm.service';
+import { AvailableModelsService } from '../src/llm/available-models.service';
 import { SystemSettingsService } from '../src/settings/system-settings/system-settings.service';
 import { hashSemanticModel } from '../src/semantic-models/utils/semantic-model-hash';
 
@@ -92,7 +92,7 @@ describe('Home summary (Integration)', () => {
     for (const m of ['log', 'warn', 'error', 'debug', 'verbose', 'fatal'] as const) {
       loggerSpies.push(jest.spyOn(Logger.prototype, m).mockImplementation((...args: unknown[]) => void logged.push(args)));
     }
-    jest.spyOn(context.module.get(LlmService, { strict: false }), 'getEnabledProviders').mockResolvedValue([{ name: 'openai' } as any]);
+    jest.spyOn(context.module.get(AvailableModelsService, { strict: false }), 'of').mockResolvedValue({ models: [], available: true });
     jest.spyOn(context.module.get(SystemSettingsService, { strict: false }), 'getSettings').mockResolvedValue({} as any);
   });
 
@@ -190,7 +190,7 @@ describe('Home summary (Integration)', () => {
     it('reports attention items most severe first, each with its fields', async () => {
       const [o1, o2] = seed({ n: 2 });
       const p = context.prismaMock;
-      jest.spyOn(context.module.get(LlmService, { strict: false }), 'getEnabledProviders').mockResolvedValue([]);
+      jest.spyOn(context.module.get(AvailableModelsService, { strict: false }), 'of').mockResolvedValue({ models: [], available: false });
       p.ontology.findMany.mockImplementation(async (args: any) =>
         args?.where?.status === 'ready'
           ? [o1, o2]
@@ -236,7 +236,7 @@ describe('Home summary (Integration)', () => {
   describe('Contributor', () => {
     it('gets sections, counts and the kinds it can fix (no no_llm_provider)', async () => {
       seed({ n: 1 });
-      jest.spyOn(context.module.get(LlmService, { strict: false }), 'getEnabledProviders').mockResolvedValue([]);
+      jest.spyOn(context.module.get(AvailableModelsService, { strict: false }), 'of').mockResolvedValue({ models: [], available: false });
       const contributor = await createMockContributorUser(context);
 
       const res = await request(context.app.getHttpServer()).get(URL).set(authHeader(contributor.accessToken)).expect(200);
@@ -245,14 +245,14 @@ describe('Home summary (Integration)', () => {
       expect(res.body.data.counts).toEqual({ connections: 3, semanticModels: 4, ontologies: 1 });
       const kinds = res.body.data.attention.map((a: any) => a.kind);
       expect(kinds).not.toContain('no_llm_provider');
-      expect(context.module.get(LlmService, { strict: false }).getEnabledProviders).not.toHaveBeenCalled();
+      expect(context.module.get(AvailableModelsService, { strict: false }).of).not.toHaveBeenCalled();
     });
   });
 
   describe('Viewer', () => {
     it('gets attention [] and null counts it may not read', async () => {
       seed({ n: 1 });
-      jest.spyOn(context.module.get(LlmService, { strict: false }), 'getEnabledProviders').mockResolvedValue([]);
+      jest.spyOn(context.module.get(AvailableModelsService, { strict: false }), 'of').mockResolvedValue({ models: [], available: false });
       const p = context.prismaMock;
       p.ontology.findMany.mockImplementation(async (args: any) =>
         args?.where?.status === 'ready'

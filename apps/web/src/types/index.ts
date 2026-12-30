@@ -37,7 +37,8 @@ export interface UserSettings {
   };
   /** IANA zone id or "UTC"; absent while not chosen. */
   timeZone?: string;
-  defaultProvider?: string;
+  /** The model new questions start with (#1394); absent or null while not chosen. */
+  defaultModelId?: string | null;
   notifications?: {
     browser?: boolean;
     email?: boolean;
@@ -786,6 +787,29 @@ export interface ColumnInfo {
 // LLM Providers
 // ==========================================
 
+/** A model the person may use (`GET /api/llm/models`, in the order to show). */
+export interface AvailableModel {
+  id: string;
+  name: string;
+  description: string | null;
+  provider: { id: string; name: string };
+  isDefault: boolean;
+}
+
+/** The model that was in use was taken away: `to` answers from now on (#1394). Both are display names. */
+export interface ModelNotice {
+  code: 'model_unavailable';
+  from: string;
+  to: string;
+}
+
+/** The model that wrote an answer, by its display name. */
+export interface AnswerModel {
+  id: string | null;
+  name: string;
+  provider?: string;
+}
+
 export type LLMProviderType = 'openai' | 'anthropic' | 'azure_openai' | 'snowflake_cortex' | 'databricks' | 'openai_compatible';
 
 export interface LLMProviderInfo {
@@ -1337,6 +1361,9 @@ export interface DataChat {
   name: string;
   ontologyId: string;
   llmProvider?: string | null;
+  /** On one chat only: the model of the next question. */
+  model?: { id: string; name: string } | null;
+  modelNotice?: ModelNotice | null;
   webSearchEnabled?: boolean | null;
   ontology?: {
     id: string;
@@ -1810,6 +1837,10 @@ export interface DataChatMessage {
   role: 'user' | 'assistant';
   content: string;
   metadata?: {
+    /** Absent on answers from before models could be chosen. */
+    answerModel?: AnswerModel | null;
+    /** The answer was written by another model than the one asked for. */
+    modelNotice?: ModelNotice | null;
     toolCalls?: Array<{ phase?: string; stepId?: number; name: string; args: Record<string, unknown>; result?: string }>;
     tokensUsed?: { prompt: number; completion: number; total: number };
     datasetsUsed?: string[];
@@ -2153,6 +2184,8 @@ export interface SharedChatMessage {
   status: string;
   createdAt: string;
   metadata?: {
+    /** The display name only. */
+    answerModel?: { name: string } | null;
     plan?: {
       complexity?: string;
       intent?: string;

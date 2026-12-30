@@ -10,9 +10,9 @@ import { RequestBudget } from '../common/decorators/request-budget.decorator';
 import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 import { ApiTag } from '../openapi/api-tags';
 import { ApiBareData } from '../openapi/response-schema';
+import { AvailableModelsService } from './available-models.service';
 import { CreateLlmModelDto, SetDefaultLlmModelDto, TestLlmModelDto, UpdateLlmModelDto } from './dto/llm-model.dto';
 import { LlmModelsService } from './llm-models.service';
-import { ModelAccessService } from './model-access.service';
 import { AvailableLlmModelsSchema, LlmModelListSchema, LlmModelSchema, LlmModelTestResultSchema, LlmProviderTestResultSchema } from './llm.responses';
 
 const TEST_429 = `\`RATE_LIMITED\`: over 10 model tests per minute (\`details.retryAfterSeconds\`); ${TOKEN_BUDGET_429}`;
@@ -137,18 +137,19 @@ export class LlmProviderModelsController {
 export class LlmModelsController {
   constructor(
     private readonly models: LlmModelsService,
-    private readonly modelAccess: ModelAccessService,
+    private readonly availableModels: AvailableModelsService,
   ) {}
 
   @Get('models')
   @Auth({ access: 'in-service' })
   @ApiOperation({
     summary: 'List the models you may use',
-    description: 'Models that are on, of providers that are on, in order: the default one, those shared with you, a group of yours or everyone, and for an administrator all of them.',
+    description: 'Models that are on, of providers that are on, in order: the default one, those shared with you, a group of yours or everyone, and for an administrator all of them. ' +
+      '`available` says whether a question of yours would be answered: it can be true with no model in the list, when a provider without a registered model answers.',
   })
   @ApiBareData(AvailableLlmModelsSchema, { description: 'The models' })
   async available(@CurrentUser() user: RequestUser | AuthenticatedUser) {
-    return { data: { models: await this.modelAccess.usableModels('permissions' in user ? user : toRequestUser(user)) } };
+    return { data: await this.availableModels.of('permissions' in user ? user : toRequestUser(user)) };
   }
 
   @Put('default-model')
