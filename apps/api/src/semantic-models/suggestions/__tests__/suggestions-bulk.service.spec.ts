@@ -275,11 +275,11 @@ describe('Bulk synonym suggestions (SMS.4)', () => {
     expect(model().generationContext).toBe(SAVED);
   });
 
-  it('bulk rate limit: 5 per user per minute, separate from the single-element limit', () => {
-    for (let i = 0; i < 5; i++) service.checkBulkRateLimit('u1');
-    expect(() => service.checkBulkRateLimit('u1')).toThrow(expect.objectContaining({ status: 429 }));
-    expect(() => service.checkRateLimit('u1')).not.toThrow();
-    expect(() => service.checkBulkRateLimit('u2')).not.toThrow();
+  it('bulk rate limit: 5 per user per minute, separate from the single-element limit', async () => {
+    for (let i = 0; i < 5; i++) await service.checkBulkRateLimit('u1');
+    await expect(service.checkBulkRateLimit('u1')).rejects.toThrow(expect.objectContaining({ status: 429 }));
+    await expect(service.checkRateLimit('u1')).resolves.toBeUndefined();
+    await expect(service.checkBulkRateLimit('u2')).resolves.toBeUndefined();
   });
 
   describe('the daily token cap (#991)', () => {

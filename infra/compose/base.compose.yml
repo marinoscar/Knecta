@@ -33,6 +33,9 @@ services:
   # API - NestJS Backend
   # ---------------------------------------------------------------------------
   api:
+    # Longer than SHUTDOWN_DRAIN_SECONDS, or Docker kills the API while it still
+    # waits. An upper bound only: without a drain the API exits within 3 seconds.
+    stop_grace_period: 390s
     build:
       context: ../../apps/api
       dockerfile: Dockerfile
@@ -61,6 +64,8 @@ services:
       # DuckDB sessions (data lake connections, research combine): memory and thread limits
       - DUCKDB_MEMORY_LIMIT=${DUCKDB_MEMORY_LIMIT:-1GB}
       - DUCKDB_THREADS=${DUCKDB_THREADS:-2}
+      # Seconds a stopping API may take to finish the answers it is writing (0: none)
+      - SHUTDOWN_DRAIN_SECONDS=${SHUTDOWN_DRAIN_SECONDS:-0}
       # Database connection (individual variables)
       - POSTGRES_HOST=${POSTGRES_HOST}
       - POSTGRES_PORT=${POSTGRES_PORT:-5432}

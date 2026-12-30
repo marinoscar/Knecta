@@ -4,7 +4,7 @@ import type { CatalogTableType } from '../../catalog/dto/catalog.dto';
 import { comparatorFor } from '../../catalog/sort-tables';
 import { totalPagesOf } from '../../common/utils/paging';
 import { pacer } from '../../common/utils/yield-to-event-loop';
-import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { RateLimiter } from '../../oauth/rate-limiter';
 import { ContextSectionsService } from '../context/sections/context-sections.service';
 import { tablesNamedIn } from '../context/sections/match-sections';
 import { TableNameCollector } from '../context/sections/table-names';
@@ -44,7 +44,7 @@ export interface DraftDocumentTablesPage {
 @Injectable()
 export class DraftDocumentTablesService {
   private readonly logger = new Logger(DraftDocumentTablesService.name);
-  private readonly limiter = new InMemoryRateLimiter(REQUESTS_PER_MINUTE, 60_000);
+  private readonly limiter = new RateLimiter('semantic-model.draft-document-tables', REQUESTS_PER_MINUTE, 60_000);
 
   constructor(
     private readonly drafts: ModelDraftsService,
@@ -53,7 +53,7 @@ export class DraftDocumentTablesService {
   ) {}
 
   async list(draftId: string, { page, pageSize }: DraftDocumentTablesQuery, userId: string): Promise<DraftDocumentTablesPage> {
-    this.checkRateLimit(userId);
+    await this.checkRateLimit(userId);
     const { connectionIds } = await this.drafts.get(draftId, userId);
     const started = Date.now();
     const collector = new TableNameCollector();
@@ -113,8 +113,8 @@ export class DraftDocumentTablesService {
     }
   }
 
-  private checkRateLimit(userId: string): void {
-    const hit = this.limiter.hit(userId);
+  private async checkRateLimit(userId: string): Promise<void> {
+    const hit = await this.limiter.hit(userId);
     if (hit.allowed) return;
     throw new HttpException(
       {

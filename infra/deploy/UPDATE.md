@@ -43,6 +43,12 @@ The server runs its own copies of `update.sh`, `rollback.sh` and `compose.yml`, 
 
 ---
 
+## Updating to the release where answers can finish before a stop (#1405)
+
+`compose.yml` changed: `api` has `SHUTDOWN_DRAIN_SECONDS` (default 0, no change in behaviour) and `stop_grace_period: 390s`. `./update.sh` copies it, except when the deployment directory is tracked by git: then take the two over yourself. The migration only adds a column. See [DEPLOY.md](DEPLOY.md#stopping-the-api-without-cutting-off-answers-1405) before you set the variable.
+
+---
+
 ## Updating to the release where data imports survive a disconnect
 
 `knecta.conf` changed (#818): re-apply it to the proxy. `./update.sh` does this by itself only when `/opt/infra/apps/knecta` is not tracked by git; see [DEPLOY.md](DEPLOY.md#data-import-streaming-location-818).

@@ -55,7 +55,7 @@ describe('Hosted MCP clients (MCP.10)', () => {
     setupBaseMocks();
     store = installOAuthStore(context.prismaMock);
     installMcpSessionStore(context.prismaMock.mcpSession, new Map());
-    context.module.get(OAuthRegistrationController).limiter.reset();
+    await context.module.get(OAuthRegistrationController).limiter.reset();
     fake = new FakeFetchTransport();
     jest.spyOn(nodeSafeFetchTransport, 'lookup').mockImplementation((h) => fake.lookup(h));
     jest.spyOn(nodeSafeFetchTransport, 'get').mockImplementation((u, a, s) => fake.get(u, a, s));

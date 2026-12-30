@@ -96,7 +96,7 @@ describe('Query dataset authoring routes (HTTP, #670)', () => {
     resetPrismaMock();
     setupBaseMocks();
     jest.restoreAllMocks();
-    context.app.get(DatasetQueryTestService).limiter.reset();
+    await context.app.get(DatasetQueryTestService).limiter.reset();
 
     fake = createFakePrisma();
     await fake.semanticModel.create({

@@ -9,7 +9,7 @@
 import { ConflictException, HttpException, HttpStatus, Logger, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { totalPagesOf } from '../common/utils/paging';
-import { InMemoryRateLimiter } from '../oauth/rate-limiter';
+import { RateLimiter } from '../oauth/rate-limiter';
 import type { PrismaService } from '../prisma/prisma.service';
 import { runBulkTransaction } from '../semantic-models/elements/element-batch';
 import {
@@ -42,13 +42,19 @@ export interface OpenedSubject {
 const LIMITS = { list: 120, version: 120, element: 120, compare: 60 } as const;
 
 export abstract class HistoryReadService {
-  private readonly limits = Object.fromEntries(
-    Object.entries(LIMITS).map(([route, limit]) => [route, new InMemoryRateLimiter(limit, 60_000)]),
-  ) as Record<keyof typeof LIMITS, InMemoryRateLimiter>;
+  private readonly limits: Record<keyof typeof LIMITS, RateLimiter>;
 
   private readonly logger = new Logger(HistoryReadService.name);
 
-  protected constructor(protected readonly prisma: PrismaService) {}
+  /** `layer` names the counters: a semantic model and a business layer are counted apart. */
+  protected constructor(
+    protected readonly prisma: PrismaService,
+    layer: 'semantic-model' | 'business',
+  ) {
+    this.limits = Object.fromEntries(
+      Object.entries(LIMITS).map(([route, limit]) => [route, new RateLimiter(`history.${layer}.${route}`, limit, 60_000)]),
+    ) as Record<keyof typeof LIMITS, RateLimiter>;
+  }
 
   /** Throws 404 when the subject does not exist. */
   protected abstract find(id: string): Promise<OpenedSubject>;
@@ -68,7 +74,7 @@ export abstract class HistoryReadService {
   }
 
   async list(id: string, userId: string, query: HistoryListQuery) {
-    this.limit('list', userId);
+    await this.limit('list', userId);
     const { subject, currentVersion } = await this.open(id);
     const [{ rows, total }, start, retentionDays] = await Promise.all([
       listVersions(this.prisma, subject, query),
@@ -91,7 +97,7 @@ export abstract class HistoryReadService {
   }
 
   async getVersion(id: string, userId: string, version: number, query: HistoryElementsQuery) {
-    this.limit('version', userId);
+    await this.limit('version', userId);
     const { subject, currentVersion } = await this.open(id);
     const { row, previousVersion, items, total } = await answered(readVersion(this.prisma, subject, version, query));
     return {
@@ -105,14 +111,14 @@ export abstract class HistoryReadService {
   }
 
   async compare(id: string, userId: string, query: HistoryCompareQuery) {
-    this.limit('compare', userId);
+    await this.limit('compare', userId);
     const { subject } = await this.open(id);
     const { items, total, counts, contextChange } = await answered(compareVersions(this.prisma, subject, query));
     return { from: query.from, to: query.to, counts, ...(contextChange ? { contextChange } : {}), items: await this.elementsOf(id, subject, items), total, ...pages(total, query) };
   }
 
   async element(id: string, userId: string, lineageId: string, query: HistoryElementsQuery) {
-    this.limit('element', userId);
+    await this.limit('element', userId);
     const opened = await this.open(id);
     return this.timeline(opened, readTimeline(this.prisma, opened.subject, lineageId, query));
   }
@@ -151,8 +157,8 @@ export abstract class HistoryReadService {
     return (side: ElementSide | null) => side;
   }
 
-  protected limit(route: keyof typeof LIMITS, userId: string): void {
-    const { allowed, retryAfterSeconds } = this.limits[route].hit(userId);
+  protected async limit(route: keyof typeof LIMITS, userId: string): Promise<void> {
+    const { allowed, retryAfterSeconds } = await this.limits[route].hit(userId);
     if (allowed) return;
     throw new HttpException(
       { code: 'TOO_MANY_REQUESTS', message: 'Too many requests for the change history. Try again later.', details: { retryAfterSeconds } },

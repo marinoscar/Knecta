@@ -151,8 +151,8 @@ describe('Request budget over HTTP (#828)', () => {
     hung = [];
     testTimeoutSeconds = 30;
     for (const level of ['log', 'warn', 'error', 'debug', 'verbose'] as const) jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined);
-    context.app.get(DatasetQueryTestService).limiter.reset();
-    context.app.get(CatalogService, { strict: false }).limiter.reset();
+    await context.app.get(DatasetQueryTestService).limiter.reset();
+    await context.app.get(CatalogService, { strict: false }).limiter.reset();
 
     store = createFakePrisma();
     const source = { key: 'shop', connectionId: CONNECTION_ID, databaseName: 'db', connection: { name: 'Shop', dbType: 'postgresql' } };

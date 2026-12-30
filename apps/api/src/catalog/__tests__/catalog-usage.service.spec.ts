@@ -119,9 +119,9 @@ describe('CatalogUsageService (#1349)', () => {
     expect(many.truncated).toBe(true);
   });
 
-  it('allows each person ten requests a minute', () => {
-    for (let i = 0; i < CATALOG_USAGE_RATE_LIMIT; i++) service.checkRateLimit('ana');
-    expect(() => service.checkRateLimit('ana')).toThrow(HttpException);
-    expect(() => service.checkRateLimit('luis')).not.toThrow();
+  it('allows each person ten requests a minute', async () => {
+    for (let i = 0; i < CATALOG_USAGE_RATE_LIMIT; i++) await service.checkRateLimit('ana');
+    await expect(service.checkRateLimit('ana')).rejects.toThrow(HttpException);
+    await expect(service.checkRateLimit('luis')).resolves.toBeUndefined();
   });
 });

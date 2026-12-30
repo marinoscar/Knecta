@@ -135,8 +135,8 @@ describeIfDb('Data for an ontology made from its concepts (PostgreSQL integratio
     await real.close();
   });
 
-  beforeEach(() => {
-    provider('../src/ontologies/business/mapping-suggestions/mapping-suggestion.service', 'MappingSuggestionService').limiter.reset();
+  beforeEach(async () => {
+    await provider('../src/ontologies/business/mapping-suggestions/mapping-suggestion.service', 'MappingSuggestionService').limiter.reset();
   });
   afterEach(() => jest.restoreAllMocks());
 

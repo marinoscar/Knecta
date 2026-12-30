@@ -150,4 +150,29 @@ describe('JobSweep', () => {
     swept.close('builds');
     expect(jest.getTimerCount()).toBe(0);
   });
+
+  it('gives a type with its own interval its own rounds, until that type is closed (#1405)', async () => {
+    jest.useFakeTimers();
+    const sweep = new JobSweep(() => false);
+    const rounds = { shared: 0, fast: 0 };
+    for (const name of ['shared', 'fast'] as const) {
+      sweep.register({
+        name,
+        noun: name,
+        ...(name === 'fast' ? { sweepEveryMs: 5_000 } : {}),
+        findAbandoned: async () => (rounds[name]++, []),
+        onAbandoned: 'interrupt',
+        recover: async () => false,
+        release: async () => undefined,
+      });
+    }
+    sweep.start();
+    await jest.advanceTimersByTimeAsync(30_000);
+    expect(rounds).toEqual({ shared: 2, fast: 7 });
+    sweep.close('fast');
+    await jest.advanceTimersByTimeAsync(30_000);
+    expect(rounds).toEqual({ shared: 3, fast: 7 });
+    sweep.close('shared');
+    jest.useRealTimers();
+  });
 });

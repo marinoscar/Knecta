@@ -2,7 +2,14 @@ import { Injectable, Optional } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import { Prisma } from '@prisma/client';
 import { JobRunner } from '../common/jobs/job-runner';
-import { ago, NO_HEARTBEAT_STALE_MS, NOT_STARTED_STALE_MS } from '../common/jobs/job-timing';
+import {
+  ago,
+  ANSWER_HEARTBEAT_INTERVAL_MS,
+  ANSWER_STALE_MS,
+  ANSWER_SWEEP_INTERVAL_MS,
+  NO_HEARTBEAT_STALE_MS,
+  NOT_STARTED_STALE_MS,
+} from '../common/jobs/job-timing';
 import { heartbeatStopped, LEFT_BEHIND_MESSAGE, LiveRows, type LeftBehindCode } from '../common/jobs/live-rows';
 import { errorKind } from '../common/utils/error-kind';
 import { PrismaService } from '../prisma/prisma.service';
@@ -13,6 +20,8 @@ type Where = Prisma.DataChatMessageWhereInput;
 
 /** How often the process that writes an answer looks whether its owner asked, at another API process, to stop it (#817). */
 export const STOP_CHECK_INTERVAL_MS = 2_000;
+/** How long the difference between this process's clock and the database's is kept. */
+const CLOCK_KEPT_MS = 30_000;
 
 /** The answer while it is being written. Nobody can claim one twice, so its status alone says that its worker still has it. */
 export const liveAnswer = (id: string) => ({ id, status: 'generating' });
@@ -30,6 +39,7 @@ export class LiveAnswersService extends LiveRows<Where> {
   protected readonly noun = 'Data Agent answers';
   /** Stops the answers this process writes, by message id. */
   private readonly stops = new Map<string, AbortController>();
+  private clock = { offsetMs: 0, readAt: -Infinity };
 
   constructor(
     prisma: PrismaService,
@@ -123,7 +133,49 @@ export class LiveAnswersService extends LiveRows<Where> {
     }
   }
 
-  protected leftBehind(code: LeftBehindCode): Where {
+  /** The answers this process writes now, benchmark trials left out: those a drain waits for (#1405). */
+  async countBeingWritten(): Promise<number> {
+    const ids = [...this.jobs.held(this.type).keys()];
+    if (ids.length === 0) return 0;
+    try {
+      return await this.prisma.dataChatMessage.count({ where: { id: { in: ids }, chat: { benchmarkId: null } } });
+    } catch (error) {
+      this.logger.warn(`Could not count the answers being written (${errorKind(error)})`);
+      return ids.length;
+    }
+  }
+
+  protected override get heartbeatMs(): number {
+    return ANSWER_HEARTBEAT_INTERVAL_MS;
+  }
+
+  protected override get sweepEveryMs(): number {
+    return ANSWER_SWEEP_INTERVAL_MS;
+  }
+
+  protected override get drains(): boolean {
+    return true;
+  }
+
+  /**
+   * The database's time. Signs of life and their limit are both measured by it,
+   * so the clocks of two servers cannot make a living answer look dead. When it
+   * cannot be read, the last difference known stands.
+   */
+  private async now(): Promise<Date> {
+    const before = Date.now();
+    if (before - this.clock.readAt >= CLOCK_KEPT_MS) {
+      try {
+        const [row] = await this.prisma.$queryRaw<Array<{ now: Date }>>`SELECT clock_timestamp() AS now`;
+        this.clock = { offsetMs: row.now.getTime() - (before + Date.now()) / 2, readAt: Date.now() };
+      } catch (error) {
+        this.logger.warn(`Could not read the database clock (${errorKind(error)})`);
+      }
+    }
+    return new Date(Date.now() + this.clock.offsetMs);
+  }
+
+  protected async leftBehind(code: LeftBehindCode): Promise<Where> {
     if (code === 'abandoned') {
       return {
         status: 'generating',
@@ -134,9 +186,15 @@ export class LiveAnswersService extends LiveRows<Where> {
         chat: { benchmarkId: null },
       };
     }
+    const silentSince = new Date((await this.now()).getTime() - ANSWER_STALE_MS);
     return {
       status: 'generating',
-      OR: [heartbeatStopped(), { heartbeatAt: null, createdAt: { lt: ago(NO_HEARTBEAT_STALE_MS) } }],
+      OR: [
+        { heartbeatFast: true, heartbeatAt: { lt: silentSince } },
+        // Claimed, or written by a version that gives a sign of life less often (#819)
+        { heartbeatFast: null, ...heartbeatStopped() },
+        { heartbeatAt: null, createdAt: { lt: ago(NO_HEARTBEAT_STALE_MS) } },
+      ],
     };
   }
 
@@ -148,8 +206,9 @@ export class LiveAnswersService extends LiveRows<Where> {
     return this.prisma.dataChatMessage.findMany({ where, select: { id: true }, take });
   }
 
-  protected renew(id: string) {
-    return this.prisma.dataChatMessage.updateMany({ where: liveAnswer(id), data: { heartbeatAt: new Date() } });
+  protected async renew(id: string) {
+    const heartbeatAt = await this.now();
+    return this.prisma.dataChatMessage.updateMany({ where: liveAnswer(id), data: { heartbeatAt, heartbeatFast: true } });
   }
 
   /** Benchmark trials are ended, not audited, as with `data_agent.answer_completed`. */

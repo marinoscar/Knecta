@@ -1,5 +1,6 @@
-import { isLocked, nextFailureState, retryAfterSeconds, FAILURE_STREAK_RESET_MS } from './lockout';
-import { UnknownLoginAttempts, MAX_TRACKED_EMAILS } from './login-attempts';
+import { isLocked, nextFailureState, countFailure, retryAfterSeconds, FAILURE_STREAK_RESET_MS } from './lockout';
+import { UnknownLoginAttempts } from './login-attempts';
+import { MemorySharedLimitStore } from '../../../test/helpers/memory-limit-store';
 
 const settings = { lockoutThreshold: 5, lockoutMinutes: 15 };
 const fresh = { failedAttempts: 0, lockedUntil: null, lastFailedAt: null };
@@ -36,24 +37,26 @@ describe('lockout rules', () => {
   });
 });
 
-describe('UnknownLoginAttempts', () => {
-  it('locks an unknown email like a known one, keyed by a hash of the normalised email', () => {
-    const attempts = new UnknownLoginAttempts();
-    const now = new Date();
-    for (let i = 0; i < 4; i++) expect(attempts.recordFailure('Nobody@Example.com ', settings, now).lockedNow).toBe(false);
-    expect(attempts.recordFailure('nobody@example.com', settings, now).lockedNow).toBe(true);
-    expect(attempts.isLocked('NOBODY@example.com', now)).toBe(true);
-    expect(attempts.isLocked('other@example.com', now)).toBe(false);
-    expect(UnknownLoginAttempts.keyOf('Nobody@Example.com')).toMatch(/^[0-9a-f]{64}$/);
-    expect(JSON.stringify([...(attempts as any).entries.keys()])).not.toContain('nobody');
+describe('countFailure', () => {
+  it('leaves a locked email as it is, so that guesses arriving together never extend a lock', () => {
+    const now = new Date('2026-12-21T10:00:00Z');
+    const locked = { failedAttempts: 5, lastFailedAt: now, lockedUntil: new Date(now.getTime() + 60_000) };
+    expect(countFailure(locked, settings, new Date(now.getTime() + 1000))).toEqual({ state: locked, lockedNow: false });
   });
+});
 
-  it('stays bounded', () => {
-    const attempts = new UnknownLoginAttempts();
+describe('UnknownLoginAttempts', () => {
+  it('locks an unknown email like a known one, under the normalised email', async () => {
+    const store = new MemorySharedLimitStore();
+    const attempts = new UnknownLoginAttempts(store);
     const now = new Date();
-    for (let i = 0; i < MAX_TRACKED_EMAILS + 50; i++) attempts.recordFailure(`u${i}@example.com`, settings, now);
-    expect(attempts.size).toBeLessThanOrEqual(MAX_TRACKED_EMAILS);
-    // The most recent ones are kept.
-    expect(attempts.get(`u${MAX_TRACKED_EMAILS + 49}@example.com`)).not.toBeNull();
+    for (let i = 0; i < 4; i++) {
+      expect((await attempts.recordFailure('Nobody@Example.com ', settings, now)).lockedNow).toBe(false);
+    }
+    expect((await attempts.recordFailure('nobody@example.com', settings, now)).lockedNow).toBe(true);
+    expect(isLocked(await attempts.get('NOBODY@example.com'), now)).toBe(true);
+    expect(isLocked(await attempts.get('other@example.com'), now)).toBe(false);
+    await attempts.clear('NOBODY@example.com');
+    expect(await attempts.get('nobody@example.com')).toBeNull();
   });
 });

@@ -55,7 +55,7 @@ export class DraftsController {
   @ApiResponse({ status: 429, description: `Over ${DRAFTS_RATE_LIMIT} requests per minute (details.retryAfterSeconds). ${TOKEN_BUDGET_429}` })
   @ApiResponse({ status: 502, description: 'DRAFT_FAILED (the model call failed) or DRAFT_INVALID_RESPONSE (the answer could not be read)' })
   async draft(@Param('id', ParseUUIDPipe) id: string, @Body() body: DraftRequestDto, @CurrentUser('id') userId: string) {
-    this.service.checkRateLimit(userId);
+    await this.service.checkRateLimit(userId);
     return this.service.draft(id, body, userId);
   }
 }

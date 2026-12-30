@@ -12,6 +12,8 @@ import { EmbeddingService } from '../../embedding/embedding.service';
 import type { EmbeddingProvider } from '../../embedding/providers/embedding-provider.interface';
 import { embeddingOutcome, type EmbeddingOutcome, type EmbeddingProgress } from '../build/embedding-outcome';
 import { BusinessOntologyReadService } from './business-ontology-read.service';
+import { GraphFence, ProjectionSupersededError } from '../build/graph-fence';
+import { bumpGraphVersion } from '../graph-version';
 import {
   affectedConcepts,
   buildBusinessProjectionInSlices,
@@ -296,7 +298,10 @@ function upsertRow<K extends Record<string, string>>(
  * has committed and the embedding batches are done: a refresh that fails, or
  * whose process is killed, leaves the flag set, so the next refresh or read
  * re-projects the whole layer (and embeds only the nodes that still have no
- * matching hash). Refreshes of one ontology run one at a time.
+ * matching hash). Refreshes of one ontology run one at a time in a process;
+ * across processes their write transactions run one at a time, one that read an
+ * older layer version than what is written reads it again, and the flag stays
+ * set when the layer changed meanwhile (SRV.1, `GraphFence.serialize`).
  */
 @Injectable()
 export class BusinessProjectionService {
@@ -307,6 +312,7 @@ export class BusinessProjectionService {
   private readonly generations = new Map<string, number>();
   private rangeIndexesEnsured = false;
   private readonly vectorIndexesEnsured = new Set<number>();
+  private readonly fence: GraphFence;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -316,6 +322,7 @@ export class BusinessProjectionService {
   ) {
     // Its own reader: the read service calls retryIfStale, so it cannot be injected here.
     this.reader = new BusinessOntologyReadService(prisma);
+    this.fence = new GraphFence(neoGraph);
   }
 
   /**
@@ -429,6 +436,8 @@ export class BusinessProjectionService {
   private async removeNodes(ontologyId: string, hooks?: BatchHooks): Promise<void> {
     await deleteInBatches(this.neoGraph, PROJECTION_CYPHER.removeSomeRelationships, ontologyId, hooks);
     await deleteInBatches(this.neoGraph, PROJECTION_CYPHER.removeSomeConcepts, ontologyId, hooks);
+    // The ontology is going: the lock node of `inWrite` goes with its projection
+    await this.fence.remove(ontologyId);
   }
 
   /**
@@ -449,13 +458,34 @@ export class BusinessProjectionService {
     let result: ProjectionRefreshResult | null = null;
     let failure: { error: unknown } | null = null;
     try {
-      result = await this.doRefresh(ontologyId, conceptNames, hooks, sent);
+      result = await this.refreshLatest(ontologyId, conceptNames, hooks, sent).finally(async () => {
+        if (sent.write) await this.raiseGraphVersion(ontologyId);
+      });
     } catch (error) {
       if (!(error instanceof OntologyGoingError)) failure = { error };
     }
     if (sent.write && (await this.removedBecauseGoing(ontologyId))) return null;
     if (failure) throw failure.error;
     return result;
+  }
+
+  /** `doRefresh`, again with the layer as it is now when another process wrote a newer one meanwhile (SRV.1). */
+  private async refreshLatest(
+    ontologyId: string,
+    conceptNames: string[] | undefined,
+    hooks: ProjectionHooks,
+    sent: { write: boolean },
+  ): Promise<ProjectionRefreshResult | null> {
+    let written = 0;
+    for (;;) {
+      try {
+        return await this.doRefresh(ontologyId, conceptNames, hooks, sent, written);
+      } catch (error) {
+        // Each further round needs a version that is newer again
+        if (!(error instanceof ProjectionSupersededError) || error.written <= written) throw error;
+        written = error.written;
+      }
+    }
   }
 
   /** Removes the projection of an ontology that is going, and says whether it is. In the turn of the caller, not queued behind it. Never throws. */
@@ -496,6 +526,8 @@ export class BusinessProjectionService {
     hooks: ProjectionHooks,
     /** `write` becomes true when the first transaction of the main write is sent: a failed one may have committed. */
     sent: { write: boolean },
+    /** The layer version another process was seen to have written: an older layer now is PostgreSQL's truth. */
+    superseded: number,
   ): Promise<ProjectionRefreshResult | null> {
     if (await this.isGoing(ontologyId)) return null;
     let layer;
@@ -518,6 +550,12 @@ export class BusinessProjectionService {
       return { full, projected: [], removed: [], embedded: 0, embedding: NOTHING_TO_EMBED };
     }
 
+    const version = layer.model?.version ?? 0;
+    // In every write transaction: one process at a time, and never an older layer over a newer one
+    const inWrite = async (tx: Pick<ManagedTransaction, 'run'>) => {
+      await this.fence.serialize(tx, ontologyId, version, superseded > version);
+      await hooks.inWrite?.(tx);
+    };
     // True once this refresh has set the flag itself (it was not set before).
     let marked = false;
     try {
@@ -532,6 +570,7 @@ export class BusinessProjectionService {
         marked = true;
       }
       await this.ensureRangeIndexes();
+      await this.fence.ensureConstraint();
       const projectSet = new Set(project);
       // A partial refresh builds only what it writes: the re-projected concepts
       // and the concepts whose link counts may change (their old partners, read
@@ -584,12 +623,12 @@ export class BusinessProjectionService {
       // loses its old vector and hash here and gets the new ones below.
       const gone = full ? conceptsNotIn(existing, projectSet) : removed;
       if (project.length + gone.length > SINGLE_TRANSACTION_CONCEPTS) {
-        await this.writeInBatches(ontologyId, { project, gone, existing, plan, counts, clear }, hooks, sent);
+        await this.writeInBatches(ontologyId, { project, gone, existing, plan, counts, clear }, { ...hooks, inWrite }, sent);
       } else {
         await this.stopIfGoing(ontologyId);
         await hooks.beforeBatch?.();
         sent.write = true;
-        await writeWith(this.neoGraph, hooks.inWrite, async (tx) => {
+        await writeWith(this.neoGraph, inWrite, async (tx) => {
           await this.write(tx, ontologyId, { full, project, removed, keep: allNames, plan, counts, clear });
         });
         hooks.onProjectProgress?.(project.length, project.length);
@@ -602,13 +641,13 @@ export class BusinessProjectionService {
       // Throws only for the hooks: a batch that fails leaves its nodes without a vector,
       // and without a hash they are pending again at the next refresh.
       const embedding = provider
-        ? await this.storeEmbeddings(ontologyId, provider, pending, hooks)
+        ? await this.storeEmbeddings(ontologyId, provider, pending, { ...hooks, inWrite })
         : { ...NOTHING_TO_EMBED, noProvider: true };
       const embedded = embedding.stored;
 
       // A newer build may project now: its mark is not ours to clear
       await hooks.beforeBatch?.();
-      await this.setStale(ontologyId, false);
+      await this.clearStale(ontologyId, version);
       this.logger.log(
         `Projected business layer of ontology ${ontologyId}: ${full ? 'full' : 'partial'}, ${project.length} concepts, ${removed.length} removed, ${embedded} embedded`,
       );
@@ -938,6 +977,29 @@ export class BusinessProjectionService {
   /** Raw SQL so the business model's updatedAt (a user-visible edit time) is not touched. */
   private async setStale(ontologyId: string, stale: boolean): Promise<void> {
     await this.prisma.$executeRaw`UPDATE ontology_business_models SET projection_stale = ${stale} WHERE ontology_id = ${ontologyId}::uuid`;
+  }
+
+  /**
+   * The end of a refresh of layer `version`. Cleared first and then compared:
+   * when the layer changed meanwhile (on another server), the mark is set again,
+   * so that it is projected again also if the refresh of that change never ends
+   * (SRV.1). A change after the comparison marks the projection itself.
+   */
+  private async clearStale(ontologyId: string, version: number): Promise<void> {
+    await this.setStale(ontologyId, false);
+    const now = await this.prisma.ontologyBusinessModel.findUnique({ where: { ontologyId }, select: { version: true } });
+    if ((now?.version ?? version) > version) await this.setStale(ontologyId, true);
+  }
+
+  /**
+   * After a refresh that wrote to Neo4j, however it ended: every server then
+   * reads the graph again, and drops the slices it may have read between the
+   * change in PostgreSQL and this write (SRV.1).
+   */
+  private async raiseGraphVersion(ontologyId: string): Promise<void> {
+    await bumpGraphVersion(this.prisma, ontologyId).catch((error) =>
+      this.logger.error(`Could not raise the graph version of ontology ${ontologyId}: ${message(error)}`),
+    );
   }
 }
 
