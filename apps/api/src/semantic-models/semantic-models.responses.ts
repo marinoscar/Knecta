@@ -3,6 +3,7 @@ import { OutOfDateOntologySchema } from '../change-history/history.responses';
 import { DOCUMENT_READ_CODES } from '../common/documents/document.types';
 import { JobProgressSchema } from '../common/jobs/job-progress.responses';
 import { CatalogPartialSchema } from '../catalog/catalog.responses';
+import { CONTEXT_CHANGE_KINDS } from './context/context-impact';
 import { DRAFT_STEPS } from './dto/model-draft.dto';
 import { SELECTED_VIA } from './sources/run-selection';
 import { component, dateTime, deprecated, jsonColumn, openObject, pageOf } from '../openapi/response-schema';
@@ -1360,6 +1361,26 @@ export const ContextMeasureSchema = component(
     }),
     perRunCalls: z.number().nullable(),
     perRunTokensEstimate: z.number().nullable().describe('Of the context, over all calls; the most it can be when calls read a part of it.'),
+  }),
+);
+
+const touched = {
+  everything: z.boolean().describe('A note or a section about no table in particular changed: `datasets` and `metrics` then hold every one of the model.'),
+  datasets: z.array(z.string()).describe('Names, in the order of the model.'),
+  metrics: z.array(z.string()).describe('Those whose formula uses one of the datasets.'),
+};
+
+export const ContextImpactSchema = component(
+  'ContextImpact',
+  z.object({
+    changes: z.array(z.object({
+      kind: z.enum(CONTEXT_CHANGE_KINDS).describe('`file_replaced`: a file with other content, or one that took the place of a file of the same name, without case.'),
+      partId: z.string().nullable().describe('The stored part; null for an added one.'),
+      title: z.string().describe('The file name, or the title of a note, which is mostly empty.'),
+      ...touched,
+    })).describe('What was added or changed, in the order of the new list, then what was removed. Another order alone is not listed.'),
+    ...touched,
+    unchanged: z.boolean().describe('Saving these parts would write nothing.'),
   }),
 );
 

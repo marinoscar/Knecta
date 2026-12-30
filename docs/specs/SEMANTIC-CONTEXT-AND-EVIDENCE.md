@@ -6,7 +6,7 @@ Make context and evidence the core of how Knecta builds a semantic model, and ma
 
 | Point | State |
 |---|---|
-| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. SCE.3 ([section 3](#3-context-files), upload, read and storage). SCE.4 ([sections 3.3 to 3.5](#33-storage)): context split into sections and matched to tables. SCE.5 ([sections 3.6 and 3.7](#36-what-a-model-call-gets)): a small context goes whole into every call, a large one is selected per call; the step `read_context`, `report.context` and two settings. SCE.6 ([section 4](#4-wizard-and-draft)): the five-step wizard, the draft on the server and its context files. SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. SCE.9 ([sections 6.1, 6.2, 6.4 and 6.5](#6-table-selection-at-scale)): the search-first Tables step, adding many tables at once, the selection tray and the tables named in the documents; "Queried in 90 days" and use counts come with SCE.15. SCE.10 ([section 6.1](#61-driver-methods)): the Databricks driver for discovery, search and queries, switched off and not verified on a workspace. SCE.11 ([section 8](#8-pipeline-repairs)): the five pipeline repairs and `semanticModel.profiling.randomSample`. SCE.12 ([sections 5.2 to 5.4](#52-one-parse-separate-extractors)): SQL statements read into claims. SCE.13 ([sections 5.1, 5.4 and 5.5](#55-the-run)): a run reads view definitions and SQL files, stores their claims in the step `collect_evidence`, and the evidence summary route; **the claims are only collected, nothing uses them until SCE.14**; the Snowflake view reading is not verified on an account. Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
+| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. SCE.3 ([section 3](#3-context-files), upload, read and storage). SCE.4 ([sections 3.3 to 3.5](#33-storage)): context split into sections and matched to tables. SCE.5 ([sections 3.6 and 3.7](#36-what-a-model-call-gets)): a small context goes whole into every call, a large one is selected per call; the step `read_context`, `report.context` and two settings. SCE.6 ([section 4](#4-wizard-and-draft)): the five-step wizard, the draft on the server and its context files. SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. SCE.9 ([sections 6.1, 6.2, 6.4 and 6.5](#6-table-selection-at-scale)): the search-first Tables step, adding many tables at once, the selection tray and the tables named in the documents; "Queried in 90 days" and use counts come with SCE.15. SCE.10 ([section 6.1](#61-driver-methods)): the Databricks driver for discovery, search and queries, switched off and not verified on a workspace. SCE.11 ([section 8](#8-pipeline-repairs)): the five pipeline repairs and `semanticModel.profiling.randomSample`. SCE.12 ([sections 5.2 to 5.4](#52-one-parse-separate-extractors)): SQL statements read into claims. SCE.13 ([sections 5.1, 5.4 and 5.5](#55-the-run)): a run reads view definitions and SQL files, stores their claims in the step `collect_evidence`, and the evidence summary route; **the claims are only collected, nothing uses them until SCE.14**; the Snowflake view reading is not verified on an account. SCE.7 ([section 7](#7-model-page)): the Context card, editing the context after the run, what a change affects and the update of only that. Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
 | Built | SCE.20 ([sections 3.6 and 3.7](#36-what-a-model-call-gets), [#1418](https://github.com/marinoscar/knecta/issues/1418)): the context of a call also leaves room for the prompt and the answer |
 | Limits | Values marked **(proposed)** are not measured. The issue that builds them measures or confirms them |
 | Names | Proposed names are the design's. An implementing issue may adjust one, and must then update this spec in the same PR |
@@ -702,25 +702,43 @@ The page keeps every action it has today (Validate against Ossie, Import, Schema
 
 ### 7.1 The Context card
 
-The Overview starts with the Context card (**new**). The "Instructions for AI" card stays; it is the model's own `ai_context`, which is not the generation context.
+Built in SCE.7 (`W/components/semantic-models/context/ContextCard.tsx`). The Overview starts with the Context card. The "Instructions for AI" card follows it; that is the model's own `ai_context`, which is not the generation context. The page knows only `hasGenerationContext`, so the card reads `GET /api/semantic-models/:id/context`, and the model's runs beside it.
 
-With context: notes, files with their status, "Edit context". "Review first" says where an item came from.
+| State | The card |
+|---|---|
+| With context | The notes (long ones behind "Show all notes"), text parts another client added, the files with their state (six, then "Show all"), who edited last and when, a link to History, and **Edit context** (`semantic_models:write`) |
+| What it says about runs | "The agent used it to write every description, relationship and metric" when a completed run read the context as it is now; else "The next run reads it". Nothing while the runs cannot be read |
+| After a save on this page | New lines of the notes are marked; the line reads "Edited by ..." with the time passed |
+| After an update | While new versions of accepted or edited items wait: how many, and the way to compare each (`W/components/semantic-models/regeneration/WaitingVersions.tsx`, `ProposalCompare`). The run report names the first 200; the rest are marked in the tabs |
+| Without context | A dashed card: "No context yet", **Add context** and **Add files**. Picking files opens the editor and uploads them |
 
 ![The finished model with the Context card](../ux/mocks/semantic-model-context-and-evidence/07-model-with-context.png)
 
-Without context: "No context yet", with "Add context" and "Add files".
-
 ![The same page when no context was given](../ux/mocks/semantic-model-context-and-evidence/08-model-without-context.png)
 
-The empty card ships plain: "No context yet", "Add context", "Add files". The "Where context would help most" questions in this mock are **not part of this epic**. They are follow-up [#1354](https://github.com/marinoscar/knecta/issues/1354), built after SCE.16 ([#1350](https://github.com/marinoscar/knecta/issues/1350)) from stored provenance and review rank, in code with no model call.
+"Review first" saying where an item came from is SCE.16. The "Where context would help most" questions of this mock are **not part of this epic**. They are follow-up [#1354](https://github.com/marinoscar/knecta/issues/1354), built after SCE.16 ([#1350](https://github.com/marinoscar/knecta/issues/1350)) from stored provenance and review rank, in code with no model call.
 
-### 7.2 Edit and impact
+### 7.2 Changing the context of a model
 
-The editor is the same as in the wizard.
+The editor is the one of the wizard. It opens from the card and from the **Context** button of the model header.
 
 ![Editing the context after the run](../ux/mocks/semantic-model-context-and-evidence/09-edit-context.png)
 
-Before anything is rebuilt, Knecta says what the change affects: `POST /api/semantic-models/:id/context/impact` (**new**), with the new parts, answers the datasets and metrics the change touches. It is computed in code from section targets. A changed general section or note touches everything, and the answer says so. It stores nothing and calls no model.
+**Save** writes nothing yet. It first calls `POST /api/semantic-models/:id/context/impact` with the new parts (`semantic_models:write`; 30 per person per minute; writes nothing, calls no model, not audited; answer and errors in [`docs/API.md`](../API.md)). When the `PUT` would write nothing (`unchanged`), the dialog just saves. When the answer cannot be read (a failure that is not about the parts themselves), the dialog offers **Save only**.
+
+Code works out the answer (`S/context/context-impact.ts`, `changed-lines.ts`), from the texts and the datasets of the model as it is now:
+
+| Change | Touches |
+|---|---|
+| Changed note | Everything |
+| Added, removed or changed section about no table in particular (an added or removed note included) | Everything |
+| Section about tables the model has | The datasets over those tables, and the metrics whose formula uses one of them |
+| Section about tables that the schemas list and the model does not have | Nothing |
+| Section about a table that is in no listing, or one of another schema whose names could not be listed in time | It counts as general: everything |
+| Only spacing, blank lines, line ends, a page break, a note's title, or the same file again | Nothing (the change is listed with empty lists). The indentation of a YAML file counts |
+| Only the order of the parts | `changes: []`, `unchanged: false` |
+
+Only sections with a changed line count, old and new. A part is matched by its id; a file is **replaced** when it keeps its id, or when one is removed and one with the same file name (without case) is added. A new version under another file name is a removed and an added file.
 
 ![What the change affects, and the three choices](../ux/mocks/semantic-model-context-and-evidence/10-what-the-change-affects.png)
 
@@ -728,17 +746,19 @@ Before anything is rebuilt, Knecta says what the change affects: `POST /api/sema
 
 | Choice | What happens |
 |---|---|
-| Update only what it affects (recommended) | A regeneration with scope `context_change` (**new**, beside `datasets`, `failed_tables`, `new_tables`) over the affected datasets, merged by `mergeRegeneration` (`S/regeneration/merge-regeneration.ts`) |
-| Save only | Nothing is rebuilt; the next run uses the new context |
-| Rebuild the whole model | Every dataset, relationship and metric is generated again |
+| Update only what it affects (recommended; offered when a dataset is affected) | `PUT .../context`, then `POST .../runs` with scope `context_change` over the affected datasets (at most 2,000 names, as `datasets`), with the version the `PUT` returned. It runs and merges as `datasets`; run and history name it. Metrics are proposed again by default |
+| Save only | `PUT .../context`. Nothing is rebuilt; the next run uses the new context |
+| Rebuild the whole model | `PUT .../context`, then scope `datasets` with every dataset name and metrics |
 
-Rule 12: accepted and edited elements are never overwritten. A differing version is offered as a proposal to compare.
+The two that update need `semantic_models:generate`; without it the dialog offers only Save only. Rule 12: accepted and edited elements are never overwritten. A differing version is offered as a proposal to compare (`mergeRegeneration`, unchanged).
+
+The context is saved before the run starts. When the run cannot start (another run of the model works, the daily token cap, a changed version), the page says "The context is saved, but the update did not start" and offers **Start the update**. The page holds that notice, not the server: after a reload it is gone. The card then says that the next run reads the context, and the context can still be used through **Regenerate**.
 
 ![The model after the update](../ux/mocks/semantic-model-context-and-evidence/11-model-updated.png)
 
 ### 7.4 History, Run report, YAML
 
-**History** uses the existing machinery ([`CHANGE-HISTORY.md`](CHANGE-HISTORY.md)). A context change is a version.
+**History** uses the existing machinery ([`CHANGE-HISTORY.md`](CHANGE-HISTORY.md)). A context change is a version, and its sentence counts the notes and files added, changed or replaced, and removed (`contextChange`), never a title or text. The update that follows is a second version (`regenerationScope: context_change`). This differs from the mock, which shows one.
 
 ![History, with the context change as a version](../ux/mocks/semantic-model-context-and-evidence/12-history.png)
 
@@ -956,12 +976,12 @@ Error codes marked (new) are proposed. Every route also answers 401 and 403 as u
 | `POST /api/semantic-models/:id/context/files` | Built (SCE.3) | `semantic_models:write` | 202; 400; 404; 409 `SEMANTIC_MODEL_DELETING`, `CONTEXT_FILE_LIMIT`; 413; 422 `UNSUPPORTED_TYPE`; 429 |
 | `GET .../context/files/:fileId` (draft and model) | Built | As the upload, or `semantic_models:read` for a model | 200; 404 `CONTEXT_FILE_NOT_FOUND` (new) |
 | `DELETE .../context/files/:fileId` (draft and model) | Built | As the upload | 204; 404; 409 `SEMANTIC_MODEL_DELETING` |
-| `POST /api/semantic-models/:id/context/impact` | New | `semantic_models:write` | 200; 404; 409 `SEMANTIC_MODEL_DELETING` |
+| `POST /api/semantic-models/:id/context/impact` | Built (SCE.7) | `semantic_models:write` | 200; 400; 404 (also `CONTEXT_FILE_NOT_FOUND`); 409 `CONTEXT_FILE_READING`, `CONTEXT_FILE_LIMIT`, `SEMANTIC_MODEL_DELETING`; 413; 429 `TOO_MANY_REQUESTS`; 504 `REQUEST_TIMED_OUT` |
 | `GET /api/semantic-models/:id/evidence/summary` | Built (SCE.13) | `semantic_models:read` | 200; 404 |
 | `GET /api/semantic-models/:id/context` | Changed: parts carry file data and read status (SCE.3) and `sections: { total, general, targeted }` (SCE.4); `limits` (SCE.6) | `semantic_models:read` | 200; 404 |
 | `PUT /api/semantic-models/:id/context` | Changed (SCE.3): a part by `id` alone | `semantic_models:write` | 200; 404 (`CONTEXT_FILE_NOT_FOUND`); 409 `MODEL_VERSION_STALE`, `CONTEXT_FILE_READING`, `CONTEXT_FILE_LIMIT`, `SEMANTIC_MODEL_DELETING`; 428 |
 | `POST /api/semantic-models/runs` | Changed (SCE.6): `draftId` | `semantic_models:generate`, `connections:read` | 201; 400 `DRAFT_INCOMPLETE`; 404 (also `DRAFT_NOT_FOUND`); 409 as today, `CONTEXT_FILE_READING`, `DRAFT_CHANGED`; 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`, `SELECTION_TOO_LARGE`, `SOURCE_NOT_DISCOVERABLE`; 429 `TOKEN_BUDGET_EXCEEDED` |
-| `POST /api/semantic-models/:id/runs` | Changed: scope `context_change` | `semantic_models:generate` | 201; 409 `RUN_IN_PROGRESS`, `MODEL_VERSION_STALE`; 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`; 429 |
+| `POST /api/semantic-models/:id/runs` | Changed (SCE.7): scope `context_change` | `semantic_models:generate` | 201; 409 `RUN_IN_PROGRESS`, `MODEL_VERSION_STALE`; 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`; 429 |
 | `GET /api/semantic-models/runs/:runId` | Changed: two steps, `context` in the report | `semantic_models:read` | 200; 404 |
 | `GET /api/connections/:id/query-history` | New | `connections:read` (proposed) | 200; 404; 503 `CATALOG_UNAVAILABLE` |
 | `PUT /api/connections/:id/query-history` | New | `connections:write`, web session | 200; 400; 403 `WEB_SESSION_REQUIRED`; 404; 422 `QUERY_HISTORY_NOT_SUPPORTED` (new) |
@@ -1040,7 +1060,6 @@ The new screens are added to `scripts/ux-screens/web.mjs` (headful, never headle
 
 | Point | Why it is open | Issue |
 |---|---|---|
-| One history version for "context changed and 7 items updated" (mock 12) | Saving the context and merging the run are two writes | SCE.7 |
 | Counts of statements, people and databases on the Connections step (mock 03) | The capability answer has `window` only; counts must be computed (rule 8) | SCE.15 |
 | Databricks discovery is written and switched off | No workspace was available: [the checklist](DATABASE-CONNECTIONS.md#databricks-discovery-switched-off) has to be followed first | SCE.10 |
 | A draft's query history choice and the connection's switch | The switch is per connection and needs `connections:write`; a wizard user may lack it | SCE.15 |
@@ -1057,6 +1076,13 @@ The new screens are added to `scripts/ux-screens/web.mjs` (headful, never headle
 **Settled by SCE.5:** the run view shows every stored step, `read_context` first (up to nine rows, not the seven of mock 06); query history lines of the report come with SCE.15.
 
 **Settled by SCE.6:** a draft keeps no query history choice (SCE.15 adds it); draft uploads take no `staged`; there is no name check route.
+
+**Settled by SCE.7**, and where it differs from the mocks:
+
+- Saving the context and merging the update are two history versions, not the one of mock 12.
+- A file is shown as replaced only with the same file name; the same document under a new name is a removed and an added file.
+- The notice that the update did not start is lost on reload.
+- The empty card has no "Where context would help most" questions ([#1354](https://github.com/marinoscar/knecta/issues/1354)).
 
 **Settled by SCE.3:** the library is `pdfjs-dist` 6.5.438; a 50 MB PDF has a limit of its own (52 MB, `CONTEXT_FILE_BODY_LIMIT` and one nginx location); Cancel after an upload is solved by `staged=true`, which adds nothing to the context until Save; original bytes are not kept.
 

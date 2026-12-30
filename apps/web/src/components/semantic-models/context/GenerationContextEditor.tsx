@@ -51,9 +51,11 @@ export interface GenerationContextEditorProps {
   disabled?: boolean;
   /** Tallest the box grows before it scrolls (CSS length). */
   maxHeight?: string;
+  /** Files picked before the editor opened (`ContextFiles`). */
+  takePicked?: () => File[];
 }
 
-export function GenerationContextEditor({ draft, owner, limits, marksNew, label, autoFocus, disabled, maxHeight = '70vh' }: GenerationContextEditorProps) {
+export function GenerationContextEditor({ draft, owner, limits, marksNew, label, autoFocus, disabled, maxHeight = '70vh', takePicked }: GenerationContextEditorProps) {
   const added = useAddedParts(draft);
   const box = useRef<HTMLTextAreaElement>(null);
   const [initialText] = useState(draft.text);
@@ -148,7 +150,7 @@ export function GenerationContextEditor({ draft, owner, limits, marksNew, label,
         ))}
       </Box>
 
-      <ContextFiles key={draft.id} draft={draft} owner={owner} limits={limits} marksNew={marksNew} files={files} disabled={disabled} />
+      <ContextFiles key={draft.id} draft={draft} owner={owner} limits={limits} marksNew={marksNew} files={files} disabled={disabled} takePicked={takePicked} />
     </Box>
   );
 }

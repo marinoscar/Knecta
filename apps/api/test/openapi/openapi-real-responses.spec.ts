@@ -468,6 +468,22 @@ describe('Real responses match the API reference', () => {
       reading.mockRestore();
     });
 
+    it('what a changed context touches (#1341)', async () => {
+      db.semanticModel.findUnique.mockResolvedValue({ id: ID, status: 'ready', modelVersion: 2, generationContext: null, contextParts: [], model: salesDocument() });
+      db.semanticModelSource.findMany.mockResolvedValue([source()]);
+      db.dataConnection.findMany.mockResolvedValue([]);
+      const path = '/api/semantic-models/{id}/context/impact';
+      const params = { id: ID };
+      const body = { parts: [{ kind: 'text', title: '', text: 'A year starts in July.' }, { kind: 'file', title: 'rules.md', text: '## Refunds\n\nThey are excluded.' }] };
+      const { data } = await matches('post', path, 200, { params, body });
+      expect(data).toMatchObject({ everything: true, unchanged: false, changes: [{ kind: 'note_added', partId: null }, { kind: 'file_added', partId: null }] });
+      expect(data.datasets.length).toBeGreaterThan(0);
+      expect(data.metrics.length).toBeGreaterThan(0);
+      await matches('post', path, 400, { params, body: { context: 'x' } });
+      db.semanticModel.findUnique.mockResolvedValue(null);
+      await matches('post', path, 404, { params, body });
+    });
+
     it('Excel workbook check and import (#1262)', async () => {
       const report = { kind: 'semantic_model', mode: 'merge', valid: true, outdated: null };
       const job = (values = {}) =>
@@ -727,13 +743,20 @@ describe('Real responses match the API reference', () => {
       const tables = historyTables(db, { semanticModelId: ID });
       const after = read(next, before);
       await tables.record(before, null, {}, { actorUser: person });
-      await tables.record(after, before, {}, { actorUser: person, ...pin });
+      await tables.record(after, before, { action: 'regenerated', regenerationScope: 'context_change' }, { actorUser: person, ...pin });
 
       const metric = itemByKey(after, 'metric', 'net_revenue');
       await everyRoute('/api/semantic-models/{id}/history', 2, metric.lineageId, [
         '/api/semantic-models/{id}/elements/{elementId}/history',
         { id: ID, elementId: metric.elementId! },
       ]);
+
+      // #1341: the counts of a context change and the kind of run, in the list, the version and a comparison
+      const contextChange = { notesAdded: 0, notesChanged: 1, notesRemoved: 0, filesAdded: 0, filesReplaced: 0, filesRemoved: 0 };
+      const history = '/api/semantic-models/{id}/history';
+      expect((await matches('get', history, 200, { params: { id: ID } })).data.items[0]).toMatchObject({ contextChange, regenerationScope: 'context_change' });
+      expect((await matches('get', `${history}/{version}`, 200, { params: { id: ID, version: '2' } })).data).toMatchObject({ contextChange, regenerationScope: 'context_change' });
+      expect((await matches('get', `${history}/compare`, 200, { params: { id: ID }, query: '?from=1&to=2' })).data).toMatchObject({ contextChange });
 
       // A restore of the model's own properties runs no check, so a dry run and a refusal need no data source
       db.semanticModelElement.count.mockResolvedValue(next.rows.length);

@@ -29,6 +29,12 @@ export interface RegenerationFlowOptions {
 
 export interface RegenerationFlow {
   start: (target: RegenerationTarget) => void;
+  /**
+   * Starts a run that was confirmed elsewhere (#1341) and opens its view; rejects
+   * when it could not start. A run that works already is shown on the page then,
+   * never taken for this one: it may have read the context before the change.
+   */
+  startNow: (request: RegenerationRequest, title: string, version: number) => Promise<void>;
   /** The dialogs; render once. */
   dialogs: ReactNode;
   /** The run whose view was closed while it worked; null when there is none. */
@@ -57,6 +63,20 @@ export function useRegenerationFlow({ modelId, modelVersion, failedTables, sourc
   }, [modelId]);
 
   const start = useCallback((t: RegenerationTarget) => setTarget(t), []);
+
+  const startNow = useCallback(
+    async (request: RegenerationRequest, title: string, version: number) => {
+      try {
+        const { id } = await createRegenerationRun(modelId, request, version);
+        setRun({ id, title, hidden: false });
+      } catch (err) {
+        const live = runInProgressOf(err);
+        if (live) setRun((r) => r ?? { id: live, title: 'A regeneration that was already running', hidden: true });
+        throw err;
+      }
+    },
+    [modelId],
+  );
 
   const confirm = useCallback(
     async (request: RegenerationRequest) => {
@@ -104,5 +124,5 @@ export function useRegenerationFlow({ modelId, modelVersion, failedTables, sourc
       }}
     />
   );
-  return { start, dialogs, status };
+  return { start, startNow, dialogs, status };
 }

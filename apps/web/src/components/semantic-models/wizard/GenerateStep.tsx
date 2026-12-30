@@ -1,6 +1,7 @@
 /** The step "Generate" (mock 05): what the agent will work with, then the start of the run. */
 import type { ReactNode } from 'react';
 import { Alert, Box, Button, Typography } from '@mui/material';
+import { useCanOpenLlmProviders } from '../../../hooks/useCanOpenLlmProviders';
 import { usePolling } from '../../../hooks/usePolling';
 import { useAiBudget, type AiBudget } from '../../../hooks/useAiBudget';
 import type { WizardStepKey } from '../../../services/semanticModelDrafts';
@@ -10,6 +11,7 @@ import { isUnderWay, useAddedParts, type AddedPart, type ContextDraft } from '..
 import { notUsedBecause, partName } from '../context/contextFileText';
 import { FOLLOW_MS, followReading, isBeingRead } from '../context/contextUploads';
 import { areNotesOver, useContextMeasure, type ContextMeter } from '../context/useContextMeasure';
+import { ProviderPageLink } from '../runs/ProviderPageLink';
 import { Hint, SidePanel, StepButtons, StepPanel } from './WizardStep';
 import type { DraftSession } from './draftSession';
 import { timeRange, useColumnsPerCall } from './estimate';
@@ -79,7 +81,8 @@ export function GenerateStep({ picker, session, modelName, isStarting, error, on
   });
   const sqlFiles = parts.filter((p) => p.kind === 'sql' && !notUsedBecause(p)).length;
 
-  const problem = error ? runErrorMessage(error, nameOf) : null;
+  const canOpenProviders = useCanOpenLlmProviders();
+  const problem = error ? runErrorMessage(error, nameOf, canOpenProviders) : null;
   const testing = problem?.testConnectionId ? picker.tests[problem.testConnectionId]?.state : undefined;
   const waits = underWay.length > 0 || meter.over;
 
@@ -96,7 +99,7 @@ export function GenerateStep({ picker, session, modelName, isStarting, error, on
       >
         {problem && (
           <Alert severity={testing === 'ok' ? 'info' : 'error'} role="alert" sx={{ overflowWrap: 'anywhere' }}>
-            {testing === 'ok' ? 'The connection works. Start the agent again.' : problem.message}
+            {testing === 'ok' ? 'The connection works. Start the agent again.' : <ProviderPageLink text={problem.message} />}
             {testing === 'failed' && problem.testConnectionId && ` The test failed: ${picker.tests[problem.testConnectionId]?.message ?? 'no reason given'}`}
             {testing !== 'ok' && (
               <Box sx={{ mt: 0.5 }}>

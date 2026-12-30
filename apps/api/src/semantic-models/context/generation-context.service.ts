@@ -154,6 +154,17 @@ export class GenerationContextService {
   }
 
   /**
+   * The parts as they are, and as `put` would store them (SCE.7, #1341), with
+   * its errors for a list it refuses. `unchanged`: it would write nothing.
+   */
+  async preview(modelId: string, parts: ContextPartWrite[], userId: string): Promise<{ current: StoredPart[]; next: NextPart[]; unchanged: boolean }> {
+    const row = await this.load(modelId);
+    assertModelNotDeleting(row);
+    const { parts: next, same } = await this.nextOf(row, { parts }, userId);
+    return { current: row.contextParts, next, unchanged: same };
+  }
+
+  /**
    * Save a context from a regeneration run (`saveContext: true`). The caller
    * has already checked an `If-Match` it was given; the write is still guarded
    * by the version it read. Returns the model version after the write.
@@ -268,15 +279,7 @@ export class GenerationContextService {
     source: ContextWriteSource,
     opts: { expectedVersion: number; runId?: string; recorded?: Pick<PreparedWrite, 'history' | 'audit'> },
   ): Promise<boolean> {
-    const staged = input.parts ? await this.stagedOf(row, input.parts, userId) : new Map<string, StoredPart>();
-    const parts = input.parts ? resolveContextParts([...row.contextParts, ...staged.values()], input.parts) : textAsParts(input.context).map((p): NextPart => ({ ...p, file: null }));
-    // Uploaded files are saved only into a list that stays within the limit, whatever it leaves out
-    if (staged.size > 0 && parts.filter((p) => p.kind !== 'text').length > MAX_CONTEXT_FILES) throw contextFileLimit();
-    const next = joinContextParts(parts);
-    // One text changes nothing when it is what the AI reads already, however it is split
-    const same = input.parts
-      ? staged.size === 0 && sameParts(parts, row.contextParts) && parts.every((p) => sameFile(p.file, p.stored ? factsOf(p.stored) : null))
-      : next === (row.generationContext ?? null);
+    const { staged, parts, next, same } = await this.nextOf(row, input, userId);
     if (same) return false;
     const now = new Date();
     const meta = opts.recorded?.history ?? ({ action: 'context_updated', actorUserId: userId, runId: opts.runId } as const);
@@ -319,6 +322,20 @@ export class GenerationContextService {
       `Generation context of model ${row.id} ${next === null ? 'cleared' : `set (${parts.length} part(s), ${next.length} characters)`} by user ${userId} (${source})`,
     );
     return true;
+  }
+
+  /** What a write of `input` would store. `same`: the context is that one already. */
+  private async nextOf(row: ContextRow, input: ContextInput, userId: string): Promise<{ staged: Map<string, StoredPart>; parts: NextPart[]; next: string | null; same: boolean }> {
+    const staged = input.parts ? await this.stagedOf(row, input.parts, userId) : new Map<string, StoredPart>();
+    const parts = input.parts ? resolveContextParts([...row.contextParts, ...staged.values()], input.parts) : textAsParts(input.context).map((p): NextPart => ({ ...p, file: null }));
+    // Uploaded files are saved only into a list that stays within the limit, whatever it leaves out
+    if (staged.size > 0 && parts.filter((p) => p.kind !== 'text').length > MAX_CONTEXT_FILES) throw contextFileLimit();
+    const next = joinContextParts(parts);
+    // One text changes nothing when it is what the AI reads already, however it is split
+    const same = input.parts
+      ? staged.size === 0 && sameParts(parts, row.contextParts) && parts.every((p) => sameFile(p.file, p.stored ? factsOf(p.stored) : null))
+      : next === (row.generationContext ?? null);
+    return { staged, parts, next, same };
   }
 
   /** The uploaded files that the list names and that wait to be saved, by id. Only the person who uploaded one can save it. */

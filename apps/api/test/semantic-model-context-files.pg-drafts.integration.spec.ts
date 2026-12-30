@@ -13,7 +13,7 @@
  *   CONTEXT_FILES_IT_DATABASE=context_files npx jest --config ./test/jest.config.js 'semantic-model-context-files\.pg'
  */
 import { PrismaClient } from '@prisma/client';
-import { randomUUID } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 import { Client } from 'pg';
 import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
@@ -101,7 +101,8 @@ describeIfDb('Drafts of the wizard (PostgreSQL, #1340)', () => {
   }
 
   beforeAll(async () => {
-    useEnvironment(database!, {});
+    // A run starts only with a provider (#1370); no model is called
+    useEnvironment(database!, { OPENAI_API_KEY: randomBytes(32).toString('base64') });
     await createFreshDatabase(database!);
     migrateDatabase(database!);
     seedDatabase(database!);
@@ -734,6 +735,29 @@ describeIfDb('Drafts of the wizard (PostgreSQL, #1340)', () => {
         expect((await contextOf(ana, draft.id)).parts).toHaveLength(1);
       }
       expect(await orphans()).toBe(0);
+    });
+
+    it('409 LLM_NOT_CONFIGURED without an AI provider: no run and no audit row, and the draft stays whole (#1370)', async () => {
+      const { LlmService } = require('../src/llm/llm.service');
+      const { BadRequestException } = require('@nestjs/common') as typeof import('@nestjs/common');
+      const draft = await ready(ana);
+      await putContext(ana, draft.id, [{ kind: 'text', title: '', text: 'nota' }]).expect(200);
+      const [runs, audits] = [await db.semanticModelRun.count(), await db.auditEvent.count()];
+      // What LlmService throws for a provider that is missing
+      const none = jest
+        .spyOn(real.module.get(LlmService, { strict: false }) as any, 'getSemanticModelPhaseModels')
+        .mockRejectedValue(new BadRequestException('OpenAI API key not configured'));
+      try {
+        const refused = await start(ana, draft.id);
+        expect([refused.status, refused.body.code]).toEqual([409, 'LLM_NOT_CONFIGURED']);
+      } finally {
+        none.mockRestore();
+      }
+      expect([await db.semanticModelRun.count(), await db.auditEvent.count()]).toEqual([runs, audits]);
+      expect((await contextOf(ana, draft.id)).parts).toHaveLength(1);
+      expect(await orphans()).toBe(0);
+      // Once there is a provider, the same draft starts
+      await start(ana, draft.id).expect(201);
     });
 
     it('makes one run of two requests for one draft at the same time', async () => {

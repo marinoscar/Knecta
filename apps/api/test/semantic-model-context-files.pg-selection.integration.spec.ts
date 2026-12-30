@@ -10,7 +10,7 @@
  *   CONTEXT_FILES_IT_DATABASE=context_files npx jest --config ./test/jest.config.js 'semantic-model-context-files\.pg'
  */
 import { PrismaClient } from '@prisma/client';
-import { randomUUID } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 import request from 'supertest';
 import { bootRealApp, createFreshDatabase, dropDatabase, migrateDatabase, seedDatabase, useEnvironment, type RealApp } from './helpers/auth-pg.helper';
 import { prismaFor } from './helpers/semantic-sources-pg.helper';
@@ -92,7 +92,8 @@ describeIfDb('Context selection on stored data (PostgreSQL, #1339)', () => {
   }
 
   beforeAll(async () => {
-    useEnvironment(database!, {});
+    // A run starts only with a provider (#1370); no model is called
+    useEnvironment(database!, { OPENAI_API_KEY: randomBytes(32).toString('base64') });
     await createFreshDatabase(database!);
     migrateDatabase(database!);
     seedDatabase(database!);

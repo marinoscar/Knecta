@@ -1142,6 +1142,18 @@ const SM_STOPPED_RUN = smRunOnly('r-stopped', 64, {
   name: 'Inventario', status: 'failed', completedAt: ago(41),
   progress: runProgress('prove_relationships', 58, { profile_tables: [120, 120], describe_datasets: [120, 120], prove_relationships: [14, 61] }, { status: 'failed', errorCode: 'interrupted', startedAt: ago(64), finishedAt: ago(41) }),
 });
+/** #1370: the AI provider refused the key, so no table was described. */
+const SM_KEY_TABLES = ['SALES.ORDERS', 'SALES.CUSTOMERS', 'SALES.PRODUCTS'];
+const SM_KEY_REFUSED_RUN = smRunOnly('r-key', 9, {
+  name: 'Pedidos y clientes', status: 'failed', selectedTables: SM_KEY_TABLES, completedAt: ago(8), updatedAt: ago(8),
+  progress: runProgress('describe_datasets', 24, { profile_tables: [3, 3], collect_evidence: [18, 18], describe_datasets: [3, 3] }, { status: 'failed', errorCode: 'llm_key_refused', startedAt: ago(9), finishedAt: ago(8), failedTables: SM_KEY_TABLES, tokensUsed: null }),
+  report: {
+    ...SM_REPORT, outcome: 'failed', phases: SM_PHASES.slice(0, 3).map((ph, i) => ({ ...ph, status: i === 2 ? 'failed' : 'done', promptTokens: 0, completionTokens: 0 })), domains: undefined,
+    datasets: { selected: 3, generated: 0, failed: SM_KEY_TABLES.map((table) => ({ table, reasonCode: 'llm_key_refused', message: 'The AI provider refused the key' })) },
+    relationships: { kept: 0, rejected: 0, proofEnabled: true }, metrics: { kept: 0, rejected: 0, answer: 'skipped', items: [] },
+    validation: { fatal: [], warnings: [], autoFixes: [] }, review: { ran: false, findings: [] },
+  },
+});
 /** The model page finds the live regeneration; `show` opens its view. */
 const regenerationShot = (name, { mock, action }) => ({
   name, path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1500, mock, action,
@@ -2839,6 +2851,115 @@ const contextFilesRespond = (method, path) => {
     ],
   };
 };
+/** #1341: the Context card of the model page, the editor, what a change affects and the update (mocks 07 to 12). */
+const CARD_NOTES = `Net sales exclude returns and orders with STATUS = 'TEST'.
+Fiscal year starts on October 1.
+An "order" is a customer order. A "purchase order" is what we send a supplier.`;
+const CARD_NEW_NOTE = 'A customer is active when it has an order in the last 12 months.';
+const CARD_POLICY = 'Política de devoluciones v2.pdf';
+const cardContext = (parts, over = {}) => {
+  const context = parts.map((x) => x.text).filter(Boolean).join('\n\n') || null;
+  return { ...SMS_CONTEXT, createdBy: { id: 'u-2', name: 'María López' }, updatedBy: { id: 'u-2', name: 'María López' }, updatedAt: ago(200), context, length: context?.length ?? 0, parts, ...over };
+};
+const cardParts = (notes, policy) => [
+  { id: 'cp-1', kind: 'text', title: '', text: notes, addedBy: { id: 'u-2', name: 'María López' }, addedAt: ago(200) },
+  contextFile('cp-2', 'Glosario de ventas.md', { mime: 'text/markdown', bytes: 112_000, words: 18_400 }),
+  contextFile('cp-3', 'Diccionario de datos ERP.pdf', { pages: 214, chars: 610_000 }),
+  policy === CARD_POLICY ? contextFile('cf-10', CARD_POLICY, { pages: 61 }) : contextFile('cp-4', policy, { pages: 58 }),
+];
+const CARD_BEFORE = cardContext(cardParts(CARD_NOTES, 'Política de devoluciones.pdf'));
+const CARD_AFTER = cardContext(cardParts(`${CARD_NOTES}\n${CARD_NEW_NOTE}`, CARD_POLICY), { updatedAt: ago(0), modelVersion: 8 });
+const CARD_EMPTY = cardContext([], { createdBy: null, updatedBy: null, updatedAt: null });
+const CARD_IMPACT = {
+  changes: [
+    { kind: 'file_replaced', partId: 'cp-4', title: CARD_POLICY, everything: false, datasets: ['returns', 'order_lines'], metrics: ['net_sales', 'return_rate'] },
+    { kind: 'file_added', partId: null, title: 'Clientes activos.md', everything: false, datasets: ['customers'], metrics: ['active_customers', 'orders_per_customer'] },
+  ],
+  everything: false, datasets: ['customers', 'order_lines', 'returns'], metrics: ['active_customers', 'net_sales', 'orders_per_customer', 'return_rate'], unchanged: false,
+};
+const CARD_IMPACT_ALL = {
+  changes: [{ kind: 'note_changed', partId: 'cp-1', title: '', everything: true, datasets: SM_DOCUMENT.semantic_model[0].datasets.map((d) => d.name), metrics: ['active_customers', 'net_sales', 'return_rate'] }, CARD_IMPACT.changes[0]],
+  everything: true, datasets: SM_DOCUMENT.semantic_model[0].datasets.map((d) => d.name), metrics: ['active_customers', 'net_sales', 'return_rate'], unchanged: false,
+};
+const CARD_WAITING = [
+  ['relationship', 'orders_to_returns'], ['field', 'orders.status'], ['metric', 'net_sales'], ['metric', 'return_rate'],
+];
+const CARD_UPDATE_RUN = smRun('r-ctx', 0, {
+  completedAt: ago(0),
+  report: {
+    ...SM_REGENERATION_RUN.report,
+    regeneration: {
+      ...SM_REGENERATION_RUN.report.regeneration, scope: 'context_change', datasets: ['customers', 'order_lines', 'orders', 'returns'], includeMetrics: true,
+      merge: { ...SM_REGENERATION_RUN.report.regeneration.merge, proposals: 4 }, items: { proposals: CARD_WAITING.map(([kind, key]) => `${kind}:${key}`) },
+    },
+  },
+});
+const cardWaitingRow = ([kind, key], i) => ({
+  ...SM_METRICS[0], id: `pw-${i}`, kind, key, name: key.split('.').at(-1), dataset: kind === 'field' ? 'orders' : null, reviewStatus: 'accepted', regeneratedProposal: { runId: 'r-ctx', summary: {} },
+});
+/** `after`: the page after a save; the GET answers the new context once it is written. */
+const contextCard = ({ context = CARD_BEFORE, impact = CARD_IMPACT, runs = SM_RUNS, runRefused } = {}) => {
+  let saved = false;
+  return (method, path) => {
+    const p = path.split('?')[0];
+    const q = new URLSearchParams(path.split('?')[1] ?? '');
+    // The page is loaded again for the next size
+    if (p.endsWith('/auth/refresh')) saved = false;
+    if (/\/m-1\/context\/impact$/.test(p)) return impact;
+    if (/\/m-1\/context\/files/.test(p)) return { fileId: 'cf-10', jobId: 'cj-10', staged: true, kind: 'file', fileName: CARD_POLICY, mime: 'application/pdf', bytes: 2_100_000, pages: 61, pagesRead: 61, pagesWithoutText: 0, chars: 150_000, words: 24_000, readStatus: 'read', progress: null };
+    if (/\/m-1\/context$/.test(p)) {
+      if (method !== 'GET') { saved = true; return CARD_AFTER; }
+      return saved ? CARD_AFTER : context;
+    }
+    if (method === 'POST' && /\/m-1\/runs$/.test(p)) return runRefused ? undefined : CARD_UPDATE_RUN;
+    if (method !== 'GET') return undefined;
+    if (/\/semantic-models\/runs\/r-ctx$/.test(p)) return CARD_UPDATE_RUN;
+    if (/\/m-1\/runs$/.test(p)) return saved && !runRefused ? [CARD_UPDATE_RUN, ...SM_RUNS] : runs;
+    if (saved && !runRefused && /\/m-1\/elements$/.test(p)) {
+      const items = CARD_WAITING.map(cardWaitingRow).filter((r) => r.kind === q.get('kind'));
+      return { items, total: items.length, page: 1, pageSize: 100, totalPages: 1, modelVersion: 9 };
+    }
+    if (/\/semantic-models\/m-1$/.test(p)) return { ...smModel(models[0]), name: 'Ventas y operaciones', description: 'Orders, returns and supplier purchases', modelVersion: saved ? 8 : 7, hasGenerationContext: saved || context.context !== null };
+    return undefined;
+  };
+};
+const cardEdit = async (p) => {
+  await p.getByRole('button', { name: 'Edit context' }).click();
+  await p.getByRole('dialog', { name: /Edit context/ }).getByRole('textbox', { name: 'Context' }).press('Control+End');
+  await p.getByRole('textbox', { name: 'Context' }).pressSequentially(`\n${CARD_NEW_NOTE}`);
+  await p.getByLabel('Files to add', { exact: true }).setInputFiles({ name: CARD_POLICY, mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.7') });
+  await p.getByText('New', { exact: true }).waitFor();
+  await p.getByRole('button', { name: 'Remove Política de devoluciones.pdf' }).click();
+  await p.waitForTimeout(900);
+};
+const cardImpact = async (p) => {
+  await cardEdit(p);
+  await p.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
+  await p.getByRole('radio', { name: /Save only/ }).waitFor();
+  await p.waitForTimeout(500);
+};
+const cardSave = async (p) => {
+  await cardImpact(p);
+  await p.getByRole('button', { name: 'Save and update' }).click();
+};
+/** The history with a changed context and the update after it, as its two newest versions. */
+const contextHistory = (method, path) => {
+  const body = HISTORY.respond(method, path);
+  if (!body?.items || !/\/history$/.test(path.split('?')[0])) return body;
+  const [newest] = body.items;
+  const maria = { id: 'u-maria', displayName: 'María López' };
+  const own = (version, minutes, action, over) => ({ ...newest, version, action, createdAt: ago(minutes), actor: maria, current: false, labels: [], counts: {}, elementCount: 0, ...over });
+  return {
+    ...body, currentVersion: 50, total: body.total + 2,
+    items: [
+      own(50, 2, 'regenerated', { regenerationScope: 'context_change', current: true, labels: [{ kind: 'dataset', key: 'returns', fields: ['description'] }], counts: { dataset: { added: 0, changed: 3, removed: 0, affected: 0 }, metric: { added: 0, changed: 4, removed: 0, affected: 0 } }, elementCount: 7 }),
+      own(49, 6, 'context_updated', { contextChange: { notesAdded: 0, notesChanged: 1, notesRemoved: 0, filesAdded: 0, filesReplaced: 1, filesRemoved: 0 } }),
+      { ...newest, current: false }, ...body.items.slice(1),
+    ],
+  };
+};
+const cardShot = (name, extra) => ({ name: `semantic-model-context-${name}`, path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, ...extra });
+
 /** #643: what `context/measure` answers for a request, against a window of `window` tokens (null: not known). */
 function measureAnswer({ parts = [], tables, columns }, window = 1_000_000) {
   const characters = parts.map((x) => (x.kind === 'file' ? `### File: ${x.title}\n${x.text}` : x.text)).join('\n\n').length;
@@ -3806,6 +3927,7 @@ const SHOTS = [
   { name: 'semantic-model-run-running', path: '/semantic-models/runs/r-live', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500 },
   { name: 'semantic-model-run-connection-lost', path: '/semantic-models/runs/r-live', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, ...connectionLost(/\/semantic-models\/runs\/r-live(\/stream)?$/) },
   { name: 'semantic-model-run-stopped', path: '/semantic-models/runs/r-stopped', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
+  { name: 'semantic-model-run-key-refused', path: '/semantic-models/runs/r-key', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: (method, path) => (/\/semantic-models\/runs\/r-key$/.test(path) ? SM_KEY_REFUSED_RUN : undefined) },
   regenerationShot('semantic-model-regeneration-status', {}),
   regenerationShot('semantic-model-regeneration-running', { action: seeRegeneration }),
   regenerationShot('semantic-model-regeneration-connection-lost', connectionLost(REGENERATION, { action: seeRegeneration })),
@@ -3830,6 +3952,12 @@ const SHOTS = [
   wizardShot('semantic-model-wizard-context-over', { path: '/semantic-models/new?draft=d-context-over', viewports: ['desktop', 'phone'], tall: true, contextWindow: 16_000, action: wizardLongNotes }),
   wizardShot('semantic-model-wizard-connections', { path: '/semantic-models/new?draft=d-connections', tall: true }),
   wizardShot('semantic-model-wizard-generate', { path: '/semantic-models/new?draft=d-generate', tall: true, settle: 2000 }),
+  // #1370: a start that is refused because there is no AI provider
+  wizardShot('semantic-model-wizard-generate-no-provider', {
+    path: '/semantic-models/new?draft=d-generate', viewports: ['desktop', 'phone'], tall: true, settle: 1500,
+    mock: (method, p) => (method === 'POST' && /\/semantic-models\/runs$/.test(p) ? { status: 409, json: { code: 'LLM_NOT_CONFIGURED', message: 'No AI provider is configured' } } : undefined),
+    action: async (p) => { await p.getByRole('button', { name: 'Generate', exact: true }).click(); await p.getByText('No AI provider is set up.').waitFor(); },
+  }),
   wizardShot('semantic-model-wizard-generate-reading', { path: '/semantic-models/new?draft=d-reading', viewports: ['desktop', 'phone'], tall: true, settle: 2000 }),
   wizardShot('semantic-model-wizard-resume', {
     path: '/semantic-models/new', viewports: ['desktop', 'phone'],
@@ -4171,6 +4299,32 @@ const SHOTS = [
       await p.waitForTimeout(1500);
     },
   },
+  // #1341 (mocks 07 to 12): the Context card with and without a context, the editor, what a change affects, the update and its version
+  cardShot('card', { tall: true, respond: contextCard() }),
+  cardShot('card-empty', { tall: true, respond: contextCard({ context: CARD_EMPTY }) }),
+  cardShot('card-many', {
+    modes: ['dark'], tall: true,
+    respond: contextCard({ context: cardContext([{ ...CARD_BEFORE.parts[0], text: Array.from({ length: 12 }, () => CARD_NOTES).join('\n') }, ...Array.from({ length: 50 }, (_, i) => contextFile(`cm-${i}`, `Manual de ventas ${i + 1}.pdf`, i === 1 ? { pages: 40, pagesWithoutText: 6, readStatus: 'partial', readCode: 'NO_TEXT' } : { pages: 20 + i }))]) }),
+  }),
+  cardShot('card-edit', { dialog: true, sizes: { desktop: { width: 1440, height: 1200 }, phone: { width: 390, height: 1200 } }, respond: contextCard(), action: cardEdit }),
+  cardShot('impact', { dialog: true, sizes: { desktop: { width: 1440, height: 1200 }, phone: { width: 390, height: 1100 } }, respond: contextCard(), action: cardImpact }),
+  cardShot('impact-everything', { modes: ['dark'], dialog: true, sizes: { desktop: { width: 1440, height: 1200 }, phone: { width: 390, height: 1100 } }, respond: contextCard({ impact: CARD_IMPACT_ALL }), action: cardImpact }),
+  cardShot('updated', {
+    tall: true, respond: contextCard(),
+    action: async (p) => {
+      await cardSave(p);
+      const close = p.getByRole('dialog').getByRole('button', { name: /^(Close|Done)/ });
+      await close.first().click();
+      await p.getByRole('button', { name: 'Compare the 4 items' }).waitFor();
+      await p.waitForTimeout(800);
+    },
+  }),
+  cardShot('not-started', {
+    modes: ['dark'], respond: contextCard({ runRefused: true }),
+    mock: (method, path) => (method === 'POST' && /\/m-1\/runs$/.test(path) ? { status: 429, json: { code: 'TOKEN_BUDGET_EXCEEDED', message: 'You reached your daily token limit. It starts again at midnight UTC.' } } : undefined),
+    action: async (p) => { await cardSave(p); await p.getByRole('button', { name: 'Start the update' }).waitFor(); await p.waitForTimeout(500); },
+  }),
+  { name: 'semantic-model-history-context', path: '/semantic-models/m-1/history', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: contextHistory },
   { name: 'semantic-model-regenerate-context', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('button', { name: 'Regenerate this dataset' }).click(); await p.waitForTimeout(800); } },
   {
     name: 'semantic-model-regenerate-context-override', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200,
