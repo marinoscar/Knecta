@@ -133,6 +133,25 @@ describe('StepResultPreview', () => {
     expect(screen.getByText('Step 2 · 2 rows')).toBeInTheDocument();
   });
 
+  it('writes each cell as the final table does: formats of the event, else by name and values (NF.2)', () => {
+    const rows = [
+      [2023, 900, '02134', '2026-12-01T00:00:00.000Z', null],
+      [2024, 1200.5, '10001', '2026-12-02T00:00:00.000Z', 'a'],
+    ];
+    const columns = ['order_year', 'total', 'zip', 'day', 'note'];
+    const formats = [{ kind: 'year', source: 'sql' } as const, { kind: 'amount', decimals: 2, source: 'sql' } as const, null, null, null];
+    expect(extractEarlyResults([stepResult({ columns, rows, formats })])[0].formats).toEqual(formats);
+
+    for (const given of [formats, undefined]) {
+      const { unmount } = render(<StepResultPreview events={[stepResult({ columns, rows, formats: given })]} />);
+      const cells = screen.getAllByRole('cell').map((c) => c.textContent);
+      expect(cells.slice(0, 5)).toEqual(['2023', given ? '900.00' : '900.0', '02134', '2026-12-01', 'NULL']);
+      expect(screen.getByRole('columnheader', { name: 'order_year' })).toHaveClass('MuiTableCell-alignLeft');
+      expect(screen.getByRole('columnheader', { name: 'total' })).toHaveClass('MuiTableCell-alignRight');
+      unmount();
+    }
+  });
+
   it('renders nothing without step results', () => {
     const { container } = render(<StepResultPreview events={phaseEvents} />);
     expect(container.querySelector('[data-testid="step-result-preview"]')).toBeNull();

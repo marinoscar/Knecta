@@ -2150,6 +2150,44 @@ const answerCardChatDetail = {
     },
   ],
 };
+// NF.2 (#1486): sales by year. A year is a label (no separator), amounts keep
+// their decimals and a share shows %. Invented numbers.
+const salesByYearRows = [
+  [2023, 8120, '9874120.5', 1216.02, 31.4],
+  [2024, 9645, '11203980', 1161.64, 33.05],
+  [2025, 10212, '12480350.75', 1222.13, 34.8],
+  [2026, 9987, '11965004.2', 1198.06, 36.25],
+];
+const salesByYearColumns = [
+  { name: 'order_year', label: 'Order year', type: 'number', format: { kind: 'year', source: 'sql' } },
+  { name: 'orders', label: 'Orders', type: 'number', format: { kind: 'count', decimals: 0, source: 'sql' } },
+  { name: 'total_net_amount', label: 'Total net amount', type: 'number', format: { kind: 'amount', decimals: 2, source: 'sql' } },
+  { name: 'avg_order_value', label: 'Average order value', type: 'number', format: { kind: 'number', decimals: 2, source: 'default' } },
+  { name: 'repeat_share', label: 'Repeat customers', type: 'number', format: { kind: 'percent', decimals: 1, percentScale: 'percent', source: 'sql' } },
+];
+const salesByYearSql = "SELECT EXTRACT(YEAR FROM o.order_date) AS order_year, COUNT(*) AS orders,\n  SUM(o.net_amount) AS total_net_amount, AVG(o.net_amount) AS avg_order_value,\n  100.0 * SUM(o.is_repeat) / COUNT(*) AS repeat_share\nFROM sales.orders o\nGROUP BY 1\nORDER BY 1";
+const salesByYearChatDetail = {
+  ...evidenceChatDetail, id: 'ch-years', name: 'Sales by year, Sofía Ramírez', ontologyId: 'o-1', ontology: { id: 'o-1', name: 'Sales knowledge graph', status: 'ready', datasetCount: 8, semanticModelId: 'm-1' },
+  messages: [
+    { ...evidenceChatDetail.messages[0], id: 'msg-y1', chatId: 'ch-years', content: 'What were the total sales for each year?' },
+    {
+      ...evidenceChatDetail.messages[1], id: 'msg-y2', chatId: 'ch-years',
+      content: 'The best year was **2025**, with a total net amount of 12,480,350.75.',
+      metadata: {
+        ...evidenceChatDetail.messages[1].metadata,
+        datasetsUsed: ['orders'], caveats: [],
+        dataLineage: { datasets: ['orders'], joins: [], grain: 'year', rowCount: 4, timeWindow: 'All data' },
+        toolCalls: [{ phase: 'executor', name: 'query_database', args: { sql: salesByYearSql }, result: '4 rows' }],
+        evidence: undefined,
+        stepResults: [{
+          stepId: 1, description: 'Sales by year', strategy: 'sql',
+          sqlResult: { rowCount: 4, columns: salesByYearColumns.map((c) => c.name), data: '', truncated: false, rows: salesByYearRows },
+          columns: salesByYearColumns,
+        }],
+      },
+    },
+  ],
+};
 const verifiedQueries = [
   { id: 'vq-1', ontologyId: 'o-1', question: 'Net revenue by region for a quarter', sql: revenueSql, notes: 'Net = after discounts and returns. Quarters are calendar quarters.', status: 'active', sourceMessageId: 'msg-x', lastValidatedAt: ago(80), lastValidationError: null, createdByUserId: 'u-1', createdByUser: { id: 'u-1', email: me.email, displayName: me.displayName }, createdAt: ago(60 * 24 * 6), updatedAt: ago(80) },
   { id: 'vq-2', ontologyId: 'o-1', question: 'Average order value per customer segment', sql: 'SELECT c.segment, AVG(o.net_amount) AS aov\nFROM sales.orders o\nJOIN sales.customers c ON c.id = o.customer_id\nGROUP BY c.segment', notes: null, status: 'active', sourceMessageId: null, lastValidatedAt: ago(80), lastValidationError: null, createdByUserId: 'u-1', createdByUser: { id: 'u-1', email: me.email, displayName: me.displayName }, createdAt: ago(60 * 24 * 4), updatedAt: ago(80) },
@@ -3777,7 +3815,7 @@ function respond(method, path) {
     [/^\/data-agent\/chats$/, () => chatList(q)],
     [/^\/data-agent\/chats\/([^/]+)\/share$/, () => null],
     [/^\/data-agent\/chats\/[^/]+\/messages\/[^/]+\/traces$/, () => []],
-    [/^\/data-agent\/chats\/([^/]+)$/, (m) => ({ 'ch-2': feedbackChatDetail, 'ch-3': verifiedChatDetail, 'ch-4': evidenceChatDetail, 'ch-5': answerCardChatDetail, 'ch-6': insightsChatDetail, 'ch-7': researchChatDetail, 'ch-8': researchRunChatDetail, 'ch-9': researchReportChatDetail, 'ch-860': investigatedChatDetail })[m[1]] ?? chatDetail],
+    [/^\/data-agent\/chats\/([^/]+)$/, (m) => ({ 'ch-2': feedbackChatDetail, 'ch-3': verifiedChatDetail, 'ch-4': evidenceChatDetail, 'ch-5': answerCardChatDetail, 'ch-6': insightsChatDetail, 'ch-7': researchChatDetail, 'ch-8': researchRunChatDetail, 'ch-9': researchReportChatDetail, 'ch-years': salesByYearChatDetail, 'ch-860': investigatedChatDetail })[m[1]] ?? chatDetail],
     [/^\/data-agent\/preferences$/, () => []],
     [/^\/llm\/models$/, () => ({ models: ASK_MODELS, available: true })],
     [/^\/llm\/providers$/, () => ({ providers: q.get('scope') === 'all' ? adminLlmProviders : llmProviders })],
@@ -5015,6 +5053,7 @@ const SHOTS = [
   { name: 'agent-evidence', path: '/agent/ch-4', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: openEvidenceReceipt },
   // DA4.21: a data answer as a card (headline, how the question was read, chart), then its table and actions.
   { name: 'agent-answer-card', path: '/agent/ch-5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'answer-card') },
+  { name: 'agent-answer-numbers', path: '/agent/ch-years', viewports: ['desktop', 'phone'], modes: ['dark'], action: (p) => scrollAnswerTo(p, 'result-table') },
   { name: 'agent-answer-card-table', path: '/agent/ch-5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'result-table') },
   // #649: an answer over two connections, its evidence and its queries, a refusal, and the suite that measures it.
   { name: 'agent-cross-connection', path: '/agent/ch-649', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: crossSourceRespond, action: (p, vp) => (vp === 'phone' ? centreOn(p, 'connections-read') : scrollAnswerTo(p, 'answer-card')) },

@@ -1,6 +1,6 @@
 # Number formats of result columns
 
-Status: the format is worked out and sent (NF.1, #1485), and the answer text and the Deep research report write numbers in it (NF.8, #1492; epic #1484). The web does not draw it yet: see "Not built yet".
+Status: the format is worked out and sent (NF.1, #1485), the web result table and live preview draw it (NF.2, #1486), and the answer text and the Deep research report write numbers in it (NF.8, #1492; epic #1484). Charts do not yet: see "Not built yet".
 
 An answer once showed the year 2023 as `2,023`. A number alone does not say what it is, so the API decides, for every numeric column of a result, what the number means. The web and later consumers only draw it.
 
@@ -84,6 +84,15 @@ A name that only says percent (`margin_pct`) does not make a percent: the scale 
 
 A `year` from the SQL is refused when a value is not a whole number from 0 to 9999.
 
+## In the web
+
+`apps/web/src/ui/numberFormat.ts` (design system §8.15):
+
+- `formatNumberValue` behaves as the API's and runs the same vectors; its locale is the browser's.
+- The result table (also in a shared chat) and the live preview write a numeric cell with `formatNumberCell`: the column's format, else `fallbackFormat` (rules 3 and 4 over the stored rows; the SQL is not read). A value of 1e15 or more is shown as it is.
+- `year` and `code` columns are left-aligned. Where the shown text says something else than the value (rounded, `%`, currency, unit), the table gives the exact value on hover, focus and to assistive technology.
+- The research report shows no table of stored rows.
+
 ## Where it is
 
 - `stepResults[].columns[].format` in message metadata (Standard mode, the joined result of several connections included), absent when a column has none.
@@ -115,7 +124,6 @@ The rows fallback of both (`column = value` lines) shows the raw values.
 
 ## Not built yet
 
-- NF.2 (#1486): the web result table and preview draw the formats.
 - NF.3 (#1487): charts.
 - NF.4 (#1488): formats stored on fields and metrics of the semantic model, and used in answers.
 - NF.5 (#1489): editors.

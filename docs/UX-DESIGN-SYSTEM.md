@@ -1061,6 +1061,7 @@ export { useBreakpoint, type Breakpoint } from './useBreakpoint';
 export { APP_BAR_HEIGHT, BOTTOM_BAR_HEIGHT, SAFE_AREA_BOTTOM, aboveBottomBar } from './bottomBar';
 export { YamlCodeEditor, type YamlLineMark } from './YamlCodeEditor';
 export { SqlCodeEditor, type SqlLineMark } from './SqlCodeEditor';
+// Numbers from data (§8.15): formatNumberValue, formatNumberCell, exactValueOf, fallbackFormat
 // Dates and times (§8.14): the formatters of './time', the zone store and math of './timeZone'
 export { DateTime } from './DateTime';
 export { RelativeTime } from './RelativeTime';
@@ -1272,6 +1273,33 @@ The progress of work that runs in the background: its card, its compact list for
 - **A calendar day** (`YYYY-MM-DD`, such as a UTC usage day) is written with `formatCalendarDay`, which never converts it. Dates that are values of warehouse data are not converted either.
 - **Over a list of times:** `<TimeZoneNote />` names the zone and links to the profile.
 - Durations and countdowns are not dates and keep their own helpers.
+
+### 8.15 Numbers from data: `ui/numberFormat.ts`
+
+A number that comes from a result (a year, a total, a share) is written in its **column's format**, which the API works out ([`specs/NUMBER-FORMATS.md`](specs/NUMBER-FORMATS.md)). The browser's language decides the separators. Counters of the interface (rows, tokens, answers) are not data and stay `toLocaleString()`.
+
+| Kind | Shown as | Side |
+|---|---|---|
+| `year` | `2023` | left, header included: a label |
+| `code` | `10452` | left, header included: a label |
+| `count` | `12,450` | right |
+| `amount` | `12,480,350.75`, `$12,480,350.75` | right |
+| `percent` | `12.5%` | right |
+| `unit` | `40.5 kg` | right |
+| `number` | `0.0342`, `1,234.57` | right |
+
+- **Numbers use tabular figures**, and every cell of a column has the same number of decimals. Work the format out once per column, not per cell.
+- **A column without a format** (a chat stored before formats) takes `fallbackFormat(name, values)`: a year or code by name **and** values, else decimals by size. Never a guessed percent, amount or unit.
+- **A value of 1e15 or more, or text that is not a number, is shown as it is.**
+- **The exact value:** when the text is rounded or has `%`, a currency or a unit, the cell has a tooltip with the raw value and the accessible name "<shown>, exact value <raw>" (`exactValueOf`). Such cells of a table share **one** tab stop; the arrow keys move between them.
+- **Display only:** sorting, Copy and Download CSV use the raw value.
+- **The live preview writes each cell as the final table does** (`NULL` for no value, where the table shows a dash).
+
+```tsx
+import { fallbackFormat, formatNumberCell } from '../../ui';
+const format = column.format ?? fallbackFormat(column.name, values);
+formatNumberCell(value, format);
+```
 
 ---
 
@@ -1822,6 +1850,15 @@ Screenshots: `docs/ux/screenshots/web-agent-activity-{line,log,slow,done,researc
 <tr>
 <td align="center"><img src="ux/screenshots/web-agent-answer-card-phone-dark.png" width="200" alt="Answer card on a phone, dark"></td>
 <td align="center"><img src="ux/screenshots/web-agent-answer-card-table-phone-dark.png" width="200" alt="Result table on a phone, dark: first column fixed"></td>
+</tr>
+</table>
+
+Numbers in the table are written in their column's format (§8.15):
+
+<table>
+<tr>
+<td align="center"><b>Sales by year, desktop, dark</b><br><img src="ux/screenshots/web-agent-answer-numbers-desktop-dark.png" width="420" alt="A result table by year: years without a separator on the left, amounts with two decimals and a percent on the right, dark"></td>
+<td align="center"><img src="ux/screenshots/web-agent-answer-numbers-phone-dark.png" width="200" alt="The same result table on a phone, dark: the year column is fixed"></td>
 </tr>
 </table>
 
@@ -2922,6 +2959,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `agent-model-list` | `/agent/ch-6` (the list from the model's name) | desktop, phone | dark |
 | `agent-long-names` | `/agent/ch-6` (longest names) | desktop, w360 | dark |
 | `agent-model-removed` | `/agent/ch-6` (the model was taken away) | desktop, phone | dark |
+| `agent-answer-numbers` | `/agent/ch-years` (a result by year, number formats) | desktop, phone | dark |
 | `agent-answer-card` | `/agent/ch-5` (the answer card) | desktop, phone | light, dark |
 | `agent-answer-card-table` | `/agent/ch-5` (the result table of the card) | desktop, phone | light, dark |
 | `ontology-verified-queries` | `/ontologies/o-1 (Verified queries tab)` | desktop, phone | light, dark |

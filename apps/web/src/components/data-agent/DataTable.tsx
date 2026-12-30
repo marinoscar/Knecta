@@ -8,10 +8,16 @@ import {
   TableHead,
   TableRow,
   useTheme,
+  type TableCellProps,
 } from '@mui/material';
 
 interface TableComponentProps {
   children?: React.ReactNode;
+}
+
+/** A cell of a result table may state its side; a Markdown table passes none. */
+interface CellProps extends TableComponentProps {
+  align?: TableCellProps['align'] | 'char';
 }
 
 function DataTable({ children }: TableComponentProps) {
@@ -102,11 +108,12 @@ function DataTableRow({ children }: TableComponentProps) {
   return <TableRow hover>{children}</TableRow>;
 }
 
-function DataTableHeaderCell({ children }: TableComponentProps) {
+function DataTableHeaderCell({ children, align }: CellProps) {
   const theme = useTheme();
 
   return (
     <TableCell
+      align={align === 'char' ? undefined : align}
       sx={{
         fontWeight: 'bold',
         fontSize: '0.75rem',
@@ -124,9 +131,10 @@ function DataTableHeaderCell({ children }: TableComponentProps) {
   );
 }
 
-function DataTableCell({ children }: TableComponentProps) {
+function DataTableCell({ children, align }: CellProps) {
   return (
     <TableCell
+      align={align === 'char' ? undefined : align}
       sx={{
         fontFamily: '"Roboto Mono", "Consolas", "Courier New", monospace',
         fontSize: '0.75rem',
