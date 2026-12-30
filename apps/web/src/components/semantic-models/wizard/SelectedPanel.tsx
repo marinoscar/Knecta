@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
 import { Alert, Box, Button, IconButton, Tooltip, Typography } from '@mui/material';
 import { Close as CloseIcon } from '@mui/icons-material';
 import { MAX_RUN_CONNECTIONS, MAX_RUN_TABLES, schemaLabel } from '../../../services/catalog';
@@ -6,8 +6,7 @@ import { timeRange, useColumnsPerCall } from './estimate';
 import type { TablePicker } from './useTablePicker';
 import { tableKey, type SelectedTable } from './useTableSelection';
 
-/** Tables shown per connection, and how many more each "Show more" adds. The panel scrolls with the page, so it starts short. */
-const SHOWN = { panel: 5, sheet: 50 };
+/** Tables shown per connection, and how many more each "Show more" adds. */
 const STEP = 50;
 
 const n = (v: number) => v.toLocaleString('en-US');
@@ -31,19 +30,22 @@ function Fact({ label, children }: { label: string; children: string }) {
 
 export interface SelectedPanelProps {
   picker: TablePicker;
-  /** Closes the sheet; without it this is the panel beside the screens. */
-  onClose?: () => void;
+  onClose: () => void;
+  /** Between the heading and the tables. */
+  children?: ReactNode;
 }
 
-/** The chosen tables, what the model will read and roughly how long that takes: a sheet, or a panel from `lg` (#890, D4). */
-export function SelectedPanel({ picker, onClose }: SelectedPanelProps) {
+/** The chosen tables, what the model will read and roughly how long that takes: the sheet of "Tables" (#890, D4). */
+export function SelectedPanel({ picker, onClose, children }: SelectedPanelProps) {
   const { selection, nameOf, unusable } = picker;
   const [shown, setShown] = useState<Record<string, number>>({});
   const { columnsPerCall, known: settingKnown } = useColumnsPerCall();
   const title = useRef<HTMLHeadingElement>(null);
 
   const tables = [...selection.tables.values()];
-  const groups = selection.connectionIds.map((id) => ({ id, tables: tables.filter((t) => t.connectionId === id) }));
+  const byConnection = new Map<string, SelectedTable[]>(selection.connectionIds.map((id) => [id, []]));
+  for (const t of tables) byConnection.get(t.connectionId)?.push(t);
+  const groups = [...byConnection].map(([id, own]) => ({ id, tables: own }));
   const counted = tables.filter((t) => t.columnCount !== undefined);
   const columns = counted.reduce((sum, t) => sum + (t.columnCount ?? 0), 0);
   const uncounted = tables.length - counted.length;
@@ -68,15 +70,14 @@ export function SelectedPanel({ picker, onClose }: SelectedPanelProps) {
             Clear all
           </Button>
         )}
-        {onClose && (
-          <Button onClick={onClose} sx={{ minHeight: 44 }}>
-            Close
-          </Button>
-        )}
+        <Button onClick={onClose} sx={{ minHeight: 44 }}>
+          Close
+        </Button>
       </Box>
 
-      {/* The sheet scrolls below its header; the panel scrolls with the page */}
-      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, ...(onClose && { overflowY: 'auto', minHeight: 0, '& > *': { flexShrink: 0 } }) }}>
+      {/* The sheet scrolls below its header */}
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 1.5, overflowY: 'auto', minHeight: 0, '& > *': { flexShrink: 0 } }}>
+        {children}
         {tables.length === 0 && (
           <Typography variant="body2" color="text.secondary">
             Tick tables from any connection. The model uses the connections they come from.
@@ -84,8 +85,7 @@ export function SelectedPanel({ picker, onClose }: SelectedPanelProps) {
         )}
 
         {groups.map((group) => {
-          const first = onClose ? SHOWN.sheet : SHOWN.panel;
-          const limit = shown[group.id] ?? first;
+          const limit = shown[group.id] ?? STEP;
           const rest = group.tables.length - limit;
           const name = nameOf(group.id);
           const test = picker.tests[group.id];
@@ -117,7 +117,7 @@ export function SelectedPanel({ picker, onClose }: SelectedPanelProps) {
                   <SelectedRow key={tableKey(t)} table={t} connection={name} onRemove={() => selection.remove([tableKey(t)])} focusTitle={focusTitle} />
                 ))}
               </Box>
-              {(rest > 0 || broken || group.tables.length > SHOWN.panel) && (
+              {(broken || group.tables.length > 1) && (
                 <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1 }}>
                   {rest > 0 && (
                     <Button size="small" aria-label={`${more(rest)} tables of ${name}`} onClick={() => setShown((s) => ({ ...s, [group.id]: limit + STEP }))} sx={{ minHeight: 44 }}>

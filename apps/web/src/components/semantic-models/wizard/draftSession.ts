@@ -77,7 +77,8 @@ let signedInRound = 0;
 const same = (a: readonly unknown[], b: readonly unknown[]) => a === b || (a.length === b.length && a.every((v, i) => v === b[i]));
 
 /** Column counts that a listing gave since are no change. */
-const sameTables = (a: readonly SelectedTable[], b: readonly SelectedTable[]) => a === b || same(a.map(tableKey), b.map(tableKey));
+const sameTables = (a: readonly SelectedTable[], b: readonly SelectedTable[]) =>
+  a === b || (a.length === b.length && a.every((t, i) => t === b[i] || (tableKey(t) === tableKey(b[i]) && t.via === b[i].via && t.q === b[i].q)));
 
 /** The typed texts of a context: the main one, then each other with its key. A file is not saved with them. */
 const typedTexts = (context: ContextDraft): readonly string[] => [context.text(), ...context.added().flatMap((p) => (p.kind === 'text' ? [p.key, p.text] : []))];
@@ -127,7 +128,7 @@ function openSession(draft: ModelDraft, stored: DraftContext): DraftSession {
       ...(has('step') ? { step: fields.step } : {}),
       // Together: the API refuses a table of a connection that is not in the list
       ...(has('connectionIds', 'selection')
-        ? { connectionIds: [...fields.connectionIds], selection: fields.selection.map(({ connectionId, database, schema, table }) => ({ connectionId, database, schema, table })) }
+        ? { connectionIds: [...fields.connectionIds], selection: fields.selection.map(({ columnCount: _, ...table }) => table) }
         : {}),
     };
     if (Object.keys(body).length === 0) return;

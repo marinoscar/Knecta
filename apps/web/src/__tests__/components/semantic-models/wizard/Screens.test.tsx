@@ -1,279 +1,273 @@
-/** The Sources and Databases screens of "Choose tables" (#893): moving between them, what a card says, and what keeps the screen still. */
-import { describe, it, expect } from 'vitest';
+/** "Or browse, one level at a time" of the step "Tables" (#1343): databases, their schemas, a schema to take whole or open, and data lakes. */
+import { describe, it, expect, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { http } from 'msw';
 import { server } from '../../../mocks/server';
 import {
-  ALL_PERMISSIONS, LAKE, WAREHOUSE, bar, card, click, fail, findCard, findDatabase, ok, openWarehouse, ref, renderWizard,
-  draftOf, serveCatalog, tableBox, type, type FakeConnection,
+  LAKE, WAREHOUSE, SEARCH, click, fail, findLevelItem, findSchemaCard, last, many, ok, openSchema, renderWizard, selectedCount, serveCatalog, tableBox,
+  type FakeConnection,
 } from './fixtures';
 
-const without = (permission: string) => ALL_PERMISSIONS.filter((p) => p !== permission);
-const heading = (name: string | RegExp) => screen.queryByRole('heading', { name });
-const SOURCES = 'Where are the tables?';
+// The pause after typing is the same as the search's, covered in TableSearch.test.tsx
+vi.mock('../../../../components/semantic-models/tables', async () => {
+  const actual = await vi.importActual<typeof import('../../../../components/semantic-models/tables')>('../../../../components/semantic-models/tables');
+  return { ...actual, useDebounced: <T,>(value: T) => actual.useDebounced(value, 5) };
+});
+
+const soon = { timeout: 3000 };
+const ready = () => screen.findByRole('searchbox', { name: SEARCH });
+const browse = () => within(screen.getByRole('region', { name: 'Browse' }));
+const names = (noun: string) => within(browse().getByRole('list', { name: noun })).getAllByRole('button').map((b) => b.textContent);
+const filter = (noun: string, value: string) => fireEvent.change(browse().getByRole('searchbox', { name: `Filter ${noun}` }), { target: { value } });
+/** Chooses the connection to browse. */
+async function chooseConnection(name: string) {
+  fireEvent.mouseDown(browse().getByRole('combobox', { name: /Connection to browse/ }));
+  fireEvent.click(await screen.findByRole('option', { name }));
+}
 
 const BRANCHES: FakeConnection = {
   id: 'branches',
   name: 'Branches',
   databaseName: 'norte',
   listing: { status: 'complete' },
-  databases: Object.fromEntries(['centro', 'este', 'norte', 'oeste', 'puerto', 'sur', 'valle', 'zona'].map((d) => [d, { public: ['stock', 'visits'] }])),
+  databases: Object.fromEntries(['centro', 'este', 'norte', 'oeste'].map((d) => [d, { public: ['stock', 'visits'] }])),
 };
 
-/** Holds the databases of one connection until released. */
-function hold(id: string, databases: string[]) {
-  let release!: () => void;
-  const held = new Promise<void>((resolve) => (release = resolve));
-  let answered = false;
-  server.use(
-    http.get(`*/api/catalog/connections/${id}/tree`, async ({ request }) => {
-      if (new URL(request.url).searchParams.get('database') !== null) return ok({ schemas: [] });
-      await held;
-      answered = true;
-      return ok({ databases: databases.map((name) => ({ name })) });
-    }),
-  );
-  return async () => {
-    release();
-    await waitFor(() => expect(answered).toBe(true));
-    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
-  };
+async function start(connections: FakeConnection[] = [WAREHOUSE]) {
+  const log = serveCatalog({ connections });
+  renderWizard();
+  await ready();
+  return log;
 }
 
-describe('moving between the screens', () => {
-  it('starts with one card per source, and reads no source for it', async () => {
-    const log = serveCatalog({ connections: [WAREHOUSE, LAKE] });
-    renderWizard();
-    expect(await findCard('Warehouse')).toHaveAccessibleName('Warehouse, PostgreSQL');
-    expect(card('Lake')).toBeInTheDocument();
-    expect(heading(SOURCES)).toBeInTheDocument();
-    expect(screen.queryByRole('tab')).not.toBeInTheDocument();
-    expect(log.tree).toEqual([]);
+describe('the databases and schemas', () => {
+  it('shows the schemas of the only database at once, with their table counts', async () => {
+    const log = await start();
+    expect(await findLevelItem('schemas', 'public')).toHaveAttribute('aria-pressed', 'false');
+    expect(await findLevelItem('databases', 'sales')).toHaveAttribute('aria-pressed', 'true');
+    expect(browse().getByRole('heading', { name: 'Schemas in sales · 2' })).toBeInTheDocument();
+    expect(browse().getByLabelText('3 tables')).toBeInTheDocument();
+    expect(browse().getByLabelText('1 table')).toBeInTheDocument();
+    expect(browse().queryByRole('combobox')).not.toBeInTheDocument();
+    // One request for each level, the first page
+    expect(log.tree.map((t) => [t.database, t.page])).toEqual([[null, 1], ['sales', 1]]);
+    // No table is listed before a schema is opened
+    expect(log.tables).toEqual([]);
   });
 
-  it('opens the tables of a source with one database, without the databases in between', async () => {
-    const log = serveCatalog();
-    renderWizard();
-    const seen: string[] = [];
-    await findCard('Warehouse');
-    const watch = new MutationObserver(() => seen.push(document.querySelector('h2')?.textContent ?? ''));
-    watch.observe(document.body, { childList: true, subtree: true });
-    await openWarehouse();
-    watch.disconnect();
-    expect(seen.some((h) => /choose a database/.test(h))).toBe(false);
-    expect(heading('Choose tables')).toHaveFocus();
-    // One database is no choice: its name is no button
-    expect(screen.queryByRole('button', { name: /^All databases/ })).not.toBeInTheDocument();
-    expect(log.tree.filter((t) => t.database === null)).toHaveLength(1);
-
-    click('All sources, from Warehouse');
-    expect(card('Warehouse')).toHaveAccessibleName('Warehouse, PostgreSQL, 1 database');
-    // Known now: a second opening asks nothing
-    await openWarehouse();
-    expect(log.tree.filter((t) => t.database === null)).toHaveLength(1);
+  it('starts in the saved database of several, marks it, and browses another', async () => {
+    await start([BRANCHES]);
+    expect(await findLevelItem('databases', 'norte')).toHaveAttribute('aria-pressed', 'true');
+    expect(names('databases')).toEqual(['centro', 'este', 'nortesaved', 'oeste']);
+    expect(browse().getByRole('heading', { name: 'Databases · 4' })).toBeInTheDocument();
+    fireEvent.click(await findLevelItem('databases', 'oeste'));
+    expect(await browse().findByRole('heading', { name: 'Schemas in oeste · 1' })).toBeInTheDocument();
+    await openSchema('public');
+    fireEvent.click(await screen.findByLabelText('Select stock, Branches, oeste / public'));
+    const card = screen.getByRole('region', { name: 'schema public' });
+    expect(within(card).getByText('1 selected')).toBeInTheDocument();
+    expect(selectedCount()).toBe('1 table');
   });
 
-  it('opens the databases of a source with several, then the tables of one, and back', async () => {
-    const log = serveCatalog({ connections: [BRANCHES] });
-    renderWizard();
-    fireEvent.click(await findCard('Branches'));
-    const databasesHeading = await screen.findByRole('heading', { name: 'Branches: choose a database' });
-    // The focus follows in an effect, after the screen is in the document
-    await waitFor(() => expect(databasesHeading).toHaveFocus());
-    expect(screen.getByText('This login can read 8 databases. The connection opens on norte by default.')).toBeInTheDocument();
-    expect(await findDatabase('norte')).toHaveAccessibleName('norte, default');
-    expect(within(screen.getByRole('list', { name: 'Databases' })).getAllByRole('button')).toHaveLength(8);
-
-    fireEvent.click(await findDatabase('sur'));
-    fireEvent.click(await screen.findByLabelText('Select stock, Branches, sur / public'));
-    expect(log.tables[0].get('database')).toBe('sur');
-    click('All databases, from sur');
-    expect(await findDatabase('sur')).toHaveAccessibleName('sur, 1 selected');
-    fireEvent.click(await findDatabase('norte'));
-    fireEvent.click(await screen.findByLabelText('Select stock, Branches, norte / public'));
-    // Two databases of one connection are two sources
-    expect(bar()).toHaveTextContent('2 tables from 2 sources');
-    // One connection is chosen: the way back is the source's own button
-    expect(screen.queryByRole('button', { name: 'Add from another source' })).not.toBeInTheDocument();
-    click('All sources, from Branches');
-    expect(card('Branches')).toHaveAccessibleName('Branches, PostgreSQL, 8 databases, 2 selected');
+  it('asks which database when none is saved and there are several', async () => {
+    await start([{ ...BRANCHES, databaseName: undefined, listing: undefined }]);
+    await findLevelItem('databases', 'norte');
+    expect(browse().getByText('Choose a database to see its schemas.')).toBeInTheDocument();
   });
 
-  it('goes back to the sources from the databases', async () => {
-    serveCatalog({ connections: [LAKE] });
-    renderWizard();
-    fireEvent.click(await findCard('Lake'));
-    expect(await screen.findByRole('heading', { name: 'Lake: choose a bucket' })).toBeInTheDocument();
-    click('All sources');
-    expect(heading(SOURCES)).toBeInTheDocument();
-    expect(card('Lake')).toHaveAccessibleName('Lake, S3, 2 buckets');
+  it('browses one connection at a time, and reads another only when it is chosen', async () => {
+    const log = await start([WAREHOUSE, BRANCHES]);
+    await findLevelItem('schemas', 'public');
+    expect(log.tree.every((t) => t.id === 'wh')).toBe(true);
+    await chooseConnection('Branches');
+    expect(await findLevelItem('databases', 'norte')).toHaveAttribute('aria-pressed', 'true');
+    expect(last(log.tree)!.id).toBe('branches');
   });
 
-  it('returns to the same screen and selection from the next step', async () => {
-    serveCatalog({ connections: [WAREHOUSE, BRANCHES] });
-    renderWizard();
-    await openWarehouse();
-    fireEvent.click(tableBox('orders'));
+  it('keeps the place that was browsed through the next step', async () => {
+    await start([BRANCHES]);
+    fireEvent.click(await findLevelItem('databases', 'este'));
+    await findSchemaCard('public');
+    fireEvent.click(within(screen.getByRole('region', { name: 'schema public' })).getByRole('button', { name: 'Add the whole schema' }));
+    await waitFor(() => expect(selectedCount()).toBe('2 tables'));
     click('Next: generate');
     click('Back');
-    expect(await screen.findByLabelText('Select orders, Warehouse, sales / public')).toBeChecked();
+    expect(await findLevelItem('databases', 'este')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('region', { name: 'schema public' })).toBeInTheDocument();
+  });
 
-    click('Add from another source');
-    fireEvent.click(card('Branches'));
-    await findDatabase('sur');
-    click('Next: generate');
-    click('Back');
-    expect(heading('Branches: choose a database')).toBeInTheDocument();
-    expect(bar()).toHaveTextContent('1 table from 1 source');
+  it('pages and filters the databases on the server, and finds the saved one on a later page', async () => {
+    const big: FakeConnection = { ...BRANCHES, databaseName: 'db_0055', databases: Object.fromEntries(many(60, 'db_').map((d) => [d, { public: ['stock'] }])) };
+    const log = await start([big]);
+    await findLevelItem('databases', 'db_0000');
+    expect(names('databases')).toHaveLength(50);
+    expect(browse().getByText('Showing 50 of 60. Type to find another.')).toBeInTheDocument();
+    expect(browse().getByText('Page 1 of 2')).toBeInTheDocument();
+    expect(await browse().findByRole('heading', { name: 'Schemas in db_0055 · 1' })).toBeInTheDocument();
+    expect(browse().getByRole('button', { name: 'Previous databases' })).toBeDisabled();
+    click('Next databases');
+    await findLevelItem('databases', 'db_0055');
+    expect(names('databases')).toHaveLength(10);
+    expect(browse().getByRole('button', { name: 'Next databases' })).toBeDisabled();
+
+    filter('databases', 'db_000');
+    await waitFor(() => expect(names('databases')).toHaveLength(10), soon);
+    expect(last(log.tree)).toMatchObject({ database: null, q: 'db_000', page: 1 });
+    expect(browse().getByText('Showing all 10 with this name.')).toBeInTheDocument();
+    // A filtered level has no total in its title
+    expect(browse().getByRole('heading', { name: 'Databases' })).toBeInTheDocument();
+    filter('databases', 'zzz');
+    expect(await browse().findByText('No databases have this in their name.', {}, soon)).toBeInTheDocument();
+  });
+
+  it('pages and filters the schemas of a database on the server', async () => {
+    const schemas = Object.fromEntries(many(70, 's_').map((s) => [s, ['t']]));
+    const log = await start([{ ...WAREHOUSE, databases: { sales: schemas } }]);
+    await findLevelItem('schemas', 's_0000');
+    expect(names('schemas')).toHaveLength(50);
+    click('Next schemas');
+    await findLevelItem('schemas', 's_0069');
+    expect(browse().getByText('Page 2 of 2')).toBeInTheDocument();
+    expect(last(log.tree)).toMatchObject({ database: 'sales', page: 2 });
+    filter('schemas', 's_0007');
+    await waitFor(() => expect(names('schemas')).toHaveLength(1), soon);
+    expect(last(log.tree)).toMatchObject({ database: 'sales', q: 's_0007', page: 1 });
+    expect(browse().getByText('Showing the only one with this name.')).toBeInTheDocument();
+  });
+
+  it('works with the keyboard', async () => {
+    await start();
+    const user = userEvent.setup();
+    const schema = await findLevelItem('schemas', 'public');
+    schema.focus();
+    await user.keyboard('{Enter}');
+    expect(schema).toHaveAttribute('aria-pressed', 'true');
+    const card = await screen.findByRole('region', { name: 'schema public' });
+    within(card).getByRole('button', { name: 'Open the 3 tables' }).focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('region', { name: 'Results' })).toHaveFocus();
+    (await screen.findByLabelText('Select orders, Warehouse, sales / public')).focus();
+    await user.keyboard(' ');
+    expect(tableBox('orders')).toBeChecked();
+    expect(selectedCount()).toBe('1 table');
+  });
+
+  it('says that there is nothing to choose in an empty schema', async () => {
+    await start([{ ...WAREHOUSE, databases: { sales: { empty: [] } } }]);
+    const card = await findSchemaCard('empty');
+    expect(within(card).getByText('There is nothing to choose in this schema.')).toBeInTheDocument();
+    expect(within(card).queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('opens and takes a schema whose tables could not be counted', async () => {
+    await start([{ ...WAREHOUSE, uncounted: { public: 'no_warehouse' } }]);
+    const card = await findSchemaCard('public');
+    expect(within(card).getByText(/Its tables were not counted: its SQL warehouse is not running/)).toBeInTheDocument();
+    expect(within(card).getByRole('button', { name: 'Add the whole schema' })).toBeEnabled();
+    fireEvent.click(within(card).getByRole('button', { name: 'Open its tables' }));
+    expect(await screen.findByLabelText('Select orders, Warehouse, sales / public')).toBeInTheDocument();
   });
 });
 
-describe('an answer that comes late', () => {
-  it('shows progress on the card and stays until the databases are known', async () => {
-    serveCatalog({ connections: [WAREHOUSE, LAKE] });
-    const release = hold('lake', ['raw', 'curated']);
+describe('when a level cannot be read', () => {
+  it('says why, and tries again', async () => {
+    serveCatalog();
+    server.use(http.get('*/api/catalog/connections/wh/tree', () => fail(503, 'CATALOG_UNAVAILABLE', { reason: 'permission_denied' }), { once: true }));
     renderWizard();
-    fireEvent.click(await findCard('Lake'));
-    expect(card('Lake')).toHaveAttribute('aria-busy', 'true');
-    expect(heading(SOURCES)).toBeInTheDocument();
-    await release();
-    expect(heading('Lake: choose a bucket')).toBeInTheDocument();
-  });
-
-  it('does not move the screen once another source was opened', async () => {
-    serveCatalog({ connections: [WAREHOUSE, LAKE] });
-    const release = hold('lake', ['raw', 'curated']);
-    renderWizard();
-    fireEvent.click(await findCard('Lake'));
-    await openWarehouse();
-    await release();
-    expect(heading('Choose tables')).toBeInTheDocument();
-    expect(tableBox('orders')).toBeInTheDocument();
-    click('Add from another source');
-    expect(card('Lake')).toHaveAccessibleName(/2 buckets/);
-    expect(heading(SOURCES)).toBeInTheDocument();
-  });
-
-  it('does not move the screen after the person went on to the next step and came back', async () => {
-    serveCatalog({ connections: [WAREHOUSE, LAKE] });
-    const release = hold('lake', ['raw', 'curated']);
-    renderWizard({ draft: draftOf([ref('orders')], { connectionIds: ['wh', 'lake'] }) });
-    fireEvent.click(await findCard('Lake'));
-    click('Next: generate');
-    await release();
-    click('Back');
-    expect(heading(SOURCES)).toBeInTheDocument();
-  });
-});
-
-describe('what a card says', () => {
-  it('says that a source was not tested, that a test failed, and tests it again', async () => {
-    const log = serveCatalog({ connections: [{ ...WAREHOUSE, lastTestedAt: null }, LAKE] });
-    server.use(http.post('*/api/connections/:id/test', () => ok({ success: false, message: 'password refused', latencyMs: 1 }), { once: true }));
-    renderWizard();
-    expect(await screen.findByText('Not tested. A run needs a tested connection.')).toBeInTheDocument();
-    click('Test it: Warehouse');
-    expect(await screen.findByText('The last test failed: password refused')).toBeInTheDocument();
-    // The other source can still be opened
-    expect(card('Lake')).toBeEnabled();
-    click('Test again: Warehouse');
-    await waitFor(() => expect(screen.queryByText(/test failed|Not tested/)).not.toBeInTheDocument());
-    expect(log.tests).toEqual(['wh']);
-  });
-
-  it('offers no test without connections:test', async () => {
-    serveCatalog({ connections: [{ ...WAREHOUSE, lastTestedAt: null }] });
-    renderWizard({ permissions: without('connections:test') });
-    expect(await screen.findByText(/^Not tested/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^Test/ })).not.toBeInTheDocument();
-  });
-
-  it('says why its databases could not be listed, keeps the others usable, and tries again past the memory', async () => {
-    const log = serveCatalog({ connections: [WAREHOUSE, LAKE] });
-    server.use(http.get('*/api/catalog/connections/lake/tree', () => fail(503, 'CATALOG_UNAVAILABLE', { reason: 'permission_denied' }), { once: true }));
-    renderWizard();
-    fireEvent.click(await findCard('Lake'));
-    expect(await screen.findByText(/The connection's user may not read this/)).toBeInTheDocument();
-    expect(heading(SOURCES)).toBeInTheDocument();
-    expect(card('Warehouse')).toBeEnabled();
-    click('Try again: Lake');
-    expect(await screen.findByRole('heading', { name: 'Lake: choose a bucket' })).toBeInTheDocument();
-    expect(log.tree).toEqual([{ id: 'lake', database: null, refresh: true }]);
+    await ready();
+    const alert = await browse().findByRole('alert');
+    expect(alert).toHaveTextContent("The connection's user may not read this.");
+    fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }));
+    expect(await findLevelItem('databases', 'sales')).toBeInTheDocument();
   });
 
   it('says when no database is visible', async () => {
-    serveCatalog({ connections: [{ ...LAKE, databases: {} }] });
+    await start([{ ...LAKE, databases: {} }]);
+    expect(await browse().findByText("No buckets are visible. The connection's user needs access.")).toBeInTheDocument();
+  });
+
+  const only = (reason: string): FakeConnection => ({ ...WAREHOUSE, listing: { status: 'saved_only', reason } });
+
+  it('says why only the saved database is there, and lists again past the memory', async () => {
+    const log = await start([only('permission_denied')]);
+    expect(await browse().findByText('Only the saved database is listed: its login may not list the others.')).toBeInTheDocument();
+    expect(await findLevelItem('databases', 'sales')).toHaveAttribute('aria-pressed', 'true');
+    expect(browse().getByRole('heading', { name: 'Databases · 1' })).toBeInTheDocument();
+    click('Try again');
+    await waitFor(() => expect(log.tree.filter((t) => t.refresh && t.database === null)).toHaveLength(1));
+    expect(await findLevelItem('schemas', 'public')).toBeInTheDocument();
+  });
+
+  it('says that the others need a running warehouse', async () => {
+    await start([only('no_warehouse')]);
+    expect(
+      await browse().findByText('Only the saved database is listed: the SQL warehouse is not running or did not answer, so start it or wait a few minutes, then try again.'),
+    ).toBeInTheDocument();
+  });
+
+  it('says nothing when Knecta reads only one on this type', async () => {
+    await start([only('not_supported')]);
+    await findLevelItem('schemas', 'public');
+    expect(browse().queryByText(/Only the saved/)).not.toBeInTheDocument();
+  });
+
+  it('never shows the databases of a connection that was left before they came', async () => {
+    serveCatalog({ connections: [BRANCHES, WAREHOUSE] });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let answered = false;
+    server.use(
+      http.get('*/api/catalog/connections/branches/tree', async () => {
+        await held;
+        answered = true;
+        return ok({ items: [{ name: 'late' }], total: 1, page: 1, pageSize: 50, totalPages: 1 });
+      }),
+    );
     renderWizard();
-    fireEvent.click(await findCard('Lake'));
-    expect(await screen.findByText(/No bucket is visible/)).toBeInTheDocument();
-    expect(heading(SOURCES)).toBeInTheDocument();
+    await ready();
+    expect(browse().getByText('Reading the databases...')).toBeInTheDocument();
+    await chooseConnection('Warehouse');
+    await findLevelItem('schemas', 'public');
+    release();
+    await waitFor(() => expect(answered).toBe(true));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
+    expect(names('databases')).toEqual(['sales']);
   });
 });
 
-describe('no connections', () => {
+describe('no connection', () => {
   it('leads back to "Connections" when none is chosen', async () => {
     serveCatalog({ connections: [] });
     renderWizard();
     expect(await screen.findByText('No connection is chosen')).toBeInTheDocument();
-    expect(screen.queryByRole('textbox', { name: /find a table/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('searchbox', { name: SEARCH })).not.toBeInTheDocument();
     click('Choose connections');
     expect(await screen.findByText('There are no connections yet')).toBeInTheDocument();
   });
 });
 
-describe('the databases', () => {
-  const only = (reason: string): FakeConnection => ({ ...WAREHOUSE, listing: { status: 'saved_only', reason } });
-
-  it('filters them by name, from eight on', async () => {
-    serveCatalog({ connections: [BRANCHES, LAKE] });
-    renderWizard();
-    fireEvent.click(await findCard('Branches'));
-    await findDatabase('sur');
-    type('Filter databases', 'STE');
-    expect(within(screen.getByRole('list', { name: 'Databases' })).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['este', 'oeste']);
-    type('Filter databases', 'nada');
-    expect(screen.getByText('No database matches the filter.')).toBeInTheDocument();
-
-    click('All sources');
-    fireEvent.click(card('Lake'));
-    await findDatabase('raw');
-    expect(screen.queryByLabelText(/^Filter/)).not.toBeInTheDocument();
+describe('a data lake', () => {
+  it('calls its levels buckets and folders, and takes a folder whole', async () => {
+    const log = await start([LAKE]);
+    expect(browse().getByRole('heading', { name: 'Buckets · 2' })).toBeInTheDocument();
+    fireEvent.click(await findLevelItem('buckets', 'curated'));
+    const card = await findSchemaCard('exports', 'folder');
+    expect(card).toHaveTextContent('exports · 1 file');
+    fireEvent.click(within(card).getByRole('button', { name: 'Add the whole folder' }));
+    await waitFor(() => expect(selectedCount()).toBe('1 table'));
+    expect(last(log.resolve)).toEqual({ filter: { connectionIds: ['lake'], database: 'curated', schema: 'exports' } });
+    expect(within(card).getByRole('button', { name: 'Open the file' })).toBeInTheDocument();
   });
 
-  it('says why only the saved database is there, and lists again', async () => {
-    const log = serveCatalog({ connections: [only('permission_denied')] });
-    renderWizard();
-    fireEvent.click(await findCard('Warehouse'));
-    expect(await screen.findByText('Only the saved database could be listed: its login may not list the others.')).toBeInTheDocument();
-    expect(await findDatabase('sales')).toHaveAccessibleName('sales, default');
-    expect(screen.queryByText(/This login can read/)).not.toBeInTheDocument();
-    click('Try again');
-    await waitFor(() => expect(log.tree.filter((t) => t.refresh)).toHaveLength(1));
-    fireEvent.click(await findDatabase('sales'));
-    expect(await screen.findByLabelText('Select orders, Warehouse, sales / public')).toBeInTheDocument();
+  it('shows the folders alone for its only bucket, the top one included', async () => {
+    await start([{ ...LAKE, databases: { raw: { _root: ['orders'] } } }]);
+    expect(await findSchemaCard('Top folder', 'folder')).toHaveTextContent('Top folder · 1 file');
+    expect(browse().queryByRole('list', { name: 'buckets' })).not.toBeInTheDocument();
   });
 
-  it('says that the others need a running warehouse', async () => {
-    serveCatalog({ connections: [only('no_warehouse')] });
-    renderWizard();
-    fireEvent.click(await findCard('Warehouse'));
-    expect(
-      await screen.findByText('Only the saved database could be listed: the SQL warehouse is not running or did not answer, so start it or wait a few minutes, then try again.'),
-    ).toBeInTheDocument();
-  });
-
-  it('goes to the tables when Knecta reads only one on this type', async () => {
-    serveCatalog({ connections: [only('not_supported')] });
-    renderWizard();
-    await openWarehouse();
-    expect(heading('Choose tables')).toBeInTheDocument();
-  });
-
-  it('takes the saved database as the default when the API does not say', async () => {
-    serveCatalog({ connections: [{ ...BRANCHES, listing: undefined }] });
-    renderWizard();
-    fireEvent.click(await findCard('Branches'));
-    expect(await findDatabase('norte')).toHaveAccessibleName('norte, default');
-    expect(screen.queryByText(/Only the saved/)).not.toBeInTheDocument();
+  it('calls a bucket a container on Azure', async () => {
+    await start([{ ...LAKE, dbType: 'azure_blob' }]);
+    expect(browse().getByRole('heading', { name: /^Containers/ })).toBeInTheDocument();
   });
 });
