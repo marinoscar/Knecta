@@ -780,6 +780,7 @@ List all users with pagination and filtering.
 | `passwordStatus` | `none`, `set`, `must_change` or `locked` (locked wins over must_change) |
 | `status` | `active` or `disabled` |
 | `lockedUntil` | ISO time while the password sign-in is locked, else `null` |
+| `ownedItemCount` | How many connections, semantic models and ontologies the person owns (0 for an invitation). Disabling a person changes no owner: list the items with [`GET /access/review?ownerId=`](#get-accessreview) |
 
 **Pending invitations** (allowlist entries not claimed yet, whether added by `POST /users/invitations` or the allowlist routes) are rows too: `id` = `invite:<allowlistId>`, `status: "invited"`, `roles` = `[invitedRole]` or `[<default role>]`, `signInMethods: []`, `passwordStatus: "none"`, `isActive: false`, `createdAt` = when the entry was added. The list is the users (sorted as asked) followed by the invitations (sorted the same way; `createdAt`/`updatedAt` sort by the date added); `total` counts both, so the pages run through the users first and then the invitations. `search` and `role` apply to invitations; `isActive` or `status=active|disabled` leave them out. To remove an invitation, delete its allowlist entry (`DELETE /allowlist/:allowlistId`). No row ever holds a password or a hash.
 
@@ -1074,6 +1075,82 @@ Search the active people and the groups an item can be shared with. Needs **one 
 `detail` is the email (a string) of a user and the member count (a number) of a group. `name` is the email for a person without a name. Names that start with the text come first, then the others, each by name. Disabled users and pending invitations are left out.
 
 **Error Cases:** 400 invalid query; 403; 429 `RATE_LIMITED` over 60 searches per user per minute (`details.retryAfterSeconds`)
+
+---
+
+### Access review
+
+Who can see what, for administrators. Both routes need `rbac:manage`, so a Contributor or a Viewer gets 403. Design: [Access control](specs/ACCESS-CONTROL.md#13-access-review-api).
+
+#### GET /access/review
+One row per item: ontologies first, then semantic models, then connections, each by name without regard to letter case.
+
+**Query Parameters:**
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `q` | string | - | Text in the name of the item, without regard to letter case (at most 200 characters; empty is the same as none; redacted in request logs) |
+| `type` | enum | - | `ontology`, `semantic_model` or `connection` |
+| `ownerId` | UUID or `none` | - | The items this person owns; `none`: the items without an owner |
+| `subjectKind`, `subjectId` | `user` or `group`, UUID | - | Always together. A person: the items they reach as owner, by name, through a group or through everyone, the same as their own lists. A disabled or unknown person reaches nothing, an administrator everything. A group: the items shared with it |
+| `shared` | enum | - | `private` (no grant), `some` (people or groups) or `everyone` |
+| `page` | number | 1 | Page number |
+| `pageSize` | number | 20 | Items per page (max 100) |
+
+**Response:**
+```json
+{
+  "data": {
+    "items": [
+      {
+        "type": "ontology",
+        "id": "uuid",
+        "name": "Sales",
+        "owner": { "id": "uuid", "displayName": "Ana Torres" },
+        "everyone": null,
+        "grants": [
+          { "id": "uuid", "subject": { "kind": "group", "id": "uuid", "name": "Finance", "detail": 12 }, "level": "use" },
+          { "id": "uuid", "subject": { "kind": "user", "id": "uuid", "name": "Luis Vega", "detail": "luis@example.com" }, "level": "edit" }
+        ],
+        "grantCount": 2,
+        "peopleCount": 13
+      }
+    ],
+    "total": 1,
+    "page": 1,
+    "pageSize": 20,
+    "totalPages": 1
+  }
+}
+```
+
+- `owner` is `null` for an item without an owner. A `displayName` or a subject `name` is the email for a person without a name; `detail` is as in [`GET /access/subjects`](#get-accesssubjects).
+- `everyone` is `use`, `edit` or `null`. It is not in `grants` or `grantCount`.
+- `grants` holds the first 5 people and groups, oldest first; `grantCount` counts all. A disabled person with a grant is listed.
+- `peopleCount` counts the active people who reach the item, the owner included, each once. **Administrators are left out, also as owner: they reach everything.** An item of an administrator that is not shared has 0.
+
+**Error Cases:** 400 invalid query, also `subjectKind` without `subjectId` or the reverse; 403
+
+#### GET /access/review/export
+The same as a file, sent as an attachment while it is read. The filters above without paging, and `format`: `csv` (default) or `xlsx`.
+
+One row for **each way** each active person got to each item, administrators left out, in the order of the list and then by person:
+
+| Column | Values |
+|---|---|
+| `item_type`, `item_id`, `item` | The item |
+| `owner` | Its owner, empty without one |
+| `person`, `email` | Who reaches it |
+| `access_through` | `owner`, `person` (shared with them by name), `group`, `everyone`, or `administrator` (below) |
+| `group` | The name of the group, for `group` |
+| `level` | `use`, `edit` or `owner` |
+
+- With `subjectKind` the file holds only the rows of that person, or the rows through that group. For an administrator it has one row per item with `administrator`.
+- An item that nobody but administrators reaches has no row.
+- At most 100,000 rows. Headers: `X-Access-Count` (rows in the file), `X-Access-Total` (rows that matched), `X-Access-Truncated` (`true` or `false`). The rows are counted before the file is written: access changed in between can make the file differ from the counts by those rows.
+- Text is never a formula: in CSV a cell that starts like one gets a `'` in front, in Excel every cell is text.
+- Audited `access.review_exported` (`format`, `count`, `total`, `truncated`; no filter, id or name).
+
+**Error Cases:** 400; 403; 429 `TOO_MANY_REQUESTS` over 10 exports per user per minute, with `Retry-After`
 
 ---
 
@@ -7571,7 +7648,7 @@ A route that waits for a data source or a model has 50 seconds. After that it an
 
 > **Note:** There is no global rate limiter in the application; only the routes below (and those whose sections state a limit) are limited. Consider adding `@nestjs/throttler` or Nginx rate limiting before production deployment.
 
-Routes limited in the API process today include `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour), `GET /api/benchmarks/:id/export` (20 per user per minute) the two owner diagnostics downloads (20 per user per minute, shared), the administrator diagnostics export and the two Answers downloads (10 per user per minute, one shared count), the administrator single-answer download (20 per user per minute), the Answers list and summary (120 per user per minute each) and one answer on the Answers routes (20 per user per minute); these answer 429 with `Retry-After`. The catalog and the [change history](#change-history-ch5) routes (120 per user per minute, a comparison 60, a restore of one element 30, of a whole model or layer 10), the Ontology Doctor export (20), business search (60), the search for people and groups (`GET /api/access/subjects`, 60 per user per minute) and several semantic model AI, test, check, drift and catalog routes are limited too; see their sections. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
+Routes limited in the API process today include `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour), `GET /api/benchmarks/:id/export` (20 per user per minute) the two owner diagnostics downloads (20 per user per minute, shared), the administrator diagnostics export and the two Answers downloads (10 per user per minute, one shared count), the administrator single-answer download (20 per user per minute), the Answers list and summary (120 per user per minute each) and one answer on the Answers routes (20 per user per minute); these answer 429 with `Retry-After`. The catalog and the [change history](#change-history-ch5) routes (120 per user per minute, a comparison 60, a restore of one element 30, of a whole model or layer 10), the Ontology Doctor export (20), business search (60), the search for people and groups (`GET /api/access/subjects`, 60 per user per minute), the access review export (10 per user per minute) and several semantic model AI, test, check, drift and catalog routes are limited too; see their sections. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
 
 **Recommended limits:**
 

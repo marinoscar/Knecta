@@ -505,12 +505,16 @@ Built (ACC.2). Module `apps/api/src/groups/`, and `apps/api/src/access/subjects/
 
 ## 13. Access review API
 
-Permission `rbac:manage`. It answers "who can see what?".
+Built (ACC.10); the page is not. Folder `apps/api/src/access/review/`. Permission `rbac:manage`. It answers "who can see what?". Reference: [`docs/API.md`](../API.md#access-review).
 
-- `GET /api/access/review?q=&type=&ownerId=&subjectKind=&subjectId=&shared=&page=&pageSize=`: one row per item `{ type, id, name, owner, everyone, grants (first 5), grantCount, peopleCount }`. `peopleCount` counts the active people who reach the item, the owner included, administrators left out, each once; a caption says that administrators reach everything. A filter by a person answers "what can this person see?", through groups and everyone too, and equals what `where` gives that person. Items without an owner are a filter and are marked "No owner".
-- `GET /api/access/review/export?format=csv|xlsx`: one row per item and person, with how they got it (owner, person, group name, everyone) and the level; at most 100,000 rows, headers `X-Access-Count`, `-Total`, `-Truncated`; text is never a formula; 10 per user per minute; audited `access.review_exported`, counts only.
+- `GET /api/access/review?q=&type=&ownerId=&subjectKind=&subjectId=&shared=&page=&pageSize=`: one row per item `{ type, id, name, owner, everyone, grants (first 5), grantCount, peopleCount }`, ontologies, then semantic models, then connections, by name. `peopleCount` counts the active people who reach the item, the owner included, administrators left out, each once; a caption says that administrators reach everything.
+- **A filter by a person** answers "what can this person see?", through groups and everyone too. It is the condition of `AccessService.sqlWhere`, not a second rule. A disabled person reaches nothing, an administrator everything.
+- **No owner:** `ownerId=none` lists the items without an owner. A type that nobody owns (`ownerColumn: null` in `ACCESS_ITEMS`) misses no owner and is not among them.
+- `GET /api/access/review/export?format=csv|xlsx`: one row for each way each person got to an item (`owner`, `person`, `group` with its name, `everyone`) and the level; at most 100,000 rows, headers `X-Access-Count`, `-Total`, `-Truncated`; text is never a formula; 10 per user per minute (counted in each API process); audited `access.review_exported`, format and counts only. With a person or a group as filter it holds only their rows, so that the limit does not cut them off; an administrator has one row per item with `administrator`.
+- **The export is written while it is read.** The server first counts the rows of each item, then reads whole items, about 5,000 rows at a time, and waits for a slow reader.
+- **For the pages:** a group row says how many items are shared with the group (`grantCount`), and a row of `GET /api/users` how many items the person owns (`ownedItemCount`).
 
-A page of the review of 2,000 items and 1,000 people answers in under 1 s.
+A page of the review of 2,000 items and 1,000 people answers in under 1 s (`apps/api/test/access-review.pg.integration.spec.ts`). It needed no new index.
 
 ## 14. Switches
 
@@ -562,7 +566,7 @@ Until ACC.11, home treats `nothing_shared` as a setup state and shows its first-
 | `access.granted`, `access.changed`, `access.revoked` | Target: the item (`data_connection`, `semantic_model` or `ontology`). `subjectKind`, `subjectId` (null for everyone), `from`, `to` (levels; null for none). A request that changes nothing records nothing |
 | `access.owner_changed` | Target: the item. `fromUserId`, `toUserId`, `removedLevel` (the grant the new owner had, or null) |
 | `group.created`, `group.updated`, `group.members_changed`, `group.deleted` | Target: the group. `group.created`: `memberIds`; `group.updated`: `changed` (field names, never values); `group.members_changed`: `added`, `removed` (ids); `group.deleted`: `name`, `memberCount`, `grantCount`. A request that changes nothing records nothing |
-| `access.review_exported` | Counts only |
+| `access.review_exported` | Target: `access_review`. `format`, `count`, `total`, `truncated`: no filter, id or name |
 | `system_settings:patch`, `system_settings:replace` | For a switch that changed: `publicChatLinks: { from, to }`, `contributorsCreateConnections: { from, to }` |
 
 Ids and levels only, plus the name of a deleted group: no email, no content.
@@ -636,7 +640,7 @@ And one thing is added: Viewers can ask questions. Release notes say all of this
 | [ACC.7 #1381](https://github.com/marinoscar/knecta/issues/1381) | Data Agent, MCP, home; Viewers ask | Built |
 | [ACC.8 #1382](https://github.com/marinoscar/knecta/issues/1382) | Switches, public links | Built: the API. The screen of the switches is ACC.10 |
 | [ACC.9 #1383](https://github.com/marinoscar/knecta/issues/1383) | Share dialog, owner and access in the web | Built: [section 15](#15-web-app-and-cli), except what it lists as not built |
-| [ACC.10 #1384](https://github.com/marinoscar/knecta/issues/1384) | Groups page, Access review | No |
+| [ACC.10 #1384](https://github.com/marinoscar/knecta/issues/1384) | Groups page, Access review | The API of the review and its export. The pages are not built |
 | [ACC.11 #1385](https://github.com/marinoscar/knecta/issues/1385) | What a person without access sees | No |
 | [ACC.12 #1386](https://github.com/marinoscar/knecta/issues/1386) | End-to-end proof, documents, epic to `main` | No |
 

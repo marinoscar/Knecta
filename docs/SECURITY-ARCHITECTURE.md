@@ -624,6 +624,7 @@ The design of access to single connections, semantic models and ontologies is in
 - **Semantic models** ([rules](specs/ACCESS-CONTROL.md#7-semantic-models)): reads need `use`, writes `edit`, deletion `owner`. "Can edit" never opens a connection: without `use` on a connection the model reads, a person changes texts and review decisions only (403 `CONNECTION_ACCESS_REQUIRED`), judged inside the write's transaction.
 - There is no row-level security.
 - **Work without a person** (scheduled and triggered check-ups, retention, projections) passes no access check.
+- **Reviewing access** needs `rbac:manage`: who reaches which item, and an export with names and emails of people, 10 per person per minute, audited `access.review_exported` with counts only ([API.md](API.md#access-review)).
 - **Changing access** needs level `owner`, the write permission and a web session (never a personal access token or MCP). Each change is audited with ids and levels only; the right to share is read again under a lock on the item.
 
 ### Request limits, unknown-email locks and one-time proofs
