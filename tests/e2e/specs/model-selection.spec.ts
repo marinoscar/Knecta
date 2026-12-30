@@ -25,7 +25,6 @@ const DIEGO = { email: 'diego.ruiz@example.com', role: 'contributor' };
 
 interface Person {
   page: Page;
-  token: string;
 }
 
 interface ModelRequest {
@@ -47,15 +46,7 @@ async function signedIn(browser: Browser, person: { email: string; role: string 
   await page.goto(callback);
   await page.waitForURL((url) => !url.pathname.startsWith('/auth'));
   await (await refreshed).finished();
-  const token = new URLSearchParams(new URL(callback, BASE_URL).hash.slice(1)).get('token') ?? '';
-  expect(token).not.toBe('');
-  return { page, token };
-}
-
-async function call(person: Person, method: 'get' | 'put' | 'delete', path: string, data?: unknown): Promise<any> {
-  const response = await person.page.request[method](`/api${path}`, { headers: { authorization: `Bearer ${person.token}` }, data });
-  expect(response.ok(), `${method} ${path}: ${response.status()}`).toBe(true);
-  return response.status() === 204 ? null : (await response.json()).data;
+  return { page };
 }
 
 /** What each model server was asked since the last `forget`. */
@@ -97,6 +88,8 @@ async function choose(page: Page, name: string, phone = false): Promise<void> {
 test('model selection: a private server, shared with a group, chosen, taken away', async ({ browser }) => {
   const admin = await signedIn(browser, ADMIN);
   const provider = () => admin.page.getByRole('region', { name: 'Private server' });
+  const row = (name: string) => provider().getByRole('row').filter({ hasText: name });
+  const whoCanUse = () => admin.page.getByRole('dialog', { name: 'Who can use Cedar?' });
 
   await test.step('the administrator adds the private server', async () => {
     const { page } = admin;
@@ -143,15 +136,17 @@ test('model selection: a private server, shared with a group, chosen, taken away
     }
   });
 
-  const models: any[] = (await call(admin, 'get', '/llm/providers?scope=all')).providers.flatMap((p: any) => p.models);
-  const cedar = models.find((m) => m.model === CEDAR);
-  const access = `/llm/models/${cedar.id}/access`;
-
-  await test.step('shares one with a group', async () => {
-    // Through the API: the web app has no Share dialog for a model yet
-    await call(admin, 'put', access, { subject: { kind: 'group', id: env('E2E_GROUP_ID') }, level: 'use' });
-    await admin.page.reload();
-    const row = (name: string) => provider().getByRole('row').filter({ hasText: name });
+  await test.step('shares one with a group in the dialog', async () => {
+    const { page } = admin;
+    await provider().getByRole('button', { name: 'Who can use Cedar', exact: true }).click();
+    await expect(whoCanUse()).toBeVisible();
+    await whoCanUse().getByRole('combobox', { name: 'Person or group' }).fill(env('E2E_GROUP_NAME'));
+    await page.getByRole('option', { name: env('E2E_GROUP_NAME') }).click();
+    await whoCanUse().getByRole('button', { name: 'Add', exact: true }).click();
+    await expect(whoCanUse().getByText(`Shared with ${env('E2E_GROUP_NAME')}`)).toBeVisible();
+    await whoCanUse().getByRole('button', { name: 'Done' }).click();
+    await expect(whoCanUse()).toBeHidden();
+    // The row follows without a reload
     await expect(row('Cedar')).toContainText('Some people');
     await expect(row('Birch')).toContainText('Admins only');
   });
@@ -190,9 +185,12 @@ test('model selection: a private server, shared with a group, chosen, taken away
     const { page } = ana;
     const chat = page.url();
     await expect(page.getByTestId('model-notice')).toHaveCount(0);
-    const { grants } = await call(admin, 'get', access);
-    expect(grants).toHaveLength(1);
-    await call(admin, 'delete', `${access}/${grants[0].id}`);
+    const group = env('E2E_GROUP_NAME');
+    await provider().getByRole('button', { name: 'Some people: who can use Cedar' }).click();
+    await whoCanUse().getByRole('button', { name: `Remove ${group}` }).click();
+    await expect(whoCanUse().getByText(`${group} no longer has access`)).toBeVisible();
+    await whoCanUse().getByRole('button', { name: 'Done' }).click();
+    await expect(row('Cedar')).toContainText('Admins only');
     await forget(page);
     await ask(page, 'What does customer mean?', ['Cedar', 'Atlas']);
     await expect(page.getByTestId('model-notice')).toHaveText('Cedar is no longer available to you. New questions use Atlas.');
