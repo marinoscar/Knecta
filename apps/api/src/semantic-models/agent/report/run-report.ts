@@ -8,6 +8,7 @@
  * The report holds counts, names, reason codes and short messages. It never
  * holds a prompt, SQL text or a warehouse value.
  */
+import type { RunContextReport } from '../../context/run-call-context';
 import type { RunEvidenceReport } from '../../evidence/collect-run-evidence';
 import type { AgentStateType } from '../state';
 import { summarizeTableProfile, TableProfileSummary } from '../profile/table-profile';
@@ -247,6 +248,8 @@ export interface SemanticModelRunReport {
   repairs?: RunRepairsReport;
   /** SMQ.19: the domain suggestion */
   domains?: RunDomainsReport;
+  /** SCE.5: how the calls read the context; absent without one */
+  context?: RunContextReport;
   /** SCE.13: views and SQL files read; absent when the step was skipped */
   evidence?: RunEvidenceReport;
 }
@@ -365,6 +368,7 @@ export function buildRunReport(state: AgentStateType, opts: { failed?: boolean }
     ...profileAndDescribe(state),
     ...(state.repairs ? { repairs: capRepairs(state.repairs) } : {}),
     ...(state.domainProposal ? { domains: { ...state.domainProposal.report } } : {}),
+    ...(state.context ? { context: state.context.report() } : {}),
     ...(state.evidence ? { evidence: state.evidence } : {}),
   };
 }

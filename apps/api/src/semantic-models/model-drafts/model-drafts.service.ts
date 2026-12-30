@@ -6,9 +6,8 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { runBulkTransaction } from '../elements/element-batch';
 import { CONTEXT_FILE_JOB, LAST_JOB, LOST } from '../context/context-file-job';
 import { contextFileReading, PART_SELECT } from '../context/context-part-rows';
-import type { ContextPartContent } from '../context/context-parts';
 import { changedAfter, draftNotFound, isBeingRead, isLost, lockDraft } from '../context/draft-context.service';
-import { NO_FILE, RUN_CONTEXT_SELECT, RunContextService } from '../context/run-context.service';
+import { NO_FILE, RUN_CONTEXT_SELECT, RunContextService, toSource, type RunContextSource } from '../context/run-context.service';
 import { ContextSectionsService } from '../context/sections/context-sections.service';
 import type { CreateModelDraftBody, ModelDraftFields } from '../dto/model-draft.dto';
 import { plannedDescription } from '../sources/generation-plan';
@@ -61,7 +60,7 @@ export interface DraftForRun {
   name: string;
   description: string;
   selection: TableReference[];
-  parts: ContextPartContent[];
+  parts: RunContextSource[];
   /** In the transaction that creates the run: its parts become those of the run and the draft is gone. */
   handOver: (tx: Prisma.TransactionClient, runId: string) => Promise<void>;
 }
@@ -214,7 +213,7 @@ export class ModelDraftsService {
       description: draft.description,
       // Without how each table was added
       selection: normalizeSelection(selection),
-      parts: draft.contextParts,
+      parts: draft.contextParts.map(toSource),
       handOver: async (tx, runId) => {
         const last = await lockDraft(tx, id, userId);
         if (last.getTime() !== draft.updatedAt.getTime()) throw new DraftChangedError();

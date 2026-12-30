@@ -14,6 +14,8 @@ import { buildOsiModel } from '../../src/benchmarks/packs/knecta-fixture/osi-mod
 import { SampleDatabase } from '../../src/sample-data/sample-database';
 import { DiscoveryService } from '../../src/discovery/discovery.service';
 import { CatalogService } from '../../src/catalog/catalog.service';
+import { LlmService } from '../../src/llm/llm.service';
+import { AgentService } from '../../src/semantic-models/agent/agent.service';
 import { DocumentProcess } from '../../src/common/documents/document-process';
 import { mockChangeHistoryTables } from '../helpers/change-history-tables';
 import { copy, itemByKey, read, rowsFor, salesDocument } from '../../src/change-history/__tests__/fixtures';
@@ -1656,6 +1658,35 @@ describe('Real responses match the API reference', () => {
       db.semanticModelRun.findUnique.mockResolvedValue(run({ status: 'failed', progress: { errorCode: 'context_exceeds_model_window', errorDetails } }));
       const failed = (await matches('get', '/api/semantic-models/runs/{runId}', 200, { params: { runId: ID } })).data.progress;
       expect(failed).toMatchObject({ status: 'failed', errorDetails });
+    });
+
+    it('the context measure, whole and selected (SCE.5)', async () => {
+      const path = '/api/semantic-models/context/measure';
+      const window = jest.spyOn(context.module.get(LlmService, { strict: false }) as any, 'resolveModelName').mockResolvedValue('gpt-4o');
+      const provider = jest.spyOn(context.module.get(LlmService, { strict: false }) as any, 'getDefaultProvider').mockResolvedValue('openai');
+      const agent = jest.spyOn(context.module.get(AgentService, { strict: false }) as any, 'resolveAgentConfig').mockResolvedValue({ provider: 'openai', agentConfig: undefined });
+      const whole = (await matches('post', path, 200, { body: { text: 'a', tables: 1, columns: 3 } })).data;
+      expect(whole).toMatchObject({ mode: 'whole', limits: { windowTokens: 128_000, windowKnown: true, wholeTokens: 32_000, callTokens: 51_200 } });
+      const selected = (await matches('post', path, 200, { body: { text: 'x'.repeat(200_000) } })).data;
+      expect(selected).toMatchObject({ mode: 'selected', perRunTokensEstimate: null });
+      window.mockResolvedValue('a-model-nobody-knows');
+      expect((await matches('post', path, 200, { body: { text: 'a' } })).data).toMatchObject({ mode: null, limits: { windowTokens: 120_000, windowKnown: false } });
+      for (const spy of [window, provider, agent]) spy.mockRestore();
+    });
+
+    it('a run whose report says how the calls read its context (SCE.5)', async () => {
+      const report = {
+        outcome: 'completed',
+        context: {
+          mode: 'selected', estimatedTokens: 96_000, windowTokens: 200_000, notes: { parts: 1 },
+          files: { total: 2, read: 1, notRead: [{ partId: OTHER, code: 'NO_TEXT_LAYER' }] },
+          sections: { total: 43, general: 1, targeted: 42 },
+          steps: [{ step: 'describe_datasets', calls: 2, sent: 9, heldBack: 32 }],
+          notInRun: { sections: 1, partIds: [ID], namesCode: null },
+        },
+      };
+      db.semanticModelRun.findUnique.mockResolvedValue(run({ status: 'completed', report }));
+      expect((await matches('get', '/api/semantic-models/runs/{runId}', 200, { params: { runId: ID } })).data.report).toEqual(report);
     });
 
     it.each(['completed', 'interrupted', 'abandoned'])('a model whose last run is %s', async (outcome) => {

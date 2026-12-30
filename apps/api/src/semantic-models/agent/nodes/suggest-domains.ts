@@ -15,6 +15,7 @@
  *
  * Logs hold counts and reason codes only: never a description or a reason.
  */
+import { contextOfCall } from '../../context/run-call-context';
 import { Logger } from '@nestjs/common';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { fallbackModelName } from '../../sources/run-sources';
@@ -104,7 +105,7 @@ export function createSuggestDomainsNode(
       modelName: state.modelName || fallbackModelName(state.sources),
       datasets,
       relationships: domainRelationshipPairs(runDocument),
-      instructions: state.instructions,
+      instructions: contextOfCall(state, { step: 'suggest_domains', phase: 'domains', tables: [] }),
       window: settings.window,
       max: settings.max,
       allDatasets,

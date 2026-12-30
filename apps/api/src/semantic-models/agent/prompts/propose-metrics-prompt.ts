@@ -5,7 +5,7 @@
  * so that it filters on values that exist, and the relationships of the model. Zero metrics is a valid answer.
  */
 
-import { contextBlock } from '../../context/context-block';
+import { contextBlock, type PromptContext } from '../../context/context-block';
 
 export interface MetricPromptField {
   name: string;
@@ -38,8 +38,8 @@ export interface ProposeMetricsPromptParams {
   datasets: MetricPromptDataset[];
   relationships: MetricPromptRelationship[];
   maxMetrics: number;
-  /** The generation context (and run instructions): first in the prompt, whole. */
-  context?: string | null;
+  /** The generation context (and run instructions): first in the prompt. */
+  context?: PromptContext;
   /** What a draft request asks for. */
   instructions?: string;
   /** #563: the SQL engine of the source in plain words (`Snowflake`), or null when unknown. */

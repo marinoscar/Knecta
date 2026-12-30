@@ -10,6 +10,7 @@
  * Pure functions: no database, no logging.
  */
 import { z } from 'zod';
+import { datasetsNamedIn } from '../../elements/element-datasets';
 import { DocElement, ElementKind, definitionOf, extractElements } from '../../elements/element-document';
 import { datasetLabel, knectaValue } from '../osi/knecta-extensions';
 import type { TableProfile } from '../profile/table-profile';
@@ -410,8 +411,7 @@ export function compactView(
   );
   const usesGroup = (m: Obj) => {
     if (!datasetNames) return true;
-    const expr = firstExpression(m.expression) ?? '';
-    return [...names].some((n) => new RegExp(`\\b${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.`, 'i').test(expr));
+    return datasetsNamedIn(firstExpression(m.expression) ?? '', [...names]).length > 0;
   };
   return {
     datasets: datasets.map((ds) => ({

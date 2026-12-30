@@ -4,6 +4,7 @@
  * goes in the prompt's "Business context from the user" block; the generation
  * context stays first. Pure.
  */
+import type { PromptContext } from '../../context/context-block';
 import {
   buildProposeMetricsPrompt,
   type MetricPromptDataset,
@@ -27,7 +28,7 @@ export interface MetricDraftPromptParams {
   datasets: MetricPromptDataset[];
   relationships: MetricPromptRelationship[];
   mode: DraftMode;
-  context: string | null;
+  context: PromptContext;
   request: string;
   /** Dataset the person chose. */
   dataset: string | null;
