@@ -100,7 +100,7 @@ describe('LiveAnswersService', () => {
     const failAnswer = jest.fn().mockResolvedValue(undefined);
     const whileAnswering = jest.spyOn(live, 'whileAnswering');
     const deps = Array.from({ length: 7 }, () => ({}) as never) as [never, never, never, never, never, never, never];
-    const agent = new DataAgentAgentService(...deps, { failAnswer } as never, undefined, undefined, undefined, undefined, undefined, undefined, live);
+    const agent = new DataAgentAgentService(...deps, { failAnswer } as never, undefined, undefined, undefined, undefined, undefined, live);
     jest.spyOn(agent as any, 'runAgent').mockImplementation(async () => {
       expect(beats()).toEqual([beatOf('m1')]);
       throw new Error('The ontology is not ready');
@@ -112,12 +112,12 @@ describe('LiveAnswersService', () => {
   });
 
   it.each([undefined, 'deep_research'] as const)('an answer stopped before the work began ends cancelled with no model call (mode %s)', async (mode) => {
-    live = new LiveAnswersService({ dataChatMessage: { updateMany, findFirst: jest.fn().mockResolvedValue({ id: 'm1' }) } } as never);
+    live = new LiveAnswersService({ dataChatMessage: { updateMany, findFirst: jest.fn().mockResolvedValue({ stopRequestedAt: new Date(), answerNowRequestedAt: null }) } } as never);
     const updateAssistantMessage = jest.fn().mockResolvedValue({});
     const dataAgent = { updateAssistantMessage, persistTraces: jest.fn().mockResolvedValue(undefined), failAnswer: jest.fn() };
     // Reading the chat, grounding or a model would fail on these
     const deps = Array.from({ length: 7 }, () => ({}) as never) as [never, never, never, never, never, never, never];
-    const agent = new DataAgentAgentService(...deps, dataAgent as never, undefined, undefined, undefined, undefined, undefined, undefined, live);
+    const agent = new DataAgentAgentService(...deps, dataAgent as never, undefined, undefined, undefined, undefined, undefined, live);
     const runAgent = jest.spyOn(agent as any, 'runAgent');
     const events: any[] = [];
 

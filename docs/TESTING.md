@@ -624,7 +624,7 @@ Jobs marked `*` are the database and browser end-to-end jobs: on a pull request 
 | Long-running Work on PostgreSQL `*` | `apps/api/**` and the same root files | Every long-running process over real API processes, on PostgreSQL 16 and Neo4j 5 service containers (see "Long-running Work") |
 | Dataset Query Integration `*` | `apps/api/**` and the same root files | Opt-in PostgreSQL specs: datasets from a query, the datasets-only rule, relationship proofs, profile values, driver name quoting, the S3 and Azure credential specs and the semantic context component checks |
 | Ontology Doctor End to End (1/3 to 3/3) `*` | On a pull request, the paths of the `doctor` filter; on a push to `main`, `apps/api/**` and the same root files | The Doctor specs on PostgreSQL and Neo4j, in 3 shards |
-| Semantic Model and Ontology Integration (1/2 and 2/2) `*` | `apps/api/**` and the same root files | The other opt-in specs on PostgreSQL and Neo4j, in 2 parts: part 1 runs data import runs, semantic model authoring, business reads and ontology builds, value index refreshes, interrupted work, synonym jobs, element review, regeneration and run traces; part 2 runs deletions, work in progress, answer usage, Answers and context files |
+| Semantic Model and Ontology Integration (1/3 to 3/3) `*` | `apps/api/**` and the same root files | The other opt-in specs on PostgreSQL and Neo4j, in 3 parts: part 1 runs data import runs, semantic model authoring, business reads and ontology builds, value index refreshes, change history, interrupted work, synonym jobs, element review, regeneration and run traces; part 2 runs deletions, context files and Excel import; part 3 runs access control, answer usage, Answers, work in progress, and Excel jobs and export |
 | Password Sign-in End to End `*` | `apps/api/**`, `apps/web/**` and the same root files | The password API lifecycle and trace retention tests on PostgreSQL, then the browser end-to-end test, headful under a virtual display |
 | Long-running Work in the Browser (1/2 and 2/2) `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | A dropped network and a reload in the middle of five processes, headful under a virtual display, in 2 parts; part 1 also runs the question usage test, and part 2 the change history test and the semantic context journey (see "Long-running Work") |
 | Time Zones in the Browser `*` | `apps/api/**`, `apps/web/**`, `scripts/e2e/**`, `tests/e2e/**` and the same root files | The time zone journey in a headful browser set to `America/Bogota`, under a virtual display, on PostgreSQL (see "Time zones") |
@@ -650,7 +650,8 @@ Jobs marked `*` are the database and browser end-to-end jobs: on a pull request 
 - The number of web shards is set only by the `shard` list of the `web` job's matrix; the job name and the command read the count from it.
 - The `doctor` filter lists the folders the Doctor specs import directly, the database schema and the specs themselves. Almost every API source file is reachable from those specs through imports, so the filter is a choice, not a proof: a pull request that breaks the Doctor from a folder outside it passes its own run and fails on `main`.
 - The number of Doctor shards is set only by the `shard` list of the `ontology-doctor-e2e` job's matrix; the job name and the command read the count from it.
-- The two parts of the `model-integration` job each have their own PostgreSQL and Neo4j containers. A new spec step in that job must carry `if: matrix.part == <n>`: a step without it runs in both parts.
+- The three parts of the `model-integration` job each have their own PostgreSQL and Neo4j containers. A new spec step in that job must carry `if: matrix.part == <n>`: a step without it runs in all three parts. It also needs a database of its own, so that a step can move between parts.
+- Jobs check out everything except `docs/ux/` (screenshots and mocks, over 90% of the tree) through the workflow variable `CODE_ONLY`. The exception is "Script, CLI and Ossie Checks", which checks out the whole tree when its `scripts` filter matches, because the link check looks for every image. So a test that CI runs must not read a file under `docs/ux/`.
 - "CI Result" is the single check to require in branch protection. A skipped job (path filter or `full`) counts as passed.
 
 Run one shard locally:
@@ -670,7 +671,7 @@ npm test --workspace=@enterprise/app-cli
 To add a job:
 
 1. Add a filter for its paths in "Detect Changes" and an output for it.
-2. Add the job with `needs: changes` and `if: needs.changes.outputs.<name> == 'true'`. For a database or browser end-to-end job, add `needs.changes.outputs.full == 'true' &&` in front and mark it `*` in the table.
+2. Add the job with `needs: changes` and `if: needs.changes.outputs.<name> == 'true'`. For a database or browser end-to-end job, add `needs.changes.outputs.full == 'true' &&` in front and mark it `*` in the table. Its checkout takes the same `sparse-checkout` lines as the others.
 3. Add the job to the `needs` list of "CI Result".
 
 ## Documentation Links
@@ -1538,7 +1539,7 @@ GRAPH_VERSION_IT_DATABASE=graph_version_it POSTGRES_HOST=127.0.0.1 POSTGRES_PORT
 
 ### Two servers as one (#1407)
 
-`multi-server.pg.integration.spec.ts` checks with two API processes, A and B, that what one did or counted holds on the other: after A rebuilds an ontology, the next Data Agent answer of B is written on the new graph; a stop request sent to the process that does not write an answer ends it `cancelled`; a request limit is used up by both processes together (429 on both); and a `private_key_jwt` proof accepted by one is refused by the other. It takes less than a minute, and runs in the same CI job.
+`multi-server.pg.integration.spec.ts` checks with two API processes, A and B, that what one did or counted holds on the other: after A rebuilds an ontology, the next Data Agent answer of B is written on the new graph; a stop request sent to the process that does not write an answer ends it `cancelled`; "Answer now" sent to the process that does not write a Deep research answer has its report written; a request limit is used up by both processes together (429 on both); and a `private_key_jwt` proof accepted by one is refused by the other. It takes less than a minute, and runs in the same CI job.
 
 ```bash
 # A database of its own: the test EMPTIES it. migrate deploy creates it.

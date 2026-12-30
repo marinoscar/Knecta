@@ -53,7 +53,6 @@ import { BusinessSearchService } from '../../ontologies/business/business-search
 import { answerBusinessOnly } from './business-only/run';
 import { tagSubQuestionEvents } from './research/budget';
 import { buildResearchGraph, type ResearchRunResult } from './research/graph';
-import { ResearchRunRegistry } from './research/run-registry';
 import { buildResearchTurnSummary } from './research/turn-summary';
 import { type AgentMode, type MessageResearchMetadata, type ResearchLimits } from './research/types';
 import { ActivityRecorder, ActivityOptions, createActivityEmitter, llmTimeoutMessage, type LlmTimeoutFailure, namesSummary } from './utils/activity';
@@ -131,6 +130,8 @@ class AnswerRun {
     readonly signal: AbortSignal,
     readonly model: AnswerModel,
     private readonly send: (event: AgentStreamEvent) => void,
+    /** Aborts when the owner asks for the report now (#1422). Deep research only: Standard never reads it. */
+    readonly answerNow: AbortSignal,
   ) {}
 
   /** Forwards an event. After a stop only the end of the answer passes, not what a step still under way reports. */
@@ -207,7 +208,6 @@ export class DataAgentAgentService {
     @Optional() private readonly businessReadService?: BusinessOntologyReadService,
     @Optional() private readonly businessSlicesService?: BusinessSlicesService,
     @Optional() private readonly businessSearchService?: BusinessSearchService,
-    @Optional() researchRuns?: ResearchRunRegistry,
     // Source changes guard (OD.17): the only thing the agent reads of the Ontology Doctor
     @Optional() private readonly doctorReadService?: DoctorReadService,
     // Signs of life of a running answer (#819)
@@ -215,15 +215,11 @@ export class DataAgentAgentService {
     // Attributes without data that a question needs (BF.6): read here in mode `on` only
     @Optional() private readonly dataGaps?: DataGapsService,
   ) {
-    this.researchRuns = researchRuns ?? new ResearchRunRegistry();
     this.answerVersions = new AnswerVersionReader(prisma, businessReadService);
   }
 
   /** Reads the versions an answer is grounded on (DIAG2.1). */
   private readonly answerVersions: AnswerVersionReader;
-
-  /** The research runs in progress on this instance ("Answer now"). */
-  readonly researchRuns: ResearchRunRegistry;
 
   /**
    * The model decided for a question (#1393), as `executeAgent` takes it;
@@ -264,8 +260,8 @@ export class DataAgentAgentService {
     webSearchEnabled: boolean = false,
     options: ExecuteAgentOptions = {},
   ): Promise<void> {
-    const work = async (signal: AbortSignal) => {
-      const run = new AnswerRun(signal, model, onStreamEvent);
+    const work = async (signal: AbortSignal, answerNow: AbortSignal) => {
+      const run = new AnswerRun(signal, model, onStreamEvent, answerNow);
       try {
         // Stopped before it began: nothing is read and no model is called
         throwIfStopped(signal);
@@ -288,7 +284,7 @@ export class DataAgentAgentService {
         sourceType: 'data_chat_message',
         sourceId: messageId,
       },
-      () => (this.liveAnswers ? this.liveAnswers.whileAnswering(messageId, work) : work(new AbortController().signal)),
+      () => (this.liveAnswers ? this.liveAnswers.whileAnswering(messageId, work) : work(new AbortController().signal, new AbortController().signal)),
     );
   }
 
@@ -1025,10 +1021,9 @@ export class DataAgentAgentService {
 
   /**
    * A Deep research run (DA4.15, #348; docs/specs/DATA_AGENT_RESEARCH.md):
-   * builds the research graph, registers the run's abort handle ("Answer
-   * now"), stores `metadata.mode`, `metadata.research`, the evidence, caveats
-   * and executed queries, and sends `message_complete`. The handle is removed
-   * when the run ends, whatever the outcome. Logs hold ids and counts only.
+   * builds the research graph, stores `metadata.mode`, `metadata.research`,
+   * the evidence, caveats and executed queries, and sends `message_complete`.
+   * "Answer now" reaches it as `run.answerNow`. Logs hold ids and counts only.
    */
   private async executeResearch(ctx: {
     chatId: string;
@@ -1127,7 +1122,7 @@ export class DataAgentAgentService {
     const withFailure = <M extends object>(metadata: M): M =>
       withDiagnostics(withActivity(metadata), 'failed', tracer.getTraces());
     // A stop ends the loop as "Answer now" does; its report is then never written, since every model call is refused
-    const signal = AbortSignal.any([this.researchRuns.register({ messageId, chatId, userId }), run.signal]);
+    const signal = AbortSignal.any([run.answerNow, run.signal]);
     try {
       // A benchmark arm on a registered model brings the prices it started with. Without the id of one it is an arm that names provider and model, or the environment, which has no stated price
       const facts = run.model.priceOverrides ? [] : await this.llmService.modelFacts(run.model.ref);
@@ -1326,8 +1321,6 @@ export class DataAgentAgentService {
         'failed',
       );
       onEvent({ type: 'message_error', message: errorMessage });
-    } finally {
-      this.researchRuns.unregister(messageId);
     }
   }
 

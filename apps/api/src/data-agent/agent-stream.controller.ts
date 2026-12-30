@@ -225,12 +225,12 @@ export class AgentStreamController {
   }
 
   /**
-   * "Answer now" (DA4.15, #348; DATA_AGENT_RESEARCH.md section 5): trips the
-   * abort signal of a running Deep research run, so the loop stops and the
-   * report is written from what exists (`research_stopped` with cap `user`
-   * on the stream). Runs are in-process: it works on the API instance that
-   * runs the message. 409 when this message is not running a research run
-   * (a Standard message, a finished run, or another instance).
+   * "Answer now" (DA4.15, #348; DATA_AGENT_RESEARCH.md section 5): the loop of
+   * a running Deep research run stops and the report is written from what
+   * exists (`research_stopped` with cap `user` on the stream). The request is
+   * stored on the message (#1422), so it works on any API instance; the process
+   * that writes the answer notices it within about 2 seconds. 409 when this
+   * message is not running a research run (a Standard message or a finished run).
    */
   @Post('chats/:chatId/messages/:messageId/answer-now')
   @Auth({ permissions: [PERMISSIONS.DATA_AGENT_WRITE] })
@@ -238,14 +238,14 @@ export class AgentStreamController {
   @ApiOperation({
     summary: 'Stop a Deep research answer and write its report now',
     description:
-      'Chat owner only. Runs are in-process: works on the API instance that runs the message. ' +
-      'The report still arrives on the stream of the message.',
+      'Chat owner only. Works on any API instance: the process that writes the answer notices the request within ' +
+      'about 2 seconds. The report still arrives on the stream of the message.',
   })
   @ApiParam({ name: 'chatId', type: String, format: 'uuid' })
   @ApiParam({ name: 'messageId', type: String, format: 'uuid' })
   @ApiData(AnswerNowResultSchema, { status: 202, description: '{ messageId, status: "stopping" }' })
   @ApiResponse({ status: 404, description: 'Chat not found' })
-  @ApiResponse({ status: 409, description: 'RESEARCH_NOT_RUNNING: the message is not running a Deep research run here' })
+  @ApiResponse({ status: 409, description: 'RESEARCH_NOT_RUNNING: the message is not running a Deep research run' })
   async answerNow(
     @Param('chatId', ParseUUIDPipe) chatId: string,
     @Param('messageId', ParseUUIDPipe) messageId: string,
@@ -253,12 +253,12 @@ export class AgentStreamController {
   ) {
     // Chat ownership: 404 for a chat of another user
     await this.dataAgentService.findChatById(chatId, userId);
-    const outcome = this.agentService.researchRuns.answerNow(messageId, chatId, userId);
+    const outcome = await this.liveAnswers.requestAnswerNow(messageId, chatId);
     await this.dataAgentService.auditAnswerNow(userId, chatId, messageId, outcome);
     if (outcome === 'not_running') {
       throw new ConflictException({
         code: 'RESEARCH_NOT_RUNNING',
-        message: 'This message is not running a Deep research run on this server',
+        message: 'This message is not running a Deep research run',
       });
     }
     return { messageId, status: 'stopping' as const };
