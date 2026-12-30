@@ -2,9 +2,9 @@
  * The Metrics tab of a semantic model (SMQ.11, mock 1): every metric of every
  * scope (model and dataset) with the question it answers, its evidence and a
  * status. Filters with live counts (All, Needs review, Rejected by checks,
- * Accepted) and a search by name or question; one page of 50 at a time from
- * `GET /elements?kind=metric`. Selecting a metric opens its panel beside the
- * list (from `md` up) or in a drawer (full screen on a phone).
+ * Accepted; kept in the address) and a search by name or question; one page of
+ * 50 at a time from `GET /elements?kind=metric`. Selecting a metric opens its panel beside the
+ * list (from `lg` up) or in a drawer (full screen on a phone).
  *
  * Writes (`semantic_models:write` only) send `If-Match` with the model
  * version: Accept and Reject one metric, "Accept all that passed" and
@@ -32,6 +32,8 @@ import {
   ToggleButton,
   ToggleButtonGroup,
   Typography,
+  useMediaQuery,
+  useTheme,
 } from '@mui/material';
 import { Add as AddIcon, Search as SearchIcon, Functions as MetricIcon } from '@mui/icons-material';
 import { ElementHistoryLink } from '../../history/ElementHistoryLink';
@@ -61,21 +63,23 @@ import { findMetric } from './metricDocument';
 import { metricEvidenceText, recheckMessage } from './metricEvidence';
 import { NamesOnlyFilter, SortSelect, SourceLine } from './ReviewOrderControls';
 import { useContextPartNames } from './useContextPartNames';
+import { useAddressFilter, type AddressFilter } from './useAddressFilter';
 import { useReviewOrder } from './useReviewOrder';
 import { useElementLink } from './useElementLink';
 
 export type MetricFilter = 'all' | 'needs_review' | 'rejected_by_checks' | 'accepted';
 
-const FILTERS: { value: MetricFilter; label: string; query: Partial<ElementQuery>; count: (c: ElementCounts) => number }[] = [
+/** `address`: how a link names the filter, `?status=needs_review`. */
+const FILTERS: (AddressFilter<MetricFilter> & { label: string; query: Partial<ElementQuery>; count: (c: ElementCounts) => number })[] = [
   { value: 'all', label: 'All', query: {}, count: (c) => c.total },
-  { value: 'needs_review', label: 'Needs review', query: { status: 'needs_review' }, count: (c) => c.needs_review },
-  { value: 'rejected_by_checks', label: 'Rejected by checks', query: { check: 'failed' }, count: (c) => c.checks.failed },
-  { value: 'accepted', label: 'Accepted', query: { status: 'accepted' }, count: (c) => c.accepted },
+  { value: 'needs_review', label: 'Needs review', address: { status: ['needs_review'] }, query: { status: 'needs_review' }, count: (c) => c.needs_review },
+  { value: 'rejected_by_checks', label: 'Rejected by checks', address: { check: ['failed'] }, query: { check: 'failed' }, count: (c) => c.checks.failed },
+  { value: 'accepted', label: 'Accepted', address: { status: ['accepted'] }, query: { status: 'accepted' }, count: (c) => c.accepted },
 ];
 
 /** Search waits this long after the last keystroke. */
 const SEARCH_DELAY_MS = 300;
-/** Width of the panel beside the list (from `md`) and of the drawer (`sm` to `md`). */
+/** Width of the panel beside the list (from `lg`) and of the drawer (`sm` to `lg`). */
 const PANEL_WIDTH = 420;
 
 export interface MetricsReviewTabProps {
@@ -97,12 +101,14 @@ const plural = (n: number, one: string, many: string) => `${n.toLocaleString('en
 
 export function MetricsReviewTab({ modelId, document, modelVersion, counts, canWrite, onChanged, onReload }: MetricsReviewTabProps) {
   const { isPhone, isDesktop } = useBreakpoint();
+  /** The panel fits beside the list; below, it is a drawer, as in the Datasets tab. */
+  const isWide = !useMediaQuery(useTheme().breakpoints.down('lg'));
   const confirm = useConfirm();
   const panelHeadingId = useId();
-  const [filter, setFilter] = useState<MetricFilter>('all');
   const [search, setSearch] = useState('');
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
+  const [filter, setFilter] = useAddressFilter(FILTERS, () => setPage(1));
   const [data, setData] = useState<ElementPage | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -257,7 +263,9 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
     }
   };
 
-  const columns: Column<ModelElement>[] = [
+  // Beside the panel the table is too narrow for the question, which the panel shows itself
+  const beside = isWide && selected !== null;
+  const allColumns: Column<ModelElement>[] = [
     {
       key: 'metric',
       header: 'Metric',
@@ -308,12 +316,13 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
       ),
     },
   ];
+  const columns = beside ? allColumns.filter((c) => c.key !== 'question').map((c) => (c.key === 'metric' ? { ...c, width: '34%' } : c)) : allColumns;
 
   const renderCard = (m: ModelElement) => (
     <Card variant="outlined" sx={{ borderColor: selected?.id === m.id ? 'primary.main' : undefined }}>
       <CardActionArea onClick={() => setSelected(m)} aria-label={`Open ${m.name}`} sx={{ minHeight: 44 }}>
         <CardContent sx={{ display: 'flex', flexDirection: 'column', gap: 0.75 }}>
-          <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 1, alignItems: 'flex-start' }}>
+          <Box sx={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 1, alignItems: 'flex-start' }}>
             <Box sx={{ minWidth: 0 }}>
               <CodeText>{m.name}</CodeText>
               <Typography variant="caption" color="text.secondary" component="p">
@@ -375,10 +384,7 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
           value={filter}
           aria-label="Filter metrics"
           onChange={(_e, v: MetricFilter | null) => {
-            if (v) {
-              setFilter(v);
-              setPage(1);
-            }
+            if (v) setFilter(v);
           }}
           sx={{
             flexWrap: 'wrap',
@@ -470,7 +476,7 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
               action={canWrite && !searching ? { key: 'add', label: 'Add metric', Icon: AddIcon, onClick: addMetric } : undefined}
             />
           ) : (
-            <Paper variant="outlined" sx={{ overflow: 'hidden', border: isDesktop ? undefined : 0, bgcolor: isDesktop ? undefined : 'transparent' }}>
+            <Paper variant="outlined" sx={{ overflow: 'hidden', border: isDesktop ? undefined : 0, bgcolor: isDesktop ? undefined : 'transparent', '& .MuiTableCell-root': beside ? { px: 1 } : undefined }}>
               <ResponsiveList
                 aria-label="Metrics"
                 items={items}
@@ -498,14 +504,14 @@ export function MetricsReviewTab({ modelId, document, modelVersion, counts, canW
             </Paper>
           )}
         </Box>
-        {isDesktop && panel && (
+        {isWide && panel && (
           <Paper variant="outlined" component="aside" aria-labelledby={panelHeadingId} sx={{ flex: `0 0 ${PANEL_WIDTH}px`, maxWidth: PANEL_WIDTH, position: 'sticky', top: 16 }}>
             {panel}
           </Paper>
         )}
       </Box>
 
-      {!isDesktop && (
+      {!isWide && (
         <Drawer
           anchor="right"
           open={panel !== null}

@@ -509,6 +509,7 @@ app history list --ontology <id> --limit 100 --json > history.json
 
 - **Times** are in the time zone of your profile, with the zone named, or in UTC with the global flag `--utc` (see [Times](#times)). In `--json` they are ISO 8601 in UTC, as the API gives them.
 - **Renamed domains.** `list` and `show` name the domains that an Excel import renamed, at most 3 and how many more: `Imported; renamed the domain Sales to Selling`.
+- **Generation context.** `list` and `show` say what changed in it: `Context updated: 1 note added, 2 files replaced`. A run that updated only what a changed context affects reads `Regenerated: what a changed context affects`.
 - **"No person"** means that no person is recorded: Knecta made the version (a baseline, for example), or the account was deleted since.
 - **"Unrecorded change before"** means that something changed before that version without being recorded.
 - **"(affected)"** after an element in the list means that the version changed no element: only the check result of these ones changed.

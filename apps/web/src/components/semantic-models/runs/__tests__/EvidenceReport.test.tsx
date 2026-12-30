@@ -6,7 +6,7 @@ import { server } from '../../../../__tests__/mocks/server';
 import { render, mockUser } from '../../../../__tests__/utils/test-utils';
 import type { RunSourceInfo } from '../../../../types';
 import { RunReportView } from '../RunReportView';
-import { evidenceCount, evidenceNotes } from '../evidenceText';
+import { evidenceCount, evidenceNotes, hasFileInstead } from '../evidenceText';
 import { runSteps } from '../runReport';
 import { stepDetail, stepStateText, stepTitle } from '../runText';
 import { ACROSS_REPORT, CLEAN_REPORT, EVIDENCE, evidenceSource, progressAt, run } from './fixtures';
@@ -100,6 +100,19 @@ describe('the words of a source', () => {
     const partly = evidenceNotes(evidenceSource({ status: 'partial', code: 'timeout', databasesFailed: 2, read: 5, parsed: 5, leftOut: 30 }), 'Ventas').map((x) => x.text);
     expect(partly[0]).toMatch(/^The views of 2 databases of Ventas were not read/);
     expect(partly[1]).toBe('30 views were left out: a run reads at most 2,000. Add the SQL of the important ones as a file.');
+  });
+
+  it('does not ask for a SQL file when one was used instead of the views', () => {
+    const file = evidenceSource({ sourceKind: 'sql_file', sourceKey: null, partId: 'p', read: 2, parsed: 2, sourceKeys: ['sales'] });
+    const texts = (over: object) => {
+      const views = evidenceSource({ sourceKey: 'sales', databasesFailed: 1, ...over });
+      return evidenceNotes(views, 'Ventas', hasFileInstead(views, [views, file])).map((x) => x.text);
+    };
+    expect(texts({ status: 'failed', code: 'query_failed' })).toEqual([
+      'The views of Ventas were not read: the data source refused the request. Generate again later.',
+      'Its SQL file was used instead.',
+    ]);
+    expect(texts({ status: 'skipped', code: 'not_supported' })).toEqual(['Ventas does not give the SQL of its views.', 'Its SQL file was used instead.']);
   });
 
   it('does not say twice that the login may not read the views', () => {

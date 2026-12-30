@@ -195,6 +195,20 @@ describe('the query history of a connection card', () => {
     expect(asked).toEqual(['wh', 'wh']);
   });
 
+  const NO_HISTORY = { supported: false, access: 'not_supported', enabled: false, summary: null } as const;
+  it.each<[string, Served, RegExp]>([
+    ['needs one permission', { answer: history({ access: 'needs_permission', windowDays: null, summary: null }) }, /needs one permission/],
+    ['is not available for the type', { connections: [WAREHOUSE], answer: history(NO_HISTORY) }, /not available for this type yet/],
+    ['is switched off for all', { answer: history({ available: false, access: 'unknown', enabled: false, summary: null }) }, /You can add SQL files your team uses/],
+    ['files keep none', { connections: [LAKE], draft: { step: 'connections', connectionIds: ['lake'] }, answer: history(NO_HISTORY) }, /Files keep no query history/],
+    ['could not be asked', { answer: () => HttpResponse.json({}, { status: 500 }) }, /Knecta could not check the query history/],
+  ])('keeps Next enabled when the card says query history %s', async (_, served, text) => {
+    await show(served);
+
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(next()).toBeEnabled();
+  });
+
   it('says nothing for an API without query history', async () => {
     const { asked } = await show({ answer: () => fail(404) });
 

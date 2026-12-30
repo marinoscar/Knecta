@@ -22,7 +22,7 @@ import {
 import type { CheckStatus, ModelElement, ReviewStatus } from '../../../services/semanticModelElements';
 import { AcrossConnectionsChip } from '../AcrossConnectionsChip';
 import { isCrossSource } from './crossSourceProof';
-import { CheckOutcome, CodeText, PanelField, ReopenButton } from './ReviewParts';
+import { CheckOutcome, CodeText, PanelField, PanelStatus, ReopenButton } from './ReviewParts';
 import { cardinalityLabel, foundLabel, joinConditions, proofSteps, relationshipStatus, relationshipVerdict, relationshipEvidence } from './relationshipEvidence';
 import { WhereFrom } from './WhereFrom';
 
@@ -84,8 +84,8 @@ export function RelationshipPanel({ modelId, relationship: r, canWrite, busy = f
 
   return (
     <Stack spacing={2} sx={{ p: { xs: 2, sm: 2.5 }, minWidth: 0 }} aria-busy={rechecking}>
-      <Box sx={{ display: 'flex', gap: 1, alignItems: 'flex-start' }}>
-        <Box sx={{ flexGrow: 1, minWidth: 0 }}>
+      <Box sx={{ display: 'flex', flexWrap: { xs: 'wrap', sm: 'nowrap' }, gap: 1, alignItems: 'flex-start' }}>
+        <Box sx={{ flex: '1 1 0', minWidth: 0 }}>
           <Typography id={headingId} variant="h6" component="h2" sx={{ overflowWrap: 'anywhere' }}>
             {relationshipTitle(r)}
           </Typography>
@@ -93,7 +93,9 @@ export function RelationshipPanel({ modelId, relationship: r, canWrite, busy = f
             {r.name}
           </Typography>
         </Box>
-        <RelationshipStatusChip reviewStatus={r.reviewStatus} checkStatus={r.checkStatus} />
+        <PanelStatus>
+          <RelationshipStatusChip reviewStatus={r.reviewStatus} checkStatus={r.checkStatus} />
+        </PanelStatus>
         <IconButton aria-label="Close" onClick={onClose} sx={{ width: 44, height: 44, mt: -1, mr: -1 }}>
           <CloseIcon />
         </IconButton>

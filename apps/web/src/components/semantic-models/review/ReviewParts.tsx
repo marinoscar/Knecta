@@ -50,6 +50,11 @@ export function CheckOutcome({ status }: { status: CheckOutcomeStatus }) {
   );
 }
 
+/** The status in the header of a panel: under the title on a phone, where a long name needs the width. */
+export function PanelStatus({ children }: { children: React.ReactNode }) {
+  return <Box sx={{ order: { xs: 1, sm: 0 }, flexBasis: { xs: '100%', sm: 'auto' }, flexShrink: 0 }}>{children}</Box>;
+}
+
 /** A label over a value in a panel ("Question it answers"). */
 export function PanelField({ label, children }: { label: React.ReactNode; children: React.ReactNode }) {
   return (

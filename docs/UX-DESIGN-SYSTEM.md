@@ -2621,6 +2621,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-run-running` | `/semantic-models/runs/r-live` | desktop, phone | light, dark |
 | `semantic-model-run-connection-lost` | `/semantic-models/runs/r-live` (three polls failed) | desktop, phone | light, dark |
 | `semantic-model-run-stopped` | `/semantic-models/runs/r-stopped` | desktop, phone | light, dark |
+| `semantic-model-run-key-refused` | `/semantic-models/runs/r-key` (the AI provider refused the key) | desktop, phone | light, dark |
 | `semantic-model-regeneration-running` | `/semantic-models/m-1` (a live regeneration, its dialog open) | desktop, phone | light, dark |
 | `semantic-model-regeneration-status` | `/semantic-models/m-1` (its status card on the page) | desktop, phone | light, dark |
 | `semantic-model-regeneration-connection-lost` | `/semantic-models/m-1` (three polls failed) | desktop, phone | light, dark |
@@ -2630,9 +2631,11 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-wizard-name` | `/semantic-models/new` (step Name) | desktop, tablet, phone | light, dark |
 | `semantic-model-wizard-name-taken` | `/semantic-models/new` (a name that is taken) | desktop, tablet, phone | light, dark |
 | `semantic-model-wizard-connections` | `/semantic-models/new` (step Connections) | desktop, tablet, phone | light, dark |
-| `semantic-model-wizard-query-history` | `/semantic-models/new` (step Connections, the query history of each card) | desktop, tablet, phone | dark |
+| `semantic-model-wizard-query-history` | `/semantic-models/new` (step Connections, the query history of each card) | desktop, tablet, phone | light, dark |
 | `semantic-model-wizard-query-history-ask` | `/semantic-models/new` (what to ask for, SQL files added, a source that did not answer) | desktop, phone | dark |
 | `semantic-model-wizard-query-history-off` | `/semantic-models/new` (a login that looks back 7 days; switched off on the connection) | desktop, phone | dark |
+| `semantic-model-wizard-tables-queried` | `/semantic-models/new?draft=d-tables` (the tables people query, most queried first) | desktop, tablet, phone | dark |
+| `semantic-model-wizard-generate-no-provider` | `/semantic-models/new?draft=d-generate` (step Generate without an AI provider) | desktop, phone | light, dark |
 | `semantic-model-wizard-generate` | `/semantic-models/new` (step Generate) | desktop, tablet, phone | light, dark |
 | `semantic-model-wizard-generate-reading` | `/semantic-models/new` (a file still being read) | desktop, phone | light, dark |
 | `semantic-model-wizard-resume` | `/semantic-models/new` (the offer of an unfinished draft) | desktop, phone | light, dark |
@@ -2649,14 +2652,16 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-wizard-tables-columns` | `/semantic-models/new` (the columns of a table) | desktop, tablet, phone | light, dark |
 | `connection-new` | `/connections/new` | desktop, tablet, phone | light, dark |
 | `connection-new-from-wizard` | `/connections/new` (reached from the wizard) | desktop, tablet, phone | light, dark |
-| `semantic-model-wizard-context-empty` | `/semantic-models/new` (step Context, nothing written) | desktop, phone | light, dark |
-| `semantic-model-wizard-context` | `/semantic-models/new` (step Context) | desktop, phone | light, dark |
+| `semantic-model-wizard-context-empty` | `/semantic-models/new` (step Context, nothing written) | desktop, tablet, phone | light, dark |
+| `semantic-model-wizard-context` | `/semantic-models/new` (step Context) | desktop, tablet, phone | light, dark |
 | `semantic-model-wizard-context-selected` | `/semantic-models/new` (step Context, a context read in parts) | desktop, phone | light, dark |
 | `semantic-model-wizard-context-over` | `/semantic-models/new` (step Context, a typed text too large for the model) | desktop, phone | light, dark |
 | `semantic-model-run-connections` | `/semantic-models/new` (a run over two connections) | desktop, phone | light, dark |
 | `semantic-model-runs-connections` | `/semantic-models` (the Runs tab) | desktop, phone | light, dark |
 | `semantic-model-run-report-connections` | `/semantic-models/m-1/run-report` (with what the agent read and could not use) | desktop, phone | light, dark |
 | `semantic-model-run-report-query-history` | `/semantic-models/m-1/run-report` (query history read and not supported) | desktop, phone | dark |
+| `semantic-model-run-report-blocks` | `/semantic-models/m-1/run-report` (every block of what the agent read and built) | desktop, phone | light, dark |
+| `semantic-model-yaml` | `/semantic-models/m-1/yaml` | desktop, phone | light, dark |
 | `semantic-model-overview-connections` | `/semantic-models/m-1` | desktop, phone | light, dark |
 | `semantic-model-ai-instructions-edit` | `/semantic-models/m-1` ("Instructions for AI" in edit mode) | desktop, phone | light, dark |
 | `semantic-model-ai-instructions-saved` | `/semantic-models/m-1` (after a save, with the out-of-date ontology) | desktop, phone | light, dark |
@@ -2682,6 +2687,9 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-dataset-connection` | `/semantic-models/m-1/datasets?dataset=orders` (the connection in the dataset list and detail, full height) | desktop, phone | light, dark |
 | `semantic-model-add-dataset-connection` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (which connection the table is on) | desktop, phone | light, dark |
 | `semantic-model-query-dataset-choice` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (Add dataset with From a query chosen) | desktop, phone | light, dark |
+| `semantic-model-query-dataset-source` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (choosing the connection the query reads) | desktop, phone | dark |
+| `semantic-model-query-dataset-new-connection` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (a connection the model does not have yet) | desktop, phone | dark |
+| `semantic-model-query-dataset-connection-changed` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (the connection changed after a test) | desktop, phone | dark |
 | `semantic-model-query-dataset-empty` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (the empty query step) | desktop, phone | light, dark |
 | `semantic-model-query-dataset-ask-ai` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (the Ask AI panel) | desktop, phone | light, dark |
 | `semantic-model-query-dataset-tested` | `/semantic-models/m-1/datasets?dataset=orders&addDataset=1` (a passed test with its rows) | desktop, phone | light, dark |
@@ -2939,6 +2947,13 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `device-activate` | `/activate?code=KNCT-7Q4M` (approve or deny a device) | desktop, phone | dark |
 | `connections-linked` | `/connections?connection=c-3` | desktop, phone | dark |
 | `semantic-models-connections` | `/semantic-models` | desktop, phone | light, dark |
+| `semantic-models-empty` | `/semantic-models` (no model yet, two ways to start) | desktop, phone | light, dark |
+| `semantic-model-from-file-sources` | `/semantic-models` (opens "From a file", databases without a connection) | desktop, phone | light, dark |
+| `semantic-model-from-file-checked` | `/semantic-models` (the same, file checked) | desktop, phone | light, dark |
+| `semantic-model-from-file-problems` | `/semantic-models` (the same, a file with problems) | desktop, phone | light, dark |
+| `excel-new-pick` | `/semantic-models` (a new model from an Excel workbook, choosing the file) | desktop, phone | light, dark |
+| `excel-new-sources` | `/semantic-models?excel=x-n-sources` (choosing a connection per source) | desktop, phone | light, dark |
+| `excel-new-preview` | `/semantic-models?excel=x-n-preview` (what the workbook would create) | desktop, phone | light, dark |
 | `semantic-model-import-ossie-03` | `/semantic-models/m-1` | desktop, phone | dark |
 | `semantic-model-metric-editor` | `/semantic-models/m-1/metrics` | desktop, phone | dark |
 | `semantic-model-metric-editor-checks` | `/semantic-models/m-1/metrics` | phone | dark |
@@ -2979,6 +2994,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-context-not-started` | `/semantic-models/m-1` (saved, the update did not start) | desktop, phone | dark |
 | `semantic-model-history-context` | `/semantic-models/m-1/history` (a changed context and its update) | desktop, phone | light, dark |
 | `semantic-model-context-editor` | `/semantic-models/m-1` | desktop, phone | light, dark |
+| `semantic-model-context-files` | `/semantic-models/m-1` (the context editor with files in every reading state) | desktop, phone | light, dark |
 | `semantic-model-context-editor-selected` | `/semantic-models/m-1` (a model that reads less: the context is read in parts) | desktop, phone | light, dark |
 | `semantic-model-context-edit` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | desktop, phone | light, dark |
 | `semantic-model-relationship-source` | `/semantic-models/m-1/relationships` | desktop, phone | dark |
@@ -2986,6 +3002,12 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-field-source` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | desktop, phone | dark |
 | `semantic-model-dataset-source` | `/semantic-models/m-1/datasets?dataset=orders` | desktop, phone | dark |
 | `semantic-model-run-report-source` | `/semantic-models/m-1/run-report` | desktop, phone | dark |
+| `semantic-model-review-first` | `/semantic-models/m-1` (Overview, what to review first and why) | desktop, phone | light, dark |
+| `semantic-model-review-first-empty` | `/semantic-models/m-1` (the same with nothing left to review) | phone | light |
+| `semantic-model-review-order-relationships` | `/semantic-models/m-1/relationships` (ordered by Review first) | desktop, phone | light, dark |
+| `semantic-model-review-order-metrics` | `/semantic-models/m-1/metrics?source=names_only` (only those with no source beyond names) | desktop, phone | light, dark |
+| `semantic-model-review-order-datasets` | `/semantic-models/m-1/datasets` (ordered by Review first) | desktop, phone | light, dark |
+| `semantic-model-review-order-fields` | `/semantic-models/m-1/datasets?dataset=orders` (fields with where each comes from) | phone | light |
 | `semantic-model-context-section` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | desktop, phone | dark |
 | `semantic-model-regenerate-context` | `/semantic-models/m-1/datasets?dataset=orders` | desktop, phone | light, dark |
 | `semantic-model-regenerate-context-override` | `/semantic-models/m-1/datasets?dataset=orders` | desktop, phone | light, dark |
@@ -3046,6 +3068,47 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `admin-sample-data-no-embeddings` | `/admin/settings/sample-data` | desktop, phone | dark |
 | `admin-sample-data-remove` | `/admin/settings/sample-data` | desktop, phone | dark |
 | `admin-sample-data-in-use` | `/admin/settings/sample-data` | desktop, phone | dark |
+| `excel-export-menu` | `/semantic-models/m-1` (the Export menu with Excel) | desktop, phone | light, dark |
+| `excel-export-running` | `/semantic-models/m-1?excel=x-1` (writing the workbook) | desktop, phone | light, dark |
+| `excel-export-ready` | `/semantic-models/m-1?excel=x-1` (workbook ready to download) | desktop, phone | light, dark |
+| `excel-export-failed` | `/semantic-models/m-1?excel=x-1` (the export failed) | desktop, phone | light, dark |
+| `excel-export-connection-lost` | `/semantic-models/m-1?excel=x-1` (progress cannot be read) | desktop, phone | light, dark |
+| `excel-import-pick` | `/semantic-models/m-1` (choosing the workbook to import) | desktop, phone | light, dark |
+| `excel-import-checking` | `/semantic-models/m-1?excel=x-2` (checking the workbook) | desktop, phone | light, dark |
+| `excel-import-connection-lost` | `/semantic-models/m-1?excel=x-2` (progress cannot be read) | desktop, phone | light, dark |
+| `excel-import-preview` | `/semantic-models/m-1?excel=x-2` (the changes found) | desktop, phone | light, dark |
+| `excel-import-problems` | `/semantic-models/m-1?excel=x-2` (rows that need fixing) | desktop, phone | light, dark |
+| `excel-import-outdated` | `/semantic-models/m-1?excel=x-2` (the model changed after the export) | desktop, phone | light, dark |
+| `excel-imported` | `/semantic-models/m-1?excel=x-3` (import done) | desktop, phone | light, dark |
+| `excel-ontology-empty` | `/ontologies/o-new` (an ontology without concepts) | desktop, phone | light, dark |
+| `excel-ontology-first-import` | `/ontologies/o-ws` (the first import of an empty ontology) | desktop, phone | dark |
+| `excel-ontology-export-menu` | `/ontologies/o-supply` (the Export menu with Excel) | desktop, phone | light, dark |
+| `excel-ontology-import-pick` | `/ontologies/o-new` (choosing the workbook to import) | desktop, phone | light, dark |
+| `excel-ontology-import-checking` | `/ontologies/o-supply?excel=o-k` (checking the workbook) | desktop, phone | light, dark |
+| `excel-ontology-import-preview` | `/ontologies/o-supply?excel=o-k` (the changes found) | desktop, phone | light, dark |
+| `excel-ontology-imported` | `/ontologies/o-supply?excel=o-i` (import done) | desktop, phone | light, dark |
+| `ontology-new-file` | `/ontologies` (New ontology, from a file) | desktop, phone | dark |
+| `ontology-new-yaml` | `/ontologies` (New ontology, from a YAML file) | desktop, phone | dark |
+| `domains-empty-ontology` | `/ontologies/o-new` (domains of an ontology without concepts) | desktop, phone | dark |
+| `domains-add` | `/ontologies/o-new` (adding a domain) | desktop, phone | dark |
+| `domains-without-concepts` | `/ontologies/o-areas` (domains that have no concepts yet) | desktop, phone | dark |
+| `domains-edit` | `/ontologies/o-areas` (editing a domain) | desktop, phone | dark |
+| `domains-list` | `/ontologies/o-areas` (choosing the domain of a new concept) | desktop, phone | dark |
+| `ontology-connected-graph` | `/ontologies/o-supply?entry=explore` (after data was connected) | desktop | dark |
+| `ontology-connected-gaps` | `/ontologies/o-supply?section=gaps` (after data was connected) | desktop, phone | dark |
+| `ontology-connected-history` | `/ontologies/o-supply?section=history` (after data was connected) | desktop, phone | dark |
+| `ontology-concept-form` | `/ontologies/o-supply?entry=explore&centre=Contract` (New concept) | desktop, phone | dark |
+| `ontology-concept-form-relationships` | `/ontologies/o-supply?entry=explore&centre=Contract` (its relationships) | desktop, phone | dark |
+| `ontology-concept-form-edit` | `/ontologies/o-supply?concept=Supplier&centre=Supplier` (editing a concept) | desktop, phone | dark |
+| `ontology-concept-form-problems` | `/ontologies/o-supply?concept=Supplier&centre=Supplier` (problems beside their fields) | desktop, phone | dark |
+| `ontology-concept-form-saved` | `/ontologies/o-supply?concept=Supplier&centre=Supplier` (saved) | desktop, phone | dark |
+| `ontology-concept-form-remove` | `/ontologies/o-supply?concept=Supplier&centre=Supplier` (removing an entry) | desktop, phone | dark |
+| `settings-profile` | `/settings/profile` | desktop, phone | light, dark |
+| `settings-profile-saved` | `/settings/profile` (saved) | desktop, phone | light, dark |
+| `list-time-tooltip` | `/admin/settings/users` (the full time of a relative one) | desktop | light, dark |
+| `admin-web-search` | `/admin/settings/web-search` | desktop, phone | light, dark |
+| `admin-agents-partial-answer` | `/admin/settings/agents` (the partial answer setting) | desktop, phone | light, dark |
+| `admin-agents-partial-answer-on` | `/admin/settings/agents` (the same, switched on) | desktop, phone | light, dark |
 
 To add a screen: add an entry to `SHOTS` (and any fixtures its API calls need to `respond()`), rebuild, run the script with its name, then reference `ux/screenshots/web-<name>-…png` here.
 

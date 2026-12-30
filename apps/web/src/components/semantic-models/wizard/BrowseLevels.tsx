@@ -23,7 +23,7 @@ export function BrowseLevels({ picker }: { picker: TablePicker }) {
         Or browse, one level at a time
       </Typography>
       {sources.length > 1 && (
-        <TextField select size="small" label="Connection to browse" value={connection?.id ?? ''} onChange={(e) => finder.setBrowse({ connectionId: e.target.value })} sx={{ maxWidth: { sm: 360 } }} InputProps={{ sx: { minHeight: 44 } }}>
+        <TextField select size="small" label="Connection to browse" value={connection?.id ?? ''} onChange={(e) => finder.setBrowse({ connectionId: e.target.value })} sx={{ maxWidth: { sm: 360 }, '& .MuiInputBase-root .MuiSelect-select.MuiInputBase-input': { minHeight: 44, boxSizing: 'border-box', display: 'flex', alignItems: 'center' } }}>
           {sources.map((c) => (
             <MenuItem key={c.id} value={c.id} sx={{ minHeight: 44 }}>
               {c.name}

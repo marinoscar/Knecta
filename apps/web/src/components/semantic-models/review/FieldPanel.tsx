@@ -461,6 +461,7 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
                   variant="outlined"
                   onDelete={readOnly ? undefined : () => set('synonyms', values.synonyms.filter((x) => x !== s))}
                   deleteIcon={readOnly ? undefined : <CloseIcon aria-label={`Remove ${s}`} />}
+                  sx={readOnly ? undefined : { height: { xs: 44, sm: 32 }, borderRadius: { xs: '22px', sm: '16px' }, '& .MuiChip-deleteIcon': { width: { xs: 44, sm: 22 }, height: { xs: 44, sm: 22 }, p: { xs: '11px', sm: 0 }, mr: { xs: 0, sm: '4px' }, ml: { xs: '-8px', sm: '-6px' } } }}
                 />
               ))}
             </Box>

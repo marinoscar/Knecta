@@ -558,3 +558,23 @@ describe('a run that stopped at the daily AI budget (#998)', () => {
     expect(served.reads).toBe(0);
   });
 });
+
+describe('the Ossie tile of a run that saved nothing (#1351)', () => {
+  const tile = async (report: unknown) => {
+    serve([run({ status: 'failed', semanticModelId: null, report: report as any })]);
+    renderTab();
+    await screen.findByRole('heading', { level: 2, name: /^Run of/ });
+    return screen.getByText('Ossie schema').parentElement!;
+  };
+
+  it('reads "Not checked", never "Valid"', async () => {
+    const box = await tile({ ...FAILED_REPORT, validation: { fatal: [], warnings: [], autoFixes: [] } });
+    expect(box).toHaveTextContent('Not checked');
+    expect(box).toHaveTextContent('No model was saved');
+    expect(box).not.toHaveTextContent('Valid');
+  });
+
+  it('still counts the problems that stopped it', async () => {
+    expect(await tile(FAILED_REPORT)).toHaveTextContent('1 problem');
+  });
+});

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render, mockAdminUser } from '../../utils/test-utils';
 import { SemanticModelSettingsForm, maxCandidatesError, maxDomainsError, queryDatasetsError, sampleKeysError } from '../../../components/admin/SemanticModelSettingsForm';
@@ -633,5 +633,17 @@ describe('SemanticModelSettingsForm, large contexts (#1339)', () => {
     await type(user, screen.getByLabelText('Most pages of a PDF'), '300');
     await user.click(save());
     await waitFor(() => expect(onSave).toHaveBeenCalledWith({ context: { files: { maxPages: 300 }, wholeShare: 0.1 } }));
+  });
+});
+
+describe('the Context and evidence group (#1351)', () => {
+  it('holds the eleven settings of context, evidence, query history and the random sample', () => {
+    render(<SemanticModelSettingsForm domains={{ enabled: true, max: 12 }} onSave={vi.fn()} />, { wrapperOptions: { user: mockAdminUser } });
+    const group = within(screen.getByRole('region', { name: 'Context and evidence' }));
+    expect(group.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
+      'Context files', 'Large contexts', 'Learn from how the data is used', 'Sample of the data',
+    ]);
+    expect(group.getAllByRole('spinbutton')).toHaveLength(7);
+    expect(group.getAllByRole('checkbox')).toHaveLength(4);
   });
 });

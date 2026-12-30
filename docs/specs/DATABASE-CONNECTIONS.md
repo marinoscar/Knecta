@@ -1214,6 +1214,12 @@ A text over the length limit of the reader (50,000 characters) stays in Snowflak
 
 Statements over the limit of a run are counted as left out and are **not read later**. Memory is per API process. An answer in it belongs to the stored version of the connection and its history settings, so a change of either counts at once on every server; a change in the data source, such as a permission taken back, within 15 minutes.
 
+### Limits to know
+
+- **Delay.** The account view is read up to 2 hours before now, so a statement just run is learned by a later run.
+- **The excluded login is the Snowflake user name** (`USER_NAME`), not a display name or an email, unless the two are the same.
+- **A usage answer can be up to 15 minutes old**, and so can the counts on a card: they are kept in the memory of the API process.
+
 ### The query tag
 
 Only while the system setting is on, each new Snowflake session of Knecta is tagged `knecta` (`session-tag.ts`): `SHOW PARAMETERS LIKE 'QUERY_TAG' IN SESSION`, then `ALTER SESSION SET QUERY_TAG`. A tag already set stays. A failure, or no answer within 5 seconds, changes nothing. A change of the setting applies at once in the process that made it and within 30 seconds in another. Sessions opened before stay untagged; the connection's login is left out anyway.

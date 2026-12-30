@@ -113,6 +113,17 @@ describe('uploading', () => {
     expect(owner.upload).toHaveBeenCalledTimes(1);
   });
 
+  it('stops asking to remove one of two files once one is removed', async () => {
+    show(createContextDraft([stored('p-1', 'a.md'), stored('p-2', 'b.md')]));
+    await add('a.md');
+    const note = () => screen.queryByText(/^A file named a\.md was already added/);
+    expect(note()).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove b.md' }));
+    expect(note()).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Remove a.md' })[0]);
+    expect(note()).not.toBeInTheDocument();
+  });
+
   it('a failed upload can be tried again, and a full context says so', async () => {
     const owner = fakeOwner();
     owner.upload.mockRejectedValueOnce(new ApiError('limit', 409, 'CONTEXT_FILE_LIMIT'));
