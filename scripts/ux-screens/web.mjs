@@ -1798,7 +1798,8 @@ const HOME_SUMMARY = {
     { kind: 'ontology_out_of_date', severity: 'warning', entityId: 'o-4', entityName: 'Ledger', at: ago(60 * 20), count: null },
     { kind: 'draft_concepts', severity: 'info', entityId: 'o-1', entityName: 'Sales', at: ago(90), count: 14 },
   ],
-  counts: { connections: 3, semanticModels: 4, ontologies: 3 },
+  counts: { connections: 3, semanticModels: 4, ontologies: 3, dataImports: 2 },
+  canCreateConnections: true,
   setup: null,
   sectionErrors: [],
 };
@@ -5259,7 +5260,7 @@ const SHOTS = [
   ...EXCEL_SHOTS,
   ...EXCEL_ONTOLOGY_SHOTS,
   // ACC.9 (#1383): owner and access in the lists, the Share dialog, and a model without its connection.
-  ...accessShots({ ago, page, adminPermissions: ADMIN_PERMISSIONS, smField, smExt, smRow, smCounts, concept, link }),
+  ...accessShots({ ago, page, adminPermissions: ADMIN_PERMISSIONS, smField, smExt, smRow, smCounts, concept, link, answerCard: answerCardChatDetail }),
 ];
 const VIEWPORTS = {
   desktop: DESKTOP, phone: PHONE, tablet: { width: 768, height: 900 },
