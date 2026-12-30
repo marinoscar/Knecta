@@ -4,7 +4,7 @@
  * client, so no response, share, tool result or export holds them.
  * `test/architecture/job-columns.spec.ts` fails for one that is not listed.
  */
-export const JOB_COLUMNS = ['claimToken', 'heartbeatAt', 'cancelRequestedAt', 'stopRequestedAt'] as const;
+export const JOB_COLUMNS = ['claimToken', 'heartbeatAt', 'heartbeatFast', 'cancelRequestedAt', 'stopRequestedAt'] as const;
 
 export type JobColumn = (typeof JOB_COLUMNS)[number];
 

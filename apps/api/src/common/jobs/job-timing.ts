@@ -15,4 +15,15 @@ export const NOT_STARTED_STALE_MS = 10 * 60_000;
  */
 export const NO_HEARTBEAT_STALE_MS = 60 * 60_000;
 
+/**
+ * Answers of the Data Agent have their own, shorter timing (#1405): someone is
+ * waiting, so one whose process died shows as interrupted within 30 seconds
+ * (at most `ANSWER_STALE_MS` of silence plus `ANSWER_SWEEP_INTERVAL_MS`). The
+ * gap between the interval and the limit is what a living process may stall,
+ * by a busy event loop or a slow database, without losing an answer.
+ */
+export const ANSWER_HEARTBEAT_INTERVAL_MS = 5_000;
+export const ANSWER_STALE_MS = 20_000;
+export const ANSWER_SWEEP_INTERVAL_MS = 5_000;
+
 export const ago = (ms: number): Date => new Date(Date.now() - ms);
