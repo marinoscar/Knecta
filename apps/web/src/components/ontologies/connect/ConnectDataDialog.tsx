@@ -1,19 +1,22 @@
 /**
- * "Connect data" (BF.10): the semantic model for an ontology that started from
+ * "Choose a semantic model" (BF.10, #1507): the model for an ontology that started from
  * the business. It is chosen once and stays, so nothing is chosen beforehand
  * unless there is only one, and the dialog says what happens to the concepts.
  */
 import { useCallback, useEffect, useId, useState } from 'react';
-import { Check as CheckIcon, Close as CloseIcon, WarningAmber as WarningIcon } from '@mui/icons-material';
-import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Paper, Radio, RadioGroup, Skeleton, TextField, Typography, alpha, type Theme } from '@mui/material';
+import { Close as CloseIcon, WarningAmber as WarningIcon } from '@mui/icons-material';
+import { Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle, IconButton, Link, Radio, RadioGroup, Skeleton, TextField, Typography, alpha, type Theme } from '@mui/material';
+import { Link as RouterLink } from 'react-router-dom';
 
+import { usePermissions } from '../../../hooks/usePermissions';
 import { getSemanticModels } from '../../../services/api';
 import { connectSemanticModel } from '../../../services/connectData';
 import { ONTOLOGY_DELETING, hasErrorCode } from '../../../services/errorCodes';
 import { getElementSummary } from '../../../services/semanticModelElements';
 import type { Ontology, SemanticModel } from '../../../types';
-import { EmptyState, ErrorBanner, RelativeTime, useBreakpoint } from '../../../ui';
-import { CONNECT_DATA, countOf } from './connectText';
+import { EmptyState, ErrorBanner, useBreakpoint } from '../../../ui';
+import { CHOOSE_MODEL } from '../DataSteps';
+import { countOf, listOf } from './connectText';
 
 /** With more models, whether one is reviewed is asked for the chosen one only. */
 const ASK_ALL_REVIEWS = 20;
@@ -33,6 +36,8 @@ export interface ConnectDataDialogProps {
 
 export function ConnectDataDialog({ open, ontologyId, concepts, onClose, onConnected, onOutOfDate }: ConnectDataDialogProps) {
   const { isPhone } = useBreakpoint();
+  const { hasPermission } = usePermissions();
+  const mayCreate = hasPermission('semantic_models:generate') && hasPermission('connections:read');
   const titleId = useId();
   const [models, setModels] = useState<SemanticModel[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -98,18 +103,22 @@ export function ConnectDataDialog({ open, ontologyId, concepts, onClose, onConne
 
   const wanted = text.trim().toLowerCase();
   const shown = (models ?? []).filter((m) => !wanted || m.id === chosen || m.name.toLowerCase().includes(wanted));
-  const facts = [
-    concepts === 0
-      ? 'You have no concepts yet, so Knecta drafts them from the semantic model.'
-      : `Your ${concepts === null ? 'concepts' : countOf(concepts, 'concept')}, ${concepts === 1 ? 'its definition' : 'their definitions'} and relationships stay as they are.`,
-    ...(concepts === 0 ? [] : ['Nothing is matched until a person confirms it.', 'Items without a match stay without data.']),
+  const next: [string, string][] = [
+    [
+      'Your concepts',
+      concepts === 0
+        ? 'You have none yet, so Knecta drafts them from the semantic model.'
+        : 'Stay as they are. Nothing is matched until you confirm it.',
+    ],
+    ['More tables later', 'You can add tables and connections to this semantic model at any time.'],
   ];
+  const picked = models?.find((m) => m.id === chosen) ?? null;
 
   return (
     <Dialog open={open} onClose={saving ? undefined : onClose} maxWidth="sm" fullWidth fullScreen={isPhone} aria-labelledby={titleId}>
       <Box sx={{ display: 'flex', alignItems: 'center', pr: 1.5 }}>
         <DialogTitle id={titleId} sx={{ flex: 1, minWidth: 0 }}>
-          {CONNECT_DATA}
+          {CHOOSE_MODEL}
         </DialogTitle>
         <IconButton aria-label="Close" onClick={onClose} disabled={saving} sx={{ width: 44, height: 44 }}>
           <CloseIcon />
@@ -118,7 +127,7 @@ export function ConnectDataDialog({ open, ontologyId, concepts, onClose, onConne
       <DialogContent>
         <ErrorBanner error={error} />
         <Typography color="text.secondary" sx={{ mb: 2 }}>
-          Choose the semantic model that describes the data. Knecta then suggests which table and field belongs to each concept.
+          {concepts === 0 ? 'It describes the tables Knecta drafts your concepts from.' : 'It describes the tables Knecta can match to your concepts.'}
         </Typography>
         <ErrorBanner error={loadError} onRetry={() => void load()} />
         {!models && !loadError && (
@@ -128,7 +137,11 @@ export function ConnectDataDialog({ open, ontologyId, concepts, onClose, onConne
           </Box>
         )}
         {models?.length === 0 && (
-          <EmptyState title="No semantic model is ready yet" body="A semantic model describes the tables and fields of your data. Create one first, then come back." action={{ key: 'models', label: 'Open semantic models', to: '/semantic-models' }} />
+          <EmptyState
+            title="No semantic model is ready yet"
+            body="A semantic model describes the tables and fields of your data. Create one first, then come back."
+            action={mayCreate ? { key: 'create', label: 'Create a semantic model', to: '/semantic-models/new' } : { key: 'models', label: 'Open semantic models', to: '/semantic-models' }}
+          />
         )}
         {models && models.length > FILTER_FROM && (
           <TextField size="small" fullWidth value={text} onChange={(e) => setText(e.target.value)} placeholder="Find a semantic model" inputProps={{ 'aria-label': 'Find a semantic model' }} sx={{ mb: 1, '& .MuiInputBase-root': { minHeight: 44 } }} />
@@ -141,39 +154,59 @@ export function ConnectDataDialog({ open, ontologyId, concepts, onClose, onConne
           </RadioGroup>
         )}
         {models && models.length > 0 && (
-          <Paper variant="outlined" sx={{ mt: 2, p: 2, bgcolor: 'background.default' }}>
-            <Typography variant="subtitle2" component="h3" sx={{ mb: 1 }}>
-              What happens to your work
+          <Box sx={{ mt: 2 }}>
+            <Typography variant="subtitle2" component="h3" sx={{ mb: 0.5 }}>
+              What happens next
             </Typography>
-            <Box component="ul" sx={{ listStyle: 'none', m: 0, p: 0, display: 'grid', gap: 0.75 }}>
-              {facts.map((fact) => (
-                <Box component="li" key={fact} sx={{ display: 'flex', gap: 1 }}>
-                  <CheckIcon color="success" fontSize="small" aria-hidden />
-                  <Typography variant="body2">{fact}</Typography>
+            <Box component="dl" sx={{ m: 0 }}>
+              {next.map(([term, text]) => (
+                <Box key={term} sx={{ display: 'flex', flexWrap: 'wrap', columnGap: 2, py: 1, borderBottom: 1, borderColor: 'divider' }}>
+                  <Typography component="dt" variant="body2" sx={{ flex: { xs: '1 1 100%', sm: '0 0 160px' } }}>
+                    {term}
+                  </Typography>
+                  <Typography component="dd" variant="body2" color="text.secondary" sx={{ flex: '1 1 200px', m: 0 }}>
+                    {text}
+                  </Typography>
                 </Box>
               ))}
             </Box>
-          </Paper>
-        )}
-        {models && models.length > 0 && (
-          <Alert severity="warning" role="note" icon={<WarningIcon fontSize="inherit" aria-hidden />} sx={{ mt: 1.5, overflowWrap: 'anywhere' }}>
-            <Box component="strong" sx={{ display: 'block' }}>
-              This choice is for good
-            </Box>
-            The semantic model cannot be changed later, or deleted while this ontology exists.
-          </Alert>
+            <Alert severity="warning" variant="outlined" role="note" icon={<WarningIcon fontSize="inherit" aria-hidden />} sx={{ mt: 1.5, overflowWrap: 'anywhere' }}>
+              <Box component="strong">You cannot switch to another semantic model later.</Box> If you are not sure, look at it first.
+              {picked && (
+                <Box>
+                  <Link component={RouterLink} to={`/semantic-models/${picked.id}`} target="_blank" rel="noopener" sx={{ display: 'inline-flex', alignItems: 'center', minHeight: 44 }}>
+                    Open {picked.name}
+                  </Link>
+                </Box>
+              )}
+            </Alert>
+            {mayCreate && (
+              <Typography variant="body2" sx={{ mt: 1 }}>
+                None of these has your data?{' '}
+                <Link component={RouterLink} to="/semantic-models/new" sx={{ display: 'inline-flex', alignItems: 'center', minHeight: 44 }}>
+                  Create a semantic model
+                </Link>
+              </Typography>
+            )}
+          </Box>
         )}
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2, '& .MuiButton-root': { minHeight: 44 } }}>
         <Button onClick={onClose} disabled={saving}>
           Cancel
         </Button>
-        <Button variant="contained" disabled={!chosen || saving} onClick={() => void handleConnect()}>
-          {saving ? 'Connecting...' : concepts === 0 ? CONNECT_DATA : 'Find matches'}
+        <Button variant="contained" disabled={!picked || saving} onClick={() => void handleConnect()}>
+          {saving ? 'Connecting...' : picked ? `Use ${picked.name}` : 'Use this model'}
         </Button>
       </DialogActions>
     </Dialog>
   );
+}
+
+/** "10 tables from Purchasing warehouse and Finance database". */
+function tablesText(model: SemanticModel): string {
+  const from = [...new Set((model.sources ?? []).map((s) => s.connectionName))];
+  return `${countOf(model.tableCount, 'table')}${from.length > 0 ? ` from ${listOf(from)}` : ''}`;
 }
 
 function ModelCard({ model, on, reviewed, disabled }: { model: SemanticModel; on: boolean; reviewed: boolean; disabled: boolean }) {
@@ -201,8 +234,8 @@ function ModelCard({ model, on, reviewed, disabled }: { model: SemanticModel; on
         <Typography component="span" variant="subtitle2" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
           {model.name}
         </Typography>
-        <Typography component="span" variant="body2" color="text.secondary">
-          {countOf(model.tableCount, 'dataset')} · {countOf(model.fieldCount, 'field')} · <RelativeTime value={model.createdAt} prefix="created" interactive={false} />
+        <Typography component="span" variant="body2" color="text.secondary" sx={{ display: 'block', overflowWrap: 'anywhere' }}>
+          {tablesText(model)}
         </Typography>
       </Box>
       {reviewed && <Chip size="small" variant="outlined" color="success" label="Reviewed" />}
