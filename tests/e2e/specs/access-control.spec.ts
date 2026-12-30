@@ -24,6 +24,8 @@ const VIEWER = { email: 'lucia.ortega@example.com', role: 'viewer', displayName:
 const GROUP = 'Compras';
 const MODEL = 'Proveedores y contratos';
 const ONTOLOGY = 'Compras y proveedores';
+// The model of the provider that long-running.mjs stores, under its generated name
+const DEFAULT_MODEL = 'OpenAI gpt-4o';
 const NOTHING = 'Nothing has been shared with you yet';
 const REFUSED = /You no longer have access to this ontology\./;
 
@@ -250,20 +252,25 @@ test('a shared connection, a shared ontology, and the access taken away again', 
     await expect(row('Purchasing data')).toContainText(`${GROUP} · Can use`);
     await expect(row('Payroll data')).toContainText('Private');
 
-    // What can the Viewer reach? Nothing
+    // What can the Viewer reach? Only the default AI model, which is open to everyone
     const who = page.getByRole('combobox', { name: 'Who can reach it' });
     await who.fill('Lucía');
     await page.getByRole('option', { name: new RegExp(VIEWER.displayName) }).click();
-    await expect(page.getByText('Nothing matches these filters', { exact: true })).toBeVisible();
-    // And the builder: their own two items and the connection of their group
+    // One row, so the list is the filtered one: the unfiltered list has five
+    const rows = page.getByRole('row').filter({ has: page.getByRole('button', { name: /^Manage / }) });
+    await expect(rows).toHaveCount(1);
+    await expect(row(DEFAULT_MODEL).getByRole('cell', { name: 'AI model', exact: true })).toBeVisible();
+    await expect(row(DEFAULT_MODEL)).toContainText('Everyone · Can use');
+    for (const name of [ONTOLOGY, MODEL, 'Purchasing data', 'Payroll data']) await expect(row(name)).toHaveCount(0);
+    // And the builder: their own two items, the connection of their group and the default AI model
     // The chosen person is cleared first, then another one is searched
     await who.click();
     await page.getByRole('search', { name: 'Filter the access review' }).getByRole('button', { name: 'Clear', exact: true }).click();
     await who.fill('Mateo');
     await page.getByRole('option', { name: new RegExp(BUILDER.displayName) }).click();
-    await expect(row(ONTOLOGY)).toBeVisible();
-    await expect(row(MODEL)).toBeVisible();
-    await expect(row('Purchasing data')).toBeVisible();
+    // Four rows and no "Payroll data": neither the Viewer's list nor the unfiltered one
+    await expect(rows).toHaveCount(4);
+    for (const name of [ONTOLOGY, MODEL, 'Purchasing data', DEFAULT_MODEL]) await expect(row(name)).toBeVisible();
     await expect(row('Payroll data')).toHaveCount(0);
   });
 });
