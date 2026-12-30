@@ -12,6 +12,7 @@ import { UserListQueryDto } from './dto/user-list-query.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { UpdateUserRolesDto } from './dto/update-user-roles.dto';
 import { CreateUserDto, InviteUserDto, SetUserPasswordDto } from './dto/admin-users.dto';
+import { ownedItemCounts } from '../access/owned-item-counts';
 import { DEFAULT_ROLE, ROLES } from '../common/constants/roles.constants';
 import { AuthService } from '../auth/auth.service';
 import { AllowlistService } from '../allowlist/allowlist.service';
@@ -49,6 +50,7 @@ export interface UserListItem {
   passwordStatus: PasswordStatus;
   status: UserStatus;
   lockedUntil: string | null;
+  ownedItemCount: number;
 }
 
 const SIGN_IN_METHODS: readonly SignInMethod[] = ['google', 'microsoft', 'local'];
@@ -183,10 +185,11 @@ export class UsersService {
           })) ?? [])
         : [];
 
-    const statuses = await this.credentials.getStatuses(users.map((u) => u.id));
+    const userIds = users.map((u) => u.id);
+    const [statuses, owned] = await Promise.all([this.credentials.getStatuses(userIds), ownedItemCounts(this.prisma, userIds)]);
 
     const items = [
-      ...users.map((user) => this.toListItem(user, statuses.get(user.id) ?? null)),
+      ...users.map((user) => this.toListItem(user, statuses.get(user.id) ?? null, owned.get(user.id))),
       ...invitations.map((entry) => this.invitationToListItem(entry)),
     ];
     const total = usersCount + invitationsCount;
@@ -231,6 +234,7 @@ export class UsersService {
       identities?: Array<{ provider: string }>;
     },
     credential: CredentialStatus | null,
+    ownedItemCount = 0,
   ): UserListItem {
     return {
       id: user.id,
@@ -248,6 +252,7 @@ export class UsersService {
       passwordStatus: passwordStatusOf(credential),
       status: user.isActive ? 'active' : 'disabled',
       lockedUntil: credential?.locked ? (credential.lockedUntil?.toISOString() ?? null) : null,
+      ownedItemCount,
     };
   }
 
@@ -274,6 +279,7 @@ export class UsersService {
       passwordStatus: 'none',
       status: 'invited',
       lockedUntil: null,
+      ownedItemCount: 0,
     };
   }
 

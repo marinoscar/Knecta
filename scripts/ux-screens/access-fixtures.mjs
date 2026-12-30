@@ -190,6 +190,48 @@ export function accessShots({ ago, page, adminPermissions, smField, smExt, smRow
   const privateFinance = as(maria, (p) => (p === '/ontologies' ? page([finance(maria, 'private'), salesOntology(maria)]) : undefined));
   const financePage = (viewer, level) => as(viewer, (p) => (p === '/ontologies/ao-fin' ? finance(viewer, 'some', level) : undefined));
 
+  // --- Administration: Groups and Access review (ACC.10, #1384) ----------------------------------------------------
+  const sofia = person('u-sofia', 'sofia.ramirez@example.com', 'Sofía Ramírez', 'contributor', CONTRIBUTOR);
+  const lucia = person('u-lucia', 'lucia.herrera@example.com', 'Lucía Herrera', 'viewer', []);
+  const diego = person('u-diego', 'diego.morales@example.com', 'Diego Morales', 'contributor', CONTRIBUTOR);
+  const named = ({ id, displayName }) => ({ id, displayName });
+  const group = (id, name, description, members, grantCount) => ({ id, name, description, memberCount: members.length, members: members.map(named), grantCount });
+  const GROUPS = [
+    group('g-modelers', 'Data modelers', 'Build semantic models and ontologies', [maria, andres], 2),
+    group('g-finance', 'Finance analysts', 'Ask about revenue, costs and invoices', [sofia, lucia], 1),
+    group('g-operations', 'Operations', 'Work orders, sites and crews', [diego], 1),
+  ];
+  const toGroup = (i) => ({ kind: 'group', id: GROUPS[i].id, name: GROUPS[i].name, detail: GROUPS[i].memberCount });
+  const reviewed = (type, id, name, owner, peopleCount, grants = [], everyone = null) => ({
+    type, id, name, owner: owner && named(owner), everyone, grants: grants.map(([subject, level]) => ({ id: `${id}-grant`, subject, level })), grantCount: grants.length, peopleCount,
+  });
+  const REVIEW = [
+    reviewed('ontology', 'ao-fin', 'Finance', maria, 3, [[toGroup(1), 'use']]),
+    reviewed('ontology', 'ao-ops', 'Operations', diego, 1),
+    reviewed('ontology', 'ao-sales', 'Sales', andres, 6, [], 'use'),
+    reviewed('semantic_model', 'am-fin', 'Finance model', maria, 2, [[user(andres), 'edit']]),
+    reviewed('semantic_model', 'am-ops', 'Operations model', diego, 1),
+    reviewed('semantic_model', 'am-sales', 'Sales model', andres, 2, [[toGroup(0), 'edit']]),
+    reviewed('connection', 'c-fin', 'Finance warehouse', javier, 1, [[user(maria), 'use']]),
+    reviewed('connection', 'c-ops', 'Operations warehouse', javier, 1, [[toGroup(2), 'use']]),
+    // AI models (#1392) have no owner. Claude Sonnet is the default, so everyone can use it; the names are those of the LLM providers page
+    reviewed('ai_model', 'lm-3', 'Claude Haiku', null, 0),
+    reviewed('ai_model', 'lm-2', 'Claude Opus', null, 2, [[toGroup(0), 'use']]),
+    reviewed('ai_model', 'lm-1', 'Claude Sonnet', null, 6, [], 'use'),
+  ];
+  const listed = (items) => ({ items, total: items.length, page: 1, pageSize: 20, totalPages: 1 });
+  const administration = as(javier, (p, q) => {
+    if (p === '/groups') return listed(GROUPS);
+    if (p === '/access/review') return listed(REVIEW);
+    if (p === '/users') return listed([maria, andres, sofia, lucia, diego].filter((u) => u.displayName.toLowerCase().includes((q.get('search') ?? '').toLowerCase())));
+    return undefined;
+  });
+  const pick = async (p, field, text) => {
+    await p.getByRole('combobox', { name: field }).fill(text);
+    await p.getByRole('option').first().click();
+  };
+  const adminShot = (name, path, extra) => shot(name, `/admin/settings/${path}`, javier, { respond: administration, ...extra });
+
   return [
     shot('access-connections', '/connections', javier),
     shot('access-connections-used', '/connections', maria),
@@ -218,5 +260,25 @@ export function accessShots({ ago, page, adminPermissions, smField, smExt, smRow
     shot('access-ontology-can-use', '/ontologies/ao-fin', andres, { settle: 2500, modes: ['dark'], respond: financePage(andres, 'use') }),
     shot('access-model-without-connection', '/semantic-models/am-fin/datasets?dataset=invoices', andres, { settle: 1500 }),
     shot('access-overview-without-connection', '/semantic-models/am-fin', andres, { settle: 1500, modes: ['dark'], tall: true }),
+    adminShot('access-groups', 'groups'),
+    adminShot('access-new-group', 'groups', { dialog: true, action: async (p) => {
+      await p.getByRole('button', { name: 'New group' }).click();
+      await p.getByLabel(/^Name/).fill('Finance analysts');
+      await p.getByLabel('Description (optional)').fill('Ask about revenue, costs and invoices');
+      await pick(p, 'Members', 'sof');
+      await pick(p, 'Members', 'luc');
+      await p.getByLabel(/^Name/).focus();
+      await rest(p);
+    } }),
+    adminShot('access-delete-group', 'groups', { dialog: true, modes: ['dark'], action: async (p) => { await p.getByRole('button', { name: 'Delete Finance analysts' }).click(); await rest(p); } }),
+    adminShot('access-review', 'access-review', { tall: true }),
+    adminShot('access-review-manage', 'access-review', { modes: ['dark'], action: async (p) => { await p.getByRole('button', { name: 'Manage Finance', exact: true }).click(); await rest(p); } }),
+    adminShot('access-change-owner', 'access-review', { dialog: true, action: async (p) => {
+      await p.getByRole('button', { name: 'Manage Finance', exact: true }).click();
+      await p.getByRole('menuitem', { name: 'Change owner' }).click();
+      await pick(p, 'New owner', 'andr');
+      await rest(p);
+    } }),
+    adminShot('access-connections-switch', 'access-review', { dialog: true, modes: ['dark'], action: async (p) => { await p.getByLabel('Contributors can create connections').click(); await p.getByText('Let Contributors create connections?').waitFor(); await rest(p); } }),
   ];
 }

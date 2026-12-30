@@ -63,7 +63,7 @@ export const KINDS: Record<SharedItemType, Kind> = {
     note: 'Can use: view it and ask questions. Can edit: also change it. People see its datasets and fields, and answers can include any data this ontology reaches. They don’t need access to the connection.',
   },
   ai_model: {
-    title: 'model',
+    title: 'AI model',
     heading: (name) => `Who can use ${name}?`,
     levels: ['use'],
     owned: false,
@@ -71,6 +71,9 @@ export const KINDS: Record<SharedItemType, Kind> = {
     everyoneQuestion: 'Everyone who can sign in to this Knecta can then use it for their questions.',
   },
 };
+
+/** "Ontology": the kind as a word of its own. */
+export const kindLabel = (type: SharedItemType): string => KINDS[type].title[0].toUpperCase() + KINDS[type].title.slice(1);
 
 /** Room for the longest level, so the selects of the dialog line up. */
 const LEVEL_WIDTH = { xs: 118, sm: 132 };

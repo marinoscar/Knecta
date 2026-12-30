@@ -216,6 +216,12 @@ describe('ShareDialog', () => {
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
   });
 
+  it('names an LLM model an AI model when it can no longer be shared', async () => {
+    vi.mocked(getSharing).mockResolvedValue({ owner: null, myLevel: 'use', canShare: false });
+    render(<ShareDialog type="ai_model" id="item-1" name="Claude Opus" onClose={onClose} />, { wrapperOptions: { user: maria } });
+    expect(await screen.findByText('You can no longer share this AI model.')).toBeInTheDocument();
+  });
+
   it('can load again after a failure; "Done" closes', async () => {
     vi.mocked(getSharing).mockRejectedValueOnce(new Error('The server did not answer.')).mockResolvedValue(state());
     const user = userEvent.setup();

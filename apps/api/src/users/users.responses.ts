@@ -77,6 +77,7 @@ export const UserListItemSchema = component(
     passwordStatus: z.enum(['set', 'none', 'must_change', 'locked']),
     status: z.enum(['active', 'disabled', 'invited']),
     lockedUntil: z.string().nullable(),
+    ownedItemCount: z.number().describe('Connections, semantic models and ontologies the person owns. They keep their owner when the person is disabled.'),
   }).describe('One row of GET /api/users (and the result of POST /api/users).'),
 );
 

@@ -9,6 +9,7 @@ import DatasetOutlinedIcon from '@mui/icons-material/DatasetOutlined';
 import DashboardCustomizeOutlinedIcon from '@mui/icons-material/DashboardCustomizeOutlined';
 import ExtensionOutlinedIcon from '@mui/icons-material/ExtensionOutlined';
 import FactCheckOutlinedIcon from '@mui/icons-material/FactCheckOutlined';
+import GroupsOutlinedIcon from '@mui/icons-material/GroupsOutlined';
 import HistoryOutlinedIcon from '@mui/icons-material/HistoryOutlined';
 import InfoOutlinedIcon from '@mui/icons-material/InfoOutlined';
 import LockPersonOutlinedIcon from '@mui/icons-material/LockPersonOutlined';
@@ -16,6 +17,7 @@ import MemoryOutlinedIcon from '@mui/icons-material/MemoryOutlined';
 import MonitorHeartOutlinedIcon from '@mui/icons-material/MonitorHeartOutlined';
 import PeopleOutlineIcon from '@mui/icons-material/PeopleOutline';
 import PlaylistAddCheckOutlinedIcon from '@mui/icons-material/PlaylistAddCheckOutlined';
+import PolicyOutlinedIcon from '@mui/icons-material/PolicyOutlined';
 import PublicOutlinedIcon from '@mui/icons-material/PublicOutlined';
 import SpeedOutlinedIcon from '@mui/icons-material/SpeedOutlined';
 import TravelExploreOutlinedIcon from '@mui/icons-material/TravelExploreOutlined';
@@ -30,6 +32,8 @@ export const ADMIN_HUB_PATH = '/admin/settings';
 export const AI_USAGE_PATH = '/admin/settings/ai-usage';
 /** Home links here while there is no connection (#1007). */
 export const SAMPLE_DATA_PATH = '/admin/settings/sample-data';
+/** Who can reach what; its filters are in the address (`accessReviewLink`). */
+export const ACCESS_REVIEW_PATH = '/admin/settings/access-review';
 export const ADMIN_HUB_TITLE = 'Administration';
 export const ADMIN_HUB_SUBTITLE = 'Users, access, AI providers and platform settings.';
 
@@ -45,6 +49,22 @@ export const ADMIN_SECTIONS: SettingsSectionDef[] = [
         // `users:read` is what GET /api/users enforces.
         permission: 'users:read',
         adminOnly: true,
+      },
+      {
+        title: 'Groups',
+        description: 'Teams you share ontologies, semantic models, connections and AI models with.',
+        Icon: GroupsOutlinedIcon,
+        path: '/admin/settings/groups',
+        // `users:read` is what GET /api/groups enforces; changing a group needs `users:write`.
+        permission: 'users:read',
+      },
+      {
+        title: 'Access review',
+        description: 'Everything that can be shared, its owner and who can reach it.',
+        Icon: PolicyOutlinedIcon,
+        path: ACCESS_REVIEW_PATH,
+        // `rbac:manage` is what GET /api/access/review enforces.
+        permission: 'rbac:manage',
       },
       {
         title: 'Allowlist',

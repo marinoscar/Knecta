@@ -13,9 +13,14 @@ const initialsOf = (name: string): string =>
     .join('')
     .toUpperCase();
 
+const counted = (n: number, one: string, many: string) => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+export const peopleText = (n: number): string => counted(n, 'person', 'people');
+/** Items of any kind together. */
+export const itemsText = (n: number): string => counted(n, 'item', 'items');
+
 /** "Group · 2 people", or the email of a person (nothing when it is already the name). */
 export function subjectDetail({ kind, name, detail }: AccessSubject): string {
-  if (kind === 'group') return `Group · ${Number(detail).toLocaleString('en-US')} ${Number(detail) === 1 ? 'person' : 'people'}`;
+  if (kind === 'group') return `Group · ${peopleText(Number(detail))}`;
   return String(detail) === name ? '' : String(detail);
 }
 

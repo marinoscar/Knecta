@@ -512,6 +512,8 @@ export interface UserListItem {
   lockedUntil?: string | null;
   /** Epic #984: tokens a day; null: no cap of their own. Absent on an older API. */
   dailyTokenCap?: number | null;
+  /** Connections, semantic models and ontologies they own (ACC.6). Absent on an older API and for an invited person. */
+  ownedItemCount?: number;
 }
 
 export interface UsersResponse {

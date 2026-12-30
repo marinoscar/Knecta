@@ -2303,6 +2303,8 @@ const systemSettings = {
   aiUsage: { defaultDailyTokenCap: null, warnAtPercent: 80, retentionDays: 365 },
   // Change history (#1172): as the API starts.
   changeHistory: { retentionDays: 365, fullCopyEvery: 25 },
+  // Who can reach what (#1384): as a new installation starts.
+  access: { publicChatLinks: { enabled: false }, contributorsCreateConnections: false },
   ui: { allowUserThemeOverride: true }, features: { dataImports: true, webSearchEnabled: true, sharing: true },
   auth: { password: { minLength: 12, blockCommon: true, lockoutThreshold: 5, lockoutMinutes: 15 } },
   agents: {},

@@ -1,6 +1,7 @@
 /** Who can reach a connection, a semantic model, an ontology or an LLM model (docs/specs/ACCESS-CONTROL.md). */
-import type { AccessLevel, GrantLevel, ItemOwner, SharedItemType } from '../types';
+import type { AccessLevel, GrantLevel, ItemOwner, SharedItemType, UserListItem, UsersResponse } from '../types';
 import { api } from './api';
+import { getGroup } from './groups';
 
 export interface AccessSubject {
   kind: 'user' | 'group';
@@ -49,3 +50,28 @@ export const SUBJECT_MIN_CHARS = 2;
 /** Active people and groups whose name or email contains the text; at most 20. */
 export const searchSubjects = (q: string, signal?: AbortSignal): Promise<AccessSubject[]> =>
   api.get<AccessSubject[]>(`/access/subjects?${new URLSearchParams({ q, limit: '20' })}`, { signal });
+
+/** Gives the item to another person; administrators only. What was shared stays shared. */
+export const changeOwner = (type: SharedItemType, id: string, userId: string): Promise<SharingState> => api.put<SharingState>(`${pathOf(type, id)}/owner`, { userId });
+
+const nameOf = (user: UserListItem) => user.displayName || user.providerDisplayName || user.email;
+export const personOf = (user: UserListItem): AccessSubject => ({ kind: 'user', id: user.id, name: nameOf(user), detail: user.email });
+
+/** People by name or email, for administrators: unlike `searchSubjects` it can also find disabled ones. */
+async function searchUsers(q: string, signal: AbortSignal | undefined, only: Record<string, string>): Promise<AccessSubject[]> {
+  const page = await api.get<UsersResponse>(`/users?${new URLSearchParams({ search: q, page: '1', pageSize: '20', ...only })}`, { signal });
+  // An invited person has no account yet
+  return page.items.filter((user) => user.status !== 'invited').map(personOf);
+}
+export const searchPeople = (q: string, signal?: AbortSignal): Promise<AccessSubject[]> => searchUsers(q, signal, {});
+export const searchActivePeople = (q: string, signal?: AbortSignal): Promise<AccessSubject[]> => searchUsers(q, signal, { isActive: 'true' });
+
+/** One person or group by id, for administrators. `active` is false for a disabled person. */
+export async function getSubject({ kind, id }: Pick<AccessSubject, 'kind' | 'id'>): Promise<{ subject: AccessSubject; active: boolean }> {
+  if (kind === 'group') {
+    const group = await getGroup(id);
+    return { subject: { kind, id, name: group.name, detail: group.members.length }, active: true };
+  }
+  const user = await api.get<UserListItem>(`/users/${id}`);
+  return { subject: personOf(user), active: user.isActive };
+}
