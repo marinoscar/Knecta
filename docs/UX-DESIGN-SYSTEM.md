@@ -792,7 +792,7 @@ Administration (`ADMIN_SECTIONS`; hub `/admin/settings`, title "Administration",
 | Group | Card | Description | Icon | Path | Gate |
 |---|---|---|---|---|---|
 | People & access | Users | Add people, see how each one signs in, and help someone who is locked out. | `PeopleOutline` | `/admin/settings/users` | `users:read` **and** admin |
-| People & access | Groups | Teams you share ontologies, semantic models and connections with. | `GroupsOutlined` | `/admin/settings/groups` | `users:read` (changes need `users:write`) |
+| People & access | Groups | Teams you share ontologies, semantic models, connections and AI models with. | `GroupsOutlined` | `/admin/settings/groups` | `users:read` (changes need `users:write`) |
 | People & access | Access review | Everything that can be shared, its owner and who can reach it. | `PolicyOutlined` | `/admin/settings/access-review` | `rbac:manage` (the switches need `system_settings:write`) |
 | People & access | Allowlist | The email addresses allowed to sign in. | `PlaylistAddCheckOutlined` | `/admin/settings/allowlist` | `allowlist:read` |
 | People & access | Authentication | Sign-in methods and password rules. | `LockPersonOutlined` | `/admin/settings/authentication` | `system_settings:read` (saving the password rules needs `system_settings:write`; the password switch is the super administrator's) |
@@ -1334,7 +1334,7 @@ When a new thing can start in two ways, the dialog asks first, with two radio ca
 
 **Groups** (Administration, #1384; mocks `01-groups.png`, `02-new-group.png`; `components/admin/groups/`). One panel: search and **New group** in one row, then Name with the description under it, Members with the count and the first names, and Edit and Delete as icon buttons. One dialog creates and edits; members are chips with a search. Delete asks first, says how many items are shared with the group and links to them.
 
-**Access review** (Administration, #1384; mocks `12-access-review.png`, `13-change-owner.png`, `15-access-review-phone.png`; `components/admin/access-review/`). A panel with the two switches, each with its name, one sentence and the word On or Off beside it. Below it a panel with the filters (kept in the address), one line that says administrators are not counted, and the table. Access is written as "Finance analysts · Can use", one line each, at most five, then "and 3 more"; the Private chip when nobody has any. **Manage** is a small menu with Share and Change owner. **Export** is in the header, under More on a phone. Below `sm` the filters are stacked and each item is a card.
+**Access review** (Administration, #1384; mocks `12-access-review.png`, `13-change-owner.png`, `15-access-review-phone.png`; `components/admin/access-review/`). A panel with the two switches, each with its name, one sentence and the word On or Off beside it. Below it a panel with the filters (kept in the address), one line that says administrators are not counted, and the table. Access is written as "Finance analysts · Can use", one line each, at most five, then "and 3 more"; the Private chip when nobody has any. **Manage** is a small menu with Share and Change owner. An AI model (#1392) has no owner: "-" in the table, no owner on a card, and only Share in its menu. The default model always shows "Everyone · Can use". **Export** is in the header, under More on a phone. Below `sm` the filters are stacked and each item is a card.
 
 <table>
 <tr>

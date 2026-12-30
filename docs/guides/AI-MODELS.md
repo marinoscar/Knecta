@@ -62,7 +62,9 @@ Only administrators change who can use a model.
 - **The default model** is open to everyone. What you set for it has no effect until another model is the default. The dialog says so.
 - A model that is off can be shared. It is used once it and its provider are on.
 
-Groups have no screen yet: create them and set their members through the API (`/api/groups`).
+Create groups and set their members in **Administration > Groups** ([guide](ACCESS-CONTROL.md#create-groups)).
+
+**Administration > Access review** lists every model with who can use it: set **Type** to **AI model**. A model has no owner, and the default model shows **Everyone**. **Manage > Share** opens the same dialog ([guide](ACCESS-CONTROL.md#see-who-can-reach-what)).
 
 To automate sharing, use these routes. They need an administrator. A personal access token can read them but cannot change who has access.
 

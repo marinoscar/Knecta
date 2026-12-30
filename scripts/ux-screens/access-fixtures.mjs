@@ -197,13 +197,13 @@ export function accessShots({ ago, page, adminPermissions, smField, smExt, smRow
   const named = ({ id, displayName }) => ({ id, displayName });
   const group = (id, name, description, members, grantCount) => ({ id, name, description, memberCount: members.length, members: members.map(named), grantCount });
   const GROUPS = [
-    group('g-modelers', 'Data modelers', 'Build semantic models and ontologies', [maria, andres], 1),
+    group('g-modelers', 'Data modelers', 'Build semantic models and ontologies', [maria, andres], 2),
     group('g-finance', 'Finance analysts', 'Ask about revenue, costs and invoices', [sofia, lucia], 1),
     group('g-operations', 'Operations', 'Work orders, sites and crews', [diego], 1),
   ];
   const toGroup = (i) => ({ kind: 'group', id: GROUPS[i].id, name: GROUPS[i].name, detail: GROUPS[i].memberCount });
   const reviewed = (type, id, name, owner, peopleCount, grants = [], everyone = null) => ({
-    type, id, name, owner: named(owner), everyone, grants: grants.map(([subject, level]) => ({ id: `${id}-grant`, subject, level })), grantCount: grants.length, peopleCount,
+    type, id, name, owner: owner && named(owner), everyone, grants: grants.map(([subject, level]) => ({ id: `${id}-grant`, subject, level })), grantCount: grants.length, peopleCount,
   });
   const REVIEW = [
     reviewed('ontology', 'ao-fin', 'Finance', maria, 3, [[toGroup(1), 'use']]),
@@ -214,6 +214,10 @@ export function accessShots({ ago, page, adminPermissions, smField, smExt, smRow
     reviewed('semantic_model', 'am-sales', 'Sales model', andres, 2, [[toGroup(0), 'edit']]),
     reviewed('connection', 'c-fin', 'Finance warehouse', javier, 1, [[user(maria), 'use']]),
     reviewed('connection', 'c-ops', 'Operations warehouse', javier, 1, [[toGroup(2), 'use']]),
+    // AI models (#1392) have no owner. Claude Sonnet is the default, so everyone can use it; the names are those of the LLM providers page
+    reviewed('ai_model', 'lm-3', 'Claude Haiku', null, 0),
+    reviewed('ai_model', 'lm-2', 'Claude Opus', null, 2, [[toGroup(0), 'use']]),
+    reviewed('ai_model', 'lm-1', 'Claude Sonnet', null, 6, [], 'use'),
   ];
   const listed = (items) => ({ items, total: items.length, page: 1, pageSize: 20, totalPages: 1 });
   const administration = as(javier, (p, q) => {
