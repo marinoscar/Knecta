@@ -240,8 +240,11 @@ export function createFakePrisma() {
     semanticModelSuggestionJob: table(suggestionJobs, () => ({ startedAt: new Date(), finishedAt: null, cancelRequestedAt: null })),
     auditEvent: table(audits, () => ({})),
     ...history,
-    /** The one raw query of these services: the lock of a model, which reads its status (#826). */
-    $queryRaw: async (_sql: unknown, id: string) => models.filter((m) => m.id === id).map((m) => ({ status: m.status ?? 'ready' })),
+    /** The raw queries of these services: the lock of a model, which reads its status (#826), and the lists of its document (#1350: here whole). */
+    $queryRaw: async (sql: { values: unknown }, id?: string) =>
+      Array.isArray(sql.values)
+        ? models.filter((m) => (sql.values as unknown[]).includes(m.id)).map((m) => m.model?.semantic_model?.[0] ?? {})
+        : models.filter((m) => m.id === id).map((m) => ({ status: m.status ?? 'ready' })),
     $transaction: async (fn: (tx: any) => Promise<unknown>) => {
       const snapshot = [models, elements, runs, audits, contextParts, contextSections, sources, suggestionJobs].map((t) => t.map((r) => ({ ...r })));
       try {

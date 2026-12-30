@@ -60,14 +60,22 @@ export const CHECKED_KINDS: readonly string[] = ['relationship', 'metric'];
 
 const entriesOf = (row: Pick<ScoredRow, 'provenance'>) => (Array.isArray(row.provenance) ? (row.provenance as unknown as ProvenanceEntry[]) : []);
 
+/** A person wrote it, or it is a key of the database itself. */
+const isSourceKnown = (row: Pick<ScoredRow, 'kind' | 'origin'>) => row.origin === 'user' || (row.kind === 'relationship' && row.origin === 'declared');
+
 /** Nothing beyond the names and the data itself is known. `namesOnlyWhere` says the same as a filter. */
-export const isNamesOnly = (row: Pick<ScoredRow, 'provenance'>): boolean => entriesOf(row).every((e) => OWN_KINDS.includes(e.kind));
+export const isNamesOnly = (row: Pick<ScoredRow, 'kind' | 'origin' | 'provenance'>): boolean =>
+  !isSourceKnown(row) && entriesOf(row).every((e) => OWN_KINDS.includes(e.kind));
 
 export const namesOnlyWhere = (): Prisma.SemanticModelElementWhereInput => ({
-  OR: [
-    { provenance: { equals: Prisma.AnyNull } },
-    { NOT: { OR: PROVENANCE_KINDS.filter((k) => !OWN_KINDS.includes(k)).map((kind) => ({ provenance: { array_contains: [{ kind }] } })) } },
-  ],
+  NOT: {
+    OR: [
+      { origin: 'user' },
+      { kind: 'relationship', origin: 'declared' },
+      // A comparison with no provenance at all is neither true nor false, and NOT would leave the row out
+      ...PROVENANCE_KINDS.filter((k) => !OWN_KINDS.includes(k)).map((kind) => ({ provenance: { array_contains: [{ kind }] }, NOT: { provenance: { equals: Prisma.AnyNull } } })),
+    ],
+  },
 });
 
 /** Statements of SQL files and of the query history, and views, that show the element; null when none does. */

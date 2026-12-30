@@ -68,13 +68,6 @@ const ACCEPT_ORDER: Record<ElementKind, number> = { dataset: 0, field: 1, relati
 /** At most this many keys go into one audit entry. */
 const AUDIT_KEYS = 50;
 
-/** One page of the list, with the document, or the part of it that is about its rows. */
-interface ElementsOfPage {
-  rows: SemanticModelElement[];
-  total: number;
-  model: { model: unknown; modelVersion: number };
-}
-
 /** #466: elements a bulk action would change, per kind. */
 export interface BulkCounts {
   dataset: number;
@@ -270,10 +263,16 @@ export class SemanticModelElementsService {
   }
 
   async list(semanticModelId: string, query: ElementQuery) {
-    const { rows, total, model } = await (query.sort === 'review' ? this.pageByReview(semanticModelId, query) : this.pageByName(semanticModelId, query));
-    const byKey = new Map(extractElements(model.model).map((e) => [`${e.kind}:${e.key}`, e]));
+    const { doc, modelVersion } = await this.listStart(semanticModelId, query);
+    const where = this.listWhere(semanticModelId, doc, query);
+    const [rows, total] = await Promise.all([
+      query.sort === 'review' ? this.rowsByReview(where, query) : this.rowsByName(where, query),
+      this.prisma.semanticModelElement.count({ where }),
+    ]);
+    const model = await documentOfRows(this.prisma, semanticModelId, rows);
+    const byKey = new Map(extractElements(model).map((e) => [`${e.kind}:${e.key}`, e]));
     const reviewCounts = await this.datasetReviewCounts(semanticModelId, rows);
-    const unused = await unusedElements(this.prisma, semanticModelId, model.model, rows, (r) => byKey.get(`${r.kind}:${r.key}`)?.fragment ?? null);
+    const unused = await unusedElements(this.prisma, semanticModelId, model, rows, (r) => byKey.get(`${r.kind}:${r.key}`)?.fragment ?? null);
     return {
       items: rows.map((r) => {
         const el = byKey.get(`${r.kind}:${r.key}`);
@@ -311,7 +310,7 @@ export class SemanticModelElementsService {
       page: query.page,
       pageSize: query.pageSize,
       totalPages: totalPagesOf(total, query.pageSize),
-      modelVersion: model.modelVersion,
+      modelVersion,
     };
   }
 
@@ -320,35 +319,37 @@ export class SemanticModelElementsService {
     return query.source === 'names_only' ? { AND: [where, namesOnlyWhere()] } : where;
   }
 
-  private async pageByName(semanticModelId: string, query: ElementQuery): Promise<ElementsOfPage> {
-    const model = await this.ensureRows(semanticModelId);
-    const where = this.listWhere(semanticModelId, model.model, query);
-    const [rows, total] = await Promise.all([
-      this.prisma.semanticModelElement.findMany({
-        where,
-        orderBy: [{ kind: 'asc' }, { key: 'asc' }],
-        skip: (query.page - 1) * query.pageSize,
-        take: query.pageSize,
-      }),
-      this.prisma.semanticModelElement.count({ where }),
-    ]);
-    return { rows, total, model };
+  /**
+   * What a filter looks up in the document, and the version, read before the
+   * rows: a write in between makes the version stale, never the rows. Only a
+   * search needs the whole document, which takes a second for a large model.
+   */
+  private async listStart(semanticModelId: string, query: ElementQuery): Promise<{ doc: unknown; modelVersion: number }> {
+    if (!query.q) {
+      const [model, first] = await Promise.all([
+        this.prisma.semanticModel.findUnique({ where: { id: semanticModelId }, select: { modelVersion: true } }),
+        this.prisma.semanticModelElement.findFirst({ where: { semanticModelId }, select: { id: true } }),
+      ]);
+      if (model && first) return { doc: query.dataset ? await relationshipsOfDataset(this.prisma, semanticModelId, query.dataset) : null, modelVersion: model.modelVersion };
+    }
+    const { model: doc, modelVersion } = await this.ensureRows(semanticModelId);
+    return { doc, modelVersion };
   }
 
-  /** #1350: what to review first. Only a search reads the whole document, which takes a second for a large model. */
-  private async pageByReview(semanticModelId: string, query: ElementQuery): Promise<ElementsOfPage> {
-    const hasRows = (await this.prisma.semanticModelElement.count({ where: { semanticModelId }, take: 1 })) > 0;
-    let doc: unknown = null;
-    if (query.q || !hasRows) doc = (await this.ensureRows(semanticModelId)).model;
-    else if (query.dataset) doc = await relationshipsOfDataset(this.prisma, semanticModelId, query.dataset);
-    const where = this.listWhere(semanticModelId, doc, query);
-    const [ids, total] = await Promise.all([reviewPage(this.prisma, where, query), this.prisma.semanticModelElement.count({ where })]);
+  private rowsByName(where: Prisma.SemanticModelElementWhereInput, query: ElementQuery) {
+    return this.prisma.semanticModelElement.findMany({
+      where,
+      orderBy: [{ kind: 'asc' }, { key: 'asc' }],
+      skip: (query.page - 1) * query.pageSize,
+      take: query.pageSize,
+    });
+  }
+
+  /** #1350: what to review first. A row that was deleted in between is left out. */
+  private async rowsByReview(where: Prisma.SemanticModelElementWhereInput, query: ElementQuery) {
+    const ids = await reviewPage(this.prisma, where, query);
     const byId = new Map((await this.prisma.semanticModelElement.findMany({ where: { id: { in: ids } } })).map((r) => [r.id, r]));
-    // A row that was deleted in between is left out
-    const rows = ids.flatMap((id) => byId.get(id) ?? []);
-    const model = await documentOfRows(this.prisma, semanticModelId, rows);
-    if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
-    return { rows, total, model };
+    return ids.flatMap((id) => byId.get(id) ?? []);
   }
 
   async summary(semanticModelId: string) {

@@ -48,7 +48,7 @@ export class SemanticModelElementsController {
   @ApiQuery({ name: 'status', required: false, enum: REVIEW_STATUS_VALUES })
   @ApiQuery({ name: 'check', required: false, enum: CHECK_STATUS_VALUES })
   @ApiQuery({ name: 'origin', required: false, enum: ELEMENT_ORIGIN_VALUES, description: 'One or several, separated by commas' })
-  @ApiQuery({ name: 'source', required: false, enum: ELEMENT_SOURCE_VALUES, description: '`names_only`: elements with no provenance, or only of the kinds `catalog` and `profile`' })
+  @ApiQuery({ name: 'source', required: false, enum: ELEMENT_SOURCE_VALUES, description: '`names_only`: elements with no provenance, or only of the kinds `catalog` and `profile`; never one a person added, nor a relationship the database declares' })
   @ApiQuery({ name: 'sort', required: false, enum: ELEMENT_SORT_VALUES, description: '`review`: elements that need a review first, then the riskiest, then the most used, then by key. `name`, the default: by kind, then key' })
   @ApiQuery({ name: 'q', required: false, type: String, description: 'Text in the element key' })
   @ApiQuery({ name: 'dataset', required: false, type: String, description: 'Elements of one dataset (its fields, metrics and relationships)' })

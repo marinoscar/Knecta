@@ -7,7 +7,7 @@
 import { Prisma } from '@prisma/client';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { splitChildKey, type ElementKind } from './element-document';
-import { CHECKED_KINDS, OWN_KINDS, RISK_POINTS, STATEMENT_KINDS } from './review-score';
+import { CHECKED_KINDS, RISK_POINTS, STATEMENT_KINDS, namesOnlyWhere } from './review-score';
 
 type Where = Prisma.SemanticModelElementWhereInput;
 
@@ -73,14 +73,13 @@ const RISK = Prisma.sql`(
   + CASE WHEN check_status::text = 'not_checked' AND kind::text = ANY(${[...CHECKED_KINDS]}::text[]) THEN ${not_checked}::int ELSE 0 END
   + ${pointsSql(Prisma.sql`reason_code`, finding)}
   + ${pointsSql(COLUMNS.origin, origin)}
-  + CASE WHEN used.other_sources THEN 0 ELSE ${namesOnly}::int END
+  + CASE WHEN ${whereSql(namesOnlyWhere())} THEN ${namesOnly}::int ELSE 0 END
 )`;
 
-/** `usesOf` and `isNamesOnly`, of one row. */
+/** `usesOf`, of one row. */
 const USED = Prisma.sql`(
   SELECT
-    coalesce(sum(CASE WHEN e->>'kind' = 'view' THEN 1 WHEN e->>'kind' = ANY(${[...STATEMENT_KINDS]}::text[]) THEN coalesce((e->>'statements')::numeric, 0) ELSE 0 END), 0) AS uses,
-    coalesce(bool_or(e->>'kind' <> ALL(${[...OWN_KINDS]}::text[])), false) AS other_sources
+    coalesce(sum(CASE WHEN e->>'kind' = 'view' THEN 1 WHEN e->>'kind' = ANY(${[...STATEMENT_KINDS]}::text[]) THEN coalesce((e->>'statements')::numeric, 0) ELSE 0 END), 0) AS uses
   FROM jsonb_array_elements(CASE WHEN jsonb_typeof(provenance) = 'array' THEN provenance ELSE '[]'::jsonb END) e
 )`;
 
@@ -115,11 +114,11 @@ export async function documentOfRows(
   prisma: PrismaService,
   semanticModelId: string,
   rows: readonly { kind: string; key: string; evidence: unknown }[],
-): Promise<{ model: unknown; modelVersion: number } | null> {
+): Promise<unknown> {
   const datasets = [...new Set(rows.flatMap(datasetsOf))];
   const keysOf = (kind: string) => rows.filter((r) => r.kind === kind).map((r) => r.key);
-  const [found] = await prisma.$queryRaw<{ modelVersion: number; relationships: unknown; metrics: unknown; datasets: unknown }[]>(Prisma.sql`
-    SELECT m.model_version AS "modelVersion", part.relationships, part.metrics,
+  const [found] = await prisma.$queryRaw<{ relationships: unknown; metrics: unknown; datasets: unknown }[]>(Prisma.sql`
+    SELECT part.relationships, part.metrics,
       jsonb_path_query_array(m.model, '$.semantic_model[0].datasets[*] ? (@.name == $names[*] || @.name == $ends[*].from || @.name == $ends[*].to)',
         jsonb_build_object('names', ${JSON.stringify(datasets)}::jsonb, 'ends', part.relationships)) AS datasets
     FROM semantic_models m CROSS JOIN LATERAL (
@@ -128,9 +127,7 @@ export async function documentOfRows(
         jsonb_path_query_array(m.model, '$.semantic_model[0].metrics[*] ? (@.name == $names[*])', jsonb_build_object('names', ${JSON.stringify(keysOf('metric'))}::jsonb)) AS metrics
     ) part
     WHERE m.id = ${semanticModelId}::uuid`);
-  if (!found) return null;
-  const { modelVersion, ...parts } = found;
-  return { model: { semantic_model: [parts] }, modelVersion };
+  return { semantic_model: [found ?? {}] };
 }
 
 /** The relationships of a dataset, in the shape of a document: what the filter by dataset looks up. */
