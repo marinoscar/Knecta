@@ -18,8 +18,9 @@ function plural(n: number, one: string, many: string): string {
 /** The foot of home: what the user's data is made of, and a way to add more. */
 export function YourDataFooter({ counts, failed = false, onRetry, canAddData = false }: YourDataFooterProps) {
   const links: { label: string; to: string }[] = [];
-  if (counts?.connections != null) links.push({ label: plural(counts.connections, 'connection', 'connections'), to: '/connections' });
-  if (counts?.semanticModels != null) {
+  // None of these: their place in the navigation is hidden too, for a person who cannot create one
+  if (counts?.connections) links.push({ label: plural(counts.connections, 'connection', 'connections'), to: '/connections' });
+  if (counts?.semanticModels) {
     links.push({ label: plural(counts.semanticModels, 'semantic model', 'semantic models'), to: '/semantic-models' });
   }
   if (counts?.ontologies != null) links.push({ label: plural(counts.ontologies, 'ontology', 'ontologies'), to: '/ontologies' });

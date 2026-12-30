@@ -1,4 +1,6 @@
 import { ConflictException, ForbiddenException } from '@nestjs/common';
+import type { AccessLevel } from '../access/access-items';
+import type { OntologyAccess } from './data-agent.responses';
 
 /**
  * "Available in the Data Agent" (BM.2, docs/specs/BENCHMARKS.md §6).
@@ -47,4 +49,13 @@ export function isOntologyAvailableForAgent(
   // Being deleted (#747): its chats and its graph are going, for every caller
   if (ontology.status === 'deleting') return false;
   return ontology.dataAgentEnabled !== false || options.allowDisabled === true;
+}
+
+/** Whether the owner of a chat can ask in it, from their level on its ontology (`docs/specs/ACCESS-CONTROL.md` §9). */
+export function ontologyAccessOf(
+  level: AccessLevel | null | undefined,
+  ontology: { dataAgentEnabled: boolean; status?: string } | null | undefined,
+): OntologyAccess {
+  if (!level || !ontology) return 'none';
+  return isOntologyAvailableForAgent(ontology) ? 'ok' : 'off';
 }

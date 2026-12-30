@@ -805,6 +805,10 @@ Your token has expired. Login again:
 app auth login
 ```
 
+### "... doesn't exist, or you don't have access to it"
+
+The id is unknown, or the connection, semantic model or ontology is not shared with you: the API gives one answer for both. Check the id, or ask the owner to share the item with you. "You can use this item, but not change it" means that it is shared with you for use only.
+
 ### Commands not found after `npm link`
 
 Make sure npm's bin directory is in your PATH:

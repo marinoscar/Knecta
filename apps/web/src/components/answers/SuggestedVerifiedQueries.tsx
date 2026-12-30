@@ -9,6 +9,7 @@ import { Box, Button, Chip, Paper, Stack, Typography } from '@mui/material';
 import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 
+import { useReadAccess } from '../access/useReadAccess';
 import { usePermissions } from '../../hooks/usePermissions';
 import { dismissQuerySuggestion, listDismissedSuggestions, listQuerySuggestions, restoreQuerySuggestion } from '../../services/answers';
 import type { DismissedSuggestion, QuerySuggestion } from '../../types/answers';
@@ -79,7 +80,7 @@ export interface SuggestedVerifiedQueriesProps {
 
 export function SuggestedVerifiedQueries({ ontologyId, onMissing }: SuggestedVerifiedQueriesProps) {
   const { params, setValues } = useAnswersAddress();
-  const canDismiss = usePermissions().hasPermission('ontologies:write');
+  const canDismiss = useReadAccess('ontology', ontologyId, usePermissions().hasPermission('ontologies:write')).canEdit;
   const confirm = useConfirm();
   const { succeed, fail, feedback } = useSaveFeedback();
   const dismissedId = useId();

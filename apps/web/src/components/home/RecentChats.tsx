@@ -32,7 +32,7 @@ export function RecentChats({ chats, failed = false, isLoading = false, onRetry,
     body = (
       <HomeListBox>
         {chats.slice(0, max).map((chat) => {
-          const outcome = chatOutcome(chat.lastAnswer);
+          const outcome = chatOutcome(chat.lastAnswer, chat.ontologyAccess);
           return (
             <li key={chat.id}>
               <Box

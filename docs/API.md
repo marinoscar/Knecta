@@ -5680,7 +5680,7 @@ Asking needs the permission and `use` on the ontology ([Access control](specs/AC
 | `POST /chats/:chatId/messages/:messageId/stream` | 403 `ONTOLOGY_ACCESS_REMOVED`; the message ends `failed` with `ontology_access_removed` |
 | `POST /preferences` for that ontology, `PATCH /preferences/:id` of one of its preferences | 404 |
 
-The owner of a chat still reads, exports, renames, rates and deletes it. `GET /chats/:id` answers `ontologyAccess`: `ok`, `none` (no access) or `off` (switched off for the Data Agent, or being deleted). An answer already being written finishes. A public link to the chat no longer opens, and none can be made, but it can be revoked. The id of the semantic model is not in the metadata of `GET /chats/:id` or of the stream events. In a [diagnostics bundle](#diagnostics-downloads-diag3) of your own chat it is left out without access to that model.
+The owner of a chat still reads, exports, renames, rates and deletes it. `GET /chats/:id` and each item of `GET /chats` answer `ontologyAccess`: `ok`, `none` (no access) or `off` (switched off for the Data Agent, or being deleted). An answer already being written finishes. A public link to the chat no longer opens, and none can be made, but it can be revoked. The id of the semantic model is not in the metadata of `GET /chats/:id` or of the stream events. In a [diagnostics bundle](#diagnostics-downloads-diag3) of your own chat it is left out without access to that model.
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
@@ -5712,13 +5712,14 @@ The caller's own chats, paginated. Benchmark trial chats (`benchmark_id` set) an
 
 **Query Parameters:** `page` (default 1), `pageSize` (default 20, at most 100), `search` (chat name, case-insensitive contains), `ontologyId`, `sortBy` (`createdAt`, `updatedAt`, `name`; default `updatedAt`), `sortOrder` (`asc`, `desc`; default `desc`), `mode` (`deep_research`: only chats whose last assistant message is a Deep research run, that is whose metadata carries `mode: "deep_research"`, running or ended; HOME.10, the Chats page's "Deep research" filter). **The search text is never logged**: request URLs of this endpoint are logged and traced with `search=[redacted]`.
 
-**Response:** `{ items, total, page, pageSize, totalPages }`. Each item is the chat (`id`, `name`, `ontologyId`, `ownerId`, `llmProvider`, `webSearchEnabled`, `createdAt`, `updatedAt`), its `ontology` (`name`, `status`, `dataAgentEnabled`) and `lastAnswer`:
+**Response:** `{ items, total, page, pageSize, totalPages }`. Each item is the chat (`id`, `name`, `ontologyId`, `ownerId`, `llmProvider`, `webSearchEnabled`, `createdAt`, `updatedAt`), its `ontology` (`name`, `status`, `dataAgentEnabled`), `ontologyAccess` (as in `GET /chats/:id`) and `lastAnswer`:
 
 ```json
 {
   "id": "c0ffee00-0000-4000-8000-000000000001",
   "name": "Revenue by region",
   "ontology": { "name": "Sales", "status": "ready", "dataAgentEnabled": true },
+  "ontologyAccess": "ok",
   "updatedAt": "2026-12-21T10:00:00.000Z",
   "lastAnswer": { "status": "answered", "mode": "standard", "verified": true, "caveatCount": 0 }
 }
@@ -7114,6 +7115,7 @@ Everything the home page shows, in one request. **Any signed-in user** (JWT or p
         "name": "Revenue by region",
         "ontologyId": "7f1c2d9e-0000-4000-8000-000000000001",
         "ontologyName": "Sales",
+        "ontologyAccess": "ok",
         "updatedAt": "2026-01-01T00:00:00.000Z",
         "lastAnswer": { "status": "answered", "mode": "standard", "verified": true, "caveatCount": 0 }
       }
@@ -7128,7 +7130,8 @@ Everything the home page shows, in one request. **Any signed-in user** (JWT or p
         "count": 14
       }
     ],
-    "counts": { "connections": 3, "semanticModels": 4, "ontologies": 3 },
+    "counts": { "connections": 3, "semanticModels": 4, "ontologies": 3, "dataImports": 2 },
+    "canCreateConnections": true,
     "setup": null,
     "sectionErrors": []
   },
@@ -7150,8 +7153,10 @@ Everything the home page shows, in one request. **Any signed-in user** (JWT or p
 | `ontologies[].outOfDate` | `true` only when the ontology recorded a `sourceModelHash` and it differs from the hash of its semantic model now; no recorded hash is never out of date |
 | `recentChats` | The caller's own chats, newest first, at most 5; benchmark trial chats (`benchmark_id` set) never appear |
 | `recentChats[].lastAnswer` | Outcome of the chat's last assistant message, or `null` for a chat with no answer yet (see below) |
+| `recentChats[].ontologyAccess` | `ok`, `none` (you no longer have access to the ontology) or `off` (switched off for the Data Agent, or being deleted) |
 | `attention` | At most 5 items, most severe first, then newest (see below) |
-| `counts` | `connections`, `semanticModels`, `ontologies`; each `null` without its read permission |
+| `counts` | `connections`, `semanticModels`, `ontologies` and `dataImports` (your own; every one for an administrator); each `null` without its read permission |
+| `canCreateConnections` | Whether you may create a connection, as `canCreate` of `GET /connections` |
 | `setup` | Only when `state` is `new` or `setup`, otherwise `null` (see below) |
 | `sectionErrors` | Names of sections that failed to compute; each of those is `null` in the response |
 
@@ -7166,12 +7171,13 @@ Everything the home page shows, in one request. **Any signed-in user** (JWT or p
 | `counts.connections` | `connections:read` | `null` |
 | `counts.semanticModels` | `semantic_models:read` | `null` |
 | `counts.ontologies` | `ontologies:read` | `null` |
+| `counts.dataImports` | `data_imports:read` | `null` |
 | `setup.connection` | `connections:read` | `null` |
 | `setup.run` | `semantic_models:read` | `null` |
 
 ##### Attention kinds
 
-Each kind is returned only to a caller holding its permission. That is the permission that can fix it, except for `ontology_needs_treatment`, which everyone who can open the ontology sees; it is the only kind a Viewer gets.
+Each kind is returned only to a caller holding its permission. That is the permission that can fix it, except for `ontology_needs_treatment`, which everyone who can open the ontology sees; it is the only kind a Viewer gets. The kinds about a semantic model or an ontology with a write or generate permission also need level `edit` on it.
 
 | kind | severity | When | Permission |
 |------|----------|------|------------|

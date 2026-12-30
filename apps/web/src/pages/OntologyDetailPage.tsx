@@ -18,6 +18,7 @@ import { AccountTree as AccountTreeIcon, PersonAddAltOutlined as ShareIcon, Dele
 import { ontologyExcelSubject } from '../components/excel/excelSubject';
 import { useExcelPanel } from '../components/excel/useExcelPanel';
 import { getOntology, continueOntologyDeletion, exportOntologyRdf, rebuildOntology, retryOntologyBuild } from '../services/api';
+import { ItemNotFound } from '../components/access/ItemNotFound';
 import { hasErrorCode, hasErrorStatus } from '../services/errorCodes';
 import type { Ontology } from '../types';
 import { VerifiedQueriesPanel } from '../components/ontologies/VerifiedQueriesPanel';
@@ -114,6 +115,8 @@ export default function OntologyDetailPage() {
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  /** The API answered 404: no such ontology, or none this person has access to. */
+  const [missing, setMissing] = useState(false);
   const [startingBuild, setStartingBuild] = useState<'rebuild' | 'retry' | null>(null);
   const rebuilding = startingBuild !== null;
   const [exporting, setExporting] = useState(false);
@@ -216,12 +219,14 @@ export default function OntologyDetailPage() {
       const seq = ++readSeq.current;
       setLoading(true);
       setError(null);
+      setMissing(false);
       try {
         const result = await getOntology(id);
         if (seq !== readSeq.current) return;
         setOntology(result);
       } catch (err) {
         if (seq !== readSeq.current || leaveIfDeleted(err)) return;
+        setMissing(hasErrorStatus(err, 404));
         setError(err instanceof Error ? err.message : 'Failed to load ontology');
       }
       setLoading(false);
@@ -253,7 +258,7 @@ export default function OntologyDetailPage() {
       if (!hasErrorStatus(err, 404)) throw err;
       // Deleted while nobody looked, for example in a hidden tab: there is nothing left to follow.
       setOntology(null);
-      setError(err instanceof Error && err.message ? err.message : 'Ontology not found');
+      setMissing(true);
     }
   };
   /** Once, after a change; a failure keeps the last state. */
@@ -464,11 +469,13 @@ export default function OntologyDetailPage() {
     );
   }
 
+  if (missing) return <ItemNotFound list="ontologies" />;
+
   if (!ontology) {
     return (
       <Box>
         <PageHeader back={BACK} title="Ontology" />
-        <ErrorBanner error={error ?? 'Ontology not found'} />
+        <ErrorBanner error={error ?? 'Failed to load ontology'} />
       </Box>
     );
   }

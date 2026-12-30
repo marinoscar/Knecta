@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { api, answerResearchNow, getDataChat, sendDataAgentMessage, stopDataAgentAnswer, updateDataChat } from '../services/api';
-import { ANSWER_IN_PROGRESS, ANSWER_NOT_RUNNING, MODEL_NOT_AVAILABLE, ONTOLOGY_DELETING, ONTOLOGY_NOT_AVAILABLE, TOKEN_BUDGET_EXCEEDED, hasErrorCode, hasErrorStatus } from '../services/errorCodes';
+import { ANSWER_IN_PROGRESS, ANSWER_NOT_RUNNING, MODEL_NOT_AVAILABLE, ONTOLOGY_ACCESS_REMOVED, ONTOLOGY_DELETING, ONTOLOGY_NOT_AVAILABLE, TOKEN_BUDGET_EXCEEDED, hasErrorCode, hasErrorStatus } from '../services/errorCodes';
 import { errorFromResponse, fetchWithSession, gotNoAnswer, readBody } from '../services/http';
 import type { AgentMode, DataAgentActivityRecord, DataChat, DataChatMessage, DataAgentStreamEvent, ModelNotice } from '../types';
 import type { AnswerNowState } from '../components/data-agent/ResearchRunPanel';
@@ -58,6 +58,12 @@ interface UseDataChatResult {
   ontologyUnavailable: boolean;
   /** Why it is unavailable: the ontology is being deleted, and this chat with it (#751). */
   ontologyDeleting: boolean;
+  /**
+   * The person no longer has access to the chat's ontology: the chat stays
+   * readable and takes no question. From the chat, or from the API's 403
+   * `ONTOLOGY_ACCESS_REMOVED` while the page is open.
+   */
+  ontologyAccessRemoved: boolean;
   /** The last question of the open chat was refused for the AI budget: it is not in the thread and there is no `error`. */
   budgetRefusal: BudgetRefusal | null;
   /** How many chats have an answer that is being written, this one or another. */
@@ -105,6 +111,7 @@ interface ChatState {
   error: string | null;
   refusedAsUnavailable: boolean;
   refusedAsDeleting: boolean;
+  refusedAsNoAccess: boolean;
   budgetRefusal: BudgetRefusal | null;
   answerNowState: AnswerNowState;
   chosenModel: ChosenModel | null;
@@ -126,6 +133,7 @@ const EMPTY: ChatState = {
   error: null,
   refusedAsUnavailable: false,
   refusedAsDeleting: false,
+  refusedAsNoAccess: false,
   budgetRefusal: null,
   answerNowState: 'idle',
   chosenModel: null,
@@ -346,6 +354,10 @@ export function useDataChat(): UseDataChatResult {
   /** A send or a stream that the ontology's state refused; false for any other error. */
   const refusedByOntology = useCallback(
     (chatId: string, err: unknown): boolean => {
+      if (hasErrorCode(err, ONTOLOGY_ACCESS_REMOVED)) {
+        patch(chatId, { refusedAsNoAccess: true });
+        return true;
+      }
       if (hasErrorCode(err, ONTOLOGY_DELETING)) {
         patch(chatId, { refusedAsDeleting: true });
         return true;
@@ -509,7 +521,7 @@ export function useDataChat(): UseDataChatResult {
       openIdRef.current = id;
       setOpenId(id);
       const before = stateOf(id).messages;
-      patch(id, { isLoading: true, loadError: null, refusedAsUnavailable: false, refusedAsDeleting: false });
+      patch(id, { isLoading: true, loadError: null, refusedAsUnavailable: false, refusedAsDeleting: false, refusedAsNoAccess: false });
       try {
         const data = await getDataChat(id);
         const now = stateOf(id);
@@ -698,6 +710,7 @@ export function useDataChat(): UseDataChatResult {
 
   const open = (openId && chats[openId]) || EMPTY;
   const ontologyDeleting = open.refusedAsDeleting || open.chat?.ontology?.status === 'deleting';
+  const ontologyAccessRemoved = open.refusedAsNoAccess || open.chat?.ontologyAccess === 'none';
   const ontologyUnavailable = ontologyDeleting || open.refusedAsUnavailable || open.chat?.ontology?.dataAgentEnabled === false;
 
   return {
@@ -712,6 +725,7 @@ export function useDataChat(): UseDataChatResult {
     error: open.loadError ?? open.error,
     ontologyUnavailable,
     ontologyDeleting,
+    ontologyAccessRemoved,
     budgetRefusal: open.budgetRefusal,
     answersInProgress: Object.values(chats).filter((c) => c.isStreaming).length,
     loadChat,

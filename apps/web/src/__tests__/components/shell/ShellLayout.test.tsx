@@ -1,8 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { render, mockUser, mockAdminUser, type MockUser } from '../../utils/test-utils';
 import { mockViewportWidth } from '../../utils/viewport';
+import { http, HttpResponse } from 'msw';
+import { server } from '../../mocks/server';
+import { forgetNavigationReach } from '../../../services/homeSummary';
 import { ShellLayout, ShellNavigationRail, NAVIGATION, useShellMainVariant, RAIL_COLLAPSED_KEY } from '../../../components/shell';
 
 const fullUser: MockUser = {
@@ -19,9 +22,27 @@ function renderShell(width: number, options: { user?: MockUser; route?: string; 
 
 let restore: (() => void) | null = null;
 
+const COUNTS = { connections: 2, semanticModels: 1, ontologies: 1, dataImports: 1 };
+/** What `GET /api/home/summary` says; returns how often it was asked. */
+function summaryIs(counts: Partial<typeof COUNTS>, canCreateConnections = false) {
+  const asked = { times: 0 };
+  server.use(
+    http.get('*/api/home/summary', () => {
+      asked.times += 1;
+      return HttpResponse.json({ data: { state: 'ready', counts: { ...COUNTS, ...counts }, canCreateConnections } });
+    }),
+  );
+  return asked;
+}
+
 describe('ShellLayout', () => {
   beforeEach(() => {
     window.localStorage.clear();
+    forgetNavigationReach();
+    // Known since an earlier visit, so the rail is complete at once
+    const reach = { connections: true, semanticModels: true, dataImports: true, canCreateConnections: false };
+    window.localStorage.setItem(`knecta.navigation.${mockUser.id}`, JSON.stringify(reach));
+    summaryIs({});
   });
   afterEach(() => {
     restore?.();
@@ -162,6 +183,60 @@ describe('ShellLayout', () => {
       window.localStorage.setItem(RAIL_COLLAPSED_KEY, 'true');
       renderShell(1440);
       expect(screen.getByRole('button', { name: 'Expand navigation' })).toBeInTheDocument();
+    });
+  });
+
+  describe('what a person reaches (#1385)', () => {
+    const VIEWER = ['connections:read', 'semantic_models:read', 'ontologies:read', 'data_imports:read', 'data_agent:read', 'data_agent:write'];
+    const CONTRIBUTOR = [...VIEWER, 'semantic_models:write', 'semantic_models:generate', 'ontologies:write', 'data_imports:write'];
+    const NONE = { connections: 0, semanticModels: 0, ontologies: 0, dataImports: 0 };
+    const as = (permissions: string[]): MockUser => ({ ...mockUser, permissions });
+    const build = () => within(screen.getByRole('list', { name: 'Build' })).getAllByRole('link').map((l) => l.getAttribute('aria-label'));
+    beforeEach(() => window.localStorage.clear());
+
+    it.each([
+      ['a Viewer with one ontology', VIEWER, { ...NONE, ontologies: 1 }, ['Ontologies']],
+      ['a Viewer with nothing', VIEWER, NONE, ['Ontologies']],
+      ['a Contributor with nothing', CONTRIBUTOR, NONE, ['Semantic models', 'Ontologies', 'Data import']],
+      ['a Viewer with one connection', VIEWER, { ...NONE, connections: 1 }, ['Connections', 'Ontologies']],
+    ])('%s', async (_who, permissions, counts, expected) => {
+      const asked = summaryIs(counts);
+      renderShell(1440, { user: as(permissions) });
+      // Before the answer nothing is there that could go away again
+      expect(expected).toEqual(expect.arrayContaining(build()));
+      await waitFor(() => expect(window.localStorage.getItem(`knecta.navigation.${mockUser.id}`)).not.toBeNull());
+      expect(build()).toEqual(expected);
+      expect(asked.times).toBe(1);
+    });
+
+    it('someone who may create connections sees the place for them', async () => {
+      summaryIs(NONE, true);
+      renderShell(1440, { user: as([...CONTRIBUTOR, 'connections:write']) });
+      expect(await screen.findByRole('link', { name: 'Connections' })).toBeInTheDocument();
+    });
+
+    it('an administrator sees everything at once, and nothing is asked', () => {
+      const asked = summaryIs(NONE);
+      renderShell(1440, { user: { ...mockAdminUser, permissions: [...mockAdminUser.permissions, ...CONTRIBUTOR] } });
+      expect(build()).toEqual(['Connections', 'Semantic models', 'Ontologies', 'Data import']);
+      expect(asked.times).toBe(0);
+    });
+
+    it('shows everything when the answer cannot be had', async () => {
+      server.use(http.get('*/api/home/summary', () => HttpResponse.json({ message: 'down' }, { status: 500 })));
+      renderShell(1440, { user: as(VIEWER) });
+      await waitFor(() => expect(build()).toEqual(['Connections', 'Semantic models', 'Ontologies', 'Data import']));
+    });
+
+    it('keeps what was known when the next answer cannot be had', async () => {
+      window.localStorage.setItem(`knecta.navigation.${mockUser.id}`, JSON.stringify({ connections: false, semanticModels: false, dataImports: false, canCreateConnections: false }));
+      let asked = false;
+      server.use(http.get('*/api/home/summary', () => { asked = true; return HttpResponse.json({ message: 'down' }, { status: 500 }); }));
+      renderShell(1440, { user: as(VIEWER) });
+      expect(build()).toEqual(['Ontologies']);
+      await waitFor(() => expect(asked).toBe(true));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(build()).toEqual(['Ontologies']);
     });
   });
 

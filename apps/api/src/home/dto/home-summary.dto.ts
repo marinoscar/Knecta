@@ -1,4 +1,5 @@
 import type { LastAnswer } from '../../data-agent/utils/derive-last-answer';
+import type { OntologyAccess } from '../../data-agent/data-agent.responses';
 
 /** Response of `GET /api/home/summary` (HOME.2, #399). */
 
@@ -27,6 +28,7 @@ export interface HomeRecentChat {
   name: string;
   ontologyId: string;
   ontologyName: string;
+  ontologyAccess: OntologyAccess;
   updatedAt: string;
   lastAnswer: LastAnswer | null;
 }
@@ -56,6 +58,8 @@ export interface HomeCounts {
   connections: number | null;
   semanticModels: number | null;
   ontologies: number | null;
+  /** The caller's own; every one for an administrator. */
+  dataImports: number | null;
 }
 
 export type HomeSetupStep = 'connect' | 'model' | 'ontology';
@@ -80,6 +84,7 @@ export interface HomeSummary {
   recentChats: HomeRecentChat[] | null;
   attention: HomeAttentionItem[] | null;
   counts: HomeCounts | null;
+  canCreateConnections: boolean;
   setup: HomeSetup | null;
   sectionErrors: HomeSectionName[];
 }

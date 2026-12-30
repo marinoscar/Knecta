@@ -103,10 +103,14 @@ export const LastAnswerSchema = component(
   }),
 );
 
+export const OntologyAccessSchema = z.enum(['ok', 'none', 'off']);
+export type OntologyAccess = z.infer<typeof OntologyAccessSchema>;
+
 export const DataAgentChatListItemSchema = component(
   'DataAgentChatListItem',
   z.object({
     lastAnswer: LastAnswerSchema.nullable(),
+    ontologyAccess: OntologyAccessSchema.describe('Whether you can ask in this chat, as in the chat itself.'),
     ontology: z.object({
       status: z.enum(['ready', 'failed', 'creating', 'deleting']),
       name: z.string(),
@@ -152,9 +156,6 @@ export const ModelNoticeSchema = component(
     to: z.string().describe('Display name of the one in its place.'),
   }),
 );
-
-const OntologyAccessSchema = z.enum(['ok', 'none', 'off']);
-export type OntologyAccess = z.infer<typeof OntologyAccessSchema>;
 
 export const DataAgentChatDetailSchema = component(
   'DataAgentChatDetail',

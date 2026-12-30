@@ -294,6 +294,24 @@ describe('useDataChat — ontology switched off for the Data Agent', () => {
     expect(hook.result.current).toMatchObject({ ontologyDeleting: true, error: null });
   });
 
+  it('takes no question once access to the ontology is gone, and says so without an error (#1385)', async () => {
+    vi.mocked(api.getDataChat).mockResolvedValue({ ...chat, ontologyAccess: 'ok' });
+    vi.mocked(api.sendDataAgentMessage).mockRejectedValue(Object.assign(new Error('x'), { status: 403, code: 'ONTOLOGY_ACCESS_REMOVED' }));
+    const hook = renderHook(() => useDataChat());
+    const load = () => act(async () => { await hook.result.current.loadChat('chat-1'); });
+    await load();
+    expect(hook.result.current.ontologyAccessRemoved).toBe(false);
+    await act(async () => { await hook.result.current.sendMessage('Revenue by region?'); });
+    expect(hook.result.current).toMatchObject({ ontologyAccessRemoved: true, ontologyUnavailable: false, error: null, messages: [] });
+
+    // Shared again: a new load asks again. Or the chat itself says it.
+    await load();
+    expect(hook.result.current.ontologyAccessRemoved).toBe(false);
+    vi.mocked(api.getDataChat).mockResolvedValue({ ...chat, ontologyAccess: 'none' });
+    await load();
+    expect(hook.result.current.ontologyAccessRemoved).toBe(true);
+  });
+
   it('keeps other send errors as errors', async () => {
     vi.mocked(api.getDataChat).mockResolvedValue(chat);
     vi.mocked(api.sendDataAgentMessage).mockRejectedValue(Object.assign(new Error('Boom'), { status: 500 }));
