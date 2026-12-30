@@ -245,7 +245,7 @@ export class SampleDataService {
       await this.loadData(job, db);
     }
 
-    const connectionId = await step(job, 'create_connection', () => this.ensureConnection(job, db));
+    const connectionId = await step(job, 'create_connection', () => this.ensureConnection(job, person, db));
     const semanticModelId = await this.ensureModel(job, person, connectionId);
     const embeddings = this.embeddingsAvailable();
     let added = 0;
@@ -309,20 +309,20 @@ export class SampleDataService {
   }
 
   /** The connection with a new password; a name that a person gave it stays. */
-  private async ensureConnection(job: SampleJob, db: SampleDatabase): Promise<string> {
+  private async ensureConnection(job: SampleJob, person: PersonActor, db: SampleDatabase): Promise<string> {
     const password = randomBytes(24).toString('hex');
     await db.prepareLogin(job.install, password);
     const access = { ...this.address(), password };
     const known = job.install.connectionId;
     const { id } = known
-      ? await this.connections.update(known, access, job.userId)
+      ? await this.connections.update(known, access, person)
       : await this.connections.create(
           { ...access, name: SAMPLE_NAME, description: 'Adventure Works sample data, read-only. Installed and removed in Administration > Sample data.', dbType: 'postgresql' },
           job.userId,
         );
     if (!known) await job.record({ connectionId: id });
     // A model takes only a connection whose test passed
-    const { success } = await this.connections.testExisting(id, job.userId);
+    const { success } = await this.connections.testExisting(id, person);
     if (!success) throw new Error('The connection of the sample data does not work');
     return id;
   }

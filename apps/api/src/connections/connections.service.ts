@@ -4,9 +4,9 @@ import {
   Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { PersonActor } from '../access/access-actor';
+import { isAdministrator, type PersonActor } from '../access/access-actor';
 import { itemNotFound } from '../access/access-items';
-import { AccessService } from '../access/access.service';
+import { AccessService, type ItemAccess } from '../access/access.service';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateConnectionDto } from './dto/create-connection.dto';
@@ -15,6 +15,9 @@ import { ConnectionQueryDto } from './dto/connection-query.dto';
 import { TestConnectionDto } from './dto/test-connection.dto';
 import { encrypt, decrypt, getEncryptionKey } from '../common/utils/encryption.util';
 import { getDriver, supportsDiscovery, ConnectionParams } from './drivers';
+import { connectionSettingsRestricted, mayChangeConnectionSettings } from './connection-creation.guard';
+import { assertCredentialStays, changedSettings, importConnections, type ConnectionSetting, type ImportCandidate } from './connection-settings';
+import { connectionFor } from './connection-view';
 import { assertConnectionNotInUse, removeConnection } from './connection-removal';
 import { WarehouseConnectionPool } from './pool/warehouse-connection-pool.service';
 import { CatalogListingCache } from './catalog-cache/catalog-listing-cache.service';
@@ -142,9 +145,28 @@ export class ConnectionsService {
   }
 
   /**
-   * Update a connection
+   * Connections with the access of a person, as that person may see them:
+   * `connectionFor`, and which of them sign in to Knecta's own storage.
    */
-  async update(id: string, dto: UpdateConnectionDto, userId: string) {
+  async asSeenBy<T extends ImportCandidate & { access: ItemAccess }>(person: PersonActor, connections: T[]) {
+    // With `use` the settings are left out anyway
+    const owned = isAdministrator(person) ? [] : connections.filter((c) => c.access?.level === 'owner');
+    const ownStorage = await this.madeByImports(owned);
+    return connections.map((connection) => connectionFor(connection, ownStorage.has(connection.id)));
+  }
+
+  private async madeByImports(connections: ImportCandidate[]): Promise<Set<string>> {
+    if (connections.length === 0) return new Set();
+    return importConnections(this.prisma, connections, this.config.get<string>('storage.s3.accessKeyId'));
+  }
+
+  /**
+   * Update a connection. Its settings (all but name and description) are
+   * changed by whoever `mayChangeConnectionSettings` lets, else 403 and nothing
+   * is written.
+   */
+  async update(id: string, dto: UpdateConnectionDto, person: PersonActor) {
+    const userId = person.id;
     // Find existing connection
     const existing = await this.prisma.dataConnection.findUnique({
       where: { id },
@@ -152,6 +174,13 @@ export class ConnectionsService {
 
     if (!existing) {
       throw itemNotFound('connection', id);
+    }
+
+    const changed = changedSettings(existing, dto);
+    if (changed.size > 0 && !isAdministrator(person)) {
+      const madeByImport = (await this.madeByImports([existing])).has(id);
+      if (!(await mayChangeConnectionSettings(person, { madeByImport }))) throw connectionSettingsRestricted();
+      assertCredentialStays(person, existing, dto, changed);
     }
 
     // Handle password logic
@@ -167,17 +196,22 @@ export class ConnectionsService {
     }
     // If password is undefined, keep existing credential (don't set encryptedCredential)
 
-    // Update connection
-    const updateData: any = {
-      name: dto.name,
-      description: blankToNull(dto.description),
+    const settings = {
       dbType: dto.dbType,
       host: dto.host,
       port: dto.port,
       databaseName: blankToNull(dto.databaseName),
       username: blankToNull(dto.username),
       useSsl: dto.useSsl,
-      options: dto.options as any,
+      options: dto.options,
+    };
+
+    // Update connection
+    const updateData: any = {
+      name: dto.name,
+      description: blankToNull(dto.description),
+      // Only what changes: an old value sent along must not undo what an administrator changed meanwhile
+      ...Object.fromEntries(Object.entries(settings).filter(([key]) => changed.has(key as ConnectionSetting))),
     };
 
     // Only include encryptedCredential if it was explicitly set
@@ -248,9 +282,12 @@ export class ConnectionsService {
   }
 
   /**
-   * Test an existing connection
+   * Test an existing connection with its stored settings; the caller gives
+   * none. The message of a failure can name the host, account or bucket, so
+   * who does not see those gets it without them.
    */
-  async testExisting(id: string, userId: string) {
+  async testExisting(id: string, person: PersonActor) {
+    const userId = person.id;
     // Find connection
     const connection = await this.prisma.dataConnection.findUnique({
       where: { id },
@@ -304,6 +341,9 @@ export class ConnectionsService {
 
     this.logger.log(`Connection ${id} tested by user ${userId}: ${result.success ? 'success' : 'failed'}`);
 
+    if (!result.success && !isAdministrator(person) && (await this.madeByImports([connection])).has(id)) {
+      return { ...result, message: 'The storage of this import could not be reached. Ask an administrator to check the connection' };
+    }
     return result;
   }
 

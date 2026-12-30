@@ -12,6 +12,7 @@ import {
   TableInfo,
 } from './driver.interface';
 import { DuckDBSessionOptions } from './duckdb.util';
+import { lakeRootKey, lakeSchemaKey, lakeSecretScope, lakeTableKey, lakeTableUri } from './lake-path';
 
 /**
  * Discovery driver for Azure Blob Storage.
@@ -27,7 +28,7 @@ import { DuckDBSessionOptions } from './duckdb.util';
  *   params.password    — Account key OR SAS token, depending on authMethod
  *   params.options.authMethod     — 'key' (default) | 'sas'
  *   params.options.containerName  — Optional: restrict listing to a single container
- *   params.options.pathPrefix     — Optional: virtual-directory prefix inside container
+ *   params.options.pathPrefix     — Optional: the one folder of the container the connection may read (lake-path.ts)
  */
 export class AzureBlobDriver extends DataLakeBaseDriver {
   // ----------------------------------------
@@ -54,7 +55,7 @@ export class AzureBlobDriver extends DataLakeBaseDriver {
     schema: string,
     table: string,
   ): string {
-    return `az://${database}/${this.folderOf(params, schema)}${table}.parquet`;
+    return lakeTableUri('az', params, database, schema, table, false);
   }
 
   /**
@@ -68,13 +69,7 @@ export class AzureBlobDriver extends DataLakeBaseDriver {
     schema: string,
     table: string,
   ): string {
-    return `az://${database}/${this.folderOf(params, schema)}${table}/**/*.parquet`;
-  }
-
-  /** The path of a schema with its trailing slash; `_root` is the container (or `pathPrefix`) itself. */
-  private folderOf(params: ConnectionParams, schema: string): string {
-    const pathPrefix = (params.options?.pathPrefix as string | undefined) ?? '';
-    return [pathPrefix, schema === '_root' ? '' : schema].filter(Boolean).map((part) => `${part}/`).join('');
+    return lakeTableUri('az', params, database, schema, table, true);
   }
 
   /**
@@ -87,6 +82,7 @@ export class AzureBlobDriver extends DataLakeBaseDriver {
     const authMethod = (params.options?.authMethod as string | undefined) ?? 'key';
     const accountName = params.username ?? '';
     const accountUrl = this.normaliseAccountUrl(params.host ?? '', accountName);
+    const scope = lakeSecretScope('az', params);
 
     if (authMethod === 'sas') {
       const rawSas = params.password ?? '';
@@ -100,6 +96,7 @@ export class AzureBlobDriver extends DataLakeBaseDriver {
           sasToken,
           accountUrl,
         },
+        scope,
       };
     }
 
@@ -111,6 +108,7 @@ export class AzureBlobDriver extends DataLakeBaseDriver {
         accountKey: params.password ?? '',
         accountUrl,
       },
+      scope,
     };
   }
 
@@ -125,8 +123,9 @@ export class AzureBlobDriver extends DataLakeBaseDriver {
     schema: string,
     table: string,
   ): Promise<boolean> {
+    // Outside the `try`: a name that is refused is no single file
+    const folderPrefix = `${lakeTableKey('az', params, database, schema, table)}/`;
     const containerClient = this.getContainerClient(params, database);
-    const folderPrefix = `${this.folderOf(params, schema)}${table}/`;
 
     try {
       for await (const blob of containerClient.listBlobsFlat({ prefix: folderPrefix })) {
@@ -146,7 +145,7 @@ export class AzureBlobDriver extends DataLakeBaseDriver {
     schema: string,
     tables: readonly string[],
   ): Promise<Map<string, boolean>> {
-    const prefix = this.folderOf(params, schema);
+    const prefix = lakeSchemaKey('az', params, database, schema);
     const files = new Set<string>();
     const folders = new Set<string>();
     for await (const item of this.getContainerClient(params, database).listBlobsByHierarchy('/', { prefix })) {
@@ -233,9 +232,8 @@ export class AzureBlobDriver extends DataLakeBaseDriver {
    * under the prefix (or container root) without a sub-folder.
    */
   async listSchemas(params: ConnectionParams, database: string): Promise<SchemaInfo[]> {
+    const listingPrefix = lakeRootKey('az', params, database);
     const containerClient = this.getContainerClient(params, database);
-    const pathPrefix = (params.options?.pathPrefix as string | undefined) ?? '';
-    const listingPrefix = pathPrefix ? `${pathPrefix}/` : '';
 
     const schemas: SchemaInfo[] = [];
     const seenPrefixes = new Set<string>();
@@ -245,11 +243,8 @@ export class AzureBlobDriver extends DataLakeBaseDriver {
       prefix: listingPrefix,
     })) {
       if (item.kind === 'prefix' && item.name) {
-        // Virtual directory — strip trailing slash and optional pathPrefix
-        let name = item.name.replace(/\/$/, '');
-        if (pathPrefix) {
-          name = name.replace(new RegExp(`^${escapeRegExp(pathPrefix)}/`), '');
-        }
+        // Virtual directory, without the folder of the connection and the trailing slash
+        const name = item.name.slice(listingPrefix.length).replace(/\/$/, '');
         if (name && !seenPrefixes.has(name)) {
           seenPrefixes.add(name);
           schemas.push({ name, database });
@@ -282,15 +277,8 @@ export class AzureBlobDriver extends DataLakeBaseDriver {
     database: string,
     schema: string,
   ): Promise<TableInfo[]> {
+    const listingPrefix = lakeSchemaKey('az', params, database, schema);
     const containerClient = this.getContainerClient(params, database);
-    const pathPrefix = (params.options?.pathPrefix as string | undefined) ?? '';
-
-    let listingPrefix: string;
-    if (schema === '_root') {
-      listingPrefix = pathPrefix ? `${pathPrefix}/` : '';
-    } else {
-      listingPrefix = pathPrefix ? `${pathPrefix}/${schema}/` : `${schema}/`;
-    }
 
     const tables: TableInfo[] = [];
     const checkedFolders = new Set<string>();
@@ -379,15 +367,4 @@ export class AzureBlobDriver extends DataLakeBaseDriver {
   private getContainerClient(params: ConnectionParams, containerName: string): ContainerClient {
     return this.buildBlobServiceClient(params).getContainerClient(containerName);
   }
-}
-
-// ==========================================
-// Utility
-// ==========================================
-
-/**
- * Escapes a string for safe use in a RegExp constructor.
- */
-function escapeRegExp(str: string): string {
-  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }

@@ -1,6 +1,7 @@
 import {
   Controller,
   Get,
+  NotFoundException,
   Param,
 } from '@nestjs/common';
 import {
@@ -16,6 +17,7 @@ import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 import { ApiTag } from '../openapi/api-tags';
 import { ApiBareData } from '../openapi/response-schema';
 import { catalogCallError } from '../semantic-models/catalog/catalog-listing';
+import { OutsideLakeFolderError } from '../connections/drivers/lake-path';
 import { ColumnInfoSchema, DatabaseInfoSchema, SchemaInfoSchema, TableInfoSchema } from '../connections/connections.responses';
 import { RequestBudget } from '../common/decorators/request-budget.decorator';
 
@@ -108,6 +110,7 @@ export class DiscoveryController {
     try {
       return await call();
     } catch (error) {
+      if (error instanceof OutsideLakeFolderError) throw new NotFoundException(error.message);
       throw catalogCallError(connectionId, error);
     }
   }

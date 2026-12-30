@@ -879,9 +879,10 @@ export class DataImportsService {
   }
 
   /**
-   * Imports as their reader may see them. The creator can lose the connection
-   * of an import (it was given to another owner): the answer then says nothing
-   * of it, and with `use` it leaves out the options, as `GET /connections` does.
+   * Imports as their reader may see them. The options of the connection name
+   * the bucket of Knecta's own storage: for administrators only. The creator
+   * can lose the connection of an import (it was given to another owner): the
+   * answer then says nothing of it.
    */
   private async asSeenBy(person: PersonActor, items: any[]): Promise<any[]> {
     if (isAdministrator(person)) return items;
@@ -891,12 +892,11 @@ export class DataImportsService {
     if (ids.length === 0) return items;
     const levels = await this.access.levelsOf(person, 'connection', ids);
     return items.map((item) => {
-      if (connectionsOf(item).every((id) => levels.get(id) === 'owner')) return item;
-      const level = levels.get(item.connectionId);
+      const reached = levels.has(item.connectionId);
       return {
         ...item,
-        connectionId: level ? item.connectionId : null,
-        ...('connection' in item ? { connection: level && item.connection ? { ...item.connection, ...(level === 'owner' ? {} : { options: null }) } : null } : {}),
+        connectionId: reached ? item.connectionId : null,
+        ...('connection' in item ? { connection: reached && item.connection ? { ...item.connection, options: null } : null } : {}),
         outputTables:
           item.outputTables?.map(({ connectionId, ...table }: OutputTable) => (connectionId && levels.has(connectionId) ? { ...table, connectionId } : table)) ?? null,
       };

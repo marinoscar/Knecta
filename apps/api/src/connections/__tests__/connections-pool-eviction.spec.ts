@@ -44,7 +44,7 @@ describe('ConnectionsService pool eviction', () => {
   });
 
   it('evicts on update (including a credential change)', async () => {
-    await service.update('conn-1', { password: 'rotated' } as any, 'user-1');
+    await service.update('conn-1', { password: 'rotated' } as any, { id: 'user-1', roles: ['admin'] });
     expect(pool.evict).toHaveBeenCalledWith('conn-1');
   });
 

@@ -90,7 +90,7 @@ export const DataImportSchema = component('DataImport', z.object({
 
 export const DataImportDetailSchema = component('DataImportDetail', DataImportSchema.extend({
   _count: z.object({ runs: z.number() }),
-  connection: z.object({ id: z.string(), name: z.string(), dbType: z.string(), options: openObject('Options of the storage connection the import created. Null unless the connection is yours.').nullable() }).nullable()
+  connection: z.object({ id: z.string(), name: z.string(), dbType: z.string(), options: openObject('Options of the storage connection the import created. Null unless you are an administrator.').nullable() }).nullable()
     .describe('Null before the first run, and when you have no access to the connection any more.'),
   liveRun: DataImportRunSchema.nullable().describe('The pending or active run of the import, or null.'),
 }));

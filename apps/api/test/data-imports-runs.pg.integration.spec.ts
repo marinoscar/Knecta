@@ -24,6 +24,8 @@ import { join } from 'path';
 import { Readable } from 'stream';
 import * as XLSX from 'xlsx';
 import { asAdmin } from './helpers/people';
+import { importConnections } from '../src/connections/connection-settings';
+import { ConnectionsService } from '../src/connections/connections.service';
 import { JobRecorder } from '../src/common/jobs/job-recorder';
 import type { JobStep } from '../src/common/jobs/job-steps';
 import { JwtAuthGuard } from '../src/auth/guards/jwt-auth.guard';
@@ -449,6 +451,30 @@ describeIfDb('data import runs (PostgreSQL)', () => {
     await until(() => !files.has(oldKey));
     expect(filesOf(importId)).toEqual([`${shared}/${next}/ventas.parquet`]);
     expect((await connectionOf(importId)).options).toMatchObject({ pathPrefix: `${shared}/${next}` });
+  });
+
+  it('tells the connection of an import from others: by the import, a table of it, or its folder (#1378)', async () => {
+    const { id: importId } = await newImport(['Ventas']);
+    await ended(await newRun(importId));
+    const { connectionId } = await importRow(importId);
+    const make = (name: string, options: object) =>
+      prisma.dataConnection.create({ data: { name, dbType: 's3', host: 'h', port: 443, createdByUserId: userId, ownerUserId: userId, options } });
+    const [perTable, left, other] = await Promise.all([make('one table', {}), make('left over', { pathPrefix: `data-imports/${randomUUID()}/tables` }), make('other', { pathPrefix: 'exports' })]);
+    const old = await prisma.dataImport.create({
+      data: { name: 'old', sourceFileName: 'a.csv', sourceFileType: 'csv', sourceFileSizeBytes: 1, sourceStoragePath: 'x', createdByUserId: userId, outputTables: [{ tableName: 't', connectionId: perTable.id }] },
+    });
+    importIds.push(old.id);
+    const byImport = await prisma.dataConnection.update({ where: { id: connectionId! }, data: { options: {} } });
+
+    const found = await importConnections(prisma as unknown as PrismaService, [byImport, perTable, left, other], undefined);
+    expect([...found].sort()).toEqual([byImport.id, perTable.id, left.id].sort());
+
+    const connections = new ConnectionsService(prisma as unknown as PrismaService, { get: () => undefined } as never);
+    const person = { id: userId, roles: ['contributor'] };
+    for (const { id } of [byImport, perTable, left, other]) {
+      await expect(connections.update(id, { options: { pathPrefix: 'data-imports' } }, person)).rejects.toMatchObject({ status: 403 });
+    }
+    expect((await prisma.dataConnection.findUniqueOrThrow({ where: { id: left.id } })).options).toEqual(left.options);
   });
 
   it('deletes what a run left behind when the next one replaces it', async () => {

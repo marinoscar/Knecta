@@ -126,7 +126,7 @@ describeIfDb('Connections (PostgreSQL integration, #637)', () => {
   it('clearing the database stores null, and the connection then lists every database', async () => {
     const id = await newConnection();
 
-    const updated = await service.update(id, { databaseName: null, description: null }, userId);
+    const updated = await service.update(id, { databaseName: null, description: null }, { id: userId, roles: ['admin'] });
 
     expect(updated.databaseName).toBeNull();
     expect(updated.description).toBeNull();
@@ -136,7 +136,7 @@ describeIfDb('Connections (PostgreSQL integration, #637)', () => {
 
     const listed = (await discovery.listDatabases(id)).data.map((d) => d.name);
     expect(listed).toEqual(expect.arrayContaining([database!, 'postgres']));
-    await expect(service.testExisting(id, userId)).resolves.toMatchObject({ success: true, database: expect.any(String) });
+    await expect(service.testExisting(id, { id: userId, roles: ['admin'] })).resolves.toMatchObject({ success: true, database: expect.any(String) });
   });
 
   it('lists 500 never-analysed tables with one query and no negative estimate', async () => {

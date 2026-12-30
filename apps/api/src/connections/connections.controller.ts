@@ -18,7 +18,7 @@ import {
 } from '@nestjs/swagger';
 
 import { CONNECTION_CREATION_RESTRICTED, ConnectionCreationGuard } from './connection-creation.guard';
-import { connectionFor } from './connection-view';
+import { CONNECTION_PASSWORD_REQUIRED } from './connection-settings';
 import { ConnectionsService } from './connections.service';
 import { AccessService } from '../access/access.service';
 import { Auth } from '../auth/decorators/auth.decorator';
@@ -35,7 +35,9 @@ import { ApiData } from '../openapi/response-schema';
 import { ConnectionPageSchema, ConnectionSchema, ConnectionTestResultSchema } from './connections.responses';
 import { RequestBudget } from '../common/decorators/request-budget.decorator';
 
-const FOR_USE = 'With access level `use`, only the name, type, database, description and capabilities.';
+const FOR_USE =
+  'With access level `use`, only the name, type, database, description and capabilities. ' +
+  'The connection of a data import shows its host, account and options to administrators only.';
 const RESTRICTED = { status: 403, description: `${CONNECTION_CREATION_RESTRICTED}: only an administrator can create a connection or test new settings` };
 
 @ApiTag('CONNECTIONS')
@@ -45,6 +47,12 @@ export class ConnectionsController {
     private readonly connectionsService: ConnectionsService,
     private readonly access: AccessService,
   ) {}
+
+  /** One connection with the access of the person, as they may see it. */
+  private async seenBy(user: RequestUser, connection: Awaited<ReturnType<ConnectionsService['getById']>>) {
+    const [seen] = await this.connectionsService.asSeenBy(user, [await this.access.withAccess(user, 'connection', connection)]);
+    return seen;
+  }
 
   @Get()
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ], access: 'in-service' })
@@ -58,7 +66,7 @@ export class ConnectionsController {
   @ApiData(ConnectionPageSchema, { description: 'Paginated list of connections. `capabilities.discovery`: whether Knecta can list the databases, schemas and tables of this type' })
   async list(@Query() query: ConnectionQueryDto, @CurrentUser() user: RequestUser) {
     const page = await this.access.withAccessPage(user, 'connection', await this.connectionsService.list(query, user));
-    return { ...page, items: page.items.map(connectionFor) };
+    return { ...page, items: await this.connectionsService.asSeenBy(user, page.items) };
   }
 
   @Get(':id')
@@ -68,7 +76,7 @@ export class ConnectionsController {
   @ApiData(ConnectionSchema, { description: 'Connection found, with `capabilities.discovery`' })
   @ApiResponse({ status: 404, description: 'Connection not found' })
   async getById(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser) {
-    return connectionFor(await this.access.withAccess(user, 'connection', await this.connectionsService.getById(id)));
+    return this.seenBy(user, await this.connectionsService.getById(id));
   }
 
   @Post()
@@ -81,25 +89,28 @@ export class ConnectionsController {
     @Body() dto: CreateConnectionDto,
     @CurrentUser() user: RequestUser,
   ) {
-    return connectionFor(await this.access.withAccess(user, 'connection', await this.connectionsService.create(dto, user.id)));
+    return this.seenBy(user, await this.connectionsService.create(dto, user.id));
   }
 
   @Patch(':id')
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_WRITE], access: { type: 'connection', level: 'owner', param: 'id' } })
   @ApiOperation({
     summary: 'Update a connection',
-    description: 'An absent field keeps its value. `null` or a blank string clears `description`, `databaseName` and `username`.',
+    description:
+      'An absent field keeps its value. `null` or a blank string clears `description`, `databaseName` and `username`. ' +
+      'For now only an administrator changes a setting: every field but `name` and `description`. One sent with its stored value is no change.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(ConnectionSchema, { description: 'Connection updated' })
+  @ApiResponse({ status: 403, description: `${CONNECTION_CREATION_RESTRICTED}: only an administrator can change a setting, always so for the connection of a data import. Nothing is changed` })
   @ApiResponse({ status: 404, description: 'Connection not found' })
-  @ApiResponse({ status: 400, description: 'Invalid request data' })
+  @ApiResponse({ status: 400, description: `Invalid request data. ${CONNECTION_PASSWORD_REQUIRED}: the stored password is not used with another type, host, port, TLS setting or option; send it again` })
   async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateConnectionDto,
     @CurrentUser() user: RequestUser,
   ) {
-    return connectionFor(await this.access.withAccess(user, 'connection', await this.connectionsService.update(id, dto, user.id)));
+    return this.seenBy(user, await this.connectionsService.update(id, dto, user));
   }
 
   @Delete(':id')
@@ -144,8 +155,8 @@ export class ConnectionsController {
   @ApiResponse({ status: 404, description: 'Connection not found' })
   async testExisting(
     @Param('id', ParseUUIDPipe) id: string,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.connectionsService.testExisting(id, userId);
+    return this.connectionsService.testExisting(id, user);
   }
 }
