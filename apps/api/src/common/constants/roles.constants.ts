@@ -60,6 +60,8 @@ export const PERMISSIONS = {
   DATA_AGENT_READ: 'data_agent:read',
   DATA_AGENT_WRITE: 'data_agent:write',
   DATA_AGENT_DELETE: 'data_agent:delete',
+  // Public links to own chats (Admin and Contributor)
+  DATA_AGENT_SHARE: 'data_agent:share',
   // Admin only: diagnostics of all users' answers
   DATA_AGENT_DIAGNOSTICS: 'data_agent:diagnostics',
 

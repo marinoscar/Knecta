@@ -4,6 +4,7 @@ import {
   Logger,
   ConflictException,
 } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { UpdateSystemSettingsDto } from '../dto/update-system-settings.dto';
 import { PatchSystemSettingsDto } from '../dto/update-system-settings.dto';
@@ -22,6 +23,8 @@ import {
   resolveApiDocsSettings,
   resolveAiUsageSettings,
   resolveChangeHistorySettings,
+  resolveAccessSettings,
+  mergeAccessSettings,
   mergeGuardSettings,
   mergeOntologyDoctorSettings,
   mergeSemanticModelSettings,
@@ -29,6 +32,7 @@ import {
   contextSharesInOrder,
   CONTEXT_SHARES_MESSAGE,
   doctorScheduleInputSchema,
+  type AccessSettings,
   type AiUsageSettings,
   type ChangeHistorySettings,
   type DoctorScheduleWriter,
@@ -37,6 +41,9 @@ import { isValidTimeZone } from '../../common/time/time-zone';
 import { cancelValueRefreshes } from '../../ontologies/value-index/value-refresh';
 
 const SETTINGS_KEY = 'global';
+
+/** What the stored settings are read with: the client, or an open transaction. */
+export type SettingsReader = Pick<Prisma.TransactionClient, 'systemSettings'>;
 
 /**
  * Error code of a generic settings write that tries to change
@@ -70,6 +77,16 @@ function refusePasswordSwitchChange(requested: boolean | undefined, stored: bool
 function partialAnswerModeChange(before: unknown, after: unknown): { partialAnswerMode?: { from: string; to: string } } {
   const [from, to] = [before, after].map((value) => resolveDataAgentSettings(value).guards.partialAnswer.mode);
   return from === to ? {} : { partialAnswerMode: { from, to } };
+}
+
+/** For the audit row: the access switches a write changed, each with from and to (ACC.8, #1382). */
+function accessSwitchChanges(before: unknown, after: unknown): Record<string, { from: boolean; to: boolean }> {
+  const [from, to] = [before, after].map(resolveAccessSettings);
+  const switches: Array<[string, boolean, boolean]> = [
+    ['publicChatLinks', from.publicChatLinks.enabled, to.publicChatLinks.enabled],
+    ['contributorsCreateConnections', from.contributorsCreateConnections, to.contributorsCreateConnections],
+  ];
+  return Object.fromEntries(switches.filter(([, was, is]) => was !== is).map(([key, was, is]) => [key, { from: was, to: is }]));
 }
 
 @Injectable()
@@ -138,6 +155,7 @@ export class SystemSettingsService {
       apiDocs: resolveApiDocsSettings(value.apiDocs),
       aiUsage: resolveAiUsageSettings(value.aiUsage),
       changeHistory: resolveChangeHistorySettings(value.changeHistory),
+      access: resolveAccessSettings(value.access),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -204,6 +222,10 @@ export class SystemSettingsService {
       const auth = validated.auth ?? resolveAuthSettings(undefined);
       validated.auth = { ...auth, password: { ...auth.password, enabled: storedPasswordSwitch } };
     }
+    // An access switch the body leaves out keeps its stored value (ACC.8, #1382)
+    if (stored?.access || dto.access) {
+      validated.access = mergeAccessSettings(resolveAccessSettings(stored?.access), dto.access);
+    }
     const wasValueIndexEnabled = resolveDataAgentSettings(stored?.dataAgent).valueIndex.enabled;
 
     const settings = await this.prisma.systemSettings.upsert({
@@ -231,6 +253,7 @@ export class SystemSettingsService {
     await this.createAuditEvent(userId, 'system_settings:replace', settings.id, {
       newValue: validated,
       ...partialAnswerModeChange(stored?.dataAgent, validated.dataAgent),
+      ...accessSwitchChanges(stored?.access, validated.access),
     });
 
     this.logger.log(`System settings replaced by user: ${userId}`);
@@ -252,6 +275,7 @@ export class SystemSettingsService {
       apiDocs: resolveApiDocsSettings(value.apiDocs),
       aiUsage: resolveAiUsageSettings(value.aiUsage),
       changeHistory: resolveChangeHistorySettings(value.changeHistory),
+      access: resolveAccessSettings(value.access),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -432,6 +456,9 @@ export class SystemSettingsService {
     // Change history block (#1171): the same
     merged.changeHistory = { ...current.changeHistory, ...(dto.changeHistory ?? {}) };
 
+    // Access switches (ACC.8, #1382): a patch of one keeps the other
+    merged.access = mergeAccessSettings(current.access, dto.access);
+
     // Validate merged result
     const validated = systemSettingsSchema.parse(merged);
 
@@ -456,6 +483,7 @@ export class SystemSettingsService {
       changes: dto,
       resultingValue: validated,
       ...partialAnswerModeChange(current.dataAgent, validated.dataAgent),
+      ...accessSwitchChanges(current.access, validated.access),
     });
 
     this.logger.log(`System settings patched by user: ${userId}`);
@@ -477,6 +505,7 @@ export class SystemSettingsService {
       apiDocs: resolveApiDocsSettings(value.apiDocs),
       aiUsage: resolveAiUsageSettings(value.aiUsage),
       changeHistory: resolveChangeHistorySettings(value.changeHistory),
+      access: resolveAccessSettings(value.access),
       updatedAt: settings.updatedAt,
       updatedBy: settings.updatedByUser,
       version: settings.version,
@@ -491,8 +520,8 @@ export class SystemSettingsService {
   }
 
   /** The stored settings value, or undefined when no row exists yet. */
-  private async readStoredValue(): Promise<SystemSettingsValue | undefined> {
-    const stored = await this.prisma.systemSettings.findUnique({ where: { key: SETTINGS_KEY } });
+  private async readStoredValue(client: SettingsReader = this.prisma): Promise<SystemSettingsValue | undefined> {
+    const stored = await client.systemSettings.findUnique({ where: { key: SETTINGS_KEY } });
     return stored?.value as unknown as SystemSettingsValue | undefined;
   }
 
@@ -512,6 +541,17 @@ export class SystemSettingsService {
   async getChangeHistorySettings(): Promise<ChangeHistorySettings> {
     const value = await this.readStoredValue();
     return resolveChangeHistorySettings(value?.changeHistory);
+  }
+
+  /**
+   * The access switches (ACC.8, #1382), off when unset. Read from PostgreSQL on
+   * every call and never kept, so a switch turned off holds at once on every
+   * API server: do not put a cache in front of this. `client`: the open
+   * transaction of the caller, so that the read needs no second connection.
+   */
+  async getAccessSettings(client?: SettingsReader): Promise<AccessSettings> {
+    const value = await this.readStoredValue(client);
+    return resolveAccessSettings(value?.access);
   }
 
   /** The stored `auth.password.enabled` switch (#477), false when unset. */
