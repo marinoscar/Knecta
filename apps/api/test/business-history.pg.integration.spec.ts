@@ -23,6 +23,7 @@ import { OntologiesService } from '../src/ontologies/ontologies.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { writeDomains } from '../src/semantic-models/domains/domain-document';
 import { fakeGraphFence } from './helpers/graph-fence';
+import { openAccess } from './helpers/open-access';
 
 const database = process.env.CHANGE_HISTORY_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -57,7 +58,9 @@ describeIfDb('Change history of a business layer (PostgreSQL integration, #1165)
     const service = new BusinessOntologyService(prisma, reader, projection);
     seeder = new BusinessSeedService(prisma, service, reader, projection);
     ontologies = new OntologiesService(prisma, graph as any, { invalidate: jest.fn() } as any, undefined, undefined, undefined, seeder, projection, undefined, new OntologyBuildService(prisma));
+    Object.assign(ontologies, { access: openAccess(prisma) });
     api = new BusinessOntologyController(service, reader, seeder, {} as any);
+    Object.assign(api, { access: openAccess(prisma) });
     userId = (await db.user.create({ data: { email: `ch1165-${randomUUID()}@example.test`, displayName: 'Lucía Herrera' } })).id;
     connectionId = (await db.dataConnection.create({ data: { name: `ch1165-${randomUUID()}`, dbType: 'postgresql', host: 'none', port: 1 } })).id;
   });
@@ -212,7 +215,7 @@ describeIfDb('Change history of a business layer (PostgreSQL integration, #1165)
 
   it('the creation of an ontology records version 1 by the person who started it, and every seed mode one version', async () => {
     const semanticModelId = await semanticModel();
-    const { id } = (await ontologies.create({ name: 'Ventas', semanticModelId } as any, userId)) as any;
+    const { id } = (await ontologies.create({ name: 'Ventas', semanticModelId } as any, { id: userId, roles: [] })) as any;
     const [created, ...more] = await versionsOf(id);
     expect(more).toEqual([]);
     expect(created).toMatchObject({ version: 1, action: 'seeded', actorUserId: userId });
@@ -392,7 +395,7 @@ describeIfDb('Change history of a business layer (PostgreSQL integration, #1165)
       const lineage = edited.items.find((i) => i.key === 'ServiceContractNumber')!.lineageId;
       await step('restored', async () => api.restoreElement(id, added.version, lineage, {} as any, userId, await match(id)));
       expect((await reader.getComposedConcept(id, 'Contract')).attributes[0].valueKind).toBe('text');
-      await step('restored', async () => api.restoreLayer(id, 1, {} as any, userId, await match(id)));
+      await step('restored', async () => api.restoreLayer(id, 1, {} as any, { id: userId, roles: [] } as any, await match(id)));
       expect(await documents(id)).toEqual(before);
     });
 

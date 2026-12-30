@@ -18,8 +18,10 @@ import {
 } from '@nestjs/swagger';
 
 import { ConnectionsService } from './connections.service';
+import { AccessService } from '../access/access.service';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import type { RequestUser } from '../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 import { CreateConnectionDto } from './dto/create-connection.dto';
@@ -34,7 +36,10 @@ import { RequestBudget } from '../common/decorators/request-budget.decorator';
 @ApiTag('CONNECTIONS')
 @Controller('connections')
 export class ConnectionsController {
-  constructor(private readonly connectionsService: ConnectionsService) {}
+  constructor(
+    private readonly connectionsService: ConnectionsService,
+    private readonly access: AccessService,
+  ) {}
 
   @Get()
   @Auth({ permissions: [PERMISSIONS.CONNECTIONS_READ] })
@@ -46,8 +51,8 @@ export class ConnectionsController {
   @ApiQuery({ name: 'sortBy', required: false, enum: ['name', 'dbType', 'createdAt', 'lastTestedAt'] })
   @ApiQuery({ name: 'sortOrder', required: false, enum: ['asc', 'desc'] })
   @ApiData(ConnectionPageSchema, { description: 'Paginated list of connections. `capabilities.discovery`: whether Knecta can list the databases, schemas and tables of this type' })
-  async list(@Query() query: ConnectionQueryDto) {
-    return this.connectionsService.list(query);
+  async list(@Query() query: ConnectionQueryDto, @CurrentUser() user: RequestUser) {
+    return this.access.withAccessPage(user, 'connection', await this.connectionsService.list(query));
   }
 
   @Get(':id')
@@ -56,8 +61,8 @@ export class ConnectionsController {
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(ConnectionSchema, { description: 'Connection found, with `capabilities.discovery`' })
   @ApiResponse({ status: 404, description: 'Connection not found' })
-  async getById(@Param('id', ParseUUIDPipe) id: string) {
-    return this.connectionsService.getById(id);
+  async getById(@Param('id', ParseUUIDPipe) id: string, @CurrentUser() user: RequestUser) {
+    return this.access.withAccess(user, 'connection', await this.connectionsService.getById(id));
   }
 
   @Post()
@@ -67,9 +72,9 @@ export class ConnectionsController {
   @ApiResponse({ status: 400, description: 'Invalid request data' })
   async create(
     @Body() dto: CreateConnectionDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.connectionsService.create(dto, userId);
+    return this.access.withAccess(user, 'connection', await this.connectionsService.create(dto, user.id));
   }
 
   @Patch(':id')
@@ -85,9 +90,9 @@ export class ConnectionsController {
   async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateConnectionDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.connectionsService.update(id, dto, userId);
+    return this.access.withAccess(user, 'connection', await this.connectionsService.update(id, dto, user.id));
   }
 
   @Delete(':id')

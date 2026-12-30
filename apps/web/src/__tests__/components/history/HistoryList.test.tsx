@@ -69,6 +69,15 @@ describe('HistoryList', () => {
     vi.useRealTimers();
   });
 
+  it('shows the version that connected a model the reader has no access to, with no link and no name (#1380)', async () => {
+    answer(historyPage([historyVersion({ action: 'data_connected', labels: [], counts: {}, elementCount: 0, semanticModel: { hidden: true } })]));
+    const { container } = show();
+    await screen.findByRole('table', { name: 'Versions' });
+    expect(row(48)).toHaveTextContent('Connected a semantic model');
+    expect(container).not.toHaveTextContent('undefined');
+    expect(container.querySelector('a[href*="semantic-models"]')).toBeNull();
+  });
+
   it('lists the versions with what changed, who, when and how many elements', async () => {
     answer(historyPage(VERSIONS));
     show();

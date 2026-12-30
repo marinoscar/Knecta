@@ -11,6 +11,7 @@ import {
 import { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { load } from 'js-yaml';
+import { itemNotFound } from '../../access/access-items';
 import { yieldToEventLoop } from '../../common/utils/yield-to-event-loop';
 import {
   businessStateOf,
@@ -29,7 +30,7 @@ import { buildMappings, type MappingItem } from './mapping-suggestions/mapping-b
 import type { ChangeItemData, ConnectedModel } from '../../change-history/change-types';
 import { answered, elementNotFound } from '../../change-history/history-read.service';
 import { versionViewOf, type HistoryVersionView, type RestoreChange } from '../../change-history/history-view';
-import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { RateLimiter } from '../../oauth/rate-limiter';
 import { PrismaService } from '../../prisma/prisma.service';
 import { isRunning, ONTOLOGY_BUILDING } from '../build/ontology-build.service';
 import {
@@ -1437,8 +1438,8 @@ export class BusinessOntologyService {
   // Restore (CH.8, #1169)
   // -------------------------------------------------------------------------
 
-  private readonly elementRestores = new InMemoryRateLimiter(30, 60_000);
-  private readonly layerRestores = new InMemoryRateLimiter(10, 60_000);
+  private readonly elementRestores = new RateLimiter('business.restore.element', 30, 60_000);
+  private readonly layerRestores = new RateLimiter('business.restore.layer', 10, 60_000);
 
   /**
    * `POST /history/:version/elements/:lineageId/restore`: one concept (with
@@ -1454,7 +1455,7 @@ export class BusinessOntologyService {
     expectedLayerVersion: number | undefined,
     userId: string,
   ): Promise<ElementRestorePreview | ElementRestored> {
-    this.limitRestores(this.elementRestores, userId);
+    await this.limitRestores(this.elementRestores, userId);
     const outcome = await this.restore(ontologyId, version, request, expectedLayerVersion, userId, async () => {
       const state = await answered(loadState(this.prisma, { ontologyId }, version));
       const known = await hasElement(this.prisma, { ontologyId }, lineageId);
@@ -1493,7 +1494,7 @@ export class BusinessOntologyService {
     expectedLayerVersion: number | undefined,
     userId: string,
   ): Promise<LayerRestorePreview | LayerRestored> {
-    this.limitRestores(this.layerRestores, userId);
+    await this.limitRestores(this.layerRestores, userId);
     const outcome = await this.restore(ontologyId, version, request, expectedLayerVersion, userId, async () => {
       const state = await answered(loadState(this.prisma, { ontologyId }, version));
       return (layer) => planLayerRestore(layer, state);
@@ -1516,8 +1517,8 @@ export class BusinessOntologyService {
     ];
   }
 
-  private limitRestores(limiter: InMemoryRateLimiter, userId: string): void {
-    const { allowed, retryAfterSeconds } = limiter.hit(userId);
+  private async limitRestores(limiter: RateLimiter, userId: string): Promise<void> {
+    const { allowed, retryAfterSeconds } = await limiter.hit(userId);
     if (allowed) return;
     throw new HttpException(
       { code: 'TOO_MANY_REQUESTS', message: `Too many restores. Try again in ${retryAfterSeconds} seconds.`, details: { retryAfterSeconds } },
@@ -1548,7 +1549,7 @@ export class BusinessOntologyService {
       this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: BUILD_SELECT }),
       this.prisma.ontologyBusinessModel.findUnique({ where: { ontologyId }, select: { version: true } }),
     ]);
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!ontology) throw itemNotFound('ontology', ontologyId);
     const current = model?.version ?? 0;
     if (expectedLayerVersion !== undefined && expectedLayerVersion !== current) throw staleLayer(current);
 

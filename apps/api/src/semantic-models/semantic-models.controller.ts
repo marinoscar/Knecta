@@ -26,9 +26,11 @@ import { TOKEN_BUDGET_429 } from '../ai-usage/token-budget.exception';
 import { validate } from 'nestjs-zod';
 
 import { SemanticModelsService } from './semantic-models.service';
+import { AccessService } from '../access/access.service';
 import { Auth } from '../auth/decorators/auth.decorator';
 import { AcceptsLargeBody, LARGE_BODY_413, LARGE_BODY_DESCRIPTION } from '../common/body-limit/large-body';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import type { RequestUser } from '../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
 import { ModelQueryDto } from './dto/model-query.dto';
@@ -60,6 +62,7 @@ export class SemanticModelsController {
     private readonly service: SemanticModelsService,
     private readonly interchange: SemanticModelInterchangeService,
     private readonly fromFile: ModelFromFileService,
+    private readonly access: AccessService,
   ) {}
 
   @Get()
@@ -75,8 +78,9 @@ export class SemanticModelsController {
   @ApiData(SemanticModelPageSchema, { description: 'Paginated list of semantic models, each with its `deletion` (null unless it is being deleted); `connectionId` keeps the models with any source on that connection' })
   async list(
     @Query() query: ModelQueryDto,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.service.list(query);
+    return this.access.withAccessPage(user, 'semantic_model', await this.service.list(query));
   }
 
   @Post('runs')
@@ -229,8 +233,9 @@ export class SemanticModelsController {
   @ApiResponse({ status: 404, description: 'Model not found' })
   async getById(
     @Param('id', ParseUUIDPipe) id: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.service.getById(id);
+    return this.access.withAccess(user, 'semantic_model', await this.service.getById(id));
   }
 
   @Patch(':id')
@@ -251,10 +256,10 @@ export class SemanticModelsController {
   async update(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: UpdateModelDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
     @Headers('if-match') ifMatch?: string,
   ) {
-    return this.service.update(id, dto, userId, parseModelVersion(ifMatch));
+    return this.access.withAccess(user, 'semantic_model', await this.service.update(id, dto, user.id, parseModelVersion(ifMatch)));
   }
 
   @Delete(':id')
@@ -279,9 +284,9 @@ export class SemanticModelsController {
   })
   async delete(
     @Param('id', ParseUUIDPipe) id: string,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.service.delete(id, userId);
+    return this.access.withAccess(user, 'semantic_model', await this.service.delete(id, user.id));
   }
 
   @Post(':id/deletion/continue')
@@ -299,9 +304,9 @@ export class SemanticModelsController {
   @ApiResponse({ status: 409, description: 'DELETION_RUNNING: the deletion is running' })
   async continueDeletion(
     @Param('id', ParseUUIDPipe) id: string,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.service.continueDeletion(id, userId);
+    return this.access.withAccess(user, 'semantic_model', await this.service.continueDeletion(id, user.id));
   }
 
   @Get(':id/yaml')

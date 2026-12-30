@@ -1,11 +1,11 @@
-import { Controller, Get, HttpCode, HttpStatus, Param, Post, Res, UseGuards } from '@nestjs/common';
+import { Controller, Get, HttpCode, HttpStatus, Param, Post, Res } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
-import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { RateLimiter } from '../../oauth/rate-limiter';
 import { ApiTag } from '../../openapi/api-tags';
 import { ApiData } from '../../openapi/response-schema';
 import { DiagnosticsEnabledGuard } from '../diagnostics/diagnostics-enabled.guard';
@@ -30,14 +30,13 @@ const OFF = 'dataAgent.usage.enabled or dataAgent.diagnostics.enabled is off';
 @ApiTag('ANSWERS')
 @Controller('ontologies/:id/answers/usage/rebuild')
 export class AnswerUsageJobsController {
-  readonly startLimiter = new InMemoryRateLimiter(USAGE_REBUILD_RATE_LIMIT, 60_000);
+  readonly startLimiter = new RateLimiter('usage.rebuild', USAGE_REBUILD_RATE_LIMIT, 60_000);
 
   constructor(private readonly rebuilds: UsageRebuildService) {}
 
   @Post()
   @HttpCode(HttpStatus.ACCEPTED)
-  @UseGuards(DiagnosticsEnabledGuard, UsageEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard, UsageEnabledGuard], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Rebuild the question usage of an ontology',
     description:
@@ -54,14 +53,13 @@ export class AnswerUsageJobsController {
   @ApiResponse({ status: 409, description: 'USAGE_REBUILD_RUNNING: a rebuild of this ontology runs (details.jobId); or ONTOLOGY_DELETING' })
   @ApiResponse({ status: 429, description: 'Too many requests (TOO_MANY_REQUESTS); Retry-After says when to try again' })
   async start(@Param('id', ParseUUIDPipe) id: string, @CurrentUser('id') userId: string, @Res({ passthrough: true }) res: FastifyReply) {
-    countDiagnosticsDownload(this.startLimiter, userId, res, 'Too many usage rebuilds; try again later');
+    await countDiagnosticsDownload(this.startLimiter, userId, res, 'Too many usage rebuilds; try again later');
     return this.rebuilds.start(id, userId);
   }
 
   // Before `:jobId`, which would take it
   @Get('latest')
-  @UseGuards(DiagnosticsEnabledGuard, UsageEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard, UsageEnabledGuard], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Get the latest usage rebuild of an ontology',
     description: 'Running or ended, whoever started it. A rebuild is deleted 30 days after it ended.',
@@ -75,8 +73,7 @@ export class AnswerUsageJobsController {
   }
 
   @Get(':jobId')
-  @UseGuards(DiagnosticsEnabledGuard, UsageEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard, UsageEnabledGuard], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({ summary: 'Get a usage rebuild', description: 'Its progress and counts. A rebuild is deleted 30 days after it ended.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'jobId', type: String, format: 'uuid' })
@@ -89,8 +86,7 @@ export class AnswerUsageJobsController {
 
   @Post(':jobId/cancel')
   @HttpCode(HttpStatus.ACCEPTED)
-  @UseGuards(DiagnosticsEnabledGuard, UsageEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard, UsageEnabledGuard], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Stop a usage rebuild',
     description: 'It ends as cancelled after the answers it is at (200 at most); the records it wrote stay.',

@@ -672,8 +672,10 @@ describeIf('Datasets from a query, from the query to an answer and a Doctor find
       data: { name: `e2e-dataset-query-${randomUUID()}`, rolePermissions: { create: permissions.map((p) => ({ permissionId: p.id })) } },
     });
     roleId = role.id;
+    // As in the product: only an administrator does this, and is owner of everything
+    const administrator = await prisma.role.upsert({ where: { name: 'admin' }, update: {}, create: { name: 'admin' } });
     const user = await prisma.user.create({
-      data: { email: `dataset-query-e2e-${randomUUID()}@example.com`, isActive: true, userRoles: { create: { roleId } } },
+      data: { email: `dataset-query-e2e-${randomUUID()}@example.com`, isActive: true, userRoles: { create: [{ roleId }, { roleId: administrator.id }] } },
     });
     userId = user.id;
     token = app.get(JwtService, { strict: false }).sign({ sub: user.id, email: user.email, roles: [role.name] });
@@ -703,7 +705,7 @@ describeIf('Datasets from a query, from the query to an answer and a Doctor find
   });
 
   // The story tries more queries in a minute than one person may (20); the limit itself is not what this spec is about
-  beforeEach(() => app.get(DatasetQueryTestService, { strict: false }).limiter.reset());
+  beforeEach(async () => { await app.get(DatasetQueryTestService, { strict: false }).limiter.reset(); });
 
   describe('Scenario 1: a dataset from a query over two tables of one connection', () => {
     let modelId: string;

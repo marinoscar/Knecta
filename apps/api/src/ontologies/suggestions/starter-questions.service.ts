@@ -1,4 +1,5 @@
-import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { itemNotFound } from '../../access/access-items';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { resolveDataAgentSettings } from '../../common/schemas/settings.schema';
@@ -46,7 +47,7 @@ export class StarterQuestionsService {
         semanticModel: { select: { id: true, updatedAt: true, model: true } },
       },
     });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!ontology) throw itemNotFound('ontology', ontologyId);
 
     const verified = await this.verifiedQueriesService.listActiveQuestions(ontologyId, MAX_STARTER_QUESTIONS);
     const templates =
@@ -65,7 +66,8 @@ export class StarterQuestionsService {
     denyPatterns: string[],
   ): Promise<string[]> {
     if (!ontology.semanticModel) return this.definitionsFor(ontology.id);
-    const version = ontology.sourceModelHash ?? `updated:${ontology.semanticModel.updatedAt.toISOString()}`;
+    // The built model, and the model as it is: the templates are read from the latter, so every server agrees (SRV.1)
+    const version = `${ontology.sourceModelHash}|${ontology.semanticModel.updatedAt.toISOString()}`;
     const layer = await this.layerVersion(ontology.id);
     const key = `${ontology.id}|${version}|${layer}|${denyPatterns.join('\u0000')}`;
     const cached = this.templateCache.get(key);

@@ -6,8 +6,9 @@
  * An export reads the business layer and writes nothing to it. It does not reach
  * the write service. Logs and the audit hold ids and counts only.
  */
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { itemNotFound } from '../../../access/access-items';
 import { WorkbookProcess } from '../../../common/excel/workbook-process';
 import type { ExcelJobFile, ExcelJobKind } from '../../../excel-jobs/excel-job';
 import { excelExportWork, WorkbookTemplate, type ExcelExportContent } from '../../../excel-jobs/excel-export';
@@ -25,7 +26,7 @@ const SNAPSHOT = { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRe
 
 @Injectable()
 export class OntologyExcelService {
-  private readonly exports = new ExcelRateLimit();
+  private readonly exports = new ExcelRateLimit('excel.ontology.export');
   private readonly blank = new WorkbookTemplate(ONTOLOGY_TEMPLATE_FILE_NAME, ontologyTemplate);
 
   constructor(
@@ -41,9 +42,9 @@ export class OntologyExcelService {
 
   /** Starts the export in the background: 404, 409 `BUSINESS_MODEL_EMPTY`, `ONTOLOGY_DELETING`, `EXCEL_JOB_RUNNING`, 429. */
   async export(ontologyId: string, userId: string) {
-    this.exports.assert(userId);
+    await this.exports.assert(userId);
     const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { status: true } });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!ontology) throw itemNotFound('ontology', ontologyId);
     assertNotDeleting(ontology);
     // The workbook holds entity concepts; value types are the kinds of their attributes
     if ((await this.prisma.ontologyConcept.count({ where: { ontologyId, type: 'entity' } })) === 0) {

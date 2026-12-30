@@ -78,7 +78,7 @@ describeIfDb('Data gaps on PostgreSQL (integration, #1234)', () => {
   async function newOntology(name: string, concepts: unknown[] = CONCEPTS, modelId = semanticModelId): Promise<string> {
     const id = randomUUID();
     ontologies.push(id);
-    await prisma.ontology.create({ data: { id, name: `bf7-${name}-${run}`, semanticModelId: modelId, status: 'ready' } });
+    await prisma.ontology.create({ data: { id, name: `bf7-${name}-${run}`, semanticModelId: modelId, status: 'ready', grants: { create: { subject: 'everyone', level: 'use' } } } });
     if (concepts.length > 0) {
       const res = await http()
         .post(`/api/ontologies/${id}/business/import`)
@@ -158,10 +158,10 @@ describeIfDb('Data gaps on PostgreSQL (integration, #1234)', () => {
     await settings({ diagnostics: { enabled: true }, usage: { enabled: true } });
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
     const limited = provider('../src/data-agent/usage/data-gaps.controller', 'DataGapsController');
-    limited.listLimiter.reset();
-    limited.exportLimiter.reset();
+    await limited.listLimiter.reset();
+    await limited.exportLimiter.reset();
   });
 
   afterAll(async () => {
@@ -221,7 +221,7 @@ describeIfDb('Data gaps on PostgreSQL (integration, #1234)', () => {
     const usageController = provider('../src/data-agent/usage/answer-usage.controller', 'AnswerUsageController');
     const period = { from: new Date(Date.now() - 5 * DAY).toISOString(), to: new Date().toISOString() };
     const everything = async () => {
-      for (const limiter of ['summaryLimiter', 'patternsLimiter', 'elementsLimiter', 'exportLimiter']) usageController[limiter].reset();
+      for (const limiter of ['summaryLimiter', 'patternsLimiter', 'elementsLimiter', 'exportLimiter']) await usageController[limiter].reset();
       const seen: Record<string, unknown> = {
         summary: await data(`${id}/answers/usage/summary`, period, 'admin'),
         patterns: await data(`${id}/answers/usage/patterns`, period, 'admin'),

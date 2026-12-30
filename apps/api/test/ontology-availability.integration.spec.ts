@@ -184,7 +184,7 @@ describe('Ontology availability in the Data Agent (Integration)', () => {
       expect(response.body.data.items[0].dataAgentEnabled).toBe(true);
       // No filter unless asked
       expect(context.prismaMock.ontology.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ where: {} }),
+        expect.objectContaining({ where: { AND: [{}, expect.anything()] } }),
       );
     });
 
@@ -201,11 +201,11 @@ describe('Ontology availability in the Data Agent (Integration)', () => {
         .expect(200);
       expect(context.prismaMock.ontology.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { status: 'ready', dataAgentEnabled: value },
+          where: { AND: [{ status: 'ready', dataAgentEnabled: value }, expect.anything()] },
         }),
       );
       expect(context.prismaMock.ontology.count).toHaveBeenCalledWith({
-        where: { status: 'ready', dataAgentEnabled: value },
+        where: { AND: [{ status: 'ready', dataAgentEnabled: value }, expect.anything()] },
       });
     });
 

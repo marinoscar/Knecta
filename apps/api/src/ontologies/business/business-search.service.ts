@@ -1,12 +1,13 @@
-import { HttpException, HttpStatus, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { HttpException, HttpStatus, Injectable, Logger } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import neo4j, { type ManagedTransaction } from 'neo4j-driver';
+import { itemNotFound } from '../../access/access-items';
 import { assertAiBudget, startAiUsage, withAiUsageDefault, type AiUsageContext } from '../../ai-usage/ai-usage-context';
 import { TokenBudgetExceededException } from '../../ai-usage/token-budget.exception';
 import { PrismaService } from '../../prisma/prisma.service';
 import { NeoGraphService } from '../../neo-graph/neo-graph.service';
 import { EmbeddingService } from '../../embedding/embedding.service';
-import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { RateLimiter } from '../../oauth/rate-limiter';
 import {
   BusinessProjectionService,
   CONCEPT_EMBEDDING_INDEX,
@@ -45,7 +46,7 @@ export interface QueryEmbedding {
   degraded: string | null;
 }
 
-/** Searches per user per window (in memory, per process). */
+/** Searches per user per window, counted over all API processes. */
 export const BUSINESS_SEARCH_RATE_LIMIT = 60;
 export const BUSINESS_SEARCH_RATE_WINDOW_MS = 60 * 1000;
 
@@ -151,8 +152,7 @@ function errorName(error: unknown): string {
 @Injectable()
 export class BusinessSearchService {
   private readonly logger = new Logger(BusinessSearchService.name);
-  readonly limiter = new InMemoryRateLimiter(
-    BUSINESS_SEARCH_RATE_LIMIT,
+  readonly limiter = new RateLimiter('business.search', BUSINESS_SEARCH_RATE_LIMIT,
     BUSINESS_SEARCH_RATE_WINDOW_MS
   );
 
@@ -164,8 +164,8 @@ export class BusinessSearchService {
   ) {}
 
   /** Counts one search for the user; throws 429 (details.retryAfterSeconds) over the limit. */
-  checkRateLimit(userId: string): void {
-    const hit = this.limiter.hit(userId);
+  async checkRateLimit(userId: string): Promise<void> {
+    const hit = await this.limiter.hit(userId);
     if (!hit.allowed) {
       throw new HttpException(
         {
@@ -231,7 +231,7 @@ export class BusinessSearchService {
       where: { id: ontologyId },
       select: { id: true },
     });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!ontology) throw itemNotFound('ontology', ontologyId);
 
     const model = await this.prisma.ontologyBusinessModel.findUnique({
       where: { ontologyId },

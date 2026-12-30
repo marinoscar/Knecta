@@ -82,7 +82,7 @@ describe('Answers export (Integration)', () => {
   beforeEach(async () => {
     resetPrismaMock();
     setupBaseMocks();
-    context.app.get(DiagnosticsExportLimiter).reset();
+    await context.app.get(DiagnosticsExportLimiter).reset();
     answerId = randomUUID();
     selected = [answerId];
     total = 1;

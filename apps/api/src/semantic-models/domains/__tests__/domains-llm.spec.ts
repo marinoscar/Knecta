@@ -1,5 +1,5 @@
 import { ConflictException, HttpException } from '@nestjs/common';
-import { InMemoryRateLimiter } from '../../../oauth/rate-limiter';
+import { RateLimiter } from '../../../oauth/rate-limiter';
 import {
   DOMAIN_SUGGEST_RATE_LIMIT,
   domainsChatModel,
@@ -79,13 +79,13 @@ describe('domains-llm (shared by both domain suggestion endpoints)', () => {
   });
 
   describe('hitDomainSuggestRateLimit', () => {
-    it('allows 10 per user per window, then 429 with retryAfterSeconds', () => {
+    it('allows 10 per user per window, then 429 with retryAfterSeconds', async () => {
       expect(DOMAIN_SUGGEST_RATE_LIMIT).toBe(10);
-      const limiter = new InMemoryRateLimiter(DOMAIN_SUGGEST_RATE_LIMIT, 60_000);
-      for (let i = 0; i < 10; i++) expect(() => hitDomainSuggestRateLimit(limiter, 'u1')).not.toThrow();
+      const limiter = new RateLimiter('spec', DOMAIN_SUGGEST_RATE_LIMIT, 60_000);
+      for (let i = 0; i < 10; i++) await expect(hitDomainSuggestRateLimit(limiter, 'u1')).resolves.toBeUndefined();
       let thrown: any;
       try {
-        hitDomainSuggestRateLimit(limiter, 'u1');
+        await hitDomainSuggestRateLimit(limiter, 'u1');
       } catch (e) {
         thrown = e;
       }
@@ -93,7 +93,7 @@ describe('domains-llm (shared by both domain suggestion endpoints)', () => {
       expect(thrown.getStatus()).toBe(429);
       expect(thrown.getResponse().details.retryAfterSeconds).toBeGreaterThan(0);
       // Another user is not limited
-      expect(() => hitDomainSuggestRateLimit(limiter, 'u2')).not.toThrow();
+      await expect(hitDomainSuggestRateLimit(limiter, 'u2')).resolves.toBeUndefined();
     });
   });
 });

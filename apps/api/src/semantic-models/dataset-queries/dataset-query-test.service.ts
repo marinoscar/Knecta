@@ -4,10 +4,10 @@ import {
   HttpStatus,
   Injectable,
   Logger,
-  NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
+import { itemNotFound } from '../../access/access-items';
 import { resolveDataAgentSettings, resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { supportsDiscovery } from '../../connections/drivers';
 import type { QueryColumn, QueryResult, WarehouseSession } from '../../connections/drivers/driver.interface';
@@ -15,7 +15,7 @@ import { classifyThrownDryRunError, classifyWarehouseError, type WarehouseFailur
 import { sourceNotDiscoverable } from '../../connections/source-discoverable';
 import type { SqlDialect } from '../../data-agent/agent/sql/sql-analysis';
 import { DiscoveryService } from '../../discovery/discovery.service';
-import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { RateLimiter } from '../../oauth/rate-limiter';
 import { compileDenyPatterns } from '../../ontologies/value-index/deny-patterns';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
@@ -156,7 +156,7 @@ interface Prepared {
 @Injectable()
 export class DatasetQueryTestService {
   private readonly logger = new Logger(DatasetQueryTestService.name);
-  readonly limiter = new InMemoryRateLimiter(DATASET_QUERY_TEST_RATE_LIMIT, RATE_WINDOW_MS);
+  readonly limiter = new RateLimiter('semantic-model.query-test', DATASET_QUERY_TEST_RATE_LIMIT, RATE_WINDOW_MS);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -167,8 +167,8 @@ export class DatasetQueryTestService {
   ) {}
 
   /** Counts one test for the user; 429 `RATE_LIMITED` over 20 per minute. */
-  checkRateLimit(userId: string): void {
-    const hit = this.limiter.hit(userId);
+  async checkRateLimit(userId: string): Promise<void> {
+    const hit = await this.limiter.hit(userId);
     if (!hit.allowed) {
       throw new HttpException(
         {
@@ -295,7 +295,7 @@ export class DatasetQueryTestService {
     }
 
     const model = await this.prisma.semanticModel.findUnique({ where: { id: modelId }, select: { id: true, status: true, model: true } });
-    if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
+    if (!model) throw itemNotFound('semantic_model', modelId);
     assertModelNotDeleting(model);
     const modelSources: RunSource[] = scope ? [] : await this.sources.sourcesOf(model.id);
     const chosen = scope ?? (body.datasetSource ? await this.sourceChoice.choose(modelSources, body.datasetSource) : null);

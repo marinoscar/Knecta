@@ -284,6 +284,8 @@ gated('AI usage end to end', () => {
       expect(built.status).toBe('ready');
     });
     ok(await as(mateo).patch(`/api/ontologies/${ontologyId}`, { dataAgentEnabled: true }));
+    // Sofia asks about it too, which takes a grant of its owner (ACC.7, #1381)
+    ok(await as(mateo).put(`/api/ontologies/${ontologyId}/access`, { subject: { kind: 'user', id: sofia.id }, level: 'use' }));
 
     await answered(mateo);
 

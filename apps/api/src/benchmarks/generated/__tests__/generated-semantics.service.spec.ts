@@ -90,7 +90,7 @@ describe('GeneratedSemanticsService', () => {
     semanticModels.startRun.mockRejectedValue(new Error('stop after the run request'));
 
     await expect(
-      service.runGeneration(registry.load(KEY), readyRow() as any, settingsFor() as any, 'key', admin.id, { stepStarted: jest.fn() } as any),
+      service.runGeneration(registry.load(KEY), readyRow() as any, settingsFor() as any, 'key', admin, { stepStarted: jest.fn() } as any),
     ).rejects.toThrow('stop after the run request');
 
     expect(semanticModels.startRun).toHaveBeenCalledWith(
@@ -117,7 +117,7 @@ describe('GeneratedSemanticsService', () => {
       runs.getRun = jest.fn(async () => ({ id: 'run-2', status: state.status, errorMessage: null, semanticModelId: null }));
       const stop = new AbortController();
       const job = { stepStarted: jest.fn(), advance: jest.fn(), signal: stop.signal };
-      const work = made.service.runGeneration(registry.load(KEY), readyRow() as any, settingsFor() as any, 'key', admin.id, job as any);
+      const work = made.service.runGeneration(registry.load(KEY), readyRow() as any, settingsFor() as any, 'key', admin, job as any);
       return { ...made, runs, work, stop, state, finish };
     }
 
@@ -140,7 +140,7 @@ describe('GeneratedSemanticsService', () => {
       made.prisma.benchmarkSuiteInstall.update.mockRejectedValue(new Error('no database'));
       const job = { stepStarted: jest.fn(), advance: jest.fn(), signal: new AbortController().signal };
       await expect(
-        made.service.runGeneration(registry.load(KEY), readyRow() as any, settingsFor() as any, 'key', admin.id, job as any),
+        made.service.runGeneration(registry.load(KEY), readyRow() as any, settingsFor() as any, 'key', admin, job as any),
       ).rejects.toThrow('no database');
       expect(runs.cancelRun).toHaveBeenCalledWith('run-2', admin.id);
     });

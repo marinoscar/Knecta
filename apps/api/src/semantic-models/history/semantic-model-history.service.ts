@@ -1,5 +1,6 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { itemNotFound } from '../../access/access-items';
 import { answered, elementNotFound, HistoryReadService, type OpenedSubject } from '../../change-history/history-read.service';
 import { lineageOfItem, newestItems, readLatestState, readTimeline } from '../../change-history/change-reads';
 import type { ChangeItemData } from '../../change-history/change-types';
@@ -14,12 +15,12 @@ import { MODEL_SOURCES_INCLUDE, sourcesToRead } from '../sources/source-rows';
 @Injectable()
 export class SemanticModelHistoryService extends HistoryReadService {
   constructor(prisma: PrismaService) {
-    super(prisma);
+    super(prisma, 'semantic-model');
   }
 
   protected async find(id: string): Promise<OpenedSubject> {
     const model = await this.prisma.semanticModel.findUnique({ where: { id }, select: { modelVersion: true, status: true } });
-    if (!model) throw new NotFoundException(`Semantic model with ID ${id} not found`);
+    if (!model) throw itemNotFound('semantic_model', id);
     return { subject: { semanticModelId: id }, currentVersion: model.modelVersion, deleting: model.status === 'deleting' };
   }
 
@@ -29,7 +30,7 @@ export class SemanticModelHistoryService extends HistoryReadService {
 
   /** The versions that changed the element with this row id, now or before it was removed. */
   async ofElement(id: string, userId: string, elementId: string, query: HistoryElementsQuery) {
-    this.limit('element', userId);
+    await this.limit('element', userId);
     const opened = await this.open(id);
     const lineageId = (await lineageOfItem(this.prisma, opened.subject, { elementId })) ?? (await answered(this.lineageOfRow(id, elementId)));
     if (!lineageId) throw elementNotFound();

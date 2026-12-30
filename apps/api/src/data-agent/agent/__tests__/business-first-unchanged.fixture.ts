@@ -19,6 +19,7 @@ import type { ZodTypeAny } from 'zod';
 import { DATA_AGENT_PHASES } from '../../../common/types/agent-phases';
 import { GroundingService } from '../../../ontologies/grounding/grounding.service';
 import { JoinPathResolverService } from '../../../ontologies/join-paths/join-path-resolver.service';
+import { unchangedGraphs } from '../../../ontologies/join-paths/fake-graph-versions.fixture';
 import type { BusinessTermsCatalog, CatalogConcept } from '../../../ontologies/grounding/business-terms';
 import type { OSIDataset } from '../../../semantic-models/agent/osi/types';
 import { queryDatasetView } from '../../../semantic-models/sources/dataset-statement';
@@ -252,7 +253,7 @@ function groundingOf(world: World, settings: unknown) {
         return d ? [{ name: n, description: `${n.replace(/_/g, ' ')} of the shop`, ...nodeSource(world, d), yaml: yamlOf(d) }] : [];
       }),
   };
-  const resolver = new JoinPathResolverService({} as any);
+  const resolver = new JoinPathResolverService({} as any, unchangedGraphs);
   const sourceKeys = Object.fromEntries(
     world.datasets.flatMap((d) => {
       const own = world.sources.length > 1 ? String(d.custom_extensions?.[0]?.data ?? '').match(/"source_key":"(\w+)"/) : null;

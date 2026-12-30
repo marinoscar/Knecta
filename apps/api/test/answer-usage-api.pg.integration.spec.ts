@@ -206,9 +206,9 @@ describeIfDb('Questions API on PostgreSQL (integration, #1056)', () => {
     await settings({ diagnostics: { enabled: true, retentionDays: 90 }, usage: { enabled: true } });
   });
 
-  beforeEach(() => {
+  beforeEach(async () => {
     const limited = controller();
-    for (const name of ['summaryLimiter', 'patternsLimiter', 'elementsLimiter', 'exportLimiter']) limited[name].reset();
+    for (const name of ['summaryLimiter', 'patternsLimiter', 'elementsLimiter', 'exportLimiter']) await limited[name].reset();
   });
 
   afterAll(async () => {
@@ -490,7 +490,7 @@ describeIfDb('Questions API on PostgreSQL (integration, #1056)', () => {
           expect(res.headers['x-usage-truncated']).toBe('false');
           expect(got[0]).toBe(messages[5]);
           expect(got.slice(6).sort()).toEqual(messages.slice(6).sort());
-          controller().exportLimiter.reset();
+          await controller().exportLimiter.reset();
         }
         service.exportLimits = { maxRows: 3, batchRows: 2 };
         for (const format of ['jsonl', 'csv']) {
@@ -582,8 +582,8 @@ describeIfDb('Questions API on PostgreSQL (integration, #1056)', () => {
     async function ask(ontologyId: string, owner: string, question: string, meta: Record<string, unknown>, chat: { title?: string; benchmarkId?: string } = {}) {
       const service = provider('../src/data-agent/data-agent.service', 'DataAgentService');
       const options = chat.benchmarkId ? { benchmarkId: chat.benchmarkId } : {};
-      const { id: chatId } = await service.createChat({ name: chat.title ?? 'Sales questions', ontologyId }, owner, options);
-      const { assistantMessage } = await service.createMessagePair(chatId, question, owner, {});
+      const { id: chatId } = await service.createChat({ name: chat.title ?? 'Sales questions', ontologyId }, { id: owner, roles: ['admin'] }, options);
+      const { assistantMessage } = await service.createMessagePair(chatId, question, { id: owner, roles: ['admin'] }, {});
       await service.updateAssistantMessage(assistantMessage.id, 'The answer.', meta, 'complete');
       return { chatId: chatId as string, messageId: assistantMessage.id as string };
     }

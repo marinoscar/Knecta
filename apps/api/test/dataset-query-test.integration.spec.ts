@@ -64,7 +64,7 @@ describe('Dataset query test route (HTTP, #669)', () => {
     resetPrismaMock();
     setupBaseMocks();
     jest.restoreAllMocks();
-    context.app.get(DatasetQueryTestService).limiter.reset();
+    await context.app.get(DatasetQueryTestService).limiter.reset();
 
     logged = [];
     for (const level of ['log', 'warn', 'error', 'debug', 'verbose'] as const) {

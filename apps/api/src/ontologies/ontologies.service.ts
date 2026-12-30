@@ -1,7 +1,7 @@
 import {
+  Inject,
   Injectable,
   Logger,
-  NotFoundException,
   BadRequestException,
   ConflictException,
   Optional,
@@ -9,6 +9,9 @@ import {
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { Prisma } from '@prisma/client';
 import type { ManagedTransaction } from 'neo4j-driver';
+import type { PersonActor } from '../access/access-actor';
+import { itemNotFound } from '../access/access-items';
+import { AccessService } from '../access/access.service';
 import { JobRunner } from '../common/jobs/job-runner';
 import { JOB_STARTER_SELECT, type JobStarter } from '../common/jobs/job-steps';
 import { assertAiBudget, startAiUsage, withAiUsageDefault, type AiUsageContext } from '../ai-usage/ai-usage-context';
@@ -35,6 +38,7 @@ import { BusinessProjectionService } from './business/business-projection.servic
 import { buildErrorCode, errorClass, type BuildErrorCode } from './build/build-error-code';
 import { toBuildView, type BuildReport, type BuildStepKey } from './build/build-steps';
 import type { EmbeddingOutcome } from './build/embedding-outcome';
+import { bumpGraphVersion } from './graph-version';
 import { assertNotDeleting } from './deletion/deletion-guard';
 import { assertHasNoSemanticModel, assertHasSemanticModel } from './no-semantic-model';
 import { toDeletionView } from './deletion/deletion-steps';
@@ -140,12 +144,18 @@ function buildAuditFields({ status, steps }: Pick<BuildSnapshot, 'status' | 'ste
   return { buildStatus: status, failedStep: step?.key ?? null, failedStepCode: step?.errorCode ?? null };
 }
 
+/** An ontology as this service answers it. Its semantic model is named: see `semantic-model-visibility.ts` before a person gets it. */
+export type OntologyView = Awaited<ReturnType<OntologiesService['getById']>>;
+
 @Injectable()
 export class OntologiesService {
   private readonly logger = new Logger(OntologiesService.name);
   /** Ontologies whose background build is running in this process (#535). Tests wait for it to be empty. */
   private readonly runningBuilds = new Set<string>();
   private readonly jobs: JobRunner;
+
+  // Injected as a property: every service after the first three is optional
+  @Inject(AccessService) private readonly access!: AccessService;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -164,30 +174,32 @@ export class OntologiesService {
   }
 
   /**
-   * List ontologies with pagination and filtering
+   * List ontologies with pagination and filtering. `reachable`: the ontologies
+   * the reader may see, from `AccessService.where`.
    */
-  async list(query: OntologyQueryDto) {
+  async list(query: OntologyQueryDto, reachable: Prisma.OntologyWhereInput) {
     const { page, pageSize, search, status, dataAgentEnabled, sortBy, sortOrder } =
       query;
     const skip = (page - 1) * pageSize;
 
     // Build where clause
-    const where: any = {};
+    const filters: Prisma.OntologyWhereInput = {};
 
     if (search) {
-      where.OR = [
+      filters.OR = [
         { name: { contains: search, mode: 'insensitive' } },
         { description: { contains: search, mode: 'insensitive' } },
       ];
     }
 
     if (status) {
-      where.status = status;
+      filters.status = status;
     }
 
     if (dataAgentEnabled !== undefined) {
-      where.dataAgentEnabled = dataAgentEnabled;
+      filters.dataAgentEnabled = dataAgentEnabled;
     }
+    const where: Prisma.OntologyWhereInput = { AND: [filters, reachable] };
 
     // Execute query
     const [items, total] = await Promise.all([
@@ -221,7 +233,7 @@ export class OntologiesService {
 
     // The deletion is read after the row and leaves with it: `deleting` without one is gone (#928)
     if (!ontology || (ontology.status === 'deleting' && !ontology.deletion)) {
-      throw new NotFoundException(`Ontology with ID ${id} not found`);
+      throw itemNotFound('ontology', id);
     }
 
     return this.mapOntology(ontology);
@@ -233,9 +245,11 @@ export class OntologiesService {
    * ontology (benchmark suite installs); the HTTP route uses
    * `createInBackground`. Rejects when the claim of the build is lost.
    */
-  async create(dto: CreateOntologyDto & { semanticModelId: string }, userId: string) {
+  async create(dto: CreateOntologyDto & { semanticModelId: string }, person: PersonActor) {
+    const { id: userId } = person;
+    await this.assertMayUseModel(person, dto.semanticModelId);
     // Part of the job of whoever waits: its build is in nobody's list of jobs (#830)
-    const { ontology, toBuild, recorder } = await this.createRecord(dto, userId, null);
+    const { ontology, toBuild, recorder } = await this.createRecord(dto, person, null);
     return this.whileHeld(recorder, ontology.id, () =>
       withAiUsageDefault(buildUsage(ontology.id, userId), () => this.build(ontology, toBuild, userId, recorder)),
     );
@@ -250,11 +264,14 @@ export class OntologiesService {
    * build that throws does not leave the row in `creating`. Without a
    * semantic model there is nothing to build: see `createBusinessOnly`.
    */
-  async createInBackground(dto: CreateOntologyDto, userId: string) {
+  async createInBackground(dto: CreateOntologyDto, person: PersonActor) {
+    const { id: userId } = person;
     const { semanticModelId } = dto;
     if (semanticModelId === undefined) return this.createBusinessOnly(dto, userId);
+    // Before the budget: a model without access answers as an unknown one, whatever else would refuse
+    await this.assertMayUseModel(person, semanticModelId);
     await assertAiBudget({ userId, feature: 'ontology_build' });
-    const { ontology, toBuild, recorder } = await this.createRecord({ ...dto, semanticModelId }, userId);
+    const { ontology, toBuild, recorder } = await this.createRecord({ ...dto, semanticModelId }, person);
     return this.inBackground(ontology, recorder, userId, ontology.build?.startedByUser, () => this.build(ontology, toBuild, userId, recorder));
   }
 
@@ -264,7 +281,7 @@ export class OntologiesService {
    */
   private async createBusinessOnly({ name, description }: CreateOntologyDto, userId: string) {
     const ontology = await this.insert(
-      { name, description, semanticModelId: null, createdByUserId: userId, status: 'ready', dataAgentEnabled: true },
+      { name, description, semanticModelId: null, createdByUserId: userId, ownerUserId: userId, status: 'ready', dataAgentEnabled: true },
       ONTOLOGY_VIEW_INCLUDE,
     );
     await this.createAuditEvent(userId, 'ontology.created', 'ontology', ontology.id, {
@@ -302,9 +319,11 @@ export class OntologiesService {
         this.logger.error(`Background build of ontology ${id} failed (${errorClass(error)})`);
         // Only a row still `creating`: a build that failed after the graph
         // was built (the audit write, say) keeps its `ready` graph.
-        const failed = await recorder.writeAlone((tx) =>
-          tx.ontology.updateMany({ where: { id, status: 'creating' }, data: { status: 'failed', errorMessage: reason } }),
-        );
+        // The build may have written part of a graph before it threw
+        const failed = await recorder.writeAlone(async (tx) => {
+          await bumpGraphVersion(tx, id);
+          return tx.ontology.updateMany({ where: { id, status: 'creating' }, data: { status: 'failed', errorMessage: reason } });
+        });
         // Does nothing when the build has ended.
         await recorder.finish(failed?.count ? 'failed' : 'partial');
       }
@@ -328,6 +347,10 @@ export class OntologiesService {
     try {
       return await work();
     } catch (error) {
+      // Whatever ended it, the graph may have changed; also a last batch of a build that lost its claim
+      await bumpGraphVersion(this.prisma, id).catch((e) =>
+        this.logger.warn(`Could not raise the graph version of ontology ${id} (${errorClass(e)})`),
+      );
       if (error instanceof BuildClaimLostError) {
         this.logger.warn(`Build of ontology ${id} stopped: this process no longer holds it`);
         this.joinPathResolver.invalidate(id);
@@ -357,11 +380,17 @@ export class OntologiesService {
     }
   }
 
-  /** Check the semantic model and create the PG record with status 'creating', and its build with it. */
-  private async createRecord(dto: CreateOntologyDto & { semanticModelId: string }, userId: string, startedBy: string | null = userId) {
+  /** Building on a semantic model needs `use` on it (ACC.6, #1380): 404 without, as for an unknown id. */
+  private async assertMayUseModel(person: PersonActor, semanticModelId: string): Promise<void> {
+    await this.access.assert(person, 'semantic_model', semanticModelId, 'use');
+  }
+
+  /** Check the semantic model, which the caller made sure the person may use, and create the PG record with status 'creating', and its build with it. */
+  private async createRecord(dto: CreateOntologyDto & { semanticModelId: string }, person: PersonActor, startedBy: string | null = person.id) {
+    const { id: userId } = person;
     const readModel = () =>
       this.modelToBuild(dto.semanticModelId, () =>
-        new NotFoundException(`Semantic model with ID ${dto.semanticModelId} not found`),
+        itemNotFound('semantic_model', dto.semanticModelId),
       );
     const toBuild = await readModel();
     const build = this.builds?.creation(startedBy);
@@ -372,6 +401,7 @@ export class OntologiesService {
         description: dto.description,
         semanticModelId: dto.semanticModelId,
         createdByUserId: userId,
+        ownerUserId: userId,
         status: 'creating',
         ...(build ? { build: { create: build.row } } : {}),
       },
@@ -641,12 +671,15 @@ export class OntologiesService {
             sourceModelVersion: modelVersion,
           };
     if (data.status === 'ready' && (await recorder.isHeld())) await this.keepBuiltVersion(id, semanticModelId, modelVersion);
-    const update = (tx: Prisma.TransactionClient) =>
-      tx.ontology.update({
+    const update = async (tx: Prisma.TransactionClient) => {
+      // With the outcome, successful or not: every server then loads the graph again (SRV.1)
+      await bumpGraphVersion(tx, id);
+      return tx.ontology.update({
         where: { id },
         data,
         include: { semanticModel: { select: { name: true, status: true } } },
       });
+    };
     // `finish` makes it `partial` when a step failed or never ran.
     const ontology = (await recorder.finish(data.status === 'ready' ? 'completed' : 'failed', report, update)) ?? (await recorder.writeAlone(update));
     return { ...ontology, build: recorder.snapshot() };
@@ -677,7 +710,7 @@ export class OntologiesService {
     });
 
     if (!existing) {
-      throw new NotFoundException(`Ontology with ID ${id} not found`);
+      throw itemNotFound('ontology', id);
     }
     assertNotDeleting(existing);
 
@@ -778,13 +811,17 @@ export class OntologiesService {
    * retried with `retryBuild`. The model stays: it cannot be changed or taken
    * away. The ontology stays as available in the Data Agent as it was.
    */
-  async connectSemanticModel(id: string, semanticModelId: string, userId: string) {
+  async connectSemanticModel(id: string, requestedModelId: string, person: PersonActor) {
+    const { id: userId } = person;
+    // As the database writes it: the change history keeps this id as text
+    const semanticModelId = requestedModelId.toLowerCase();
+    await this.assertMayUseModel(person, semanticModelId);
     await assertAiBudget(buildUsage(id, userId));
     const ontology = await this.prisma.ontology.findUnique({ where: { id }, include: ONTOLOGY_VIEW_INCLUDE });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${id} not found`);
+    if (!ontology) throw itemNotFound('ontology', id);
     assertNotDeleting(ontology);
     assertHasNoSemanticModel(ontology);
-    const toBuild = await this.modelToBuild(semanticModelId, () => new NotFoundException(`Semantic model with ID ${semanticModelId} not found`));
+    const toBuild = await this.modelToBuild(semanticModelId, () => itemNotFound('semantic_model', semanticModelId));
     const { builds, businessSeedService: layer } = this;
     if (!builds || !layer) throw new Error('OntologiesService was built without OntologyBuildService or BusinessSeedService');
     const model = { id: semanticModelId, name: toBuild.modelName };
@@ -807,7 +844,7 @@ export class OntologiesService {
   /** 404 without the ontology, 400 without a semantic model to build from, 409 when none is linked or the claim is refused. */
   private async claimBuild(id: string, userId: string, kind: 'rebuild' | 'retry', startedBy: string | null = userId): Promise<BuildJob> {
     const ontology = await this.prisma.ontology.findUnique({ where: { id }, include: ONTOLOGY_VIEW_INCLUDE });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${id} not found`);
+    if (!ontology) throw itemNotFound('ontology', id);
     assertNotDeleting(ontology);
     assertHasSemanticModel(ontology);
     const toBuild = await this.modelToBuild(ontology.semanticModelId, () =>
@@ -893,9 +930,14 @@ export class OntologiesService {
       onlyMissing: true,
       seedConcepts: this.checkConcepts(recorder, id, userId, report),
     });
-    // The grounding catalog knows which nodes have a vector.
+    // The grounding catalog knows which nodes have a vector: every server loads it again (SRV.1).
+    const raise = async (tx: Prisma.TransactionClient) => {
+      await bumpGraphVersion(tx, id);
+      return true;
+    };
+    const raised = await recorder.finish('completed', report.concepts || report.verifiedQueries ? report : undefined, raise);
+    if (!raised) await recorder.writeAlone(raise);
     this.groundingService?.invalidate(id);
-    await recorder.finish('completed', report.concepts || report.verifiedQueries ? report : undefined);
     await this.auditRetry(id, userId, from, recorder.snapshot());
   }
 
@@ -931,7 +973,7 @@ export class OntologiesService {
     });
 
     if (!ontology) {
-      throw new NotFoundException(`Ontology with ID ${id} not found`);
+      throw itemNotFound('ontology', id);
     }
 
     // Verify status is 'ready'
@@ -968,6 +1010,7 @@ export class OntologiesService {
     return key === undefined ? {} : { benchmarkSuiteKey: key };
   }
 
+  /** With the name of the semantic model: a route shows it only through `withVisibleModel`. */
   private mapOntology(ontology: any) {
     return {
       id: ontology.id,
@@ -976,7 +1019,8 @@ export class OntologiesService {
       semanticModelId: ontology.semanticModelId,
       semanticModel: ontology.semanticModel
         ? {
-            name: ontology.semanticModel.name,
+            id: ontology.semanticModelId as string,
+            name: ontology.semanticModel.name as string,
             status: ontology.semanticModel.status,
           }
         : null,

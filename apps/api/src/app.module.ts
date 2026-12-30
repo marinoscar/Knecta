@@ -6,13 +6,17 @@ import { APP_FILTER, APP_INTERCEPTOR, APP_PIPE } from '@nestjs/core';
 import { ZodValidationPipe } from 'nestjs-zod';
 
 import { PrismaModule } from './prisma/prisma.module';
+import { SharedLimitsModule } from './common/shared-limits/shared-limits.module';
 import { NeoGraphModule } from './neo-graph/neo-graph.module';
 import { CommonModule } from './common/common.module';
 import { JobsModule } from './common/jobs/jobs.module';
 import { MyJobsModule } from './jobs/my-jobs.module';
 import { ExcelJobsModule } from './excel-jobs/excel-jobs.module';
 import { AuthModule } from './auth/auth.module';
+import { AccessModule } from './access/access.module';
 import { UsersModule } from './users/users.module';
+import { GroupsModule } from './groups/groups.module';
+import { AccessSubjectsModule } from './access/subjects/access-subjects.module';
 import { SettingsModule } from './settings/settings.module';
 import { HealthModule } from './health/health.module';
 import { AboutModule } from './about/about.module';
@@ -66,6 +70,8 @@ import configuration from './config/configuration';
 
     // Database
     PrismaModule,
+    // Limits, lockouts and replay checks of every API process (#1406)
+    SharedLimitsModule,
     NeoGraphModule,
 
     // Logger
@@ -75,7 +81,10 @@ import configuration from './config/configuration';
     CommonModule,
     JobsModule,
     AuthModule,
+    AccessModule,
     UsersModule,
+    GroupsModule,
+    AccessSubjectsModule,
     SettingsModule,
     HealthModule,
     AboutModule,

@@ -72,7 +72,7 @@ describe('Data Agent administrator diagnostics (Integration)', () => {
     setupBaseMocks();
     // The limiters live on the controller instance: start each test empty
     const controller = context.app.get(AdminDiagnosticsController) as any;
-    for (const limiter of [controller.exportLimiter, controller.viewLimiter]) limiter.reset();
+    for (const limiter of [controller.exportLimiter, controller.viewLimiter]) await limiter.reset();
 
     ontologyId = randomUUID();
     chatId = randomUUID();

@@ -1,5 +1,6 @@
-import { BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
-import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, Logger, Optional } from '@nestjs/common';
+import { itemNotFound } from '../../access/access-items';
+import { RateLimiter } from '../../oauth/rate-limiter';
 import { Prisma } from '@prisma/client';
 import { assertAiBudget } from '../../ai-usage/ai-usage-context';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -111,7 +112,7 @@ export class SemanticModelRegenerationService {
         sources: MODEL_SOURCES_INCLUDE,
       },
     });
-    if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
+    if (!model) throw itemNotFound('semantic_model', modelId);
     assertModelNotDeleting(model);
     if (!model.model || !definitionOf(model.model)) {
       throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document to regenerate' });
@@ -324,10 +325,10 @@ export class SemanticModelRegenerationService {
   }
 
   /** One request of the drift route per call; 429 (details.retryAfterSeconds) over 20 per user per minute (S8). */
-  readonly driftLimiter = new InMemoryRateLimiter(DRIFT_RATE_LIMIT, 60_000);
+  readonly driftLimiter = new RateLimiter('semantic-model.drift', DRIFT_RATE_LIMIT, 60_000);
 
-  checkDriftRateLimit(userId: string): void {
-    const hit = this.driftLimiter.hit(userId);
+  async checkDriftRateLimit(userId: string): Promise<void> {
+    const hit = await this.driftLimiter.hit(userId);
     if (!hit.allowed) {
       throw new HttpException(
         {
@@ -351,7 +352,7 @@ export class SemanticModelRegenerationService {
       where: { id: modelId },
       select: { id: true, model: true, modelVersion: true, sources: MODEL_SOURCES_INCLUDE },
     });
-    if (!model) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
+    if (!model) throw itemNotFound('semantic_model', modelId);
     if (!model.model || !definitionOf(model.model)) {
       throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
     }

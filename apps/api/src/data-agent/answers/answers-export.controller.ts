@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Query, Res, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Query, Res } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 
@@ -64,8 +64,7 @@ export class AnswersExportController {
   ) {}
 
   @Get('ontologies/:id/answers/export')
-  @UseGuards(DiagnosticsEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Download the answers on an ontology as a spreadsheet',
     description: `The answers that match the filters of the list, as an attachment. ${FILE_NOTE}`,
@@ -87,13 +86,12 @@ export class AnswersExportController {
     @CurrentUser('id') userId: string,
     @Res() res: FastifyReply,
   ) {
-    countDiagnosticsDownload(this.limiter, userId, res);
+    await countDiagnosticsDownload(this.limiter, userId, res);
     return this.send(res, await this.service.export(id, userId, query));
   }
 
   @Get('data-agent/answers/export')
-  @UseGuards(DiagnosticsEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard] })
   @ApiOperation({
     summary: 'Download the answers of every ontology as a spreadsheet',
     description:
@@ -109,7 +107,7 @@ export class AnswersExportController {
   @ApiResponse({ status: 404, description: 'Answers is switched off' })
   @ApiResponse({ status: 429, description: 'Too many downloads (TOO_MANY_REQUESTS); Retry-After says when to try again' })
   async exportAll(@Query() query: AllAnswersExportQueryDto, @CurrentUser('id') userId: string, @Res() res: FastifyReply) {
-    countDiagnosticsDownload(this.limiter, userId, res);
+    await countDiagnosticsDownload(this.limiter, userId, res);
     return this.send(res, await this.service.export(null, userId, query));
   }
 

@@ -416,6 +416,10 @@ beforeEach(() => {
 
 The mock factory provides Jest mock functions for all Prisma operations (findUnique, findMany, create, update, delete, etc.).
 
+#### Access to items in mocked apps
+
+The test apps with a mocked database (`test/helpers/test-app.helper.ts`, `mcp-test-app.helper.ts`) replace `AccessService` with `OpenAccessService` (`test/helpers/open-access.ts`): every person owns every id, unknown ones too. So **such a spec never proves a refusal**. A spec that wants to see the answer to one sets `levelFor`; who has which level is decided in SQL and is tested on a real database (below).
+
 #### 2. OAuth Strategy Mocking
 
 Google OAuth is mocked using a custom Passport strategy:
@@ -1496,6 +1500,34 @@ The PostgreSQL user must be able to create databases and roles. It takes about 3
 
 A new long-running process gets a row in `processes.ts`: how it is started and read, the gate that holds it, and how it ends after a restart.
 
+`long-running.pg.drain.integration.spec.ts` (#1405) uses the same processes with a stop signal: with `SHUTDOWN_DRAIN_SECONDS` an answer (Standard, Deep research, MCP `ask_question`) is finished before the process exits, one over the limit ends `interrupted`, background jobs are given back at the signal, without the variable the process exits within 3 s, the answer of a killed process is interrupted within 30 s, and a process whose event loop is blocked for 12 s loses none. The command above runs both files (about 3 more minutes).
+
+### Two servers: the graph in memory (#1404)
+
+`graph-version.pg.integration.spec.ts` uses the same harness with two API processes, A and B, on one PostgreSQL and one Neo4j. A rebuilds (also a failed build and a retry), connects a semantic model and deletes; B's next context pack and join path must be the new ones. It holds a load on B across a rebuild, and a write of the business projection on A across a newer one on B. It takes about 1 minute, and runs in the same CI job.
+
+```bash
+# A database of its own: the test EMPTIES it. migrate deploy creates it.
+cd apps/api
+POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=graph_version_it npm run prisma:migrate
+GRAPH_VERSION_IT_DATABASE=graph_version_it POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
+  NEO4J_PASSWORD=... BENCHMARK_DB_NAME=knecta_benchmark_graph_version \
+  npx jest --config ./test/jest.config.js -w 1 'graph-version\.pg'
+```
+
+### Two servers as one (#1407)
+
+`multi-server.pg.integration.spec.ts` checks with two API processes, A and B, that what one did or counted holds on the other: after A rebuilds an ontology, the next Data Agent answer of B is written on the new graph; a stop request sent to the process that does not write an answer ends it `cancelled`; a request limit is used up by both processes together (429 on both); and a `private_key_jwt` proof accepted by one is refused by the other. It takes less than a minute, and runs in the same CI job.
+
+```bash
+# A database of its own: the test EMPTIES it. migrate deploy creates it.
+cd apps/api
+POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_DB=multi_server_it npm run prisma:migrate
+MULTI_SERVER_IT_DATABASE=multi_server_it POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
+  NEO4J_PASSWORD=... BENCHMARK_DB_NAME=knecta_benchmark_multi_server \
+  npx jest --config ./test/jest.config.js -w 1 'multi-server\.pg'
+```
+
 ### In the browser: a dropped network and a reload (#832, epic #812)
 
 A real browser drives the web app against a throwaway stack and, in the middle of a background process, loses the network or reloads the page. Five processes: semantic model generation, a data import, an ontology build, an Ontology Doctor check-up and a Deep research answer.
@@ -1743,6 +1775,15 @@ The spec (`tests/e2e/specs/time-zones.spec.ts`) checks that:
 **Files:** `scripts/e2e/time-zones.mjs` (stack and run), `tests/e2e/playwright.time-zones.config.ts`, `tests/e2e/specs/time-zones.spec.ts`.
 
 **CI:** the `time-zones-e2e` job of `.github/workflows/ci.yml`, on the pushes and pull requests that get `full` (see [Continuous Integration](#continuous-integration)) and touch the API, the web app or these files.
+
+## Access Control Tests (epic #1372)
+
+- `apps/api/test/architecture/access-control.spec.ts` - Every route of the protected areas declares `access`; only `access/` reads grants ([ACCESS-CONTROL](specs/ACCESS-CONTROL.md#5-route-declaration-and-architecture-test)). No database.
+- `apps/api/test/access-*.pg.integration.spec.ts` - The decision, the groups, the upgrade and what the database refuses, on a real PostgreSQL. Skipped unless `ACCESS_CONTROL_IT=1`; each creates and drops a database of its own. CI runs them.
+
+```bash
+cd apps/api && ACCESS_CONTROL_IT=1 npx jest --config ./test/jest.config.js -w 1 'test/access-.*\.pg'
+```
 
 ## Business-First Safety Net (epic #1226)
 

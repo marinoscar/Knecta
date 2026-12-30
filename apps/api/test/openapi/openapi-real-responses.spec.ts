@@ -1,6 +1,7 @@
 import { randomBytes } from 'crypto';
 import { startModelServer, structuredReply } from '../helpers/model-server.stub';
 import request from 'supertest';
+import { AccessService } from '../../src/access/access.service';
 import { systemSettingsSchema } from '../../src/common/schemas/settings.schema';
 import { usageDayOf } from '../../src/ai-usage/usage-day';
 import { ComponentChecksService } from '../../src/benchmarks/checks/component-checks.service';
@@ -17,6 +18,7 @@ import { buildOsiModel } from '../../src/benchmarks/packs/knecta-fixture/osi-mod
 import { SampleDatabase } from '../../src/sample-data/sample-database';
 import { DiscoveryService } from '../../src/discovery/discovery.service';
 import { mockChangeHistoryTables } from '../helpers/change-history-tables';
+import type { OpenAccessService } from '../helpers/open-access';
 import { copy, itemByKey, read, rowsFor, salesDocument } from '../../src/change-history/__tests__/fixtures';
 import type { HistoryState } from '../../src/change-history/change-types';
 import { buildOpenApiDocument } from '../../src/openapi/openapi-document';
@@ -1969,6 +1971,103 @@ describe('Real responses match the API reference', () => {
         db.$queryRaw.mockImplementation(async (sql: any) => (sql.sql.includes('AS total') ? [{ total: 1 }] : [{ ...row, ...cursor }]));
         const body = await matches('get', '/api/ai-usage/export', 200, { query: `?format=json&detail=${detail}` });
         expect(body.rows).toEqual([row]);
+      }
+    });
+  });
+
+  it('groups: list, get, create, update, members, delete and the search for people and groups (#1376)', async () => {
+    const params = { id: ID };
+    const group = prismaRow('UserGroup', { id: ID, name: 'Finance', description: 'Numbers' });
+    const person = { ...prismaRow('User', { id: OTHER }), userRoles: [{ role: { name: 'viewer' } }] };
+    db.$queryRaw.mockImplementation(async (strings: TemplateStringsArray) => {
+      const sql = strings.join('');
+      if (sql.includes('AS total')) return [{ total: 1 }];
+      if (sql.includes('row_number')) return [{ groupId: ID, id: OTHER, displayName: 'Lucía Herrera' }];
+      if (sql.includes('subjects')) return [{ kind: 'user', id: OTHER, name: 'Lucía Herrera', email: 'lucia@example.com', members: null }, { kind: 'group', id: ID, name: 'Finance', email: null, members: 1 }];
+      return [{ id: ID }];
+    });
+    db.$executeRaw.mockResolvedValue(1);
+    const row = { ...group, _count: { members: 1 } };
+    db.userGroup.findMany.mockResolvedValue([row]);
+    db.userGroup.findUnique.mockResolvedValue({ ...row, members: [{ user: person }] });
+    db.userGroup.findUniqueOrThrow.mockResolvedValue(group);
+    db.userGroup.create.mockResolvedValue(group);
+    db.userGroup.delete.mockResolvedValue(group);
+    db.userGroupMember.findMany.mockResolvedValue([]);
+    db.userGroupMember.count.mockResolvedValue(1);
+    db.accessGrant.groupBy.mockResolvedValue([{ groupId: ID, _count: { _all: 2 } }]);
+    db.user.findMany.mockResolvedValue([{ id: OTHER }]);
+
+    await matches('get', '/api/groups', 200);
+    await matches('get', '/api/groups/{id}', 200, { params });
+    await matches('post', '/api/groups', 201, { body: { name: 'Finance' } });
+    await matches('patch', '/api/groups/{id}', 200, { params, body: { name: 'Sales' } });
+    await matches('put', '/api/groups/{id}/members', 200, { params, body: { memberIds: [OTHER] } });
+    await matches('put', '/api/groups/{id}/members', 422, { params, body: { memberIds: [ID] } });
+    await matches('delete', '/api/groups/{id}', 204, { params });
+    await matches('get', '/api/access/subjects', 200, { query: '?q=fi' });
+  });
+
+  describe('access (#1377)', () => {
+    const owner = { id: OTHER, displayName: 'Lucía Herrera', providerDisplayName: null };
+    const ITEMS = [
+      ['connections', 'connections', () => db.dataConnection.findUnique.mockResolvedValue(connection())],
+      ['semantic-models', 'semantic_model', () => db.semanticModel.findUnique.mockResolvedValue(model())],
+      ['ontologies', 'ontology', () => db.ontology.findUnique.mockResolvedValue(ontology())],
+    ] as const;
+    let access: OpenAccessService;
+
+    beforeEach(() => {
+      access = context.module.get(AccessService, { strict: false }) as OpenAccessService;
+    });
+    afterEach(() => {
+      access.levelFor = () => 'owner';
+    });
+
+    it.each(ITEMS)('%s: the Share routes, as owner and below, and their refusals', async (area) => {
+      const at = `/api/${area}/{id}/access`;
+      const params = { id: ID, grantId: OTHER };
+      const grant = (values: Record<string, unknown>) => ({ ...prismaRow('AccessGrant', { level: 'use', ...values }), createdByUser: owner });
+      db.accessGrant.findMany.mockResolvedValue([
+        grant({ id: ID, subject: 'user', user: { ...owner, email: 'lucia@example.com' }, group: null }),
+        grant({ id: ID, subject: 'group', user: null, group: { id: ID, name: 'Finance', _count: { members: 3 } } }),
+        grant({ id: OTHER, subject: 'everyone', user: null, group: null, createdByUser: null }),
+      ]);
+      db.accessGrant.findFirst.mockResolvedValue(null);
+      db.$transaction.mockImplementation((write: any) => write(db));
+      // The lock of the item, then the row of the subject
+      db.$queryRaw.mockResolvedValue([{ id: ID, ownerId: OTHER, status: 'ready' }]);
+      db.user.count.mockResolvedValue(1);
+
+      const full = (await matches('get', at, 200, { params })).data;
+      expect(full).toMatchObject({ canShare: true, everyone: 'use', everyoneGrantId: OTHER });
+      expect(full.grants.map((g: any) => g.subject.detail)).toEqual(['lucia@example.com', 3]);
+      await matches('put', at, 200, { params, body: { subject: { kind: 'group', id: ID }, level: 'use' } });
+      await matches('put', `${at}/owner`, 200, { params, body: { userId: ID } });
+      await matches('delete', `${at}/{grantId}`, 404, { params });
+      db.accessGrant.findFirst.mockResolvedValue(grant({ id: OTHER, subject: 'everyone' }));
+      await matches('delete', `${at}/{grantId}`, 204, { params });
+      db.user.count.mockResolvedValue(0);
+      expect((await matches('put', `${at}/owner`, 422, { params, body: { userId: ID } })).code).toBe('OWNER_NOT_ALLOWED');
+
+      access.levelFor = () => 'use';
+      expect((await matches('get', at, 200, { params })).data).toEqual({ owner: null, myLevel: 'use', canShare: false });
+      expect((await matches('delete', `${at}/{grantId}`, 403, { params })).code).toBe('ACCESS_LEVEL_REQUIRED');
+      access.levelFor = () => null;
+      await matches('get', at, 404, { params });
+    });
+
+    it.each(ITEMS)('%s: the list and the detail carry `access`', async (area, type, mock) => {
+      mock();
+      const delegate = { connections: db.dataConnection, semantic_model: db.semanticModel, ontology: db.ontology }[type];
+      const row = await delegate.findUnique();
+      delegate.findMany.mockResolvedValue([row]);
+      delegate.count.mockResolvedValue(1);
+      for (const level of ['owner', 'use'] as const) {
+        access.levelFor = () => level;
+        const expected = { level, owner: null, ...(level === 'owner' && { shared: 'private' }) };
+        expect((await matches('get', `/api/${area}/{id}`, 200, { params: { id: ID } })).data.access).toEqual(expected);
+        expect((await matches('get', `/api/${area}`, 200)).data.items[0].access).toEqual(expected);
       }
     });
   });

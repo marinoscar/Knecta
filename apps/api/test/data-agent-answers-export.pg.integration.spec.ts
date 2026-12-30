@@ -10,6 +10,7 @@
  *   ANSWERS_IT_DATABASE=appdb POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 \
  *     npx jest --config ./test/jest.config.js data-agent-answers-export.pg
  */
+import { AccessService } from '../src/access/access.service';
 import { randomUUID } from 'crypto';
 import { PrismaClient } from '@prisma/client';
 import { AnswersService } from '../src/data-agent/answers/answers.service';
@@ -70,7 +71,7 @@ describeIfDb('Answers export on PostgreSQL (integration)', () => {
     const host = process.env.POSTGRES_HOST || '127.0.0.1';
     prisma = new PrismaClient({ datasourceUrl: `postgresql://${user}:${password}@${host}:${process.env.POSTGRES_PORT || '5432'}/${database}` });
     const db = prisma as unknown as PrismaService;
-    service = new AnswersService(db, new DiagnosticsExportService(db, new DiagnosticsService(db)), new VerifiedQueryAnswersService(db), {
+    service = new AnswersService(db, new DiagnosticsExportService(db, new DiagnosticsService(db), new AccessService(db)), new VerifiedQueryAnswersService(db), {
       getSettings: async () => ({ dataAgent: { diagnostics: { retentionDays } } }),
     } as any);
 

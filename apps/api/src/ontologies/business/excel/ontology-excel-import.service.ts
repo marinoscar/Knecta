@@ -9,6 +9,7 @@
  * codes and numbers only: never a cell, a name or a description.
  */
 import { ConflictException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
+import { itemNotFound } from '../../../access/access-items';
 import { WorkbookProcess } from '../../../common/excel/workbook-process';
 import type { ReadWorkbook } from '../../../common/excel/workbook.types';
 import { ExcelJobError, type ExcelJob, type ExcelJobFile, type ExcelJobMode } from '../../../excel-jobs/excel-job';
@@ -33,8 +34,8 @@ interface Read {
 
 @Injectable()
 export class OntologyExcelImportService {
-  private readonly checks = new ExcelRateLimit();
-  private readonly imports = new ExcelRateLimit();
+  private readonly checks = new ExcelRateLimit('excel.ontology.check');
+  private readonly imports = new ExcelRateLimit('excel.ontology.import');
 
   constructor(
     private readonly prisma: PrismaService,
@@ -44,8 +45,8 @@ export class OntologyExcelImportService {
   ) {}
 
   /** Counts a check against the limit of its person, before the upload is read. */
-  assertMayCheck(userId: string): void {
-    this.checks.assert(userId);
+  async assertMayCheck(userId: string): Promise<void> {
+    await this.checks.assert(userId);
   }
 
   /** Starts a check of an uploaded file: 404, 409 `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING`, `EXCEL_JOB_RUNNING`. */
@@ -69,7 +70,7 @@ export class OntologyExcelImportService {
    * `ONTOLOGY_DELETING`, `EXCEL_JOB_RUNNING`, 429.
    */
   async import(ontologyId: string, body: { checkJobId: string; acceptOutdated?: boolean }, userId: string, write: ImportOntologyWorkbook) {
-    this.imports.assert(userId);
+    await this.imports.assert(userId);
     await this.requireOntology(ontologyId);
     const check = await this.jobs.get({ ontologyId }, body.checkJobId, { id: userId });
     if (check.kind !== 'check') throw new NotFoundException({ code: 'EXCEL_JOB_NOT_FOUND', message: 'No Excel job found' });
@@ -112,7 +113,7 @@ export class OntologyExcelImportService {
       where: { id },
       select: { status: true, build: { select: { kind: true, status: true } } },
     });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${id} not found`);
+    if (!ontology) throw itemNotFound('ontology', id);
     assertNotDeleting(ontology);
     if (isRunning(ontology as Parameters<typeof isRunning>[0])) throw new ConflictException({ code: ONTOLOGY_BUILDING, message: 'The ontology is being built. Try again when the build has ended.' });
   }

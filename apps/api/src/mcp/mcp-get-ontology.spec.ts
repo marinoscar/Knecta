@@ -1,3 +1,4 @@
+import { openAccess } from '../../test/helpers/open-access';
 import { PrismaClient } from '@prisma/client';
 import { mockDeep } from 'jest-mock-extended';
 import { BusinessOntologyReadService } from '../ontologies/business/business-ontology-read.service';
@@ -68,6 +69,7 @@ describe('get_ontology on the 3,000-concept ontology (#732)', () => {
       { toolCalled: jest.fn() } as any,
       { get: () => 'https://knecta.example.com' } as any,
       reader,
+      openAccess(prisma),
     );
     const handlers: Record<string, (args: any, extra?: any) => Promise<any>> = {};
     service.register({ registerTool: (name: string, _c: unknown, cb: any) => void (handlers[name] = cb) } as any, makeMcpAuth());

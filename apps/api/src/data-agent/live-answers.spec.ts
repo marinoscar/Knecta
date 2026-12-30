@@ -1,7 +1,7 @@
 /** #819: every answer, those of MCP and of benchmark trials included, gives signs of life while it is written. */
 import { Logger } from '@nestjs/common';
 import { ControlArmService } from '../benchmarks/control/control-arm.service';
-import { HEARTBEAT_INTERVAL_MS } from '../common/jobs/job-timing';
+import { ANSWER_HEARTBEAT_INTERVAL_MS, ANSWER_STALE_MS } from '../common/jobs/job-timing';
 import { DataAgentAgentService } from './agent/agent.service';
 import { DataAgentService } from './data-agent.service';
 import { LiveAnswersService } from './live-answers.service';
@@ -30,17 +30,53 @@ describe('LiveAnswersService', () => {
     const answer = live.whileAnswering('m1', () => new Promise<string>((resolve) => (finish = resolve)));
     await jest.advanceTimersByTimeAsync(0);
     expect(beats()).toEqual([beatOf('m1')]);
-    await jest.advanceTimersByTimeAsync(HEARTBEAT_INTERVAL_MS * 2);
+    await jest.advanceTimersByTimeAsync(ANSWER_HEARTBEAT_INTERVAL_MS * 2);
     expect(beats()).toHaveLength(3);
     finish('done');
     await expect(answer).resolves.toBe('done');
-    await jest.advanceTimersByTimeAsync(HEARTBEAT_INTERVAL_MS * 3);
+    await jest.advanceTimersByTimeAsync(ANSWER_HEARTBEAT_INTERVAL_MS * 3);
     expect(beats()).toHaveLength(3);
+  });
+
+  it('marks its signs of life as frequent ones, in the time of the database', async () => {
+    jest.setSystemTime(new Date('2026-01-01T00:00:00Z'));
+    // The database is two minutes ahead of this process
+    const $queryRaw = jest.fn().mockResolvedValue([{ now: new Date('2026-01-01T00:02:00Z') }]);
+    live = new LiveAnswersService({ $queryRaw, dataChatMessage: { updateMany, findFirst: jest.fn().mockResolvedValue(null) } } as never);
+    await live.whileAnswering('m1', async () => undefined);
+    expect(updateMany).toHaveBeenCalledWith({ where: beatOf('m1'), data: { heartbeatAt: new Date('2026-01-01T00:02:00Z'), heartbeatFast: true } });
+  });
+
+  it('ends a silent answer after its own limit, and one without the mark only after the shared one', async () => {
+    jest.setSystemTime(new Date('2026-01-01T00:10:00Z'));
+    const findMany = jest.fn().mockResolvedValue([]);
+    live = new LiveAnswersService({ dataChatMessage: { findMany, updateMany } } as never);
+    await live.sweep();
+    const [, [{ where }]] = findMany.mock.calls;
+    expect(where.status).toBe('generating');
+    expect(where.OR[0]).toEqual({ heartbeatFast: true, heartbeatAt: { lt: new Date(Date.now() - ANSWER_STALE_MS) } });
+    // A version without the mark runs beside this one during an update
+    expect(where.OR[1]).toEqual({ heartbeatFast: null, heartbeatAt: { lt: new Date(Date.now() - 2 * 60_000) } });
+  });
+
+  it('a drain counts the answers being written, benchmark trials left out', async () => {
+    const count = jest.fn().mockResolvedValue(1);
+    live = new LiveAnswersService({ dataChatMessage: { count, updateMany, findFirst: jest.fn().mockResolvedValue(null) } } as never);
+    await expect(live.countBeingWritten()).resolves.toBe(0);
+    let finish!: () => void;
+    const answers = ['m1', 'm2'].map((id) => live.whileAnswering(id, () => new Promise<void>((resolve) => (finish = resolve))));
+    await jest.advanceTimersByTimeAsync(0);
+    await expect(live.countBeingWritten()).resolves.toBe(1);
+    expect(count).toHaveBeenCalledWith({ where: { id: { in: ['m1', 'm2'] }, chat: { benchmarkId: null } } });
+    count.mockRejectedValueOnce(new Error('down'));
+    await expect(live.countBeingWritten()).resolves.toBe(2);
+    finish();
+    void answers;
   });
 
   it('stops when the work throws', async () => {
     await expect(live.whileAnswering('m1', async () => Promise.reject(new Error('boom')))).rejects.toThrow('boom');
-    await jest.advanceTimersByTimeAsync(HEARTBEAT_INTERVAL_MS * 3);
+    await jest.advanceTimersByTimeAsync(ANSWER_HEARTBEAT_INTERVAL_MS * 3);
     expect(beats()).toHaveLength(1);
   });
 
@@ -50,7 +86,7 @@ describe('LiveAnswersService', () => {
   });
 
   it('a claim writes the first one (the web chat and MCP ask_question)', async () => {
-    const claims = new DataAgentService({ dataChatMessage: { updateMany } } as never, {} as never);
+    const claims = new DataAgentService({ dataChatMessage: { updateMany } } as never, {} as never, {} as never);
     await expect(claims.claimMessage('m1')).resolves.toBe(true);
     expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { metadata: { claimed: true }, heartbeatAt: expect.any(Date) } }));
     updateMany.mockResolvedValueOnce({ count: 0 });

@@ -363,6 +363,7 @@ For every route:
 
 - Guards `DiagnosticsEnabledGuard` and `UsageEnabledGuard`: **404 while `dataAgent.diagnostics.enabled` or `dataAgent.usage.enabled` is off**.
 - Permission `data_agent:diagnostics`. 401 and 403 come first.
+- Level `use` on the ontology, `edit` to dismiss or restore a suggestion ([ACCESS-CONTROL](ACCESS-CONTROL.md#8-ontologies)). The permission is Admin only, and administrators are owner of everything. A switch that is off answers 404 before this check.
 - 404 for an unknown ontology, 400 for a bad value.
 - Over a limit: 429 `TOO_MANY_REQUESTS` with `Retry-After`. Limits are per user per minute.
 
@@ -384,7 +385,7 @@ No MCP tool, share view or public route reaches them.
 | `GET /api/ontologies/:id/data-gaps` | 30 | none |
 | `GET /api/ontologies/:id/data-gaps/export` | 10 | `ontology.data_gaps_exported` |
 
-The two data gap routes need `ontologies:read` and stay available when the switches are off.
+The two data gap routes need `ontologies:read` and `use` on the ontology (no access is 404), and stay available when the switches are off.
 
 Audit meta holds ids, filters, format, pattern keys and counts only. A dismissal or a restore that changes nothing is not audited.
 

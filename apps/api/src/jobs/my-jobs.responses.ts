@@ -8,7 +8,7 @@ export const JobSubjectSchema = component(
   z.object({
     kind: z.enum(JOB_SUBJECT_KINDS),
     id: z.string().nullable().describe('Null while it does not exist yet (a model being generated), or when it was deleted'),
-    name: z.string().nullable(),
+    name: z.string().nullable().describe('Null when it is not known any more, or when the caller no longer has access to the item'),
   }).describe('What a job works on.'),
 );
 

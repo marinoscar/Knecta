@@ -353,7 +353,8 @@ jobs:
           MANAGED_DATABASE_IT: '1'
 
   # Every long-running process over real API processes: a dropped
-  # connection, a SIGKILL and a restart, and two processes at once (#832).
+  # connection, a SIGKILL and a restart, and two processes at once (#832), and
+  # stop signals while answers are written (#1405).
   # It empties its database, so it has its own; `prisma migrate deploy`
   # creates it. Its own job, so it does not wait for the benchmarks test.
   long-running-pg:
@@ -428,6 +429,46 @@ jobs:
         env:
           LONG_RUNNING_IT_DATABASE: long_running_it
           BENCHMARK_DB_NAME: knecta_benchmark_long_running
+
+      - name: Apply migrations to the graph version database
+        run: npm run prisma:migrate
+        working-directory: apps/api
+        env:
+          POSTGRES_DB: graph_version_it
+
+      - name: Run the graph version test with two API processes
+        run: npx jest --config ./test/jest.config.js -w 1 'graph-version\.pg'
+        working-directory: apps/api
+        env:
+          GRAPH_VERSION_IT_DATABASE: graph_version_it
+          BENCHMARK_DB_NAME: knecta_benchmark_graph_version
+
+      # Request limits, unknown-email locks and one-time proofs over two API
+      # processes (#1406). It empties its limit tables, so it has its own database.
+      - name: Apply migrations to the shared limits database
+        run: npm run prisma:migrate
+        working-directory: apps/api
+        env:
+          POSTGRES_DB: shared_limits_it
+
+      - name: Run the shared limits test
+        run: npx jest --config ./test/jest.config.js -w 1 'shared-limits\.pg'
+        working-directory: apps/api
+        env:
+          SHARED_LIMITS_IT_DATABASE: shared_limits_it
+
+      - name: Apply migrations to the two-server database
+        run: npm run prisma:migrate
+        working-directory: apps/api
+        env:
+          POSTGRES_DB: multi_server_it
+
+      - name: Run the two-server test with two API processes
+        run: npx jest --config ./test/jest.config.js -w 1 'multi-server\.pg'
+        working-directory: apps/api
+        env:
+          MULTI_SERVER_IT_DATABASE: multi_server_it
+          BENCHMARK_DB_NAME: knecta_benchmark_multi_server
 
   # Datasets from a query (epic #666, #677) on a real PostgreSQL: authoring and
   # checks, the query test, proofs, the readers of a model, queries over two
@@ -926,6 +967,16 @@ jobs:
           POSTGRES_PORT: '5432'
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
+
+      # Access control (epic #1372): the upgrade of an existing database and what the
+      # database refuses (#1375). Later specs of the epic use the same switch and
+      # file name pattern. Each creates and drops a database of its own.
+      - name: Run the access control specs
+        if: matrix.part == 2
+        run: npx jest --config ./test/jest.config.js -w 1 'test/access-.*\.pg'
+        working-directory: apps/api
+        env:
+          ACCESS_CONTROL_IT: '1'
 
   # Password sign-in, proved end to end (epic #381, AUTH.11): the lifecycle,
   # the security properties, the first administrator both ways, mixed mode and

@@ -3,7 +3,7 @@ import { Prisma, type LlmModel, type LlmProvider } from '@prisma/client';
 import { startAiUsage } from '../ai-usage/ai-usage-context';
 import { commitWithinBudget, transactionLimits } from '../common/request-budget';
 import { resolveDataAgentSettings } from '../common/schemas/settings.schema';
-import { InMemoryRateLimiter } from '../oauth/rate-limiter';
+import { RateLimiter } from '../oauth/rate-limiter';
 import { PrismaService } from '../prisma/prisma.service';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
 import type { CreateLlmModelDto, TestLlmModelDto, UpdateLlmModelDto } from './dto/llm-model.dto';
@@ -48,7 +48,7 @@ interface TestOutcome {
 @Injectable()
 export class LlmModelsService {
   private readonly logger = new Logger(LlmModelsService.name);
-  private readonly tests = new InMemoryRateLimiter(TESTS_PER_MINUTE, 60_000);
+  private readonly testLimiter = new RateLimiter('llm.model-test', TESTS_PER_MINUTE, 60_000);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -217,7 +217,7 @@ export class LlmModelsService {
     const { provider, config } = await this.provider(this.prisma, providerId);
     const stored = await this.model(this.prisma, providerId, modelId);
     const steps = withoutEmptySteps(stored.steps as ModelSteps | null);
-    const test = await this.run(provider, config, stored.model, steps, userId);
+    const test = await this.runModelTest(provider, config, stored.model, steps, userId);
     await this.write(async (tx) => {
       await this.model(tx, providerId, modelId);
       const updated = await tx.llmModel.update({ where: { id: modelId }, data: resultColumns(test) });
@@ -233,7 +233,7 @@ export class LlmModelsService {
     // Of the registered model with this name, when one is being edited: a name from the upgrade may stay in its steps
     const saved = await this.prisma.llmModel.findFirst({ where: { providerId, model: dto.model }, select: { steps: true } });
     await this.refuseSteps(this.prisma, provider, dto.model, steps, saved?.steps ?? null);
-    const test = await this.run(provider, config, dto.model, steps, userId);
+    const test = await this.runModelTest(provider, config, dto.model, steps, userId);
     await this.prisma.auditEvent.create({
       data: {
         actorUserId: userId,
@@ -319,11 +319,17 @@ export class LlmModelsService {
         ran: false,
       };
     }
-    return asked.test ? this.run(provider, config, model, steps, userId) : null;
+    return asked.test ? this.runModelTest(provider, config, model, steps, userId) : null;
+  }
+
+  /** Counts one model test of the user; 429 `RATE_LIMITED` over the limit. */
+  private async assertMayTest(userId: string): Promise<void> {
+    const limit = await this.testLimiter.hit(userId);
+    if (!limit.allowed) throw tooManyTests(limit.retryAfterSeconds);
   }
 
   /** The three checks with this model and these steps, whatever the provider's config names. */
-  private async run(
+  private async runModelTest(
     { id, type }: LlmProvider,
     stored: Record<string, unknown> | null,
     model: string,
@@ -331,8 +337,7 @@ export class LlmModelsService {
     userId: string,
   ): Promise<TestOutcome & { result: ProviderTestResult }> {
     if (!stored) throw new BadRequestException('The configuration of this provider cannot be read. Save it again, then test.');
-    const limit = this.tests.hit(userId);
-    if (!limit.allowed) throw tooManyTests(limit.retryAfterSeconds);
+    await this.assertMayTest(userId);
 
     const settings = await this.settings.getSettings();
     const client = {

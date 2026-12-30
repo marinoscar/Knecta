@@ -54,6 +54,8 @@ Some routes answer `{ "data": ... }` alone, without `meta`. An answer with no re
 
 `code` is derived from the status (`BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, ...; `ERROR` for a status without one) unless the route sets its own (see [Error Codes](#error-codes)). `details` is present only when the error has some.
 
+Request limits are counted over all API processes. When they cannot be checked (the database cannot be reached), a route with a limit, sign-in and `private_key_jwt` client authentication answer 503 `LIMITS_UNAVAILABLE` and do nothing ([security](SECURITY-ARCHITECTURE.md#request-limits-unknown-email-locks-and-one-time-proofs)).
+
 A request whose path, query or body fails schema validation answers 400 `BAD_REQUEST` and names each field:
 
 ```json
@@ -979,6 +981,181 @@ Unknown user: 404. Contributor and Viewer: 403. Audit (`actorUserId` = the admin
 
 ---
 
+### Groups
+
+Groups of people, to share items with. Made and filled by administrators: reads need `users:read`, writes `users:write`, so a Contributor or a Viewer gets 403 on every `/groups` route. Creating a group, changing its members and deleting it also need the signed-in user's **web session** (a personal access token gets 403 `WEB_SESSION_REQUIRED`); reading and `PATCH` accept a token. Groups cannot hold groups. An item is shared through the [Share API](#sharing). The search for people and groups is [`GET /access/subjects`](#get-accesssubjects).
+
+A **group row** (the list, and the answer of `POST`, `PATCH` and `PUT .../members`):
+
+```json
+{
+  "id": "uuid",
+  "name": "Finance",
+  "description": "Month-end reporting",
+  "memberCount": 12,
+  "grantCount": 3,
+  "members": [{ "id": "uuid", "displayName": "Ana Torres" }]
+}
+```
+
+- `members` holds the first 5 by name, `memberCount` counts all. For a person without a name `displayName` is the email.
+- `grantCount` is the number of items shared with the group.
+
+Unknown keys in a body answer 400 `BAD_REQUEST`, as every other body that does not fit.
+
+#### GET /groups
+List groups by name, without regard to letter case. Requires `users:read`.
+
+**Query Parameters:**
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `q` | string | - | Text in the group name, without regard to letter case (at most 200 characters; empty is the same as none; redacted in request logs) |
+| `page` | number | 1 | Page number |
+| `pageSize` | number | 25 | Items per page (max 100) |
+
+**Response:** `{ data: { items: [<group row>], total, page, pageSize, totalPages } }`
+
+#### GET /groups/:id
+One group with all its members, by name. Requires `users:read`.
+
+**Response:** `{ data: { id, name, description, memberCount, grantCount, members: [{ id, displayName, email, role, isActive }] } }`. `role` is the person's role with the most rights, or `null` without one. A disabled person stays a member, with `isActive: false`.
+
+**Error Cases:** 404 `GROUP_NOT_FOUND`
+
+#### POST /groups
+Create a group. Requires `users:write` and a web session. Answers 201 with the group row.
+
+| Field | Type | Required | Description |
+|-------|------|----------|-------------|
+| `name` | string | Yes | 1 to 80 characters after trimming; unique without regard to letter case |
+| `description` | string or null | No | At most 300 characters; empty or `null` is none |
+| `memberIds` | UUID[] | No | At most 500 entries; a repeated id counts once. Disabled people can be members |
+
+**Error Cases:** 400 invalid body; 409 `GROUP_NAME_TAKEN`; 422 `USERS_NOT_FOUND` (`details.userIds`; nothing is created)
+
+#### PATCH /groups/:id
+Change the name or description: `{ name?, description? }`, with the rules of `POST`. A field left out is not changed; `description: null` (or an empty text) removes it. A change that changes nothing writes nothing. Requires `users:write`.
+
+**Error Cases:** 400; 404 `GROUP_NOT_FOUND`; 409 `GROUP_NAME_TAKEN`
+
+#### PUT /groups/:id/members
+Replace the whole member list: `{ memberIds }` (required, at most 500 entries). Who is not in it is removed, and `[]` empties the group. The same list writes nothing. Requires `users:write` and a web session. Answers the group row.
+
+**Error Cases:** 400; 404 `GROUP_NOT_FOUND`; 422 `USERS_NOT_FOUND` (`details.userIds`; nothing is changed)
+
+#### DELETE /groups/:id
+Delete a group (204). Its memberships and grants go with it; the people stay. Requires `users:write` and a web session.
+
+**Error Cases:** 404 `GROUP_NOT_FOUND`
+
+**Audit** (`targetType` `group`, `targetId` the group, in the same transaction as the change; a request that changes nothing records nothing): `group.created` (`memberIds`), `group.updated` (`changed`: the names of the changed fields, never their values), `group.members_changed` (`added`, `removed`: ids), `group.deleted` (`name`, `memberCount`, `grantCount`).
+
+#### GET /access/subjects
+Search the active people and the groups an item can be shared with. Needs **one of** `connections:write`, `semantic_models:write` and `ontologies:write` (403 otherwise, so a Viewer cannot list people). A personal access token is accepted.
+
+**Query Parameters:**
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `q` | string | required | 2 to 200 characters. Part of the name of a person or a group, or of a person's email, without regard to letter case. Redacted in request logs |
+| `limit` | number | 20 | 1 to 20 |
+
+**Response:**
+```json
+{
+  "data": [
+    { "kind": "group", "id": "uuid", "name": "Finance", "detail": 12 },
+    { "kind": "user", "id": "uuid", "name": "Ana Torres", "detail": "ana@example.com" }
+  ]
+}
+```
+
+`detail` is the email (a string) of a user and the member count (a number) of a group. `name` is the email for a person without a name. Names that start with the text come first, then the others, each by name. Disabled users and pending invitations are left out.
+
+**Error Cases:** 400 invalid query; 403; 429 `RATE_LIMITED` over 60 searches per user per minute (`details.retryAfterSeconds`)
+
+---
+
+### Sharing
+
+Who owns a connection, a semantic model or an ontology, and whom it is shared with. Design: [Access control](specs/ACCESS-CONTROL.md). **Besides these routes, every route under `/ontologies` checks the access** ([Ontologies](#ontologies)), and so do the [Data Agent](#data-agent), MCP, [home](#get-homesummary) and [work in progress](#get-jobsmine). The other routes of connections, the catalog, data imports and semantic models still decide by the role permission alone.
+
+The same four routes exist under three prefixes:
+
+| Prefix | Read permission | Write permission |
+|--------|-----------------|------------------|
+| `/connections/:id/access` | `connections:read` | `connections:write` |
+| `/semantic-models/:id/access` | `semantic_models:read` | `semantic_models:write` |
+| `/ontologies/:id/access` | `ontologies:read` | `ontologies:write` |
+
+Your level on an item is `use`, `edit` or `owner`, in that order. `owner` is for its owner and for every administrator; `use` and `edit` come from a grant to you, to a group of yours or to everyone, and the highest wins. A connection is shared with `use` only.
+
+A route checks, in this order: sign-in (401); the web session, for writes (403 `WEB_SESSION_REQUIRED`); the permission (403); the id (400); your access to the item, where **no access answers 404 with the same body as an unknown id**; your level (403 `ACCESS_LEVEL_REQUIRED` with `details: { required, level }`).
+
+#### GET .../access
+Needs the read permission and level `use`. A personal access token is accepted.
+
+**Response** for level `owner`:
+```json
+{
+  "data": {
+    "owner": { "id": "uuid", "displayName": "Ana Torres" },
+    "myLevel": "owner",
+    "canShare": true,
+    "everyone": "use",
+    "everyoneGrantId": "uuid",
+    "grants": [
+      {
+        "id": "uuid",
+        "subject": { "kind": "group", "id": "uuid", "name": "Finance", "detail": 12 },
+        "level": "edit",
+        "grantedBy": { "id": "uuid", "displayName": "Ana Torres" },
+        "createdAt": "2027-01-12T15:04:00.000Z"
+      }
+    ]
+  }
+}
+```
+
+With level `use` or `edit` the answer holds `owner`, `myLevel` and `canShare: false` only.
+
+- `owner` is null when the owner was deleted: administrators manage the item.
+- `canShare` is true for level `owner` with the write permission.
+- `everyone` is what everyone who can sign in may do, or null. `everyoneGrantId` is the id to `DELETE` to stop that, or null.
+- `grants` holds people and groups, oldest first. `detail` is the email of a person and the member count of a group; `name` is the email for a person without a name. `grantedBy` is who shared it first, or null.
+
+#### PUT .../access
+Share with one subject, or change its level. Needs the write permission, level `owner` and a web session. Answers 200 with the body of `GET`.
+
+```json
+{ "subject": { "kind": "user", "id": "uuid" }, "level": "use" }
+```
+
+`subject.kind` is `everyone` (no `id`), `user` or `group`; `level` is `use` or `edit`. Unknown keys answer 400. The same level again changes nothing.
+
+**Error Cases:** 422 `LEVEL_NOT_ALLOWED` (`edit` on a connection), `SUBJECT_IS_OWNER`, `SUBJECT_NOT_FOUND` (no group, or no active user, has the id); 409 while the semantic model or ontology is being deleted (`SEMANTIC_MODEL_DELETING`, `ONTOLOGY_DELETING`)
+
+#### DELETE .../access/:grantId
+Remove one grant, that to everyone included (204). Needs the write permission, level `owner` and a web session.
+
+**Error Cases:** 404 `GRANT_NOT_FOUND`; the same 409 while being deleted
+
+#### PUT .../access/owner
+Give the item to another person: `{ "userId": "uuid" }`. **Administrators only** (403 `FORBIDDEN` for anyone else, the owner included), web session only, with the write permission. The new owner must be an active user whose role has the write permission of the item (or is `admin`). A grant the new owner had is removed, the other grants stay, and the previous owner keeps no access of their own. Naming the current owner changes nothing. Answers 200 with the body of `GET`.
+
+**Error Cases:** 422 `OWNER_NOT_ALLOWED`; the same 409 while being deleted
+
+**Audit** (`targetType` `data_connection`, `semantic_model` or `ontology`, `targetId` the item, ids and levels only, in the same transaction; a request that changes nothing records nothing): `access.granted`, `access.changed`, `access.revoked` (`subjectKind`, `subjectId`, `from`, `to`), `access.owner_changed` (`fromUserId`, `toUserId`, `removedLevel`).
+
+#### `access` in lists and details
+
+The lists and details of connections, semantic models and ontologies, and the answers of the writes that return such an item, carry your access to it:
+
+```json
+"access": { "level": "owner", "owner": { "id": "uuid", "displayName": "Ana Torres" }, "shared": "some" }
+```
+
+`shared` (`private`, `some` or `everyone`) is there only for level `owner`. While the routes of connections and semantic models do not check access yet, such an item you have no access to is still returned, without `access`.
+
 ### Allowlist
 
 **All allowlist endpoints require Admin role (`allowlist:read` or `allowlist:write` permissions)**
@@ -1618,6 +1795,8 @@ The stored file is then checked: its size against `MAX_FILE_SIZE` and the declar
 ---
 
 ### Database Connections
+
+Lists and details carry your [`access`](#access-in-lists-and-details) to each item; sharing is the [Share API](#sharing).
 
 The database connections API allows users to store and manage connection configurations for external databases. Credentials are encrypted at rest using AES-256-GCM encryption.
 
@@ -2706,6 +2885,8 @@ Audited `llm_model.created`, `updated`, `enabled`, `disabled`, `deleted`, `defau
 
 ### Semantic Models
 
+Lists and details carry your [`access`](#access-in-lists-and-details) to each item; sharing is the [Share API](#sharing).
+
 Full reference: [`docs/specs/SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md). This section covers the run report and failure behaviour (SMQ.2), the Ossie schema check (SMQ.4), the Ossie 0.3 export (SMQ.17) and import, import, export and validate (SMQ.15) and domains (SMQ.19).
 
 Every stored model is validated against the vendored official Ossie 0.1.1 JSON Schema (tag `osi-0.1.1-rc1`) after normalization: the root `version: "0.1.1"` is added and Knecta-only values (`data_type`, `is_primary_key`, `sample_data`, relationship `column_types`, `source`, `confidence`, `overlap_ratio`, dataset `label`) are stored in `custom_extensions` as `{ "vendor_name": "COMMON", "data": "{\"knecta\":{...}}" }`.
@@ -3028,7 +3209,7 @@ Add one element, replace one (its name included) or check a fragment before it i
 |--------|------|-------|
 | POST | `/semantic-models/:id/elements` | Body `{ kind: dataset\|field\|relationship\|metric, dataset?, fragment, relationships?, datasetSource? (dataset only) }`. `dataset` is required for a field and refused for a metric. `relationships` (dataset only, at most 20; more is 400) each name the new dataset as `from` or `to`; dataset and relationships are stored together or not at all. `If-Match` required. 201 `{ modelVersion, element, fields?, relationships? }` (the lists only for a dataset; each element is its row with `fragment`). New rows: origin `user`, `needs_review`, `not_checked`. No rate limit. Audited `semantic_model.element_created` (ids, kind, key, field and relationship counts, model version; `sourcesAdded: [{ connectionId, databaseName }]` when the write added a source) A query dataset is taken when the read-only rules pass and it has a `primary_key` (no connection is opened): 422 `QUERY_NOT_READ_ONLY`, `QUERY_TABLE_NOT_FOUND`, `PRIMARY_KEY_REQUIRED`, `QUERY_TOO_LONG` or a source code; 403 `QUERY_DATASETS_DISABLED`; 409 `ELEMENT_EXISTS` also for the same query on the same source(s). For a query dataset `datasetSource` may be `{ sourceKey }` of a source the model has, which is the one source its query reads (as `source_keys: [key]` in the fragment; 400 `UNKNOWN_SOURCE` for a key the model lacks); a connection, or a fragment that states another source, is 422 `QUERY_DATASET_SOURCE_NOT_ALLOWED`. A `source` that is neither a table name nor a query is 422 `MODEL_INVALID` (also on `PUT`, unless unchanged). |
 | PUT | `/semantic-models/:id/elements/:elementId` | Body `{ fragment, dryRun? }`; the row, its id and review status stay. `If-Match` required, also on `dryRun`. 200 `{ modelVersion, element, dependents: [{ kind, key, change: rewritten\|check_reset\|none, needsEdit }] }`. `dryRun: true` returns the current `modelVersion`, the element as stored now and the same `dependents`, and writes nothing. No rate limit, except for a changed query of a query dataset (below). Audited `semantic_model.element_replaced` (ids, kind, old and new key, dependent count, model version); not on `dryRun` A query dataset follows the same rules. A changed query is first run with zero rows, on `dryRun` too: 409 `QUERY_DROPS_FIELDS` (`details.fields`, `details.dependents: [{ kind, key, change: "none", needsEdit: true }]`) when a field of the fragment lost its column; 422 `QUERY_FAILS` or `QUERY_TABLE_NOT_FOUND`; 503 `CONNECTION_UNAVAILABLE`. A field whose column is gone may be left out. That zero-row run, on `dryRun` too, counts toward the 20 query tests per user per minute (429 `RATE_LIMITED`); a replace that keeps the query is not counted. A changed query or `primary_key` sets the dataset's check to `not_checked` (no reason code; evidence `queryEdited` or `primaryKeyEdited`) and proves nothing; a replace that changes neither keeps it. |
-| POST | `/semantic-models/:id/elements/check` | Body `{ kind, fragment, dataset? (new field), elementId? (the stored element it replaces), datasetFragment? (relationship only: a dataset not saved yet, used as one side), datasetSource? (only for a new dataset, or for the datasetFragment of a relationship), run? (default true) }`. Nothing is stored; `If-Match` optional, a stale one is 409. 200 `{ valid, problems, documentProblems, warnings: [{ code: plain_aggregate\|rows_without_match, message, count? }], check: { status: passed\|failed\|inconclusive\|not_checked, reasonCode, evidence } \| null }`. An invalid fragment, a taken name included, is 200 with `valid: false` and runs nothing; `check` is null then and with `run: false`. 30 per user per minute (429 `TOO_MANY_REQUESTS`, `details.retryAfterSeconds`; counted per API process). Audited `semantic_model.candidate_checked` (ids, kind, `valid`, check status, reason code) A `source` that is neither a table name nor a query is `valid: false`. A relationship between two connections is proven on sampled keys in DuckDB; `rows_without_match` then counts sampled keys ([spec](specs/SEMANTIC-MODELS.md#relationships-between-connections-645)). Each check runs on the connection of the dataset concerned; a stored dataset whose source cannot be told is `inconclusive` with `source_unknown`, an unsaved one is 422 `SOURCE_REQUIRED`. A metric is dry-run on the connection of the datasets its formula uses; over several sources it is not run and is `not_checked` with `cross_source_metric`. A query dataset is checked against its query: a refused query or a missing primary key is 200 `valid: false` (problem code `query` at `/source` or `/primary_key`); reason codes `QUERY_NOT_READ_ONLY`, `QUERY_TABLE_NOT_FOUND`, `QUERY_FAILS`, `QUERY_COLUMN_MISSING`, `QUERY_TYPE_MISMATCH`, `KEY_HAS_NULLS`, `KEY_NOT_UNIQUE`, `PRIMARY_KEY_REQUIRED`. A field of one is checked against the query result. 403 `QUERY_DATASETS_DISABLED`. For a query dataset (the `fragment` or the `datasetFragment`) `datasetSource` is the one source its query reads: `{ sourceKey }` of a source the model has, or `{ connectionId, database }`, also of a connection the model does not have (needs `connections:read`, else 403; 404; 422 `SOURCE_NOT_DISCOVERABLE`; nothing is stored). A fragment that states another source is 422 `QUERY_DATASET_SOURCE_NOT_ALLOWED`. A relationship with a query dataset at either end is proved over its query, and a metric is dry-run over it, with the same measures and reason codes; a stored query that no longer passes the read-only rules sends nothing (`inconclusive`, `QUERY_NOT_READ_ONLY`). A query over [several connections](specs/SEMANTIC-MODELS.md#several-connections-676) is read in DuckDB: a column type that cannot be carried is `inconclusive` with `input_type_not_supported`, a table over the row cap is `inconclusive` with `input_too_large`, and a metric that mixes such a dataset with a dataset of a connection is `inconclusive` with `QUERY_DATASET_NOT_SUPPORTED_YET`. |
+| POST | `/semantic-models/:id/elements/check` | Body `{ kind, fragment, dataset? (new field), elementId? (the stored element it replaces), datasetFragment? (relationship only: a dataset not saved yet, used as one side), datasetSource? (only for a new dataset, or for the datasetFragment of a relationship), run? (default true) }`. Nothing is stored; `If-Match` optional, a stale one is 409. 200 `{ valid, problems, documentProblems, warnings: [{ code: plain_aggregate\|rows_without_match, message, count? }], check: { status: passed\|failed\|inconclusive\|not_checked, reasonCode, evidence } \| null }`. An invalid fragment, a taken name included, is 200 with `valid: false` and runs nothing; `check` is null then and with `run: false`. 30 per user per minute (429 `TOO_MANY_REQUESTS`, `details.retryAfterSeconds`; counted over all API processes). Audited `semantic_model.candidate_checked` (ids, kind, `valid`, check status, reason code) A `source` that is neither a table name nor a query is `valid: false`. A relationship between two connections is proven on sampled keys in DuckDB; `rows_without_match` then counts sampled keys ([spec](specs/SEMANTIC-MODELS.md#relationships-between-connections-645)). Each check runs on the connection of the dataset concerned; a stored dataset whose source cannot be told is `inconclusive` with `source_unknown`, an unsaved one is 422 `SOURCE_REQUIRED`. A metric is dry-run on the connection of the datasets its formula uses; over several sources it is not run and is `not_checked` with `cross_source_metric`. A query dataset is checked against its query: a refused query or a missing primary key is 200 `valid: false` (problem code `query` at `/source` or `/primary_key`); reason codes `QUERY_NOT_READ_ONLY`, `QUERY_TABLE_NOT_FOUND`, `QUERY_FAILS`, `QUERY_COLUMN_MISSING`, `QUERY_TYPE_MISMATCH`, `KEY_HAS_NULLS`, `KEY_NOT_UNIQUE`, `PRIMARY_KEY_REQUIRED`. A field of one is checked against the query result. 403 `QUERY_DATASETS_DISABLED`. For a query dataset (the `fragment` or the `datasetFragment`) `datasetSource` is the one source its query reads: `{ sourceKey }` of a source the model has, or `{ connectionId, database }`, also of a connection the model does not have (needs `connections:read`, else 403; 404; 422 `SOURCE_NOT_DISCOVERABLE`; nothing is stored). A fragment that states another source is 422 `QUERY_DATASET_SOURCE_NOT_ALLOWED`. A relationship with a query dataset at either end is proved over its query, and a metric is dry-run over it, with the same measures and reason codes; a stored query that no longer passes the read-only rules sends nothing (`inconclusive`, `QUERY_NOT_READ_ONLY`). A query over [several connections](specs/SEMANTIC-MODELS.md#several-connections-676) is read in DuckDB: a column type that cannot be carried is `inconclusive` with `input_type_not_supported`, a table over the row cap is `inconclusive` with `input_too_large`, and a metric that mixes such a dataset with a dataset of a connection is `inconclusive` with `QUERY_DATASET_NOT_SUPPORTED_YET`. |
 
 | Status and code | When | `details` |
 |-----------------|------|-----------|
@@ -3401,7 +3582,7 @@ Both have the same routes and answers. A personal access token is accepted. Read
 }
 ```
 
-`actor` is `null` when no person did it. `semanticModel` is `{ id, name }` in a version `data_connected`, which connected that semantic model to the ontology and lists no elements; else `null`. `renamedDomains` is `{ total, domains: [{ from, to }] }` in a version `imported` of a business layer whose Excel workbook renamed domains, those merged into another one included: at most 3 are listed and `total` counts all. Else it is `null`, also for versions stored before this field. The first read of a model or a layer without history stores its first version (`action: "baseline"`, no person, no elements). `historyStartsAt` is the time of the oldest version after which none is missing: older single versions stay when they are pinned, or needed to go back. `retentionDays` is the setting `changeHistory.retentionDays`; 0 keeps everything.
+`actor` is `null` when no person did it. `semanticModel` is `{ id, name }` in a version `data_connected`, which connected that semantic model to the ontology and lists no elements; else `null`. Without `use` on that model it is `{ "hidden": true }`. `renamedDomains` is `{ total, domains: [{ from, to }] }` in a version `imported` of a business layer whose Excel workbook renamed domains, those merged into another one included: at most 3 are listed and `total` counts all. Else it is `null`, also for versions stored before this field. The first read of a model or a layer without history stores its first version (`action: "baseline"`, no person, no elements). `historyStartsAt` is the time of the oldest version after which none is missing: older single versions stay when they are pinned, or needed to go back. `retentionDays` is the setting `changeHistory.retentionDays`; 0 keeps everything.
 
 **`GET H/:version`** gives the same fields, `previousVersion`, `restorableWhole` and a page of elements in `items` (`page`, `pageSize` 50, at most 200), changed ones first:
 
@@ -3551,6 +3732,22 @@ The generation context of a semantic model has no length limit and is never cut.
 **`CONTEXT_EXCEEDS_MODEL_WINDOW`** (422; on a run, `progress.errorCode` `context_exceeds_model_window` with `progress.errorDetails`, also in `run_error`): the context does not fit the configured model. `details`: `{ phase, model, contextTokens, promptTokens, modelWindowTokens (null when only the provider knows it), refusedByProvider }`. See [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#context-size-and-the-model-window).
 
 ### Ontologies
+
+Lists and details carry your [`access`](#access-in-lists-and-details) to each item; sharing is the [Share API](#sharing).
+
+**Access applies to every route under `/ontologies/:id`**, also those described in other sections (business layer, history, Doctor, answers, diagnostics, usage, data gaps), on top of the permission stated for the route:
+
+| Routes | Level |
+|---|---|
+| Reads and exports | `use` |
+| Writes (`ontologies:write`), sharing apart | `edit` |
+| `DELETE`, `deletion/*`, changing access or owner | `owner` |
+| `data_agent:diagnostics` routes | `use`; dismissing or restoring a suggestion `edit` |
+| `GET .../answers/:messageId` | `edit` |
+
+No access answers **404** with the body of an unknown id. A level too low answers **403** `ACCESS_LEVEL_REQUIRED` with `details: { required, level }`. The owner and every administrator are `owner`. `GET /ontologies` lists only what you can reach, in `items` and `total`. A switch that is off answers 404 before this check.
+
+**A semantic model you may not use** is `semanticModel: { "hidden": true }`, and `semanticModelId` is absent; `null` still means there is none. This holds in ontology answers, the deletion preview, the business history and a layer restore. `use` on an ontology still shows dataset sources and field names.
 
 Full reference: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md) (list, get, create, delete, graph, RDF export). This section covers the build progress, the deletion progress, the graph slices, creation, deletion, the availability switch, the rebuild action, the value index and verified queries.
 
@@ -3752,7 +3949,9 @@ Poll as described under [`build`](#the-build-object-ob4). The response has no `b
 **Error Cases:**
 - 400 Bad Request - Invalid body, or the semantic model is not `ready` or has no data
 - 403 Forbidden - Missing `ontologies:write`
-- 404 Not Found - Semantic model not found
+- 404 Not Found - Semantic model not found, or no `use` on it (checked before the token budget)
+
+The creator owns the ontology.
 
 ##### An ontology without a semantic model
 
@@ -3822,7 +4021,7 @@ What deleting the ontology would remove, as counts only: never a chat title, a q
 - `chats` leaves benchmark chats out (they are deleted too). `people` counts their owners, `yours` the caller's own chats, `activeShares` links that are neither revoked nor expired.
 - `concepts.byPeople`: concepts with an `origin` other than `seeded`, or `reviewed`. An edit of a seeded draft changes neither.
 - `graph` is `null`, never zeros, when Neo4j does not answer within 3 seconds or the ontology has no graph.
-- `semanticModel` is `null` for [an ontology without a semantic model](#an-ontology-without-a-semantic-model).
+- `semanticModel` is `null` for [an ontology without a semantic model](#an-ontology-without-a-semantic-model), and `{ "hidden": true }` when you may not use it.
 - `blockedBy`: `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING` or `null`.
 
 **Errors:** 403; 404 unknown ontology.
@@ -3853,7 +4052,7 @@ Switch the ontology on or off for the Data Agent. Off keeps it out of new chats,
 ```json
 { "statusCode": 409, "code": "ONTOLOGY_NOT_AVAILABLE", "message": "This ontology is not available in the Data Agent", "timestamp": "...", "path": "/api/data-agent/chats" }
 ```
-`GET /data-agent/chats/:id` keeps working and returns `ontology.dataAgentEnabled`. Behaviour table: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md), "Availability in the Data Agent".
+`GET /data-agent/chats/:id` keeps working and returns `ontology.dataAgentEnabled`. Without access to the ontology the refusal is not this one but the one of [access to the ontology](#access-to-the-ontology-acc7), which comes first. Behaviour table: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md), "Availability in the Data Agent".
 
 #### GET /ontologies/:id/graph and GET /ontologies/:id/rdf
 The graph's nodes and edges, and the same as RDF Turtle (`ontologies:read`; shapes in [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md)). A dataset built from a query has `sourceKind: "query"`, `sourceTables` and an empty `source`; in RDF, `knecta:sourceKind` and `knecta:readsTable` in place of `knecta:source`. A query over several connections also has `sourceKeys` and no `sourceKey`. The query is never returned.
@@ -3947,7 +4146,7 @@ Connect a semantic model to [an ontology without one](#an-ontology-without-a-sem
 **Error Cases:**
 - 400 Bad Request - Invalid body, or the semantic model is not `ready` or has no data
 - 403 Forbidden - A permission is missing
-- 404 Not Found - Ontology or semantic model not found
+- 404 Not Found - Ontology or semantic model not found, or no access: `edit` on the ontology and `use` on the semantic model are needed
 - 409 Conflict - `ONTOLOGY_HAS_SEMANTIC_MODEL`: it has one already. Of two requests at the same moment, one connects and the other gets this answer
 - 409 Conflict - `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING` or `SEMANTIC_MODEL_DELETING`
 - 409 Conflict - `CONFLICT` with `details.reason: "concurrent_write"`: the business model was changed at the same moment. Nothing is stored and no build starts; try again
@@ -4247,7 +4446,7 @@ Concepts, their relationships and mappings, in the [Apache Ossie](https://github
 | GET | `/ontologies/:id/business/concepts/:name/mapping` | `ontologies:read` | `{ concept, version, mapping }` (`mapping` null when none) |
 | PUT | `/ontologies/:id/business/concepts/:name/mapping` | `ontologies:write` | Body: an Ossie `ConceptMapping` (`concept` optional, must match). Neither `object_mappings` nor `link_mappings` removes the mapping. `If-Match` optional; increments the concept version. A mapping on [an ontology without a semantic model](#an-ontology-without-a-semantic-model) is 409 `ONTOLOGY_NO_SEMANTIC_MODEL` |
 | POST | `/ontologies/:id/business/validate` | `ontologies:write` | `{ ontology?, mapping?, concept?, conceptMapping?, originalName? }` → 200 `{ valid, problems }`; saves nothing. A given `ontology` document needs `version: "0.3.0.dev0"` (`shape` problem) |
-| GET | `/ontologies/:id/business/export?part=ontology\|mapping&format=yaml\|json` | `ontologies:read` | The whole document as an attachment: `<ontology>.ontology.yaml`, `<ontology>.mapping.json`, ... The mapping's references have `name` and a relative `iri` (see **Import** below) |
+| GET | `/ontologies/:id/business/export?part=ontology\|mapping&format=yaml\|json` | `ontologies:read` | The whole document as an attachment: `<ontology>.ontology.yaml`, `<ontology>.mapping.json`, ... The mapping's references have `name` and a relative `iri` (see **Import** below). Without `use` on the semantic model, its reference has the name of the ontology and no `iri` |
 | GET | `/ontologies/:id/business/concepts/:name/export?format=yaml\|json` | `ontologies:read` | One concept as an attachment `<concept>.yaml`; `ETag` = version |
 | GET | `/ontologies/business/template?format=yaml\|json` | `ontologies:read` | A starter file for a new ontology, attachment `knecta-ontology-starter.yaml` or `.json` (default `yaml`, another value 400): the examples of the Excel template as an Ossie document, with the domain `Sales`. The YAML starts with a comment on how to use it; JSON has that text as the ontology's `description`, which an import stores. A `merge` import keeps the ontology's name; a `replace` gives the business record the file's `name`, `Example`. No job, not audited |
 | POST | `/ontologies/:id/business/seed` | `ontologies:write` | `{ mode?: "initial" \| "add_missing" \| "fill_domains" \| "map_unmapped" \| "refresh_descriptions", dryRun?, includeUnrecorded? }` (body optional; 409 `ONTOLOGY_NO_SEMANTIC_MODEL` in every mode without a semantic model) → 201 `{ mode, added, datasets: [{ dataset, concept?, mapped, keySource?, skipped? }], warnings, layerVersion }`. Seeds a draft model from the semantic model (deterministic; concepts `origin: seeded`, `reviewStatus: draft`). `initial`: 409 `details.reason: "exists"` when a business model exists. `add_missing`: adds concepts only for datasets no concept maps to, never changes a stored concept, and adds no second concept for a dataset whose seeded concept exists without a mapping (paired by the name a first seed gives the dataset, so a renamed unmapped concept does not count and its dataset is still seeded). `datasets[].skipped` is `already_mapped` or `unmapped_concept`; an `unmapped_concept` entry is `{ dataset, concept, mapped: false, skipped }` (also for a dataset without fields whose concept exists), and `map_unmapped` is what gives such a concept its mapping (it reports the one without fields as `no_matching_dataset`). A new concept links to an unmapped stored concept by its stored name. When nothing is added nothing is written and `datasets[]` is still returned. The key of a concept is the dataset's `primary_key`, else a `unique_keys` entry (one a relationship points at first), else the `to_columns` most relationships into the dataset name; with none the concept is mapped by row identity (every field, no `identify_by`). `keySource` is `primary_key`, `unique_key`, `relationship`, `row` or `none` (no fields, so no mapping). 400 when the semantic model has no data. `fill_domains` seeds nothing: each entity concept without a domain whose mapping reads exactly one dataset takes that dataset's domain; 201 `{ mode: "fill_domains", dryRun, filled, alreadyAssigned, noDatasetDomain, layerVersion }`; a concept that has a domain is never changed; no `If-Match`. `map_unmapped` seeds nothing: each entity concept with no mapping takes the seed's mapping for the concept of the same name; a concept that has a mapping is never changed, and `identify_by` is set only where there is none; 201 `{ mode: "map_unmapped", mapped: [{ concept, dataset, keySource }], skipped: [{ concept, reason: "no_matching_dataset" \| "relationships_changed" }], layerVersion }`; no write when there is nothing to map; no `If-Match`; audited `ontology.business_seeded` (mode and counts). `refresh_descriptions` seeds nothing and calls no model: each concept of a dataset or field of the current model that is a seeded draft and still has the description the seed wrote takes that element's current description; nothing else of a concept changes, and a concept whose element is gone is left alone and not counted; 201 `{ mode: "refresh_descriptions", dryRun, refreshed, skipped: { not_seeded, reviewed, edited, no_seed_record, unchanged }, layerVersion }` (counts). `not_seeded`: not made by the seed; `reviewed`: no longer a draft; `edited`: the description no longer has the recorded hash, or changed between the read and the write; `no_seed_record`: seeded before the hash was recorded; `unchanged`: has the model's text already. `includeUnrecorded` also refreshes a `no_seed_record` concept at concept version 1 (never written since the seed); one that a domain fill, a mapping repair or a rename has touched stays `no_seed_record`, so an earlier edit is never overwritten, and can only be corrected by hand in the concept editor. `dryRun` writes nothing and answers the same counts. `dryRun` or `includeUnrecorded` with another mode is 400; 409 `ONTOLOGY_DELETING` on a write; no `If-Match`; a write is audited `ontology.business_seeded` (mode and counts, never a description). See [Domains](#business-layer-domains-smq20). See [`ONTOLOGY.md`, Seed](specs/ONTOLOGY.md#seed-bo5) |
@@ -5004,7 +5203,7 @@ Start a check-up in the background. **Permission:** `ontologies:write`
 
 Datasets from a query have their own codes: `query_table_removed`, `query_dry_run_failed`, `query_dry_run_inconclusive`, `query_not_read_only`, `query_unreadable`, `query_column_missing`, `query_column_type_changed`, `query_new_column`, `query_key_not_unique` and `query_key_inconclusive`. Their evidence holds `tables`, `count`, `existenceConfirmed`, `reason`, `engineCode`, `rules`, `fields`, `storedType`, `liveType`, `change`, `renameCandidates`, `columns`, `hasNulls` or `sampleRows`, by code, never the query. `query_dry_run_failed` with the reason `fails_on_rows` comes from a full examination (`layer` `semantic_model`): the query runs with no rows and fails once rows are read; `sampleRows` is the most rows it read. On `query_table_removed`, `query_dry_run_failed`, `query_not_read_only` and `query_key_not_unique`, `subject` also holds `cause`, a string of codes and digests that is part of the `fingerprint`: another cause under the same dataset is a new finding. `table_removed`, `column_removed` and `table_unreadable` may also hold `queryDatasets`. Two treatment actions, `edit_query` and `choose_key`, name the dataset in `params.dataset`. For a query over several connections, evidence also holds `sourceKeys`, `tableSources` (the connection of each entry of `tables`) or `sourceKey`, and `reason` can be `input_too_large`. See the [catalogue](specs/ONTOLOGY-DOCTOR.md#query-datasets).
 
-`treatment` is the recommended action; Knecta does not apply it. The grant statement of `grant_read_access` names the connection's user or role only for a caller with `connections:read`; others get the placeholder `<role>` ([specification](specs/ONTOLOGY-DOCTOR.md#4-finding-catalogue)).
+`treatment` is the recommended action; Knecta does not apply it. The grant statement of `grant_read_access` names the connection's user or role only for a caller with `connections:read` who is owner of that connection (administrators included); others get the placeholder `<role>` ([specification](specs/ONTOLOGY-DOCTOR.md#4-finding-catalogue)).
 
 **Error Cases:** 400 invalid query, 404 run not found.
 
@@ -5068,11 +5267,24 @@ The finding counts again. **Permission:** `ontologies:write`
 
 Full behaviour: [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md). All routes are under `/api/data-agent`.
 
+#### Access to the ontology (ACC.7)
+
+Asking needs the permission and `use` on the ontology ([Access control](specs/ACCESS-CONTROL.md#9-data-agent)). The level is read on each request. A personal access token has the rights of its user. The order of refusals is: no access, then 409 `ONTOLOGY_NOT_AVAILABLE`, then 429 `TOKEN_BUDGET_EXCEEDED`.
+
+| Request without access to the ontology | Answer |
+|---|---|
+| `POST /chats`, `GET /ontologies/:id/starter-questions` | 404, as for an unknown id |
+| `POST /chats/:id/messages` | 403 `ONTOLOGY_ACCESS_REMOVED` |
+| `POST /chats/:chatId/messages/:messageId/stream` | 403 `ONTOLOGY_ACCESS_REMOVED`; the message ends `failed` with `ontology_access_removed` |
+| `POST /preferences` for that ontology, `PATCH /preferences/:id` of one of its preferences | 404 |
+
+The owner of a chat still reads, exports, renames, rates and deletes it. `GET /chats/:id` answers `ontologyAccess`: `ok`, `none` (no access) or `off` (switched off for the Data Agent, or being deleted). An answer already being written finishes. A public link to an old chat can still be made and opened (until ACC.8). The id of the semantic model is not in the metadata of `GET /chats/:id` or of the stream events. In a [diagnostics bundle](#diagnostics-downloads-diag3) of your own chat it is left out without access to that model.
+
 | Method | Path | Permission | Notes |
 |---|---|---|---|
 | POST | `/chats` | `data_agent:write` | Create a chat for a ready ontology |
 | GET | `/chats` | `data_agent:read` | Own chats, paginated |
-| GET | `/chats/:id` | `data_agent:read` | Chat with `ontology` (`name`, `status`, `dataAgentEnabled`) and `messages`; assistant messages carry `feedback` (not in benchmark chats) |
+| GET | `/chats/:id` | `data_agent:read` | Chat with `ontology` (`name`, `status`, `dataAgentEnabled`), `ontologyAccess` (`ok`, `none` or `off`) and `messages`; assistant messages carry `feedback` (not in benchmark chats) |
 | PATCH | `/chats/:id` | `data_agent:write` | Rename |
 | DELETE | `/chats/:id` | `data_agent:delete` | 204 |
 | POST | `/chats/:id/messages` | `data_agent:write` | Creates the user message and a pending assistant message. Body `{ content, mode? }`: `mode` is `standard` (default) or `deep_research` (DA4.15) |
@@ -5174,7 +5386,7 @@ Headers: `Content-Disposition: attachment; filename="..."` and `Cache-Control: n
 - **404** `dataAgent.diagnostics.enabled` is off; the chat is unknown, not the caller's, or a benchmark trial chat; on the message route, a message that is not an assistant message of the chat.
 - **429** `TOO_MANY_REQUESTS` with `Retry-After` (seconds).
 
-**Rate limit:** 20 downloads per user per minute, counted across both routes (in memory, per API process). A request that ends in 404 for a chat or message counts; one refused with 400, or while the switch is off, does not.
+**Rate limit:** 20 downloads per user per minute, counted across both routes (counted over all API processes). A request that ends in 404 for a chat or message counts; one refused with 400, or while the switch is off, does not.
 
 **Audit:** each download writes `data_agent.diagnostics_exported` with `chatId`, `messageId` (message route), `level`, `format`, `messageCount` and `scope` (`message` or `chat`). Never a question, SQL, a prompt, a value or a bundle. A failed audit write does not fail the download.
 
@@ -5258,7 +5470,7 @@ The bundles are built while the file is sent. An answer deleted in the meantime 
 5. **429** `TOO_MANY_REQUESTS` with `Retry-After` (export and one answer).
 6. **404** the ontology is unknown; on the one-answer route, also a message that is not an assistant message of a chat of this ontology, or one in a benchmark trial chat.
 
-**Rate limits:** 10 exports per user per minute, and 20 single-answer downloads per user per minute. The export count is shared with the two [Answers downloads](#download); otherwise the two are counted apart from each other and from the owner routes (in memory, per API process). The list has no limit. A request refused with 400, or while the switch is off, does not count.
+**Rate limits:** 10 exports per user per minute, and 20 single-answer downloads per user per minute. The export count is shared with the two [Answers downloads](#download); otherwise the two are counted apart from each other and from the owner routes (counted over all API processes). The list has no limit. A request refused with 400, or while the switch is off, does not count.
 
 **Audit:** neither entry holds a question, SQL, a prompt, a value or a bundle. A failed audit write does not fail the download.
 
@@ -5279,7 +5491,7 @@ What people asked on one ontology, how it was answered and rated, and which answ
 | `GET /data-agent/answers/export` | `data_agent:diagnostics` | 10, the same count | `data_agent.answers_exported` |
 | `GET /ontologies/:id/answers/insights?from=&to=&allTime=&timeZone=` | `data_agent:diagnostics` | 30 (counted apart) | not audited |
 
-Over a limit: 429 `TOO_MANY_REQUESTS` with `Retry-After` (in memory, per API process). An id that is not a UUID, or a parameter that is not valid, is 400. An unknown ontology is 404. The list and the summary answer 404 while `dataAgent.diagnostics.enabled` is off (401 and 403 come first); for one answer see its access table below.
+Over a limit: 429 `TOO_MANY_REQUESTS` with `Retry-After` (counted over all API processes). An id that is not a UUID, or a parameter that is not valid, is 400. An unknown ontology is 404. The list and the summary answer 404 while `dataAgent.diagnostics.enabled` is off (401 and 403 come first); for one answer see its access table below.
 
 ##### History window
 
@@ -5343,7 +5555,7 @@ Audit meta: `ontologyId`, `filters` (every filter key, times in ISO form, null w
 
 ##### One answer
 
-`GET /ontologies/:id/answers/:messageId`. Who gets it:
+`GET /ontologies/:id/answers/:messageId`. It first needs `edit` on the ontology (404 without access, 403 `ACCESS_LEVEL_REQUIRED` with `use`). Then, who gets it:
 
 | Caller | Answers on | Answers off (`dataAgent.diagnostics.enabled`) |
 |---|---|---|
@@ -5352,7 +5564,7 @@ Audit meta: `ontologyId`, `filters` (every filter key, times in ISO form, null w
 | `ontologies:write` only (reviewer) | an answer with feedback or a review; else 403. `conversation` holds only such answers | the same |
 | neither | 403 | 403 |
 
-404 for an unknown message, a message that is not an assistant message of a chat of this ontology, a benchmark trial chat or an answer still `generating` (these come before the feedback check). Then, for a caller who may read the answer, 404 `ANSWER_OUTSIDE_HISTORY` when it is older than the [history window](#history-window) and not kept. The order is: permissions, switch, ontology, message, reviewer access, window.
+404 for an unknown message, a message that is not an assistant message of a chat of this ontology, a benchmark trial chat or an answer still `generating` (these come before the feedback check). Then, for a caller who may read the answer, 404 `ANSWER_OUTSIDE_HISTORY` when it is older than the [history window](#history-window) and not kept. The order is: access to the ontology, permissions, switch, ontology, message, reviewer access, window.
 
 | Field | Meaning |
 |---|---|
@@ -5417,7 +5629,7 @@ The file of every ontology adds `ontology_id` and `ontology` (its name) at the e
 
 **Order of checks:** 401, 403, 404 (`dataAgent.diagnostics.enabled` is off), 400 (`format`, a filter, a time or an id is not valid), 429, then 404 (unknown ontology).
 
-**Rate limit:** 10 downloads per user per minute, **one count** for both routes and [`GET /ontologies/:id/diagnostics/export`](#administrator-diagnostics-diag4) (429 `TOO_MANY_REQUESTS` with `Retry-After`; in memory, per API process). A request refused with 400, or while the switch is off, does not count.
+**Rate limit:** 10 downloads per user per minute, **one count** for both routes and [`GET /ontologies/:id/diagnostics/export`](#administrator-diagnostics-diag4) (429 `TOO_MANY_REQUESTS` with `Retry-After`; counted over all API processes). A request refused with 400, or while the switch is off, does not count.
 
 **Audit:** `data_agent.answers_exported` with `scope` (`ontology` or `all`), `ontologyId` (null for every ontology), `filters` (every filter key, null when not used), `format`, `count` and `truncated`. Never a question or a name. A failed audit write does not fail the download.
 
@@ -5458,7 +5670,7 @@ What people ask on an ontology and what the answers used, from the usage record 
 | `GET /ontologies/:id/answers/usage/elements?kind=&used=&from=&to=&page=&pageSize=` | 30 | not audited |
 | `GET /ontologies/:id/answers/usage/export?format=&from=&to=` | 10 | `data_agent.usage_exported` |
 
-All need `data_agent:diagnostics` (Admin only). **Order of checks:** 401, 403, 404 (`dataAgent.diagnostics.enabled` or `dataAgent.usage.enabled` is off), 400 (a value is not valid), 429 `TOO_MANY_REQUESTS` with `Retry-After` (each route has its own count; in memory, per API process), then 404 (unknown ontology).
+All need `data_agent:diagnostics` (Admin only). **Order of checks:** 401, 403, 404 (`dataAgent.diagnostics.enabled` or `dataAgent.usage.enabled` is off), 400 (a value is not valid), 429 `TOO_MANY_REQUESTS` with `Retry-After` (each route has its own count; counted over all API processes), then 404 (unknown ontology).
 
 **Period.** `from` is inclusive and `to` exclusive, on the time of the answer, both ISO 8601 with a time zone. A `to` that is not after `from` is 400. Without `to` it ends now; without `from` it starts 30 days before its end. The [history window](#history-window) does not cut it.
 
@@ -5658,7 +5870,7 @@ Questions a new chat on the ontology can start with (DA4.22). Built in code, no 
 
 At most 6: first the question text of the ontology's active verified queries, most recently validated first; then, while fewer than 6, one "{Metric} by {dimension}" per metric of the semantic model with business labels (fields a value-index deny pattern matches are never a dimension). A field is named by its display name in the business model, else its label; a generic name ("status") or a field of another dataset than the metric's is preceded by its dataset ("order status", "supplier legal name"). Templates are cached per ontology, `source_model_hash` and version of the business model. [An ontology without a semantic model](#an-ontology-without-a-semantic-model) gets questions about its definitions instead ("What is a Supplier?", `source: "template"`), or `[]` when it defines nothing yet. With `dataAgent.suggestions.enabled` off, `questions` is `[]`.
 
-**Errors:** 404 unknown ontology; 409 `ONTOLOGY_NOT_AVAILABLE` when the ontology is switched off for the Data Agent.
+**Errors:** 404 unknown ontology, or no access to it; 409 `ONTOLOGY_NOT_AVAILABLE` when the ontology is switched off for the Data Agent.
 
 #### Answer feedback (DA4.18)
 
@@ -5743,11 +5955,12 @@ Run the agent for a pending assistant message and stream its progress as Server-
 | Status | When | The message |
 |--------|------|-------------|
 | 404 | The chat is unknown or belongs to another user | unchanged |
+| 403 `ONTOLOGY_ACCESS_REMOVED` | You no longer have access to the chat's ontology | ends `failed` with `metadata.error` `ontology_access_removed`, unless another request already claimed it |
 | 409 `ONTOLOGY_NOT_AVAILABLE` | The chat's ontology is switched off or being deleted | ends `failed` with `metadata.error` `setup_failed`, unless another request already claimed it |
 | 409 `ANSWER_IN_PROGRESS` | Another request claimed the message, it has ended, or it is not a message of this chat | unchanged. Read the chat (`GET /data-agent/chats/:id`) to follow it |
 | 429 `TOKEN_BUDGET_EXCEEDED` | You reached your daily token cap (`details`, `Retry-After`; [AI usage](#ai-usage)). Checked once: an answer that started always finishes | ends `failed` with `metadata.error` `budget_exceeded` |
 
-**An answer that cannot start (#817).** When the request ends after the claim without an answer, the message is stored `failed`, with a sentence as its content and a code in `metadata.error`: `no_user_message` (the chat holds no question) or `setup_failed` (anything else that stopped the run before it could store its own end, such as an ontology that is not ready), `budget_exceeded` (the daily token cap), or `provider_not_available` (the chat names a provider that is off or has no model that is on). The open stream sends `message_error`.
+**An answer that cannot start (#817).** When the request ends after the claim without an answer, the message is stored `failed`, with a sentence as its content and a code in `metadata.error`: `no_user_message` (the chat holds no question) or `setup_failed` (anything else that stopped the run before it could store its own end, such as an ontology that is not ready), `budget_exceeded` (the daily token cap), `ontology_access_removed` (no access to the ontology any more), or `provider_not_available` (the chat names a provider that is off or has no model that is on). The open stream sends `message_error`.
 
 **Answer events (DA2.10):**
 
@@ -6351,7 +6564,7 @@ Download the scorecard (`benchmarks:read`; default `json`). Sent as an attachmen
 - `json`: `{ format: "benchmark-export", version: 1, exportedAt, benchmark, scorecard }`; `scorecard` is exactly `GET /benchmarks/:id/scorecard`, `benchmark` exactly `GET /benchmarks/:id`.
 - `csv` (RFC 4180, CRLF): one row per arm (`scope` = `arm`) then one per arm × category (`scope` = `category`). Columns: `scope, arm_ref, arm_label, mode, control, category, rank, tied, provisional, trials, questions, passes, fails, judged, errors, skipped, accuracy, accuracy_low, accuracy_high, all_trials_pass_questions, all_trials_pass_of, all_trials_pass_share, reliability_score, cost_total_usd, cost_median_per_trial_usd, cost_per_correct_usd, cost_at_least, latency_median_ms, latency_p90_ms, time_to_first_text_median_ms, llm_calls_median, retrieval_recall_mean, top_failure_reason, headline_withheld`. Figures are the scorecard's, unchanged; a text cell starting with `=`, `+`, `-` or `@` is prefixed with `'`, as is one of these after `;`, a tab or a line break inside the text.
 
-Rate limited: 20 exports per user per minute (in memory, per API process); over it, **429** `TOO_MANY_REQUESTS` with `Retry-After`. Audited as `benchmark.exported` (`format`, `status`, `arms`, `trials`). **Error Cases:** 400 unknown format; 404; 429.
+Rate limited: 20 exports per user per minute (counted over all API processes); over it, **429** `TOO_MANY_REQUESTS` with `Retry-After`. Audited as `benchmark.exported` (`format`, `status`, `arms`, `trials`). **Error Cases:** 400 unknown format; 404; 429.
 
 ##### GET /benchmarks/:id/compare?baseline=:otherId
 Compare a benchmark with a baseline (`benchmarks:read`; spec §10). Without `baseline`, the benchmark's stored `baselineId` is used.
@@ -6459,7 +6672,7 @@ All are checked before anything is removed.
 ### Home
 
 #### GET /home/summary
-Everything the home page shows, in one request. **Any signed-in user** (JWT or personal access token); no query parameters. Each section is returned only when the caller holds its permission, otherwise it is `null`. A section that fails to compute is `null` too and is named in `sectionErrors`; the request still answers **200**. Sections are computed in parallel with grouped queries, so the number of database queries does not grow with the number of ontologies or chats. A read: no audit entry.
+Everything the home page shows, in one request. **Any signed-in user** (JWT or personal access token); no query parameters. Each section is returned only when the caller holds its permission, otherwise it is `null`. A section that fails to compute is `null` too and is named in `sectionErrors`; the request still answers **200**. Connections, semantic models and ontologies are only those you have access to ([Access control](specs/ACCESS-CONTROL.md#10-mcp-home-and-work-in-progress)); `recentChats` is your own chats, those on an ontology you lost included. Sections are computed in parallel with grouped queries, so the number of database queries does not grow with the number of ontologies or chats. A read: no audit entry.
 
 **Response:**
 ```json
@@ -6511,9 +6724,9 @@ Everything the home page shows, in one request. **Any signed-in user** (JWT or p
 
 | Field | Meaning |
 |-------|---------|
-| `state` | `new`: no connection. `setup`: connections exist but no ontology is ready and available in the Data Agent. `ready`: at least one such ontology. Not permission gated |
+| `state` | `ready`: at least one ontology you have access to is ready and available in the Data Agent. `nothing_shared`: you have access to no ontology and lack `ontologies:write`. `new`: you have access to no connection. `setup`: any other case. Not permission gated |
 | `defaultOntologyId` | Ontology of the caller's most recently updated chat if it is still in `ontologies`, else the first of `ontologies`, so one without a semantic model only when there is no other or the caller used it; `null` when `ontologies` is empty or `null`. Never an ontology switched off for the Data Agent |
-| `ontologies` | Ontologies with status `ready` and `dataAgentEnabled`, at most 20, most recently used by the caller first, then those with a semantic model, then by name |
+| `ontologies` | Ontologies you have access to, with status `ready` and `dataAgentEnabled`, at most 20, most recently used by the caller first, then those with a semantic model, then by name |
 | `ontologies[].conceptCount` | Business concepts; `null` when the ontology has no business model |
 | `ontologies[].datasetCount` | `tableCount` of its semantic model (`0` without one) |
 | `ontologies[].verifiedAnswerCount` | Verified queries with status `active` |
@@ -6523,7 +6736,7 @@ Everything the home page shows, in one request. **Any signed-in user** (JWT or p
 | `recentChats[].lastAnswer` | Outcome of the chat's last assistant message, or `null` for a chat with no answer yet (see below) |
 | `attention` | At most 5 items, most severe first, then newest (see below) |
 | `counts` | `connections`, `semanticModels`, `ontologies`; each `null` without its read permission |
-| `setup` | Only when `state` is not `ready`, otherwise `null` (see below) |
+| `setup` | Only when `state` is `new` or `setup`, otherwise `null` (see below) |
 | `sectionErrors` | Names of sections that failed to compute; each of those is `null` in the response |
 
 **Section permissions:**
@@ -6629,7 +6842,7 @@ The background jobs the caller started: those that run, and those that ended in 
 }
 ```
 
-(`steps` is shortened here.) `items` is newest first by start, at most 20; a job that runs is kept before one that ended. `progress` is the view every job has (`JobProgressView`). `id` is unique within its `type`: for a build, a deletion and a value index refresh it is the id of the ontology. `href` is the page of the web app that shows the job. A type that cannot be read is named in `unavailable` and its jobs are missing; the request still answers **200**.
+(`steps` is shortened here.) `items` is newest first by start, at most 20; a job that runs is kept before one that ended. `progress` is the view every job has (`JobProgressView`). `subject.name` is `null` when it is not known any more, or for an ontology or semantic model you no longer have access to. `id` is unique within its `type`: for a build, a deletion and a value index refresh it is the id of the ontology. `href` is the page of the web app that shows the job. A type that cannot be read is named in `unavailable` and its jobs are missing; the request still answers **200**.
 
 | `type` | Job | Listed with | `subject.kind` |
 |--------|-----|-------------|----------------|
@@ -6926,6 +7139,7 @@ Readiness check of the database and Neo4j.
 
 **Error Cases:**
 - 503 Service Unavailable - As for `GET /health`
+- 503 Service Unavailable - The process was told to stop and is finishing its answers (`SHUTDOWN_DRAIN_SECONDS` above 0, #1405): `message` `The server is stopping`, `details` `{ "shutdown": { "status": "down" } }`. `GET /health/live` stays 200 and requests are still served
 
 ---
 
@@ -7070,6 +7284,7 @@ The common codes; routes with their own codes list them in their sections.
 | `BAD_REQUEST` | 400 | Invalid request, schema validation included (`details.fields`, see [Error Response](#error-response)) |
 | `VALIDATION_ERROR` | 400 | Invalid body on some benchmark suite and public pack routes |
 | `ONTOLOGY_NOT_AVAILABLE` | 409 | The ontology is switched off for the Data Agent, or being deleted |
+| `ONTOLOGY_ACCESS_REMOVED` | 403 | You no longer have access to the ontology of your chat |
 | `PAYLOAD_TOO_LARGE` | 413 | Request body over the route's transport limit |
 | `FILE_TOO_LARGE` | 413 | A storage upload over the size limit |
 | `FILE_TYPE_NOT_ALLOWED` | 415 | A storage upload of an unknown or not allowed type |
@@ -7115,6 +7330,15 @@ The common codes; routes with their own codes list them in their sections.
 | `NO_OTHER_SIGN_IN_METHOD` | 409 | Password sign-in cannot be turned off: no single sign-on provider |
 | `WOULD_LOCK_OUT_SUPER_ADMIN` | 409 | Password sign-in cannot be turned off: the super administrator has no single sign-on identity |
 | `USE_SIGN_IN_METHOD_ROUTE` | 400 | A system-settings write tried to change `auth.password.enabled` |
+| `ACCESS_LEVEL_REQUIRED` | 403 | You can see the item, but the route needs a higher level; `details.required`, `details.level` (see [Sharing](#sharing)). Without any access the answer is 404, as for an unknown id |
+| `LEVEL_NOT_ALLOWED` | 422 | A connection cannot be shared with `edit` |
+| `SUBJECT_NOT_FOUND` | 422 | No group, or no active user, has the id to share with |
+| `SUBJECT_IS_OWNER` | 422 | The person to share with owns the item |
+| `OWNER_NOT_ALLOWED` | 422 | The new owner is not an active user whose role has the write permission of the item |
+| `GRANT_NOT_FOUND` | 404 | The item is not shared by a grant with this id |
+| `GROUP_NOT_FOUND` | 404 | No group with this id |
+| `GROUP_NAME_TAKEN` | 409 | Another group has the name, without regard to letter case |
+| `USERS_NOT_FOUND` | 422 | A member list of a group names users that do not exist; `details.userIds` |
 | `INVALID_ROLE` | 400 | Unknown role in `POST /users` or `POST /users/invitations` |
 | `USER_EXISTS` | 409 | A user (or invitation) with this email exists |
 | `NO_PASSWORD` | 409 | Unlock or require-password-change on a user without a password |
@@ -7133,7 +7357,7 @@ The common codes; routes with their own codes list them in their sections.
 | `PROVIDER_NAME_TAKEN` | 409 | Another LLM provider has this name (create, update) |
 | `PROVIDER_NOT_AVAILABLE` | 409 | The LLM provider named by its id is switched off or was deleted, or a question names a provider without a model that is on |
 | `LLM_NOT_CONFIGURED` | 409 | `domains/suggest` needs a model call and no LLM provider is configured |
-| `RATE_LIMITED` | 429 | More than 10 domain suggestions, 20 dataset query tests (`from-query`, and a replace that changes a dataset's query, count as tests) or 20 dataset query drafts a minute by one user; `details.retryAfterSeconds` |
+| `RATE_LIMITED` | 429 | More than 10 domain suggestions, 20 dataset query tests (`from-query`, and a replace that changes a dataset's query, count as tests) or 20 dataset query drafts a minute by one user, or more than 60 searches of `GET /access/subjects`; `details.retryAfterSeconds` |
 | `DOCTOR_DISABLED` | 403 | `ontologyDoctor.enabled` is off in the system settings |
 | `ONTOLOGY_BUILDING` | 409 | The ontology is being built (check-up start, ontology delete) |
 | `ONTOLOGY_DELETING` | 409 | The ontology is being deleted: a second delete, or a write, build or check-up of it (see [A `deleting` ontology](#a-deleting-ontology)) |
@@ -7165,7 +7389,7 @@ A route that waits for a data source or a model has 50 seconds. After that it an
 
 > **Note:** There is no global rate limiter in the application; only the routes below (and those whose sections state a limit) are limited. Consider adding `@nestjs/throttler` or Nginx rate limiting before production deployment.
 
-Routes limited in the API process today include `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour), `GET /api/benchmarks/:id/export` (20 per user per minute) the two owner diagnostics downloads (20 per user per minute, shared), the administrator diagnostics export and the two Answers downloads (10 per user per minute, one shared count), the administrator single-answer download (20 per user per minute), the Answers list and summary (120 per user per minute each) and one answer on the Answers routes (20 per user per minute); these answer 429 with `Retry-After`. The catalog and the [change history](#change-history-ch5) routes (120 per user per minute, a comparison 60, a restore of one element 30, of a whole model or layer 10), the Ontology Doctor export (20), business search (60) and several semantic model AI, test, check, drift and catalog routes are limited too; see their sections. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
+Routes limited in the API process today include `POST /api/auth/login` (10 per client address per minute), `POST /api/oauth/register` (20 per IP per hour), `GET /api/benchmarks/:id/export` (20 per user per minute) the two owner diagnostics downloads (20 per user per minute, shared), the administrator diagnostics export and the two Answers downloads (10 per user per minute, one shared count), the administrator single-answer download (20 per user per minute), the Answers list and summary (120 per user per minute each) and one answer on the Answers routes (20 per user per minute); these answer 429 with `Retry-After`. The catalog and the [change history](#change-history-ch5) routes (120 per user per minute, a comparison 60, a restore of one element 30, of a whole model or layer 10), the Ontology Doctor export (20), business search (60), the search for people and groups (`GET /api/access/subjects`, 60 per user per minute) and several semantic model AI, test, check, drift and catalog routes are limited too; see their sections. Password sign-in is also locked per email after repeated failures (423 `ACCOUNT_LOCKED`).
 
 **Recommended limits:**
 

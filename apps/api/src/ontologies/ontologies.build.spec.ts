@@ -14,6 +14,7 @@ import { setDatasetQuery } from '../semantic-models/sources/dataset-source';
 import { fakeGraphStore } from '../../test/helpers/neo-graph-load.fake';
 import { GraphBusyTimeoutError } from './build/graph-fence';
 import { fakeGraphFence } from '../../test/helpers/graph-fence';
+import { openAccess } from '../../test/helpers/open-access';
 
 const ID = 'ont-1';
 const USER = 'user-1';
@@ -138,7 +139,8 @@ function setup() {
     events as any,
     new OntologyBuildService(prisma),
   );
-  const create = () => service.create({ name: 'Nómina', semanticModelId: 'sm-1' } as any, USER) as Promise<any>;
+  Object.assign(service, { access: openAccess(prisma) });
+  const create = () => service.create({ name: 'Nómina', semanticModelId: 'sm-1' } as any, { id: USER, roles: [] }) as Promise<any>;
   /** An ontology as an earlier build left it. */
   const stored = (status: string, build?: { status: string; steps: BuildStep[]; kind?: string; report?: unknown }) => {
     Object.assign(row, { id: ID, name: 'Nómina', semanticModelId: 'sm-1', status });
@@ -240,7 +242,7 @@ describe('OntologiesService: the steps of a build', () => {
     const failedStep = initialSteps().map((s, i): BuildStep => ({ ...s, state: i === 0 ? 'done' : i === 1 ? 'failed' : 'waiting' }));
 
     it.each<[string, (t: Setup) => Promise<unknown>]>([
-      ['a creation', (t) => t.service.createInBackground({ name: 'Nómina', semanticModelId: 'sm-1' } as any, USER)],
+      ['a creation', (t) => t.service.createInBackground({ name: 'Nómina', semanticModelId: 'sm-1' } as any, { id: USER, roles: [] })],
       ['a rebuild', (t) => (t.stored('ready'), t.service.rebuildInBackground(ID, USER))],
       ['a retry', (t) => (t.stored('ready', { status: 'partial', steps: failedStep }), t.service.retryBuild(ID, USER))],
     ])('%s belongs to the person who started it, whatever the request ran as', async (_name, start) => {
@@ -264,7 +266,7 @@ describe('OntologiesService: the steps of a build', () => {
     const refused = { status: 429, response: { code: 'TOKEN_BUDGET_EXCEEDED' } };
 
     it.each<[string, (t: Setup) => Promise<unknown>]>([
-      ['a creation', (t) => t.service.createInBackground({ name: 'Nómina', semanticModelId: 'sm-1' } as any, USER)],
+      ['a creation', (t) => t.service.createInBackground({ name: 'Nómina', semanticModelId: 'sm-1' } as any, { id: USER, roles: [] })],
       ['a rebuild', (t) => t.service.rebuildInBackground(ID, USER)],
       ['a retry', (t) => t.service.retryBuild(ID, USER)],
     ])('%s is refused and changes nothing', async (_name, start) => {
@@ -291,7 +293,7 @@ describe('OntologiesService: the steps of a build', () => {
         hooks.onProjected!();
         return { embedding: await embed(['c']) };
       });
-      await t.service.createInBackground({ name: 'Nómina', semanticModelId: 'sm-1' } as any, USER);
+      await t.service.createInBackground({ name: 'Nómina', semanticModelId: 'sm-1' } as any, { id: USER, roles: [] });
       await t.idle();
       expect(t.row.status).toBe('ready');
       expect(t.buildRow.status).toBe('partial');
@@ -399,7 +401,7 @@ describe('OntologiesService: the steps of a build', () => {
 
   it('createInBackground answers with the build that has just started', async () => {
     const t = setup();
-    const answer = await t.service.createInBackground({ name: 'Nómina', semanticModelId: 'sm-1' } as any, USER);
+    const answer = await t.service.createInBackground({ name: 'Nómina', semanticModelId: 'sm-1' } as any, { id: USER, roles: [] });
     expect(answer).toMatchObject({ status: 'creating', build: { kind: 'create', status: 'running', percent: 0, stepIndex: 1, stepCount: 5 } });
     while ((t.service as any).runningBuilds.size > 0) await new Promise((r) => setImmediate(r));
     expect(t.row.status).toBe('ready');

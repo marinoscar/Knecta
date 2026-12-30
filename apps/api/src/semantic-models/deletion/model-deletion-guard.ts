@@ -4,8 +4,9 @@
  * itself, so every writer can import them. The writers are listed in
  * `test/architecture/semantic-model-deletion.spec.ts`.
  */
-import { ConflictException, HttpException, NotFoundException } from '@nestjs/common';
+import { ConflictException, HttpException } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
+import { itemNotFound } from '../../access/access-items';
 
 /** Body code of the 409 of a write, a run or a second deletion of a semantic model that is being deleted. */
 export const SEMANTIC_MODEL_DELETING = 'SEMANTIC_MODEL_DELETING';
@@ -24,7 +25,7 @@ export function assertModelNotDeleting(model: { status?: string | null }): void 
 type Tx = Pick<Prisma.TransactionClient, '$queryRaw'>;
 
 function assertThereAndNotDeleting(rows: { status: string }[], semanticModelId: string): void {
-  if (rows?.length === 0) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
+  if (rows?.length === 0) throw itemNotFound('semantic_model', semanticModelId);
   assertModelNotDeleting(rows?.[0] ?? {});
 }
 

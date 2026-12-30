@@ -7,9 +7,10 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { itemNotFound } from '../../access/access-items';
 import type { ForeignKeyInfo, TableInfo } from '../../connections/drivers/driver.interface';
 import { DiscoveryService } from '../../discovery/discovery.service';
-import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { RateLimiter } from '../../oauth/rate-limiter';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { OSIDataset, OSIRelationship } from '../agent/osi/types';
 import { createConcurrencyLimiter } from '../agent/utils/concurrency';
@@ -90,8 +91,8 @@ interface LoadedModel {
 @Injectable()
 export class AuthoringTablesService {
   private readonly logger = new Logger(AuthoringTablesService.name);
-  readonly listLimiter = new InMemoryRateLimiter(AUTHORING_TABLES_RATE_LIMIT, RATE_WINDOW_MS);
-  readonly fromTableLimiter = new InMemoryRateLimiter(AUTHORING_TABLES_RATE_LIMIT, RATE_WINDOW_MS);
+  readonly listLimiter = new RateLimiter('semantic-model.tables-available', AUTHORING_TABLES_RATE_LIMIT, RATE_WINDOW_MS);
+  readonly fromTableLimiter = new RateLimiter('semantic-model.from-table', AUTHORING_TABLES_RATE_LIMIT, RATE_WINDOW_MS);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -100,8 +101,8 @@ export class AuthoringTablesService {
   ) {}
 
   /** Counts one request of the route for the user; 429 (details.retryAfterSeconds) over 60 per minute. */
-  checkRateLimit(route: 'list' | 'fromTable', userId: string): void {
-    const hit = (route === 'list' ? this.listLimiter : this.fromTableLimiter).hit(userId);
+  async checkRateLimit(route: 'list' | 'fromTable', userId: string): Promise<void> {
+    const hit = await (route === 'list' ? this.listLimiter : this.fromTableLimiter).hit(userId);
     if (!hit.allowed) {
       throw new HttpException(
         {
@@ -210,7 +211,7 @@ export class AuthoringTablesService {
       where: { id },
       select: { id: true, model: true, sources: MODEL_SOURCES_INCLUDE },
     });
-    if (!model) throw new NotFoundException(`Semantic model with ID ${id} not found`);
+    if (!model) throw itemNotFound('semantic_model', id);
     const def = definitionOf(model.model);
     if (!def) throw new ConflictException({ code: 'MODEL_EMPTY', message: 'The semantic model has no document' });
     const stored = sourcesToRead(model);

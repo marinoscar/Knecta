@@ -14,6 +14,7 @@ import { expect, test, type APIRequestContext, type Download, type Locator, type
 import ExcelJS from 'exceljs';
 import JSZip from 'jszip';
 import { readFile } from 'node:fs/promises';
+import { shareItem } from '../helpers/share.helper';
 
 const env = (name: string) => process.env[name] ?? '';
 const BASE_URL = env('BASE_URL');
@@ -642,8 +643,13 @@ test('A reader sees the domains without concepts and their descriptions, and not
   await send(page.request, 'post', `/ontologies/${id}/business/domains`, { name: 'Training', description: DESCRIPTION }, 0);
   await send(page.request, 'post', `/ontologies/${id}/business/domains`, { name: 'Sites', description: null }, 1);
 
+  const reader = 'lucia.herrera@example.com';
+  const ownerToken = token;
   await page.context().clearCookies();
-  await signIn(page, 'lucia.herrera@example.com', 'viewer');
+  await signIn(page, reader, 'viewer');
+  // The new ontology is private until its owner shares it
+  expect((await page.request.get(`/api/ontologies/${id}`, { headers: bearer() })).status()).toBe(404);
+  await shareItem(page.request, ownerToken, 'ontologies', id, reader, 'use');
   await page.goto(`/ontologies/${id}`);
   const map = page.getByRole('navigation', { name: 'Domains' });
   await expect(map.getByRole('listitem')).toHaveText(['Sites, no concepts yet', 'Training, no concepts yet']);

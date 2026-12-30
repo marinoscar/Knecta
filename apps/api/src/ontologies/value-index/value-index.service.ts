@@ -4,12 +4,12 @@ import {
   HttpException,
   Injectable,
   Logger,
-  NotFoundException,
   Optional,
 } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import { Prisma } from '@prisma/client';
 import { randomUUID } from 'crypto';
+import { itemNotFound } from '../../access/access-items';
 import { abandoned } from '../../common/jobs/job-claim';
 import { JobRecorder, rowHooks } from '../../common/jobs/job-recorder';
 import { JobRunner } from '../../common/jobs/job-runner';
@@ -231,7 +231,7 @@ export class ValueIndexService {
    */
   async refresh(ontologyId: string, userId?: string): Promise<ValueIndexStatus> {
     const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId } });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!ontology) throw itemNotFound('ontology', ontologyId);
     assertNotDeleting(ontology);
     assertHasSemanticModel(ontology);
     if (ontology.status !== 'ready') throw new BadRequestException('Ontology must be in ready status');
@@ -328,7 +328,7 @@ export class ValueIndexService {
       where: { id: ontologyId },
       include: { semanticModel: { select: { model: true, sources: MODEL_SOURCES_INCLUDE } } },
     });
-    if (!ontology?.semanticModel) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!ontology?.semanticModel) throw itemNotFound('ontology', ontologyId);
     assertNotDeleting(ontology);
 
     const settings = await this.getSettings();
@@ -653,7 +653,7 @@ export class ValueIndexService {
   /** `GET /api/ontologies/:id/values`: state, progress and per-field outcome; never values. */
   async getStatus(ontologyId: string): Promise<ValueIndexStatus> {
     const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { id: true, status: true } });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!ontology) throw itemNotFound('ontology', ontologyId);
     const [settings, stats, valuesStored, row] = await Promise.all([
       this.getSettings(),
       this.prisma.ontologyFieldValueStat.findMany({

@@ -19,12 +19,15 @@ import { ApiBody, ApiConsumes, ApiHeader, ApiOperation, ApiParam, ApiQuery, ApiR
 import { TOKEN_BUDGET_429 } from '../../ai-usage/token-budget.exception';
 import { validate } from 'nestjs-zod';
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import { AccessService } from '../../access/access.service';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
 import { BusinessOntologyService, parseIfMatch } from './business-ontology.service';
 import { BusinessOntologyReadService, businessExportFileName, fileStem, serializeDocument } from './business-ontology-read.service';
+import { withVisibleModels } from '../semantic-model-visibility';
 import { ontologyStarter } from './ontology-starter';
 import { BusinessSeedService } from './business-seed.service';
 import { BusinessSlicesService } from './business-slices.service';
@@ -126,8 +129,11 @@ export class BusinessOntologyController {
     private readonly slices: BusinessSlicesService,
   ) {}
 
+  // Injected as a property, as the search is
+  @Inject(AccessService) private readonly access!: AccessService;
+
   @Get()
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Get the business model record',
     description:
@@ -142,7 +148,7 @@ export class BusinessOntologyController {
 
   @Post('concepts')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Create a concept',
     description:
@@ -167,7 +173,7 @@ export class BusinessOntologyController {
 
   @Post('concepts/compose')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Create a concept from a form',
     description: `Adds a concept with its attributes and relationships in one write, so one version of the change history. ${COMPOSE_BODY} The technical names are made from the names given. Audited as ontology.concept_created (names and counts only).`,
@@ -192,7 +198,7 @@ export class BusinessOntologyController {
   }
 
   @Get('concepts/:name/compose')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Get a concept as a form',
     description:
@@ -211,7 +217,7 @@ export class BusinessOntologyController {
 
   @Put('concepts/:name/compose')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Update a concept from a form',
     description: `Changes a concept, its attributes and its relationships in one write, so one version of the change history. ${COMPOSE_BODY} An entry with the name the GET gave is that attribute or relationship; one without a name is new; one that is left out is removed, with its link to data. A new display name can give the concept a new technical name, and every reference follows it. What notShown lists stays as it is, as does all the data mapping of what is kept. A body that changes nothing writes nothing. Audited as ontology.concept_updated (names and counts only).`,
@@ -238,7 +244,7 @@ export class BusinessOntologyController {
   }
 
   @Get('concepts/:name')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Get a concept',
     description:
@@ -260,7 +266,7 @@ export class BusinessOntologyController {
 
   @Put('concepts/:name')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Replace or rename a concept',
     description:
@@ -290,7 +296,7 @@ export class BusinessOntologyController {
 
   @Delete('concepts/:name')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
     summary: 'Delete a concept',
@@ -313,7 +319,7 @@ export class BusinessOntologyController {
   }
 
   @Get('concepts/:name/mapping')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({ summary: 'Get the mapping of a concept', description: 'In the Ossie shape.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'name', type: String })
@@ -325,7 +331,7 @@ export class BusinessOntologyController {
 
   @Put('concepts/:name/mapping')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Replace or remove the mapping of a concept',
     description:
@@ -351,7 +357,7 @@ export class BusinessOntologyController {
 
   @Post('validate')
   @ApiTag('BUSINESS_DOCUMENTS')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Validate a concept, mapping or document without saving it',
@@ -367,11 +373,11 @@ export class BusinessOntologyController {
 
   @Get('export')
   @ApiTag('BUSINESS_DOCUMENTS')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Export the ontology or mapping document',
     description:
-      'part=ontology (default) or mapping; format=yaml (default) or json. Ossie draft 0.3.0.dev0, sent as an attachment named <ontology>.ontology.yaml or <ontology>.mapping.yaml. The mapping names the two documents it reads, each with a relative iri: the ontology export and the 0.3 export of the semantic model (GET /api/semantic-models/{id}/export with spec=0.3), in the same format. Save the three files in one folder under the names the downloads give.',
+      'part=ontology (default) or mapping; format=yaml (default) or json. Ossie draft 0.3.0.dev0, sent as an attachment named <ontology>.ontology.yaml or <ontology>.mapping.yaml. The mapping names the two documents it reads, each with a relative iri: the ontology export and the 0.3 export of the semantic model (GET /api/semantic-models/{id}/export with spec=0.3), in the same format. Save the three files in one folder under the names the downloads give. Without access to the semantic model, its reference is the name of the ontology, without an iri.',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiDownload({ 'application/yaml': null, 'application/json': openObject('An Ossie 0.3 ontology or mapping document: its schema is that of the Ossie specification.') }, { description: 'The document' })
@@ -379,11 +385,12 @@ export class BusinessOntologyController {
   async export(
     @Param('id', ParseUUIDPipe) id: string,
     @Query() query: ExportBusinessQueryDto,
+    @CurrentUser() user: RequestUser,
     @Res() res: FastifyReply,
   ) {
     const format = query.format ?? 'yaml';
     const part = query.part ?? 'ontology';
-    const doc = part === 'mapping' ? await this.reader.exportMapping(id, format) : await this.reader.exportOntology(id);
+    const doc = part === 'mapping' ? await this.reader.exportMapping(id, format, async (modelId) => (await this.access.levelOf(user, 'semantic_model', modelId)) !== null) : await this.reader.exportOntology(id);
     const name = part === 'mapping' ? (doc as { ontology_ref: { name: string } }).ontology_ref.name : (doc as { name: string }).name;
     const out = serializeDocument(doc, format);
     res
@@ -394,7 +401,7 @@ export class BusinessOntologyController {
 
   @Get('concepts/:name/export')
   @ApiTag('BUSINESS_DOCUMENTS')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Export one concept',
     description: 'The Ossie concept as YAML (default) or JSON, sent as an attachment named <concept>.yaml; ETag is the concept version.',
@@ -421,7 +428,7 @@ export class BusinessOntologyController {
   @Post('import')
   @RequestBudget()
   @ApiTag('BUSINESS_DOCUMENTS')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Import an Ossie ontology document',
@@ -446,7 +453,7 @@ export class BusinessOntologyController {
   @Post('seed')
   @RequestBudget()
   @ApiTag('BUSINESS_DOCUMENTS')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Seed a draft business model from the semantic model',
     description:
@@ -477,7 +484,7 @@ export class BusinessOntologyController {
 
   @Get('domains')
   @ApiTag('BUSINESS_DOMAINS')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'List the domains of the business layer',
     description:
@@ -493,7 +500,7 @@ export class BusinessOntologyController {
   @Post('domains')
   @RequestBudget()
   @ApiTag('BUSINESS_DOMAINS')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({
     summary: 'Add a domain',
@@ -519,7 +526,7 @@ export class BusinessOntologyController {
   @Post('domains/describe')
   @RequestBudget()
   @ApiTag('BUSINESS_DOMAINS')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Change the description of a domain',
@@ -545,7 +552,7 @@ export class BusinessOntologyController {
   @Post('domains/assign')
   @RequestBudget()
   @ApiTag('BUSINESS_DOMAINS')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Set or clear the domain of concepts',
@@ -571,7 +578,7 @@ export class BusinessOntologyController {
   @Post('domains/rename')
   @RequestBudget()
   @ApiTag('BUSINESS_DOMAINS')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Rename a domain, or merge it into another',
@@ -598,7 +605,7 @@ export class BusinessOntologyController {
   @Post('domains/remove')
   @RequestBudget()
   @ApiTag('BUSINESS_DOMAINS')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Remove a domain and keep its concepts',
@@ -627,7 +634,7 @@ export class BusinessOntologyController {
 
   @Get('summary')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Get domains, counts and status of the business layer',
     description:
@@ -643,7 +650,7 @@ export class BusinessOntologyController {
 
   @Get('overview')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Get every entity concept and link in compact form',
     description:
@@ -659,7 +666,7 @@ export class BusinessOntologyController {
 
   @Get('concepts')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'List concepts',
     description:
@@ -675,7 +682,7 @@ export class BusinessOntologyController {
 
   @Get('attributes')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'List the first attributes of several concepts',
     description:
@@ -693,7 +700,7 @@ export class BusinessOntologyController {
 
   @Get('concepts/:name/neighbourhood')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Get the concepts and links around one concept',
     description:
@@ -714,7 +721,7 @@ export class BusinessOntologyController {
 
   @Get('hierarchy')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Get one level of the concept hierarchy',
     description:
@@ -743,7 +750,7 @@ export class BusinessOntologyController {
   @Post('domains/suggest')
   @RequestBudget()
   @ApiTag('BUSINESS_DOMAINS')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Suggest domains for concepts without saving them',
@@ -764,7 +771,7 @@ export class BusinessOntologyController {
     @Body() body?: unknown,
   ) {
     const input = validate(body ?? {}, suggestBusinessDomainsSchema);
-    this.domainSuggestions.checkRateLimit(userId);
+    await this.domainSuggestions.checkRateLimit(userId);
     return this.domainSuggestions.suggest(id, input, userId);
   }
 
@@ -772,7 +779,7 @@ export class BusinessOntologyController {
 
   @Post('mapping-suggestions')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Suggest tables and fields for concepts without data, without saving them',
@@ -791,13 +798,13 @@ export class BusinessOntologyController {
     @Body() dto: SuggestMappingsDto,
     @CurrentUser('id') userId: string,
   ) {
-    this.mappingSuggestions.checkRateLimit(userId);
+    await this.mappingSuggestions.checkRateLimit(userId);
     return this.mappingSuggestions.suggest(id, dto, userId);
   }
 
   @Post('mappings/apply')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Apply the tables and fields a person confirmed for concepts',
@@ -829,7 +836,7 @@ export class BusinessOntologyController {
 
   @Get('search')
   @RequestBudget()
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Search the business layer by meaning',
     description:
@@ -848,7 +855,7 @@ export class BusinessOntologyController {
     @Query() query: BusinessSearchQueryDto,
     @CurrentUser('id') userId: string,
   ) {
-    this.searchService.checkRateLimit(userId);
+    await this.searchService.checkRateLimit(userId);
     return this.searchService.searchFor(userId, id, query);
   }
 
@@ -857,7 +864,7 @@ export class BusinessOntologyController {
   @Post('history/:version/elements/:lineageId/restore')
   @RequestBudget()
   @ApiTag('BUSINESS_HISTORY')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Restore one element of the business layer',
@@ -889,7 +896,7 @@ export class BusinessOntologyController {
   @Post('history/:version/restore')
   @RequestBudget()
   @ApiTag('BUSINESS_HISTORY')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Restore the whole business layer',
@@ -908,10 +915,11 @@ export class BusinessOntologyController {
     @Param('id', ParseUUIDPipe) id: string,
     @Param('version', ParseVersionPipe) version: number,
     @Body() dto: RestoreBusinessLayerDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
     @Headers('if-match') ifMatch?: string,
   ) {
-    return this.service.restoreLayer(id, version, dto, parseIfMatch(ifMatch), userId);
+    const restored = await this.service.restoreLayer(id, version, dto, parseIfMatch(ifMatch), user.id);
+    return 'undone' in restored ? { ...restored, undone: await withVisibleModels(this.access, user, restored.undone) } : restored;
   }
 
   // XL.7 (#1264): the Excel workbook of the concepts (docs/specs/EXCEL-WORKBOOKS.md).
@@ -922,7 +930,7 @@ export class BusinessOntologyController {
   @Post('excel/export')
   @ApiTag('BUSINESS_DOCUMENTS')
   @HttpCode(HttpStatus.ACCEPTED)
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Export the business concepts as an Excel workbook',
     description:
@@ -953,7 +961,7 @@ export class BusinessOntologyController {
   @ApiTag('BUSINESS_DOCUMENTS')
   @AcceptsLargeBody()
   @HttpCode(HttpStatus.ACCEPTED)
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @ApiConsumes('multipart/form-data')
   @ApiBody({ schema: WORKBOOK_UPLOAD_SCHEMA })
   @ApiOperation({
@@ -971,7 +979,7 @@ export class BusinessOntologyController {
   @ApiResponse({ status: 413, description: 'The file is larger than 10 MB' })
   @ApiResponse({ status: 429, description: 'RATE_LIMITED: over 10 checks per minute (details.retryAfterSeconds)' })
   async checkExcel(@Param('id', ParseUUIDPipe) id: string, @Req() req: FastifyRequest, @CurrentUser('id') userId: string) {
-    this.excelImporter.assertMayCheck(userId);
+    await this.excelImporter.assertMayCheck(userId);
     const { file, mode } = await readWorkbookUpload(req);
     return this.excelImporter.check(id, file, mode, userId, this.workbookWrite(id, userId));
   }
@@ -979,7 +987,7 @@ export class BusinessOntologyController {
   @Post('excel/import')
   @ApiTag('BUSINESS_DOCUMENTS')
   @HttpCode(HttpStatus.ACCEPTED)
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Import a checked Excel workbook of the business concepts',
     description:
@@ -1004,7 +1012,7 @@ export class BusinessOntologyController {
   // Before `:jobId`, which would take it
   @Get('excel/jobs/latest')
   @ApiTag('BUSINESS_DOCUMENTS')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Get your latest Excel job',
     description: 'Your own latest job on the ontology, of one kind if `kind` is given. A job is deleted 24 hours after it ended.',
@@ -1019,7 +1027,7 @@ export class BusinessOntologyController {
 
   @Get('excel/jobs/:jobId')
   @ApiTag('BUSINESS_DOCUMENTS')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({ summary: 'Get an Excel job', description: 'Only whoever started the job sees it. A job is deleted 24 hours after it ended.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'jobId', type: String, format: 'uuid' })
@@ -1032,7 +1040,7 @@ export class BusinessOntologyController {
   @Post('excel/jobs/:jobId/cancel')
   @ApiTag('BUSINESS_DOCUMENTS')
   @HttpCode(HttpStatus.ACCEPTED)
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({ summary: 'Stop an Excel job', description: 'The job ends as cancelled shortly after. Not possible once it saves.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'jobId', type: String, format: 'uuid' })
@@ -1045,7 +1053,7 @@ export class BusinessOntologyController {
 
   @Get('excel/jobs/:jobId/file')
   @ApiTag('BUSINESS_DOCUMENTS')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Download the workbook of an export',
     description: 'The file of a completed export, sent as an attachment named after the ontology. Kept for 24 hours.',

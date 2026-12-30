@@ -1,6 +1,7 @@
-import { ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { ConflictException, HttpException, HttpStatus, Injectable, Logger, Optional } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
+import { itemNotFound } from '../../access/access-items';
 import { withModelHistory } from '../../change-history/model-history';
 import { PrismaService } from '../../prisma/prisma.service';
 import { announceModelChange } from '../semantic-model-events';
@@ -215,7 +216,7 @@ export class GenerationContextService {
 
   private async load(modelId: string): Promise<ContextRow> {
     const row = (await this.prisma.semanticModel.findUnique({ where: { id: modelId }, select: CONTEXT_SELECT })) as ContextRow | null;
-    if (!row) throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
+    if (!row) throw itemNotFound('semantic_model', modelId);
     return row;
   }
 

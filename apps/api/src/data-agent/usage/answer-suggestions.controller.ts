@@ -1,4 +1,4 @@
-import { Controller, Delete, Get, HttpCode, HttpStatus, Param, Put, Query, Res, UseGuards } from '@nestjs/common';
+import { Controller, Delete, Get, HttpCode, HttpStatus, Param, Put, Query, Res } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 
@@ -6,7 +6,7 @@ import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
-import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { RateLimiter } from '../../oauth/rate-limiter';
 import { ApiTag } from '../../openapi/api-tags';
 import { ApiData } from '../../openapi/response-schema';
 import { DiagnosticsEnabledGuard } from '../diagnostics/diagnostics-enabled.guard';
@@ -46,16 +46,15 @@ const DELETING = { status: 409, description: 'The ontology is being deleted (ONT
 @ApiResponse({ status: 429, description: 'Too many requests (TOO_MANY_REQUESTS); Retry-After says when to try again' })
 @Controller('ontologies/:id/answers/suggestions')
 export class AnswerSuggestionsController {
-  readonly listLimiter = new InMemoryRateLimiter(SUGGESTIONS_RATE_LIMIT, RATE_WINDOW_MS);
-  readonly dismissedLimiter = new InMemoryRateLimiter(SUGGESTIONS_RATE_LIMIT, RATE_WINDOW_MS);
-  readonly dismissLimiter = new InMemoryRateLimiter(SUGGESTIONS_RATE_LIMIT, RATE_WINDOW_MS);
-  readonly restoreLimiter = new InMemoryRateLimiter(SUGGESTIONS_RATE_LIMIT, RATE_WINDOW_MS);
+  readonly listLimiter = new RateLimiter('query-suggestions.list', SUGGESTIONS_RATE_LIMIT, RATE_WINDOW_MS);
+  readonly dismissedLimiter = new RateLimiter('query-suggestions.dismissed', SUGGESTIONS_RATE_LIMIT, RATE_WINDOW_MS);
+  readonly dismissLimiter = new RateLimiter('query-suggestions.dismiss', SUGGESTIONS_RATE_LIMIT, RATE_WINDOW_MS);
+  readonly restoreLimiter = new RateLimiter('query-suggestions.restore', SUGGESTIONS_RATE_LIMIT, RATE_WINDOW_MS);
 
   constructor(private readonly service: AnswerSuggestionsService) {}
 
   @Get()
-  @UseGuards(DiagnosticsEnabledGuard, UsageEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard, UsageEnabledGuard], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'List the questions worth saving as verified queries',
     description:
@@ -84,13 +83,12 @@ export class AnswerSuggestionsController {
     @CurrentUser('id') userId: string,
     @Res({ passthrough: true }) res: FastifyReply,
   ) {
-    countDiagnosticsDownload(this.listLimiter, userId, res, TOO_MANY);
+    await countDiagnosticsDownload(this.listLimiter, userId, res, TOO_MANY);
     return this.service.list(id, userId, query);
   }
 
   @Get('dismissed')
-  @UseGuards(DiagnosticsEnabledGuard, UsageEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard, UsageEnabledGuard], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'List the dismissed suggestions',
     description:
@@ -112,14 +110,13 @@ export class AnswerSuggestionsController {
     @CurrentUser('id') userId: string,
     @Res({ passthrough: true }) res: FastifyReply,
   ) {
-    countDiagnosticsDownload(this.dismissedLimiter, userId, res, TOO_MANY);
+    await countDiagnosticsDownload(this.dismissedLimiter, userId, res, TOO_MANY);
     return this.service.dismissed(id, query);
   }
 
   @Put(':patternKey/dismissal')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @UseGuards(DiagnosticsEnabledGuard, UsageEnabledGuard)
-  @Auth({ permissions: DISMISSAL_PERMISSIONS })
+  @Auth({ permissions: DISMISSAL_PERMISSIONS, guards: [DiagnosticsEnabledGuard, UsageEnabledGuard], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Remove a question from the suggestions',
     description:
@@ -143,14 +140,13 @@ export class AnswerSuggestionsController {
     @CurrentUser('id') userId: string,
     @Res({ passthrough: true }) res: FastifyReply,
   ): Promise<void> {
-    countDiagnosticsDownload(this.dismissLimiter, userId, res, TOO_MANY);
+    await countDiagnosticsDownload(this.dismissLimiter, userId, res, TOO_MANY);
     await this.service.dismiss(id, patternKey, userId);
   }
 
   @Delete(':patternKey/dismissal')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @UseGuards(DiagnosticsEnabledGuard, UsageEnabledGuard)
-  @Auth({ permissions: DISMISSAL_PERMISSIONS })
+  @Auth({ permissions: DISMISSAL_PERMISSIONS, guards: [DiagnosticsEnabledGuard, UsageEnabledGuard], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Restore a dismissed suggestion',
     description:
@@ -171,7 +167,7 @@ export class AnswerSuggestionsController {
     @CurrentUser('id') userId: string,
     @Res({ passthrough: true }) res: FastifyReply,
   ): Promise<void> {
-    countDiagnosticsDownload(this.restoreLimiter, userId, res, TOO_MANY);
+    await countDiagnosticsDownload(this.restoreLimiter, userId, res, TOO_MANY);
     await this.service.restore(id, patternKey, userId);
   }
 }

@@ -6,12 +6,13 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { itemNotFound } from '../access/access-items';
 import { CatalogListingCache } from '../connections/catalog-cache/catalog-listing-cache.service';
 import { supportsDiscovery } from '../connections/drivers';
 import type { ColumnInfo, TableInfo } from '../connections/drivers/driver.interface';
 import { assertCanListTables } from '../connections/source-discoverable';
 import { DiscoveryService } from '../discovery/discovery.service';
-import { InMemoryRateLimiter } from '../oauth/rate-limiter';
+import { RateLimiter } from '../oauth/rate-limiter';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   CatalogReadReason,
@@ -135,7 +136,7 @@ const REASON_ORDER: readonly CatalogPartialReason[] = ['timeout', 'permission_de
 @Injectable()
 export class CatalogService {
   private readonly logger = new Logger(CatalogService.name);
-  readonly limiter = new InMemoryRateLimiter(CATALOG_RATE_LIMIT, RATE_WINDOW_MS);
+  readonly limiter = new RateLimiter('catalog', CATALOG_RATE_LIMIT, RATE_WINDOW_MS);
 
   /** Milliseconds: each connection of a search (and the counts of a tree level), and a single listing. */
   readonly timeLimits = { perConnection: 8_000, single: 30_000 };
@@ -147,8 +148,8 @@ export class CatalogService {
   ) {}
 
   /** Counts one catalog request of the user; 429 (details.retryAfterSeconds) over 120 per minute. */
-  checkRateLimit(userId: string): void {
-    const hit = this.limiter.hit(userId);
+  async checkRateLimit(userId: string): Promise<void> {
+    const hit = await this.limiter.hit(userId);
     if (!hit.allowed) {
       throw new HttpException(
         {
@@ -293,7 +294,7 @@ export class CatalogService {
     const byId = new Map(rows.map((r) => [r.id, r]));
     const connections = ids.map((id) => {
       const connection = byId.get(id.toLowerCase());
-      if (!connection) throw new NotFoundException(`Connection with ID ${id} not found`);
+      if (!connection) throw itemNotFound('connection', id);
       return connection;
     });
     connections.forEach(assertCanListTables);

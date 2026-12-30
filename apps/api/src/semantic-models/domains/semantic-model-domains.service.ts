@@ -2,19 +2,19 @@ import {
   ConflictException,
   Injectable,
   Logger,
-  NotFoundException,
   Optional,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
+import { itemNotFound } from '../../access/access-items';
 import { startAiUsage } from '../../ai-usage/ai-usage-context';
 import { withModelHistory } from '../../change-history/model-history';
 import { PrismaService } from '../../prisma/prisma.service';
 import { LlmService } from '../../llm/llm.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
-import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { RateLimiter } from '../../oauth/rate-limiter';
 import { AgentService } from '../agent/agent.service';
 import { checkOssieDocument, ossieSpecColumns } from '../agent/osi/ossie-document';
 import { validateOssieDocument } from '../agent/osi/ossie-schema-validator';
@@ -210,7 +210,7 @@ export function planDomainChange(current: DomainState, datasetNames: string[], b
 @Injectable()
 export class SemanticModelDomainsService {
   private readonly logger = new Logger(SemanticModelDomainsService.name);
-  readonly suggestLimiter = new InMemoryRateLimiter(DOMAIN_SUGGEST_RATE_LIMIT, DOMAIN_SUGGEST_RATE_WINDOW_MS);
+  readonly suggestLimiter = new RateLimiter('semantic-model.domain-suggestions', DOMAIN_SUGGEST_RATE_LIMIT, DOMAIN_SUGGEST_RATE_WINDOW_MS);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -225,7 +225,7 @@ export class SemanticModelDomainsService {
       where: { id: semanticModelId },
       select: { id: true, name: true, status: true, model: true, modelVersion: true },
     });
-    if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
+    if (!model) throw itemNotFound('semantic_model', semanticModelId);
     return model;
   }
 
@@ -295,8 +295,8 @@ export class SemanticModelDomainsService {
   }
 
   /** Counts one suggestion for the user; 429 (`details.retryAfterSeconds`) over the limit. */
-  checkSuggestRateLimit(userId: string): void {
-    hitDomainSuggestRateLimit(this.suggestLimiter, userId);
+  async checkSuggestRateLimit(userId: string): Promise<void> {
+    await hitDomainSuggestRateLimit(this.suggestLimiter, userId);
   }
 
   /**

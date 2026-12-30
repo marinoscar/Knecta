@@ -4,12 +4,12 @@ import {
   HttpStatus,
   Injectable,
   Logger,
-  NotFoundException,
   Optional,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
+import { itemNotFound } from '../../access/access-items';
 import { withModelHistory } from '../../change-history/model-history';
 import { PrismaService } from '../../prisma/prisma.service';
 import { DiscoveryService } from '../../discovery/discovery.service';
@@ -253,7 +253,7 @@ export class SemanticModelInterchangeService {
       );
     }
     const existing = await this.prisma.semanticModel.findUnique({ where: { id }, include: { sources: MODEL_SOURCES_INCLUDE } });
-    if (!existing) throw new NotFoundException(`Semantic model with ID ${id} not found`);
+    if (!existing) throw itemNotFound('semantic_model', id);
     assertModelNotDeleting(existing);
     if (expectedVersion !== undefined && expectedVersion !== existing.modelVersion) throw this.stale(existing.modelVersion);
 
@@ -468,7 +468,7 @@ export class SemanticModelInterchangeService {
    */
   async importWorkbookDocument(id: string, input: WorkbookImport, expectedVersion: number, userId: string): Promise<WorkbookImportResult> {
     const existing = await this.prisma.semanticModel.findUnique({ where: { id }, include: { sources: MODEL_SOURCES_INCLUDE } });
-    if (!existing) throw new NotFoundException(`Semantic model with ID ${id} not found`);
+    if (!existing) throw itemNotFound('semantic_model', id);
     assertModelNotDeleting(existing);
     if (expectedVersion !== existing.modelVersion) throw this.stale(existing.modelVersion);
     await input.onStep?.('check_document');
@@ -632,7 +632,7 @@ export class SemanticModelInterchangeService {
     body: { document?: string | Record<string, unknown>; format?: ImportFormat },
   ): Promise<ValidateResult> {
     const existing = await this.prisma.semanticModel.findUnique({ where: { id }, include: { sources: MODEL_SOURCES_INCLUDE } });
-    if (!existing) throw new NotFoundException(`Semantic model with ID ${id} not found`);
+    if (!existing) throw itemNotFound('semantic_model', id);
     const stored = body.document === undefined;
     if (stored) assertModelNotDeleting(existing);
     let read: ReadDocument;

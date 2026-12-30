@@ -55,7 +55,7 @@ export class DatasetQueryTestController {
   @ApiResponse({ status: 429, description: 'RATE_LIMITED (details.retryAfterSeconds)' })
   async test(@Param('id', ParseUUIDPipe) id: string, @Body() body: DatasetQueryTestDto, @CurrentUser() user: RequestUser) {
     assertMayNameConnection(user, namesConnection(body));
-    this.service.checkRateLimit(user.id);
+    await this.service.checkRateLimit(user.id);
     return this.service.test(id, body, user.id);
   }
 }

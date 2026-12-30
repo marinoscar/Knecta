@@ -77,7 +77,7 @@ export const HomeSetupSchema = component(
 export const HomeSummarySchema = component(
   'HomeSummary',
   z.object({
-    state: z.enum(['ready', 'new', 'setup']),
+    state: z.enum(['ready', 'new', 'setup', 'nothing_shared']).describe('`ready`: an ontology can be asked; `new`: no connection yet; `setup`: on the way there; `nothing_shared`: you have access to no ontology and may not create one.'),
     defaultOntologyId: z.string().nullable(),
     ontologies: z.array(HomeOntologySchema).nullable().describe('Needs data_agent:read and ontologies:read. Ready ontologies available in the Data Agent, at most 20.'),
     recentChats: z.array(HomeRecentChatSchema).nullable().describe("Needs data_agent:read. The caller's own chats, at most 5, never benchmark chats."),

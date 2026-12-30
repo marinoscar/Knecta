@@ -55,6 +55,7 @@ const LOCKING: Record<string, { outside?: string[] }> = {
 
 /** They write without the lock, for the reason given. */
 const EXCEPTIONS: Record<string, string> = {
+  'access/sharing/item-rows.ts': 'the owner of a model: the row is locked and checked by hand, since the owner is read with it',
   'connections/connection-removal.ts': 'deletes ended runs only',
   'semantic-models/agent/nodes/persist-model.ts': 'creates a new model, which nobody can be deleting',
   'semantic-models/agent/run-cancellation.ts': 'changes the state of a live run, and a model with one is not deleted',

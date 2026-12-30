@@ -96,6 +96,15 @@ model User {
   dismissedQuerySuggestions   DataAgentQuerySuggestionDismissal[] @relation("UserQuerySuggestionDismissals")
   changeVersions              ChangeVersion[]               @relation("UserChangeVersions")
   pinnedChangeVersions        ChangeVersion[]               @relation("UserPinnedChangeVersions")
+  // Access control (#1375)
+  ownedDataConnections        DataConnection[]              @relation("OwnedDataConnections")
+  ownedSemanticModels         SemanticModel[]               @relation("OwnedSemanticModels")
+  ownedOntologies             Ontology[]                    @relation("OwnedOntologies")
+  createdUserGroups           UserGroup[]                   @relation("UserGroupsCreated")
+  groupMemberships            UserGroupMember[]             @relation("UserGroupMemberships")
+  groupMembersAdded           UserGroupMember[]             @relation("UserGroupMembersAdded")
+  accessGrants                AccessGrant[]                 @relation("UserAccessGrants")
+  accessGrantsCreated         AccessGrant[]                 @relation("UserAccessGrantsCreated")
 
   @@map("users")
 }
@@ -630,6 +639,8 @@ model DataConnection {
   useSsl              Boolean      @default(false) @map("use_ssl")
   options             Json?
   createdByUserId     String?      @map("created_by_user_id") @db.Uuid
+  /// Who manages the connection (#1375); null: only administrators
+  ownerUserId         String?      @map("owner_user_id") @db.Uuid
   lastTestedAt        DateTime?    @map("last_tested_at") @db.Timestamptz
   lastTestResult      Boolean?     @map("last_test_result")
   lastTestMessage     String?      @map("last_test_message")
@@ -644,8 +655,11 @@ model DataConnection {
   dataImports       DataImport[]       @relation("ImportConnection")
   benchmarkSuiteInstalls BenchmarkSuiteInstall[] @relation("SuiteInstallConnection")
   sampleDataInstalls SampleDataInstall[] @relation("SampleDataConnection")
+  owner             User?              @relation("OwnedDataConnections", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  grants            AccessGrant[]
 
   @@index([createdByUserId])
+  @@index([ownerUserId])
   @@index([dbType])
   @@map("data_connections")
 }
@@ -683,6 +697,8 @@ model SemanticModel {
   generationContextUpdatedById String?   @map("generation_context_updated_by_id") @db.Uuid
   generationContextUpdatedAt   DateTime? @map("generation_context_updated_at") @db.Timestamptz
   createdByUserId   String?             @map("created_by_user_id") @db.Uuid
+  /// Who manages the model (#1375); null: only administrators
+  ownerUserId       String?             @map("owner_user_id") @db.Uuid
   createdAt         DateTime            @default(now()) @map("created_at") @db.Timestamptz
   updatedAt         DateTime            @updatedAt @map("updated_at") @db.Timestamptz
 
@@ -705,8 +721,11 @@ model SemanticModel {
   sampleDataInstalls SampleDataInstall[] @relation("SampleDataSemanticModel")
   changeVersions ChangeVersion[] @relation("SemanticModelChangeVersions")
   changeBlobs    ChangeBlob[]    @relation("SemanticModelChangeBlobs")
+  owner          User?           @relation("OwnedSemanticModels", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  grants         AccessGrant[]
 
   @@index([createdByUserId])
+  @@index([ownerUserId])
   @@index([connectionId])
   @@index([status])
   @@index([generationContextCreatedById])
@@ -1009,6 +1028,8 @@ model Ontology {
   // Null = business only (BF.1): concepts without data, no graph and no build
   semanticModelId   String?        @map("semantic_model_id") @db.Uuid
   createdByUserId   String?        @map("created_by_user_id") @db.Uuid
+  /// Who manages the ontology (#1375); null: only administrators
+  ownerUserId       String?        @map("owner_user_id") @db.Uuid
   status            OntologyStatus @default(creating)
   nodeCount         Int            @default(0) @map("node_count")
   relationshipCount Int            @default(0) @map("relationship_count")
@@ -1023,6 +1044,9 @@ model Ontology {
   // CH.2: the model version (`semantic_models.model_version`) of that build;
   // null = built before change history
   sourceModelVersion Int?          @map("source_model_version")
+  // SRV.1: raised by an increment whenever the graph in Neo4j may have changed.
+  // A server uses its copy of the graph in memory only at this version.
+  graphVersion      Int            @default(0) @map("graph_version")
   createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz
   updatedAt         DateTime       @updatedAt @map("updated_at") @db.Timestamptz
 
@@ -1055,8 +1079,11 @@ model Ontology {
   deletion               OntologyDeletion?               @relation("OntologyDeletion")
   valueRefresh           OntologyValueRefresh?           @relation("OntologyValueRefresh")
   changeVersions         ChangeVersion[]                 @relation("OntologyChangeVersions")
+  owner                  User?                           @relation("OwnedOntologies", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  grants                 AccessGrant[]
 
   @@index([createdByUserId])
+  @@index([ownerUserId])
   @@index([semanticModelId])
   @@index([status])
   @@map("ontologies")
@@ -1555,6 +1582,8 @@ model DataChatMessage {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
   // Sign of life of the process that writes the answer (#819)
   heartbeatAt DateTime? @map("heartbeat_at") @db.Timestamptz
+  // True when the writer gives signs of life often, so a short limit applies; null for a version that does not (#1405)
+  heartbeatFast Boolean? @map("heartbeat_fast")
   // The owner asked to stop the answer; the process that writes it reads this (#817)
   stopRequestedAt DateTime? @map("stop_requested_at") @db.Timestamptz
 
@@ -2531,4 +2560,115 @@ model ChangeBlob {
 
   @@unique([semanticModelId, sha256])
   @@map("change_blobs")
+}
+
+// =============================================================================
+// Access control (epic #1372, docs/specs/ACCESS-CONTROL.md)
+// =============================================================================
+
+enum AccessSubject {
+  everyone
+  user
+  group
+}
+
+enum AccessGrantLevel {
+  use
+  edit
+}
+
+/// A named set of users. The name is unique without case, by an index on
+/// lower(name) added by hand in the migration.
+model UserGroup {
+  id              String   @id @default(uuid()) @db.Uuid
+  name            String   @db.VarChar(80)
+  description     String?  @db.VarChar(300)
+  createdByUserId String?  @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  createdByUser User?             @relation("UserGroupsCreated", fields: [createdByUserId], references: [id], onDelete: SetNull)
+  members       UserGroupMember[]
+  grants        AccessGrant[]
+
+  @@map("user_groups")
+}
+
+model UserGroupMember {
+  groupId       String   @map("group_id") @db.Uuid
+  userId        String   @map("user_id") @db.Uuid
+  addedByUserId String?  @map("added_by_user_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  group       UserGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user        User      @relation("UserGroupMemberships", fields: [userId], references: [id], onDelete: Cascade)
+  addedByUser User?     @relation("UserGroupMembersAdded", fields: [addedByUserId], references: [id], onDelete: SetNull)
+
+  @@id([groupId, userId])
+  @@index([userId])
+  @@map("user_group_members")
+}
+
+/// One level on one item for one subject. Exactly one of the item columns is
+/// set; userId only for `user`, groupId only for `group`; a connection only has
+/// `use`; one grant per item and subject. All of these are checks and partial
+/// unique indexes added by hand in the migration.
+model AccessGrant {
+  id              String           @id @default(uuid()) @db.Uuid
+  subject         AccessSubject
+  userId          String?          @map("user_id") @db.Uuid
+  groupId         String?          @map("group_id") @db.Uuid
+  connectionId    String?          @map("connection_id") @db.Uuid
+  semanticModelId String?          @map("semantic_model_id") @db.Uuid
+  ontologyId      String?          @map("ontology_id") @db.Uuid
+  level           AccessGrantLevel
+  createdByUserId String?          @map("created_by_user_id") @db.Uuid
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz
+
+  user          User?           @relation("UserAccessGrants", fields: [userId], references: [id], onDelete: Cascade)
+  group         UserGroup?      @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  connection    DataConnection? @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  semanticModel SemanticModel?  @relation(fields: [semanticModelId], references: [id], onDelete: Cascade)
+  ontology      Ontology?       @relation(fields: [ontologyId], references: [id], onDelete: Cascade)
+  createdByUser User?           @relation("UserAccessGrantsCreated", fields: [createdByUserId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([groupId])
+  @@index([connectionId])
+  @@index([semanticModelId])
+  @@index([ontologyId])
+  @@map("access_grants")
+}
+
+// Shared limits (#1406, `src/common/shared-limits/`): counted here so that they
+// hold across API processes. Keys, emails and proofs are keyed hashes.
+
+model RateLimitWindow {
+  limiter   String   @db.VarChar(64)
+  keyHash   String   @map("key_hash") @db.VarChar(64)
+  hits      Int
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+
+  @@id([limiter, keyHash])
+  @@index([expiresAt])
+  @@map("rate_limit_windows")
+}
+
+model UnknownLoginAttempt {
+  emailHash      String    @id @map("email_hash") @db.VarChar(64)
+  failedAttempts Int       @default(0) @map("failed_attempts")
+  lockedUntil    DateTime? @map("locked_until") @db.Timestamptz(3)
+  lastFailedAt   DateTime? @map("last_failed_at") @db.Timestamptz(3)
+
+  @@index([lastFailedAt])
+  @@map("unknown_login_attempts")
+}
+
+model ClientAssertionProof {
+  proofHash String   @id @map("proof_hash") @db.VarChar(64)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+
+  @@index([expiresAt])
+  @@map("client_assertion_proofs")
 }

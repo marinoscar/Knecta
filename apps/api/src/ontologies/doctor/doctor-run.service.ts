@@ -28,6 +28,7 @@ import { OnEvent } from '@nestjs/event-emitter';
 import { randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { SpanKind, SpanStatusCode, trace, type Attributes, type Span } from '@opentelemetry/api';
+import { itemNotFound } from '../../access/access-items';
 import { JobCancelledError, JobClaimLostError } from '../../common/jobs/job-claim';
 import { JobRecorder, rowHooks, type JobState } from '../../common/jobs/job-recorder';
 import { JobRunner } from '../../common/jobs/job-runner';
@@ -241,7 +242,7 @@ export class DoctorRunService implements OnApplicationBootstrap, OnModuleDestroy
       throw new ForbiddenException({ code: 'DOCTOR_DISABLED', message: 'The Ontology Doctor is switched off in system settings' });
     }
     const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { status: true, semanticModelId: true } });
-    if (!ontology) throw new NotFoundException(`Ontology with ID ${ontologyId} not found`);
+    if (!ontology) throw itemNotFound('ontology', ontologyId);
     assertNotDeleting(ontology);
     assertHasSemanticModel(ontology);
     if (ontology.status === 'creating') {

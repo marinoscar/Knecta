@@ -1,3 +1,5 @@
+import { openAccess } from '../../test/helpers/open-access';
+import { AccessService } from '../access/access.service';
 import { Test, TestingModule } from '@nestjs/testing';
 import {
   NotFoundException,
@@ -23,6 +25,7 @@ describe('DataAgentService', () => {
   let mockPrisma: MockPrismaService;
 
   const mockUserId = 'user-123';
+  const person = { id: mockUserId, roles: ['viewer'] };
   const mockOntologyId = 'ontology-123';
   const mockChatId = 'chat-123';
 
@@ -65,6 +68,7 @@ describe('DataAgentService', () => {
         DataAgentService,
         { provide: PrismaService, useValue: mockPrisma },
         { provide: ConfigService, useValue: { get: jest.fn().mockReturnValue(undefined) } },
+        { provide: AccessService, useValue: openAccess(mockPrisma) },
       ],
     }).compile();
 
@@ -85,7 +89,7 @@ describe('DataAgentService', () => {
       mockPrisma.ontology.findUnique.mockResolvedValue(mockOntology as any);
       mockPrisma.dataChat.create.mockResolvedValue(mockChat as any);
 
-      const result = await service.createChat(dto, mockUserId);
+      const result = await service.createChat(dto, person);
 
       expect(result).toEqual(mockChat);
       expect(mockPrisma.ontology.findUnique).toHaveBeenCalledWith({
@@ -116,7 +120,7 @@ describe('DataAgentService', () => {
         llmProvider: 'anthropic',
       } as any);
 
-      const result = await service.createChat(dto, mockUserId);
+      const result = await service.createChat(dto, person);
 
       expect(result.llmProvider).toBe('anthropic');
       expect(mockPrisma.dataChat.create).toHaveBeenCalledWith({
@@ -137,10 +141,10 @@ describe('DataAgentService', () => {
 
       mockPrisma.ontology.findUnique.mockResolvedValue(null);
 
-      await expect(service.createChat(dto, mockUserId)).rejects.toThrow(
+      await expect(service.createChat(dto, person)).rejects.toThrow(
         NotFoundException,
       );
-      await expect(service.createChat(dto, mockUserId)).rejects.toThrow(
+      await expect(service.createChat(dto, person)).rejects.toThrow(
         'Ontology with ID nonexistent-id not found',
       );
 
@@ -160,10 +164,10 @@ describe('DataAgentService', () => {
 
       mockPrisma.ontology.findUnique.mockResolvedValue(creatingOntology as any);
 
-      await expect(service.createChat(dto, mockUserId)).rejects.toThrow(
+      await expect(service.createChat(dto, person)).rejects.toThrow(
         ConflictException,
       );
-      await expect(service.createChat(dto, mockUserId)).rejects.toThrow(
+      await expect(service.createChat(dto, person)).rejects.toThrow(
         'Ontology must be in ready status',
       );
 
@@ -177,7 +181,7 @@ describe('DataAgentService', () => {
       } as any);
 
       const error = await service
-        .createChat({ name: 'New Chat', ontologyId: mockOntologyId }, mockUserId)
+        .createChat({ name: 'New Chat', ontologyId: mockOntologyId }, person)
         .catch((e) => e);
 
       expect(error).toBeInstanceOf(OntologyNotAvailableException);
@@ -199,7 +203,7 @@ describe('DataAgentService', () => {
       await expect(
         service.createChat(
           { name: 'New Chat', ontologyId: mockOntologyId },
-          mockUserId,
+          person,
           { allowDisabled: true },
         ),
       ).resolves.toEqual(mockChat);
@@ -210,14 +214,14 @@ describe('DataAgentService', () => {
     it('returns the ontology when it is switched on', async () => {
       mockPrisma.ontology.findUnique.mockResolvedValue(mockOntology as any);
       await expect(
-        service.assertOntologyAvailableForAgent(mockOntologyId),
+        service.assertOntologyAvailableForAgent(person, mockOntologyId),
       ).resolves.toEqual(mockOntology);
     });
 
     it('throws NotFoundException for an unknown ontology', async () => {
       mockPrisma.ontology.findUnique.mockResolvedValue(null);
       await expect(
-        service.assertOntologyAvailableForAgent(mockOntologyId),
+        service.assertOntologyAvailableForAgent(person, mockOntologyId),
       ).rejects.toThrow(NotFoundException);
     });
 
@@ -227,7 +231,7 @@ describe('DataAgentService', () => {
         dataAgentEnabled: false,
       } as any);
       await expect(
-        service.assertOntologyAvailableForAgent(mockOntologyId),
+        service.assertOntologyAvailableForAgent(person, mockOntologyId),
       ).rejects.toThrow(OntologyNotAvailableException);
     });
   });
@@ -740,7 +744,7 @@ describe('DataAgentService', () => {
       const result = await service.createMessagePair(
         mockChatId,
         'Test question',
-        mockUserId,
+        person,
       );
 
       expect(result.userMessage).toEqual(userMessage);
@@ -758,7 +762,7 @@ describe('DataAgentService', () => {
       mockPrisma.$transaction.mockResolvedValue([{}, {}] as any);
       mockPrisma.dataChat.update.mockResolvedValue(mockChat as any);
 
-      await service.createMessagePair(mockChatId, 'Test', mockUserId);
+      await service.createMessagePair(mockChatId, 'Test', person);
 
       expect(mockPrisma.dataChat.update).toHaveBeenCalledWith({
         where: { id: mockChatId },
@@ -776,7 +780,7 @@ describe('DataAgentService', () => {
       } as any);
 
       await expect(
-        service.createMessagePair(mockChatId, 'Test', mockUserId),
+        service.createMessagePair(mockChatId, 'Test', person),
       ).rejects.toThrow(OntologyNotAvailableException);
       expect(mockPrisma.ontology.findUnique).toHaveBeenCalledWith({
         where: { id: mockOntologyId },

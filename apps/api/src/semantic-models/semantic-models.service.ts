@@ -1,3 +1,4 @@
+import { itemNotFound } from '../access/access-items';
 import { definitionOf } from './elements/element-document';
 import { parseDatasetSource, tableKey } from './sources/dataset-source';
 import {
@@ -248,7 +249,7 @@ export class SemanticModelsService {
 
     // The deletion is read after the row and leaves with it: `deleting` without one is gone (#928)
     if (!model || (model.status === 'deleting' && !model.deletion)) {
-      throw new NotFoundException(`Semantic model with ID ${id} not found`);
+      throw itemNotFound('semantic_model', id);
     }
 
     // SMQ.2: outcome and failed tables of the newest run of this model
@@ -284,7 +285,7 @@ export class SemanticModelsService {
     });
 
     if (!existing) {
-      throw new NotFoundException(`Semantic model with ID ${id} not found`);
+      throw itemNotFound('semantic_model', id);
     }
     assertModelNotDeleting(existing);
     if (expectedVersion !== undefined && expectedVersion !== existing.modelVersion) {
@@ -587,7 +588,7 @@ export class SemanticModelsService {
     });
 
     if (!model) {
-      throw new NotFoundException(`Semantic model with ID ${modelId} not found`);
+      throw itemNotFound('semantic_model', modelId);
     }
 
     // Get runs
@@ -700,7 +701,7 @@ export class SemanticModelsService {
           where: { id },
           select: { id: true, dbType: true, lastTestResult: true },
         });
-        if (!connection) throw new NotFoundException(`Connection with ID ${id} not found`);
+        if (!connection) throw itemNotFound('connection', id);
         return connection;
       }),
     );

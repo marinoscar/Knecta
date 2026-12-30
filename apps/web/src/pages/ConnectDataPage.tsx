@@ -228,7 +228,7 @@ function ConnectDataScreen({ id, userId }: { id: string; userId: string }) {
             {TITLE}
           </Box>
         }
-        subtitle={ontology?.semanticModel ? `From the semantic model ${ontology.semanticModel.name}. Check the suggestions, change what is wrong, then connect.` : undefined}
+        subtitle={ontology?.semanticModel?.name ? `From the semantic model ${ontology.semanticModel.name}. Check the suggestions, change what is wrong, then connect.` : undefined}
         primary={{
           key: 'connect',
           label: connect.applying ? 'Connecting...' : sending === 0 ? 'Connect concepts' : `Connect ${countOf(sending, 'concept')}`,

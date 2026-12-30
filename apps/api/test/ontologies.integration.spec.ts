@@ -162,9 +162,7 @@ describe('Ontologies (Integration)', () => {
       // Verify the mock was called with status filter
       expect(context.prismaMock.ontology.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: expect.objectContaining({
-            status: 'ready',
-          }),
+          where: { AND: [{ status: 'ready' }, expect.anything()] },
         }),
       );
     });
@@ -192,15 +190,20 @@ describe('Ontologies (Integration)', () => {
       // Verify the mock was called with search filter (OR condition for name and description)
       expect(context.prismaMock.ontology.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: expect.objectContaining({
-            OR: expect.arrayContaining([
-              expect.objectContaining({
-                name: expect.objectContaining({
-                  contains: 'Sales',
-                }),
-              }),
-            ]),
-          }),
+          where: {
+            AND: [
+              {
+                OR: expect.arrayContaining([
+                  expect.objectContaining({
+                    name: expect.objectContaining({
+                      contains: 'Sales',
+                    }),
+                  }),
+                ]),
+              },
+              expect.anything(),
+            ],
+          },
         }),
       );
     });
@@ -208,7 +211,7 @@ describe('Ontologies (Integration)', () => {
 
     it('marks an ontology a benchmark suite owns with benchmarkSuiteKey (BM.29, #300)', async () => {
       const contributor = await createMockContributorUser(context);
-      const base = { semanticModel: { name: 'M', status: 'ready' } };
+      const base = { semanticModelId: '66666666-6666-4666-8666-666666666666', semanticModel: { name: 'M', status: 'ready' } };
       context.prismaMock.ontology.findMany.mockResolvedValue([
         {
           ...createMockOntology({ id: '55555555-5555-5555-5555-555555555551', name: 'Fixture gold' }),
@@ -317,6 +320,7 @@ describe('Ontologies (Integration)', () => {
       expect(response.body.data).toHaveProperty('nodeCount');
       expect(response.body.data).toHaveProperty('relationshipCount');
       expect(response.body.data.semanticModel).toEqual({
+        id: mockSemanticModel.id,
         name: mockSemanticModel.name,
         status: mockSemanticModel.status,
       });

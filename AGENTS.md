@@ -254,6 +254,7 @@ Any change to an endpoint (a route added, changed or removed; a parameter, body,
 - **Paged list:** a route with a `page` parameter answers `items`, `total`, `page`, `pageSize` and `totalPages`. Take the schema from `pageOf` (`response-schema.ts`) and the number of pages from `totalPagesOf` (`apps/api/src/common/utils/paging.ts`). Mark an older field with `deprecated`.
 - **Errors:** state a route's own statuses and codes with `@ApiResponse({ status, description })`. Never write an error schema: `api-errors.ts` adds it.
 - **Credentials:** `@Auth()` gives the reference the permissions and whether a personal access token is accepted; never write those into a summary or description. A handler that refuses a token itself takes `@ApiWebSession()` above `@Auth()`; a route guarded by `JwtAuthGuard` alone takes `@ApiSignedIn()` or `@ApiWebSession()`.
+- **Access:** `access` in `@Auth()` gives the reference the required level, the 404 and, above `use`, the 403 `ACCESS_LEVEL_REQUIRED`; never write those by hand ("Access control rules").
 - **Add every new response field to the schema by hand:** `tsc` does not report an undocumented extra field. When a response changes, cover the route in `apps/api/test/openapi/openapi-real-responses.spec.ts`.
 - **A whole row of a job table** goes through `withoutJobColumns` (`apps/api/src/common/jobs/job-columns.ts`) before a service returns it.
 - **Run the tests:** `cd apps/api && npx jest --config ./test/jest.config.js test/openapi`. Never add an exception to a list in them to make a new endpoint pass (`WITHOUT_SCHEMA` in `openapi-responses.spec.ts` is empty and stays empty).
@@ -266,6 +267,7 @@ Any change to an endpoint (a route added, changed or removed; a parameter, body,
 3. **Security by Default**: All API endpoints require authentication unless explicitly public
 4. **API-First**: All business logic resides in the API layer
 5. **No request outlasts the proxy**: a route that reaches a warehouse or a model inside its request has `@RequestBudget()` (504 `REQUEST_TIMED_OUT` after 50 s; `apps/api/test/architecture/request-budget-routes.spec.ts`) and writes through `commitWithinBudget` (`apps/api/src/common/request-budget.ts`)
+6. **Every design works on several servers**: assume Knecta runs as identical copies behind a load balancer, where any request can reach any copy and any copy can stop at any moment (see "Multi-server rules")
 
 ## UI and UX
 
@@ -435,7 +437,7 @@ The Google Cloud Console must also have `https://knecta.dev.marin.cr/api/auth/go
 - `GET /api/auth/google/callback` - OAuth callback (302 to `/auth/callback`; a refused sign-in carries a fixed `error`: `sign_in_cancelled`, `sign_in_expired`, `authentication_failed`; `docs/SECURITY-ARCHITECTURE.md`, "Single sign-on callbacks")
 - `GET /api/auth/microsoft` - Initiate Microsoft OAuth
 - `GET /api/auth/microsoft/callback` - Microsoft OAuth callback (the same)
-- `POST /api/auth/login` - Email and password sign-in (Public; 404 while password sign-in is off, see "Authentication rules"; one 401 `INVALID_CREDENTIALS` for every failure, 423 `ACCOUNT_LOCKED` after 5 failures for 15 minutes, unknown emails too; 429 over 10 per address per minute; `passwordChangeRequired` and JWT `pcr: true` when the password must change). Only `apps/api/src/auth/password/credential.service.ts` touches `user_credentials` (`apps/api/test/architecture/password-credentials.spec.ts`); first administrator by `INITIAL_ADMIN_AUTH`: `docs/SECURITY-ARCHITECTURE.md`
+- `POST /api/auth/login` - Email and password sign-in (Public; 404 while password sign-in is off, see "Authentication rules"; one 401 `INVALID_CREDENTIALS` for every failure, 423 `ACCOUNT_LOCKED` after 5 failures for 15 minutes, unknown emails too; both counted in PostgreSQL over all API processes, as every request limit, and 503 `LIMITS_UNAVAILABLE` when they cannot be; 429 over 10 per address per minute; `passwordChangeRequired` and JWT `pcr: true` when the password must change). Only `apps/api/src/auth/password/credential.service.ts` touches `user_credentials` (`apps/api/test/architecture/password-credentials.spec.ts`); first administrator by `INITIAL_ADMIN_AUTH`: `docs/SECURITY-ARCHITECTURE.md`
 - `POST /api/auth/refresh` - Refresh access token
 - `POST /api/auth/logout` - Logout and invalidate session
 - `POST /api/auth/logout-all` - Logout from all devices
@@ -472,6 +474,18 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 - `PUT /api/users/{id}/password` - Set a password (`{ password, mustChange = true }`; clears the lock, revokes refresh tokens; own account 400 `USE_CHANGE_PASSWORD`)
 - `POST /api/users/{id}/unlock`, `POST /api/users/{id}/require-password-change` - 204; 409 `NO_PASSWORD`
 - `POST /api/users/{id}/sessions/revoke` - Sign the user out of every device (204)
+
+### Groups (Admin-only)
+- `GET /api/groups?q=&page=&pageSize=` - List groups by name without case (paged, 25, at most 100; `users:read`): rows `{ id, name, description, memberCount, members (first 5 { id, displayName }), grantCount }`
+- `GET /api/groups/:id` - One group with all members `{ id, displayName, email, role, isActive }` (`users:read`; 404 `GROUP_NOT_FOUND`)
+- `POST /api/groups` - Create `{ name, description?, memberIds? }` (`users:write`, web session; 201 the list row; 409 `GROUP_NAME_TAKEN`; 422 `USERS_NOT_FOUND`; at most 500 members; disabled people can be members; audited `group.created`)
+- `PATCH /api/groups/:id` - `{ name?, description? }` (`users:write`; the list row; 409 `GROUP_NAME_TAKEN`; audited `group.updated`)
+- `PUT /api/groups/:id/members` - The whole list `{ memberIds }` (`users:write`, web session; the list row; 422 `USERS_NOT_FOUND`; audited `group.members_changed`, ids added and removed)
+- `DELETE /api/groups/:id` - 204, its grants with it (`users:write`, web session; audited `group.deleted`, id, name and counts)
+- Sharing, the same under `/api/connections/:id/access`, `/api/semantic-models/:id/access` and `/api/ontologies/:id/access` (the area's read or write permission plus a level on the item: none is 404 as an unknown id, too low is 403 `ACCESS_LEVEL_REQUIRED`; `docs/specs/ACCESS-CONTROL.md` §11; lists and details of the three items carry `access: { level, owner, shared? }`, `shared` only for level `owner`):
+- `GET .../access` - Level `use`: `{ owner, myLevel, canShare }`, and for level `owner` also `everyone`, `everyoneGrantId`, `grants`
+- `PUT .../access` `{ subject: { kind: everyone|user|group, id? }, level: use|edit }`, `DELETE .../access/:grantId` (204; 404 `GRANT_NOT_FOUND`) and `PUT .../access/owner` `{ userId }` (administrators only) - Level `owner`, web session only; 422 `LEVEL_NOT_ALLOWED` (`edit` on a connection), `SUBJECT_NOT_FOUND`, `SUBJECT_IS_OWNER`, `OWNER_NOT_ALLOWED`; the area's 409 while being deleted; audited `access.granted|changed|revoked|owner_changed`
+- `GET /api/access/subjects?q=&limit=` - Active users and groups to share with, `{ kind: user|group, id, name, detail }` (`detail`: a user's email, a group's member count; one of `connections:write`, `semantic_models:write`, `ontologies:write`; `q` at least 2 characters, redacted in request logs; at most 20; 60 per user per minute, 429 `RATE_LIMITED`; `docs/specs/ACCESS-CONTROL.md` §12)
 
 ### Settings
 - `GET /api/user-settings` - Get current user's settings
@@ -574,6 +588,7 @@ Rows carry `signInMethods`, `passwordStatus` (`none|set|must_change|locked`), `s
 **Sources of a model** (`docs/specs/SEMANTIC-MODELS.md`, "Sources of a model"): new code reads them through `SemanticModelSourcesService`, never the deprecated `connectionId` and `databaseName` of a model or run (`apps/api/test/architecture/semantic-model-sources.spec.ts`).
 
 ### Ontologies
+Every route under `/api/ontologies`, in this section and the others, also needs a level on the ontology: reads `use`, writes `edit`, deletion and sharing `owner` (`data_agent:diagnostics` routes `use`, `answers/:messageId` `edit`); no access is 404 as an unknown id, too low is 403 `ACCESS_LEVEL_REQUIRED`; the list is filtered. Creating on or connecting a semantic model needs `use` on it (404). A model the reader may not use is `semanticModel: { hidden: true }`, without `semanticModelId` (`docs/specs/ACCESS-CONTROL.md`, "Ontologies").
 - `GET /api/ontologies` - List ontologies (paginated; `?dataAgentEnabled=true|false`; each with `sourceModelVersion`, the semantic model version its graph was built from, or null, `build`, the progress of its latest build, or null, and `deletion`, set only in status `deleting`)
 - `GET /api/ontologies/:id` - Get ontology by ID (with `sourceModelVersion`, `build` and `deletion`; 404 once deleted)
 - `PATCH /api/ontologies/:id` - Switch "Available in the Data Agent" (`{ dataAgentEnabled }`, `ontologies:write`; audited `ontology.data_agent_availability_changed`). Off: new chats, messages and the stream answer 409 `ONTOLOGY_NOT_AVAILABLE`, MCP treats it as unknown; existing chats stay readable and share links work. Only `apps/api/src/benchmarks/` may pass `allowDisabled` (`apps/api/test/architecture/ontology-availability.spec.ts`)
@@ -688,11 +703,10 @@ Browse and search the tables of all connections (`connections:read`; read-only, 
 
 ### Data Agent
 - `GET /api/data-agent/chats` - List chats (paginated; `?mode=deep_research` keeps the chats whose last answer is Deep research)
-- `POST /api/data-agent/chats` - Create chat
-- `GET /api/data-agent/chats/:id` - Get chat with messages
+- `POST /api/data-agent/chats` - Create chat (asking, here, in messages, the stream, starter questions and preferences of an ontology, needs `use` on the ontology: `docs/specs/ACCESS-CONTROL.md` §9)
+- `GET /api/data-agent/chats/:id` - Get chat with messages and `ontologyAccess` (`ok|none|off`); without access a new message or stream is 403 `ONTOLOGY_ACCESS_REMOVED`
 - `PATCH /api/data-agent/chats/:id` - Update chat name
 - `DELETE /api/data-agent/chats/:id` - Delete chat
-- `GET /api/data-agent/chats/:id/messages` - List messages (paginated)
 - `POST /api/data-agent/chats/:id/messages` - Send message (creates the user message and a pending assistant message; `mode` `standard` (default) or `deep_research`)
 - `POST /api/data-agent/chats/:chatId/messages/:messageId/stream` - Run the agent for the pending message and stream SSE events (`data_agent:write`, chat owner; not in the API reference; a `deep_research` message runs the research graph and streams its events, `docs/specs/DATA_AGENT_RESEARCH.md`; 409 `ANSWER_IN_PROGRESS` as JSON when the message is claimed or has ended; an answer that cannot start ends `failed` with `setup_failed` or `no_user_message`; 429 `TOKEN_BUDGET_EXCEEDED` before the stream opens at the daily cap, the message ending `budget_exceeded`)
 - `POST /api/data-agent/chats/:chatId/messages/:messageId/stop` - Stop a running answer, Standard or Deep research, on any API instance; it ends `cancelled` with what was written (`data_agent:write`, chat owner; 202 `stopping`, 409 `ANSWER_NOT_RUNNING`; audited `data_agent.answer_stopped`, ids only)
@@ -767,7 +781,7 @@ OAuth server:
 - `GET/POST /api/oauth/clients`, `PATCH /api/oauth/clients/:id`, `POST /api/oauth/clients/:id/rotate-secret` - OAuth clients (`oauth_clients:read/write`, Admin)
 
 MCP (MCP access token only, not a web JWT):
-- `POST /api/data-agent/mcp` - JSON-RPC (tools: `list_ontologies`, `get_ontology` (with `conceptCount` and `domains`), `get_dataset_schema`, `list_concepts`, `get_concept` (read-only business concepts; no concept write tool exists), `ask_question`, which returns up to 3 `followUps` built in code (DA4.22) and takes an optional `mode` (`deep_research` returns a `report` with findings, status and evidence; DA4.15); it can also answer `status: "clarification_needed"` with `clarificationQuestions`, or `status: "cannot_answer"` with `reason` (e.g. `no_matching_data`, `no_data_yet`, `source_changed`, `dataset_query_refused`, or `no_data_for_period` with the period and the covered dates in `details`) and optional `missingConcepts`, or the error `budget_exceeded` at the daily cap, with no chat created; `get_dataset_schema` returns `sourceKind` and, for a query dataset, `sourceTables`, never the query)
+- `POST /api/data-agent/mcp` - JSON-RPC (only ontologies the user may use; another is `not_found`; tools: `list_ontologies`, `get_ontology` (with `conceptCount` and `domains`), `get_dataset_schema`, `list_concepts`, `get_concept` (read-only business concepts; no concept write tool exists), `ask_question`, which returns up to 3 `followUps` built in code (DA4.22) and takes an optional `mode` (`deep_research` returns a `report` with findings, status and evidence; DA4.15); it can also answer `status: "clarification_needed"` with `clarificationQuestions`, or `status: "cannot_answer"` with `reason` (e.g. `no_matching_data`, `no_data_yet`, `source_changed`, `dataset_query_refused`, or `no_data_for_period` with the period and the covered dates in `details`) and optional `missingConcepts`, or the error `budget_exceeded` at the daily cap, with no chat created; `get_dataset_schema` returns `sourceKind` and, for a query dataset, `sourceTables`, never the query)
 - `GET /api/data-agent/mcp` - 405 (no standalone SSE stream)
 - `DELETE /api/data-agent/mcp` - Close a session (200 `{ ok: true }`)
 
@@ -815,10 +829,10 @@ The Adventure Works sample an administrator installs to try Knecta; both changes
 - `DELETE /api/sample-data` - Remove the ontology (with every person's chats on it), model, connection, database and login (`system_settings:write`, `connections:delete`, `semantic_models:delete`, `ontologies:delete`; 202; 404 `SAMPLE_DATA_NOT_INSTALLED`; 409 `SAMPLE_DATA_BUSY`, `SAMPLE_DATA_IN_USE`, `RUN_IN_PROGRESS`, `BENCHMARK_RUNNING`, checked before anything is removed; audited `sample_data.removed`)
 
 ### Home
-- `GET /api/home/summary` - Everything home shows in one call, any signed-in user: `state` (new|setup|ready), `defaultOntologyId`, `ontologies` (ready and available in the Data Agent, at most 20), `recentChats` (own, at most 5, last-answer outcome, `stopped` for an answer the owner stopped, never benchmark chats), `attention` (at most 5: `no_llm_provider`, `semantic_model_run_failed`, `ontology_failed`, `ontology_needs_treatment`, `ontology_out_of_date`, `draft_concepts`; each kind only with the permission that can fix it, but `ontology_needs_treatment`, from the Ontology Doctor, with `ontologies:read`; it replaces `ontology_out_of_date` for the same ontology), `counts`, `setup`. A section without its permission is `null`; one that fails is `null` and named in `sectionErrors` (still 200). Never returns a question, SQL, value or description
+- `GET /api/home/summary` - Everything home shows in one call, any signed-in user: `state` (new|setup|ready|nothing_shared), with only what the caller has access to; `defaultOntologyId`, `ontologies` (ready and available in the Data Agent, at most 20), `recentChats` (own, at most 5, last-answer outcome, `stopped` for an answer the owner stopped, never benchmark chats), `attention` (at most 5: `no_llm_provider`, `semantic_model_run_failed`, `ontology_failed`, `ontology_needs_treatment`, `ontology_out_of_date`, `draft_concepts`; each kind only with the permission that can fix it, but `ontology_needs_treatment`, from the Ontology Doctor, with `ontologies:read`; it replaces `ontology_out_of_date` for the same ontology), `counts`, `setup`. A section without its permission is `null`; one that fails is `null` and named in `sectionErrors` (still 200). Never returns a question, SQL, value or description
 
 ### Work in progress
-- `GET /api/jobs/mine` - The caller's own background jobs that run, or ended in the last 24 hours: `{ items: [{ type, id, subject: { kind, id, name }, progress, href }], unavailable }`, newest first, at most 20 (any signed-in user; a job type only with the permission to read its subject; an administrator's own only; no scheduled or triggered check-ups, no Data Agent answers; usage rebuilds with `data_agent:diagnostics`; a type that cannot be read is named in `unavailable`; never a question, SQL, value or description; not audited, no MCP tool; a new job type joins with `mine` in its registration, `common/jobs/my-jobs.ts`)
+- `GET /api/jobs/mine` - The caller's own background jobs that run, or ended in the last 24 hours: `{ items: [{ type, id, subject: { kind, id, name }, progress, href }], unavailable }` (`name` null for an ontology or model the caller no longer reaches), newest first, at most 20 (any signed-in user; a job type only with the permission to read its subject; an administrator's own only; no scheduled or triggered check-ups, no Data Agent answers; usage rebuilds with `data_agent:diagnostics`; a type that cannot be read is named in `unavailable`; never a question, SQL, value or description; not audited, no MCP tool; a new job type joins with `mine` in its registration, `common/jobs/my-jobs.ts`)
 
 ### AI usage
 Tokens only, never money; spec `docs/specs/AI-USAGE.md`. No MCP tool reaches it.
@@ -839,14 +853,14 @@ At the daily cap every route that calls a model, or starts a job that does, answ
 
 ### Health
 - `GET /api/health/live` - Liveness check
-- `GET /api/health/ready` - Readiness check (includes DB)
+- `GET /api/health/ready` - Readiness check (includes DB); 503 with `details.shutdown` while a process told to stop finishes its answers (#1405)
 
 ## RBAC Model
 
 ### Roles
 - **Admin**: Full access, manage users and system settings
 - **Contributor**: Standard capabilities, manage own settings (default for new users)
-- **Viewer**: Least privilege, manage own settings
+- **Viewer**: Least privilege; reads, asks questions on shared ontologies, deletes own chats, manages own settings
 
 ### Key Permissions
 - `system_settings:read/write` - System settings access
@@ -873,6 +887,9 @@ At the daily cap every route that calls a model, or starts a job that does, answ
 - `user_identities` - OAuth provider identities (provider + subject)
 - `user_credentials` - Password credential of a user (Argon2id encoded hash, change time, `must_change`, `set_by_id` administrator, failed attempts, lockout; cascade with the user; never returned, logged or audited)
 - `roles` / `permissions` / `role_permissions` - RBAC
+- `user_groups` - Groups of users that items are shared with (name unique without case; `docs/specs/ACCESS-CONTROL.md`)
+- `user_group_members` - Members of a group (cascade with the group and the user)
+- `access_grants` - A grant of `use` or `edit` to everyone, a user or a group on exactly one connection, semantic model or ontology (a connection takes `use` only; cascade with the item, user and group). So far the Share API, the `/api/ontologies` routes, the Data Agent, MCP, home and jobs check it (epic #1372)
 - `user_roles` - User-to-role assignments
 - `system_settings` - Global app settings (JSONB)
 - `user_settings` - Per-user settings (JSONB)
@@ -880,11 +897,14 @@ At the daily cap every route that calls a model, or starts a job that does, answ
 - `refresh_tokens` - JWT refresh tokens (hashed; `device_code_id`: the device session a token was issued to, kept across rotation, set null when the device code is deleted)
 - `allowed_emails` - Allowlist for access control (`invited_role`: optional role name an invited single-sign-on user gets at first sign-in; null means the default role)
 - `device_codes` - Device authorization codes (RFC 8628)
+- `rate_limit_windows` - Request count of one limiter and key in its current fixed window, shared by all API processes (keyed hash of the user id or address; deleted once the window ended)
+- `unknown_login_attempts` - Failed sign-ins of emails without a credential (keyed hash of the email, count, lock, last failure; at most 10,000; old ones deleted)
+- `client_assertion_proofs` - `jti` of a used `private_key_jwt` assertion (keyed hash of client and `jti`, end time)
 - `personal_access_tokens` - Personal access tokens (SHA-256 hash, prefix, expiry, last used, revoked; cascade with the user)
 - `storage_objects` - File metadata, status, storage references
 - `storage_object_chunks` - Multipart upload chunk tracking
-- `data_connections` - Database connection configurations (system-level, encrypted credentials)
-- `semantic_models` - AI-generated semantic models (OSI spec, JSON model, system-level; `spec_version`, `spec_valid`, `spec_problems`, `spec_validated_at`: result of the Ossie 0.1.1 schema check, SMQ.4; `generation_context` with its author, editor and time: text every AI run on the model reads, SMS.1, never logged)
+- `data_connections` - Database connection configurations (system-level, encrypted credentials); `owner_user_id`: the owner, set null when the user is deleted
+- `semantic_models` - AI-generated semantic models (OSI spec, JSON model, system-level; `spec_version`, `spec_valid`, `spec_problems`, `spec_validated_at`: result of the Ossie 0.1.1 schema check, SMQ.4; `generation_context` with its author, editor and time: text every AI run on the model reads, SMS.1, never logged); `owner_user_id`: the owner, set null when the user is deleted
 - `semantic_model_sources` - The connections and databases a semantic model reads (stable `key`, `position`; cascade with the model, restrict on the connection)
 - `semantic_model_runs` - Agent execution tracking (status, plan, progress with the steps of the background job, claim and heartbeat; a run without a sign of life ends `interrupted`; `selection` JSONB: the tables of the run with their connection and database; prompt and completion tokens, LLM calls, provider and model of the run; `cached_tokens`; `context_parts` of a run whose model does not exist yet; `report` JSONB: outcome, failed tables with reason codes, validation, review, phases; `heartbeat_at` and `claim_token` of the process running it, #819)
 - `semantic_model_context_parts` - Generation context of a semantic model as ordered parts (kind `text|file`, title, text with no limit, who added it and when; cascade with the model; `semantic_models.generation_context` keeps the joined text; never logged or audited)
@@ -897,7 +917,7 @@ At the daily cap every route that calls a model, or starts a job that does, answ
 - `change_items` - One element a version changed (kind, `lineage_id` that follows it through renames, key, changed field names, whole state `before` and `after`: descriptions, expressions and query text, never logged or audited; cascade with the version)
 - `change_snapshots` - The whole state at some versions, gzip JSON (sensitive like the items; cascade with the version)
 - `change_blobs` - Texts of generation context parts, once per content and model (never logged or audited; cascade with the model)
-- `ontologies` - Graph ontology metadata (status `creating|ready|failed|deleting`, counts, link to semantic model, `data_agent_enabled`, `source_model_hash` of the model the graph was last built from, `source_model_version` its version number, read when the build started, null for a graph built before it was recorded; the semantic model key is Restrict and null for an ontology with business concepts only)
+- `ontologies` - Graph ontology metadata (status `creating|ready|failed|deleting`, counts, link to semantic model, `data_agent_enabled`, `source_model_hash` of the model the graph was last built from, `source_model_version` its version number, read when the build started, null for a graph built before it was recorded; `graph_version`, raised whenever the graph in Neo4j may have changed (#1404); the semantic model key is Restrict and null for an ontology with business concepts only); `owner_user_id`: the owner, set null when the user is deleted
 - `ontology_field_values` - Value index: distinct values of low-cardinality text columns per ontology (warehouse data: never logged; cascade with the ontology; all deleted when `dataAgent.valueIndex.enabled` is turned off)
 - `ontology_field_value_stats` - Value index: per field, distinct count, indexed or reason skipped, refresh time; for a time field the earliest and latest date in the warehouse (`range_min`, `range_max`, `range_refreshed_at`; warehouse data like the values: never logged, never returned by a route, deleted with them)
 - `ontology_value_refreshes` - Last value index refresh per ontology (status `running|completed|failed|cancelled`, one step with counts, error code, claim token and heartbeat, who started it; never a value or field name; cascade with the ontology)
@@ -912,7 +932,7 @@ At the daily cap every route that calls a model, or starts a job that does, answ
 - `ontology_doctor_acknowledgements` - A finding snoozed by a person, by ontology and fingerprint, with its end time (cascade with the ontology)
 - `ontology_doctor_schedules` - Per-ontology check-up switches: quick, full, on change, email (a missing row means the defaults: quick and on change on, full and email off; cascade with the ontology)
 - `data_chats` - Data Agent chat conversations (owner, ontology, LLM provider; `benchmark_id` marks a benchmark trial chat, never listed)
-- `data_chat_messages` - Chat messages with metadata (phase artifacts, clarification; `activity` also while the answer is written). Status `generating|complete|failed|clarification_needed|cancelled` (`cancelled`: the owner stopped it, #817); `heartbeat_at` of the process writing the answer (#819); `stop_requested_at`, the stored stop request (#817)
+- `data_chat_messages` - Chat messages with metadata (phase artifacts, clarification; `activity` also while the answer is written). Status `generating|complete|failed|clarification_needed|cancelled` (`cancelled`: the owner stopped it, #817); `heartbeat_at` of the process writing the answer (#819), every 5 s with `heartbeat_fast` set, so that a silent one is ended after 20 s (#1405); `stop_requested_at`, the stored stop request (#817)
 - `data_agent_preferences` - Per-user agent preferences (global and ontology-scoped)
 - `data_agent_verified_queries` - Approved question and SQL pairs per ontology (embedding, status, last validation, `source_key` when the SQL alone does not tell the connection)
 - `data_agent_answer_feedback` - A user's rating of one assistant message (`up`/`down`, reason, comment ≤ 1,000, review requested, review status `none|open|resolved|dismissed`, resolved by/at; unique per message and user; cascade with message, chat, ontology and user)
@@ -1001,6 +1021,22 @@ Read `docs/specs/CHANGE-HISTORY.md` before changing `apps/api/src/change-history
 
 The generation context of a semantic model is never cut and has no length limit (`docs/specs/SEMANTIC-MODELS.md`, "Generation context"). Every AI step reads all of it, first in its prompt; it is never logged or audited. A route that carries one is marked `@AcceptsLargeBody()` and listed in `infra/nginx/nginx.conf`.
 
+## Multi-server rules
+
+Knecta is built to run as several identical API processes behind a load balancer, sharing PostgreSQL, Neo4j and file storage. Several servers are not supported for real users yet: epic #1401 repairs the places that still assume one process, and a load and failure test must follow. New work adds no such place.
+
+- **Shared state is in PostgreSQL.** Memory holds only what can be lost, or what protects that one process (its connection pools, its reader processes).
+- **A copy in memory says how it becomes current on another server**: a version from the database that is checked before use, or a short expiry. Clearing it in the process that made the change is not enough. Never keep an answer about who may see what without such a check. The copies are listed in `docs/ARCHITECTURE.md`, "Copies in memory and several servers"; add a new one there.
+- **A write that changes the graph of an ontology raises `ontologies.graph_version`** (`bumpGraphVersion`, `apps/api/src/ontologies/graph-version.ts`) after the graph is written; a cache of the graph is kept under the version read before its load.
+- **No sticky sessions.** Start, progress, stop and result of the same work can each reach a different server. A stream is a view; polling a `GET` must work without it.
+- **A local file is a cache.** Whatever another request needs is in file storage or the database.
+- **"Only once" and "at most N" are decided in the database** (a unique key, a conditional update, an advisory lock), never by a `Map`, a flag or a timer in one process. A limit for each person or address is a `RateLimiter` with its own stable name (`apps/api/src/oauth/rate-limiter.ts`), counted in PostgreSQL, and every call is awaited (`apps/api/test/architecture/shared-limits.spec.ts`); a one-time proof uses `SharedLimitStore.useProof`. Only limits that protect the memory of one process stay in it.
+- **A scheduled task runs in every process**: running it twice at the same time is harmless, or one process claims the slot.
+- **Old and new versions run side by side during an update.** A migration works with the previous version: add first, remove in a later release.
+- **A process can end at any moment.** Work it leaves behind is ended or taken over by another (see "Background job rules").
+- **No new service without a decision of the owner.** Use PostgreSQL for coordination first.
+- **The issue and the PR of a change that keeps state, a cache, a limit, a schedule or a file say how it behaves with two servers**, and a test with two instances of the service on one database covers it where a wrong answer or a security gap is possible.
+
 ## Background job rules
 
 Read `docs/ARCHITECTURE.md` ("Background Jobs") before adding or changing work that runs in the background (`apps/api/src/common/jobs/`, epic #812).
@@ -1061,6 +1097,23 @@ Read `docs/SECURITY-ARCHITECTURE.md` ("Password sign-in") before changing anythi
 - **`INITIAL_ADMIN_PASSWORD` never overwrites a password.** It is read from the environment only, never logged, applied while that user has no password, and must be changed at first sign-in. Operators remove it afterwards.
 - **No hex colours and no new navigation outside the tables** on the authentication screens: they follow `docs/UX-DESIGN-SYSTEM.md`, work on a phone and are in `scripts/ux-screens/web.mjs`.
 - Update `docs/SECURITY-ARCHITECTURE.md`, `docs/API.md` and `docs/guides/PASSWORD-SIGN-IN.md` when you change a route, variable, setting or rule here.
+
+## Access control rules
+
+Read `docs/specs/ACCESS-CONTROL.md` before changing `apps/api/src/access/` or `groups/`, or adding a route, list or tool that reaches a connection, semantic model or ontology. Epic #1372 rests on these rules. Do not break them. Built so far: the tables, owner columns, groups, `AccessService`, the Share API, the route declaration and enforcement on ontologies (ACC.6), the Data Agent, MCP, home and jobs (ACC.7). **The routes of `connections`, `catalog`, `data-imports` and `semantic-models`, the Share routes apart, do not check access yet**: they are listed in `NOT_YET_ENFORCED` in `apps/api/test/architecture/access-control.spec.ts` until ACC.4 and ACC.5. Never add to that list. A public link to an old chat is not tied to access until ACC.8.
+
+- **Two locks, both needed.** The role permission says what a person may do, the grant (or ownership, or the role Admin) on which items. Neither replaces the other. The highest level wins; no deny rules.
+- **Only `AccessService` decides**, and only `access/` queries `access_grants`. No cache across requests.
+- **Every route of a protected area declares `access`** in `@Auth()`: `{ type, level, param }` for the id in the path, or `'in-service'` when the handler asks `AccessService`. A route with no item is listed in the test (`NO_ITEM`) with its reason (`apps/api/test/architecture/access-control.spec.ts`). When the test fails, the design is wrong, not the test.
+- **No access is 404 with the body of an unknown id**; a level too low is 403 `ACCESS_LEVEL_REQUIRED`. A service throws `itemNotFound(type, id)` for an unknown id of the three, never a 404 of its own. A refusal names only items the caller may see.
+- **A semantic model named in an ontology answer goes through `ontologies/semantic-model-visibility.ts`.** A feature switch guard goes in `@Auth({ guards })`, so that it runs before the access check.
+- **Lists, counts, pickers, home and MCP take `AccessService.where`**: nothing about an unreachable item is returned.
+- **Every way to ask needs `use` on the ontology**, read on each request and never cached: `assertOntologyAvailableForAgent` takes the person. No access comes before `ONTOLOGY_NOT_AVAILABLE` and the budget: 404 for a new chat, 403 `ONTOLOGY_ACCESS_REMOVED` in an own chat. MCP answers `not_found`. A benchmark uses the access of the administrator who started it.
+- **"Can edit" on a semantic model never opens its connection**: without it a person changes texts and review decisions only.
+- **Every path that creates a connection, semantic model or ontology sets `ownerUserId`** next to `createdByUserId`.
+- **`systemActor()` only for work without a person**, in the files the test lists.
+- **Every change of access, group or switch is audited**, ids and levels only.
+- Knecta has no row-level security: everyone who can use an ontology sees all the data it reaches. Never write or imply otherwise.
 
 ## Business ontology rules
 
@@ -1303,6 +1356,9 @@ Both OAuth variables are passed to the API container by `infra/compose/base.comp
 - `NODE_EXTRA_CA_CERTS` - Certificate file of a private authority, as a path inside the API container, for a model server of your own (`docs/guides/PRIVATE-MODELS.md`; passed by `base.compose.yml`)
 
 Note: Snowflake Cortex, Databricks and OpenAI-compatible providers are DB-only (no env var fallback). An OpenAI-compatible server is called only through `apps/api/src/llm/own-server/`, which checks the address of each connection and follows no redirect.
+
+**Stopping (#1405):**
+- `SHUTDOWN_DRAIN_SECONDS` - Longest time a process told to stop (SIGTERM, SIGINT) takes to finish the Data Agent answers it is writing (web and MCP `ask_question`, both modes) before it exits (default: 0, which ends them at once and exits within 3 s; a whole number, anything else is 0). Above 0: `/api/health/ready` answers 503 at once, other background jobs are given back at once, and the process waits at least 10 s. Keep 0 with one server; 360 covers Deep research at its default limit. The platform's time before it kills the container must be longer (`stop_grace_period`, 390s in both compose files). Passed to the API container by `base.compose.yml` and `infra/deploy/compose.yml`
 
 **Warehouse connection pool (Data Agent queries):**
 - `WAREHOUSE_POOL_MAX_PER_KEY` - Sessions per connection (default: 4)

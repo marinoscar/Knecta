@@ -51,7 +51,7 @@ describe('Business domain suggestions (Integration, SMQ.20)', () => {
     store = installBusinessStore(context.prismaMock);
     store.ontologies.set(ontologyId, { id: ontologyId, name: 'Retail', description: 'Retail', semanticModel: { name: 'retail', model: retailModel({}) } });
     refreshSpy = jest.spyOn(context.module.get(BusinessProjectionService), 'refresh');
-    context.module.get(DomainSuggestionService).suggestLimiter.reset();
+    await context.module.get(DomainSuggestionService).suggestLimiter.reset();
 
     prompts = [];
     answers = [];

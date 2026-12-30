@@ -1017,7 +1017,7 @@ export interface OntologyDeletionPreview {
   graph: { datasets: number; fields: number; metrics: number; relationships: number } | null;
   checkups: number;
   /** Null for a business-only ontology. */
-  semanticModel: { id: string; name: string } | null;
+  semanticModel: { id: string; name: string } | HiddenSemanticModel | null;
   /** Why the deletion would be refused now. */
   blockedBy: 'ONTOLOGY_BUILDING' | 'ONTOLOGY_DELETING' | null;
 }
@@ -1027,13 +1027,19 @@ export interface SemanticModelInUseDetails {
   ontologies: { id: string; name: string }[];
 }
 
+/** A semantic model the reader has no access to: there is one, and nothing else is said (#1380). */
+export interface HiddenSemanticModel {
+  hidden: true;
+  name?: undefined;
+}
+
 export interface Ontology {
   id: string;
   name: string;
   description: string | null;
-  /** Null for a business-only ontology (#1229): it has concepts and no data. */
-  semanticModelId: string | null;
-  semanticModel?: { name: string; status: string } | null;
+  /** Null for a business-only ontology (#1229): it has concepts and no data. Absent when the reader has no access to the model (#1380). */
+  semanticModelId?: string | null;
+  semanticModel?: { id?: string; name: string; status: string } | HiddenSemanticModel | null;
   status: OntologyStatus;
   nodeCount: number;
   relationshipCount: number;
@@ -1337,6 +1343,8 @@ export interface DataChat {
     /** False when the ontology is switched off for the Data Agent: the chat is read-only. */
     dataAgentEnabled?: boolean;
   };
+  /** On one chat only (#1381): whether the owner can still ask its ontology; `off` is switched off for the Data Agent. */
+  ontologyAccess?: 'ok' | 'none' | 'off';
   ownerId: string;
   createdAt: string;
   updatedAt: string;
@@ -2586,7 +2594,8 @@ export interface AboutInfo {
 
 // ─── Home summary (GET /api/home/summary, HOME.2) ───
 
-export type HomeState = 'new' | 'setup' | 'ready';
+/** `nothing_shared`: no ontology is shared with the person, and they may not create one (#1381). */
+export type HomeState = 'new' | 'setup' | 'ready' | 'nothing_shared';
 
 export type HomeSectionName = 'state' | 'ontologies' | 'recentChats' | 'attention' | 'counts' | 'setup';
 

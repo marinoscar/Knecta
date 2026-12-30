@@ -524,3 +524,20 @@ describe('Connect concepts to data', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Connect 1 concept' })).toBeEnabled());
   });
 });
+
+describe('a semantic model the reader has no access to (#1380)', () => {
+  it('suggests and connects without naming the model, and never asks for one', async () => {
+    const user = userEvent.setup();
+    // As the API answers: no `semanticModelId`, and no name or id of the model.
+    api.ontology = { semanticModelId: undefined, semanticModel: { hidden: true } };
+    open();
+    await confirm(user, 'Contract');
+    expect(screen.queryByText(/From the semantic model/)).not.toBeInTheDocument();
+    expect(screen.queryByText('No data is connected yet')).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('undefined');
+    expect(document.querySelector('a[href*="semantic-models"]')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Connect 1 concept' }));
+    await screen.findByTestId('after');
+    expect(api.applied[0].body.items.map((i) => i.concept)).toEqual(['Contract']);
+  });
+});

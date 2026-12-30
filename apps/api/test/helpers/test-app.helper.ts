@@ -6,6 +6,7 @@ import {
 import fastifyCookie from '@fastify/cookie';
 import fastifyMultipart from '@fastify/multipart';
 import { FASTIFY_LOGGER_OPTIONS } from '../../src/common/logger/redact-url';
+import { AccessService } from '../../src/access/access.service';
 import { AppModule } from '../../src/app.module';
 import { PrismaService } from '../../src/prisma/prisma.service';
 import { NeoGraphService } from '../../src/neo-graph/neo-graph.service';
@@ -13,6 +14,9 @@ import { NeoVectorService } from '../../src/neo-graph/neo-vector.service';
 import { NeoOntologyService } from '../../src/ontologies/neo-ontology.service';
 import { prismaMock } from '../mocks/prisma.mock';
 import { fakeGraphFence } from './graph-fence';
+import { openAccess } from './open-access';
+import { SharedLimitStore } from '../../src/common/shared-limits/shared-limit-store';
+import { MemorySharedLimitStore } from './memory-limit-store';
 
 export interface TestContext {
   app: NestFastifyApplication;
@@ -111,6 +115,10 @@ export async function createTestApp(
     })
       .overrideProvider(PrismaService)
       .useValue(prismaMock)
+      .overrideProvider(AccessService)
+      .useValue(openAccess(prismaMock))
+      .overrideProvider(SharedLimitStore)
+      .useClass(MemorySharedLimitStore)
       .overrideProvider(NeoGraphService)
       .useValue(neoGraphMock)
       .overrideProvider(NeoVectorService)

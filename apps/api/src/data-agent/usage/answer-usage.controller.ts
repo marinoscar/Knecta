@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Query, Res, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Query, Res } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import { Readable } from 'stream';
@@ -7,7 +7,7 @@ import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
-import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { RateLimiter } from '../../oauth/rate-limiter';
 import { ApiTag } from '../../openapi/api-tags';
 import { ApiData, ApiDownload } from '../../openapi/response-schema';
 import { DiagnosticsEnabledGuard } from '../diagnostics/diagnostics-enabled.guard';
@@ -60,16 +60,15 @@ const PAGE_NOTE = `${USAGE_PAGE_SIZE} per page, at most ${USAGE_MAX_PAGE_SIZE}. 
 @ApiResponse({ status: 429, description: 'Too many requests (TOO_MANY_REQUESTS); Retry-After says when to try again' })
 @Controller('ontologies/:id/answers/usage')
 export class AnswerUsageController {
-  readonly summaryLimiter = new InMemoryRateLimiter(USAGE_READ_RATE_LIMIT, RATE_WINDOW_MS);
-  readonly patternsLimiter = new InMemoryRateLimiter(USAGE_READ_RATE_LIMIT, RATE_WINDOW_MS);
-  readonly elementsLimiter = new InMemoryRateLimiter(USAGE_READ_RATE_LIMIT, RATE_WINDOW_MS);
-  readonly exportLimiter = new InMemoryRateLimiter(USAGE_EXPORT_RATE_LIMIT, RATE_WINDOW_MS);
+  readonly summaryLimiter = new RateLimiter('usage.summary', USAGE_READ_RATE_LIMIT, RATE_WINDOW_MS);
+  readonly patternsLimiter = new RateLimiter('usage.patterns', USAGE_READ_RATE_LIMIT, RATE_WINDOW_MS);
+  readonly elementsLimiter = new RateLimiter('usage.elements', USAGE_READ_RATE_LIMIT, RATE_WINDOW_MS);
+  readonly exportLimiter = new RateLimiter('usage.export', USAGE_EXPORT_RATE_LIMIT, RATE_WINDOW_MS);
 
   constructor(private readonly service: AnswerUsageService) {}
 
   @Get('summary')
-  @UseGuards(DiagnosticsEnabledGuard, UsageEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard, UsageEnabledGuard], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Count the questions asked on an ontology',
     description:
@@ -85,13 +84,12 @@ export class AnswerUsageController {
     @CurrentUser('id') userId: string,
     @Res({ passthrough: true }) res: FastifyReply,
   ) {
-    countDiagnosticsDownload(this.summaryLimiter, userId, res, TOO_MANY);
+    await countDiagnosticsDownload(this.summaryLimiter, userId, res, TOO_MANY);
     return this.service.summary(id, query);
   }
 
   @Get('patterns')
-  @UseGuards(DiagnosticsEnabledGuard, UsageEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard, UsageEnabledGuard], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'List the questions asked on an ontology, the same ones grouped',
     description:
@@ -113,13 +111,12 @@ export class AnswerUsageController {
     @CurrentUser('id') userId: string,
     @Res({ passthrough: true }) res: FastifyReply,
   ) {
-    countDiagnosticsDownload(this.patternsLimiter, userId, res, TOO_MANY);
+    await countDiagnosticsDownload(this.patternsLimiter, userId, res, TOO_MANY);
     return this.service.patterns(id, userId, query);
   }
 
   @Get('elements')
-  @UseGuards(DiagnosticsEnabledGuard, UsageEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard, UsageEnabledGuard], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'List what the answers on an ontology used, or never used',
     description:
@@ -141,13 +138,12 @@ export class AnswerUsageController {
     @CurrentUser('id') userId: string,
     @Res({ passthrough: true }) res: FastifyReply,
   ) {
-    countDiagnosticsDownload(this.elementsLimiter, userId, res, TOO_MANY);
+    await countDiagnosticsDownload(this.elementsLimiter, userId, res, TOO_MANY);
     return this.service.elements(id, query);
   }
 
   @Get('export')
-  @UseGuards(DiagnosticsEnabledGuard, UsageEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard, UsageEnabledGuard], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Download the usage records of the answers on an ontology',
     description:
@@ -171,7 +167,7 @@ export class AnswerUsageController {
     @CurrentUser('id') userId: string,
     @Res() res: FastifyReply,
   ) {
-    countDiagnosticsDownload(this.exportLimiter, userId, res, TOO_MANY);
+    await countDiagnosticsDownload(this.exportLimiter, userId, res, TOO_MANY);
     const file = await this.service.export(id, userId, query);
     return setDiagnosticsFileHeaders(res, file)
       .header('X-Usage-Truncated', String(file.truncated))
