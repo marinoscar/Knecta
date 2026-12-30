@@ -9,6 +9,7 @@
  * called but the stand-in embeddings of the ontology build.
  */
 import { expect, test, type Page } from '@playwright/test';
+import { shareItem } from '../helpers/share.helper';
 
 const env = (name: string) => process.env[name] ?? '';
 const BASE_URL = env('BASE_URL');
@@ -414,6 +415,9 @@ test.describe('change history of the business ontology', () => {
   });
 
   test('a person who cannot write reads the history of the ontology and is offered no restore', async ({ page }) => {
+    // The viewer signed in above, so there is a user to share with. The ontology is the administrator's
+    await signIn(page);
+    await shareItem(page.request, token, 'ontologies', ONTOLOGY, VIEWER_EMAIL, 'use');
     await signIn(page, VIEWER_EMAIL, 'viewer');
     const restoreButtons = () => page.getByRole('button', { name: /restore/i });
 

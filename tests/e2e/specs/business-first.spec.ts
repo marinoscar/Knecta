@@ -11,6 +11,7 @@
  * is what Knecta does with them.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { shareItem } from '../helpers/share.helper';
 
 const env = (name: string) => process.env[name] ?? '';
 const BASE_URL = env('BASE_URL');
@@ -164,6 +165,15 @@ test('from a described business to answers with data', async ({ page }) => {
     expect(await concepts(page)).toEqual({ Contract: 'none', Supplier: 'none' });
   });
 
+  await test.step('another person reaches the ontology only once its owner shares it', async () => {
+    await signIn(page, STEWARD);
+    const refused = await page.request.get(`/api/ontologies/${ontology}`, { headers: { authorization: `Bearer ${token}` } });
+    expect(refused.status()).toBe(404);
+    await signIn(page, OWNER);
+    // Reading is all the next step needs
+    await shareItem(page.request, token, 'ontologies', ontology, STEWARD.email, 'use');
+  });
+
   await test.step('another person explores them in the graph as "No data yet"', async () => {
     await signIn(page, STEWARD);
     await page.goto(`/ontologies/${ontology}?concept=Supplier&centre=Supplier`);
@@ -202,6 +212,15 @@ test('from a described business to answers with data', async ({ page }) => {
   });
 
   const described = { Supplier: (await concept(page, 'Supplier')).document, Contract: (await concept(page, 'Contract')).document };
+
+  await test.step('the steward is given what connecting data needs', async () => {
+    // Connecting and confirming the matches change the ontology
+    await signIn(page, OWNER);
+    await shareItem(page.request, token, 'ontologies', ontology, STEWARD.email, 'edit');
+    // The administrator owns the semantic model; reading it is enough to connect it
+    await signIn(page, ADMIN);
+    await shareItem(page.request, token, 'semantic-models', env('E2E_SEMANTIC_MODEL_ID'), STEWARD.email, 'use');
+  });
 
   // From here to the last button of "Connect data" nothing is clicked: the keyboard alone, and the focus is never lost
   await test.step('the data steward connects the semantic model from the data gaps, with the keyboard', async () => {
