@@ -45,7 +45,7 @@ describe('in the wizard', () => {
 
     open();
     panel = await drawer();
-    fireEvent.click(within(panel).getByRole('button', { name: 'Remove from the selection' }));
+    fireEvent.click(within(panel).getByRole('button', { name: 'Remove this table' }));
     await waitFor(() => expect(tableBox('orders').checked).toBe(false));
   });
 

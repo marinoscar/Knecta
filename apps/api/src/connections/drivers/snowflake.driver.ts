@@ -112,6 +112,10 @@ const SNOWFLAKE_SHOW_LIMIT = 10_000;
 /** Databases and schemas whose name matches a search that are listed one by one; more are found in one listing of everything. */
 const MAX_LISTED_PLACES = 10;
 
+/** Names looked up one by one where a listing left tables out, and how many statements of them run at a time. */
+const MAX_NAMES_ONE_BY_ONE = 50;
+const NAMES_AT_A_TIME = 4;
+
 /** Snowflake's own database, which no listing offers. */
 const SNOWFLAKE_DATABASE = 'SNOWFLAKE';
 
@@ -460,6 +464,7 @@ export class SnowflakeDriver implements DiscoveryDriver {
    * read in the short one, without a comment: the long one holds their SQL.
    */
   async searchTables(params: ConnectionParams, search: TableSearch, session?: WarehouseSession): Promise<TableSearchResult> {
+    if (search.names) return this.findNamed(params, { ...search, names: search.names }, session);
     const { q, database, schema: asked, types = ['TABLE', 'VIEW'] } = search;
     const everywhere = database === undefined ? 'ACCOUNT' : `DATABASE ${quoteIdentifier(database, { database })}`;
 
@@ -529,6 +534,58 @@ export class SnowflakeDriver implements DiscoveryDriver {
         }
         if (types.includes('VIEW')) {
           for (const row of await show('TERSE VIEWS', pattern, scope)) add(row, 'VIEW', {});
+        }
+      }
+      return {
+        items: [...found.values()].sort(bySearchOrder),
+        next: null,
+        ...(truncated ? { truncated: 'too_many_matches' as const } : { total: found.size }),
+      };
+    });
+  }
+
+  /**
+   * The tables and views that have one of the names (#1343). SHOW takes one
+   * LIKE pattern, so 500 names would be a thousand statements: instead every
+   * table and every view is listed in the short form, two statements, and the
+   * names are compared here. When a kind has 10,000 or more, the first
+   * `MAX_NAMES_ONE_BY_ONE` names are also looked up one by one, a statement
+   * each; what the others have beyond the listing is missing, and that is
+   * `truncated`. At most 2 + 2 × 50 statements.
+   *
+   * NOT VERIFIED on a real account, as `searchTables`.
+   */
+  private async findNamed(
+    params: ConnectionParams,
+    { names, database, types = ['TABLE', 'VIEW'] }: TableSearch & { names: readonly string[] },
+    session?: WarehouseSession,
+  ): Promise<TableSearchResult> {
+    const scope = database === undefined ? 'ACCOUNT' : `DATABASE ${quoteIdentifier(database, { database })}`;
+    const wanted = new Set(names.map((name) => name.toLowerCase()));
+
+    return this.onConnection(session, () => this.createConnection(params, database), async (connection) => {
+      const found = new Map<string, TableInfo>();
+      let truncated = false;
+      /** Whether the statement gave all there is. */
+      const show = async (type: TableInfo['type'], like?: string): Promise<boolean> => {
+        const what = type === 'TABLE' ? 'TABLES' : 'VIEWS';
+        const { rows } = await this.exec(connection, `SHOW TERSE ${what}${like ? ` LIKE ${like}` : ''} IN ${scope} LIMIT ${SNOWFLAKE_SHOW_LIMIT}`);
+        for (const row of rows) {
+          const at = { database: row['database_name'] as string, schema: row['schema_name'] as string, name: row['name'] as string };
+          if (at.schema === 'INFORMATION_SCHEMA' || (database === undefined && at.database === SNOWFLAKE_DATABASE)) continue;
+          if (!wanted.has(at.name.toLowerCase())) continue;
+          const id = JSON.stringify([at.database, at.schema, at.name]);
+          if (!found.has(id)) found.set(id, { ...at, type });
+        }
+        return rows.length < SNOWFLAKE_SHOW_LIMIT;
+      };
+      const single = [...wanted].slice(0, MAX_NAMES_ONE_BY_ONE);
+      for (const type of types) {
+        if (await show(type)) continue;
+        if (wanted.size > single.length) truncated = true;
+        for (let i = 0; i < single.length; i += NAMES_AT_A_TIME) {
+          const complete = await Promise.all(single.slice(i, i + NAMES_AT_A_TIME).map((name) => show(type, showPattern(name, false))));
+          if (complete.includes(false)) truncated = true;
         }
       }
       return {

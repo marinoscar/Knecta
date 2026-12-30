@@ -442,6 +442,20 @@ describeIfDb('Table search (PostgreSQL integration, #1342)', () => {
     expect(walked).toEqual(whole.items.map((t) => `${t.schema}.${t.name}`));
   });
 
+  it('finds the tables of some names exactly, without letter case, whatever the name holds (#1343)', async () => {
+    const found = async (asked: string[], params?: ReturnType<typeof login>) =>
+      (await search({ names: asked }, params)).items.map((t) => `${t.schema}.${t.name}`).sort();
+
+    await expect(found(['ORD%X', 'ord_y', 'ord\\z', "o'brien", "x'); DROP SCHEMA lit CASCADE; --"])).resolves.toEqual(
+      ["lit.o'brien", 'lit.ord%x', 'lit.ord\\z', 'lit.ord_y'],
+    );
+    // Not a part of a name, and not the schema
+    await expect(found(['ord', 'lit', 'walk_alfa'])).resolves.toEqual([]);
+    await expect(found([])).resolves.toEqual([]);
+    expect((await search({ names: ['paso_0'] })).total).toBe(6);
+    await expect(found(['ordz', 'ordzx', 'paso_0'], login(LOGIN, PASSWORD))).resolves.toEqual(['lit.ordz', 'walk_alfa.paso_0']);
+  });
+
   it('finds, counts and totals only what a restricted login may see', async () => {
     const reader = login(LOGIN, PASSWORD);
 

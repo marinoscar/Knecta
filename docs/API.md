@@ -3508,7 +3508,9 @@ A file added to a model's context is read by the API, in a process of its own, a
 
 A draft holds what a person prepares before a semantic model is generated (#1340). Behaviour: [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#drafts-of-the-wizard). All routes need `semantic_models:generate`; only the owner sees a draft, and another person's is 404 `DRAFT_NOT_FOUND`. Not audited.
 
-`Draft`: `{ id, name, description, step: name|context|connections|tables|generate, connectionIds, selection: [{ connectionId, database, schema, table }], createdAt, updatedAt, expiresAt }`. `expiresAt` is 7 days after `updatedAt`.
+`Draft`: `{ id, name, description, step: name|context|connections|tables|generate, connectionIds, selection: [{ connectionId, database, schema, table, via?, q? }], createdAt, updatedAt, expiresAt }`. `expiresAt` is 7 days after `updatedAt`.
+
+`via` (`schema`, `search` or `documents`) says how a table was added: with its whole schema, with all tables of a search, or from the tables named in the documents. Without it, the table was picked by itself. `q` is the search text (trimmed, at most 200 characters), kept only with `via: search`. `POST` and `PATCH` accept both and `GET` returns them; a table named twice keeps its first entry. A run takes the tables without them, so a draft copied with `fromRunId` has none. `via` and `q` are never logged.
 
 | Method | Path | Answer and errors |
 |---|---|---|
@@ -3518,11 +3520,42 @@ A draft holds what a person prepares before a semantic model is generated (#1340
 | PATCH | `/semantic-models/drafts/:id` | Any of the body fields but `fromRunId`; lists are whole; last write wins. 200 `Draft`; 400 `CONNECTION_NOT_CHOSEN` (a table of a connection not in `connectionIds`, `details.connectionIds`), 404, 422 `SELECTION_TOO_LARGE` (2,000 tables, 20 connections) |
 | DELETE | `/semantic-models/drafts/:id` | 204, with its context; a running file read is cancelled. 404, 503 `BULK_TIMEOUT` |
 | GET | `/semantic-models/drafts/:id/context` | 200 as a model's context, without `modelVersion`: `{ semanticModelId: null, draftId, context, parts (each also with `progress`; `sections` are all `general`, as there is no model to match), length, createdBy, updatedBy, updatedAt, limits }`. A file being read has `readStatus: null` |
+| GET | `/semantic-models/drafts/:id/tables-in-documents` | [Tables named in the documents](#tables-named-in-the-documents) |
 | PUT | `/semantic-models/drafts/:id/context` | Body `{ parts }`, the whole list, as for a model; no `If-Match`. A file still being read that the list does not name stays. 200; 400, 404 (`CONTEXT_FILE_NOT_FOUND`), 409 `CONTEXT_FILE_LIMIT`, 413, 503 `BULK_TIMEOUT` |
 | POST | `/semantic-models/drafts/:id/context/files` | As the [model's upload](#context-files), but the file joins the context at once and `staged` is refused. 202 `{ fileId, jobId, progress }`; 400, 404, 409 `CONTEXT_FILE_LIMIT`, 413, 422 `UNSUPPORTED_TYPE`, 429 |
 | GET, DELETE | `/semantic-models/drafts/:id/context/files/:fileId` | As for a model; 404 `CONTEXT_FILE_NOT_FOUND`. `DELETE` is 204 and stops a running read |
 
 **Starting a run** (`POST /semantic-models/runs` `{ draftId }`, sent alone, also needs `connections:read`): the draft's name, description, tables and context become the run's, and the draft is deleted with the start; a refused run leaves it. Besides the errors of a run: 400 `DRAFT_INCOMPLETE` (`details.missing`: `name`, `selection`), 404 `DRAFT_NOT_FOUND`, 409 `CONTEXT_FILE_READING`, 409 `DRAFT_CHANGED` (try again), 503 `BULK_TIMEOUT` (nothing was created).
+
+##### Tables named in the documents
+
+`GET /semantic-models/drafts/:id/tables-in-documents?page=&pageSize=` (#1343) lists the tables of the draft's connections that its notes and files name. It needs `semantic_models:generate` and `connections:read`, and only the owner reads it. It calls no model, stores nothing and is not audited. 30 requests per user per minute.
+
+| Parameter | Default | Max | |
+|---|---|---|---|
+| `page` | 1 | - | 1-indexed |
+| `pageSize` | 25 | 100 | |
+
+```json
+{ "data": { "items": [{ "connectionId": "uuid", "connectionName": "Sales warehouse", "dbType": "postgresql", "database": "sales", "schema": "public", "table": "order_lines", "type": "table", "sections": 3 }],
+  "total": 1, "page": 1, "pageSize": 25, "totalPages": 1, "partial": [], "namesRead": 41, "namesCut": false } }
+```
+
+`items` are sorted by `sections` (how many sections of the context name the table), most first, then by name.
+
+**How.** Code takes names from the sections of the context (quoted and SQL-like names, names with a dot, table headers and the like), at most 500 different ones, those that look like table names first. Each connection is searched once for all of them, by the exact name without letter case, where [`GET /catalog/tables`](#get-catalogtables) searches without a `database`. A table is listed only when the section matcher counts it ([3.5](specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md#35-matching-sections-to-tables)).
+
+**Limits.**
+
+- A name shorter than 4 characters or a common word counts only with its schema before it: `sales.order` names the table `order`, `order.status` does not.
+- On PostgreSQL only the saved database is searched, when one is saved.
+- Snowflake lists all tables and views and compares the names. Where a listing has 10,000 or more of a kind, only the first 50 names are also looked up one by one, and the connection is in `partial` with `too_many_matches` when names are left. These statements are not verified on an account.
+- A file that is still being read adds nothing yet.
+- `namesCut` is true when the context holds more names that look like table names than were looked up.
+
+`partial` is as in `GET /catalog/tables`: tables may be missing from those connections.
+
+**Errors:** 400 (query); 404 `DRAFT_NOT_FOUND`, and 404 when a connection of the draft no longer exists; 422 `SOURCE_NOT_DISCOVERABLE` (`details.connectionId`, `details.reason`); 429 `TOO_MANY_REQUESTS` (`details.retryAfterSeconds`); the time budget of a request (504 `REQUEST_TIMED_OUT`).
 
 #### Generation context size
 
