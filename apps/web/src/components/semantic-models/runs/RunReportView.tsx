@@ -25,9 +25,10 @@ import { ProviderPageLink } from './ProviderPageLink';
 import { queryReasonSentence, reasonSentence } from '../review/reasonSentences';
 import { CodeText } from '../review/ReviewParts';
 import { AcrossConnectionsReport } from './AcrossConnectionsReport';
-import { EvidenceReport } from './EvidenceReport';
+import { ContextNotUsed, ContextReadReport, EvidenceReport, useContextFileNames } from './EvidenceReport';
+import { contextNotUsed } from './evidenceText';
 import { RejectedByChecks } from './RejectedByChecks';
-import { keyedSourcesOfRun } from './runSources';
+import { keyedSourcesOfRun, sourcesOfRun } from './runSources';
 import { RunTracesDialog } from './RunTracesDialog';
 import { RegenerationSummary } from '../regeneration/RegenerationSummary';
 import {
@@ -210,6 +211,10 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
   const [tracesOpen, setTracesOpen] = useState(false);
   const report = run.report ?? null;
   const unproven = (report && relationshipChecks(report)?.inconclusive) ?? 0;
+  // Absent on older runs, and on a run without a context
+  const context = report?.context ?? null;
+  const contextFiles = useContextFileNames(modelId, context);
+  const connections = new Set(sourcesOfRun(run).map((s) => s.connectionId)).size;
   const unprovenItems = useUnprovenRelationships(modelId, isLatest && unproven > 0);
 
   if (run.status === 'cancelled') {
@@ -420,9 +425,16 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
               </Box>
             )}
           </Section>
-          {report.evidence && (
+          {(context || report.evidence) && (
             <Section id="run-evidence" title="What the agent read">
-              <EvidenceReport evidence={report.evidence} modelId={modelId} sources={sources} />
+              {context && <ContextReadReport context={context} tables={`${n(report.datasets.selected)}${connections > 1 ? `, on ${n(connections)} connections` : ''}`} />}
+              {context && report.evidence && <Divider sx={{ my: 2 }} />}
+              {report.evidence && <EvidenceReport evidence={report.evidence} modelId={modelId} sources={sources} />}
+            </Section>
+          )}
+          {context && contextNotUsed(context, contextFiles).length > 0 && (
+            <Section id="run-not-used" title="What it could not use">
+              <ContextNotUsed context={context} names={contextFiles} />
             </Section>
           )}
           {report.relationships.crossSource && (

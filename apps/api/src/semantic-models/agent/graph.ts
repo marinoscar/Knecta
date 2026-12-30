@@ -1,5 +1,6 @@
 import { StateGraph, END, START } from '@langchain/langgraph';
 import { AgentState, AgentStateType } from './state';
+import { createReadContextNode, type RunContextReader } from './nodes/read-context';
 import { createProfileTablesNode } from './nodes/profile-tables';
 import { createCollectEvidenceNode, type RunEvidence } from './nodes/collect-evidence';
 import { createDescribeDatasetsNode } from './nodes/describe-datasets';
@@ -27,7 +28,9 @@ import { PrismaService } from '../../prisma/prisma.service';
 import type { RunProgress } from './run-progress';
 import { stepEnd } from './step-end';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
-import { PhaseWindows, checkRunPrompts } from './context-check';
+import { checkRunPrompts } from './context-check';
+import type { PhaseWindows } from '../context/phase-windows';
+import type { ContextShares } from '../context/context-selection';
 import { SemanticModelPhaseModelMap, resolveGenerationModels } from './phase-models';
 import { DEFAULT_VALUE_INDEX_DENY_PATTERNS, resolveDataAgentSettings, semanticModelSettingsSchema } from '../../common/schemas/settings.schema';
 
@@ -62,6 +65,8 @@ export interface GenerationSettings {
   evidence: { enabled: boolean; views: { enabled: boolean }; maxValuesPerField: number };
   /** SMC.7: the model of each phase and its context window; an absent or unknown one is not checked */
   windows: PhaseWindows;
+  /** SCE.5: `semanticModel.context.wholeShare` and `callShare` */
+  context: ContextShares;
 }
 
 export const DEFAULT_GENERATION_SETTINGS: GenerationSettings = {
@@ -79,6 +84,7 @@ export const DEFAULT_GENERATION_SETTINGS: GenerationSettings = {
   crossSource: semanticModelSettingsSchema.parse({}).crossSource,
   evidence: { ...semanticModelSettingsSchema.parse({}).evidence, maxValuesPerField: resolveDataAgentSettings(undefined).valueIndex.maxValuesPerField },
   windows: {},
+  context: semanticModelSettingsSchema.parse({}).context,
 };
 
 type NodeFn = (state: AgentStateType, config?: { signal?: AbortSignal }) => Promise<Partial<AgentStateType> & Record<string, unknown>>;
@@ -97,6 +103,9 @@ export function phaseStatus(name: string, state: AgentStateType, out: Record<str
       const partial = (out.failedTables ?? []).length > 0 || profiles.some((p) => p.status !== 'profiled');
       return partial ? 'partial' : 'done';
     }
+    case 'read_context':
+      if (!out.context) return 'skipped';
+      return out.context.report().files.notRead.length > 0 ? 'partial' : 'done';
     case 'collect_evidence':
       if (!out.evidence) return 'skipped';
       return out.evidence.sources.some((s: { status: string }) => s.status === 'failed' || s.status === 'partial') ? 'partial' : 'done';
@@ -200,6 +209,8 @@ export function buildAgentGraph(
   evidence?: RunEvidence,
   /** Called once a regeneration run has merged into its model (OD.13) */
   onModelMerged?: (semanticModelId: string) => void,
+  /** SCE.5: where the parts of the context are; without it a run has its `instructions` only */
+  contextReader?: RunContextReader,
 ) {
   const settings: GenerationSettings = { ...DEFAULT_GENERATION_SETTINGS, ...generationSettings };
   // SMQ.2: per-phase model calls, tokens, warehouse queries and time
@@ -240,6 +251,8 @@ export function buildAgentGraph(
   };
 
   const workflow = new StateGraph(AgentState)
+    // SCE.5: before the warehouse is read, so that a context that does not fit ends the run at once
+    .addNode('read_context', phase('read_context', createReadContextNode(progress, runId, settings, contextReader) as NodeFn))
     .addNode('profile_tables', phase('profile_tables', createProfileTablesNode(
       discovery, progress, emitProgress,
       {
@@ -308,7 +321,8 @@ export function buildAgentGraph(
     .addNode('persist_model', last('persist_model', async (state): Promise<Partial<AgentStateType>> =>
       state.regeneration ? createRegenerationPersistNode(prisma, onModelMerged)(state, evidence?.store) : createPersistNode(prisma, evidence?.store)(state)))
     .addNode('fail_run', last('fail_run', createFailRunNode(prisma)))
-    .addEdge(START, 'profile_tables')
+    .addEdge(START, 'read_context')
+    .addEdge('read_context', 'profile_tables')
     .addEdge('profile_tables', 'collect_evidence')
     .addEdge('collect_evidence', 'describe_datasets')
     .addConditionalEdges('describe_datasets', routeAfterDescribe, ['discover_relationships', 'fail_run'])

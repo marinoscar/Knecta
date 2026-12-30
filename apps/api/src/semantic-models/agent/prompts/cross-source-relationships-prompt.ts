@@ -3,7 +3,7 @@
  * what the generation context says about them, and pairs that code did not
  * find. It names datasets, fields, types and keys; never a value of a table.
  */
-import { contextBlock } from '../../context/context-block';
+import { contextBlock, type PromptContext } from '../../context/context-block';
 import type { SourceDataset, CrossSourceCandidate } from '../relationships/cross-source/candidates';
 
 export interface CrossSourcePromptParams {
@@ -12,7 +12,7 @@ export interface CrossSourcePromptParams {
   /** What code found, the best first. */
   candidates: readonly CrossSourceCandidate[];
   max: number;
-  instructions?: string;
+  instructions?: PromptContext;
 }
 
 const MAX_DESCRIPTION = 200;

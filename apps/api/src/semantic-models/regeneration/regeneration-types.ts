@@ -35,6 +35,8 @@ export interface RegenerationPlan {
   baseModelVersion: number;
   /** Set when the run was given a context in place of the saved one of the model (`RunContextService.partsOf`). */
   contextMode?: 'override';
+  /** Where the instructions given for this run alone start in the text of the run, after the saved context (#1339). Absent without any. */
+  instructionsFrom?: number;
 }
 
 /** The review state of one element row the merge needs. */

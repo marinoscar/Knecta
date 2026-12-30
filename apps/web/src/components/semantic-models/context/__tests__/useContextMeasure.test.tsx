@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } fr
 import { act, renderHook } from '@testing-library/react';
 import { api, ApiError } from '../../../../services/api';
 import { createContextDraft, draftOfText, type ContextDraft } from '../contextDraft';
-import { MEASURE_DELAY_MS, useContextMeasure, type MeasureScope } from '../useContextMeasure';
+import { MEASURE_DELAY_MS, useContextMeasure, withReadFiles, type MeasureScope } from '../useContextMeasure';
 
 const answer = (over: Record<string, unknown> = {}) => ({
   characters: 5,
@@ -259,5 +259,64 @@ describe('measuring a context', () => {
     const { result } = hook(draftOfText('text'));
     await reply(0, { modelWindowTokens: null, share: null, fitsOneCall: null });
     expect(result.current).toMatchObject({ status: 'measured', over: false });
+  });
+});
+
+/** `limits` of a window of 1,000 tokens: whole up to 250, at most 400 of it in one call. */
+const limits = (windowKnown = true) => ({ windowTokens: 1000, windowKnown, wholeTokens: 250, callTokens: 400 });
+
+describe('a context that may be read in parts (#1339)', () => {
+  const large = { mode: 'selected', tokensEstimate: 5000, share: 5, fitsOneCall: false };
+  const measured = async (text: string, over: Record<string, unknown>) => {
+    const { result } = hook(draftOfText(text));
+    await reply(0, over);
+    return result.current;
+  };
+
+  it('is not over however large it is, while the notes are within what one call may take', async () => {
+    const meter = await measured('a'.repeat(1600), { ...large, limits: limits() });
+    expect(meter).toMatchObject({ over: false, measure: { mode: 'selected', notesTokens: 400 } });
+  });
+
+  it('is over when the notes alone pass it, also in whole mode', async () => {
+    const meter = await measured('a'.repeat(1601), { mode: 'whole', fitsOneCall: true, limits: limits() });
+    expect(meter).toMatchObject({ over: true, measure: { notesTokens: 401 } });
+  });
+
+  it('blocks nothing when the window is only assumed', async () => {
+    const meter = await measured('a'.repeat(1601), { ...large, modelWindowTokens: null, share: null, fitsOneCall: null, limits: limits(false) });
+    expect(meter.over).toBe(false);
+  });
+
+  it('without limits: the notes of a large context must fit the window, a whole context as a whole', async () => {
+    expect((await measured('a'.repeat(4000), large)).over).toBe(false);
+    open = [];
+    expect((await measured('a'.repeat(4001), large)).over).toBe(true);
+    open = [];
+    // An older API: no mode either
+    expect((await measured('short', { fitsOneCall: false })).over).toBe(true);
+  });
+
+  describe('with files the API read', () => {
+    const whole = (over: Record<string, unknown> = {}) => ({ ...answer({ characters: 0, perRunCalls: 10, perRunTokensEstimate: 0 }), mode: 'whole' as const, limits: limits(), ...over });
+
+    it('stays whole up to the threshold, and is read in parts above it', () => {
+      expect(withReadFiles(whole(), 1000)).toMatchObject({ mode: 'whole', tokensEstimate: 250, perRunTokensEstimate: 2500 });
+      expect(withReadFiles(whole(), 1004)).toMatchObject({ mode: 'selected', tokensEstimate: 251 });
+    });
+
+    it('takes the threshold from `limits`, else a quarter of the window, else does not say', () => {
+      expect(withReadFiles(whole({ limits: { ...limits(), wholeTokens: 900 } }), 2000).mode).toBe('whole');
+      expect(withReadFiles(whole({ limits: undefined }), 1004).mode).toBe('selected');
+      expect(withReadFiles(whole({ limits: undefined, modelWindowTokens: null }), 1004).mode).toBeNull();
+    });
+
+    it('counts per run no more than one call may read', () => {
+      expect(withReadFiles(whole(), 8000).perRunTokensEstimate).toBe(4000);
+    });
+
+    it('leaves the mode of an older API unsaid', () => {
+      expect(withReadFiles(whole({ mode: undefined, limits: undefined }), 8000)).not.toHaveProperty('mode', 'selected');
+    });
   });
 });

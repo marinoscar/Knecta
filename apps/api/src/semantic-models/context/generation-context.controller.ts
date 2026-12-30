@@ -27,7 +27,7 @@ export class GenerationContextController {
   @ApiOperation({
     summary: 'Get the generation context',
     description:
-      'What every AI step on the model reads, whole and first in its prompt: an ordered list of parts, each a text or the text of a file. ' +
+      'What every AI step on the model reads, first in its prompt, whole or (of a large one) the parts each call needs: an ordered list of parts, each a text or the text of a file. ' +
       '`context` is the text the AI gets: the parts separated by a blank line, a file preceded by a line with its name. Null when the model has none. ' +
       'A file that could not be read is in `parts` with its `readCode` and an empty text, and not in `context`. A file that is still read or not saved is not here. ' +
       '`sections` counts the pieces of a text, and those that name a table of the model.',

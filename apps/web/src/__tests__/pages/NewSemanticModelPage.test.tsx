@@ -232,7 +232,7 @@ describe('a run that cannot be created', () => {
   it.each([
     ['413', 413, undefined, undefined, /too large to send in one request \(the limit is 20 MB\)/],
     ['the window with its number', 422, 'CONTEXT_EXCEEDS_MODEL_WINDOW', { modelWindowTokens: 128000 }, /does not fit the AI model, which reads at most 128,000 tokens in one call/],
-    ['the window without a number', 422, 'CONTEXT_EXCEEDS_MODEL_WINDOW', undefined, /does not fit the AI model\. Knecta never cuts it/],
+    ['the window without a number', 422, 'CONTEXT_EXCEEDS_MODEL_WINDOW', undefined, /^The context does not fit the AI model, so nothing was sent\. Shorten the context, or ask an administrator for a model that reads more\./],
   ])('says in words why a run was refused for its size: %s', async (_label, status, code, details, words) => {
     const { alert } = await failing(status, code, details);
     expect(alert).toHaveTextContent(words);

@@ -1,3 +1,5 @@
+import { createReadContextNode } from '../nodes/read-context';
+import { NO_PROGRESS } from '../run-progress';
 import { ConfigService } from '@nestjs/config';
 import { LlmService } from '../../../llm/llm.service';
 import { LlmProviderService } from '../../../llm/llm-provider.service';
@@ -99,18 +101,22 @@ describe('AgentService LLM settings (SMQ.3)', () => {
     expect(info.verifier).toMatchObject({ model: 'gpt-5.5', reasoningEffort: 'low' });
   });
 
-  it('SMC.7: a context too large for the model of a phase fails before the graph is built', async () => {
+  it('SMC.7, SCE.5: the graph gets the windows and shares that `read_context` refuses a context by', async () => {
     settings.agentConfigs = { semanticModel: { openai: { phases: { verifier: { model: 'gpt-4o' } } } } };
-    // 600,000 characters are about 150,000 tokens: within 400,000 (gpt-5.2), over 128,000 (gpt-4o)
+    settings.semanticModel = { context: { wholeShare: 0.3, callShare: 0.5 } };
+    // 600,000 characters are about 150,000 tokens: within half of 400,000 (gpt-5.2), over half of 128,000 (gpt-4o)
     const context = 'x'.repeat(600_000);
-    const run = service.createAgentGraph(
-      SELECTION, 'user', 'run-1', {} as any, () => undefined, undefined, undefined, context,
-    );
-    await expect(run).rejects.toMatchObject({
+    const { initialState } = await service.createAgentGraph(SELECTION, 'user', 'run-1', {} as any, () => undefined, undefined, undefined, context);
+    expect(initialState.instructions).toBe(context);
+    const generation = (buildAgentGraph as jest.Mock).mock.calls[0][6];
+    expect(generation.context).toEqual({ wholeShare: 0.3, callShare: 0.5, files: { maxPdfMb: 50, maxPages: 1000 } });
+    expect(generation.windows.verifier).toEqual({ phase: 'verifier', model: 'gpt-4o', windowTokens: 128_000 });
+
+    const read = createReadContextNode(NO_PROGRESS, 'run-1', generation);
+    await expect(read(initialState as any)).rejects.toMatchObject({
       code: 'CONTEXT_EXCEEDS_MODEL_WINDOW',
-      details: { phase: 'verifier', model: 'gpt-4o', contextTokens: 150_000, modelWindowTokens: 128_000, refusedByProvider: false },
+      details: { generalTokens: 150_000, budgetTokens: 64_000, window: 128_000 },
     });
-    expect(buildAgentGraph).not.toHaveBeenCalled();
   });
 
   it('ignores the Data Agent settings', async () => {

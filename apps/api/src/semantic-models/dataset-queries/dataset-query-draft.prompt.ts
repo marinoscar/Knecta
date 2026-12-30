@@ -6,7 +6,7 @@
  * person typed them. Knecta adds no data value, sample, row or test result.
  * The prompt is stored in the call's LLM trace and never logged.
  */
-import { contextBlock } from '../context/context-block';
+import { contextBlock, type PromptContext } from '../context/context-block';
 
 export interface DraftTurn {
   role: 'user' | 'assistant';
@@ -31,7 +31,7 @@ export interface QueryDraftPromptParams {
   request: string;
   currentSql: string | null;
   history: readonly DraftTurn[];
-  context: string | null;
+  context: PromptContext;
   /**
    * #676: the sources of a query over several. The query is then DuckDB SQL,
    * and each table is written with its source in front, as the catalog lists it.

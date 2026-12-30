@@ -1,18 +1,18 @@
 /**
- * SMC.7 (#642): a context that does not fit the model is an error with the
- * numbers, never a cut text.
+ * SMC.7 (#642), SCE.5 (#1339): a context that does not fit the model is an
+ * error with the numbers, never a text cut in the middle.
  *
  * `runWithContext` is the one way an AI step sends a prompt that starts with
  * the context block: it checks the size against the model's window when that
- * is known, marks the block for the provider's prompt cache where the
- * provider needs a mark, and turns a provider's refusal for size into the
- * same error.
+ * is known, marks the part of the block that is the same in every call for the
+ * provider's prompt cache where the provider needs a mark, and turns a
+ * provider's refusal for size into the same error.
  */
 import { HttpException, HttpStatus } from '@nestjs/common';
 import { HumanMessage } from '@langchain/core/messages';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { TokenBudgetExceededException } from '../../ai-usage/token-budget.exception';
-import { lengthWithoutContext, splitAfterContext } from './context-block';
+import { contextLength, lengthWithoutContext, prefixLength, splitAfterContext, type PromptContext } from './context-block';
 
 export const CONTEXT_EXCEEDS_MODEL_WINDOW = 'CONTEXT_EXCEEDS_MODEL_WINDOW';
 
@@ -30,7 +30,7 @@ export interface PhaseWindow {
 /** What a call with a context needs besides its prompt. */
 export interface ContextCall extends PhaseWindow {
   /** The context the prompt starts with. */
-  context: string | null | undefined;
+  context: PromptContext;
   /**
    * More calls with the same context are likely within minutes: worth writing
    * to a prompt cache that charges for the write.
@@ -38,7 +38,8 @@ export interface ContextCall extends PhaseWindow {
   cache?: boolean;
 }
 
-export interface ContextWindowDetails {
+/** A call that does not fit the window of its model. */
+export interface PromptTooLargeDetails {
   phase: string;
   model: string | null;
   contextTokens: number;
@@ -49,25 +50,57 @@ export interface ContextWindowDetails {
   refusedByProvider: boolean;
 }
 
+/** What goes to every call, the notes and the general sections, is over what a call gives to the context. */
+export interface GeneralTooLargeDetails {
+  generalTokens: number;
+  budgetTokens: number;
+  window: number;
+}
+
+export type ContextWindowDetails = PromptTooLargeDetails | GeneralTooLargeDetails;
+
 const count = (n: number) => n.toLocaleString('en-US');
+
+function promptTooLarge(details: PromptTooLargeDetails): string {
+  const model = details.model ? `the model ${details.model}` : 'the configured model';
+  const limit =
+    details.modelWindowTokens !== null
+      ? `${model} reads at most ${count(details.modelWindowTokens)} tokens in one call`
+      : `the provider refused the prompt as too long for ${model}`;
+  return (
+    `The context does not fit the AI model of the ${details.phase} step: the context of this call is about ${count(details.contextTokens)} tokens, ` +
+    `the whole prompt about ${count(details.promptTokens)}, and ${limit}. ` +
+    'Shorten the context, or configure a model with a larger window.'
+  );
+}
+
+/** Which part is too large, for the sentence of the error. */
+export type LargestPart = 'notes' | 'files';
+
+function generalTooLarge({ generalTokens, budgetTokens, window }: GeneralTooLargeDetails, largest: LargestPart): string {
+  const [part, advice] =
+    largest === 'notes'
+      ? ['The text you typed is too large', 'Shorten your text, or move the parts about single tables into a file']
+      : ['The parts of your files that name no table are too large', 'Remove a file, or shorten the text that is about no table'];
+  return (
+    `${part}: together, your text and these parts go to every step and are about ${count(generalTokens)} tokens, ` +
+    `and a call has room for ${count(budgetTokens)} (the AI model reads at most ${count(window)} tokens in one call). ` +
+    `${advice}, or configure a model with a larger window.`
+  );
+}
 
 /** 422 on a request; on a run, the reason it failed. Holds numbers only, never the text. */
 export class ContextExceedsModelWindowError extends HttpException {
   readonly code = CONTEXT_EXCEEDS_MODEL_WINDOW;
 
-  constructor(readonly details: ContextWindowDetails) {
-    const model = details.model ? `the model ${details.model}` : 'the configured model';
-    const limit =
-      details.modelWindowTokens !== null
-        ? `${model} reads at most ${count(details.modelWindowTokens)} tokens in one call`
-        : `the provider refused the prompt as too long for ${model}`;
+  constructor(
+    readonly details: ContextWindowDetails,
+    largest: LargestPart = 'files',
+  ) {
     super(
       {
         code: CONTEXT_EXCEEDS_MODEL_WINDOW,
-        message:
-          `The context does not fit the AI model of the ${details.phase} step: the context is about ${count(details.contextTokens)} tokens, ` +
-          `the whole prompt about ${count(details.promptTokens)}, and ${limit}. ` +
-          'Knecta never cuts the context: shorten it, or configure a model with a larger window.',
+        message: 'generalTokens' in details ? generalTooLarge(details, largest) : promptTooLarge(details),
         details,
       },
       HttpStatus.UNPROCESSABLE_ENTITY,
@@ -81,10 +114,11 @@ export class ContextExceedsModelWindowError extends HttpException {
  * context) are over a known window. A prompt that is too long on its own is
  * not the context's fault and goes to the provider as before.
  */
-export function assertContextFits(window: PhaseWindow, context: string | null | undefined, promptCharacters: number): void {
-  if (!context || !window.windowTokens) return;
+export function assertContextFits(window: PhaseWindow, context: PromptContext, promptCharacters: number): void {
+  const characters = contextLength(context);
+  if (characters === 0 || !window.windowTokens) return;
   const own = estimateContextTokens(promptCharacters);
-  const contextTokens = estimateContextTokens(context.length);
+  const contextTokens = estimateContextTokens(characters);
   if (own > window.windowTokens || own + contextTokens <= window.windowTokens) return;
   throw new ContextExceedsModelWindowError({
     phase: window.phase,
@@ -110,7 +144,7 @@ export function isPromptTooLongError(err: unknown): boolean {
 /** Share of a refused prompt from which the context is named as the cause. */
 const CONTEXT_SHARE_OF_REFUSAL = 0.1;
 
-/** Shorter contexts are under every provider's minimum for a cached prefix. */
+/** A shorter prefix is under every provider's minimum for a cached one. */
 const MIN_CACHED_CHARACTERS = 2_048;
 
 /** The chat model under `bind()` and `withConfig()`. */
@@ -130,8 +164,8 @@ export function marksPromptCache(llm: unknown): boolean {
 }
 
 /** True when a call with this context writes to and reads from a marked prompt cache. */
-export function usesMarkedCache(llm: unknown, context: string | null | undefined): boolean {
-  return !!context && context.length >= MIN_CACHED_CHARACTERS && marksPromptCache(llm);
+export function usesMarkedCache(llm: unknown, context: PromptContext): boolean {
+  return prefixLength(context) >= MIN_CACHED_CHARACTERS && marksPromptCache(llm);
 }
 
 /** The prompt as one message; its text is the prompt, whether or not the context is marked for the cache. */
@@ -164,14 +198,16 @@ export async function runWithContext<T>(
 ): Promise<T> {
   const own = lengthWithoutContext(prompt, call?.context);
   if (call) assertContextFits(call, call.context, own);
+  if (typeof call?.context === 'object') call.context?.onCall?.();
   try {
     return await send(promptMessage(llm, prompt, call));
   } catch (err) {
-    if (call?.context && call.context.length >= prompt.length * CONTEXT_SHARE_OF_REFUSAL && isPromptTooLongError(err)) {
+    const characters = contextLength(call?.context);
+    if (call && characters > 0 && characters >= prompt.length * CONTEXT_SHARE_OF_REFUSAL && isPromptTooLongError(err)) {
       throw new ContextExceedsModelWindowError({
         phase: call.phase,
         model: call.model ?? null,
-        contextTokens: estimateContextTokens(call.context.length),
+        contextTokens: estimateContextTokens(characters),
         promptTokens: estimateContextTokens(prompt.length),
         modelWindowTokens: call.windowTokens ?? null,
         refusedByProvider: true,

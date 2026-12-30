@@ -7,6 +7,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import type { Prisma } from '@prisma/client';
@@ -21,8 +22,11 @@ import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
 import { AgentService } from '../agent/agent.service';
 import { modelWindowTokens } from '../../llm/model-windows';
 import { assertContextFits } from '../context/context-window';
+import type { PromptContext } from '../context/context-block';
+import { ModelContextService, typedContext, type OpenedContext } from '../context/model-context.service';
 import { SuggestionsFailedError, type SynonymJob } from './synonym-job';
 import { splitChildKey } from '../elements/element-document';
+import { datasetsOfElements } from '../elements/element-datasets';
 import { resolveRequestContext } from '../context/generation-context';
 import { StructuredCallResult, tracedStructuredCall } from '../utils/traced-structured-call';
 import {
@@ -75,11 +79,12 @@ export interface ElementSuggestionRequest {
   count?: number;
 }
 
-type SubjectRequest = { target: SuggestionTarget; mode: SuggestionMode; count: number; context: string | null };
+type SubjectRequest = { target: SuggestionTarget; mode: SuggestionMode; count: number };
 
-/** What the suggestions are for: its prompt, and the texts that are never suggested again. */
+/** What the suggestions are for: its datasets, its prompt, and the texts that are never suggested again. */
 interface SuggestionSubject {
-  prompt: string;
+  datasets: unknown[];
+  prompt: (context: PromptContext) => string;
   name: string;
   synonyms: string[];
   description?: string;
@@ -130,6 +135,7 @@ type PhaseModel = { llm: BaseChatModel; provider: string; info: PhaseModelInfo }
 /** What the calls of one bulk job share, and what ends one of them: `signal` holds `limit`, the time limit of the call. */
 interface BatchCall {
   phase: PhaseModel;
+  context: OpenedContext;
   signal: AbortSignal;
   limit?: AbortSignal;
 }
@@ -138,6 +144,8 @@ interface BatchCall {
 export interface BulkSynonymsWork {
   model: LoadedModel;
   contextUsed: ContextUsed;
+  /** Read as it was when the job was asked for: every batch starts with the same text. */
+  context: OpenedContext;
   phase: PhaseModel;
 }
 
@@ -182,6 +190,7 @@ export class SuggestionsService {
     private readonly llmService: LlmService,
     private readonly agentService: AgentService,
     private readonly systemSettingsService: SystemSettingsService,
+    @Optional() private readonly modelContext?: ModelContextService,
   ) {}
 
   /** Counts one request for the user; 429 (details.retryAfterSeconds) over 30 per minute. */
@@ -226,10 +235,12 @@ export class SuggestionsService {
     const count = Math.min(max, Math.max(1, Math.floor(req.count ?? max)));
     const subject =
       row.kind === 'relationship' || row.kind === 'metric'
-        ? this.joinOrMetricSubject(model.model, row.kind, row.key, { ...req, count, context })
-        : await this.datasetOrFieldSubject(modelId, model.model, { ...row, kind: row.kind }, { ...req, count, context });
+        ? this.joinOrMetricSubject(model.model, row.kind, row.key, { ...req, count })
+        : await this.datasetOrFieldSubject(modelId, model.model, { ...row, kind: row.kind }, { ...req, count });
     const purpose = `suggest_${req.target}`;
-    const call = await this.callModel(modelId, req.mode, SuggestionOutputSchema, purpose, subject.prompt, context);
+    const phase = await this.phaseModel(req.mode);
+    const own = await (await this.openContext(modelId, context, contextUsed, phase)).forDatasets(subject.datasets);
+    const call = await this.callModel(modelId, SuggestionOutputSchema, purpose, subject.prompt(own), own, phase);
     const auditBase = {
       semanticModelId: modelId,
       elementId: row.id,
@@ -299,27 +310,42 @@ export class SuggestionsService {
       name: own.name,
       synonyms: own.synonyms,
       description: own.description,
-      prompt: buildElementSuggestionPrompt({
-        target: ask.target,
-        mode: ask.mode,
-        count: ask.count,
-        dataset: datasetFacts,
-        field: fieldFacts,
-        neighbours: datasetFacts.fieldNames.filter((n) => n !== fieldName),
-        context: ask.context,
-      }),
+      datasets: [dataset],
+      prompt: (context) =>
+        buildElementSuggestionPrompt({
+          target: ask.target,
+          mode: ask.mode,
+          count: ask.count,
+          dataset: datasetFacts,
+          field: fieldFacts,
+          neighbours: datasetFacts.fieldNames.filter((n) => n !== fieldName),
+          context,
+        }),
     };
   }
 
   /** Prompt and current texts of a relationship or a metric (SMA.4, #622). */
   private joinOrMetricSubject(doc: unknown, kind: 'relationship' | 'metric', key: string, ask: SubjectRequest): SuggestionSubject {
-    const params = { target: ask.target, mode: ask.mode, count: ask.count, context: ask.context };
+    const params = { target: ask.target, mode: ask.mode, count: ask.count };
+    const datasets = datasetsOfElements(doc, [{ kind, key }]);
     if (kind === 'relationship') {
       const facts = buildRelationshipFacts(doc, key) ?? this.notInModel();
-      return { name: facts.name, synonyms: [], description: facts.description, prompt: buildRelationshipSuggestionPrompt({ ...params, relationship: facts }) };
+      return {
+        name: facts.name,
+        synonyms: [],
+        description: facts.description,
+        datasets,
+        prompt: (context) => buildRelationshipSuggestionPrompt({ ...params, relationship: facts, context }),
+      };
     }
     const facts = buildMetricFacts(doc, key) ?? this.notInModel();
-    return { name: facts.name, synonyms: facts.synonyms, description: facts.description, prompt: buildMetricSuggestionPrompt({ ...params, metric: facts }) };
+    return {
+      name: facts.name,
+      synonyms: facts.synonyms,
+      description: facts.description,
+      datasets,
+      prompt: (context) => buildMetricSuggestionPrompt({ ...params, metric: facts, context }),
+    };
   }
 
   private notInModel(): never {
@@ -381,8 +407,8 @@ export class SuggestionsService {
 
   /**
    * What a bulk request can be refused for before its job starts: 404 without
-   * the model, 409 without a document, 422 when the context alone is over the
-   * known window of the model.
+   * the model, 409 without a document, 422 when what every batch reads of the
+   * context does not fit the known window of the model.
    */
   async prepareBulk(modelId: string, req: BulkSynonymsRequest): Promise<BulkSynonymsWork> {
     const model = await this.loadModel(modelId);
@@ -397,8 +423,9 @@ export class SuggestionsService {
       fields: [],
       context: null,
     });
-    assertContextFits(window, context, frame.length);
-    return { model, contextUsed, phase };
+    const opened = await this.openContext(modelId, context, contextUsed, phase);
+    assertContextFits(window, await opened.forTables([]), frame.length);
+    return { model, contextUsed, context: opened, phase };
   }
 
   /**
@@ -414,7 +441,7 @@ export class SuggestionsService {
    * failed. The answers are recorded on the job as they come. Never writes the
    * model or an element.
    */
-  async runBulk({ model, contextUsed, phase }: BulkSynonymsWork, req: BulkSynonymsRequest, job: SynonymJob): Promise<void> {
+  async runBulk({ model, contextUsed, context, phase }: BulkSynonymsWork, req: BulkSynonymsRequest, job: SynonymJob): Promise<void> {
     await job.stepStarted('read_fields');
     const unusable: BulkSynonymSkipped[] = [];
     const targets = await this.bulkTargets(model.id, model.model, req, unusable);
@@ -473,7 +500,7 @@ export class SuggestionsService {
             { mode: req.mode, fields: batch.map((t) => t.field), context: req.context, countPerField: req.countPerField },
             factsOpts,
             index,
-            { phase, limit, signal: limit ? AbortSignal.any([job.signal, limit]) : job.signal },
+            { phase, context, limit, signal: limit ? AbortSignal.any([job.signal, limit]) : job.signal },
           );
           // The job was stopped, not the batch refused
           if (!run.ok && job.stopReason) return;
@@ -635,11 +662,13 @@ export class SuggestionsService {
     const evidenceOf = (kind: string, key: string) => rows.find((r) => r.kind === kind && r.key === key)?.evidence;
     const datasetFacts = buildDatasetFacts(dataset, evidenceOf('dataset', datasetName));
     const fields = wanted.map((n) => buildFieldFacts(datasetName, byName.get(n)!, evidenceOf('field', `${datasetName}.${n}`), factsOpts));
-    const { context, contextUsed } = resolveRequestContext(model.generationContext, req.context);
+    const { context: saved, contextUsed } = resolveRequestContext(model.generationContext, req.context);
+    const phase = ask?.phase ?? (await this.phaseModel(req.mode));
+    const context = await (ask?.context ?? (await this.openContext(modelId, saved, contextUsed, phase))).forDatasets([dataset]);
     const count = this.countPerField(req);
 
     const prompt = buildBulkSynonymPrompt({ mode: req.mode, count, dataset: datasetFacts, fields, context });
-    const call = await this.callModel(modelId, req.mode, BulkSynonymOutputSchema, 'suggest_synonyms_bulk', prompt, context, ask);
+    const call = await this.callModel(modelId, BulkSynonymOutputSchema, 'suggest_synonyms_bulk', prompt, context, phase, ask?.signal);
     const parsed = call.error ? null : BulkSynonymOutputSchema.safeParse(call.candidate);
     if (!parsed?.success) {
       // A call that was stopped did not fail
@@ -702,7 +731,7 @@ export class SuggestionsService {
    * its temperature by `SUGGEST_CREATIVE_TEMPERATURE_BOOST` (capped at 1; left
    * out for a model that accepts none).
    */
-  private async phaseModel(mode: SuggestionMode): Promise<{ llm: BaseChatModel; provider: string; info: PhaseModelInfo }> {
+  private async phaseModel(mode: SuggestionMode): Promise<PhaseModel> {
     const { provider, agentConfig, client } = await this.agentService.resolveAgentConfig();
     const { config, info } = await this.llmService.resolveSemanticModelPhaseConfig(provider, agentConfig, 'suggest', {
       temperatureBoost: mode === 'creative' ? SUGGEST_CREATIVE_TEMPERATURE_BOOST : 0,
@@ -711,10 +740,23 @@ export class SuggestionsService {
     return { llm, provider, info };
   }
 
+  /** The saved context, or the one given in its place, for the calls on this model. */
+  private async openContext(semanticModelId: string, context: string | null, contextUsed: ContextUsed, { provider, info }: PhaseModel): Promise<OpenedContext> {
+    const request = { semanticModelId, context, contextUsed, windowTokens: modelWindowTokens(provider, info?.model) };
+    return this.modelContext ? this.modelContext.open(request) : typedContext(request);
+  }
+
   /** One structured call, traced in one `llm_traces` row linked to the model. */
-  private async callModel(modelId: string, mode: SuggestionMode, schema: ZodTypeAny, purpose: string, prompt: string, context: string | null, ask?: BatchCall): Promise<CallResult> {
-    const { llm, provider, info } = ask?.phase ?? (await this.phaseModel(mode));
-    return tracedStructuredCall(this.prisma, this.logger, { modelId, llm, provider, info, phase: 'suggest', purpose, schema, prompt, context, signal: ask?.signal, what: 'suggestion' });
+  private callModel(
+    modelId: string,
+    schema: ZodTypeAny,
+    purpose: string,
+    prompt: string,
+    context: PromptContext,
+    { llm, provider, info }: PhaseModel,
+    signal?: AbortSignal,
+  ): Promise<CallResult> {
+    return tracedStructuredCall(this.prisma, this.logger, { modelId, llm, provider, info, phase: 'suggest', purpose, schema, prompt, context, signal, what: 'suggestion' });
   }
 
   private fail(call: CallResult, modelId: string, purpose: string, log = true): never {

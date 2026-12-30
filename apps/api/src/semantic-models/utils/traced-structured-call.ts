@@ -19,7 +19,7 @@ import { extractTokenUsage } from '../agent/utils';
 import { modelWindowTokens } from '../../llm/model-windows';
 import { TokenBudgetExceededException } from '../../ai-usage/token-budget.exception';
 import { ContextCall, ContextExceedsModelWindowError, assertContextFits } from '../context/context-window';
-import { lengthWithoutContext } from '../context/context-block';
+import { lengthWithoutContext, type PromptContext } from '../context/context-block';
 
 export interface StructuredCallResult {
   candidate: unknown;
@@ -40,7 +40,7 @@ export interface TracedCallInput {
   schema: ZodTypeAny;
   prompt: string;
   /** The generation context the prompt starts with. */
-  context?: string | null;
+  context?: PromptContext;
   /** Position among the calls of one request; default 0. */
   callIndex?: number;
   /** Stops the call, its retries included. */
