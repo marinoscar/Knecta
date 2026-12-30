@@ -38,7 +38,7 @@ const DATASET_AGAINST: Record<string, string> = {
 };
 
 /** "3 of its 4 attributes have a field." */
-function fieldsText(view: Pick<ConceptView, 'attributes'>): string {
+function fieldsText(view: { attributes: ReadonlyArray<{ field: string | null }> }): string {
   const total = view.attributes.length;
   const found = view.attributes.filter((a) => a.field !== null).length;
   if (total === 1) return found === 1 ? 'its attribute has a field' : 'its attribute has no field';
@@ -46,7 +46,7 @@ function fieldsText(view: Pick<ConceptView, 'attributes'>): string {
 }
 
 /** Why the table was suggested, then what speaks against it. */
-export function datasetReason(view: ConceptView): string {
+export function datasetReason(view: Pick<ConceptView, 'reasons' | 'ownDataset'> & { attributes: ReadonlyArray<{ field: string | null }> }): string {
   const reasons = view.reasons.flatMap((r) => own(DATASET_FOR, r) ?? []);
   if (view.attributes.length > 0) reasons.push(fieldsText(view));
   const against = view.reasons.flatMap((r) => own(DATASET_AGAINST, r) ?? []);

@@ -43,6 +43,8 @@ describe('Semantic model import, validate and export (Integration)', () => {
   beforeEach(() => {
     resetPrismaMock();
     setupBaseMocks();
+    // The import reads the ontologies on the model (OSL.9); these models have none
+    context.prismaMock.ontology.findMany.mockResolvedValue([]);
     mockPrismaTransaction();
     context.prismaMock.semanticModel.findUnique.mockResolvedValue({
       ...createMockSemanticModel({ id, connectionId, name: 'Shop', model: storedShop(), modelVersion: 3, tableCount: 3 }),

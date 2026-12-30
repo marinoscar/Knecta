@@ -17,8 +17,10 @@ import { join } from 'path';
 import request from 'supertest';
 import * as XLSX from 'xlsx';
 import { bootRealApp, createFreshDatabase, dropDatabase, migrateDatabase, seedDatabase, useEnvironment, type RealApp } from './helpers/auth-pg.helper';
+import { ResponseSchemas } from './helpers/response-schema.helper';
 import { prismaFor } from './helpers/semantic-sources-pg.helper';
 import { binary, Book } from './helpers/workbook-pg.helper';
+import { hashSemanticModel } from '../src/semantic-models/utils/semantic-model-hash';
 
 const database = process.env.EXCEL_IMPORT_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -527,6 +529,198 @@ describeIfDb('Semantic model workbook import (PostgreSQL, #1262)', () => {
     const started = (await upload(id, XLSX.write(book, { type: 'buffer', bookType: 'xlsx' })).expect(202)).body.data;
     const job = await ended(id, started.jobId);
     expect([job.progress.status, job.progress.errorCode]).toEqual(['failed', 'workbook_not_knecta']);
+  });
+
+  // ─── What the file takes from the ontologies (OSL.9, #1512) ──────────────
+
+  describe('impact on the ontologies of the model', () => {
+    const column = (name: string) => ({ name, expression: expr(name) });
+    const suppliers = (): any => ({
+      version: '0.1.1',
+      semantic_model: [
+        {
+          name: 'suppliers',
+          datasets: [
+            { name: 'suppliers', source: 'shop.public.suppliers', fields: [column('id'), column('legal_name')] },
+            { name: 'contracts', source: 'shop.public.contracts', fields: [column('contract_no'), column('amount')] },
+            { name: 'supplier_sites', source: 'shop.public.supplier_sites', fields: [column('site_id'), column('city')] },
+            { name: 'open_contracts', source: 'SELECT contract_no FROM public.contracts', primary_key: ['contract_no'], fields: [column('contract_no')] },
+          ],
+        },
+      ],
+    });
+    const datasetsOf = (document: any) => document.semantic_model[0].datasets as any[];
+    const NOTHING = { concepts: [], verifiedQueries: 0, ontologiesToRebuild: [], hidden: { concepts: 0, verifiedQueries: 0, ontologies: 0 } };
+
+    async function ontology(modelId: string, name: string, owner: string, concepts: [string, string][], sql: string[] = []) {
+      const model = await db.semanticModel.findUniqueOrThrow({ where: { id: modelId } });
+      const { id } = await db.ontology.create({
+        data: {
+          name,
+          semanticModelId: modelId,
+          status: 'ready',
+          ownerUserId: owner,
+          createdByUserId: owner,
+          sourceModelHash: hashSemanticModel(model.model as any),
+          sourceModelVersion: model.modelVersion,
+        },
+      });
+      await db.ontologyBusinessModel.create({ data: { ontologyId: id, name } });
+      for (const [concept, expression] of concepts) {
+        const row = await db.ontologyConcept.create({ data: { ontologyId: id, name: concept.replace(' ', ''), displayName: concept, type: 'entity' } });
+        await db.ontologyConceptMapping.create({ data: { ontologyId: id, conceptId: row.id, objectMappings: [{ expression }] } });
+      }
+      for (const statement of sql) {
+        await db.dataAgentVerifiedQuery.create({
+          data: { ontologyId: id, question: `${name}: ${statement}`, sql: statement, status: 'active', createdByUserId: owner } as any,
+        });
+      }
+      return id;
+    }
+
+    /** Two ontologies of Ana and one of another person that she cannot reach, all on one model. */
+    async function withOntologies(name: string) {
+      const modelId = await makeModel(name, suppliers(), ['shop']);
+      // Stored as an import stores it, so that the same file again changes nothing
+      await importFile(modelId, suppliers(), 'replace', false);
+      const other = await db.user.create({ data: { email: `${randomUUID()}@example.test`, displayName: 'Mateo Solano' } });
+      const management = await ontology(
+        modelId,
+        'Supplier management',
+        userId,
+        [
+          ['Contract', 'contracts.contract_no'],
+          ['Open contract', 'open_contracts.contract_no'],
+          ['Site', 'supplier_sites.city'],
+          ['Supplier', 'suppliers.legal_name'],
+        ],
+        ['SELECT COUNT(*) FROM public.contracts'],
+      );
+      const finance = await ontology(modelId, 'Finance', userId, [['Payment', 'contracts.amount']]);
+      await ontology(modelId, 'Private ontology', other.id, [['Secret contract', 'contracts.amount']], ['SELECT SUM(amount) FROM public.contracts']);
+      return { modelId, management, finance };
+    }
+
+    const ontologyState = async (modelId: string) =>
+      JSON.stringify([
+        await db.ontology.findMany({ where: { semanticModelId: modelId }, orderBy: { id: 'asc' } }),
+        await db.ontologyConceptMapping.findMany({ where: { ontology: { semanticModelId: modelId } }, orderBy: { id: 'asc' } }),
+        await db.dataAgentVerifiedQuery.findMany({ where: { ontology: { semanticModelId: modelId } }, orderBy: { id: 'asc' } }),
+      ]);
+
+    async function importFile(modelId: string, document: unknown, mode: 'replace' | 'merge', dryRun: boolean) {
+      const { modelVersion } = (await stateOf(modelId)).model;
+      const res = await api('post', `/${modelId}/import`)
+        .set('If-Match', `"${modelVersion}"`)
+        .send({ document: JSON.stringify(document), format: 'json', mode, dryRun })
+        .expect(200);
+      const { buildOpenApiDocument } = require('../src/openapi/openapi-document');
+      expect(new ResponseSchemas(buildOpenApiDocument(real.app)).problems('post', '/api/semantic-models/{id}/import', 200, res.body)).toEqual([]);
+      return res.body.data;
+    }
+
+    const concept = (ontologyId: string, ontologyName: string, displayName: string, reason: string, table: string, renamedTo?: string) => ({
+      ontologyId,
+      ontologyName,
+      name: displayName.replace(' ', ''),
+      displayName,
+      reason,
+      table,
+      ...(renamedTo ? { renamedTo } : {}),
+    });
+
+    it('a removed table, field and query dataset: two ontologies, numbers only for the unreachable one, the same applied', async () => {
+      const { modelId, management, finance } = await withOntologies('impact of a file');
+      const next = suppliers();
+      next.semantic_model[0].datasets = datasetsOf(next).filter((d) => !['contracts', 'open_contracts'].includes(d.name));
+      datasetsOf(next)[0].fields.pop();
+      const before = await ontologyState(modelId);
+
+      const dry = await importFile(modelId, next, 'replace', true);
+      expect(dry.impact).toEqual({
+        concepts: [
+          concept(finance, 'Finance', 'Payment', 'table_removed', 'contracts'),
+          concept(management, 'Supplier management', 'Contract', 'table_removed', 'contracts'),
+          concept(management, 'Supplier management', 'Open contract', 'table_removed', 'open_contracts'),
+          concept(management, 'Supplier management', 'Supplier', 'field_removed', 'suppliers'),
+        ],
+        verifiedQueries: 1,
+        ontologiesToRebuild: expect.arrayContaining([
+          { id: management, name: 'Supplier management' },
+          { id: finance, name: 'Finance' },
+        ]),
+        hidden: { concepts: 1, verifiedQueries: 1, ontologies: 1 },
+      });
+      expect(dry.impact.ontologiesToRebuild).toHaveLength(2);
+      expect(JSON.stringify(dry)).not.toContain('Secret');
+      expect(JSON.stringify(dry)).not.toContain('Private ontology');
+
+      const applied = await importFile(modelId, next, 'replace', false);
+      expect(applied.impact).toEqual(dry.impact);
+      expect(await ontologyState(modelId)).toEqual(before);
+      const audit = await db.auditEvent.findMany({ where: { targetId: modelId } });
+      expect(audit).not.toHaveLength(0);
+      for (const name of ['Payment', 'Open contract', 'Supplier management']) {
+        expect(JSON.stringify(audit)).not.toContain(name);
+        expect(real.output.text).not.toContain(name);
+      }
+    });
+
+    it('takes nothing in merge mode, and nothing for a file without a change', async () => {
+      const { modelId } = await withOntologies('impact of a merge');
+      const next = suppliers();
+      next.semantic_model[0].datasets = datasetsOf(next).slice(0, 1);
+      datasetsOf(next)[0].description = 'Who we buy from.';
+
+      expect((await importFile(modelId, suppliers(), 'replace', true)).impact).toEqual(NOTHING);
+      const merged = await importFile(modelId, next, 'merge', true);
+      expect(merged.impact).toMatchObject({ concepts: [], verifiedQueries: 0, hidden: { concepts: 0, verifiedQueries: 0 } });
+    });
+
+    it('reads a new name in a YAML or JSON file as a removal: nothing is guessed', async () => {
+      const { modelId, management } = await withOntologies('impact of a new name');
+      const next = suppliers();
+      datasetsOf(next)[2].name = 'vendor_sites';
+
+      const { impact } = await importFile(modelId, next, 'replace', true);
+      expect(impact.concepts).toEqual([concept(management, 'Supplier management', 'Site', 'table_removed', 'supplier_sites')]);
+    });
+
+    it('a workbook: a renamed table and a renamed field, in the report of the check and of the import', async () => {
+      const { modelId, management } = await withOntologies('impact of a workbook');
+      const bytes = await exported(modelId);
+      const book = new Book(bytes)
+        .edit('Datasets', 'Name', 'supplier_sites', 'Name', 'vendor_sites')
+        .edit('Fields', 'Field', 'legal_name', 'Field', 'registered_name');
+      const before = await ontologyState(modelId);
+
+      const { jobId, report } = await checked(modelId, book.bytes());
+      expect(report.impact).toEqual({
+        concepts: [
+          concept(management, 'Supplier management', 'Site', 'table_renamed', 'supplier_sites', 'vendor_sites'),
+          concept(management, 'Supplier management', 'Supplier', 'field_renamed', 'suppliers', 'registered_name'),
+        ],
+        verifiedQueries: 0,
+        ontologiesToRebuild: expect.any(Array),
+        hidden: { concepts: 0, verifiedQueries: 0, ontologies: 1 },
+      });
+      const result = await imported(modelId, jobId);
+      expect(result.impact).toEqual(report.impact);
+      expect(await ontologyState(modelId)).toEqual(before);
+      const job = await db.excelJob.findUniqueOrThrow({ where: { id: jobId } });
+      expect(JSON.stringify(job)).not.toContain('Supplier management');
+    });
+
+    it('a workbook: a removed field, and nothing when the file is as exported', async () => {
+      const { modelId, management } = await withOntologies('impact of a workbook removal');
+      const bytes = await exported(modelId);
+      expect((await checked(modelId, bytes)).report.impact).toEqual(NOTHING);
+
+      const without = new Book(bytes).remove('Fields', 'Field', 'city').bytes();
+      expect((await checked(modelId, without, 'merge')).report.impact).toEqual(NOTHING);
+      const { report } = await checked(modelId, without, 'replace');
+      expect(report.impact.concepts).toEqual([concept(management, 'Supplier management', 'Site', 'field_removed', 'supplier_sites')]);
+    });
   });
 
   it('refuses what is no .xlsx file, a file over 10 MB, a wrong mode and the eleventh check of a minute', async () => {

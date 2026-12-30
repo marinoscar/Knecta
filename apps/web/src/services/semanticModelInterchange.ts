@@ -83,6 +83,29 @@ export interface ImportBody {
   sourceMap?: Record<string, string>;
 }
 
+/** OSL.9 (#1512): the most concepts an impact lists. */
+export const MAX_IMPACT_CONCEPTS = 200;
+
+/** A concept of an ontology that loses its data by an import. */
+export interface ImpactConcept {
+  ontologyId: string;
+  ontologyName: string;
+  name: string;
+  displayName: string;
+  reason: 'table_removed' | 'table_renamed' | 'field_removed' | 'field_renamed';
+  table: string;
+  /** Of a rename, which only a workbook knows: the new name of the table or field. */
+  renamedTo?: string;
+}
+
+/** What an import takes from the ontologies of the model; of those the person cannot see, numbers only. */
+export interface ImportImpact {
+  concepts: ImpactConcept[];
+  verifiedQueries: number;
+  ontologiesToRebuild: { id: string; name: string }[];
+  hidden: { concepts: number; verifiedQueries: number; ontologies: number };
+}
+
 export interface ImportResult {
   dryRun: boolean;
   mode: ImportMode;
@@ -101,6 +124,7 @@ export interface ImportResult {
   specVersion: string;
   /** What a 0.3 document says that is left out; empty for 0.1.1. */
   lossy?: LossyMapping[];
+  impact: ImportImpact;
   modelVersion: number;
   elements?: { created: number; removed: number; renamed: number; reinstated: number; reset: number };
 }

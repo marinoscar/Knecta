@@ -23,11 +23,33 @@ const ITEMS = [
   ], [rel('is_placed_with', 'is placed with', 'Supplier', 'requisition_to_vendor', 'strong', 'declared'), rel('is_for', 'is for', 'Site', 'requisition_to_plant', 'check', 'declared', 'table_not_sure')])),
   item('RiskAssessment', 'Risk assessment', null),
   item('Site', 'Site', table('plant', 'check', ['meaning', 'fields_fit', 'no_key'], [['site_code', 'plant_code', 'check', 'similar_name'], ['name', 'plant_name', 'strong', 'similar_name']])),
-  item('Supplier', 'Supplier', VENDOR, [{ dataset: 'contract', strength: 'none', reasons: ['few_fields'] }]),
+  item('Supplier', 'Supplier', VENDOR, [{ dataset: 'active_suppliers', strength: 'check', reasons: ['similar_name'] }]),
 ];
 const DATASETS = [['vendor_master', 9], ['contract', 8], ['purchase_requisition', 8], ['plant', 6]];
 const JOINS = [['contract_to_vendor', 1, 0], ['requisition_to_vendor', 2, 0], ['requisition_to_plant', 2, 3]];
 const FIELDS = { vendor_master: ['vendor_no', 'vendor_name', 'cntry_cd', 'tax_cntry_cd', 'city', 'created_on', 'status', 'phone', 'email'] };
+
+// What "Choose a table" lists: two connections, a table from a query, and names that are alike.
+const SOURCES = [
+  { key: 'purchasing', connectionName: 'Purchasing warehouse', dbType: 'postgresql', databaseName: 'erp' },
+  { key: 'finance', connectionName: 'Finance database', dbType: 'sqlserver', databaseName: 'ledger' },
+];
+const TABLES = [
+  ...['vendor_master', 'contract', 'purchase_requisition', 'plant', 'goods_receipt', 'material_group'].map((name) => ({ name, sourceKey: 'purchasing' })),
+  { name: 'active_suppliers', sourceKey: 'purchasing', kind: 'query' },
+  ...['vendor_master_archive', 'contract', 'cost_centre', 'payment_run', 'supplier_invoice'].map((name) => ({ name: name === 'contract' ? 'contracts' : name, sourceKey: 'finance' })),
+].map((t) => ({ kind: 'table', fieldCount: Object.fromEntries(DATASETS)[t.name] ?? 7, inGraph: true, ...t }));
+const DATA_LINK = { semanticModel: { id: 'm-procurement', name: 'Procurement', version: 3, canEdit: true }, graph: 'current', sources: SOURCES, tables: TABLES, notInGraph: 0, truncated: false };
+/** One table of the graph, as the preview reads it. */
+const graphTable = (name) => {
+  const fields = FIELDS[name] ?? [];
+  const joined = JOINS.flatMap(([, from, to]) => (DATASETS[from][0] === name ? [DATASETS[to][0]] : DATASETS[to][0] === name ? [DATASETS[from][0]] : []));
+  return {
+    dataset: { id: name, label: 'Dataset', name, properties: { name, primaryKey: fields.slice(0, 1) } },
+    fields: fields.map((f) => ({ id: f, label: 'Field', name: f, properties: { name: f, yaml: `name: ${f}\nai_context:\n  data_type: ${f === 'created_on' ? 'date' : 'text'}\n` } })),
+    relationships: [], related: joined.map((other) => ({ id: other, label: 'Dataset', name: other, properties: { name: other } })), metrics: [], metricEdges: [], truncated: false,
+  };
+};
 
 const CONNECTED = new Set(ITEMS.filter((i) => i.suggestion).map((i) => i.concept));
 // One attribute of each has no field.
@@ -45,10 +67,11 @@ function withData(value) {
 
 /** `business`: `respond` of the business-first fixtures, which answers everything about the concepts. */
 export function connectDataFixtures({ ago, business, build }) {
+  const sources = (...names) => names.map((connectionName, i) => ({ key: `s${i + 1}`, connectionId: `c-${i + 1}`, connectionName, dbType: 'postgresql', databaseName: 'main' }));
   const MODELS = [
-    { id: 'm-procurement', name: 'Procurement', tableCount: 4, fieldCount: 31, createdAt: ago(200) },
-    { id: 'm-finance', name: 'Finance', tableCount: 11, fieldCount: 96, createdAt: ago(60 * 24 * 21) },
-  ].map((m) => ({ description: null, status: 'ready', sources: [], modelVersion: 3, relationshipCount: 3, metricCount: 0, updatedAt: m.createdAt, ...m }));
+    { id: 'm-procurement', name: 'Procurement', tableCount: 4, fieldCount: 31, createdAt: ago(200), sources: sources('Purchasing warehouse', 'Finance database') },
+    { id: 'm-finance', name: 'Finance', tableCount: 11, fieldCount: 96, createdAt: ago(60 * 24 * 21), sources: sources('Finance database') },
+  ].map((m) => ({ description: null, status: 'ready', modelVersion: 3, relationshipCount: 3, metricCount: 0, updatedAt: m.createdAt, ...m }));
   /** `state`: "business" (no model yet), "building", "failed", "ready" or "connected" (the matches are confirmed too). */
   const respond = (state) => {
     // After the write the four concepts have data; the matching screen starts over.
@@ -74,7 +97,8 @@ export function connectDataFixtures({ ago, business, build }) {
     }
     if (rest === '/graph/overview') return { datasets: DATASETS.map(([name, fieldCount]) => ({ name, label: name, fieldCount })), relationships: JOINS.map(([name, from, to]) => ({ name, from, to })), metrics: [], truncated: false, totals: { datasets: 4, relationships: 3, metrics: 0 } };
     const table = /^\/graph\/datasets\/(\w+)$/.exec(rest);
-    if (table) return { dataset: null, fields: (FIELDS[table[1]] ?? []).map((name) => ({ id: name, label: 'Field', name, properties: { name } })), relationships: [], related: [], metrics: [], truncated: false };
+    if (table) return graphTable(table[1]);
+    if (rest === '/data-link') return DATA_LINK;
     if (rest === '/business/overview') return { names: ITEMS.map((i) => i.concept), domains: [], domain: [], degree: [], status: ITEMS.map(() => 0), links: [] };
     if (method === 'POST' && rest === '/business/mapping-suggestions') {
       const asked = JSON.parse(body || '{}');
@@ -85,6 +109,20 @@ export function connectDataFixtures({ ago, business, build }) {
     return business(method, path);
   };
   return { respond };
+}
+
+/** "Choose a table" of the concept that is shown; on a wide screen with one table highlighted. */
+export async function chooseTable(p, vp) {
+  await p.getByRole('button', { name: 'Change table' }).click();
+  await p.getByRole('dialog').waitFor();
+  if (vp === 'desktop') await p.getByRole('option', { name: /^vendor_master(?!_)/ }).click();
+  await p.waitForTimeout(700);
+}
+export async function previewTable(p) {
+  await p.getByRole('button', { name: 'Change table' }).click();
+  await p.getByRole('option', { name: /^vendor_master(?!_)/ }).click();
+  await p.getByRole('button', { name: 'Use this table' }).waitFor();
+  await p.waitForTimeout(700);
 }
 
 /** Open a concept, from the list on a phone, and confirm it. */

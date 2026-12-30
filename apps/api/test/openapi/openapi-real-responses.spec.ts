@@ -310,6 +310,34 @@ describe('Real responses match the API reference', () => {
       listTables.mockRestore();
     });
 
+    it('an import of a file into a model, with what it takes from an ontology', async () => {
+      const column = (name: string) => ({ name, expression: { dialects: [{ dialect: 'ANSI_SQL', expression: name }] } });
+      const dataset = (name: string) => ({ name, source: `sales.public.${name}`, fields: [column('id')] });
+      const document = (datasets: string[]) => ({ version: '0.1.1', semantic_model: [{ name: 'ventas', datasets: datasets.map(dataset) }] });
+      db.semanticModel.findUnique.mockResolvedValue({ ...model(), model: document(['orders', 'refunds']), modelVersion: 1 });
+      db.semanticModelElement.findMany.mockResolvedValue([]);
+      db.ontology.findMany.mockResolvedValue([
+        {
+          id: OTHER,
+          name: 'Sales',
+          sourceModelHash: 'built from another',
+          sourceModelVersion: 1,
+          concepts: [{ id: OTHER, name: 'Refund', mapping: { objectMappings: [{ expression: 'refunds.id' }], linkMappings: [] } }],
+          verifiedQueries: [],
+        },
+      ]);
+      db.ontologyConcept.findMany.mockResolvedValue([{ ontologyId: OTHER, name: 'Refund', displayName: 'Refund', ontology: { name: 'Sales' } }]);
+      const listTables = jest.spyOn(context.module.get(DiscoveryService, { strict: false }), 'listTables').mockResolvedValue({ data: [] });
+
+      const { data } = await matches('post', '/api/semantic-models/{id}/import', 200, {
+        params: { id: ID },
+        body: { document: document(['orders']), mode: 'replace', dryRun: true },
+      });
+      expect(data.impact.concepts).toEqual([expect.objectContaining({ name: 'Refund', reason: 'table_removed', table: 'refunds' })]);
+      expect(data.impact.ontologiesToRebuild).toEqual([{ id: OTHER, name: 'Sales' }]);
+      listTables.mockRestore();
+    });
+
     it('elements with where they come from: list and one, of every kind of source and of none', async () => {
       const store = createFakePrisma();
       const doc = { version: '0.1.1', semantic_model: [{ name: 'ventas', datasets: [{ name: 'orders', source: 'sales.public.orders', fields: [{ name: 'id', expression: { dialects: [{ dialect: 'ANSI_SQL', expression: 'id' }] } }] }] }] };

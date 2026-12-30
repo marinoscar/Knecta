@@ -31,10 +31,13 @@ import * as service from '../../../services/businessOntology';
 import { getOntologyGraph, getOntologyGraphOverview } from '../../../services/api';
 import { lastCy, resetCytoscapeMock } from '../../helpers/cytoscapeMock';
 import { salesNeighbourhood } from '../../fixtures/businessNeighbourhood';
+import { mockViewportWidth } from '../../utils/viewport';
 
 const mocked = vi.mocked(service);
 const WAITS = 'Starts when data is connected';
-const NOTICE = 'No data is connected yet';
+const NOTICE = 'Your concepts have meaning. They have no data yet.';
+const CHOOSE = 'Choose a semantic model';
+const steps = () => within(screen.getByTestId('data-steps')).getAllByRole('listitem');
 
 const record = (entities: number) => ({
   ontologyId: 'o1', exists: entities > 0, name: 'Suppliers', description: null, specVersion: '0.3.0.dev0', version: entities,
@@ -64,12 +67,59 @@ describe('OntologyGraphPanel without a semantic model (#1229)', () => {
     mocked.getNeighbourhood.mockImplementation(async (_id, name) => ({ ...salesNeighbourhood, center: name }));
   });
 
-  it('draws the concepts under a notice, and reads no graph of data', async () => {
+  it('draws the concepts under the steps, and reads no graph of data', async () => {
     show('?entry=explore&concept=Order');
     await screen.findByText('Centred on Order');
     expect(screen.getByText(NOTICE)).toBeInTheDocument();
     await waitFor(() => expect(lastCy()).toBeDefined());
     noDataRequest();
+  });
+
+  it('lists the four steps with the button on the second, once there is a concept', async () => {
+    const onChooseModel = vi.fn();
+    show('?entry=explore&concept=Order', { canConnect: true, onChooseModel });
+    await screen.findByText('Centred on Order');
+    expect(steps().map((li) => within(li).getByRole('heading').textContent)).toEqual(['Describe the business', CHOOSE, 'Match each concept to a table', 'Ask about the numbers']);
+    expect(steps()[0]).toHaveTextContent('Done:Describe the business8 concepts');
+    expect(steps()[1]).toHaveAttribute('aria-current', 'step');
+    expect(steps()[1]).toHaveTextContent('One model for this ontology, and the choice is for good. The model itself can grow: you can add tables and connections to it later.');
+    expect(within(screen.getByTestId('data-steps')).getAllByRole('button')).toHaveLength(1);
+    expect(screen.getByRole('link', { name: 'See data gaps' })).toHaveAttribute('href', '/ontologies/o1?section=gaps');
+    await userEvent.setup().click(screen.getByRole('button', { name: CHOOSE }));
+    expect(onChooseModel).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'Close the steps' })).not.toBeInTheDocument();
+  });
+
+  it('says who can choose a model to a person who cannot', async () => {
+    show('?entry=explore&concept=Order', { canConnect: false, ownerName: 'Lucía Romero' });
+    await screen.findByText('Centred on Order');
+    expect(steps()[1]).toHaveTextContent('Only a person who can edit this ontology and see semantic models can choose it. Ask Lucía Romero, who owns this ontology.');
+    expect(screen.queryByRole('button', { name: CHOOSE })).not.toBeInTheDocument();
+  });
+
+  it('can be closed on a phone, and not from a wide screen', async () => {
+    const restore = mockViewportWidth(390);
+    try {
+      const onCloseSteps = vi.fn();
+      show('?entry=browse', { onCloseSteps });
+      await userEvent.setup().click(await screen.findByRole('button', { name: 'Close the steps' }));
+      expect(onCloseSteps).toHaveBeenCalledTimes(1);
+    } finally {
+      restore();
+    }
+  });
+
+  it('is gone once the person closed it on a phone', async () => {
+    const restore = mockViewportWidth(390);
+    try {
+      mocked.getBusinessModel.mockResolvedValue(record(0));
+      show('', { stepsClosed: true });
+      expect(await screen.findByText('No concepts yet')).toBeInTheDocument();
+      expect(screen.queryByTestId('data-steps')).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'New concept' })).toBeInTheDocument();
+    } finally {
+      restore();
+    }
   });
 
   it('does not offer to map concepts to data that is not there', async () => {
@@ -128,6 +178,18 @@ describe('OntologyGraphPanel without a semantic model (#1229)', () => {
     noDataRequest();
   });
 
+  it('has the ways to the first concept in step 1 when there are domains only', async () => {
+    mocked.getBusinessModel.mockResolvedValue({ ...record(0), exists: true, counts: { ...record(0).counts, domains: 1 } });
+    mocked.getBusinessDomains.mockResolvedValue({ layerVersion: 1, domains: [{ name: 'Sites', description: null, concepts: 0 }], unassigned: 0 } as never);
+    show('', { canConnect: true, onChooseModel: vi.fn(), onStartFromExcel: vi.fn() });
+    const panel = await screen.findByTestId('data-steps');
+    expect(within(panel).getByRole('heading', { name: 'Your business has no concepts yet' })).toBeInTheDocument();
+    expect(within(panel).queryByRole('button', { name: 'Choose a semantic model' })).not.toBeInTheDocument();
+    expect(within(panel).getByRole('button', { name: 'Start from Excel' })).toBeInTheDocument();
+    await userEvent.setup().click(within(panel).getByRole('button', { name: 'Write the first concept' }));
+    expect(await screen.findByRole('dialog', { name: 'New concept' })).toBeInTheDocument();
+  });
+
   it.each(['domains', 'explore&centre=Order', 'browse', 'overview'])('offers "New concept" in %s', async (entry) => {
     mocked.getBusinessDomains.mockResolvedValue({ layerVersion: 8, domains: [], unassigned: 8 });
     mocked.getBusinessOverview.mockResolvedValue({ layerVersion: 8, names: ['Order'], domain: [0], degree: [0], status: [0], domains: ['Unassigned'], links: [] });
@@ -150,7 +212,7 @@ describe('OntologyGraphPanel without a semantic model (#1229)', () => {
     vi.mocked(getOntologyGraphOverview).mockReturnValue(new Promise(() => {}));
     show('?entry=explore&concept=Order', { semanticModelId: 'm-1' });
     await screen.findByText('Centred on Order');
-    expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('data-steps')).not.toBeInTheDocument();
     expect(getOntologyGraphOverview).toHaveBeenCalled();
   });
 });

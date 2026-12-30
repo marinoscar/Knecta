@@ -56,6 +56,7 @@ import {
 import type { SemanticModelSource } from '../../../types';
 import { severalSources } from '../modelSources';
 import { DocumentFormat, DocumentInput, MAX_IMPORT_CHARS, useImportDocument } from './DocumentInput';
+import { affectLabel, ImportImpactNotice } from './ImportImpact';
 import { DatasetsPerConnection, FixedIssues, ImportProblems, ImportWarnings, lineInDocument, plural, SourceCheckAlert } from './ImportResultParts';
 import { ImportSourceStep } from './ImportSourceStep';
 import { datasetsPerSource, mergeSources, unmappedSources, type UnmappedSources } from './importSources';
@@ -225,6 +226,8 @@ export function ImportModelDialog({ open, modelId, modelVersion, sources: modelS
   const problems = preview ? preview.problems : refused;
   const removals = preview?.counts?.total.removed ?? 0;
   const canApply = !!preview && preview.valid && preview.documentChanged && !busy;
+  const impact = preview?.valid && preview.documentChanged ? preview.impact : undefined;
+  const affects = affectLabel(impact);
   const several = severalSources(modelSources);
   const perSource = preview?.sourceMapping && several ? datasetsPerSource(preview.sourceMapping, modelSources) : [];
   /** A source of the document still without a connection. */
@@ -318,6 +321,7 @@ export function ImportModelDialog({ open, modelId, modelVersion, sources: modelS
                 {preview.modelChanged ? '; model properties change too.' : '.'}
               </Alert>
             )}
+            <ImportImpactNotice impact={impact} onNavigate={close} />
             <Ossie03Notice specVersion={preview.specVersion} lossy={preview.lossy} when="import" />
             <DatasetsPerConnection items={perSource} />
             <DiffSummary result={preview} />
@@ -343,13 +347,13 @@ export function ImportModelDialog({ open, modelId, modelVersion, sources: modelS
         </Button>
         <Button
           variant="contained"
-          color={mode === 'replace' && removals > 0 ? 'warning' : 'primary'}
+          color={affects || (mode === 'replace' && removals > 0) ? 'warning' : 'primary'}
           onClick={() => void run(false)}
           disabled={!canApply}
           startIcon={busy === 'apply' ? <CircularProgress size={16} color="inherit" /> : undefined}
           sx={{ minHeight: 44 }}
         >
-          Apply import
+          {affects ?? 'Apply import'}
         </Button>
       </DialogActions>
     </Dialog>
