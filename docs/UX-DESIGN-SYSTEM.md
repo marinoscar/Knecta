@@ -1633,7 +1633,7 @@ A finding has a new id in every check-up. When one ends while the page is open, 
 
 **All views.**
 
-- **Layout.** Layered, top to bottom (dagre), one connected component at a time; the components are then shelf-packed into rows that follow the canvas shape, so unconnected cards never form one long row. The same graph gives the same picture on every load. The view fits the canvas (52 px padding) on first render, when nodes are added and on resize, until the user pans or zooms; turning a switch off keeps their zoom.
+- **Layout.** Layered, top to bottom (dagre), or around the centre where layers would hide lines (`docs/ONTOLOGY-EXPERIENCE.md`, §4.1 and the Physical view of a large model), one connected component at a time; the components are then shelf-packed into rows that follow the canvas shape, so unconnected cards never form one long row. The same graph gives the same picture on every load. The view fits the canvas (52 px padding) on first render, when nodes are added and on resize, until the user pans or zooms; turning a switch off keeps their zoom.
 - **Legend.** Lists only the kinds on screen, with swatches drawn like the cards and edges. It is a strip under the drawing in every view and at every width: it takes height and never covers a node. When its height changes, the drawing is fitted again unless the person moved or zoomed it.
 - **Neighbour highlight** (`graph/graphHighlight.ts`, applied by `GraphCanvas`, so every view and the Data Agent join graph get it). The selected node keeps its closed neighbourhood (itself, its lines and the cards at their other ends); everything else takes the `faded` class (opacity 0.18, the HTML card text too) and the lines inside it the `highlighted` class (a slightly thicker line). With nothing selected, hovering a card previews the same highlight (pointer only). A tap on the background, or `Esc` while the graph has the keyboard, clears it. It is applied with classes on the instance, never by rebuilding the elements: no re-layout, no flicker.
 - **Empty.** A graph with nothing to draw shows the kit `EmptyState`, not a blank canvas.
@@ -2692,6 +2692,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `ontology-new-business` | `/ontologies` ("From the business" chosen) | desktop, phone | dark |
 | `ontology-business-only` | `/ontologies/o-supply` (no data connected) | desktop, phone | dark |
 | `ontology-business-only-graph` | `/ontologies/o-supply?entry=explore` (full screen on a desktop) | desktop, phone | dark |
+| `ontology-readable-links` | `/ontologies/o-supply?entry=explore` (five concepts with many links between them; full screen on a desktop) | desktop, phone | dark |
 | `ontology-business-only-empty` | `/ontologies/o-new` (no concepts yet) | desktop, phone | dark |
 | `ontology-business-only-mapping` | `/ontologies/o-supply?view=mapping` (waits for data) | desktop, phone | dark |
 | `ontology-business-only-verified` | `/ontologies/o-supply?section=verified` (waits for data) | desktop, phone | dark |

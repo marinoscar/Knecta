@@ -2167,7 +2167,7 @@ File: `apps/web/src/components/ontologies/OntologyGraph.tsx` (props: `graph`, `o
 - Joins (`RELATES_TO`): solid arrows; metric uses (`USES`): dashed arrows; `HAS_FIELD`: thin lines.
 - The same graph gives the same layout on every load. Tap a card → `onNodeClick(graphNode)`. Cards can be dragged.
 - The library is a separate chunk: `OntologyDetailPage` and the Data Agent `JoinGraphDialog` import `OntologyGraph` with `React.lazy`.
-- A business view supplies its own elements and stylesheet to `GraphCanvas` and reuses `runSchemaLayout` and `fitCardText`.
+- A business view supplies its own elements and stylesheet to `GraphCanvas` and reuses `runScopedLayout`, `lineNames.ts` (places relationship names on their lines, pure) and `fitCardText`.
 - Tests mock the library with `apps/web/src/__tests__/helpers/cytoscapeMock.ts`.
 
 ---
