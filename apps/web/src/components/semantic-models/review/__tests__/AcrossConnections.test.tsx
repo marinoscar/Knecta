@@ -1,6 +1,6 @@
 /** #646: relationships between connections in the review tab, their proof in words, and the check in the editor. */
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../../../__tests__/mocks/server';
@@ -88,6 +88,22 @@ describe('Relationships tab', () => {
     expect(screen.queryByText('orders.customer_id → customers.id')).not.toBeInTheDocument();
     expect(screen.getByText('accounts.order_id → orders.id')).toBeInTheDocument();
     expect(asked.slice(-2).map((p) => [p.get('page'), p.get('pageSize')])).toEqual([['1', '100'], ['2', '100']]);
+  });
+
+  it('reads every page of the across filter in the chosen order and with the names filter (#1350)', async () => {
+    const user = userEvent.setup();
+    const asked = serve([[inside, across], [rejected]]);
+    show(SEVERAL);
+    await screen.findByText('accounts.customer_id → customers.id');
+    await user.click(screen.getByRole('checkbox', { name: 'No source beyond names' }));
+    await user.click(screen.getByRole('button', { name: 'Across connections' }));
+    await waitFor(() => expect(asked.at(-1)!.get('page')).toBe('2'));
+    expect(asked.slice(-2).map((p) => [p.get('pageSize'), p.get('sort'), p.get('source')])).toEqual([
+      ['100', 'review', 'names_only'],
+      ['100', 'review', 'names_only'],
+    ]);
+    // A filtered count is not the number of relationships across connections
+    expect(screen.getByRole('button', { name: 'Across connections' })).toHaveAttribute('aria-pressed', 'true');
   });
 
   it('has no such filter or chip in a model of one connection', async () => {

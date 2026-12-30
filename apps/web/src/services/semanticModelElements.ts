@@ -71,6 +71,8 @@ export interface ModelElement {
   evidence: Record<string, unknown> | null;
   /** #1348: where it comes from; null when nothing is known. An older API leaves it out. */
   provenance?: ProvenanceEntry[] | null;
+  /** #1350: how much a review matters; absent from an older API and from the answer of a write. */
+  review?: ElementReview;
   inModel: boolean;
   editedByUser: boolean;
   decidedByUserId: string | null;
@@ -108,6 +110,18 @@ export interface ElementSummaryCounts extends ElementCounts {
 /** How an element was found. */
 export type ElementOrigin = 'declared' | 'inferred' | 'model_suggested' | 'generated' | 'imported' | 'user';
 
+/** #1350: how much a review of an element matters, worked out when it is read. */
+export interface ElementReview {
+  rank: 'high' | 'medium' | 'low';
+  /** Reason codes, the most important first; the sentences are in `review/reviewReasons.ts`. */
+  reasons: string[];
+  /** How often queries and answers used it; null when that is not known. */
+  uses: number | null;
+}
+
+/** #1350: `review` puts what needs a review first, by risk and use. */
+export type ElementSort = 'review' | 'name';
+
 export interface ElementQuery {
   kind?: ElementKind;
   status?: ReviewStatus;
@@ -117,6 +131,10 @@ export interface ElementQuery {
   origin?: ElementOrigin[];
   q?: string;
   dataset?: string;
+  /** By name when absent. */
+  sort?: ElementSort;
+  /** Only elements with no source beyond the names and the data. */
+  source?: 'names_only';
   page?: number;
   /** 50 by default, at most 100: no screen loads more than one page. */
   pageSize?: number;

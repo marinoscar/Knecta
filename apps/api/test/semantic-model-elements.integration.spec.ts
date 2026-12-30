@@ -47,6 +47,7 @@ describe('Semantic model elements (Integration, SMQ.5)', () => {
     // Stored normalized, as every write stores it since SMQ.4
     const doc = checkOssieDocument(raw).document;
     await store.semanticModel.create({ data: { id: MODEL_ID, name: 'shop', model: doc, modelVersion: 1 } });
+    (context.prismaMock.$queryRaw as jest.Mock).mockImplementation((sql: any, id?: string) => store.$queryRaw(sql, id));
     for (const t of ['semanticModel', 'semanticModelElement', 'semanticModelRun'] as const) {
       for (const op of ['findUnique', 'findFirst', 'findMany', 'count', 'create', 'createMany', 'update', 'updateMany', 'deleteMany', 'groupBy']) {
         if (context.prismaMock[t][op]) (context.prismaMock[t][op] as jest.Mock).mockImplementation((args: any) => store[t][op](args));

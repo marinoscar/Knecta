@@ -62,6 +62,9 @@ import { AcrossConnectionsChip } from '../AcrossConnectionsChip';
 import { acrossConnectionsOf } from './acrossConnections';
 import { listElementsWhere } from './filterElements';
 import { cardinalityLabel, foundLabel, joinText, proofSentence } from './relationshipEvidence';
+import { NamesOnlyFilter, SortSelect, SourceLine } from './ReviewOrderControls';
+import { useContextPartNames } from './useContextPartNames';
+import { useReviewOrder } from './useReviewOrder';
 import { useElementLink } from './useElementLink';
 
 export type RelationshipFilter = 'all' | 'declared' | 'inferred' | 'across' | 'not_proven';
@@ -128,6 +131,8 @@ export function RelationshipsReviewTab({ modelId, document, sources, modelVersio
   const [toast, setToast] = useState<{ text: string; severity: 'success' | 'info' | 'warning' } | null>(null);
   /** The open editor: a stored relationship with its fragment, or a new one. */
   const [editing, setEditing] = useState<{ element: ModelElement | null; fragment?: Fragment } | null>(null);
+  const order = useReviewOrder(useCallback(() => setPage(1), []));
+  const partNames = useContextPartNames(modelId, useMemo(() => (data?.items ?? []).flatMap((i) => i.provenance ?? []), [data]));
   const request = useRef(0);
   const { several, isAcross } = useMemo(() => acrossConnectionsOf(document, sources), [document, sources]);
   const joinLabel = (r: ModelElement) => (several ? breakAtDots(joinText(r)) : joinText(r));
@@ -141,26 +146,27 @@ export function RelationshipsReviewTab({ modelId, document, sources, modelVersio
   useElementLink({ modelId, kind: 'relationship', onFound: setSelected, onMissing: (text) => setToast({ text, severity: 'info' }) });
 
   useEffect(() => {
+    if (search.trim() === q) return; // nothing new to search: the page stays
     const t = setTimeout(() => {
       setQ(search.trim());
       setPage(1);
     }, SEARCH_DELAY_MS);
     return () => clearTimeout(t);
-  }, [search]);
+  }, [search, q]);
 
   const query = useMemo<ElementQuery>(
-    () => ({ kind: 'relationship', ...FILTERS.find((f) => f.value === filter)!.query, ...(q.length > 0 ? { q } : {}), page }),
-    [filter, q, page],
+    () => ({ kind: 'relationship', ...FILTERS.find((f) => f.value === filter)!.query, ...(q.length > 0 ? { q } : {}), ...order.query, page }),
+    [filter, q, order.query, page],
   );
 
   useEffect(() => {
     const id = ++request.current;
     setLoading(true);
     setLoadError(null);
-    (filter === 'across' ? listElementsWhere(modelId, { kind: 'relationship', ...(q ? { q } : {}) }, isAcrossRef.current, page) : listElements(modelId, query))
+    (filter === 'across' ? listElementsWhere(modelId, { kind: 'relationship', ...(q ? { q } : {}), ...order.query }, isAcrossRef.current, page) : listElements(modelId, query))
       .then((result) => {
         if (id !== request.current) return;
-        if (filter === 'across' && q === '') setAcrossCount(result.total);
+        if (filter === 'across' && q === '' && !order.query.source) setAcrossCount(result.total);
         setData(result);
         setSelected((s) => (s ? result.items.find((i) => i.id === s.id) ?? s : s));
       })
@@ -170,7 +176,7 @@ export function RelationshipsReviewTab({ modelId, document, sources, modelVersio
       .finally(() => {
         if (id === request.current) setLoading(false);
       });
-  }, [modelId, query, filter, q, page, reloadKey, modelVersion]);
+  }, [modelId, query, filter, q, order.query, page, reloadKey, modelVersion]);
 
   // Counts by origin: two one-row requests (the summary counts by status only)
   useEffect(() => {
@@ -276,6 +282,7 @@ export function RelationshipsReviewTab({ modelId, document, sources, modelVersio
           <Typography variant="body2" sx={{ minWidth: 160, fontFamily: 'monospace', fontWeight: 500, color: 'primary.main', overflowWrap: 'anywhere', whiteSpace: 'normal' }}>
             {joinLabel(r)}
           </Typography>
+          <SourceLine element={r} names={partNames} />
           {isAcross(r) && (
             <Box sx={{ mt: 0.5 }}>
               <AcrossConnectionsChip />
@@ -342,6 +349,7 @@ export function RelationshipsReviewTab({ modelId, document, sources, modelVersio
           <Typography variant="body2" sx={{ color: proofColor(r) }}>
             {proofSentence(r)}
           </Typography>
+          <SourceLine element={r} names={partNames} />
         </CardContent>
       </CardActionArea>
     </Card>
@@ -370,7 +378,7 @@ export function RelationshipsReviewTab({ modelId, document, sources, modelVersio
   ) : null;
 
   const items = data?.items ?? [];
-  const searching = q.length > 0 || filter !== 'all';
+  const searching = q.length > 0 || filter !== 'all' || order.namesOnly;
 
   return (
     <Box>
@@ -423,22 +431,26 @@ export function RelationshipsReviewTab({ modelId, document, sources, modelVersio
         )}
       </Box>
 
-      <TextField
-        type="search"
-        size="small"
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-        placeholder="Search by dataset or column"
-        inputProps={{ 'aria-label': 'Search relationships by dataset or column' }}
-        InputProps={{
-          startAdornment: (
-            <InputAdornment position="start">
-              <SearchIcon fontSize="small" aria-hidden />
-            </InputAdornment>
-          ),
-        }}
-        sx={{ mb: 2, width: { xs: '100%', sm: 360 }, '& .MuiInputBase-root': { minHeight: 44 } }}
-      />
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', columnGap: 2, rowGap: 1.5, mb: 2 }}>
+        <TextField
+          type="search"
+          size="small"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search by dataset or column"
+          inputProps={{ 'aria-label': 'Search relationships by dataset or column' }}
+          InputProps={{
+            startAdornment: (
+              <InputAdornment position="start">
+                <SearchIcon fontSize="small" aria-hidden />
+              </InputAdornment>
+            ),
+          }}
+          sx={{ width: { xs: '100%', sm: 360 }, '& .MuiInputBase-root': { minHeight: 44 } }}
+        />
+        <SortSelect order={order} />
+        <NamesOnlyFilter order={order} />
+      </Box>
 
       {writeError && (
         <Alert

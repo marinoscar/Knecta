@@ -120,6 +120,10 @@ export interface SemanticModelRunReport {
     inconclusive?: number;
     /** #644: kept metrics over several sources, which nothing can check. */
     notChecked?: number;
+    /** #1350: every metric of the run by its check, rejected ones included. */
+    checks?: { passed: number; inconclusive: number; failed: number; notChecked: number };
+    /** #1350: metrics whose dry run ran on the warehouse, passed or failed. */
+    ran?: number;
     rejectedByReason?: Record<string, number>;
     items?: { name: string; status: 'kept' | 'rejected'; checkStatus: string; reasonCode?: string }[];
   };

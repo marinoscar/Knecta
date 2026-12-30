@@ -92,10 +92,10 @@ describe('"What the agent read"', () => {
     expect(within(read()).getByRole('list', { name: 'Views and SQL files' })).toBeInTheDocument();
   });
 
-  it.each([['an older run', undefined], ['a run without a context', null]] as const)('is not shown for %s, and nothing is asked', async (_name, context) => {
+  it.each([['an older run', undefined], ['a run without a context', null]] as const)('has only the tables for %s, and nothing is asked', async (_name, context) => {
     const asked = serveNames();
     show(context);
-    expect(screen.queryByRole('region', { name: 'What the agent read' })).not.toBeInTheDocument();
+    expect(read().textContent).toBe('What the agent readTables5');
     expect(screen.queryByRole('region', { name: 'What it could not use' })).not.toBeInTheDocument();
     expect(screen.queryByText('Read your context')).not.toBeInTheDocument();
     await settle();
@@ -116,6 +116,19 @@ describe('"What it could not use"', () => {
       '3 parts of diccionario.md are about tables that are not in this run.',
     ]);
     expect(asked).toEqual(['model-1']);
+  });
+
+  it('is one section, the context first, then the views and SQL files', async () => {
+    serveNames();
+    server.use(http.get('*/api/semantic-models/model-1/evidence/summary', () => HttpResponse.json({}, { status: 500 })));
+    show(SELECTED, { evidence: EVIDENCE });
+    expect(screen.getAllByRole('region', { name: 'What it could not use' })).toHaveLength(1);
+    expect(within(read()).getAllByText('Tables')).toHaveLength(1);
+    const [context, sql] = within(notUsed()).getAllByRole('list');
+    expect(context).toHaveAccessibleName('Context that was not used');
+    expect(within(context).getAllByRole('listitem')).toHaveLength(5);
+    expect(sql).toHaveAccessibleName('Views and SQL files that were not used');
+    expect(within(sql).getAllByRole('listitem').length).toBeGreaterThan(0);
   });
 
   it('says "A file" when the names cannot be read', async () => {
