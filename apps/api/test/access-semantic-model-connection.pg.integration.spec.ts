@@ -9,9 +9,13 @@
  */
 import { randomUUID } from 'crypto';
 import request from 'supertest';
+import { LlmService } from '../src/llm/llm.service';
+import { DiscoveryService } from '../src/discovery/discovery.service';
+import { AgentService } from '../src/semantic-models/agent/agent.service';
 import { setKnectaValues } from '../src/semantic-models/agent/osi/knecta-extensions';
 import { authoringDocument, returnsDataset, returnsToOrders, typed } from '../src/semantic-models/elements/__tests__/authoring-fixtures';
 import { expr } from '../src/semantic-models/elements/__tests__/fixtures';
+import { fakeSuggestLlm } from '../src/semantic-models/suggestions/__tests__/fake-suggest-llm';
 import { describeAccessPg, dropDatabase } from './helpers/access-pg.helper';
 import { bootModelAccess, type ModelAccessApp, type Person } from './helpers/access-semantic-models.helper';
 import { binary, Book } from './helpers/workbook-pg.helper';
@@ -101,6 +105,28 @@ describeAccessPg('The connection rule of semantic models (#1379)', () => {
     return document;
   };
   const addColumn = (id: string) => changed(id, (_, document) => dataset(document, 'orders').fields.push(typed('secret_column', 'text')));
+
+  /** A scripted chat model for the draft route, with a usable answer of each kind; counts the calls. */
+  function scriptedDrafts() {
+    const llm = fakeSuggestLlm((prompt) =>
+      prompt.includes('You describe one database table')
+        ? { dataset: { name: 'orders', label: 'Orders', description: 'One row per order.', synonyms: [], instructions: null }, fields: [] }
+        : prompt.includes('You propose relationships')
+          ? { relationships: [] }
+          : { metrics: [{ name: 'paid_total', expression: 'SUM(orders.amount)', description: 'Paid.', question: 'What was paid?', datasets: ['orders'], synonyms: [], label: 'Paid' }] },
+    );
+    const service = <T>(type: new (...args: any[]) => T) => app.real.module.get(type, { strict: false }) as any;
+    beforeAll(() => {
+      jest.spyOn(service(AgentService), 'resolveAgentConfig').mockResolvedValue({ provider: 'openai' } as never);
+      jest.spyOn(service(LlmService), 'resolveProviderType').mockResolvedValue('openai' as never);
+      jest.spyOn(service(LlmService), 'resolveModelName').mockResolvedValue('scripted' as never);
+      jest.spyOn(service(LlmService), 'getChatModel').mockResolvedValue(llm.llm as never);
+    });
+    afterAll(() => jest.restoreAllMocks());
+    return llm;
+  }
+
+  const draft = (who: Person, id: string, body: object) => app.api.send('post', path(id, '/elements/draft'), { token: who.token, body });
 
   // ─── What the model answers about itself ──────────────────────────────────
 
@@ -429,6 +455,47 @@ describeAccessPg('The connection rule of semantic models (#1379)', () => {
     });
   });
 
+  describe('an AI draft', () => {
+    const llm = scriptedDrafts();
+    let id: string;
+    const rows: Record<string, string> = {};
+
+    beforeAll(async () => {
+      id = await model();
+      rows.dataset = (await rowOf(id, 'dataset', 'orders')).id;
+      rows.relationship = (await rowOf(id, 'relationship', 'orders_to_customers')).id;
+      rows.metric = (await rowOf(id, 'metric', 'total_revenue')).id;
+    });
+
+    const STRUCTURE: [string, () => object][] = [
+      ['a relationship between two datasets', () => ({ kind: 'relationship', from: 'orders', to: 'customers' })],
+      ['a relationship of one dataset', () => ({ kind: 'relationship', dataset: 'orders' })],
+      ['a stored relationship', () => ({ kind: 'relationship', elementId: rows.relationship })],
+      ['a new metric', () => ({ kind: 'metric', request: 'what was paid' })],
+      ['a new metric of one dataset', () => ({ kind: 'metric', request: 'what was paid', dataset: 'orders' })],
+      ['a stored metric', () => ({ kind: 'metric', elementId: rows.metric })],
+    ];
+
+    it.each(STRUCTURE)('of %s needs the connection, and without it no model is asked', async (_name, body) => {
+      const before = llm.prompts.length;
+      await refused(id, () => draft(editor, id, body()));
+      expect(llm.prompts.length).toBe(before);
+
+      const allowed = await draft(trusted, id, body());
+      expect([allowed.status, allowed.text]).toEqual([200, allowed.text]);
+      expect(llm.prompts.length).toBeGreaterThan(before);
+    });
+
+    it('of the texts of a dataset needs no connection, and reads nothing from the data source', async () => {
+      const before = llm.prompts.length;
+      const opened = app.trap.opened;
+      const res = await draft(editor, id, { kind: 'dataset', elementId: rows.dataset });
+      expect([res.status, res.text]).toEqual([200, res.text]);
+      expect(llm.prompts.length).toBeGreaterThan(before);
+      expect(app.trap.opened).toBe(opened);
+    });
+  });
+
   describe('the generation context without the connection', () => {
     const TEXT = 'Orders are billed at the end of each month.';
     let id: string;
@@ -598,6 +665,33 @@ describeAccessPg('The connection rule of semantic models (#1379)', () => {
       return added;
     };
 
+    describe('an AI draft', () => {
+      const llm = scriptedDrafts();
+
+      it('of a relationship or a metric needs the connections of the datasets it is about, all when it names none', async () => {
+        const id = await twoSources();
+        const tickets = (await rowOf(id, 'dataset', 'tickets')).id;
+        for (const body of [
+          { kind: 'metric', request: 'what was paid', dataset: 'orders' },
+          { kind: 'relationship', from: 'orders', to: 'customers' },
+          { kind: 'dataset', elementId: tickets },
+        ]) {
+          const res = await draft(half, id, body);
+          expect([body, res.status, res.text]).toEqual([body, 200, res.text]);
+        }
+        const before = llm.prompts.length;
+        for (const body of [
+          { kind: 'metric', request: 'tickets so far', dataset: 'tickets' },
+          { kind: 'metric', request: 'tickets so far' },
+          { kind: 'relationship', from: 'tickets', to: 'orders' },
+          { kind: 'relationship', dataset: 'tickets' },
+        ]) {
+          await refused(id, () => draft(half, id, body), SUPPORT);
+        }
+        expect(llm.prompts.length).toBe(before);
+      });
+    });
+
     it('takes a dataset from their own connection', async () => {
       const id = await twoSources();
       const document = await changed(id, (d) => d.datasets.push(own()));
@@ -735,6 +829,116 @@ describeAccessPg('The connection rule of semantic models (#1379)', () => {
       expect([deleted.status, deleted.body.code]).toEqual([409, 'SEMANTIC_MODEL_IN_USE']);
       expect(deleted.body.details).toEqual({ ontologies: [], hidden: 1 });
       expect(deleted.text).not.toContain('Ontología secreta');
+    });
+  });
+
+  // ─── What a restore and a remap say about ontologies ──────────────────────
+
+  describe('what a change touches in ontologies', () => {
+    let admin: Person;
+
+    beforeAll(async () => {
+      admin = await app.person('Alma Admin', 'admin');
+    });
+
+    /** An ontology of `who` on the model, behind it, with a concept and a verified query over `amount` and `tip` of orders. */
+    async function ontologyOn(semanticModelId: string, who: Person, tag: string) {
+      const ontology = await app.prisma.ontology.create({
+        data: { name: `Ontology ${tag}`, semanticModelId, status: 'ready', ownerUserId: who.id, createdByUserId: who.id, sourceModelHash: 'old', sourceModelVersion: 1 },
+      });
+      const concept = await app.prisma.ontologyConcept.create({ data: { ontologyId: ontology.id, name: `Concept${tag}`, type: 'entity' } });
+      await app.prisma.ontologyConceptMapping.create({
+        data: { ontologyId: ontology.id, conceptId: concept.id, objectMappings: [{ expression: 'orders.amount' }, { expression: 'orders.tip' }] },
+      });
+      const query = await app.prisma.dataAgentVerifiedQuery.create({
+        data: { ontologyId: ontology.id, question: `Question ${tag}`, sql: 'SELECT SUM(o.amount), SUM(o.tip) FROM public.orders o' },
+      });
+      return { id: ontology.id, concept: concept.name, question: query.question, queryId: query.id, name: ontology.name };
+    }
+
+    /** A model that gained `orders.tip` and a text on `orders.amount` after version 1, with an ontology of the caller and one of another person. */
+    async function scene(caller: Person) {
+      const id = await model();
+      const first = (await get(owner, id, '/history')).body.data.items[0].version as number;
+      const later = await changed(id, (_, d) => {
+        dataset(d, 'orders').fields.push(typed('tip', 'numeric'));
+        fieldOf(d, 'orders', 'amount').description = 'Changed since.';
+      });
+      expect((await write(owner, 'patch', id, '', { model: later })).status).toBe(200);
+      const mine = await ontologyOn(id, caller, `Mine${randomUUID().slice(0, 8)}`);
+      const theirs = await ontologyOn(id, stranger, `Theirs${randomUUID().slice(0, 8)}`);
+      return { id, first, mine, theirs };
+    }
+
+    type Ontology = Awaited<ReturnType<typeof ontologyOn>>;
+
+    const notNamed = (text: string, hidden: Ontology) => {
+      for (const value of [hidden.id, hidden.name, hidden.concept, hidden.question, hidden.queryId]) expect(text).not.toContain(value);
+    };
+
+    function onlyMine(res: { status: number; text: string; body: any }, mine: Ontology, theirs: Ontology) {
+      expect([res.status < 300, res.text]).toEqual([true, res.text]);
+      const { impact } = res.body.data;
+      expect(impact.verifiedQueries.map((q: any) => q.id)).toEqual([mine.queryId]);
+      expect(impact.concepts.map((c: any) => c.name)).toEqual([mine.concept]);
+      expect(impact.ontologiesOutOfDate.map((o: any) => o.id)).toEqual([mine.id]);
+      expect(impact.hidden).toEqual({ verifiedQueries: 1, concepts: 1, ontologiesOutOfDate: 1 });
+      notNamed(res.text, theirs);
+    }
+
+    /** The control: an administrator reaches both, so both are there to be named. */
+    function both(res: { body: any }) {
+      const { impact } = res.body.data;
+      expect([impact.verifiedQueries.length, impact.concepts.length, impact.ontologiesOutOfDate.length]).toEqual([2, 2, 2]);
+      expect(impact.hidden).toEqual({ verifiedQueries: 0, concepts: 0, ontologiesOutOfDate: 0 });
+    }
+
+    it('a restore of one element lists those the caller reaches and counts the others, in the preview and when applied', async () => {
+      const { id, first, mine, theirs } = await scene(editor);
+      const latest = (await get(owner, id, '/history')).body.data.items[0].version;
+      const lineageId = (await get(owner, id, `/history/${latest}`)).body.data.items.find((i: any) => i.key === 'orders.amount').lineageId;
+      const rest = `/history/${first}/elements/${lineageId}/restore`;
+
+      both(await write(admin, 'post', id, rest, { dryRun: true }));
+      onlyMine(await write(editor, 'post', id, rest, { dryRun: true }), mine, theirs);
+      onlyMine(await write(editor, 'post', id, rest, {}), mine, theirs);
+    });
+
+    it('a restore of the whole model lists those the caller reaches and counts the others, in the preview and when applied', async () => {
+      const { id, first, mine, theirs } = await scene(trusted);
+      const rest = `/history/${first}/restore`;
+
+      both(await write(admin, 'post', id, rest, { dryRun: true }));
+      onlyMine(await write(trusted, 'post', id, rest, { dryRun: true }), mine, theirs);
+      onlyMine(await write(trusted, 'post', id, rest, {}), mine, theirs);
+    });
+
+    describe('a remap of a field', () => {
+      beforeAll(() => {
+        const discovery = app.real.module.get(DiscoveryService, { strict: false });
+        const column = (name: string) => ({ name, dataType: 'numeric', nativeType: 'numeric', isNullable: true, isPrimaryKey: false });
+        jest.spyOn(discovery, 'supportsCatalog').mockResolvedValue(true);
+        jest.spyOn(discovery, 'listColumns').mockResolvedValue({ data: ['amount', 'tip', 'amount_total'].map(column) });
+      });
+      afterAll(() => jest.restoreAllMocks());
+
+      it('lists the verified queries and concepts the caller reaches and counts all, in the preview and when applied', async () => {
+        const { id, mine, theirs } = await scene(trusted);
+        const rest = `/elements/${(await rowOf(id, 'field', 'orders.amount')).id}/remap`;
+        const remap = (who: Person, dryRun: boolean) => write(who, 'post', id, rest, { toColumn: 'amount_total', dryRun });
+        const counts = { verifiedQueryCount: 2, conceptCount: 2 };
+
+        const all = await remap(admin, true);
+        expect([all.status, all.body.data?.dependents.verifiedQueries.length, all.body.data?.dependents.concepts.length]).toEqual([200, 2, 2]);
+        for (const dryRun of [true, false]) {
+          const res = await remap(trusted, dryRun);
+          expect([res.status, res.text]).toEqual([200, res.text]);
+          expect(res.body.data.dependents).toMatchObject(counts);
+          expect(res.body.data.dependents.verifiedQueries.map((q: any) => q.id)).toEqual([mine.queryId]);
+          expect(res.body.data.dependents.concepts.map((c: any) => c.name)).toEqual([mine.concept]);
+          notNamed(res.text, theirs);
+        }
+      });
     });
   });
 
