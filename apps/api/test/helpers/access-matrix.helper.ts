@@ -16,11 +16,14 @@ import { authoringDocument } from '../../src/semantic-models/elements/__tests__/
 import { bootOntologyAccess, type OntologyAccessApp, type Person as BasePerson } from './access-ontologies.helper';
 import { memoryStorage } from './access-connections.helper';
 import { openTrap, type Trap } from './access-semantic-models.helper';
+import { startModelServer } from './model-server.stub';
 import { initializeRpc, mcpPost, toolCallRpc, toolsListRpc } from './mcp-rpc.helper';
 
 /** In the name or text of everything behind the protected items, and nowhere else. */
 export const MARK = 'zqx';
 const mark = (what: string) => `${MARK}${what}`;
+/** In the name and texts of the model that is shared with nobody, and of its provider. */
+export const PRIVATE = `${MARK}secret`;
 
 export type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
 
@@ -65,6 +68,15 @@ export interface World extends Own {
   runId: string;
   /** Ids of rows behind the protected items: none may reach a person without access. */
   secrets: string[];
+  llm: LlmWorld;
+  /** The model that is shared as the items are, and its grant to the `use` person. */
+  llmModelId: string;
+  grantId: string;
+}
+
+/** The registered models: the default, one shared with the `use` person and the group, one shared with nobody. */
+export interface LlmWorld {
+  models: Record<'byDefault' | 'shared' | 'private', { id: string; name: string; description: string; upstream: string; provider: { id: string; name: string } }>;
 }
 
 export interface Items {
@@ -72,6 +84,9 @@ export interface Items {
   modelId: string;
   ontologyId: string;
   runId: string;
+  /** A shared model and its grant to the `use` person (`scratch` only). */
+  llmModelId?: string;
+  grantId?: string;
 }
 
 export interface MatrixApp {
@@ -323,6 +338,39 @@ export async function bootMatrix(database: string): Promise<MatrixApp> {
     return { ...own, chatId: chat.id, messageId: message.id, preferenceId: preference.id };
   }
 
+  // The models answer on a stub that refuses every call: what runs one ends with an error, at once
+  const modelServer = await startModelServer(() => ({ status: 401, body: { error: { message: 'refused' } } }));
+  const encryptedConfig = encrypt(JSON.stringify({ baseUrl: modelServer.baseUrl, structuredOutput: 'tool' }), getEncryptionKey());
+  const provider = (name: string, isDefault = false) =>
+    prisma.llmProvider.create({ data: { type: 'openai_compatible', name, isDefault, encryptedConfig }, select: { id: true, name: true } });
+
+  /** A model, shared with the `use` person and the group unless `grants` is false. */
+  async function llmModel(on: { id: string; name: string }, texts: { name: string; description: string; upstream: string }, { grants = true, isDefault = false } = {}) {
+    const { id, grants: made } = await prisma.llmModel.create({
+      data: {
+        providerId: on.id,
+        model: texts.upstream,
+        name: texts.name,
+        description: texts.description,
+        enabled: true,
+        isDefault,
+        ...(grants ? { grants: { create: [{ subject: 'user', level: 'use', userId: people.user.id }, { subject: 'group', level: 'use', groupId }] } } : {}),
+      },
+      select: { id: true, grants: { select: { id: true, userId: true } } },
+    });
+    return { model: { id, ...texts, provider: on }, grantId: made.find((g) => g.userId)?.id ?? '' };
+  }
+
+  async function seedModels() {
+    const common = await provider('Common server', true);
+    const byDefault = await llmModel(common, { name: 'Everyday model', description: 'For everyone', upstream: 'upstream-everyday' }, { grants: false, isDefault: true });
+    const texts = (of: string) => ({ name: `${of}model`, description: `${of}description`, upstream: `${of}upstream` });
+    const shared = await llmModel(await provider(mark('sharedprovider')), texts(mark('shared')));
+    const hidden = await llmModel(await provider(`${PRIVATE}provider`), texts(PRIVATE), { grants: false });
+    return { common, grantId: shared.grantId, models: { byDefault: byDefault.model, shared: shared.model, private: hidden.model } };
+  }
+  const llm = await seedModels();
+
   async function seedWorld(): Promise<World> {
     const document = JSON.parse(
       JSON.stringify(authoringDocument())
@@ -437,6 +485,9 @@ export async function bootMatrix(database: string): Promise<MatrixApp> {
       modelId,
       ontologyId,
       params,
+      llm: { models: llm.models },
+      llmModelId: llm.models.shared.id,
+      grantId: llm.grantId,
       // The draft, import and job of a new model are the owner's; the chat below is the one with the answer
       ...mine,
       chatId: chat.id,
@@ -444,6 +495,8 @@ export async function bootMatrix(database: string): Promise<MatrixApp> {
       preferenceId: preference.id,
       runId,
       secrets: [
+        llm.models.shared.id,
+        llm.models.private.id,
         connectionId,
         modelId,
         ontologyId,
@@ -527,9 +580,11 @@ export async function bootMatrix(database: string): Promise<MatrixApp> {
     send,
     mcp,
     routes: () => registered(app),
-    scratch: () => {
+    scratch: async () => {
       const id = randomUUID();
-      return items((what) => `scratch-${what}-${id}`, authoringDocument());
+      const made = await items((what) => `scratch-${what}-${id}`, authoringDocument());
+      const { model, grantId } = await llmModel(llm.common, { name: `scratch-${id}`, description: '', upstream: `scratch-${id}` });
+      return { ...made, llmModelId: model.id, grantId };
     },
     scratchOwn: (of) => {
       const id = randomUUID();
@@ -539,6 +594,7 @@ export async function bootMatrix(database: string): Promise<MatrixApp> {
     close: async () => {
       await app.real.close();
       await trap.close();
+      await modelServer.close();
     },
   };
 }

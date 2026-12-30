@@ -13,6 +13,11 @@
  * the protected items holds, nor the id of a row behind them, in a header or a
  * body, gets the answer of an unknown id, and changes no row.
  *
+ * LLM models differ: there is `use` only and no owner, an administrator
+ * reaches all, the default is everyone's. Of the model shared with nobody, no
+ * answer of any route read here holds a word, whoever asks but the
+ * administrator.
+ *
  * Opt-in: ACCESS_CONTROL_IT=1 (access-pg.helper.ts).
  */
 import { randomUUID } from 'crypto';
@@ -20,13 +25,14 @@ import type { AccessItemType, AccessLevel } from '../src/access/access-items';
 import { authoringDocument } from '../src/semantic-models/elements/__tests__/authoring-fixtures';
 import { describeAccessPg, dropDatabase } from './helpers/access-pg.helper';
 import { comparable } from './helpers/access-semantic-models.helper';
-import { bootMatrix, MARK, WHOS, type Answer, type MatrixApp, type Method, type Own, type Items, type Registered, type Who } from './helpers/access-matrix.helper';
+import { bootMatrix, MARK, PRIVATE, WHOS, type Answer, type MatrixApp, type Method, type Own, type Items, type Registered, type Who } from './helpers/access-matrix.helper';
 
 const DB = 'knecta_access_matrix';
 
 /** The first word of every path of a protected area. */
-const PROTECTED = ['access', 'catalog', 'connections', 'data-agent', 'data-imports', 'groups', 'home', 'jobs', 'ontologies', 'ontology-doctor', 'semantic-models'];
+const PROTECTED = ['access', 'catalog', 'connections', 'data-agent', 'data-imports', 'groups', 'home', 'jobs', 'llm/models', 'ontologies', 'ontology-doctor', 'semantic-models'];
 /** Areas that reach no shared item: their reads are only swept for leaks. A new area must be put in one of the two lists. */
+// `llm` is what is left beside `llm/models`: the providers and their models, which permissions guard
 const OUTSIDE = [
   'admin', 'ai-usage', 'allowlist', 'api-docs', 'auth', 'benchmarks', 'change-history', 'health', 'llm', 'oauth', 'pat', 'sample-data', 'storage',
   'system-settings', 'user-settings', 'users',
@@ -35,7 +41,7 @@ const OUTSIDE = [
 const ALL: Who[] = ['admin', 'owner', 'editor', 'user', 'member'];
 const OWNER: Who[] = ['owner'];
 
-type IdName = keyof Own | 'connectionId' | 'modelId' | 'ontologyId' | 'runId';
+type IdName = keyof Own | 'connectionId' | 'modelId' | 'ontologyId' | 'runId' | 'llmModelId' | 'grantId';
 type Sent = { query?: Record<string, string>; body?: unknown };
 
 type Expect =
@@ -131,6 +137,9 @@ const EXPECT: Record<string, Expect> = {
   'GET /home/summary': list(),
   'GET /jobs/mine': list(OWNER),
 
+  // Everyone gets the default model; a marker is in the shared one and the private one
+  'GET /llm/models': list(['admin', 'user', 'member']),
+
   'GET /ontologies': list(),
   'POST /ontologies': item('semantic_model', 'use', 'modelId', (id) => ({ body: { name: `o-${randomUUID()}`, semanticModelId: id } })),
   'GET /ontologies/business/template': none(),
@@ -180,6 +189,9 @@ const EXPECT: Record<string, Expect> = {
   'POST /semantic-models/context/measure': none(),
 };
 
+/** Bodies for routes that declare their access, so that one that were let in would change a row. */
+const BODY: Record<string, unknown> = { 'PUT /llm/models/:id/access': { subject: { kind: 'everyone' }, level: 'use' } };
+
 /** Permissions that list every item by design: only the administrator role holds them. */
 const REACHES_ALL = ['rbac:manage', 'data_agent:diagnostics'];
 
@@ -210,6 +222,8 @@ const RANK: Record<AccessLevel, number> = { use: 1, edit: 2, owner: 3 };
 
 /** The level a person holds on the protected item of a type; a connection has no `edit`. */
 function held(who: Who, type: AccessItemType): AccessLevel | null {
+  // A model has no owner: the administrator reaches it, others what they were granted
+  if (type === 'ai_model') return who === 'admin' ? 'owner' : who === 'user' || who === 'member' ? 'use' : null;
   if (who === 'admin' || who === 'owner') return 'owner';
   if (who === 'nobody') return null;
   return who === 'editor' && type !== 'connection' ? 'edit' : 'use';
@@ -219,9 +233,13 @@ const WORD: Record<string, [AccessItemType, IdName]> = {
   connection: ['connection', 'connectionId'],
   semantic_model: ['semantic_model', 'modelId'],
   ontology: ['ontology', 'ontologyId'],
+  ai_model: ['ai_model', 'llmModelId'],
 };
 
-const areaOf = (route: string) => route.split(' ')[1].split('/')[1];
+const areaOf = (route: string) => {
+  const [, first, second] = route.split(' ')[1].split('/');
+  return first === 'llm' && second === 'models' ? 'llm/models' : first;
+};
 const methodOf = (route: string) => route.split(' ')[0];
 const isRead = (route: string) => methodOf(route) === 'GET' || READING_POSTS.includes(route);
 
@@ -254,7 +272,7 @@ describeAccessPg('The leak test: every route, by every person, through every doo
   const expectationOf = ({ route, access }: Registered): Expect => {
     if (typeof access === 'object') {
       const [type, of] = WORD[access.type];
-      return item(type, access.level, of);
+      return item(type, access.level, of, route in BODY ? () => ({ body: BODY[route] }) : undefined);
     }
     return EXPECT[route];
   };
@@ -274,6 +292,7 @@ describeAccessPg('The leak test: every route, by every person, through every doo
         if (template.startsWith('/data-agent/chats')) return ids.chatId ?? w.chatId;
         if (template.startsWith('/data-agent/preferences')) return ids.preferenceId ?? w.preferenceId;
         if (template.startsWith('/data-imports')) return ids.importId ?? w.importId;
+        if (template.startsWith('/llm/models')) return ids.llmModelId ?? w.llmModelId;
         return randomUUID();
       }
       if (name === 'runId') {
@@ -285,6 +304,8 @@ describeAccessPg('The leak test: every route, by every person, through every doo
         if (ontology) return template.includes('/usage/') ? p.rebuildJobId : p.ontologyJobId;
         return template.includes('/synonyms') ? p.synonymJobId : p.modelJobId;
       }
+      // A grant that exists, so that a removal that were let in would be seen
+      if (name === 'grantId' && template.startsWith('/llm/models')) return ids.grantId ?? w.grantId;
       if (name === 'chatId') return ids.chatId ?? w.chatId;
       if (name === 'messageId') return ids.messageId ?? w.messageId;
       if (name === 'lineageId') return ontology ? p.ontologyLineageId : p.modelLineageId;
@@ -331,6 +352,19 @@ describeAccessPg('The leak test: every route, by every person, through every doo
     a.status === b.status &&
     (a.body && b.body ? JSON.stringify(comparable(a as never, aId)) === JSON.stringify(comparable(b as never, bId)) : a.text.split('\n').slice(1).join() === b.text.split('\n').slice(1).join());
 
+  /** The provider administration lists every provider by name: a provider is no item. Its models are. */
+  const providerNames = (route: string) =>
+    route === 'GET /llm/providers' ? Object.values(m.world.llm.models).map((model) => model.provider.name) : [];
+
+  /** A word of the model that is shared with nobody, in an answer to anyone but the administrator. */
+  function privateLeak(res: Answer, sent: string[]): string[] {
+    const { id } = m.world.llm.models.private;
+    const mine = new Set(leaked(res, sent));
+    let text = res.text.toLowerCase();
+    for (const word of sent) if (word.length >= 3) text = text.split(word.toLowerCase()).join('-');
+    return [...mine].filter((found) => found.includes(PRIVATE) || found === id).concat(text.includes(PRIVATE) ? [PRIVATE] : []).slice(0, 3);
+  }
+
   const short = (res: Answer) => `${res.status} ${res.body?.code ?? ''} ${res.body?.message ?? ''}`.trim();
 
   /** Whether the person may use the route, by the expectation alone. */
@@ -362,6 +396,10 @@ describeAccessPg('The leak test: every route, by every person, through every doo
     calls[door]++;
     if (res.status === 500) say(`crashed: ${res.text.slice(-400)}`);
     const leaks = leaked(res, sent);
+    // The access review is for those who reach everything
+    const reachesAll = expectation.kind === 'permission' && REACHES_ALL.includes(expectation.permission);
+    const hidden = who === 'admin' || reachesAll ? [] : privateLeak(res, sent);
+    if (hidden.length) say(`LEAK of the private model ${JSON.stringify(hidden)} in ${short(res)}`);
     const mayNot = () => leaks.length && say(`LEAK ${JSON.stringify(leaks)} in ${short(res)}`);
     // A route that needs a web session refuses every token alike, before anything is looked at
     if (door === 'token' && res.body?.code === 'WEB_SESSION_REQUIRED') return (mayNot(), problems);
@@ -481,6 +519,7 @@ describeAccessPg('The leak test: every route, by every person, through every doo
           const text = JSON.stringify(answer);
           const found = leaked({ status: 200, body: answer, text }, access ? [] : [ontologyId, `${MARK}orders`, `${MARK}Supplier`].filter((word) => sent.includes(word)));
           if (!access && found.length) problems.push(`${what} | ${who}: LEAK ${JSON.stringify(found)}`);
+          if (who !== 'admin' && text.includes(PRIVATE)) problems.push(`${what} | ${who}: LEAK of the private model`);
           if (access && mustHold && !found.length) problems.push(`${what} | ${who}: has access and does not find the item`);
         };
         check('list_ontologies', await client.tool('list_ontologies'), true);
@@ -513,7 +552,8 @@ describeAccessPg('The leak test: every route, by every person, through every doo
 
   describe('the roles of an installation', () => {
     it('only the administrator role holds what reaches every item', async () => {
-      const needed = [...new Set(Object.values(EXPECT).flatMap((e) => (e.kind === 'permission' ? [e.permission] : [])))];
+      // `llm_providers:write` guards the Share routes of a model and the administration of providers
+      const needed = [...new Set(Object.values(EXPECT).flatMap((e) => (e.kind === 'permission' ? [e.permission] : []))), 'llm_providers:write', 'llm_providers:delete'];
       const roles = await m.app.prisma.role.findMany({
         where: { name: { in: ['contributor', 'viewer'] }, rolePermissions: { some: { permission: { name: { in: needed.filter((p) => p !== 'users:read') } } } } },
       });
@@ -529,7 +569,7 @@ describeAccessPg('The leak test: every route, by every person, through every doo
         for (const [role, person] of Object.entries(m.seeded)) {
           const { res, sent } = await call(person.token, entry.route, expectation, {});
           calls.sweep++;
-          const found = leaked(res, sent);
+          const found = leaked(res, [...sent, ...providerNames(entry.route)]);
           if (found.length) problems.push(`${entry.route} | ${role}: LEAK ${JSON.stringify(found)}`);
           if (res.status === 500) problems.push(`${entry.route} | ${role}: crashed`);
           const reachesAnItem = expectation.kind === 'item' || expectation.kind === 'own';
@@ -540,6 +580,167 @@ describeAccessPg('The leak test: every route, by every person, through every doo
         }
       }
       expect(problems).toEqual([]);
+    });
+  });
+
+  describe('LLM models (#1392)', () => {
+    type Name = 'byDefault' | 'shared' | 'private';
+    const MAY: Record<Who, Name[]> = {
+      admin: ['byDefault', 'shared', 'private'],
+      owner: ['byDefault'],
+      editor: ['byDefault'],
+      user: ['byDefault', 'shared'],
+      member: ['byDefault', 'shared'],
+      nobody: ['byDefault'],
+    };
+    const SHARE = () => {
+      const { llmModelId, grantId } = m.world;
+      return [
+        ['get', `/llm/models/${llmModelId}/access`],
+        ['put', `/llm/models/${llmModelId}/access`, BODY['PUT /llm/models/:id/access']],
+        ['delete', `/llm/models/${llmModelId}/access/${grantId}`],
+      ] as [Method, string, unknown?][];
+    };
+    const everyone = () => [...WHOS.map((who) => [who, m.people[who]] as const), ...Object.entries(m.seeded)];
+    const stable = (res: Answer, id: string) => JSON.stringify(comparable(res as never, id)).replace(/"(requestId|path)":"[^"]*",?/g, '');
+    const unchanged = async (work: () => Promise<void>) => {
+      const before = await m.fingerprint();
+      await work();
+      expect(await m.fingerprint()).toEqual(before);
+    };
+
+    it('lists to each person the models they may use, and nothing of them but what the list shows', async () => {
+      const { models } = m.world.llm;
+      for (const [who, person] of everyone()) {
+        for (const token of [person.token, person.pat]) {
+          const res = await m.send(token, 'get', '/llm/models');
+          const shown = (MAY[who as Who] ?? ['byDefault']).map((name) => {
+            const { id, name: shownName, description, provider } = models[name];
+            return { id, name: shownName, description, provider, isDefault: name === 'byDefault' };
+          });
+          expect({ who, status: res.status, available: res.body?.data.available }).toEqual({ who, status: 200, available: true });
+          expect(res.body.data.models).toHaveLength(shown.length);
+          expect(res.body.data.models).toEqual(expect.arrayContaining(shown));
+          for (const { upstream } of Object.values(models)) expect(res.text).not.toContain(upstream);
+        }
+      }
+    });
+
+    it('names providers, and never a model, to a Contributor and a Viewer in the list of providers', async () => {
+      for (const [role, person] of Object.entries(m.seeded)) {
+        for (const token of [person.token, person.pat]) {
+          const res = await m.send(token, 'get', '/llm/providers');
+          expect({ role, status: res.status }).toEqual({ role, status: 200 });
+          expect(res.body.data.providers).toHaveLength(3);
+          for (const { id, name, description, upstream } of Object.values(m.world.llm.models)) {
+            for (const word of [id, name, description, upstream]) expect(res.text).not.toContain(word);
+          }
+        }
+      }
+    });
+
+    it('refuses the Share routes and the administration of providers to a Contributor and a Viewer, with a grant too', async () => {
+      const administration = routes.filter((r) => areaOf(r.route) === 'llm' && r.route !== 'GET /llm/providers');
+      expect(administration.length).toBeGreaterThan(8);
+      const { llmModelId } = m.world;
+      const grants = await Promise.all(
+        Object.values(m.seeded).map(({ id }) => m.app.prisma.accessGrant.create({ data: { llmModelId, subject: 'user', userId: id, level: 'use' } })),
+      );
+      await unchanged(async () => {
+        for (const [role, person] of Object.entries(m.seeded)) {
+          for (const token of [person.token, person.pat]) {
+            const sent: [Method, string, unknown?][] = [
+              ...SHARE(),
+              ...administration.map(({ route }): [Method, string, unknown?] => {
+                const method = methodOf(route).toLowerCase() as Method;
+                const path = route.split(' ')[1].replace(/:\w+/g, () => m.world.llm.models.private.id);
+                return [method, path, ['post', 'put', 'patch'].includes(method) ? {} : undefined];
+              }),
+            ];
+            for (const [method, path, body] of sent) {
+              const res = await m.send(token, method, path, body);
+              expect({ role, method, path, status: res.status }).toEqual({ role, method, path, status: 403 });
+              expect(leaked(res, [path])).toEqual([]);
+            }
+          }
+        }
+      });
+      await m.app.prisma.accessGrant.deleteMany({ where: { id: { in: grants.map((g) => g.id) } } });
+    });
+
+    it('refuses a change of who can use a model to a personal access token, the administrator too', async () => {
+      await unchanged(async () => {
+        for (const who of WHOS) {
+          for (const [method, path, body] of SHARE().slice(1)) {
+            const res = await m.send(m.people[who].pat, method, path, body);
+            expect({ who, method, status: res.status, code: res.body?.code }).toEqual({ who, method, status: 403, code: 'WEB_SESSION_REQUIRED' });
+          }
+        }
+      });
+    });
+
+    it('refuses the private model for a question like an unknown one, and stores nothing', async () => {
+      const hidden = m.world.llm.models.private.id;
+      // Those who may ask on the ontology and not use the model
+      for (const who of ['owner', 'editor', 'user', 'member'] as const) {
+        const person = m.people[who];
+        const chat = await m.send(person.token, 'post', '/data-agent/chats', { name: 'models', ontologyId: m.world.ontologyId });
+        expect(chat.status).toBe(201);
+        await unchanged(async () => {
+          for (const token of [person.token, person.pat]) {
+            const answers: string[] = [];
+            for (const modelId of [hidden, randomUUID()]) {
+              const res = await m.send(token, 'post', `/data-agent/chats/${chat.body.data.id}/messages`, { content: 'q', modelId });
+              expect({ who, status: res.status, code: res.body?.code }).toEqual({ who, status: 403, code: 'MODEL_NOT_AVAILABLE' });
+              expect(privateLeak(res, [modelId])).toEqual([]);
+              answers.push(stable(res, modelId));
+            }
+            expect(answers[0]).toBe(answers[1]);
+          }
+        });
+      }
+    });
+
+    it('refuses the private model as a person\'s default like an unknown one', async () => {
+      const hidden = m.world.llm.models.private.id;
+      // The first read of one's settings makes the row
+      for (const [, person] of everyone()) expect((await m.send(person.token, 'get', '/user-settings')).status).toBe(200);
+      await unchanged(async () => {
+        for (const [who, person] of everyone().filter(([who]) => who !== 'admin')) {
+          for (const method of ['patch', 'put'] as const) {
+            const answers: string[] = [];
+            for (const defaultModelId of [hidden, randomUUID()]) {
+              const body = method === 'put' ? { theme: 'system', profile: { useProviderImage: true }, defaultModelId } : { defaultModelId };
+              const res = await m.send(person.token, method, '/user-settings', body);
+              expect({ who, status: res.status, code: res.body?.code }).toEqual({ who, status: 400, code: 'MODEL_NOT_AVAILABLE' });
+              expect(privateLeak(res, [defaultModelId])).toEqual([]);
+              answers.push(stable(res, defaultModelId));
+            }
+            expect(answers[0]).toBe(answers[1]);
+          }
+        }
+      });
+    });
+
+    it('refuses the private model in ask_question like an unknown one, and creates no chat', async () => {
+      const { id, name, provider } = m.world.llm.models.private;
+      const { ontologyId } = m.world;
+      for (const who of ['owner', 'editor', 'user', 'member'] as const) {
+        const client = await m.mcp(m.people[who]);
+        const chats = await m.app.prisma.dataChat.count();
+        const answers: string[] = [];
+        for (const model of [id, name, `${name} (${provider.name})`, randomUUID(), 'no such model']) {
+          const answer = await client.tool('ask_question', { ontologyId, question: 'What is it?', model });
+          calls.mcp++;
+          const text = JSON.stringify(answer);
+          expect(text).toContain('model_not_available');
+          // Nothing of it is named back, the words sent left out
+          expect(text.split(model).join('-')).not.toContain(PRIVATE);
+          answers.push(text);
+        }
+        expect(new Set(answers).size).toBe(1);
+        expect(await m.app.prisma.dataChat.count()).toBe(chats);
+      }
     });
   });
 
