@@ -184,6 +184,15 @@ describe('runSubQuestionWithTools (#859)', () => {
     ]);
   });
 
+  it('sends and keeps the number formats of the answering statement (NF.1)', async () => {
+    const t = setup([[retrieve()], [submit()]]);
+    const r = await t.run();
+
+    const count = { kind: 'count', decimals: 0, source: 'sql' };
+    expect(r.stepResults[0].columns?.map((c) => c.format)).toEqual([undefined, count]);
+    expect(t.events.find((e) => e.type === 'step_result')?.formats).toEqual([null, count]);
+  });
+
   it('gives the model the rules, the day, the pack as data and exactly three tools', async () => {
     const t = setup([[submit('SELECT COUNT(*) AS shipments FROM public.shipments')]]);
     await t.run();

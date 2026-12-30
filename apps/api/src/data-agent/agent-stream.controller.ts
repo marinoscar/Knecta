@@ -43,7 +43,7 @@ import { traceErrorText } from '../llm/credential-redaction';
  * - message_chunk: A text delta of the answer as the Explainer writes it
  *   (the full answer still follows as `text` and in `message_complete`)
  * - step_result: Columns, first rows (max 50) and row count of a SQL step,
- *   sent as soon as the query returns
+ *   sent as soon as the query returns, with the columns' number formats
  * - tool_start: Tool execution started (with tool name and arguments)
  * - tool_end: Tool execution completed (with result)
  * - tool_error: Tool execution failed (with error message)

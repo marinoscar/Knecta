@@ -27,6 +27,8 @@ import { Logger } from '@nestjs/common';
 import { formatNameSuggestions, suggestRepairNames } from '../utils/name-suggestions';
 import { FULL_QUERY_ROW_CAP, STATE_ROW_LIMIT } from '../utils/result-caveats';
 import { buildStepResultEvent } from '../utils/step-result-event';
+import { columnFormatsOf, formatOfInputColumns } from '../utils/column-formats';
+import type { FormatOfColumn } from '../../../common/sql/output-formats';
 import { buildColumnLabelIndex, describeResultColumns, storedRows } from '../utils/result-columns';
 import { runEmptyResultProbe, warehouseMs } from '../utils/empty-result-probe';
 import { isEmptyResult, ProbeDataset } from '../utils/filter-probe';
@@ -258,8 +260,14 @@ export function createExecutorNode(
         failures,
       );
 
-    /** The result of a step, in the state and in the message. */
-    const storeResult = (stepResult: StepResult, data: { columns: string[]; rows: any[][]; rowCount: number; truncated?: boolean }, cap: number) => {
+    /** The result of a step, in the state and in the message. Returns the number formats of its columns (NF.1). */
+    const storeResult = (
+      stepResult: StepResult,
+      data: { columns: string[]; rows: any[][]; rowCount: number; truncated?: boolean },
+      cap: number,
+      /** The statement that ran, for the formats. */
+      ran: { sql: string; databaseType: string; formatOfColumn?: FormatOfColumn },
+    ) => {
       // Format as pipe-separated table (truncate to 100 rows for state)
       const header = data.columns.join(' | ');
       const separator = data.columns.map(() => '---').join(' | ');
@@ -279,13 +287,20 @@ export function createExecutorNode(
         // The rows the answer card's table shows (DA4.21); same cap as `data`
         rows: storedRows(data.rows, STATE_ROW_LIMIT),
       };
-      stepResult.columns = describeResultColumns(data.columns, data.rows.slice(0, STATE_ROW_LIMIT), labelsOf());
+      const formats = columnFormatsOf({
+        columns: data.columns,
+        rows: data.rows,
+        ...ran,
+        onError: (errorKind) => logger.warn(`column_formats_failed step=${stepResult.stepId} errorKind=${errorKind}`),
+      });
+      stepResult.columns = describeResultColumns(data.columns, data.rows, labelsOf(), formats);
       structuredResults.set(stepResult.stepId, {
         columns: data.columns,
         rows: data.rows,
         rowCount: data.rowCount,
         truncated: Boolean(data.truncated),
       });
+      return formats;
     };
 
     // One extra query, no repair: a failure only makes the fan-out check not applicable.
@@ -404,7 +419,11 @@ export function createExecutorNode(
         return;
       }
       if (query.origin === 'repaired') stepResult.repaired = true;
-      storeResult(stepResult, { ...outcome.data, rows: outcome.data.rows as any[][] }, rowCap);
+      const formats = storeResult(stepResult, { ...outcome.data, rows: outcome.data.rows as any[][] }, rowCap, {
+        sql: query.sql,
+        databaseType: 'duckdb',
+        formatOfColumn: formatOfInputColumns(combine.inputs.map((i) => stepResults.find((r) => r.stepId === i.stepId)?.columns)),
+      });
       combineSpecs.push({
         stepId: step.id,
         description: step.description,
@@ -418,7 +437,7 @@ export function createExecutorNode(
         engine: 'duckdb',
       });
       if (ran) emit({ type: 'tool_end', phase: 'executor', stepId: step.id, name: 'query_database', result: `${outcome.data.rowCount} rows returned`, queryId: ran.id, executedQuery: ran });
-      emit(buildStepResultEvent(step.id, outcome.data));
+      emit(buildStepResultEvent(step.id, outcome.data, formats));
       trackedToolCalls.push({ phase: 'executor', stepId: step.id, name: 'combine_findings', args: { sql: query.sql }, result: `${outcome.data.rowCount} rows` });
     };
 
@@ -728,7 +747,7 @@ export function createExecutorNode(
                 if (coverage) stepResult.periodCoverage = coverage;
               }
 
-              storeResult(stepResult, data, stepCap);
+              const formats = storeResult(stepResult, data, stepCap, { sql: ranSql, databaseType: place.databaseType });
 
               if (data.truncated && step.partOf !== undefined) notRouted.refusal = truncatedPart(step.partOf, step.id, stepCap);
 
@@ -745,7 +764,7 @@ export function createExecutorNode(
                 ...(ranQuery ? { queryId: ranQuery.id, executedQuery: ranQuery } : {}),
               });
               // Early result: the client can render the table before the narrative starts
-              if (step.partOf === undefined) emit(buildStepResultEvent(step.id, data));
+              if (step.partOf === undefined) emit(buildStepResultEvent(step.id, data, formats));
               trackedToolCalls.push({ phase: 'executor', stepId: step.id, name: 'query_database', args: { sql: ranSql }, result: `${data.rowCount} rows` });
 
               // ── Fan-out reconcile query (DA2.8): the measure on its own dataset, same filters ──

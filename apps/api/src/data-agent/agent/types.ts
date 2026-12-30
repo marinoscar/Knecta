@@ -1,3 +1,4 @@
+import type { NumberFormat } from '../../common/format/number-format';
 import type { VerifiedQueryUsed } from '../../ontologies/verified-queries/verified-query.types';
 /**
  * Multi-phase Data Agent type definitions.
@@ -334,6 +335,8 @@ export interface ResultColumn {
   /** Business label of the field from the semantic model; the name when none matched. */
   label: string;
   type: 'number' | 'date' | 'boolean' | 'string';
+  /** How its numbers are shown (NF.1); absent for another type, and on older messages. */
+  format?: NumberFormat;
 }
 
 // ─── Chart Specification Types ───

@@ -719,6 +719,13 @@ describe('research investigate loop (DA4.11)', () => {
       expect(f3.caveats.join(' ')).toMatch(/failed validation twice/);
       expect(f3.caveats.join(' ')).toMatch(/combine step \(DuckDB\)/);
 
+      // NF.1: the combined step has the formats of its columns
+      expect(f3.stepResults[0].columns!.map((c) => [c.name, c.type, c.format?.kind])).toEqual([
+        ['segment', 'string', undefined],
+        // The difference of two counts stays a count
+        ['change', 'number', 'count'],
+      ]);
+
       // The equivalent single statement on the warehouse fixture
       const single = await db.query(
         `WITH a AS (${SQ.orders_2023.sql}), b AS (${SQ.orders_2024.sql}) ` +

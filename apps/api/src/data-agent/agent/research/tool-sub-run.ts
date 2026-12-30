@@ -19,6 +19,7 @@ import { STATE_ROW_LIMIT } from '../utils/result-caveats';
 import { buildColumnLabelIndex, describeResultColumns, storedRows } from '../utils/result-columns';
 import { neededByStatements } from '../utils/source-changes';
 import { buildStepResultEvent } from '../utils/step-result-event';
+import { columnFormatsOf } from '../utils/column-formats';
 import { extractTextContent } from '../utils/content-extractor';
 import { extractTokenUsage, mergeTokenUsage } from '../utils/token-tracker';
 import { utcDay } from '../prompts/output-rules.prompt';
@@ -377,7 +378,8 @@ export async function runSubQuestionWithTools(subQuestion: ResearchSubQuestion, 
     try {
       await runInSubQuestion(id, async () => {
         Object.assign(state, stateOfStatement(subQuestion, submit, deps, state.contextPack!, answerQuery));
-        emit(buildStepResultEvent(1, state.resultData![1]));
+        const formats = state.stepResults![0].columns?.map((c) => c.format ?? null);
+        emit(buildStepResultEvent(1, state.resultData![1], formats));
         // The code checks of the Standard verifier: a simple plan calls no model and no sandbox
         const verify = createVerifierNode(null, null as never, emit, tracer, null, guards.metricConformance?.enabled === true);
         Object.assign(state, await verify(state as DataAgentStateType));
@@ -516,7 +518,18 @@ function stateOfStatement(
       truncated: result.truncated,
       rows: storedRows(result.rows, STATE_ROW_LIMIT),
     },
-    columns: describeResultColumns(result.columns, rows, buildColumnLabelIndex(pack.datasets)),
+    columns: describeResultColumns(
+      result.columns,
+      result.rows,
+      buildColumnLabelIndex(pack.datasets),
+      columnFormatsOf({
+        columns: result.columns,
+        rows: result.rows,
+        sql,
+        databaseType: connection.databaseType,
+        onError: (errorKind) => logger.warn(`column_formats_failed subQuestion=${subQuestion.id} errorKind=${errorKind}`),
+      }),
+    ),
     ...(submit.emptyResultProbe ? { emptyResultProbe: submit.emptyResultProbe } : {}),
     ...(submit.periodCoverage ? { periodCoverage: submit.periodCoverage } : {}),
   };

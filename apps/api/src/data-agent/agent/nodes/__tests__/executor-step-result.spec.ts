@@ -52,6 +52,39 @@ describe('createExecutorNode — early step_result', () => {
     expect(types.indexOf('step_result')).toBeLessThan(types.indexOf('phase_complete'));
   });
 
+  it('sends and stores the number format of each column, over all rows, and leaves the rows unchanged (NF.1)', async () => {
+    const rows = [[2023, '10.5'], [2024, '1234.25']];
+    const discovery = {
+      validateQuery: jest.fn().mockResolvedValue({ data: { ok: true }, timings: {} }),
+      executeQuery: jest.fn().mockResolvedValueOnce({ data: { rowCount: 2, columns: ['order_year', 'total'], rows, truncated: false }, timings: {} }),
+    };
+    const events: any[] = [];
+    const node = createExecutorNode({}, {}, discovery as any, {} as any, 'conn-1', 'db', (e) => events.push(e), tracer);
+    const sql = 'SELECT EXTRACT(YEAR FROM d) AS order_year, SUM(net) AS total FROM t GROUP BY 1';
+
+    const out = await node(state({ querySpecs: [{ stepId: 1, description: 'x', fullSql: sql, expectedColumns: [], notes: '' } as never] }));
+
+    const formats = [{ kind: 'year', source: 'sql' }, { kind: 'number', decimals: 2, source: 'default' }];
+    expect(events.find((e) => e.type === 'step_result').formats).toEqual(formats);
+    expect(events.find((e) => e.type === 'step_result').rows).toEqual(rows);
+    expect(out.stepResults![0].columns!.map((c) => c.format)).toEqual(formats);
+    expect(out.stepResults![0].sqlResult!.data).toBe('order_year | total\n--- | ---\n2023 | 10.5\n2024 | 1234.25');
+  });
+
+  it('leaves formats out when no column is a number', async () => {
+    const discovery = {
+      validateQuery: jest.fn().mockResolvedValue({ data: { ok: true }, timings: {} }),
+      executeQuery: jest.fn().mockResolvedValueOnce({ data: { rowCount: 1, columns: ['region'], rows: [['North']], truncated: false }, timings: {} }),
+    };
+    const events: any[] = [];
+    const node = createExecutorNode({}, {}, discovery as any, {} as any, 'conn-1', 'db', (e) => events.push(e), tracer);
+
+    const out = await node(state());
+
+    expect(events.find((e) => e.type === 'step_result')).not.toHaveProperty('formats');
+    expect(out.stepResults![0].columns![0]).not.toHaveProperty('format');
+  });
+
   it('does not emit step_result when the SQL query fails', async () => {
     const discovery = {
       validateQuery: jest.fn().mockResolvedValue({ data: { ok: true }, timings: {} }),

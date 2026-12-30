@@ -6,6 +6,8 @@
  * is unaffected: it keeps the final content and metadata.
  */
 
+import type { NumberFormat } from '../../../common/format/number-format';
+
 export const STEP_RESULT_MAX_ROWS = 50;
 
 export type StepResultCell = string | number | boolean | null;
@@ -17,6 +19,8 @@ export interface StepResultEvent {
   rows: StepResultCell[][];
   rowCount: number;
   truncated: boolean;
+  /** Number format of each column, by position (NF.1); absent when no column has one. */
+  formats?: Array<NumberFormat | null>;
 }
 
 /** Make a warehouse value safe for JSON (BigInt, Date, Buffer, objects). */
@@ -37,6 +41,7 @@ export function toCell(value: unknown): StepResultCell {
 export function buildStepResultEvent(
   stepId: number,
   data: { columns: string[]; rows: unknown[][]; rowCount: number },
+  formats?: Array<NumberFormat | null> | null,
 ): StepResultEvent {
   const rows = (data.rows || []).slice(0, STEP_RESULT_MAX_ROWS).map((row) => row.map(toCell));
   const rowCount = typeof data.rowCount === 'number' ? data.rowCount : (data.rows || []).length;
@@ -47,5 +52,6 @@ export function buildStepResultEvent(
     rows,
     rowCount,
     truncated: rowCount > rows.length,
+    ...(formats?.some(Boolean) ? { formats } : {}),
   };
 }
