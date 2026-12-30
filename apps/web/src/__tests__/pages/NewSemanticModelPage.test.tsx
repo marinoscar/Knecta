@@ -188,7 +188,7 @@ describe('a run that cannot be created', () => {
     ['tables outside Unity Catalog', 422, 'SOURCE_NOT_DISCOVERABLE', { connectionId: 'wh', reason: 'unity_catalog_required' }, 'Knecta reads Databricks tables only from Unity Catalog, and those chosen from Warehouse are not in it. Choose tables that are, or another connection.', 'Change tables', 'Tables'],
     ['too many tables', 422, 'SELECTION_TOO_LARGE', { max: 2000, limit: 'tables' }, 'A model takes at most 2,000 tables. Remove some to go on.', 'Change tables', 'Tables'],
     ['too many connections', 422, 'SELECTION_TOO_LARGE', { max: 20, limit: 'connections' }, 'A model takes at most 20 connections. Remove some to go on.', 'Change connections', 'Connections'],
-    ['a deleted connection', 404, undefined, undefined, 'A connection of the selection no longer exists. Take it out, then start again.', 'Change connections', 'Connections'],
+    ['a deleted connection', 404, undefined, undefined, 'A connection of the selection was deleted, or you have no access to it any more. Take it out, then start again.', 'Change connections', 'Connections'],
     ['no tables', 422, 'DRAFT_INCOMPLETE', { missing: ['selection'] }, 'No tables are chosen. Choose some, then start again.', 'Change tables', 'Tables'],
     ['no name', 422, 'DRAFT_INCOMPLETE', { missing: ['name'] }, 'The model has no name. Give it one, then start again.', 'Add a name', 'Name'],
     ['a file that is still read', 409, 'CONTEXT_FILE_READING', undefined, 'A file is still being read. Start again when it is done, or remove it.', 'See the files', 'Context'],
@@ -281,7 +281,7 @@ describe('a run that is tried again (#1340)', () => {
   const blocked: FakeConnection = { ...WAREHOUSE, discovery: false };
   it.each([
     ['cannot be listed', [blocked], 'Knecta cannot list the tables of this type of connection yet. Remove them to go on.'],
-    ['no longer exists', [LAKE], 'This connection no longer exists. Remove its tables to go on.'],
+    ['is not available any more', [LAKE], 'This connection was deleted, or you have no access to it any more. Remove its tables to go on.'],
   ])('shows at the tables that a connection %s', async (_label, connections, words) => {
     const log = serveCatalog({ connections });
     renderWizard({ draft: draftOf([ref('orders'), ref('order.items')]) });

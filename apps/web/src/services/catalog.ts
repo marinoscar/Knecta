@@ -4,7 +4,7 @@
  */
 import { ApiError, api } from './api';
 import { catalogFailureMessage } from './catalogFailure';
-import { hasErrorCode } from './errorCodes';
+import { accessSentence, hasErrorCode } from './errorCodes';
 import { retryAfterSeconds } from './semanticModelSuggestions';
 import type { ColumnInfo, TableReference } from '../types';
 
@@ -287,7 +287,7 @@ export function catalogErrorMessage(err: unknown): string {
       const s = retryAfterSeconds(err);
       return `Too many requests. Try again in ${s ? `${s} ${s === 1 ? 'second' : 'seconds'}` : 'a minute'}.`;
     }
-    if (err.status === 403) return 'You do not have permission to read connections.';
+    if (err.status === 403) return accessSentence(err.code) ?? 'You do not have permission to read connections.';
     const failure = catalogFailureMessage(err);
     if (failure) return failure;
     if (hasErrorCode(err, 'CATALOG_UNAVAILABLE')) {

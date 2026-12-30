@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { createFakePrisma } from '../../elements/__tests__/fake-prisma';
 import { SuggestionsService } from '../suggestions.service';
 import { creative, fakeSuggestLlm, FakeSuggestLlm, grounded } from './fake-suggest-llm';
+import { asAdmin } from '../../../../test/helpers/people';
 
 const MODEL_ID = 'm-1';
 const SAVED = 'Fiscal year starts in July.';
@@ -104,7 +105,7 @@ describe('SuggestionsService (SMS.2)', () => {
       ],
     }));
     const before = JSON.stringify(model());
-    const res = await service.suggestForElement(MODEL_ID, ids['orders.ship_dt'], { target: 'synonyms', mode: 'grounded' }, 'user-1');
+    const res = await service.suggestForElement(MODEL_ID, ids['orders.ship_dt'], { target: 'synonyms', mode: 'grounded' }, asAdmin('user-1'));
 
     expect(res.contextUsed).toBe('model');
     expect(res.traceId).toBe('trace-1');
@@ -164,7 +165,7 @@ describe('SuggestionsService (SMS.2)', () => {
     await setup(() => ({
       suggestions: [creative('fulfilment date'), grounded('shipping date'), creative('send-out day'), grounded('shipped on')],
     }));
-    const res = await service.suggestForElement(MODEL_ID, ids['orders.ship_dt'], { target: 'synonyms', mode: 'creative' }, 'user-1');
+    const res = await service.suggestForElement(MODEL_ID, ids['orders.ship_dt'], { target: 'synonyms', mode: 'creative' }, asAdmin('user-1'));
     expect(res.suggestions.map((s) => [s.text, s.kind])).toEqual([
       ['shipping date', 'grounded'],
       ['shipped on', 'grounded'],
@@ -178,13 +179,13 @@ describe('SuggestionsService (SMS.2)', () => {
 
   it('an override context is used for this request only; an empty override means none', async () => {
     await setup(() => ({ suggestions: [grounded('shipping date')] }));
-    const res = await service.suggestForElement(MODEL_ID, ids['orders.ship_dt'], { target: 'synonyms', mode: 'grounded', context: `  ${OVERRIDE} ` }, 'u');
+    const res = await service.suggestForElement(MODEL_ID, ids['orders.ship_dt'], { target: 'synonyms', mode: 'grounded', context: `  ${OVERRIDE} ` }, asAdmin('u'));
     expect(res.contextUsed).toBe('override');
     expect(fake.prompts[0]).toContain(OVERRIDE);
     expect(fake.prompts[0]).not.toContain(SAVED);
     expect(model().generationContext).toBe(SAVED);
 
-    const none = await service.suggestForElement(MODEL_ID, ids['orders.ship_dt'], { target: 'synonyms', mode: 'grounded', context: '   ' }, 'u');
+    const none = await service.suggestForElement(MODEL_ID, ids['orders.ship_dt'], { target: 'synonyms', mode: 'grounded', context: '   ' }, asAdmin('u'));
     expect(none.contextUsed).toBe('none');
     expect(fake.prompts[1]).not.toContain(SAVED);
     expect(fake.prompts[1]).not.toContain('Context from the user');
@@ -193,7 +194,7 @@ describe('SuggestionsService (SMS.2)', () => {
   it('no saved context and no override: contextUsed none', async () => {
     model().generationContext = null;
     await setup(() => ({ suggestions: [] }));
-    const res = await service.suggestForElement(MODEL_ID, ids['orders.ship_dt'], { target: 'synonyms', mode: 'grounded' }, 'u');
+    const res = await service.suggestForElement(MODEL_ID, ids['orders.ship_dt'], { target: 'synonyms', mode: 'grounded' }, asAdmin('u'));
     expect(res).toEqual({ suggestions: [], contextUsed: 'none', traceId: 'trace-1' });
   });
 
@@ -203,11 +204,11 @@ describe('SuggestionsService (SMS.2)', () => {
         ? { suggestions: Array.from({ length: 12 }, (_, i) => grounded(`term ${i}`)) }
         : { suggestions: Array.from({ length: 6 }, (_, i) => grounded(`Description number ${i}.`)) },
     );
-    const eight = await service.suggestForElement(MODEL_ID, ids['orders.ship_dt'], { target: 'synonyms', mode: 'grounded' }, 'u');
+    const eight = await service.suggestForElement(MODEL_ID, ids['orders.ship_dt'], { target: 'synonyms', mode: 'grounded' }, asAdmin('u'));
     expect(eight.suggestions).toHaveLength(8);
-    const three = await service.suggestForElement(MODEL_ID, ids['orders.ship_dt'], { target: 'synonyms', mode: 'grounded', count: 3 }, 'u');
+    const three = await service.suggestForElement(MODEL_ID, ids['orders.ship_dt'], { target: 'synonyms', mode: 'grounded', count: 3 }, asAdmin('u'));
     expect(three.suggestions).toHaveLength(3);
-    const descriptions = await service.suggestForElement(MODEL_ID, ids['orders.ship_dt'], { target: 'description', mode: 'grounded', count: 8 }, 'u');
+    const descriptions = await service.suggestForElement(MODEL_ID, ids['orders.ship_dt'], { target: 'description', mode: 'grounded', count: 8 }, asAdmin('u'));
     expect(descriptions.suggestions).toHaveLength(3);
     expect(traces.map((t) => t.purpose)).toEqual(['suggest_synonyms', 'suggest_synonyms', 'suggest_description']);
   });
@@ -215,18 +216,18 @@ describe('SuggestionsService (SMS.2)', () => {
   it('sends at most maxSampleValues stored values, none for a deny-pattern column', async () => {
     await setup(() => ({ suggestions: [] }));
     settings = { semanticModel: { profiling: { maxSampleValues: 2 } } };
-    await service.suggestForElement(MODEL_ID, ids['orders.sts_cd'], { target: 'description', mode: 'grounded' }, 'u');
+    await service.suggestForElement(MODEL_ID, ids['orders.sts_cd'], { target: 'description', mode: 'grounded' }, asAdmin('u'));
     expect(fake.prompts[0]).toContain('"values":["A","C"]');
     expect(fake.prompts[0]).not.toContain('"P"');
 
     settings = { dataAgent: { valueIndex: { denyPatterns: ['sts'] } } };
-    await service.suggestForElement(MODEL_ID, ids['orders.sts_cd'], { target: 'description', mode: 'grounded' }, 'u');
+    await service.suggestForElement(MODEL_ID, ids['orders.sts_cd'], { target: 'description', mode: 'grounded' }, asAdmin('u'));
     expect(fake.prompts[1]).not.toContain('"values":[');
   });
 
   it('dataset suggestions read the dataset facts and flag other datasets', async () => {
     await setup(() => ({ suggestions: [grounded('sales orders'), grounded('Customers'), grounded('purchases')] }));
-    const res = await service.suggestForElement(MODEL_ID, ids['orders'], { target: 'synonyms', mode: 'grounded' }, 'u');
+    const res = await service.suggestForElement(MODEL_ID, ids['orders'], { target: 'synonyms', mode: 'grounded' }, asAdmin('u'));
     expect(res.suggestions.map((s) => s.text)).toEqual(['sales orders', 'Customers']);
     expect(res.suggestions[1].conflict).toEqual({ kind: 'dataset', name: 'customers', matchedOn: 'name' });
     expect(fake.prompts[0]).toContain('Estimated rows: 5000');
@@ -236,10 +237,10 @@ describe('SuggestionsService (SMS.2)', () => {
   it('400 SUGGESTIONS_NOT_SUPPORTED for synonyms of a relationship, 404 for an unknown element or model', async () => {
     await setup(() => ({ suggestions: [] }));
     await expect(
-      service.suggestForElement(MODEL_ID, ids['orders_to_customers'], { target: 'synonyms', mode: 'grounded' }, 'u'),
+      service.suggestForElement(MODEL_ID, ids['orders_to_customers'], { target: 'synonyms', mode: 'grounded' }, asAdmin('u')),
     ).rejects.toMatchObject({ status: 400, response: { code: 'SUGGESTIONS_NOT_SUPPORTED' } });
-    await expect(service.suggestForElement(MODEL_ID, 'nope', { target: 'synonyms', mode: 'grounded' }, 'u')).rejects.toMatchObject({ status: 404 });
-    await expect(service.suggestForElement('other', ids['orders'], { target: 'synonyms', mode: 'grounded' }, 'u')).rejects.toMatchObject({ status: 404 });
+    await expect(service.suggestForElement(MODEL_ID, 'nope', { target: 'synonyms', mode: 'grounded' }, asAdmin('u'))).rejects.toMatchObject({ status: 404 });
+    await expect(service.suggestForElement('other', ids['orders'], { target: 'synonyms', mode: 'grounded' }, asAdmin('u'))).rejects.toMatchObject({ status: 404 });
     expect(fake.prompts).toHaveLength(0);
     expect(traces).toHaveLength(0);
   });
@@ -248,7 +249,7 @@ describe('SuggestionsService (SMS.2)', () => {
     await setup(() => null, { throws: true });
     const logSpies = (['log', 'warn', 'error', 'debug'] as const).map((m) => jest.spyOn(Logger.prototype, m).mockImplementation(() => undefined));
     try {
-      await expect(service.suggestForElement(MODEL_ID, ids['orders.ship_dt'], { target: 'synonyms', mode: 'grounded' }, 'u')).rejects.toMatchObject({
+      await expect(service.suggestForElement(MODEL_ID, ids['orders.ship_dt'], { target: 'synonyms', mode: 'grounded' }, asAdmin('u'))).rejects.toMatchObject({
         status: 502,
         response: { code: 'SUGGESTIONS_FAILED' },
       });
@@ -262,7 +263,7 @@ describe('SuggestionsService (SMS.2)', () => {
 
   it('an answer outside the schema answers 502 SUGGESTIONS_INVALID_RESPONSE', async () => {
     await setup(() => ({ nope: true }));
-    await expect(service.suggestForElement(MODEL_ID, ids['orders.ship_dt'], { target: 'synonyms', mode: 'grounded' }, 'u')).rejects.toMatchObject({
+    await expect(service.suggestForElement(MODEL_ID, ids['orders.ship_dt'], { target: 'synonyms', mode: 'grounded' }, asAdmin('u'))).rejects.toMatchObject({
       status: 502,
       response: { code: 'SUGGESTIONS_INVALID_RESPONSE' },
     });
@@ -284,7 +285,7 @@ describe('SuggestionsService (SMS.2)', () => {
           { name: 'invented', suggestions: [grounded('nothing')] },
         ],
       }));
-      const res = await service.suggestFieldSynonyms(MODEL_ID, 'orders', { mode: 'grounded', fields: ['ship_dt', 'sts_cd'] }, 'user-1');
+      const res = await service.suggestFieldSynonyms(MODEL_ID, 'orders', { mode: 'grounded', fields: ['ship_dt', 'sts_cd'] }, asAdmin('user-1'));
       expect(fake.prompts).toHaveLength(1);
       expect(traces).toHaveLength(1);
       expect(traces[0]).toMatchObject({ purpose: 'suggest_synonyms_bulk', phase: 'suggest', semanticModelId: MODEL_ID });
@@ -300,9 +301,9 @@ describe('SuggestionsService (SMS.2)', () => {
 
     it('400 for unknown or no fields, 404 for an unknown dataset', async () => {
       await setup(() => ({ fields: [] }));
-      await expect(service.suggestFieldSynonyms(MODEL_ID, 'orders', { mode: 'grounded', fields: ['nope'] }, 'u')).rejects.toMatchObject({ status: 400 });
-      await expect(service.suggestFieldSynonyms(MODEL_ID, 'orders', { mode: 'grounded', fields: [] }, 'u')).rejects.toMatchObject({ status: 400 });
-      await expect(service.suggestFieldSynonyms(MODEL_ID, 'nope', { mode: 'grounded', fields: ['a'] }, 'u')).rejects.toMatchObject({ status: 404 });
+      await expect(service.suggestFieldSynonyms(MODEL_ID, 'orders', { mode: 'grounded', fields: ['nope'] }, asAdmin('u'))).rejects.toMatchObject({ status: 400 });
+      await expect(service.suggestFieldSynonyms(MODEL_ID, 'orders', { mode: 'grounded', fields: [] }, asAdmin('u'))).rejects.toMatchObject({ status: 400 });
+      await expect(service.suggestFieldSynonyms(MODEL_ID, 'nope', { mode: 'grounded', fields: ['a'] }, asAdmin('u'))).rejects.toMatchObject({ status: 404 });
       expect(fake.prompts).toHaveLength(0);
     });
   });

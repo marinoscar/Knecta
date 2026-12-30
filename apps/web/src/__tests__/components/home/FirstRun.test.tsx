@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { useState, type ReactNode } from 'react';
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { http, HttpResponse } from 'msw';
+import { server } from '../../mocks/server';
 import { render, mockUser, type MockUser } from '../../utils/test-utils';
 import { FirstRun, SETUP_POLL_HIDDEN_MS, SETUP_POLL_MS } from '../../../components/home/FirstRun';
 import { NotificationContext, NotificationProvider } from '../../../contexts/NotificationContext';
@@ -428,5 +430,24 @@ describe('FirstRun, a user who cannot build', () => {
 
     expect(screen.getByRole('progressbar', { name: 'Semantic model progress' })).toBeInTheDocument();
     expect(screen.getByText('14 of 23 tables described')).toBeInTheDocument();
+  });
+});
+
+describe('FirstRun: who may create a connection (#1382)', () => {
+  const contributor: MockUser = { ...builder, roles: [{ name: 'contributor' }] };
+
+  it.each([true, false])('asks the API for a person who is no administrator: %s', async (canCreate) => {
+    let asked = 0;
+    server.use(
+      http.get('*/api/connections', () => {
+        asked += 1;
+        return HttpResponse.json({ data: { items: [], canCreate } });
+      }),
+    );
+    renderFirstRun(SETUPS.connect, { user: contributor });
+    expect(screen.queryByRole('link', { name: 'Connect a database' })).not.toBeInTheDocument();
+    await waitFor(() => expect(asked).toBe(1));
+    if (canCreate) expect(await screen.findByRole('link', { name: 'Connect a database' })).toBeInTheDocument();
+    else expect(await screen.findByText('Ask an administrator to finish the setup.')).toBeInTheDocument();
   });
 });

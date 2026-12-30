@@ -301,7 +301,7 @@ describe('SharedChatPage', () => {
 
       await waitFor(() => {
         expect(screen.getByText('Link Expired')).toBeInTheDocument();
-        expect(screen.getByText(/expired or been revoked/i)).toBeInTheDocument();
+        expect(screen.getByText(/is no longer available/i)).toBeInTheDocument();
       });
     });
 

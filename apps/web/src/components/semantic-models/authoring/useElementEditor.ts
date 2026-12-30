@@ -43,6 +43,11 @@ export interface ElementEditorOptions<R extends CheckElementResult = CheckElemen
   initialFragment: Fragment;
   canWrite: boolean;
   /**
+   * Why only the name and the texts can change (no access to the connection
+   * of the element); null or absent when everything can. Nothing is checked then.
+   */
+  textsOnly?: string | null;
+  /**
    * The draft holds work from a step before the editor (a query that was
    * written and tested), so closing asks first even while nothing was
    * changed here.
@@ -105,6 +110,8 @@ export interface ElementEditor<R extends CheckElementResult = CheckElementResult
   canWrite: boolean;
   /** The form takes no input: no permission, a save or a reload is under way, or the element is gone. */
   readOnly: boolean;
+  /** Why only the name and the texts can change; null when everything can. */
+  textsOnly: string | null;
 
   fragment: Fragment;
   /** A person's edit in the form: clears the check and the "Drafted by AI" note. */
@@ -177,6 +184,7 @@ function saveErrorMessage(err: unknown): string {
 
 export function useElementEditor<R extends CheckElementResult = CheckElementResult>(options: ElementEditorOptions<R>): ElementEditor<R> {
   const { canWrite, kind, modelId, modelVersion, initialFragment, prepare } = options;
+  const textsOnly = options.textsOnly ?? null;
   const confirm = useConfirm();
   const opts = useRef(options);
   opts.current = options;
@@ -432,7 +440,7 @@ export function useElementEditor<R extends CheckElementResult = CheckElementResu
   };
 
   const blocked = stale || gone !== null || rebase !== null;
-  const canCheck = canWrite && busy === null && !blocked && !yamlInvalid;
+  const canCheck = canWrite && textsOnly === null && busy === null && !blocked && !yamlInvalid;
   const check = async () => {
     if (!canCheck) return;
     const mine = revision.current;
@@ -454,7 +462,7 @@ export function useElementEditor<R extends CheckElementResult = CheckElementResu
   const invalid = result !== null && !result.valid;
   const ready = canWrite && busy === null && !blocked && !yamlInvalid && !yamlPending && missing === null && !invalid;
   const canSave = ready && (isNew || dirty);
-  const canAccept = ready && result?.check?.status === 'passed' && (dirty || element?.reviewStatus !== 'accepted');
+  const canAccept = ready && textsOnly === null && result?.check?.status === 'passed' && (dirty || element?.reviewStatus !== 'accepted');
 
   const save = async (accept: boolean) => {
     if (accept ? !canAccept : !canSave) return;
@@ -479,6 +487,7 @@ export function useElementEditor<R extends CheckElementResult = CheckElementResu
         ...(writes ? { write } : {}),
         ...(element ? { element } : {}),
         accept,
+        skipCheck: textsOnly !== null,
         ...(o.acceptIds ? { acceptIds: o.acceptIds } : {}),
         onStep: setStep,
       });
@@ -534,6 +543,7 @@ export function useElementEditor<R extends CheckElementResult = CheckElementResu
     name,
     canWrite,
     readOnly: !canWrite || busy === 'save' || busy === 'accept' || rebase === 'discard' || gone !== null,
+    textsOnly,
     fragment,
     update,
     applyAiDraft,

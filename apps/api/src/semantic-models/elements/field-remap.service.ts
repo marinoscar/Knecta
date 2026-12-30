@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
+import type { PersonActor } from '../../access/access-actor';
 import { itemNotFound } from '../../access/access-items';
 import { withModelHistory } from '../../change-history/model-history';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -22,7 +23,9 @@ import type { RemapFieldBody } from '../dto/elements.dto';
 import { isQueryDataset } from '../sources/dataset-source';
 import { formulaEngineOfDataset } from '../sources/run-sources';
 import { MODEL_SOURCES_INCLUDE, sourcesToRead } from '../sources/source-rows';
+import { ModelConnections } from '../access/model-connections';
 import { announceModelChange } from '../semantic-model-events';
+import { onlyOfReachableOntologies } from '../utils/reachable-ontologies';
 import { computeModelStats } from '../utils/compute-model-stats';
 import { DatasetColumnsService } from './dataset-columns.service';
 import { chunked, runBulkTransaction } from './element-batch';
@@ -56,10 +59,10 @@ export interface FieldRemapResult {
     metrics: (RemapElementRef & { rewritten: boolean; needsEdit: boolean })[];
     /** Computed fields that use this one (or the field itself, when another dialect of it computes something). Never rewritten. */
     fields: (RemapElementRef & { needsEdit: true })[];
-    /** Empty for a caller without `ontologies:read`; the count is always given. */
+    /** Those of ontologies the caller reaches; empty without `ontologies:read`. The count has all of them. */
     concepts: { id: string; ontologyId: string; name: string }[];
     conceptCount: number;
-    /** Their SQL is not changed. Empty for a caller without `ontologies:read`; the count is always given. */
+    /** As the concepts. Their SQL is not changed. */
     verifiedQueries: { id: string; ontologyId: string; question: string; unread?: true }[];
     verifiedQueryCount: number;
   };
@@ -74,6 +77,7 @@ export interface FieldRemapResult {
 @Injectable()
 export class FieldRemapService {
   private readonly logger = new Logger(FieldRemapService.name);
+  private readonly connections: ModelConnections;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -82,7 +86,10 @@ export class FieldRemapService {
     @Optional() private readonly events?: EventEmitter2,
     @Optional() private readonly queryChecks?: DatasetQueryCheckService,
     @Optional() private columns?: DatasetColumnsService,
-  ) {}
+    @Optional() connections?: ModelConnections,
+  ) {
+    this.connections = connections ?? new ModelConnections(prisma);
+  }
 
   /** The reader of a dataset's columns (#673): the one of the module, else one of its own. */
   private datasetColumns(): DatasetColumnsService {
@@ -94,7 +101,7 @@ export class FieldRemapService {
     elementId: string,
     body: RemapFieldBody,
     expectedVersion: number | undefined,
-    user: { id: string; canReadOntologies: boolean },
+    user: PersonActor & { canReadOntologies: boolean },
   ): Promise<FieldRemapResult> {
     if (!body.dryRun) requireModelVersion(expectedVersion);
     const model = await this.prisma.semanticModel.findUnique({
@@ -123,6 +130,7 @@ export class FieldRemapService {
     }
 
     const sources = sourcesToRead(model);
+    await this.connections.assertMayReadDatasets(user, sources, [dataset]);
     const databaseType = formulaEngineOfDataset(dataset, sources);
     // #670: a field of a query dataset is pointed at another column of the query's result, not of a table
     const ofQuery = isQueryDataset(dataset, sources);
@@ -175,7 +183,7 @@ export class FieldRemapService {
     if (!body.dryRun) {
       const version = requireModelVersion(expectedVersion);
       modelVersion = version + 1;
-      await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, { action: 'field_remapped', actorUserId: user.id }, async () => {
+      await runBulkTransaction(this.prisma, async (tx) => withModelHistory(tx, semanticModelId, { action: 'field_remapped', actorUserId: user.id, guard: this.connections.guard(user) }, async () => {
         const bumped = await tx.semanticModel.updateMany({
           where: { id: semanticModelId, modelVersion: version },
           data: {
@@ -223,6 +231,9 @@ export class FieldRemapService {
       );
     }
 
+    const [concepts, verifiedQueries] = user.canReadOntologies
+      ? await onlyOfReachableOntologies(this.connections.access, user, [found.concepts, found.verifiedQueries])
+      : [[], []];
     const ids = await this.elementIds(semanticModelId, { relationship: found.relationships, metric: metricKeys, field: fieldKeys });
     const ref = (kind: string, key: string): RemapElementRef => ({ elementId: ids.get(`${kind}:${key}`) ?? null, key });
     const rewritten = new Set(plan.rewrittenMetrics);
@@ -239,9 +250,9 @@ export class FieldRemapService {
         relationships: found.relationships.map((key) => ref('relationship', key)),
         metrics: metricKeys.map((key) => ({ ...ref('metric', key), rewritten: rewritten.has(key), needsEdit: toEdit.has(key) })),
         fields: fieldKeys.map((key) => ({ ...ref('field', key), needsEdit: true as const })),
-        concepts: user.canReadOntologies ? found.concepts : [],
+        concepts,
         conceptCount: found.concepts.length,
-        verifiedQueries: user.canReadOntologies ? found.verifiedQueries : [],
+        verifiedQueries,
         verifiedQueryCount: found.verifiedQueries.length,
       },
     };

@@ -17,6 +17,7 @@ import { createFakePrisma } from './fake-prisma';
 import { field, shopModel } from './fixtures';
 import { validateAndFixModel } from '../../agent/validation/structural-validator';
 import { checkOssieDocument } from '../../agent/osi/ossie-document';
+import { asAdmin } from '../../../../test/helpers/people';
 
 const USER = '00000000-0000-4000-8000-000000000001';
 /** The body the web's "Accept all" sends (apps/web/src/services/semanticModelElements.ts). */
@@ -105,11 +106,11 @@ describe('bulk accept of a large model (#533)', () => {
     const before = JSON.stringify(document());
     const writes = spy(prisma);
 
-    const dry: any = await service.bulk(id, { ...ACCEPT_ALL, dryRun: true } as any, 1, USER);
+    const dry: any = await service.bulk(id, { ...ACCEPT_ALL, dryRun: true } as any, 1, asAdmin(USER));
     expect(dry.counts.total).toBe(targets.length);
     expect(writes.updateMany).not.toHaveBeenCalled();
 
-    const result: any = await service.bulk(id, ACCEPT_ALL as any, 1, USER);
+    const result: any = await service.bulk(id, ACCEPT_ALL as any, 1, asAdmin(USER));
 
     expect(result).toMatchObject({ dryRun: false, changed: targets.length, modelVersion: 2, excluded: { failedChecks: 0, rejected: 0 } });
     expect(result.counts).toEqual(dry.counts);
@@ -144,7 +145,7 @@ describe('bulk accept of a large model (#533)', () => {
     }
     const total = prisma.elements.filter((e: any) => e.kind === 'dataset' || e.kind === 'field').length;
     const writes = spy(prisma);
-    const result: any = await service.bulk(id, ACCEPT_ALL as any, 1, USER);
+    const result: any = await service.bulk(id, ACCEPT_ALL as any, 1, asAdmin(USER));
     expect(result.changed).toBe(total);
     expect(writes.updateMany).toHaveBeenCalledTimes(2);
     expect(writes.updateMany.mock.calls.map((c: any) => c[0].where.id.in.length)).toEqual([5000, total - 5000]);
@@ -154,12 +155,12 @@ describe('bulk accept of a large model (#533)', () => {
   it('restores rejected rows mixed with in-model rows, and the document round-trips', async () => {
     const { prisma, service, id, row, version, document } = await setup();
     const before = JSON.stringify(document());
-    await service.bulk(id, { action: 'reject', ids: [row('metric', 'order_count').id, row('field', 'customers.region').id] } as any, 1, USER);
+    await service.bulk(id, { action: 'reject', ids: [row('metric', 'order_count').id, row('field', 'customers.region').id] } as any, 1, asAdmin(USER));
     expect(row('field', 'customers.region')).toMatchObject({ inModel: false, reviewStatus: 'rejected' });
     const writes = spy(prisma);
 
     const targets = [row('metric', 'order_count'), row('field', 'customers.region'), row('field', 'customers.name'), row('field', 'orders.order_id')];
-    const result: any = await service.bulk(id, { action: 'accept', ids: targets.map((t: any) => t.id) } as any, version(), USER);
+    const result: any = await service.bulk(id, { action: 'accept', ids: targets.map((t: any) => t.id) } as any, version(), asAdmin(USER));
 
     expect(result).toMatchObject({ changed: 4, modelVersion: 3 });
     expect(JSON.stringify(document())).toBe(before);
@@ -180,7 +181,7 @@ describe('bulk reject of a large model (#533)', () => {
     // All but one: a dataset without fields is not a valid model
     const ids = prisma.elements.filter((e: any) => e.key.startsWith('big_0.') && e.key !== 'big_0.col_0').map((e: any) => e.id);
     const writes = spy(prisma);
-    const result: any = await service.bulk(id, { action: 'reject', ids } as any, 1, USER);
+    const result: any = await service.bulk(id, { action: 'reject', ids } as any, 1, asAdmin(USER));
     expect(result).toMatchObject({ changed: 300, modelVersion: 2 });
 
     const shared = writes.updateMany.mock.calls.filter((c: any) => c[0].data.reviewStatus === 'rejected');
@@ -205,7 +206,7 @@ describe('bulk reject of a large model (#533)', () => {
   it('takes the children of a rejected dataset out of the model without deciding them', async () => {
     const { prisma, service, id, row } = await setup(largeModel(1, 50));
     const writes = spy(prisma);
-    await service.bulk(id, { action: 'reject', ids: [row('dataset', 'big_0').id] } as any, 1, USER);
+    await service.bulk(id, { action: 'reject', ids: [row('dataset', 'big_0').id] } as any, 1, asAdmin(USER));
 
     expect(row('dataset', 'big_0')).toMatchObject({ reviewStatus: 'rejected', inModel: false, decidedByUserId: USER });
     expect(row('dataset', 'big_0').proposal.fragment.name).toBe('big_0');
@@ -229,7 +230,7 @@ describe('statements over more than 5,000 ids (#533)', () => {
       prisma.elements.push({ ...prisma.elements[0], id: randomUUID(), kind: 'field', key: `orders.gone_${i}`, reviewStatus: 'rejected', inModel: false });
     }
     const writes = spy(prisma);
-    const result: any = await service.bulk(id, { action: 'delete_rejected' } as any, 1, USER);
+    const result: any = await service.bulk(id, { action: 'delete_rejected' } as any, 1, asAdmin(USER));
     expect(result.deleted).toBe(5001);
     expect(writes.deleteMany).toHaveBeenCalledTimes(2);
     expect(writes.deleteMany.mock.calls.map((c: any) => c[0].where.id.in.length)).toEqual([5000, 1]);
@@ -303,17 +304,17 @@ describe('a transaction that times out (#533)', () => {
 
   it('bulk accept and bulk reject', async () => {
     const { prisma, service, id, row } = await setup();
-    await refused(prisma, () => service.bulk(id, ACCEPT_ALL as any, 1, USER));
-    await refused(prisma, () => service.bulk(id, { action: 'reject', ids: [row('metric', 'order_count').id] } as any, 1, USER));
+    await refused(prisma, () => service.bulk(id, ACCEPT_ALL as any, 1, asAdmin(USER)));
+    await refused(prisma, () => service.bulk(id, { action: 'reject', ids: [row('metric', 'order_count').id] } as any, 1, asAdmin(USER)));
   });
 
   it('delete_rejected and add_synonyms', async () => {
     const { prisma, service, id, row } = await setup();
     await refused(prisma, () =>
-      service.bulk(id, { action: 'add_synonyms', items: [{ elementId: row('field', 'orders.amount').id, synonyms: ['sales'] }] } as any, 1, USER),
+      service.bulk(id, { action: 'add_synonyms', items: [{ elementId: row('field', 'orders.amount').id, synonyms: ['sales'] }] } as any, 1, asAdmin(USER)),
     );
     Object.assign(row('field', 'customers.region'), { reviewStatus: 'rejected', inModel: false });
-    await refused(prisma, () => service.bulk(id, { action: 'delete_rejected' } as any, 1, USER));
+    await refused(prisma, () => service.bulk(id, { action: 'delete_rejected' } as any, 1, asAdmin(USER)));
   });
 
   it('the first rows of a model that has none, with limits of their own', async () => {
@@ -336,7 +337,7 @@ describe('a transaction that times out (#533)', () => {
       proposal: { kind: 'field', key: 'orders.amount', dataset: 'orders', index: 2, fragment: field('amount', { label: 'New' }), source: 'regeneration', runId: 'r' },
     });
     for (const action of ['apply', 'dismiss'] as const) {
-      await refused(prisma, () => service.resolveProposal(id, row('field', 'orders.amount').id, action, 1, USER));
+      await refused(prisma, () => service.resolveProposal(id, row('field', 'orders.amount').id, action, 1, asAdmin(USER)));
     }
   });
 
@@ -345,14 +346,14 @@ describe('a transaction that times out (#533)', () => {
     const models = new SemanticModelsService(prisma);
     const next = JSON.parse(JSON.stringify(prisma.models[0].model));
     next.semantic_model[0].metrics[0].name = 'revenue';
-    await refused(prisma, () => models.update(id, { model: next }, USER, 1));
+    await refused(prisma, () => models.update(id, { model: next }, asAdmin(USER), 1));
   });
 
   it('passes other errors through unchanged', async () => {
     const { prisma, service, id } = await setup();
     const before = state(prisma);
     const error = timeOut(prisma, 'P2025');
-    expect(await caught(service.bulk(id, ACCEPT_ALL as any, 1, USER))).toBe(error);
+    expect(await caught(service.bulk(id, ACCEPT_ALL as any, 1, asAdmin(USER)))).toBe(error);
     expect(state(prisma)).toBe(before);
   });
 
@@ -361,7 +362,7 @@ describe('a transaction that times out (#533)', () => {
     // Another writer moved the version between the check and the transaction
     prisma.semanticModel.updateMany = async () => ({ count: 0 });
     const writes = spy(prisma);
-    const error = await caught(service.bulk(id, ACCEPT_ALL as any, 1, USER));
+    const error = await caught(service.bulk(id, ACCEPT_ALL as any, 1, asAdmin(USER)));
     expect(error.getStatus()).toBe(409);
     expect(error.getResponse()).toMatchObject({ code: 'MODEL_VERSION_STALE' });
     expect(writes.transaction).toHaveBeenCalledTimes(1);

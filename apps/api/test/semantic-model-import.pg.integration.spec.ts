@@ -24,6 +24,7 @@ import { checkOssieDocument } from '../src/semantic-models/agent/osi/ossie-docum
 import { shopModel, field, expr } from '../src/semantic-models/elements/__tests__/fixtures';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import type { DiscoveryService } from '../src/discovery/discovery.service';
+import { asAdmin } from './helpers/people';
 
 const database = process.env.IMPORT_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -106,7 +107,7 @@ describeIfDb('Semantic model import, validate and export on PostgreSQL (integrat
   it('export then import (replace) is a no-op on the document, and both are audited with counts only', async () => {
     const before = await stored();
     const yaml = await exportYaml();
-    const out = await interchange.importDocument(modelId, { document: yaml, mode: 'replace' }, before.modelVersion, userId);
+    const out = await interchange.importDocument(modelId, { document: yaml, mode: 'replace' }, before.modelVersion, asAdmin(userId));
     expect(out).toMatchObject({ dryRun: false, valid: true, documentChanged: false, modelChanged: false, modelVersion: before.modelVersion });
     expect(out.counts!.total).toEqual({ added: 0, changed: 0, removed: 0 });
     const after = await stored();
@@ -125,7 +126,7 @@ describeIfDb('Semantic model import, validate and export on PostgreSQL (integrat
   it('a JSON export imports the same way', async () => {
     const before = await stored();
     const json = (await models.exportDocument(modelId, { format: 'json', spec: '0.1.1' })).body;
-    const out = await interchange.importDocument(modelId, { document: json, format: 'json', mode: 'replace' }, before.modelVersion, userId);
+    const out = await interchange.importDocument(modelId, { document: json, format: 'json', mode: 'replace' }, before.modelVersion, asAdmin(userId));
     expect(out.documentChanged).toBe(false);
   });
 
@@ -133,7 +134,7 @@ describeIfDb('Semantic model import, validate and export on PostgreSQL (integrat
     const before = await stored();
     const rowsBefore = await prisma.semanticModelElement.findMany({ where: { semanticModelId: modelId }, orderBy: { key: 'asc' } });
     const auditCount = (await audits('semantic_model.imported')).length;
-    const out = await interchange.importDocument(modelId, { document: await changedCopy(), mode: 'replace', dryRun: true }, undefined, userId);
+    const out = await interchange.importDocument(modelId, { document: await changedCopy(), mode: 'replace', dryRun: true }, undefined, asAdmin(userId));
     if (process.env.IMPORT_IT_EVIDENCE) writeFileSync(process.env.IMPORT_IT_EVIDENCE, JSON.stringify(out, null, 2));
 
     expect(out).toMatchObject({ dryRun: true, valid: true, documentChanged: true, modelVersion: before.modelVersion, problems: [] });
@@ -152,12 +153,12 @@ describeIfDb('Semantic model import, validate and export on PostgreSQL (integrat
 
   it('applying needs If-Match: 428 without, 409 when stale', async () => {
     const doc = await changedCopy();
-    expect(await httpError(interchange.importDocument(modelId, { document: doc, mode: 'replace' }, undefined, userId))).toMatchObject({
+    expect(await httpError(interchange.importDocument(modelId, { document: doc, mode: 'replace' }, undefined, asAdmin(userId)))).toMatchObject({
       status: 428,
       body: { code: 'IF_MATCH_REQUIRED' },
     });
     const v = (await stored()).modelVersion;
-    expect(await httpError(interchange.importDocument(modelId, { document: doc, mode: 'replace' }, v + 5, userId))).toMatchObject({
+    expect(await httpError(interchange.importDocument(modelId, { document: doc, mode: 'replace' }, v + 5, asAdmin(userId)))).toMatchObject({
       status: 409,
       body: { code: 'MODEL_VERSION_STALE' },
     });
@@ -168,7 +169,7 @@ describeIfDb('Semantic model import, validate and export on PostgreSQL (integrat
     doc.semantic_model[0].datasets[1].fields[0].not_ossie = 1;
     delete doc.semantic_model[0].relationships[0].from;
     const v = (await stored()).modelVersion;
-    const err = await httpError(interchange.importDocument(modelId, { document: doc, mode: 'replace' }, v, userId));
+    const err = await httpError(interchange.importDocument(modelId, { document: doc, mode: 'replace' }, v, asAdmin(userId)));
     expect(err.status).toBe(422);
     expect(err.body.code).toBe('IMPORT_INVALID');
     expect(err.body.details.problems).toEqual(
@@ -177,12 +178,12 @@ describeIfDb('Semantic model import, validate and export on PostgreSQL (integrat
         expect.objectContaining({ source: 'knecta', pointer: '/semantic_model/0/relationships/0', element: { kind: 'relationship', key: 'orders_to_customers' } }),
       ]),
     );
-    const dry = await interchange.importDocument(modelId, { document: doc, mode: 'replace', dryRun: true }, undefined, userId);
+    const dry = await interchange.importDocument(modelId, { document: doc, mode: 'replace', dryRun: true }, undefined, asAdmin(userId));
     expect(dry).toMatchObject({ valid: false, diff: null });
     expect(dry.problems.length).toBe(err.body.details.problems.length);
     expect((await stored()).modelVersion).toBe(v);
 
-    expect(await httpError(interchange.importDocument(modelId, { document: { version: '0.2.0', datasets: [] }, mode: 'replace', dryRun: true }, undefined, userId))).toMatchObject({
+    expect(await httpError(interchange.importDocument(modelId, { document: { version: '0.2.0', datasets: [] }, mode: 'replace', dryRun: true }, undefined, asAdmin(userId)))).toMatchObject({
       status: 422,
       body: { code: 'OSSIE_VERSION_UNSUPPORTED' },
     });
@@ -203,7 +204,7 @@ describeIfDb('Semantic model import, validate and export on PostgreSQL (integrat
     }
 
     const v = (await stored()).modelVersion;
-    const out = await interchange.importDocument(modelId, { document: await changedCopy(), mode: 'replace' }, v, userId);
+    const out = await interchange.importDocument(modelId, { document: await changedCopy(), mode: 'replace' }, v, asAdmin(userId));
     expect(out).toMatchObject({ dryRun: false, valid: true, documentChanged: true, modelVersion: v + 1 });
     expect(out.warnings).toEqual(
       expect.arrayContaining([
@@ -251,7 +252,7 @@ semantic_model:
             - dialect: ANSI_SQL
               expression: SUM(orders.amount)
 `;
-    const out = await interchange.importDocument(modelId, { document: partial, mode: 'merge' }, before.modelVersion, userId);
+    const out = await interchange.importDocument(modelId, { document: partial, mode: 'merge' }, before.modelVersion, asAdmin(userId));
     expect(out.counts!.total.removed).toBe(0);
     expect(out.diff!.field.added).toEqual(['orders.discount']);
     expect(out.diff!.dataset.changed).toEqual([]);
@@ -267,13 +268,13 @@ semantic_model:
     listTables.mockImplementationOnce(async () => {
       throw new Error('connection refused');
     });
-    const out = await interchange.validate(modelId, {});
+    const out = await interchange.validate(modelId, {}, asAdmin(userId));
     expect(out).toMatchObject({ stored: true, ossie: { specVersion: '0.1.1', valid: true, problems: [] }, knecta: { valid: true, problems: [] } });
     expect(out.knecta.sources.status).toBe('inconclusive');
     expect(out.knecta.warnings).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'SOURCE_CHECK_INCONCLUSIVE' })]));
     expect((await stored()).specValidatedAt).not.toBeNull();
 
-    const given = await interchange.validate(modelId, { document: 'version: "0.1.1"\nsemantic_model:\n  - name: x\n    datasets: []\n' });
+    const given = await interchange.validate(modelId, { document: 'version: "0.1.1"\nsemantic_model:\n  - name: x\n    datasets: []\n' }, asAdmin(userId));
     expect(given.stored).toBe(false);
     expect(given.knecta.valid).toBe(false);
     expect(given.knecta.problems[0]).toMatchObject({ source: 'knecta', pointer: '/semantic_model/0' });

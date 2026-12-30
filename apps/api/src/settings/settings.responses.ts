@@ -358,6 +358,12 @@ export const SystemSettingsSchema = component(
       retentionDays: z.number().describe('Days a version of a semantic model or of a business ontology is kept; 0 keeps everything.'),
       fullCopyEvery: z.number().describe('A full copy every this many versions.'),
     }),
+    access: z.object({
+      publicChatLinks: z.object({
+        enabled: z.boolean().describe('Off: no new public link to a chat, and existing links answer 410.'),
+      }),
+      contributorsCreateConnections: z.boolean().describe('On: Contributors create connections and test new settings, not only administrators.'),
+    }),
     updatedAt: dateTime(),
     updatedBy: z.object({
       id: z.string(),

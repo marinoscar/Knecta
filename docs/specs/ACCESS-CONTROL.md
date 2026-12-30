@@ -2,7 +2,7 @@
 
 Who may see, use, change and share a connection, a semantic model and an ontology, and who may use a model of an LLM provider. Epic [#1372](https://github.com/marinoscar/knecta/issues/1372). This is the design of record. Approved screens: [`docs/ux/mocks/access-control/`](../ux/mocks/access-control/README.md) (sample data, dark theme).
 
-**Status: in force on the Share API, on connections, the catalog, schema discovery and data imports, on every route under `/api/ontologies`, in the Data Agent, through MCP, on home and in work in progress.** Built: the tables and owner columns ([ACC.1](https://github.com/marinoscar/knecta/issues/1375)), the groups API ([ACC.2](https://github.com/marinoscar/knecta/issues/1376)), the access check, Share API and route declaration ([ACC.3](https://github.com/marinoscar/knecta/issues/1377)), ontologies ([ACC.6](https://github.com/marinoscar/knecta/issues/1380), [section 8](#8-ontologies)), connections, the catalog and data imports ([ACC.4](https://github.com/marinoscar/knecta/issues/1378), [section 6](#6-connections-catalog-discovery-and-data-imports)), and the ways to ask ([ACC.7](https://github.com/marinoscar/knecta/issues/1381), sections [9](#9-data-agent) and [10](#10-mcp-home-and-work-in-progress)). Who can use an LLM model ([#1392](https://github.com/marinoscar/knecta/issues/1392)) is built for the Share API, `GET /api/llm/models` and every Data Agent question, on the web, with a personal access token and through MCP ([MDL.7](https://github.com/marinoscar/knecta/issues/1393)). **Not enforced yet:** semantic models ([ACC.5](https://github.com/marinoscar/knecta/issues/1379)): there the role permission alone decides, except that naming a connection needs access to it. A person who lost access to an ontology can still make a public link to an old chat until [ACC.8](https://github.com/marinoscar/knecta/issues/1382). There is no row-level security. Everything below that is not marked built in [Status](#18-status) is the design to build, not what Knecta does today.
+**Status: in force on the Share API, on connections, the catalog, schema discovery and data imports, on every route under `/api/semantic-models` and `/api/ontologies`, in the Data Agent, through MCP, on home and in work in progress. The web shows owner and access, and has the Share dialog.** Built: the tables and owner columns ([ACC.1](https://github.com/marinoscar/knecta/issues/1375)), the groups API ([ACC.2](https://github.com/marinoscar/knecta/issues/1376)), the access check, Share API and route declaration ([ACC.3](https://github.com/marinoscar/knecta/issues/1377)), connections, the catalog and data imports ([ACC.4](https://github.com/marinoscar/knecta/issues/1378), [section 6](#6-connections-catalog-discovery-and-data-imports)), semantic models ([ACC.5](https://github.com/marinoscar/knecta/issues/1379), [section 7](#7-semantic-models)), ontologies ([ACC.6](https://github.com/marinoscar/knecta/issues/1380), [section 8](#8-ontologies)), the ways to ask ([ACC.7](https://github.com/marinoscar/knecta/issues/1381), sections [9](#9-data-agent) and [10](#10-mcp-home-and-work-in-progress)), the switches for public links and new connections ([ACC.8](https://github.com/marinoscar/knecta/issues/1382), [section 14](#14-switches)), and the Share dialog, owner and access in the web ([ACC.9](https://github.com/marinoscar/knecta/issues/1383), [section 15](#15-web-app-and-cli)). Who can use an LLM model ([#1392](https://github.com/marinoscar/knecta/issues/1392)) is built for the Share API, `GET /api/llm/models` and every Data Agent question, on the web, with a personal access token and through MCP ([MDL.7](https://github.com/marinoscar/knecta/issues/1393)). There is no row-level security. Everything below that is not marked built in [Status](#18-status) is the design to build, not what Knecta does today.
 
 ## Contents
 
@@ -197,7 +197,7 @@ The Data Agent has its own order: no access, then 409 `ONTOLOGY_NOT_AVAILABLE`, 
 - An `in-service` route reaches `assert`, `levelOf`, `levelsOf`, `where` or `sqlWhere`.
 - The fifteen Share routes always declare, with the levels of [section 11](#11-share-api): twelve of the three items, three of an LLM model, which has no owner route.
 - `GET /api/llm/models` is `in-service`, and `llm/model-access.service.ts` asks `AccessService.where` and keeps no answer. Only the upgrade of the providers shares a model without a person asking.
-- The area still open is in a list `NOT_YET_ENFORCED`, apart from the Share routes: `semantic-models` (ACC.5). ACC.4 took out `connections`, `catalog` and `data-imports`, ACC.6 `ontologies` and ACC.7 `data-agent`. ACC.5 removes the list. Never add to it.
+- Every area is enforced: there is no list of exceptions besides `NO_ITEM` below.
 - Only `access/` queries `access_grants`, and only the listed files use `systemActor()`.
 
 Routes that reach no item, or have a check of their own, are listed in the test as `NO_ITEM` and declare no `access`:
@@ -205,6 +205,9 @@ Routes that reach no item, or have a check of their own, are listed in the test 
 | Routes | Why |
 |---|---|
 | `GET /semantic-models/excel/template`, `GET /ontologies/excel/template` | A blank workbook |
+| Under `/semantic-models/drafts/:id`: `DELETE`, `context`, `context/files` | A draft has no grants: only the person who made it |
+| `GET /semantic-models/excel/jobs/latest`, `.../jobs/:jobId`; `POST .../jobs/:jobId/cancel` | The caller's own jobs of a new model |
+| `POST /semantic-models/validate` | Checks the document of the request |
 | `GET /ontologies/business/template` | A starter file with made-up examples |
 | `POST /semantic-models/context/measure` | Measures the text of the request |
 | `GET /data-agent/features` | The switches of the chat |
@@ -212,7 +215,7 @@ Routes that reach no item, or have a check of their own, are listed in the test 
 | All routes under `data-imports` | A data import is not a shared item: its service keeps it to its creator and administrators ([section 6](#data-imports)) |
 | `GET /data-agent/chats`; `PATCH`, `DELETE /data-agent/chats/:id` | The caller's own chats |
 | Under `/data-agent/chats/:chatId/messages/:messageId`: `traces`, `stop`, `answer-now`, `feedback` | An answer of an own chat; they start no new work |
-| `POST`, `GET`, `DELETE /data-agent/chats/:id/share` | The public link of an own chat; public links are ACC.8 |
+| `GET`, `DELETE /data-agent/chats/:id/share` | The public link of an own chat. Making one is `in-service` ([public links](#public-links)) |
 | `GET`, `DELETE /data-agent/preferences`, `DELETE /data-agent/preferences/:id` | The caller's own preferences |
 | `GET /data-agent/answers/export` | Every ontology: `data_agent:diagnostics`, which only administrators have |
 | `GET /data-agent/share/:shareToken` | The public shared chat: the token is the access |
@@ -260,20 +263,20 @@ The settings of a connection are every field but `name` and `description`. A val
 
 | Action | Who |
 |---|---|
-| Create a connection, test unsaved settings | Administrators (ACC.8 adds the switch of [section 14](#14-switches)) |
-| Change the settings of a connection | Its owner who may also create connections: today administrators |
+| Create a connection, test unsaved settings | Administrators. With `access.contributorsCreateConnections` on ([section 14](#14-switches)), also a person with `connections:write` or `connections:test` through a role other than Viewer |
+| Change the settings of a connection | Its owner, while they may also create connections |
 | Change the settings of a data import's connection | Administrators only, with or without the switch |
-| Change `name` or `description`, test, delete, share | The owner |
+| Change `name` or `description`, test, delete, share, switch the query history | The owner, with or without the switch |
 
-Anyone else gets 403 `CONNECTION_CREATION_RESTRICTED`.
+Anyone else gets 403 `CONNECTION_CREATION_RESTRICTED`. One function decides, `mayCreateConnections` (`apps/api/src/connections/connection-creation.guard.ts`). A change of settings reads the switch in the transaction that locks and writes the connection. A switch that cannot be read refuses everyone but an administrator, and nothing is written.
 
-A stored password belongs to the address it was given for. A person who is no administrator and changes `dbType`, `host`, `port`, `useSsl` or `options` of a connection with a stored password must send the password again, else 400 `CONNECTION_PASSWORD_REQUIRED`. Today only administrators can change settings, so this answer is reachable only once others may create connections ([ACC.8](https://github.com/marinoscar/knecta/issues/1382)).
+A stored password belongs to the address it was given for. A person who is no administrator and changes `dbType`, `host`, `port`, `useSsl` or `options` of a connection with a stored password must send the password again, else 400 `CONNECTION_PASSWORD_REQUIRED`.
 
 What a storage connection with a `pathPrefix` can read is in [CLOUD-STORAGE-CONNECTIONS](CLOUD-STORAGE-CONNECTIONS.md#what-a-storage-connection-can-read).
 
 ### Naming a connection
 
-Every way to name a connection needs `use` on it, also a connection the semantic model already reads: `selection` of `POST /api/semantic-models/runs` (also a run from a draft), `sourceMap` and `defaultSource` of imports and workbooks, `connectionId` of a regeneration, `tables/available` and `elements/from-table`, and `datasetSource` of the element routes and the dataset query routes. Without access the answer is the 404 of an unknown connection. One helper, `SemanticModelsService.connectionsToUse`, checks it for all of them. A run reads the query history of its own connections only, which this check covers. Naming a source by `sourceKey` is not checked here: the sources a model already has are covered by [section 7](#the-connection-rule) (ACC.5).
+Every way to name a connection needs `use` on it, also a connection the semantic model already reads: `selection` of `POST /api/semantic-models/runs` (also a run from a draft), `sourceMap` and `defaultSource` of imports and workbooks, `connectionId` of a regeneration, `tables/available` and `elements/from-table`, and `datasetSource` of the element routes and the dataset query routes. Without access the answer is the 404 of an unknown connection. One helper, `SemanticModelsService.connectionsToUse`, checks it for all of them. A run reads the query history of its own connections only, which this check covers. Naming a source by `sourceKey` is not checked here: the sources a model already has are covered by [section 7](#the-connection-rule).
 
 - A [draft](SEMANTIC-MODELS.md#drafts-of-the-wizard) leaves the connections the person can no longer use, their tables and their query history choices out of its answers and says how many in `unavailableConnections`. They stay stored. A run from such a draft answers 404 until they are taken out.
 - `409 CONNECTION_IN_USE` names only the semantic models the caller reaches in `details.semanticModels` and counts the others in `details.hidden`.
@@ -299,35 +302,87 @@ Access is read from PostgreSQL on each request and never cached between requests
 
 ## 7. Semantic models
 
+Built (ACC.5). Every route under `/api/semantic-models` checks access, next to the role permission.
+
 | Routes | Level |
 |---|---|
-| Reads: list, detail, yaml, export, elements, summary, domains, context, history, drift, runs of a model, own Excel jobs | `use` (list by `where`) |
+| Reads: list (by `where`), detail, yaml, export, the Excel export and own jobs, elements with their `provenance` and `review`, summary, domains, context, its files and one section, history, evidence summary, drift, runs of a model, synonym jobs | `use` |
 | LLM traces of a run | `edit` (prompts hold samples of the data) |
-| Writes: everything under `:id` with `semantic_models:write` or `semantic_models:generate` | `edit` |
+| Writes and the preview of one (`context/impact`): everything else under `:id` that needs `semantic_models:write` or `semantic_models:generate`, the columns of a dataset, and the pins and restores of history | `edit` |
 | `DELETE :id`, `deletion/continue` | `owner` |
-| `runs/:runId...` | The model of the run; a run without a model yet: the person who started it, and administrators |
-| `POST runs`, `import`, `excel/*` for a new model | The connections ([section 6](#6-connections-catalog-discovery-and-data-imports)); the creator is the owner |
+| `runs/:runId...` | [Below](#runs) |
+| `POST runs`, `import`, `excel/*` for a new model | `use` on each [connection named](#naming-a-connection). The creator is the owner |
+| `drafts/...` | The person who made the draft only; `fromRunId` needs `use` on that run |
+
+- No access is the 404 of an unknown id; a level too low is 403 `ACCESS_LEVEL_REQUIRED`. The list is filtered in `items` and in `total`.
+- The 404 comes before a route's rate limit.
+- Whoever makes a model owns it: a generation run, a file or workbook import, the sample data and a benchmark suite install.
+- `SEMANTIC_MODEL_NAME_TAKEN` is platform-wide. It is the one answer that tells that a model exists.
+- A refusal names only what the caller reaches: `SEMANTIC_MODEL_IN_USE` lists those ontologies in `details.ontologies` and counts the others in `details.hidden`. A `PATCH` answers `ontologiesOutOfDate` for those ontologies and counts the others in `ontologiesOutOfDateHidden`.
+- A restore lists verified queries, concepts and ontologies of the ontologies the caller reaches, and counts the others in `impact.hidden`. A field remap lists them the same way; `conceptCount` and `verifiedQueryCount` count all. The `usedBy` counts of history count all too: numbers, no names.
 
 ### The connection rule
 
-A semantic model decides what the Data Agent can read. An editor who could add any column of a database would have the whole database through an ontology. So, with `edit` on the model but no `use` on a connection it reads:
+A semantic model decides what the Data Agent can read. So "Can edit" on a model never opens its connection. Without `use` on a connection the model reads, an editor:
 
-| Allowed | Refused: 403 `CONNECTION_ACCESS_REQUIRED` |
+| Can | Gets 403 `CONNECTION_ACCESS_REQUIRED` for |
 |---|---|
-| Change texts: name, description, labels, synonyms, AI instructions, `ai_context`, domains, generation context | A new dataset, field, relationship or metric |
-| Accept or reject elements | A changed source, query, expression, primary key or join |
-| Rename an element | Tables available, from-table, from-query, dataset query test and draft, element check, recheck, remap, columns, drift, regeneration |
-| Import or restore a document whose only differences are texts | A restore or import that changes structure |
-| AI suggestions of texts | |
+| Change texts ([the keys](#what-counts-as-text)), by `PATCH`, element replace, import, workbook or restore | A new, removed or changed dataset, field, relationship or metric, apart from texts |
+| Rename an element | A changed source, query, expression, key or join |
+| Accept, reject and reopen elements | Recheck, remap, columns, element check, tables available, from-table, from-query, dataset query test and draft, drift, regeneration |
+| Edit the generation context | A draft of a relationship or a metric |
+| Ask for AI texts (suggestions, a dataset draft) | |
 
-- The refusal has `details: { sourceKeys }`: keys only.
-- One helper, `assertStructureUnchanged(before, after)` in `apps/api/src/semantic-models/access/`, decides "texts only". It compares everything except a list of text keys, so that an unknown key counts as structure. Every write of the model's document calls it, inside the write's own transaction: `PATCH`, element create and replace, YAML and JSON import, workbook import, restore, applying a proposal.
-- Accepting and rejecting an element are review decisions and stay allowed, although they add the element to the document or take it out. A rename stays allowed, although it rewrites the references to the element. The helper has to know both cases.
-- With several connections, the check is on the connections of the datasets concerned. A regeneration and an import need all the connections they touch.
-- Drift is a read of the model and reads the warehouse, so it needs both.
-- A draft of an element (`elements/draft`) is allowed for texts; a draft of a relationship or a metric could not be saved, so it is refused.
-- `GET :id` answers `access.canReadWarehouse` and, to a person with `edit`, `access.missingSources: [{ sourceKey, connectionName, ownerName }]` (display name, never an email). Whoever reads a model already sees the name of its connection in `sources`; nothing else about the connection is answered.
-- A regeneration already running when access is removed finishes.
+- The refusal has `details: { sourceKeys }`: keys only. Administrators lack nothing.
+- **Which connections count.** A single write or read: those of the datasets concerned (a relationship: both ends, and all sources for a draft that names only one; a metric: the datasets its formula reads, and for a draft also those joined to the dataset it names). All sources of the model when that cannot be told. Regeneration and drift: all. A source a write adds counts too.
+- A connection is asked anew on each request. It is judged inside the write's transaction, by comparing the model before and after, so a refused write stores nothing.
+- `POST :id/validate` is not refused. Its source check does not ask the connections the caller may not use: those datasets are `unchecked` with reason `connection_access_required`.
+- **Import.** `POST :id/import` answers the 403, a dry run too. A workbook check reports it as a problem of the check (`CONNECTION_ACCESS_REQUIRED`) and looks up no table. An import job whose grant went away ends `import_refused`.
+- **Restore.** A restore that changes texts only is applied, and the check results of today stay. One that changes structure is refused; a dry run answers `canRestore: false`. A restore or import that would undo a later recheck of a relationship changes structure.
+- **Removing** an element outside a review (accept, reject, delete rejected) is a change of structure.
+- **Drafts** (`tables-in-documents`, answers of a draft) leave out a connection the person no longer reaches.
+- The context impact and the context read look up names of other tables only on connections the person may use.
+
+`GET /api/semantic-models/:id` answers `access.canReadWarehouse`, and from level `edit` also `access.missingSources: [{ sourceKey, connectionName, ownerName }]` (empty when none is missing; a display name, never an email). Everyone who reads a model sees the names of its connections in `sources`; nothing else about a connection is answered.
+
+### What counts as text
+
+One list decides (`apps/api/src/semantic-models/access/model-structure.ts`). A key that is not on it, an unknown one too, is structure.
+
+| Where | Text keys | Why |
+|---|---|---|
+| Model | `name`, `description`, business domains (`knecta.domains`) | Words for people; domains group the screen only |
+| Dataset | `description`, `label`; `knecta.label`, `domain`, `domain_reason` | They do not change what is read |
+| Field | `label`, `description` | The same |
+| Relationship | `description` | The same |
+| Metric | `description`; `knecta.label` | The same |
+| All of these | `ai_context`: a string, or its `instructions`, `synonyms` and `examples` | Instructions and words for the model. Another key inside `ai_context` is structure |
+
+Two changes are also allowed although a key of structure differs:
+
+- A rename whose references are rewritten as an element edit does it, when every element reads what it read before. A rename to a name already used elsewhere (a formula, the columns of a relationship, a key, a rejected element) is structure. A formula that Knecta cannot read counts when its text has the name.
+- Another spelling of the same column in a field expression.
+
+A change to anything else in the document counts for all sources.
+
+### Runs
+
+| Request | Rule |
+|---|---|
+| Read a run, list runs | `use` on the run's model |
+| Traces, cancel, stream, delete | `edit` on the run's model |
+| A run without a model yet | The person who started it, and administrators |
+| Unknown run, or a run of a model you have no access to | The same 404 |
+
+The `sources` of a run name the connections of its model to everyone who reads it, and of a run without a model all of them. A connection that the model does not have, of a run that should have added it, has its name and type for those with `use` on it; for others they are `null`.
+
+A run that ended by an unexpected error reads `The run ended because of an unexpected error; the log of the server names its kind`, in `errorMessage` and the report, also for a run stored earlier.
+
+### Background work
+
+Jobs run with the rights checked when they started: a regeneration already running when access is removed finishes. One exception: a workbook import is judged again when it writes, so it ends `import_refused` if access to a connection went away.
+
+Rights are read from PostgreSQL on every request and never cached between requests, so every API server agrees. There is no row-level security.
 
 ## 8. Ontologies
 
@@ -375,7 +430,32 @@ Built (ACC.7).
 - **The id of the semantic model is not sent in chats** (`GET` of a chat and the stream events). In the owner's diagnostics bundle it is left out without access to that model.
 - **Benchmarks** run with the access of the administrator who started them, read again before each trial. If that person is deleted, deactivated or no longer an administrator, the benchmark ends `failed` and the trials left are skipped with reason `starter_not_administrator`. They still pass `allowDisabled`.
 - **Viewers ask.** `viewer` has `data_agent:write` and `data_agent:delete`, from the seed and, on an existing deployment, from the migration `20261229230000_viewer_can_ask`. Token budgets apply to them ([section 17](#17-upgrade)).
-- **Public links** are not tied to access yet. A person who lost access can still make a public link to an old chat. [ACC.8](https://github.com/marinoscar/knecta/issues/1382) ([section 14](#14-switches)) will also answer 410 for a link whose chat owner lost access.
+
+### Public links
+
+Built (ACC.8). Anyone with a public link reads the chat without signing in. The link works only while the chat's owner may use the ontology.
+
+**Making a link** needs `data_agent:share`, which Contributors and administrators have and Viewers do not. Refusals, in this order:
+
+1. 403 without the permission.
+2. 404 for a chat that is not the person's own.
+3. 403 `PUBLIC_LINKS_DISABLED` while `access.publicChatLinks.enabled` is off.
+4. 403 `ONTOLOGY_ACCESS_REMOVED` without `use` on the ontology of the chat.
+
+**Opening a link** answers 410 with one message, "This shared conversation is no longer available", when:
+
+- the link was revoked or has expired,
+- public links are switched off,
+- the owner of the chat no longer has access to its ontology, or
+- the account of the owner is disabled.
+
+The message does not say which. An unknown token is 404. A refused request does not raise the view count.
+
+- **Nothing is deleted.** When the switch is on again, or the access or the account is back, a link that is not revoked or expired opens again.
+- **The owner always sees and revokes their own link**, also when links are off or the access is gone.
+- **A person whose role becomes Viewer** makes no new links. The links they made stay open while they have access, and they can revoke them.
+- An ontology that is only switched off for the Data Agent does not close its links.
+- The switch, the account and the access are read from the database on each request, so a change counts on every server at once.
 
 ## 10. MCP, home and work in progress
 
@@ -402,7 +482,7 @@ Built (ACC.3). The same routes for `/api/connections/:id/access`, `/api/semantic
 - `owner` is `{ id, displayName }` or null; `everyone` is null, `use` or `edit`; `everyoneGrantId` is the id to delete to stop sharing with everyone. `grants` holds people and groups only, oldest first: `{ id, subject: { kind, id, name, detail }, level, grantedBy, createdAt }`.
 - `canShare` is true for level `owner` with the write permission of the item.
 - A write holds a lock on the row of the item in one transaction and reads the right to share again under it. An item in status `deleting` refuses writes with its usual 409 (a connection has no such status).
-- Lists and details of the three items add `access: { level, owner: { id, displayName } | null, shared: 'private' | 'some' | 'everyone' }`; `shared` only for level `owner`. The answers of the writes that return the item carry it too. A connection is returned only to a person who reaches it. Until ACC.5, a semantic model can be returned to a person without access to it, and then has no `access`.
+- Lists and details of the three items add `access: { level, owner: { id, displayName } | null, shared: 'private' | 'some' | 'everyone' }`; `shared` only for level `owner`. The answers of the writes that return the item carry it too. An item is returned only to a person who reaches it.
 
 ```json
 {
@@ -451,25 +531,41 @@ A page of the review of 2,000 items and 1,000 people answers in under 1 s.
 
 ## 14. Switches
 
-System settings block `access`, with defaults for a missing block. Changed on the Access review page; each change is audited with from and to.
+System settings block `access`, with defaults for a missing block. Both are built (ACC.8). They are changed with `PUT` or `PATCH /api/system-settings` until the Access review page has them (ACC.10). Each change is audited with from and to. Both are read from the database each time they decide, never from a cache, so a change counts on every server at once. No MCP tool reaches them. Keys and behaviour of `PUT`: [SETTINGS](SETTINGS.md#access-switches-access-1382).
 
 | Key | Default | Effect |
 |---|---|---|
-| `access.publicChatLinks.enabled` | `false`; the migration of ACC.8 writes `true` for a deployment that already has users | Off: `POST /api/data-agent/chats/:id/share` is 403 `PUBLIC_LINKS_DISABLED`; `GET /api/data-agent/share/:shareToken` answers 410 with the message of a revoked link, for existing links too. Nothing is deleted: turning it on brings back links that are not revoked or expired. Revoking still works |
-| `access.contributorsCreateConnections` | `false` | On: a role with `connections:write` may create and test new connections. Else 403 `CONNECTION_CREATION_RESTRICTED` for anyone but an administrator. Importing a file is not affected |
+| `access.publicChatLinks.enabled` | `false`; the migration `20261230000000_access_switches` writes `true` for a deployment that already has users | Off: no new link, and existing links answer 410 ([public links](#public-links)). Nothing is deleted, and revoking still works |
+| `access.contributorsCreateConnections` | `false` | On: Contributors create connections, test new settings and change the settings of their own connections ([who](#who-may-create-connections-and-change-settings)). **Knecta's server then connects to addresses they choose.** Off: 403 `CONNECTION_CREATION_RESTRICTED` for anyone but an administrator. Importing a file is not affected |
 
-`GET /api/data-agent/features` adds `publicLinks`; `GET /api/connections` adds `canCreate`, so the web does not guess.
+`GET /api/data-agent/features` has `publicLinks.enabled` and `GET /api/connections` has `canCreate`. Each says what the caller can do now, switch and permission together, so the web does not guess.
 
 ## 15. Web app and CLI
 
 The screens and their texts are those of the [approved mocks](../ux/mocks/access-control/README.md), built with the kit (`apps/web/src/ui`), on phones too.
 
-Not built yet. ACC.7 added only the types and the sentence for `ontology_access_removed`. Until ACC.11, home treats `nothing_shared` as a setup state and shows its first-run page.
+### Built (ACC.9)
 
-- **One Share dialog** (`components/access/ShareDialog.tsx`) for the three items: person or group search, a level per grant, a row "Everyone else" (asks first), each change saved at once. A "Share" button only for level `owner`.
-- **Lists** show owner ("You" for your own) and access, with a filter All, Mine, Shared with me.
-- **Actions follow the level:** what it does not allow is hidden. On a model page without the connection the actions stay, disabled, under a banner that says why and whom to ask.
-- One helper, `components/access/useItemAccess.ts`, reads `access` from the API. No screen works out rights by itself. Pickers show only what the API returns.
+The parts are in `apps/web/src/components/access/`; the screenshots are `docs/ux/screenshots/web-access-*`.
+
+- **One helper.** `useItemAccess.ts` reads `access` from the API and joins it with the role permissions: what a person may do needs both. No screen works out rights by itself. An item in another item's screen (the ontology of a chat, the model of a run) is read first with `useReadAccess.ts`; until it is read, nothing is allowed.
+- **Share dialog** (`ShareDialog.tsx`) for the three items: person or group search (from 2 characters), a level per grant, a row "Everyone else" (No access, Can use, Can edit; giving access to everyone asks first), each change saved at once. A change that fails puts the row back and says why. A table in the file holds what differs per item type: title, levels (a connection takes "Can use" only), whether it has an owner, note. "Share" is offered in headers and list rows only for level `owner` with the write permission. It is not the dialog of a chat's public link (`components/data-agent/ShareDialog.tsx`).
+- **Lists** show the owner ("You" for your own, "No owner") and an access chip: for your own items Private, Shared or Everyone, for the others your level. On a phone both are in the card. The filter All, Mine, Shared with me is worked out in the web, because the list routes have no such parameter: it reads the first 1,000 items and says so when there are more (`services/ownedItems.ts`).
+- **Actions follow the level:** what it does not allow is hidden. With "Can use" there is no edit, rebuild, share or delete.
+- **A connection** with "Can use" shows name, type and database, and "Not tested" without a test result; Edit is not offered. An owner who may not change the settings sees them read-only and saves name and description only. Another destination needs the password again, said at its field. `canCreate` of `GET /api/connections` decides whether "New connection" is offered in the list, the wizard and on home, and whether `/connections/new` shows its form; while the answer has no `canCreate`, only administrators are offered it.
+- **A semantic model without its connection** (`WarehouseAccess.tsx`; `access.canReadWarehouse`, `access.missingSources`): a banner names the connection and whom to ask. Texts, names and reviews stay possible. What reads the data source stays visible and disabled, with the reason in its tooltip. In a model with several connections, an action on one dataset is off only when that dataset's connection is missing; what adds to the model or reads all of it is off.
+- **Counts of what the reader cannot see:** a refused deletion says "and 2 more you cannot see"; so do the notice of ontologies out of date and what a restore touches. Names are never shown.
+- **A draft of the wizard** with connections that are no longer available says so in place of the steps, and keeps them until the person chooses "Go on without them". Until then the wizard saves no change of connections, tables or query history.
+- **Pickers** show only what the API returns.
+
+### Chat links and new connections (ACC.8)
+
+"Share" in a chat and "New connection" on the Connections page are hidden from a person who cannot use them.
+
+### Not built yet
+
+Until ACC.11, home treats `nothing_shared` as a setup state and shows its first-run page.
+
 - **Administration**, "People & access": Groups (`/admin/settings/groups`, `users:read`) and Access review (`/admin/settings/access-review`, `rbac:manage`). Manage opens Share, or Change owner.
 - **Without access:** home shows `nothing_shared`; Connections, Semantic models and Data import are hidden for a person who can neither create nor reach one; a detail page shows the same text for an item without access and for an unknown id; a chat whose ontology was taken away stays readable, a notice replaces the question box, and the chat list shows "No access".
 - **CLI:** 404 and 403 are plain sentences.
@@ -484,7 +580,7 @@ Not built yet. ACC.7 added only the types and the sentence for `ontology_access_
 | `access.owner_changed` | Target: the item. `fromUserId`, `toUserId`, `removedLevel` (the grant the new owner had, or null) |
 | `group.created`, `group.updated`, `group.members_changed`, `group.deleted` | Target: the group. `group.created`: `memberIds`; `group.updated`: `changed` (field names, never values); `group.members_changed`: `added`, `removed` (ids); `group.deleted`: `name`, `memberCount`, `grantCount`. A request that changes nothing records nothing |
 | `access.review_exported` | Counts only |
-| A switch change (system settings) | Setting, from and to |
+| `system_settings:patch`, `system_settings:replace` | For a switch that changed: `publicChatLinks: { from, to }`, `contributorsCreateConnections: { from, to }` |
 
 Ids and levels only, plus the name of a deleted group: no email, no content.
 
@@ -527,7 +623,7 @@ A fresh installation has no grants, so new items are private.
 - A Contributor who edited, tested or deleted a connection made by someone else can no longer do it.
 - A semantic model or an ontology made by someone else can still be changed, but only its owner or an administrator deletes it.
 - A data import is visible to its creator and administrators only. The connections of existing imports stay usable by everyone, as all existing connections do.
-- Only administrators create connections and change their settings, unless the switch of ACC.8 is on. The connection of a data import is changed by administrators only.
+- Only administrators create connections and change their settings, unless an administrator turns on `access.contributorsCreateConnections`. The connection of a data import is changed by administrators only.
 - A person with "Can use" on a connection no longer sees its host, port, user name, options or test results.
 
 And one thing is added: Viewers can ask questions. Release notes say all of this.
@@ -536,8 +632,15 @@ And one thing is added: Viewers can ask questions. Release notes say all of this
 
 - The upgrade gives the Viewer role `data_agent:write` and `data_agent:delete`. They ask on the ontologies shared with them and delete their own chats. After the upgrade, existing ontologies are shared with everyone.
 - This can raise model use. The daily token cap applies to Viewers, and its default is **no limit**. To limit use, set `aiUsage.defaultDailyTokenCap` ([AI usage](AI-USAGE.md#daily-caps)) or a cap per person.
-- The same permission lets a Viewer rate answers and make public links to their own chats.
+- The same permission lets a Viewer rate answers. **A Viewer cannot make public links.** That needs `data_agent:share`, which the upgrade gives to Contributors and administrators.
 - A personal access token or a connected app of a Viewer can ask too, if the app was approved for that scope.
+
+**Release note: public links and new connections have a switch.**
+
+- **Public links stay on after an upgrade.** On a new installation they are off until an administrator turns them on.
+- A link stops opening when the person who made it no longer has access to the ontology or their account is disabled.
+- `access.contributorsCreateConnections` is off after an upgrade too: only administrators create connections until one turns it on. Contributors import files as before.
+- During a rolling upgrade, a server that still runs the earlier release does not know the switches. They hold once every server runs the new one.
 
 ## 18. Status
 
@@ -547,11 +650,11 @@ And one thing is added: Viewers can ask questions. Release notes say all of this
 | [ACC.2 #1376](https://github.com/marinoscar/knecta/issues/1376) | Groups API | Built: the groups routes and `GET /api/access/subjects` |
 | [ACC.3 #1377](https://github.com/marinoscar/knecta/issues/1377) | `AccessService`, Share API, route declaration | Built |
 | [ACC.4 #1378](https://github.com/marinoscar/knecta/issues/1378) | Connections, catalog, data imports | Built: connections, catalog, discovery, data imports, and naming a connection in a semantic model route |
-| [ACC.5 #1379](https://github.com/marinoscar/knecta/issues/1379) | Semantic models | No |
+| [ACC.5 #1379](https://github.com/marinoscar/knecta/issues/1379) | Semantic models | Built: every route under `/api/semantic-models`, and the connection rule |
 | [ACC.6 #1380](https://github.com/marinoscar/knecta/issues/1380) | Ontologies | Built: every route under `/api/ontologies` |
 | [ACC.7 #1381](https://github.com/marinoscar/knecta/issues/1381) | Data Agent, MCP, home; Viewers ask | Built |
-| [ACC.8 #1382](https://github.com/marinoscar/knecta/issues/1382) | Switches | No |
-| [ACC.9 #1383](https://github.com/marinoscar/knecta/issues/1383) | Share dialog, owner and access in the web | No |
+| [ACC.8 #1382](https://github.com/marinoscar/knecta/issues/1382) | Switches, public links | Built: the API. The screen of the switches is ACC.10 |
+| [ACC.9 #1383](https://github.com/marinoscar/knecta/issues/1383) | Share dialog, owner and access in the web | Built: [section 15](#15-web-app-and-cli), except what it lists as not built |
 | [ACC.10 #1384](https://github.com/marinoscar/knecta/issues/1384) | Groups page, Access review | No |
 | [ACC.11 #1385](https://github.com/marinoscar/knecta/issues/1385) | What a person without access sees | No |
 | [ACC.12 #1386](https://github.com/marinoscar/knecta/issues/1386) | End-to-end proof, documents, epic to `main` | No |

@@ -66,6 +66,32 @@ export const QUERY_HISTORY_DISABLED = 'QUERY_HISTORY_DISABLED';
 /** 422 on the query history of a type of connection that Knecta cannot read it from. */
 export const QUERY_HISTORY_NOT_SUPPORTED = 'QUERY_HISTORY_NOT_SUPPORTED';
 
+/** 403 on an action that needs a higher level on the item than the person has (`docs/specs/ACCESS-CONTROL.md`). */
+export const ACCESS_LEVEL_REQUIRED = 'ACCESS_LEVEL_REQUIRED';
+
+/** 403 on a change of a semantic model that needs a connection the person may not use. */
+export const CONNECTION_ACCESS_REQUIRED = 'CONNECTION_ACCESS_REQUIRED';
+
+/** 403 on creating a connection, or changing where or how it signs in, for a person who may not. */
+export const CONNECTION_CREATION_RESTRICTED = 'CONNECTION_CREATION_RESTRICTED';
+
+/** 400 on a changed address of a connection without its password. */
+export const CONNECTION_PASSWORD_REQUIRED = 'CONNECTION_PASSWORD_REQUIRED';
+
+/** What the codes of sharing mean, wherever such an error is shown. */
+const ACCESS_SENTENCES: Partial<Record<string, string>> = {
+  [ACCESS_LEVEL_REQUIRED]: 'Your access does not allow this. Ask the owner to share it with you for more.',
+  [CONNECTION_ACCESS_REQUIRED]: 'This needs access to a connection of the semantic model. You can still edit names, descriptions and synonyms.',
+  [CONNECTION_PASSWORD_REQUIRED]: 'Enter the password again to change where or how Knecta connects.',
+  LEVEL_NOT_ALLOWED: 'A connection can only be shared as “Can use”.',
+  SUBJECT_NOT_FOUND: 'This person or group no longer exists. Search again.',
+  SUBJECT_IS_OWNER: 'This person owns it, so they already have full access.',
+  GRANT_NOT_FOUND: 'This access was already removed.',
+};
+
+/** The plain sentence of an error code of access and sharing; undefined for any other. */
+export const accessSentence = (code: string | undefined): string | undefined => (code === undefined ? undefined : ACCESS_SENTENCES[code]);
+
 /** True when `err` is an HTTP answer with this status. */
 export function hasErrorStatus(err: unknown, status: number): boolean {
   return typeof err === 'object' && err !== null && (err as { status?: unknown }).status === status;

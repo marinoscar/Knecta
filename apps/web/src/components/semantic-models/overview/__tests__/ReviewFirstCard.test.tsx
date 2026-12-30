@@ -35,7 +35,7 @@ function serve(answer: () => Response | Promise<Response>) {
   );
 }
 const rows = (items: ModelElement[]) => HttpResponse.json({ data: { items, total: items.length, page: 1, pageSize: 5, totalPages: 1, modelVersion: 7 } });
-const card = () => render(<ReviewFirstCard modelId="model-1" modelVersion={7} />);
+const card = () => render(<ReviewFirstCard modelId="model-1" modelVersion={7} canWrite />);
 const region = () => screen.getByRole('region', { name: 'Review first' });
 
 describe('ReviewFirstCard', () => {
@@ -107,9 +107,16 @@ describe('ReviewFirstCard', () => {
     const { rerender } = card();
     await screen.findByRole('link', { name: 'total_revenue' });
     items = [DATASET];
-    rerender(<ReviewFirstCard modelId="model-1" modelVersion={8} />);
+    rerender(<ReviewFirstCard modelId="model-1" modelVersion={8} canWrite />);
     expect(await screen.findByRole('link', { name: 'orders' })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'total_revenue' })).not.toBeInTheDocument();
     expect(calls).toHaveLength(2);
+  });
+
+  it('offers no review to a person who can only read, and still lists what waits (#1383)', async () => {
+    serve(() => rows([METRIC]));
+    render(<ReviewFirstCard modelId="model-1" modelVersion={7} canWrite={false} />);
+    expect(await screen.findByRole('link', { name: 'total_revenue' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Start the review' })).not.toBeInTheDocument();
   });
 });

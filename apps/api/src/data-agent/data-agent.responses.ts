@@ -21,6 +21,9 @@ export const DataAgentFeaturesSchema = component(
     usage: z.object({
       enabled: z.boolean(),
     }).describe('Whether question usage is shown: `dataAgent.usage.enabled` and `dataAgent.diagnostics.enabled` are both on.'),
+    publicLinks: z.object({
+      enabled: z.boolean(),
+    }).describe('Whether you can make a public link to your chats now: your role allows it and `access.publicChatLinks.enabled` is on.'),
   }),
 );
 

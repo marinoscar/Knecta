@@ -15,6 +15,7 @@ import type { Prisma, PrismaClient } from '@prisma/client';
 import { itemNotFound } from '../access/access-items';
 import { isSemanticModelDeleting, lockModelUnlessDeleting } from '../semantic-models/deletion/model-deletion-guard';
 import { runBulkTransaction } from '../semantic-models/elements/element-batch';
+import type { ElementProposal } from '../semantic-models/elements/element-document';
 import { createFirstRows } from '../semantic-models/elements/element-sync';
 import { factsOf } from '../semantic-models/context/context-file-facts';
 import { kindOf } from '../semantic-models/context/context-part-kind';
@@ -26,7 +27,36 @@ import { stateHash } from './rebuild';
 
 type Tx = Prisma.TransactionClient;
 
-interface ModelNow {
+/** The document of a model, and what it keeps of its rejected elements. */
+export interface ModelContent {
+  document: unknown;
+  rejected: ElementProposal[];
+}
+
+/**
+ * Judges what a write changed, inside its transaction (`semantic-models/access/`).
+ * Asked before the write; what it answers sees the model before and after it,
+ * and throws to refuse: nothing is stored then.
+ */
+export type ModelWriteGuard = (tx: Tx, semanticModelId: string) => Promise<(before: ModelContent, after: ModelContent) => Promise<void>>;
+
+/**
+ * Why a write is not judged by the connections of the person who made it
+ * (ACC.5, #1379). `test/architecture/semantic-model-access.spec.ts` lists who
+ * says so.
+ * - `review`: accepts, rejects or deletes elements the model has;
+ * - `context`: changes the generation context, which is a text;
+ * - `at_start`: a job whose person was checked when it started;
+ * - `system`: work that no person's request asked for.
+ */
+export type UnguardedWrite = 'review' | 'context' | 'at_start' | 'system';
+
+export interface ModelChangeMeta extends ChangeMeta {
+  /** Whose connections count for this write. */
+  guard: ModelWriteGuard | UnguardedWrite;
+}
+
+interface ModelNow extends ModelContent {
   version: number;
   state: HistoryState;
   /** The texts of the context parts that `state` names by their hash. */
@@ -42,7 +72,13 @@ async function readModel(tx: Tx, semanticModelId: string, previous: HistoryState
   const stored = await tx.semanticModelContextPart.findMany({ where: { semanticModelId }, select: MODEL_CONTEXT_SELECT, orderBy: { position: 'asc' } });
   const parts = stored.map((p) => ({ id: p.id, kind: kindOf(p), title: p.title, text: p.text, file: factsOf(p) }));
   const lineageOf = await lineagesFor(tx, { semanticModelId }, previous, modelEntriesOf(model.model, rows, parts), returning);
-  return { version: model.modelVersion, state: modelStateOf(model.model, rows, parts, lineageOf), texts: parts.map((p) => p.text) };
+  return {
+    document: model.model,
+    rejected: rows.flatMap((row) => (!row.inModel && row.proposal ? [row.proposal as unknown as ElementProposal] : [])),
+    version: model.modelVersion,
+    state: modelStateOf(model.model, rows, parts, lineageOf),
+    texts: parts.map((p) => p.text),
+  };
 }
 
 async function record(tx: Tx, semanticModelId: string, now: ModelNow, before: HistoryState | null, meta: ChangeMeta): Promise<void> {
@@ -69,16 +105,19 @@ async function startOf(tx: Tx, semanticModelId: string): Promise<ModelNow> {
  * model (404, 409 `SEMANTIC_MODEL_DELETING`). A write that throws stores no
  * version. A write that changes the state without raising `modelVersion` is a
  * programming error and throws; one that changes neither stores nothing.
+ * `guard` sees the model before and after, and refuses by throwing.
  */
-export async function withModelHistory<T>(tx: Tx, semanticModelId: string, meta: ChangeMeta, write: () => Promise<T>): Promise<T> {
+export async function withModelHistory<T>(tx: Tx, semanticModelId: string, { guard, ...meta }: ModelChangeMeta, write: () => Promise<T>): Promise<T> {
   await lockModelUnlessDeleting(tx, semanticModelId);
   const before = await startOf(tx, semanticModelId);
+  const judge = typeof guard === 'function' ? await guard(tx, semanticModelId) : null;
   const result = await write();
   const after = await readModel(tx, semanticModelId, before.state, meta.lineages);
   if (after.version === before.version) {
     if (stateHash(after.state) === stateHash(before.state)) return result;
     throw new Error(`Change history: semantic model ${semanticModelId} was changed without raising its version`);
   }
+  await judge?.(before, after);
   await record(tx, semanticModelId, after, before.state, meta);
   return result;
 }

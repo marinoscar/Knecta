@@ -13,6 +13,10 @@ const DB = 'knecta_access_viewer_migration';
 const MIGRATION = '20261229230000_viewer_can_ask';
 const MIGRATIONS = join(__dirname, '../prisma/migrations');
 const SQL = readFileSync(join(MIGRATIONS, MIGRATION, 'migration.sql'), 'utf8');
+/** Migrations of later releases, which may add permissions of their own. */
+const LATER = readdirSync(MIGRATIONS, { withFileTypes: true })
+  .filter((e) => e.isDirectory() && e.name > MIGRATION)
+  .map((e) => e.name);
 const OLD = 'Read-only access - can view content and manage own settings';
 const NEW = 'Can view content, ask questions and manage own settings';
 /** What the seed of the earlier release gave a Viewer. */
@@ -47,10 +51,7 @@ describeAccessPg('Viewers may ask: the migration (PostgreSQL, #1381)', () => {
 
   beforeAll(async () => {
     await createFreshDatabase(DB);
-    const later = readdirSync(MIGRATIONS, { withFileTypes: true })
-      .filter((e) => e.isDirectory() && e.name >= MIGRATION)
-      .map((e) => e.name);
-    migrateDatabase(DB, { exclude: later });
+    migrateDatabase(DB, { exclude: [MIGRATION, ...LATER] });
     db = await openClient(DB);
 
     for (const [name, description] of [['viewer', OLD], ['contributor', OLD]]) {
@@ -79,7 +80,7 @@ describeAccessPg('Viewers may ask: the migration (PostgreSQL, #1381)', () => {
   it('adds exactly two permissions, to viewer only, and corrects the seeded description', async () => {
     const before = await pairs();
     await db.end();
-    migrateDatabase(DB);
+    migrateDatabase(DB, { exclude: LATER });
     db = await openClient(DB);
     const after = await pairs();
 

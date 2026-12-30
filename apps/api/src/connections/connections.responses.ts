@@ -35,6 +35,7 @@ export const ConnectionPageSchema = component(
   'ConnectionPage',
   z.object({
     ...pageOf(ConnectionSchema),
+    canCreate: z.boolean().describe('Whether you can create a connection now.'),
   }),
 );
 

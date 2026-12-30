@@ -3,7 +3,7 @@
 // runs in the background.
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 
-import { SemanticModelInUseDialog, deleteModelBody, semanticModelInUseOntologies } from '../components/semantic-models/SemanticModelInUseDialog';
+import { SemanticModelInUseDialog, deleteModelBody, semanticModelInUseDetails } from '../components/semantic-models/SemanticModelInUseDialog';
 import { modelDeleteStartError } from '../components/semantic-models/deletion/deletionText';
 import { deleteSemanticModel } from '../services/api';
 import type { SemanticModel, SemanticModelInUseDetails } from '../types';
@@ -38,8 +38,8 @@ export function useDeleteSemanticModel(options: UseDeleteSemanticModelOptions): 
       try {
         latest.current.onStarted(await deleteSemanticModel(model.id));
       } catch (err) {
-        const ontologies = semanticModelInUseOntologies(err);
-        if (ontologies) return setInUse({ open: true, name: model.name, ontologies });
+        const details = semanticModelInUseDetails(err);
+        if (details) return setInUse({ open: true, name: model.name, ...details });
         const { message, outOfDate } = modelDeleteStartError(err);
         latest.current.onError(message, outOfDate);
       }
@@ -52,6 +52,7 @@ export function useDeleteSemanticModel(options: UseDeleteSemanticModelOptions): 
       open={inUse.open}
       modelName={inUse.name}
       ontologies={inUse.ontologies}
+      hidden={inUse.hidden}
       canOpenOntologies={options.canOpenOntologies}
       onClose={() => setInUse((s) => ({ ...s, open: false }))}
     />

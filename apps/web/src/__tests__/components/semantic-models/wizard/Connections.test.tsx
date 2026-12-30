@@ -1,7 +1,7 @@
 /** Connections of the "Choose tables" step (#641): untested ones, data imports, and the run estimate. */
 import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { http } from 'msw';
+import { http, HttpResponse } from 'msw';
 import { server } from '../../../mocks/server';
 import {
   ALL_PERMISSIONS, LAKE, SEARCH, WAREHOUSE, click, closeReview, fail, findSchemaCard, ok, openWarehouse, ref, renderWizard,
@@ -206,11 +206,11 @@ describe('the step "Connections"', () => {
     expect(next()).toBeDisabled();
   });
 
-  it('says that a chosen connection was deleted, and goes on once it is unticked', async () => {
+  it('says that a chosen connection is not available, and goes on once it is unticked', async () => {
     await atConnections([WAREHOUSE], { connectionIds: ['wh', 'gone'] });
     expect(await screen.findByText('Untick it to go on.')).toBeInTheDocument();
     expect(next()).toBeDisabled();
-    fireEvent.click(box('Deleted connection'));
+    fireEvent.click(box('Connection not available'));
     await waitFor(() => expect(next()).toBeEnabled());
   });
 
@@ -229,6 +229,13 @@ describe('the step "Connections"', () => {
     await atConnections([]);
     expect(await screen.findByText('There are no connections yet')).toBeInTheDocument();
     expect(screen.getAllByRole('link', { name: 'New connection' })).toHaveLength(1);
+  });
+
+  it('names who can when the API does not let this person add one, although the role may (#1382)', async () => {
+    server.use(http.get('*/api/connections', () => HttpResponse.json({ data: { items: [], canCreate: false } })));
+    await atConnections([]);
+    expect(await screen.findByText('Ask an administrator to add one.')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'New connection' })).not.toBeInTheDocument();
   });
 
   it('names who can without connections:write', async () => {

@@ -59,12 +59,13 @@ export class DataAgentController {
     description:
       'For any user who can use the Data Agent (system settings need system_settings:read): web search ' +
       '(features.webSearchEnabled), suggestions (dataAgent.suggestions.enabled), ' +
-      'the diagnostics downloads (dataAgent.diagnostics.enabled), rating an answer (dataAgent.feedback.enabled) ' +
-      'and question usage (dataAgent.usage.enabled and dataAgent.diagnostics.enabled both on).',
+      'the diagnostics downloads (dataAgent.diagnostics.enabled), rating an answer (dataAgent.feedback.enabled), ' +
+      'question usage (dataAgent.usage.enabled and dataAgent.diagnostics.enabled both on) ' +
+      'and whether you can make public links (access.publicChatLinks.enabled, and your role).',
   })
-  @ApiData(DataAgentFeaturesSchema, { description: '{ webSearch: { enabled }, suggestions: { enabled }, diagnostics: { enabled }, feedback: { enabled }, usage: { enabled } }' })
-  async getFeatures() {
-    return this.dataAgentService.getFeatures();
+  @ApiData(DataAgentFeaturesSchema, { description: '{ webSearch: { enabled }, suggestions: { enabled }, diagnostics: { enabled }, feedback: { enabled }, usage: { enabled }, publicLinks: { enabled } }' })
+  async getFeatures(@CurrentUser() user: RequestUser) {
+    return this.dataAgentService.getFeatures(user);
   }
 
   // ─── Starter questions (DA4.22, #356) ───
@@ -172,7 +173,7 @@ export class DataAgentController {
   @ApiParam({ name: 'shareToken', type: String })
   @ApiData(SharedChatSchema, { description: 'Shared chat data returned' })
   @ApiResponse({ status: 404, description: 'Share not found' })
-  @ApiResponse({ status: 410, description: 'Share expired or revoked' })
+  @ApiResponse({ status: 410, description: 'The link no longer opens: revoked, expired, public links switched off, or the owner of the chat is disabled or lost access to its ontology. One message for all' })
   async getSharedChat(@Param('shareToken') shareToken: string) {
     return this.dataAgentService.getSharedChat(shareToken);
   }
@@ -304,17 +305,18 @@ export class DataAgentController {
 
   @Post('chats/:id/share')
   @ApiTag('CHAT_SHARING')
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_WRITE] })
-  @ApiOperation({ summary: 'Create a share link', description: 'Anyone with the link can read the chat.' })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_SHARE], access: 'in-service' })
+  @ApiOperation({ summary: 'Create a share link', description: 'Anyone with the link can read the chat, while you have access to its ontology and public links are on.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiData(ChatShareSchema, { status: 201, description: 'Share link created' })
+  @ApiResponse({ status: 403, description: 'PUBLIC_LINKS_DISABLED: an administrator switched public links off. ONTOLOGY_ACCESS_REMOVED: you no longer have access to the ontology of the chat' })
   @ApiResponse({ status: 404, description: 'Chat not found' })
   async createShare(
     @Param('id', ParseUUIDPipe) id: string,
     @Body() dto: CreateShareDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.dataAgentService.createShare(id, userId, dto.expiresInDays);
+    return this.dataAgentService.createShare(id, user, dto.expiresInDays);
   }
 
   @Get('chats/:id/share')

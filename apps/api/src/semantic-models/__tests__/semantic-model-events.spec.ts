@@ -22,6 +22,7 @@ import { validateAndFixModel } from '../agent/validation/structural-validator';
 import { checkOssieDocument } from '../agent/osi/ossie-document';
 import { inlineKnectaDocument } from '../agent/osi/knecta-extensions';
 import { inMemoryProofRunner } from '../agent/__tests__/helpers/in-memory-proof-runner';
+import { asAdmin } from '../../../test/helpers/people';
 
 jest.mock('../agent/graph', () => ({ buildAgentGraph: jest.fn(() => ({ invoke: jest.fn(), stream: jest.fn() })) }));
 
@@ -145,7 +146,7 @@ const PATHS: WritePath[] = [
     name: 'PATCH of the model',
     arrange: async (w) => {
       const service = new SemanticModelsService(w.prisma, w.events);
-      return () => service.update(w.id, { model: nextDocument(w) } as any, USER);
+      return () => service.update(w.id, { model: nextDocument(w) } as any, asAdmin(USER));
     },
     break: (w) => {
       w.prisma.semanticModel.update = async () => {
@@ -157,7 +158,7 @@ const PATHS: WritePath[] = [
     name: 'PATCH of the model with If-Match',
     arrange: async (w) => {
       const service = new SemanticModelsService(w.prisma, w.events);
-      return () => service.update(w.id, { model: nextDocument(w) } as any, USER, 1);
+      return () => service.update(w.id, { model: nextDocument(w) } as any, asAdmin(USER), 1);
     },
   },
   {
@@ -166,11 +167,11 @@ const PATHS: WritePath[] = [
   },
   {
     name: 'bulk accept',
-    arrange: async (w) => () => w.elements.bulk(w.id, { action: 'accept', ids: [w.row('dataset', 'orders').id] } as any, 1, USER),
+    arrange: async (w) => () => w.elements.bulk(w.id, { action: 'accept', ids: [w.row('dataset', 'orders').id] } as any, 1, asAdmin(USER)),
   },
   {
     name: 'bulk reject',
-    arrange: async (w) => () => w.elements.bulk(w.id, { action: 'reject', ids: [w.row('metric', 'order_count').id] } as any, 1, USER),
+    arrange: async (w) => () => w.elements.bulk(w.id, { action: 'reject', ids: [w.row('metric', 'order_count').id] } as any, 1, asAdmin(USER)),
   },
   ...(['apply', 'dismiss'] as const).map(
     (action): WritePath => ({
@@ -188,7 +189,7 @@ const PATHS: WritePath[] = [
             runId: 'run-9',
           },
         });
-        return () => w.elements.resolveProposal(w.id, w.row('field', 'orders.amount').id, action, 1, USER);
+        return () => w.elements.resolveProposal(w.id, w.row('field', 'orders.amount').id, action, 1, asAdmin(USER));
       },
     }),
   ),
@@ -196,13 +197,13 @@ const PATHS: WritePath[] = [
     name: 'deleting rejected proposals',
     arrange: async (w) => {
       await w.elements.review(w.id, w.row('metric', 'order_count').id, 'rejected', 1, USER);
-      return () => w.elements.bulk(w.id, { action: 'delete_rejected' } as any, 2, USER);
+      return () => w.elements.bulk(w.id, { action: 'delete_rejected' } as any, 2, asAdmin(USER));
     },
   },
   {
     name: 'adding synonyms',
     arrange: async (w) => () =>
-      w.elements.bulk(w.id, { action: 'add_synonyms', items: [{ elementId: w.row('field', 'orders.amount').id, synonyms: ['revenue'] }] } as any, 1, USER),
+      w.elements.bulk(w.id, { action: 'add_synonyms', items: [{ elementId: w.row('field', 'orders.amount').id, synonyms: ['revenue'] }] } as any, 1, asAdmin(USER)),
   },
   {
     name: 'check again of a metric',
@@ -213,7 +214,7 @@ const PATHS: WritePath[] = [
       };
       const settings: any = { getSettings: async () => ({ semanticModel: { metrics: { dryRun: { enabled: true } } } }) };
       const service = new MetricRecheckService(w.prisma, discovery, settings, w.events);
-      return () => service.recheck(w.id, w.row('metric', 'order_count').id, 1, USER);
+      return () => service.recheck(w.id, w.row('metric', 'order_count').id, 1, asAdmin(USER));
     },
   },
   {
@@ -230,21 +231,21 @@ const PATHS: WritePath[] = [
         }
       }
       const service = new Recheck(w.prisma, {} as any, { getSettings: async () => ({}) } as any, w.events);
-      return () => service.recheck(w.id, w.row('relationship', 'orders_to_customers').id, 1, USER);
+      return () => service.recheck(w.id, w.row('relationship', 'orders_to_customers').id, 1, asAdmin(USER));
     },
   },
   {
     name: 'replacing the domains',
     arrange: async (w) => {
       const service = new SemanticModelDomainsService(w.prisma, {} as any, {} as any, {} as any, w.events);
-      return () => service.replace(w.id, { domains: [{ name: 'Sales' }], assignments: [{ dataset: 'orders', domain: 'Sales' }] } as any, 1, USER);
+      return () => service.replace(w.id, { domains: [{ name: 'Sales' }], assignments: [{ dataset: 'orders', domain: 'Sales' }] } as any, 1, asAdmin(USER));
     },
   },
   {
     name: 'import of a document',
     arrange: async (w) => {
       const service = new SemanticModelInterchangeService(w.prisma, undefined, w.events);
-      return () => service.importDocument(w.id, { document: nextDocument(w), mode: 'replace' }, 1, USER);
+      return () => service.importDocument(w.id, { document: nextDocument(w), mode: 'replace' }, 1, asAdmin(USER));
     },
   },
   {
@@ -339,7 +340,7 @@ describe('a write that raises the model version announces the change (OD.13)', (
     it('PATCH without a model', async () => {
       const w = await world();
       const service = new SemanticModelsService(w.prisma, w.events);
-      await unchanged(w, () => service.update(w.id, { name: 'Shop' } as any, USER));
+      await unchanged(w, () => service.update(w.id, { name: 'Shop' } as any, asAdmin(USER)));
     });
 
     it('a review decision an element already has', async () => {
@@ -347,38 +348,38 @@ describe('a write that raises the model version announces the change (OD.13)', (
       const { id } = w.row('dataset', 'orders');
       await w.elements.review(w.id, id, 'accepted', 1, USER);
       await unchanged(w, () => w.elements.review(w.id, id, 'accepted', 2, USER));
-      await unchanged(w, () => w.elements.bulk(w.id, { action: 'accept', ids: [id] } as any, 2, USER));
+      await unchanged(w, () => w.elements.bulk(w.id, { action: 'accept', ids: [id] } as any, 2, asAdmin(USER)));
     });
 
     it('a bulk dry run', async () => {
       const w = await world();
-      await unchanged(w, () => w.elements.bulk(w.id, { action: 'accept', kind: ['dataset'], filter: {}, dryRun: true } as any, 1, USER));
+      await unchanged(w, () => w.elements.bulk(w.id, { action: 'accept', kind: ['dataset'], filter: {}, dryRun: true } as any, 1, asAdmin(USER)));
     });
 
     it('deleting rejected proposals when there are none', async () => {
       const w = await world();
-      await unchanged(w, () => w.elements.bulk(w.id, { action: 'delete_rejected' } as any, 1, USER));
+      await unchanged(w, () => w.elements.bulk(w.id, { action: 'delete_rejected' } as any, 1, asAdmin(USER)));
     });
 
     it('synonyms the field already has', async () => {
       const w = await world();
       const { id } = w.row('field', 'orders.amount');
-      await unchanged(w, () => w.elements.bulk(w.id, { action: 'add_synonyms', items: [{ elementId: id, synonyms: ['AMOUNT'] }] } as any, 1, USER));
+      await unchanged(w, () => w.elements.bulk(w.id, { action: 'add_synonyms', items: [{ elementId: id, synonyms: ['AMOUNT'] }] } as any, 1, asAdmin(USER)));
     });
 
     it('the domains the model already has', async () => {
       const w = await world();
       const service = new SemanticModelDomainsService(w.prisma, {} as any, {} as any, {} as any, w.events);
       const body = { domains: [{ name: 'Sales' }], assignments: [{ dataset: 'orders', domain: 'Sales' }] } as any;
-      await service.replace(w.id, body, 1, USER);
-      await unchanged(w, () => service.replace(w.id, body, 2, USER));
+      await service.replace(w.id, body, 1, asAdmin(USER));
+      await unchanged(w, () => service.replace(w.id, body, 2, asAdmin(USER)));
     });
 
     it('an import dry run, and an import of the stored document', async () => {
       const w = await world();
       const service = new SemanticModelInterchangeService(w.prisma, undefined, w.events);
-      await unchanged(w, () => service.importDocument(w.id, { document: nextDocument(w), mode: 'replace', dryRun: true }, 1, USER));
-      await unchanged(w, () => service.importDocument(w.id, { document: w.prisma.models[0].model, mode: 'replace' }, 1, USER));
+      await unchanged(w, () => service.importDocument(w.id, { document: nextDocument(w), mode: 'replace', dryRun: true }, 1, asAdmin(USER)));
+      await unchanged(w, () => service.importDocument(w.id, { document: w.prisma.models[0].model, mode: 'replace' }, 1, asAdmin(USER)));
     });
 
     it('the context the model already has', async () => {

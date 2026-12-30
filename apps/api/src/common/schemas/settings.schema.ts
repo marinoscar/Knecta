@@ -1296,6 +1296,45 @@ export function resolveChangeHistorySettings(raw: unknown): ChangeHistorySetting
   return parsed.success ? parsed.data : changeHistorySettingsSchema.parse({});
 }
 
+/**
+ * The access switches (ACC.8, #1382; `docs/specs/ACCESS-CONTROL.md`,
+ * "Switches"). Optional block; both are off until an administrator, or the
+ * migration of an existing deployment, turns them on.
+ */
+export const accessSettingsSchema = z.object({
+  publicChatLinks: z
+    .object({
+      /** Off: no new public link to a chat, and existing links answer 410. */
+      enabled: z.boolean().default(false),
+    })
+    .default({}),
+  /** On: Contributors create connections and test new settings, so Knecta connects to addresses they choose. */
+  contributorsCreateConnections: z.boolean().default(false),
+});
+
+export type AccessSettings = z.infer<typeof accessSettingsSchema>;
+
+/** Used by PATCH and by PUT: a replace that leaves a switch out keeps it. */
+export const accessSettingsPatchSchema = z.object({
+  publicChatLinks: z.object({ enabled: z.boolean().optional() }).optional(),
+  contributorsCreateConnections: z.boolean().optional(),
+});
+
+export type AccessSettingsPatch = z.infer<typeof accessSettingsPatchSchema>;
+
+/** Resolve a stored (possibly missing or partial) `access` block. One that cannot be read means both are off. */
+export function resolveAccessSettings(raw: unknown): AccessSettings {
+  const parsed = accessSettingsSchema.safeParse(raw ?? {});
+  return parsed.success ? parsed.data : accessSettingsSchema.parse({});
+}
+
+export function mergeAccessSettings(current: AccessSettings, patch: AccessSettingsPatch | undefined): AccessSettings {
+  return {
+    publicChatLinks: { enabled: patch?.publicChatLinks?.enabled ?? current.publicChatLinks.enabled },
+    contributorsCreateConnections: patch?.contributorsCreateConnections ?? current.contributorsCreateConnections,
+  };
+}
+
 export const systemSettingsSchema = z.object({
   ui: z.object({
     allowUserThemeOverride: z.boolean(),
@@ -1322,6 +1361,7 @@ export const systemSettingsSchema = z.object({
   apiDocs: apiDocsSettingsSchema.optional(),
   aiUsage: aiUsageSettingsSchema.optional(),
   changeHistory: changeHistorySettingsSchema.optional(),
+  access: accessSettingsSchema.optional(),
 });
 
 export type SystemSettingsDto = z.infer<typeof systemSettingsSchema>;

@@ -95,7 +95,7 @@ export function RunReportTab({ model, metricCounts, canWrite, onRetryTable, retr
         </FormControl>
       )}
       {isRunLive(selected.status) ? (
-        <RunProgressView key={selected.id} runId={selected.id} run={selected} onEnded={onEnded} />
+        <RunProgressView key={selected.id} runId={selected.id} run={selected} canStop={canWrite} onEnded={onEnded} />
       ) : (
         <RunReportView
           run={selected}

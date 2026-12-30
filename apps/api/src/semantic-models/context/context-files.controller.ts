@@ -31,7 +31,7 @@ export class ContextFilesController {
   @Post()
   @AcceptsLargeBody(CONTEXT_FILE_BODY_LIMIT)
   @HttpCode(HttpStatus.ACCEPTED)
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Add a context file',
     description:
@@ -62,7 +62,7 @@ export class ContextFilesController {
   }
 
   @Get(':fileId')
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ], access: { type: 'semantic_model', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Get a context file',
     description:
@@ -81,7 +81,7 @@ export class ContextFilesController {
   @Delete(':fileId')
   @RequestBudget()
   @HttpCode(HttpStatus.NO_CONTENT)
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Remove a context file',
     description:

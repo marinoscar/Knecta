@@ -3,6 +3,7 @@ import { ApiHeader, ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger'
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { ParseVersionPipe } from '../../change-history/history-query';
+import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { RequestBudget } from '../../common/decorators/request-budget.decorator';
 import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
@@ -21,7 +22,7 @@ export class ElementRestoreController {
 
   @Post('history/:version/elements/:lineageId/restore')
   @HttpCode(HttpStatus.OK)
-  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_WRITE], access: { type: 'semantic_model', level: 'edit', param: 'id' } })
   @RequestBudget()
   @ApiOperation({
     summary: 'Restore one element of a semantic model',
@@ -35,7 +36,7 @@ export class ElementRestoreController {
   @ApiParam({ name: 'lineageId', type: String, format: 'uuid', description: 'The element, from any history route' })
   @ApiHeader({ name: 'If-Match', required: false, description: 'Current model version. Required to restore; optional on a dry run, which a stale one refuses too' })
   @ApiData(ModelElementRestoreSchema, { description: 'Dry run: { canRestore, refusals, fromVersion, nextVersion, changes, changesTotal, impact }. Restored: { version, element, impact }' })
-  @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED' })
+  @ApiResponse({ status: 403, description: 'QUERY_DATASETS_DISABLED, or CONNECTION_ACCESS_REQUIRED (details.sourceKeys): it changes more than texts of a dataset whose connection you may not use' })
   @ApiResponse({ status: 404, description: 'Model not found, HISTORY_VERSION_NOT_FOUND or HISTORY_ELEMENT_NOT_FOUND' })
   @ApiResponse({
     status: 409,
@@ -57,8 +58,8 @@ export class ElementRestoreController {
     @Param('lineageId', ParseUUIDPipe) lineageId: string,
     @Body() body: RestoreElementDto,
     @Headers('if-match') ifMatch: string | undefined,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.service.restore(id, version, lineageId, body, parseModelVersion(ifMatch), userId);
+    return this.service.restore(id, version, lineageId, body, parseModelVersion(ifMatch), user);
   }
 }

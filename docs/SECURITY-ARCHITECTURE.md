@@ -591,6 +591,7 @@ erDiagram
 | `connections:read`, `semantic_models:read`, `ontologies:read`, `data_agent:read`, `data_imports:read`, `llm_providers:read` | View these resources | ✅ | ✅ | ✅ |
 | `connections:write/delete/test`, `semantic_models:write/delete/generate`, `ontologies:write/delete`, `data_imports:write/delete` | Change these resources | ✅ | ✅ | ❌ |
 | `data_agent:write/delete` | Ask questions; delete own chats (with access to the ontology) | ✅ | ✅ | ✅ |
+| `data_agent:share` | Make public links to own chats, while they are switched on | ✅ | ✅ | ❌ |
 | `llm_providers:write/delete` | Manage LLM providers | ✅ | ❌ | ❌ |
 | `oauth_clients:read/write` | OAuth clients for AI apps (MCP) | ✅ | ❌ | ❌ |
 | `benchmarks:read/run` | View and run benchmarks | ✅ | ❌ | ❌ |
@@ -609,7 +610,7 @@ The source of truth is `apps/api/prisma/seed.ts` (names in `apps/api/src/common/
 
 ### Shared resources
 
-Semantic models are system-level: the `semantic_models` permissions decide what a user may do, on every model. Connections and ontologies also need [access to the item](#access-per-item-epic-1372-partly-in-force), and a data import belongs to the person who created it: only they and administrators see it and its runs. Storage objects belong to their uploader ([File Storage Security](#7-file-storage-security)).
+Connections, semantic models and ontologies need the role permission and [access to the item](#access-per-item-epic-1372-partly-in-force). A data import belongs to the person who created it: only they and administrators see it and its runs. Storage objects belong to their uploader ([File Storage Security](#7-file-storage-security)).
 
 ### Access per item (epic #1372, partly in force)
 
@@ -617,11 +618,12 @@ The design of access to single connections, semantic models and ontologies is in
 
 - **In force:** the Share API (`/api/{connections,semantic-models,ontologies}/:id/access`, [API.md](API.md#sharing)), every route under `/api/ontologies` (reads `use`, writes `edit`, deletion and sharing `owner`; [rules](specs/ACCESS-CONTROL.md#8-ontologies)), and every way to ask: the Data Agent and MCP need `use` on the ontology, and home and work in progress show only what the person reaches ([rules](specs/ACCESS-CONTROL.md#9-data-agent)).
 - **LLM models** ([rules](specs/ACCESS-CONTROL.md#llm-models)): who can use a model is checked by the Share API (`/api/llm/models/:id/access`, administrators only), by `GET /api/llm/models` and by every Data Agent question, when it is stored and again when its answer starts.
-- **Connections, the catalog, schema discovery and data imports** ([rules](specs/ACCESS-CONTROL.md#6-connections-catalog-discovery-and-data-imports)): reading a connection, its tables and naming it in a semantic model need `use`; changing, testing, deleting and sharing it need `owner`. With `use` only the name, type, database, description and capabilities are shown. Only administrators create a connection, test unsaved settings or change settings. A data import is visible to its creator and administrators only, and the storage settings of its connection to administrators only.
+- **Connections, the catalog, schema discovery and data imports** ([rules](specs/ACCESS-CONTROL.md#6-connections-catalog-discovery-and-data-imports)): reading a connection, its tables and naming it in a semantic model need `use`; changing, testing, deleting and sharing it need `owner`. With `use` only the name, type, database, description and capabilities are shown. Only administrators create a connection, test unsaved settings or change settings, and Contributors on their own connections while `access.contributorsCreateConnections` is on (default off). **With it on, Knecta's server connects to addresses that Contributors choose, internal ones included:** limit what the server can reach with network rules. The switch is read from the database when it decides, for a change of settings in the transaction that writes it, and one that cannot be read refuses. An owner who is not an administrator sends the password again to change where a connection points. A data import is visible to its creator and administrators only, and the storage settings of its connection to administrators only.
 - **Storage connections:** with a `pathPrefix` the connection reads that folder only. Without one it reads what its login may, other buckets included ([rules](specs/CLOUD-STORAGE-CONNECTIONS.md#what-a-storage-connection-can-read)).
 - **A failing data source:** its text reaches a person only through "Test connection", or as an SQL error about their own statement, with addresses replaced. Schema discovery answers a reason code, and the logs of these failures hold ids, reasons and codes ([rules](specs/ACCESS-CONTROL.md#what-a-failing-data-source-says)).
 - **How:** one service decides (`AccessService`), with no cache between requests. A route declares what it needs in `@Auth({ access })`, and `AccessGuard` checks it after the permissions and the feature switches.
-- **Not in force:** semantic models. **Permissions alone decide there**, as the section above says, except that naming a connection needs access to it. A person who lost access to an ontology can still make a public link to an old chat, until ACC.8. There is no row-level security. The areas still open are listed in `apps/api/test/architecture/access-control.spec.ts`.
+- **Semantic models** ([rules](specs/ACCESS-CONTROL.md#7-semantic-models)): reads need `use`, writes `edit`, deletion `owner`. "Can edit" never opens a connection: without `use` on a connection the model reads, a person changes texts and review decisions only (403 `CONNECTION_ACCESS_REQUIRED`), judged inside the write's transaction.
+- There is no row-level security.
 - **Work without a person** (scheduled and triggered check-ups, retention, projections) passes no access check.
 - **Changing access** needs level `owner`, the write permission and a web session (never a personal access token or MCP). Each change is audited with ids and levels only; the right to share is read again under a lock on the item.
 
@@ -1831,6 +1833,11 @@ Every assistant message that ends writes `data_agent.answer_completed` to `audit
 ### Public share view
 
 `GET /api/data-agent/share/:shareToken` needs no sign-in: anyone with the link can read the chat, including the stored first rows of each step result. Traces and the top-level metadata keys are allowlists: **a new trace column or metadata key is not public until it is added there.** The content of an allowed key, such as `stepResults` or `plan`, is shared as stored, so treat a new field inside one as public.
+
+- **Who makes a link:** the owner of the chat, with `data_agent:share` (Contributor and Admin, not Viewer) and access to the ontology, while `access.publicChatLinks.enabled` is on. It is off on a new installation.
+- **When a link opens:** only while it is not revoked or expired, the switch is on, and the owner of the chat has an active account and access to the ontology. Everything is read from the database on each request, so a change closes the link on every server at once.
+- **When it does not open:** 410 with one message, which does not say why. No view is counted. An unknown token is 404.
+- The owner can always see and revoke their link. Rules: [ACCESS-CONTROL](specs/ACCESS-CONTROL.md#public-links).
 
 Each entry of a message's `traces` holds only `callIndex`, `phase`, `stepId`, `purpose`, `provider`, `model`, `promptTokens`, `completionTokens`, `totalTokens`, `durationMs`, `timeToFirstTokenMs`. Prompts, replies, tool calls, errors, ids and reasoning summaries are not returned. The shared page lists the steps without a detail view. The message metadata is sanitized as described in [`specs/DATA_AGENT.md`](specs/DATA_AGENT.md) section 11.
 

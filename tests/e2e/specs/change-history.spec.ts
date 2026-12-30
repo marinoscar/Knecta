@@ -9,6 +9,7 @@
  * called but the stand-in embeddings of the ontology build.
  */
 import { expect, test, type Page } from '@playwright/test';
+import { chooseInMore } from '../helpers/header.helper';
 import { shareItem } from '../helpers/share.helper';
 
 const env = (name: string) => process.env[name] ?? '';
@@ -95,7 +96,7 @@ async function waitUntilBuilt(page: Page, version: number): Promise<void> {
 
 async function rebuildFromOntologyPage(page: Page): Promise<void> {
   await page.goto(`/ontologies/${ONTOLOGY}`);
-  await page.getByRole('button', { name: 'Rebuild', exact: true }).click();
+  await chooseInMore(page, 'Rebuild');
   await page.getByRole('dialog', { name: 'Rebuild ontology graph?' }).getByRole('button', { name: 'Rebuild' }).click();
 }
 
@@ -210,7 +211,7 @@ test.describe('change history of a semantic model', () => {
       osi.metrics = osi.metrics.filter((m: any) => m.name !== METRIC);
       osi.metrics[0].description = 'Descripción del archivo importado';
       await page.goto(`/semantic-models/${MODEL}`);
-      await page.getByRole('button', { name: 'Import', exact: true }).click();
+      await chooseInMore(page, 'Import');
       // The kind of file comes first; an Excel workbook unless the person says otherwise (#1266)
       await page.getByRole('button', { name: 'YAML or JSON' }).click();
       const dialog = page.getByRole('dialog', { name: 'Import an Ossie document' });
@@ -243,6 +244,9 @@ test.describe('change history of a semantic model', () => {
   });
 
   test('a person who cannot write reads the history and is offered no restore', async ({ page }) => {
+    await signIn(page, VIEWER_EMAIL, 'viewer'); // signed in once, so that there is a user to share with
+    await signIn(page);
+    await shareItem(page.request, token, 'semantic-models', MODEL, VIEWER_EMAIL, 'use');
     await signIn(page, VIEWER_EMAIL, 'viewer');
     const restoreButtons = () => page.getByRole('button', { name: /restore/i });
 
@@ -251,7 +255,7 @@ test.describe('change history of a semantic model', () => {
       await expect(historyRows(page).first()).toBeVisible();
       await expect(page.getByRole('link', { name: `View version ${editedIn}` })).toBeVisible();
       await expect(restoreButtons()).toHaveCount(0);
-      await expect(page.getByRole('button', { name: 'Import', exact: true })).toHaveCount(0);
+      for (const name of ['Import', 'More']) await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0);
     });
 
     await test.step('a version and the history of an element', async () => {

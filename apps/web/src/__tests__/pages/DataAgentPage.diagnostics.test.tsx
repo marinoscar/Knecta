@@ -1,5 +1,6 @@
 // Where the chat page offers the diagnostics downloads (DIAG.6, #520): by
-// `features.diagnostics.enabled`, never on a benchmark trial chat.
+// `features.diagnostics.enabled`, never on a benchmark trial chat. Also the
+// feedback switch, and "Share" by `features.publicLinks` (ACC.8, #1382).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -19,6 +20,7 @@ vi.mock('../../hooks/useSystemSettings');
 vi.mock('../../services/api', () => ({
   getHomeSummary: vi.fn(),
   getDataChats: vi.fn(),
+  getChatShareStatus: vi.fn(),
   getDataAgentFeatures: vi.fn(() =>
     Promise.resolve({ webSearch: { enabled: false }, suggestions: { enabled: true } }),
   ),
@@ -28,13 +30,14 @@ vi.mock('../../services/api', () => ({
 vi.mock('../../components/data-agent/ChatView', async () => {
   const { ShowChatListButton } = await import('../../components/data-agent/ChatHeader');
   return {
-    ChatView: ({ chat, chatListCollapsed, onShowChatList, showChatListButtonRef, diagnosticsEnabled, feedbackEnabled, onToggleInsightsPanel }: ChatViewStubProps) => (
+    ChatView: ({ chat, chatListCollapsed, onShowChatList, showChatListButtonRef, diagnosticsEnabled, feedbackEnabled, onShare, onToggleInsightsPanel }: ChatViewStubProps) => (
       <div data-testid="chat-view" data-diagnostics={String(Boolean(diagnosticsEnabled))} data-feedback={String(feedbackEnabled)}>
         {chatListCollapsed && onShowChatList && (
           <ShowChatListButton ref={showChatListButtonRef} onClick={onShowChatList} />
         )}
         {chat?.name}
         <button onClick={onToggleInsightsPanel}>Toggle insights</button>
+        {onShare && <button onClick={onShare}>Share</button>}
       </div>
     ),
   };
@@ -52,7 +55,7 @@ import { useLlmModels } from '../../hooks/useLlmModels';
 import { SONNET } from '../helpers/models';
 import { useUserSettings } from '../../hooks/useUserSettings';
 import { useSystemSettings } from '../../hooks/useSystemSettings';
-import { getDataAgentFeatures, getDataChats, getHomeSummary } from '../../services/api';
+import { getChatShareStatus, getDataAgentFeatures, getDataChats, getHomeSummary } from '../../services/api';
 
 interface ChatViewStubProps {
   chat: DataChat | null;
@@ -61,6 +64,7 @@ interface ChatViewStubProps {
   showChatListButtonRef?: Ref<HTMLButtonElement>;
   diagnosticsEnabled?: boolean;
   feedbackEnabled?: boolean;
+  onShare?: () => void;
   onToggleInsightsPanel?: () => void;
 }
 
@@ -212,5 +216,47 @@ describe('DataAgentPage and the feedback switch (#980)', () => {
     renderAt('/agent/chat-1');
     await waitFor(() => expect(chatView()).toHaveAttribute('data-diagnostics', 'true'));
     expect(chatView()).toHaveAttribute('data-feedback', expected);
+  });
+});
+
+describe('DataAgentPage and public links (ACC.8, #1382)', () => {
+  const share = () => screen.queryByRole('button', { name: 'Share' });
+  const open = async (publicLinks: object) => {
+    vi.mocked(getDataAgentFeatures).mockResolvedValue({ ...features({ enabled: true }), ...publicLinks });
+    renderAt('/agent/chat-1');
+    await waitFor(() => expect(chatView()).toHaveAttribute('data-diagnostics', 'true'));
+  };
+
+  it('offers Share to a person who can make a link, without asking for one', async () => {
+    await open({ publicLinks: { enabled: true } });
+    expect(share()).toBeInTheDocument();
+    expect(getChatShareStatus).not.toHaveBeenCalled();
+  });
+
+  it('hides it when they cannot and the chat has no link', async () => {
+    vi.mocked(getChatShareStatus).mockRejectedValue(new Error('No active share found for this chat'));
+    await open({ publicLinks: { enabled: false } });
+    await waitFor(() => expect(getChatShareStatus).toHaveBeenCalledWith('chat-1'));
+    expect(share()).not.toBeInTheDocument();
+  });
+
+  it('keeps it for a link made before, to revoke it', async () => {
+    vi.mocked(getChatShareStatus).mockResolvedValue({ id: 's' } as Awaited<ReturnType<typeof getChatShareStatus>>);
+    await open({ publicLinks: { enabled: false } });
+    expect(await screen.findByRole('button', { name: 'Share' })).toBeInTheDocument();
+  });
+
+  it('hides it on a chat whose ontology the person no longer has', async () => {
+    withChat({ ontologyAccess: 'none' });
+    vi.mocked(getChatShareStatus).mockRejectedValue(new Error('No active share found for this chat'));
+    await open({ publicLinks: { enabled: true } });
+    await waitFor(() => expect(getChatShareStatus).toHaveBeenCalled());
+    expect(share()).not.toBeInTheDocument();
+  });
+
+  it('hides it while an older API does not say', async () => {
+    await open({});
+    expect(share()).not.toBeInTheDocument();
+    expect(getChatShareStatus).not.toHaveBeenCalled();
   });
 });

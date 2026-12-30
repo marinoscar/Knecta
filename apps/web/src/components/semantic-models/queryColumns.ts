@@ -6,6 +6,7 @@
  * `authoring/dataset/query/queryDataset`).
  */
 import { ApiError } from '../../services/api';
+import { accessSentence } from '../../services/errorCodes';
 import type { DatasetColumns } from '../../services/semanticModelDatasetColumns';
 import { retryAfterSeconds } from '../../services/semanticModelSuggestions';
 import type { ColumnInfo } from '../../types';
@@ -27,7 +28,7 @@ export function queryColumnsErrorMessage(err: unknown): string {
     const s = retryAfterSeconds(err);
     return `Too many query runs. Try again in ${s ? `${s} ${s === 1 ? 'second' : 'seconds'}` : 'a minute'}.`;
   }
-  if (err.status === 403) return 'You do not have permission to read the columns of this dataset.';
+  if (err.status === 403) return accessSentence(err.code) ?? 'You do not have permission to read the columns of this dataset.';
   if ((err.status === 503 && err.kind !== 'unavailable') || err.code === 'CATALOG_UNAVAILABLE') {
     const reason = (err.details as { reason?: unknown } | undefined)?.reason;
     const why = typeof reason === 'string' ? queryReasonSentence(reason) : null;

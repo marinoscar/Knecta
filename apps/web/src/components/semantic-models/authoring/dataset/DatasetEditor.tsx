@@ -57,6 +57,7 @@ import { QuerySourceBlock } from './query/QuerySourceBlock';
 import { isQueryDataset, listOf, originOf, shortTable, tablesNamedIn, uncheckedSince, withQuery, type QueryOrigin } from './query/queryDataset';
 import type { TestedQuery } from './query/QueryStep';
 import { checkInWords, inWords, saveNewQueryDataset } from './query/saveNewQueryDataset';
+import { useWarehouseAccess } from '../../../access/WarehouseAccess';
 import { confirmRename } from './RenameDependents';
 import { findStoredField } from './storedField';
 
@@ -128,11 +129,12 @@ function columnFieldGone(fragment: Fragment, columns: string[]): string | null {
 
 export function DatasetEditor({ modelId, modelVersion, document, source, opened, initialFragment: newFragment, fromTable, query, startWithQuery = false, canWrite, onSaved, onClose, onReload }: DatasetEditorProps) {
   const confirm = useConfirm();
+  const warehouse = useWarehouseAccess();
   const [initialFragment] = useState<Fragment>(() => opened?.fragment ?? newFragment ?? emptyDataset(source?.choice));
   const [rows, setRows] = useState<DraftRelationship[]>(() =>
     fromTable ? foreignKeyRows(fromTable.relationships.map((r) => r.fragment), nameOf(initialFragment)) : [],
   );
-  const [open, setOpen] = useState<Open>(() => (startWithQuery && canWrite && source && opened && isQueryDataset(opened.fragment) ? { kind: 'query' } : null));
+  const [open, setOpen] = useState<Open>(() => (startWithQuery && canWrite && source && opened && !warehouse.blocks(opened.fragment) && isQueryDataset(opened.fragment) ? { kind: 'query' } : null));
   const [compact, setCompact] = useState(false);
   const [notice, setNotice] = useState<{ text: string; severity: 'info' | 'success' | 'warning' | 'error'; reload?: boolean } | null>(null);
   /** The model version a write of a field or relationship made; until it is loaded the form shows the one before. */
@@ -153,6 +155,8 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
   /** #647: the connection chosen for a new dataset goes with every request about it. */
   const datasetSource = opened ? undefined : source?.choice;
 
+  const textsOnly = opened && warehouse.blocks(opened.fragment) ? warehouse.reason : null;
+
   const editor = useElementEditor<DatasetCheckResult>({
     modelId,
     modelVersion,
@@ -160,6 +164,7 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
     element: opened?.element ?? null,
     initialFragment,
     canWrite,
+    textsOnly,
     fallbackName: 'the new dataset',
     // A new dataset from a query: the query was written and tested before this editor opened
     unsavedWork: query !== undefined,
@@ -345,7 +350,7 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
       sql={sql}
       reads={reads}
       source={source}
-      readOnly={locked || !canWrite}
+      readOnly={locked || !canWrite || textsOnly !== null}
       onEditQuery={() => (query ? query.onEditQuery(fragment) : setOpen({ kind: 'query' }))}
       onTested={setOrigin}
       problem={sourceProblem.error ? String(sourceProblem.helperText) : null}
@@ -455,6 +460,7 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
         onAddColumns={source && (!isQuery || opened) ? () => setOpen({ kind: 'columns' }) : null}
         {...(querySource ? { query: { source: querySource, from: origin?.from ?? {} } } : {})}
         lockedFields={queryColumns}
+        structureLocked={textsOnly}
         onEditField={(index) => void editField(index)}
         onRemoveField={(index) => void removeField(index)}
         storedFields={storedFields}
@@ -467,6 +473,7 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
           modelVersion={modelVersion}
           {...(locked ? {} : { onAdd: addRelationship, onEdit: editRelationship })}
           blocked={storedBlocked}
+          addBlocked={textsOnly}
         />
       ) : query ? (
         <Typography variant="body2" color="text.secondary">
@@ -510,7 +517,7 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
                   Check runs the query read-only and proves the primary key again. Nothing is stored.
                 </Typography>
               </Box>
-              <Button variant="outlined" onClick={() => void editor.check()} disabled={!editor.canCheck} sx={{ minHeight: 44 }}>
+              <Button variant="outlined" onClick={() => void editor.check()} disabled={!editor.canCheck} title={textsOnly ?? undefined} sx={{ minHeight: 44 }}>
                 Check
               </Button>
             </Box>
@@ -552,6 +559,7 @@ export function DatasetEditor({ modelId, modelVersion, document, source, opened,
                       : null,
               })}
           canWrite={canWrite}
+          textsOnly={textsOnly}
           onClose={close}
           onReload={open.stored ? () => editor.reload(false) : onReload}
         />

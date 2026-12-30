@@ -285,6 +285,7 @@ describeIfDb('A new semantic model from a workbook (PostgreSQL, #1263)', () => {
         status: 'ready',
         connectionId,
         databaseName: 'shop',
+        ownerUserId: userId,
         sources: { create: ['shop', 'support'].map((key, position) => ({ connectionId, databaseName: key, key, position })) },
         model: {
           version: '0.1.1',

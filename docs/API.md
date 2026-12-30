@@ -1079,7 +1079,7 @@ Search the active people and the groups an item can be shared with. Needs **one 
 
 ### Sharing
 
-Who owns a connection, a semantic model or an ontology, and whom it is shared with; and who can use an LLM model. Design: [Access control](specs/ACCESS-CONTROL.md). **Besides these routes, every route under `/ontologies` checks the access** ([Ontologies](#ontologies)), and so do the [Data Agent](#data-agent), MCP, [home](#get-homesummary) and [work in progress](#get-jobsmine). The other routes of connections, the catalog, data imports and semantic models still decide by the role permission alone.
+Who owns a connection, a semantic model or an ontology, and whom it is shared with; and who can use an LLM model. Design: [Access control](specs/ACCESS-CONTROL.md). **Besides these routes, every route under `/ontologies` checks the access** ([Ontologies](#ontologies)), and so do the routes of connections, the catalog and semantic models, the [Data Agent](#data-agent), MCP, [home](#get-homesummary) and [work in progress](#get-jobsmine). A data import is visible to its creator and administrators only.
 
 The same four routes exist under the first three prefixes, and three of them, without the owner route, for an LLM model:
 
@@ -1832,13 +1832,13 @@ Each route needs its role permission and a level on the connection: `use`, or ow
 | `GET /connections/:id`, the four discovery routes | `use` |
 | `GET /connections/:id/query-history`, `GET /catalog/usage` | `use` |
 | `PATCH`, `DELETE /connections/:id`, `POST /connections/:id/test`, `PUT /connections/:id/query-history` | `owner` |
-| `POST /connections`, `POST /connections/test` | No item yet: administrators only |
+| `POST /connections`, `POST /connections/test` | No item yet: administrators, and Contributors while `access.contributorsCreateConnections` is on |
 
 A connection you have no access to is 404, as an unknown id. With `use` on a route that needs `owner`, the answer is 403 `ACCESS_LEVEL_REQUIRED`.
 
 **Fields.** Owners and administrators get every field below (never the password). With `use`, only `id`, `name`, `description`, `dbType`, `databaseName`, `capabilities` and `access`. The connection a data import made signs in to Knecta's own storage: its owner, unless an administrator, gets the `use` fields and `hasCredential`, `lastTestedAt`, `lastTestResult`, `createdAt`, `updatedAt` and `createdByUserId`, never its host, port, user name, options or test message.
 
-**Settings.** Every field but `name` and `description` is a setting. A setting sent with its stored value is no change; a `password` is always one. Only administrators create connections, test unsaved settings or change settings; anyone else gets 403 `CONNECTION_CREATION_RESTRICTED`. An owner who is not an administrator can still change the name and description, test, share and delete.
+**Settings.** Every field but `name` and `description` is a setting. A setting sent with its stored value is no change; a `password` is always one. Administrators create connections, test unsaved settings and change settings. Contributors do too, on their own connections, while [`access.contributorsCreateConnections`](specs/SETTINGS.md#access-switches-access-1382) is on (off by default). Anyone else gets 403 `CONNECTION_CREATION_RESTRICTED`. The settings of a connection made by a data import are for administrators only, with the switch on too. An owner can always change the name and description, test, share and delete.
 
 #### GET /connections
 
@@ -1857,34 +1857,37 @@ A connection you have no access to is 404, as an unknown id. With `use` on a rou
 **Response:**
 ```json
 {
-  "data": [
-    {
-      "id": "uuid",
-      "name": "Production DB",
-      "description": "Main production database",
-      "dbType": "postgresql",
-      "host": "db.example.com",
-      "port": 5432,
-      "databaseName": "myapp",
-      "username": "dbuser",
-      "hasCredential": true,
-      "useSsl": true,
-      "options": {},
-      "lastTestedAt": "2024-01-01T12:00:00.000Z",
-      "lastTestResult": true,
-      "lastTestMessage": "Connection successful",
-      "createdAt": "2024-01-01T00:00:00.000Z",
-      "updatedAt": "2024-01-01T12:00:00.000Z"
-    }
-  ],
-  "meta": {
+  "data": {
+    "items": [
+      {
+        "id": "uuid",
+        "name": "Production DB",
+        "description": "Main production database",
+        "dbType": "postgresql",
+        "host": "db.example.com",
+        "port": 5432,
+        "databaseName": "myapp",
+        "username": "dbuser",
+        "hasCredential": true,
+        "useSsl": true,
+        "options": {},
+        "lastTestedAt": "2024-01-01T12:00:00.000Z",
+        "lastTestResult": true,
+        "lastTestMessage": "Connection successful",
+        "createdAt": "2024-01-01T00:00:00.000Z",
+        "updatedAt": "2024-01-01T12:00:00.000Z"
+      }
+    ],
     "total": 10,
     "page": 1,
     "pageSize": 20,
-    "totalPages": 1
+    "totalPages": 1,
+    "canCreate": true
   }
 }
 ```
+
+`canCreate` says whether you can create a connection now: `connections:write`, and an administrator or a Contributor while `access.contributorsCreateConnections` is on.
 
 **Field Descriptions:**
 | Field | Type | Description |
@@ -1951,7 +1954,7 @@ Each connection, here and in `GET /connections/:id`, also has `capabilities: { "
 
 #### POST /connections
 
-**Requires:** `connections:write` permission, administrators only - Create a new database connection. You are its owner, and it is private until you [share](#sharing) it.
+**Requires:** `connections:write` permission; administrators, and Contributors while `access.contributorsCreateConnections` is on (else 403 `CONNECTION_CREATION_RESTRICTED`) - Create a new database connection. You are its owner, and it is private until you [share](#sharing) it.
 
 **Request Body:**
 ```json
@@ -2036,13 +2039,13 @@ Each connection, here and in `GET /connections/:id`, also has `capabilities: { "
 
 **Error Cases:**
 - 400 Bad Request - Invalid input (name too long, invalid dbType, missing required fields)
-- 403 `CONNECTION_CREATION_RESTRICTED` - You are not an administrator
+- 403 `CONNECTION_CREATION_RESTRICTED` - You are not an administrator, and Contributors may not create connections now
 
 ---
 
 #### PATCH /connections/:id
 
-**Requires:** `connections:write` permission and level `owner` - Update an existing connection. Changing a [setting](#access-to-a-connection) is for administrators.
+**Requires:** `connections:write` permission and level `owner` - Update an existing connection. Changing a [setting](#access-to-a-connection) also needs the right to create connections: 403 `CONNECTION_CREATION_RESTRICTED`.
 
 **Parameters:**
 - `id` (UUID) - Connection ID
@@ -2065,7 +2068,7 @@ Each connection, here and in `GET /connections/:id`, also has `capabilities: { "
 - Setting `password` to an empty string (`""`) clears the stored credential
 - Setting `password` to a non-empty string updates the credential (encrypted)
 
-**Settings.** Who may change one: [Access to a connection](#access-to-a-connection). The check and the write happen under a lock on the connection, so the rules hold with several API servers.
+**Settings.** Who may change one: [Access to a connection](#access-to-a-connection). An owner who is not an administrator sends `password` again to change `dbType`, `host`, `port`, `useSsl` or `options` while one is stored: 400 `CONNECTION_PASSWORD_REQUIRED`. The switch is read, and the row checked and written, in one transaction under a lock on the connection, so the rules hold with several API servers. Nothing is changed when one refuses.
 
 **Response:**
 ```json
@@ -2094,9 +2097,9 @@ Each connection, here and in `GET /connections/:id`, also has `capabilities: { "
 **Error Cases:**
 - 404 Not Found - Connection not found, or you have no access to it
 - 403 Forbidden - Insufficient permissions, or `ACCESS_LEVEL_REQUIRED` (you are not its owner)
-- 403 `CONNECTION_CREATION_RESTRICTED` - A setting would change and you may not change it: you are not an administrator. This is always so for the connection of a data import. Nothing is changed
+- 403 `CONNECTION_CREATION_RESTRICTED` - A setting would change and you may not change it (see "Settings" above). Nothing is changed
 - 400 Bad Request - Invalid input
-- 400 `CONNECTION_PASSWORD_REQUIRED` - A person who is not an administrator changes `dbType`, `host`, `port`, `useSsl` or `options` of a connection with a stored password without sending `password`. Today only administrators can change settings, so this is reachable only once others may create connections ([ACC.8](https://github.com/marinoscar/knecta/issues/1382))
+- 400 `CONNECTION_PASSWORD_REQUIRED` - A person who is not an administrator changes `dbType`, `host`, `port`, `useSsl` or `options` of a connection with a stored password without sending `password`
 
 ---
 
@@ -2132,7 +2135,7 @@ The stored credential is removed with the row.
 
 #### POST /connections/test
 
-**Requires:** `connections:test` permission, administrators only (403 `CONNECTION_CREATION_RESTRICTED`) - Test connection parameters without saving. Answers **201**, whether the test succeeds or fails.
+**Requires:** `connections:test` permission; administrators, and Contributors while `access.contributorsCreateConnections` is on (else 403 `CONNECTION_CREATION_RESTRICTED`) - Test connection parameters without saving. Answers **201**, whether the test succeeds or fails.
 
 **Request Body:**
 ```json
@@ -3052,12 +3055,18 @@ Full reference: [`docs/specs/SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md). Thi
 
 Every stored model is validated against the vendored official Ossie 0.1.1 JSON Schema (tag `osi-0.1.1-rc1`) after normalization: the root `version: "0.1.1"` is added and Knecta-only values (`data_type`, `is_primary_key`, `sample_data`, relationship `column_types`, `source`, `confidence`, `overlap_ratio`, dataset `label`) are stored in `custom_extensions` as `{ "vendor_name": "COMMON", "data": "{\"knecta\":{...}}" }`.
 
+**Access to the model.** Every route below also needs a level on the model: reads and drift `use`; writes and the traces of a run `edit`; deletion `owner` ([rules](specs/ACCESS-CONTROL.md#7-semantic-models)). No access is the 404 of an unknown id, before any rate limit; a level too low is 403 `ACCESS_LEVEL_REQUIRED`. The list is filtered. Whoever makes a model owns it. `SEMANTIC_MODEL_NAME_TAKEN` counts every model of the platform, so it tells that the name exists.
+
+**The connection rule.** Without `use` on a connection the model reads, an editor changes texts, renames, accepts and rejects only. Anything that changes the structure or reads the data source is **403 `CONNECTION_ACCESS_REQUIRED`** with `details: { sourceKeys }` (keys only). A single write is judged on the connections of the datasets concerned; regeneration and drift need all. [What counts as text](specs/ACCESS-CONTROL.md#what-counts-as-text). `GET /semantic-models/:id` answers `access.canReadWarehouse`, and from level `edit` also `access.missingSources: [{ sourceKey, connectionName, ownerName }]` (display name, never an email). Everyone who reads a model sees the names of its connections.
+
+**Runs.** Reading a run needs `use` on its model; traces, cancel, stream and delete need `edit`. A run without a model belongs to the person who started it, and to administrators. An unknown run and a run you cannot reach are the same 404. A run that failed unexpectedly reads `The run ended because of an unexpected error; the log of the server names its kind`. Background jobs keep the rights checked when they started, except a workbook import, which is judged again when it writes.
+
 **Access to a connection you name.** Every way to name a connection needs level `use` on it, also one the model already reads: `selection`, `sourceMap`, `defaultSource`, `connectionId` and `datasetSource` in the routes of this section. Without it the answer is the 404 of an unknown connection, next to the `connections:read` permission (403). A `sourceKey` is not checked this way.
 
 | Method | Path | Permission | Notes |
 |--------|------|------------|-------|
 | GET | `/semantic-models`, `/semantic-models/:id` | `semantic_models:read` | Each model carries `sources` (see "Sources and runs" below); list filter `?connectionId=` matches any source. Each model carries `specVersion`, `specValid`, `specProblems` (`[{ pointer, message }]`) and `specValidatedAt`; all `null` before the first validation. `GET /semantic-models/:id` also returns `lastRun: { id, outcome, failedTables } \| null` and `failedTables: [{ table, reasonCode, message, runId }]` (outstanding failed tables of all completed runs, SMQ.16). Both carry `hasGenerationContext` (SMS.1), never the context text |
-| DELETE | `/semantic-models/:id` | `semantic_models:delete` | **202** with the model in `status: "deleting"` and its [`deletion`](#deleting-a-semantic-model-826); it is deleted in the background, with its runs and their traces. 404 unknown model. Nothing is deleted on 409 `SEMANTIC_MODEL_IN_USE` (an ontology of any status uses the model; `details.ontologies: [{ id, name }]`; delete those first), `RUN_IN_PROGRESS` (a run is pending or running; `details.runId`) or `SEMANTIC_MODEL_DELETING` |
+| DELETE | `/semantic-models/:id` | `semantic_models:delete` | **202** with the model in `status: "deleting"` and its [`deletion`](#deleting-a-semantic-model-826); it is deleted in the background, with its runs and their traces. 404 unknown model. Nothing is deleted on 409 `SEMANTIC_MODEL_IN_USE` (an ontology of any status uses the model; `details: { ontologies: [{ id, name }], hidden }`, only ontologies you have access to, `hidden` counting the others; delete those first), `RUN_IN_PROGRESS` (a run is pending or running; `details.runId`) or `SEMANTIC_MODEL_DELETING` |
 | POST | `/semantic-models/:id/deletion/continue` | `semantic_models:delete` | Go on with a stopped deletion, at its first step that is not done. No body. **202** as for `DELETE`. 404 unknown model, or one that is not being deleted; 409 `DELETION_RUNNING` |
 | GET | `/semantic-models/:id/context` | `semantic_models:read` | 200 `{ semanticModelId, context (joined text, or null), parts: [{ id, kind: text\|file\|sql, title, text, addedBy: { id, name } \| null, addedAt, fileName, mime, bytes, pages, pagesWithoutText, chars, words, readStatus: read\|partial\|unreadable \| null, readCode, sections: { total, general, targeted } }], length, createdBy: { id, name } \| null, updatedBy: { id, name } \| null, updatedAt, modelVersion, limits: { maxPdfMb, maxPages, maxFiles } }`; 404 unknown model. `context` is the whole saved context as one text; an AI step on the model reads all of it, or [a part of a large one](specs/SEMANTIC-MODELS.md#what-a-model-call-gets): the parts separated by a blank line, a file or SQL part preceded by `### File: <title>`, parts without text left out. For typed text the file fields and `words` are null; for a file read in the browser only `words` is set. Files [uploaded and not saved](#context-files) are not listed. `sections` counts the pieces the text of a part is split into, and those that name no table (`general`) or at least one (`targeted`): a typed text is one general section, a file that could not be read has none. No route returns their text. What a model call reads of a large context: [Generation context](specs/SEMANTIC-MODELS.md#what-a-model-call-gets) |
 | GET | `/semantic-models/:id/context/sections/:sectionId` | `semantic_models:read` | One section of the context. 200 `{ id, partId, title, fileName, kind, heading: string\|null, pageFrom, pageTo, text }`; 404 `CONTEXT_SECTION_NOT_FOUND` when the text was split again or removed |
@@ -3070,7 +3079,7 @@ Every stored model is validated against the vendored official Ossie 0.1.1 JSON S
 | GET | `/semantic-models/:id/evidence/summary` | `semantic_models:read` | What runs read from [views, SQL files and query history](specs/SEMANTIC-CONTEXT-AND-EVIDENCE.md#55-the-run) (a `query_history` source is one per connection). 200 `{ semanticModelId, claims, sources: [{ sourceKind: view\|sql_file\|query_history, sourceKey, connectionId, partId, title, status: read\|partial\|failed\|skipped, code, statementsRead, statementsParsed, failed, claims, runId, durationMs, readAt }] }` (the last read of each source; `claims` are counts by kind; counts and codes only; empty when no run has read SQL; files removed from the context are left out); 404. Not audited. |
 | POST | `/semantic-models/runs` | `semantic_models:generate` and `connections:read` | Create **and start** a generation run, 201 with its `progress` (see "Sources and runs" below and [`SEMANTIC-MODELS.md`](specs/SEMANTIC-MODELS.md#api-endpoints)). Body `{ draftId }` alone starts from a [draft](#drafts-of-new-models). Else the context is at most one of `contextParts: [{ kind: text\|file\|sql, title, text }]`, `context` and `instructions` (older name); no length limit (20 MB transport limit). 400 invalid body, more than one of the three, or text that cannot be stored; 409 `SEMANTIC_MODEL_NAME_TAKEN`, `RUN_IN_PROGRESS` (`details.runId`) or `LLM_NOT_CONFIGURED`; 413 `PAYLOAD_TOO_LARGE`. It becomes the context of the new model |
 | GET, POST, PATCH, PUT, DELETE | `/semantic-models/drafts` and below | `semantic_models:generate` | [Drafts of new models](#drafts-of-new-models) |
-| PATCH | `/semantic-models/:id` | `semantic_models:write` | A `model` body runs the structural checks first: 422 `{ message: "Semantic model validation failed", details: { fatalIssues, warnings } }`. Then it is normalized and validated: 422 `OSSIE_SCHEMA_INVALID` with `details: { specVersion, problems: [{ pointer, message }], truncated }`. Nothing is saved on either. With a `model`, 503 `BULK_TIMEOUT` when the write takes too long: nothing is changed. A success response adds `validation.normalization` and, only with a `model`, `ontologiesOutOfDate`: `[{ id, name, builtFromVersion }]`, the ontologies of the model whose graph does not match the stored document (told by the stored hash, not the version), by name; `[]` when there are none. It is absent when the list could not be read, which means unknown: the model is saved all the same. A new or changed query dataset in `model` is checked as in an import (422 `QUERY_NOT_READ_ONLY`, `QUERY_TABLE_NOT_FOUND`, `QUERY_TOO_LONG`, `PRIMARY_KEY_REQUIRED`, `QUERY_DATASETS_DISABLED`, also `SOURCE_REQUIRED`, `SOURCE_NOT_DISCOVERABLE`; `details { problems, truncated }`) |
+| PATCH | `/semantic-models/:id` | `semantic_models:write` | A `model` body runs the structural checks first: 422 `{ message: "Semantic model validation failed", details: { fatalIssues, warnings } }`. Then it is normalized and validated: 422 `OSSIE_SCHEMA_INVALID` with `details: { specVersion, problems: [{ pointer, message }], truncated }`. Nothing is saved on either. With a `model`, 503 `BULK_TIMEOUT` when the write takes too long: nothing is changed. A success response adds `validation.normalization` and, only with a `model`, `ontologiesOutOfDate`: `[{ id, name, builtFromVersion }]`, the ontologies of the model whose graph does not match the stored document (told by the stored hash, not the version), by name; `[]` when there are none. Only ontologies you have access to are listed; `ontologiesOutOfDateHidden` counts the others. Both are absent when the list could not be read, which means unknown: the model is saved all the same. A new or changed query dataset in `model` is checked as in an import (422 `QUERY_NOT_READ_ONLY`, `QUERY_TABLE_NOT_FOUND`, `QUERY_TOO_LONG`, `PRIMARY_KEY_REQUIRED`, `QUERY_DATASETS_DISABLED`, also `SOURCE_REQUIRED`, `SOURCE_NOT_DISCOVERABLE`; `details { problems, truncated }`) |
 | POST | `/semantic-models/validate` | `semantic_models:write` | 200 `{ isValid, fatalIssues, fixedIssues, warnings, specVersion, specValid, problems, truncated, normalization }`; saves nothing |
 | GET | `/semantic-models/:id/yaml` | `semantic_models:read` | 200 `{ yaml, name, specVersion, specValid, problems }`; the YAML editor's read. Delegates to the export code (stored 0.1.1 shape) and is not refused when the document does not conform. Not audited |
 | GET | `/semantic-models/:id/export?format=yaml\|json&spec=0.1.1\|0.3` | `semantic_models:read` | Attachment in the stored 0.1.1 shape or the Ossie 0.3.0.dev0 export shape; audited `semantic_model.exported`; see below |
@@ -3181,7 +3190,7 @@ The name check is made here only, against existing models. There is no database 
 
 `GET /semantic-models/runs/:runId`, `GET /semantic-models/runs` and `GET /semantic-models/:id/runs` (`semantic_models:read`) add to each run:
 
-- `sources: [{ key, connectionId, connectionName, dbType, databaseName }]`, one per connection and database, in the order of the run's tables; derived like `selection` for an older run. `key` is that of the source of the run's model that reads it, `null` when the run has no model or the model has no such source; two databases read through one source share its key. `connectionName` and `dbType` are `null` when the connection was deleted. Names only, as in the `sources` of a model.
+- `sources: [{ key, connectionId, connectionName, dbType, databaseName }]`, one per connection and database, in the order of the run's tables; derived like `selection` for an older run. `key` is that of the source of the run's model that reads it, `null` when the run has no model or the model has no such source; two databases read through one source share its key. `connectionName` and `dbType` are `null` when the connection was deleted, or when the model of the run does not have it and you may not use it. Names only, as in the `sources` of a model.
 - `contextSummary: { parts, files, characters }`: counts, never the text. `files` are the parts that are files; `characters` is the length of the joined text the AI read. All are 0 for a run without a context. `parts` and `files` are `null` when the run recorded its context as one text only (a regeneration, or a run from before #642).
 
 | Status and code | When |
@@ -3910,7 +3919,7 @@ A dry run writes nothing and is 200 also when the restore would be refused:
 }
 ```
 
-`undone` has the versions that the restore undoes, newest first, at most 50, with every field that the list of versions gives (shortened here); `undoneTotal` counts all. `counts` has only the kinds that change. `verifiedQueries` are the active ones that read a dataset or field that goes away or reads something else; `concepts` those whose mapping loses its data (warning `MAPPING_TARGET_MISSING`). Both are listed, never changed. `ontologiesOutOfDate` are the ontologies to rebuild after the restore.
+`undone` has the versions that the restore undoes, newest first, at most 50, with every field that the list of versions gives (shortened here); `undoneTotal` counts all. `counts` has only the kinds that change. `verifiedQueries` are the active ones that read a dataset or field that goes away or reads something else; `concepts` those whose mapping loses its data (warning `MAPPING_TARGET_MISSING`). Both are listed, never changed. `ontologiesOutOfDate` are the ontologies to rebuild after the restore. For a semantic model the three lists hold only ontologies you have access to, and `impact.hidden: { verifiedQueries, concepts, ontologiesOutOfDate }` counts the rest. A restore that changes more than texts, over a connection you may not use, is refused with 403 `CONNECTION_ACCESS_REQUIRED` (a dry run answers `canRestore: false`).
 
 A restore answers 200 `{ version, counts, impact }`, the same counts and impact. A refused one answers the first refusal, `{ code, message, details }`, and writes nothing:
 
@@ -5592,7 +5601,7 @@ Asking needs the permission and `use` on the ontology ([Access control](specs/AC
 | `POST /chats/:chatId/messages/:messageId/stream` | 403 `ONTOLOGY_ACCESS_REMOVED`; the message ends `failed` with `ontology_access_removed` |
 | `POST /preferences` for that ontology, `PATCH /preferences/:id` of one of its preferences | 404 |
 
-The owner of a chat still reads, exports, renames, rates and deletes it. `GET /chats/:id` answers `ontologyAccess`: `ok`, `none` (no access) or `off` (switched off for the Data Agent, or being deleted). An answer already being written finishes. A public link to an old chat can still be made and opened (until ACC.8). The id of the semantic model is not in the metadata of `GET /chats/:id` or of the stream events. In a [diagnostics bundle](#diagnostics-downloads-diag3) of your own chat it is left out without access to that model.
+The owner of a chat still reads, exports, renames, rates and deletes it. `GET /chats/:id` answers `ontologyAccess`: `ok`, `none` (no access) or `off` (switched off for the Data Agent, or being deleted). An answer already being written finishes. A public link to the chat no longer opens, and none can be made, but it can be revoked. The id of the semantic model is not in the metadata of `GET /chats/:id` or of the stream events. In a [diagnostics bundle](#diagnostics-downloads-diag3) of your own chat it is left out without access to that model.
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
@@ -5611,7 +5620,7 @@ The owner of a chat still reads, exports, renames, rates and deletes it. `GET /c
 | GET | `/chats/:chatId/diagnostics` | `data_agent:read` | Chat owner: download the diagnostics of the whole chat (below) |
 | PUT | `/chats/:chatId/messages/:messageId/feedback` | `data_agent:write` | Chat owner: rate an answer (below) |
 | DELETE | `/chats/:chatId/messages/:messageId/feedback` | `data_agent:write` | Chat owner: remove the rating (204) |
-| POST / GET / DELETE | `/chats/:id/share` | write / read / write | Public share link (below) |
+| POST / GET / DELETE | `/chats/:id/share` | `data_agent:share` / read / write | Public share link (below) |
 | GET | `/share/:shareToken` | Public | Shared chat, sanitized |
 | GET | `/ontologies/:id/starter-questions` | `data_agent:read` | At most 6 starter questions built in code (below); 409 `ONTOLOGY_NOT_AVAILABLE` when switched off |
 | GET, POST | `/preferences` | read / write | List, create or update a preference |
@@ -5663,7 +5672,7 @@ Specified in [`docs/specs/DATA_AGENT_RESEARCH.md`](specs/DATA_AGENT_RESEARCH.md)
 - **Send.** `POST /data-agent/chats/:id/messages` with `{ "content": "...", "mode": "deep_research" }`. The pending message stores `metadata.mode`; the stream route reads it.
 - **Stream.** The research run adds the events `research_brief`, `sub_question_start`, `sub_question_complete`, `finding`, `research_stopped` and `report`, and the phases `research_scope`, `research_investigate` (the investigation loop: tool events and `activity` kinds `retrieve_done`, `probe_done`, `submit_checked`), `research_reflect`, `research_combine`, `research_corroborate`, `research_report` (and the trace phase `research_outside_context`). Events of a sub-question's own run carry `subQuestionId`. `llm_call_end.responsePreview` of `research_report` holds slot ids, not answer text. `message_complete.metadata` carries `mode: "deep_research"`, `research` (`brief`, `located`, `report`, `reflections`, `limits`, `corroboration`, `droppedSubQuestions`, `scopeOutcome`, `budget`, when one applies `scope` (`toolsUnavailable`: the concept tools could not run; `clarificationResolved`: `option`, `ordinal`, `proceed` or `repeated`, a clarification settled without asking again, #961), and with `research.investigation.mode` `tools` `subQuestions[]`: `{ subQuestionId, investigation: { mode, toolCalls, retrieves, probes, submits, rejected: [{ code }], fallback?, crossSource? } }`), `evidence` (the primary finding's), `caveats`, `executedQueries`, `turnSummary` and, on a refusal, `cannotAnswer`. A clarification (`status: "clarification_needed"`) lists `clarificationQuestions[].options` (`{ label, interpretation }`). A reply that names one of them (its text, position or label, or a reply such as "Use your assumptions.", which takes the first) starts the run without asking again ([`docs/specs/DATA_AGENT_RESEARCH.md`](specs/DATA_AGENT_RESEARCH.md), section 2, "A reply to a clarification").
 - **`POST /data-agent/chats/:chatId/messages/:messageId/answer-now`.** 202 `{ "messageId": "...", "status": "stopping" }` (also while it is already stopping); 404 for a chat of another user; 409 `{ code: "RESEARCH_NOT_RUNNING" }` for a Standard message, a finished one, or one running on another API instance. The run stops at its next budget check (`research_stopped`, `cap: "user"`), then corroborates and writes the report. Audited `data_agent.answer_now` (ids and outcome).
-- **`GET /data-agent/features`** (`data_agent:read`): `{ "webSearch": { "enabled": false }, "suggestions": { "enabled": true }, "diagnostics": { "enabled": true }, "feedback": { "enabled": true }, "usage": { "enabled": true } }`. A Contributor needs no `system_settings:read` for it. Deep research has no switch, so it is not listed. `diagnostics.enabled` is `dataAgent.diagnostics.enabled`: whether Answers for administrators and the diagnostics downloads are on. `feedback.enabled` is `dataAgent.feedback.enabled`: whether the chat offers feedback. Both are edited at Administration > Answers > Settings. `usage.enabled` is true when `dataAgent.usage.enabled` and `dataAgent.diagnostics.enabled` are both on: whether [question usage](specs/QUESTION-USAGE.md) is shown.
+- **`GET /data-agent/features`** (`data_agent:read`): `{ "webSearch": { "enabled": false }, "suggestions": { "enabled": true }, "diagnostics": { "enabled": true }, "feedback": { "enabled": true }, "usage": { "enabled": true }, "publicLinks": { "enabled": true } }`. A Contributor needs no `system_settings:read` for it. Deep research has no switch, so it is not listed. `diagnostics.enabled` is `dataAgent.diagnostics.enabled`: whether Answers for administrators and the diagnostics downloads are on. `feedback.enabled` is `dataAgent.feedback.enabled`: whether the chat offers feedback. Both are edited at Administration > Answers > Settings. `usage.enabled` is true when `dataAgent.usage.enabled` and `dataAgent.diagnostics.enabled` are both on: whether [question usage](specs/QUESTION-USAGE.md) is shown. `publicLinks.enabled` is about the caller: whether they can make a public link now, with `data_agent:share` and `access.publicChatLinks.enabled` on.
 - **Share view.** A shared research message keeps `mode` and `research.brief` (interpretation, concepts, sub-question texts, `noData`) and `research.report` (answer, findings without ids, unanswered, assumptions, `stoppedBy`), with the evidence stripped as for a Standard message.
 
 #### GET /data-agent/chats/:chatId/messages/:messageId/traces
@@ -6339,7 +6348,7 @@ Audited `data_agent.answer_stopped` (ids only).
 #### POST /data-agent/chats/:id/share
 Create a public share link for a chat conversation. Idempotent — returns existing active share if one exists.
 
-**Permission:** `data_agent:write` (owner only)
+**Permission:** `data_agent:share` (Contributor and Admin; owner only), and access to the ontology of the chat
 
 **Request Body:**
 ```json
@@ -6365,13 +6374,16 @@ Create a public share link for a chat conversation. Idempotent — returns exist
 }
 ```
 
-**Error Cases:**
+**Error Cases**, in the order they are checked:
+- 403 Forbidden - Missing `data_agent:share`
 - 404 Not Found - Chat not found or not owned by user
+- 403 `PUBLIC_LINKS_DISABLED` - `access.publicChatLinks.enabled` is off
+- 403 `ONTOLOGY_ACCESS_REMOVED` - You no longer have access to the ontology of the chat
 
 ---
 
 #### GET /data-agent/chats/:id/share
-Get the current share status for a chat.
+Get the current share status for a chat. Works also while public links are off or the ontology is no longer yours, so that you can revoke the link.
 
 **Permission:** `data_agent:read` (owner only)
 
@@ -6454,7 +6466,7 @@ Returns sanitized chat data with messages. Internal IDs, tool calls, token usage
 
 **Error Cases:**
 - 404 Not Found - Share token does not exist
-- 410 Gone - Share link has been revoked or has expired
+- 410 Gone - The link no longer opens: it was revoked, has expired, public links are switched off, or the owner of the chat is disabled or lost access to its ontology. The message is the same for all, and the view is not counted ([rules](specs/ACCESS-CONTROL.md#public-links))
 
 ---
 
@@ -6487,7 +6499,7 @@ Knecta is its own OAuth 2.0 authorization server for AI apps that use its MCP en
 ### Semantic Model Run Traces
 
 #### GET /semantic-models/runs/:runId/traces
-The stored LLM calls of one semantic model generation run (SMQ.3, #311), `semantic_models:read`. Returns `{ "data": [...] }` in call order. Each trace has `phase` (`describe`, `relationships`, `metrics`, `verifier`, `repair` or `default`), `callIndex`, `purpose`, `provider`, `model`, `temperature`, `reasoningEffort`, `structuredOutput`, `promptMessages`, `responseContent`, `promptTokens`, `completionTokens`, `totalTokens`, `startedAt`, `completedAt`, `durationMs` and `error`. Prompts can hold warehouse sample values: treat the response as sensitive; it is never logged. **Error Cases:** 400 not a UUID; 403 missing permission; 404 unknown run. Models per phase are set in `agentConfigs.semanticModel.<provider>.phases` (`docs/specs/SETTINGS.md`).
+The stored LLM calls of one semantic model generation run (SMQ.3, #311), `semantic_models:read`. Returns `{ "data": [...] }` in call order. Each trace has `phase` (`describe`, `relationships`, `metrics`, `verifier`, `repair` or `default`), `callIndex`, `purpose`, `provider`, `model`, `temperature`, `reasoningEffort`, `structuredOutput`, `promptMessages`, `responseContent`, `promptTokens`, `completionTokens`, `totalTokens`, `startedAt`, `completedAt`, `durationMs` and `error`. Prompts can hold warehouse sample values: treat the response as sensitive; it is never logged. Also needs level `edit` on the run's model. **Error Cases:** 400 not a UUID; 403 missing permission; 404 unknown run. Models per phase are set in `agentConfigs.semanticModel.<provider>.phases` (`docs/specs/SETTINGS.md`).
 
 ### Benchmarks
 
@@ -7670,7 +7682,8 @@ The common codes; routes with their own codes list them in their sections.
 | `NO_OTHER_SIGN_IN_METHOD` | 409 | Password sign-in cannot be turned off: no single sign-on provider |
 | `WOULD_LOCK_OUT_SUPER_ADMIN` | 409 | Password sign-in cannot be turned off: the super administrator has no single sign-on identity |
 | `USE_SIGN_IN_METHOD_ROUTE` | 400 | A system-settings write tried to change `auth.password.enabled` |
-| `CONNECTION_CREATION_RESTRICTED` | 403 | Only an administrator creates a connection, tests unsaved settings or changes a setting ([access](#access-to-a-connection)) |
+| `CONNECTION_CREATION_RESTRICTED` | 403 | You may not create a connection, test unsaved settings or change a setting ([access](#access-to-a-connection)) |
+| `PUBLIC_LINKS_DISABLED` | 403 | `access.publicChatLinks.enabled` is off: no public link can be made |
 | `CONNECTION_PASSWORD_REQUIRED` | 400 | The destination of a connection changes and its stored password is not sent again; not reachable until others than administrators may create connections |
 | `ACCESS_LEVEL_REQUIRED` | 403 | You can see the item, but the route needs a higher level; `details.required`, `details.level` (see [Sharing](#sharing)). Without any access the answer is 404, as for an unknown id |
 | `LEVEL_NOT_ALLOWED` | 422 | A connection cannot be shared with `edit` |

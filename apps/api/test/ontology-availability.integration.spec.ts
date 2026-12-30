@@ -367,7 +367,9 @@ describe('Ontology availability in the Data Agent (Integration)', () => {
         viewCount: 0,
         createdAt: new Date(),
         updatedAt: new Date(),
+        chat: { ontologyId: randomUUID(), owner: { id: randomUUID(), isActive: true, userRoles: [{ role: { name: 'admin' } }] } },
       } as any);
+      context.prismaMock.systemSettings.findUnique.mockResolvedValue({ value: { access: { publicChatLinks: { enabled: true } } } } as any);
       context.prismaMock.dataChatShare.update.mockResolvedValue({} as any);
       context.prismaMock.dataChat.findUnique.mockResolvedValue({
         ...chatFor(randomUUID()),

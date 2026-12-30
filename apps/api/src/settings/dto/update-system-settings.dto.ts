@@ -19,6 +19,7 @@ import {
   aiUsageSettingsPatchSchema,
   changeHistorySettingsSchema,
   changeHistorySettingsPatchSchema,
+  accessSettingsPatchSchema,
   agentPhasesSchema,
   semanticModelAgentConfigSchema,
 } from '../../common/schemas/settings.schema';
@@ -64,6 +65,8 @@ export const updateSystemSettingsSchema = z.object({
   apiDocs: apiDocsSettingsSchema.optional(),
   aiUsage: aiUsageSettingsSchema.optional(),
   changeHistory: changeHistorySettingsSchema.optional(),
+  /** A switch left out keeps its stored value (ACC.8, #1382). */
+  access: accessSettingsPatchSchema.optional(),
 });
 
 export class UpdateSystemSettingsDto extends createZodDto(
@@ -99,6 +102,7 @@ export const patchSystemSettingsSchema = z.object({
   apiDocs: apiDocsSettingsPatchSchema.optional(),
   aiUsage: aiUsageSettingsPatchSchema.optional(),
   changeHistory: changeHistorySettingsPatchSchema.optional(),
+  access: accessSettingsPatchSchema.optional(),
 });
 
 export class PatchSystemSettingsDto extends createZodDto(

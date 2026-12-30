@@ -90,6 +90,8 @@ describeIfDb('Two servers on one database (PostgreSQL, #1430)', () => {
         id,
         name: `dos-${id}`,
         status: 'ready',
+        ownerUserId: ana.id,
+        grants: { create: { subject: 'everyone', level: 'edit' } },
         connectionId,
         databaseName: database!,
         sources: { create: [{ connectionId, databaseName: database!, key: 'ventas', position: 0 }] },
@@ -143,8 +145,6 @@ describeIfDb('Two servers on one database (PostgreSQL, #1430)', () => {
 
   async function boot(): Promise<Server> {
     const real = await bootRealApp({ multipart: true });
-    // Listening once: supertest would otherwise start and stop the server around requests made at the same time
-    await real.app.listen(0, '127.0.0.1');
     const get = <T = any>(path: string, name: string): T => real.module.get(require(path)[name], { strict: false });
     const documents = get('../src/common/documents/document-process', 'DocumentProcess');
     return {
@@ -373,16 +373,17 @@ describeIfDb('Two servers on one database (PostgreSQL, #1430)', () => {
 
   it('the limits of requests are counted over both servers (#1401)', async () => {
     const unknown = randomUUID();
+    const modelId = await makeModel();
     const alternate = async (times: number, send: (server: Server) => PromiseLike<{ status: number }>) => {
       const statuses: number[] = [];
       for (let i = 0; i < times; i++) statuses.push((await send(i % 2 ? b : a)).status);
       return statuses;
     };
     const cases: Array<[string, number, (server: Server) => PromiseLike<{ status: number }>, number?]> = [
-      ['semantic-model.context-files', 60, (server) => api(server, ana, 'post', files(unknown))],
-      ['semantic-model.context-impact', 30, (server) => api(server, ana, 'post', `/semantic-models/${unknown}/context/impact`).send({ parts: [] })],
+      ['semantic-model.context-files', 60, (server) => api(server, ana, 'post', files(modelId)), 400],
+      ['semantic-model.context-impact', 30, (server) => api(server, ana, 'post', `/semantic-models/${modelId}/context/impact`).send({ parts: [] }), 200],
       ['semantic-model.draft-document-tables', 30, (server) => api(server, ana, 'get', `${DRAFTS}/${unknown}/tables-in-documents`)],
-      // An unknown connection is refused before it is counted
+      // An unknown connection is refused before it is counted, and so is an unknown model above
       ['catalog.usage', 10, (server) => api(server, admin, 'get', '/catalog/usage').query({ connectionId }), 200],
     ];
     for (const [limiter, limit, send, status = 404] of cases) {

@@ -13,6 +13,7 @@ import { useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import type { SemanticModelSource, TableRequest } from '../../../types';
 import { databasesOfSource, tableRequest, type TableScope } from '../modelSources';
+import { READ_ONLY_MODEL } from '../../access/useItemAccess';
 import type { RegenerationTarget } from './RegenerateDialog';
 
 /** Past this many tables the link opens "Schema changes", where the user picks them, and stays short. */
@@ -77,12 +78,14 @@ export interface RegenerationLinkOptions {
   start: (target: RegenerationTarget) => void;
   openChanges: () => void;
   openAddDataset: () => void;
+  /** Why nothing of this can be done now: said instead of opening anything. */
+  refusal?: string;
   /** The link asks for a generation the reader may not start. */
   onRefused: (message: string) => void;
 }
 
 /** Opens the dialog the address asks for, once. */
-export function useRegenerationLink({ ready, canGenerate, canWrite, sources, document, start, openChanges, openAddDataset, onRefused }: RegenerationLinkOptions): void {
+export function useRegenerationLink({ ready, canGenerate, canWrite, sources, document, start, openChanges, openAddDataset, refusal, onRefused }: RegenerationLinkOptions): void {
   const [params, setParams] = useSearchParams();
   useEffect(() => {
     if (!ready) return;
@@ -91,7 +94,8 @@ export function useRegenerationLink({ ready, canGenerate, canWrite, sources, doc
     const changes = params.has('changes');
     const add = params.has('addDataset');
     if (datasets.length === 0 && tables.length === 0 && !changes && !add) return;
-    if (canGenerate && datasets.length > 0) start({ scope: 'datasets', datasets });
+    if (refusal) onRefused(refusal);
+    else if (canGenerate && datasets.length > 0) start({ scope: 'datasets', datasets });
     else if (canGenerate && tables.length > 0) {
       const place = { sourceKey: params.get('source') ?? undefined, database: params.get('database') ?? undefined };
       const requests = linkedTables(tables, place, sources, document);
@@ -100,7 +104,7 @@ export function useRegenerationLink({ ready, canGenerate, canWrite, sources, doc
       else openChanges();
     } else if (changes) openChanges();
     else if (add && canWrite) openAddDataset();
-    else if (add) onRefused('Adding a dataset needs the semantic model write permission.');
+    else if (add) onRefused(READ_ONLY_MODEL);
     else onRefused('Regenerating datasets or adding tables needs someone who may generate semantic models.');
     setParams(
       (cur) => {
@@ -110,5 +114,5 @@ export function useRegenerationLink({ ready, canGenerate, canWrite, sources, doc
       },
       { replace: true },
     );
-  }, [ready, canGenerate, canWrite, sources, document, params, setParams, start, openChanges, openAddDataset, onRefused]);
+  }, [ready, canGenerate, canWrite, sources, document, params, setParams, start, openChanges, openAddDataset, refusal, onRefused]);
 }

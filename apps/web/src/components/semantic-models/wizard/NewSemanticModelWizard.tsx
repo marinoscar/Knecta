@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { Alert, Box, Button, Step, StepLabel, Stepper, Typography } from '@mui/material';
+import { UnavailableStep } from './UnavailableStep';
 import { ApiError, createSemanticModelRun } from '../../../services/api';
 import { DRAFT_NOT_FOUND, SEMANTIC_MODEL_NAME_TAKEN, TOKEN_BUDGET_EXCEEDED, hasErrorCode, hasErrorStatus } from '../../../services/errorCodes';
 import { isTemporaryFailure } from '../../../services/http';
@@ -26,7 +27,7 @@ import { ContextStep } from './ContextStep';
 import { GenerateStep } from './GenerateStep';
 import { NameStep } from './NameStep';
 import { ResumeDraftDialog } from './ResumeDraftDialog';
-import { openDraft, openedDraft, useSaveState, type DraftSession } from './draftSession';
+import { openDraft, openedDraft, useSaveState, useUnavailable, type DraftSession } from './draftSession';
 import type { AddedConnectionState } from './newConnectionLink';
 import { DRAFT_GONE } from './runErrors';
 import { useStartDraft } from './useStartDraft';
@@ -346,6 +347,8 @@ function Wizard({ opened, onDraft, onRun, onStartNew }: WizardProps) {
 
   const position = WIZARD_STEP_KEYS.indexOf(step);
   const saveState = useSaveState(session);
+  const unavailable = useUnavailable(session);
+  const waits = unavailable > 0 && (step === 'connections' || step === 'tables' || step === 'generate');
   const gone = saveState.status === 'gone' || hasErrorCode(error, DRAFT_NOT_FOUND);
   return (
     <>
@@ -371,7 +374,8 @@ function Wizard({ opened, onDraft, onRun, onStartNew }: WizardProps) {
           <NameStep modelName={modelName} onModelName={setModelName} refusedName={refusedName} description={description} onDescription={setDescription} onNext={leaveName} />
         )}
         {step === 'context' && session && <ContextStep picker={picker} session={session} onBack={() => goTo('name')} onNext={() => goTo('connections')} />}
-        {step === 'connections' && session && (
+        {session && waits && <UnavailableStep count={unavailable} onLeaveOut={session.leaveOutUnavailable} onBack={() => goTo('context')} />}
+        {step === 'connections' && session && !waits && (
           <ConnectionsStep
             picker={picker}
             session={session}
@@ -381,8 +385,10 @@ function Wizard({ opened, onDraft, onRun, onStartNew }: WizardProps) {
             onNext={() => goTo('tables')}
           />
         )}
-        {step === 'tables' && session && <ChooseTablesStep picker={picker} session={session} queryHistory={queryHistory} onBack={() => goTo('connections')} onNext={() => goTo('generate')} />}
-        {step === 'generate' && session && (
+        {step === 'tables' && session && !waits && (
+          <ChooseTablesStep picker={picker} session={session} queryHistory={queryHistory} onBack={() => goTo('connections')} onNext={() => goTo('generate')} />
+        )}
+        {step === 'generate' && session && !waits && (
           <GenerateStep picker={picker} session={session} modelName={modelName} isStarting={isStarting} error={gone ? null : error} onStart={(refused) => void start(refused)} onBack={() => goTo('tables')} goTo={goTo} />
         )}
       </Box>

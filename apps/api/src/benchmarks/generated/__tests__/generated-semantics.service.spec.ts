@@ -128,7 +128,7 @@ describe('GeneratedSemanticsService', () => {
       stop.abort(new Error('claim lost'));
       await failed;
       expect(runs.cancelRun).toHaveBeenCalledTimes(2);
-      expect(runs.cancelRun).toHaveBeenCalledWith('run-2', admin.id);
+      expect(runs.cancelRun).toHaveBeenCalledWith('run-2', admin);
     }, 20000);
 
     it('is stopped when its id cannot be recorded: nobody would find its model', async () => {
@@ -142,7 +142,7 @@ describe('GeneratedSemanticsService', () => {
       await expect(
         made.service.runGeneration(registry.load(KEY), readyRow() as any, settingsFor() as any, 'key', admin, job as any),
       ).rejects.toThrow('no database');
-      expect(runs.cancelRun).toHaveBeenCalledWith('run-2', admin.id);
+      expect(runs.cancelRun).toHaveBeenCalledWith('run-2', admin);
     });
 
     it('that a person cancels fails the generation, with no second cancel', async () => {

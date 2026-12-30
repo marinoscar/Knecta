@@ -36,9 +36,9 @@ export function TestProblem({ connection: { id, name }, picker }: { connection: 
   return (
     <SourceProblem
       tone={failed ? 'error.main' : 'text.secondary'}
-      action={picker.canTest && { label: failed ? 'Test again' : 'Test it', name, busy: test?.state === 'testing', onClick: () => void picker.test(id) }}
+      action={picker.canTest(id) && { label: failed ? 'Test again' : 'Test it', name, busy: test?.state === 'testing', onClick: () => void picker.test(id) }}
     >
-      {test?.state === 'testing' ? 'Testing the connection...' : failed ? `The last test failed${test.message ? `: ${test.message}` : '.'}` : 'Not tested. A run needs a tested connection.'}
+      {test?.state === 'testing' ? 'Testing the connection...' : failed ? `The last test failed${test.message ? `: ${test.message}` : '.'}` : picker.canTest(id) ? 'Not tested. A run needs a tested connection.' : 'Not tested. A run needs a tested connection: ask its owner or an administrator to test it.'}
     </SourceProblem>
   );
 }

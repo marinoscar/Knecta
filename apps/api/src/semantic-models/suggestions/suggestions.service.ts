@@ -12,6 +12,7 @@ import {
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import type { Prisma } from '@prisma/client';
 import type { ZodTypeAny } from 'zod';
+import type { PersonActor } from '../../access/access-actor';
 import { itemNotFound } from '../../access/access-items';
 import { startAiUsage } from '../../ai-usage/ai-usage-context';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -210,13 +211,14 @@ export class SuggestionsService {
   }
 
   /** `POST /api/semantic-models/:id/elements/:elementId/suggestions`. */
-  async suggestForElement(modelId: string, elementId: string, req: ElementSuggestionRequest, userId: string): Promise<SuggestionsResponse> {
-    return startAiUsage({ userId, feature: 'semantic_model_suggestions', sourceType: 'semantic_model', sourceId: modelId }, () =>
-      this.elementSuggestions(modelId, elementId, req, userId),
+  async suggestForElement(modelId: string, elementId: string, req: ElementSuggestionRequest, person: PersonActor): Promise<SuggestionsResponse> {
+    return startAiUsage({ userId: person.id, feature: 'semantic_model_suggestions', sourceType: 'semantic_model', sourceId: modelId }, () =>
+      this.elementSuggestions(modelId, elementId, req, person),
     );
   }
 
-  private async elementSuggestions(modelId: string, elementId: string, req: ElementSuggestionRequest, userId: string): Promise<SuggestionsResponse> {
+  private async elementSuggestions(modelId: string, elementId: string, req: ElementSuggestionRequest, person: PersonActor): Promise<SuggestionsResponse> {
+    const { id: userId } = person;
     const model = await this.loadModel(modelId);
     const row = await this.prisma.semanticModelElement.findFirst({
       where: { id: elementId, semanticModelId: modelId },
@@ -240,7 +242,7 @@ export class SuggestionsService {
         : await this.datasetOrFieldSubject(modelId, model.model, { ...row, kind: row.kind }, { ...req, count });
     const purpose = `suggest_${req.target}`;
     const phase = await this.phaseModel(req.mode);
-    const own = await (await this.openContext(modelId, context, contextUsed, phase)).forDatasets(subject.datasets, { promptCharacters: subject.prompt(null).length });
+    const own = await (await this.openContext(modelId, context, contextUsed, phase, person)).forDatasets(subject.datasets, { promptCharacters: subject.prompt(null).length });
     const call = await this.callModel(modelId, SuggestionOutputSchema, purpose, subject.prompt(own), own, phase);
     const auditBase = {
       semanticModelId: modelId,
@@ -360,15 +362,16 @@ export class SuggestionsService {
    * list or an unknown field; 404 for an unknown dataset. Audits one
    * `semantic_model.suggestions_requested` entry; 502 when the call fails.
    */
-  async suggestFieldSynonyms(modelId: string, datasetName: string, req: BulkSynonymRequest, userId: string): Promise<BulkSynonymSuggestionsResult> {
-    return startAiUsage({ userId, feature: 'semantic_model_suggestions', sourceType: 'semantic_model', sourceId: modelId }, () =>
-      this.fieldSynonyms(modelId, datasetName, req, userId),
+  async suggestFieldSynonyms(modelId: string, datasetName: string, req: BulkSynonymRequest, person: PersonActor): Promise<BulkSynonymSuggestionsResult> {
+    return startAiUsage({ userId: person.id, feature: 'semantic_model_suggestions', sourceType: 'semantic_model', sourceId: modelId }, () =>
+      this.fieldSynonyms(modelId, datasetName, req, person),
     );
   }
 
-  private async fieldSynonyms(modelId: string, datasetName: string, req: BulkSynonymRequest, userId: string): Promise<BulkSynonymSuggestionsResult> {
+  private async fieldSynonyms(modelId: string, datasetName: string, req: BulkSynonymRequest, person: PersonActor): Promise<BulkSynonymSuggestionsResult> {
+    const { id: userId } = person;
     const model = await this.loadModel(modelId);
-    const batch = await this.runFieldSynonymBatch(model, datasetName, req, await this.factsOptions(), new ModelTermIndex(model.model));
+    const batch = await this.runFieldSynonymBatch(model, datasetName, req, await this.factsOptions(), new ModelTermIndex(model.model), { person });
     const auditBase = {
       semanticModelId: modelId,
       dataset: datasetName,
@@ -411,7 +414,7 @@ export class SuggestionsService {
    * the model, 409 without a document, 422 when what every batch reads of the
    * context does not fit the known window of the model.
    */
-  async prepareBulk(modelId: string, req: BulkSynonymsRequest): Promise<BulkSynonymsWork> {
+  async prepareBulk(modelId: string, req: BulkSynonymsRequest, person: PersonActor): Promise<BulkSynonymsWork> {
     const model = await this.loadModel(modelId);
     const { context, contextUsed } = resolveRequestContext(model.generationContext, req.context);
     const phase = await this.phaseModel(req.mode);
@@ -424,7 +427,7 @@ export class SuggestionsService {
       fields: [],
       context: null,
     });
-    const opened = await this.openContext(modelId, context, contextUsed, phase);
+    const opened = await this.openContext(modelId, context, contextUsed, phase, person);
     assertContextFits(window, await opened.forTables([]), frame.length);
     return { model, contextUsed, context: opened, phase };
   }
@@ -640,7 +643,7 @@ export class SuggestionsService {
     req: BulkSynonymRequest,
     factsOpts: FieldFactsOptions,
     index: ModelTermIndex,
-    ask?: BatchCall,
+    ask: BatchCall | { person: PersonActor },
   ): Promise<BatchRun> {
     const modelId = model.id;
     const dataset = findDataset(model.model, datasetName);
@@ -664,20 +667,21 @@ export class SuggestionsService {
     const datasetFacts = buildDatasetFacts(dataset, evidenceOf('dataset', datasetName));
     const fields = wanted.map((n) => buildFieldFacts(datasetName, byName.get(n)!, evidenceOf('field', `${datasetName}.${n}`), factsOpts));
     const { context: saved, contextUsed } = resolveRequestContext(model.generationContext, req.context);
-    const phase = ask?.phase ?? (await this.phaseModel(req.mode));
-    const opened = ask?.context ?? (await this.openContext(modelId, saved, contextUsed, phase));
+    const job = 'phase' in ask ? ask : null;
+    const phase = job?.phase ?? (await this.phaseModel(req.mode));
+    const opened = await ('person' in ask ? this.openContext(modelId, saved, contextUsed, phase, ask.person) : ask.context);
     const count = this.countPerField(req);
     const facts = { mode: req.mode, count, dataset: datasetFacts, fields };
     const context = await opened.forDatasets([dataset], { promptCharacters: buildBulkSynonymPrompt({ ...facts, context: null }).length });
     const prompt = buildBulkSynonymPrompt({ ...facts, context });
-    const call = await this.callModel(modelId, BulkSynonymOutputSchema, 'suggest_synonyms_bulk', prompt, context, phase, ask?.signal);
+    const call = await this.callModel(modelId, BulkSynonymOutputSchema, 'suggest_synonyms_bulk', prompt, context, phase, job?.signal);
     const parsed = call.error ? null : BulkSynonymOutputSchema.safeParse(call.candidate);
     if (!parsed?.success) {
       // A call that was stopped did not fail
-      const stopped = ask?.signal?.aborted && !ask.limit?.aborted;
+      const stopped = job?.signal.aborted && !job.limit?.aborted;
       if (!call.error) this.logger.warn(`Suggestion call suggest_synonyms_bulk on model ${modelId} answered outside the schema (trace ${call.traceId ?? 'not stored'})`);
       else if (!stopped) this.logger.warn(`Suggestion call suggest_synonyms_bulk on model ${modelId} failed (trace ${call.traceId ?? 'not stored'})`);
-      const outcome = !call.error ? 'invalid_response' : ask?.limit?.aborted ? 'llm_timeout' : 'llm_error';
+      const outcome = !call.error ? 'invalid_response' : job?.limit?.aborted ? 'llm_timeout' : 'llm_error';
       return { ok: false, outcome, call, contextUsed, fieldCount: fields.length };
     }
 
@@ -743,8 +747,8 @@ export class SuggestionsService {
   }
 
   /** The saved context, or the one given in its place, for the calls on this model. */
-  private async openContext(semanticModelId: string, context: string | null, contextUsed: ContextUsed, phase: PhaseModel): Promise<OpenedContext> {
-    const request = { semanticModelId, context, contextUsed, ...windowOf(phase) };
+  private async openContext(semanticModelId: string, context: string | null, contextUsed: ContextUsed, phase: PhaseModel, person: PersonActor): Promise<OpenedContext> {
+    const request = { semanticModelId, context, contextUsed, ...windowOf(phase), person };
     return this.modelContext ? this.modelContext.open(request) : typedContext(request);
   }
 

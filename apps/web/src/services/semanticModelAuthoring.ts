@@ -9,7 +9,7 @@
  * AI draft store nothing.
  */
 import { api, ApiError } from './api';
-import { isTooManyRequests } from './errorCodes';
+import { accessSentence, isTooManyRequests } from './errorCodes';
 import type { SourceChoice } from '../types';
 import { sourceErrorMessage, writeErrorMessage, type ElementKind, type ModelElement } from './semanticModelElements';
 import { contextSizeMessage, retryAfterSeconds } from './semanticModelSuggestions';
@@ -277,7 +277,7 @@ export function tablesErrorMessage(err: unknown): string {
   if (source) return source;
   if (err instanceof ApiError) {
     if (err.status === 429) return rateLimitMessage(err, 'requests');
-    if (err.status === 403) return 'You do not have permission to read these tables.';
+    if (err.status === 403) return accessSentence(err.code) ?? 'You do not have permission to read these tables.';
     if (err.code === 'CATALOG_UNAVAILABLE') return 'The tables could not be read from the data source. Check the connection, then try again.';
     if (err.code === 'SCHEMA_NOT_FOUND') return 'The data source has no such schema any more, or the connection may not read it. Choose another one.';
     if (err.code === 'TABLE_NOT_FOUND') return 'The data source has no such table any more, or the connection may not read it.';

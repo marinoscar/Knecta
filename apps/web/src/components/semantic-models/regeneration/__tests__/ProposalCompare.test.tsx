@@ -137,7 +137,7 @@ describe('ProposalNotice and compare', () => {
     renderNotice({ canWrite: false });
     await user.click(screen.getByRole('button', { name: 'Compare' }));
     const dialog = await screen.findByRole('dialog');
-    expect(await within(dialog).findByText(/needs the semantic model write permission/)).toBeInTheDocument();
+    expect(await within(dialog).findByText(/needs “Can edit” access/)).toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: 'Apply new version' })).not.toBeInTheDocument();
   });
 });

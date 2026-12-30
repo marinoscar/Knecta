@@ -7,6 +7,7 @@ import { JobRecorder, rowHooks, type JobState } from '../../common/jobs/job-reco
 import { isFinished, resumeSteps } from '../../common/jobs/job-steps';
 import { LIVE_FIRST, type MyJobRow, type MyJobsQuery } from '../../common/jobs/my-jobs';
 import { PrismaService } from '../../prisma/prisma.service';
+import type { OntologyReader } from '../utils/reachable-ontologies';
 import { assertNoLiveRun, assertSemanticModelNotInUse } from '../semantic-model-removal';
 import { assertModelNotDeleting } from './model-deletion-guard';
 import { MODEL_DELETION_SELECT, MODEL_DELETION_STEPS, toModelDeletionView, type ModelDeletionCode, type ModelDeletionStep, type ModelDeletionStepKey } from './model-deletion-steps';
@@ -72,9 +73,10 @@ export class SemanticModelDeletionStore {
    * `deleting` (`model-deletion-guard.ts`). Synonym suggestions that are being
    * made do not refuse it: they are asked to stop.
    *
+   * `reader`: who reads the refusal, which names only ontologies they reach.
    * `startedBy` null: part of another job, so in nobody's list of jobs (#830).
    */
-  async claim(semanticModelId: string, userId: string, startedBy: string | null = userId): Promise<ModelDeletionClaim> {
+  async claim(semanticModelId: string, userId: string, startedBy: string | null = userId, reader?: OntologyReader): Promise<ModelDeletionClaim> {
     const steps = MODEL_DELETION_STEPS.initial().map((step): ModelDeletionStep => (step.key === 'take_out_of_use' ? { ...step, state: 'done' } : step));
     const claim: ModelDeletionClaim = { semanticModelId, token: randomUUID(), steps, userId };
     await this.prisma.$transaction(async (tx) => {
@@ -82,7 +84,7 @@ export class SemanticModelDeletionStore {
       const model = await tx.semanticModel.findUnique({ where: { id: semanticModelId }, select: { status: true } });
       if (!model) throw itemNotFound('semantic_model', semanticModelId);
       assertModelNotDeleting(model);
-      await assertSemanticModelNotInUse(tx, semanticModelId);
+      await assertSemanticModelNotInUse(tx, semanticModelId, [], reader);
       await assertNoLiveRun(tx, semanticModelId);
       const now = new Date();
       await tx.semanticModel.update({ where: { id: semanticModelId }, data: { status: 'deleting' }, select: { id: true } });

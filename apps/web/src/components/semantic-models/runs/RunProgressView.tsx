@@ -39,6 +39,8 @@ export interface RunProgressViewProps {
   statusLine?: boolean;
   /** False in a dialog: only the card and its activity, not what the run covers. */
   facts?: boolean;
+  /** False when the person's access to the model does not let them stop its run. */
+  canStop?: boolean;
   /** Tell the end with a browser notification. */
   notifies?: boolean;
   /** Starts the run again; offered once it failed or was cancelled, never while it may still work. */
@@ -49,7 +51,7 @@ export interface RunProgressViewProps {
 
 const NO_NAMES: ConnectionNameOf = () => null;
 
-export function RunProgressView({ runId, run: initial = null, nameOf = NO_NAMES, onRun, onEnded, statusLine = true, facts = true, notifies = false, onStartAgain, endActions }: RunProgressViewProps) {
+export function RunProgressView({ runId, run: initial = null, nameOf = NO_NAMES, onRun, onEnded, statusLine = true, facts = true, canStop, notifies = false, onStartAgain, endActions }: RunProgressViewProps) {
   const { notify } = useNotifications();
   const tell = ({ outcome, semanticModelId, failedTables, durationMs, message }: RunEnd) => {
     if (outcome === 'completed') {
@@ -80,7 +82,7 @@ export function RunProgressView({ runId, run: initial = null, nameOf = NO_NAMES,
     if (unread) void check();
   }, [unread, check]);
 
-  const { canCancel, cancelling, error: cancelError, cancel } = useCancelRun();
+  const { canCancel, cancelling, error: cancelError, cancel } = useCancelRun(canStop);
   const progress = run ? progressOfRun(run) : null;
   const live = progress !== null && isProgressLive(progress);
   const stop = async () => {

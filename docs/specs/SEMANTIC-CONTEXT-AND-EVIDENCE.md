@@ -903,7 +903,7 @@ A passed check adds nothing. All points besides the check are fewer than one ste
 
 **Screens.**
 
-- **Overview, "Review first":** at most five elements that need review, each with where it comes from and up to two reasons; a row opens its element, and "Start the review" opens the tab of the first. With none it says "Nothing is waiting for a review." As built, it follows the "Instructions for AI" card.
+- **Overview, "Review first":** at most five elements that need review, each with where it comes from and up to two reasons; a row opens its element, and "Start the review" opens the tab of the first (only for a person who may edit the model). With none it says "Nothing is waiting for a review." As built, it follows the "Instructions for AI" card.
 - **Datasets, Relationships and Metrics tabs:** "Order" (Review first, the default, or Name), "No source beyond names", and one line in each row that says where the element comes from.
 
 **Known limit:** on a model with 60,000 elements a text search takes about 2 seconds.

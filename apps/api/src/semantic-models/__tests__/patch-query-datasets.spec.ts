@@ -9,6 +9,7 @@ import { HttpException } from '@nestjs/common';
 import { createFakePrisma } from '../elements/__tests__/fake-prisma';
 import { SemanticModelsService } from '../semantic-models.service';
 import { setDatasetQuery } from '../sources/dataset-source';
+import { asAdmin } from '../../../test/helpers/people';
 
 const MODEL = 'model-1';
 const MARKER = 'query_marker_s5';
@@ -58,7 +59,7 @@ function setup(options: { tables?: string[]; enabled?: boolean; maxQueryLength?:
     getSettings: async () => ({ semanticModel: { queryDatasets: { enabled: options.enabled ?? true, ...(options.maxQueryLength ? { maxQueryLength: options.maxQueryLength } : {}) } } }),
   };
   const service = new SemanticModelsService(prisma, undefined, settings as never, discovery as never);
-  const patch = (model: unknown) => service.update(MODEL, { model } as never, 'u-1');
+  const patch = (model: unknown) => service.update(MODEL, { model } as never, asAdmin('u-1'));
   return { service, prisma, discovery, forbidden, patch };
 }
 

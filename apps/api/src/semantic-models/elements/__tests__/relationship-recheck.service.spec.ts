@@ -11,6 +11,7 @@ import { inMemoryProofRunner, Rows } from '../../agent/__tests__/helpers/in-memo
 import type { ProofRunner } from '../../agent/relationships/prove-relationship';
 import type { CrossSourceProofRunner } from '../../agent/relationships/cross-source/prove-across-sources';
 import { proofOrigin, proposalFromFragment } from '../relationship-recheck';
+import { asAdmin } from '../../../../test/helpers/people';
 
 const USER = '00000000-0000-4000-8000-000000000001';
 
@@ -66,7 +67,7 @@ describe('RelationshipRecheckService (SMQ.13)', () => {
   it('runs the proof again and records the evidence, the cardinality and a new version', async () => {
     const { service, prisma, id, row, relationship } = await setup();
     const rel = row('relationship', 'orders_to_customers');
-    const result = await service.recheck(id, rel.id, 1, USER);
+    const result = await service.recheck(id, rel.id, 1, asAdmin(USER));
 
     expect(result.modelVersion).toBe(2);
     expect(prisma.models[0].modelVersion).toBe(2);
@@ -87,7 +88,7 @@ describe('RelationshipRecheckService (SMQ.13)', () => {
 
   it('audits ids, the outcome and counts only', async () => {
     const { service, prisma, id, row } = await setup();
-    await service.recheck(id, row('relationship', 'orders_to_customers').id, 1, USER);
+    await service.recheck(id, row('relationship', 'orders_to_customers').id, 1, asAdmin(USER));
     expect(prisma.audits).toHaveLength(1);
     const audit = prisma.audits[0];
     expect(audit.action).toBe('semantic_model.relationship_rechecked');
@@ -105,7 +106,7 @@ describe('RelationshipRecheckService (SMQ.13)', () => {
   it('a statement that cannot run is inconclusive, never passed', async () => {
     const denied = Object.assign(new Error('permission denied for table orders'), { code: '42501' });
     const { service, id, row } = await setup(inMemoryProofRunner(ROWS, { fail: () => denied }));
-    const result = await service.recheck(id, row('relationship', 'orders_to_customers').id, 1, USER);
+    const result = await service.recheck(id, row('relationship', 'orders_to_customers').id, 1, asAdmin(USER));
     expect(result.element).toMatchObject({ checkStatus: 'inconclusive', reasonCode: 'permission_denied' });
   });
 
@@ -113,7 +114,7 @@ describe('RelationshipRecheckService (SMQ.13)', () => {
     const rows: Rows = { ...ROWS, orders: ROWS.orders.map((o) => ({ ...o, customer_id: `x${o.order_id}` })) };
     const { service, elements, id, row } = await setup(inMemoryProofRunner(rows));
     await elements.review(id, row('relationship', 'orders_to_customers').id, 'accepted', 1, USER);
-    const result = await service.recheck(id, row('relationship', 'orders_to_customers').id, 2, USER);
+    const result = await service.recheck(id, row('relationship', 'orders_to_customers').id, 2, asAdmin(USER));
     expect(result.element).toMatchObject({ checkStatus: 'failed', reasonCode: 'join_empty', reviewStatus: 'accepted', inModel: true });
   });
 
@@ -121,7 +122,7 @@ describe('RelationshipRecheckService (SMQ.13)', () => {
     const { service, elements, prisma, id, row, document } = await setup();
     await elements.review(id, row('relationship', 'orders_to_customers').id, 'rejected', 1, USER);
     const before = JSON.stringify(document());
-    const result = await service.recheck(id, row('relationship', 'orders_to_customers').id, 2, USER);
+    const result = await service.recheck(id, row('relationship', 'orders_to_customers').id, 2, asAdmin(USER));
     expect(result.element).toMatchObject({ checkStatus: 'passed', reviewStatus: 'rejected', inModel: false });
     expect(JSON.stringify(document())).toBe(before);
     expect(knectaValue(row('relationship', 'orders_to_customers').proposal.fragment, 'cardinality')).toBe('many_to_one');
@@ -131,11 +132,11 @@ describe('RelationshipRecheckService (SMQ.13)', () => {
   it('requires If-Match, refuses a stale version and a non-relationship', async () => {
     const { service, prisma, id, row } = await setup();
     const rel = row('relationship', 'orders_to_customers').id;
-    expect((await status(service.recheck(id, rel, undefined, USER))).status).toBe(428);
-    const stale = await status(service.recheck(id, rel, 7, USER));
+    expect((await status(service.recheck(id, rel, undefined, asAdmin(USER)))).status).toBe(428);
+    const stale = await status(service.recheck(id, rel, 7, asAdmin(USER)));
     expect(stale.status).toBe(409);
     expect(stale.body.code).toBe('MODEL_VERSION_STALE');
-    const metric = await status(service.recheck(id, row('metric', 'order_count').id, 1, USER));
+    const metric = await status(service.recheck(id, row('metric', 'order_count').id, 1, asAdmin(USER)));
     expect(metric.status).toBe(400);
     expect(metric.body.code).toBe('NOT_A_RELATIONSHIP');
     expect(prisma.models[0].modelVersion).toBe(1);
@@ -147,7 +148,7 @@ describe('an edited join (SMQ.13)', () => {
   it('reads not_checked after a person changes its columns or cardinality, until the proof runs again', async () => {
     const { service, prisma, id, row, document } = await setup();
     const relId = row('relationship', 'orders_to_customers').id;
-    await service.recheck(id, relId, 1, USER);
+    await service.recheck(id, relId, 1, asAdmin(USER));
     expect(row('relationship', 'orders_to_customers').checkStatus).toBe('passed');
 
     const next = JSON.parse(JSON.stringify(document()));
@@ -163,7 +164,7 @@ describe('an edited join (SMQ.13)', () => {
 
   it('keeps the proof when only the note for AI changes', async () => {
     const { service, prisma, id, row, document } = await setup();
-    await service.recheck(id, row('relationship', 'orders_to_customers').id, 1, USER);
+    await service.recheck(id, row('relationship', 'orders_to_customers').id, 1, asAdmin(USER));
     const next = JSON.parse(JSON.stringify(document()));
     next.semantic_model[0].relationships[0].ai_context = 'Use for sales by customer.';
     await syncElements(prisma, id, document(), next, { origin: 'user', markEdits: true });

@@ -6,6 +6,7 @@ import { server } from '../../../../__tests__/mocks/server';
 import { render } from '../../../../__tests__/utils/test-utils';
 import { useRegenerationFlow } from '../useRegenerationFlow';
 import type { RegenerationTarget } from '../RegenerateDialog';
+import type { SemanticModelSource } from '../../../../types';
 import type { OutstandingFailedTable, RegenerationReport } from '../../../../services/semanticModelRegeneration';
 
 // The view of the run has its own tests; a stub ends the run on a click.
@@ -38,8 +39,13 @@ const REPORT: RegenerationReport = {
   outOfDateOntologies: [{ id: 'o-1', name: 'Sales graph' }],
 };
 
-function Harness({ target, onFinished }: { target: RegenerationTarget; onFinished: () => void }) {
-  const flow = useRegenerationFlow({ modelId: MODEL, modelVersion: 7, failedTables: FAILED, onFinished });
+const SOURCES: SemanticModelSource[] = [
+  { key: 'ventas', connectionId: 'c-1', connectionName: 'Ventas Monterrey', dbType: 'postgresql', databaseName: 'ventas' },
+  { key: 'inventario', connectionId: 'c-2', connectionName: 'Inventario', dbType: 'postgresql', databaseName: 'inventario' },
+];
+
+function Harness({ target, sources, onFinished }: { target: RegenerationTarget; sources?: SemanticModelSource[]; onFinished: () => void }) {
+  const flow = useRegenerationFlow({ modelId: MODEL, modelVersion: 7, failedTables: FAILED, sources, onFinished });
   return (
     <>
       <button onClick={() => flow.start(target)}>open</button>
@@ -132,6 +138,17 @@ describe('regeneration flow', () => {
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Another run of this model is still working');
     expect(posted[0].body).toEqual({ scope: 'new_tables', tables: ['public.returns', 'public.refunds'], includeMetrics: false });
     expect(screen.queryByTestId('run-view')).not.toBeInTheDocument();
+  });
+
+  it('names the connection a person has no access to, and keeps the dialog open (#1383)', async () => {
+    serve(() => HttpResponse.json({ message: 'refused', code: 'CONNECTION_ACCESS_REQUIRED', details: { sourceKeys: ['ventas'] } }, { status: 403 }));
+    const user = userEvent.setup();
+    render(<Harness target={{ scope: 'datasets', datasets: ['orders'] }} sources={SOURCES} onFinished={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: 'open' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Regenerate orders' });
+    await user.click(within(dialog).getByRole('button', { name: 'Regenerate' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('This needs access to the connection Ventas Monterrey. Ask its owner or an administrator for it.');
+    expect(within(dialog).getByRole('button', { name: 'Regenerate' })).toBeEnabled();
   });
 
   it('follows the run that is already working when the API names it (#821)', async () => {
