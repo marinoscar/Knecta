@@ -277,6 +277,26 @@ The `host` column stores the primary identifier for the storage endpoint:
 
 The web form sets `port` to `443` for both types and shows no port or SSL field. `useSsl` is stored as sent (the form leaves it `false`) and does not decide the transport (see [Transport Security](#transport-security)).
 
+### What a storage connection can read
+
+`apps/api/src/connections/drivers/lake-path.ts` is the only place that turns a bucket or container, a folder and a table into an address, for both drivers. It applies to discovery, the catalog, column reads, samples, previews and queries.
+
+**Names, in every connection.** A database is one bucket or container, written plainly. An S3 access point ARN is not accepted as a bucket name; an access point alias is. A container name has no dot (`$root` and `$web` are accepted). A table address holds no `?`. The host and account are those of the connection.
+
+**With a `pathPrefix`** the prefix is a boundary, not only a listing filter:
+
+- A database must be the configured bucket or container, when one is set.
+- Schema and table names stay inside the folder: no empty part, `.`, `..` or control character.
+- An address holds no `*`, `?`, `[`, `]`, backslash, `%2e`, `%2f` or `%5c`.
+- A stored `pathPrefix` that is not a plain path is refused, never read as "no folder".
+- Every file a table manifest lists must be inside the folder.
+- The DuckDB secret is scoped to the folder, when a bucket is configured too.
+- SQL run on the connection is parsed first, and a file name or a table function is refused (`generate_series`, `unnest`, `range` and `generate_subscripts` are allowed).
+
+A name that is refused answers 404 on the discovery routes.
+
+**Without a `pathPrefix`** the connection reads whatever its login may read, other buckets or containers included, and the session makes no file check. SQL the Data Agent writes is then kept from naming files by the [datasets-only guard](DATA_AGENT.md#20-datasets-only) (`dataAgent.guards.datasetsOnly.enabled`, on by default). Give the connection a login that can read only what its users may see, or set a `pathPrefix`.
+
 ---
 
 ## Connection Parameter Mapping
@@ -1064,7 +1084,7 @@ this.logger.log(`Using secret key: ${creds.secretAccessKey}`); // ← Forbidden
 
 ## RBAC Permissions
 
-Cloud storage connections reuse the existing connection permissions. No new permissions are required.
+Cloud storage connections reuse the existing connection permissions, and access to a single connection works as for a database ([DATABASE-CONNECTIONS.md](DATABASE-CONNECTIONS.md#access-per-connection)). Everyone who may use a connection reads what it can read.
 
 Defined in `apps/api/src/common/constants/roles.constants.ts`:
 
@@ -1085,7 +1105,7 @@ export const PERMISSIONS = {
 | **Contributor** | ✅ | ✅ | ✅ | ✅ |
 | **Viewer** | ✅ | ❌ | ❌ | ❌ |
 
-This is identical to the permission matrix for relational database connections. Viewers can list and read connections but not change, delete or test them (`apps/api/prisma/seed.ts`).
+This is identical to the permission matrix for relational database connections. Viewers can list and read connections shared with them but not change, delete or test them (`apps/api/prisma/seed.ts`).
 
 ---
 

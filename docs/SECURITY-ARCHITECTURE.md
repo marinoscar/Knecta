@@ -609,14 +609,18 @@ The source of truth is `apps/api/prisma/seed.ts` (names in `apps/api/src/common/
 
 ### Shared resources
 
-Data imports are system-level by design, like connections and semantic models: the `data_imports` permissions decide what a user may do, and every holder of a permission sees and can act on every import and import run, whoever created it. `created_by_user_id` records the creator; it does not restrict access. Storage objects are different: they belong to their uploader ([File Storage Security](#7-file-storage-security)).
+Semantic models are system-level: the `semantic_models` permissions decide what a user may do, on every model. Connections and ontologies also need [access to the item](#access-per-item-epic-1372-partly-in-force), and a data import belongs to the person who created it: only they and administrators see it and its runs. Storage objects belong to their uploader ([File Storage Security](#7-file-storage-security)).
 
 ### Access per item (epic #1372, partly in force)
 
 The design of access to single connections, semantic models and ontologies is in [ACCESS-CONTROL](specs/ACCESS-CONTROL.md): the role permission and a grant (or ownership, or the role Admin) are both needed; no access answers 404 like an unknown id; access is given to a person, a group or everyone. It is not row-level security.
 
-- **In force:** the Share API (`/api/{connections,semantic-models,ontologies}/:id/access`, [API.md](API.md#sharing)), every route under `/api/ontologies` (reads `use`, writes `edit`, deletion and sharing `owner`; [rules](specs/ACCESS-CONTROL.md#8-ontologies)), and every way to ask: the Data Agent and MCP need `use` on the ontology, and home and work in progress show only what the person reaches ([rules](specs/ACCESS-CONTROL.md#9-data-agent)). One service decides (`AccessService`), with no cache between requests. A route declares what it needs in `@Auth({ access })`, and `AccessGuard` checks it after the permissions and the feature switches.
-- **Not in force:** connections, the catalog, data imports and semantic models. **Permissions alone decide there**, as the section above says. A person who lost access to an ontology can still make a public link to an old chat, until ACC.8. There is no row-level security. The areas still open are listed in `apps/api/test/architecture/access-control.spec.ts`.
+- **In force:** the Share API (`/api/{connections,semantic-models,ontologies}/:id/access`, [API.md](API.md#sharing)), every route under `/api/ontologies` (reads `use`, writes `edit`, deletion and sharing `owner`; [rules](specs/ACCESS-CONTROL.md#8-ontologies)), and every way to ask: the Data Agent and MCP need `use` on the ontology, and home and work in progress show only what the person reaches ([rules](specs/ACCESS-CONTROL.md#9-data-agent)).
+- **Connections, the catalog, schema discovery and data imports** ([rules](specs/ACCESS-CONTROL.md#6-connections-catalog-discovery-and-data-imports)): reading a connection, its tables and naming it in a semantic model need `use`; changing, testing, deleting and sharing it need `owner`. With `use` only the name, type, database, description and capabilities are shown. Only administrators create a connection, test unsaved settings or change settings. A data import is visible to its creator and administrators only, and the storage settings of its connection to administrators only.
+- **Storage connections:** with a `pathPrefix` the connection reads that folder only. Without one it reads what its login may, other buckets included ([rules](specs/CLOUD-STORAGE-CONNECTIONS.md#what-a-storage-connection-can-read)).
+- **A failing data source:** its text reaches a person only through "Test connection", or as an SQL error about their own statement, with addresses replaced. Schema discovery answers a reason code, and the logs of these failures hold ids, reasons and codes ([rules](specs/ACCESS-CONTROL.md#what-a-failing-data-source-says)).
+- **How:** one service decides (`AccessService`), with no cache between requests. A route declares what it needs in `@Auth({ access })`, and `AccessGuard` checks it after the permissions and the feature switches.
+- **Not in force:** semantic models. **Permissions alone decide there**, as the section above says, except that naming a connection needs access to it. A person who lost access to an ontology can still make a public link to an old chat, until ACC.8. There is no row-level security. The areas still open are listed in `apps/api/test/architecture/access-control.spec.ts`.
 - **Work without a person** (scheduled and triggered check-ups, retention, projections) passes no access check.
 - **Changing access** needs level `owner`, the write permission and a web session (never a personal access token or MCP). Each change is audited with ids and levels only; the right to share is read again under a lock on the item.
 
@@ -1886,11 +1890,11 @@ Query history holds other people's SQL, with their values. It is read only when 
 | Read | Text of successful `SELECT` statements, the database and schema of the session, the Snowflake user name, the end time. In memory only |
 | Kept | Claims: table and column names, expressions with every literal replaced, column aliases people typed (as names), filter columns and operators, counts, first and last seen. **No value and no statement text**. They reach the prompts, candidates and provenance of the run as the claims above do |
 | Logins | Turned into an HMAC-SHA256 of the upper-cased name in the driver, keyed from `ENCRYPTION_KEY` under a label of its own. Claims keep 16-character prefixes, at most 200 each, to count people; a run report keeps only the number |
-| Excluded logins | Stored as typed in `connection_query_history`; returned only with `connections:write`; never logged or audited (the audit holds their number) |
+| Excluded logins | Stored as typed in `connection_query_history`; returned only to the owner of the connection and administrators, with `connections:write`; never logged or audited (the audit holds their number) |
 | Logs, audit, traces, jobs | Never a statement or a login; counts, codes and ids only. An error of the data source is reduced to a code |
-| Grant | `GRANT DATABASE ROLE SNOWFLAKE.GOVERNANCE_VIEWER` to the connection's role. It lets that role read the history of the **whole account**. Knecta shows the statement and never runs it |
-| Who switches | `connections:write` with a web session; audited `connection.query_history_changed`. No MCP tool or Data Agent code |
-| Table use | `GET /api/catalog/usage` (`connections:read`, 10 per user per minute) returns table names with query and people counts, also of tables outside any model; memory only |
+| Grant | `GRANT DATABASE ROLE SNOWFLAKE.GOVERNANCE_VIEWER` to the connection's role. It lets that role read the history of the **whole account**. Knecta shows the statement to the same people and never runs it |
+| Who switches | The owner of the connection and administrators, with `connections:write` and a web session; audited `connection.query_history_changed`. No MCP tool or Data Agent code |
+| Table use | `GET /api/catalog/usage` (`connections:read` and access to the connection, 10 per user per minute) returns table names with query and people counts, also of tables outside any model; memory only |
 
 ---
 
