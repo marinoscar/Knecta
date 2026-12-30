@@ -25,6 +25,8 @@ export interface ModelDraftFields {
 
 export interface ModelDraft extends ModelDraftFields {
   id: string;
+  /** Chosen connections that are left out with their tables: deleted, or the person has no access to them any more. */
+  unavailableConnections?: number;
   createdAt: string;
   updatedAt: string;
   expiresAt: string;
