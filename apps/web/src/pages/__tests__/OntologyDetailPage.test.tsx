@@ -1256,7 +1256,7 @@ describe('OntologyDetailPage - RDF Export', () => {
     it('a person who comes after the end is told there is no such ontology, not that it was deleted', async () => {
       vi.mocked(getOntology).mockRejectedValue(notFound());
       open(true);
-      expect(await screen.findByRole('alert')).toHaveTextContent('Not found');
+      expect(await screen.findByRole('heading', { level: 1, name: 'Page not found' })).toBeInTheDocument();
       expect(mockNavigate).not.toHaveBeenCalled();
     });
 
@@ -1433,7 +1433,7 @@ describe('OntologyDetailPage when a poll fails (#814)', () => {
     vi.mocked(getOntology).mockRejectedValue(Object.assign(new Error('Ontology not found'), { status: 404 }));
     await advance(POLL_MS);
 
-    expect(screen.getByRole('alert')).toHaveTextContent('Ontology not found');
+    expect(screen.getByRole('heading', { level: 1, name: 'Page not found' })).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Ontology build' })).not.toBeInTheDocument();
     const reads = vi.mocked(getOntology).mock.calls.length;
     await advance(60_000);

@@ -262,7 +262,7 @@ describe('Home: ontologies that need treatment (OD.14, #582)', () => {
     const summary = await ctx.service.getSummary(writer);
     expect(summary.attention).toBeNull();
     expect(summary.sectionErrors).toEqual(['attention']);
-    expect(summary.counts).toEqual({ connections: null, semanticModels: null, ontologies: 1 });
+    expect(summary.counts).toEqual({ connections: null, semanticModels: null, ontologies: 1, dataImports: null });
     expect(JSON.stringify(summary)).not.toContain('SENTINEL');
   });
 
