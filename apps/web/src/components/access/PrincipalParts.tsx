@@ -26,7 +26,7 @@ export function subjectDetail({ kind, name, detail }: AccessSubject): string {
 
 export function PrincipalAvatar({ name, group = false, size = 36 }: { name: string; group?: boolean; size?: number }) {
   return (
-    <Avatar aria-hidden sx={{ width: size, height: size, fontSize: size * 0.38 }}>
+    <Avatar aria-hidden sx={{ width: size, height: size, fontSize: size * 0.38, bgcolor: 'primary.main', color: 'primary.contrastText' }}>
       {group ? <GroupOutlined sx={{ fontSize: size * 0.58 }} /> : initialsOf(name) || '?'}
     </Avatar>
   );

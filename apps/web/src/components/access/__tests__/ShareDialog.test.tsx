@@ -1,9 +1,11 @@
+import { getContrastRatio, ThemeProvider } from '@mui/material/styles';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { mockUser, render } from '../../../__tests__/utils/test-utils';
 import { deleteGrant, getSharing, putGrant, searchSubjects, type SharingState } from '../../../services/access';
+import { darkTheme, lightTheme } from '../../../theme';
 import type { SharedItemType } from '../../../types';
 import { KINDS, ShareDialog } from '../ShareDialog';
 
@@ -63,6 +65,25 @@ describe('ShareDialog', () => {
     expect(screen.getByRole('button', { name: 'Add' })).toBeDisabled();
     await user.click(screen.getByRole('combobox', { name: 'Access of Finance analysts' }));
     expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['Can use', 'Can edit']);
+  });
+
+  it.each([
+    ['light', lightTheme],
+    ['dark', darkTheme],
+  ] as const)('draws the globe of everyone else at 3:1 or better in the %s theme', async (_mode, theme) => {
+    vi.mocked(getSharing).mockResolvedValue(state());
+    render(
+      <ThemeProvider theme={theme}>
+        <ShareDialog type="ontology" id="item-1" name="Finance" onClose={onClose} onChanged={onChanged} />
+      </ThemeProvider>,
+      { wrapperOptions: { user: maria } },
+    );
+    const row = (await screen.findByText('Everyone else')).closest('li')!;
+    const avatar = row.querySelector('.MuiAvatar-root')!;
+    expect(avatar.querySelector('svg')).toBeInTheDocument();
+    const { color, backgroundColor } = getComputedStyle(avatar);
+    expect(getContrastRatio(color, backgroundColor)).toBeGreaterThanOrEqual(3);
+    expect(getContrastRatio(backgroundColor, theme.palette.primary.main)).toBe(1);
   });
 
   it('connection: one level only, so there is nothing to choose', async () => {
