@@ -144,6 +144,20 @@ describe('createExplainerNode — answer numbers check (DA3.4)', () => {
     expect(rewritePrompt).toContain('Region N | 31168');
   });
 
+  it('tells the narrative and the rewrite how to write the numbers (NF.8)', async () => {
+    const llm = model(BAD, [GOOD]);
+    const formatted = state();
+    formatted.stepResults![0].columns = [
+      { name: 'region', label: 'region', type: 'string' },
+      { name: 'units', label: 'units', type: 'number', format: { kind: 'count', decimals: 0, source: 'sql' } },
+    ];
+    await createExplainerNode(llm, {} as any, emit, tracer, null, { answerNumbers: true })(formatted);
+
+    const line = '- `units`: a count, with thousands separators and no decimals';
+    expect((llm.stream.mock.calls[0] as any[])[0][0].content).toContain(line);
+    expect((llm.invoke.mock.calls[0] as any[])[0][0].content).toContain(line);
+  });
+
   it('fail twice gives fallback with the row-based text and at most 10 rows', async () => {
     const llm = model(BAD, ['Still 587 units.']);
     const result = await createExplainerNode(llm, {} as any, emit, tracer, null, { answerNumbers: true })(state());

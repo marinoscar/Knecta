@@ -16,6 +16,11 @@ import {
   UNKNOWN_SLOT_MARK,
   withoutSlots,
 } from './value-slots';
+import type { NumberFormat } from '../../../../common/format/number-format';
+import { columnFormatsOf } from '../../utils/column-formats';
+
+const USD: NumberFormat = { kind: 'amount', decimals: 2, currency: 'USD', source: 'model' };
+const YEAR: NumberFormat = { kind: 'year', source: 'sql' };
 
 const TWO_ROWS = {
   columns: ['segment', 'Total Revenue'],
@@ -36,18 +41,104 @@ describe('value slots (DA4.14)', () => {
       expect(formatNumber(-0)).toBe('0');
     });
 
-    it('applies a known unit', () => {
-      expect(formatValue(12.345, { kind: 'percent' })).toBe('12.35%');
-      expect(formatValue(1200.5, { kind: 'currency', symbol: '$' })).toBe('$1,200.50');
-      expect(formatValue(-30, { kind: 'currency', symbol: '$' })).toBe('-$30');
-      expect(formatValue(40, { kind: 'unit', symbol: 'kg' })).toBe('40 kg');
+    it('writes a value in its format, and without one as before', () => {
+      expect(formatValue(2023, YEAR)).toBe('2023');
+      expect(formatValue(12480350.75, USD)).toBe('$12,480,350.75');
+      expect(formatValue(-30, USD)).toBe('-$30.00');
+      expect(formatValue(0.125, { kind: 'percent', decimals: 1, percentScale: 'fraction', source: 'model' })).toBe('12.5%');
+      expect(formatValue(40, { kind: 'unit', unit: 'kg', decimals: 0, source: 'model' })).toBe('40 kg');
+      expect(formatValue(1234567.891)).toBe('1,234,567.89');
       expect(formatPercentChange(25)).toBe('+25%');
       expect(formatPercentChange(-3.04)).toBe('-3%');
     });
 
-    it('reads a percent column from its name', () => {
-      const t = buildValueSlots({ findingId: 'f1', data: { columns: ['region', 'margin_pct'], rows: [['EU', 12.5]], rowCount: 1, truncated: false } });
-      expect(t.byId.get('f1.r1.margin_pct')!.formatted).toBe('12.5%');
+    /** The report's slots for a result, with the formats code works out from its SQL (NF.1). */
+    const fromSql = (sql: string, columns: string[], rows: unknown[][]) =>
+      buildValueSlots({
+        findingId: 'f1',
+        data: { columns, rows, rowCount: rows.length, truncated: false },
+        formats: columnFormatsOf({ columns, rows, sql, databaseType: 'postgresql' }),
+      });
+
+    it('margin_pct from a plain division has no %, and from 100.0 * a / b it has', () => {
+      const plain = fromSql('SELECT region, SUM(profit) / SUM(revenue) AS margin_pct FROM sales GROUP BY region', ['region', 'margin_pct'], [['EU', 0.125]]);
+      expect(plain.byId.get('f1.r1.margin_pct')!.formatted).toBe('0.125');
+
+      const hundred = fromSql('SELECT region, 100.0 * SUM(profit) / SUM(revenue) AS margin_pct FROM sales GROUP BY region', ['region', 'margin_pct'], [['EU', 12.5]]);
+      expect(hundred.byId.get('f1.r1.margin_pct')!.formatted).toBe('12.5%');
+
+      const unread = buildValueSlots({ findingId: 'f1', data: { columns: ['margin_pct'], rows: [[12.5]], rowCount: 1, truncated: false } });
+      expect(unread.byId.get('f1.r1.margin_pct')!.formatted).toBe('12.5');
+    });
+
+    it('a year column is a label: cells, min and max, no sum, avg or comparison', () => {
+      const t = fromSql(
+        'SELECT EXTRACT(YEAR FROM ordered_at) AS order_year, SUM(amount) AS total FROM sales GROUP BY 1 ORDER BY 1',
+        ['order_year', 'total'],
+        [[2023, 100], [2024, 150]],
+      );
+
+      expect(t.byId.get('f1.r1.order_year')!.formatted).toBe('2023');
+      expect(t.byId.get('f1.order_year.min')!.formatted).toBe('2023');
+      expect(t.byId.get('f1.order_year.max')!.formatted).toBe('2024');
+      for (const id of ['order_year.sum', 'order_year.avg', 'order_year.diff', 'order_year.ratio', 'order_year.pct_change']) {
+        expect(t.byId.has(`f1.${id}`)).toBe(false);
+      }
+      expect(t.slots.some((s) => s.id.includes('_vs_'))).toBe(false);
+      // The measure keeps its two-row comparison, and the year names the rows
+      expect(t.byId.get('f1.total.diff')!.value).toBe(50);
+      expect(t.byId.get('f1.total.diff')!.label).toContain('(order_year = 2023) to row 2 (order_year = 2024)');
+      expect(t.byId.get('f1.r2.total')!.label).toBe('row 2, total (order_year = 2024)');
+      expect(t.byId.get('f1.r2.order_year')!.label).toBe('row 2, order_year');
+    });
+
+    it('two measures beside a year are still compared', () => {
+      const t = buildValueSlots({
+        findingId: 'f1',
+        data: { columns: ['order_year', 'cost', 'revenue'], rows: [[2023, 80, 100]], rowCount: 1, truncated: false },
+        formats: [YEAR, USD, USD],
+      });
+
+      expect(t.byId.get('f1.r1.revenue_vs_cost.diff')!.formatted).toBe('$20.00');
+      expect(t.slots.some((s) => s.id.includes('order_year_vs') || s.id.includes('vs_order_year'))).toBe(false);
+    });
+
+    it('a code column is a label, and a long code keeps every digit', () => {
+      const t = buildValueSlots({
+        findingId: 'f1',
+        data: { columns: ['account_id', 'orders'], rows: [['90071992547409931', 2], ['10452', 3]], rowCount: 2, truncated: false },
+        formats: [{ kind: 'code', source: 'name' }, { kind: 'count', decimals: 0, source: 'sql' }],
+      });
+
+      expect(t.byId.get('f1.r1.account_id')!.formatted).toBe('90071992547409931');
+      expect(t.byId.has('f1.account_id.sum')).toBe(false);
+      expect(t.byId.has('f1.account_id.diff')).toBe(false);
+      expect(t.byId.has('f1.orders_vs_account_id.diff')).toBe(false);
+    });
+
+    it('an average of a count, or of whole numbers by default, has at most 2 decimals', () => {
+      for (const format of [
+        { kind: 'count', decimals: 0, source: 'sql' },
+        { kind: 'number', decimals: 0, source: 'default' },
+      ] as NumberFormat[]) {
+        const t = buildValueSlots({
+          findingId: 'f1',
+          data: { columns: ['n'], rows: [[1000], [1001], [1001]], rowCount: 3, truncated: false },
+          formats: [format],
+        });
+        expect(t.byId.get('f1.n.avg')!.formatted).toBe('1,000.67');
+        expect(t.byId.get('f1.n.sum')!.formatted).toBe('3,002');
+      }
+    });
+
+    it('columns of different kinds are compared without a format', () => {
+      const t = buildValueSlots({
+        findingId: 'f1',
+        data: { columns: ['orders', 'revenue'], rows: [[2, 100.5]], rowCount: 1, truncated: false },
+        formats: [{ kind: 'count', decimals: 0, source: 'sql' }, USD],
+      });
+
+      expect(t.byId.get('f1.r1.revenue_vs_orders.diff')!.formatted).toBe('98.5');
     });
 
     it('slot keys are lower case and safe', () => {
@@ -57,7 +148,7 @@ describe('value slots (DA4.14)', () => {
   });
 
   describe('derived values', () => {
-    const t = buildValueSlots({ findingId: 'f2', data: TWO_ROWS, units: { 'Total Revenue': { kind: 'currency', symbol: '$' } } });
+    const t = buildValueSlots({ findingId: 'f2', data: TWO_ROWS, formats: [null, USD] });
 
     it('has the row count, aggregates and every cell', () => {
       expect(t.byId.get('f2.row_count')!.formatted).toBe('2');
@@ -142,7 +233,7 @@ describe('value slots (DA4.14)', () => {
       expect(t.byId.get('f1.r1.supplier')!.formatted).toBe('Supplier 01');
       expect(t.byId.get('f1.r10.supplier')!.formatted).toBe('Supplier 10');
       expect(t.byId.get('f1.r1.cost')!.value).toBe(36000);
-      expect(t.byId.get('f1.r1.share_pct')!.formatted).toBe('1.5%');
+      expect(t.byId.get('f1.r1.share_pct')!.formatted).toBe('1.5');
       // No row-to-row or column-to-column comparison
       expect(t.slots.some((s) => ['diff', 'ratio', 'pct_change'].includes(s.kind))).toBe(false);
     });

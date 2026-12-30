@@ -8,10 +8,12 @@
  */
 import { joinList } from '../../common/excel/cell-list';
 import type { CellText, ColumnSpec, SheetRow, SheetSpec, WorkbookInput } from '../../common/excel/workbook.types';
-import { datasetLabel, knectaValue } from '../agent/osi/knecta-extensions';
+import { datasetLabel, knectaValue, readKnectaExtension } from '../agent/osi/knecta-extensions';
+import { NUMBER_FORMAT_VALUE, StoredNumberFormatSchema, type StoredNumberFormat } from '../agent/osi/number-format-value';
 import { readDomains, writeDomains } from '../domains/domain-document';
 import { definitionOf, elementId, firstExpression, metricLabel, relationshipNote } from '../elements/element-document';
 import { sourceOfDataset, type SourceRef } from '../sources/dataset-source';
+import { formatToCell } from './number-format-cell';
 
 export const MODEL_FORMAT = 'knecta.semantic-model.xlsx/v1';
 
@@ -44,6 +46,22 @@ export interface ModelWorkbookInput {
 export const DATA_TYPES = ['text', 'integer', 'bigint', 'numeric', 'boolean', 'date', 'timestamp'];
 export const YES_NO = ['Yes', 'No'];
 
+/** Offered in the Number format column; other formats can be typed. */
+const COMMON_FORMATS: StoredNumberFormat[] = [
+  { kind: 'year' },
+  { kind: 'code' },
+  { kind: 'count' },
+  { kind: 'amount', decimals: 2 },
+  { kind: 'amount', decimals: 2, currency: 'USD' },
+  { kind: 'percent', decimals: 1, percent_scale: 'fraction' },
+  { kind: 'percent', decimals: 1, percent_scale: 'percent' },
+  { kind: 'number', decimals: 0 },
+  { kind: 'number', decimals: 2 },
+];
+export const NUMBER_FORMATS = COMMON_FORMATS.map((format) => formatToCell(format)!);
+
+const NUMBER_FORMAT_HELP = `How its numbers are shown: Year, Code, Count, Amount; 2 decimals; USD. Empty: automatic.`;
+
 const CARDINALITY: Record<string, string> = { many_to_one: 'Many to one', one_to_one: 'One to one' };
 
 // ─── Elements as cells ───────────────────────────────────────────────────────
@@ -66,6 +84,12 @@ const context = (element: Obj): Obj => (isObj(element.ai_context) ? element.ai_c
 /** A dataset's note for AI: its `instructions`, or an `ai_context` that is one text. */
 const instructions = (dataset: Obj): CellText =>
   text(typeof dataset.ai_context === 'string' ? dataset.ai_context : context(dataset).instructions);
+
+/** The stored number format of a field or metric; empty when it has none that is valid. */
+function numberFormat(element: Obj): CellText {
+  const stored = StoredNumberFormatSchema.safeParse(readKnectaExtension(element)[NUMBER_FORMAT_VALUE]);
+  return stored.success ? formatToCell(stored.data) : null;
+}
 
 export function modelRows(document: unknown, ids: ReadonlyMap<string, string>, sources: SourceInfo[]): ModelRows {
   const def = definitionOf(document) ?? {};
@@ -98,6 +122,7 @@ export function modelRows(document: unknown, ids: ReadonlyMap<string, string>, s
           description: text(field.description),
           synonyms: list(context(field).synonyms),
           dataType: text(knectaValue(field, 'data_type')),
+          numberFormat: numberFormat(field),
           timeField: isObj(field.dimension) && field.dimension.is_time === true ? 'Yes' : 'No',
           expression: text(firstExpression(field.expression)),
         },
@@ -130,6 +155,7 @@ export function modelRows(document: unknown, ids: ReadonlyMap<string, string>, s
         synonyms: list(context(metric).synonyms),
         examples: list(context(metric).examples),
         formula: text(firstExpression(metric.expression)),
+        numberFormat: numberFormat(metric),
       },
     });
   }
@@ -214,6 +240,7 @@ export function modelSheetSpecs(withSourceKey = true): Record<ModelSheetKey, She
       optional('description', 'Description', 60, 'What the value means.'),
       optional('synonyms', 'Synonyms', 34, 'Other words for it, separated with a semicolon.'),
       optional('dataType', 'Data type', 14, 'The type of the values.', { list: { name: 'DataTypes', strict: false } }),
+      optional('numberFormat', 'Number format', 30, NUMBER_FORMAT_HELP, { list: { name: 'NumberFormats', strict: false } }),
       optional('timeField', 'Time field', 11, 'Yes when questions about periods use it.', strict('YesNo')),
       required('expression', 'Expression', 34, 'A column, or SQL over the columns of the dataset.', { code: true }),
     ],
@@ -269,6 +296,7 @@ export function modelSheetSpecs(withSourceKey = true): Record<ModelSheetKey, She
       optional('synonyms', 'Synonyms', 30, 'Other words for it, separated with a semicolon.'),
       optional('examples', 'Example questions', 46, 'Questions it answers, separated with a semicolon.'),
       required('formula', 'Formula', 56, 'An SQL aggregate over dataset.field names.', { code: true }),
+      optional('numberFormat', 'Number format', 30, NUMBER_FORMAT_HELP, { list: { name: 'NumberFormats', strict: false } }),
     ],
     check: [missing('tblMetrics', 'Name'), twice('tblMetrics', 'Name'), missing('tblMetrics', 'Formula')],
   };
@@ -328,6 +356,7 @@ function sheetsAndLists(rows: ModelRows, sources: SourceInfo[]): Pick<WorkbookIn
       DatasetNames: { sheet: 'datasets', column: 'name' },
       DomainNames: { sheet: 'domains', column: 'name' },
       DataTypes: DATA_TYPES,
+      NumberFormats: NUMBER_FORMATS,
       YesNo: YES_NO,
       ...(withSourceKey ? { SourceKeys: sources.map((source) => source.key) } : {}),
     },
@@ -365,7 +394,14 @@ export function modelWorkbook(input: ModelWorkbookInput): WorkbookInput {
 
 const sql = (expression: string) => ({ dialects: [{ dialect: 'ANSI_SQL', expression }] });
 
-function exampleField(name: string, label: string, dataType: string, description: string, synonyms: string[] = []) {
+function exampleField(
+  name: string,
+  label: string,
+  dataType: string,
+  description: string,
+  synonyms: string[] = [],
+  format?: StoredNumberFormat,
+) {
   return {
     name,
     label,
@@ -373,7 +409,7 @@ function exampleField(name: string, label: string, dataType: string, description
     ...(synonyms.length > 0 ? { ai_context: { synonyms } } : {}),
     expression: sql(name),
     ...(dataType === 'date' ? { dimension: { is_time: true } } : {}),
-    custom_extensions: [{ vendor_name: 'COMMON', data: JSON.stringify({ knecta: { data_type: dataType } }) }],
+    custom_extensions: [{ vendor_name: 'COMMON', data: JSON.stringify({ knecta: { data_type: dataType, number_format: format } }) }],
   };
 }
 
@@ -396,7 +432,11 @@ function exampleDocument(): unknown {
               exampleField('salesorderid', 'Order number', 'integer', 'Identifies one sales order.', ['order ID']),
               exampleField('orderdate', 'Order date', 'date', 'Day the customer placed the order.', ['date of order']),
               exampleField('shipdate', 'Ship date', 'date', 'Day the order was shipped.', ['shipped on']),
-              exampleField('freight', 'Freight', 'numeric', 'Shipping cost of the order.', ['shipping cost']),
+              exampleField('freight', 'Freight', 'numeric', 'Shipping cost of the order.', ['shipping cost'], {
+                kind: 'amount',
+                decimals: 2,
+                currency: 'USD',
+              }),
             ],
           },
           {

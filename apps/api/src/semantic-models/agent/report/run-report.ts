@@ -12,6 +12,7 @@ import type { RunContextReport } from '../../context/run-call-context';
 import type { RunEvidenceReport } from '../../evidence/collect-run-evidence';
 import type { MetricOutcome } from '../metrics/metric-checks';
 import type { AgentStateType } from '../state';
+import { readNumberFormat } from '../osi/number-format-value';
 import { summarizeTableProfile, TableProfileSummary } from '../profile/table-profile';
 import { severalSources } from '../../sources/run-sources';
 import type { RunRelationshipsDetail } from '../relationships/relationship-outcome';
@@ -155,6 +156,8 @@ export interface RunDescribeReport {
   needsReview: { elementKey: string; reasonCode: string }[];
   /** Fields of the described datasets with an empty synonym list after sanitizing (SMS.5, #464). Absent in older reports. */
   fieldsWithoutSynonyms?: number;
+  /** NF.6: proposed number formats, for the report's `numberFormats`; not part of this section. */
+  numberFormats?: { accepted: number; dropped: number };
 }
 
 /** propose_metrics (SMQ.8): how the answer went. Counts and reason codes only. */
@@ -173,6 +176,8 @@ export interface MetricsProposalReport {
   truncated: number;
   /** Names made unique or snake_case. */
   renamed: number;
+  /** NF.6: proposed number formats dropped whole. */
+  numberFormatsDropped?: number;
   /** `semanticModel.metrics.dryRun.enabled` when check_metrics ran (set by check_metrics). */
   dryRunEnabled?: boolean;
   /** #563: metrics the warehouse refused that went to the one repair call, and how many it repaired (set by check_metrics). */
@@ -250,6 +255,8 @@ export interface SemanticModelRunReport {
   profile?: RunProfileReport;
   /** SMQ.6 */
   describe?: RunDescribeReport;
+  /** NF.6: number formats the run proposed and code kept, and proposals dropped. Counts only. */
+  numberFormats?: { fields: number; metrics: number; dropped: number };
   /** SMQ.9: the single repair pass, when one was attempted */
   repairs?: RunRepairsReport;
   /** SMQ.19: the domain suggestion */
@@ -372,6 +379,7 @@ export function buildRunReport(state: AgentStateType, opts: { failed?: boolean }
     phases: state.phases ?? [],
     ...sourcesSection(state, failed),
     ...profileAndDescribe(state),
+    ...numberFormatsSection(state),
     ...(state.repairs ? { repairs: capRepairs(state.repairs) } : {}),
     ...(state.domainProposal ? { domains: { ...state.domainProposal.report } } : {}),
     ...(state.context ? { context: state.context.report() } : {}),
@@ -438,6 +446,19 @@ function metricsSection(state: AgentStateType): RunMetricsReport {
   };
 }
 
+/** NF.6: a metric counts when it was kept with its format. Pure. */
+function numberFormatsSection(state: AgentStateType): Pick<SemanticModelRunReport, 'numberFormats'> {
+  if (!state.describeReport && !state.metricsProposal) return {};
+  const fields = state.describeReport?.numberFormats;
+  return {
+    numberFormats: {
+      fields: fields?.accepted ?? 0,
+      metrics: (state.metricOutcomes ?? []).filter((o) => o.kept && readNumberFormat(o.metric)).length,
+      dropped: (fields?.dropped ?? 0) + (state.metricsProposal?.numberFormatsDropped ?? 0),
+    },
+  };
+}
+
 /** The SMQ.6 report sections, when the run profiled anything. Pure. */
 function profileAndDescribe(state: AgentStateType): Pick<SemanticModelRunReport, 'profile' | 'describe'> {
   const out: Pick<SemanticModelRunReport, 'profile' | 'describe'> = {};
@@ -449,9 +470,10 @@ function profileAndDescribe(state: AgentStateType): Pick<SemanticModelRunReport,
     };
   }
   if (state.describeReport) {
-    const needsReview = state.describeReport.needsReview;
+    const { numberFormats: _numberFormats, ...describe } = state.describeReport;
+    const needsReview = describe.needsReview;
     out.describe = {
-      ...state.describeReport,
+      ...describe,
       needsReview: needsReview.length > MAX_REPORT_LIST
         ? [...needsReview.slice(0, MAX_REPORT_LIST), { elementKey: `+${needsReview.length - MAX_REPORT_LIST} more`, reasonCode: 'not_listed' }]
         : [...needsReview],

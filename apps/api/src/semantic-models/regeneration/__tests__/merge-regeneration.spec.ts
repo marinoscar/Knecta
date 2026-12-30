@@ -255,3 +255,24 @@ describe('alignGeneratedNames and fieldColumn', () => {
     expect(fieldColumn({ name: 'renamed', expression: expr(`"${name}"`) })).toBe(name.toLowerCase());
   });
 });
+
+describe('a number format a run proposes (NF.6)', () => {
+  const withFormat = (format: unknown) => [{ vendor_name: 'COMMON', data: JSON.stringify({ knecta: { number_format: format } }) }];
+
+  it('neither replaces a stated format nor offers a version because of it', () => {
+    const current = shopModel();
+    const amount = () => definitionOf(current)!.datasets.find((d: any) => d.name === 'orders').fields.find((f: any) => f.name === 'amount');
+    amount().custom_extensions = withFormat({ kind: 'amount', currency: 'EUR' });
+    const generated = generatedOrders();
+    const theirs = generated.semantic_model[0].datasets[0].fields;
+    // The same field as stored, with another format
+    theirs[theirs.findIndex((f: any) => f.name === 'amount')] = { ...clone(amount()), custom_extensions: withFormat({ kind: 'amount', currency: 'USD' }) };
+
+    const rows = rowsFor(current, { 'field:orders.amount': { reviewStatus: 'accepted' } });
+    const merge = mergeRegeneration({ current, rows, generated, scope: { datasets: ['orders'], includeMetrics: false } });
+
+    expect(merge.proposals.map((p) => p.key)).not.toContain('orders.amount');
+    const after = definitionOf(merge.document)!.datasets.find((d: any) => d.name === 'orders').fields.find((f: any) => f.name === 'amount');
+    expect(after.custom_extensions).toEqual(withFormat({ kind: 'amount', currency: 'EUR' }));
+  });
+});

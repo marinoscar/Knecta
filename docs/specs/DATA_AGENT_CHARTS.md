@@ -85,9 +85,9 @@ The Data Agent Interactive Charts feature extends the Data Agent with native vis
 - The Planner's `chartType` is the request: the built chart uses `step.chartType` as its type, with the intent's columns.
 - The intent holds no data values.
 
-### `buildChartSpec(intent, columns, rows)`
+### `buildChartSpec(intent, columns, rows, formats?)`
 
-A pure function (no I/O, no LLM) returning `{ ok: true, spec, notes }` or `{ ok: false, error, cause? }` (`error` is technical; `cause` picks the sentence a person reads). It produces the existing `ChartSpec` shape, so `ChartRenderer.tsx` is unchanged.
+A pure function (no I/O, no LLM) returning `{ ok: true, spec, notes }` or `{ ok: false, error, cause? }` (`error` is technical; `cause` picks the sentence a person reads). It produces the `ChartSpec` that `ChartRenderer.tsx` draws.
 
 - **Input:** the full capped result (`executeQuery(..., 500)`), not the 100-row text table.
 - **bar / line:** categories from `x`; one series per `y` column, or one series per distinct value of `series` (pivot; at most 10 series, the largest kept; a missing combination is 0 and noted). Repeated categories are added together (noted).
@@ -98,6 +98,7 @@ A pure function (no I/O, no LLM) returning `{ ok: true, spec, notes }` or `{ ok:
 - **More than 50 categories:** bar keeps the top 50 by value (original order kept) and notes the cut; line keeps all.
 - **Errors:** a column missing from the result, a non-numeric measure, or no usable rows returns an error. It never throws.
 - Title is clipped to 60 characters; axis labels default to the column names.
+- **Number formats** (NF.3, #1487): `formats` holds the format of each result column, by position ([NUMBER-FORMATS.md](NUMBER-FORMATS.md)); the Executor passes those of the step it draws. The spec names them ([Chart Specification Schema](#chart-specification-schema)); its numbers are unchanged.
 
 ### Fallback in code
 
@@ -498,6 +499,16 @@ npm list @mui/x-charts
 ---
 
 ## Chart Specification Schema
+
+**Number formats (NF.3, #1487).** `ChartSpec` and `ChartSeries` in `apps/api/src/data-agent/agent/types.ts` (and `apps/web/src/types/index.ts`) have these optional fields besides the ones below. The type is `NumberFormat` of [NUMBER-FORMATS.md](NUMBER-FORMATS.md), which also says how the web draws them.
+
+| Field | Says how to write |
+|---|---|
+| `ChartSpec.valueFormat` | the values of `series` and `slices`, and `y` of a scatter; the format of the first measure |
+| `ChartSpec.xFormat` | `x` of a scatter only; categories are text |
+| `ChartSeries.format` | that series, set only when it differs from `valueFormat` |
+
+A field is absent when its column has no format, and on older messages. There is one value axis, so series with different formats share its ticks.
 
 ### Backend Type Definitions
 

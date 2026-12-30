@@ -1,4 +1,5 @@
 import {
+  metricFragment,
   applyDefaultAggregations,
   checkMetricStatic,
   checkMetrics,
@@ -292,7 +293,7 @@ describe('sanitiseProposedMetrics', () => {
   });
 
   it('accepts an empty answer', () => {
-    expect(sanitiseProposedMetrics({ metrics: [] }, 15)).toEqual({ ok: true, metrics: [], dropped: 0, truncated: 0, renamed: 0 });
+    expect(sanitiseProposedMetrics({ metrics: [] }, 15)).toEqual({ ok: true, metrics: [], dropped: 0, truncated: 0, renamed: 0, numberFormatsDropped: 0 });
   });
 
   it('refuses an answer without a metrics list', () => {
@@ -336,5 +337,29 @@ describe('a plain aggregate a person asked for (#620)', () => {
     const [outcome] = await checkMetrics([metric('SUM(orders.tax_amount)')], ctx, { dryRunEnabled: true, dryRun: runner });
     expect(outcome).toMatchObject({ kept: false, checkStatus: 'failed', reasonCode: 'plain_aggregate' });
     expect(runner).not.toHaveBeenCalled();
+  });
+});
+
+describe('the number format of a proposed metric (NF.6)', () => {
+  const entry = (name: string, number_format: unknown) => ({
+    name,
+    expression: 'SUM(orders.amount)',
+    description: null,
+    question: 'How much?',
+    datasets: ['orders'],
+    synonyms: [],
+    number_format,
+  });
+
+  it('keeps what is accepted, counts what is not, and never drops the metric', () => {
+    const accept = (proposed: unknown) => (proposed === 'good' ? ({ kind: 'number' } as const) : null);
+    const out = sanitiseProposedMetrics({ metrics: [entry('a', 'good'), entry('b', 'bad'), entry('c', null)] }, 15, [], accept);
+    if (!out.ok) throw new Error(out.error);
+    expect(out.metrics.map((m) => m.numberFormat)).toEqual([{ kind: 'number' }, undefined, undefined]);
+    expect(out.numberFormatsDropped).toBe(1);
+    expect(metricFragment(out.metrics[0]).custom_extensions).toEqual([
+      { vendor_name: 'COMMON', data: JSON.stringify({ knecta: { number_format: { kind: 'number' } } }) },
+    ]);
+    expect(metricFragment(out.metrics[1]).custom_extensions).toBeUndefined();
   });
 });

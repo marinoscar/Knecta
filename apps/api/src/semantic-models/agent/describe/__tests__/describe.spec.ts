@@ -13,6 +13,7 @@ import {
   validateDescribeAnswer,
 } from '../describe-output';
 import { describeTable } from '../describe-table';
+import { knectaValue } from '../../osi/knecta-extensions';
 import { batchColumns, buildDescribeDatasetPrompt } from '../../prompts/describe-dataset-prompt';
 
 function column(name: string, dataType = 'character varying', extra: Partial<ColumnProfile> = {}): ColumnProfile {
@@ -260,7 +261,7 @@ describe('describe prompt', () => {
     expect(prompt).not.toContain('A synonym only when the name, a comment');
     // The examples follow the rule: the opaque column still gets no synonyms
     expect(prompt).toContain('"synonyms":["net amount","net revenue","net sales"]');
-    expect(prompt).toContain('{"name":"x7_flag","label":"X7 Flag","description":null,"is_time":false,"synonyms":[]}');
+    expect(prompt).toContain('{"name":"x7_flag","label":"X7 Flag","description":null,"is_time":false,"synonyms":[],"number_format":null}');
   });
 
   it('batches columns', () => {
@@ -363,5 +364,36 @@ describe('describeTable', () => {
     expect(res.retries).toBe(1);
     expect(res.dataset.fields!.map((f) => f.name)).toEqual(['id', 'status']);
     expect(res.needsReview).toEqual([{ elementKey: 'orders.status', reasonCode: 'not_described' }]);
+  });
+});
+
+describe('number format proposals in a describe call (NF.6)', () => {
+  const proposed = { kind: 'year', decimals: null, currency: null, percent_scale: null, unit: null };
+  const describeWith = async (col: ColumnProfile) =>
+    describeTable(
+      structuredModel((prompt) => {
+        const answer = answerFor(prompt);
+        return { ...answer, fields: answer.fields.map((f) => ({ ...f, number_format: proposed })) };
+      }) as any,
+      profile([col]),
+      opts,
+    );
+
+  it('gives the smallest and largest value of a numeric column in the prompt, and asks for the format', () => {
+    const col = column('fiscal_year', 'integer', { min: '1990', max: '2024' });
+    const prompt = buildDescribeDatasetPrompt({ profile: profile([col]), databaseName: 'shop', modelName: 'Shop', batch: batchColumns([col], 40)[0] });
+    expect(prompt).toContain('"range":["1990","2024"]');
+    expect(prompt).toContain('"number_format" says how a number is written');
+  });
+
+  it('stores a format the profile bears out and drops one it contradicts', async () => {
+    const good = await describeWith(column('fiscal_year', 'integer', { min: '1990', max: '2024' }));
+    const bad = await describeWith(column('fiscal_year', 'integer', { min: '1', max: '2024' }));
+    if (!good.ok || !bad.ok) throw new Error('describe failed');
+    expect(knectaValue(good.dataset.fields![0], 'number_format')).toEqual({ kind: 'year' });
+    expect(good.numberFormats).toEqual({ accepted: 1, dropped: 0 });
+    expect(knectaValue(bad.dataset.fields![0], 'number_format')).toBeUndefined();
+    expect(bad.numberFormats).toEqual({ accepted: 0, dropped: 1 });
+    expect(bad.dataset.fields![0].description).toBe('The fiscal_year of the order.');
   });
 });

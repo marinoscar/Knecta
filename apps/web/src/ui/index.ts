@@ -51,3 +51,14 @@ export {
 export { DateTime, type DateTimeProps } from './DateTime';
 export { RelativeTime, type RelativeTimeProps } from './RelativeTime';
 export { TimeZoneNote } from './TimeZoneNote';
+// Numbers from data (§8.15): a result column's number is written here.
+export {
+  exactValueOf,
+  fallbackFormat,
+  formatNumberCell,
+  formatNumberValue,
+  compactNumber,
+  tickLabeller,
+  type NumberFormat,
+  type NumberFormatKind,
+} from './numberFormat';

@@ -22,6 +22,7 @@ import type { CoverageRetry } from './utils/coverage-retry';
 import type { MeasureCatalogReader } from './utils/competing-measures';
 import { withPartialAnswer, type PartialAnswerReader } from './partial-answer/partial-answer.nodes';
 import type { SqlErrorLog } from '../diagnostics/sql-error-log';
+import type { ModelFormats } from './utils/model-formats';
 
 // ─── Event emitter type ───
 export type EmitFn = (event: { type: string; [key: string]: any }) => void;
@@ -49,6 +50,8 @@ export interface DataAgentGraphDeps {
    * corroboration and combine. Then `connectionId` and `databaseName` are empty.
    */
   sources?: AnswerSources;
+  /** The number formats the semantic model states, for result columns (NF.4). */
+  modelFormats?: ModelFormats | null;
   /**
    * Rows a result that is combined with others may have
    * (`dataAgent.research.intermediateRowCap`, both modes); set when the model
@@ -278,8 +281,10 @@ export function createDataPathNodes(deps: DataAgentGraphDeps, options: DataPathN
   // #649: the last argument of the Executor; none while the model has one connection
   const combineArg: [ExecutorCombineConfig?] =
     deps.combineInputRowCap === undefined ? [] : [{ inputRowCap: deps.combineInputRowCap, llm: m.executorCode, suggestResearch: !deps.research }];
-  const lastArgs = (): [(SourceChangeGuard | null)?, ExecutorCombineConfig?] =>
-    combineArg.length > 0 ? [deps.sourceChanges ?? null, ...combineArg] : guardArg;
+  const lastArgs = (): [(SourceChangeGuard | null)?, (ExecutorCombineConfig | null)?, ModelFormats?] => {
+    if (deps.modelFormats) return [deps.sourceChanges ?? null, combineArg[0] ?? null, deps.modelFormats];
+    return combineArg.length > 0 ? [deps.sourceChanges ?? null, ...combineArg] : guardArg;
+  };
   const executorNode = () => {
     const probe = {
       // Empty-result probe (DA3.2, #169)

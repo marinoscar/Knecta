@@ -651,6 +651,41 @@ const sma7Write = async (p, name, formula) => {
   await p.getByRole('textbox', { name: 'Name', exact: false }).first().fill(name);
   await p.getByRole('textbox', { name: 'Formula' }).fill(formula);
 };
+// NF.5 (#1489, mocks of docs/ux/mocks/number-formats): the number format of a metric and of a field. tax_rate is a
+// field of these shots only, so no other picture changes.
+const NF_RATE = smField('tax_rate', 'Tax rate', 'numeric', 'Share of the order total charged as tax.', { ai: { synonyms: ['tax percentage'] } });
+const nfRespond = (method, path) => {
+  if (method !== 'GET') return undefined;
+  const plain = path.split('?')[0];
+  if (/\/semantic-models\/m-1$/.test(plain)) {
+    const model = structuredClone(smModel(models[0]));
+    model.model.semantic_model[0].datasets.find((d) => d.name === 'orders').fields.push(NF_RATE);
+    return model;
+  }
+  if (/\/semantic-models\/m-1\/elements$/.test(plain) && /kind=field/.test(path)) {
+    const items = [...SM12_FIELD_ROWS, smRow('fd-rate', 'field', 'orders.tax_rate', 'tax_rate', 'orders', { summary: { dataType: 'numeric', label: 'Tax rate' } })];
+    return { items, total: items.length, page: 1, pageSize: 100, totalPages: 1, modelVersion: 7 };
+  }
+  return undefined;
+};
+const nfSection = (p) => p.getByRole('region', { name: 'Number format' });
+const nfChoose = async (p, kind) => {
+  await nfSection(p).getByRole('combobox', { name: 'Kind' }).click();
+  await p.getByRole('option', { name: kind, exact: true }).click();
+  await p.waitForTimeout(300);
+};
+const nfPickAmount = async (p) => {
+  await nfChoose(p, 'Amount');
+  await nfSection(p).getByRole('combobox', { name: 'Currency (optional)' }).fill('USD');
+  await p.getByRole('option', { name: /USD/ }).first().click();
+  await p.waitForTimeout(300);
+};
+/** The section in the middle of the window, with no field focused. */
+const nfShow = async (p) => {
+  await p.evaluate(() => document.activeElement?.blur());
+  await nfSection(p).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await p.waitForTimeout(400);
+};
 // #466: "Accept all" dry runs (POST /elements/bulk with dryRun), one per screen: the request body is not seen here.
 const smAcceptAll = (counts) => (method, path) =>
   method === 'POST' && /\/api\/semantic-models\/[^/]+\/elements\/bulk$/.test(path.split('?')[0]) ? { dryRun: true, ...counts } : undefined;
@@ -2150,6 +2185,102 @@ const answerCardChatDetail = {
     },
   ],
 };
+// NF.2 (#1486): sales by year. A year is a label (no separator), amounts keep
+// their decimals and a share shows %. Invented numbers.
+const salesByYearRows = [
+  [2023, 8120, '9874120.5', 1216.02, 31.4],
+  [2024, 9645, '11203980', 1161.64, 33.05],
+  [2025, 10212, '12480350.75', 1222.13, 34.8],
+  [2026, 9987, '11965004.2', 1198.06, 36.25],
+];
+const salesByYearColumns = [
+  { name: 'order_year', label: 'Order year', type: 'number', format: { kind: 'year', source: 'sql' } },
+  { name: 'orders', label: 'Orders', type: 'number', format: { kind: 'count', decimals: 0, source: 'sql' } },
+  { name: 'total_net_amount', label: 'Total net amount', type: 'number', format: { kind: 'amount', decimals: 2, source: 'sql' } },
+  { name: 'avg_order_value', label: 'Average order value', type: 'number', format: { kind: 'number', decimals: 2, source: 'default' } },
+  { name: 'repeat_share', label: 'Repeat customers', type: 'number', format: { kind: 'percent', decimals: 1, percentScale: 'percent', source: 'sql' } },
+];
+const salesByYearSql = "SELECT EXTRACT(YEAR FROM o.order_date) AS order_year, COUNT(*) AS orders,\n  SUM(o.net_amount) AS total_net_amount, AVG(o.net_amount) AS avg_order_value,\n  100.0 * SUM(o.is_repeat) / COUNT(*) AS repeat_share\nFROM sales.orders o\nGROUP BY 1\nORDER BY 1";
+const salesByYearChatDetail = {
+  ...evidenceChatDetail, id: 'ch-years', name: 'Sales by year, Sofía Ramírez', ontologyId: 'o-1', ontology: { id: 'o-1', name: 'Sales knowledge graph', status: 'ready', datasetCount: 8, semanticModelId: 'm-1' },
+  messages: [
+    { ...evidenceChatDetail.messages[0], id: 'msg-y1', chatId: 'ch-years', content: 'What were the total sales for each year?' },
+    {
+      ...evidenceChatDetail.messages[1], id: 'msg-y2', chatId: 'ch-years',
+      content: 'The best year was **2025**, with a total net amount of 12,480,350.75.',
+      metadata: {
+        ...evidenceChatDetail.messages[1].metadata,
+        datasetsUsed: ['orders'], caveats: [],
+        dataLineage: { datasets: ['orders'], joins: [], grain: 'year', rowCount: 4, timeWindow: 'All data' },
+        toolCalls: [{ phase: 'executor', name: 'query_database', args: { sql: salesByYearSql }, result: '4 rows' }],
+        evidence: undefined,
+        stepResults: [{
+          stepId: 1, description: 'Sales by year', strategy: 'sql',
+          sqlResult: { rowCount: 4, columns: salesByYearColumns.map((c) => c.name), data: '', truncated: false, rows: salesByYearRows },
+          columns: salesByYearColumns,
+        }],
+      },
+    },
+  ],
+};
+// NF.3 (#1487): the four chart types with their column formats. Invented numbers.
+const nfAmount = { kind: 'amount', decimals: 2, source: 'sql' };
+const nfShare = { kind: 'percent', decimals: 2, percentScale: 'fraction', source: 'sql' };
+const nfStep = (stepId, description, columns, rows, chartSpec) => ({
+  stepId, description, strategy: 'sql',
+  sqlResult: { rowCount: rows.length, columns: columns.map((c) => c.name), data: '', truncated: false, rows },
+  columns, chartSpec,
+});
+const nfText = (name, label) => ({ name, label, type: 'string' });
+const nfNumber = (name, label, format) => ({ name, label, type: 'number', format });
+const nfMonths = [['Jan 2026', 12480350.75], ['Feb 2026', 12904110.2], ['Mar 2026', 13876540], ['Apr 2026', 13250980.5], ['May 2026', 14620775.25], ['Jun 2026', 15906120.4]];
+const nfStores = [['Monterrey Centro', 4218340.5], ['Guadalajara Norte', 3654120.75], ['Puebla Angelópolis', 2910480], ['Mérida Altabrisa', 2204615.25], ['Querétaro Sur', 1498220.8]];
+const nfReturns = [['Online', 0.0518], ['Stores', 0.0342], ['Partners', 0.0427]];
+const nfScatter = [['Monterrey Centro', 0.0342, 4218340.5], ['Guadalajara Norte', 0.0389, 3654120.75], ['Puebla Angelópolis', 0.0427, 2910480], ['Mérida Altabrisa', 0.0471, 2204615.25], ['Querétaro Sur', 0.0518, 1498220.8]];
+const nfBar = (title, x, y, rows, format, layout) => ({
+  type: 'bar', title, xAxisLabel: x, yAxisLabel: y, layout, valueFormat: format,
+  categories: rows.map((r) => r[0]), series: [{ label: y, data: rows.map((r) => r[1]) }], alternatives: ['bar', 'line', 'pie'],
+});
+const chartFormatsChatDetail = {
+  ...salesByYearChatDetail, id: 'ch-charts', name: 'Net sales charts, Javier Castillo',
+  messages: [
+    { ...salesByYearChatDetail.messages[0], id: 'msg-c1', chatId: 'ch-charts', content: 'Show net sales by month and by store, and the return rates.' },
+    {
+      ...salesByYearChatDetail.messages[1], id: 'msg-c2', chatId: 'ch-charts',
+      content: 'Net sales rose from **12,480,350.75** in January to **15,906,120.40** in June.',
+      metadata: {
+        ...salesByYearChatDetail.messages[1].metadata,
+        stepResults: [
+          nfStep(1, 'Net sales by month', [nfText('month', 'Month'), nfNumber('net_sales', 'Net sales', nfAmount)], nfMonths, {
+            type: 'line', title: 'Net sales by month', xAxisLabel: 'Month', yAxisLabel: 'Net sales', valueFormat: nfAmount,
+            categories: nfMonths.map((r) => r[0]), series: [{ label: 'Net sales', data: nfMonths.map((r) => r[1]) }], alternatives: ['bar', 'line', 'pie'],
+          }),
+          nfStep(2, 'Net sales by store', [nfText('store', 'Store'), nfNumber('net_sales', 'Net sales', nfAmount)], nfStores, nfBar('Net sales by store', 'Store', 'Net sales', nfStores, nfAmount, 'vertical')),
+          nfStep(3, 'Net sales by store, ranked', [nfText('store', 'Store'), nfNumber('net_sales', 'Net sales', nfAmount)], nfStores, nfBar('Store ranking', 'Store', 'Net sales', nfStores, nfAmount, 'horizontal')),
+          nfStep(4, 'Return rate by channel', [nfText('channel', 'Channel'), nfNumber('return_rate', 'Return rate', nfShare)], nfReturns, nfBar('Return rate by channel', 'Channel', 'Return rate', nfReturns, nfShare, 'vertical')),
+          nfStep(5, 'Net sales share by store', [nfText('store', 'Store'), nfNumber('net_sales', 'Net sales', nfAmount)], nfStores, {
+            type: 'pie', title: 'Net sales share by store', yAxisLabel: 'Net sales', valueFormat: nfAmount,
+            slices: nfStores.map(([label, value]) => ({ label, value })), alternatives: ['bar', 'pie'],
+          }),
+          nfStep(6, 'Return rate and net sales by store', [nfText('store', 'Store'), nfNumber('return_rate', 'Return rate', nfShare), nfNumber('net_sales', 'Net sales', nfAmount)], nfScatter, {
+            type: 'scatter', title: 'Return rate and net sales', xAxisLabel: 'Return rate', yAxisLabel: 'Net sales', xFormat: nfShare, valueFormat: nfAmount,
+            points: nfScatter.map(([label, x, y]) => ({ label, x, y })), alternatives: ['scatter'],
+          }),
+        ],
+      },
+    },
+  ],
+};
+/** Bring the nth chart of the answer into view; `point` puts the pointer on a mark of it, for the tooltip. */
+async function showChart(p, nth, point) {
+  const chart = p.getByTestId('answer-chart').nth(nth);
+  await chart.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await p.waitForTimeout(600);
+  if (point) {
+    await chart.locator(point).nth(1).hover({ force: true });
+    await p.waitForTimeout(600);
+  }
+}
 const verifiedQueries = [
   { id: 'vq-1', ontologyId: 'o-1', question: 'Net revenue by region for a quarter', sql: revenueSql, notes: 'Net = after discounts and returns. Quarters are calendar quarters.', status: 'active', sourceMessageId: 'msg-x', lastValidatedAt: ago(80), lastValidationError: null, createdByUserId: 'u-1', createdByUser: { id: 'u-1', email: me.email, displayName: me.displayName }, createdAt: ago(60 * 24 * 6), updatedAt: ago(80) },
   { id: 'vq-2', ontologyId: 'o-1', question: 'Average order value per customer segment', sql: 'SELECT c.segment, AVG(o.net_amount) AS aov\nFROM sales.orders o\nJOIN sales.customers c ON c.id = o.customer_id\nGROUP BY c.segment', notes: null, status: 'active', sourceMessageId: null, lastValidatedAt: ago(80), lastValidationError: null, createdByUserId: 'u-1', createdByUser: { id: 'u-1', email: me.email, displayName: me.displayName }, createdAt: ago(60 * 24 * 4), updatedAt: ago(80) },
@@ -3777,7 +3908,7 @@ function respond(method, path) {
     [/^\/data-agent\/chats$/, () => chatList(q)],
     [/^\/data-agent\/chats\/([^/]+)\/share$/, () => null],
     [/^\/data-agent\/chats\/[^/]+\/messages\/[^/]+\/traces$/, () => []],
-    [/^\/data-agent\/chats\/([^/]+)$/, (m) => ({ 'ch-2': feedbackChatDetail, 'ch-3': verifiedChatDetail, 'ch-4': evidenceChatDetail, 'ch-5': answerCardChatDetail, 'ch-6': insightsChatDetail, 'ch-7': researchChatDetail, 'ch-8': researchRunChatDetail, 'ch-9': researchReportChatDetail, 'ch-860': investigatedChatDetail })[m[1]] ?? chatDetail],
+    [/^\/data-agent\/chats\/([^/]+)$/, (m) => ({ 'ch-2': feedbackChatDetail, 'ch-3': verifiedChatDetail, 'ch-4': evidenceChatDetail, 'ch-5': answerCardChatDetail, 'ch-6': insightsChatDetail, 'ch-7': researchChatDetail, 'ch-8': researchRunChatDetail, 'ch-9': researchReportChatDetail, 'ch-years': salesByYearChatDetail, 'ch-charts': chartFormatsChatDetail, 'ch-860': investigatedChatDetail })[m[1]] ?? chatDetail],
     [/^\/data-agent\/preferences$/, () => []],
     [/^\/llm\/models$/, () => ({ models: ASK_MODELS, available: true })],
     [/^\/llm\/providers$/, () => ({ providers: q.get('scope') === 'all' ? adminLlmProviders : llmProviders })],
@@ -4171,6 +4302,11 @@ const SHOTS = [
   // SMQ.13: the relationships review (mock 3) with the panel of an inferred join; on a phone cards and a full-screen panel.
   { name: 'semantic-model-relationships', path: '/semantic-models/m-1/relationships', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, maxHeight: { phone: 844 }, settle: 1200, action: async (p) => { await p.getByText('orders.store_code → stores.code', { exact: true }).first().click(); await p.waitForTimeout(500); } },
   { name: 'semantic-model-relationships-list', path: '/semantic-models/m-1/relationships', viewports: ['phone'], modes: ['light', 'dark'], tall: true, settle: 1200 },
+  // NF.5 (#1489): the Number format section in the metric editor, the field panel and a percent that still needs its storage
+  { name: 'semantic-model-number-format-metric', path: '/semantic-models/m-1/metrics', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, action: async (p) => { await sma7Write(p, 'average_order_value', 'SUM(orders.total_amount) / NULLIF(COUNT(DISTINCT orders.order_id), 0)'); await nfPickAmount(p); await nfShow(p); } },
+  { name: 'semantic-model-number-format-field', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.tax_amount', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: nfRespond, action: async (p) => { await nfPickAmount(p); await nfShow(p); } },
+  { name: 'semantic-model-number-format-percent', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.tax_rate', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: nfRespond, action: async (p) => { await nfChoose(p, 'Percent'); await nfShow(p); } },
+  { name: 'semantic-model-number-format-percent-save', path: '/semantic-models/m-1/datasets?dataset=orders&field=orders.tax_rate', viewports: ['desktop'], modes: ['dark'], settle: 1200, respond: nfRespond, action: async (p) => { await nfChoose(p, 'Percent'); await p.getByRole('button', { name: 'Save and accept' }).evaluate((el) => el.scrollIntoView({ block: 'center' })); await p.waitForTimeout(400); } },
   // SMA.7 (#625, mocks 07 and 08): a new metric drafted by the AI and checked; the insert menu; a plain total (a warning); a failed check; Suggest on a stored metric
   { name: 'semantic-model-metric-editor', path: '/semantic-models/m-1/metrics', viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: sma7Respond(SMA7_PASSED), action: async (p, vp) => { await sma7Draft(p, vp); await sma7Check(p); } },
   { name: 'semantic-model-metric-editor-checks', path: '/semantic-models/m-1/metrics', viewports: ['phone'], modes: ['dark'], settle: 1200, respond: sma7Respond(SMA7_PASSED), action: async (p, vp) => { await sma7Draft(p, vp); await sma7Check(p); await p.getByRole('button', { name: 'See the checks' }).click(); await p.waitForTimeout(900); } },
@@ -5015,6 +5151,21 @@ const SHOTS = [
   { name: 'agent-evidence', path: '/agent/ch-4', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: openEvidenceReceipt },
   // DA4.21: a data answer as a card (headline, how the question was read, chart), then its table and actions.
   { name: 'agent-answer-card', path: '/agent/ch-5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'answer-card') },
+  { name: 'agent-answer-numbers', path: '/agent/ch-years', viewports: ['desktop', 'phone'], modes: ['dark'], action: (p) => scrollAnswerTo(p, 'result-table') },
+  { name: 'agent-chart-line', path: '/agent/ch-charts', viewports: ['desktop', 'phone'], modes: ['dark'], action: (p, vp) => showChart(p, 0, vp === 'desktop' ? '.MuiMarkElement-root' : null) },
+  { name: 'agent-chart-bar', path: '/agent/ch-charts', viewports: ['desktop', 'phone'], modes: ['dark'], action: (p, vp) => showChart(p, 1, vp === 'desktop' ? 'rect.MuiBarElement-root' : null) },
+  { name: 'agent-chart-bar-horizontal', path: '/agent/ch-charts', viewports: ['desktop', 'phone'], modes: ['dark'], action: (p) => showChart(p, 2) },
+  { name: 'agent-chart-bar-percent', path: '/agent/ch-charts', viewports: ['desktop', 'phone'], modes: ['dark'], action: (p) => showChart(p, 3) },
+  { name: 'agent-chart-pie', path: '/agent/ch-charts', viewports: ['desktop', 'phone'], modes: ['dark'], action: (p, vp) => showChart(p, 4, vp === 'desktop' ? '.MuiPieArc-root' : null) },
+  { name: 'agent-chart-scatter', path: '/agent/ch-charts', viewports: ['desktop', 'phone'], modes: ['dark'], action: (p, vp) => showChart(p, 5, vp === 'desktop' ? 'circle' : null) },
+  { name: 'agent-chart-table', path: '/agent/ch-charts', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => {
+    // In view first: a click on a button under the question box would land on the box
+    await showChart(p, 0);
+    await p.getByTestId('answer-chart').first().getByRole('button', { name: 'Table' }).click();
+    // A click inside an answer also selects it and opens Insights
+    await p.getByRole('button', { name: 'Close insights' }).click();
+    await showChart(p, 0);
+  } },
   { name: 'agent-answer-card-table', path: '/agent/ch-5', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: (p) => scrollAnswerTo(p, 'result-table') },
   // #649: an answer over two connections, its evidence and its queries, a refusal, and the suite that measures it.
   { name: 'agent-cross-connection', path: '/agent/ch-649', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], respond: crossSourceRespond, action: (p, vp) => (vp === 'phone' ? centreOn(p, 'connections-read') : scrollAnswerTo(p, 'answer-card')) },

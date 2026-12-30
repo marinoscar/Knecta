@@ -61,6 +61,7 @@
  */
 import type { OSIDataset, OSIMetric, OSIRelationship } from '../osi/types';
 import { knectaValue, readKnectaExtension, setKnectaValues } from '../osi/knecta-extensions';
+import { NUMBER_FORMAT_VALUE, StoredNumberFormat } from '../osi/number-format-value';
 import type { TableProfile, ColumnProfile } from '../profile/table-profile';
 import type { ForeignKeyInfo } from '../../../connections/drivers/driver.interface';
 import {
@@ -197,6 +198,8 @@ export interface ProposedMetric {
   synonyms: string[];
   /** Set when the name was changed to make it unique or valid. */
   renamedFrom?: string;
+  /** NF.6: the proposed number format, as accepted. */
+  numberFormat?: StoredNumberFormat;
 }
 
 export interface MetricEvidence {
@@ -552,12 +555,14 @@ export function metricFragment(p: ProposedMetric): OSIMetric {
   const ai: Record<string, unknown> = {};
   if (p.synonyms.length > 0) ai.synonyms = [...p.synonyms];
   if (p.question) ai.examples = [p.question];
-  return {
+  const metric: OSIMetric = {
     name: p.name,
     expression: { dialects: [{ dialect: 'ANSI_SQL', expression: p.expression }] },
     ...(p.description ? { description: p.description } : {}),
     ...(Object.keys(ai).length > 0 ? { ai_context: ai } : {}),
   };
+  if (p.numberFormat) setKnectaValues(metric as unknown as Record<string, unknown>, { [NUMBER_FORMAT_VALUE]: p.numberFormat });
+  return metric;
 }
 
 function emptyChecks(): Record<MetricCheckName, CheckOutcome> {
@@ -687,6 +692,23 @@ export function checkMetricStatic(
   const reasonCode = first();
   if (reasonCode !== 'plain_aggregate') delete evidence.defaultAggregation;
   return { evidence, reasonCode, normalised };
+}
+
+/**
+ * Names and comments of the fields and columns an expression reads: what may
+ * state the currency of the metric (NF.6). Empty when it does not parse.
+ */
+export function columnTextsOf(expression: string, ctx: MetricCheckContext): string[] {
+  const parsed = tryParseMetricExpression(portableMetricExpression(expression));
+  if ('error' in parsed) return [];
+  const index = new ModelIndex(ctx);
+  const profileOf = byDataset(ctx.datasets, ctx.profiles ?? []);
+  return columnsOf(parsed.ast).flatMap((c) => {
+    const r = index.resolve(c.parts);
+    if (!r) return [];
+    const comment = profileOf(r.dataset)?.columns.find((column) => lc(column.name) === lc(r.field))?.comment;
+    return [c.parts[c.parts.length - 1], r.field, ...(comment ? [comment] : [])];
+  });
 }
 
 /**

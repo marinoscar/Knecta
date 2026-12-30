@@ -5,6 +5,7 @@
  * loaded; the API answers 409 `MODEL_VERSION_STALE` when it is no longer
  * current and 428 without it.
  */
+import type { NumberFormat } from '../types';
 import { api, ApiError } from './api';
 import { catalogFailureMessage } from './catalogFailure';
 
@@ -14,6 +15,8 @@ export type CheckStatus = 'passed' | 'failed' | 'inconclusive' | 'not_checked';
 
 /** The short summary the list carries (never the whole fragment). */
 export interface ElementSummary {
+  /** Fields and metrics: the number format stored on the element (NF.4). */
+  numberFormat?: NumberFormat;
   expression?: string;
   label?: string;
   description?: string;

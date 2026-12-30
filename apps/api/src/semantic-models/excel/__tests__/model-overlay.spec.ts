@@ -838,3 +838,153 @@ describe('a large workbook (#1279)', () => {
     expect(result.problems.filter((p) => p.code === 'UNKNOWN_DATASET')).toHaveLength(5_000);
   });
 });
+
+describe('number formats (NF.7, #1491)', () => {
+  const stored = (format: Record<string, unknown>) => ({ custom_extensions: knecta({ number_format: format }) });
+  const KINDS = [
+    { kind: 'year' },
+    { kind: 'code' },
+    { kind: 'count' },
+    { kind: 'amount', decimals: 2, currency: 'USD' },
+    { kind: 'percent', decimals: 1, percent_scale: 'fraction' },
+    { kind: 'percent', percent_scale: 'percent' },
+    { kind: 'unit', decimals: 1, unit: 'kg' },
+    { kind: 'unit', unit: ' a;b "c" ' },
+    { kind: 'unit', unit: 'tab\there _x000D_' },
+    { kind: 'number', decimals: 4 },
+  ];
+  const everyKind = () => ({
+    version: '0.1.1',
+    semantic_model: [
+      {
+        name: 'f',
+        datasets: [{ name: 'orders', source: 'shop.public.orders', fields: KINDS.map((k, i) => field(`c${i}`, stored(k))) }],
+        metrics: KINDS.map((k, i) => ({ name: `m${i}`, expression: sql(`SUM(orders.c${i})`), ...stored(k) })),
+      },
+    ],
+  });
+  /** `total` and `revenue` have a format, `id` and nothing else has one. */
+  const priced = () => {
+    const document: any = shop();
+    Object.assign(fld(document, 'orders', 'total'), stored({ kind: 'amount', decimals: 2, currency: 'USD' }));
+    Object.assign(def(document).metrics[0], stored({ kind: 'count' }));
+    return document;
+  };
+  const formatOf = (element: unknown) => readKnectaExtension(element).number_format;
+
+  it.each(['merge', 'replace'] as const)('export then import with every kind changes nothing (%s)', async (mode) => {
+    const result = overlay(everyKind(), await exported(everyKind()), mode);
+
+    expect(result.problems).toEqual([]);
+    expect(result.changes).toEqual([]);
+    expect(result.document).toEqual(everyKind());
+  });
+
+  it.each(['merge', 'replace'] as const)('changes, adds and removes a format of a field and a metric (%s)', async (mode) => {
+    const workbook = await exported(priced());
+    edit(workbook, 'fields', { field: 'total' }, { numberFormat: 'unit; 1 decimal; kg' });
+    edit(workbook, 'fields', { field: 'id' }, { numberFormat: 'Code' });
+    edit(workbook, 'metrics', { name: 'revenue' }, { numberFormat: null });
+
+    const result = overlay(priced(), workbook, mode);
+
+    expect(result.problems).toEqual([]);
+    expect(formatOf(fld(result.document, 'orders', 'total'))).toEqual({ kind: 'unit', decimals: 1, unit: 'kg' });
+    expect(formatOf(fld(result.document, 'orders', 'id'))).toEqual({ kind: 'code' });
+    expect(def(result.document).metrics[0].custom_extensions).toBeUndefined();
+    expect(result.changes.map((c) => [c.kind, c.key, c.fields])).toEqual([
+      ['field', 'orders.id', ['Number format']],
+      ['field', 'orders.total', ['Number format']],
+      ['metric', 'revenue', ['Number format']],
+    ]);
+    // Display only: no check becomes stale
+    expect(result.stale).toEqual([]);
+    expect(validity(result.document)).toEqual([]);
+  });
+
+  it('adds and removes the format of a metric and a field the other way round', async () => {
+    const workbook = await exported(priced());
+    edit(workbook, 'fields', { field: 'total' }, { numberFormat: null });
+    edit(workbook, 'metrics', { name: 'revenue' }, { numberFormat: 'Amount; 0 decimals' });
+
+    const result = overlay(priced(), workbook);
+
+    expect(fld(result.document, 'orders', 'total').custom_extensions).toBeUndefined();
+    expect(formatOf(def(result.document).metrics[0])).toEqual({ kind: 'amount', decimals: 0 });
+  });
+
+  it('takes the same format written another way as no change', async () => {
+    const workbook = await exported(priced());
+    edit(workbook, 'fields', { field: 'total' }, { numberFormat: 'AMOUNT;2 decimals;usd' });
+    edit(workbook, 'metrics', { name: 'revenue' }, { numberFormat: ' count ' });
+
+    const result = overlay(priced(), workbook);
+
+    expect(result.changes).toEqual([]);
+    expect(result.document).toEqual(priced());
+  });
+
+  it('keeps the formats for a file without the column, without a warning', async () => {
+    const workbook = await exported(priced());
+    for (const sheet of ['fields', 'metrics'] as const) for (const row of workbook.sheets[sheet].rows) delete row.cells.numberFormat;
+    edit(workbook, 'fields', { field: 'total' }, { label: 'Changed' });
+
+    const result = overlay(priced(), workbook, 'replace');
+
+    expect(result.problems).toEqual([]);
+    expect(formatOf(fld(result.document, 'orders', 'total'))).toEqual({ kind: 'amount', decimals: 2, currency: 'USD' });
+    expect(formatOf(def(result.document).metrics[0])).toEqual({ kind: 'count' });
+    expect(result.changes.map((c) => c.fields)).toEqual([['Label']]);
+  });
+
+  it('reads the columns of a file exported before them', async () => {
+    const input = modelWorkbook({
+      modelId: 'model-1',
+      modelName: 'Shop',
+      description: null,
+      version: 1,
+      exportedAt: new Date('2026-12-28T10:00:00.000Z'),
+      document: priced(),
+      ids: idsOf(priced()),
+      sources: ONE,
+    });
+    for (const sheet of input.sheets) sheet.spec.columns = sheet.spec.columns.filter((c) => c.key !== 'numberFormat');
+
+    const workbook = readWorkbook(await writeWorkbook(input), SPECS);
+    const result = overlay(priced(), workbook);
+
+    expect(workbook.sheets.fields.missingColumns).toEqual([]);
+    expect([result.problems, result.changes]).toEqual([[], []]);
+  });
+
+  it.each([
+    ['fields', { field: 'total' }, 'Fields'],
+    ['metrics', { name: 'revenue' }, 'Metrics'],
+  ] as const)('reports a text that cannot be read on %s', async (sheet, find, name) => {
+    const workbook = await exported(priced());
+    const row = edit(workbook, sheet, find, { numberFormat: 'Amount; a lot' });
+
+    const result = overlay(priced(), workbook);
+
+    expect(codes(result)).toEqual([{ code: 'VALUE_NOT_ALLOWED', sheet: name, row, column: 'Number format' }]);
+    expect(result.problems[0]).toMatchObject({
+      severity: 'error',
+      message: expect.stringMatching(/^Number format: .+ Write for example “Amount; 2 decimals; USD”\.$/),
+    });
+    expect(result.changes).toEqual([]);
+    expect(result.document).toEqual(priced());
+  });
+
+  it('gives a new field and a new metric their format, and reports one that breaks a rule', async () => {
+    const workbook = await exported(shop());
+    addRow(workbook, 'fields', { dataset: 'orders', field: 'f', expression: 'f', dataType: 'integer', numberFormat: 'Year' });
+    addRow(workbook, 'metrics', { name: 'n', formula: 'COUNT(1)', numberFormat: 'Count' });
+    const bad = addRow(workbook, 'metrics', { name: 'bad', formula: 'COUNT(1)', numberFormat: 'Count; 2 decimals' });
+
+    const result = overlay(shop(), workbook);
+
+    expect(readKnectaExtension(fld(result.document, 'orders', 'f'))).toEqual({ data_type: 'integer', number_format: { kind: 'year' } });
+    expect(formatOf(def(result.document).metrics.find((m: any) => m.name === 'n'))).toEqual({ kind: 'count' });
+    expect(codes(result)).toEqual([{ code: 'VALUE_NOT_ALLOWED', sheet: 'Metrics', row: bad, column: 'Number format' }]);
+  });
+});

@@ -3,7 +3,8 @@
  * the headline split, the result table's sort and export, and the browser-side
  * chart switch. Nothing here calls the server.
  */
-import type { ChartSpec, DataChatMessage, ResultCell, ResultColumn, StepResultMetadata } from '../../types';
+import type { ChartSpec, DataChatMessage, NumberFormat, ResultCell, ResultColumn, StepResultMetadata } from '../../types';
+import { fallbackFormat, formatNumberCell } from '../../ui/numberFormat';
 import { answeringSteps } from './answerSources';
 
 /** Rows the API stores per step (`STATE_ROW_LIMIT`). */
@@ -130,19 +131,49 @@ export function sortRows(rows: ResultCell[][], column: number | null, type: Resu
 
 // ─── Cell text and export ───
 
-/** A cell as the table shows it. Numbers keep their full value; the table does not round. */
-export function cellText(value: ResultCell, type: ResultColumn['type']): string {
+/**
+ * The number format of a column, worked out once per column: its own, else the
+ * fallback over the stored rows (a chat from before NF.1). Undefined for a
+ * column that is not a number.
+ */
+export function columnFormat(column: Pick<ResultColumn, 'name' | 'type' | 'format'>, values: ResultCell[]): NumberFormat | undefined {
+  if (column.type !== 'number') return undefined;
+  return column.format ?? fallbackFormat(column.name, values);
+}
+
+/** A cell as the table and the live preview show it; a number in its column's format. */
+export function cellText(value: ResultCell, column: Pick<ResultColumn, 'type'>, format?: NumberFormat): string {
   if (value === null) return '';
-  if (type === 'number') {
-    const n = numberOf(value);
-    if (!Number.isNaN(n) && Math.abs(n) < 1e15) return n.toLocaleString(undefined, { maximumFractionDigits: 10 });
-  }
-  if (type === 'date' && typeof value === 'string') {
+  if (column.type === 'number' && format) return formatNumberCell(value, format);
+  if (column.type === 'date' && typeof value === 'string') {
     // Midnight UTC timestamps read as a date
     const m = /^(\d{4}-\d{2}-\d{2})T00:00:00(\.0+)?Z$/.exec(value);
     if (m) return m[1];
   }
   return String(value);
+}
+
+/** A year or a code is a label: written left, header included. Other numbers go right. */
+export function alignsRight(column: Pick<ResultColumn, 'type'>, format?: NumberFormat): boolean {
+  return column.type === 'number' && format?.kind !== 'year' && format?.kind !== 'code';
+}
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
+
+/**
+ * The type of a preview column, which arrives without one: what the API would
+ * give it (`inferColumnType`), for numbers and dates.
+ */
+export function previewType(values: ResultCell[]): ResultColumn['type'] {
+  const present = values.filter((v) => v !== null && v !== '');
+  if (present.length === 0) return 'string';
+  if (present.every((v) => typeof v === 'string' && ISO_DATE.test(v.trim()))) return 'date';
+  const numeric = present.every((v) => {
+    if (typeof v === 'number') return true;
+    // A leading zero (`02134`) is an identifier
+    return typeof v === 'string' && /^[+-]?(\d+(\.\d*)?|\.\d+|\d{1,3}(,\d{3})+(\.\d+)?)([eE][+-]?\d+)?$/.test(v.trim()) && !/^0\d/.test(v.trim());
+  });
+  return numeric ? 'number' : 'string';
 }
 
 function rawText(value: ResultCell): string {
@@ -205,7 +236,13 @@ export function chartTypesOf(spec: ChartSpec): ChartType[] {
 /** The same data drawn as another type. Returns the spec unchanged when the type is not valid for it. */
 export function convertChartSpec(spec: ChartSpec, type: ChartType): ChartSpec {
   if (type === spec.type || !chartTypesOf(spec).includes(type)) return spec;
-  const base = { title: spec.title, alternatives: spec.alternatives };
+  // How the numbers are written goes with them into every type
+  const base = {
+    title: spec.title,
+    alternatives: spec.alternatives,
+    ...(spec.valueFormat ? { valueFormat: spec.valueFormat } : {}),
+    ...(spec.xFormat ? { xFormat: spec.xFormat } : {}),
+  };
   if (spec.type === 'pie') {
     // Slices → one series of bars
     const slices = spec.slices ?? [];
@@ -223,6 +260,8 @@ export function convertChartSpec(spec: ChartSpec, type: ChartType): ChartSpec {
     const series = spec.series?.[0];
     return {
       ...base,
+      // A pie has no series: the one series' own format becomes the chart's
+      ...(series?.format ? { valueFormat: series.format } : {}),
       type: 'pie',
       slices: (spec.categories ?? []).map((label, i) => ({ label, value: series?.data[i] ?? 0 })),
     };
@@ -239,21 +278,64 @@ export function convertChartSpec(spec: ChartSpec, type: ChartType): ChartSpec {
   };
 }
 
-/** The chart's data as a table (the chart's Table view): header and rows. */
-export function chartTable(spec: ChartSpec): { header: string[]; rows: Array<Array<string | number>> } {
+/** How the numbers of a chart are written (NF.3). */
+export interface ChartFormats {
+  /** The value axis, pie slices and a scatter's `y`. */
+  value: NumberFormat;
+  /** A scatter's `x`. */
+  x: NumberFormat;
+  /** One per series, in order. */
+  series: NumberFormat[];
+}
+
+/** The spec's formats; a chart stored without them takes the fallback over its values. */
+export function chartFormats(spec: ChartSpec): ChartFormats {
+  const values =
+    spec.type === 'pie'
+      ? (spec.slices ?? []).map((s) => s.value)
+      : spec.type === 'scatter'
+        ? (spec.points ?? []).map((p) => p.y)
+        : (spec.series ?? []).flatMap((s) => s.data);
+  const value = spec.valueFormat ?? fallbackFormat('', values);
+  return {
+    value,
+    x: spec.xFormat ?? fallbackFormat('', (spec.points ?? []).map((p) => p.x)),
+    series: (spec.series ?? []).map((s) => s.format ?? value),
+  };
+}
+
+export interface ChartTable {
+  header: string[];
+  rows: Array<Array<string | number | null>>;
+  /** Per column; undefined for a column of text (categories, point labels). */
+  formats: Array<NumberFormat | undefined>;
+}
+
+/** The chart's data as a table (the chart's Table view): header, rows and each column's format. */
+export function chartTable(spec: ChartSpec): ChartTable {
+  const formats = chartFormats(spec);
   switch (spec.type) {
     case 'pie':
-      return { header: ['Category', spec.yAxisLabel ?? 'Value'], rows: (spec.slices ?? []).map((s) => [s.label, s.value]) };
-    case 'scatter':
       return {
-        header: [...((spec.points ?? []).some((p) => p.label) ? ['Label'] : []), spec.xAxisLabel ?? 'x', spec.yAxisLabel ?? 'y'],
-        rows: (spec.points ?? []).map((p) => [...((spec.points ?? []).some((q) => q.label) ? [p.label ?? ''] : []), p.x, p.y]),
+        header: ['Category', spec.yAxisLabel ?? 'Value'],
+        rows: (spec.slices ?? []).map((s) => [s.label, s.value]),
+        formats: [undefined, formats.value],
       };
+    case 'scatter': {
+      const points = spec.points ?? [];
+      const labelled = points.some((p) => p.label);
+      return {
+        header: [...(labelled ? ['Label'] : []), spec.xAxisLabel ?? 'x', spec.yAxisLabel ?? 'y'],
+        rows: points.map((p) => [...(labelled ? [p.label ?? ''] : []), p.x, p.y]),
+        formats: [...(labelled ? [undefined] : []), formats.x, formats.value],
+      };
+    }
     default: {
       const series = spec.series ?? [];
       return {
         header: [spec.xAxisLabel ?? 'Category', ...series.map((s) => s.label)],
-        rows: (spec.categories ?? []).map((c, i) => [c, ...series.map((s) => s.data[i] ?? '')]),
+        rows: (spec.categories ?? []).map((c, i) => [c, ...series.map((s) => s.data[i] ?? null)]),
+        formats: [undefined, ...formats.series],
       };
     }
   }

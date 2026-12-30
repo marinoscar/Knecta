@@ -61,7 +61,7 @@ describe('createExecutorNode — result columns (DA4.21)', () => {
 
     expect(step.columns).toEqual([
       { name: 'region', label: 'Sales region', type: 'string' },
-      { name: 'avg_amount', label: 'avg_amount', type: 'number' },
+      { name: 'avg_amount', label: 'avg_amount', type: 'number', format: { kind: 'number', decimals: 1, source: 'default' } },
       { name: 'due_date', label: 'due_date', type: 'date' },
     ]);
     expect(step.sqlResult!.rows).toHaveLength(100);
@@ -84,7 +84,7 @@ describe('createExecutorNode — result columns (DA4.21)', () => {
       } as any),
     );
 
-    expect(out.stepResults![0].columns).toEqual([{ name: 'amount', label: 'Order amount', type: 'number' }]);
+    expect(out.stepResults![0].columns).toEqual([{ name: 'amount', label: 'Order amount', type: 'number', format: { kind: 'number', decimals: 0, source: 'default' } }]);
   });
 
   it('sets no columns when the query fails', async () => {

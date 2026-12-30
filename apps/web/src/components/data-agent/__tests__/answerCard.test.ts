@@ -135,9 +135,9 @@ describe('export', () => {
   });
 
   it('formats cells for display', () => {
-    expect(cellText('2026-12-01T00:00:00.000Z', 'date')).toBe('2026-12-01');
-    expect(cellText(null, 'string')).toBe('');
-    expect(cellText('Permian', 'string')).toBe('Permian');
+    expect(cellText('2026-12-01T00:00:00.000Z', { type: 'date' })).toBe('2026-12-01');
+    expect(cellText(null, { type: 'string' })).toBe('');
+    expect(cellText('Permian', { type: 'string' })).toBe('Permian');
     expect(fileNameFrom('Overdue work orders by region', 'x')).toBe('overdue-work-orders-by-region');
     expect(fileNameFrom('', 'result')).toBe('result');
   });
@@ -170,7 +170,7 @@ describe('chart switch', () => {
   });
 
   it('gives the chart data as a table', () => {
-    expect(chartTable(bar)).toEqual({ header: ['Region', 'Orders'], rows: [['Permian', 128], ['Bakken', 64]] });
-    expect(chartTable({ type: 'pie', title: 't', slices: [{ label: 'A', value: 1 }] })).toEqual({ header: ['Category', 'Value'], rows: [['A', 1]] });
+    expect(chartTable(bar)).toMatchObject({ header: ['Region', 'Orders'], rows: [['Permian', 128], ['Bakken', 64]] });
+    expect(chartTable({ type: 'pie', title: 't', slices: [{ label: 'A', value: 1 }] })).toMatchObject({ header: ['Category', 'Value'], rows: [['A', 1]] });
   });
 });

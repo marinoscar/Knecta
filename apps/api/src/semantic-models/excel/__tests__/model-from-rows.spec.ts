@@ -2,6 +2,7 @@
 import { readWorkbook } from '../../../common/excel/workbook-reader';
 import { writeWorkbook } from '../../../common/excel/workbook-writer';
 import type { ReadWorkbook } from '../../../common/excel/workbook.types';
+import { readKnectaExtension } from '../../agent/osi/knecta-extensions';
 import { checkDocument } from '../../interchange/import-document';
 import { modelFromRows } from '../model-from-rows';
 import { modelSheetSpecs, templateWorkbook } from '../model-workbook';
@@ -22,6 +23,18 @@ describe('modelFromRows', () => {
       'adventureworks.main.salesorderdetail',
     ]);
     expect(changes.every((c) => c.change === 'added')).toBe(true);
+  });
+
+  it('gives the new model the number formats of the rows', async () => {
+    const workbook = await template();
+    workbook.sheets.metrics.rows[0].cells.numberFormat = 'Amount; 2 decimals; USD';
+    const { document, problems } = modelFromRows(workbook, 'Sales');
+    expect(problems).toEqual([]);
+    const freight = definition(document).datasets[0].fields.find((f: any) => f.name === 'freight');
+    const usd = { kind: 'amount', decimals: 2, currency: 'USD' };
+    expect(readKnectaExtension(freight).number_format).toEqual(usd);
+    expect(readKnectaExtension(definition(document).metrics[0]).number_format).toEqual(usd);
+    expect(checkDocument(document).errors).toEqual([]);
   });
 
   it('keeps the Source key of a row for the choice of connections', async () => {

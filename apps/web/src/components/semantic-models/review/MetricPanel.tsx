@@ -10,6 +10,7 @@ import { useId } from 'react';
 import { Alert, Box, Button, Chip, CircularProgress, IconButton, Stack, Tooltip, Typography } from '@mui/material';
 import { Close as CloseIcon } from '@mui/icons-material';
 import type { ModelElement } from '../../../services/semanticModelElements';
+import { numberFormatWords } from '../authoring/numberFormatValue';
 import { WarehouseAction } from '../../access/WarehouseAccess';
 import { MetricCheckList } from './MetricCheckList';
 import { CheckOutcome, CodeText, PanelField, PanelStatus, ReopenButton, ReviewStatusChip } from './ReviewParts';
@@ -130,6 +131,12 @@ export function MetricPanel({ modelId, metric, canWrite, busy = false, recheckin
             {REPAIRED_TEXT}
           </Typography>
         )}
+      </PanelField>
+
+      <PanelField label="Number format">
+        <Typography variant="body2" color={metric.summary.numberFormat ? 'text.primary' : 'text.secondary'}>
+          {numberFormatWords(metric.summary.numberFormat) ?? 'Automatic'}
+        </Typography>
       </PanelField>
 
       <PanelField label="Question it answers">

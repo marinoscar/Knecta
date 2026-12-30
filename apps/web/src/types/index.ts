@@ -1311,6 +1311,8 @@ export interface OntologyGraphSearchResponse {
 export interface ChartSeries {
   label: string;
   data: number[];
+  /** How this series is written (NF.3); set only when it differs from the chart's `valueFormat`. */
+  format?: NumberFormat;
 }
 
 export interface ChartSlice {
@@ -1336,6 +1338,27 @@ export interface ChartSpec {
   layout?: 'vertical' | 'horizontal' | null;
   /** Chart types the same spec can be drawn as in the browser (DA4.21); absent on older messages. */
   alternatives?: Array<'bar' | 'line' | 'pie' | 'scatter'>;
+  /** How the numbers of `series`, `slices` and a scatter's `y` are written (NF.3); absent on older messages. */
+  valueFormat?: NumberFormat;
+  /** A scatter's `x` only (NF.3). */
+  xFormat?: NumberFormat;
+}
+
+/** What a number of a result column means (NF.1); the API's `common/format/number-format.ts`. */
+export type NumberFormatKind = 'year' | 'code' | 'count' | 'amount' | 'percent' | 'unit' | 'number';
+
+export interface NumberFormat {
+  kind: NumberFormatKind;
+  /** Digits after the point, 0-10, always shown in full. Absent for `year` and `code`. */
+  decimals?: number;
+  /** ISO 4217 code; `amount` only, and only when the semantic model states it. */
+  currency?: string;
+  /** `fraction`: 0.125 means 12.5%. `percent`: 12.5 means 12.5%. Always set for `percent`. */
+  percentScale?: 'fraction' | 'percent';
+  /** `unit` only. */
+  unit?: string;
+  /** Which rule decided. */
+  source: 'model' | 'sql' | 'name' | 'default';
 }
 
 /** A step's result column with its business label (DA4.21, #355). */
@@ -1344,6 +1367,8 @@ export interface ResultColumn {
   /** Field label from the semantic model; the name when none matched. */
   label: string;
   type: 'number' | 'date' | 'boolean' | 'string';
+  /** How its numbers are written (NF.1); absent for a column without one and on older messages. */
+  format?: NumberFormat;
 }
 
 export type ResultCell = string | number | boolean | null;
@@ -2276,6 +2301,8 @@ export interface SharedChatMessage {
       description?: string;
       strategy?: string;
       sqlResult?: { rowCount: number; columns: string[]; data: string };
+      /** Labels, types and number formats of the result columns (DA4.21, NF.1). */
+      columns?: ResultColumn[];
       pythonResult?: { stdout: string; charts?: string[] };
       chartSpec?: unknown;
       error?: string;
@@ -2485,6 +2512,8 @@ export interface DataAgentStreamEvent {
   rows?: Array<Array<string | number | boolean | null>>;
   rowCount?: number;
   truncated?: boolean;
+  /** `step_result`: the number format of each column, by position (NF.1); absent when no column has one. */
+  formats?: Array<NumberFormat | null>;
   // Streaming LLM call fields
   streaming?: boolean;
   timeToFirstTokenMs?: number;

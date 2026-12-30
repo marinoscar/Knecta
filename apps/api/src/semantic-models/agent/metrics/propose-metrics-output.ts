@@ -4,6 +4,8 @@
  */
 import { z } from 'zod';
 import type { ProposedMetric } from './metric-checks';
+import { NumberFormatAnswerSchema } from '../osi/number-format-proposal';
+import type { StoredNumberFormat } from '../osi/number-format-value';
 
 export const MAX_METRIC_SYNONYMS = 10;
 export const MAX_EXPRESSION_LENGTH = 2000;
@@ -19,7 +21,11 @@ export const ProposedMetricSchema = z.object({
   question: z.string().min(1).max(500).describe('The business question this metric answers'),
   datasets: z.array(z.string()).describe('Names of the datasets the expression uses'),
   synonyms: z.array(z.string()).max(MAX_METRIC_SYNONYMS).describe('Other names people use for it; empty when none'),
+  number_format: NumberFormatAnswerSchema,
 });
+
+/** How an entry is read: an absent or wrong number format never drops the metric. */
+const ReadMetricSchema = ProposedMetricSchema.extend({ number_format: z.unknown() });
 
 export const ProposeMetricsOutputSchema = z.object({
   metrics: z.array(ProposedMetricSchema).describe('Business metrics; an empty list is a valid answer'),
@@ -28,7 +34,7 @@ export const ProposeMetricsOutputSchema = z.object({
 export type ProposeMetricsOutput = z.infer<typeof ProposeMetricsOutputSchema>;
 
 export type ProposeMetricsValidation =
-  | { ok: true; metrics: ProposedMetric[]; dropped: number; truncated: number; renamed: number }
+  | { ok: true; metrics: ProposedMetric[]; dropped: number; truncated: number; renamed: number; numberFormatsDropped: number }
   | { ok: false; error: string };
 
 function snake(name: string): string {
@@ -44,9 +50,15 @@ function snake(name: string): string {
  * Validate the answer against the schema, drop entries without a usable name,
  * expression or question (counted), make names unique snake_case (counted,
  * the old name kept on the proposal) and keep at most `max` metrics (the rest
- * counted as truncated). Pure.
+ * counted as truncated). A kept metric takes the number format `acceptFormat`
+ * accepts, none without it (NF.6). Pure.
  */
-export function sanitiseProposedMetrics(candidate: unknown, max: number, reserved: Iterable<string> = []): ProposeMetricsValidation {
+export function sanitiseProposedMetrics(
+  candidate: unknown,
+  max: number,
+  reserved: Iterable<string> = [],
+  acceptFormat?: (proposed: unknown, expression: string) => StoredNumberFormat | null,
+): ProposeMetricsValidation {
   // Validate entry by entry so one bad metric does not cost the others
   const root = z.object({ metrics: z.array(z.unknown()) }).safeParse(candidate);
   if (!root.success) return { ok: false, error: 'the answer has no metrics list' };
@@ -55,8 +67,9 @@ export function sanitiseProposedMetrics(candidate: unknown, max: number, reserve
   let dropped = 0;
   let truncated = 0;
   let renamed = 0;
+  let numberFormatsDropped = 0;
   for (const raw of root.data.metrics) {
-    const parsed = ProposedMetricSchema.safeParse(raw);
+    const parsed = ReadMetricSchema.safeParse(raw);
     if (!parsed.success || !parsed.data.expression.trim() || !parsed.data.question.trim()) {
       dropped += 1;
       continue;
@@ -74,6 +87,9 @@ export function sanitiseProposedMetrics(candidate: unknown, max: number, reserve
     const changed = name !== m.name;
     if (changed) renamed += 1;
     const synonyms = [...new Set(m.synonyms.map((s) => s.trim()).filter((s) => s.length > 0 && s.length <= 100))].slice(0, MAX_METRIC_SYNONYMS);
+    const proposedFormat = acceptFormat ? m.number_format : undefined;
+    const numberFormat = proposedFormat !== null && proposedFormat !== undefined ? acceptFormat!(proposedFormat, m.expression.trim()) : null;
+    if (proposedFormat !== null && proposedFormat !== undefined && !numberFormat) numberFormatsDropped += 1;
     metrics.push({
       name,
       expression: m.expression.trim(),
@@ -82,7 +98,8 @@ export function sanitiseProposedMetrics(candidate: unknown, max: number, reserve
       datasets: [...new Set(m.datasets.map((d) => d.trim()).filter(Boolean))],
       synonyms,
       ...(changed ? { renamedFrom: m.name.slice(0, 120) } : {}),
+      ...(numberFormat ? { numberFormat } : {}),
     });
   }
-  return { ok: true, metrics, dropped, truncated, renamed };
+  return { ok: true, metrics, dropped, truncated, renamed, numberFormatsDropped };
 }

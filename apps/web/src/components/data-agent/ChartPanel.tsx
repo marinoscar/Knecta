@@ -10,14 +10,17 @@ import {
   TableRow,
   ToggleButton,
   ToggleButtonGroup,
+  Tooltip,
   Typography,
   useTheme,
 } from '@mui/material';
 import { DownloadOutlined as DownloadIcon } from '@mui/icons-material';
 import type { ChartSpec } from '../../types';
 import { ChartRenderer } from './ChartRenderer';
-import { CHART_TYPE_LABEL, chartTable, chartTypesOf, convertChartSpec, downloadBlob, fileNameFrom, type ChartType } from './answerCard';
+import { exactValueOf, formatNumberCell } from '../../ui/numberFormat';
+import { CHART_TYPE_LABEL, alignsRight, chartTable, chartTypesOf, convertChartSpec, downloadBlob, fileNameFrom, type ChartType } from './answerCard';
 import { svgToPngBlob } from './chartPng';
+import { exactCellSx, useExactCells } from './useExactCells';
 
 type View = ChartType | 'table';
 
@@ -27,9 +30,19 @@ interface ChartPanelProps {
 
 const tabular = { fontVariantNumeric: 'tabular-nums' } as const;
 
-/** The chart's data as a table: the Table view of the chart switch. */
+/**
+ * The chart's data as a table: the Table view of the chart switch. Numbers are
+ * written as the result table writes them, with the exact value on hover.
+ */
 function ChartDataTable({ spec }: { spec: ChartSpec }) {
-  const { header, rows } = chartTable(spec);
+  const { header, rows, formats } = chartTable(spec);
+  const exactOf = (value: string | number | null, column: number) => {
+    const format = formats[column];
+    return format && value !== null ? exactValueOf(value, format) : null;
+  };
+  const exactCellProps = useExactCells(rows.flatMap((row, r) => row.flatMap((value, c) => (exactOf(value, c) === null ? [] : [`${r}:${c}`]))));
+  const align = (column: number) => (formats[column] && alignsRight({ type: 'number' }, formats[column]) ? 'right' : 'left');
+
   return (
     <Box sx={{ my: 2, border: 1, borderColor: 'divider', borderRadius: 1, overflow: 'hidden' }} data-testid="chart-table-view">
       <Typography variant="subtitle2" component="h4" sx={{ px: 2, pt: 1.5, pb: 1, fontWeight: 600 }}>
@@ -40,7 +53,7 @@ function ChartDataTable({ spec }: { spec: ChartSpec }) {
           <TableHead>
             <TableRow>
               {header.map((h, i) => (
-                <TableCell key={i} align={i === 0 ? 'left' : 'right'} sx={{ fontWeight: 600 }}>
+                <TableCell key={i} align={align(i)} sx={{ fontWeight: 600 }}>
                   {h}
                 </TableCell>
               ))}
@@ -49,11 +62,28 @@ function ChartDataTable({ spec }: { spec: ChartSpec }) {
           <TableBody>
             {rows.map((row, r) => (
               <TableRow key={r}>
-                {row.map((cell, c) => (
-                  <TableCell key={c} align={typeof cell === 'number' ? 'right' : 'left'} sx={typeof cell === 'number' ? tabular : undefined}>
-                    {typeof cell === 'number' ? cell.toLocaleString() : cell}
-                  </TableCell>
-                ))}
+                {row.map((value, c) => {
+                  const format = formats[c];
+                  const text = value === null ? '' : format ? formatNumberCell(value, format) : String(value);
+                  const exact = exactOf(value, c);
+                  const cell = (
+                    <TableCell
+                      key={c}
+                      align={align(c)}
+                      {...(exact !== null ? exactCellProps(`${r}:${c}`, text, exact) : {})}
+                      sx={{ ...(format ? tabular : {}), ...(exact !== null ? exactCellSx : {}) }}
+                    >
+                      {text}
+                    </TableCell>
+                  );
+                  return exact === null ? (
+                    cell
+                  ) : (
+                    <Tooltip key={c} title={exact} placement="top">
+                      {cell}
+                    </Tooltip>
+                  );
+                })}
               </TableRow>
             ))}
           </TableBody>

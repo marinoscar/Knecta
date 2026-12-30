@@ -193,6 +193,7 @@ Format `knecta.semantic-model.xlsx/v1`. **One function, `modelRows`, turns an el
 | Description | O | `description` | |
 | Synonyms | O | `ai_context.synonyms` | |
 | Data type | O | Knecta value `data_type` | `DataTypes`, not strict: `text`, `integer`, `bigint`, `numeric`, `boolean`, `date`, `timestamp` |
+| Number format | O | Knecta value `number_format` ("Number format" below) | `NumberFormats`, not strict |
 | Time field | O | `dimension.is_time`: Yes or No | `YesNo`, strict |
 | Expression | R, code | the expression the review screen shows | |
 
@@ -218,6 +219,7 @@ Format `knecta.semantic-model.xlsx/v1`. **One function, `modelRows`, turns an el
 | Synonyms | O | `ai_context.synonyms` | |
 | Example questions | O | `ai_context.examples` | |
 | Formula | R, code | formula | |
+| Number format | O | Knecta value `number_format` | `NumberFormats`, not strict |
 
 A metric scoped to a dataset is not shown (it is kept).
 
@@ -227,6 +229,20 @@ A metric scoped to a dataset is not shown (it is kept).
 |---|---|---|---|
 | Name | R | domain name, at most 60 characters | |
 | Description | O | at most 300 characters | |
+
+**Number format** (width 30, on Fields after Data type and on Metrics after Formula). Help text: "How its numbers are shown: Year, Code, Count, Amount; 2 decimals; USD. Empty: automatic." One cell holds one format (`excel/number-format-cell.ts`: `formatToCell` and `cellToFormat`, each undoing the other):
+
+| Format (`NUMBER-FORMATS.md`, "In the semantic model") | Cell |
+|---|---|
+| none | empty |
+| year, code, count | `Year`, `Code`, `Count` |
+| amount, 2 decimals, USD | `Amount; 2 decimals; USD` |
+| percent, fraction, 1 decimal | `Percent; 1 decimal; 0.125 means 12.5%` |
+| percent, percent, 1 decimal | `Percent; 1 decimal; 12.5 means 12.5%` |
+| unit kg, 1 decimal | `Unit; 1 decimal; kg` |
+| number, 4 decimals | `Number; 4 decimals` |
+
+Without decimals that part is left out. Reading ignores letter case and extra spaces. The parts are a list as every list cell is ("Reading rules"), so a unit that holds a semicolon is written in quotes: `Unit; "a;b"`. The last part of a `Unit` cell is the unit as typed; only decimals may stand before it, so `Unit; 2 decimals` is a unit named "2 decimals". The list offers common formats and takes any other. A stored format that breaks a rule of NUMBER-FORMATS is shown as an empty cell, and stays unless the cell is filled in.
 
 **Check messages** (first match wins)
 
@@ -246,7 +262,7 @@ A metric scoped to a dataset is not shown (it is kept).
 
 **Start here** facts: Model, Description, Exported (UTC), Version, and "Kept but not shown: anything Knecta stores that has no column here stays as it is."
 
-**Template**: the same sheets with a small consistent example from Adventure Works (two datasets of four fields each, one relationship, one metric, one domain), no ids, no version, and "Example rows: replace them with yours." in the facts.
+**Template**: the same sheets with a small consistent example from Adventure Works (two datasets of four fields each, one relationship, one metric, one domain; one field has the number format `Amount; 2 decimals; USD`), no ids, no version, and "Example rows: replace them with yours." in the facts.
 
 Labels, notes and Knecta values are read with `elements/element-document.ts` and `agent/osi/knecta-extensions.ts`; only `sources/dataset-source.ts` reads or writes a dataset `source`; domains through `domains/domain-document.ts`.
 
@@ -391,6 +407,9 @@ Both sides are normalized as the reader does. In a cell that names another eleme
 | Expression, Formula | Replaces the shown dialect and removes the others, with the warning `OTHER_DIALECTS_REMOVED` when there were others |
 | Source, Source key | Through `sources/dataset-source.ts` |
 | Time field | `dimension.is_time`; the rest of `dimension` stays |
+| Number format | The Knecta value `number_format`; an emptied cell removes it. Display only: no check goes back to `not_checked` |
+
+**Number format cells.** A cell that states the same format another way (letter case, spaces) is no change. A text that cannot be read, or breaks a rule of `NUMBER-FORMATS.md`, is the problem `VALUE_NOT_ALLOWED` on that row and column, "Number format: ... Write for example “Amount; 2 decimals; USD”.", and the check cannot be imported. **A file without the column** (exported before it existed) changes no format and gives no warning. A new model from a workbook takes the formats of its rows.
 
 5. **Add** new rows as minimal valid Ossie 0.1.1 elements. A new field goes last in its dataset.
 6. **Remove** (Replace only, §5).
