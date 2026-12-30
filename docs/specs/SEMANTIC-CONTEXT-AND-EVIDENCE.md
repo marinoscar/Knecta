@@ -6,7 +6,7 @@ Make context and evidence the core of how Knecta builds a semantic model, and ma
 
 | Point | State |
 |---|---|
-| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. SCE.3 ([section 3](#3-context-files), upload, read and storage). SCE.4 ([sections 3.3 to 3.5](#33-storage)): context split into sections and matched to tables; not used in a prompt until SCE.5. SCE.6 ([section 4](#4-wizard-and-draft)): the five-step wizard, the draft on the server and its context files. SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. SCE.10 ([section 6.1](#61-driver-methods)): the Databricks driver for discovery, search and queries, switched off and not verified on a workspace. SCE.11 ([section 8](#8-pipeline-repairs)): the five pipeline repairs and `semanticModel.profiling.randomSample`. SCE.12 ([sections 5.2 to 5.4](#52-one-parse-separate-extractors)): SQL statements read into claims. SCE.13 ([sections 5.1, 5.4 and 5.5](#55-the-run)): a run reads view definitions and SQL files, stores their claims in the step `collect_evidence`, and the evidence summary route; **the claims are only collected, nothing uses them until SCE.14**; the Snowflake view reading is not verified on an account. Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
+| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. SCE.3 ([section 3](#3-context-files), upload, read and storage). SCE.4 ([sections 3.3 to 3.5](#33-storage)): context split into sections and matched to tables; not used in a prompt until SCE.5. SCE.6 ([section 4](#4-wizard-and-draft)): the five-step wizard, the draft on the server and its context files. SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. SCE.10 ([section 6.1](#61-driver-methods)): the Databricks driver for discovery, search and queries, switched off and not verified on a workspace. SCE.11 ([section 8](#8-pipeline-repairs)): the five pipeline repairs and `semanticModel.profiling.randomSample`. SCE.12 ([sections 5.2 to 5.4](#52-one-parse-separate-extractors)): SQL statements read into claims. SCE.13 ([sections 5.1, 5.4 and 5.5](#55-the-run)): a run reads view definitions and SQL files, stores their claims in the step `collect_evidence`, and the evidence summary route; **the claims are only collected, nothing uses them until SCE.14**; the Snowflake view reading is not verified on an account. SCE.16 ([section 7.5](#75-review-by-risk-and-use), [7.4](#74-history-run-report-yaml)): review order by risk and use with the "No source beyond names" filter, "Review first" on the Overview, where each element comes from in the review tabs, and the run report's three blocks. Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
 | Limits | Values marked **(proposed)** are not measured. The issue that builds them measures or confirms them |
 | Names | Proposed names are the design's. An implementing issue may adjust one, and must then update this spec in the same PR |
 | Screens | The 14 mocks in [`docs/ux/mocks/semantic-model-context-and-evidence/`](../ux/mocks/semantic-model-context-and-evidence/README.md) are approved and frozen (2026-12-29). Sample data only |
@@ -34,7 +34,7 @@ Where a mock and this text differ in layout or words, the mock wins. For data, c
 | [6. Table selection at scale](#6-table-selection-at-scale): the Tables step | SCE.9 |
 | [6. Table selection at scale](#6-table-selection-at-scale): Databricks | SCE.10 |
 | [7. Model page](#7-model-page): Context card, edit, impact | SCE.7 |
-| [7. Model page](#7-model-page): review by risk and use, Run report tab | SCE.16 |
+| [7. Model page](#7-model-page): "Review first", [review by risk and use](#75-review-by-risk-and-use), Run report tab | SCE.16 |
 | [8. Pipeline repairs](#8-pipeline-repairs) | SCE.11 |
 | [9. Measurement without a model key](#9-measurement-without-a-model-key) | SCE.2 |
 | [10. Settings](#10-settings) | Each issue adds its keys; SCE.17 finishes the screen |
@@ -551,7 +551,7 @@ The weights are rebalanced. It stays one background run.
 | `limit_reached` | More views than one run reads |
 | `timeout`, `connection_failed`, `query_failed` | The read failed |
 
-A source is `read`, `partial`, `failed` or `skipped`. The run report has `evidence: { statementsRead, statementsParsed, claims, sources }`; each source has its kind, `sourceKey` or `partId`, status, code, statements read and parsed, failures by reason, claims by kind, `unreadable`, `leftOut`, `databasesFailed` and duration. Ids, codes and counts only. `GET /api/semantic-models/:id/evidence/summary` answers the last read of each source of a model ([API.md](../API.md#semantic-models)).
+A source is `read`, `partial`, `failed` or `skipped`. The run report has `evidence: { statementsRead, statementsParsed, claims, sources }`; each source has its kind, `sourceKey` or `partId`, status, code, (of a SQL file that was read) `sourceKeys`, the connections whose tables its claims name, statements read and parsed, failures by reason, claims by kind, `unreadable`, `leftOut`, `databasesFailed` and duration. Ids, codes and counts only. `GET /api/semantic-models/:id/evidence/summary` answers the last read of each source of a model ([API.md](../API.md#semantic-models)).
 
 **What happens to claims.** A run that makes a model stores its claims under the run; `persist_model` gives them to the model (`bindRunToModel`) in the transaction that creates it. The SQL parts keep their ids, which the claims name. A regeneration replaces evidence when it merges (`mergeRunIntoModel`); a claim is "about" a table when the table is in its subject.
 
@@ -710,9 +710,46 @@ Rule 12: accepted and edited elements are never overwritten. A differing version
 
 ![Run report with what the agent read and could not use](../ux/mocks/semantic-model-context-and-evidence/13-run-report.png)
 
+**As built (SCE.16).** Where this differs from mock 13:
+
+- Nothing of the earlier report is removed: the header line with its outcome chip, the four tiles, "Review these first", "Rejected by checks" and the side cards (connections, steps, domains, cost) stay. The three blocks stand with them.
+- "What the agent read" has the tables (with the number of connections), then the views and SQL files with their counts and what was found in them. It has no rows for notes, context files or query history: the report does not hold them yet (SCE.5, SCE.15).
+- "What it built and checked": datasets described and failed; relationships proven, not proven, not checked and rejected; metrics run on the warehouse, failed, not certain and not checked. A report without `metrics.checks` and `metrics.ran` says kept and rejected.
+- "What it could not use" appears only when there is a note, and covers views and SQL files only. At most 10 sources are listed. A connection whose views were not read, while a SQL file that was read names its tables, says "Its SQL file was used instead."
+
 **YAML** is unchanged. Context and evidence are never in the document or in an export.
 
 ![YAML tab, unchanged](../ux/mocks/semantic-model-context-and-evidence/14-yaml.png)
+
+### 7.5 Review by risk and use
+
+**Built (SCE.16).** A person reviews first what is least certain, then what is used most. Code computes it from the element's row, with no model call and no stored score (no migration): `S/elements/review-score.ts` (the constants and the reasons), `review-order.ts` (the same order in the database, one page at a time) and `unused-elements.ts`.
+
+| Points | When | Reason code |
+|---|---|---|
+| 300 | The check failed | `check_failed` |
+| 200 | The check was inconclusive | `check_inconclusive` |
+| 100 | A relationship or metric was not checked (datasets and fields have no check at generation) | `not_checked` |
+| 40 | The check found that the join repeats rows | `fan_out` |
+| 30 | The check found a filter value the data does not have | `filter_value_unknown` |
+| 20 | Origin `model_suggested` | `model_suggested` |
+| 15 | Origin `inferred` | `inferred` |
+| 10 | Names only | `names_only` |
+
+A passed check adds nothing. All points besides the check are fewer than one step of the check, so the check decides.
+
+- **Level** (`review.rank`): `high` from 200 points, `medium` from 25, else `low`.
+- **Uses** (`review.uses`): the statements of SQL files and of the query history that the element's provenance counts, plus one for each view. `used_often` from 10. 0, with the reason `unused`, only when that is known: the run that wrote the element read statements on its connection and none shows it. Otherwise null: a field, an element a person edited or one with a regenerated version, one with a full list of 10 sources, a query dataset, or datasets of two connections.
+- **Reasons:** at most 4, in the order of the table, then `used_often` or `unused`.
+- **Names only** (also the filter `source=names_only`): no provenance, or only of the kinds `catalog` and `profile`. It says only of what a run inferred: never an element a person wrote (origin `user`), nor a relationship the database declares.
+- **Order** (`sort=review`): elements that need review first, then points, then uses (unknown counts as 0), then key, then kind. It is total, so pages do not overlap while the model does not change. `sort=name` (by kind, then key) stays the default of the API; the web sends `review`.
+
+**Screens.**
+
+- **Overview, "Review first":** at most five elements that need review, each with where it comes from and up to two reasons; a row opens its element, and "Start the review" opens the tab of the first. With none it says "Nothing is waiting for a review." As built, it follows the "Instructions for AI" card.
+- **Datasets, Relationships and Metrics tabs:** "Order" (Review first, the default, or Name), "No source beyond names", and one line in each row that says where the element comes from.
+
+**Known limit:** on a model with 60,000 elements a text search takes about 2 seconds.
 
 ## 8. Pipeline repairs
 
@@ -930,7 +967,7 @@ Error codes marked (new) are proposed. Every route also answers 401 and 403 as u
 | `POST /api/catalog/tables/resolve` | Changed: uses the search | `connections:read` | 200; 404 `DATABASE_NOT_FOUND`; 422 `SELECTION_TOO_LARGE` |
 | `GET /api/catalog/connections/:id/tree` | Changed: `q`, `page`, counts | `connections:read` | 200; 404 `DATABASE_NOT_FOUND`; 503 `CATALOG_UNAVAILABLE` |
 | `GET /api/catalog/usage` | New | `connections:read` | 200; 404; 422 `QUERY_HISTORY_NOT_SUPPORTED` (new); 503 |
-| `GET /api/semantic-models/:id/elements...` | Changed: `provenance` | `semantic_models:read` | As today |
+| `GET /api/semantic-models/:id/elements...` | Changed: `provenance`; `review` on every element, `sort=review\|name` and `source=names_only` on the list (SCE.16, built) | `semantic_models:read` | As today |
 
 Each route follows the rules of `AGENTS.md` for the API reference (schemas in `*.responses.ts`, `ApiTag`, `ParseUUIDPipe`).
 
@@ -1006,6 +1043,8 @@ The new screens are added to `scripts/ux-screens/web.mjs` (headful, never headle
 | Counts of statements, people and databases on the Connections step (mock 03) | The capability answer has `window` only; counts must be computed (rule 8) | SCE.15 |
 | Databricks discovery is written and switched off | No workspace was available: [the checklist](DATABASE-CONNECTIONS.md#databricks-discovery-switched-off) has to be followed first | SCE.10 |
 | A draft's query history choice and the connection's switch | The switch is per connection and needs `connections:write`; a wizard user may lack it | SCE.15 |
+
+**Settled by SCE.16:** the review order is computed when read, from constants in one file ([7.5](#75-review-by-risk-and-use)); "Review first" uses the element list, with no new route; the earlier run report stays beside the three blocks.
 
 **Settled by SCE.6:** a draft keeps no query history choice (SCE.15 adds it); draft uploads take no `staged`; there is no name check route.
 
