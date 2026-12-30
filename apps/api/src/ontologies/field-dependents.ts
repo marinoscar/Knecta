@@ -200,33 +200,49 @@ export async function readElementUsers(db: Client, target: UsesTarget, wanted: {
   return out;
 }
 
+/** What the mapping of one concept names that the changed model does not have. */
+export interface LostMapping {
+  ontologyId: string;
+  concept: string;
+  refs: { dataset: string; field: string }[];
+}
+
 /**
  * CH.7 (#1168): what stops working, or may, when `model` becomes `after`. The
  * verified queries that use one of the `touched` datasets and fields of
  * `model`, by the same rules; and the concepts whose mapping names a dataset
- * or a field that `model` has and `after` does not.
+ * or a field that `model` has and `after` does not. `renamedAway` (OSL.9,
+ * #1512): names, without letter case, that are gone even when `after` has them
+ * again for something else, as two swapped names.
  */
 export async function readUsersOfChange(
   db: Client,
   target: UsesTarget,
-  { after, touched }: { after: unknown; touched: readonly { kind: 'dataset' | 'field'; key: string }[] },
-): Promise<ElementUsers> {
-  const out: ElementUsers = { verifiedQueries: [], concepts: [] };
+  {
+    after,
+    touched,
+    renamedAway,
+  }: { after: unknown; touched: readonly { kind: 'dataset' | 'field'; key: string }[]; renamedAway?: ReadonlySet<string> },
+): Promise<ElementUsers & { lost: LostMapping[] }> {
+  const out: ElementUsers & { lost: LostMapping[] } = { verifiedQueries: [], concepts: [], lost: [] };
   const uses = await readUses(db, target);
   if (uses.ontologies.length === 0) return out;
   const [now, then] = [mappableNames(target.model), mappableNames(after)];
-  const lost = (name: string) => now.has(name) && !then.has(name);
+  const lost = (name: string) => now.has(name) && (!then.has(name) || (renamedAway?.has(name) ?? false));
   for (const { ontology, queries } of usersIn(uses, touched)) {
     out.verifiedQueries.push(...queries);
     for (const { concept, fields } of conceptMappingsOf(ontology)) {
-      if (fields.some((f) => lost(`${f.dataset}.${f.field}`.toLowerCase()) || lost(f.dataset.toLowerCase()))) out.concepts.push({ ontologyId: ontology.id, name: concept });
+      const refs = fields.filter((f) => lost(`${f.dataset}.${f.field}`.toLowerCase()) || lost(f.dataset.toLowerCase()));
+      if (refs.length === 0) continue;
+      out.concepts.push({ ontologyId: ontology.id, name: concept });
+      out.lost.push({ ontologyId: ontology.id, concept, refs: refs.map(({ dataset, field }) => ({ dataset, field })) });
     }
   }
   return out;
 }
 
 /** The names of the datasets and fields that a concept mapping can use, without letter case. */
-const mappableNames = (model: unknown): Set<string> =>
+export const mappableNames = (model: unknown): Set<string> =>
   new Set(extractElements(model).flatMap((e) => (e.kind === 'dataset' || e.kind === 'field' ? [e.key.toLowerCase()] : [])));
 
 /** Per ontology: what the elements affect there, and the active verified queries that use one of them. */

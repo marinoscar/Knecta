@@ -57,6 +57,7 @@ import {
   sourceWarnings,
   sourcesAt,
 } from './import-checks';
+import { NO_IMPACT, readImportImpact, type ImportImpact, type ImportImpactTarget } from './import-impact';
 import { MODEL_SOURCES_INCLUDE, ModelSource, ModelSourceRow, sourcesToRead, toModelSources } from '../sources/source-rows';
 import { commitWithinBudget } from '../../common/request-budget';
 import { assertModelNotDeleting, lockModelUnlessDeleting } from '../deletion/model-deletion-guard';
@@ -106,6 +107,8 @@ export interface ImportResult {
   specVersion: string;
   /** What of a 0.3 document is left out, with pointers into it; empty for 0.1.1. */
   lossy: LossyMapping[];
+  /** What the import takes from the ontologies of the model; empty when it changes nothing or cannot be applied. */
+  impact: ImportImpact;
   /** The model version before (dry run) or after (applied) the import. */
   modelVersion: number;
   /** Applied only: what the element reconcile did. */
@@ -385,6 +388,10 @@ export class SemanticModelInterchangeService {
       normalization: (final ?? own).checked.normalization,
       specVersion,
       lossy,
+      // Before the write, and by the same read on a dry run: both answers are the same
+      impact: next && delta?.documentChanged
+        ? await this.impactOfImport(person, { semanticModelId: id, sources: sourcesToRead(existing), before: existing.model, after: next })
+        : NO_IMPACT,
       modelVersion: existing.modelVersion,
     };
     if (dryRun || !next || !delta) return result;
@@ -649,8 +656,14 @@ export class SemanticModelInterchangeService {
       normalization: { versionAdded: false, knectaValuesMoved: { elements: 0, values: 0 } },
       specVersion,
       lossy,
+      impact: NO_IMPACT,
       modelVersion,
     };
+  }
+
+  /** What an import takes from the ontologies of the model, as the person may see it (OSL.9, #1512). */
+  impactOfImport(person: PersonActor, target: ImportImpactTarget): Promise<ImportImpact> {
+    return readImportImpact(this.prisma, this.connections.access, person, target);
   }
 
   /**

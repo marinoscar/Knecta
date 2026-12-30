@@ -600,6 +600,7 @@ The export's file name is the ontology's, as for its Ossie export (`fileStem`), 
   changes: RowChange[], changesTotal,     // at most 500
   problems: RowProblem[], problemsTotal,  // at most 500, errors first
   sources,                                // semantic model: as the existing dry run
+  impact?: ImportImpact,                  // semantic model, not a new one: what the file takes from ontologies
   // new model only:
   choices: { name, sourceMap?, defaultSource? },
   unmapped?: { key: string, datasets: string[], databases: string[] }[],
@@ -627,6 +628,8 @@ type RowProblem = {
   conceptKey?: string,           // and its technical name as stored (before a rename of the file)
 };
 ```
+
+`impact` of a semantic model (OSL.9, #1512) is the field a YAML or JSON import answers with ([`SEMANTIC-MODELS.md`](SEMANTIC-MODELS.md#impact-on-the-ontologies-osl9), [shape](../API.md#post-semantic-modelsidimport)): the concepts of ontologies on the model that lose their data, and counts. A workbook knows its renames by the hidden IDs, so a renamed dataset or field is `table_renamed` or `field_renamed` with `renamedTo`, not a removal. It is read as the person who started the job; it is empty when the file has no change or a row that needs fixing, and for Merge, which removes nothing, only a rename can affect a concept. The report of the `import` job repeats it as it was before the write. No ontology is changed. Its names are in the report only, never in the job's steps or counts, logs or audit.
 
 The report of an `import` job also has `modelVersion` (the new version) and `needsReview` (how many new elements wait for a review); its changes are those of the check. Kinds of a semantic model are `dataset`, `field`, `relationship`, `metric` and `domain`. Kinds of an ontology are `domain`, `concept`, `attribute` and `relationship`; `followed` of a renamed concept counts the relationships that name it. An added concept of an ontology has `domain` (the name its domain will have, or null) and an added domain `description` (or null), for the preview. A domain change counts as `changedSince` when the root record changed since the export.
 

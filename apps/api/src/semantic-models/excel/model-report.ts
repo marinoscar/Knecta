@@ -7,6 +7,7 @@ import { MAX_REPORTED, orderChanges, orderProblems, type KindCounts } from '../.
 import type { RowChange, RowProblem } from '../../common/excel/row-types';
 import { elementAtPointer, type LocatedProblem } from '../interchange/import-document';
 import type { SourceTarget } from '../interchange/file-sources';
+import type { ImportImpact } from '../interchange/import-impact';
 import type { SourceCheck } from '../interchange/import-checks';
 import { definitionOf, elementId } from '../elements/element-document';
 import type { ModelSource } from '../sources/source-rows';
@@ -32,6 +33,8 @@ export interface ModelWorkbookReport {
   problems: RowProblem[];
   problemsTotal: number;
   sources: SourceCheck;
+  /** What the file takes from the ontologies of the model (OSL.9, #1512). Not of a new model, which has none. */
+  impact?: ImportImpact;
   /** Of an `import` job: the version of the model after it. */
   modelVersion?: number;
   /** Of an `import` job: how many new elements wait for a review. */

@@ -34,7 +34,7 @@ const HISTORY_SERVICE = 'semantic-models/history/semantic-model-history.service.
 const RESTORE_SERVICE = 'semantic-models/history/element-restore.service.ts';
 /** So does a restore of a whole model (CH.7, #1168), for all that goes away or reads other data. */
 const MODEL_RESTORE_SERVICE = 'semantic-models/history/model-restore.service.ts';
-// The type only: which of the elements that use a restored one the person reaches (#1379)
+// Which of those the person reaches (#1379), and the one read of what a changed model takes, for a restore and an import (#1512)
 const RESTORE_IMPACT = 'semantic-models/history/restore-impact.ts';
 const REMAP_SERVICE = 'semantic-models/elements/field-remap.service.ts';
 

@@ -440,14 +440,15 @@ export class SemanticModelsController {
       'elements get origin imported, needs_review, not_checked. Each dataset goes to the source of the model its source_key, else its database, ' +
       'names; sourceMap ({ database or source_key of the document: source key of the model }) says so where they differ, and a dataset no ' +
       'source covers is 422 IMPORT_SOURCE_UNMAPPED with details.unmapped, also on a dry run. Every dataset source is looked up on the connection; a missing one is a ' +
-      'warning (SOURCE_NOT_FOUND). An import that changes nothing keeps the model version. Audited as semantic_model.imported (ids and counts).',
+      'warning (SOURCE_NOT_FOUND). impact says which concepts of ontologies on the model lose their data; no ontology is changed. ' +
+      'An import that changes nothing keeps the model version. Audited as semantic_model.imported (ids and counts).',
   })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiHeader({ name: 'If-Match', required: false, description: 'The model version; required unless dryRun' })
   @ApiData(ModelImportResultSchema, { description: '{ dryRun, mode, valid, problems, warnings, fixedIssues, diff: { dataset|field|relationship|metric: { added, changed, removed } }, ' +
       'counts, modelChanged, documentChanged, sources, sourceMapping? (dry run: [{ dataset, sourceKey }]), normalization, ' +
       'specVersion (0.1.1 or 0.3.0.dev0, of the document), lossy: [{ pointer, code, element: { kind, key } or null, detail? }] (empty for 0.1.1), ' +
-      'modelVersion, elements? }' })
+      'impact: { concepts, verifiedQueries, ontologiesToRebuild, hidden }, modelVersion, elements? }' })
   @ApiResponse({ status: 400, description: 'Invalid request body, or an If-Match that is not a version' })
   @ApiResponse({ status: 403, description: 'CONNECTION_ACCESS_REQUIRED (details.sourceKeys): it changes more than texts of a dataset whose connection you may not use. Also on a dry run' })
   @ApiResponse({ status: 404, description: 'Model not found' })

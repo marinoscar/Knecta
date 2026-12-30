@@ -12,7 +12,7 @@ import { api } from './api';
 import { hasErrorStatus } from './errorCodes';
 import { errorFromResponse, readBody, readJson, uploadWithSession } from './http';
 import { announceWork } from './workStarted';
-import type { SourceCheck } from './semanticModelInterchange';
+import type { ImportImpact, SourceCheck } from './semanticModelInterchange';
 import type { JobProgressView } from '../types/jobProgress';
 
 export type ExcelJobKind = 'export' | 'check' | 'import';
@@ -101,6 +101,8 @@ export interface ExcelReport {
   problems?: ExcelRowProblem[];
   problemsTotal?: number;
   sources?: SourceCheck | null;
+  /** Of a semantic model: what the file takes from its ontologies. A new model and older jobs have none. */
+  impact?: ImportImpact;
   /** A new model only: what the check was asked. */
   choices?: (NewModelExcelFields & { name: string }) | null;
   /** A new model only: sources of the file with no connection. The key "" is `defaultSource`: datasets that name none. */
