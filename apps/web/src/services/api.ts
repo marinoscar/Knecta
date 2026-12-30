@@ -274,8 +274,9 @@ export async function updateUser(
 export async function updateUserRoles(
   id: string,
   roles: string[],
-): Promise<UserListItem> {
-  return api.put<UserListItem>(`/users/${id}/roles`, { roles });
+): Promise<Pick<UserListItem, 'id' | 'roles' | 'updatedAt'>> {
+  // The answer is a user detail: it lacks most fields of a list row.
+  return api.put(`/users/${id}/roles`, { roleNames: roles });
 }
 
 // Device Activation API
