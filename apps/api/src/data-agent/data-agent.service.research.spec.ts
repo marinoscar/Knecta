@@ -12,6 +12,8 @@ import { DataAgentService, shareResearch } from './data-agent.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
 import { createMockPrismaService, MockPrismaService } from '../../test/mocks/prisma.mock';
+import { ModelChoiceService } from '../llm/model-choice.service';
+import { fixedModelChoice } from '../../test/helpers/model-choice';
 
 describe('DataAgentService — Deep research (DA4.15)', () => {
   let service: DataAgentService;
@@ -28,6 +30,7 @@ describe('DataAgentService — Deep research (DA4.15)', () => {
         { provide: PrismaService, useValue: prisma },
         { provide: ConfigService, useValue: { get: jest.fn() } },
         { provide: AccessService, useValue: openAccess(prisma) },
+        { provide: ModelChoiceService, useValue: fixedModelChoice() },
         ...(withSettings ? [{ provide: SystemSettingsService, useValue: settings }] : []),
       ],
     }).compile();
@@ -39,7 +42,7 @@ describe('DataAgentService — Deep research (DA4.15)', () => {
     settings = { getSettings: jest.fn().mockResolvedValue({}) }; // default settings
     prisma.dataChat.findFirst.mockResolvedValue(chat as any);
     prisma.ontology.findUnique.mockResolvedValue(ontology as any);
-    prisma.$transaction.mockResolvedValue([{ id: 'u' }, { id: 'a' }] as any);
+    prisma.$transaction.mockResolvedValue([{ id: 'u' }, { id: 'a' }, chat] as any);
     prisma.dataChat.update.mockResolvedValue(chat as any);
     await build();
   });

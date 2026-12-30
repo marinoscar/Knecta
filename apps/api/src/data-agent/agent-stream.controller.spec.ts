@@ -12,6 +12,7 @@ import { ChatDeletedError } from './chat-deleted';
 import { OntologyNotAvailableException } from './ontology-availability';
 import { AgentStreamController } from './agent-stream.controller';
 import { testAnswerModel, testRegisteredModel } from '../../test/helpers/answer-model';
+import { ENVIRONMENT_CHOICE } from '../../test/helpers/model-choice';
 
 function fakeReply() {
   const writes: string[] = [];
@@ -36,6 +37,7 @@ describe('AgentStreamController', () => {
   it('disables proxy buffering and forwards streamed events in order', async () => {
     const dataAgentService = {
       findChatById: jest.fn().mockResolvedValue({ id: chatId, ontologyId: 'ont-1', llmProvider: null }),
+      modelForAnswer: jest.fn().mockResolvedValue(ENVIRONMENT_CHOICE),
       assertOntologyAvailableForAgent: jest.fn().mockResolvedValue({ id: 'ont-1' }),
       claimMessage: jest.fn().mockResolvedValue(true),
       getLastUserMessage: jest.fn().mockResolvedValue({ content: 'Revenue by month?' }),
@@ -72,6 +74,7 @@ describe('AgentStreamController', () => {
   it('runs a deep_research message with the mode option (DA4.15)', async () => {
     const dataAgentService = {
       findChatById: jest.fn().mockResolvedValue({ id: chatId, ontologyId: 'ont-1', llmProvider: null }),
+      modelForAnswer: jest.fn().mockResolvedValue(ENVIRONMENT_CHOICE),
       assertOntologyAvailableForAgent: jest.fn().mockResolvedValue({ id: 'ont-1' }),
       claimMessage: jest.fn().mockResolvedValue(true),
       getLastUserMessage: jest.fn().mockResolvedValue({ content: 'Why did revenue fall?' }),
@@ -101,6 +104,7 @@ describe('AgentStreamController', () => {
     async function run(error: Error) {
       const dataAgentService = {
         findChatById: jest.fn().mockResolvedValue({ id: chatId, ontologyId: 'ont-1', llmProvider: null }),
+      modelForAnswer: jest.fn().mockResolvedValue(ENVIRONMENT_CHOICE),
         assertOntologyAvailableForAgent: jest.fn().mockResolvedValue({ id: 'ont-1' }),
         claimMessage: jest.fn().mockResolvedValue(true),
         getLastUserMessage: jest.fn().mockResolvedValue({ content: 'Revenue by month?' }),
@@ -140,9 +144,12 @@ describe('AgentStreamController', () => {
     const model = testRegisteredModel();
     const dataAgent = { openai: { reasoningLevel: 'high' } };
 
-    async function run(llmProvider: string | null, mode = 'standard') {
+    const choice = { model: { id: 'm1', name: 'Fast' }, ref: null };
+
+    async function run(stored: object, mode = 'standard') {
       const dataAgentService = {
-        findChatById: jest.fn().mockResolvedValue({ id: chatId, ontologyId: 'ont-1', llmProvider }),
+        findChatById: jest.fn().mockResolvedValue({ id: chatId, ontologyId: 'ont-1', llmProvider: 'anthropic' }),
+        modelForAnswer: jest.fn().mockResolvedValue(stored),
         assertOntologyAvailableForAgent: jest.fn().mockResolvedValue({ id: 'ont-1' }),
         claimMessage: jest.fn().mockResolvedValue(true),
         getLastUserMessage: jest.fn().mockResolvedValue({ content: 'Revenue by month?' }),
@@ -158,17 +165,18 @@ describe('AgentStreamController', () => {
       await controller.streamResponse(chatId, messageId, USER, fakeReply().reply);
       expect(dataAgentService.failAnswer).not.toHaveBeenCalled();
       expect(agentService.executeAgent).toHaveBeenCalledTimes(1);
-      return { args: agentService.executeAgent.mock.calls[0] as unknown[], agentService };
+      return { args: agentService.executeAgent.mock.calls[0] as unknown[], agentService, dataAgentService };
     }
 
-    it.each([null, 'anthropic'])('is resolved from the provider of the chat (%p) and the Agent configuration', async (llmProvider) => {
-      const { args, agentService } = await run(llmProvider);
-      expect(agentService.resolveAnswerModel.mock.calls).toEqual([[llmProvider, dataAgent]]);
+    it('is the one stored with the message, checked again for the person who asks (#1393), with the Agent configuration', async () => {
+      const { args, agentService, dataAgentService } = await run(choice);
+      expect(dataAgentService.modelForAnswer.mock.calls).toEqual([[USER, messageId]]);
+      expect(agentService.resolveAnswerModel.mock.calls).toEqual([[choice, dataAgent]]);
       expect(args[5]).toBe(model);
     });
 
     it('a Deep research message runs on the same one', async () => {
-      const { args } = await run(null, 'deep_research');
+      const { args } = await run(choice, 'deep_research');
       expect(args[5]).toBe(model);
       expect(args[7]).toEqual({ mode: 'deep_research' });
     });
@@ -180,6 +188,7 @@ describe('AgentStreamController', () => {
     function setup(claimed = true) {
       const dataAgentService = {
         findChatById: jest.fn().mockResolvedValue({ id: chatId, ontologyId: 'ont-1', llmProvider: null }),
+      modelForAnswer: jest.fn().mockResolvedValue(ENVIRONMENT_CHOICE),
         assertOntologyAvailableForAgent: jest.fn().mockResolvedValue({ id: 'ont-1' }),
         claimMessage: jest.fn().mockResolvedValue(claimed),
         getLastUserMessage: jest.fn().mockResolvedValue({ content: 'Revenue by month?' }),
@@ -270,6 +279,7 @@ describe('AgentStreamController', () => {
   it('refuses a switched-off ontology before the stream opens', async () => {
     const dataAgentService = {
       findChatById: jest.fn().mockResolvedValue({ id: chatId, ontologyId: 'ont-1', llmProvider: null }),
+      modelForAnswer: jest.fn().mockResolvedValue(ENVIRONMENT_CHOICE),
       assertOntologyAvailableForAgent: jest
         .fn()
         .mockRejectedValue(new OntologyNotAvailableException()),
@@ -297,6 +307,7 @@ describe('AgentStreamController', () => {
     function setup(over: Record<string, unknown> = {}) {
       const dataAgentService = {
         findChatById: jest.fn().mockResolvedValue({ id: chatId, ontologyId: 'ont-1', llmProvider: null }),
+      modelForAnswer: jest.fn().mockResolvedValue(ENVIRONMENT_CHOICE),
         assertOntologyAvailableForAgent: jest.fn().mockResolvedValue({ id: 'ont-1' }),
         claimMessage: jest.fn().mockResolvedValue(true),
         getLastUserMessage: jest.fn().mockResolvedValue({ content: 'Revenue by month?' }),

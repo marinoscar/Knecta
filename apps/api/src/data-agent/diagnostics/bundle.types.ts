@@ -113,6 +113,8 @@ const HeaderSchema = z.object({
   benchmark: bool,
   /** `metadata.diagnostics.context` (DIAG.1): commit, mode, provider, models, settings, versions (DIAG2.1). Null on older messages. */
   context: z.record(z.string(), z.unknown()).nullable(),
+  /** `metadata.answerModel` (#1388): the display names of the model and of its provider, as they were then. Null on older messages. */
+  answerModel: z.object({ name: str, provider: strOrNull }).nullable(),
 });
 
 // ─── question, outcome ───

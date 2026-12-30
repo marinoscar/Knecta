@@ -19,10 +19,13 @@ import { CreateChatDto } from './dto/create-chat.dto';
 import { UpdateChatDto } from './dto/update-chat.dto';
 import { ChatQueryDto } from './dto/chat-query.dto';
 import { OntologyNotAvailableException } from './ontology-availability';
+import { ModelChoiceService, ModelNotAvailableException } from '../llm/model-choice.service';
+import { fixedModelChoice } from '../../test/helpers/model-choice';
 
 describe('DataAgentService', () => {
   let service: DataAgentService;
   let mockPrisma: MockPrismaService;
+  let models: ReturnType<typeof fixedModelChoice>;
 
   const mockUserId = 'user-123';
   const person = { id: mockUserId, roles: ['viewer'] };
@@ -62,6 +65,7 @@ describe('DataAgentService', () => {
 
   beforeEach(async () => {
     mockPrisma = createMockPrismaService();
+    models = fixedModelChoice();
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -69,6 +73,7 @@ describe('DataAgentService', () => {
         { provide: PrismaService, useValue: mockPrisma },
         { provide: ConfigService, useValue: { get: jest.fn().mockReturnValue(undefined) } },
         { provide: AccessService, useValue: openAccess(mockPrisma) },
+        { provide: ModelChoiceService, useValue: models },
       ],
     }).compile();
 
@@ -107,30 +112,18 @@ describe('DataAgentService', () => {
       });
     });
 
-    it('should create chat with llmProvider when specified', async () => {
-      const dto: CreateChatDto = {
-        name: 'New Chat',
-        ontologyId: mockOntologyId,
-        llmProvider: 'anthropic',
-      };
-
+    it('ignores the llmProvider of an older client (#1393); only a benchmark stores its arm', async () => {
       mockPrisma.ontology.findUnique.mockResolvedValue(mockOntology as any);
-      mockPrisma.dataChat.create.mockResolvedValue({
-        ...mockChat,
-        llmProvider: 'anthropic',
-      } as any);
+      mockPrisma.dataChat.create.mockResolvedValue({ ...mockChat, llmModelId: 'm1', lastModelName: 'Fast' } as any);
+      const dto: CreateChatDto = { name: 'New Chat', ontologyId: mockOntologyId, llmProvider: 'anthropic' };
 
       const result = await service.createChat(dto, person);
+      await service.createChat(dto, person, { benchmarkId: 'b1' } as any);
 
-      expect(result.llmProvider).toBe('anthropic');
-      expect(mockPrisma.dataChat.create).toHaveBeenCalledWith({
-        data: {
-          name: 'New Chat',
-          ontologyId: mockOntologyId,
-          ownerId: mockUserId,
-          llmProvider: 'anthropic',
-        },
-      });
+      expect(result).toEqual(mockChat);
+      const stored = mockPrisma.dataChat.create.mock.calls.map((c: any) => c[0].data);
+      expect(stored[0]).toEqual({ name: 'New Chat', ontologyId: mockOntologyId, ownerId: mockUserId, llmProvider: null });
+      expect(stored[1]).toMatchObject({ llmProvider: 'anthropic', benchmarkId: 'b1' });
     });
 
     it('should throw NotFoundException when ontology not found', async () => {
@@ -582,88 +575,16 @@ describe('DataAgentService', () => {
       });
     });
 
-    it('should update llmProvider', async () => {
-      const dto: UpdateChatDto = {
-        llmProvider: 'openai',
-      };
-
-      const updatedChat = {
-        ...mockChat,
-        llmProvider: 'openai',
-        updatedAt: new Date(),
-      };
-
+    it.each(['openai', null])('ignores the llmProvider of an older client (%p, #1393) and never returns the model columns', async (llmProvider) => {
       mockPrisma.dataChat.findFirst.mockResolvedValue(mockChat as any);
-      mockPrisma.dataChat.update.mockResolvedValue(updatedChat as any);
+      mockPrisma.dataChat.update.mockResolvedValue({ ...mockChat, name: 'New Name', llmModelId: 'm1', lastModelName: 'Fast' } as any);
 
-      const result = await service.updateChat(mockChatId, dto, mockUserId);
+      const result = await service.updateChat(mockChatId, { name: 'New Name', llmProvider } as UpdateChatDto, mockUserId);
 
-      expect(result.llmProvider).toBe('openai');
+      expect(result).toEqual({ ...mockChat, name: 'New Name' });
       expect(mockPrisma.dataChat.update).toHaveBeenCalledWith({
         where: { id: mockChatId },
-        data: {
-          llmProvider: 'openai',
-          updatedAt: expect.any(Date),
-        },
-      });
-    });
-
-    it('should clear llmProvider when set to null', async () => {
-      const dto: UpdateChatDto = {
-        llmProvider: null,
-      };
-
-      const updatedChat = {
-        ...mockChat,
-        llmProvider: null,
-        updatedAt: new Date(),
-      };
-
-      mockPrisma.dataChat.findFirst.mockResolvedValue({
-        ...mockChat,
-        llmProvider: 'anthropic',
-      } as any);
-      mockPrisma.dataChat.update.mockResolvedValue(updatedChat as any);
-
-      const result = await service.updateChat(mockChatId, dto, mockUserId);
-
-      expect(result.llmProvider).toBeNull();
-      expect(mockPrisma.dataChat.update).toHaveBeenCalledWith({
-        where: { id: mockChatId },
-        data: {
-          llmProvider: null,
-          updatedAt: expect.any(Date),
-        },
-      });
-    });
-
-    it('should update both name and llmProvider', async () => {
-      const dto: UpdateChatDto = {
-        name: 'New Name',
-        llmProvider: 'anthropic',
-      };
-
-      const updatedChat = {
-        ...mockChat,
-        name: 'New Name',
-        llmProvider: 'anthropic',
-        updatedAt: new Date(),
-      };
-
-      mockPrisma.dataChat.findFirst.mockResolvedValue(mockChat as any);
-      mockPrisma.dataChat.update.mockResolvedValue(updatedChat as any);
-
-      const result = await service.updateChat(mockChatId, dto, mockUserId);
-
-      expect(result.name).toBe('New Name');
-      expect(result.llmProvider).toBe('anthropic');
-      expect(mockPrisma.dataChat.update).toHaveBeenCalledWith({
-        where: { id: mockChatId },
-        data: {
-          name: 'New Name',
-          llmProvider: 'anthropic',
-          updatedAt: expect.any(Date),
-        },
+        data: { name: 'New Name', updatedAt: expect.any(Date) },
       });
     });
 
@@ -712,61 +633,104 @@ describe('DataAgentService', () => {
   });
 
   describe('createMessagePair', () => {
-    it('should create user and assistant messages in transaction', async () => {
-      const userMessage = {
-        id: 'user-msg-123',
-        chatId: mockChatId,
-        role: 'user',
-        content: 'Test question',
-        status: 'complete',
-        metadata: {},
-        createdAt: new Date(),
-      };
+    const choice = { model: { id: 'model-1', name: 'Fast' }, ref: null };
+    const notice = { code: 'model_unavailable' as const, from: 'Old', to: 'Fast' };
+    const gone = new Prisma.PrismaClientKnownRequestError('gone', { code: 'P2003', clientVersion: 'x' });
+    const question = { ...mockMessage, modelChoice: null };
+    const pending = { ...mockMessage, id: 'asst', role: 'assistant', content: '', status: 'generating', modelChoice: null };
 
-      const assistantMessage = {
-        id: 'asst-msg-123',
-        chatId: mockChatId,
-        role: 'assistant',
-        content: '',
-        status: 'generating',
-        metadata: {},
-        createdAt: new Date(),
-      };
-
+    beforeEach(() => {
       mockPrisma.dataChat.findFirst.mockResolvedValue(mockChat as any);
       mockPrisma.ontology.findUnique.mockResolvedValue(mockOntology as any);
-      mockPrisma.$transaction.mockResolvedValue([
-        userMessage,
-        assistantMessage,
-      ] as any);
-      mockPrisma.dataChat.update.mockResolvedValue(mockChat as any);
+      mockPrisma.$transaction.mockResolvedValue([question, pending, mockChat] as any);
+      models.decide.mockResolvedValue(choice);
+    });
 
-      const result = await service.createMessagePair(
-        mockChatId,
-        'Test question',
-        person,
-      );
+    it('stores the question, the pending answer with its model and the last model of the chat in one transaction (#1393)', async () => {
+      const result = await service.createMessagePair(mockChatId, 'Test question', person, { modelId: 'model-1' });
 
-      expect(result.userMessage).toEqual(userMessage);
-      expect(result.assistantMessage).toEqual(assistantMessage);
-      expect(mockPrisma.$transaction).toHaveBeenCalled();
+      const { modelChoice: _u, ...userMessage } = question;
+      const { modelChoice: _a, ...assistantMessage } = pending;
+      expect(result).toEqual({ userMessage, assistantMessage });
+      expect(models.decide.mock.calls).toEqual([[person, { modelId: 'model-1', chat: mockChat }]]);
+      expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+      const stored = mockPrisma.dataChatMessage.create.mock.calls.map((c: any) => c[0].data);
+      expect(stored[0]).not.toHaveProperty('modelChoice');
+      expect(stored[1]).toMatchObject({ status: 'generating', metadata: {}, modelChoice: { id: 'model-1', name: 'Fast' } });
       expect(mockPrisma.dataChat.update).toHaveBeenCalledWith({
         where: { id: mockChatId },
-        data: { updatedAt: expect.any(Date) },
+        data: { updatedAt: expect.any(Date), llmModelId: 'model-1', lastModelName: 'Fast' },
       });
     });
 
-    it('should touch chat updatedAt', async () => {
-      mockPrisma.dataChat.findFirst.mockResolvedValue(mockChat as any);
-      mockPrisma.ontology.findUnique.mockResolvedValue(mockOntology as any);
-      mockPrisma.$transaction.mockResolvedValue([{}, {}] as any);
-      mockPrisma.dataChat.update.mockResolvedValue(mockChat as any);
+    it('a refused model stores nothing', async () => {
+      models.decide.mockRejectedValue(new ModelNotAvailableException());
+      await expect(service.createMessagePair(mockChatId, 'Q', person, { modelId: 'other' })).rejects.toMatchObject({
+        status: 403,
+        response: { code: 'MODEL_NOT_AVAILABLE' },
+      });
+      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+      expect(mockPrisma.dataChatMessage.create).not.toHaveBeenCalled();
+    });
 
-      await service.createMessagePair(mockChatId, 'Test', person);
+    it('the notice is stored with the answer and shown on the pending one', async () => {
+      models.decide.mockResolvedValue({ ...choice, notice });
+      mockPrisma.$transaction.mockResolvedValue([question, { ...pending, modelChoice: { id: 'model-1', name: 'Fast', notice } }, mockChat] as any);
+      const { assistantMessage } = await service.createMessagePair(mockChatId, 'Q', person);
+      expect((mockPrisma.dataChatMessage.create.mock.calls[1][0] as any).data.modelChoice).toEqual({ id: 'model-1', name: 'Fast', notice });
+      expect(assistantMessage.metadata).toEqual({ modelNotice: notice });
+    });
 
-      expect(mockPrisma.dataChat.update).toHaveBeenCalledWith({
+    it('a model deleted between the decision and the write is decided once more', async () => {
+      const next = { model: { id: 'model-2', name: 'Default' }, ref: null };
+      models.decide.mockResolvedValueOnce(choice).mockResolvedValueOnce(next);
+      mockPrisma.$transaction.mockRejectedValueOnce(gone);
+      mockPrisma.llmModel.count.mockResolvedValue(0);
+      await service.createMessagePair(mockChatId, 'Q', person);
+      expect((mockPrisma.dataChatMessage.create.mock.calls.at(-1)![0] as any).data.modelChoice).toMatchObject({ id: 'model-2' });
+    });
+
+    it('a chat deleted meanwhile is 404, not a loop', async () => {
+      mockPrisma.$transaction.mockRejectedValue(gone);
+      mockPrisma.llmModel.count.mockResolvedValue(1);
+      await expect(service.createMessagePair(mockChatId, 'Q', person)).rejects.toThrow(NotFoundException);
+      expect(models.decide).toHaveBeenCalledTimes(1);
+    });
+
+    it('a benchmark trial names its own model: nothing is decided or stored', async () => {
+      mockPrisma.dataChat.findFirst.mockResolvedValue({ ...mockChat, benchmarkId: 'b1' } as any);
+      await service.createMessagePair(mockChatId, 'Q', person);
+      expect(models.decide).not.toHaveBeenCalled();
+      expect((mockPrisma.dataChatMessage.create.mock.calls[1][0] as any).data).not.toHaveProperty('modelChoice');
+      expect(mockPrisma.dataChat.update).toHaveBeenCalledWith({ where: { id: mockChatId }, data: { updatedAt: expect.any(Date) } });
+    });
+  });
+
+  describe('modelForAnswer (#1393)', () => {
+    const chat = { id: mockChatId, llmModelId: 'model-1', lastModelName: 'Fast', llmProvider: null };
+    const stored = { id: 'model-1', name: 'Fast' };
+
+    it('writes nothing while the stored model can still be used', async () => {
+      const choice = { model: stored, ref: null };
+      mockPrisma.dataChatMessage.findUnique.mockResolvedValue({ modelChoice: stored, chat } as any);
+      models.confirm.mockResolvedValue(choice);
+      await expect(service.modelForAnswer(person, 'msg-1')).resolves.toBe(choice);
+      expect(models.confirm.mock.calls).toEqual([[person, chat, stored]]);
+      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('stores another one in its place, on the message and the chat', async () => {
+      const notice = { code: 'model_unavailable' as const, from: 'Fast', to: 'Default' };
+      mockPrisma.dataChatMessage.findUnique.mockResolvedValue({ modelChoice: stored, chat } as any);
+      models.confirm.mockResolvedValue({ model: { id: 'model-2', name: 'Default' }, ref: null, notice });
+      await service.modelForAnswer(person, 'msg-1');
+      expect(mockPrisma.dataChatMessage.updateMany).toHaveBeenCalledWith({
+        where: { id: 'msg-1' },
+        data: { modelChoice: { id: 'model-2', name: 'Default', notice } },
+      });
+      expect(mockPrisma.dataChat.updateMany).toHaveBeenCalledWith({
         where: { id: mockChatId },
-        data: { updatedAt: expect.any(Date) },
+        data: { updatedAt: expect.any(Date), llmModelId: 'model-2', lastModelName: 'Default' },
       });
     });
   });

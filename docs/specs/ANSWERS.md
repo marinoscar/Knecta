@@ -230,7 +230,8 @@ The full contract of the built routes is in [`../API.md`](../API.md#answers-ans2
 - Paged (50 per page, at most 100), newest first. Filters: `from`, `to`, `outcome`, `mode`, `rating`, `signal`, `userId`, `verified=yes|no`, `savable=yes|no` and `model=<name>`. No free-text search.
 - `verified=yes` matches an answer whose `verified` is `saved` or `matched`. `verified=no` matches an answer of outcome `answer` that is not verified; a refusal, a clarification, an error and a stopped answer match neither ([#1063](https://github.com/marinoscar/knecta/issues/1063)).
 - `savable=yes` matches an answer that can be saved as a verified query: it is complete, it is not a Deep research report, its verification did not fail, it read one connection and it ran a query. `savable=no` matches an answer of outcome `answer` that cannot. It is the rule of `canSaveVerified` of one answer, written once in SQL (`IS_SAVABLE_SQL` in `answers.sql.ts`); the two are kept in step, and a test compares them on stored answers ([#1061](https://github.com/marinoscar/knecta/issues/1061)). The one-ontology download takes the filter too.
-- `model` matches the answer's default model exactly. A value with spaces is refused (400), because filters are audited.
+- `model` matches exactly, either the name people see (`modelName`: the display name, at that time, of the model that answered, #1393) or the name at the provider (`model`: the default model of the run). At most 200 characters. Filters are audited: a value with spaces, or in another form than a name at a provider, is audited as `display_name` only. In a logged request URL it is redacted.
+- `modelName` is null for answers from before it was recorded (#1388); `model` still names them.
 - Each item has the question (null when the chat has no user message before the answer), `followUp`, `userName`, mode, outcome, status, tier, duration, model calls, tokens, provider, model, all models, rating, reason, review flags, `verified`, `verifiedQueryId` and signals.
 - `userName` is the chat owner's display name, never an email, or null.
 - `tokens` is null when none was recorded: absent, or a stored total of 0 (the provider reported no usage). Duration, model and provider are null when not recorded.
@@ -288,7 +289,7 @@ The `/diagnostics`, answer-feedback and answer-reviews routes have no window, so
 
 One row per answer, newest first. Columns, in order:
 
-`asked_at` (ISO 8601, UTC), `asked_by` (display name, else user id; never an email), `question`, `follow_up`, `mode`, `outcome`, `rating`, `reason`, `review_requested`, `verified`, `provider`, `model`, `tokens_prompt`, `tokens_completion`, `tokens_total`, `duration_seconds`, `model_calls`, `signals`, `chat_id`, `message_id`.
+`asked_at` (ISO 8601, UTC), `asked_by` (display name, else user id; never an email), `question`, `follow_up`, `mode`, `outcome`, `rating`, `reason`, `review_requested`, `verified`, `provider`, `model_name` (the display name), `model` (the name at the provider), `tokens_prompt`, `tokens_completion`, `tokens_total`, `duration_seconds`, `model_calls`, `signals`, `chat_id`, `message_id`.
 
 - The all-ontologies file adds `ontology_id` and `ontology`. It leaves out ontologies that are being deleted.
 - The ontology's download takes the list filters without paging; the all-ontologies download takes `from` and `to` only.

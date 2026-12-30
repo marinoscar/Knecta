@@ -3,6 +3,7 @@ import { Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { DataAgentService } from './data-agent.service';
 import { ChatDeletedError } from './chat-deleted';
+import { fixedModelChoice } from '../../test/helpers/model-choice';
 
 const gone = (code: string) => new Prisma.PrismaClientKnownRequestError('x', { code, clientVersion: 'test' });
 
@@ -13,7 +14,7 @@ describe('an answer whose chat was deleted while it ran (#747)', () => {
       llmTrace: { createMany: jest.fn().mockRejectedValue(gone('P2003')) },
       auditEvent: { create: jest.fn() },
     };
-    return { prisma, service: new DataAgentService(prisma, {} as any, openAccess(prisma)) };
+    return { prisma, service: new DataAgentService(prisma, {} as any, openAccess(prisma), fixedModelChoice()) };
   };
   beforeEach(() => void jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined));
   afterEach(() => jest.restoreAllMocks());

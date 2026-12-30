@@ -39,6 +39,7 @@ import { VerifiedQueriesService } from '../src/ontologies/verified-queries/verif
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { seedChangeHistory } from './helpers/change-history-rows';
 import { testAnswerModel } from './helpers/answer-model';
+import { fixedModelChoice } from './helpers/model-choice';
 
 jest.mock('../src/data-agent/agent/graph', () => ({ buildDataAgentGraph: jest.fn() }));
 
@@ -828,7 +829,7 @@ describeIfDb('Ontology deletion (PostgreSQL and Neo4j integration, #747, #748)',
       {} as any,
       {} as any,
       {} as any,
-      new DataAgentService(prisma, {} as any, new AccessService(prisma)),
+      new DataAgentService(prisma, {} as any, new AccessService(prisma), fixedModelChoice()),
     );
     const events: any[] = [];
 

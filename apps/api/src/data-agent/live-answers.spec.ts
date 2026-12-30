@@ -86,7 +86,7 @@ describe('LiveAnswersService', () => {
   });
 
   it('a claim writes the first one (the web chat and MCP ask_question)', async () => {
-    const claims = new DataAgentService({ dataChatMessage: { updateMany } } as never, {} as never, {} as never);
+    const claims = new DataAgentService({ dataChatMessage: { updateMany } } as never, {} as never, {} as never, {} as never);
     await expect(claims.claimMessage('m1')).resolves.toBe(true);
     expect(updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { metadata: { claimed: true }, heartbeatAt: expect.any(Date) } }));
     updateMany.mockResolvedValueOnce({ count: 0 });

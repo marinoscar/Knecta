@@ -372,100 +372,42 @@ describe('User Settings Integration', () => {
       );
     });
 
-    it('should update defaultProvider in user settings', async () => {
-      const user = await createMockTestUser(context);
+    describe('default model (#1393)', () => {
+      const MODEL = '7d3c4e8a-0b0e-4a43-9d3c-2f8a5a7c1e01';
+      const row = (userId: string, over = {}) =>
+        ({ id: `settings-${userId}`, userId, value: DEFAULT_USER_SETTINGS, version: 1, updatedAt: new Date(), defaultModelId: null, defaultModelName: null, ...over }) as any;
+      const patch = async (user: { accessToken: string }, body: object) =>
+        request(context.app.getHttpServer()).patch('/api/user-settings').set(authHeader(user.accessToken)).send(body);
 
-      const partialUpdate = {
-        defaultProvider: 'anthropic',
-      };
-
-      context.prismaMock.userSettings.update.mockResolvedValue({
-        id: `settings-${user.id}`,
-        userId: user.id,
-        value: {
-          theme: DEFAULT_USER_SETTINGS.theme,
-          profile: DEFAULT_USER_SETTINGS.profile,
-          defaultProvider: 'anthropic',
-        } as any,
-        version: 2,
-        updatedAt: new Date(),
+      it('GET answers defaultModelId and no defaultProvider', async () => {
+        const user = await createMockTestUser(context);
+        context.prismaMock.userSettings.findUnique.mockResolvedValue(row(user.id, { defaultModelId: MODEL, defaultModelName: 'Fast' }));
+        const response = await request(context.app.getHttpServer()).get('/api/user-settings').set(authHeader(user.accessToken)).expect(200);
+        expect(response.body.data).toMatchObject({ defaultModelId: MODEL });
+        expect(response.body.data).not.toHaveProperty('defaultProvider');
+        expect(response.body.data).not.toHaveProperty('defaultModelName');
       });
 
-      context.prismaMock.user.update.mockResolvedValue({} as any);
-
-      const response = await request(context.app.getHttpServer())
-        .patch('/api/user-settings')
-        .set(authHeader(user.accessToken))
-        .send(partialUpdate)
-        .expect(200);
-
-      expect(response.body.data.defaultProvider).toBe('anthropic');
-    });
-
-    it('should return defaultProvider in GET response', async () => {
-      const user = await createMockTestUser(context);
-
-      context.prismaMock.userSettings.findUnique.mockResolvedValue({
-        id: `settings-${user.id}`,
-        userId: user.id,
-        value: {
-          ...DEFAULT_USER_SETTINGS,
-          defaultProvider: 'openai',
-        } as any,
-        version: 1,
-        updatedAt: new Date(),
+      it('the defaultProvider of an older client is accepted and changes nothing', async () => {
+        const user = await createMockTestUser(context);
+        context.prismaMock.userSettings.findUnique.mockResolvedValue(row(user.id));
+        context.prismaMock.userSettings.update.mockResolvedValue(row(user.id));
+        expect((await patch(user, { theme: 'dark', defaultProvider: 'anthropic' })).status).toBe(200);
+        const { data } = context.prismaMock.userSettings.update.mock.calls[0][0] as any;
+        expect(data.value).not.toHaveProperty('defaultProvider');
+        expect(data).not.toHaveProperty('defaultModelId');
       });
 
-      const response = await request(context.app.getHttpServer())
-        .get('/api/user-settings')
-        .set(authHeader(user.accessToken))
-        .expect(200);
-
-      expect(response.body.data.defaultProvider).toBe('openai');
-    });
-
-    it('should preserve defaultProvider during theme-only PATCH', async () => {
-      const user = await createMockTestUser(context);
-
-      // Mock existing settings with defaultProvider
-      context.prismaMock.userSettings.findUnique.mockResolvedValue({
-        id: `settings-${user.id}`,
-        userId: user.id,
-        value: {
-          ...DEFAULT_USER_SETTINGS,
-          defaultProvider: 'anthropic',
-        } as any,
-        version: 1,
-        updatedAt: new Date(),
+      it('a model the person cannot use, and text that is no id, are 400', async () => {
+        const user = await createMockTestUser(context);
+        context.prismaMock.userSettings.findUnique.mockResolvedValue(row(user.id));
+        const refused = await patch(user, { defaultModelId: MODEL });
+        expect([refused.status, refused.body.code]).toEqual([400, 'MODEL_NOT_AVAILABLE']);
+        expect((await patch(user, { defaultModelId: 'fast' })).status).toBe(400);
+        expect(context.prismaMock.userSettings.update).not.toHaveBeenCalled();
       });
-
-      const partialUpdate = { theme: 'dark' as const };
-
-      context.prismaMock.userSettings.update.mockResolvedValue({
-        id: `settings-${user.id}`,
-        userId: user.id,
-        value: {
-          theme: 'dark',
-          profile: DEFAULT_USER_SETTINGS.profile,
-          defaultProvider: 'anthropic', // Should be preserved
-        } as any,
-        version: 2,
-        updatedAt: new Date(),
-      });
-
-      context.prismaMock.user.update.mockResolvedValue({} as any);
-
-      const response = await request(context.app.getHttpServer())
-        .patch('/api/user-settings')
-        .set(authHeader(user.accessToken))
-        .send(partialUpdate)
-        .expect(200);
-
-      expect(response.body.data.theme).toBe('dark');
-      expect(response.body.data.defaultProvider).toBe('anthropic');
     });
   });
-
 
   describe('time zone (TZ.1)', () => {
     let stored: any;

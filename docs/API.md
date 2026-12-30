@@ -1308,6 +1308,7 @@ Remove email from allowlist.
     "useProviderImage": true,
     "customImageUrl": null
   },
+  "defaultModelId": null,
   "updatedAt": "2024-01-01T00:00:00.000Z",
   "version": 1
 }
@@ -1320,7 +1321,7 @@ Remove email from allowlist.
 | `profile.displayName` | string \| null | User's display name override |
 | `profile.useProviderImage` | boolean | Whether to use OAuth provider's profile image |
 | `profile.customImageUrl` | string \| null | Custom profile image URL |
-| `defaultProvider` | string | Optional. Preferred LLM provider |
+| `defaultModelId` | UUID \| null | The model your questions run on when the chat has none yet (#1393). It can be one you can no longer use: the question then runs on the default model, with a notice |
 | `notifications.browser` / `.email` / `.sms` | boolean | Optional. Notification channels |
 | `dataAgent.activityLogOpen` | boolean | Optional. The activity log under the Data Agent's activity line is open (DA5.2, #472). Absent means closed; the web app also keeps a browser copy while settings load |
 | `timeZone` | string | Optional. The person's time zone: an IANA id such as `America/Mexico_City`, or `UTC`. Absent when not chosen. Accepted values: `docs/specs/TIME-ZONES.md`, "The profile time zone" |
@@ -1358,7 +1359,7 @@ Remove email from allowlist.
 }
 ```
 
-**Note:** This replaces the entire settings object: an optional key left out (`notifications`, `dataAgent`, `timeZone`) is removed. Use PATCH for partial updates. An unknown `timeZone` (an offset such as `+02:00`, an abbreviation such as `CST`) is **400**.
+**Note:** This replaces the entire settings object: an optional key left out (`notifications`, `dataAgent`, `timeZone`, `defaultModelId`) is removed. Use PATCH for partial updates. A `defaultModelId` you cannot use is **400** `MODEL_NOT_AVAILABLE`, unless it is the stored one sent back. `defaultProvider`, from before #1393, is accepted for one release and ignored. An unknown `timeZone` (an offset such as `+02:00`, an abbreviation such as `CST`) is **400**.
 
 ---
 
@@ -1369,6 +1370,13 @@ Remove email from allowlist.
 ```json
 {
   "theme": "dark"
+}
+```
+
+or, to choose the model your questions run on (one of [`GET /llm/models`](#llm-models), else **400** `MODEL_NOT_AVAILABLE`; `null` removes the choice, leaving it out keeps it; `defaultProvider` is accepted for one release and ignored):
+```json
+{
+  "defaultModelId": "2f6c0f7e-0c3b-4c55-9b0e-6f1d2a7c9e10"
 }
 ```
 
@@ -5291,10 +5299,10 @@ The owner of a chat still reads, exports, renames, rates and deletes it. `GET /c
 |---|---|---|---|
 | POST | `/chats` | `data_agent:write` | Create a chat for a ready ontology |
 | GET | `/chats` | `data_agent:read` | Own chats, paginated |
-| GET | `/chats/:id` | `data_agent:read` | Chat with `ontology` (`name`, `status`, `dataAgentEnabled`), `ontologyAccess` (`ok`, `none` or `off`) and `messages`; assistant messages carry `feedback` (not in benchmark chats) |
+| GET | `/chats/:id` | `data_agent:read` | Chat with `ontology` (`name`, `status`, `dataAgentEnabled`), `ontologyAccess` (`ok`, `none` or `off`) and `messages`; assistant messages carry `feedback` (not in benchmark chats). `model`, `modelNotice` and `metadata.answerModel`: [the model of a question](#the-model-of-a-question-1393) |
 | PATCH | `/chats/:id` | `data_agent:write` | Rename |
 | DELETE | `/chats/:id` | `data_agent:delete` | 204 |
-| POST | `/chats/:id/messages` | `data_agent:write` | Creates the user message and a pending assistant message. Body `{ content, mode? }`: `mode` is `standard` (default) or `deep_research` (DA4.15) |
+| POST | `/chats/:id/messages` | `data_agent:write` | Creates the user message and a pending assistant message. Body `{ content, mode?, modelId? }`: `mode` is `standard` (default) or `deep_research` (DA4.15); `modelId`: [the model of a question](#the-model-of-a-question-1393), 403 `MODEL_NOT_AVAILABLE` |
 | POST | `/chats/:chatId/messages/:messageId/stream` | `data_agent:write` | Runs the agent and streams SSE events (below); a `deep_research` message runs the research graph. 409 `ANSWER_IN_PROGRESS` when the message is claimed or has ended |
 | POST | `/chats/:chatId/messages/:messageId/stop` | `data_agent:write` | Chat owner: stop an answer that is being written; it ends `cancelled` (below) |
 | POST | `/chats/:chatId/messages/:messageId/answer-now` | `data_agent:write` | Chat owner: stop a running Deep research answer and write the report from what it found (below) |
@@ -5330,6 +5338,15 @@ The caller's own chats, paginated. Benchmark trial chats (`benchmark_id` set) an
 ```
 
 `lastAnswer` (HOME.8) is the outcome of the chat's last assistant message, or `null` for a chat with no answer yet. It has the same shape and rules as `recentChats[].lastAnswer` of [`GET /home/summary`](#get-homesummary) (`status`: `running`, `answered`, `cannot_answer`, `clarification`, `failed`, `stopped`; `mode`: `standard` or `deep_research`; `verified`; `caveatCount`). It is derived from the message's status and metadata only; neither the message text nor its metadata is returned. The last answers of the whole page are read in the same query as the chats (no query per chat).
+
+#### The model of a question (#1393)
+
+Rules and order: [`docs/specs/LLM-PROVIDERS.md`](specs/LLM-PROVIDERS.md#which-model-a-question-runs-on-1393).
+
+- **`POST /data-agent/chats/:id/messages`** takes `modelId` (UUID), one of [`GET /llm/models`](#llm-models). Without it the question runs on the model of the chat's last question, else your `defaultModelId`, else the platform's default. **403** `MODEL_NOT_AVAILABLE` when you cannot use the model, or it does not exist (the answer is the same); nothing is stored. The checks run in this order: chat (404), ontology access (403 `ONTOLOGY_ACCESS_REMOVED`), ontology switched off (409), model (403).
+- **`GET /data-agent/chats/:id`** has `model` (`{ id, name }`, or `null` when no registered model would answer): what the next question runs on when it names none. With `modelNotice` (`{ "code": "model_unavailable", "from": "...", "to": "..." }`, display names) when the model it would have been is no longer there for you.
+- **Assistant messages** have `metadata.answerModel` (`{ id, name, provider }`, the display names of then; absent on older answers), and `metadata.modelNotice` when that answer ran on another model than the one lost, also one lost between the question and the start of its answer.
+- The stream route takes no model. `POST /data-agent/chats` and `PATCH /data-agent/chats/:id` accept `llmProvider` for one release and ignore it; chats from before still return it.
 
 #### Activity events and the model call time limit (DA5.1)
 
@@ -5521,7 +5538,7 @@ Filters, all optional and combined with AND: `from`, `to`, `outcome`, `mode`, `r
 |---|---|
 | `verified` | `yes`: `verified` of the item is not null. `no`: the outcome is `answer` and `verified` is null. An item of another outcome (`clarification`, `cannot_answer`, `error`, `stopped`) with `verified` null matches neither |
 | `savable` | `yes`: the answer can be saved as a verified query: its status is `complete`, it is not a Deep research report, its verification did not fail, it read one connection and it ran a query. `no`: the outcome is `answer` and it cannot be saved. It is the rule of `canSaveVerified` of [one answer](#one-answer); an item of another outcome never matches `no` |
-| `model` | the `model` of the answer, matched exactly (the default model of the run, not the other models in `models`). Letters, digits and `. _ : / @ + -`, no spaces, at most 200 characters |
+| `model` | the `modelName` or the `model` of the answer, matched exactly (not the other models in `models`). At most 200 characters. Audited as `display_name` when it has a space or another character that names at a provider do not have |
 
 There is no free-text search.
 
@@ -5535,7 +5552,8 @@ There is no free-text search.
 | `mode`, `outcome`, `status`, `tier` | as in the diagnostics list |
 | `durationMs`, `llmCalls` | the stored duration and model call count; null when not recorded |
 | `tokens` | `{ prompt, completion, total }`; null when none was recorded (absent, or a total of 0) |
-| `provider`, `model` | from the run record of the answer; `model` is the default model of the run; null when not recorded |
+| `provider`, `model` | from the run record of the answer; `model` is the name at the provider of the run's default model; null when not recorded |
+| `modelName` | the display name, at that time, of the model that answered (#1393); null when not recorded |
 | `models` | every model of the run, sorted; `[]` when none was recorded |
 | `rating` | `down` when any feedback is down, else `up` when any is up, else null |
 | `reason` | the reason code of the newest `down` feedback, or null |
@@ -5621,7 +5639,7 @@ To get the rest of a truncated file, narrow `from` and `to`. The ids are selecte
 | `asked_by` | the display name of the chat's owner, else the user id; never an email |
 | `question`, `follow_up`, `mode`, `outcome` | as in the list; `follow_up` is true or false |
 | `rating`, `reason`, `review_requested`, `verified` | as in the list |
-| `provider`, `model` | as in the list |
+| `provider`, `modelName`, `model` | as in the list |
 | `tokens_prompt`, `tokens_completion`, `tokens_total` | `tokens` of the list |
 | `duration_seconds` | `durationMs` divided by 1000 |
 | `model_calls` | `llmCalls` of the list |
@@ -6131,9 +6149,9 @@ Returns sanitized chat data with messages. Internal IDs, tool calls, token usage
 
 **Traces:** each entry of a message's `traces` holds only `callIndex`, `phase`, `stepId`, `purpose`, `provider`, `model`, `promptTokens`, `completionTokens`, `totalTokens`, `durationMs`, `timeToFirstTokenMs`, built from an explicit allowlist. Prompts, replies, tool calls, errors, ids and reasoning summaries are not returned. The shared page lists the steps without a detail view.
 
-**Sanitized metadata fields (included):** `plan`, `stepResults`, `verificationReport`, `dataLineage`, `joinPlan` (dataset names and descriptions and `joinPaths`, without YAML or notes), `cannotAnswer`, `businessOnly`, `partialGaps`, `dataGaps` (only of a refusal: an ordinary answer is shared as before), `caveats`, `durationMs`, `revisionsUsed`, `evidence` (without query ids, execution times and who verified a verified query)
+**Sanitized metadata fields (included):** `plan`, `stepResults`, `verificationReport`, `dataLineage`, `joinPlan` (dataset names and descriptions and `joinPaths`, without YAML or notes), `cannotAnswer`, `businessOnly`, `partialGaps`, `dataGaps` (only of a refusal: an ordinary answer is shared as before), `answerModel` (`{ name }` only: the display name of the model that answered), `caveats`, `durationMs`, `revisionsUsed`, `evidence` (without query ids, execution times and who verified a verified query)
 
-**Stripped metadata fields:** All UUIDs, `toolCalls`, `tokensUsed`, `discovery` internals, `claimed`, `llmProvider`. For an answer across connections (#649), the `stepResults` of part steps are removed: only the joined result is shared (the SQL of the part queries stays in `executedQueries`).
+**Stripped metadata fields:** All UUIDs, `toolCalls`, `tokensUsed`, `discovery` internals, `claimed`, `llmProvider`, `modelNotice`. For an answer across connections (#649), the `stepResults` of part steps are removed: only the joined result is shared (the SQL of the part queries stays in `executedQueries`).
 
 **Error Cases:**
 - 404 Not Found - Share token does not exist
@@ -7362,7 +7380,8 @@ The common codes; routes with their own codes list them in their sections.
 | `DOMAIN_DESCRIPTION_TOO_LONG` | 422 | A domain description is over 1,000 characters |
 | `DOMAIN_UNCHANGED` | 400 | `domains/rename` with the same name twice |
 | `PROVIDER_NAME_TAKEN` | 409 | Another LLM provider has this name (create, update) |
-| `PROVIDER_NOT_AVAILABLE` | 409 | The LLM provider named by its id is switched off or was deleted, or a question names a provider without a model that is on |
+| `PROVIDER_NOT_AVAILABLE` | 409 | The LLM provider named by its id is switched off or was deleted |
+| `MODEL_NOT_AVAILABLE` | 403, 400 | A question names a model you cannot use, or that does not exist (403); the same for `defaultModelId` of your settings (400) |
 | `LLM_NOT_CONFIGURED` | 409 | `domains/suggest` needs a model call and no LLM provider is configured |
 | `RATE_LIMITED` | 429 | More than 10 domain suggestions, 20 dataset query tests (`from-query`, and a replace that changes a dataset's query, count as tests) or 20 dataset query drafts a minute by one user, or more than 60 searches of `GET /access/subjects`; `details.retryAfterSeconds` |
 | `DOCTOR_DISABLED` | 403 | `ontologyDoctor.enabled` is off in the system settings |

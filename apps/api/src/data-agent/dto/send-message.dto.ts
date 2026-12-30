@@ -9,6 +9,8 @@ export const sendMessageSchema = z.object({
    * `standard` (the default) runs today's pipeline.
    */
   mode: z.enum(AGENT_MODES).default('standard'),
+  /** The model of this question (#1393), of `GET /llm/models`; absent: the last model of the chat, your default, then the platform's. */
+  modelId: z.string().uuid().optional(),
 });
 
 export class SendMessageDto extends createZodDto(sendMessageSchema) {}

@@ -1779,6 +1779,7 @@ The spec (`tests/e2e/specs/time-zones.spec.ts`) checks that:
 ## Access Control Tests (epic #1372)
 
 - `apps/api/test/architecture/access-control.spec.ts` - Every route of the protected areas declares `access`; only `access/` reads grants ([ACCESS-CONTROL](specs/ACCESS-CONTROL.md#5-route-declaration-and-architecture-test)). No database.
+- `apps/api/test/access-question-model.pg.integration.spec.ts` - Which model a question runs on (#1393): the order, every loss, the refusal by web session, personal access token and MCP, older chats and settings, with two servers on one database and two stub model servers that count their requests. Runs with the ones below.
 - `apps/api/test/access-*.pg.integration.spec.ts` - The decision, the groups, the upgrade and what the database refuses, on a real PostgreSQL. Skipped unless `ACCESS_CONTROL_IT=1`; each creates and drops a database of its own. CI runs them.
 
 ```bash
