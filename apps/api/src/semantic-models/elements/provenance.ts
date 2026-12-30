@@ -24,7 +24,7 @@ export const PROVENANCE_KINDS = ['note', 'document', 'view', 'sql_file', 'query_
 
 export interface ProvenanceEntry {
   kind: (typeof PROVENANCE_KINDS)[number];
-  /** The context part of a note, a document or a SQL file. */
+  /** The context part of a note, a document or a SQL file; absent when the text was given to one run only. */
   partId?: string;
   /** Absent when the whole part was given. */
   sectionId?: string;
