@@ -200,6 +200,65 @@ describe('Real responses match the API reference', () => {
     });
   });
 
+  describe('query history (#1349)', () => {
+    const row = () =>
+      prismaRow('DataConnection', {
+        id: ID,
+        dbType: 'snowflake',
+        updatedAt: new Date(),
+        queryHistory: prismaRow('ConnectionQueryHistory', { connectionId: ID, enabled: true, days: 30, excludeLogins: ['ETL_NOCHE'], updatedAt: new Date() }),
+      });
+    const access = { access: 'yes' as const, source: 'account' as const, windowDays: 365, settleMs: 0 };
+
+    beforeEach(() => {
+      const discovery = context.app.get(DiscoveryService, { strict: false });
+      jest.spyOn(discovery, 'queryHistoryAccess').mockResolvedValue(access);
+      jest.spyOn(discovery, 'countQueryHistory').mockResolvedValue({ queries: 4, people: 2, isExact: true });
+      jest.spyOn(discovery, 'queryHistoryGrant').mockResolvedValue('GRANT ...;');
+      jest.spyOn(discovery, 'readQueryHistory').mockImplementation(async function* () {
+        yield [{ endedAt: new Date(), database: 'SALES', schema: 'PUBLIC', loginHash: 'a', text: 'SELECT 1 FROM orders' }];
+      });
+      db.systemSettings.findUnique.mockResolvedValue(
+        prismaRow('SystemSettings', { value: { ...DEFAULT_SYSTEM_SETTINGS, semanticModel: { evidence: { queryHistory: { enabled: true } } } } }),
+      );
+      db.dataConnection.findUnique.mockImplementation(async () => row());
+      db.connectionQueryHistory.upsert.mockResolvedValue({});
+      db.auditEvent.create.mockResolvedValue({});
+      mockPrismaTransaction();
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    it('the switch of a connection, read and changed', async () => {
+      const path = '/api/connections/{id}/query-history';
+      const read = (await matches('get', path, 200, { params: { id: ID } })).data;
+      expect(read).toMatchObject({ access: 'yes', enabled: true, summary: { queries: 4, people: 2, days: 30 }, grantSql: null });
+      const changed = await matches('put', path, 200, { params: { id: ID }, body: { enabled: true, days: 30, excludeLogins: [] } });
+      expect(changed.data.excludeLogins).toEqual(['ETL_NOCHE']);
+
+      jest.spyOn(context.app.get(DiscoveryService, { strict: false }), 'queryHistoryAccess').mockResolvedValue({ access: 'needs_permission' });
+      expect((await matches('get', path, 200, { params: { id: ID } })).data).toMatchObject({ access: 'needs_permission', grantSql: 'GRANT ...;', summary: null, windowDays: null });
+
+      db.systemSettings.findUnique.mockResolvedValue(prismaRow('SystemSettings', { value: DEFAULT_SYSTEM_SETTINGS }));
+      expect((await matches('get', path, 200, { params: { id: ID } })).data).toMatchObject({ access: 'unknown', available: false });
+      await matches('put', path, 409, { params: { id: ID }, body: { enabled: true, days: 30, excludeLogins: [] } });
+      db.dataConnection.findUnique.mockResolvedValue(connection({ queryHistory: null }));
+      await matches('put', path, 422, { params: { id: ID }, body: { enabled: false, days: 30, excludeLogins: [] } });
+      db.dataConnection.findUnique.mockResolvedValue(null);
+      await matches('get', path, 404, { params: { id: OTHER } });
+    });
+
+    it('the usage of the tables of a connection', async () => {
+      const query = `?connectionId=${ID}`;
+      const { data } = await matches('get', '/api/catalog/usage', 200, { query });
+      expect(data.tables).toEqual([{ database: 'SALES', schema: 'PUBLIC', table: 'ORDERS', queries: 1, people: 1 }]);
+      db.dataConnection.findUnique.mockResolvedValue(connection({ queryHistory: null }));
+      expect((await matches('get', '/api/catalog/usage', 200, { query })).data.status).toBe('not_supported');
+      await matches('get', '/api/catalog/usage', 400, { query: '?connectionId=x' });
+      db.dataConnection.findUnique.mockResolvedValue(null);
+      await matches('get', '/api/catalog/usage', 404, { query });
+    });
+  });
+
   describe('semantic models', () => {
     it('list', async () => {
       db.semanticModel.findMany.mockResolvedValue([model()]);
