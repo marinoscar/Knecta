@@ -1004,6 +1004,13 @@ const SM768_DRY_RUN = {
     sm768Lossy('desired_direction_dropped', 'metric', 'ventas_por_tienda', '/metrics/0/extended_metadata/desired_direction'),
   ],
 };
+// OSL.9 (#1512): an import that takes data from concepts, said before the button (mock 17 of from-connection-to-answer).
+const smImpactConcept = (name, reason, table, renamedTo) => ({ ontologyId: 'o-supply', ontologyName: 'Supplier management', name, displayName: name, reason, table, ...(renamedTo ? { renamedTo } : {}) });
+const smImpact = (concepts, hidden = 0) => ({ concepts, verifiedQueries: 0, ontologiesToRebuild: [{ id: 'o-supply', name: 'Supplier management' }], hidden: { concepts: hidden, verifiedQueries: 0, ontologies: hidden ? 1 : 0 } });
+const SM_IMPACT_DRY_RUN = {
+  ...SM_IMPORT_DRY_RUN, warnings: [], fixedIssues: [], sources: { status: 'checked', checked: 2, missing: [], unchecked: [] },
+  impact: smImpact([smImpactConcept('Contract', 'table_removed', 'contracts'), smImpactConcept('Payment', 'field_removed', 'payments')], 2),
+};
 const SM_VALIDATION = {
   stored: true, modelVersion: 7, validatedAt: ago(0),
   ossie: {
@@ -3975,7 +3982,27 @@ const xlNewShot = (name, report) => {
   const job = { ...xlCheck(report), jobId: `x-n-${name}` };
   return xlShot(`new-${name}`, job, { path: `/semantic-models?excel=${job.jobId}`, dialog: true });
 };
+// #1512: a workbook that removes and renames tables.
+const XL_IMPACT = {
+  ...XL_REPORT, mode: 'replace', file: { name: 'procurement.xlsx', version: 7, rows: 168 },
+  counts: { dataset: xlCounts(0, 0, 1, 1), field: xlCounts(0, 2, 0, 0) },
+  changes: [
+    xlChange('dataset', 'contracts', 'removed', null, { sheet: 'Datasets', fields: [] }),
+    xlChange('dataset', 'vendor_sites', 'renamed', 4, { sheet: 'Datasets', previousKey: 'supplier_sites', fields: ['name'] }),
+    xlChange('field', 'payments.amount', 'changed', 21),
+    xlChange('field', 'payments.paid_at', 'changed', 22),
+  ],
+  changesTotal: 4,
+  impact: smImpact([smImpactConcept('Contract', 'table_removed', 'contracts'), smImpactConcept('Site', 'table_renamed', 'supplier_sites', 'vendor_sites')]),
+};
 const EXCEL_SHOTS = [
+  xlShot('import-impact', xlCheck(XL_IMPACT), {
+    dialog: true,
+    action: async (p) => {
+      await p.getByRole('region', { name: 'Concepts that lose their data' }).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+      await p.waitForTimeout(400);
+    },
+  }),
   xlShot('export-running', XL_EXPORT_RUNNING),
   xlShot('export-ready', XL_EXPORT_READY),
   xlShot('export-failed', XL_EXPORT_FAILED),
@@ -4136,6 +4163,22 @@ const SHOTS = [
       await p.getByRole('button', { name: 'Dry run' }).click();
       await p.getByTestId('import-preview').waitFor();
       // The shot shows the dry run: the dialog scrolls to the summary and the diff.
+      await p.getByTestId('import-preview').evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      await p.waitForTimeout(400);
+    },
+  },
+  // #1512: the dry run of an import that takes data from concepts, one of them in an ontology that cannot be seen.
+  {
+    name: 'semantic-model-import-impact', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, dialog: true,
+    respond: (method, path) => (method === 'POST' && /\/semantic-models\/m-1\/import$/.test(path) ? SM_IMPACT_DRY_RUN : undefined),
+    action: async (p, vp) => {
+      await headerAction(p, vp, 'Import');
+      await p.getByRole('button', { name: 'YAML or JSON' }).click();
+      await p.getByRole('button', { name: 'Paste text' }).click();
+      await p.getByRole('textbox', { name: 'Ossie document text' }).fill(SM_IMPORT_TEXT);
+      await p.getByRole('radio', { name: /^Replace/ }).check();
+      await p.getByRole('button', { name: 'Dry run' }).click();
+      await p.getByTestId('import-preview').waitFor();
       await p.getByTestId('import-preview').evaluate((el) => el.scrollIntoView({ block: 'start' }));
       await p.waitForTimeout(400);
     },

@@ -53,6 +53,7 @@ const DRY: ImportResult = {
   documentChanged: true,
   sources: { status: 'checked', checked: 2, missing: [{ dataset: 'products', source: 'public.products', pointer: '/semantic_model/0/datasets/1/source' }], unchecked: [] },
   specVersion: '0.1.1',
+  impact: { concepts: [], verifiedQueries: 0, ontologiesToRebuild: [], hidden: { concepts: 0, verifiedQueries: 0, ontologies: 0 } },
   modelVersion: 4,
 };
 
@@ -84,6 +85,24 @@ describe('ImportModelDialog (SMQ.15)', () => {
       }),
     );
   }
+
+  it('says which concepts lose their data before the import, and on the button (#1512)', async () => {
+    serve({
+      ...DRY,
+      impact: {
+        ...DRY.impact,
+        concepts: [{ ontologyId: 'o-1', ontologyName: 'Retail', name: 'note', displayName: 'Note', reason: 'table_removed', table: 'notes' }],
+      },
+    });
+    setup();
+    const user = userEvent.setup();
+    await paste(user);
+    await user.click(screen.getByRole('button', { name: 'Dry run' }));
+    expect(await screen.findByRole('region', { name: 'Concepts that lose their data' })).toHaveTextContent('1 concept loses its data in the ontology Retail.');
+    expect(screen.queryByRole('button', { name: 'Apply import' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Import and affect 1 concept' }));
+    await waitFor(() => expect(requests.map((r) => r.body.dryRun)).toEqual([true, false]));
+  });
 
   it('explains that merge never removes, and applies only after a dry run', async () => {
     setup();
