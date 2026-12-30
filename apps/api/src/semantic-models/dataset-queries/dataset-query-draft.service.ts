@@ -35,6 +35,7 @@ import {
   type CatalogReadOptions,
   type CatalogTarget,
 } from '../catalog/catalog-listing';
+import type { PromptContext } from '../context/context-block';
 import { ModelContextService, typedContext } from '../context/model-context.service';
 import { resolveRequestContext } from '../context/generation-context';
 import { definitionOf } from '../elements/element-document';
@@ -311,13 +312,13 @@ export class DatasetQueryDraftService {
       semanticModelId: modelId,
       ...resolveRequestContext(stored.generationContext, undefined),
       windowTokens: modelWindowTokens(chat.provider, chat.info?.model),
+      model: chat.info?.model,
     };
     // The files about the tables the prompt shows, each on its own source
     const shown = cross
       ? chosen.flatMap((s) => (catalog.bySource?.get(s.key)?.text.tables ?? []).map((table) => ({ ...table, sourceKey: s.key })))
       : catalog.text.tables.map((table) => ({ ...table, sourceKey: source.key }));
-    const context = await (this.modelContext ? await this.modelContext.open(request) : typedContext(request)).forTables(shown);
-    const prompt = buildQueryDraftPrompt({
+    const promptWith = (context: PromptContext) => buildQueryDraftPrompt({
       engine: cross ? 'DuckDB' : (warehouseEngineName(source.dbType) ?? 'ANSI SQL'),
       database: cross ? null : (askedDatabase ?? source.databaseName),
       nameDatabase: askedDatabase !== null,
@@ -331,6 +332,8 @@ export class DatasetQueryDraftService {
       history,
       context,
     });
+    const context = await (this.modelContext ? await this.modelContext.open(request) : typedContext(request)).forTables(shown, promptWith(null).length);
+    const prompt = promptWith(context);
 
     const auditBase = {
       semanticModelId: modelId,

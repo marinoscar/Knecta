@@ -32,6 +32,7 @@ import type { ColumnInfo } from '../../../connections/drivers/driver.interface';
 import type { TableProfile } from '../profile/table-profile';
 import { contextOfCall } from '../../context/run-call-context';
 import { endsAllCalls, PhaseWindow, usesMarkedCache } from '../../context/context-window';
+import { describeCharacters } from '../context-check';
 
 const logger = new Logger('DescribeDatasets');
 
@@ -83,7 +84,12 @@ export function createDescribeDatasetsNode(
     // The provider keeps the context for the next calls once the first one has
     // answered: describe one table, then the others at the same time
     const contextOf = (i: number) =>
-      contextOfCall(state, { step: 'describe_datasets', phase: 'describe', tables: state.tables.slice(positions[i], positions[i] + 1) });
+      contextOfCall(state, {
+        step: 'describe_datasets',
+        phase: 'describe',
+        tables: state.tables.slice(positions[i], positions[i] + 1),
+        promptCharacters: () => describeCharacters(profiles[i], state, settings.columnsPerCall),
+      });
     // Its first part is the same for every table
     const cacheContext = profiles.length > 1 && usesMarkedCache(llm, contextOf(0));
     let cacheWritten: Promise<unknown> | null = null;

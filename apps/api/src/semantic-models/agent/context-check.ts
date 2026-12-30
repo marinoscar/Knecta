@@ -12,7 +12,7 @@
  */
 import type { SemanticModelPhaseKey } from '../../llm/llm.service';
 import type { PromptContext } from '../context/context-block';
-import type { CallTable } from '../context/context-selection';
+import { promptBudgetTokens, type CallTable } from '../context/context-selection';
 import type { PhaseWindows } from '../context/phase-windows';
 import { assertContextFits } from '../context/context-window';
 import type { AgentStateType } from './state';
@@ -56,7 +56,8 @@ export const runShape = (state: AgentStateType): RunShape => ({
   isRegeneration: !!state.regeneration,
 });
 
-function describeCharacters(profile: TableProfile, state: AgentStateType, columnsPerCall: number): number {
+/** Size of the largest describe prompt of a table, without the context: every call about the table gets the same context. */
+export function describeCharacters(profile: TableProfile, state: AgentStateType, columnsPerCall: number): number {
   const modelName = state.modelName || fallbackModelName(state.sources);
   return Math.max(
     ...batchColumns(profile.columns, columnsPerCall).map(
@@ -84,26 +85,31 @@ export function checkRunPrompts(state: AgentStateType, s: ContextCheckSettings):
     candidates: [],
     osiSpecText: state.osiSpecText || undefined,
   }).length;
-  const metrics = buildProposeMetricsPrompt({
+  const metricsOf = (shown: readonly TableProfile[]) => buildProposeMetricsPrompt({
     modelName,
-    datasets: profiles.map((p) => ({ name: p.name, fields: p.columns.map((c) => ({ name: c.name, dataType: c.dataType, flags: [] })) })),
+    datasets: shown.map((p) => ({ name: p.name, fields: p.columns.map((c) => ({ name: c.name, dataType: c.dataType, flags: [] })) })),
     relationships: [],
     maxMetrics: s.metricsMaxPerModel,
   }).length;
+  const metrics = metricsOf(profiles);
   const domains = buildSuggestDomainsPrompt({
     modelName,
     datasets: profiles.map((p) => ({ name: p.name })),
     relationships: [],
     max: 2,
   }).length;
-  const contextOf = (phase: SemanticModelPhaseKey, tables: readonly CallTable[]): PromptContext =>
-    state.context ? state.context.previewFor({ phase, tables }) : state.instructions;
+  const contextOf = (phase: SemanticModelPhaseKey, tables: readonly CallTable[], characters = 0): PromptContext =>
+    state.context ? state.context.previewFor({ phase, tables, promptCharacters: () => characters }) : state.instructions;
   const check = (phase: SemanticModelPhaseKey, tables: readonly CallTable[], characters: number) =>
-    assertContextFits({ phase, ...s.windows[phase] }, contextOf(phase, tables), characters);
-  // Above their budgets these two are sent in groups, each with the context of its tables: a lower bound
+    assertContextFits({ phase, ...s.windows[phase] }, contextOf(phase, tables, characters), characters);
+  // Above their budgets these two are sent in groups, each with the context of its tables: at least the largest table alone
+  const groupCharacters = (phase: 'metrics' | 'verifier', limit: number) =>
+    metrics <= promptBudgetTokens(limit, { phase, ...s.windows[phase] }, contextOf(phase, [])) * 4
+      ? metrics
+      : Math.min(limit * 4, Math.max(...profiles.map((p) => metricsOf([p]))));
   const inGroups: Partial<Record<SemanticModelPhaseKey, number>> = {
-    metrics: Math.min(metrics, METRICS_PROMPT_TOKEN_BUDGET * 4),
-    verifier: Math.min(metrics, s.verifierTokenBudget * 4),
+    metrics: groupCharacters('metrics', METRICS_PROMPT_TOKEN_BUDGET),
+    verifier: groupCharacters('verifier', s.verifierTokenBudget),
     domains,
   };
   for (const phase of phasesOn(s, { ...runShape(state), tables: profiles.length })) {
