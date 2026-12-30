@@ -802,6 +802,7 @@ describe('DataAgentAgentService', () => {
         // dataAgent.guards.conceptCoverage.lookAgain.enabled defaults to on (#852)
         coverageRetry: { lookAgain: expect.any(Function), extendPack: expect.any(Function) },
         measureCatalog: null, // dataAgent.guards.competingMeasures defaults to off (#853)
+        modelFormats: { formatOfColumn: expect.any(Function), formatOfMetric: expect.any(Function) }, // NF.4 (#1488)
       });
 
       expect(mockGraph.invoke).toHaveBeenCalledWith({

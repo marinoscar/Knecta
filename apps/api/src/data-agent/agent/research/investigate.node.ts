@@ -421,6 +421,7 @@ export function createResearchInvestigateNode(deps: ResearchInvestigateDeps) {
               sql: outcome.combine.query?.sql ?? '',
               databaseType: 'duckdb',
               formatOfColumn: formatOfInputColumns(inputs.map((d) => d.columns)),
+              ...(deps.graph.modelFormats ? { formatOfMetric: deps.graph.modelFormats.formatOfMetric } : {}),
               onError: (errorKind) => logger.warn(`column_formats_failed subQuestion=${sq.id} errorKind=${errorKind}`),
             }),
           ),

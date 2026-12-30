@@ -81,6 +81,7 @@ import { queryDatasetFields } from './utils/dataset-queries';
 import { QueryDatasets } from '../../semantic-models/sources/dataset-statement';
 import { withQueryDatasets } from '../../semantic-models/sources/dataset-statement-discovery';
 import { traceErrorText } from '../../llm/credential-redaction';
+import { modelFormats, type ModelFormats } from './utils/model-formats';
 
 /** Adds `diagnostics` to the metadata a run stores (DIAG.1, #515); returns the metadata unchanged when it cannot be built. */
 type WithDiagnostics = <M extends object>(metadata: M, status: AnswerEndStatus, traces?: CollectedTrace[]) => M;
@@ -390,6 +391,8 @@ export class DataAgentAgentService {
     // checked query at the moment it is sent. Of a model with none, a statement goes as written once every
     // relation it reads is a dataset (#736, `guards.datasetsOnly`).
     const queryDatasets = new QueryDatasets(semanticModel.model, modelSources);
+    // NF.4: the number formats the model states now; no rebuild of the ontology is needed for them
+    const formats = modelFormats(semanticModel.model, modelSources);
     // #676: a statement over datasets whose query reads several connections runs in DuckDB; the row cap of
     // its tables is that of a cross-connection input (#649), known once the settings are read below
     const datasetsOnly = datasetsOnlyRecorder();
@@ -615,6 +618,7 @@ export class DataAgentAgentService {
         databaseName,
         databaseType,
         sources,
+        modelFormats: formats,
         datasetsOnly,
         agentSettings,
         conversationContext,
@@ -651,6 +655,7 @@ export class DataAgentAgentService {
       connectionId,
       databaseName,
       databaseType,
+      modelFormats: formats,
       emit: onEvent,
       tracer,
       webSearchTool,
@@ -1047,6 +1052,8 @@ export class DataAgentAgentService {
     databaseType: string;
     /** The connections of the model, when it has several (#649). */
     sources?: AnswerSources | null;
+    /** The number formats the semantic model states (NF.4). */
+    modelFormats: ModelFormats;
     /** The warehouse calls of the run, completing statements over query datasets (#674). */
     discoveryService: DiscoveryService;
     /** What the datasets-only guard said of the statements sent through `discoveryService` (#736). */
@@ -1143,6 +1150,7 @@ export class DataAgentAgentService {
           connectionId: ctx.connectionId,
           databaseName: ctx.databaseName,
           databaseType: ctx.databaseType,
+          modelFormats: ctx.modelFormats,
           ...(ctx.sources ? { sources: ctx.sources, combineInputRowCap: agentSettings.research.intermediateRowCap } : {}),
           emit: onEvent,
           tracer,
