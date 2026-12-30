@@ -56,8 +56,8 @@ interface Laid {
 
 @Injectable()
 export class SemanticModelExcelImportService {
-  private readonly checks = new ExcelRateLimit();
-  private readonly imports = new ExcelRateLimit();
+  private readonly checks = new ExcelRateLimit('excel.model.check');
+  private readonly imports = new ExcelRateLimit('excel.model.import');
 
   constructor(
     private readonly prisma: PrismaService,
@@ -69,8 +69,8 @@ export class SemanticModelExcelImportService {
   ) {}
 
   /** Counts a check against the limit of its person, before the upload is read. */
-  assertMayCheck(userId: string): void {
-    this.checks.assert(userId);
+  async assertMayCheck(userId: string): Promise<void> {
+    await this.checks.assert(userId);
   }
 
   /** Starts a check of an uploaded file: 404, 409 `SEMANTIC_MODEL_DELETING`, `EXCEL_JOB_RUNNING`. */
@@ -93,7 +93,7 @@ export class SemanticModelExcelImportService {
    * `WORKBOOK_OUTDATED`, `MODEL_VERSION_STALE`, `EXCEL_JOB_RUNNING`, 429.
    */
   async import(semanticModelId: string, body: { checkJobId: string; acceptOutdated?: boolean }, userId: string) {
-    this.imports.assert(userId);
+    await this.imports.assert(userId);
     const model = await this.requireModel(semanticModelId);
     const check = await this.jobs.get({ semanticModelId }, body.checkJobId, { id: userId });
     if (check.kind !== 'check') throw new NotFoundException({ code: 'EXCEL_JOB_NOT_FOUND', message: 'No Excel job found' });

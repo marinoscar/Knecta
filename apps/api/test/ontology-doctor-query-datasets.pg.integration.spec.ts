@@ -198,7 +198,7 @@ describeDoctorPg('The Ontology Doctor checks query datasets (QDS.9, #675)', () =
     ).id;
     await prisma.auditEvent.deleteMany();
     responses.length = 0;
-    provider('../src/ontologies/doctor/doctor.controller', 'DoctorController').exportLimiter.reset();
+    await provider('../src/ontologies/doctor/doctor.controller', 'DoctorController').exportLimiter.reset();
   });
 
   afterEach(async () => {

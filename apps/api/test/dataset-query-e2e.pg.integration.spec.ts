@@ -705,7 +705,7 @@ describeIf('Datasets from a query, from the query to an answer and a Doctor find
   });
 
   // The story tries more queries in a minute than one person may (20); the limit itself is not what this spec is about
-  beforeEach(() => app.get(DatasetQueryTestService, { strict: false }).limiter.reset());
+  beforeEach(async () => { await app.get(DatasetQueryTestService, { strict: false }).limiter.reset(); });
 
   describe('Scenario 1: a dataset from a query over two tables of one connection', () => {
     let modelId: string;

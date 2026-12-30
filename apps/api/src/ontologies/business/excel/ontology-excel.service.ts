@@ -26,7 +26,7 @@ const SNAPSHOT = { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRe
 
 @Injectable()
 export class OntologyExcelService {
-  private readonly exports = new ExcelRateLimit();
+  private readonly exports = new ExcelRateLimit('excel.ontology.export');
   private readonly blank = new WorkbookTemplate(ONTOLOGY_TEMPLATE_FILE_NAME, ontologyTemplate);
 
   constructor(
@@ -42,7 +42,7 @@ export class OntologyExcelService {
 
   /** Starts the export in the background: 404, 409 `BUSINESS_MODEL_EMPTY`, `ONTOLOGY_DELETING`, `EXCEL_JOB_RUNNING`, 429. */
   async export(ontologyId: string, userId: string) {
-    this.exports.assert(userId);
+    await this.exports.assert(userId);
     const ontology = await this.prisma.ontology.findUnique({ where: { id: ontologyId }, select: { status: true } });
     if (!ontology) throw itemNotFound('ontology', ontologyId);
     assertNotDeleting(ontology);

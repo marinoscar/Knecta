@@ -20,6 +20,7 @@ describe('OntologiesService.rebuild', () => {
 
   beforeEach(() => {
     prisma = {
+      $executeRaw: jest.fn().mockResolvedValue(1),
       ontology: {
         findUnique: jest.fn().mockResolvedValue({ id: ontologyId, name: 'O', semanticModelId: 'sm-1', status: 'ready' }),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -60,6 +61,16 @@ describe('OntologiesService.rebuild', () => {
 
     expect(result.status).toBe('failed');
     expect(resolver.invalidate).toHaveBeenCalledWith(ontologyId);
+    expect(prisma.$executeRaw).toHaveBeenCalled();
+  });
+
+  it('raises the graph version with the outcome, after the graph is written (SRV.1)', async () => {
+    await service.rebuild(ontologyId, 'user-1');
+
+    const [sql, id] = prisma.$executeRaw.mock.calls.at(-1)!;
+    expect(sql.join('?')).toContain('graph_version = graph_version + 1');
+    expect(id).toBe(ontologyId);
+    expect(prisma.$executeRaw.mock.invocationCallOrder.at(-1)).toBeGreaterThan(neo.loadGraph.mock.invocationCallOrder[0]);
   });
 
   it('does not touch the graph or the cache when a build is already running', async () => {
@@ -77,6 +88,7 @@ describe('OntologiesService grounding cache (DA2.6)', () => {
 
   it('drops the grounding catalog on rebuild', async () => {
     const prisma: any = {
+      $executeRaw: jest.fn().mockResolvedValue(1),
       ontology: {
         findUnique: jest.fn().mockResolvedValue({ id: ontologyId, name: 'O', semanticModelId: 'sm-1', status: 'ready' }),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -106,6 +118,7 @@ describe('OntologiesService value index (DA2.14)', () => {
 
   function setup(loadGraph: jest.Mock) {
     const prisma: any = {
+      $executeRaw: jest.fn().mockResolvedValue(1),
       ontology: {
         findUnique: jest.fn().mockResolvedValue({ id: ontologyId, name: 'O', semanticModelId: 'sm-1', status: 'ready' }),
         create: jest.fn().mockResolvedValue({ id: ontologyId, name: 'O', status: 'creating' }),
@@ -148,6 +161,7 @@ describe('OntologiesService model hash (BM.6, "ontology out of date")', () => {
 
   function setup(loadGraph: jest.Mock) {
     const prisma: any = {
+      $executeRaw: jest.fn().mockResolvedValue(1),
       ontology: {
         findUnique: jest.fn().mockResolvedValue({ id: ontologyId, name: 'O', semanticModelId: 'sm-1', status: 'ready' }),
         create: jest.fn().mockResolvedValue({ id: ontologyId, name: 'O', status: 'creating' }),
@@ -249,6 +263,7 @@ function creationSetup(options: { loadGraph?: jest.Mock; seed?: jest.Mock } = {}
   const model = { semantic_model: [{ name: 'M', datasets: [{ name: 'a', source: 'db.s.a' }] }] };
   const row: any = {};
   const prisma: any = {
+      $executeRaw: jest.fn().mockResolvedValue(1),
     ontology: {
       create: jest.fn().mockImplementation(async ({ data }: any) => {
         Object.assign(row, { id: ontologyId, nodeCount: 0, relationshipCount: 0, errorMessage: null }, data);
@@ -500,6 +515,7 @@ describe('OntologiesService recorded builds (OB.4, #694)', () => {
 
   function setup() {
     const prisma: any = {
+      $executeRaw: jest.fn().mockResolvedValue(1),
       ontology: {
         findMany: jest.fn().mockResolvedValue([]),
         findUnique: jest.fn(),
@@ -529,7 +545,7 @@ describe('OntologiesService: an ontology that is being deleted (#747)', () => {
   const row = { id: 'ont-1', name: 'O', semanticModelId: 'sm-1', status: 'deleting', build: null };
   const deletion = { status: 'running', steps: [], errorCode: null, startedAt: new Date(), stoppedAt: null, startedByUser: null };
   const setup = () => {
-    const prisma: any = { ontology: { findUnique: jest.fn(async () => ({ ...row, deletion })), updateMany: jest.fn(), update: jest.fn() } };
+    const prisma: any = { $executeRaw: jest.fn().mockResolvedValue(1), ontology: { findUnique: jest.fn(async () => ({ ...row, deletion })), updateMany: jest.fn(), update: jest.fn() } };
     const deletions: any = {
       start: jest.fn(async (_id: string, _user: string, answer: () => unknown) => answer()),
       continue: jest.fn(async (_id: string, _user: string, answer: () => unknown) => answer()),
@@ -577,6 +593,7 @@ describe('OntologiesService: an ontology without a semantic model (BF.1)', () =>
   const row = { id: 'ont-1', name: 'Ventas', description: null, semanticModelId: null, semanticModel: null, status: 'ready', dataAgentEnabled: true, nodeCount: 0, relationshipCount: 0, build: null };
   const setup = () => {
     const prisma: any = {
+      $executeRaw: jest.fn().mockResolvedValue(1),
       ontology: { findUnique: jest.fn(async () => row), create: jest.fn(async () => row), update: jest.fn(async ({ data }: any) => ({ ...row, ...data })), updateMany: jest.fn() },
       semanticModel: { findUnique: jest.fn() },
       auditEvent: { create: jest.fn() },

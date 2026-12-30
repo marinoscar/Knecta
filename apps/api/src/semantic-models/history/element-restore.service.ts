@@ -10,7 +10,7 @@ import { shownChanges, type RestoreChange } from '../../change-history/history-v
 import { lineageKey } from '../../change-history/lineage';
 import { openModelHistory, withModelHistory } from '../../change-history/model-history';
 import { contextFromState, documentFromState, fieldsOrder, metricsOrder, type DomainsFragment } from '../../change-history/model-state';
-import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { RateLimiter } from '../../oauth/rate-limiter';
 import { readElementUsers, type ElementUsers } from '../../ontologies/field-dependents';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { CheckedOssieDocument } from '../agent/osi/ossie-document';
@@ -122,7 +122,7 @@ const CHECK_TYPES = { relationship: 'relationship_proof', metric: 'metric_dry_ru
 @Injectable()
 export class ElementRestoreService {
   private readonly logger = new Logger(ElementRestoreService.name);
-  private readonly limiter = new InMemoryRateLimiter(RESTORES_PER_MINUTE, 60_000);
+  private readonly limiter = new RateLimiter('semantic-model.restore.element', RESTORES_PER_MINUTE, 60_000);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -141,7 +141,7 @@ export class ElementRestoreService {
     expectedVersion: number | undefined,
     userId: string,
   ): Promise<RestorePreview | RestoredElement> {
-    this.checkRateLimit(userId);
+    await this.checkRateLimit(userId);
     const dryRun = body.dryRun === true;
     const r = await this.open(id, from, lineageId, { dryRun, reason: body.reason?.trim() || null }, expectedVersion, userId);
     const outcome: Outcome = {
@@ -171,8 +171,8 @@ export class ElementRestoreService {
     return { version: r.version + 1, element: outcome.element && { ...outcome.element, lineageId }, impact: outcome.impact };
   }
 
-  private checkRateLimit(userId: string): void {
-    const hit = this.limiter.hit(userId);
+  private async checkRateLimit(userId: string): Promise<void> {
+    const hit = await this.limiter.hit(userId);
     if (hit.allowed) return;
     throw new HttpException(
       { code: 'TOO_MANY_REQUESTS', message: 'Too many restores; try again later', details: { retryAfterSeconds: hit.retryAfterSeconds } },

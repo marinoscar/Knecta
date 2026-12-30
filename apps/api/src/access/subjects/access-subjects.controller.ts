@@ -29,7 +29,7 @@ export class AccessSubjectsController {
   @ApiResponse({ status: 403, description: 'None of `connections:write`, `semantic_models:write` and `ontologies:write`' })
   @ApiResponse({ status: 429, description: 'RATE_LIMITED (details.retryAfterSeconds)' })
   async search(@Query() query: AccessSubjectsQueryDto, @CurrentUser('id') userId: string) {
-    this.service.assertRate(userId);
+    await this.service.assertRate(userId);
     return this.service.search(query);
   }
 }

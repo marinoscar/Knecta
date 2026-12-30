@@ -71,20 +71,20 @@ export class DatasetColumnsService {
    * The readers that are not authoring (drift, regeneration, the value index,
    * the proofs) do not come through here and keep working.
    */
-  async queryColumns(model: ColumnsModel, dataset: Obj, beforeRun?: () => void, mustHave?: string): Promise<QueryColumns & { cached: boolean }> {
+  async queryColumns(model: ColumnsModel, dataset: Obj, beforeRun?: () => Promise<void>, mustHave?: string): Promise<QueryColumns & { cached: boolean }> {
     if (!this.queryChecks) throw new Error('DatasetQueryCheckService is not provided');
     await this.queryChecks.assertEnabled();
     const known = this.cache.get(model.id, model.modelVersion, dataset);
     const lacks = mustHave !== undefined && !known?.some((c) => c.name.toLowerCase() === mustHave.toLowerCase());
     if (known && !lacks) return { status: 'found', columns: known, sourceKeys: [], cached: true };
-    beforeRun?.();
+    await beforeRun?.();
     const result = await this.queryChecks.columns(model.id, dataset);
     if (result.status === 'found') this.cache.set(model.id, model.modelVersion, dataset, result.columns);
     return { ...result, cached: false };
   }
 
   /** The same as catalog columns, for a remap; 503 `CATALOG_UNAVAILABLE` when they cannot be told. */
-  async resultColumns(model: ColumnsModel, dataset: Obj, mustHave?: string, beforeRun?: () => void): Promise<ColumnInfo[]> {
+  async resultColumns(model: ColumnsModel, dataset: Obj, mustHave?: string, beforeRun?: () => Promise<void>): Promise<ColumnInfo[]> {
     const result = await this.queryColumns(model, dataset, beforeRun, mustHave);
     if (result.status !== 'found') this.unavailable(result.reasonCode);
     const key = new Set((Array.isArray(dataset.primary_key) ? dataset.primary_key : []).map((k: unknown) => String(k).toLowerCase()));
@@ -122,7 +122,7 @@ export class DatasetColumnsService {
   }
 
   /** The columns behind one stored dataset, for "Add from columns". */
-  async ofElement(semanticModelId: string, elementId: string, beforeRun?: () => void): Promise<DatasetColumns> {
+  async ofElement(semanticModelId: string, elementId: string, beforeRun?: () => Promise<void>): Promise<DatasetColumns> {
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: semanticModelId },
       select: { id: true, model: true, modelVersion: true, sources: MODEL_SOURCES_INCLUDE },

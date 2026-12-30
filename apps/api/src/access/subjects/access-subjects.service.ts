@@ -1,6 +1,6 @@
 import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
 import { escapeLike } from '../../common/utils/like';
-import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { RateLimiter } from '../../oauth/rate-limiter';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AccessSubjectsQuery } from './dto/access-subjects.dto';
 
@@ -25,13 +25,13 @@ interface SubjectRow {
 /** Finds the people and groups an item can be shared with (ACC.2, #1376). Never logs the text. */
 @Injectable()
 export class AccessSubjectsService {
-  private readonly limiter = new InMemoryRateLimiter(SUBJECT_LOOKUPS_PER_MINUTE, 60_000);
+  private readonly limiter = new RateLimiter('access.subjects', SUBJECT_LOOKUPS_PER_MINUTE, 60_000);
 
   constructor(private readonly prisma: PrismaService) {}
 
   /** Counts one lookup of the user; 429 `RATE_LIMITED` over the limit. */
-  assertRate(userId: string): void {
-    const hit = this.limiter.hit(userId);
+  async assertRate(userId: string): Promise<void> {
+    const hit = await this.limiter.hit(userId);
     if (hit.allowed) return;
     throw new HttpException(
       { code: 'RATE_LIMITED', message: 'Too many searches; try again later', details: { retryAfterSeconds: hit.retryAfterSeconds } },

@@ -26,7 +26,7 @@ export const MODEL_TEMPLATE_FILE_NAME = 'knecta-semantic-model-template.xlsx';
 
 @Injectable()
 export class SemanticModelExcelService {
-  private readonly exports = new ExcelRateLimit();
+  private readonly exports = new ExcelRateLimit('excel.model.export');
   private readonly blank = new WorkbookTemplate(MODEL_TEMPLATE_FILE_NAME, templateWorkbook);
 
   constructor(
@@ -43,7 +43,7 @@ export class SemanticModelExcelService {
 
   /** Starts the export in the background: 404, 409 `MODEL_EMPTY`, `SEMANTIC_MODEL_DELETING`, `EXCEL_JOB_RUNNING`, 429. */
   async export(semanticModelId: string, userId: string) {
-    this.exports.assert(userId);
+    await this.exports.assert(userId);
     const model = await this.prisma.semanticModel.findUnique({ where: { id: semanticModelId }, select: { status: true, model: true } });
     if (!model) throw itemNotFound('semantic_model', semanticModelId);
     assertModelNotDeleting(model);

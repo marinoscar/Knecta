@@ -4,6 +4,8 @@ import { NeoGraphService } from '../../neo-graph/neo-graph.service';
 import { NeoVectorService } from '../../neo-graph/neo-vector.service';
 import { EmbeddingService } from '../../embedding/embedding.service';
 import { NeoOntologyService } from '../neo-ontology.service';
+import { PrismaService } from '../../prisma/prisma.service';
+import { unchangedGraphs } from './fake-graph-versions.fixture';
 
 const mockRecord = (data: Record<string, any>) => ({ get: (key: string) => data[key] });
 
@@ -26,7 +28,11 @@ describe('JoinPathResolverService', () => {
     run = jest.fn();
     neoGraph = { readTransaction: jest.fn(async (work: any) => work({ run })) };
     const module: TestingModule = await Test.createTestingModule({
-      providers: [JoinPathResolverService, { provide: NeoGraphService, useValue: neoGraph }],
+      providers: [
+        JoinPathResolverService,
+        { provide: NeoGraphService, useValue: neoGraph },
+        { provide: PrismaService, useValue: unchangedGraphs },
+      ],
     }).compile();
     service = module.get(JoinPathResolverService);
   });
@@ -234,6 +240,7 @@ describe('JoinPathResolverService cross-check with findJoinPaths', () => {
         JoinPathResolverService,
         NeoOntologyService,
         { provide: NeoGraphService, useValue: neoGraph },
+        { provide: PrismaService, useValue: unchangedGraphs },
         { provide: EmbeddingService, useValue: {} },
         { provide: NeoVectorService, useValue: {} },
       ],

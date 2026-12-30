@@ -6,7 +6,7 @@ import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
-import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { RateLimiter } from '../../oauth/rate-limiter';
 import { DoctorAcknowledgementService } from './doctor-acknowledgement.service';
 import { DoctorExportService } from './doctor-export.service';
 import { DoctorReadService } from './doctor-read.service';
@@ -25,7 +25,7 @@ import { ApiTag } from '../../openapi/api-tags';
 import { ApiData, ApiDownload, openObject } from '../../openapi/response-schema';
 import { DoctorAcknowledgementSchema, DoctorFindingDetailSchema, DoctorFindingPageSchema, DoctorOverviewSchema, DoctorRunCancellingSchema, DoctorRunPageSchema, DoctorRunStartedSchema, DoctorRunSummarySchema, DoctorScheduleSchema } from './doctor.responses';
 
-/** Exports per user per window (in memory, per process). */
+/** Exports per user per window, counted over all API processes. */
 export const DOCTOR_EXPORT_RATE_LIMIT = 20;
 export const DOCTOR_EXPORT_RATE_WINDOW_MS = 60 * 1000;
 
@@ -40,7 +40,7 @@ export const DOCTOR_EXPORT_RATE_WINDOW_MS = 60 * 1000;
 @Controller('ontologies/:id/doctor')
 export class DoctorController {
   /** 20 exports per user per minute. */
-  readonly exportLimiter = new InMemoryRateLimiter(DOCTOR_EXPORT_RATE_LIMIT, DOCTOR_EXPORT_RATE_WINDOW_MS);
+  readonly exportLimiter = new RateLimiter('ontology-doctor.export', DOCTOR_EXPORT_RATE_LIMIT, DOCTOR_EXPORT_RATE_WINDOW_MS);
 
   constructor(
     private readonly runs: DoctorRunService,
@@ -234,7 +234,7 @@ export class DoctorController {
     @CurrentUser('id') userId: string,
     @Res() res: FastifyReply,
   ) {
-    const limit = this.exportLimiter.hit(userId);
+    const limit = await this.exportLimiter.hit(userId);
     if (!limit.allowed) {
       res.header('Retry-After', String(limit.retryAfterSeconds));
       throw new HttpException({ code: 'TOO_MANY_REQUESTS', message: 'Too many exports; try again later' }, HttpStatus.TOO_MANY_REQUESTS);

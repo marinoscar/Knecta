@@ -111,8 +111,8 @@ describe('Semantic model drafts (Integration, SMA.4)', () => {
     resetPrismaMock();
     setupBaseMocks();
     jest.restoreAllMocks();
-    context.app.get(DraftsService).limiter.reset();
-    context.app.get(SuggestionsService).limiter.reset();
+    await context.app.get(DraftsService).limiter.reset();
+    await context.app.get(SuggestionsService).limiter.reset();
     store = createFakePrisma();
     traces = [];
     agentConfig = undefined;

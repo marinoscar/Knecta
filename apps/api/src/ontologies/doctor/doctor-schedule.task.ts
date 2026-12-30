@@ -12,6 +12,7 @@
 import { ConflictException, Inject, Injectable, Logger, Optional, type OnModuleDestroy } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
 import { Cron } from '@nestjs/schedule';
+import { isStopping } from '../../common/shutdown';
 import type { OntologyDoctorSettings } from '../../common/schemas/settings.schema';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
@@ -89,7 +90,7 @@ export class DoctorScheduleTask implements OnModuleDestroy {
     for (;;) {
       const due = await this.dueRuns();
       const next = due.find((run) => !tick.busy.has(run.ontologyId) && !tick.tried.has(keyOf(run)));
-      if (!next || this.stopping) return;
+      if (!next || this.stopping || isStopping()) return;
       tick.tried.add(keyOf(next));
       tick.busy.add(next.ontologyId);
       try {
@@ -113,7 +114,7 @@ export class DoctorScheduleTask implements OnModuleDestroy {
   private start({ ontologyId, tier }: DueRun): Promise<string | null> {
     return withStartLock(this.prisma, ontologyId, async () => {
       const stillDue = (await this.dueRuns(ontologyId)).some((run) => run.tier === tier);
-      if (!stillDue || this.stopping) return null;
+      if (!stillDue || this.stopping || isStopping()) return null;
       return (await this.runs.startRun(ontologyId, { tier, trigger: 'schedule', userId: null })).runId;
     });
   }
