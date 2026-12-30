@@ -8,7 +8,7 @@ import { useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 
 import { rebuildOntology } from '../../../services/api';
-import type { OntologyOutOfDate } from '../../../types';
+import type { Ontology, OntologyOutOfDate } from '../../../types';
 import { useConfirm } from '../../../ui';
 import { buildStartError } from './buildText';
 
@@ -20,9 +20,13 @@ export interface OutOfDateOntologyNoticeProps {
   waitingFor: string;
   /** `ontologies:write`. */
   canWrite: boolean;
+  /** Said in place of the title and the sentence about the Data Agent. */
+  text?: { title: string; body: string };
+  /** The page follows the build itself: it takes the ontology as the API answered. */
+  onStarted?: (ontology: Ontology) => void;
 }
 
-export function OutOfDateOntologyNotice({ ontology, waitingFor, canWrite }: OutOfDateOntologyNoticeProps) {
+export function OutOfDateOntologyNotice({ ontology, waitingFor, canWrite, text, onStarted }: OutOfDateOntologyNoticeProps) {
   const confirm = useConfirm();
   const [rebuild, setRebuild] = useState<Rebuild | null>(null);
   const { id, name, builtFromVersion } = ontology;
@@ -41,8 +45,9 @@ export function OutOfDateOntologyNotice({ ontology, waitingFor, canWrite }: OutO
     if (!ok) return;
     setRebuild({ state: 'starting' });
     try {
-      await rebuildOntology(id);
+      const next = await rebuildOntology(id);
       setRebuild({ state: 'started' });
+      onStarted?.(next);
     } catch (err) {
       setRebuild({ state: 'failed', message: buildStartError(err).message });
     }
@@ -58,12 +63,18 @@ export function OutOfDateOntologyNotice({ ontology, waitingFor, canWrite }: OutO
   }
   return (
     <Alert severity="warning" variant="outlined" sx={{ overflowWrap: 'anywhere' }}>
-      <AlertTitle>Ontology "{name}" is out of date</AlertTitle>
+      <AlertTitle>{text ? text.title : `Ontology "${name}" is out of date`}</AlertTitle>
       <Typography variant="body2">
-        {builtFromVersion === null ? 'It was built from an earlier version.' : `It was built from version ${builtFromVersion}.`}{' '}
-        {canWrite
-          ? `Rebuild it so that the Data Agent uses ${waitingFor}.`
-          : `The Data Agent does not use ${waitingFor} until someone who can change ontologies rebuilds it.`}
+        {text ? (
+          text.body
+        ) : (
+          <>
+            {builtFromVersion === null ? 'It was built from an earlier version.' : `It was built from version ${builtFromVersion}.`}{' '}
+            {canWrite
+              ? `Rebuild it so that the Data Agent uses ${waitingFor}.`
+              : `The Data Agent does not use ${waitingFor} until someone who can change ontologies rebuilds it.`}
+          </>
+        )}
       </Typography>
       {rebuild?.state === 'failed' && (
         <Typography variant="body2" role="alert" sx={{ mt: 1 }}>

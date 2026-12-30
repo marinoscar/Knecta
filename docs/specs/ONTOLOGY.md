@@ -781,6 +781,8 @@ An ontology without a semantic model gets its data in three steps (#1236; routes
 
 ![Connecting concepts to data: the concepts at the left, the table, fields and reasons of the chosen one at the right](../ux/screenshots/web-ontology-connect-concepts-desktop-dark.png)
 
+**A table that is missing** (OSL.3 #1506). The screen adds no table itself. It links to "Add table" of the semantic model (`?addDataset=1&forOntology=<id>&forConcept=<name>`), only for someone who may edit that model (`semanticModel.canEdit` of the data link). Both names shown there are read from the API by id. With `graph: out_of_date` the screen offers **Rebuild ontology** (`POST /api/ontologies/:id/rebuild`), follows the build and then reads the data link and the suggestions again. A rebuild changes no concept, and the choices of the browser survive it; one whose table is gone is dropped with a sentence.
+
 ---
 
 ### 4. Delete Ontology

@@ -12,6 +12,8 @@ import ConnectDataPage from '../../pages/ConnectDataPage';
 import type { MappingSuggestion } from '../../services/connectData';
 import { contract, joins, riskAssessment, suggestions, supplier, vendorTable } from '../helpers/connectData';
 import { server } from '../mocks/server';
+import { ConfirmProvider } from '../../ui';
+import { failedBuild, ontologyBuild } from '../helpers/ontologyBuild';
 import { render } from '../utils/test-utils';
 
 interface Api {
@@ -144,6 +146,22 @@ describe('Connect concepts to data', () => {
     expect(window.localStorage.getItem('knecta:connect-data:test-user-id:o-1')).toBeNull();
   });
 
+  it('labels a chosen table that is made from a query, and connects it like any other', async () => {
+    api.link = { tables: ['contract', 'vendor_master', 'supplier_old'].map((name) => ({ name, kind: name === 'supplier_old' ? 'query' : 'table', sourceKey: 'procurement', fieldCount: 3, inGraph: true })) };
+    const user = userEvent.setup();
+    open('/ontologies/o-1/connect?concept=Supplier');
+    await screen.findByRole('button', { name: 'Change table' });
+    expect(screen.queryByText('From a query')).not.toBeInTheDocument();
+    await chooseTable(user, 'supplier_old');
+    expect(tableShown()).toBe('supplier_old');
+    expect(screen.getByText('From a query')).toBeInTheDocument();
+
+    await user.click(await screen.findByRole('button', { name: 'Confirm Supplier' }));
+    await user.click(screen.getByRole('button', { name: 'Connect 1 concept' }));
+    await screen.findByTestId('after');
+    expect(api.applied[0].body.items[0]).toMatchObject({ concept: 'Supplier', dataset: 'supplier_old' });
+  });
+
   it('changes a field, and leaves one without data', async () => {
     const user = userEvent.setup();
     open('/ontologies/o-1/connect?concept=Supplier');
@@ -171,7 +189,7 @@ describe('Connect concepts to data', () => {
     await user.click(screen.getByRole('button', { name: 'Not this table' }));
     expect(tableShown()).toBeNull();
     expect(screen.getByRole('button', { name: 'Choose a table' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Confirm Supplier' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Confirm Supplier' })).not.toBeInTheDocument();
   });
 
   it('keeps the choices over a reload', async () => {
@@ -281,7 +299,7 @@ describe('Connect concepts to data', () => {
     expect(await screen.findByRole('button', { name: 'Confirm Supplier' })).toHaveFocus();
     act(() => screen.getByRole('button', { name: 'Not this table' }).focus());
     await user.keyboard('{Enter}');
-    expect(screen.getByRole('button', { name: 'Not this table' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Not this table' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Choose a table' })).toHaveFocus();
   });
 
@@ -553,5 +571,120 @@ describe('a semantic model the reader has no access to (#1380)', () => {
     await user.click(screen.getByRole('button', { name: 'Connect 1 concept' }));
     await screen.findByTestId('after');
     expect(api.applied[0].body.items.map((i) => i.concept)).toEqual(['Contract']);
+  });
+});
+
+describe('when no table fits (OSL.3)', () => {
+  const HREF = '/semantic-models/m-1?addDataset=1&forOntology=o-1&forConcept=RiskAssessment';
+  const atRisk = () => open('/ontologies/o-1/connect?concept=RiskAssessment');
+
+  it('offers to choose a table, to add it to the semantic model, or to leave it', async () => {
+    atRisk();
+    expect(await screen.findByText('No table in the semantic model looks like this concept. What do you want to do?')).toBeInTheDocument();
+    expect(screen.getByText('Look through the 3 tables of the model.')).toBeInTheDocument();
+    expect(screen.getByText(/Add it to the semantic model Procurement, rebuild this ontology, then come back/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open semantic model' })).toHaveAttribute('href', HREF);
+    expect(screen.getByText(/That is fine, do nothing/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Confirm/ })).not.toBeInTheDocument();
+  });
+
+  it('has the same way out at the bottom of the chooser', async () => {
+    const user = userEvent.setup();
+    atRisk();
+    await user.click(await screen.findByRole('button', { name: 'Choose a table' }));
+    expect(within(await screen.findByRole('dialog')).getByRole('link', { name: 'Add it to the semantic model.' })).toHaveAttribute('href', HREF);
+  });
+
+  it.each([
+    [{ id: 'm-1', name: 'Procurement', version: 1, canEdit: false }, 'Ask a person who can edit the semantic model Procurement.'],
+    [{ hidden: true }, 'Ask a person who can edit the semantic model of this ontology.'],
+  ])('says whom to ask, with no link, to someone who may not edit the model (%o)', async (semanticModel, sentence) => {
+    const user = userEvent.setup();
+    api.link = { semanticModel };
+    atRisk();
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /semantic model/i })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Choose a table' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent(`Table not here? ${sentence}`);
+    expect(within(dialog).queryByRole('link')).not.toBeInTheDocument();
+  });
+});
+
+describe('when the semantic model changed (OSL.3)', () => {
+  const TITLE = 'The semantic model changed after this ontology was built.';
+  const rebuild = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(await screen.findByRole('button', { name: 'Rebuild ontology' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Rebuild' }));
+  };
+  const openWithConfirm = () =>
+    render(
+      <ConfirmProvider>
+        <Routes>
+          <Route path="/ontologies/:id/connect" element={<ConnectDataPage />} />
+        </Routes>
+      </ConfirmProvider>,
+      { wrapperOptions: { route: '/ontologies/o-1/connect' } },
+    );
+
+  it.each([
+    [0, 'New tables are in this list after a rebuild. Your choices are kept.'],
+    [2, '2 new tables are in this list after a rebuild. Your choices are kept.'],
+  ])('says so, with %i new tables', async (notInGraph, body) => {
+    api.link = { graph: 'out_of_date', notInGraph };
+    open();
+    expect(await screen.findByText(TITLE)).toBeInTheDocument();
+    expect(screen.getByText(body)).toBeInTheDocument();
+  });
+
+  it('says nothing when that is not known', async () => {
+    api.link = { graph: 'unknown', notInGraph: 2 };
+    open();
+    await list();
+    expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+  });
+
+  it('rebuilds, shows the progress, reads again and keeps the choices', async () => {
+    const user = userEvent.setup();
+    api.link = { graph: 'out_of_date' };
+    server.use(
+      http.post('*/api/ontologies/o-1/rebuild', () => {
+        api.ontology = { status: 'creating', build: ontologyBuild({ kind: 'rebuild' }) };
+        return data({ id: 'o-1', name: 'Supplier management', semanticModelId: 'm-1', ...api.ontology });
+      }),
+    );
+    openWithConfirm();
+    await confirm(user, 'Contract');
+    await confirm(user, 'Supplier');
+    await rebuild(user);
+    expect(await screen.findByText('Rebuilding from the semantic model')).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Concepts without data' })).not.toBeInTheDocument();
+
+    // The new graph has no supplier table any more, so the table that was confirmed is gone
+    api.ontology = {};
+    api.link = {};
+    api.items = [contract, riskAssessment, { ...supplier, suggestion: null }];
+    api.suggest = (query) => (query.choices?.some((c) => c.dataset === 'vendor_master') ? error(422, 'CHOICES_NOT_FOUND', { datasets: ['vendor_master'] }) : undefined);
+    expect(await screen.findByText(/The table chosen for Supplier is no longer in the semantic model. Your other choices are kept./, undefined, { timeout: 8000 })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Connect 1 concept' })).toBeEnabled();
+    expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+  }, 20000);
+
+  it('says that a rebuild failed, and tries again', async () => {
+    const user = userEvent.setup();
+    api.ontology = { status: 'failed', build: { ...failedBuild(), kind: 'rebuild' } };
+    let retried = 0;
+    server.use(
+      http.post('*/api/ontologies/o-1/build/retry', () => {
+        retried += 1;
+        api.ontology = { status: 'creating', build: ontologyBuild({ kind: 'retry' }) };
+        return data({ id: 'o-1', name: 'Supplier management', semanticModelId: 'm-1', ...api.ontology });
+      }),
+    );
+    openWithConfirm();
+    await user.click(await screen.findByRole('button', { name: 'Try again' }));
+    expect(retried).toBe(1);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument());
+    expect(api.asked).toEqual([]);
   });
 });

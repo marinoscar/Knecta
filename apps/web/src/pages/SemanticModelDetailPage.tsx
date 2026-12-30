@@ -53,6 +53,7 @@ import { getElementSummary, type ElementSummaryCounts } from '../services/semant
 import type { SemanticModel, SemanticModelSource } from '../types';
 import { dbTypeLabel } from '../services/catalog';
 import { ModelSourcesLine, sourcesOfModel } from '../components/semantic-models/ModelSourcesLine';
+import { SemanticModelFlow, tableUseText, useModelOntologies } from '../components/semantic-models/SemanticModelFlow';
 import { elementLink, validateSemanticModelDocument, type ImportResult, type ValidateResult } from '../services/semanticModelInterchange';
 import { ImportModelDialog } from '../components/semantic-models/interchange/ImportModelDialog';
 import { OssieValidationDialog } from '../components/semantic-models/interchange/OssieValidationResult';
@@ -91,7 +92,9 @@ import { ModelContextInfoProvider, type ModelContextInfo } from '../components/s
 import type { GenerationContext } from '../services/semanticModelSuggestions';
 import { AddDatasetFlow, type ModelSource } from '../components/semantic-models/authoring/dataset';
 import { failedTableRequest, severalSources, tableId } from '../components/semantic-models/modelSources';
-import { editDatasetLink, useRegenerationLink } from '../components/semantic-models/regeneration/regenerationLinks';
+import { editDatasetLink, useRegenerationLink, type ConceptOrigin } from '../components/semantic-models/regeneration/regenerationLinks';
+import { BackToConcept, ConceptNeedsTable } from '../components/semantic-models/ConceptOriginNotice';
+import { useConceptOrigin } from '../hooks/useConceptOrigin';
 import { SchemaDriftDialog } from '../components/semantic-models/regeneration/SchemaDriftDialog';
 import { ContextCard } from '../components/semantic-models/context/ContextCard';
 import { useContextUpdate } from '../components/semantic-models/context/useContextUpdate';
@@ -279,7 +282,20 @@ export default function SemanticModelDetailPage() {
   const [driftOpen, setDriftOpen] = useState(false);
   /** #623: "Add dataset"; with a table, straight to its draft. */
   const [addDataset, setAddDataset] = useState<{ table?: string; scope?: EntryScope } | null>(null);
-  const openAddDataset = useCallback((table?: string, scope?: EntryScope) => setAddDataset(table ? { table, scope } : {}), []);
+  // OSL.3: the concept "Add dataset" was opened for, by a link; and whether its table was saved
+  const [conceptLink, setConceptLink] = useState<{ modelId: string; origin: ConceptOrigin; saved: boolean } | null>(null);
+  const conceptOrigin = useConceptOrigin(conceptLink && conceptLink.modelId === id ? conceptLink.origin : null, id ?? '');
+  const openAddDataset = useCallback((table?: string, scope?: EntryScope) => {
+    setConceptLink(null);
+    setAddDataset(table ? { table, scope } : {});
+  }, []);
+  const openFromLink = useCallback(
+    (origin?: ConceptOrigin) => {
+      openAddDataset();
+      if (origin && id) setConceptLink({ modelId: id, origin, saved: false });
+    },
+    [openAddDataset, id],
+  );
 
   const loadSummary = useCallback(async (modelId: string) => {
     try {
@@ -383,6 +399,8 @@ export default function SemanticModelDetailPage() {
   }, [model, deletionRuns]);
 
   // SMQ.16: tables no run could generate yet (older APIs: the last run's list)
+  // The ontologies on this model, for the path under the header (#1509): read after the page is drawn.
+  const { ontologies: modelOntologies, reload: reloadOntologies } = useModelOntologies(model?.id, model?.modelVersion ?? 0);
   const failedTables: OutstandingFailedTable[] = useMemo(
     () => model?.failedTables ?? (model?.lastRun?.failedTables ?? []).map((t) => ({ ...t, runId: model!.lastRun!.id })),
     [model],
@@ -436,7 +454,7 @@ export default function SemanticModelDetailPage() {
     document: model?.model,
     start: regeneration.start,
     openChanges,
-    openAddDataset,
+    openAddDataset: openFromLink,
     refusal: warehouse.reason || undefined,
     onRefused: onLinkRefused,
   });
@@ -695,10 +713,13 @@ export default function SemanticModelDetailPage() {
         <ModelSourcesLine sources={sourcesOfModel(model)} />
       </PageHeader>
 
+      <SemanticModelFlow model={model} ontologies={modelOntologies} onChanged={() => void reloadOntologies()} />
+
       <WarehouseBanner access={model.access} />
       {contextUpdate.notice}
       {regeneration.status}
       {excel.status}
+      {conceptLink?.saved && conceptOrigin && <BackToConcept origin={conceptOrigin} />}
       <ReviewProgressCard summary={summary} lastRun={model.lastRun} error={summaryError} />
 
       <Tabs
@@ -778,6 +799,7 @@ export default function SemanticModelDetailPage() {
             modelVersion={model.modelVersion}
             lastRun={model.lastRun}
             failedTables={failedTables}
+            tableUse={(table) => tableUseText(modelOntologies, table)}
             canWrite={canWrite}
             canGenerate={canGenerate}
             onRegenerate={regeneration.start}
@@ -898,13 +920,18 @@ export default function SemanticModelDetailPage() {
           canReadConnections={hasPermission('connections:read')}
           table={addDataset.table}
           tableScope={addDataset.scope}
+          notice={conceptOrigin && <ConceptNeedsTable origin={conceptOrigin} />}
           onSaved={(outcome) => {
             setAddDataset(null);
+            setConceptLink((c) => (c && outcome.stored ? { ...c, saved: true } : null));
             setSnackbar({ open: true, message: outcome.message, severity: outcome.complete ? 'success' : 'warning' });
             navigate(`${modelTabPath(model.id, 'datasets')}?dataset=${encodeURIComponent(outcome.element.key)}`);
             void refresh();
           }}
-          onClose={() => setAddDataset(null)}
+          onClose={() => {
+            setAddDataset(null);
+            setConceptLink(null);
+          }}
           onReload={() => void refresh()}
         />
       )}

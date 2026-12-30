@@ -147,7 +147,7 @@ test('from notes and files to a model, and an update of only what a changed cont
   await editor.getByRole('button', { name: 'Save', exact: true }).click();
 
   // What it affects, and only that is updated
-  await expect(editor.getByRole('heading', { name: /^Your change affects 1 dataset/ })).toBeVisible();
+  await expect(editor.getByRole('heading', { name: /^Your change affects 1 table/ })).toBeVisible();
   await expect(editor.getByRole('list', { name: 'What you changed' })).toContainText('New file: credit-notes.md');
   await expect(editor.getByRole('list', { name: 'What you changed' })).toContainText('invoices');
   await expect(editor.getByRole('radio', { name: /^Update only what it affects/ })).toBeChecked();
@@ -180,8 +180,8 @@ test('from notes and files to a model, and an update of only what a changed cont
   await expect(agentRead).toContainText('Your files3');
 
   // Where this comes from, on one element
-  await page.getByRole('tab', { name: 'Datasets' }).click();
-  await page.getByRole('list', { name: 'Datasets of the model' }).getByRole('button', { name: /invoices/i }).click();
+  await page.getByRole('tab', { name: 'Tables' }).click();
+  await page.getByRole('list', { name: 'Tables of the model' }).getByRole('button', { name: /invoices/i }).click();
   const detailPanel = page.getByRole('region', { name: /invoices/ });
   await expect(detailPanel).toContainText('Rows of invoices. Credit notes are negative.');
   const origin = page.getByRole('list', { name: 'Where this comes from' });
