@@ -193,12 +193,15 @@ describe('Generation context and the model window (Integration, SMC.7)', () => {
   describe('the context of each call', () => {
     let asked: string[][];
     let opened: unknown[];
+    /** SCE.20: the size of a prompt each request for a context came with. */
+    let sizes: Array<number | undefined>;
     /** The last message of each call: a domain suggestion sends a system message first. */
     let prompts: string[];
     beforeEach(() => {
       asked = [];
       opened = [];
       prompts = [];
+      sizes = [];
       jest.spyOn(context.app.get(LlmService) as any, 'getChatModel').mockImplementation(async () => ({
         withStructuredOutput: (schema: unknown, options?: { name?: string }) => {
           const inner = fake.llm.withStructuredOutput(schema, options);
@@ -217,12 +220,24 @@ describe('Generation context and the model window (Integration, SMC.7)', () => {
       };
       jest.spyOn(context.app.get(ModelContextService), 'open').mockImplementation(async (request) => {
         opened.push(request);
-        return { forTables: async (tables) => mark(tables.map((t) => ({ name: t.table }))), forDatasets: async (datasets) => mark(datasets as any[]) };
+        return {
+          forTables: async (tables, promptCharacters) => {
+            sizes.push(promptCharacters);
+            return mark(tables.map((t) => ({ name: t.table })));
+          },
+          forDatasets: async (datasets, of) => {
+            sizes.push(of?.promptCharacters);
+            return mark(datasets as any[]);
+          },
+        };
       });
     });
 
+    /** A prompt without the context block it starts with. */
+    const own = (prompt: string) => prompt.length - (prompt.indexOf('## Task\n') + '## Task\n'.length);
+
     const expectSent = () => {
-      expect(opened[0]).toEqual({ semanticModelId: MODEL_ID, context: CONTEXT, contextUsed: 'model', windowTokens: 128_000 });
+      expect(opened[0]).toMatchObject({ semanticModelId: MODEL_ID, context: CONTEXT, contextUsed: 'model', windowTokens: 128_000 });
       expect(prompts.length).toBeGreaterThan(0);
       for (const prompt of prompts) {
         expect(prompt).toMatch(/PREFIX_MARK\n\nTARGETED_MARK [a-z_,]*\n\n## Task\n/);
@@ -245,6 +260,10 @@ describe('Generation context and the model window (Integration, SMC.7)', () => {
       await post(url, body);
       expect(asked).toEqual([datasets]);
       expectSent();
+      // SCE.20: the model, for what it writes; a domain suggestion chooses no section and names none
+      if (datasets.length > 0) expect(opened[0]).toMatchObject({ model: 'gpt-4o' });
+      // SCE.20: a call about no table has no section to choose, so it gives no size
+      expect(sizes).toEqual([datasets.length > 0 ? own(prompts[0]) : undefined]);
     });
 
     it.each<[string, Record<string, unknown>, string[]]>([
@@ -259,6 +278,27 @@ describe('Generation context and the model window (Integration, SMC.7)', () => {
       expect(asked[0].every((name) => prompts[0].includes(name))).toBe(true);
       expect(shown.every((name) => asked[0].includes(name))).toBe(true);
       expectSent();
+      expect(opened[0]).toMatchObject({ model: 'gpt-4o' });
+      expect(sizes).toEqual([own(prompts[0])]);
+    });
+
+    it('a dataset draft of several batches is sized by the largest one (SCE.20)', async () => {
+      semanticSettings = { describe: { columnsPerCall: 5 } };
+      // Twelve columns: three calls; the middle one has the long names
+      const fields = Array.from({ length: 12 }, (_, i) => {
+        const name = i >= 5 && i < 10 ? `column_with_a_much_longer_name_than_the_others_${i}` : `c${i}`;
+        return { name, expression: { dialects: [{ dialect: 'ANSI_SQL', expression: name }] } };
+      });
+      // The fake model's answer is not a dataset draft: only what was asked is read
+      await post(`${base}/elements/draft`, {
+        kind: 'dataset',
+        elementId: row('dataset', 'orders').id,
+        fragment: { name: 'orders', source: 'db.public.orders', fields },
+      });
+      const lengths = prompts.map(own);
+      expect(lengths).toHaveLength(3);
+      expect(new Set(lengths).size).toBeGreaterThan(1);
+      expect(sizes).toEqual([Math.max(...lengths)]);
     });
 
     it('bulk synonyms: each batch asks for its own dataset, after the check of what every call gets', async () => {
@@ -270,6 +310,9 @@ describe('Generation context and the model window (Integration, SMC.7)', () => {
       const batches = asked.slice(1);
       expect(batches.length).toBe(prompts.length);
       expect(batches.every((names) => names.length === 1)).toBe(true);
+      // SCE.20: each batch with the size of its own prompt; the check before has none
+      expect(sizes[0]).toBeUndefined();
+      expect(sizes.slice(1).sort()).toEqual(prompts.map(own).sort());
       for (const prompt of prompts) {
         const [, dataset] = prompt.match(/TARGETED_MARK ([a-z_]+)\n/)!;
         expect(prompt).toContain(`dataset "${dataset}"`);

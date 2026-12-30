@@ -26,7 +26,8 @@ import { validateAndFixModel } from '../validation/structural-validator';
 import { buildVerifierPrompt } from '../prompts/verify-prompt';
 import { extractTokenUsage } from '../utils';
 import { lengthWithoutContext } from '../../context/context-block';
-import { contextOfCall } from '../../context/run-call-context';
+import { promptOfCall } from '../../context/run-call-context';
+import { promptBudgetTokens } from '../../context/context-selection';
 import { tablesOfDatasets } from '../../context/sections/section-vocabulary';
 import { ContextCall, PhaseWindow, endsAllCalls, estimateContextTokens, runWithContext } from '../../context/context-window';
 import { checkOssieDocument } from '../osi/ossie-document';
@@ -227,28 +228,24 @@ export function createVerifyModelNode(
     const def = definitionOf(semanticModel) as any;
     const promptFor = (names?: Set<string>) => {
       const shown = (def?.datasets ?? []).filter((d: any) => !names || names.has(d.name));
-      const context = contextOfCall(state, { step: 'verify_and_save', phase: 'verifier', tables: tablesOfDatasets(shown, state.sources ?? []) });
-      const prompt = buildVerifierPrompt({
+      const call = { step: 'verify_and_save', phase: 'verifier', tables: tablesOfDatasets(shown, state.sources ?? []) } as const;
+      const { prompt, context } = promptOfCall(state, call, (instructions) => buildVerifierPrompt({
         modelName,
         view: compactView(semanticModel, names, (d) => promptConnectionOfDataset(d, state.sources ?? [], { stated: true })),
         severalConnections: severalSources(state.sources),
         knownIssues: knownFor(names),
-        instructions: context,
-      });
+        instructions,
+      }));
       // The context has its own limits: the budget is for the view of the model
       return { prompt, context, ownTokens: estimateContextTokens(lengthWithoutContext(prompt, context)) };
     };
 
     let prompts: (ReturnType<typeof promptFor> | null)[] = [promptFor()];
-    if (prompts[0]!.ownTokens > settings.tokenBudget) {
+    // Also split when the context every call carries leaves less of the window than the budget
+    if (prompts[0]!.ownTokens > promptBudgetTokens(settings.tokenBudget, settings.window, prompts[0]!.context)) {
       const groups = connectedDatasetGroups(def?.datasets ?? [], def?.relationships ?? []);
-      prompts =
-        groups.length > 1
-          ? groups.map((g) => {
-              const p = promptFor(new Set(g.map((d) => d.name)));
-              return p.ownTokens > settings.tokenBudget ? null : p;
-            })
-          : [null];
+      if (groups.length > 1) prompts = groups.map((g) => promptFor(new Set(g.map((d) => d.name))));
+      prompts = prompts.map((p) => (p!.ownTokens > settings.tokenBudget ? null : p));
     }
 
     let tokensUsed = state.tokensUsed;

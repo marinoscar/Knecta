@@ -248,11 +248,13 @@ describe('DatasetQueryDraftService (QDS.5)', () => {
         open,
       } as any);
       await service.draft(MODEL_ID, { request: REQUEST }, USER_ID);
-      expect(open).toHaveBeenCalledWith({ semanticModelId: MODEL_ID, context: CONTEXT, contextUsed: 'model', windowTokens: null });
+      expect(open).toHaveBeenCalledWith({ semanticModelId: MODEL_ID, context: CONTEXT, contextUsed: 'model', windowTokens: null, model: 'gpt-test' });
       expect(forTables).toHaveBeenCalledTimes(1);
       const asked = (forTables.mock.calls[0] as any[])[0];
       expect(asked.map((t: any) => `${t.sourceKey} ${t.schema}.${t.table}`).sort()).toEqual(tables.map((t) => `${SOURCE.key} public.${t}`).sort());
       expect(fake.prompts[0].startsWith('PREFIX_MARK\n\nTARGETED_MARK\n\n## Task\n')).toBe(true);
+      // SCE.20: with the size of the prompt that is sent, without its context
+      expect((forTables.mock.calls[0] as any[])[1]).toBe(fake.prompts[0].length - 'PREFIX_MARK\n\nTARGETED_MARK\n\n## Task\n'.length);
     });
 
     it('holds no data value of the fixture', async () => {

@@ -54,7 +54,7 @@ export interface RepairMetricsInput {
   ctx: MetricCheckContext;
   opts: CheckMetricsOptions;
   /** The generation context (and run instructions) for the metrics sent to the model. */
-  contextOf?: (failed: readonly MetricOutcome[]) => PromptContext;
+  contextOf?: (failed: readonly MetricOutcome[], promptCharacters: () => number) => PromptContext;
   /** The model of the `metrics` phase and its context window. */
   window?: PhaseWindow;
 }
@@ -93,10 +93,9 @@ export async function repairFailedMetrics(input: RepairMetricsInput): Promise<Re
 
   /** The formula the warehouse refused (the portable form, not the text proposed). */
   const refused = (i: number) => outcomes[i].metric.expression.dialects[0].expression;
-  const context = input.contextOf?.(failed.map((i) => outcomes[i]));
-  const prompt = buildRepairMetricsPrompt({
+  const promptWith = (instructions: PromptContext) => buildRepairMetricsPrompt({
     engine,
-    instructions: context,
+    instructions,
     metrics: failed.map((i) => ({
       name: outcomes[i].name,
       expression: refused(i),
@@ -104,6 +103,8 @@ export async function repairFailedMetrics(input: RepairMetricsInput): Promise<Re
       error: errors.get(outcomes[i].name)!.replace(/\s+/g, ' ').trim().slice(0, MAX_REPAIR_ERROR_LENGTH),
     })),
   });
+  const context = input.contextOf?.(failed.map((i) => outcomes[i]), () => promptWith(null).length);
+  const prompt = promptWith(context);
 
   const answers = new Map<string, string>();
   let failure: RepairMetricsResult['failure'];

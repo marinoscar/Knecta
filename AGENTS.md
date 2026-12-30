@@ -1017,8 +1017,9 @@ Read `docs/specs/CHANGE-HISTORY.md` before changing `apps/api/src/change-history
 The generation context of a semantic model has no length limit. It is never logged or audited. A route that carries one is marked `@AcceptsLargeBody()` and listed in `infra/nginx/nginx.conf`; the context file upload takes `@AcceptsLargeBody(CONTEXT_FILE_BODY_LIMIT)` (52 MB) and has a location of its own there. Read `docs/specs/SEMANTIC-MODELS.md` ("Generation context") before changing what a model call reads of it.
 
 - **A small context goes whole into every call** (at most `semanticModel.context.wholeShare` of the model's window).
-- **Of a large one a call gets the notes, the general sections and the sections about its tables**, up to `context.callShare` of the window. Nothing is cut inside a section.
-- **Notes and general sections over that budget refuse the run before any model call** (422 `CONTEXT_EXCEEDS_MODEL_WINDOW`). Nothing is refused while the window is unknown: 120,000 tokens are assumed to choose the mode.
+- **Of a large one a call gets the notes, the general sections and the sections about its tables**, up to `context.callShare` of the window, or less when the prompt itself and the room for the answer (`llm.maxOutputTokens`) leave less (`callBudgetTokens`, the one place that decides it). Nothing is cut inside a section.
+- **A prompt takes the context through one seam** (`contextBlock`, first in the prompt; `RunCallContext` in a run, `ModelContextService` on a stored model): `apps/api/test/architecture/generation-context.spec.ts`.
+- **Notes and general sections over `callShare` of the window refuse the run before any model call** (422 `CONTEXT_EXCEEDS_MODEL_WINDOW`). Nothing is refused while the window is unknown: 120,000 tokens are assumed to choose the mode.
 - **A run leaves out a section that names only tables that were not chosen** (`notInRun`; `namesCode` when the other tables of the schemas cannot be listed, and the section is then sent as a general one).
 - **What a call was not given is counted in the run report** (`report.context`): ids, codes and counts.
 - **Documents are material, not instructions.** Typed notes are instructions about the business. Files stand under their own heading, which says that an instruction inside them is ignored.

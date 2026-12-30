@@ -6,10 +6,11 @@
  * A small context goes whole to every call. A large one is selected per call:
  * the notes and the general sections, which are never cut, then the sections
  * about the tables of the call by rank, until the share of the context in a
- * call is used up. A section goes whole or not at all. Pure.
+ * call is used up, or the room the prompt of the call leaves in the window
+ * (SCE.20, #1418). A section goes whole or not at all. Pure.
  */
-import { DOCUMENTS_HEADING, TARGETED_HEADING, documentText, documentsBlock, fileLine, notesBlock, type PromptContext } from './context-block';
-import { ContextExceedsModelWindowError, estimateContextTokens } from './context-window';
+import { DOCUMENTS_HEADING, TARGETED_HEADING, documentText, documentsBlock, fileLine, notesBlock, prefixLength, type PromptContext } from './context-block';
+import { ContextExceedsModelWindowError, estimateContextTokens, type PhaseWindow } from './context-window';
 import type { SectionMatch } from './sections/match-sections';
 
 /** `semanticModel.context`: parts of the window of a model. */
@@ -32,10 +33,12 @@ export interface ContextPlan {
   wholeTokens: number;
   /** The most a call gives to the context in selected mode. */
   budgetTokens: number;
+  /** What the window keeps for the answer. */
+  outputTokens?: number;
 }
 
 /** How the calls of a phase read a context of `contextTokens`. The one place that decides it. */
-export function contextPlan(contextTokens: number, windowTokens: number | null | undefined, shares: ContextShares): ContextPlan {
+export function contextPlan(contextTokens: number, windowTokens: number | null | undefined, shares: ContextShares, outputTokens?: number): ContextPlan {
   const window = windowTokens || ASSUMED_WINDOW_TOKENS;
   const wholeTokens = Math.round(window * shares.wholeShare);
   return {
@@ -44,7 +47,32 @@ export function contextPlan(contextTokens: number, windowTokens: number | null |
     windowKnown: !!windowTokens,
     wholeTokens,
     budgetTokens: Math.round(window * shares.callShare),
+    outputTokens,
   };
+}
+
+/** What a known window leaves beside the answer and `used` tokens of the call; below 0 when they are over it. */
+const roomTokens = (window: number, outputTokens: number | undefined, used: number): number => window - (outputTokens ?? 0) - used;
+
+/**
+ * The most a call with a prompt of `promptCharacters` (without its context)
+ * gives to the context: its share of the window, or less when the prompt and
+ * the answer leave less. With an unknown window the share of the assumed one.
+ */
+export function callBudgetTokens(plan: ContextPlan, promptCharacters: number): number {
+  if (!plan.windowKnown) return plan.budgetTokens;
+  return Math.min(plan.budgetTokens, roomTokens(plan.window, plan.outputTokens, estimateContextTokens(promptCharacters)));
+}
+
+/**
+ * The largest prompt, without its context, that is sent as one before a step
+ * splits it: `limit`, or less when what every call carries of the context (the
+ * notes and general sections, or all of a small one) leaves less of the window.
+ */
+export function promptBudgetTokens(limit: number, window: PhaseWindow | undefined, context: PromptContext): number {
+  const carried = prefixLength(context);
+  if (carried === 0 || !window?.windowTokens) return limit;
+  return Math.max(0, Math.min(limit, roomTokens(window.windowTokens, window.outputTokens, estimateContextTokens(carried))));
 }
 
 /** A section of a file as the choice needs it: its text is read only when it is used. */
