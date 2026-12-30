@@ -1,6 +1,6 @@
 # Number formats of result columns
 
-Status: the format is worked out and sent (NF.1, #1485), can be stored on a field or metric of a semantic model (NF.4, #1488), is drawn by the web result table and live preview (NF.2, #1486), and the answer text and the Deep research report write numbers in it (NF.8, #1492; epic #1484). Charts and editors: see "Not built yet".
+Status: the format is worked out and sent (NF.1, #1485), can be stored on a field or metric of a semantic model (NF.4, #1488), is drawn by the web result table and live preview (NF.2, #1486), the answer text and the Deep research report write numbers in it (NF.8, #1492), and a person sets it in the semantic model editors (NF.5, #1489; epic #1484). For charts and the rest: see "Not built yet".
 
 An answer once showed the year 2023 as `2,023`. A number alone does not say what it is, so the API decides, for every numeric column of a result, what the number means. The web and later consumers only draw it.
 
@@ -127,6 +127,18 @@ No other key is allowed. A format on a dataset, relationship or concept means no
 - `year` and `code` columns are left-aligned. Where the shown text says something else than the value (rounded, `%`, currency, unit), the table gives the exact value on hover, focus and to assistive technology.
 - The research report shows no table of stored rows.
 
+## In the editors
+
+A person sets the format in the metric editor, the field form of the dataset editor and the field panel; the metric panel shows it in words. All use one section, `authoring/NumberFormatInput.tsx` (values and words in `numberFormatValue.ts`).
+
+- **Automatic** stores nothing: the key is removed, and no empty extension is left.
+- A new amount starts with 2 decimals and a new percent with 1; both are stored. Changing the kind drops the values the new kind does not take.
+- A percent without "How the value is stored", or a unit without its unit, cannot be saved.
+- A field has the section when its data type may be a number (or is not known), or a format is stored.
+- Without access to the connection a person with level `edit` can still change it.
+- A `number_format:` problem of the API is shown at the section. The display name shares its pointer, so the message tells them apart.
+- Change history shows it as **Number format**, in words ("Amount, 2 decimals, USD").
+
 ## Where it is
 
 - `stepResults[].columns[].format` in message metadata (Standard mode, the joined result of several connections included), absent when a column has none.
@@ -159,6 +171,5 @@ The rows fallback of both (`column = value` lines) shows the raw values.
 ## Not built yet
 
 - NF.3 (#1487): charts.
-- NF.5 (#1489): editors.
 - NF.6 (#1490): proposed at generation.
 - NF.7 (#1491): Excel.
