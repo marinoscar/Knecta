@@ -2,7 +2,7 @@
 
 Who may see, use, change and share a connection, a semantic model and an ontology. Epic [#1372](https://github.com/marinoscar/knecta/issues/1372). This is the design of record. Approved screens: [`docs/ux/mocks/access-control/`](../ux/mocks/access-control/README.md) (sample data, dark theme).
 
-**Status: in force on the Share API and on every route under `/api/ontologies`.** The tables and owner columns ([ACC.1](https://github.com/marinoscar/knecta/issues/1375)), the groups API ([ACC.2](https://github.com/marinoscar/knecta/issues/1376)) and the access check, Share API and route declaration ([ACC.3](https://github.com/marinoscar/knecta/issues/1377)) exist, and ontologies are enforced ([ACC.6](https://github.com/marinoscar/knecta/issues/1380), [section 8](#8-ontologies)). Connections, the catalog, data imports, semantic models, the Data Agent, MCP and home are still open, until [ACC.4](https://github.com/marinoscar/knecta/issues/1378), [ACC.5](https://github.com/marinoscar/knecta/issues/1379) and [ACC.7](https://github.com/marinoscar/knecta/issues/1381): there the role permission alone decides. So a person without access to an ontology can still ask about it in a chat or through MCP until ACC.7. Everything below that is not marked built in [Status](#18-status) is the design to build, not what Knecta does today.
+**Status: in force on the Share API, on every route under `/api/ontologies`, in the Data Agent, through MCP, on home and in work in progress.** Built: the tables and owner columns ([ACC.1](https://github.com/marinoscar/knecta/issues/1375)), the groups API ([ACC.2](https://github.com/marinoscar/knecta/issues/1376)), the access check, Share API and route declaration ([ACC.3](https://github.com/marinoscar/knecta/issues/1377)), ontologies ([ACC.6](https://github.com/marinoscar/knecta/issues/1380), [section 8](#8-ontologies)), and the ways to ask ([ACC.7](https://github.com/marinoscar/knecta/issues/1381), sections [9](#9-data-agent) and [10](#10-mcp-home-and-work-in-progress)). **Not enforced yet:** connections, the catalog and data imports ([ACC.4](https://github.com/marinoscar/knecta/issues/1378)) and semantic models ([ACC.5](https://github.com/marinoscar/knecta/issues/1379)): there the role permission alone decides. A person who lost access to an ontology can still make a public link to an old chat until [ACC.8](https://github.com/marinoscar/knecta/issues/1382). There is no row-level security. Everything below that is not marked built in [Status](#18-status) is the design to build, not what Knecta does today.
 
 ## Contents
 
@@ -161,7 +161,7 @@ Order, for a route on one item:
 6. 403 `ACCESS_LEVEL_REQUIRED`: the level is too low.
 7. The body validation (400) and the refusals of the area (403 `CONNECTION_ACCESS_REQUIRED`, 409 for the item's state, 429 and so on).
 
-The Data Agent has its own order: 404, then 409 `ONTOLOGY_NOT_AVAILABLE`, then 429 `TOKEN_BUDGET_EXCEEDED`.
+The Data Agent has its own order: no access, then 409 `ONTOLOGY_NOT_AVAILABLE`, then 429 `TOKEN_BUDGET_EXCEEDED`. No access is 404 where the person names an ontology, and 403 `ONTOLOGY_ACCESS_REMOVED` in a chat of their own ([section 9](#9-data-agent)).
 
 **Refusals name only what the caller may see.** `CONNECTION_IN_USE` keeps `details.semanticModels` for models the caller reaches and adds `details.hidden` (a number) for the rest. `SEMANTIC_MODEL_IN_USE` and `ontologiesOutOfDate` name only ontologies the caller reaches, with `hidden` for the number of others. One exception, on purpose: `SEMANTIC_MODEL_NAME_TAKEN` stays platform-wide, so it tells that a model with that name exists.
 
@@ -183,7 +183,7 @@ The Data Agent has its own order: 404, then 409 `ONTOLOGY_NOT_AVAILABLE`, then 4
 - A declared `param` is in the path, right after the word of its type (`/ontologies/:id`), so the id of something else, such as a run, cannot be used. `AccessGuard` runs last and `PermissionsGuard` is there.
 - An `in-service` route reaches `assert`, `levelOf`, `levelsOf`, `where` or `sqlWhere`.
 - The twelve Share routes always declare, with the levels of [section 11](#11-share-api).
-- Until ACC.4, ACC.5 and ACC.7 remove them, the areas still open are in a list `NOT_YET_ENFORCED`: `connections`, `catalog`, `data-imports`, `semantic-models` and `data-agent`, apart from the Share routes. ACC.6 removed `ontologies`. ACC.7 ends with the list empty and removes it. Never add to it.
+- The areas still open are in a list `NOT_YET_ENFORCED`, apart from the Share routes: `connections`, `catalog`, `data-imports` (ACC.4) and `semantic-models` (ACC.5). ACC.6 took out `ontologies` and ACC.7 `data-agent`. The last of ACC.4 and ACC.5 removes the list. Never add to it.
 - Only `access/` queries `access_grants`, and only the listed files use `systemActor()`.
 
 Routes that reach no item, or have a check of their own, are listed in the test as `NO_ITEM` and declare no `access`:
@@ -194,6 +194,11 @@ Routes that reach no item, or have a check of their own, are listed in the test 
 | `GET /ontologies/business/template` | A starter file with made-up examples |
 | `POST /semantic-models/context/measure` | Measures the text of the request |
 | `GET /data-agent/features` | The switches of the chat |
+| `GET /data-agent/chats`; `PATCH`, `DELETE /data-agent/chats/:id` | The caller's own chats |
+| Under `/data-agent/chats/:chatId/messages/:messageId`: `traces`, `stop`, `answer-now`, `feedback` | An answer of an own chat; they start no new work |
+| `POST`, `GET`, `DELETE /data-agent/chats/:id/share` | The public link of an own chat; public links are ACC.8 |
+| `GET`, `DELETE /data-agent/preferences`, `DELETE /data-agent/preferences/:id` | The caller's own preferences |
+| `GET /data-agent/answers/export` | Every ontology: `data_agent:diagnostics`, which only administrators have |
 | `GET /data-agent/share/:shareToken` | The public shared chat: the token is the access |
 | `POST`, `GET`, `DELETE /data-agent/mcp` | `McpAuthGuard`; each tool checks the ontology it is asked for |
 
@@ -273,23 +278,37 @@ Built (ACC.6). Every route under `/api/ontologies`, whatever folder its controll
 - Routes over all ontologies that need an Admin permission (change history stats, Doctor schedule) do not change.
 - A feature switch that is off answers 404 before the access check.
 - A slice, search or export of an ontology without access answers 404 before any Neo4j or model call.
-- Not enforced yet: the Data Agent chats, MCP, home and `GET /api/data-agent/answers/export` ([ACC.7](https://github.com/marinoscar/knecta/issues/1381)).
+- Asking a question on an ontology, by any way, needs `use` on it ([section 9](#9-data-agent)).
 
 ## 9. Data Agent
 
-- **One rule.** `assertOntologyAvailableForAgent` takes the user and first calls `assert(user, 'ontology', id, 'use')`. Chat creation, message creation and the stream all call it, so a removed grant stops the next question. An answer already being written finishes. Without access there is no model call, warehouse call or trace.
-- A new chat without access is 404. In an existing chat, sending a message is **403 `ONTOLOGY_ACCESS_REMOVED`** instead: the person already knows the ontology. A grant removed between the message and the stream refuses the stream, and the message ends `failed` with a code.
-- **Old chats** stay with their owner: read, export, delete and rate. `GET /api/data-agent/chats/:id` answers `ontologyAccess: 'ok' | 'none' | 'off'`. Traces and diagnostics of their own answers do not change.
-- Starter questions, preferences scoped to an ontology and verified query matches need `use`.
-- Benchmarks keep `allowDisabled`; the trial executor passes the administrator who started the benchmark.
-- **Viewers ask.** `viewer` gets `data_agent:write` and `data_agent:delete`, in the seed and in a migration (an existing deployment is not seeded again). Token budgets apply to them.
-- **Public links** ([section 14](#14-switches)): a link also answers 410 when the chat's owner lost access to the ontology.
+Built (ACC.7).
+
+- **One rule for every way to ask.** `DataAgentService.assertOntologyAvailableForAgent` needs `use` on the ontology. Chat creation, message creation, the stream and MCP `ask_question` go through it or check the same level. The level is read from the database on each request and never cached. So a removal stops the next question, on every server.
+- **Order of refusals:** no access, then 409 `ONTOLOGY_NOT_AVAILABLE`, then 429 `TOKEN_BUDGET_EXCEEDED`. A refused question makes no model call, no warehouse call and no trace.
+
+| Request without access | Answer |
+|---|---|
+| New chat, starter questions | 404, as for an unknown id |
+| A message in an own chat | 403 `ONTOLOGY_ACCESS_REMOVED`: the person already knows the ontology |
+| The stream of a pending message | 403 `ONTOLOGY_ACCESS_REMOVED`; the message ends `failed` with `ontology_access_removed` |
+| Create or change a preference for the ontology | 404 |
+
+- **An answer already being written finishes.**
+- **Old chats stay with their owner:** read, export, rename, rate and delete. `GET /api/data-agent/chats/:id` answers `ontologyAccess`: `ok`, `none` (no access) or `off` (switched off for the Data Agent, or being deleted). Traces and diagnostics of their own answers stay.
+- **The id of the semantic model is not sent in chats** (`GET` of a chat and the stream events). In the owner's diagnostics bundle it is left out without access to that model.
+- **Benchmarks** run with the access of the administrator who started them, read again before each trial. If that person is deleted, deactivated or no longer an administrator, the benchmark ends `failed` and the trials left are skipped with reason `starter_not_administrator`. They still pass `allowDisabled`.
+- **Viewers ask.** `viewer` has `data_agent:write` and `data_agent:delete`, from the seed and, on an existing deployment, from the migration `20261229230000_viewer_can_ask`. Token budgets apply to them ([section 17](#17-upgrade)).
+- **Public links** are not tied to access yet. A person who lost access can still make a public link to an old chat. [ACC.8](https://github.com/marinoscar/knecta/issues/1382) ([section 14](#14-switches)) will also answer 410 for a link whose chat owner lost access.
 
 ## 10. MCP, home and work in progress
 
-- **MCP.** `list_ontologies` and every tool that takes an `ontologyId` receive the user. An ontology without access answers exactly like an unknown one (`not_found`). `list_ontologies` lists by `where`. No tool shares or lists access.
-- **Home** (`home.service.ts`): `state`, `ontologies`, `defaultOntologyId`, `counts`, `attention` and `setup` use `where`. A person who reaches no ontology and may not create one gets the state `nothing_shared`.
-- **`GET /api/jobs/mine`** still lists only the caller's own jobs, and leaves out the name of an item they no longer reach.
+Built (ACC.7).
+
+- **MCP.** `list_ontologies`, `includeAll` or not, and the resource list hold only the ontologies the person may use. A tool or resource on another ontology answers as for an unknown id (`not_found`). The rights are read on each call, so a connected app loses access at once. No tool shares or lists access.
+- **Personal access tokens** have the rights of their user, read on each request.
+- **Home** (`home.service.ts`): `ontologies`, `defaultOntologyId`, `counts`, `attention`, `setup` and `state` hold or count only what the person reaches. A setup run of a model that does not exist yet is shown to the person who started it, and to administrators. A person who reaches no ontology and does not have `ontologies:write` gets the state `nothing_shared`, and `setup` is null. `recentChats` is the person's own chats, those on an ontology they lost included.
+- **`GET /api/jobs/mine`** still lists only the caller's own jobs. `subject.name` is null for an ontology or a semantic model they no longer reach.
 
 ## 11. Share API
 
@@ -366,6 +385,8 @@ System settings block `access`, with defaults for a missing block. Changed on th
 
 The screens and their texts are those of the [approved mocks](../ux/mocks/access-control/README.md), built with the kit (`apps/web/src/ui`), on phones too.
 
+Not built yet. ACC.7 added only the types and the sentence for `ontology_access_removed`. Until ACC.11, home treats `nothing_shared` as a setup state and shows its first-run page.
+
 - **One Share dialog** (`components/access/ShareDialog.tsx`) for the three items: person or group search, a level per grant, a row "Everyone else" (asks first), each change saved at once. A "Share" button only for level `owner`.
 - **Lists** show owner ("You" for your own) and access, with a filter All, Mine, Shared with me.
 - **Actions follow the level:** what it does not allow is hidden. On a model page without the connection the actions stay, disabled, under a banner that says why and whom to ask.
@@ -427,7 +448,14 @@ A fresh installation has no grants, so new items are private.
 - A data import is visible to its creator and administrators only. The connections of existing imports stay usable by everyone, as all existing connections do.
 - Only administrators create connections, unless the switch is on.
 
-And one thing is added: Viewers can ask questions, which can raise model use (see the default daily token cap). Release notes say all of this.
+And one thing is added: Viewers can ask questions. Release notes say all of this.
+
+**Release note: Viewers can ask questions.**
+
+- The upgrade gives the Viewer role `data_agent:write` and `data_agent:delete`. They ask on the ontologies shared with them and delete their own chats. After the upgrade, existing ontologies are shared with everyone.
+- This can raise model use. The daily token cap applies to Viewers, and its default is **no limit**. To limit use, set `aiUsage.defaultDailyTokenCap` ([AI usage](AI-USAGE.md#daily-caps)) or a cap per person.
+- The same permission lets a Viewer rate answers and make public links to their own chats.
+- A personal access token or a connected app of a Viewer can ask too, if the app was approved for that scope.
 
 ## 18. Status
 
@@ -439,7 +467,7 @@ And one thing is added: Viewers can ask questions, which can raise model use (se
 | [ACC.4 #1378](https://github.com/marinoscar/knecta/issues/1378) | Connections, catalog, data imports | No |
 | [ACC.5 #1379](https://github.com/marinoscar/knecta/issues/1379) | Semantic models | No |
 | [ACC.6 #1380](https://github.com/marinoscar/knecta/issues/1380) | Ontologies | Built: every route under `/api/ontologies` |
-| [ACC.7 #1381](https://github.com/marinoscar/knecta/issues/1381) | Data Agent, MCP, home; Viewers ask | No |
+| [ACC.7 #1381](https://github.com/marinoscar/knecta/issues/1381) | Data Agent, MCP, home; Viewers ask | Built |
 | [ACC.8 #1382](https://github.com/marinoscar/knecta/issues/1382) | Switches | No |
 | [ACC.9 #1383](https://github.com/marinoscar/knecta/issues/1383) | Share dialog, owner and access in the web | No |
 | [ACC.10 #1384](https://github.com/marinoscar/knecta/issues/1384) | Groups page, Access review | No |

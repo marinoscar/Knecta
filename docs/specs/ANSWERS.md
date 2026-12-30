@@ -221,7 +221,7 @@ All are tagged `Answers`. While Answers is off they answer 404, with one excepti
 | `GET /api/data-agent/answers/export?format=xlsx\|csv&from=&to=` | `data_agent:diagnostics` | 10, the same counter | `data_agent.answers_exported` | Built (ANS.3) |
 | `GET /api/ontologies/:id/answers/insights?from=&to=&allTime=&timeZone=` | `data_agent:diagnostics` | 30 | Not audited (counts and names only) | Built (ANS.7) |
 
-The routes under `/api/ontologies/:id` need `use`, and `.../answers/:messageId` needs `edit`. `GET /api/data-agent/answers/export` names no ontology and checks no access yet ([ACC.7](https://github.com/marinoscar/knecta/issues/1381)); only administrators hold its permission. While a switch is off, a route answers 404 before the access check.
+The routes under `/api/ontologies/:id` need `use`, and `.../answers/:messageId` needs `edit`. `GET /api/data-agent/answers/export` names no ontology and checks no access: only administrators hold its permission. While a switch is off, a route answers 404 before the access check.
 
 The full contract of the built routes is in [`../API.md`](../API.md#answers-ans2). The code is in `apps/api/src/data-agent/answers/`; the shared download counter is `data-agent/diagnostics/export-limiter.ts`.
 
