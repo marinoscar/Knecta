@@ -668,7 +668,7 @@ describeAccessPg('The connection rule of semantic models (#1379)', () => {
     describe('an AI draft', () => {
       const llm = scriptedDrafts();
 
-      it('of a relationship or a metric needs the connections of the datasets it is about, all when it names none', async () => {
+      it('of a relationship or a metric needs the connections of the datasets it is about, all when it names none or one end of a relationship', async () => {
         const id = await twoSources();
         const tickets = (await rowOf(id, 'dataset', 'tickets')).id;
         for (const body of [
@@ -685,10 +685,33 @@ describeAccessPg('The connection rule of semantic models (#1379)', () => {
           { kind: 'metric', request: 'tickets so far' },
           { kind: 'relationship', from: 'tickets', to: 'orders' },
           { kind: 'relationship', dataset: 'tickets' },
+          { kind: 'relationship', dataset: 'orders' },
+          { kind: 'relationship', from: 'orders' },
         ]) {
           await refused(id, () => draft(half, id, body), SUPPORT);
         }
         expect(llm.prompts.length).toBe(before);
+      });
+
+      it('of a metric also needs the connections of the datasets joined to the one it names', async () => {
+        const id = await twoSources();
+        const metric = { kind: 'metric', request: 'what was paid', dataset: 'orders' };
+        const alone = await draft(half, id, metric);
+        expect([alone.status, alone.text]).toEqual([200, alone.text]);
+        expect(llm.prompts.at(-1)).not.toContain('ticket_id');
+
+        const joined = await changed(id, (d) => d.relationships.push(returnsToOrders('tickets_to_orders', { from: 'tickets' })));
+        expect((await write(owner, 'patch', id, '', { model: joined })).status).toBe(200);
+        const row = (await rowOf(id, 'metric', 'total_revenue')).id;
+        const before = llm.prompts.length;
+        await refused(id, () => draft(half, id, metric), SUPPORT);
+        await refused(id, () => draft(half, id, { kind: 'metric', elementId: row, dataset: 'orders' }), SUPPORT);
+        // A stored metric without a named dataset is drafted over all of them
+        await refused(id, () => draft(half, id, { kind: 'metric', elementId: row }), SUPPORT);
+        expect(llm.prompts.length).toBe(before);
+        // `notes` is joined to nothing
+        const other = await draft(half, id, { ...metric, dataset: 'notes' });
+        expect([other.status, other.text]).toEqual([200, other.text]);
       });
     });
 
@@ -836,16 +859,32 @@ describeAccessPg('The connection rule of semantic models (#1379)', () => {
 
   describe('what a change touches in ontologies', () => {
     let admin: Person;
+    let built: string[] = [];
 
     beforeAll(async () => {
       admin = await app.person('Alma Admin', 'admin');
     });
+
+    // The applied change starts a check-up of each ontology on the model, which connects to the data source:
+    // it ends before another test counts the connections
+    afterEach(async () => {
+      const ids = built;
+      built = [];
+      const deadline = Date.now() + 30_000;
+      for (;;) {
+        const ended = await app.prisma.ontologyDoctorRun.findMany({ where: { ontologyId: { in: ids }, status: { notIn: ['queued', 'running'] } }, distinct: ['ontologyId'], select: { ontologyId: true } });
+        if (ended.length === ids.length) return;
+        if (Date.now() > deadline) throw new Error(`${ids.length - ended.length} of ${ids.length} check-ups did not end`);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    }, 40_000);
 
     /** An ontology of `who` on the model, behind it, with a concept and a verified query over `amount` and `tip` of orders. */
     async function ontologyOn(semanticModelId: string, who: Person, tag: string) {
       const ontology = await app.prisma.ontology.create({
         data: { name: `Ontology ${tag}`, semanticModelId, status: 'ready', ownerUserId: who.id, createdByUserId: who.id, sourceModelHash: 'old', sourceModelVersion: 1 },
       });
+      built.push(ontology.id);
       const concept = await app.prisma.ontologyConcept.create({ data: { ontologyId: ontology.id, name: `Concept${tag}`, type: 'entity' } });
       await app.prisma.ontologyConceptMapping.create({
         data: { ontologyId: ontology.id, conceptId: concept.id, objectMappings: [{ expression: 'orders.amount' }, { expression: 'orders.tip' }] },
