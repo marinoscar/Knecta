@@ -109,13 +109,15 @@ jobs:
             long-running:
               - 'scripts/e2e/**'
               - 'tests/e2e/**'
-            # The CLI tests also read two files of the API (test/commands/doctor.spec.ts).
+            # The CLI tests also read files of the API (test/commands/doctor.spec.ts, history.spec.ts).
             cli:
               - *ci
               - *deps
               - 'tools/app/**'
               - 'apps/api/src/ontologies/doctor/finding-text.ts'
               - 'apps/api/src/ontologies/doctor/doctor.types.ts'
+              - 'apps/api/src/change-history/history.responses.ts'
+              - 'apps/api/src/change-history/history-view.ts'
             ossie:
               - *ci
               - *deps

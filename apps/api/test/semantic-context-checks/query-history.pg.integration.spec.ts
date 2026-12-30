@@ -224,7 +224,7 @@ describeIfDb('Query history (#1349)', () => {
     });
 
     it('lists the queried tables from one read, writes nothing and allows ten requests a minute', async () => {
-      // Every table but the request counters, where a limited request is counted (#1405)
+      // Every table but the request counters, where a limited request is counted (#1406)
       const stored = async () => ({ ...(await dump()), rate_limit_windows: undefined });
       const rows = await stored();
 
