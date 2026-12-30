@@ -19,7 +19,8 @@ import { selectionVocabulary, type SelectedTable } from './sections/section-voca
 /** A part of the context, or one section of it. */
 export interface GivenSection {
   kind: 'note' | 'document' | 'sql_file';
-  partId: string;
+  /** Absent for a text that is no part of the model's context (`RunContextPart.unsaved`). */
+  partId?: string;
   /** Absent for a whole part. */
   sectionId?: string;
   /** Of a PDF. */
@@ -60,8 +61,8 @@ export async function givenSections(
   const targetsOf = (section: MatchableSection) => match(section).targets.map(({ matches: _matches, ...target }) => target);
   const pause = pacer();
   const given: GivenSection[] = [];
-  for (const { id, kind, title, text } of parts) {
-    given.push({ kind: KINDS[kind], partId: id, targets: targetsOf({ heading: title, text }) });
+  for (const { id, kind, title, text, unsaved } of parts) {
+    given.push({ kind: KINDS[kind], ...(unsaved ? {} : { partId: id }), targets: targetsOf({ heading: title, text }) });
     await pause();
   }
   for (const { section, text } of sections) {

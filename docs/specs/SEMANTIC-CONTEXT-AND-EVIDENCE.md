@@ -651,7 +651,7 @@ Code writes it (`S/elements/provenance.ts`) from what the model call behind the 
 
 | Kind | Fields |
 |---|---|
-| `note`, `document` | `partId`; `sectionId` and, for a PDF, pages, when the call was given sections. The part may have been deleted since |
+| `note`, `document` | `partId`; `sectionId` and, for a PDF, pages, when the call was given sections. The part may have been deleted since. A `note` has neither id when its text is no part of the model's context: the instructions of a regeneration, or a context given for that run only, also when it is saved as well (the saved part has an id of its own). Such notes count as one entry |
 | `view` | `viewName` (`schema.view`, or `database.schema.view`) |
 | `sql_file` | `partId`; `statements`, `fingerprints` and maybe `lastSeen` when a claim matched |
 | `query_history` | `statements`, `fingerprints`, maybe `lastSeen` |

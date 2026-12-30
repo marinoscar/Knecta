@@ -457,7 +457,7 @@ const ProvenanceSchema = jsonColumn(
     .array(
       z.object({
         kind: z.enum(PROVENANCE_KINDS),
-        partId: z.string().optional().describe('The context part of a note, a document or a SQL file. It may be deleted by now.'),
+        partId: z.string().optional().describe('The context part of a note, a document or a SQL file. It may be deleted by now. Absent for a text that was given to one run only.'),
         sectionId: z.string().optional().describe('The section of the part; absent when the whole part was given.'),
         pageFrom: z.number().optional().describe('First page, of a PDF.'),
         pageTo: z.number().optional(),

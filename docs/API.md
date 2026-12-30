@@ -3055,7 +3055,7 @@ Review state of datasets, fields, relationships and metrics; spec: [`SEMANTIC-MO
 
 | `kind` | Other fields |
 |---|---|
-| `note`, `document` | `partId` (the part may be deleted since; titles in `GET /semantic-models/:id/context`); `sectionId`, `pageFrom`, `pageTo` when the call was given sections |
+| `note`, `document` | `partId` (the part may be deleted since; titles in `GET /semantic-models/:id/context`; absent for a note given to one regeneration only); `sectionId`, `pageFrom`, `pageTo` when the call was given sections |
 | `view` | `viewName` (`schema.view` or `database.schema.view`) |
 | `sql_file` | `partId`; `statements`, `fingerprints`, `lastSeen?` when SQL of the file matches |
 | `query_history` | `statements`, `fingerprints`, `lastSeen?` |
