@@ -16,6 +16,7 @@
  *
  * Opt-in: runs only with ONTOLOGY_DOCTOR_IT=1 (see ./helpers/doctor-pg.helper).
  */
+import { randomBytes } from 'crypto';
 import request from 'supertest';
 import type { Client } from 'pg';
 import { bootRealApp, seedDatabase, useEnvironment, type RealApp } from './helpers/auth-pg.helper';
@@ -68,6 +69,7 @@ describeDoctorPg('A dataset whose query reads two connections, through the real 
   let ontologyId: string;
   let modelId: string;
   const responses: string[] = [];
+  const openAiKey = process.env.OPENAI_API_KEY;
 
   const http = () => request(real.app.getHttpServer());
   const auth = (r: request.Test) => r.set('Authorization', `Bearer ${admin}`);
@@ -170,10 +172,19 @@ describeDoctorPg('A dataset whose query reads two connections, through the real 
     await createFreshDatabase(CRM);
     migrateDatabase(DB);
     seedDatabase(DB);
-    useEnvironment(DB, {});
+    // A run starts only with a provider (#1370); the application reads the key when it starts
+    useEnvironment(DB, { OPENAI_API_KEY: randomBytes(32).toString('base64') });
     shop = await openClient(DB);
     crm = await openClient(CRM);
     real = await bootRealApp();
+    // No model is called: the run of the regeneration ends at its first step
+    jest.spyOn(provider<any>('../src/semantic-models/agent/agent.service', 'AgentService'), 'createAgentGraph').mockRejectedValue(new Error('stop here'));
+    // The key is for the provider check only: embeddings stay as without a key, and none is sent anywhere
+    const embeddings = provider<any>('../src/embedding/embedding.service', 'EmbeddingService');
+    jest.spyOn(embeddings, 'getEnabledProviders').mockReturnValue([]);
+    jest.spyOn(embeddings, 'getProvider').mockImplementation(() => {
+      throw new Error('OpenAI API key not configured');
+    });
     const { ConsoleLogger, Logger } = require('@nestjs/common');
     Logger.overrideLogger(new ConsoleLogger());
     prisma = provider('../src/prisma/prisma.service', 'PrismaService');
@@ -240,6 +251,8 @@ describeDoctorPg('A dataset whose query reads two connections, through the real 
     await crm?.end();
     await dropDatabase(CRM);
     await dropDatabase(DB);
+    if (openAiKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = openAiKey;
   });
 
   describe('the Ontology Doctor', () => {

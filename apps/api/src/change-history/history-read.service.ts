@@ -107,8 +107,8 @@ export abstract class HistoryReadService {
   async compare(id: string, userId: string, query: HistoryCompareQuery) {
     this.limit('compare', userId);
     const { subject } = await this.open(id);
-    const { items, total, counts } = await answered(compareVersions(this.prisma, subject, query));
-    return { from: query.from, to: query.to, counts, items: await this.elementsOf(id, subject, items), total, ...pages(total, query) };
+    const { items, total, counts, contextChange } = await answered(compareVersions(this.prisma, subject, query));
+    return { from: query.from, to: query.to, counts, ...(contextChange ? { contextChange } : {}), items: await this.elementsOf(id, subject, items), total, ...pages(total, query) };
   }
 
   async element(id: string, userId: string, lineageId: string, query: HistoryElementsQuery) {

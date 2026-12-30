@@ -3,7 +3,9 @@
  * real API and a real PostgreSQL: the routes, who sees a draft, the context and
  * files of one, a run started from it (parts moving from the draft to the run
  * and to the model), the races between them, data imports, the cleanup, and
- * that no log or audit row holds a name, a description or a text.
+ * that no log or audit row holds a name, a description or a text. And #1343:
+ * how a table was added to a draft, and the tables that the documents of a
+ * draft name, read from a schema of the test database as the warehouse.
  *
  * Opt-in with the context file specs (same variables as
  * semantic-model-context-files.pg): it drops, creates and drops
@@ -11,13 +13,15 @@
  *   CONTEXT_FILES_IT_DATABASE=context_files npx jest --config ./test/jest.config.js 'semantic-model-context-files\.pg'
  */
 import { PrismaClient } from '@prisma/client';
-import { randomUUID } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
+import { Client } from 'pg';
 import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import request from 'supertest';
 import { bootRealApp, createFreshDatabase, dropDatabase, migrateDatabase, seedDatabase, useEnvironment, type RealApp } from './helpers/auth-pg.helper';
 import { prismaFor } from './helpers/semantic-sources-pg.helper';
+import { encrypt, getEncryptionKey } from '../src/common/utils/encryption.util';
 import { pdfOf } from './helpers/pdf.fixture';
 
 const database = process.env.CONTEXT_FILES_IT_DATABASE && `${process.env.CONTEXT_FILES_IT_DATABASE}_drafts`;
@@ -97,7 +101,8 @@ describeIfDb('Drafts of the wizard (PostgreSQL, #1340)', () => {
   }
 
   beforeAll(async () => {
-    useEnvironment(database!, {});
+    // A run starts only with a provider (#1370); no model is called
+    useEnvironment(database!, { OPENAI_API_KEY: randomBytes(32).toString('base64') });
     await createFreshDatabase(database!);
     migrateDatabase(database!);
     seedDatabase(database!);
@@ -125,6 +130,7 @@ describeIfDb('Drafts of the wizard (PostgreSQL, #1340)', () => {
     const { InMemoryRateLimiter } = require('../src/oauth/rate-limiter');
     service.uploads = new InMemoryRateLimiter(60, 60_000);
     documents.workerFile = workerFile;
+    real.module.get(require('../src/semantic-models/model-drafts/draft-document-tables.service').DraftDocumentTablesService, { strict: false }).limiter = new InMemoryRateLimiter(30, 60_000);
     // A run that started stays at its first step: no model and no warehouse here
     const { AgentService } = require('../src/semantic-models/agent/agent.service');
     graph = jest.spyOn(real.module.get(AgentService, { strict: false }) as any, 'createAgentGraph').mockReturnValue(new Promise(() => undefined));
@@ -175,6 +181,7 @@ describeIfDb('Drafts of the wizard (PostgreSQL, #1340)', () => {
       ['delete', `${DRAFTS}/${id}`],
       ['get', `${DRAFTS}/${id}/context`],
       ['put', `${DRAFTS}/${id}/context`],
+      ['get', `${DRAFTS}/${id}/tables-in-documents`],
       ['post', `${DRAFTS}/${id}/context/files`],
       ['get', `${DRAFTS}/${id}/context/files/${randomUUID()}`],
       ['delete', `${DRAFTS}/${id}/context/files/${randomUUID()}`],
@@ -336,6 +343,258 @@ describeIfDb('Drafts of the wizard (PostgreSQL, #1340)', () => {
     });
   });
 
+  describe('how a table was added (#1343)', () => {
+    const added = [
+      { ...ref(undefined, 'pedidos'), via: 'schema' },
+      { ...ref(undefined, 'clientes'), via: 'search', q: `  ${MARK} cli  ` },
+      { ...ref(undefined, 'facturas'), via: 'documents' },
+      ref(undefined, 'proveedores'),
+    ];
+    const bare = () => added.map(({ connectionId: _c, database: _d, schema: _s, table }) => ref(connectionId, table));
+
+    it('is taken by POST and PATCH and returned by GET: the text trimmed, only with a search, the first entry of a table', async () => {
+      const made = await create(ana, {
+        name: name(),
+        connectionIds: [connectionId],
+        selection: [
+          ...added.map((entry) => ({ ...entry, connectionId })),
+          { ...ref(), via: 'documents' },
+          { ...ref(connectionId.toUpperCase(), 'clientes'), via: 'schema' },
+          { ...ref(connectionId, 'devoluciones'), via: 'schema', q: 'x' },
+          { ...ref(connectionId, 'ventas'), q: 'x' },
+          { ...ref(connectionId, 'largo'), via: 'search', q: ` ${'x'.repeat(200)} ` },
+        ],
+      });
+      const expected = [
+        { ...ref(), via: 'schema' },
+        { ...ref(connectionId, 'clientes'), via: 'search', q: `${MARK} cli` },
+        { ...ref(connectionId, 'facturas'), via: 'documents' },
+        ref(connectionId, 'proveedores'),
+        { ...ref(connectionId, 'devoluciones'), via: 'schema' },
+        ref(connectionId, 'ventas'),
+        { ...ref(connectionId, 'largo'), via: 'search', q: 'x'.repeat(200) },
+      ];
+
+      expect(made.selection).toStrictEqual(expected);
+      expect((await api(ana, 'get', `${DRAFTS}/${made.id}`).expect(200)).body.data.selection).toStrictEqual(expected);
+      // A change of something else keeps it
+      expect((await api(ana, 'patch', `${DRAFTS}/${made.id}`).send({ step: 'generate' }).expect(200)).body.data.selection).toStrictEqual(expected);
+      const changed = await api(ana, 'patch', `${DRAFTS}/${made.id}`)
+        .send({ selection: [ref(), { ...ref(), via: 'schema' }] })
+        .expect(200);
+      expect(changed.body.data.selection).toStrictEqual([ref()]);
+    });
+
+    it('400 for another way, a text over 200 characters, NUL or half a character pair; nothing changes', async () => {
+      const draft = await ready();
+
+      for (const extra of [{ via: 'all' }, { via: null }, { via: 'search', q: 'x'.repeat(201) }, { via: 'search', q: 'a\u0000b' }, { via: 'search', q: 'a\ud800' }, { via: 'search', q: 5 }]) {
+        const response = await api(ana, 'patch', `${DRAFTS}/${draft.id}`).send({ selection: [{ ...ref(), ...extra }] });
+        expect([extra, response.status]).toEqual([extra, 400]);
+      }
+      expect((await api(ana, 'get', `${DRAFTS}/${draft.id}`).expect(200)).body.data).toEqual(draft);
+    });
+
+    it('is not part of the run, and a retry of the run has none', async () => {
+      const draft = await ready(ana, { selection: added.map((entry) => ({ ...entry, connectionId })) });
+
+      const run = (await start(ana, draft.id).expect(201)).body.data;
+
+      expect(run.selection).toStrictEqual(bare());
+      expect((await db.semanticModelRun.findUniqueOrThrow({ where: { id: run.id } })).selection).toStrictEqual(bare());
+      expect((await api(ana, 'get', `/semantic-models/runs/${run.id}`).expect(200)).body.data.selection).toStrictEqual(bare());
+      await db.semanticModelRun.update({ where: { id: run.id }, data: { status: 'failed' } });
+      expect((await create(ana, { fromRunId: run.id })).selection).toStrictEqual(bare());
+    });
+
+    it('a run of a body with a selection drops it', async () => {
+      const response = await api(ana, 'post', '/semantic-models/runs')
+        .send({ name: name(), selection: [{ ...ref(), via: 'search', q: 'ped' }] })
+        .expect(201);
+
+      expect(response.body.data.selection).toStrictEqual([ref()]);
+    });
+  });
+
+  describe('the tables that the documents of a draft name (#1343)', () => {
+    const SCHEMA = 'almacen';
+    const SECRET_TABLE = `${MARK.toLowerCase()}_tabla`;
+    const lots = Array.from({ length: 27 }, (_, i) => `hecho_${String(i).padStart(2, '0')}`);
+    let warehouse: string;
+
+    const exec = async (sql: string) => {
+      const client = new Client({ host: process.env.POSTGRES_HOST, port: Number(process.env.POSTGRES_PORT), user: process.env.POSTGRES_USER, password: process.env.POSTGRES_PASSWORD, database });
+      await client.connect();
+      try {
+        await client.query(sql);
+      } finally {
+        await client.end();
+      }
+    };
+
+    /** A connection to the test database, or to a port where nothing answers. */
+    async function realConnection(port = Number(process.env.POSTGRES_PORT)): Promise<string> {
+      const id = randomUUID();
+      await db.dataConnection.create({
+        data: {
+          id, name: `w-${id}`, dbType: 'postgresql', host: process.env.POSTGRES_HOST!, port, databaseName: database, useSsl: false, lastTestResult: true,
+          username: process.env.POSTGRES_USER, encryptedCredential: encrypt(process.env.POSTGRES_PASSWORD!, getEncryptionKey()),
+        },
+      });
+      return id;
+    }
+
+    async function withNotes(notes: (string | [string, string])[], connections = [warehouse]) {
+      const draft = await create(ana, { name: name(), connectionIds: connections });
+      for (const note of notes) {
+        const [fileName, text] = typeof note === 'string' ? ['notas.md', note] : note;
+        await addFile(draft.id, fileName, text);
+      }
+      return draft.id as string;
+    }
+    const addFile = async (draftId: string, fileName: string, text: string) => {
+      const file = await added(ana, draftId, fileName, text);
+      expect(file.readStatus).toBe('read');
+    };
+    const tablesOf = async (id: string, query = '', who = ana) => (await api(who, 'get', `${DRAFTS}/${id}/tables-in-documents${query}`).expect(200)).body.data;
+    const named = (page: any) => page.items.map((t: any) => [t.schema, t.table, t.type, t.sections]);
+
+    beforeAll(async () => {
+      const tables = ['pedidos', 'clientes', 'facturas', 'devoluciones', '"Mix Case Table"', 'sin_mencion', '"order"', '"date"', 'email', SECRET_TABLE, ...lots];
+      await exec(`
+        CREATE SCHEMA ${SCHEMA};
+        CREATE SCHEMA archivo;
+        ${tables.map((table) => `CREATE TABLE ${SCHEMA}.${table} (id int, status text);`).join('\n')}
+        CREATE TABLE archivo.pedidos (id int);
+        CREATE VIEW ${SCHEMA}.ventas_netas AS SELECT id FROM ${SCHEMA}.pedidos;
+      `);
+      warehouse = await realConnection();
+    });
+
+    it('lists the 5 tables a document names, those of most sections first, with what a page needs', async () => {
+      const id = await withNotes([
+        ['reglas.md', `# Pedidos\n\nA row of \`PEDIDOS\` is one order.\n\n# Views\n\nSELECT * FROM ventas_netas JOIN clientes c ON c.id = v.id\n`],
+        ['mas.md', 'clientes and pedidos again, and "Mix Case Table". The facturas table is closed monthly. nothing_here'],
+      ]);
+
+      const page = await tablesOf(id);
+
+      expect(named(page)).toEqual([
+        // Both schemas: the name says neither
+        [ 'archivo', 'pedidos', 'table', 2 ],
+        [ SCHEMA, 'pedidos', 'table', 2 ],
+        [ SCHEMA, 'clientes', 'table', 2 ],
+        [ SCHEMA, 'facturas', 'table', 1 ],
+        [ SCHEMA, 'Mix Case Table', 'table', 1 ],
+        [ SCHEMA, 'ventas_netas', 'view', 1 ],
+      ].sort((a, b) => Number(b[3]) - Number(a[3]) || String(a[1]).toLowerCase().localeCompare(String(b[1]).toLowerCase()) || String(a[0]).localeCompare(String(b[0]))));
+      expect(page.items[0]).toEqual({
+        connectionId: warehouse, connectionName: `w-${warehouse}`, dbType: 'postgresql', database, schema: expect.any(String), table: expect.any(String), type: 'table', sections: expect.any(Number),
+      });
+      expect(page).toMatchObject({ total: 6, page: 1, pageSize: 25, totalPages: 1, partial: [], namesCut: false });
+      expect(page.namesRead).toBeGreaterThan(6);
+    });
+
+    it('takes a schema before a name as that table only', async () => {
+      const id = await withNotes([`Only almacen.pedidos is used.`]);
+
+      expect(named(await tablesOf(id))).toEqual([[SCHEMA, 'pedidos', 'table', 1]]);
+    });
+
+    it('does not list a common word that is a table name, unless its schema stands before it', async () => {
+      const words = await withNotes(['Each order has a date and an email of the person. order.status, date.id']);
+      expect((await tablesOf(words)).items).toEqual([]);
+
+      const qualified = await withNotes(['almacen.order and almacen."date" are tables.']);
+      expect((await tablesOf(qualified)).items.map((t: any) => t.table)).toEqual(['date', 'order']);
+    });
+
+    it('pages: 25, then the rest; at most 100; 400 for a bad page', async () => {
+      const id = await withNotes([lots.join(' ')]);
+
+      const first = await tablesOf(id);
+      const second = await tablesOf(id, '?page=2');
+
+      expect(first).toMatchObject({ total: 27, pageSize: 25, totalPages: 2 });
+      expect([...first.items, ...second.items].map((t: any) => t.table)).toEqual(lots);
+      expect(second.items).toHaveLength(2);
+      expect((await tablesOf(id, '?page=3')).items).toEqual([]);
+      expect((await tablesOf(id, '?pageSize=100')).items).toHaveLength(27);
+      for (const query of ['?page=0', '?page=x', '?pageSize=101', '?pageSize=0']) {
+        await api(ana, 'get', `${DRAFTS}/${id}/tables-in-documents${query}`).expect(400);
+      }
+    });
+
+    it('is empty without a connection, without a context and without a name in it', async () => {
+      const none = await create(ana, {});
+      const bare = await create(ana, { connectionIds: [warehouse] });
+      const silent = await withNotes(['12 + 34.']);
+
+      for (const id of [none.id, bare.id, silent]) expect(await tablesOf(id)).toMatchObject({ items: [], total: 0, totalPages: 0, partial: [], namesRead: 0 });
+    });
+
+    it('reads what a person typed too', async () => {
+      const draft = await create(ana, { connectionIds: [warehouse] });
+      await putContext(ana, draft.id, [{ kind: 'text', title: '', text: 'Use devoluciones.' }]).expect(200);
+
+      expect(named(await tablesOf(draft.id))).toEqual([[SCHEMA, 'devoluciones', 'table', 1]]);
+    });
+
+    it('keeps the tables of one connection when another is not reached, and names that one in partial', async () => {
+      const gone = await realConnection(1);
+      const id = await withNotes(['almacen.pedidos'], [gone, warehouse]);
+
+      const page = await tablesOf(id);
+
+      expect(page.partial).toEqual([{ connectionId: gone, reason: 'discovery_failed' }]);
+      expect(page.items.map((t: any) => t.connectionId)).toEqual([warehouse]);
+    });
+
+    it('404 for a connection of the draft that no longer exists', async () => {
+      const id = await withNotes(['pedidos'], [randomUUID()]);
+
+      await api(ana, 'get', `${DRAFTS}/${id}/tables-in-documents`).expect(404);
+    });
+
+    it('403 without connections:read, and 404 DRAFT_NOT_FOUND for another person', async () => {
+      const permission = await db.permission.findUniqueOrThrow({ where: { name: 'semantic_models:generate' } });
+      const role = await db.role.create({ data: { name: `solo-${randomUUID()}`, rolePermissions: { create: { permissionId: permission.id } } } });
+      const rosa = await userWith(role.name, `rosa.ibarra.${randomUUID()}@example.com`);
+      const own = await create(rosa, {});
+
+      await api(rosa, 'get', `${DRAFTS}/${own.id}`).expect(200);
+      await api(rosa, 'get', `${DRAFTS}/${own.id}/tables-in-documents`).expect(403);
+      const id = await withNotes(['pedidos']);
+      expect((await api(luis, 'get', `${DRAFTS}/${id}/tables-in-documents`).expect(404)).body.code).toBe('DRAFT_NOT_FOUND');
+    });
+
+    it('429 TOO_MANY_REQUESTS after 30 requests of a person in a minute; another person is not held back', async () => {
+      const draft = await create(ana, {});
+      const other = await create(luis, {});
+      for (let i = 0; i < 30; i++) await tablesOf(draft.id);
+
+      const refused = await api(ana, 'get', `${DRAFTS}/${draft.id}/tables-in-documents`).expect(429);
+
+      expect(refused.body).toMatchObject({ code: 'TOO_MANY_REQUESTS', details: { retryAfterSeconds: expect.any(Number) } });
+      await tablesOf(other.id, '', luis);
+    });
+
+    it('logs and audits no name, search text or text of the documents', async () => {
+      const gone = await realConnection(1);
+      const id = await withNotes([`${SECRET_TABLE} holds \`${MARK}_columna\`.`], [warehouse, gone]);
+      await api(ana, 'patch', `${DRAFTS}/${id}`).send({ selection: [{ ...ref(warehouse, SECRET_TABLE), via: 'search', q: `${MARK} q` }] }).expect(200);
+      logged.length = 0;
+      const audits = await db.auditEvent.count();
+
+      expect((await tablesOf(id)).items.map((t: any) => t.table)).toEqual([SECRET_TABLE]);
+
+      const text = JSON.stringify(logged);
+      expect(text).toContain(`Draft ${id}: 1 table(s) named in its context`);
+      expect(`${text}${real.output.text}`.toLowerCase()).not.toContain(MARK.toLowerCase());
+      expect(await db.auditEvent.count()).toBe(audits);
+    });
+  });
+
   describe('a run from a draft', () => {
     it('takes the name, tables and context, keeps the part ids to the model, and the draft is gone', async () => {
       const draft = await ready();
@@ -476,6 +735,29 @@ describeIfDb('Drafts of the wizard (PostgreSQL, #1340)', () => {
         expect((await contextOf(ana, draft.id)).parts).toHaveLength(1);
       }
       expect(await orphans()).toBe(0);
+    });
+
+    it('409 LLM_NOT_CONFIGURED without an AI provider: no run and no audit row, and the draft stays whole (#1370)', async () => {
+      const { LlmService } = require('../src/llm/llm.service');
+      const { BadRequestException } = require('@nestjs/common') as typeof import('@nestjs/common');
+      const draft = await ready(ana);
+      await putContext(ana, draft.id, [{ kind: 'text', title: '', text: 'nota' }]).expect(200);
+      const [runs, audits] = [await db.semanticModelRun.count(), await db.auditEvent.count()];
+      // What LlmService throws for a provider that is missing
+      const none = jest
+        .spyOn(real.module.get(LlmService, { strict: false }) as any, 'getSemanticModelPhaseModels')
+        .mockRejectedValue(new BadRequestException('OpenAI API key not configured'));
+      try {
+        const refused = await start(ana, draft.id);
+        expect([refused.status, refused.body.code]).toEqual([409, 'LLM_NOT_CONFIGURED']);
+      } finally {
+        none.mockRestore();
+      }
+      expect([await db.semanticModelRun.count(), await db.auditEvent.count()]).toEqual([runs, audits]);
+      expect((await contextOf(ana, draft.id)).parts).toHaveLength(1);
+      expect(await orphans()).toBe(0);
+      // Once there is a provider, the same draft starts
+      await start(ana, draft.id).expect(201);
     });
 
     it('makes one run of two requests for one draft at the same time', async () => {

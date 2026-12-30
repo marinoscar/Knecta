@@ -4,7 +4,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http } from 'msw';
 import { server } from '../../../mocks/server';
 import {
-  ALL_PERMISSIONS, LAKE, WAREHOUSE, card, click, closeReview, fail, findCard, ok, openWarehouse, ref, renderWizard,
+  ALL_PERMISSIONS, LAKE, SEARCH, WAREHOUSE, click, closeReview, fail, findSchemaCard, ok, openWarehouse, ref, renderWizard,
   draftOf, review, selectedCount, serveCatalog, tableBox, type, findStep, type FakeConnection, type SeededDraft,
 } from './fixtures';
 
@@ -15,6 +15,12 @@ vi.mock('../../../../components/semantic-models/tables', async () => {
 });
 
 const without = (permission: string) => ALL_PERMISSIONS.filter((p) => p !== permission);
+const ready = () => screen.findByRole('searchbox', { name: SEARCH });
+/** Takes `public` whole from the browse list. */
+async function addPublic() {
+  fireEvent.click(within(await findSchemaCard('public')).getByRole('button', { name: 'Add the whole schema' }));
+  await waitFor(() => expect(selectedCount()).not.toBe('0 tables'));
+}
 
 describe('untested connections', () => {
   const untested: FakeConnection = { ...WAREHOUSE, lastTestedAt: null };
@@ -36,14 +42,14 @@ describe('untested connections', () => {
     serveCatalog({ connections: [untested] });
     server.use(http.post('*/api/connections/:id/test', () => ok({ success: false, message: 'password refused', latencyMs: 1 })));
     const { unmount } = renderWizard({ draft: draftOf([ref('orders')]) });
-    await screen.findByRole('list', { name: 'Sources' });
+    await ready();
     const panel = await review();
     fireEvent.click(await within(panel).findByRole('button', { name: 'Test it' }));
     expect(await screen.findByText('The test failed: password refused')).toBeInTheDocument();
     unmount();
 
     renderWizard({ permissions: without('connections:test'), draft: draftOf([ref('orders')]) });
-    await screen.findByRole('list', { name: 'Sources' });
+    await ready();
     await review();
     expect(await screen.findByText(WARNING)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Test it' })).not.toBeInTheDocument();
@@ -53,8 +59,12 @@ describe('untested connections', () => {
     const imported: FakeConnection = { ...LAKE, name: 'sales.csv', lastTestedAt: null };
     serveCatalog({ connections: [imported], imports: [{ id: 'import-1', connectionId: 'lake' }] });
     renderWizard({ draft: draftOf([ref('orders', { connectionId: 'lake', database: 'raw', schema: '_root' })]) });
-    await waitFor(() => expect(card('sales.csv')).toHaveAccessibleName(/sales\.csv, Data import, 1 selected/));
-    expect(screen.queryByText(/Not tested/)).not.toBeInTheDocument();
+    await ready();
+    click('Back');
+    await findStep('Connections');
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: /^sales\.csv\s*Data import/ })).toBeChecked());
+    expect(screen.queryByText(/Not tested|test/i)).not.toBeInTheDocument();
+    click('Next: tables');
     await review();
     expect(screen.queryByText(WARNING)).not.toBeInTheDocument();
   });
@@ -66,9 +76,7 @@ describe('estimate', () => {
     const listed = tables.map((name) => ({ name, ...(options.columns === undefined ? {} : { columns: options.columns }) }));
     serveCatalog({ connections: [{ ...WAREHOUSE, databases: { sales: { public: listed } } }], columnsPerCall: options.columnsPerCall });
     renderWizard({ permissions: options.permissions });
-    fireEvent.click(await findCard('Warehouse'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Select all, public' }));
-    await waitFor(() => expect(selectedCount()).not.toBe('0 tables'));
+    await addPublic();
     await review();
   }
 
@@ -96,9 +104,8 @@ describe('estimate', () => {
   it('says "more than" when only some columns are known', async () => {
     serveCatalog({ connections: [{ ...WAREHOUSE, databases: { sales: { public: [{ name: 'a', columns: 80 }, 'b'] } } }] });
     renderWizard();
-    fireEvent.click(await findCard('Warehouse'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Select all, public' }));
-    await waitFor(() => expect(selectedCount()).toBe('2 tables'));
+    await addPublic();
+    expect(selectedCount()).toBe('2 tables');
     await review();
     await waitFor(() => expect(fact('Columns to profile')).toBe('more than 80'));
     expect(fact('Estimated time')).toBe('more than 1 to 3 minutes');
@@ -113,7 +120,7 @@ describe('estimate', () => {
   it('learns the column counts of a retried or resumed draft, reading each schema once', async () => {
     const log = serveCatalog();
     renderWizard({ draft: draftOf([ref('orders'), ref('customers')]) });
-    await screen.findByRole('list', { name: 'Sources' });
+    await ready();
     await review();
     await waitFor(() => expect(fact('Columns to profile')).toBe('about 100'));
     expect(log.resolve).toHaveLength(1);
@@ -123,7 +130,7 @@ describe('estimate', () => {
     serveCatalog();
     server.use(http.post('*/api/catalog/tables/resolve', () => fail(503, 'CATALOG_UNAVAILABLE')));
     renderWizard({ draft: draftOf([ref('orders'), ref('customers')]) });
-    await screen.findByRole('list', { name: 'Sources' });
+    await ready();
     await review();
     expect(fact('Columns to profile')).toBe('Not known');
     await closeReview();
@@ -135,7 +142,7 @@ describe('estimate', () => {
   it('warns that tables of two connections are joined in DuckDB', async () => {
     serveCatalog({ connections: [WAREHOUSE, LAKE] });
     renderWizard({ draft: draftOf([ref('orders'), ref('orders', { connectionId: 'lake', database: 'raw', schema: '_root' })]) });
-    await screen.findByRole('list', { name: 'Sources' });
+    await ready();
     await review();
     expect(screen.getByText('Tables from two connections.')).toBeInTheDocument();
     expect(fact('Connections used')).toBe('2');
@@ -145,9 +152,8 @@ describe('estimate', () => {
     serveCatalog({ connections: [{ ...WAREHOUSE, databases: { sales: { public: [{ name: 'a', columns: 100 }] } } }] });
     server.use(http.get('*/api/system-settings', () => fail(500)));
     renderWizard();
-    fireEvent.click(await findCard('Warehouse'));
-    fireEvent.click(await screen.findByRole('button', { name: 'Select all, public' }));
-    await waitFor(() => expect(selectedCount()).toBe('1 table'));
+    await addPublic();
+    expect(selectedCount()).toBe('1 table');
     await review();
     await waitFor(() => expect(fact('Columns to profile')).toBe('about 100'));
     expect(screen.getByText(/the default setting/)).toBeInTheDocument();
@@ -172,7 +178,8 @@ describe('the step "Connections"', () => {
     await waitFor(() => expect(log.saved.at(-1)).toEqual({ connectionIds: ['lake'], selection: [] }), { timeout: 4000 });
     fireEvent.click(next());
     await findStep('Tables');
-    expect(screen.queryByRole('button', { name: /^Warehouse, / })).not.toBeInTheDocument();
+    // Only the ticked one is offered
+    expect(within(screen.getByRole('group', { name: 'Where to search' })).getByRole('button', { name: /^Connection/ })).toHaveTextContent('Lake');
   });
 
   it('cannot choose a source without discovery, and says why', async () => {

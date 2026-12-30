@@ -14,6 +14,7 @@ import { SandboxService } from '../../../sandbox/sandbox.service';
 import { extractTokenUsage } from '../utils/token-tracker';
 import { DataAgentTracer } from '../utils/data-agent-tracer';
 import { extractTextContent } from '../utils/content-extractor';
+import { traceErrorText } from '../../../llm/credential-redaction';
 
 /** A report for checks that could not be evaluated. It does not trigger a revision. */
 function inconclusiveReport(checkName: string, message: string): VerificationReport {
@@ -341,7 +342,7 @@ export function createVerifierNode(
             llm = llmOutcome.report;
           } catch (llmError) {
             // The code checks stand; the acceptance checks were not evaluated (no revision)
-            const msg = llmError instanceof Error ? llmError.message : String(llmError);
+            const msg = traceErrorText(llmError);
             llm = inconclusiveReport('error_bypass', `Verification error; acceptance checks were not verified: ${msg}`);
           }
           report = {
@@ -371,7 +372,7 @@ export function createVerifierNode(
 
       return stateUpdate;
     } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
+      const msg = traceErrorText(error);
       // On error the answer is not blocked, but it is not reported as verified either
       const errorReport = inconclusiveReport('error_bypass', `Verification error; results were not verified: ${msg}`);
       emit({ type: 'phase_artifact', phase: 'verifier', artifact: errorReport });

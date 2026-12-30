@@ -532,6 +532,11 @@ export class DatabricksDriver implements DiscoveryDriver {
       where.push('t.table_schema = ?');
       parameters.push(stored(schema));
     }
+    if (search.names) {
+      // One parameter for all: no name holds a `/`
+      where.push("array_contains(split(?, '/'), t.table_name)");
+      parameters.push(search.names.filter((name) => !name.includes('/')).map(stored).join('/'));
+    }
     if (types.length === 0) where.push('1 = 0');
     else if (!types.includes('TABLE')) where.push(TYPE_IS_VIEW);
     else if (!types.includes('VIEW')) where.push(`NOT (${TYPE_IS_VIEW})`);

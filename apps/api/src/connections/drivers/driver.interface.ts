@@ -59,6 +59,11 @@ export interface TableSearch {
   database?: string;
   /** This one, or the one equal to it without letter case when there is none. */
   schema?: string;
+  /**
+   * Only tables that have exactly one of these names, without letter case; those
+   * the caller needs most come first. Not together with `q` or `schema`.
+   */
+  names?: readonly string[];
   /** Absent: tables and views. */
   types?: readonly TableInfo['type'][];
   /** How many tables the caller needs. A driver that reads all matches at once answers more of them. */

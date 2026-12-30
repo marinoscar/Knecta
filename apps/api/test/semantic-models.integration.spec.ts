@@ -19,12 +19,16 @@ import {
   createMockSemanticModelRun,
 } from './fixtures/test-data.factory';
 import { randomBytes } from 'crypto';
+import { AgentService } from '../src/semantic-models/agent/agent.service';
 
 describe('Semantic Models (Integration)', () => {
   let context: TestContext;
 
   beforeAll(async () => {
     // Set encryption key for tests
+    // A run starts only with a provider (#1370); no model is called
+    process.env.OPENAI_API_KEY = randomBytes(32).toString('base64');
+    jest.spyOn(AgentService.prototype, 'createAgentGraph').mockReturnValue(new Promise(() => undefined) as never);
     process.env.ENCRYPTION_KEY = randomBytes(32).toString('base64');
     context = await createTestApp({ useMockDatabase: true });
   });

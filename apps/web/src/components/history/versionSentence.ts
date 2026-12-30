@@ -176,6 +176,21 @@ function restored(v: HistoryVersion): SentencePart[] {
   return touched(v) > 0 && touched(v) <= v.labels.length ? about(v, 'Restored', '', ` from ${from}`) : withTally(v, `Restored from ${from}`);
 }
 
+/** "Context changed: 1 note added, 2 files replaced"; the counts are absent on versions from before they were stored. */
+function contextChanged({ contextChange: c }: HistoryVersion): SentencePart[] {
+  if (!c) return ['Changed the generation context'];
+  const counts: [n: number, noun: string, done: string][] = [
+    [c.notesAdded, 'note', 'added'],
+    [c.notesChanged, 'note', 'changed'],
+    [c.notesRemoved, 'note', 'removed'],
+    [c.filesAdded, 'file', 'added'],
+    [c.filesReplaced, 'file', 'replaced'],
+    [c.filesRemoved, 'file', 'removed'],
+  ];
+  const words = counts.filter(([n]) => n > 0).map(([n, noun, done]) => `${num(n)} ${noun}${n === 1 ? '' : 's'} ${done}`);
+  return [words.length > 0 ? `Context changed: ${words.join(', ')}` : 'Changed the generation context'];
+}
+
 const SENTENCE: Record<ChangeAction, (v: HistoryVersion, layer: HistoryLayer) => SentencePart[]> = {
   baseline: () => ['History starts here'],
   created: (v, layer) =>
@@ -191,14 +206,14 @@ const SENTENCE: Record<ChangeAction, (v: HistoryVersion, layer: HistoryLayer) =>
   model_edited: (v) => withTally(v, 'Edited the whole document'),
   imported: (v) => [...(v.fileName ? withTally(v, 'Imported ', { name: v.fileName }) : withTally(v, 'Imported a document')), ...domainRenames(v)],
   domains_changed: () => ['Changed the business domains'],
-  context_updated: () => ['Changed the generation context'],
+  context_updated: contextChanged,
   field_remapped: (v) => {
     const field = leading(v, 'field');
     return field ? ['Pointed the field ', { name: field.key }, ' at another column'] : ['Pointed a field at another column'];
   },
   relationship_checked: (v) => about(v, 'Checked', 'Checked a relationship', ' again'),
   metric_checked: (v) => about(v, 'Checked', 'Checked a metric', ' again'),
-  regenerated: (v) => withTally(v, 'Regenerated a part of the model with AI'),
+  regenerated: (v) => withTally(v, v.regenerationScope === 'context_change' ? 'Updated what a changed context affects, with AI' : 'Regenerated a part of the model with AI'),
   maintenance: (v, layer) => withTally(v, `Maintenance of the stored ${SUBJECT_NOUN[layer]}`),
   suite_reinstalled: (v) => withTally(v, 'Installed the benchmark suite again'),
   concept_added: (v) => concept(v, 'Added'),

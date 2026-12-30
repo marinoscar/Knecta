@@ -153,6 +153,7 @@ export function buildSearchTablesQuery(search: TableSearch): { text: string; val
                   OR ($3::text IS NULL AND n.nspname::text COLLATE "default" ILIKE $2))
              AND ($3::text IS NULL OR n.nspname = $3
                   OR (lower(n.nspname::text) = lower($3) AND NOT EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = $3)))
+             ${search.names ? 'AND lower(c.relname::text COLLATE "default") = ANY(SELECT lower(asked COLLATE "default") FROM unnest($7::text[]) AS asked)' : ''}
          ), page AS (
            SELECT * FROM found
            WHERE $4::text IS NULL OR (lower(name), name, "schema") > (lower($4::text COLLATE "C"), $4::text, $5::text)
@@ -172,6 +173,7 @@ export function buildSearchTablesQuery(search: TableSearch): { text: string; val
       name,
       schema,
       search.limit + 1,
+      ...(search.names ? [search.names] : []),
     ],
   };
 }

@@ -3,7 +3,10 @@ import { PROVENANCE_KINDS } from './elements/provenance';
 import { OutOfDateOntologySchema } from '../change-history/history.responses';
 import { DOCUMENT_READ_CODES } from '../common/documents/document.types';
 import { JobProgressSchema } from '../common/jobs/job-progress.responses';
+import { CatalogPartialSchema } from '../catalog/catalog.responses';
+import { CONTEXT_CHANGE_KINDS } from './context/context-impact';
 import { DRAFT_STEPS } from './dto/model-draft.dto';
+import { SELECTED_VIA } from './sources/run-selection';
 import { component, dateTime, deprecated, jsonColumn, openObject, pageOf } from '../openapi/response-schema';
 
 export const OssieSchemaProblemSchema = component(
@@ -1386,6 +1389,26 @@ export const ContextMeasureSchema = component(
   }),
 );
 
+const touched = {
+  everything: z.boolean().describe('A note or a section about no table in particular changed: `datasets` and `metrics` then hold every one of the model.'),
+  datasets: z.array(z.string()).describe('Names, in the order of the model.'),
+  metrics: z.array(z.string()).describe('Those whose formula uses one of the datasets.'),
+};
+
+export const ContextImpactSchema = component(
+  'ContextImpact',
+  z.object({
+    changes: z.array(z.object({
+      kind: z.enum(CONTEXT_CHANGE_KINDS).describe('`file_replaced`: a file with other content, or one that took the place of a file of the same name, without case.'),
+      partId: z.string().nullable().describe('The stored part; null for an added one.'),
+      title: z.string().describe('The file name, or the title of a note, which is mostly empty.'),
+      ...touched,
+    })).describe('What was added or changed, in the order of the new list, then what was removed. Another order alone is not listed.'),
+    ...touched,
+    unchanged: z.boolean().describe('Saving these parts would write nothing.'),
+  }),
+);
+
 export const GenerationContextSchema = component(
   'GenerationContext',
   z.object({
@@ -1446,7 +1469,34 @@ const draftTimes = {
   expiresAt: dateTime().describe('When the draft is deleted, unless it is changed before.'),
 };
 
-export const ModelDraftSchema = component('ModelDraft', z.object({ ...draftFields, selection: z.array(TableReferenceSchema), ...draftTimes }));
+export const DraftTableSchema = component(
+  'DraftTable',
+  TableReferenceSchema.extend({
+    via: z.enum(SELECTED_VIA).optional().describe('How the table was added: with its whole schema, with all tables of a search, or from the tables named in the documents. Absent: picked one by one.'),
+    q: z.string().optional().describe('Only with `via` `search`: the search text.'),
+  }).describe('A table of a draft, with how it was added.'),
+);
+
+export const ModelDraftSchema = component('ModelDraft', z.object({ ...draftFields, selection: z.array(DraftTableSchema), ...draftTimes }));
+
+export const DraftDocumentTablesSchema = component(
+  'DraftDocumentTables',
+  z.object({
+    ...pageOf(z.object({
+      connectionId: z.string(),
+      connectionName: z.string(),
+      dbType: z.string(),
+      database: z.string(),
+      schema: z.string(),
+      table: z.string(),
+      type: z.enum(['files', 'table', 'view']),
+      sections: z.number().describe('Sections of the context that name the table.'),
+    })),
+    partial: z.array(CatalogPartialSchema).describe('Connections of which tables may be missing, as in `GET /catalog/tables`.'),
+    namesRead: z.number().describe('Names from the context that were looked up, at most 500.'),
+    namesCut: z.boolean().describe('The context holds more names that look like names of tables than were looked up. Plain words of a sentence are looked up only as far as there is room, and leaving them out does not count.'),
+  }).describe('The tables that the context of a draft names, those named in most sections first.'),
+);
 
 export const ModelDraftListSchema = component(
   'ModelDraftList',
