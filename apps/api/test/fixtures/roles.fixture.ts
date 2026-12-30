@@ -9,7 +9,7 @@ export const roleFixtures = {
   },
   viewer: {
     name: 'viewer',
-    description: 'Read-only access',
+    description: 'Can view content, ask questions and manage own settings',
   },
 };
 
