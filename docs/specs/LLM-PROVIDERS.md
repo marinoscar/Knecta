@@ -422,7 +422,7 @@ List all enabled providers. Used by the agent configuration UI. The question box
 }
 ```
 
-Note: This endpoint returns the `LLMProviderInfo` shape (no `config` field). Sensitive credentials are not exposed. For a caller with `llm_providers:write`, each provider also has `lastTestedAt`, `lastTestResult`, `lastTestMessage` and `lastTestChecks`; other callers do not get them, because a provider's error text can name an account or a deployment.
+Note: This endpoint returns the `LLMProviderInfo` shape (no `config` field). Sensitive credentials are not exposed. `model` (the name at the provider) is for callers with `llm_providers:write` only, as are `lastTestedAt`, `lastTestResult`, `lastTestMessage` and `lastTestChecks`: the name can be that of a model the caller was not given ([Who can use a model](#who-can-use-a-model)), and a provider's error text can name an account or a deployment.
 
 `?scope=all` (`llm_providers:write`) lists every provider, disabled ones too, in the shape of `GET /api/llm/providers/:id`, each with its `models` ([shape](#model-endpoints)).
 

@@ -7,7 +7,9 @@ const CONTRIBUTOR = [
   'data_agent:read', 'data_agent:write', 'data_agent:delete', 'data_imports:read', 'data_imports:write', 'data_imports:delete', 'llm_providers:read',
 ];
 
-export function accessShots({ ago, page, adminPermissions, smField, smExt, smRow, smCounts, concept, link }) {
+const VIEWER = ['user_settings:read', 'user_settings:write', 'connections:read', 'semantic_models:read', 'ontologies:read', 'data_agent:read', 'data_agent:write', 'data_agent:delete', 'data_imports:read', 'llm_providers:read'];
+
+export function accessShots({ ago, page, adminPermissions, smField, smExt, smRow, smCounts, concept, link, answerCard }) {
   const person = (id, email, displayName, role, permissions) => ({
     id, email, displayName, profileImageUrl: null, roles: [{ name: role }], permissions, isActive: true, createdAt: ago(60 * 24 * 90), isSuperAdmin: role === 'admin',
     signInMethods: [{ provider: 'google', email, linkedAt: ago(60 * 24 * 60) }], password: { set: false, changedAt: null, mustChange: false },
@@ -16,6 +18,9 @@ export function accessShots({ ago, page, adminPermissions, smField, smExt, smRow
   const javier = person('u-javier', 'javier.castillo@example.com', 'Javier Castillo', 'admin', adminPermissions);
   const maria = person('u-maria', 'maria.lopez@example.com', 'María López', 'contributor', CONTRIBUTOR);
   const andres = person('u-andres', 'andres.vega@example.com', 'Andrés Vega', 'contributor', CONTRIBUTOR);
+  const sofia = person('u-sofia', 'sofia.ramirez@example.com', 'Sofía Ramírez', 'viewer', VIEWER);
+  const lucia = person('u-lucia', 'lucia.herrera@example.com', 'Lucía Herrera', 'viewer', VIEWER);
+  const diego = person('u-diego', 'diego.morales@example.com', 'Diego Morales', 'contributor', CONTRIBUTOR);
 
   /** `access` of an item as `viewer` sees it; `shared` is only for the owner, and administrators own everything. */
   const access = (viewer, owner, shared = 'private', level = 'use', extra = {}) => {
@@ -128,6 +133,52 @@ export function accessShots({ ago, page, adminPermissions, smField, smExt, smRow
     metrics: [{ name: 'operating_cost', label: 'Operating cost', datasets: [0] }], totals: { datasets: 6, fields: 41, relationships: 5, metrics: 1 }, truncated: false,
   };
 
+  // --- Home and chats of people who reach little (ACC.11, #1385) ----------------------------------------------------
+  const homeOntology = { id: 'ao-fin', name: 'Finance', description: 'Revenue, costs, invoices and cost centers', conceptCount: 7, datasetCount: 6, verifiedAnswerCount: 8, valuesRefreshedAt: ago(120), outOfDate: false };
+  const answered = (verified, caveatCount = 0) => ({ status: 'answered', mode: 'standard', verified, caveatCount });
+  const recentChats = [
+    { id: 'ach-1', name: 'Operating costs by quarter', ontologyId: 'ao-fin', ontologyName: 'Finance', updatedAt: ago(25), lastAnswer: answered(true) },
+    { id: 'ach-2', name: 'Invoices over 30 days old by supplier', ontologyId: 'ao-fin', ontologyName: 'Finance', updatedAt: ago(60 * 3), lastAnswer: answered(false) },
+    { id: 'ach-3', name: 'Budget and actual cost by cost center', ontologyId: 'ao-fin', ontologyName: 'Finance', updatedAt: ago(60 * 27), lastAnswer: answered(false) },
+  ];
+  const starters = ['Operating costs by quarter', 'Unpaid invoices by supplier', 'Budget and actual cost by cost center', 'Revenue by month this year'].map((text, i) => ({ text, source: i < 2 ? 'verified_query' : 'template' }));
+
+  const rows = [['Q1 2026', 412300], ['Q2 2026', 438900], ['Q3 2026', 465200], ['Q4 2026', 431700]];
+  const sql = "SELECT CONCAT('Q', EXTRACT(QUARTER FROM i.invoice_date), ' 2026') AS quarter,\n  SUM(i.net_amount) AS operating_cost\nFROM public.invoices i\nWHERE i.invoice_date >= DATE '2026-01-01' AND i.invoice_date < DATE '2027-01-01'\nGROUP BY 1\nORDER BY 1";
+  const base = answerCard.messages[1].metadata;
+  const costChat = {
+    id: 'ach-1', name: 'Operating costs by quarter', ontologyId: 'ao-fin', ontology: { id: 'ao-fin', name: 'Finance', status: 'ready', datasetCount: 6, semanticModelId: 'am-fin' }, ownerId: sofia.id,
+    createdAt: ago(60 * 26), updatedAt: ago(60 * 26), ontologyAccess: 'none', lastAnswer: answered(true),
+    messages: [
+      { id: 'amsg-1', chatId: 'ach-1', role: 'user', content: 'What were operating costs by quarter in 2026?', status: 'complete', createdAt: ago(60 * 26) },
+      {
+        id: 'amsg-2', chatId: 'ach-1', role: 'assistant', status: 'complete', createdAt: ago(60 * 26 - 1),
+        content: `Operating costs were highest in the third quarter: **$465,200**.\n\nThey rose from $412,300 in the first quarter and fell to $431,700 in the fourth.\n\n| Quarter | Operating cost |\n|---|---:|\n${rows.map(([a, b]) => `| ${a} | $${b.toLocaleString('en-US')} |`).join('\n')}`,
+        metadata: {
+          ...base, datasetsUsed: ['invoices'], toolCalls: [{ phase: 'executor', name: 'query_database', args: { sql }, result: '4 rows' }], verifiedQueryUsed: { id: 'avq-1', question: 'Operating costs by quarter' }, caveats: [],
+          dataLineage: { datasets: ['invoices'], joins: [], grain: 'quarter', rowCount: 4, timeWindow: '1 January to 31 December 2026' },
+          evidence: {
+            ...base.evidence, concepts: [{ name: 'Invoice', definition: 'A bill a supplier sends us.', rulesApplied: [] }], path: [], mappings: [{ concept: 'Invoice', dataset: 'invoices', fields: ['invoice_date', 'net_amount'] }],
+            metrics: [{ name: 'operating_cost', expression: 'SUM(net_amount)', fingerprint: 'f1', usage: 'verbatim' }], datasets: ['invoices'], columns: ['invoices.invoice_date', 'invoices.net_amount'], joins: [],
+            filters: [], timeWindow: '1 January to 31 December 2026', grain: 'quarter', queries: [{ queryId: 'step-1', sql, engine: 'warehouse', rowCount: 4, truncated: false, executedAt: ago(60 * 26 - 1) }],
+            verifiedQuery: { id: 'avq-1', question: 'Operating costs by quarter', verifiedBy: 'María López', verifiedAt: ago(60 * 24 * 12) }, checks: [{ name: 'row_count', outcome: 'ok', detail: '4 rows' }], caveats: [],
+          },
+          stepResults: [{
+            stepId: 1, description: 'Operating costs by quarter', strategy: 'sql', sqlResult: { rowCount: 4, columns: ['quarter', 'operating_cost'], data: '', truncated: false, rows },
+            columns: [{ name: 'quarter', label: 'Quarter', type: 'string' }, { name: 'operating_cost', label: 'Operating cost', type: 'number' }],
+            chartSpec: { type: 'bar', title: 'Operating costs by quarter', xAxisLabel: 'Quarter', yAxisLabel: 'Operating cost', layout: 'vertical', categories: rows.map((r) => r[0]), series: [{ label: 'Operating cost', data: rows.map((r) => r[1]) }], alternatives: ['bar', 'line'] },
+          }],
+        },
+      },
+    ],
+  };
+  const chatList = [costChat, ...recentChats.slice(1).map((c) => ({ ...c, ontology: { id: c.ontologyId, name: c.ontologyName }, createdAt: c.updatedAt, ownerId: sofia.id, ontologyAccess: 'none' }))];
+  /** Of someone who reaches this many of each and may not create a connection. */
+  const home = (state, counts, extra = {}) => ({
+    state, defaultOntologyId: null, ontologies: [], recentChats: [], attention: [], counts: { connections: 0, semanticModels: 0, ontologies: 0, dataImports: 0, ...counts }, canCreateConnections: false, setup: null, sectionErrors: [], ...extra,
+  });
+  const viewerHome = home('ready', { ontologies: 1 }, { defaultOntologyId: 'ao-fin', ontologies: [homeOntology], recentChats });
+
   // --- Who has access ---------------------------------------------------------------------------------------------
   const user = (p) => ({ kind: 'user', id: p.id, name: p.displayName, detail: p.email });
   const FINANCE_ANALYSTS = { kind: 'group', id: 'g-finance', name: 'Finance analysts', detail: 2 };
@@ -150,7 +201,8 @@ export function accessShots({ ago, page, adminPermissions, smField, smExt, smRow
     const mine = own(p, q);
     if (mine !== undefined) return mine;
     if (p === '/auth/me') return user;
-    if (p === '/user-settings') return { theme: 'dark', profile: { displayName: user.displayName, useProviderImage: true, customImageUrl: null }, defaultProvider: 'p-1', updatedAt: ago(60), version: 3 };
+    if (p === '/user-settings') return { theme: 'dark', profile: { displayName: user.displayName, useProviderImage: true, customImageUrl: null }, defaultModelId: null, updatedAt: ago(60), version: 3 };
+    if (/\/starter-questions$/.test(p)) return { ontologyId: 'ao-fin', questions: starters };
     if (p === '/connections') return page(connections.map((c) => (user === javier ? c : asUsed(c))));
     if (SHARING[p]) return SHARING[p];
     if (p === '/access/subjects') return SUBJECTS;
@@ -191,9 +243,6 @@ export function accessShots({ ago, page, adminPermissions, smField, smExt, smRow
   const financePage = (viewer, level) => as(viewer, (p) => (p === '/ontologies/ao-fin' ? finance(viewer, 'some', level) : undefined));
 
   // --- Administration: Groups and Access review (ACC.10, #1384) ----------------------------------------------------
-  const sofia = person('u-sofia', 'sofia.ramirez@example.com', 'Sofía Ramírez', 'contributor', CONTRIBUTOR);
-  const lucia = person('u-lucia', 'lucia.herrera@example.com', 'Lucía Herrera', 'viewer', []);
-  const diego = person('u-diego', 'diego.morales@example.com', 'Diego Morales', 'contributor', CONTRIBUTOR);
   const named = ({ id, displayName }) => ({ id, displayName });
   const group = (id, name, description, members, grantCount) => ({ id, name, description, memberCount: members.length, members: members.map(named), grantCount });
   const GROUPS = [
@@ -231,8 +280,19 @@ export function accessShots({ ago, page, adminPermissions, smField, smExt, smRow
     await p.getByRole('option').first().click();
   };
   const adminShot = (name, path, extra) => shot(name, `/admin/settings/${path}`, javier, { respond: administration, ...extra });
+  const homeOf = (user, summary) => as(user, (p) => (p === '/home/summary' ? summary : undefined));
 
   return [
+    shot('access-home-viewer', '/', sofia, { respond: homeOf(sofia, viewerHome) }),
+    shot('access-nothing-shared', '/', lucia, { respond: homeOf(lucia, home('nothing_shared', {})) }),
+    shot('access-not-found', '/ontologies/ao-fin', diego, { mock: (_method, p) => (/^\/api\/ontologies\/ao-fin/.test(p) ? { status: 404, json: { code: 'NOT_FOUND', message: 'Ontology with ID ao-fin not found' } } : undefined) }),
+    // The chat has no public link, which the API answers with 404: nothing is offered to share.
+    shot('access-chat-removed', '/agent/ach-1', sofia, { settle: 2000, mock: (_method, p) => (/\/data-agent\/chats\/ach-1\/share$/.test(p) ? { status: 404, json: { code: 'NOT_FOUND', message: 'No active share found' } } : undefined), respond: as(sofia, (p) => {
+      if (p === '/home/summary') return home('nothing_shared', {}, { recentChats: recentChats.map((c) => ({ ...c, ontologyAccess: 'none' })) });
+      if (p === '/data-agent/chats') return page(chatList);
+      if (p === '/data-agent/chats/ach-1') return costChat;
+      return undefined;
+    }) }),
     shot('access-connections', '/connections', javier),
     shot('access-connections-used', '/connections', maria),
     shot('access-ontologies', '/ontologies', maria, { respond: privateFinance }),

@@ -208,7 +208,7 @@ function Run({ summary }: { summary: Detail['summary'] }) {
   );
 }
 
-function VerifiedCard({ detail, ontologyId, ontologyName, canWrite, onSave }: { detail: Detail; ontologyId: string; ontologyName: string | null; canWrite: boolean; onSave: () => void }) {
+function VerifiedCard({ detail, ontologyId, ontologyName, canWrite, onSave }: { detail: Detail; ontologyId: string; ontologyName: string | null; canWrite?: boolean; onSave: () => void }) {
   const { user } = useAuth();
   const { verifiedQuery: saved, summary, canSaveVerified: can } = detail;
   const link = (
@@ -251,6 +251,8 @@ function VerifiedCard({ detail, ontologyId, ontologyName, canWrite, onSave }: { 
   if (!can.allowed || !can.sql) {
     return <Typography variant="body2">{cannotSaveText(detail)}</Typography>;
   }
+  // The access is still being read
+  if (canWrite === undefined) return <CardSkeleton />;
   if (!canWrite) {
     return <Typography variant="body2">You need permission to manage this ontology.</Typography>;
   }
@@ -316,7 +318,8 @@ export function AnswerDetail({ ontologyId, messageId, back, pathOf, linkState }:
 
   const [detail, setDetail] = useState<Detail | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const [ontology, setOntology] = useState<Ontology | null>(null);
+  /** Undefined while it is read; null when that failed or is not needed. */
+  const [ontology, setOntology] = useState<Ontology | null | undefined>(canReadOntology ? undefined : null);
   const canWrite = useItemAccess('ontology', ontology).canEdit;
   /** The latest review, read when the dialog opens; null while it is closed. */
   const [recording, setRecording] = useState<{ review: AnswerReview | null } | null>(null);
@@ -350,7 +353,9 @@ export function AnswerDetail({ ontologyId, messageId, back, pathOf, linkState }:
       .then((found) => {
         if (!cancelled) setOntology(found);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!cancelled) setOntology(null);
+      });
     return () => {
       cancelled = true;
     };
@@ -478,7 +483,7 @@ export function AnswerDetail({ ontologyId, messageId, back, pathOf, linkState }:
           </Section>
           <Section title="Verified query" accent>
             <VerifiedCard
-              canWrite={canWrite}
+              canWrite={ontology === undefined ? undefined : canWrite}
               detail={detail}
               ontologyId={ontologyId}
               ontologyName={ontology?.name ?? null}

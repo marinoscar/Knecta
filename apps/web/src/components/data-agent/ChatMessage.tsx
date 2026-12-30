@@ -33,6 +33,8 @@ import { SourceRefusalNote } from './SourceRefusalNote';
 interface ChatMessageProps {
   message: DataChatMessage;
   onClarificationAnswer?: (response: string) => void;
+  /** False: a question back is shown with nothing to answer. */
+  canAnswer?: boolean;
   onProceedWithAssumptions?: () => void;
   isStreaming?: boolean;
   /** "Save as verified query" (DA2.15); given only to users with ontologies:write, for answers that ran SQL and did not fail verification. */
@@ -295,6 +297,7 @@ export function ChatMessage(props: ChatMessageProps) {
 function MessageBody({
   message,
   onClarificationAnswer,
+  canAnswer = true,
   onProceedWithAssumptions,
   isStreaming,
   onMarkVerified,
@@ -520,7 +523,7 @@ function MessageBody({
               onAnswer={(response) => onClarificationAnswer?.(response)}
               onProceedWithAssumptions={() => onProceedWithAssumptions?.()}
               disabled={isStreaming}
-              readOnly={readOnly}
+              readOnly={readOnly || !canAnswer}
             />
           )}
 

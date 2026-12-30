@@ -2,6 +2,7 @@ import { writeFileSync } from 'fs';
 import { resolve } from 'path';
 import { Command } from 'commander';
 import { apiRequest } from '../lib/api-client.js';
+import { AccessRefusedError } from '../lib/access-errors.js';
 import { GLYPHS, c } from '../utils/brand.js';
 import * as output from '../utils/output.js';
 import { cliTimeOptions, formatCliTime, localTimeOptions, timeZoneLabel, type CliTimeOptions } from '../utils/time.js';
@@ -393,6 +394,7 @@ export function exitCodeFor(run: Pick<DoctorRunSummary, 'status' | 'counts'>, fa
 /** Whether a failed poll is worth another try: the network, a restart, a rate limit. */
 function isTransient(error: unknown): boolean {
   if (error instanceof DoctorApiError) return error.status >= 500 || error.status === 408 || error.status === 429;
+  if (error instanceof AccessRefusedError) return false;
   // A refresh of the session that fails on the network reads "Session expired", so that is tried again too.
   return !(error as Error).message.startsWith('Not authenticated');
 }

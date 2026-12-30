@@ -6,6 +6,16 @@ interface OntologyUnavailableNoticeProps {
   deleting?: boolean;
 }
 
+/** In place of the question box of a chat whose ontology the person no longer has access to (#1385). */
+export function OntologyAccessRemovedNotice() {
+  return (
+    <Alert severity="warning" role="status" sx={{ mx: 2, mb: 2 }}>
+      You no longer have access to this ontology. You can read this chat, but not ask new questions. Ask its owner or an administrator if you
+      still need it.
+    </Alert>
+  );
+}
+
 /**
  * Shown above the (disabled) composer of a chat whose ontology is switched off
  * for the Data Agent. The chat stays readable; new questions wait until the

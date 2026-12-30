@@ -261,10 +261,10 @@ describe('DataAgentService', () => {
       mockPrisma.dataChat.findMany.mockResolvedValue(mockChats as any);
       mockPrisma.dataChat.count.mockResolvedValue(1);
 
-      const result = await service.findChats(query, mockUserId);
+      const result = await service.findChats(query, { id: mockUserId, permissions: [], roles: [] } as never);
 
       expect(result).toEqual({
-        items: mockChats.map((c) => ({ ...c, lastAnswer: null })),
+        items: mockChats.map((c) => ({ ...c, lastAnswer: null, ontologyAccess: 'ok' })),
         total: 1,
         page: 1,
         pageSize: 20,
@@ -309,7 +309,7 @@ describe('DataAgentService', () => {
       mockPrisma.dataChat.findMany.mockResolvedValue([]);
       mockPrisma.dataChat.count.mockResolvedValue(0);
 
-      const result = await service.findChats(query, mockUserId);
+      const result = await service.findChats(query, { id: mockUserId, permissions: [], roles: [] } as never);
 
       expect(result.items).toHaveLength(0);
       expect(result.total).toBe(0);
@@ -328,7 +328,7 @@ describe('DataAgentService', () => {
       mockPrisma.dataChat.findMany.mockResolvedValue([]);
       mockPrisma.dataChat.count.mockResolvedValue(0);
 
-      await service.findChats(query, mockUserId);
+      await service.findChats(query, { id: mockUserId, permissions: [], roles: [] } as never);
 
       expect(mockPrisma.dataChat.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -377,7 +377,7 @@ describe('DataAgentService', () => {
         ] as any);
         mockPrisma.dataChat.count.mockResolvedValue(7);
 
-        const result = await service.findChats(baseQuery, mockUserId);
+        const result = await service.findChats(baseQuery, { id: mockUserId, permissions: [], roles: [] } as never);
 
         expect(result.items.map((i: any) => i.lastAnswer)).toEqual([
           { status: 'answered', mode: 'standard', verified: true, caveatCount: 2 },
@@ -408,7 +408,7 @@ describe('DataAgentService', () => {
             ) as any,
           );
           mockPrisma.dataChat.count.mockResolvedValue(n);
-          const result = await service.findChats({ ...baseQuery, pageSize: Math.max(n, 1) }, mockUserId);
+          const result = await service.findChats({ ...baseQuery, pageSize: Math.max(n, 1) }, { id: mockUserId, permissions: [], roles: [] } as never);
           expect(result.items).toHaveLength(n);
           return (
             mockPrisma.dataChat.findMany.mock.calls.length +
@@ -428,7 +428,7 @@ describe('DataAgentService', () => {
         mockPrisma.dataChat.findMany.mockResolvedValue([]);
         mockPrisma.dataChat.count.mockResolvedValue(0);
 
-        await service.findChats({ ...baseQuery, search: 'x' }, mockUserId);
+        await service.findChats({ ...baseQuery, search: 'x' }, { id: mockUserId, permissions: [], roles: [] } as never);
 
         const listWhere = (mockPrisma.dataChat.findMany.mock.calls[0][0] as any).where;
         const countWhere = (mockPrisma.dataChat.count.mock.calls[0][0] as any).where;
@@ -445,7 +445,7 @@ describe('DataAgentService', () => {
         ] as any);
         mockPrisma.dataChat.count.mockResolvedValue(1);
 
-        const result = await service.findChats({ ...baseQuery, mode: 'deep_research' }, mockUserId);
+        const result = await service.findChats({ ...baseQuery, mode: 'deep_research' }, { id: mockUserId, permissions: [], roles: [] } as never);
 
         expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(1);
         // The owner is bound as a parameter of the query, never concatenated into it.
@@ -467,7 +467,7 @@ describe('DataAgentService', () => {
         mockPrisma.dataChat.findMany.mockResolvedValue([]);
         mockPrisma.dataChat.count.mockResolvedValue(0);
 
-        await service.findChats(baseQuery, mockUserId);
+        await service.findChats(baseQuery, { id: mockUserId, permissions: [], roles: [] } as never);
 
         expect(mockPrisma.$queryRaw).not.toHaveBeenCalled();
         expect((mockPrisma.dataChat.findMany.mock.calls[0][0] as any).where.id).toBeUndefined();
@@ -483,7 +483,7 @@ describe('DataAgentService', () => {
           ] as any);
           mockPrisma.dataChat.count.mockResolvedValue(1);
 
-          await service.findChats({ ...baseQuery, search: 'quarterly revenue zeta' }, mockUserId);
+          await service.findChats({ ...baseQuery, search: 'quarterly revenue zeta' }, { id: mockUserId, permissions: [], roles: [] } as never);
 
           for (const spy of spies) {
             for (const call of spy.mock.calls) {
@@ -506,7 +506,7 @@ describe('DataAgentService', () => {
       mockPrisma.dataChat.findMany.mockResolvedValue([]);
       mockPrisma.dataChat.count.mockResolvedValue(0);
 
-      await service.findChats(query, mockUserId);
+      await service.findChats(query, { id: mockUserId, permissions: [], roles: [] } as never);
 
       const listWhere = (mockPrisma.dataChat.findMany.mock.calls[0][0] as any).where;
       const countWhere = (mockPrisma.dataChat.count.mock.calls[0][0] as any).where;

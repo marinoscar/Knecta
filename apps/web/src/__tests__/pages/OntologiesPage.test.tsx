@@ -950,9 +950,10 @@ describe('OntologiesPage', () => {
       render(<OntologiesPage />);
       await user.click(await screen.findByRole('button', { name: 'Delete Ventas regionales' }));
       const dialog = await screen.findByRole('dialog');
-      expect(await within(dialog).findByText(/^The semantic model, its connections and the data in your warehouse\./)).toBeInTheDocument();
+      expect(await within(dialog).findByText(/^The semantic model it was built from, its connections and the data in your warehouse\./)).toBeInTheDocument();
       expect(dialog).not.toHaveTextContent('this ontology used none of them');
       expect(dialog).not.toHaveTextContent('undefined');
+      expect(dialog).not.toHaveTextContent('create a new ontology');
     });
   });
 });

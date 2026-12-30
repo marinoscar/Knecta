@@ -2,7 +2,7 @@
 
 Who may see, use, change and share a connection, a semantic model and an ontology, and who may use a model of an LLM provider. Epic [#1372](https://github.com/marinoscar/knecta/issues/1372). This is the design of record. Approved screens: [`docs/ux/mocks/access-control/`](../ux/mocks/access-control/README.md) (sample data, dark theme).
 
-**Status: in force on the Share API, on connections, the catalog, schema discovery and data imports, on every route under `/api/semantic-models` and `/api/ontologies`, in the Data Agent, through MCP, on home and in work in progress. The web shows owner and access, and has the Share dialog, for LLM models too, Groups and Access review.** Guide for administrators: [ACCESS-CONTROL](../guides/ACCESS-CONTROL.md). Built: the tables and owner columns ([ACC.1](https://github.com/marinoscar/knecta/issues/1375)), the groups API ([ACC.2](https://github.com/marinoscar/knecta/issues/1376)), the access check, Share API and route declaration ([ACC.3](https://github.com/marinoscar/knecta/issues/1377)), connections, the catalog and data imports ([ACC.4](https://github.com/marinoscar/knecta/issues/1378), [section 6](#6-connections-catalog-discovery-and-data-imports)), semantic models ([ACC.5](https://github.com/marinoscar/knecta/issues/1379), [section 7](#7-semantic-models)), ontologies ([ACC.6](https://github.com/marinoscar/knecta/issues/1380), [section 8](#8-ontologies)), the ways to ask ([ACC.7](https://github.com/marinoscar/knecta/issues/1381), sections [9](#9-data-agent) and [10](#10-mcp-home-and-work-in-progress)), the switches for public links and new connections ([ACC.8](https://github.com/marinoscar/knecta/issues/1382), [section 14](#14-switches)), and the Share dialog, owner and access in the web ([ACC.9](https://github.com/marinoscar/knecta/issues/1383), [section 15](#15-web-app-and-cli)), the Groups and Access review pages with their API ([ACC.10](https://github.com/marinoscar/knecta/issues/1384), sections [13](#13-access-review-api) and [15](#built-acc10)). Who can use an LLM model ([#1392](https://github.com/marinoscar/knecta/issues/1392)) is built for the Share API, `GET /api/llm/models` and every Data Agent question, on the web, with a personal access token and through MCP ([MDL.7](https://github.com/marinoscar/knecta/issues/1393)). There is no row-level security. Everything below that is not marked built in [Status](#18-status) is the design to build, not what Knecta does today.
+**Status: in force on the Share API, on connections, the catalog, schema discovery and data imports, on every route under `/api/semantic-models` and `/api/ontologies`, in the Data Agent, through MCP, on home and in work in progress. The web shows owner and access, has the Share dialog, for LLM models too, Groups and Access review, and tells a person without access what they can do.** Guide for administrators: [ACCESS-CONTROL](../guides/ACCESS-CONTROL.md). Built: the tables and owner columns ([ACC.1](https://github.com/marinoscar/knecta/issues/1375)), the groups API ([ACC.2](https://github.com/marinoscar/knecta/issues/1376)), the access check, Share API and route declaration ([ACC.3](https://github.com/marinoscar/knecta/issues/1377)), connections, the catalog and data imports ([ACC.4](https://github.com/marinoscar/knecta/issues/1378), [section 6](#6-connections-catalog-discovery-and-data-imports)), semantic models ([ACC.5](https://github.com/marinoscar/knecta/issues/1379), [section 7](#7-semantic-models)), ontologies ([ACC.6](https://github.com/marinoscar/knecta/issues/1380), [section 8](#8-ontologies)), the ways to ask ([ACC.7](https://github.com/marinoscar/knecta/issues/1381), sections [9](#9-data-agent) and [10](#10-mcp-home-and-work-in-progress)), the switches for public links and new connections ([ACC.8](https://github.com/marinoscar/knecta/issues/1382), [section 14](#14-switches)), the Share dialog, owner and access in the web ([ACC.9](https://github.com/marinoscar/knecta/issues/1383), [section 15](#15-web-app-and-cli)), the Groups and Access review pages with their API ([ACC.10](https://github.com/marinoscar/knecta/issues/1384), sections [13](#13-access-review-api) and [15](#built-acc10)), and what a person without access sees ([ACC.11](https://github.com/marinoscar/knecta/issues/1385), [section 15](#built-acc11)). There is no row-level security. What proves it: [Proof](#proof).
 
 ## Contents
 
@@ -374,11 +374,15 @@ A change to anything else in the document counts for all sources.
 | A run without a model yet | The person who started it, and administrators |
 | Unknown run, or a run of a model you have no access to | The same 404 |
 
+The stored report of a regeneration has every ontology it left out of date. An answer names those the reader reaches in `report.regeneration.outOfDateOntologies` and counts the others, and those deleted since, in `outOfDateOntologiesHidden`: in the run lists, one run, the answers to starting and cancelling one, and the last event of its stream. When access cannot be read, none is named (`apps/api/src/semantic-models/runs/report-ontologies.ts`).
+
 The `sources` of a run name the connections of its model to everyone who reads it, and of a run without a model all of them. A connection that the model does not have, of a run that should have added it, has its name and type for those with `use` on it; for others they are `null`.
 
 A run that ended by an unexpected error reads `The run ended because of an unexpected error; the log of the server names its kind`, in `errorMessage` and the report, also for a run stored earlier.
 
 ### Background work
+
+**Synonym suggestions** of another person are read and stopped with `semantic_models:write` and `edit` on the model. For anyone else the job is unknown (404 `SUGGESTIONS_NOT_FOUND`). The person who started it keeps their own.
 
 Jobs run with the rights checked when they started: a regeneration already running when access is removed finishes. One exception: a workbook import is judged again when it writes, so it ends `import_refused` if access to a connection went away.
 
@@ -463,7 +467,7 @@ Built (ACC.7).
 
 - **MCP.** `list_ontologies`, `includeAll` or not, and the resource list hold only the ontologies the person may use. A tool or resource on another ontology answers as for an unknown id (`not_found`). The rights are read on each call, so a connected app loses access at once. No tool shares or lists access.
 - **Personal access tokens** have the rights of their user, read on each request.
-- **Home** (`home.service.ts`): `ontologies`, `defaultOntologyId`, `counts`, `attention`, `setup` and `state` hold or count only what the person reaches. A setup run of a model that does not exist yet is shown to the person who started it, and to administrators. A person who reaches no ontology and does not have `ontologies:write` gets the state `nothing_shared`, and `setup` is null. `recentChats` is the person's own chats, those on an ontology they lost included.
+- **Home** (`home.service.ts`): `ontologies`, `defaultOntologyId`, `counts`, `attention`, `setup` and `state` hold or count only what the person reaches. A setup run of a model that does not exist yet is shown to the person who started it, and to administrators. A person who reaches no ontology and does not have `ontologies:write` gets the state `nothing_shared`, and `setup` is null. `recentChats` is the person's own chats, those on an ontology they lost included, each with its `ontologyAccess` (`ok`, `none` or `off`), as in the chat list. An attention item that asks to fix a semantic model or an ontology is given only with level `edit` on it. The exception is `ontology_needs_treatment` (from the Ontology Doctor): it is given to whoever reaches the ontology and has `ontologies:read`. `counts.dataImports` (the person's own) and `canCreateConnections` complete what the navigation of the web needs.
 - **`GET /api/jobs/mine`** still lists only the caller's own jobs. `subject.name` is null for an ontology or a semantic model they no longer reach.
 
 ## 11. Share API
@@ -578,12 +582,16 @@ Two cards of Administration, "People & access". A person without the permission 
 - **Users:** the row menu has "What this person can access" (with `rbac:manage`). Disabling a person who owns items says how many and links to them.
 - **A later type of item is one entry** of `KINDS` in `components/access/ShareDialog.tsx`: its title, levels, whether it has an owner, and its note. The type filter, the table, Share and Change owner follow it. Without an owner, Change owner is not offered.
 
-### Not built yet
+### Built (ACC.11)
 
-Until ACC.11, home treats `nothing_shared` as a setup state and shows its first-run page.
+What a person sees who reaches little or nothing.
 
-- **Without access:** home shows `nothing_shared`; Connections, Semantic models and Data import are hidden for a person who can neither create nor reach one; a detail page shows the same text for an item without access and for an unknown id; a chat whose ontology was taken away stays readable, a notice replaces the question box, and the chat list shows "No access".
-- **CLI:** 404 and 403 are plain sentences.
+- **Home** shows "Nothing has been shared with you yet" for `nothing_shared`, and whom to ask. Old chats stay listed under it. `/agent` shows the same in place of the question box.
+- **Navigation:** Connections, Semantic models and Data import are hidden for a person who can neither create nor reach one. Ontologies always stays. Hiding is not a refusal: the address still opens the list, which is then empty. The condition comes from one `GET /api/home/summary` per page load (`services/homeSummary.ts`, shared with home); an administrator needs no answer. The browser remembers the last answer as yes or no per destination. Until the first answer the three are hidden; when it fails and nothing is remembered they are shown.
+- **Page not found** (`components/access/ItemNotFound.tsx`) is one page for a semantic model, an ontology and a data import, and for the pages under them. The text is the same for an unknown id and for an item without access. Connections have no page of their own.
+- **A chat whose ontology was taken away** stays readable. A notice replaces the question box; retry, follow-up questions and starter questions are not offered, Share only to remove a link that exists, and the ontology's name is not a link. Insights, ratings, rename and delete stay. The notice also appears when a question is refused with `ONTOLOGY_ACCESS_REMOVED` while the chat is open. Chat lists show "No access" in place of the outcome.
+- **Another item's level:** the answer page of an ontology, dismissing a suggested verified query and the model link in a chat need `edit` on that item, not only the role permission. While the level is read the page shows a skeleton.
+- **CLI** (`tools/app/src/lib/access-errors.ts`): a 404 of a connection, semantic model or ontology, and the 403 codes `ACCESS_LEVEL_REQUIRED`, `ONTOLOGY_ACCESS_REMOVED`, `CONNECTION_ACCESS_REQUIRED` and `CONNECTION_CREATION_RESTRICTED`, are plain sentences for every command.
 
 ## 16. Audit, limits and decisions
 
@@ -655,13 +663,14 @@ And one thing is added: Viewers can ask questions. Release notes say all of this
 - **Public links stay on after an upgrade.** On a new installation they are off until an administrator turns them on.
 - A link stops opening when the person who made it no longer has access to the ontology or their account is disabled.
 - `access.contributorsCreateConnections` is off after an upgrade too: only administrators create connections until one turns it on. Contributors import files as before.
+- During a rolling upgrade, an item that a server of the earlier release creates has no owner and no grant: only administrators reach it until they set an owner (Change owner).
 - During a rolling upgrade, a server that still runs the earlier release does not know the switches. They hold once every server runs the new one.
 
 ## 18. Status
 
 | Issue | What | Built |
 |---|---|---|
-| [ACC.1 #1375](https://github.com/marinoscar/knecta/issues/1375) | This spec, tables, owner columns, upgrade | Tables and owner columns. Nothing is enforced |
+| [ACC.1 #1375](https://github.com/marinoscar/knecta/issues/1375) | This spec, tables, owner columns, upgrade | Built: tables and owner columns |
 | [ACC.2 #1376](https://github.com/marinoscar/knecta/issues/1376) | Groups API | Built: the groups routes and `GET /api/access/subjects` |
 | [ACC.3 #1377](https://github.com/marinoscar/knecta/issues/1377) | `AccessService`, Share API, route declaration | Built |
 | [ACC.4 #1378](https://github.com/marinoscar/knecta/issues/1378) | Connections, catalog, data imports | Built: connections, catalog, discovery, data imports, and naming a connection in a semantic model route |
@@ -669,11 +678,28 @@ And one thing is added: Viewers can ask questions. Release notes say all of this
 | [ACC.6 #1380](https://github.com/marinoscar/knecta/issues/1380) | Ontologies | Built: every route under `/api/ontologies` |
 | [ACC.7 #1381](https://github.com/marinoscar/knecta/issues/1381) | Data Agent, MCP, home; Viewers ask | Built |
 | [ACC.8 #1382](https://github.com/marinoscar/knecta/issues/1382) | Switches, public links | Built: the API, and the screen of the switches with ACC.10 |
-| [ACC.9 #1383](https://github.com/marinoscar/knecta/issues/1383) | Share dialog, owner and access in the web | Built: [section 15](#15-web-app-and-cli), except what it lists as not built |
+| [ACC.9 #1383](https://github.com/marinoscar/knecta/issues/1383) | Share dialog, owner and access in the web | Built: [section 15](#15-web-app-and-cli) |
 | [ACC.10 #1384](https://github.com/marinoscar/knecta/issues/1384) | Groups page, Access review | Built: the API of the review and its export, both pages, the switches |
-| [ACC.11 #1385](https://github.com/marinoscar/knecta/issues/1385) | What a person without access sees | No |
-| [ACC.12 #1386](https://github.com/marinoscar/knecta/issues/1386) | End-to-end proof, documents, epic to `main` | No |
+| [ACC.11 #1385](https://github.com/marinoscar/knecta/issues/1385) | What a person without access sees | Built: [section 15](#built-acc11) |
+| [ACC.12 #1386](https://github.com/marinoscar/knecta/issues/1386) | End-to-end proof, documents, epic to `main` | Built: [Proof](#proof) and the documents |
 | [MDL.6 #1392](https://github.com/marinoscar/knecta/issues/1392) (epic #1373) | LLM models as items | The grant, the Share API, `GET /api/llm/models`, the upgrade, the Share dialog on the providers page, and models in the [access review](#13-access-review-api) and its export |
 | [MDL.7 #1393](https://github.com/marinoscar/knecta/issues/1393) (epic #1373) | The model of a question | Checked when the question is stored and again when its answer starts ([LLM providers](LLM-PROVIDERS.md#which-model-a-question-runs-on-1393)). Not the picker (MDL.8) |
 
 Each issue updates its row and the status line at the top. The epic reaches `main` as one change: access that is only partly enforced looks secure and is not.
+
+### Proof
+
+| Test | What it shows |
+|---|---|
+| `apps/api/test/access-matrix.pg.integration.spec.ts` | The leak test. It reads every route from the running application. It calls the routes of the protected areas as the administrator, the owner, a person with `edit`, one with `use`, a member of a group with `use` and a person with nothing, who all have one role. The expected answer comes from the access the route declares; a new route without an expectation fails the test. Reads are asked with a web session and a personal access token, and MCP is asked too. A person without access gets no name, text or id of what is behind an item, gets the answer of an unknown id, changes no row and reaches no data source. A Contributor and a Viewer with nothing find nothing in any read. LLM models are covered too: no answer to anyone but an administrator holds a word of a model that is shared with nobody, and a question, a default and `ask_question` refuse it like an unknown one |
+| `apps/api/test/access-upgrade.pg.integration.spec.ts` | A database of the release before access control, with its roles, people and items, is migrated and the application started. Each person reaches what [Upgrade](#17-upgrade) says. It also covers writes by a server of the earlier release on the new schema |
+| `apps/api/test/access-speed.pg.integration.spec.ts` | A measurement, not a limit: the time of the lists, home and the start of a Data Agent stream with 2,000 connections, semantic models and ontologies, 200 groups and 1,000 people. It prints a table. Not run in CI (`ACCESS_SPEED_IT=1`) |
+| `tests/e2e/specs/access-control.spec.ts` | The flow through the screens in a headful browser: share, ask, take access away, the next question refused ([Testing](../TESTING.md#in-the-browser-access-control-flow-1386)) |
+
+```bash
+cd apps/api && ACCESS_CONTROL_IT=1 npx jest --config ./test/jest.config.js -w 1 'test/access-.*\.pg'
+cd apps/api && ACCESS_SPEED_IT=1 AUTH_E2E_PG_HOST=127.0.0.1 npx jest --config ./test/jest.config.js access-speed -w 1
+xvfb-run -a node scripts/e2e/long-running.mjs --suite access-control
+```
+
+The API specs need a PostgreSQL server; each creates and drops a database of its own.

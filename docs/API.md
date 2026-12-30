@@ -1239,7 +1239,7 @@ The lists and details of connections, semantic models and ontologies, and the an
 "access": { "level": "owner", "owner": { "id": "uuid", "displayName": "Ana Torres" }, "shared": "some" }
 ```
 
-`shared` (`private`, `some` or `everyone`) is there only for level `owner`. A connection you have no access to is not returned. While the routes of semantic models do not check access yet, a semantic model you have no access to is still returned, without `access`.
+`shared` (`private`, `some` or `everyone`) is there only for level `owner`. A connection, semantic model or ontology you have no access to is not returned: lists leave it out, also from `total`, and its routes answer 404 as for an unknown id. `GET /semantic-models/:id` also answers `access.canReadWarehouse`, and from level `edit` `access.missingSources` ([the connection rule](specs/ACCESS-CONTROL.md#the-connection-rule)).
 
 ### Allowlist
 
@@ -2717,7 +2717,7 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 #### GET /llm/providers
 
-**Requires:** `llm_providers:read` permission - List the **enabled** providers, oldest first. Not paginated; no credentials. A caller with `llm_providers:write` also gets `lastTestedAt`, `lastTestResult`, `lastTestMessage` and `lastTestChecks` of each provider.
+**Requires:** `llm_providers:read` permission - List the **enabled** providers, oldest first. Not paginated; no credentials. A caller with `llm_providers:write` also gets `model` (the name at the provider), `lastTestedAt`, `lastTestResult`, `lastTestMessage` and `lastTestChecks` of each provider; others do not. To choose a model, read [`GET /llm/models`](#llm-models).
 
 `?scope=all` (`llm_providers:write`) lists every provider, disabled ones too, as [`GET /llm/providers/:id`](#get-llmprovidersid) returns it, each with its `models` ([shape](#llm-models)). Another value of `scope` is 400.
 
@@ -3213,6 +3213,7 @@ Every model in the list and detail carries `deletion`: `null` unless its status 
 - Fatal structural checks: a relationship to a missing dataset, relationship or primary-key columns that name no field, duplicate dataset, field, relationship or metric names, a `primary_key` that is not an array. A column that differs from a field only in letter case is fixed automatically.
 - `GET /semantic-models/runs/:runId`, `POST /semantic-models/runs/:runId/cancel` and `GET /semantic-models/:id/runs` return `cachedTokens` (prompt tokens read from the provider's cache, or `null`) and `report` on each run (`null` on runs recorded before SMQ.2): `{ version: 1, outcome, datasets: { selected, generated, failed[] }, relationships, metrics, validation: { fatal, warnings, autoFixes }, review: { ran, skippedReason?, findings }, phases[] }`. `metrics` has `checks: { passed, inconclusive, failed, notChecked }`, every checked metric whether kept or not, and `ran`, how many of them the warehouse ran or refused; in `evidence.sources[]` a SQL file that was read has `sourceKeys`, the sources whose tables it names (#1350; all absent on older reports).
 - `POST /semantic-models/runs/:runId/stream` (SSE, `semantic_models:generate`) only **shows** a run; it starts nothing, any number of clients may attach and none is needed. It sends `run_start`, `run_progress` `{ status, progress }` (now and on every change), the node events while the API process that runs the run is the one asked, and one final event: `run_complete` `{ semanticModelId, tokensUsed, failedTables, report, duration }`, `run_error` `{ message, report, code, details? }` (`code` is `progress.errorCode`) or `run_cancelled` `{ message }`. An ended run gets its final event and the stream closes. A model with a fatal issue, structural or Ossie schema (`validation.fatal` entries `Ossie schema: <pointer> <message>`), ends the run `failed` and **no `ready` model is saved**. A run does not survive a restart of its API process: it ends `failed` with `report.outcome` `interrupted` ([details](specs/SEMANTIC-MODELS.md#background-runs-821)).
+- The report of a regeneration names in `regeneration.outOfDateOntologies` only the ontologies you have access to; `regeneration.outOfDateOntologiesHidden` counts the others, and those deleted since. So in every answer with a run and in the last event of the stream.
 - A failed run without a code of its own (`progress.errorCode` `internal`) has a fixed `errorMessage`, and the same sentence in `report.validation.fatal`, never the text of the error.
 - `POST /semantic-models/runs/:runId/cancel` (`semantic_models:generate`) answers **202** with the run, `cancelled` at once; its work stops shortly after, no model is saved and it has no report. **409 `RUN_ENDED`** for a run that has already ended, which stays as it is; 404 unknown run.
 
@@ -3557,9 +3558,9 @@ Synonyms for many fields. The request answers at once; the job goes on without t
 | Method | Path | Permission | Answer |
 |--------|------|------------|--------|
 | POST | `/semantic-models/:id/suggestions/synonyms` | `semantic_models:write` | 202 `{ jobId, progress }` |
-| GET | `/semantic-models/:id/suggestions/synonyms/:jobId` | `semantic_models:read`; own job, or `semantic_models:write` | 200 `{ jobId, mode, progress, result }` |
+| GET | `/semantic-models/:id/suggestions/synonyms/:jobId` | `semantic_models:read`; own job, or `semantic_models:write` and level `edit` | 200 `{ jobId, mode, progress, result }` |
 | GET | `/semantic-models/:id/suggestions/synonyms/latest` | `semantic_models:read` | 200: the caller's latest job on the model, same shape |
-| POST | `/semantic-models/:id/suggestions/synonyms/:jobId/cancel` | `semantic_models:read`; own job, or `semantic_models:write` | 202 `{ jobId, progress }`; answered batches are kept |
+| POST | `/semantic-models/:id/suggestions/synonyms/:jobId/cancel` | `semantic_models:read`; own job, or `semantic_models:write` and level `edit` | 202 `{ jobId, progress }`; answered batches are kept |
 
 - **Body:** `{ elementIds?: uuid[] (1-200 field elements, with or without synonyms), datasets?: string[], mode?: grounded|creative (default grounded), context? (any length, this request only), countPerField? (1-8, default 5) }`. Without `elementIds`: every field in the model, not rejected, with no synonym; at most 200 (`truncated` true when more matched).
 - **`progress`:** the job progress view; steps `read_fields`, `ask_model` (fields), `check_suggestions`; status `running`, `completed`, `failed` or `cancelled`; `errorCode` `suggestions_failed`, `llm_timeout`, `context_exceeds_model_window`, `TOKEN_BUDGET_EXCEEDED` (the daily AI budget was used up during the job), `interrupted` (the API restarted) or `internal`.
@@ -3751,7 +3752,7 @@ Regenerate datasets, retry failed tables or add new tables of an existing model 
 | GET | `/semantic-models/:id/elements/:elementId` | `semantic_models:read` | 200 the element row, [`provenance`](#element-provenance) included, with `fragment` (as in the model, or a rejected element's stored fragment), `review` (as in the list), `regeneratedProposal: { runId, fragment } \| null` and `modelVersion`. List items also carry `regeneratedProposal: { runId, summary } \| null` |
 | POST | `/semantic-models/:id/elements/:elementId/proposal` | `semantic_models:write` | `If-Match` required. Body `{ action: apply\|dismiss }`; 200 `{ action, modelVersion, element }`. `apply` puts the regenerated version in the model (row `accepted`, not edited, `provenance` null); `dismiss` keeps the model. A regenerated relationship follows the proof rule: with the same join (datasets and columns) as a relationship whose check is `failed`, `apply` is 409 `RELATIONSHIP_NOT_PROVEN` (`details.keys`); with another join it is accepted and its check goes back to `not_checked`. 409 `NO_PROPOSAL`, `ELEMENT_CONFLICT`, `MODEL_VERSION_STALE`; 422 `MODEL_INVALID`, `OSSIE_SCHEMA_INVALID`; 503 `BULK_TIMEOUT` when the write takes too long; 504 `REQUEST_TIMED_OUT` after 50 seconds ([details](#requests-that-take-too-long)); nothing is changed after either; audited `semantic_model.element_reviewed` (`apply_proposal` / `dismiss_proposal`) |
 
-Merge rules: an accepted or edited element is never overwritten (a different regenerated version becomes its `regeneratedProposal`); an unedited `needs_review` element is replaced; a rejected element stays rejected; new elements arrive `needs_review`; a field not produced again is flagged `no_longer_generated`; a field whose column disappeared is kept and flagged `column_missing`; elements and relationships of datasets outside the scope are never touched. The run report adds a `regeneration` block (scope, merge counts, element ids per outcome, `outOfDateOntologies: [{ id, name }]` whose `source_model_hash` no longer matches). Run creation is audited `semantic_models:run:create` (with `contextMode`, `contextLength`, `contextSaved`), the merge `semantic_models:run:merge` (ids and counts only). Both carry `sourcesAdded: [{ connectionId, databaseName }]` when the run adds a source.
+Merge rules: an accepted or edited element is never overwritten (a different regenerated version becomes its `regeneratedProposal`); an unedited `needs_review` element is replaced; a rejected element stays rejected; new elements arrive `needs_review`; a field not produced again is flagged `no_longer_generated`; a field whose column disappeared is kept and flagged `column_missing`; elements and relationships of datasets outside the scope are never touched. The run report adds a `regeneration` block (scope, merge counts, element ids per outcome, `outOfDateOntologies: [{ id, name }]` whose `source_model_hash` no longer matches, of those you have access to, and `outOfDateOntologiesHidden`, the number of the others). Run creation is audited `semantic_models:run:create` (with `contextMode`, `contextLength`, `contextSaved`), the merge `semantic_models:run:merge` (ids and counts only). Both carry `sourcesAdded: [{ connectionId, databaseName }]` when the run adds a source.
 
 #### Domains (SMQ.19)
 
@@ -5680,7 +5681,7 @@ Asking needs the permission and `use` on the ontology ([Access control](specs/AC
 | `POST /chats/:chatId/messages/:messageId/stream` | 403 `ONTOLOGY_ACCESS_REMOVED`; the message ends `failed` with `ontology_access_removed` |
 | `POST /preferences` for that ontology, `PATCH /preferences/:id` of one of its preferences | 404 |
 
-The owner of a chat still reads, exports, renames, rates and deletes it. `GET /chats/:id` answers `ontologyAccess`: `ok`, `none` (no access) or `off` (switched off for the Data Agent, or being deleted). An answer already being written finishes. A public link to the chat no longer opens, and none can be made, but it can be revoked. The id of the semantic model is not in the metadata of `GET /chats/:id` or of the stream events. In a [diagnostics bundle](#diagnostics-downloads-diag3) of your own chat it is left out without access to that model.
+The owner of a chat still reads, exports, renames, rates and deletes it. `GET /chats/:id` and each item of `GET /chats` answer `ontologyAccess`: `ok`, `none` (no access) or `off` (switched off for the Data Agent, or being deleted). An answer already being written finishes. A public link to the chat no longer opens, and none can be made, but it can be revoked. The id of the semantic model is not in the metadata of `GET /chats/:id` or of the stream events. In a [diagnostics bundle](#diagnostics-downloads-diag3) of your own chat it is left out without access to that model.
 
 | Method | Path | Permission | Notes |
 |---|---|---|---|
@@ -5712,13 +5713,14 @@ The caller's own chats, paginated. Benchmark trial chats (`benchmark_id` set) an
 
 **Query Parameters:** `page` (default 1), `pageSize` (default 20, at most 100), `search` (chat name, case-insensitive contains), `ontologyId`, `sortBy` (`createdAt`, `updatedAt`, `name`; default `updatedAt`), `sortOrder` (`asc`, `desc`; default `desc`), `mode` (`deep_research`: only chats whose last assistant message is a Deep research run, that is whose metadata carries `mode: "deep_research"`, running or ended; HOME.10, the Chats page's "Deep research" filter). **The search text is never logged**: request URLs of this endpoint are logged and traced with `search=[redacted]`.
 
-**Response:** `{ items, total, page, pageSize, totalPages }`. Each item is the chat (`id`, `name`, `ontologyId`, `ownerId`, `llmProvider`, `webSearchEnabled`, `createdAt`, `updatedAt`), its `ontology` (`name`, `status`, `dataAgentEnabled`) and `lastAnswer`:
+**Response:** `{ items, total, page, pageSize, totalPages }`. Each item is the chat (`id`, `name`, `ontologyId`, `ownerId`, `llmProvider`, `webSearchEnabled`, `createdAt`, `updatedAt`), its `ontology` (`name`, `status`, `dataAgentEnabled`), `ontologyAccess` (as in `GET /chats/:id`) and `lastAnswer`:
 
 ```json
 {
   "id": "c0ffee00-0000-4000-8000-000000000001",
   "name": "Revenue by region",
   "ontology": { "name": "Sales", "status": "ready", "dataAgentEnabled": true },
+  "ontologyAccess": "ok",
   "updatedAt": "2026-12-21T10:00:00.000Z",
   "lastAnswer": { "status": "answered", "mode": "standard", "verified": true, "caveatCount": 0 }
 }
@@ -7114,6 +7116,7 @@ Everything the home page shows, in one request. **Any signed-in user** (JWT or p
         "name": "Revenue by region",
         "ontologyId": "7f1c2d9e-0000-4000-8000-000000000001",
         "ontologyName": "Sales",
+        "ontologyAccess": "ok",
         "updatedAt": "2026-01-01T00:00:00.000Z",
         "lastAnswer": { "status": "answered", "mode": "standard", "verified": true, "caveatCount": 0 }
       }
@@ -7128,7 +7131,8 @@ Everything the home page shows, in one request. **Any signed-in user** (JWT or p
         "count": 14
       }
     ],
-    "counts": { "connections": 3, "semanticModels": 4, "ontologies": 3 },
+    "counts": { "connections": 3, "semanticModels": 4, "ontologies": 3, "dataImports": 2 },
+    "canCreateConnections": true,
     "setup": null,
     "sectionErrors": []
   },
@@ -7150,8 +7154,10 @@ Everything the home page shows, in one request. **Any signed-in user** (JWT or p
 | `ontologies[].outOfDate` | `true` only when the ontology recorded a `sourceModelHash` and it differs from the hash of its semantic model now; no recorded hash is never out of date |
 | `recentChats` | The caller's own chats, newest first, at most 5; benchmark trial chats (`benchmark_id` set) never appear |
 | `recentChats[].lastAnswer` | Outcome of the chat's last assistant message, or `null` for a chat with no answer yet (see below) |
+| `recentChats[].ontologyAccess` | `ok`, `none` (you no longer have access to the ontology) or `off` (switched off for the Data Agent, or being deleted) |
 | `attention` | At most 5 items, most severe first, then newest (see below) |
-| `counts` | `connections`, `semanticModels`, `ontologies`; each `null` without its read permission |
+| `counts` | `connections`, `semanticModels`, `ontologies` and `dataImports` (your own; every one for an administrator); each `null` without its read permission |
+| `canCreateConnections` | Whether you may create a connection, as `canCreate` of `GET /connections` |
 | `setup` | Only when `state` is `new` or `setup`, otherwise `null` (see below) |
 | `sectionErrors` | Names of sections that failed to compute; each of those is `null` in the response |
 
@@ -7166,12 +7172,13 @@ Everything the home page shows, in one request. **Any signed-in user** (JWT or p
 | `counts.connections` | `connections:read` | `null` |
 | `counts.semanticModels` | `semantic_models:read` | `null` |
 | `counts.ontologies` | `ontologies:read` | `null` |
+| `counts.dataImports` | `data_imports:read` | `null` |
 | `setup.connection` | `connections:read` | `null` |
 | `setup.run` | `semantic_models:read` | `null` |
 
 ##### Attention kinds
 
-Each kind is returned only to a caller holding its permission. That is the permission that can fix it, except for `ontology_needs_treatment`, which everyone who can open the ontology sees; it is the only kind a Viewer gets.
+Each kind is returned only to a caller holding its permission. That is the permission that can fix it, except for `ontology_needs_treatment`, which everyone who can open the ontology sees; it is the only kind a Viewer gets. The kinds about a semantic model or an ontology with a write or generate permission also need level `edit` on it.
 
 | kind | severity | When | Permission |
 |------|----------|------|------------|

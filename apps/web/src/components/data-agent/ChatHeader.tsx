@@ -43,6 +43,8 @@ export interface ChatHeaderProps {
   insightsOpen: boolean;
   onToggleInsights: () => void;
   onShare?: () => void;
+  /** The ontology's name links to its page; plain text otherwise. */
+  linkOntology?: boolean;
   onOpenPreferences?: () => void;
   onRename: (name: string) => Promise<void>;
   /** Called once the user has confirmed the delete. */
@@ -94,6 +96,7 @@ export function ChatHeader({
   insightsOpen,
   onToggleInsights,
   onShare,
+  linkOntology = true,
   onOpenPreferences,
   onRename,
   onDelete,
@@ -198,9 +201,13 @@ export function ChatHeader({
           {chat.ontology && (
             <>
               Asking{' '}
-              <Link component={RouterLink} to={`/ontologies/${chat.ontologyId}`} color="inherit" underline="hover">
-                {chat.ontology.name}
-              </Link>
+              {linkOntology ? (
+                <Link component={RouterLink} to={`/ontologies/${chat.ontologyId}`} color="inherit" underline="hover">
+                  {chat.ontology.name}
+                </Link>
+              ) : (
+                chat.ontology.name
+              )}
               {' · '}
             </>
           )}

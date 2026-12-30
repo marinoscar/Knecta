@@ -209,9 +209,9 @@ export class DataAgentController {
   @ApiData(DataAgentChatPageSchema, { description: 'Paginated list of chats' })
   async listChats(
     @Query() query: ChatQueryDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.dataAgentService.findChats(query, userId);
+    return this.dataAgentService.findChats(query, user);
   }
 
   @Get('chats/:chatId/messages/:messageId/traces')

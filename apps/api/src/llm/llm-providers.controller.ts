@@ -52,7 +52,8 @@ export class LlmProvidersController {
   @ApiOperation({
     summary: 'List LLM providers',
     description:
-      'The enabled providers. The last test (`lastTest*`) is included for callers with `llm_providers:write`. ' +
+      'The enabled providers. The name at the provider (`model`) and the last test (`lastTest*`) are included for callers with `llm_providers:write`: ' +
+      'others choose a model from `GET /llm/models`, which lists only those they may use. ' +
       'With `scope=all`, which needs `llm_providers:write`: every provider, disabled ones too, as the route of one provider answers it, with its models.',
   })
   @ApiBareData(z.union([LlmProviderListSchema, LlmProvidersWithModelsSchema]), { description: 'List of LLM providers' })
@@ -63,7 +64,8 @@ export class LlmProvidersController {
       return { data: { providers: await this.llmModelsService.providersWithModels() } };
     }
     const providers = await this.llmProviderService.getEnabledProviders();
-    if (!user.permissions.includes(PERMISSIONS.LLM_PROVIDERS_WRITE)) return { data: { providers } };
+    // The name at the provider can be that of a model the caller was not given (#1392)
+    if (!user.permissions.includes(PERMISSIONS.LLM_PROVIDERS_WRITE)) return { data: { providers: providers.map(({ model: _model, ...provider }) => provider) } };
     const lastTests = await this.llmProviderService.getLastTests();
     return { data: { providers: providers.map((provider) => ({ ...provider, ...lastTests.get(provider.id) })) } };
   }

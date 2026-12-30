@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { openAccess } from '../../test/helpers/open-access';
 import { hashSemanticModel } from '../semantic-models/utils/semantic-model-hash';
 import { HomeService,
@@ -100,8 +101,11 @@ describe('HomeService sections without permission', () => {
       ontologyConcept: { groupBy: jest.fn() },
     };
     const llm: any = { of: jest.fn().mockResolvedValue({ models: [], available: false }) };
-    const settings: any = { getSettings: jest.fn().mockResolvedValue({}) };
-    return { prisma, llm, service: new HomeService(prisma, llm, settings, { needingTreatment: jest.fn().mockResolvedValue([]) } as any, openAccess(prisma)) };
+    const settings: any = {
+      getSettings: jest.fn().mockResolvedValue({}),
+      getAccessSettings: jest.fn().mockResolvedValue({ contributorsCreateConnections: false }),
+    };
+    return { prisma, llm, settings, service: new HomeService(prisma, llm, settings, { needingTreatment: jest.fn().mockResolvedValue([]) } as any, openAccess(prisma)) };
   };
 
   it('offers an ontology without data after those with data, and by default only when there is no other or it was used', async () => {
@@ -129,7 +133,8 @@ describe('HomeService sections without permission', () => {
     const res = await service.getSummary(user([]));
     expect(res.ontologies).toBeNull();
     expect(res.recentChats).toBeNull();
-    expect(res.counts).toEqual({ connections: null, semanticModels: null, ontologies: null });
+    expect(res.counts).toEqual({ connections: null, semanticModels: null, ontologies: null, dataImports: null });
+    expect(res.canCreateConnections).toBe(false);
     expect(res.attention).toEqual([]);
     expect(res.defaultOntologyId).toBeNull();
     expect(res.sectionErrors).toEqual([]);
@@ -149,5 +154,54 @@ describe('HomeService sections without permission', () => {
     const { service } = build();
     const res = await service.getSummary(user(['llm_providers:write']));
     expect(res.attention).toEqual([{ kind: 'no_llm_provider', severity: 'error', entityId: null, entityName: null, at: null, count: null }]);
+  });
+
+  describe('who is offered to create a connection', () => {
+    const may = async (service: HomeService, roles: string[], permissions: string[]) =>
+      (await service.getSummary({ ...user(permissions), roles } as never)).canCreateConnections;
+
+    it.each([
+      ['a contributor, the switch off', false, ['contributor'], ['connections:write'], false],
+      ['a contributor, the switch on', true, ['contributor'], ['connections:write'], true],
+      ['a contributor without connections:write, the switch on', true, ['contributor'], ['connections:test'], false],
+      ['a viewer, the switch off', false, ['viewer'], ['connections:write'], false],
+      ['a viewer, the switch on', true, ['viewer'], ['connections:write'], false],
+      ['an administrator, the switch off', false, ['admin'], ['connections:write'], true],
+      ['an administrator, the switch on', true, ['admin'], ['connections:write'], true],
+      ['an administrator without connections:write', true, ['admin'], [], false],
+    ])('%s', async (_label, on, roles, permissions, expected) => {
+      const { service, settings } = build();
+      settings.getAccessSettings.mockResolvedValue({ contributorsCreateConnections: on });
+      expect(await may(service, roles, permissions)).toBe(expected);
+    });
+
+    it('is false when the switch cannot be read, with the rest of the summary intact and no error text logged', async () => {
+      const { prisma, service, settings } = build();
+      settings.getAccessSettings.mockRejectedValue(new Error('connection to db.internal refused: secret detail'));
+      const logged = ['log', 'warn', 'error', 'debug'].map((level) =>
+        jest.spyOn(Logger.prototype, level as 'log').mockImplementation(() => undefined),
+      );
+      try {
+        const res = await service.getSummary({ ...user(['connections:write', 'connections:read', 'data_agent:read']), roles: ['contributor'] } as never);
+
+        expect(res.canCreateConnections).toBe(false);
+        expect(res.sectionErrors).toEqual([]);
+        expect(res.recentChats).toEqual([]);
+        expect(res.counts?.connections).toBe(1);
+        expect(prisma.dataChat.findMany).toHaveBeenCalledTimes(1);
+        const lines = logged.flatMap((spy) => spy.mock.calls.map((call) => call.map(String).join(' ')));
+        expect(lines.some((line) => line.includes('the connection switch could not be read (Error)'))).toBe(true);
+        expect(lines.join('\n')).not.toContain('secret detail');
+      } finally {
+        logged.forEach((spy) => spy.mockRestore());
+      }
+    });
+
+    it('does not ask the switch for an administrator', async () => {
+      const { service, settings } = build();
+      settings.getAccessSettings.mockRejectedValue(new Error('down'));
+      expect(await may(service, ['admin'], ['connections:write'])).toBe(true);
+      expect(settings.getAccessSettings).not.toHaveBeenCalled();
+    });
   });
 });

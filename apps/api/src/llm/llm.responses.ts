@@ -39,8 +39,9 @@ export const LlmProviderSchema = component(
 
 export const LlmProviderSummarySchema = component(
   'LlmProviderSummary',
-  LlmProviderSchema.pick({ id: true, type: true, name: true, enabled: true, isDefault: true, model: true }).extend(
-    LlmProviderSchema.pick({ lastTestedAt: true, lastTestResult: true, lastTestMessage: true, lastTestChecks: true }).partial().shape,
+  LlmProviderSchema.pick({ id: true, type: true, name: true, enabled: true, isDefault: true }).extend(
+    // `model` and the last test: for callers with `llm_providers:write` only
+    LlmProviderSchema.pick({ model: true, lastTestedAt: true, lastTestResult: true, lastTestMessage: true, lastTestChecks: true }).partial().shape,
   ),
 );
 

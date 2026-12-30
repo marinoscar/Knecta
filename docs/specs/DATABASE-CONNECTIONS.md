@@ -38,7 +38,7 @@ PostgreSQL, Snowflake, S3 and Azure Blob can list their schemas and tables; MySQ
 - **Update** connections (partial updates supported)
 - **Delete** connections
 - **Test** connections (both saved and unsaved configurations)
-- **System-level shared resources** - all authorized users can see and manage connections based on RBAC permissions
+- **Access per connection** - each connection has an owner and is private until shared; the RBAC permission is needed too ([Access per Connection](#access-per-connection))
 - **Type-specific configuration** - JSONB `options` field stores database-specific parameters
 - **Audit trail** - all CRUD operations logged to `audit_events` table
 
@@ -186,6 +186,7 @@ model DataConnection {
 | `useSsl` | Boolean | Yes | Enable SSL/TLS (default: false) |
 | `options` | JSONB | No | Type-specific configuration (see below) |
 | `createdByUserId` | UUID | No | Foreign key to users.id (nullable, for audit tracking only) |
+| `ownerUserId` | UUID | No | Owner of the connection, a foreign key to users.id (null when unknown or deleted: administrators manage it) |
 | `lastTestedAt` | Timestamp | No | Last test execution time |
 | `lastTestResult` | Boolean | No | Last test success/failure |
 | `lastTestMessage` | String | No | Last test result message |
@@ -1659,7 +1660,7 @@ export class AppModule {}
 
 ### 2. Implementing System-Level Resource Access
 
-**Pattern:** Allow all authorized users to access resources, use `createdByUserId` for audit tracking only (not access control).
+**Pattern:** Allow all authorized users to access resources, use `createdByUserId` for audit tracking only (not access control). Connections, semantic models and ontologies do **not** follow it: they have an owner and grants ([ACCESS-CONTROL](ACCESS-CONTROL.md)).
 
 **Create:**
 ```typescript
@@ -1736,7 +1737,7 @@ model Entity {
 }
 ```
 
-**Access Control:** Enforce via RBAC permissions (`@Auth({ permissions: [...] })` decorator) on controller endpoints, NOT via ownership filtering in service layer.
+**Access Control:** For a resource of this pattern, enforce via RBAC permissions (`@Auth({ permissions: [...] })` decorator) on controller endpoints, not via ownership filtering in the service layer.
 
 ---
 
@@ -2275,7 +2276,7 @@ File: `apps/api/test/connections.integration.spec.ts`
 - ✅ 403 for viewer (no permission)
 - ✅ Empty list when no connections
 - ✅ Paginated results
-- ✅ Returns all connections (no ownership filtering)
+- ✅ Returns the connections the caller has access to
 - ✅ hasCredential in response, no password
 
 **GET /api/connections/:id**

@@ -47,6 +47,7 @@ import {
 } from '@mui/icons-material';
 import * as jsYaml from 'js-yaml';
 import { getSemanticModel, continueSemanticModelDeletion, exportSemanticModelYaml, type SemanticModelUpdate } from '../services/api';
+import { ItemNotFound } from '../components/access/ItemNotFound';
 import { hasErrorCode, hasErrorStatus } from '../services/errorCodes';
 import { getElementSummary, type ElementSummaryCounts } from '../services/semanticModelElements';
 import type { SemanticModel, SemanticModelSource } from '../types';
@@ -259,6 +260,8 @@ export default function SemanticModelDetailPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isLoadingYaml, setIsLoadingYaml] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** The API answered 404: no such model, or none this person has access to. */
+  const [missing, setMissing] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const [validating, setValidating] = useState(false);
   const [validation, setValidation] = useState<ValidateResult | null>(null);
@@ -329,11 +332,14 @@ export default function SemanticModelDetailPage() {
       const seq = ++readSeq.current;
       setIsLoading(true);
       setError(null);
+      setMissing(false);
       try {
         const next = await getSemanticModel(id);
         if (seq === readSeq.current) setModel(next);
       } catch (err) {
-        if (seq === readSeq.current) setError(err instanceof Error ? err.message : 'Failed to load semantic model');
+        if (seq !== readSeq.current) return;
+        setMissing(hasErrorStatus(err, 404));
+        setError(err instanceof Error ? err.message : 'Failed to load semantic model');
       } finally {
         setIsLoading(false);
       }
@@ -551,6 +557,8 @@ export default function SemanticModelDetailPage() {
       </PageContainer>
     );
   }
+
+  if (missing) return <ItemNotFound list="semanticModels" />;
 
   if (error || !model) {
     return (

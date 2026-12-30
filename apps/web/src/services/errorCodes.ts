@@ -66,6 +66,9 @@ export const QUERY_HISTORY_DISABLED = 'QUERY_HISTORY_DISABLED';
 /** 422 on the query history of a type of connection that Knecta cannot read it from. */
 export const QUERY_HISTORY_NOT_SUPPORTED = 'QUERY_HISTORY_NOT_SUPPORTED';
 
+/** 403 on a question in a chat whose ontology the person no longer has access to (`docs/specs/ACCESS-CONTROL.md` §9). */
+export const ONTOLOGY_ACCESS_REMOVED = 'ONTOLOGY_ACCESS_REMOVED';
+
 /** 403 on an action that needs a higher level on the item than the person has (`docs/specs/ACCESS-CONTROL.md`). */
 export const ACCESS_LEVEL_REQUIRED = 'ACCESS_LEVEL_REQUIRED';
 

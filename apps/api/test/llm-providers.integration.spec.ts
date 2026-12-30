@@ -169,14 +169,13 @@ describe('LLM Providers (Integration)', () => {
       });
     });
 
-    it('is left out for a caller who cannot manage providers', async () => {
+    it('is left out, with the name at the provider, for a caller who cannot manage providers', async () => {
       expect(await listAs(await createMockViewerUser(context))).toEqual({
         id: 'p1',
         type: 'openai',
         name: 'OpenAI',
         enabled: true,
         isDefault: true,
-        model: 'gpt-4o',
       });
     });
   });
