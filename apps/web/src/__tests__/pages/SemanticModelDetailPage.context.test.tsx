@@ -385,7 +385,7 @@ describe('the update after a save (#1341)', () => {
     expect(puts).toHaveLength(1);
 
     busy = false;
-    await user.click(screen.getByRole('button', { name: 'Start the update' }));
+    await user.click(await screen.findByRole('button', { name: 'Start the update' }));
     expect(await screen.findByRole('dialog', { name: /Update what the context affects/ })).toBeInTheDocument();
     // The same request again, on the version of the model as it is now; the context is not saved twice
     expect(runs.map((r) => r.body)).toEqual([runs[0].body, runs[0].body]);

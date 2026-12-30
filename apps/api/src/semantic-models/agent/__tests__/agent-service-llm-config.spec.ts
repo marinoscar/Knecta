@@ -110,7 +110,7 @@ describe('AgentService LLM settings (SMQ.3)', () => {
     expect(initialState.instructions).toBe(context);
     const generation = (buildAgentGraph as jest.Mock).mock.calls[0][6];
     expect(generation.context).toEqual({ wholeShare: 0.3, callShare: 0.5, files: { maxPdfMb: 50, maxPages: 1000 } });
-    expect(generation.windows.verifier).toEqual({ phase: 'verifier', model: 'gpt-4o', windowTokens: 128_000 });
+    expect(generation.windows.verifier).toEqual({ phase: 'verifier', model: 'gpt-4o', windowTokens: 128_000, outputTokens: 16_000 });
 
     const read = createReadContextNode(NO_PROGRESS, 'run-1', generation);
     await expect(read(initialState as any)).rejects.toMatchObject({

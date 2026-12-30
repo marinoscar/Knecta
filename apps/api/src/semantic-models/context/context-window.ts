@@ -25,6 +25,8 @@ export interface PhaseWindow {
   phase: string;
   model?: string | null;
   windowTokens?: number | null;
+  /** What the window keeps for the answer. */
+  outputTokens?: number;
 }
 
 /** What a call with a context needs besides its prompt. */

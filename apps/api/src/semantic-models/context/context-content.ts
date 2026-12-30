@@ -112,7 +112,7 @@ export type PhasePlans = Partial<Record<string, ContextPlan>>;
 /** How each phase reads a context of this size, by the window of its model. */
 export function phasePlans(characters: number, phases: readonly string[], windows: Partial<Record<string, PhaseWindow>>, shares: ContextShares): PhasePlans {
   const tokens = estimateContextTokens(characters);
-  return Object.fromEntries(phases.map((phase) => [phase, contextPlan(tokens, windows[phase]?.windowTokens, shares)]));
+  return Object.fromEntries(phases.map((phase) => [phase, contextPlan(tokens, windows[phase]?.windowTokens, shares, windows[phase]?.outputTokens)]));
 }
 
 /** 422 for the first phase whose calls cannot take the notes and the general sections. */

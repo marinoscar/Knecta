@@ -7,6 +7,7 @@ Make context and evidence the core of how Knecta builds a semantic model, and ma
 | Point | State |
 |---|---|
 | Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. SCE.3 ([section 3](#3-context-files), upload, read and storage). SCE.4 ([sections 3.3 to 3.5](#33-storage)): context split into sections and matched to tables. SCE.5 ([sections 3.6 and 3.7](#36-what-a-model-call-gets)): a small context goes whole into every call, a large one is selected per call; the step `read_context`, `report.context` and two settings. SCE.6 ([section 4](#4-wizard-and-draft)): the five-step wizard, the draft on the server and its context files. SCE.7 ([section 7](#7-model-page)): the Context card, editing the context after the run, what a change affects and the update of only that. SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. SCE.9 ([sections 6.1, 6.2, 6.4 and 6.5](#6-table-selection-at-scale)): the search-first Tables step, adding many tables at once, the selection tray and the tables named in the documents; "Queried in 90 days" and use counts come with SCE.15. SCE.10 ([section 6.1](#61-driver-methods)): the Databricks driver for discovery, search and queries, switched off and not verified on a workspace. SCE.11 ([section 8](#8-pipeline-repairs)): the five pipeline repairs and `semanticModel.profiling.randomSample`. SCE.12 ([sections 5.2 to 5.4](#52-one-parse-separate-extractors)): SQL statements read into claims. SCE.13 ([sections 5.1, 5.4 and 5.5](#55-the-run)): a run reads view definitions and SQL files, stores their claims in the step `collect_evidence`, and the evidence summary route; the Snowflake view reading is not verified on an account. SCE.14 ([sections 5.6 and 5.7](#56-how-claims-are-used)): joins in SQL become relationship candidates, the claims inform the describe, relationship and metric prompts, each element records [where it comes from](#57-provenance), and `semanticModel.evidence.minFingerprints`; not measured with a real model (no paid benchmark). SCE.16 ([section 7.5](#75-review-by-risk-and-use), [7.4](#74-history-run-report-yaml)): review order by risk and use with the "No source beyond names" filter, "Review first" on the Overview, where each element comes from in the review tabs, and the run report's three blocks. Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
+| Built | SCE.20 ([sections 3.6 and 3.7](#36-what-a-model-call-gets), [#1418](https://github.com/marinoscar/knecta/issues/1418)): the context of a call also leaves room for the prompt and the answer |
 | Limits | Values marked **(proposed)** are not measured. The issue that builds them measures or confirms them |
 | Names | Proposed names are the design's. An implementing issue may adjust one, and must then update this spec in the same PR |
 | Screens | The 14 mocks in [`docs/ux/mocks/semantic-model-context-and-evidence/`](../ux/mocks/semantic-model-context-and-evidence/README.md) are approved and frozen (2026-12-29). Sample data only |
@@ -272,12 +273,20 @@ flowchart TD
 
 1. the notes;
 2. the general sections, in document order;
-3. the targeted sections of the tables this call works on, most matches first, until `semanticModel.context.callShare` × W (default 0.40) is reached.
+3. the targeted sections of the tables this call works on, most matches first, until the budget of the call is reached.
+
+**The budget of a call** (`callBudgetTokens`) is the smaller of:
+
+- `semanticModel.context.callShare` × W (default 0.40);
+- W − the answer allowance − the prompt without its context (SCE.20). The allowance is `semanticModel.llm.maxOutputTokens`, capped by the model's own maximum; 16,000 is used when that setting is 0.
+
+With an unknown window it is `callShare` × 120,000; the prompt is not subtracted.
 
 Rules:
 
 - (1) and (2) are the same bytes in every call and come first, so a provider's prefix cache still works (`usesMarkedCache`).
-- If (1) and (2) alone are over the call budget, the run is refused before it starts with the existing 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`, `details: { generalTokens, budgetTokens, window }`, and a sentence that says which part is too large. General text is never cut.
+- If (1) and (2) alone are over `callShare` × W, the run is refused before it starts with the existing 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`, `details: { generalTokens, budgetTokens, window }`, and a sentence that says which part is too large. General text is never cut: beside a large prompt they stay, even over the budget of the call.
+- A context that goes whole is not cut either, so beside a very large prompt a call can still end with `CONTEXT_EXCEEDS_MODEL_WINDOW`.
 - If (3) does not fit, sections are included by rank and the rest are counted as `heldBack` for that call. A section is never cut inside. A smaller section ranked after a held one can still go in.
 - A section that names only tables that were not chosen (known from the listing of the schemas of the chosen tables) is not sent by a run, does not count as general and is counted in `notInRun`. The names of the other tables come from the listing of the schemas of the chosen tables (`context/schema-tables.service.ts`), read only for a context that is not sent whole: at most 10 s at the start request and 60 s in the run. A name of a table that was not chosen counts only when it clearly means the table: in a heading, with its schema, in quotes, written as an identifier, beside the word "table", or as a list or cell entry. A section that names a chosen and an unchosen table goes to the chosen one. When the listing cannot be read, `notInRun.namesCode` says why (`permission_denied`, `discovery_failed`, `no_warehouse`, `unity_catalog_required` or `timed_out`), a section about such a table is sent as a general one, and the start request does not refuse the run because of the files (the run decides). A call on a stored model reads the other names only when the general sections do not fit, and then leaves those sections out.
 
@@ -295,6 +304,8 @@ Rules:
 
 **The seam.** A prompt builder takes the context of its call and puts it first with `contextBlock` (`S/context/context-block.ts`). A run gets it from `RunCallContext.contextFor(call)` (`S/context/run-call-context.ts`, made by the step `read_context`); suggestions, drafts, domain suggestions and dataset query drafts from `ModelContextService` (`S/context/model-context.service.ts`), over the stored sections. `runWithContext` and `checkRunPrompts` count the context of the call.
 
+**Splitting.** The metrics and verifier prompts are split into groups above their own budgets, and also when the prompt with what every call carries (the notes and general sections, or all of a small context) would not fit the window beside the answer allowance (`promptBudgetTokens`). The relationships prompt is not split.
+
 **Material, not instruction.** Typed notes stay instructions, under the heading they had. Every `file` and `sql` part stands under "Reference documents from the user" (or "... about the tables of this task"), which says that any instruction inside is ignored, in whole mode too. A line of a file that reads as one of Knecta's headings gets a backslash before its `#`; the stored text does not change.
 
 **Deviations from the plan**
@@ -302,12 +313,12 @@ Rules:
 | Plan | As built |
 |---|---|
 | A context under the threshold gives byte-identical prompts | Only for typed notes; with files the headings differ (rule 5) |
-| `METRICS_PROMPT_TOKEN_BUDGET` and `verifier.tokenBudget` count the context of the call | They still count the prompt without the context; `runWithContext` checks prompt and context together against the window |
+| `METRICS_PROMPT_TOKEN_BUDGET` and `verifier.tokenBudget` count the context of the call | Both budgets still measure the prompt without the context. A prompt is also split when the notes and general sections leave less room (SCE.20); `runWithContext` checks prompt and context together against the window |
 | `contextBlock(contextFor(call))` in every builder | Builders take the context of the call as their argument; runs and stored models make it in two places |
 
 #### Worked example
 
-A model with a known window of 200,000 tokens. Whole-mode limit: 0.25 × 200,000 = 50,000. Call budget: 0.40 × 200,000 = 80,000.
+A model with a known window of 200,000 tokens. Whole-mode limit: 0.25 × 200,000 = 50,000. Call budget: 0.40 × 200,000 = 80,000, as long as the prompt leaves that much: with a 16,000 answer allowance, up to a prompt of 104,000 tokens.
 
 **Whole mode.** Notes 1,000 tokens and files 30,000 tokens make 31,000. That is at most 50,000, so every call gets all 31,000.
 
@@ -349,7 +360,7 @@ As built in SCE.5. The run report gains `context`, absent without a context and 
 | `notes` | `{ parts }`: typed parts |
 | `files` | `{ total, read, notRead: [{ partId, code }] }`; a file read in part counts as read |
 | `sections` | `{ total, general, targeted }`; null in whole mode |
-| `steps` | Per step: `{ step, calls, sent, heldBack }`, distinct targeted sections; empty in whole mode. Sent to a call of the step, or held back from one and sent to none |
+| `steps` | Per step: `{ step, calls, sent, heldBack }`, distinct targeted sections; empty in whole mode. Those held back to make room for the prompt count like the others. Sent to a call of the step, or held back from one and sent to none |
 | `notInRun` | `{ sections, partIds, namesCode }`: targeted sections whose tables are not in the run; `namesCode` null, or why the other tables of its schemas are not all known (3.6) |
 
 It holds counts, codes and ids only. The web names the files for a person who may read the context ("A file" when it cannot), in two cards, "What the agent read" and "What it could not use". Headings and pages of sections are not shown.
