@@ -24,6 +24,9 @@ export function textForCell(text: string): string {
   return cutText(text.replace(/\r\n?/g, '\n').replace(NOT_IN_XML, ''));
 }
 
+/** `_x0041_` in a text means a character to Excel; this keeps the text as it is. */
+export const literal = (text: string) => text.replace(/_(?=x[0-9A-Fa-f]{4}_)/g, '_x005F_');
+
 /**
  * The text of a cell as the workbook reader gives it: `\n` line breaks, nothing
  * blank at the end, `null` when there is nothing. An importer compares a cell

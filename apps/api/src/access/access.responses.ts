@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { component, dateTime } from '../openapi/response-schema';
+import { component, dateTime, pageOf } from '../openapi/response-schema';
+import { ACCESS_ITEM_TYPES } from './access-items';
 
 const PersonSchema = component('AccessPerson', z.object({ id: z.string(), displayName: z.string().nullable() }));
 const LevelSchema = z.enum(['use', 'edit', 'owner']);
@@ -40,16 +41,19 @@ export const HiddenSemanticModelSchema = component(
   z.object({ hidden: z.literal(true) }).describe('There is a semantic model and you have no access to it: its id and name are left out.'),
 );
 
+const grantSubject = () =>
+  z.object({
+    kind: z.enum(['user', 'group']),
+    id: z.string(),
+    name: z.string().describe('The email for a person without a name.'),
+    detail: z.union([z.string(), z.number()]).describe('The email of a person; the number of members of a group.'),
+  });
+
 export const AccessGrantSchema = component(
   'AccessGrant',
   z.object({
     id: z.string(),
-    subject: z.object({
-      kind: z.enum(['user', 'group']),
-      id: z.string(),
-      name: z.string().describe('The email for a person without a name.'),
-      detail: z.union([z.string(), z.number()]).describe('The email of a person; the number of members of a group.'),
-    }),
+    subject: grantSubject(),
     level: z.enum(['use', 'edit']),
     grantedBy: PersonSchema.nullable().describe('Who shared it first; null when that person was deleted.'),
     createdAt: dateTime(),
@@ -67,3 +71,26 @@ export const ItemSharingSchema = component(
     grants: z.array(AccessGrantSchema).optional().describe('The people and groups it is shared with, oldest first. Only with level `owner`.'),
   }),
 );
+
+const AccessReviewItemSchema = component(
+  'AccessReviewItem',
+  z.object({
+    type: z.enum(ACCESS_ITEM_TYPES),
+    id: z.string(),
+    name: z.string(),
+    owner: z
+      .object({ id: z.string(), displayName: z.string().describe('The email for a person without a name.') })
+      .nullable()
+      .describe('Null for an item without an owner: administrators manage it.'),
+    everyone: z.enum(['use', 'edit']).nullable().describe('What everyone who can sign in may do; null for nothing.'),
+    grants: z
+      .array(z.object({ id: z.string(), subject: grantSubject(), level: z.enum(['use', 'edit']) }))
+      .describe('The first 5 people and groups it is shared with, oldest first; `grantCount` counts all.'),
+    grantCount: z.number().describe('People and groups it is shared with. "Everyone" is not counted.'),
+    peopleCount: z
+      .number()
+      .describe('Active people who reach the item as owner, by name, through a group or through everyone, each once. Administrators are left out: they reach everything.'),
+  }),
+);
+
+export const AccessReviewPageSchema = component('AccessReviewPage', z.object({ ...pageOf(AccessReviewItemSchema) }));
