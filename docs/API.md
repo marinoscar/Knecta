@@ -2717,7 +2717,7 @@ The LLM providers API allows administrators to configure and manage AI model pro
 
 #### GET /llm/providers
 
-**Requires:** `llm_providers:read` permission - List the **enabled** providers, oldest first. Not paginated; no credentials. A caller with `llm_providers:write` also gets `lastTestedAt`, `lastTestResult`, `lastTestMessage` and `lastTestChecks` of each provider.
+**Requires:** `llm_providers:read` permission - List the **enabled** providers, oldest first. Not paginated; no credentials. A caller with `llm_providers:write` also gets `model` (the name at the provider), `lastTestedAt`, `lastTestResult`, `lastTestMessage` and `lastTestChecks` of each provider; others do not. To choose a model, read [`GET /llm/models`](#llm-models).
 
 `?scope=all` (`llm_providers:write`) lists every provider, disabled ones too, as [`GET /llm/providers/:id`](#get-llmprovidersid) returns it, each with its `models` ([shape](#llm-models)). Another value of `scope` is 400.
 
