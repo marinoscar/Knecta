@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, within, waitFor } from '@testing-library/react';
+import { fireEvent, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../../../__tests__/mocks/server';
@@ -607,6 +607,28 @@ describe('MetricsReviewTab with ?element=', () => {
 
 describe('MetricsReviewTab: order and source (#1350)', () => {
   beforeEach(() => serveList());
+
+  it('stays on page 2 when no search was typed (#1350)', async () => {
+    listCalls = [];
+    server.use(
+      http.get('*/api/semantic-models/:id/elements', ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        listCalls.push(params);
+        return HttpResponse.json({ data: { items: [revenue], total: 60, page: Number(params.get('page') ?? 1), pageSize: 50, totalPages: 2, modelVersion: VERSION } });
+      }),
+    );
+    renderTab();
+    const page = () => listCalls.filter((c) => c.get('pageSize') === '50').at(-1)!.get('page');
+    fireEvent.click(within(await screen.findByRole('navigation', { name: 'Pages of metrics' })).getByRole('button', { name: 'Go to page 2' }));
+    await waitFor(() => expect(page()).toBe('2'));
+
+    // A letter typed and deleted at once is no search either.
+    const box = screen.getByRole('searchbox', { name: 'Search metrics by name or question' });
+    fireEvent.change(box, { target: { value: 'x' } });
+    fireEvent.change(box, { target: { value: '' } });
+    await new Promise((done) => setTimeout(done, 450)); // past the search delay
+    expect(page()).toBe('2');
+  });
 
   it('asks for review order by default, offers Name and the names filter (#1350)', async () => {
     const user = userEvent.setup();

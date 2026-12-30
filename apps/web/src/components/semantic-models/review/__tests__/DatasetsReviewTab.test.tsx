@@ -776,6 +776,22 @@ describe('DatasetsReviewTab: order and source (#1350)', () => {
     restoreViewport = null;
   });
 
+  it('stays on page 2 when no search was typed (#1350)', async () => {
+    viewport(1400);
+    datasets = Array.from({ length: 60 }, (_, i) => element({ id: `d-${i}`, key: `t${i}`, name: `t${i}` }));
+    renderTab({ lastRun: null });
+    const page = () => calls.filter((c) => c.get('kind') === 'dataset').at(-1)!.get('page');
+    fireEvent.click(within(await screen.findByRole('navigation', { name: 'Pages of datasets' })).getByRole('button', { name: 'Go to page 2' }));
+    await waitFor(() => expect(page()).toBe('2'));
+
+    // A letter typed and deleted at once is no search either.
+    const box = screen.getByRole('searchbox', { name: 'Search datasets and fields' });
+    fireEvent.change(box, { target: { value: 'x' } });
+    fireEvent.change(box, { target: { value: '' } });
+    await new Promise((done) => setTimeout(done, 450)); // past the search delay
+    expect(page()).toBe('2');
+  });
+
   it('asks for review order by default, offers Name, and filters each list on its own (#1350)', async () => {
     viewport(1400);
     const user = userEvent.setup();
