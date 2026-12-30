@@ -543,19 +543,34 @@ All pages compose the kit in `apps/web/src/ui`, read colours from the theme only
 
 ![Benchmarks list](../ux/screenshots/web-benchmarks-list-desktop-dark.png)
 
+**Names and costs on every page below.** An arm on a registered model shows its label and the display name kept when the benchmark started, unless the label already holds the name; any other arm shows its label. A cost no price is known for reads "Unknown", never $0 or a blank; "at least" marks a figure that leaves out calls without a price.
+
 Component checks with their last result and a Run checks action; the table of answer benchmarks (status, suite, arms, top accuracy with interval, ontology lift, spend against budget, start time); the suites with their install state; the public packs (§4.6), each with its publisher, licence and download size, and a **Download and install** button that opens a confirmation stating the source (publisher, homepage, download host), the licence with its note, the size and the grading rule, with a choice between the stratified sample and every question. Nothing is requested until the administrator confirms; a missing checksum or supplied file is shown there and disables the button. A running benchmark shows its progress; an unhealthy one shows "Headline withheld". The page has four sections (Component checks, Answer benchmarks, Suites with the ontology suites `ontology:<id>` and their state, Public packs) and polls every 5 seconds while anything is live.
 
 ### 11.2 New benchmark (`/admin/settings/benchmarks/new`)
 
 ![New benchmark form](../ux/screenshots/web-benchmarks-new-desktop-dark.png)
 
-Name, suite, categories, arms (label, provider and model, mode), trials per question, budget, trial timeout. Each arm has a **Semantics** select (Gold or Generated; Generated is disabled with the reason when the suite's generated variant is not ready or is stale, and on ontology suites), and the suite choice includes the available ontology suites (`ontology:<id>`). For a public pack with hints (§4.6), a **Give every arm the pack's hints** switch, off by default, sent as `hints` in the estimate and the start and kept by Run again (`?from=`); the detail page's facts line says "hints given to every arm" or "no hints" when the config records it. The side panel shows the number of trials, the estimated spend and time from `POST /api/benchmarks/estimate`, and the start button names the count. Starting asks for confirmation.
+Name, suite, categories, arms (label, model, mode), trials per question, budget, trial timeout.
+
+**The model of an arm** (#1395). One **Model** list, grouped by provider, shows the registered models by display name. A model that is off can be chosen and says so; a model of a provider that is off cannot, with the reason. The arm sends `modelId`, never a provider or model name with it. Under "By provider and model name" are the providers without a registered model; such an arm has a second field, **Model name** (empty: the provider's saved model). With no registered model at all, each arm has Provider and Model as before.
+
+![The Model list of an arm: registered models by provider, one of them off](../ux/screenshots/web-benchmarks-new-models-desktop-dark.png)
+
+- The list is `GET /api/llm/providers?scope=all` for a person with `llm_providers:write`. Anyone else gets `GET /api/llm/models`, the models they can use, and a line that says the ones that are off are not listed. If neither can be read, the form says so and offers the providers.
+- **Run again** (`?from=`) keeps the form of each arm: `modelId`, or provider and model name. When the model is gone, or its provider is off, the form says which arm and why, and does not start until another model is chosen. When the list is the short one, a model missing from it is kept with a note, and the API decides.
+- `MODEL_NOT_FOUND`, and `PROVIDER_NOT_CONFIGURED` for a registered model, are shown as a sentence with the model's name, for the estimate and for the start.
+- **Without a price** the spend reads "Unknown", with the arms that have none and the sentence "The budget cannot stop a model without a price." With a price for some arms only, the figure starts with "At least" and the same sentence follows.
+
+![The form for a model without a price: the estimated spend is Unknown](../ux/screenshots/web-benchmarks-new-unknown-price-desktop-dark.png)
+
+Each arm has a **Semantics** select (Gold or Generated; Generated is disabled with the reason when the suite's generated variant is not ready or is stale, and on ontology suites), and the suite choice includes the available ontology suites (`ontology:<id>`). For a public pack with hints (§4.6), a **Give every arm the pack's hints** switch, off by default, sent as `hints` in the estimate and the start and kept by Run again (`?from=`); the detail page's facts line says "hints given to every arm" or "no hints" when the config records it. The side panel shows the number of trials, the estimated spend and time from `POST /api/benchmarks/estimate`, and the start button names the count. Starting asks for confirmation.
 
 ### 11.3 Benchmark detail (`/admin/settings/benchmarks/:id`)
 
 ![Benchmark detail](../ux/screenshots/web-benchmarks-detail-desktop-dark.png)
 
-Top to bottom: status, suite, commit, semantics state; trials, run health, spend, ontology lift; leaderboard, one card per arm; accuracy by category (bars and figures); accuracy against cost with interval whiskers; every question for every arm (all pass, mixed, none), where selecting a cell narrows the trials list below to that question and arm; the questions that did not always pass, with the most common reason and a link to a trial; the trials list with filters. Actions: Run again, Compare with…, Export (JSON or CSV), Cancel while live, Delete (with an option to delete the trial chats) when ended. Polls every 5 seconds while live.
+Top to bottom: status, suite, commit, semantics state; trials, run health, spend, ontology lift; leaderboard, one card per arm; accuracy by category (bars and figures); accuracy against cost with interval whiskers (an arm without a known cost is in the table under the chart, not plotted); every question for every arm (all pass, mixed, none), where selecting a cell narrows the trials list below to that question and arm; the questions that did not always pass, with the most common reason and a link to a trial; the trials list with filters. Actions: Run again, Compare with…, Export (JSON or CSV), Cancel while live, Delete (with an option to delete the trial chats) when ended. Polls every 5 seconds while live.
 
 ### 11.4 Compare (`/admin/settings/benchmarks/:id/compare/:baseline`)
 
