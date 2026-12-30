@@ -624,6 +624,20 @@ Knecta runs as several identical API processes, so these are counted in PostgreS
 - **Per process still.** Limits that protect one server's memory (the workbook and import file readers) stay in that process.
 - **The store is one class.** Only `postgres-shared-limit-store.ts` reads or writes these tables, and a test fails when a caller does not await a limiter (`apps/api/test/architecture/shared-limits.spec.ts`).
 
+### Stopping and dead servers
+
+**Drain before a stop** (#1405, `apps/api/src/common/shutdown.ts`). `SHUTDOWN_DRAIN_SECONDS` is an environment variable, default 0, which keeps the previous behaviour: answers being written end as `interrupted` and the process exits within 3 seconds. Above 0, on SIGTERM or SIGINT:
+
+- `GET /api/health/ready`, which is public, answers 503 and says only that the server is stopping (`shutdown: down`). `/api/health/live` stays 200.
+- Requests that still arrive are served as before, with the same guards, permissions and limits.
+- Background jobs are given back at once; the process waits for the answers being written, at least 10 seconds and at most the limit. Those still running then end as `interrupted`.
+
+The platform's time before it kills the process must be longer than the limit.
+
+**A server that dies without a signal.** The process that writes a Data Agent answer records a sign of life every 5 seconds. After 20 seconds without one, any process ends the answer as `failed` with the code `interrupted`, by a conditional write so that only one does, and audits `data_agent.answer_interrupted` with the message, chat and ontology ids only (benchmark trials are not audited). Times are written and compared in the database's time. Background jobs keep a limit of 2 minutes ([ARCHITECTURE.md](ARCHITECTURE.md#57-background-jobs)).
+
+Several servers are not supported for real users yet ([what is missing](ARCHITECTURE.md#510-before-several-servers-serve-real-users)).
+
 ### Guard Execution Flow
 
 The authorization system uses three guards that execute in sequence:
@@ -1623,7 +1637,7 @@ The Data Agent adds two checks in front of the read-only layers above. Neither r
 
 The row cap (500 rows) is applied at the warehouse by each driver (cursor or streamed result), so a large result is not transferred. The statement is not rewritten for the cap.
 
-**Several API processes** (#1404, [ARCHITECTURE](ARCHITECTURE.md#58-copies-in-memory-and-several-servers)). A change to who may use what reaches another process at these times: a changed or deleted connection at once (the row is read on every request, and pooled sessions and table listings are keyed by it); a disabled LLM provider chosen by name, or a replaced key, within 60 seconds; the password sign-in and API reference switches within 5 seconds. The joins and names an answer may use follow `ontologies.graph_version` at once. Rate limits and login attempt counts are per process until epic #1401 moves them to a shared store.
+**Several API processes** (#1404, [ARCHITECTURE](ARCHITECTURE.md#58-copies-in-memory-and-several-servers)). A change to who may use what reaches another process at these times: a changed or deleted connection at once (the row is read on every request, and pooled sessions and table listings are keyed by it); a disabled LLM provider chosen by name, or a replaced key, within 60 seconds; the password sign-in and API reference switches within 5 seconds. The joins and names an answer may use follow `ontologies.graph_version` at once. Request limits and login attempt counts are shared in PostgreSQL (#1406).
 
 **Pooled sessions.** `WarehouseConnectionPool` keeps sessions open between agent queries. A pooled session holds decrypted credentials in memory only, as any live connection does. Credentials and SQL are never logged. Updating or deleting a connection evicts its sessions. Details: `docs/specs/DATABASE-CONNECTIONS.md`, "Agent queries: dry run, row cap and connection pool".
 

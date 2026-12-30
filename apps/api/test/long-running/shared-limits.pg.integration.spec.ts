@@ -16,13 +16,13 @@ import * as os from 'os';
 import * as path from 'path';
 import { JwtService } from '@nestjs/jwt';
 import { PrismaClient } from '@prisma/client';
-import { exportJWK, generateKeyPair, SignJWT, type KeyLike } from 'jose';
 import { PasswordHasher } from '../../src/auth/password/password-hasher';
 import { countFailure } from '../../src/auth/password/lockout';
 import { PostgresSharedLimitStore } from '../../src/common/shared-limits/postgres-shared-limit-store';
 import { MAX_TRACKED_EMAILS } from '../../src/common/shared-limits/shared-limit-store';
 import { PERMISSIONS } from '../../src/common/constants/roles.constants';
 import { DEFAULT_SYSTEM_SETTINGS } from '../../src/common/types/settings.types';
+import { createAssertionClient } from './client-assertion';
 import { ApiProcess, sleep, type Response } from './harness';
 
 const database = process.env.SHARED_LIMITS_IT_DATABASE;
@@ -36,7 +36,6 @@ const pg = {
 };
 const PASSWORD = 'amber-falcon-river-4471';
 const WRONG = 'wrong-password-here-1';
-const CLIENT_ID = 'https://app.example.com/oauth/client.json';
 
 /** How often each status came back. */
 const tally = (answers: Response[]) =>
@@ -57,7 +56,7 @@ describeIf('Shared limits across two API processes (#1406)', () => {
   let a: ApiProcess;
   let b: ApiProcess;
   let knownId: string;
-  let privateKey: KeyLike;
+  let client: Awaited<ReturnType<typeof createAssertionClient>>;
 
   const address = () => {
     const ip = `93.184.${Math.floor(lastAddress / 250)}.${(lastAddress++ % 250) + 1}`;
@@ -71,29 +70,6 @@ describeIf('Shared limits across two API processes (#1406)', () => {
   const emptyLimits = () =>
     db.$executeRawUnsafe('TRUNCATE rate_limit_windows, unknown_login_attempts, client_assertion_proofs');
 
-  async function assertion(jti: string = randomUUID()): Promise<string> {
-    return new SignJWT({ jti })
-      .setProtectedHeader({ alg: 'RS256' })
-      .setIssuer(CLIENT_ID)
-      .setSubject(CLIENT_ID)
-      .setAudience('http://localhost:3000/api/oauth/token')
-      .setIssuedAt()
-      .setExpirationTime('2m')
-      .sign(privateKey);
-  }
-  /** A refresh with a token that does not exist: `invalid_grant` once the client is authenticated. */
-  const useAssertion = (api: ApiProcess, proof: string) =>
-    api.request({
-      method: 'POST',
-      url: '/oauth/token',
-      body: {
-        grant_type: 'refresh_token',
-        refresh_token: 'none-such',
-        client_assertion_type: 'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
-        client_assertion: proof,
-      },
-    });
-
   beforeAll(async () => {
     const others = ['@example.com', '@knecta.local'].map((domain) => ({ NOT: { email: { endsWith: domain } } }));
     if ((await db.user.count({ where: { AND: others } })) > 0) {
@@ -101,7 +77,6 @@ describeIf('Shared limits across two API processes (#1406)', () => {
     }
     await emptyLimits();
     await db.auditEvent.deleteMany();
-    await db.oAuthClient.deleteMany({ where: { clientId: CLIENT_ID } });
 
     const permissions = [];
     for (const name of Object.values(PERMISSIONS)) {
@@ -124,22 +99,7 @@ describeIf('Shared limits across two API processes (#1406)', () => {
     const settings = { ...DEFAULT_SYSTEM_SETTINGS, ontologyDoctor: { schedule: { enabled: false } } } as object;
     await db.systemSettings.upsert({ where: { key: 'global' }, update: { value: settings }, create: { key: 'global', value: settings } });
 
-    const keys = await generateKeyPair('RS256');
-    privateKey = keys.privateKey;
-    await db.oAuthClient.create({
-      data: {
-        clientId: CLIENT_ID,
-        name: 'Shared limits test client',
-        redirectUris: ['https://app.example.com/callback'],
-        type: 'confidential',
-        source: 'metadata_document',
-        metadataExpiresAt: new Date(Date.now() + 60 * 60_000),
-        metadata: {
-          token_endpoint_auth_method: 'private_key_jwt',
-          jwks: { keys: [{ ...(await exportJWK(keys.publicKey)), alg: 'RS256' }] },
-        } as object,
-      },
-    });
+    client = await createAssertionClient(db);
 
     fs.mkdirSync(path.join(dir, 'storage'));
     const env: NodeJS.ProcessEnv = {
@@ -274,19 +234,19 @@ describeIf('Shared limits across two API processes (#1406)', () => {
 
   describe('a one-time proof', () => {
     it('accepted by one process is refused by the other', async () => {
-      const proof = await assertion();
-      const first = await useAssertion(a, proof);
+      const proof = await client.assertion();
+      const first = await client.useAssertion(a, proof);
       expect([first.status, first.body.error]).toEqual([400, 'invalid_grant']);
       for (const api of [b, a]) {
-        const again = await useAssertion(api, proof);
+        const again = await client.useAssertion(api, proof);
         expect([again.status, again.body.error]).toEqual([401, 'invalid_client']);
       }
     });
 
     it('received by both at the same moment is accepted once', async () => {
       for (let round = 0; round < 10; round++) {
-        const proof = await assertion();
-        const both = await Promise.all([useAssertion(a, proof), useAssertion(b, proof)]);
+        const proof = await client.assertion();
+        const both = await Promise.all([client.useAssertion(a, proof), client.useAssertion(b, proof)]);
         expect(both.map((r) => r.body.error).sort()).toEqual(['invalid_client', 'invalid_grant']);
       }
     });
@@ -296,7 +256,7 @@ describeIf('Shared limits across two API processes (#1406)', () => {
     for (const [table, send] of [
       ['rate_limit_windows', () => signIn(a, known, PASSWORD)],
       ['unknown_login_attempts', () => signIn(b, known, PASSWORD)],
-      ['client_assertion_proofs', async () => useAssertion(a, await assertion())],
+      ['client_assertion_proofs', async () => client.useAssertion(a, await client.assertion())],
     ] as const) {
       await db.$executeRawUnsafe(`ALTER TABLE ${table} RENAME TO ${table}_away`);
       try {
@@ -314,7 +274,7 @@ describeIf('Shared limits across two API processes (#1406)', () => {
     await emptyLimits();
     await signIn(a, unknown, WRONG);
     await signIn(b, known, WRONG);
-    await useAssertion(a, await assertion('a-proof-id-to-look-for'));
+    await client.useAssertion(a, await client.assertion('a-proof-id-to-look-for'));
     await sleep(500);
 
     const rows: string[] = [];

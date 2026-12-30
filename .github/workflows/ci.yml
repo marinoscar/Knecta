@@ -457,6 +457,19 @@ jobs:
         env:
           SHARED_LIMITS_IT_DATABASE: shared_limits_it
 
+      - name: Apply migrations to the two-server database
+        run: npm run prisma:migrate
+        working-directory: apps/api
+        env:
+          POSTGRES_DB: multi_server_it
+
+      - name: Run the two-server test with two API processes
+        run: npx jest --config ./test/jest.config.js -w 1 'multi-server\.pg'
+        working-directory: apps/api
+        env:
+          MULTI_SERVER_IT_DATABASE: multi_server_it
+          BENCHMARK_DB_NAME: knecta_benchmark_multi_server
+
   # Datasets from a query (epic #666, #677) on a real PostgreSQL: authoring and
   # checks, the query test, proofs, the readers of a model, queries over two
   # connections (DuckDB), the Data Agent's executor and the datasets-only
