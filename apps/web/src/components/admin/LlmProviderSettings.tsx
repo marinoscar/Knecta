@@ -1,337 +1,166 @@
 import { useState } from 'react';
-import {
-  Alert,
-  Box,
-  Button,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
-  Paper,
-  Typography,
-  IconButton,
-  Chip,
-  Switch,
-  CircularProgress,
-  Tooltip,
-  Snackbar,
-} from '@mui/material';
-import {
-  Add as AddIcon,
-  Edit as EditIcon,
-  Delete as DeleteIcon,
-  PlayArrow as TestIcon,
-  Star as DefaultIcon,
-} from '@mui/icons-material';
+import { Stack } from '@mui/material';
+import MemoryOutlinedIcon from '@mui/icons-material/MemoryOutlined';
+
 import { useLlmProvidersCrud } from '../../hooks/useLlmProvidersCrud';
+import type { AdminLlmModel, AdminLlmProvider, LlmStructuredOutputWay, CreateLlmProviderRequest, UpdateLlmProviderRequest } from '../../types';
+import { CardSkeleton, EmptyState, ErrorBanner, useConfirm } from '../../ui';
+import { useSaveFeedback } from '../settings/useSaveFeedback';
+import { LlmModelDialog } from './LlmModelDialog';
+import { LlmProviderCard, type LlmProviderCardActions } from './LlmProviderCard';
 import { LlmProviderDialog } from './LlmProviderDialog';
-import { LlmProviderLastTest, LlmProviderTestChecks, testOutcome, type LlmTestOutcome } from './LlmProviderTestChecks';
-import type {
-  LLMProviderDetail,
-  CreateLlmProviderRequest,
-  UpdateLlmProviderRequest,
-  LlmProviderTestResult,
-} from '../../types';
-import { getLlmProviderById } from '../../services/api';
-import { ErrorBanner, useConfirm } from '../../ui';
+import { llmErrorText, type LlmErrorSubject } from './llmErrors';
 
-const TYPE_DISPLAY_NAMES: Record<string, string> = {
-  openai: 'OpenAI',
-  anthropic: 'Anthropic',
-  azure_openai: 'Azure OpenAI',
-  snowflake_cortex: 'Snowflake Cortex',
-};
+export interface LlmProviderSettingsProps {
+  /** "Add provider" of the page header was pressed. */
+  adding?: boolean;
+  onAddingChange?: (adding: boolean) => void;
+}
 
-const TEST_SEVERITY: Record<LlmTestOutcome, 'success' | 'warning' | 'error'> = {
-  passed: 'success',
-  partial: 'warning',
-  failed: 'error',
-};
+/** Waits for a change; a refusal becomes the sentence a person reads. */
+async function explained<T>(change: Promise<T>, subject: LlmErrorSubject): Promise<T> {
+  try {
+    return await change;
+  } catch (err) {
+    throw new Error(llmErrorText(err, subject));
+  }
+}
 
-export function LlmProviderSettings() {
-  const { providers, isLoading, error, addProvider, editProvider, removeProvider, testProviderConnection } =
-    useLlmProvidersCrud();
-
+/** The providers, one card each, with their models (#1391). */
+export function LlmProviderSettings({ adding = false, onAddingChange }: LlmProviderSettingsProps) {
+  const crud = useLlmProvidersCrud();
+  const { providers, isLoading, error, refresh } = crud;
   const confirm = useConfirm();
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [editingProvider, setEditingProvider] = useState<LLMProviderDetail | null>(null);
-  const [testingId, setTestingId] = useState<string | null>(null);
-  const [testResult, setTestResult] = useState<LlmProviderTestResult | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const [loadingEditId, setLoadingEditId] = useState<string | null>(null);
+  const [editing, setEditing] = useState<AdminLlmProvider | null>(null);
+  const [dialogOf, setModelDialog] = useState<{ provider: AdminLlmProvider; model: AdminLlmModel | null } | null>(null);
+  const { succeed, feedback } = useSaveFeedback();
 
-  const handleOpenCreate = () => {
-    setEditingProvider(null);
-    setDialogOpen(true);
+  const currentDefault = providers.flatMap((p) => p.models).find((m) => m.isDefault) ?? null;
+
+  // The provider can change while the dialog is open: a test may lead to another way of structured output.
+  const modelDialog = dialogOf && { ...dialogOf, provider: providers.find((p) => p.id === dialogOf.provider.id) ?? dialogOf.provider };
+
+  const acceptStructuredOutput = async (provider: AdminLlmProvider, way: LlmStructuredOutputWay) => {
+    await explained(crud.editProvider(provider.id, { config: { ...provider.config, structuredOutput: way } }), { provider: provider.name });
   };
 
-  const handleOpenEdit = async (id: string) => {
-    setLoadingEditId(id);
-    try {
-      const detail = await getLlmProviderById(id);
-      setEditingProvider(detail);
-      setDialogOpen(true);
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Failed to load provider details');
-    } finally {
-      setLoadingEditId(null);
-    }
+  const actionsOf = (provider: AdminLlmProvider): LlmProviderCardActions => {
+    const ofProvider = { provider: provider.name };
+    return {
+      switchProvider: async (enabled) => {
+        await explained(crud.editProvider(provider.id, { enabled }), ofProvider);
+        succeed(`${provider.name} is ${enabled ? 'on' : 'off'}`);
+      },
+      testProvider: () => explained(crud.testProviderConnection(provider.id), ofProvider),
+      editProvider: () => setEditing(provider),
+      deleteProvider: async () => {
+        const count = provider.models.length;
+        const yes = await confirm({
+          title: `Delete ${provider.name}?`,
+          body: `${count === 0 ? 'Its address and key are' : count === 1 ? 'Its model, address and key are' : `Its ${count} models, address and key are`} deleted. This cannot be undone.`,
+          confirmLabel: 'Delete',
+          destructive: true,
+        });
+        if (!yes) return;
+        await explained(crud.removeProvider(provider.id), ofProvider);
+        succeed(`${provider.name} was deleted`);
+      },
+      acceptStructuredOutput: (way) => acceptStructuredOutput(provider, way),
+      addModel: () => setModelDialog({ provider, model: null }),
+      switchModel: async (model, enabled) => {
+        await explained(crud.editModel(provider.id, model.id, { enabled }), { ...ofProvider, model: model.name });
+        succeed(`${model.name} is ${enabled ? 'on' : 'off'}`);
+      },
+      testModel: (model) => explained(crud.testModel(provider.id, model.id), { ...ofProvider, model: model.name }),
+      editModel: (model) => setModelDialog({ provider, model }),
+      deleteModel: async (model) => {
+        const yes = await confirm({
+          title: `Delete ${model.name}?`,
+          body: `People can no longer choose it from ${provider.name}. Earlier chats and answers stay.`,
+          confirmLabel: 'Delete',
+          destructive: true,
+        });
+        if (!yes) return;
+        await explained(crud.removeModel(provider.id, model.id), { ...ofProvider, model: model.name });
+        succeed(`${model.name} was deleted`);
+      },
+      makeDefault: async (model) => {
+        const yes = await confirm({
+          title: 'Change the default model?',
+          body: currentDefault
+            ? `"${model.name}" becomes the default model in place of "${currentDefault.name}". Everyone can use the default model, and it answers when a person chooses none. After this only administrators can use "${currentDefault.name}".`
+            : `"${model.name}" becomes the default model. Everyone can use the default model, and it answers when a person chooses none.`,
+          confirmLabel: 'Make default',
+        });
+        if (!yes) return;
+        await explained(crud.makeDefault(model.id), { ...ofProvider, model: model.name });
+        succeed(`${model.name} is the default model`);
+      },
+    };
   };
 
-  const handleCloseDialog = () => {
-    setDialogOpen(false);
-    setEditingProvider(null);
-  };
-
-  const handleSave = async (data: CreateLlmProviderRequest | UpdateLlmProviderRequest) => {
-    if (editingProvider) {
-      await editProvider(editingProvider.id, data as UpdateLlmProviderRequest);
-      setSuccessMessage('Provider updated successfully');
+  const saveProvider = async (data: CreateLlmProviderRequest | UpdateLlmProviderRequest) => {
+    if (editing) {
+      await crud.editProvider(editing.id, data);
+      succeed(data.config && editing.models.length > 0 ? `${data.name ?? editing.name} was saved. Test its models again.` : `${data.name ?? editing.name} was saved`);
     } else {
-      await addProvider(data as CreateLlmProviderRequest);
-      setSuccessMessage('Provider created successfully');
-    }
-    setDialogOpen(false);
-    setEditingProvider(null);
-  };
-
-  const handleToggleEnabled = async (id: string, enabled: boolean) => {
-    try {
-      await editProvider(id, { enabled });
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Failed to update provider');
+      const created = await crud.addProvider(data as CreateLlmProviderRequest);
+      succeed(`${created.name} was added`);
     }
   };
 
-  const handleTest = async (id: string) => {
-    setTestingId(id);
-    setActionError(null);
-    setTestResult(null);
-    try {
-      setTestResult(await testProviderConnection(id));
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Test failed');
-    } finally {
-      setTestingId(null);
-    }
-  };
-
-  const handleDelete = async (id: string) => {
-    const ok = await confirm({
-      title: 'Delete LLM Provider',
-      body: 'Are you sure you want to delete this provider? This action cannot be undone. Any agents configured to use this provider will fall back to the default.',
-      confirmLabel: 'Delete',
-      destructive: true,
-    });
-    if (!ok) return;
-    try {
-      await removeProvider(id);
-      setSuccessMessage('Provider deleted');
-    } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Failed to delete provider');
-    }
-  };
-
-  const existingTypes = providers.map((p) => p.type);
-
-  if (isLoading) {
-    return (
-      <Box display="flex" justifyContent="center" py={4}>
-        <CircularProgress />
-      </Box>
-    );
-  }
-
-  if (error) {
-    return <ErrorBanner error={error} />;
-  }
-
+  const loadingFirst = isLoading && providers.length === 0;
   return (
-    <Box>
-      <Box
-        sx={{
-          display: 'flex',
-          flexDirection: { xs: 'column', sm: 'row' },
-          justifyContent: 'space-between',
-          alignItems: { xs: 'stretch', sm: 'center' },
-          gap: 2,
-          mb: 2,
-        }}
-      >
-        <Box sx={{ minWidth: 0 }}>
-          <Typography variant="h6">LLM Providers</Typography>
-          <Typography variant="body2" color="text.secondary">
-            Manage LLM provider credentials and settings. The default provider is used when no
-            specific provider is requested.
-          </Typography>
-        </Box>
-        <Button
-          variant="contained"
-          startIcon={<AddIcon />}
-          onClick={handleOpenCreate}
-          sx={{ flexShrink: 0, minHeight: { xs: 44, sm: 'auto' } }}
-        >
-          Add Provider
-        </Button>
-      </Box>
-
-      <ErrorBanner error={actionError} onClose={() => setActionError(null)} />
-
-      {testResult && (
-        <Alert
-          severity={TEST_SEVERITY[testOutcome(testResult.success, testResult.checks)]}
-          onClose={() => setTestResult(null)}
-          sx={{ mb: 2, overflowWrap: 'anywhere' }}
-        >
-          Connection test {testResult.success ? 'passed' : 'failed'}: {testResult.message}
-          <LlmProviderTestChecks checks={testResult.checks} />
-        </Alert>
-      )}
-
-      {providers.length === 0 ? (
-        <Paper variant="outlined" sx={{ p: 4, textAlign: 'center' }}>
-          <Typography color="text.secondary">
-            No LLM providers configured. Click &quot;Add Provider&quot; to get started.
-          </Typography>
-        </Paper>
+    <>
+      <ErrorBanner error={error} onRetry={refresh} />
+      {loadingFirst ? (
+        <CardSkeleton rows={4} />
+      ) : providers.length === 0 && !error ? (
+        <EmptyState
+          Icon={MemoryOutlinedIcon}
+          title="No LLM providers yet"
+          body="Connect an AI provider, or a model server of your own, then add the models people can use."
+          action={{ key: 'add', label: 'Add a provider', onClick: () => onAddingChange?.(true) }}
+        />
       ) : (
-        <TableContainer component={Paper} variant="outlined">
-          <Table size="small">
-            <TableHead>
-              <TableRow>
-                <TableCell>
-                  <strong>Name</strong>
-                </TableCell>
-                <TableCell>Type</TableCell>
-                <TableCell>Model</TableCell>
-                <TableCell>Status</TableCell>
-                <TableCell>Default</TableCell>
-                <TableCell>Last Test</TableCell>
-                <TableCell align="right">Actions</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {providers.map((provider) => (
-                <TableRow key={provider.id} hover>
-                  <TableCell>
-                    <Typography variant="body2" fontWeight="bold">
-                      {provider.name}
-                    </Typography>
-                  </TableCell>
-
-                  <TableCell>
-                    <Chip
-                      label={TYPE_DISPLAY_NAMES[provider.type] ?? provider.type}
-                      size="small"
-                      variant="outlined"
-                    />
-                  </TableCell>
-
-                  <TableCell>
-                    <Typography variant="body2" color="text.secondary">
-                      {provider.model ?? '—'}
-                    </Typography>
-                  </TableCell>
-
-                  <TableCell>
-                    <Chip
-                      label={provider.enabled ? 'Enabled' : 'Disabled'}
-                      size="small"
-                      color={provider.enabled ? 'success' : 'default'}
-                    />
-                  </TableCell>
-
-                  <TableCell>
-                    {provider.isDefault && (
-                      <Tooltip title="Default provider">
-                        <DefaultIcon fontSize="small" color="warning" />
-                      </Tooltip>
-                    )}
-                  </TableCell>
-
-                  <TableCell>
-                    <LlmProviderLastTest provider={provider} />
-                  </TableCell>
-
-                  <TableCell align="right">
-                    <Box display="flex" alignItems="center" justifyContent="flex-end" gap={0.5}>
-                      <Tooltip title={provider.enabled ? 'Disable provider' : 'Enable provider'}>
-                        <Switch
-                          size="small"
-                          checked={provider.enabled}
-                          onChange={(e) => handleToggleEnabled(provider.id, e.target.checked)}
-                        />
-                      </Tooltip>
-
-                      <Tooltip title="Test connection">
-                        <span>
-                          <IconButton
-                            size="small"
-                            onClick={() => handleTest(provider.id)}
-                            disabled={testingId === provider.id}
-                          >
-                            {testingId === provider.id ? (
-                              <CircularProgress size={16} />
-                            ) : (
-                              <TestIcon fontSize="small" />
-                            )}
-                          </IconButton>
-                        </span>
-                      </Tooltip>
-
-                      <Tooltip title="Edit provider">
-                        <span>
-                          <IconButton
-                            size="small"
-                            onClick={() => handleOpenEdit(provider.id)}
-                            disabled={loadingEditId === provider.id}
-                          >
-                            {loadingEditId === provider.id ? (
-                              <CircularProgress size={16} />
-                            ) : (
-                              <EditIcon fontSize="small" />
-                            )}
-                          </IconButton>
-                        </span>
-                      </Tooltip>
-
-                      <Tooltip title="Delete provider">
-                        <IconButton
-                          size="small"
-                          color="error"
-                          onClick={() => handleDelete(provider.id)}
-                        >
-                          <DeleteIcon fontSize="small" />
-                        </IconButton>
-                      </Tooltip>
-                    </Box>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </TableContainer>
+        <Stack spacing={3}>
+          {providers.map((provider) => (
+            <LlmProviderCard key={provider.id} provider={provider} actions={actionsOf(provider)} />
+          ))}
+        </Stack>
       )}
 
-      {/* Create / Edit Dialog */}
-      <LlmProviderDialog
-        open={dialogOpen}
-        onClose={handleCloseDialog}
-        onSave={handleSave}
-        provider={editingProvider}
-        existingTypes={existingTypes}
-      />
+      {(adding || editing) && (
+        <LlmProviderDialog
+          provider={editing}
+          existingNames={providers.filter((p) => p.id !== editing?.id).map((p) => p.name)}
+          onClose={() => {
+            setEditing(null);
+            onAddingChange?.(false);
+          }}
+          onSave={saveProvider}
+        />
+      )}
 
-      {/* Success Snackbar */}
-      <Snackbar
-        open={!!successMessage}
-        autoHideDuration={4000}
-        onClose={() => setSuccessMessage(null)}
-        message={successMessage}
-      />
-    </Box>
+      {modelDialog && (
+        <LlmModelDialog
+          provider={modelDialog.provider}
+          model={modelDialog.model}
+          onClose={() => setModelDialog(null)}
+          onAdd={async (data) => {
+            const model = await crud.addModel(modelDialog.provider.id, data);
+            succeed(model.isDefault ? `${model.name} was added. It is on and is the default model.` : model.enabled ? `${model.name} was added` : `${model.name} was added. Switch it on when people may use it.`);
+          }}
+          onEdit={async (data) => {
+            const saved = await crud.editModel(modelDialog.provider.id, modelDialog.model!.id, data);
+            succeed(`${saved.name} was saved`);
+          }}
+          onUseStructuredOutput={(way) => acceptStructuredOutput(modelDialog.provider, way)}
+          onTestSaved={() => crud.testModel(modelDialog.provider.id, modelDialog.model!.id)}
+        />
+      )}
+
+      {feedback}
+    </>
   );
 }

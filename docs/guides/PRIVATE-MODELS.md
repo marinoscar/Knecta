@@ -17,7 +17,7 @@ For developers: [the specification](../specs/LLM-PROVIDERS.md#openai-compatible-
 | Function tools (`tools`, `tool_choice`) | Deep research |
 | `GET <address>/models` | Only the test without a model |
 
-Only Chat Completions is used. The model also needs a context window that holds your schema: a question sends up to about 30,000 tokens of schema (`dataAgent.grounding.schemaTokenBudget`), and semantic model generation can send more. Knecta cannot know this window, nor a price: set both on the registered model.
+Only Chat Completions is used. The model also needs a context window that holds your schema: a question sends up to about 30,000 tokens of schema (`dataAgent.grounding.schemaTokenBudget`), and semantic model generation can send more. Knecta cannot know this window, nor a price: set both on the registered model, under **Advanced settings** of its dialog.
 
 ## Add the server
 
@@ -28,7 +28,7 @@ Add a provider of the type **OpenAI-compatible (your own server)** in **Administ
 | Address (`baseUrl`) | The full address, for example `https://models.example.internal/v1`. It usually ends in `/v1`. No user name, password, `?` or `#` in it |
 | API key (`apiKey`) | Optional. Sent as `Authorization: Bearer` |
 | Headers (`headers`) | Optional, at most 10, for a gateway in front of the server. A header named `Authorization` replaces the API key. The values are kept like a key |
-| Structured replies (`structuredOutput`) | `json_schema` (default), `tool` or `json_object`. The test proposes another one when yours does not work |
+| Structured replies (`structuredOutput`) | `json_schema` (default), `tool` or `json_object`. The test proposes another one when yours does not work; **Use ...** in its result takes it over |
 | Sends a reasoning effort (`sendsReasoningEffort`) | Off by default. Turn it on only when the server accepts `reasoning_effort` |
 | Name of the output limit (`maxTokensField`) | `max_tokens` (default) or `max_completion_tokens` |
 

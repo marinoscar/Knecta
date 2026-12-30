@@ -1,583 +1,246 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { render, mockAdminUser } from '../../utils/test-utils';
-import { LlmProviderSettings as LlmProviderSettingsComponent } from '../../../components/admin/LlmProviderSettings';
-import { ConfirmProvider } from '../../../ui';
-import type { LLMProviderInfo, LLMProviderDetail, LlmProviderTestChecks } from '../../../types';
+
+import { LlmProviderSettings } from '../../../components/admin/LlmProviderSettings';
 import * as api from '../../../services/api';
+import { ApiError } from '../../../services/http';
+import type { AdminLlmModel, AdminLlmProvider, LlmProviderTestChecks } from '../../../types';
+import { mockAdminUser, render } from '../../utils/test-utils';
 
-vi.mock('../../../hooks/useLlmProvidersCrud', () => ({
-  useLlmProvidersCrud: vi.fn(),
+vi.mock('../../../services/api', async (load) => ({
+  ...(await load<typeof api>()),
+  getAdminLlmProviders: vi.fn(),
+  updateLlmProvider: vi.fn(),
+  deleteLlmProvider: vi.fn(),
+  testLlmProvider: vi.fn(),
+  createLlmModel: vi.fn(),
+  updateLlmModel: vi.fn(),
+  deleteLlmModel: vi.fn(),
+  testLlmModel: vi.fn(),
+  testUnsavedLlmModel: vi.fn(),
+  setDefaultLlmModel: vi.fn(),
 }));
+const mocked = vi.mocked(api);
 
-vi.mock('../../../services/api', () => ({
-  getLlmProviderById: vi.fn(),
-}));
+const PASSED: LlmProviderTestChecks = { connection: { status: 'passed' }, structuredOutput: { status: 'passed' }, toolCalling: { status: 'passed' } };
+const NO_TOOLS: LlmProviderTestChecks = { ...PASSED, toolCalling: { status: 'failed', message: 'No tool was called.' } };
 
-// Deleting asks through useConfirm(), which App.tsx provides above the shell.
-function LlmProviderSettings() {
-  return (
-    <ConfirmProvider>
-      <LlmProviderSettingsComponent />
-    </ConfirmProvider>
-  );
-}
-
-// Import after mock so we can configure per-test
-import { useLlmProvidersCrud } from '../../../hooks/useLlmProvidersCrud';
-
-const allPassed: LlmProviderTestChecks = {
-  connection: { status: 'passed' },
-  structuredOutput: { status: 'passed' },
-  toolCalling: { status: 'passed' },
-};
-const toolsFailed: LlmProviderTestChecks = {
-  ...allPassed,
-  toolCalling: { status: 'failed', message: '400 Function tools are not supported' },
-};
-const connectionFailed: LlmProviderTestChecks = {
-  connection: { status: 'failed', message: 'Invalid API key' },
-  structuredOutput: { status: 'skipped' },
-  toolCalling: { status: 'skipped' },
-};
-const NO_TOOLS_SENTENCE = 'Deep research cannot explore business concepts with this model';
-
-/** The chip words of the three checks, in order. */
-function checkWords(container: HTMLElement) {
-  return within(within(container).getByRole('list', { name: 'Test checks' }))
-    .getAllByRole('listitem')
-    .map((li) => li.querySelector('[data-status]')?.textContent);
-}
-
-const mockProviders: LLMProviderInfo[] = [
-  {
-    id: 'provider-1',
-    type: 'openai',
-    name: 'OpenAI Production',
-    enabled: true,
-    isDefault: true,
-    model: 'gpt-4o',
-    lastTestedAt: undefined,
-    lastTestResult: undefined,
-    lastTestMessage: undefined,
-  },
-  {
-    id: 'provider-2',
-    type: 'anthropic',
-    name: 'Anthropic Claude',
-    enabled: false,
-    isDefault: false,
-    model: 'claude-3-5-sonnet-20241022',
-    lastTestedAt: '2024-01-01T00:00:00.000Z',
-    lastTestResult: true,
-    lastTestMessage: 'OK',
-  },
-];
-
-const mockProviderDetail: LLMProviderDetail = {
-  id: 'provider-1',
-  type: 'openai',
-  name: 'OpenAI Production',
-  enabled: true,
-  isDefault: true,
-  model: 'gpt-4o',
-  config: { model: 'gpt-4o' },
-  createdAt: '2024-01-01T00:00:00.000Z',
-  updatedAt: '2024-01-01T00:00:00.000Z',
-};
-
-// Create fresh mock functions that can be re-assigned per test
-let mockAddProvider: ReturnType<typeof vi.fn>;
-let mockEditProvider: ReturnType<typeof vi.fn>;
-let mockRemoveProvider: ReturnType<typeof vi.fn>;
-let mockTestProviderConnection: ReturnType<typeof vi.fn>;
-
-function setupCrudMock(overrides: Partial<ReturnType<typeof useLlmProvidersCrud>> = {}) {
-  const defaultMock = {
-    providers: mockProviders,
-    isLoading: false,
-    error: null,
-    refresh: vi.fn(),
-    getProvider: vi.fn(),
-    addProvider: mockAddProvider,
-    editProvider: mockEditProvider,
-    removeProvider: mockRemoveProvider,
-    testProviderConnection: mockTestProviderConnection,
-    ...overrides,
+function model(id: string, name: string, change: Partial<AdminLlmModel> = {}): AdminLlmModel {
+  return {
+    id, providerId: 'p1', model: `${id}-name`, name, description: null, enabled: true, isDefault: false, steps: null, position: 0,
+    contextWindow: null, prices: null, lastTestedAt: '2026-12-20T10:00:00Z', lastTestResult: true, lastTestMessage: null, lastTestChecks: PASSED,
+    needsTest: false, createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z', ...change,
   };
-  vi.mocked(useLlmProvidersCrud).mockReturnValue(defaultMock);
-  return defaultMock;
 }
 
-describe('LlmProviderSettings', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mockAddProvider = vi.fn().mockResolvedValue(mockProviderDetail);
-    mockEditProvider = vi.fn().mockResolvedValue(mockProviderDetail);
-    mockRemoveProvider = vi.fn().mockResolvedValue(undefined);
-    mockTestProviderConnection = vi.fn().mockResolvedValue({
-      success: true,
-      message: 'Connection successful',
-      checks: allPassed,
-    });
-    setupCrudMock();
-    vi.mocked(api.getLlmProviderById).mockResolvedValue(mockProviderDetail);
+function provider(models: AdminLlmModel[], change: Partial<AdminLlmProvider> = {}): AdminLlmProvider {
+  return {
+    id: 'p1', type: 'openai', name: 'OpenAI', enabled: true, isDefault: true, model: '', config: { apiKey: '********' },
+    lastTestedAt: '2026-12-20T10:00:00Z', lastTestResult: true, lastTestChecks: null, createdAt: '', updatedAt: '', models, ...change,
+  };
+}
+
+const everyday = model('m1', 'Everyday', { isDefault: true, description: 'For most questions' });
+const strong = model('m2', 'Strong');
+
+async function show(providers: AdminLlmProvider[]) {
+  mocked.getAdminLlmProviders.mockResolvedValue({ providers });
+  render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
+  if (providers.length > 0) await screen.findByRole('heading', { name: providers[0].name });
+  return userEvent.setup();
+}
+
+beforeEach(() => {
+  // Only these: a reset of every mock takes `matchMedia` away.
+  for (const fn of Object.values(api)) if (vi.isMockFunction(fn)) fn.mockReset();
+});
+
+describe('LlmProviderSettings (#1391)', () => {
+  it('shows each provider with its models, who can use them and the default', async () => {
+    await show([provider([everyday, strong]), provider([], { id: 'p2', type: 'openai_compatible', name: 'In-house models', config: { baseUrl: 'https://models.example.internal/v1' } })]);
+    const card = within(screen.getByRole('region', { name: 'OpenAI' }));
+    expect(card.getByText('For most questions')).toBeInTheDocument();
+    expect(card.getByText('Everyone')).toBeInTheDocument();
+    expect(card.getByText('Administrators')).toBeInTheDocument();
+    expect(card.getByRole('img', { name: 'Everyday is the default model' })).toBeInTheDocument();
+    // The default model stays on and cannot be deleted.
+    expect(card.getByLabelText('Everyday enabled')).toBeDisabled();
+    expect(card.getByRole('button', { name: 'Delete Everyday' })).toBeDisabled();
+    const own = within(screen.getByRole('region', { name: 'In-house models' }));
+    expect(own.getByText('https://models.example.internal/v1')).toBeInTheDocument();
+    expect(own.getByText(/No models yet/)).toBeInTheDocument();
   });
 
-  describe('Loading State', () => {
-    it('renders loading spinner when isLoading is true', () => {
-      setupCrudMock({ isLoading: true, providers: [] });
-
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
-
-      expect(screen.getByRole('progressbar')).toBeInTheDocument();
-    });
-
-    it('does not render the table when loading', () => {
-      setupCrudMock({ isLoading: true, providers: [] });
-
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
-
-      expect(screen.queryByRole('table')).not.toBeInTheDocument();
-    });
+  it('says what to do with no provider at all', async () => {
+    await show([]);
+    expect(await screen.findByText('No LLM providers yet')).toBeInTheDocument();
   });
 
-  describe('Error State', () => {
-    it('renders error alert when error is set', () => {
-      setupCrudMock({ error: 'Failed to fetch providers', providers: [] });
+  it('adds a model only after a passed test, and a failed check says what to do', async () => {
+    const user = await show([provider([everyday])]);
+    await user.click(screen.getByRole('button', { name: 'Add model to OpenAI' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'Add a model to OpenAI' }));
+    await user.type(dialog.getByLabelText(/^Model ID/), 'gpt-new');
+    await user.type(dialog.getByLabelText(/^Display name/), 'New one');
+    expect(dialog.getByRole('button', { name: 'Add model' })).toBeDisabled();
 
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
+    mocked.testUnsavedLlmModel.mockResolvedValueOnce({ success: true, message: 'Connected', checks: NO_TOOLS });
+    await user.click(dialog.getByRole('button', { name: 'Test' }));
+    expect(await dialog.findByText('Test failed')).toBeInTheDocument();
+    expect(dialog.getByText(/Deep research needs a model that can call tools/)).toBeInTheDocument();
+    expect(dialog.getByRole('button', { name: 'Add model' })).toBeDisabled();
 
-      expect(screen.getByRole('alert')).toBeInTheDocument();
-      expect(screen.getByText('Failed to fetch providers')).toBeInTheDocument();
-    });
+    mocked.testUnsavedLlmModel.mockResolvedValue({ success: true, message: 'Connected', checks: PASSED, testToken: 'proof' });
+    await user.click(dialog.getByRole('button', { name: 'Test' }));
+    expect(await dialog.findByText('Test passed')).toBeInTheDocument();
+    // A change of the model makes the result old.
+    await user.type(dialog.getByLabelText(/^Model ID/), 'er');
+    expect(dialog.getByRole('button', { name: 'Add model' })).toBeDisabled();
+    await user.click(dialog.getByRole('button', { name: 'Test' }));
+    await dialog.findByText('Test passed');
+
+    mocked.createLlmModel.mockResolvedValue(model('m3', 'New one', { enabled: false }));
+    await user.click(dialog.getByRole('button', { name: 'Add model' }));
+    await waitFor(() => expect(mocked.createLlmModel).toHaveBeenCalledWith('p1', { model: 'gpt-newer', name: 'New one', testToken: 'proof' }));
+    expect(await screen.findByText('New one was added. Switch it on when people may use it.')).toBeInTheDocument();
   });
 
-  describe('Empty State', () => {
-    it('renders empty state message when no providers are configured', () => {
-      setupCrudMock({ providers: [] });
-
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
-
-      expect(
-        screen.getByText(/no llm providers configured/i),
-      ).toBeInTheDocument();
-    });
-
-    it('does not render table when providers list is empty', () => {
-      setupCrudMock({ providers: [] });
-
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
-
-      expect(screen.queryByRole('table')).not.toBeInTheDocument();
-    });
+  it('says that a model is already in the list', async () => {
+    const user = await show([provider([everyday])]);
+    await user.click(screen.getByRole('button', { name: 'Add model to OpenAI' }));
+    await user.type(screen.getByLabelText(/^Model ID/), 'gpt-x');
+    await user.type(screen.getByLabelText(/^Display name/), 'X');
+    mocked.testUnsavedLlmModel.mockResolvedValue({ success: true, message: '', checks: PASSED });
+    await user.click(screen.getByRole('button', { name: 'Test' }));
+    await screen.findByText('Test passed');
+    mocked.createLlmModel.mockRejectedValue(new ApiError('Conflict', 409, 'MODEL_EXISTS'));
+    await user.click(screen.getByRole('button', { name: 'Add model' }));
+    expect(await screen.findByText('"gpt-x" is already in the list of OpenAI.')).toBeInTheDocument();
   });
 
-  describe('Provider Table', () => {
-    it('renders table with correct column headers', () => {
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
+  it('changed steps need a passed test before they are saved, and are not tested twice', async () => {
+    const user = await show([provider([everyday, strong])]);
+    await user.click(screen.getByRole('button', { name: 'Edit Everyday' }));
+    expect(screen.getByLabelText(/^Model ID/)).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: /Step settings/ }));
+    expect(screen.getAllByText('Deep research only')).toHaveLength(3);
+    await user.click(screen.getByRole('combobox', { name: 'Router model' }));
+    await user.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'Strong' }));
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
 
-      expect(screen.getByText('Name')).toBeInTheDocument();
-      expect(screen.getByText('Type')).toBeInTheDocument();
-      expect(screen.getByText('Model')).toBeInTheDocument();
-      expect(screen.getByText('Status')).toBeInTheDocument();
-      expect(screen.getByText('Default')).toBeInTheDocument();
-      expect(screen.getByText('Last Test')).toBeInTheDocument();
-      expect(screen.getByText('Actions')).toBeInTheDocument();
-    });
-
-    it('renders provider names in the table', () => {
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
-
-      expect(screen.getByText('OpenAI Production')).toBeInTheDocument();
-      expect(screen.getByText('Anthropic Claude')).toBeInTheDocument();
-    });
-
-    it('shows provider type as chip with display name', () => {
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
-
-      // Type chips use display names from TYPE_DISPLAY_NAMES map
-      expect(screen.getByText('OpenAI')).toBeInTheDocument();
-      expect(screen.getByText('Anthropic')).toBeInTheDocument();
-    });
-
-    it('shows model names in the table', () => {
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
-
-      expect(screen.getByText('gpt-4o')).toBeInTheDocument();
-      expect(screen.getByText('claude-3-5-sonnet-20241022')).toBeInTheDocument();
-    });
-
-    it('shows enabled chip for enabled provider', () => {
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
-
-      expect(screen.getByText('Enabled')).toBeInTheDocument();
-    });
-
-    it('shows disabled chip for disabled provider', () => {
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
-
-      expect(screen.getByText('Disabled')).toBeInTheDocument();
-    });
-
-    it('shows test result icon for provider with test history', () => {
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
-
-      // provider-2 has lastTestedAt set
-      const rows = screen.getAllByRole('row');
-      // Row 1 is header, row 2 is provider-1 (no test), row 3 is provider-2 (has test)
-      const provider2Row = rows[2];
-      // provider-2 has a test result; the Last Test cell should not show the dash text
-      // (provider-1's Last Test cell shows "—", so provider-2 shouldn't show it too)
-      const allDashes = screen.getAllByText('—');
-      // Only provider-1 and the model dash (—) for provider-1 should appear; verify provider-2 row
-      expect(within(provider2Row).queryAllByText('—')).toHaveLength(0);
-    });
-
-    it('shows dash for provider with no test history', () => {
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
-
-      const rows = screen.getAllByRole('row');
-      // Row index 1 = provider-1 (no test history, should show — in Last Test column)
-      const provider1Row = rows[1];
-      // The Last Test column shows "—"; there may also be a "—" in model column if model is null
-      // provider-1 has model='gpt-4o' so model column shows that, not "—"
-      // The "—" in provider-1 row is only from the Last Test column
-      expect(within(provider1Row).getByText('—')).toBeInTheDocument();
-    });
+    mocked.testUnsavedLlmModel.mockResolvedValue({ success: true, message: '', checks: PASSED, testToken: 'proof' });
+    await user.click(screen.getByRole('button', { name: 'Test' }));
+    const steps = { router: { model: 'm2-name' } };
+    await waitFor(() => expect(mocked.testUnsavedLlmModel).toHaveBeenCalledWith('p1', { model: 'm1-name', steps }));
+    await screen.findByText('Test passed');
+    mocked.updateLlmModel.mockResolvedValue(everyday);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(mocked.updateLlmModel).toHaveBeenCalledWith('p1', 'm1', { name: 'Everyday', description: 'For most questions', steps, testToken: 'proof' }));
+    expect(await screen.findByText('Everyday was saved')).toBeInTheDocument();
+    expect(mocked.testLlmModel).not.toHaveBeenCalled();
   });
 
-  describe('Add Provider Button', () => {
-    it('renders "Add Provider" button', () => {
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
-
-      expect(screen.getByRole('button', { name: /add provider/i })).toBeInTheDocument();
-    });
-
-    it('opens dialog when "Add Provider" button is clicked', async () => {
-      const user = userEvent.setup();
-
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
-
-      await user.click(screen.getByRole('button', { name: /add provider/i }));
-
-      await waitFor(() => {
-        expect(screen.getByText('Add LLM Provider')).toBeInTheDocument();
-      });
-    });
+  it('sends back the stored lookup model of a step, and drops it with the model of the step', async () => {
+    const steps = { router: { model: 'm2-name', lookupModel: 'known-name' }, sql: { model: 'm2-name', lookupModel: 'known-name' } };
+    const user = await show([provider([{ ...everyday, steps }, strong], { type: 'azure_openai' })]);
+    mocked.testUnsavedLlmModel.mockResolvedValue({ success: true, message: '', checks: PASSED, testToken: 'proof' });
+    await user.click(screen.getByRole('button', { name: 'Edit Everyday' }));
+    await user.click(screen.getByRole('button', { name: /Step settings/ }));
+    await user.click(screen.getByRole('combobox', { name: 'Router model' }));
+    await user.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'Same model' }));
+    await user.click(screen.getByRole('button', { name: 'Test' }));
+    await waitFor(() => expect(mocked.testUnsavedLlmModel).toHaveBeenCalledWith('p1', { model: 'm1-name', steps: { sql: steps.sql } }));
   });
 
-  describe('Edit Button', () => {
-    it('calls getLlmProviderById and opens dialog on edit click', async () => {
-      const user = userEvent.setup();
-
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
-
-      // The Actions column per row has: Switch, TestIcon, EditIcon, DeleteIcon
-      // Edit buttons have no aria-label but are the 3rd icon button per row (index 2 per row)
-      // We use getByRole with no-name then target by index per row
-      // There are 2 rows, each with 3 unnamed icon buttons + 1 "Delete provider"
-      // Pattern: [switch-row1, test-row1, edit-row1, switch-row2, test-row2, edit-row2] + 2 delete btns
-      // Use getAllByRole and find the edit buttons (index 2 out of 3 unnamed per row)
-      const allButtons = screen.getAllByRole('button');
-      // Filter to just icon buttons without accessible name (test/edit) - these are position 2 and 3 of actions per row
-      // The component renders actions: [Switch, Test(span>btn), Edit(span>btn), Delete(btn)]
-      // Simpler: find by data-testid or just click all unnamed small buttons systematically
-      // The component doesn't have data-testid, so we locate by Tooltip title via MUI's data attribute
-      // Actually MUI sets aria-label on the Tooltip child when DisabledElement pattern is used
-      // The easiest approach: find all icon buttons with no accessible name (test + edit per row)
-      // There are 2 providers × 2 unnamed icon buttons (test+edit) = 4 unnamed icon buttons
-      // Plus 2 delete buttons (named) and 1 "Add Provider" named button
-      // Edit buttons appear at positions 2 and 5 (0-indexed) among icon buttons per row
-      // Let's use getAllByRole('button') and pick the ones at specific positions in the Actions cells
-
-      // Get all table rows (skip header)
-      const dataRows = screen.getAllByRole('row').slice(1);
-      // In the first data row, find all buttons - the edit button is the 3rd in the actions cell
-      // Each row's actions cell has: Switch(checkbox), Test(btn), Edit(btn), Delete(btn)
-      const firstRowButtons = within(dataRows[0]).getAllByRole('button');
-      // firstRowButtons: [Test, Edit, Delete] (Switch is a checkbox role)
-      // Edit is index 1 (0=test, 1=edit, 2=delete)
-      const editButton = firstRowButtons[1];
-      await user.click(editButton);
-
-      await waitFor(() => {
-        expect(api.getLlmProviderById).toHaveBeenCalledWith('provider-1');
-        expect(screen.getByText('Edit LLM Provider')).toBeInTheDocument();
-      });
-    });
-
-    it('shows error when getLlmProviderById fails', async () => {
-      vi.mocked(api.getLlmProviderById).mockRejectedValue(
-        new Error('Failed to load details'),
-      );
-      const user = userEvent.setup();
-
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
-
-      const dataRows = screen.getAllByRole('row').slice(1);
-      const firstRowButtons = within(dataRows[0]).getAllByRole('button');
-      const editButton = firstRowButtons[1];
-      await user.click(editButton);
-
-      await waitFor(() => {
-        expect(screen.getByText('Failed to load details')).toBeInTheDocument();
-      });
-    });
+  it('saves the context window and the prices without a new test', async () => {
+    const user = await show([provider([everyday])]);
+    await user.click(screen.getByRole('button', { name: 'Edit Everyday' }));
+    await user.click(screen.getByRole('button', { name: /Advanced settings/ }));
+    await user.type(screen.getByLabelText('Context window'), '128000');
+    await user.type(screen.getByLabelText('Input price'), '0.2');
+    expect(screen.getByText('Enter the input and the output price')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await user.type(screen.getByLabelText('Output price'), '0.6');
+    mocked.updateLlmModel.mockResolvedValue(everyday);
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() =>
+      expect(mocked.updateLlmModel).toHaveBeenCalledWith('p1', 'm1', {
+        name: 'Everyday', description: 'For most questions', contextWindow: 128000, prices: { inputPerMTok: 0.2, outputPerMTok: 0.6 },
+      }),
+    );
   });
 
-  describe('Delete Button', () => {
-    it('shows confirmation dialog when delete button is clicked', async () => {
-      const user = userEvent.setup();
-
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
-
-      const deleteButtons = screen.getAllByRole('button', { name: /delete provider/i });
-      await user.click(deleteButtons[0]);
-
-      await waitFor(() => {
-        expect(screen.getByText('Delete LLM Provider')).toBeInTheDocument();
-        expect(
-          screen.getByText(/are you sure you want to delete this provider/i),
-        ).toBeInTheDocument();
-      });
+  it('leads from a proposed way of structured output to a passed test', async () => {
+    const own = provider([everyday], { type: 'openai_compatible', name: 'In-house models', config: { baseUrl: 'https://models.example.internal/v1', apiKey: '********', structuredOutput: 'json_schema' } });
+    const user = await show([own]);
+    await user.click(screen.getByRole('button', { name: 'Add model to In-house models' }));
+    const dialog = within(screen.getByRole('dialog'));
+    await user.type(dialog.getByLabelText(/^Model ID/), 'house-large');
+    await user.type(dialog.getByLabelText(/^Display name/), 'House large');
+    mocked.testUnsavedLlmModel.mockResolvedValueOnce({
+      success: true, message: '', checks: { ...PASSED, structuredOutput: { status: 'failed', message: 'Refused.' } }, structuredOutputProposal: 'tool',
     });
-
-    it('calls removeProvider when delete is confirmed', async () => {
-      const user = userEvent.setup();
-
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
-
-      const deleteButtons = screen.getAllByRole('button', { name: /delete provider/i });
-      await user.click(deleteButtons[0]);
-
-      await waitFor(() => {
-        expect(screen.getByText('Delete LLM Provider')).toBeInTheDocument();
-      });
-
-      const confirmButton = screen.getByRole('button', { name: /^delete$/i });
-      await user.click(confirmButton);
-
-      await waitFor(() => {
-        expect(mockRemoveProvider).toHaveBeenCalledWith('provider-1');
-      });
-    });
-
-    it('closes confirmation dialog when Cancel is clicked', async () => {
-      const user = userEvent.setup();
-
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
-
-      const deleteButtons = screen.getAllByRole('button', { name: /delete provider/i });
-      await user.click(deleteButtons[0]);
-
-      await waitFor(() => {
-        expect(screen.getByText('Delete LLM Provider')).toBeInTheDocument();
-      });
-
-      const cancelButton = screen.getByRole('button', { name: /cancel/i });
-      await user.click(cancelButton);
-
-      await waitFor(() => {
-        expect(screen.queryByText('Delete LLM Provider')).not.toBeInTheDocument();
-      });
-    });
+    await user.click(dialog.getByRole('button', { name: 'Test' }));
+    const accept = await dialog.findByRole('button', { name: 'Use Tool call and test again' });
+    mocked.updateLlmProvider.mockResolvedValue(own);
+    mocked.testUnsavedLlmModel.mockResolvedValue({ success: true, message: '', checks: PASSED, testToken: 'proof' });
+    await user.click(accept);
+    expect(await dialog.findByText('Test passed')).toBeInTheDocument();
+    expect(mocked.updateLlmProvider).toHaveBeenCalledWith('p1', { config: { ...own.config, structuredOutput: 'tool' } });
+    expect(dialog.getByRole('button', { name: 'Add model' })).toBeEnabled();
   });
 
-  describe('Test Button', () => {
-    it('calls testProviderConnection when test button is clicked', async () => {
-      const user = userEvent.setup();
-
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
-
-      const dataRows = screen.getAllByRole('row').slice(1);
-      const firstRowButtons = within(dataRows[0]).getAllByRole('button');
-      // Test button is the first icon button in the row (index 0; before edit)
-      const testButton = firstRowButtons[0];
-      await user.click(testButton);
-
-      await waitFor(() => {
-        expect(mockTestProviderConnection).toHaveBeenCalledWith('provider-1');
-      });
-    });
-
-    it('shows success message after successful test', async () => {
-      const user = userEvent.setup();
-
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
-
-      const dataRows = screen.getAllByRole('row').slice(1);
-      const firstRowButtons = within(dataRows[0]).getAllByRole('button');
-      await user.click(firstRowButtons[0]);
-
-      await waitFor(() => {
-        expect(
-          screen.getByText(/connection test passed: connection successful/i),
-        ).toBeInTheDocument();
-      });
-      expect(checkWords(screen.getByRole('alert'))).toEqual(['Passed', 'Passed', 'Passed']);
-      expect(screen.queryByText(NO_TOOLS_SENTENCE)).not.toBeInTheDocument();
-    });
-
-    it('shows error message after failed test', async () => {
-      mockTestProviderConnection.mockResolvedValue({
-        success: false,
-        message: 'Invalid API key',
-        checks: connectionFailed,
-      });
-      setupCrudMock({ testProviderConnection: mockTestProviderConnection });
-
-      const user = userEvent.setup();
-
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
-
-      const dataRows = screen.getAllByRole('row').slice(1);
-      const firstRowButtons = within(dataRows[0]).getAllByRole('button');
-      await user.click(firstRowButtons[0]);
-
-      await waitFor(() => {
-        expect(
-          screen.getByText(/connection test failed: invalid api key/i),
-        ).toBeInTheDocument();
-      });
-      const alert = screen.getByRole('alert');
-      expect(checkWords(alert)).toEqual(['Failed', 'Skipped', 'Skipped']);
-      expect(alert).toHaveClass('MuiAlert-colorError');
-    });
-
-    it('warns when the connection passes but tool calling fails (#849)', async () => {
-      mockTestProviderConnection.mockResolvedValue({
-        success: true,
-        message: 'Connection successful',
-        checks: toolsFailed,
-      });
-      const user = userEvent.setup();
-
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
-
-      const dataRows = screen.getAllByRole('row').slice(1);
-      await user.click(within(dataRows[0]).getAllByRole('button')[0]);
-
-      const alert = await screen.findByRole('alert');
-      expect(alert).toHaveClass('MuiAlert-colorWarning');
-      expect(checkWords(alert)).toEqual(['Passed', 'Passed', 'Failed']);
-      expect(within(alert).getByText(NO_TOOLS_SENTENCE)).toBeInTheDocument();
-      expect(within(alert).getByText('400 Function tools are not supported')).toBeInTheDocument();
-    });
+  it('says when to test again after too many tests', async () => {
+    const user = await show([provider([{ ...everyday, needsTest: true }])]);
+    mocked.testLlmModel.mockRejectedValue(new ApiError('Too many', 429, 'RATE_LIMITED', { retryAfterSeconds: 42 }));
+    await user.click(screen.getByRole('button', { name: 'Test again: Everyday' }));
+    expect(await screen.findByText('Too many model tests in a short time. Try again in 42 seconds.')).toBeInTheDocument();
   });
 
-  describe('Last test (#849)', () => {
-    const withChecks = (lastTestChecks: LlmProviderTestChecks | null, lastTestResult = true) =>
-      setupCrudMock({ providers: [mockProviders[0], { ...mockProviders[1], lastTestResult, lastTestChecks }] });
-
-    it('opens the three checks from the row with a click, and says what a failed tool check means', async () => {
-      withChecks(toolsFailed);
-      const user = userEvent.setup();
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
-
-      await user.click(screen.getByRole('button', { name: /last test of anthropic claude: partly passed/i }));
-
-      const details = await screen.findByRole('dialog', { name: 'Last test of Anthropic Claude' });
-      expect(checkWords(details)).toEqual(['Passed', 'Passed', 'Failed']);
-      expect(within(details).getByText(NO_TOOLS_SENTENCE)).toBeInTheDocument();
-    });
-
-    it.each([
-      ['pass', allPassed, true, /: passed\./i],
-      ['fail', connectionFailed, false, /: failed\./i],
-    ] as const)('says in the row when the checks %s', (_name, checks, result, label) => {
-      withChecks(checks, result);
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
-
-      expect(screen.getByRole('button', { name: label })).toBeInTheDocument();
-    });
-
-    it('shows what a passed check depended on', async () => {
-      withChecks({ ...allPassed, toolCalling: { status: 'passed', message: 'Passed without a reasoning effort' } });
-      const user = userEvent.setup();
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
-
-      await user.click(screen.getByRole('button', { name: /last test of anthropic claude: passed/i }));
-
-      const details = await screen.findByRole('dialog', { name: 'Last test of Anthropic Claude' });
-      expect(within(details).getByText('Passed without a reasoning effort')).toBeInTheDocument();
-      expect(within(details).queryByText(NO_TOOLS_SENTENCE)).not.toBeInTheDocument();
-    });
-
-    it('shows no checks for a provider tested before they existed', async () => {
-      withChecks(null);
-      const user = userEvent.setup();
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
-
-      await user.click(screen.getByRole('button', { name: /last test of anthropic claude: passed/i }));
-
-      const details = await screen.findByRole('dialog', { name: 'Last test of Anthropic Claude' });
-      expect(within(details).getByText('Connection test passed: OK')).toBeInTheDocument();
-      expect(within(details).queryByRole('list')).not.toBeInTheDocument();
-    });
+  it('explains why an untested model cannot be switched on', async () => {
+    const user = await show([provider([everyday, model('m2', 'Strong', { enabled: false, needsTest: true, lastTestedAt: null, lastTestResult: null })])]);
+    mocked.updateLlmModel.mockRejectedValue(new ApiError('Conflict', 409, 'MODEL_NOT_TESTED'));
+    await user.click(screen.getByLabelText('Strong enabled'));
+    expect(await screen.findByText('"Strong" must pass its test first. Test it, then try again.')).toBeInTheDocument();
+    expect(mocked.updateLlmModel).toHaveBeenCalledWith('p1', 'm2', { enabled: true });
   });
 
-  describe('Enable/Disable Switch', () => {
-    it('calls editProvider with enabled=false when switch is toggled off', async () => {
-      const user = userEvent.setup();
-
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
-
-      // provider-1 is enabled; find its switch (first switch/checkbox in the table)
-      const switches = screen.getAllByRole('checkbox');
-      // First switch corresponds to provider-1 (enabled=true → checked)
-      await user.click(switches[0]);
-
-      await waitFor(() => {
-        expect(mockEditProvider).toHaveBeenCalledWith('provider-1', {
-          enabled: false,
-        });
-      });
-    });
-
-    it('calls editProvider with enabled=true when switch is toggled on', async () => {
-      const user = userEvent.setup();
-
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
-
-      // provider-2 is disabled; its switch is unchecked (second switch)
-      const switches = screen.getAllByRole('checkbox');
-      await user.click(switches[1]);
-
-      await waitFor(() => {
-        expect(mockEditProvider).toHaveBeenCalledWith('provider-2', {
-          enabled: true,
-        });
-      });
-    });
+  it('changes the default after a question that names both models', async () => {
+    const user = await show([provider([everyday, strong])]);
+    mocked.setDefaultLlmModel.mockResolvedValue({ ...strong, isDefault: true });
+    await user.click(screen.getByRole('button', { name: 'Make Strong the default' }));
+    const question = within(await screen.findByRole('dialog', { name: 'Change the default model?' }));
+    expect(question.getByText(/"Strong" becomes the default model in place of "Everyday"/)).toBeInTheDocument();
+    expect(mocked.setDefaultLlmModel).not.toHaveBeenCalled();
+    await user.click(question.getByRole('button', { name: 'Make default' }));
+    await waitFor(() => expect(mocked.setDefaultLlmModel).toHaveBeenCalledWith('m2'));
   });
 
-  describe('Default Provider Badge', () => {
-    it('shows the default star icon for provider-1 (isDefault=true)', () => {
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
+  it('names the model whose steps stop a delete', async () => {
+    const user = await show([provider([{ ...everyday, steps: { router: { model: 'm2-name' } } }, strong])]);
+    mocked.deleteLlmModel.mockRejectedValue(new ApiError('Conflict', 409, 'MODEL_USED_BY_STEPS', { models: [{ id: 'm1', name: 'Everyday' }] }));
+    await user.click(screen.getByRole('button', { name: 'Delete Strong' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }));
+    expect(await screen.findByText('The step settings of "Everyday" use "Strong". Change them first.')).toBeInTheDocument();
+  });
 
-      const rows = screen.getAllByRole('row').slice(1);
-      // provider-1 is the default: its Default column cell has the star icon and no "—"
-      // provider-2 is not default: its Default column cell is empty
-      const provider1DefaultCell = within(rows[0]).queryByText('—');
-      // provider-1 row has only one "—" total (from Last Test column), not from Default column
-      // The Default column for provider-1 has the star icon (no text) — it does contain an SVG
-      // Simply verify that provider-2's Default column is empty (no star icon text)
-      expect(rows[0]).toBeInTheDocument();
-      expect(rows[1]).toBeInTheDocument();
-    });
+  it('refuses to switch off the provider of the default model', async () => {
+    const user = await show([provider([everyday])]);
+    mocked.updateLlmProvider.mockRejectedValue(new ApiError('Conflict', 409, 'MODEL_IS_DEFAULT'));
+    await user.click(screen.getByLabelText('OpenAI enabled'));
+    expect(await screen.findByText('"OpenAI" has the default model. Choose a default model of another provider first.')).toBeInTheDocument();
+    expect(mocked.updateLlmProvider).toHaveBeenCalledWith('p1', { enabled: false });
+  });
 
-    it('only shows default star for the default provider', () => {
-      // provider-1 is default, provider-2 is not
-      // The component renders: star icon (wrapped in Tooltip) for default, nothing for non-default
-      render(<LlmProviderSettings />, { wrapperOptions: { user: mockAdminUser } });
-
-      // The star is rendered as an SVG icon. We can verify via title or by checking
-      // that there's exactly one star icon instance (one default provider)
-      // MUI Star icon has title "Star" or we can use a more general check
-      const rows = screen.getAllByRole('row').slice(1);
-      expect(rows).toHaveLength(2);
-    });
+  it('asks for a new test after the provider changed', async () => {
+    const user = await show([provider([{ ...everyday, needsTest: true }, strong])]);
+    mocked.testLlmModel.mockResolvedValue({ success: true, message: '', checks: PASSED });
+    expect(screen.getAllByRole('button', { name: /^Test again/ })).toHaveLength(1);
+    mocked.getAdminLlmProviders.mockResolvedValue({ providers: [provider([everyday, strong])] });
+    await user.click(screen.getByRole('button', { name: 'Test again: Everyday' }));
+    expect(await screen.findByText('Everyday passed its test')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Test again/ })).not.toBeInTheDocument();
   });
 });

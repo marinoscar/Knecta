@@ -157,6 +157,13 @@ import type {
   LLMProviderInfo,
   LLMProviderDetail,
   LlmProviderTestResult,
+  AdminLlmProvider,
+  AdminLlmModel,
+  CreateLlmModelRequest,
+  UpdateLlmModelRequest,
+  LlmModelTestResult,
+  LlmModelSteps,
+  TestLlmProviderConfigRequest,
   CreateLlmProviderRequest,
   UpdateLlmProviderRequest,
   OntologiesResponse,
@@ -477,6 +484,41 @@ export async function deleteLlmProvider(id: string): Promise<void> {
 
 export async function testLlmProvider(id: string): Promise<LlmProviderTestResult> {
   return api.post<LlmProviderTestResult>(`/llm/providers/${id}/test`);
+}
+
+/** Every provider, disabled ones too, with its models (administrators). */
+export async function getAdminLlmProviders(): Promise<{ providers: AdminLlmProvider[] }> {
+  return api.get<{ providers: AdminLlmProvider[] }>('/llm/providers?scope=all');
+}
+
+export async function testLlmProviderConfig(data: TestLlmProviderConfigRequest): Promise<LlmProviderTestResult> {
+  return api.post<LlmProviderTestResult>('/llm/providers/test', data);
+}
+
+export async function createLlmModel(providerId: string, data: CreateLlmModelRequest): Promise<AdminLlmModel> {
+  return api.post<AdminLlmModel>(`/llm/providers/${providerId}/models`, data);
+}
+
+export async function updateLlmModel(providerId: string, modelId: string, data: UpdateLlmModelRequest): Promise<AdminLlmModel> {
+  return api.patch<AdminLlmModel>(`/llm/providers/${providerId}/models/${modelId}`, data);
+}
+
+export async function deleteLlmModel(providerId: string, modelId: string): Promise<void> {
+  return api.delete<void>(`/llm/providers/${providerId}/models/${modelId}`);
+}
+
+/** Tests a saved model and stores the result. */
+export async function testLlmModel(providerId: string, modelId: string): Promise<LlmModelTestResult> {
+  return api.post<LlmModelTestResult>(`/llm/providers/${providerId}/models/${modelId}/test`);
+}
+
+/** Tests a model, or steps, that are not saved; stores nothing. */
+export async function testUnsavedLlmModel(providerId: string, data: { model: string; steps?: LlmModelSteps }): Promise<LlmModelTestResult> {
+  return api.post<LlmModelTestResult>(`/llm/providers/${providerId}/models/test`, data);
+}
+
+export async function setDefaultLlmModel(modelId: string): Promise<AdminLlmModel> {
+  return api.put<AdminLlmModel>('/llm/default-model', { modelId });
 }
 
 // ==========================================

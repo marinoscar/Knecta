@@ -2068,6 +2068,55 @@ const llmProviders = [
   { id: 'p-2', type: 'openai', name: 'OpenAI', enabled: true, isDefault: false, model: 'gpt-4o', lastTestedAt: ago(60 * 24), lastTestResult: true, lastTestMessage: 'OK', lastTestChecks: { connection: passedCheck, structuredOutput: passedCheck, toolCalling: { status: 'failed', message: '400 Function tools with reasoning_effort are not supported for this model in /v1/chat/completions.' } } },
   { id: 'p-3', type: 'azure', name: 'Azure OpenAI', enabled: false, isDefault: false, model: 'gpt-4o', lastTestedAt: null, lastTestResult: null, lastTestMessage: null, lastTestChecks: null },
 ];
+// The same providers with their models, as administrators see them (`?scope=all`, #1391).
+const allChecksPassed = { connection: passedCheck, structuredOutput: passedCheck, toolCalling: passedCheck };
+const toolCheckFailed = { ...allChecksPassed, toolCalling: { status: 'failed', message: 'The model answered without calling the tool.' } };
+const adminModel = (providerId, id, model, name, description, change = {}) => ({
+  id, providerId, model, name, description, enabled: true, isDefault: false, steps: null, position: 0, contextWindow: null, prices: null,
+  lastTestedAt: ago(60 * 24), lastTestResult: true, lastTestMessage: 'OK', lastTestChecks: allChecksPassed, needsTest: false, createdAt: ago(60 * 24 * 30), updatedAt: ago(60 * 24), ...change,
+});
+const adminProvider = (id, type, name, config, models, change = {}) => ({
+  id, type, name, enabled: true, isDefault: false, model: '', config, models, lastTestedAt: ago(60), lastTestResult: true, lastTestMessage: 'OK', lastTestChecks: null, createdAt: ago(60 * 24 * 30), updatedAt: ago(60), ...change,
+});
+const adminLlmProviders = [
+  adminProvider('p-1', 'anthropic', 'Anthropic', { apiKey: '********' }, [
+    adminModel('p-1', 'lm-1', 'claude-sonnet', 'Claude Sonnet', 'Balanced, for everyday questions', { isDefault: true }),
+    adminModel('p-1', 'lm-2', 'claude-opus', 'Claude Opus', 'Best for hard analysis, slower'),
+    adminModel('p-1', 'lm-3', 'claude-haiku', 'Claude Haiku', 'Fastest, for simple lookups'),
+  ]),
+  adminProvider('p-2', 'azure_openai', 'Azure OpenAI, Europe', { apiKey: '********', endpoint: 'https://sample.openai.azure.com', deployment: 'gpt-main' }, [
+    adminModel('p-2', 'lm-4', 'gpt-main', 'GPT', 'Strong general model'),
+  ], { lastTestChecks: { ...allChecksPassed, toolCalling: { status: 'failed', message: 'Function tools are not supported for this deployment.' } } }),
+  adminProvider('p-3', 'openai_compatible', 'In-house models', { baseUrl: 'https://models.example.internal/v1', apiKey: '********' }, [
+    adminModel('p-3', 'lm-5', 'house-70b', 'House large', 'Runs in our own data center'),
+    adminModel('p-3', 'lm-6', 'house-8b', 'House small', 'For simple questions', { enabled: false, lastTestResult: false, lastTestChecks: toolCheckFailed, needsTest: true }),
+  ]),
+];
+const noModelYet = { status: 'skipped', message: 'Not run: the provider has no model yet.' };
+/** Answers for the tests and refusals of the page. */
+const llmAdminReplies = (method, path) => {
+  if (method === 'POST' && /\/llm\/providers\/test$/.test(path)) return { success: true, message: 'The server answers and offers 3 models.', checks: { connection: { status: 'passed', message: 'The server answers and offers 3 models.' }, structuredOutput: noModelYet, toolCalling: noModelYet } };
+  if (method === 'POST' && /\/llm\/providers\/[^/]+\/models\/test$/.test(path)) return { success: true, message: 'OK', checks: allChecksPassed, testToken: 'sample' };
+  return undefined;
+};
+const fillModel = async (p) => {
+  await p.getByRole('button', { name: 'Add model to In-house models' }).click();
+  await p.getByLabel(/^Model ID/).fill('house-coder-30b');
+  await p.getByLabel(/^Display name/).fill('House coder');
+  await p.getByLabel(/^Short description/).fill('Good at SQL');
+};
+const passModelTest = async (p) => {
+  await p.getByRole('button', { name: 'Test', exact: true }).click();
+  await p.getByText('Test passed', { exact: true }).waitFor();
+  await p.waitForTimeout(400);
+};
+const fillOwnServer = async (p) => {
+  await p.getByRole('button', { name: 'Add provider' }).click();
+  await p.getByRole('combobox', { name: /Provider type/ }).click();
+  await p.getByRole('option', { name: 'OpenAI-compatible (your own server)' }).click();
+  await p.getByLabel(/^Name/).first().fill('In-house models, test');
+  await p.getByLabel(/^Server address/).fill('https://models-test.example.internal/v1');
+};
 // Users with their sign-in methods and status (epic #381, issue #391; mock 07).
 const fixtureUser = (id, email, displayName, role, signInMethods, passwordStatus, extra = {}) => ({
   id, email, displayName, providerDisplayName: displayName, profileImageUrl: null, isActive: true, roles: [role],
@@ -3248,7 +3297,7 @@ function respond(method, path) {
     [/^\/data-agent\/chats\/[^/]+\/messages\/[^/]+\/traces$/, () => []],
     [/^\/data-agent\/chats\/([^/]+)$/, (m) => ({ 'ch-2': feedbackChatDetail, 'ch-3': verifiedChatDetail, 'ch-4': evidenceChatDetail, 'ch-5': answerCardChatDetail, 'ch-6': insightsChatDetail, 'ch-7': researchChatDetail, 'ch-8': researchRunChatDetail, 'ch-9': researchReportChatDetail, 'ch-860': investigatedChatDetail })[m[1]] ?? chatDetail],
     [/^\/data-agent\/preferences$/, () => []],
-    [/^\/llm\/providers$/, () => ({ providers: llmProviders })],
+    [/^\/llm\/providers$/, () => ({ providers: q.get('scope') === 'all' ? adminLlmProviders : llmProviders })],
     [/^\/llm\/providers\/([^/]+)$/, (m) => llmProviders.find((x) => x.id === m[1]) ?? llmProviders[0]],
     [/^\/oauth\/mcp-info$/, () => mcpInfo],
     [/^\/oauth\/requests\/([^/]+)$/, () => consentRequest],
@@ -4555,9 +4604,19 @@ const SHOTS = [
     },
   },
   { name: 'admin-authentication-turn-off', path: '/admin/settings/authentication', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('switch', { name: 'Allow email and password sign-in' }).click(); await p.waitForTimeout(500); } },
-  { name: 'admin-llm-providers', path: '/admin/settings/llm-providers', viewports: ['desktop'], modes: ['light', 'dark'] },
-  // DA6.5 (#849): the three checks of a provider's last test, opened from its row.
-  { name: 'admin-llm-provider-checks', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['dark'], action: async (p) => { await p.getByRole('button', { name: /^Last test of OpenAI/ }).click(); await p.waitForTimeout(500); } },
+  // MDL.5 (#1391): the providers with their models; mocks 01 to 04 and 16 of docs/ux/mocks/model-selection.
+  { name: 'admin-llm-providers', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
+  // DA6.5 (#849): the three checks of a provider's last test, opened from its card.
+  { name: 'admin-llm-provider-checks', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: /^Last test of Azure/ }).click(); await p.waitForTimeout(500); } },
+  { name: 'admin-llm-provider-add', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], dialog: true, respond: llmAdminReplies, action: async (p) => { await fillOwnServer(p); await p.getByLabel(/^API key/).fill('sample-key-of-the-server'); await p.getByRole('button', { name: 'Test', exact: true }).click(); await p.getByText(/^Test passed/).waitFor(); await p.waitForTimeout(400); } },
+  { name: 'admin-llm-provider-advanced', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], dialog: true, respond: llmAdminReplies, action: async (p) => { await fillOwnServer(p); await p.getByRole('button', { name: /Advanced settings/ }).click(); await p.waitForTimeout(400); await p.getByRole('button', { name: 'Add header' }).click(); await p.getByLabel('Header name').fill('X-Team'); await p.getByLabel('Value', { exact: true }).fill('analytics'); await p.getByLabel('Header name').scrollIntoViewIfNeeded(); await p.waitForTimeout(300); } },
+  { name: 'admin-llm-model-add', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], dialog: true, respond: llmAdminReplies, action: async (p) => { await fillModel(p); await passModelTest(p); } },
+  { name: 'admin-llm-model-advanced', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['dark'], dialog: true, respond: llmAdminReplies, action: async (p) => { await fillModel(p); await p.getByRole('button', { name: /Advanced settings/ }).click(); await p.waitForTimeout(400); await p.getByLabel('Context window').fill('131072'); await p.getByLabel('Input price', { exact: true }).fill('0.2'); await p.getByLabel('Output price').fill('0.6'); await p.getByLabel('Cached input price').scrollIntoViewIfNeeded(); await p.waitForTimeout(400); } },
+  { name: 'admin-llm-model-proposal', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['dark'], dialog: true, respond: (m, p) => (m === 'POST' && /\/models\/test$/.test(p) ? { success: true, message: 'Connection successful', checks: { ...allChecksPassed, structuredOutput: { status: 'failed', message: 'HTTP 400. The server did not accept the request. It works with "tool": choose that for structured replies.' } }, structuredOutputProposal: 'tool' } : undefined), action: async (p) => { await fillModel(p); await p.getByRole('button', { name: 'Test', exact: true }).click(); await p.getByRole('button', { name: /^Use Tool call/ }).waitFor(); await p.waitForTimeout(500); } },
+  { name: 'admin-llm-model-steps', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], dialog: true, respond: llmAdminReplies, action: async (p) => { await fillModel(p); await p.getByRole('button', { name: /Step settings/ }).click(); await p.waitForTimeout(400); await p.getByRole('combobox', { name: 'Planner model' }).click(); await p.getByRole('option', { name: 'House large' }).click(); await p.waitForTimeout(400); } },
+  { name: 'admin-llm-model-steps-fine', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], dialog: true, respond: (m, p) => (m === 'GET' && /\/llm\/providers$/.test(p) ? { providers: [adminLlmProviders[0]] } : undefined), action: async (p) => { await p.getByRole('button', { name: 'Edit Claude Sonnet' }).click(); await p.getByRole('button', { name: /Step settings/ }).click(); await p.waitForTimeout(400); await p.getByLabel('Set effort and temperature too').click(); await p.waitForTimeout(400); } },
+  { name: 'admin-llm-model-default', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], action: async (p) => { await p.getByRole('button', { name: 'Make Claude Opus the default' }).click(); await p.waitForTimeout(500); } },
+  { name: 'admin-llm-model-refused', path: '/admin/settings/llm-providers', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], mock: (m, p) => (m === 'PATCH' && /\/models\/lm-6$/.test(p) ? { status: 409, json: { statusCode: 409, code: 'MODEL_NOT_TESTED', message: 'Not tested' } } : undefined), action: async (p) => { await p.getByLabel('House small enabled').click(); await p.getByText(/must pass its test first/).waitFor(); await p.getByText(/must pass its test first/).evaluate((el) => el.scrollIntoView({ block: 'center' })); await p.waitForTimeout(400); } },
   // Deep research card and the research phases in Agent configuration (DRD.1, #447).
   { name: 'admin-semantic-models', path: '/admin/settings/semantic-models', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true },
   {
@@ -4570,6 +4629,8 @@ const SHOTS = [
   { name: 'admin-agents-live-activity', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Live activity' }).evaluate((el) => { el.style.scrollMarginTop = '88px'; el.scrollIntoView({ block: 'start' }); }); await p.waitForTimeout(400); } },
   // BF.6 (#1233): the three modes for attributes without data, as stored, and "Answer the rest" chosen with its warning
   ...['', '-on'].map((state) => ({ name: `admin-agents-partial-answer${state}`, path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { if (state) await p.getByRole('radio', { name: 'Answer the rest (not measured)' }).check(); await p.getByRole('heading', { name: 'Attributes without data' }).evaluate((el) => { el.style.scrollMarginTop = '88px'; el.scrollIntoView({ block: 'start' }); }); await p.waitForTimeout(400); } })),
+  // #1391: the Data Agent part says where its models are chosen
+  { name: 'admin-agents-models', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { await p.getByRole('heading', { name: 'Data Agent Configuration' }).evaluate((el) => { el.style.scrollMarginTop = '88px'; el.scrollIntoView({ block: 'start' }); }); await p.waitForTimeout(400); } },
   { name: 'admin-agents-research-phases', path: '/admin/settings/agents', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], settle: 1200, action: async (p) => { const phases = p.getByRole('button', { name: /Advanced: per phase/ }).first(); await phases.click(); await p.waitForTimeout(500); await p.getByText('Research investigation', { exact: true }).first().evaluate((el) => el.scrollIntoView({ block: 'center' })); await p.waitForTimeout(300); } },
   { name: 'oauth-consent', path: '/oauth/consent?request=req-demo', viewports: ['desktop', 'phone'], modes: ['light', 'dark'] },
   // A person's own AI usage, near their daily cap (#997, mock 06 of docs/ux/mocks/ai-usage).

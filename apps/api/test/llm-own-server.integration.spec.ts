@@ -231,5 +231,7 @@ describe('LLM providers: a model server of one\'s own (integration)', () => {
     const { body } = await call('post', `/${row.id}/test`);
     expect(body.data.checks.toolCalling).toEqual({ status: 'passed' });
     expect(stub.completions()[0].body.model).toBe('registered-model');
+    // One that is off counts too (#1391): a provider is tested before its models are switched on
+    expect((context.prismaMock as any).llmModel.findMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { providerId: row.id } }));
   });
 });

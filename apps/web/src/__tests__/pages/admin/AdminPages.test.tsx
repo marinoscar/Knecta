@@ -3,7 +3,7 @@
 // LLM tab. The permission redirect the old pages did themselves is the settings
 // route guard's job (RequireSettingsCard.test.tsx, AppSettingsRoutes.test.tsx).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import { render, mockAdminUser } from '../../utils/test-utils';
 import { mockViewportWidth } from '../../utils/viewport';
 import UsersPage from '../../../pages/admin/UsersPage';
@@ -27,7 +27,7 @@ import { LlmProviderSettings } from '../../../components/admin/LlmProviderSettin
 const PAGES = [
   { name: 'Users', Page: UsersPage, testId: 'user-list', Component: UserList, description: 'Add people, see how each one signs in, and help someone who is locked out.' },
   { name: 'Allowlist', Page: AllowlistPage, testId: 'allowlist-table', Component: AllowlistTable, description: 'The email addresses allowed to sign in.' },
-  { name: 'LLM providers', Page: LlmProvidersPage, testId: 'llm-providers', Component: LlmProviderSettings, description: 'Add, test and choose the default AI providers.' },
+  { name: 'LLM providers', Page: LlmProvidersPage, testId: 'llm-providers', Component: LlmProviderSettings, description: 'The AI providers, their models and who can use each model.' },
 ] as const;
 
 let restore: (() => void) | null = null;
@@ -48,12 +48,19 @@ describe.each(PAGES)('$name page', ({ name, Page, testId, Component, description
     expect(screen.getByText(description)).toBeInTheDocument();
   });
 
-  it('renders its component, with no props, inside an outlined panel', () => {
+  it('renders its component inside an outlined panel; the LLM providers have cards of their own', () => {
     const { container } = render(<Page />, { wrapperOptions: { user: mockAdminUser } });
     const content = screen.getByTestId(testId);
-    expect(content.closest('.MuiPaper-outlined')).not.toBeNull();
-    expect(vi.mocked(Component)).toHaveBeenCalled();
-    expect((vi.mocked(Component).mock.calls[0] as unknown[])[0]).toEqual({});
+    const props = (vi.mocked(Component).mock.calls[0] as unknown[])[0];
+    if (name === 'LLM providers') {
+      expect(content.closest('.MuiPaper-outlined')).toBeNull();
+      expect(props).toMatchObject({ adding: false });
+      fireEvent.click(screen.getByRole('button', { name: 'Add provider' }));
+      expect(vi.mocked(Component)).toHaveBeenLastCalledWith(expect.objectContaining({ adding: true }), expect.anything());
+    } else {
+      expect(content.closest('.MuiPaper-outlined')).not.toBeNull();
+      expect(props).toEqual({});
+    }
     expect(container.querySelector('.MuiContainer-maxWidthLg')).not.toBeNull();
   });
 

@@ -10,12 +10,15 @@ import {
   Button,
   Paper,
   Alert,
+  Link,
 } from '@mui/material';
 import { useState, useEffect } from 'react';
+import { Link as RouterLink } from 'react-router-dom';
 import { getLlmProviders } from '../../services/api';
 import type { SystemSettings, LLMProviderInfo, AgentProviderConfig } from '../../types';
 import { ErrorBanner } from '../../ui';
 import { DataAgentPhaseSettings } from './DataAgentPhaseSettings';
+import { providerTypeLabel } from './llmProviderTypes';
 
 interface AgentConfigSettingsProps {
   agentKey: 'dataAgent' | 'semanticModel';
@@ -24,14 +27,6 @@ interface AgentConfigSettingsProps {
   onSave: (agentConfigs: Record<string, AgentProviderConfig>) => Promise<void>;
   disabled?: boolean;
 }
-
-const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
-  openai: 'OpenAI',
-  anthropic: 'Anthropic',
-  azure_openai: 'Azure OpenAI',
-  snowflake_cortex: 'Snowflake Cortex',
-  databricks: 'Databricks',
-};
 
 export function AgentConfigSettings({
   agentKey,
@@ -63,7 +58,9 @@ export function AgentConfigSettings({
     try {
       setLoading(true);
       const response = await getLlmProviders();
-      setProviders(response.providers.filter((p) => p.enabled));
+      // The settings are those of a type: two providers of one type share a card
+      const enabled = response.providers.filter((p) => p.enabled);
+      setProviders(enabled.filter((p, i) => enabled.findIndex((other) => other.type === p.type) === i));
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load providers');
@@ -181,7 +178,7 @@ export function AgentConfigSettings({
   const renderProviderSection = (provider: LLMProviderInfo) => {
     const providerType = provider.type;
     const config = providerConfigs[providerType] || {};
-    const displayName = PROVIDER_DISPLAY_NAMES[providerType] || provider.name;
+    const displayName = providerTypeLabel(providerType);
 
     return (
       <Paper key={providerType} variant="outlined" sx={{ p: { xs: 2, sm: 3 }, mb: 3 }}>
@@ -189,16 +186,18 @@ export function AgentConfigSettings({
           {displayName}
         </Typography>
 
-        <TextField
-          fullWidth
-          label="Model"
-          value={config.model || ''}
-          onChange={(e) => updateProviderConfig(providerType, { model: e.target.value })}
-          placeholder={provider.model}
-          disabled={disabled}
-          helperText={provider.model ? `Default: ${provider.model}` : undefined}
-          sx={{ mb: 2 }}
-        />
+        {agentKey === 'semanticModel' && (
+          <TextField
+            fullWidth
+            label="Model"
+            value={config.model || ''}
+            onChange={(e) => updateProviderConfig(providerType, { model: e.target.value })}
+            placeholder={provider.model}
+            disabled={disabled}
+            helperText={provider.model ? `Default: ${provider.model}` : undefined}
+            sx={{ mb: 2 }}
+          />
+        )}
 
         <Box sx={{ mb: 3 }}>
           <Typography gutterBottom>
@@ -267,6 +266,15 @@ export function AgentConfigSettings({
         Configure per-provider LLM parameters for {agentDisplayName}. Only enabled providers are
         shown.
       </Typography>
+      {agentKey === 'dataAgent' && (
+        <Alert severity="info" sx={{ mb: 3 }}>
+          Models are chosen under{' '}
+          <Link component={RouterLink} to="/admin/settings/llm-providers">
+            LLM providers
+          </Link>
+          . When a model has its own setting for a step, that setting wins over the effort and temperature here.
+        </Alert>
+      )}
 
       {providers.map(renderProviderSection)}
 

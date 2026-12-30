@@ -338,9 +338,9 @@ phases?: Partial<Record<
 - A phase without an entry, or a field left out, uses the provider-level value; with no provider-level effort the code default applies (lowest effort for `router`, `repair`, `explainer`, `chart`; provider-level or `medium` for `planner`, `sql`, `research_scope` and `research_investigate`; `low` for `verifier` and `research_reflect`). `research_scope` is the scope stage of Deep research and `research_reflect` its reflection between sub-questions (`docs/specs/DATA_AGENT_RESEARCH.md`); Standard mode calls neither, and both are structured-output phases (thinking off on Anthropic). `research_investigate` is its investigation loop, called only with `dataAgent.research.investigation.mode` `tools` (#859); it uses tools and may think. See `docs/specs/LLM-PROVIDERS.md`, "Per-phase model and effort". In the web app the three research phases are listed in **Agent configuration** > "Advanced: per phase", marked "Deep research only" (#447).
 - Unknown phase names are dropped. Settings saved before DA2.9 (no `phases`) keep working unchanged.
 - **PATCH replaces `phases` as a whole** for the provider it is sent for (the provider object is merged one level deep). Sending `"phases": {}` resets every phase to the defaults; leaving `phases` out keeps the stored value.
-- The admin page (Administration → Agent configuration) shows this as **Advanced: per phase** under each Data Agent provider, collapsed by default, with a model field and an effort list per phase and a **Reset to defaults** button.
+- The admin page (Administration → Agent configuration) shows this as **Advanced: per phase** under each Data Agent provider, collapsed by default, with an effort list per phase and a **Reset to defaults** button. It has no model fields for the Data Agent (#1391): its models are registered under Administration → LLM providers, and the step settings of a model win over the effort and temperature here (`docs/specs/LLM-PROVIDERS.md`, "LlmModelDialog"). A phase model stored before stays as stored. The semantic model agent keeps its model fields.
 
-![Agent configuration, per-phase model and effort fields](../ux/screenshots/web-admin-agents-research-phases-desktop-dark.png)
+![Agent configuration, per-phase effort fields](../ux/screenshots/web-admin-agents-research-phases-desktop-dark.png)
 *Advanced: per phase, with the phases of Deep research at the end of the list. Sample data.*
 
 ```json
@@ -1207,7 +1207,7 @@ If-Match: 13
 
 **Features**:
 - One section per enabled LLM provider
-- Model text field (the provider's own model as placeholder)
+- No model field: models are chosen under LLM providers (#1391)
 - Temperature slider (0-2 with 0.1 step)
 - Reasoning level select (None/Low/Medium/High for OpenAI and Azure; None/Adaptive/Custom Budget for Anthropic)
 - **Advanced: per phase** overrides (`DataAgentPhaseSettings.tsx`)

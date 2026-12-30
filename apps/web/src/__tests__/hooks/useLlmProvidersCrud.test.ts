@@ -157,7 +157,7 @@ describe('useLlmProvidersCrud', () => {
       const { result } = renderHook(() => useLlmProvidersCrud());
 
       expect(typeof result.current.refresh).toBe('function');
-      expect(typeof result.current.getProvider).toBe('function');
+      expect(typeof result.current.addModel).toBe('function');
       expect(typeof result.current.addProvider).toBe('function');
       expect(typeof result.current.editProvider).toBe('function');
       expect(typeof result.current.removeProvider).toBe('function');
@@ -559,41 +559,22 @@ describe('useLlmProvidersCrud', () => {
     });
   });
 
-  describe('getProvider', () => {
-    it('delegates getProvider directly to getLlmProviderById API', async () => {
+  describe('models (#1391)', () => {
+    it('reads every provider and refreshes after a change of a model', async () => {
+      const scopes: (string | null)[] = [];
+      server.use(
+        http.get(`${API_BASE}/llm/providers`, ({ request }) => {
+          scopes.push(new URL(request.url).searchParams.get('scope'));
+          return HttpResponse.json({ providers: [mockProviderInfo] });
+        }),
+        http.put(`${API_BASE}/llm/default-model`, async ({ request }) => HttpResponse.json({ data: { id: ((await request.json()) as { modelId: string }).modelId, isDefault: true } })),
+      );
       const { result } = renderHook(() => useLlmProvidersCrud());
-
-      await waitFor(() => {
-        expect(result.current.isLoading).toBe(false);
-      });
-
-      let detail: LLMProviderDetail | undefined;
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
       await act(async () => {
-        detail = await result.current.getProvider('provider-1');
+        expect(await result.current.makeDefault('m2')).toMatchObject({ id: 'm2', isDefault: true });
       });
-
-      expect(detail).toBeDefined();
-      expect(detail?.id).toBe('provider-1');
-      expect(detail?.config).toBeDefined();
-    });
-
-    it('throws when getLlmProviderById returns 404', async () => {
-      const { result } = renderHook(() => useLlmProvidersCrud());
-
-      await waitFor(() => {
-        expect(result.current.isLoading).toBe(false);
-      });
-
-      let errorThrown = false;
-      await act(async () => {
-        try {
-          await result.current.getProvider('nonexistent');
-        } catch {
-          errorThrown = true;
-        }
-      });
-
-      expect(errorThrown).toBe(true);
+      expect(scopes).toEqual(['all', 'all']);
     });
   });
 });

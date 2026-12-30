@@ -629,7 +629,7 @@ When the connection fails:
 }
 ```
 
-For `openai_compatible` the result can hold `structuredOutputProposal`: when the configured way to ask for a structured reply fails, the other two are tried in the order `json_schema`, `tool`, `json_object`, within the same 45 seconds, and the first that works is proposed. `structuredOutput` stays `failed` and nothing is changed. When the provider has no model, `connection` reads its list of models and the other two checks are `skipped`.
+For `openai_compatible` the result can hold `structuredOutputProposal`: when the configured way to ask for a structured reply fails, the other two are tried in the order `json_schema`, `tool`, `json_object`, within the same 45 seconds, and the first that works is proposed. `structuredOutput` stays `failed` and nothing is changed. The test runs on the default model of the provider, else on the first that is on, else on one that is off. When the provider has no model, `connection` reads its list of models and the other two checks are `skipped`.
 
 `success` and `message` are those of `connection` alone; `status` is `passed`, `failed` or `skipped`. A message is cut at 500 characters, after the provider's credentials (`SENSITIVE_FIELDS`), and a shortened key the provider quotes back, are replaced with `[hidden]`. The endpoint returns HTTP 201 regardless of test outcome.
 
@@ -1010,6 +1010,11 @@ Per-agent, per-provider tuning is stored in `system_settings.value.agentConfigs`
 ### Schema
 
 ```typescript
+/** GET /api/llm/providers?scope=all */
+interface AdminLlmProvider extends LLMProviderDetail {
+  models: AdminLlmModel[]; // id, model, name, description, enabled, isDefault, steps, needsTest, lastTest*, ...
+}
+
 interface AgentProviderConfig {
   temperature?: number;      // 0.0–2.0
   model?: string;            // overrides provider's defaultModel
@@ -1109,42 +1114,68 @@ await updateSettings({
 
 ## Frontend Components
 
-### LlmProviderSettings
+### LlmProvidersPage and LlmProviderSettings
 
-**File**: `apps/web/src/components/admin/LlmProviderSettings.tsx`
+**Files**: `apps/web/src/pages/admin/LlmProvidersPage.tsx`, `apps/web/src/components/admin/LlmProviderSettings.tsx`, `LlmProviderCard.tsx`
 
-CRUD management table of the LLM providers page. Responsibilities:
-- Displays all providers in a `Table` with columns: Name, Type, Model, Status (enabled chip), Default (star icon), Last Test (success/error icon with tooltip), Actions.
-- "Add Provider" button opens `LlmProviderDialog` in create mode.
-- Edit icon fetches full provider detail via `getLlmProviderById(id)` before opening `LlmProviderDialog` in edit mode (to prefill non-sensitive config fields).
-- Enable/disable `Switch` calls `editProvider(id, { enabled })` inline without opening the dialog.
-- Test (play) icon calls `testProviderConnection(id)` and shows success/error via `Snackbar` and `Alert`.
-- Delete icon opens a confirmation dialog before calling `removeProvider(id)`.
-- Uses `useLlmProvidersCrud` hook for all data operations.
-- `TYPE_DISPLAY_NAMES` maps type keys to human-readable labels (same map as `PROVIDER_DISPLAY_NAMES` in backend types).
+`/admin/settings/llm-providers` shows one card per provider, disabled ones too (`GET /api/llm/providers?scope=all`), and in each card the models of the provider (#1391). **Add provider** is the primary action of the page.
+
+- **Provider:** name, type, address (own server), last test with its details, switch, test, edit, delete, **Add model**.
+- **Models:** a table from `md`, cards below it: name and description, who can use it (`Everyone` for the default model, else `Administrators`; the share action is #1392), switch, default (star), edit, delete.
+- **Default:** the star of another model asks first and names both models, then calls `PUT /api/llm/default-model`. The switch and the delete of the default model are off.
+- **"Test again"** stands in a row whose model has `needsTest`: a change of the model's steps or of its provider makes the last test old. A model that was never tested shows **Test**.
+- A refused change is explained in the card it belongs to (`llmErrors.ts`):
+
+#### Codes on the page
+
+| Code | What the page says |
+|---|---|
+| `PROVIDER_NAME_TAKEN` | Another provider has the name; choose another |
+| `MODEL_EXISTS` | The model is already in the list of the provider |
+| `MODEL_NOT_TESTED` | The model must pass its test first |
+| `MODEL_IS_DEFAULT` | Choose another default model first (also for its provider) |
+| `MODEL_USED_BY_STEPS` | Which models use it in their step settings |
+| `STEP_MODEL_UNKNOWN` | A step uses a model that is not in the list |
+| `RATE_LIMITED` | Too many model tests; in how many seconds to try again |
+| `BAD_REQUEST` with `details.fields` | The sentence of each refused field, without its path |
+
+### LlmModelDialog
+
+**Files**: `apps/web/src/components/admin/LlmModelDialog.tsx`, `LlmModelStepSettings.tsx`, `LlmModelFacts.tsx`
+
+Adds or edits a model: the exact name at the provider (**Deployment name** for Azure OpenAI, **Serving endpoint** for Databricks; it cannot change later), display name, short description, **Step settings (optional)** and **Advanced settings (optional)**, both closed at first.
+
+- **Add model** is active only after a test (`POST /api/llm/providers/:id/models/test`) in which connection, structured output and tool calling all passed. A change of the name at the provider or of a step clears the result. A failed check says what to do. The `testToken` of the test goes with the new model.
+- **Edit:** the display name and description save without a test. Changed steps need a passed test first; its `testToken` goes with the change, so the model is not tested twice.
+- **Step settings:** per phase of the Data Agent the model (**Same model** or another registered model of the provider) and, behind a switch, effort and temperature. A model name stored before models were registered stays selectable while it is stored. A stored `lookupModel` (Azure OpenAI) has no field: it is sent back as it is, and dropped when the model of that step changes. Effort is offered for an OpenAI-compatible server only when the provider says that the server accepts one.
+- **Advanced settings:** the context window in tokens and the prices in USD per million tokens (input and output together, cached input optional). Nothing else can know them for a model on a server of one's own. They save without a test.
+- **Another way of structured output:** when a test brings `structuredOutputProposal`, **Use ... and test again** saves that way for the provider and repeats the test, in the dialog and in the card. The page says that this concerns the whole provider: its other models need a new test.
+
+![The context window and prices of a model on an own server](../ux/screenshots/web-admin-llm-model-advanced-desktop-dark.png)
+
+![A test that proposes another way of structured output](../ux/screenshots/web-admin-llm-model-proposal-desktop-dark.png)
 
 ### LlmProviderDialog
 
 **File**: `apps/web/src/components/admin/LlmProviderDialog.tsx`
 
-MUI `Dialog` for creating and editing providers. Responsibilities:
-- In **create mode**: type selector (all six types, already-configured types disabled), name field, dynamic config fields, enabled/default toggles.
-- In **edit mode**: type selector is disabled (type cannot change), non-sensitive config fields pre-filled, password fields start empty with placeholder `(unchanged)`.
-- `PROVIDER_CONFIGS` map drives dynamic field rendering. Each field specifies `key`, `label`, `type` (`text` | `password` | `url`), `required`, `placeholder`, and `helperText`.
-- Password fields have a visibility toggle (eye icon) using `InputAdornment`.
-- In edit mode, required password fields are not enforced in validation (empty = keep existing).
-- On save, edit mode only includes config in the payload if any field changed (`hasConfigChanges` flag).
+Adds or edits a provider. Several providers of one type are told apart by their names. The type cannot change afterwards. **Test** calls `POST /api/llm/providers/test` and stores nothing; it is not needed to save.
 
-**Dynamic fields per provider type**:
+The fields per type are in `llmProviderTypes.ts`:
 
 | Type | Fields |
 |---|---|
-| `openai` | API Key (password, required), Default Model (text, optional) |
-| `anthropic` | API Key (password, required), Default Model (text, optional) |
-| `azure_openai` | API Key (password, required), Endpoint URL (url, required), Deployment Name (text, required), API Version (text, optional), Display Model Name (text, optional) |
-| `snowflake_cortex` | Account Identifier (text, required), Personal Access Token (password, required), Default Model (text, optional) |
-| `databricks` | Workspace Host (text, required), Personal Access Token (password, required), Serving Endpoint (text, required) |
-| `openai_compatible` | Address (url, required), API Key (password, optional) |
+| `openai`, `anthropic` | API key; model for semantic models (optional) |
+| `azure_openai` | API key, endpoint URL, deployment name; API version and the model behind the deployment (optional) |
+| `snowflake_cortex` | Account identifier, personal access token; model for semantic models (optional) |
+| `databricks` | Workspace host, personal access token, serving endpoint |
+| `openai_compatible` | Server address; API key (optional); **Advanced settings**, closed at first: structured output, output limit field, whether the server accepts a reasoning effort, up to 10 headers |
+
+The model, deployment or endpoint of a provider is the one that generates semantic models. A new provider also starts with it in its list of models.
+
+**Stored secrets** are never shown. On an edit an empty secret field keeps the stored one: the request carries `********` for it, in the test (with `providerId`) and in the `PATCH`. **Remove the stored key** sends `apiKey: null`, and an own server without headers sends `headers: {}`. With another address (a slash at the end does not count) the stored secrets are never sent: a required key and the header values must be entered again, and an optional key left empty is removed.
+
+**Test of an own server:** a new one has no model yet, so only its address is checked. On an edit the test uses the first model that is on, else the first one. When another way of structured output works, **Use ...** puts it into the form.
 
 ### AgentConfigSettings
 
@@ -1153,8 +1184,8 @@ MUI `Dialog` for creating and editing providers. Responsibilities:
 Per-agent tuning panel of the Agent configuration page. Accepts an `agentKey` prop (`'dataAgent'` or `'semanticModel'`).
 
 - Fetches enabled providers from `GET /api/llm/providers` on mount.
-- Renders one `Paper` card per enabled provider showing:
-  - Model override text field (placeholder shows provider's current default model)
+- Renders one `Paper` card per type of the enabled providers (the settings are stored per type, so two providers of one type share them) showing:
+  - Model override text field, only for `semanticModel` (placeholder shows the provider's own model). The Data Agent part says that its models are chosen under LLM providers, and that a step setting of a model wins over the effort and temperature here (#1391)
   - Temperature `Slider` (0–2, step 0.1)
   - Reasoning Level `Select` (options vary by provider type):
     - OpenAI / Azure OpenAI: None, Low, Medium, High
@@ -1162,7 +1193,7 @@ Per-agent tuning panel of the Agent configuration page. Accepts an `agentKey` pr
     - Snowflake Cortex / Databricks: no reasoning control shown
 - "Save Changes" button is disabled until local state differs from the persisted settings.
 - On save, only configs for currently enabled providers are included (orphaned configs for deleted providers are silently dropped).
-- `PROVIDER_DISPLAY_NAMES` map used for card headings.
+- Card headings come from `providerTypeLabel` (`llmProviderTypes.ts`).
 
 ### Admin Pages
 
@@ -1173,55 +1204,15 @@ Per-agent tuning panel of the Agent configuration page. Accepts an `agentKey` pr
 
 Both are cards in `apps/web/src/config/adminSections.ts`; saving settings needs `system_settings:write`.
 
-![The LLM providers page with a table of providers showing type, model, status, default, last test and actions](../ux/screenshots/web-admin-llm-providers-desktop-dark.png)
+![The LLM providers page: one card per provider with its models, who can use them, switches, the default model and actions](../ux/screenshots/web-admin-llm-providers-desktop-dark.png)
+
+![Adding a model after a passed test](../ux/screenshots/web-admin-llm-model-add-desktop-dark.png)
+
+![Adding a server of one's own as a provider](../ux/screenshots/web-admin-llm-provider-add-desktop-dark.png)
 
 ### Supporting Types
 
-Relevant types from `apps/web/src/types/index.ts` (or equivalent):
-
-```typescript
-type LLMProviderType = 'openai' | 'anthropic' | 'azure_openai' | 'snowflake_cortex' | 'databricks' | 'openai_compatible';
-
-interface LLMProviderInfo {
-  id?: string;
-  type: string;
-  name: string;
-  enabled: boolean;
-  isDefault: boolean;
-  model: string;
-}
-
-interface LLMProviderDetail extends LLMProviderInfo {
-  config?: Record<string, unknown>; // masked
-  lastTestedAt?: string | null;
-  lastTestResult?: boolean | null;
-  lastTestMessage?: string | null;
-  lastTestChecks?: LlmProviderTestChecks | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-interface AgentProviderConfig {
-  temperature?: number;
-  model?: string;
-  reasoningLevel?: string;
-}
-
-interface CreateLlmProviderRequest {
-  type: LLMProviderType;
-  name: string;
-  enabled: boolean;
-  isDefault: boolean;
-  config: Record<string, string>;
-}
-
-interface UpdateLlmProviderRequest {
-  name?: string;
-  enabled?: boolean;
-  isDefault?: boolean;
-  config?: Record<string, string>;
-}
-```
+In `apps/web/src/types/index.ts`: `LLMProviderType`, `LLMProviderInfo` (any signed-in user), `AdminLlmProvider` and `AdminLlmModel` (this page), `LlmModelSteps`, `LlmModelPrices`, `CreateLlmProviderRequest`, `UpdateLlmProviderRequest`, `CreateLlmModelRequest`, `UpdateLlmModelRequest`, `LlmProviderTestResult` and `LlmModelTestResult`. They follow the endpoints above.
 
 ---
 
@@ -1296,13 +1287,16 @@ Cache invalidation is synchronous and in-process. In a multi-instance deployment
 
 | File | Purpose |
 |---|---|
-| `apps/web/src/components/admin/LlmProviderSettings.tsx` | CRUD management table |
-| `apps/web/src/components/admin/LlmProviderDialog.tsx` | Create/edit dialog with dynamic per-type fields |
+| `apps/web/src/components/admin/LlmProviderSettings.tsx`, `LlmProviderCard.tsx` | The providers, one card each, with their models |
+| `apps/web/src/components/admin/LlmProviderDialog.tsx`, `llmProviderTypes.ts` | Add and edit a provider; the fields per type |
+| `apps/web/src/components/admin/LlmModelDialog.tsx`, `LlmModelStepSettings.tsx`, `LlmModelFacts.tsx` | Add and edit a model, with its step settings, context window and prices |
+| `apps/web/src/components/admin/LlmProviderTestChecks.tsx` | The three checks of a test, for a provider and for a model |
+| `apps/web/src/components/admin/llmErrors.ts` | Error code to sentence |
 | `apps/web/src/components/admin/AgentConfigSettings.tsx` | Per-agent, per-provider tuning panel |
 | `apps/web/src/pages/admin/LlmProvidersPage.tsx`, `AgentConfigPage.tsx` | Admin pages |
-| `apps/web/src/components/admin/DataAgentPhaseSettings.tsx` | Per-phase model and effort fields |
-| `apps/web/src/hooks/useLlmProvidersCrud.ts` | React hook for provider CRUD operations and test |
-| `apps/web/src/services/api.ts` | `getLlmProviders`, `getLlmProviderById`, `createLlmProvider`, `updateLlmProvider`, `deleteLlmProvider`, `testLlmProvider` API functions |
+| `apps/web/src/components/admin/DataAgentPhaseSettings.tsx` | Per-phase effort fields, and model fields for semantic models |
+| `apps/web/src/hooks/useLlmProvidersCrud.ts` | React hook: every provider with its models, and the changes to both |
+| `apps/web/src/services/api.ts` | `getLlmProviders`, `getLlmProviderById`, `createLlmProvider`, `updateLlmProvider`, `deleteLlmProvider`, `testLlmProvider`, `getAdminLlmProviders`, `testLlmProviderConfig`, `createLlmModel`, `updateLlmModel`, `deleteLlmModel`, `testLlmModel`, `testUnsavedLlmModel`, `setDefaultLlmModel` |
 
 ---
 
@@ -1357,25 +1351,13 @@ The models have specs of their own:
 
 ### Frontend Component Tests
 
-Component tests (Vitest + React Testing Library + MSW) should cover:
+Component tests (Vitest + React Testing Library + MSW) cover:
 
-- `LlmProviderSettings`:
-  - Renders provider table with correct columns
-  - "Add Provider" button opens dialog in create mode
-  - Enable/disable toggle calls update API
-  - Test button shows loading state during test, success message on pass, error message on fail
-  - Delete confirmation dialog appears before deletion
-
-- `LlmProviderDialog`:
-  - Create mode: type selector shows all six types, already-configured types are disabled
-  - Create mode: changing type clears config and updates default name
-  - Create mode: required field validation fires on save
-  - Edit mode: type selector is disabled; non-sensitive fields pre-filled; password fields start empty
-  - Edit mode: config omitted from payload when no fields changed
-  - Password visibility toggle works
+- `LlmProviderSettings` (page, cards and model dialog): add after a failed and a passed test, a cleared result, changed steps, a refused switch, the default question with both names, a refused delete, a refused provider switch, "Test again", a kept and a dropped `lookupModel`, context window and prices, a proposed way of structured output, too many tests
+- `LlmProviderDialog`: two providers of one type, an own server with an optional key, address rules, headers, stored secrets, the key again after a new address, a removed key and header, a proposed way of structured output, a taken name
 
 - `AgentConfigSettings`:
-  - Renders one card per enabled provider
+  - Renders one card per enabled provider type
   - Reasoning level selector shows correct options per provider type
   - Anthropic custom budget field appears when "Custom Budget" is selected
   - Save button disabled until changes are made

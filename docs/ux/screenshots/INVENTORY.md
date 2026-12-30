@@ -776,8 +776,8 @@ A shot still writes them.
 | `web-admin-change-history-shorten` | desktop dark, phone dark | no | added |
 | `web-admin-deep-research` | desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-hub` | desktop light, phone light | no | regenerated |
-| `web-admin-llm-provider-checks` | desktop dark, phone dark | no | added |
-| `web-admin-llm-providers` | desktop light | no | regenerated |
+| `web-admin-llm-provider-checks` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-admin-llm-providers` | desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-ontology-doctor` | desktop light, phone dark, phone light | no | regenerated |
 | `web-admin-sample-data-blocked` | desktop dark, phone dark | no | added |
 | `web-admin-sample-data-failed` | desktop dark, phone dark | no | added |
@@ -1144,6 +1144,16 @@ A shot still writes them.
 | `web-ontology-data-gaps-with-data` | desktop dark, phone dark | no | added |
 | `web-ontology-new` | desktop dark, phone dark | no | added |
 | `web-shared-missing-data` | desktop dark, phone dark | no | added |
+| `web-admin-agents-models` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-admin-llm-model-add` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-admin-llm-model-advanced` | desktop dark, phone dark | no | added |
+| `web-admin-llm-model-default` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-admin-llm-model-proposal` | desktop dark, phone dark | no | added |
+| `web-admin-llm-model-refused` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-admin-llm-model-steps` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-admin-llm-model-steps-fine` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-admin-llm-provider-add` | desktop dark, desktop light, phone dark, phone light | no | added |
+| `web-admin-llm-provider-advanced` | desktop dark, desktop light, phone dark, phone light | no | added |
 
 ## Shots with no committed image
 
