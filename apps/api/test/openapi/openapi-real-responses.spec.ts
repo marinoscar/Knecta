@@ -47,6 +47,7 @@ function heldRow(model: Parameters<typeof prismaRow>[0], values: Record<string, 
  * field, an extra one or another type fails. The rows of the mocked database
  * hold every column, so a column that a service lets out shows up here.
  */
+import { SECTIONS_SPLITTER_VERSION } from '../../src/semantic-models/context/sections/split-sections';
 import { createFakePrisma } from '../../src/semantic-models/elements/__tests__/fake-prisma';
 
 describe('Real responses match the API reference', () => {
@@ -669,7 +670,7 @@ describe('Real responses match the API reference', () => {
       db.semanticModelDraft.findFirst.mockResolvedValue(draft({ selection }));
       expect((await matches('get', `${DRAFTS}/{id}`, 200, { params: { id: ID } })).data.selection).toEqual(selection);
 
-      db.semanticModelContextPart.findMany.mockResolvedValue([{ id: ID, sectionsSplitterVersion: 1 }]);
+      db.semanticModelContextPart.findMany.mockResolvedValue([{ id: ID, sectionsSplitterVersion: SECTIONS_SPLITTER_VERSION }]);
       db.semanticModelContextSection.findMany.mockResolvedValue([{ heading: null, text: 'The orders table', position: 0 }]);
       const named = jest.spyOn(context.module.get(CatalogService, { strict: false }), 'tablesNamed').mockResolvedValue({
         tables: [{ connectionId: ID, connectionName: 'Sales', dbType: 'postgresql', database: 'sales', schema: 'public', name: 'orders', type: 'table' }],
