@@ -140,7 +140,8 @@ describeDoctorPg('Ontology Doctor check-ups on PostgreSQL (OD.6, #574)', () => {
     });
     const { hashSemanticModel } = require('../src/semantic-models/utils/semantic-model-hash');
     const ontology = await prisma.ontology.create({
-      data: { name, semanticModelId: semantic.id, status: 'ready', sourceModelHash: hashSemanticModel(document), createdByUserId: adminId },
+      // Not only for its administrator
+      data: { name, semanticModelId: semantic.id, status: 'ready', sourceModelHash: hashSemanticModel(document), createdByUserId: adminId, grants: { create: { subject: 'everyone', level: 'use' } } },
     });
     return { ontologyId: ontology.id as string, modelId: semantic.id as string, hash: hashSemanticModel(document) as string };
   }

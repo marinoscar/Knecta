@@ -22,6 +22,10 @@ export const STARTS_WITH_DATA = 'Starts when data is connected';
 /** Strictly null: an answer without the field says nothing about it. */
 export const isBusinessOnly = (ontology: Partial<Pick<Ontology, 'semanticModelId'>> | null | undefined): boolean => ontology?.semanticModelId === null;
 
+/** The name of its semantic model; words for one the reader has no access to. */
+export const modelNameOf = ({ semanticModel }: Pick<Ontology, 'semanticModel'>): string | undefined =>
+  semanticModel && 'hidden' in semanticModel ? 'No access' : semanticModel?.name;
+
 /** What the person will find there, per area. */
 const AREA_TEXT = {
   mapping: 'This view will show which data each concept comes from.',

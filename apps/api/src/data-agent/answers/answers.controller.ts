@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Query, Res, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, Query, Res } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 
@@ -63,8 +63,7 @@ export class AnswersController {
   constructor(private readonly service: AnswersService) {}
 
   @Get()
-  @UseGuards(DiagnosticsEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'List the answers on an ontology with their questions',
     description:
@@ -102,8 +101,7 @@ export class AnswersController {
   }
 
   @Get('summary')
-  @UseGuards(DiagnosticsEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Count the answers on an ontology',
     description:
@@ -132,8 +130,7 @@ export class AnswersController {
   }
 
   @Get('insights')
-  @UseGuards(DiagnosticsEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Get the quality, speed and use of the answers on an ontology',
     description:
@@ -168,7 +165,7 @@ export class AnswersController {
   }
 
   @Get(':messageId')
-  @Auth()
+  @Auth({ access: { type: 'ontology', level: 'edit', param: 'id' } })
   @ApiOperation({
     summary: 'Get one answer with its conversation',
     description:

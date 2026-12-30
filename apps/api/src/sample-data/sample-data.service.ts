@@ -35,6 +35,7 @@ import { EmbeddingService } from '../embedding/embedding.service';
 import { parseSteps } from '../ontologies/build/build-steps';
 import { embeddingCoverage } from '../ontologies/embedding-coverage';
 import { NeoOntologyService } from '../ontologies/neo-ontology.service';
+import type { PersonActor } from '../access/access-actor';
 import { OntologiesService } from '../ontologies/ontologies.service';
 import { VerifiedQueriesController } from '../ontologies/verified-queries/verified-queries.controller';
 import { PrismaService } from '../prisma/prisma.service';
@@ -109,7 +110,8 @@ export class SampleDataService {
   }
 
   /** Starts an install, or goes on with what is missing. */
-  async install(userId: string): Promise<SampleDataView> {
+  async install(person: PersonActor): Promise<SampleDataView> {
+    const { id: userId } = person;
     const row = await this.read();
     if (row?.jobStatus === 'running') throw busy();
     if (isComplete(row, await this.missingCount(row))) return this.getView();
@@ -130,7 +132,7 @@ export class SampleDataService {
 
     const job = await this.jobs.claim('install', userId, row, SAMPLE_DATABASE, known);
     if (!job) throw busy();
-    this.jobs.start(job, () => this.runInstall(job), (code) => this.endFailed(job, code));
+    this.jobs.start(job, () => this.runInstall(job, person), (code) => this.endFailed(job, code));
     return this.getView();
   }
 
@@ -234,7 +236,7 @@ export class SampleDataService {
 
   // ─── Install ──────────────────────────────────────────────────────────────
 
-  private async runInstall(job: SampleJob): Promise<void> {
+  private async runInstall(job: SampleJob, person: PersonActor): Promise<void> {
     const db = this.database();
     const { database } = await db.requireOurs(job.install);
     if (database === 'ours' && job.install.dataLoadedAt) {
@@ -248,7 +250,7 @@ export class SampleDataService {
     const embeddings = this.embeddingsAvailable();
     let added = 0;
     if (embeddings) {
-      const ontologyId = await startAiUsage(usageOf(job, 'ontology_build'), () => this.ensureOntology(job, semanticModelId));
+      const ontologyId = await startAiUsage(usageOf(job, 'ontology_build'), () => this.ensureOntology(job, semanticModelId, person));
       added = await startAiUsage(usageOf(job, 'verified_queries'), () => this.addQuestions(job, ontologyId));
     } else {
       await job.skip('build_ontology', 'embeddings_unavailable');
@@ -350,7 +352,7 @@ export class SampleDataService {
   }
 
   /** An ontology that is ready and has all its embeddings: the one that is there, rebuilt when it is not so, or a new one. */
-  private async ensureOntology(job: SampleJob, semanticModelId: string): Promise<string> {
+  private async ensureOntology(job: SampleJob, semanticModelId: string, person: PersonActor): Promise<string> {
     const known = job.install.ontologyId;
     if (known && (await this.isReady(known))) {
       await job.skip('build_ontology', 'unchanged');
@@ -360,7 +362,7 @@ export class SampleDataService {
       const built: { id: string; status: string; build?: { steps: unknown } | null } = await (
         known
           ? this.ontologies.rebuild(known, job.userId)
-          : this.ontologies.create({ name: SAMPLE_NAME, description: SAMPLE.description, semanticModelId }, job.userId)
+          : this.ontologies.create({ name: SAMPLE_NAME, description: SAMPLE.description, semanticModelId }, person)
       ).catch((error: unknown) => {
         if (error instanceof TokenBudgetExceededException) throw error;
         this.logger.warn(`Sample data ${job.id}: the ontology was not built (${errorKind(error)})`);

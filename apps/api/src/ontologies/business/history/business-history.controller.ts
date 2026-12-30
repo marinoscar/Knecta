@@ -1,7 +1,9 @@
 import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Put, Query } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
+import { AccessService } from '../../../access/access.service';
 import { Auth } from '../../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../../auth/decorators/current-user.decorator';
+import type { RequestUser } from '../../../auth/interfaces/authenticated-user.interface';
 import {
   HistoryAuthorsSchema,
   HistoryComparisonSchema,
@@ -17,6 +19,7 @@ import { RequestBudget } from '../../../common/decorators/request-budget.decorat
 import { ParseUUIDPipe } from '../../../common/pipes/parse-uuid.pipe';
 import { ApiTag } from '../../../openapi/api-tags';
 import { ApiData } from '../../../openapi/response-schema';
+import { withVisibleModel, withVisibleModels } from '../../semantic-model-visibility';
 import { BusinessHistoryService } from './business-history.service';
 
 const TOO_MANY = { status: 429, description: 'TOO_MANY_REQUESTS (details.retryAfterSeconds)' };
@@ -39,10 +42,11 @@ export class BusinessHistoryController {
   constructor(
     private readonly service: BusinessHistoryService,
     private readonly pins: HistoryPinsService,
+    private readonly access: AccessService,
   ) {}
 
   @Get('history')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @RequestBudget()
   @ApiOperation({
     summary: 'List the versions of a business layer',
@@ -54,12 +58,13 @@ export class BusinessHistoryController {
   @ApiData(HistoryPageSchema, { description: 'A page of versions' })
   @ApiResponse({ status: 404, description: 'Ontology not found' })
   @ApiResponse(TOO_MANY)
-  list(@Param('id', ParseUUIDPipe) id: string, @Query() query: HistoryListQueryDto, @CurrentUser('id') userId: string) {
-    return this.service.list(id, userId, query);
+  async list(@Param('id', ParseUUIDPipe) id: string, @Query() query: HistoryListQueryDto, @CurrentUser() user: RequestUser) {
+    const page = await this.service.list(id, user.id, query);
+    return { ...page, items: await withVisibleModels(this.access, user, page.items) };
   }
 
   @Get('history/authors')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @RequestBudget()
   @ApiOperation({ summary: 'List who changed a business layer', description: 'Everyone who made at least one version, by name.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
@@ -70,7 +75,7 @@ export class BusinessHistoryController {
   }
 
   @Get('history/compare')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @RequestBudget()
   @ApiOperation({
     summary: 'Compare two versions of a business layer',
@@ -86,7 +91,7 @@ export class BusinessHistoryController {
   }
 
   @Get('history/elements/:lineageId')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @RequestBudget()
   @ApiOperation({
     summary: 'Get the changes of one element',
@@ -108,7 +113,7 @@ export class BusinessHistoryController {
   }
 
   @Get('history/:version')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @RequestBudget()
   @ApiOperation({
     summary: 'Get one version of a business layer',
@@ -120,17 +125,17 @@ export class BusinessHistoryController {
   @ApiResponse(VERSION_MISSING)
   @ApiResponse(UNREADABLE)
   @ApiResponse(TOO_MANY)
-  getVersion(
+  async getVersion(
     @Param('id', ParseUUIDPipe) id: string,
     @Param('version', ParseVersionPipe) version: number,
     @Query() query: HistoryElementsQueryDto,
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
   ) {
-    return this.service.getVersion(id, userId, version, query);
+    return withVisibleModel(this.access, user, await this.service.getVersion(id, user.id, version, query));
   }
 
   @Put('history/:version/pin')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @RequestBudget()
   @ApiOperation({
     summary: 'Set the name of a version of a business layer',
@@ -155,7 +160,7 @@ export class BusinessHistoryController {
   }
 
   @Delete('history/:version/pin')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_WRITE], access: { type: 'ontology', level: 'edit', param: 'id' } })
   @RequestBudget()
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
@@ -177,7 +182,7 @@ export class BusinessHistoryController {
   }
 
   @Get('concepts/:name/history')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @RequestBudget()
   @ApiOperation({ summary: 'Get the changes of a concept by its name', description: 'The same as by `lineageId`, for the concept with this name or, when there is none, the last one that had it. Its relationships and its mapping are elements of their own.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })

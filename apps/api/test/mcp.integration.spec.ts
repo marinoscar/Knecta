@@ -231,7 +231,7 @@ describe('MCP Integration', () => {
         const { client } = await open(token('all'));
         await client.readResource({ uri: 'knecta://ontologies' });
         expect(prismaMock.ontology.findMany).toHaveBeenCalledWith(
-          expect.objectContaining({ where: { dataAgentEnabled: true } }),
+          expect.objectContaining({ where: { AND: [{ dataAgentEnabled: true }, {}] } }),
         );
 
         t.neoOntologyMock.listDatasets.mockClear();

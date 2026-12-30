@@ -2,7 +2,7 @@
 
 Who may see, use, change and share a connection, a semantic model and an ontology. Epic [#1372](https://github.com/marinoscar/knecta/issues/1372). This is the design of record. Approved screens: [`docs/ux/mocks/access-control/`](../ux/mocks/access-control/README.md) (sample data, dark theme).
 
-**Status: in force on the Share API only.** The tables and owner columns ([ACC.1](https://github.com/marinoscar/knecta/issues/1375)), the groups API ([ACC.2](https://github.com/marinoscar/knecta/issues/1376)) and the access check, Share API and route declaration ([ACC.3](https://github.com/marinoscar/knecta/issues/1377)) exist. Every other route, list and tool is still open: a signed-in person with the role permission sees and uses every connection, semantic model and ontology, until [ACC.4](https://github.com/marinoscar/knecta/issues/1378) to [ACC.7](https://github.com/marinoscar/knecta/issues/1381). Everything below that is not marked built in [Status](#18-status) is the design to build, not what Knecta does today.
+**Status: in force on the Share API and on every route under `/api/ontologies`.** The tables and owner columns ([ACC.1](https://github.com/marinoscar/knecta/issues/1375)), the groups API ([ACC.2](https://github.com/marinoscar/knecta/issues/1376)) and the access check, Share API and route declaration ([ACC.3](https://github.com/marinoscar/knecta/issues/1377)) exist, and ontologies are enforced ([ACC.6](https://github.com/marinoscar/knecta/issues/1380), [section 8](#8-ontologies)). Connections, the catalog, data imports, semantic models, the Data Agent, MCP and home are still open, until [ACC.4](https://github.com/marinoscar/knecta/issues/1378), [ACC.5](https://github.com/marinoscar/knecta/issues/1379) and [ACC.7](https://github.com/marinoscar/knecta/issues/1381): there the role permission alone decides. So a person without access to an ontology can still ask about it in a chat or through MCP until ACC.7. Everything below that is not marked built in [Status](#18-status) is the design to build, not what Knecta does today.
 
 ## Contents
 
@@ -173,6 +173,8 @@ The Data Agent has its own order: 404, then 409 `ONTOLOGY_NOT_AVAILABLE`, then 4
 
 `@Auth()` puts `AccessGuard` last, after `PermissionsGuard`. It reads the path parameter `param` and calls `assert`; a handler reads the level with `@ItemLevel()`. A route whose item is not in the path, or has many, takes `access: 'in-service'`: the guard is not added and the handler calls `AccessService` itself. A declaration that does not fit the path (a `param` the path does not have) answers 500 and never opens the route.
 
+`@Auth({ guards })` takes the guards of a feature, such as a switch that answers 404 while it is off. They run after the permissions and before `AccessGuard`, so their answer does not depend on the item.
+
 `@Auth()` also documents the access: the API reference states the level and the 404, and the 403 `ACCESS_LEVEL_REQUIRED` for a level above `use`. A route does not write this itself.
 
 `apps/api/test/architecture/access-control.spec.ts`:
@@ -181,7 +183,7 @@ The Data Agent has its own order: 404, then 409 `ONTOLOGY_NOT_AVAILABLE`, then 4
 - A declared `param` is in the path, right after the word of its type (`/ontologies/:id`), so the id of something else, such as a run, cannot be used. `AccessGuard` runs last and `PermissionsGuard` is there.
 - An `in-service` route reaches `assert`, `levelOf`, `levelsOf`, `where` or `sqlWhere`.
 - The twelve Share routes always declare, with the levels of [section 11](#11-share-api).
-- Until ACC.4 to ACC.7 remove them, the areas still open are in a list `NOT_YET_ENFORCED`: all six, apart from the Share routes. ACC.7 ends with the list empty and removes it. Never add to it.
+- Until ACC.4, ACC.5 and ACC.7 remove them, the areas still open are in a list `NOT_YET_ENFORCED`: `connections`, `catalog`, `data-imports`, `semantic-models` and `data-agent`, apart from the Share routes. ACC.6 removed `ontologies`. ACC.7 ends with the list empty and removes it. Never add to it.
 - Only `access/` queries `access_grants`, and only the listed files use `systemActor()`.
 
 Routes that reach no item, or have a check of their own, are listed in the test as `NO_ITEM` and declare no `access`:
@@ -248,21 +250,30 @@ A semantic model decides what the Data Agent can read. An editor who could add a
 
 ## 8. Ontologies
 
+Built (ACC.6). Every route under `/api/ontologies`, whatever folder its controller is in, checks access.
+
 | Routes | Level |
 |---|---|
-| Reads: list, detail, graph, slices, rdf, values status, verified queries, all `business/*` reads, search, exports, history, data gaps, Doctor runs, findings and exports, own Excel jobs | `use` (list by `where`) |
-| Every route that needs `ontologies:write`: rebuild, retry, values refresh, availability, concepts, domains, mappings, imports, restores, pins, verified queries, answer feedback and reviews, Doctor runs, schedule and acknowledgements | `edit` |
-| `DELETE :id`, `deletion/*` | `owner` |
-| `data_agent:diagnostics` routes (answers, diagnostics, usage, suggestions) | Unchanged: the permission is Admin only. They declare `access` all the same |
-| `GET :id/answers/:messageId` for a reviewer with `ontologies:write` | `edit` |
-| `POST /api/ontologies` with `semanticModelId`; `PUT :id/semantic-model` | `use` on the semantic model; the creator is the owner |
+| Reads: list, detail, graph, slices, rdf, values status, verified queries, all `business/*` reads, search, exports (the Excel export jobs included), history, data gaps, Doctor runs, findings, schedule and exports, own Excel jobs | `use` (the list by `where`) |
+| Every route that needs `ontologies:write`, the Share routes apart: rebuild, retry, values refresh, availability, concepts, domains, mappings, seed, imports, restores, pins, verified queries, answer feedback and reviews, Doctor runs, schedule and acknowledgements, dismissing a suggestion | `edit` |
+| `DELETE :id`, `deletion/*`, and changing who it is shared with or who owns it | `owner` |
+| `data_agent:diagnostics` routes (answers, diagnostics, usage, suggestions) | `use`; dismissing and restoring a suggestion `edit`. The permission is Admin only, and an administrator is owner of everything |
+| `GET :id/answers/:messageId` | `edit`; then the permission rules of [Answers](ANSWERS.md#routes) |
+| `POST /api/ontologies` with `semanticModelId`; `PUT :id/semantic-model` | `use` on the semantic model (and `edit` on the ontology for `PUT`) |
 
-- **Rebuild, value index and Doctor need `edit` on the ontology only**, not the connection: they read what the semantic model already declares, chosen by code, so the person cannot widen what is read.
-- A rebuild takes the semantic model as it is now, also when the person cannot open that model. Its name is shown only with `use` on it: the `semanticModel` of an ontology is `{ id, name }` or `{ hidden: true }`.
+- The list is filtered in `items` and in `total`. No access is the 404 of an unknown id; a level too low is 403 `ACCESS_LEVEL_REQUIRED`.
+- Without `use` on the semantic model, creating and connecting answer 404 `Semantic model with ID <id> not found`, before the token budget is checked. The creator owns the ontology.
+- **Rebuild, value index and Doctor need `edit` on the ontology only**, not the connection or the semantic model: they read what the semantic model already declares, chosen by code, so the person cannot widen what is read.
+- A rebuild takes the semantic model as it is now, also when the person cannot open that model.
+- **A semantic model the reader may not use is `semanticModel: { "hidden": true }`**, and `semanticModelId` is absent. `null` still means there is none. This holds in ontology answers (list, detail and writes), the deletion preview, the business history (list and one version) and the versions a layer restore would undo. The mapping export then names the ontology instead of the model, with no `iri` (`semantic-model-visibility.ts`).
+- `use` on an ontology still shows dataset sources and field names, in the graph and the RDF export among others.
+- The Doctor's grant statement names the warehouse login only to the owner of that connection ([Doctor](ONTOLOGY-DOCTOR.md#4-finding-catalogue)).
 - Verified queries are created by a person with `edit`; their other rules do not change.
-- Scheduled and triggered check-ups, retention and projections use `systemActor()`. Doctor emails go to administrators only, as today.
+- Scheduled and triggered check-ups, retention and projections are work without a person: they pass no access check, so they also run on private ontologies. Doctor emails go to administrators only, as today.
 - Routes over all ontologies that need an Admin permission (change history stats, Doctor schedule) do not change.
+- A feature switch that is off answers 404 before the access check.
 - A slice, search or export of an ontology without access answers 404 before any Neo4j or model call.
+- Not enforced yet: the Data Agent chats, MCP, home and `GET /api/data-agent/answers/export` ([ACC.7](https://github.com/marinoscar/knecta/issues/1381)).
 
 ## 9. Data Agent
 
@@ -295,7 +306,7 @@ Built (ACC.3). The same routes for `/api/connections/:id/access`, `/api/semantic
 - `owner` is `{ id, displayName }` or null; `everyone` is null, `use` or `edit`; `everyoneGrantId` is the id to delete to stop sharing with everyone. `grants` holds people and groups only, oldest first: `{ id, subject: { kind, id, name, detail }, level, grantedBy, createdAt }`.
 - `canShare` is true for level `owner` with the write permission of the item.
 - A write holds a lock on the row of the item in one transaction and reads the right to share again under it. An item in status `deleting` refuses writes with its usual 409 (a connection has no such status).
-- Lists and details of the three items add `access: { level, owner: { id, displayName } | null, shared: 'private' | 'some' | 'everyone' }`; `shared` only for level `owner`. The answers of the writes that return the item carry it too. Until ACC.4 to ACC.7, an item can be returned to a person without access to it, and then has no `access`.
+- Lists and details of the three items add `access: { level, owner: { id, displayName } | null, shared: 'private' | 'some' | 'everyone' }`; `shared` only for level `owner`. The answers of the writes that return the item carry it too. Until ACC.4 and ACC.5, a connection or a semantic model can be returned to a person without access to it, and then has no `access`.
 
 ```json
 {
@@ -424,10 +435,10 @@ And one thing is added: Viewers can ask questions, which can raise model use (se
 |---|---|---|
 | [ACC.1 #1375](https://github.com/marinoscar/knecta/issues/1375) | This spec, tables, owner columns, upgrade | Tables and owner columns. Nothing is enforced |
 | [ACC.2 #1376](https://github.com/marinoscar/knecta/issues/1376) | Groups API | Built: the groups routes and `GET /api/access/subjects` |
-| [ACC.3 #1377](https://github.com/marinoscar/knecta/issues/1377) | `AccessService`, Share API, route declaration | Built. Only the Share API checks access so far |
+| [ACC.3 #1377](https://github.com/marinoscar/knecta/issues/1377) | `AccessService`, Share API, route declaration | Built |
 | [ACC.4 #1378](https://github.com/marinoscar/knecta/issues/1378) | Connections, catalog, data imports | No |
 | [ACC.5 #1379](https://github.com/marinoscar/knecta/issues/1379) | Semantic models | No |
-| [ACC.6 #1380](https://github.com/marinoscar/knecta/issues/1380) | Ontologies | No |
+| [ACC.6 #1380](https://github.com/marinoscar/knecta/issues/1380) | Ontologies | Built: every route under `/api/ontologies` |
 | [ACC.7 #1381](https://github.com/marinoscar/knecta/issues/1381) | Data Agent, MCP, home; Viewers ask | No |
 | [ACC.8 #1382](https://github.com/marinoscar/knecta/issues/1382) | Switches | No |
 | [ACC.9 #1383](https://github.com/marinoscar/knecta/issues/1383) | Share dialog, owner and access in the web | No |

@@ -421,6 +421,47 @@ describe('One finding: permissions', () => {
   });
 });
 
+describe('One finding: a semantic model the reader has no access to (#1380)', () => {
+  let modelReads: string[];
+  beforeEach(() => {
+    modelReads = [];
+    server.use(
+      http.get('*/api/ontologies/:id', () =>
+        HttpResponse.json({
+          data: { id: 'onto-1', name: 'Ventas regionales', description: null, semanticModel: { hidden: true }, status: 'ready', nodeCount: 5, relationshipCount: 2, errorMessage: null, createdByUserId: null, createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' },
+        }),
+      ),
+      http.get('*/api/semantic-models/*', ({ request }) => {
+        modelReads.push(request.url);
+        return HttpResponse.json({ code: 'NOT_FOUND', message: 'Not found' }, { status: 404 });
+      }),
+    );
+  });
+
+  it('shows the finding and its impact, with no model link, button or remap, and reads no model', async () => {
+    const { container } = open();
+    const page = await article();
+    expect(page).toHaveAccessibleName('Column orders.amt no longer exists');
+
+    const impact = region('What it affects, layer by layer');
+    expect(impact).toHaveTextContent('orders.amount');
+    expect(impact).toHaveTextContent('o_to_c');
+    expect(within(impact).queryByRole('link', { name: 'o_to_c' })).not.toBeInTheDocument();
+    expect(within(impact).getByRole('link', { name: 'How much was sold?' })).toBeInTheDocument();
+    expect(within(impact).getByRole('link', { name: 'Order (Sales)' })).toBeInTheDocument();
+
+    expect(screen.queryByRole('button', { name: 'Review and apply remap' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Review relationship' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Open the field' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/may edit semantic models/)).not.toBeInTheDocument();
+    expect(within(region('Recommended treatment')).getByRole('button', { name: 'Rebuild ontology' })).toBeInTheDocument();
+    expect(steps(container).map((s) => s.dataset.step)).toContain('treat');
+    expect(container.querySelector('a[href*="semantic-models"]')).toBeNull();
+    expect(container).not.toHaveTextContent('undefined');
+    expect(modelReads).toEqual([]);
+  });
+});
+
 describe('One finding: the grant statement', () => {
   const unreadable = (statement: string) =>
     detail({ code: 'table_unreadable', severity: 'inconclusive', evidence: { reason: 'permission_denied' }, treatment: { action: 'grant_read_access', params: { statement }, alternatives: [] } });

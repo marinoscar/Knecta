@@ -18,6 +18,7 @@ import type { PrismaService } from '../src/prisma/prisma.service';
 import { SemanticModelDeletionService } from '../src/semantic-models/deletion/semantic-model-deletion.service';
 import { SemanticModelsService } from '../src/semantic-models/semantic-models.service';
 import { fakeGraphFence } from './helpers/graph-fence';
+import { openAccess } from './helpers/open-access';
 
 const database = process.env.ONTOLOGY_DELETION_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -52,7 +53,7 @@ describeIfDb('Deleting a semantic model that ontologies use (PostgreSQL integrat
   const newOntology = (semanticModelId: string, data: Record<string, unknown> = {}) =>
     one.ontology.create({ data: { name: 'Operaciones', semanticModelId, status: 'ready', ...data } as any });
   /** The other process creates; its build runs against the stubbed graph. */
-  const create = (semanticModelId: string) => ontologies.createInBackground({ name: 'Operaciones', semanticModelId } as any, userId);
+  const create = (semanticModelId: string) => ontologies.createInBackground({ name: 'Operaciones', semanticModelId } as any, { id: userId, roles: [] });
   const idle = async () => {
     while ((ontologies as any).runningBuilds.size > 0) await pause(5);
   };
@@ -76,6 +77,7 @@ describeIfDb('Deleting a semantic model that ontologies use (PostgreSQL integrat
       embedGraph: async () => ({ total: 0, stored: 0, failed: 0, noProvider: false, errorCode: null }),
     };
     ontologies = new OntologiesService(two as unknown as PrismaService, neo as any, { invalidate: () => undefined } as any);
+    Object.assign(ontologies, { access: openAccess(two) });
     userId = (await one.user.create({ data: { email: `del746-${randomUUID()}@example.test` } })).id;
     connectionId = (await one.dataConnection.create({ data: { name: `del746-${randomUUID()}`, dbType: 'postgresql', host: 'none', port: 1 } })).id;
   });

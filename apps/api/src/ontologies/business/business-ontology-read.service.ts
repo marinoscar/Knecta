@@ -717,10 +717,15 @@ export class BusinessOntologyReadService {
    * downloads give the ontology and the 0.3 export of the semantic model in
    * the same format. `semantic_model_ref.name` is the name inside that export,
    * which can differ from the model's name in Knecta; without a stored model
-   * the reference is the name alone.
+   * the reference is the name alone. For a reader who may not use the model
+   * (`mayName`), it is as without one: the name of the ontology.
    */
-  async exportMapping(ontologyId: string, format: ExportFormat = 'yaml'): Promise<MappingDocument> {
+  async exportMapping(ontologyId: string, format: ExportFormat, mayName: (semanticModelId: string) => Promise<boolean>): Promise<MappingDocument> {
     const layer = await this.loadLayer(ontologyId, { withSemanticModel: true });
+    const { semanticModelId } = layer.ontology;
+    if (semanticModelId && !(await mayName(semanticModelId))) {
+      layer.ontology.semanticModelName = null;
+    }
     const doc = mappingDocumentOf(layer);
     doc.ontology_ref.iri = `./${businessExportFileName(layer.document.name, 'ontology', format)}`;
     const name = definitionOf(layer.ontology.semanticModel)?.name;

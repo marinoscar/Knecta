@@ -1,4 +1,4 @@
-import { Controller, Get, HttpCode, HttpStatus, Param, Post, Res, UseGuards } from '@nestjs/common';
+import { Controller, Get, HttpCode, HttpStatus, Param, Post, Res } from '@nestjs/common';
 import { ApiOperation, ApiParam, ApiResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import { Auth } from '../../auth/decorators/auth.decorator';
@@ -36,8 +36,7 @@ export class AnswerUsageJobsController {
 
   @Post()
   @HttpCode(HttpStatus.ACCEPTED)
-  @UseGuards(DiagnosticsEnabledGuard, UsageEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard, UsageEnabledGuard], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Rebuild the question usage of an ontology',
     description:
@@ -60,8 +59,7 @@ export class AnswerUsageJobsController {
 
   // Before `:jobId`, which would take it
   @Get('latest')
-  @UseGuards(DiagnosticsEnabledGuard, UsageEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard, UsageEnabledGuard], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Get the latest usage rebuild of an ontology',
     description: 'Running or ended, whoever started it. A rebuild is deleted 30 days after it ended.',
@@ -75,8 +73,7 @@ export class AnswerUsageJobsController {
   }
 
   @Get(':jobId')
-  @UseGuards(DiagnosticsEnabledGuard, UsageEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard, UsageEnabledGuard], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({ summary: 'Get a usage rebuild', description: 'Its progress and counts. A rebuild is deleted 30 days after it ended.' })
   @ApiParam({ name: 'id', type: String, format: 'uuid' })
   @ApiParam({ name: 'jobId', type: String, format: 'uuid' })
@@ -89,8 +86,7 @@ export class AnswerUsageJobsController {
 
   @Post(':jobId/cancel')
   @HttpCode(HttpStatus.ACCEPTED)
-  @UseGuards(DiagnosticsEnabledGuard, UsageEnabledGuard)
-  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS] })
+  @Auth({ permissions: [PERMISSIONS.DATA_AGENT_DIAGNOSTICS], guards: [DiagnosticsEnabledGuard, UsageEnabledGuard], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Stop a usage rebuild',
     description: 'It ends as cancelled after the answers it is at (200 at most); the records it wrote stay.',

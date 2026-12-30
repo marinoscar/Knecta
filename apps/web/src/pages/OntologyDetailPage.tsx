@@ -34,7 +34,7 @@ import { useDeleteOntology } from '../hooks/useDeleteOntology';
 import { usePermissions } from '../hooks/usePermissions';
 import { POLL_MS, usePolling } from '../hooks/usePolling';
 import { OntologyGraphPanel } from '../components/ontologies/business/OntologyGraphPanel';
-import { BUSINESS_ONLY, BusinessIcon, NO_DATA_CONNECTED, STARTS_WITH_DATA, WaitsForData, isBusinessOnly } from '../components/ontologies/businessOnly';
+import { BUSINESS_ONLY, BusinessIcon, NO_DATA_CONNECTED, STARTS_WITH_DATA, WaitsForData, isBusinessOnly, modelNameOf } from '../components/ontologies/businessOnly';
 import { ConnectDataDialog } from '../components/ontologies/connect/ConnectDataDialog';
 import { ConnectedBanner, connectedResultOf } from '../components/ontologies/connect/ConnectedBanner';
 import { CONNECT_DATA } from '../components/ontologies/connect/connectText';
@@ -427,7 +427,7 @@ export default function OntologyDetailPage() {
     if (!ontology) return;
     const ok = await confirm({
       title: 'Rebuild ontology graph?',
-      body: `The graph of "${ontology.name}" is deleted and loaded again from the semantic model "${ontology.semanticModel?.name ?? 'Unknown'}", with its metrics and model context. Chats and preferences are kept. Questions asked while it rebuilds may fail.`,
+      body: `The graph of "${ontology.name}" is deleted and loaded again from ${ontology.semanticModel?.name ? `the semantic model "${ontology.semanticModel.name}"` : 'its semantic model'}, with its metrics and model context. Chats and preferences are kept. Questions asked while it rebuilds may fail.`,
       confirmLabel: 'Rebuild',
     });
     if (!ok) return;
@@ -648,7 +648,7 @@ export default function OntologyDetailPage() {
             <>
               {ontology.status === 'ready' && <Chip label={`Nodes: ${ontology.nodeCount}`} variant="outlined" />}
               {ontology.status === 'ready' && <Chip label={`Relationships: ${ontology.relationshipCount}`} variant="outlined" />}
-              <Chip label={`Model: ${ontology.semanticModel?.name || 'Unknown'}`} variant="outlined" sx={{ maxWidth: '100%' }} />
+              <Chip label={`Model: ${modelNameOf(ontology) || 'Unknown'}`} variant="outlined" sx={{ maxWidth: '100%' }} />
             </>
           )}
           {ontology.status === 'ready' && !businessOnly && (

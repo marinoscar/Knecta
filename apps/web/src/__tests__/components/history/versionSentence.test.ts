@@ -172,3 +172,9 @@ describe('actorName', () => {
     expect(actorName(historyVersion({ actor: null, action: 'maintenance' }))).toBe('Knecta');
   });
 });
+
+describe('a semantic model the reader has no access to (#1380)', () => {
+  it('says that one was connected, and names none', () => {
+    expect(say({ action: 'data_connected', ...nothing, semanticModel: { hidden: true } }, 'business')).toBe('Connected a semantic model');
+  });
+});

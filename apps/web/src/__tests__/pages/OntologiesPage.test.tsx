@@ -916,4 +916,46 @@ describe('OntologiesPage', () => {
       expect(await screen.findByRole('option', { name: 'Deleting' })).toBeInTheDocument();
     });
   });
+
+  describe('A semantic model the reader has no access to (#1380)', () => {
+    let restoreViewport: () => void = () => undefined;
+    afterEach(() => {
+      restoreViewport();
+      restoreViewport = () => undefined;
+    });
+
+    // As the API answers: no `semanticModelId`, and no name or id of the model.
+    const hidden = {
+      id: 'onto-h', name: 'Ventas regionales', description: null, semanticModel: { hidden: true }, status: 'ready',
+      nodeCount: 214, relationshipCount: 37, errorMessage: null, createdByUserId: null, createdAt: '2026-12-21T00:00:00Z', updatedAt: '2026-12-21T00:00:00Z',
+    };
+    const serveHidden = () =>
+      server.use(
+        http.get('*/api/ontologies', () => HttpResponse.json({ data: { items: [hidden], total: 1, page: 1, pageSize: 20, totalPages: 1 } })),
+        http.get('*/api/ontologies/onto-h/deletion/preview', () => HttpResponse.json({ data: deletionPreview({ semanticModel: { hidden: true } }) })),
+      );
+
+    it.each([1440, 390])('says that there is no access, with the counts and no link to a model, at %i px', async (width) => {
+      restoreViewport = mockViewportWidth(width);
+      serveHidden();
+      const { container } = render(<OntologiesPage />);
+      await screen.findByText('Ventas regionales');
+      expect(container).toHaveTextContent('No access');
+      expect(container).toHaveTextContent('214');
+      expect(container).not.toHaveTextContent('Business concepts only');
+      expect(container).not.toHaveTextContent('undefined');
+      expect(container.querySelector('a[href*="semantic-models"]')).toBeNull();
+    });
+
+    it('deletes as an ontology that has a model, without naming one', async () => {
+      const user = userEvent.setup();
+      serveHidden();
+      render(<OntologiesPage />);
+      await user.click(await screen.findByRole('button', { name: 'Delete Ventas regionales' }));
+      const dialog = await screen.findByRole('dialog');
+      expect(await within(dialog).findByText(/^The semantic model, its connections and the data in your warehouse\./)).toBeInTheDocument();
+      expect(dialog).not.toHaveTextContent('this ontology used none of them');
+      expect(dialog).not.toHaveTextContent('undefined');
+    });
+  });
 });

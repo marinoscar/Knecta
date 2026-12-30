@@ -153,6 +153,27 @@ describe('treatmentTarget', () => {
   });
 });
 
+describe('treatmentTarget: a semantic model the reader has no access to (#1380)', () => {
+  const hidden = (over: Partial<TreatmentContext> = {}) => ctx({ semanticModelId: undefined, ...over });
+  const all = Object.entries(CASES) as [TreatmentAction, Case][];
+
+  it.each(all)('%s leads to no model and names no permission the person may well hold', (action, c) => {
+    const f = c.finding ?? column;
+    for (const on of [hidden(), hidden({ onFindingPage: true }), hidden({ onFindingPage: true, runId: 'run-0' })]) {
+      const target = treatmentTarget({ action, params: c.params }, f, on);
+      expect(JSON.stringify(target)).not.toMatch(/semantic-models|undefined|semantic models/);
+      expect(target.button?.kind).not.toBe('remap');
+    }
+  });
+
+  it('keeps what belongs to the ontology or the connection', () => {
+    expect(treatmentTarget({ action: 'rebuild_ontology', params: {} }, column, hidden()).button).toMatchObject({ action: 'rebuild_ontology' });
+    expect(treatmentTarget({ action: 'open_concept_mapping', params: { concept: 'Order' } }, column, hidden()).button).toMatchObject({ kind: 'link' });
+    expect(treatmentTarget({ action: 'test_connection', params: {} }, column, hidden()).button).toMatchObject({ to: '/connections' });
+    expect(treatmentTarget({ action: 'rebuild_ontology', params: {} }, column, hidden({ hasPermission: () => false })).missing).toBe('edit ontologies');
+  });
+});
+
 describe('treatmentTarget: add_tables of a model with several connections (#648)', () => {
   const link = (over: Partial<DoctorFinding>) => {
     const found = finding({ code: 'new_table', subject: { kind: 'table', key: 'sales.*', source: 'sales.*' }, ...over });

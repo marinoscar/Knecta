@@ -98,7 +98,7 @@ describeDoctorPg('The Doctor schedule on PostgreSQL (OD.13, #581)', () => {
 
   async function addOntology(semanticModelId: string): Promise<string> {
     const id = randomUUID();
-    await clients[0].ontology.create({ data: { id, name: `od581-${id}`, semanticModelId, status: 'ready' } });
+    await clients[0].ontology.create({ data: { id, name: `od581-${id}`, semanticModelId, status: 'ready', grants: { create: { subject: 'everyone', level: 'edit' } } } });
     return id;
   }
 

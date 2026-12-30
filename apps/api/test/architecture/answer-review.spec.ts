@@ -54,7 +54,7 @@ describe('answer review (architecture)', () => {
   it('every review route needs ontologies:write', () => {
     const text = textOf(CONTROLLER);
     const routes = text.match(/@(Get|Put|Post|Patch|Delete)\(/g) ?? [];
-    const guards = text.match(/@Auth\(\{ permissions: \[PERMISSIONS\.ONTOLOGIES_WRITE\] \}\)/g) ?? [];
+    const guards = text.match(/@Auth\(\{ permissions: \[PERMISSIONS\.ONTOLOGIES_WRITE\], access: \{ type: 'ontology', level: 'edit', param: 'id' \} \}\)/g) ?? [];
     expect(routes).toHaveLength(3);
     expect(guards).toHaveLength(3);
   });

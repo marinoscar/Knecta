@@ -1,4 +1,5 @@
 import {
+  Inject,
   Injectable,
   Logger,
   BadRequestException,
@@ -8,7 +9,9 @@ import {
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { Prisma } from '@prisma/client';
 import type { ManagedTransaction } from 'neo4j-driver';
+import type { PersonActor } from '../access/access-actor';
 import { itemNotFound } from '../access/access-items';
+import { AccessService } from '../access/access.service';
 import { JobRunner } from '../common/jobs/job-runner';
 import { JOB_STARTER_SELECT, type JobStarter } from '../common/jobs/job-steps';
 import { assertAiBudget, startAiUsage, withAiUsageDefault, type AiUsageContext } from '../ai-usage/ai-usage-context';
@@ -140,12 +143,18 @@ function buildAuditFields({ status, steps }: Pick<BuildSnapshot, 'status' | 'ste
   return { buildStatus: status, failedStep: step?.key ?? null, failedStepCode: step?.errorCode ?? null };
 }
 
+/** An ontology as this service answers it. Its semantic model is named: see `semantic-model-visibility.ts` before a person gets it. */
+export type OntologyView = Awaited<ReturnType<OntologiesService['getById']>>;
+
 @Injectable()
 export class OntologiesService {
   private readonly logger = new Logger(OntologiesService.name);
   /** Ontologies whose background build is running in this process (#535). Tests wait for it to be empty. */
   private readonly runningBuilds = new Set<string>();
   private readonly jobs: JobRunner;
+
+  // Injected as a property: every service after the first three is optional
+  @Inject(AccessService) private readonly access!: AccessService;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -164,30 +173,32 @@ export class OntologiesService {
   }
 
   /**
-   * List ontologies with pagination and filtering
+   * List ontologies with pagination and filtering. `reachable`: the ontologies
+   * the reader may see, from `AccessService.where`.
    */
-  async list(query: OntologyQueryDto) {
+  async list(query: OntologyQueryDto, reachable: Prisma.OntologyWhereInput) {
     const { page, pageSize, search, status, dataAgentEnabled, sortBy, sortOrder } =
       query;
     const skip = (page - 1) * pageSize;
 
     // Build where clause
-    const where: any = {};
+    const filters: Prisma.OntologyWhereInput = {};
 
     if (search) {
-      where.OR = [
+      filters.OR = [
         { name: { contains: search, mode: 'insensitive' } },
         { description: { contains: search, mode: 'insensitive' } },
       ];
     }
 
     if (status) {
-      where.status = status;
+      filters.status = status;
     }
 
     if (dataAgentEnabled !== undefined) {
-      where.dataAgentEnabled = dataAgentEnabled;
+      filters.dataAgentEnabled = dataAgentEnabled;
     }
+    const where: Prisma.OntologyWhereInput = { AND: [filters, reachable] };
 
     // Execute query
     const [items, total] = await Promise.all([
@@ -233,9 +244,11 @@ export class OntologiesService {
    * ontology (benchmark suite installs); the HTTP route uses
    * `createInBackground`. Rejects when the claim of the build is lost.
    */
-  async create(dto: CreateOntologyDto & { semanticModelId: string }, userId: string) {
+  async create(dto: CreateOntologyDto & { semanticModelId: string }, person: PersonActor) {
+    const { id: userId } = person;
+    await this.assertMayUseModel(person, dto.semanticModelId);
     // Part of the job of whoever waits: its build is in nobody's list of jobs (#830)
-    const { ontology, toBuild, recorder } = await this.createRecord(dto, userId, null);
+    const { ontology, toBuild, recorder } = await this.createRecord(dto, person, null);
     return this.whileHeld(recorder, ontology.id, () =>
       withAiUsageDefault(buildUsage(ontology.id, userId), () => this.build(ontology, toBuild, userId, recorder)),
     );
@@ -250,11 +263,14 @@ export class OntologiesService {
    * build that throws does not leave the row in `creating`. Without a
    * semantic model there is nothing to build: see `createBusinessOnly`.
    */
-  async createInBackground(dto: CreateOntologyDto, userId: string) {
+  async createInBackground(dto: CreateOntologyDto, person: PersonActor) {
+    const { id: userId } = person;
     const { semanticModelId } = dto;
     if (semanticModelId === undefined) return this.createBusinessOnly(dto, userId);
+    // Before the budget: a model without access answers as an unknown one, whatever else would refuse
+    await this.assertMayUseModel(person, semanticModelId);
     await assertAiBudget({ userId, feature: 'ontology_build' });
-    const { ontology, toBuild, recorder } = await this.createRecord({ ...dto, semanticModelId }, userId);
+    const { ontology, toBuild, recorder } = await this.createRecord({ ...dto, semanticModelId }, person);
     return this.inBackground(ontology, recorder, userId, ontology.build?.startedByUser, () => this.build(ontology, toBuild, userId, recorder));
   }
 
@@ -357,8 +373,14 @@ export class OntologiesService {
     }
   }
 
-  /** Check the semantic model and create the PG record with status 'creating', and its build with it. */
-  private async createRecord(dto: CreateOntologyDto & { semanticModelId: string }, userId: string, startedBy: string | null = userId) {
+  /** Building on a semantic model needs `use` on it (ACC.6, #1380): 404 without, as for an unknown id. */
+  private async assertMayUseModel(person: PersonActor, semanticModelId: string): Promise<void> {
+    await this.access.assert(person, 'semantic_model', semanticModelId, 'use');
+  }
+
+  /** Check the semantic model, which the caller made sure the person may use, and create the PG record with status 'creating', and its build with it. */
+  private async createRecord(dto: CreateOntologyDto & { semanticModelId: string }, person: PersonActor, startedBy: string | null = person.id) {
+    const { id: userId } = person;
     const readModel = () =>
       this.modelToBuild(dto.semanticModelId, () =>
         itemNotFound('semantic_model', dto.semanticModelId),
@@ -779,7 +801,11 @@ export class OntologiesService {
    * retried with `retryBuild`. The model stays: it cannot be changed or taken
    * away. The ontology stays as available in the Data Agent as it was.
    */
-  async connectSemanticModel(id: string, semanticModelId: string, userId: string) {
+  async connectSemanticModel(id: string, requestedModelId: string, person: PersonActor) {
+    const { id: userId } = person;
+    // As the database writes it: the change history keeps this id as text
+    const semanticModelId = requestedModelId.toLowerCase();
+    await this.assertMayUseModel(person, semanticModelId);
     await assertAiBudget(buildUsage(id, userId));
     const ontology = await this.prisma.ontology.findUnique({ where: { id }, include: ONTOLOGY_VIEW_INCLUDE });
     if (!ontology) throw itemNotFound('ontology', id);
@@ -969,6 +995,7 @@ export class OntologiesService {
     return key === undefined ? {} : { benchmarkSuiteKey: key };
   }
 
+  /** With the name of the semantic model: a route shows it only through `withVisibleModel`. */
   private mapOntology(ontology: any) {
     return {
       id: ontology.id,
@@ -977,7 +1004,8 @@ export class OntologiesService {
       semanticModelId: ontology.semanticModelId,
       semanticModel: ontology.semanticModel
         ? {
-            name: ontology.semanticModel.name,
+            id: ontology.semanticModelId as string,
+            name: ontology.semanticModel.name as string,
             status: ontology.semanticModel.status,
           }
         : null,

@@ -38,7 +38,8 @@ export interface TreatmentTarget {
 
 export interface TreatmentContext {
   ontologyId: string;
-  semanticModelId: string;
+  /** Absent when the reader has no access to the semantic model: nothing then leads to it. */
+  semanticModelId?: string;
   hasPermission: (permission: string) => boolean;
   /** The severity filter of the list, kept in the address so that Back returns to it. */
   severity?: string | null;
@@ -92,10 +93,12 @@ function placeOfNewTables({ evidence, subject }: DoctorFinding): LinkedPlace {
 }
 
 export function treatmentTarget(option: TreatmentOption, finding: DoctorFinding, ctx: TreatmentContext): TreatmentTarget {
-  const { ontologyId, semanticModelId: modelId } = ctx;
+  const { ontologyId, semanticModelId: modelId = '' } = ctx;
   const { subject } = finding;
-  const needs = (permission: string, button: TreatmentButton): TreatmentTarget =>
-    ctx.hasPermission(permission) ? { button, missing: null } : { button: null, missing: PERMISSION_WORDS[permission] ?? permission };
+  const needs = (permission: string, button: TreatmentButton): TreatmentTarget => {
+    if (modelId === '' && permission.startsWith('semantic_models:')) return { button: null, missing: null };
+    return ctx.hasPermission(permission) ? { button, missing: null } : { button: null, missing: PERMISSION_WORDS[permission] ?? permission };
+  };
   const free = (button: TreatmentButton | null): TreatmentTarget => ({ button, missing: null });
   // A past check-up is a record: nothing is run or changed from it, whoever reads it.
   const act = (label: string, action: DoctorAction): TreatmentTarget => (ctx.runId ? free(null) : needs('ontologies:write', { kind: 'action', label, action }));

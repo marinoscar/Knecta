@@ -36,7 +36,7 @@ import { STOPPED_DELETION_POLL_MS, deletedText, isDeletionRunning, isDeletionSto
 import { ontologyJobStatus } from '../components/ontologies/ontologyJobStatus';
 import { deleteBlockedReason, formatCount, isBuildRunning, isOntologyBuilding, listLine } from '../components/ontologies/build/buildText';
 import { BenchmarkSuiteChip } from '../components/ontologies/BenchmarkSuiteChip';
-import { BUSINESS_ONLY, isBusinessOnly } from '../components/ontologies/businessOnly';
+import { BUSINESS_ONLY, isBusinessOnly, modelNameOf } from '../components/ontologies/businessOnly';
 import { CreateOntologyDialog } from '../components/ontologies/CreateOntologyDialog';
 import { AVAILABILITY_LABEL, OntologyAvailabilitySwitch } from '../components/ontologies/OntologyAvailabilitySwitch';
 import {
@@ -67,7 +67,7 @@ const hasProgressLine = (o: Ontology) => (isOntologyDeleting(o) ? Boolean(o.dele
 const noGraphYet = (o: Ontology) => o.status !== 'ready';
 const countOf = (o: Ontology, count: number) => (noGraphYet(o) || isBusinessOnly(o) ? '–' : formatCount(count));
 
-const modelText = (o: Ontology) => (isBusinessOnly(o) ? BUSINESS_ONLY : (o.semanticModel?.name ?? '-'));
+const modelText = (o: Ontology) => (isBusinessOnly(o) ? BUSINESS_ONLY : (modelNameOf(o) ?? '-'));
 
 /** A cell that wraps between words, so the build progress fits beside the other columns. */
 const wrapped = (text: ReactNode, minWidth: number) => <Box sx={{ minWidth, whiteSpace: 'normal' }}>{text}</Box>;

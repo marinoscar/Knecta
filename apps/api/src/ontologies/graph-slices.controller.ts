@@ -22,7 +22,7 @@ export class GraphSlicesController {
   constructor(private readonly service: GraphSlicesService) {}
 
   @Get('overview')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Get an overview of the data graph',
     description:
@@ -38,7 +38,7 @@ export class GraphSlicesController {
   }
 
   @Get('datasets/:name')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Get one dataset of the data graph with its neighbours',
     description:
@@ -55,7 +55,7 @@ export class GraphSlicesController {
   }
 
   @Get('search')
-  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ] })
+  @Auth({ permissions: [PERMISSIONS.ONTOLOGIES_READ], access: { type: 'ontology', level: 'use', param: 'id' } })
   @ApiOperation({
     summary: 'Search datasets, metrics and fields by name',
     description:

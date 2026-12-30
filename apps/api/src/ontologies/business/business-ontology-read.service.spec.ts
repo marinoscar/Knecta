@@ -40,7 +40,7 @@ describe('BusinessOntologyReadService.exportMapping references (#766)', () => {
       document: { version: '0.3.0.dev0', name: 'Sales onto', concepts: [] },
       mappings: [],
     } as any);
-    return service.exportMapping('o1', format);
+    return service.exportMapping('o1', format, async () => true);
   };
 
   it.each(['yaml', 'json'] as const)('names the %s downloads, and the semantic model by the name inside its export', async (format) => {

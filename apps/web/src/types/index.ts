@@ -928,7 +928,7 @@ export interface OntologyDeletionPreview {
   graph: { datasets: number; fields: number; metrics: number; relationships: number } | null;
   checkups: number;
   /** Null for a business-only ontology. */
-  semanticModel: { id: string; name: string } | null;
+  semanticModel: { id: string; name: string } | HiddenSemanticModel | null;
   /** Why the deletion would be refused now. */
   blockedBy: 'ONTOLOGY_BUILDING' | 'ONTOLOGY_DELETING' | null;
 }
@@ -938,13 +938,19 @@ export interface SemanticModelInUseDetails {
   ontologies: { id: string; name: string }[];
 }
 
+/** A semantic model the reader has no access to: there is one, and nothing else is said (#1380). */
+export interface HiddenSemanticModel {
+  hidden: true;
+  name?: undefined;
+}
+
 export interface Ontology {
   id: string;
   name: string;
   description: string | null;
-  /** Null for a business-only ontology (#1229): it has concepts and no data. */
-  semanticModelId: string | null;
-  semanticModel?: { name: string; status: string } | null;
+  /** Null for a business-only ontology (#1229): it has concepts and no data. Absent when the reader has no access to the model (#1380). */
+  semanticModelId?: string | null;
+  semanticModel?: { id?: string; name: string; status: string } | HiddenSemanticModel | null;
   status: OntologyStatus;
   nodeCount: number;
   relationshipCount: number;

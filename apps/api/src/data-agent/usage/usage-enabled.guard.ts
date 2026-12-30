@@ -3,8 +3,8 @@ import { AnswerUsageRecorder } from './answer-usage.recorder';
 
 /**
  * 404 while `dataAgent.usage.enabled` is off (epic #1051), as
- * `DiagnosticsEnabledGuard` does for its switch. Place it after that guard,
- * above `@Auth(...)`.
+ * `DiagnosticsEnabledGuard` does for its switch. Name it after that guard in
+ * `@Auth({ guards: [...] })`.
  */
 @Injectable()
 export class UsageEnabledGuard implements CanActivate {

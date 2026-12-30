@@ -70,7 +70,7 @@ describeIfDb('Business ontology service on PostgreSQL (integration)', () => {
     expect(result).toMatchObject({ dryRun: false, valid: true, removed: [], changed: [], layerVersion: 1 });
     const original = load(text('flights.ontology.yaml')) as any;
     expect(await reader.exportOntology(ontologyId)).toEqual({ ...original, version: '0.3.0.dev0' });
-    const mapping = await reader.exportMapping(ontologyId);
+    const mapping = await reader.exportMapping(ontologyId, 'yaml', async () => true);
     const sort = (l: any[]) => [...l].sort((a, b) => a.concept.localeCompare(b.concept));
     expect(sort(mapping.concept_mappings)).toEqual(sort((load(text('flights.mapping.yaml')) as any).concept_mappings));
 
@@ -92,7 +92,7 @@ describeIfDb('Business ontology service on PostgreSQL (integration)', () => {
     expect(renamed.rewritten.length).toBeGreaterThan(0);
     const doc = JSON.stringify(await reader.exportOntology(ontologyId));
     expect(doc).not.toMatch(/"Airport"|\{Airport[}:]/);
-    const mapping = await reader.exportMapping(ontologyId);
+    const mapping = await reader.exportMapping(ontologyId, 'yaml', async () => true);
     expect(mapping.concept_mappings.some((m) => m.concept === 'Aerodrome')).toBe(true);
 
     await expect(
