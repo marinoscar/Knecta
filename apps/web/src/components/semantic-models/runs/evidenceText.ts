@@ -27,7 +27,7 @@ function viewsNotRead(code: string | null, views: string, connection: string, fi
     case 'connection_failed':
       return warn(`${views} were not read: the connection failed. Test the connection, then generate again.`);
     default:
-      return warn(`${views} were not read: the data source refused the request. Generate again, or add their SQL as a file.`);
+      return warn(`${views} were not read: the data source refused the request. ${fileInstead ? 'Generate again later.' : 'Generate again, or add their SQL as a file.'}`);
   }
 }
 

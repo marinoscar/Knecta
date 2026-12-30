@@ -35,6 +35,8 @@ export interface ContextFilesProps {
 interface Note {
   severity: 'info' | 'error';
   text: string;
+  /** Files of which one is too many: the note goes when one of them is removed. */
+  names?: string[];
 }
 
 export function ContextFiles({ draft, owner, limits, marksNew, files, disabled, takePicked }: ContextFilesProps) {
@@ -49,7 +51,7 @@ export function ContextFiles({ draft, owner, limits, marksNew, files, disabled, 
     const accepted = picked.filter((file) => {
       const refused = uploadRefusal(file, limits);
       if (refused) said.push({ severity: 'error', text: refused });
-      else if (names.has(file.name)) said.push({ severity: 'info', text: `A file named ${file.name} was already added. Remove the one you do not need.` });
+      else if (names.has(file.name)) said.push({ severity: 'info', text: `A file named ${file.name} was already added. Remove the one you do not need.`, names: [file.name] });
       names.add(file.name);
       return !refused;
     });
@@ -76,10 +78,15 @@ export function ContextFiles({ draft, owner, limits, marksNew, files, disabled, 
       }
       const name = draft.addFile(file.name, read.text);
       if (name === null) said.push({ severity: 'info', text: `${file.name} is already added, with the same text.` });
-      else if (name !== file.name) said.push({ severity: 'info', text: `A file named ${file.name} is already added, so this one is ${name}. Remove the one you do not need.` });
+      else if (name !== file.name) said.push({ severity: 'info', text: `A file named ${file.name} is already added, so this one is ${name}. Remove the one you do not need.`, names: [file.name, name] });
     }
     setNotes(said);
     setBusy(false);
+  };
+
+  const remove = (part: AddedPart) => {
+    setNotes((all) => all.filter((note) => !note.names?.includes(partName(part))));
+    return removePart(draft, owner, part);
   };
 
   return (
@@ -110,7 +117,7 @@ export function ContextFiles({ draft, owner, limits, marksNew, files, disabled, 
       {files.length > 0 && (
         <Box component="ul" aria-label="Added to the context" sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
           {files.map((part) => (
-            <FileRow key={part.key} part={part} marksNew={marksNew} disabled={disabled} onRetry={owner && (() => retryUpload(draft, owner, part))} onRemove={() => removePart(draft, owner, part)} />
+            <FileRow key={part.key} part={part} marksNew={marksNew} disabled={disabled} onRetry={owner && (() => retryUpload(draft, owner, part))} onRemove={() => remove(part)} />
           ))}
         </Box>
       )}
