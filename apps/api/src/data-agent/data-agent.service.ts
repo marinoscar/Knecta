@@ -9,6 +9,8 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { randomBytes } from 'crypto';
 import type { PersonActor } from '../access/access-actor';
+import { PERMISSIONS } from '../common/constants/roles.constants';
+import { PublicLinksDisabledException, SHARED_CHAT_UNAVAILABLE } from './public-links';
 import { itemNotFound } from '../access/access-items';
 import { AccessService } from '../access/access.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -47,7 +49,7 @@ import { shareExecutedQueries } from './agent/executed-queries/recorder';
 import { withoutModelId } from './diagnostics/without-model-id';
 import { withoutJobColumns, type WithoutJobColumns } from '../common/jobs/job-columns';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
-import { resolveDataAgentSettings } from '../common/schemas/settings.schema';
+import { resolveAccessSettings, resolveDataAgentSettings } from '../common/schemas/settings.schema';
 import { type AgentMode } from './agent/research/types';
 import { totalPagesOf } from '../common/utils/paging';
 
@@ -89,7 +91,7 @@ export class DataAgentService {
    * downloads and rating an answer. Defaults when the settings cannot be read. Deep
    * research is always available, so it is not listed (#540).
    */
-  async getFeatures(): Promise<{
+  async getFeatures(person: { permissions?: readonly string[] }): Promise<{
     webSearch: { enabled: boolean };
     suggestions: { enabled: boolean };
     /** Whether the diagnostics downloads are on (`dataAgent.diagnostics.enabled`; DIAG.3, #517). */
@@ -98,6 +100,8 @@ export class DataAgentService {
     feedback: { enabled: boolean };
     /** Whether question usage is shown: recorded, and Answers is on (QU.3, #1054). */
     usage: { enabled: boolean };
+    /** Whether this person can make a public link to a chat now: the permission and the switch (ACC.8, #1382). */
+    publicLinks: { enabled: boolean };
   }> {
     const defaults = resolveDataAgentSettings(undefined);
     try {
@@ -109,6 +113,9 @@ export class DataAgentService {
         diagnostics: { enabled: dataAgent.diagnostics.enabled },
         feedback: { enabled: dataAgent.feedback.enabled },
         usage: { enabled: dataAgent.diagnostics.enabled && dataAgent.usage.enabled },
+        publicLinks: {
+          enabled: resolveAccessSettings(settings?.access).publicChatLinks.enabled && !!person.permissions?.includes(PERMISSIONS.DATA_AGENT_SHARE),
+        },
       };
     } catch (error) {
       this.logger.warn(`Could not read Data Agent features, using defaults: ${(error as Error).message}`);
@@ -118,6 +125,7 @@ export class DataAgentService {
         diagnostics: { enabled: defaults.diagnostics.enabled },
         feedback: { enabled: defaults.feedback.enabled },
         usage: { enabled: defaults.diagnostics.enabled && defaults.usage.enabled },
+        publicLinks: { enabled: false },
       };
     }
   }
@@ -882,6 +890,11 @@ export class DataAgentService {
 
   // ─── Chat Share CRUD ───
 
+  /** `access.publicChatLinks.enabled`, read from PostgreSQL each time: turned off, it closes the links on every API server at once. */
+  private async publicLinksOn(): Promise<boolean> {
+    return (await this.systemSettingsService?.getAccessSettings())?.publicChatLinks.enabled === true;
+  }
+
   /**
    * Build the public share URL from a token.
    */
@@ -907,8 +920,12 @@ export class DataAgentService {
 
   /**
    * Create a share link for a chat (idempotent — returns existing active share if one exists).
+   * Refused in this order, after the permission: a chat that is not the
+   * person's (404), public links off (403 `PUBLIC_LINKS_DISABLED`), no access to
+   * its ontology any more (403 `ONTOLOGY_ACCESS_REMOVED`).
    */
-  async createShare(chatId: string, userId: string, expiresInDays?: number) {
+  async createShare(chatId: string, person: PersonActor, expiresInDays?: number) {
+    const userId = person.id;
     // Verify ownership
     const chat = await this.prisma.dataChat.findFirst({
       where: { id: chatId, ownerId: userId },
@@ -916,6 +933,9 @@ export class DataAgentService {
     if (!chat) {
       throw new NotFoundException('Chat not found');
     }
+
+    if (!(await this.publicLinksOn())) throw new PublicLinksDisabledException();
+    if (!(await this.access.levelOf(person, 'ontology', chat.ontologyId))) throw new OntologyAccessRemovedException();
 
     // Return existing active share (idempotent)
     const existing = await this.prisma.dataChatShare.findFirst({
@@ -999,23 +1019,35 @@ export class DataAgentService {
 
   /**
    * Return sanitized chat data for a public share token (no auth required).
+   * 404 for an unknown token. A link that is revoked, expired or switched off,
+   * or whose chat's owner is disabled or no longer has the ontology, is 410 with
+   * one message, so the answer does not say which; it counts no view.
    */
   async getSharedChat(shareToken: string) {
     const share = await this.prisma.dataChatShare.findFirst({
       where: { shareToken },
+      include: {
+        chat: {
+          select: {
+            ontologyId: true,
+            owner: { select: { id: true, isActive: true, userRoles: { select: { role: { select: { name: true } } } } } },
+          },
+        },
+      },
     });
 
     if (!share) {
       throw new NotFoundException('Share not found');
     }
 
-    if (!share.isActive) {
-      throw new GoneException('This share has been revoked');
-    }
-
-    if (share.expiresAt && share.expiresAt < new Date()) {
-      throw new GoneException('This share has expired');
-    }
+    const { owner, ontologyId } = share.chat;
+    const open =
+      share.isActive &&
+      !(share.expiresAt && share.expiresAt < new Date()) &&
+      owner.isActive &&
+      (await this.publicLinksOn()) &&
+      (await this.access.levelOf({ id: owner.id, roles: owner.userRoles.map(({ role }) => role.name) }, 'ontology', ontologyId)) !== null;
+    if (!open) throw new GoneException(SHARED_CHAT_UNAVAILABLE);
 
     // Increment view count asynchronously (fire-and-forget, non-blocking)
     this.prisma.dataChatShare
