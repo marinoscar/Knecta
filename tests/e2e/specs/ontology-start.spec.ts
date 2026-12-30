@@ -626,6 +626,8 @@ test('Keyboard only: two domains are added, one described, and an empty one is o
   await page.keyboard.press('Enter');
   await expect(describe).toBeHidden();
   await expect(edit.getByText(DESCRIPTION)).toBeVisible();
+  // The button that opened the form is gone: the dialog takes the focus a moment later, and only then hears the key
+  await expect.poll(() => edit.evaluate((dialog) => (dialog.closest('.MuiDialog-root') ?? dialog).contains(document.activeElement))).toBe(true);
   await page.keyboard.press('Escape');
   await expect(edit).toBeHidden();
 
