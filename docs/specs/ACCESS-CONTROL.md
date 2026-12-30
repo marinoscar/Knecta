@@ -2,7 +2,7 @@
 
 Who may see, use, change and share a connection, a semantic model and an ontology. Epic [#1372](https://github.com/marinoscar/knecta/issues/1372). This is the design of record. Approved screens: [`docs/ux/mocks/access-control/`](../ux/mocks/access-control/README.md) (sample data, dark theme).
 
-**Status: in force on the Share API, on connections, the catalog, schema discovery and data imports, on every route under `/api/semantic-models` and `/api/ontologies`, in the Data Agent, through MCP, on home and in work in progress. The web shows owner and access, and has the Share dialog.** Built: the tables and owner columns ([ACC.1](https://github.com/marinoscar/knecta/issues/1375)), the groups API ([ACC.2](https://github.com/marinoscar/knecta/issues/1376)), the access check, Share API and route declaration ([ACC.3](https://github.com/marinoscar/knecta/issues/1377)), connections, the catalog and data imports ([ACC.4](https://github.com/marinoscar/knecta/issues/1378), [section 6](#6-connections-catalog-discovery-and-data-imports)), semantic models ([ACC.5](https://github.com/marinoscar/knecta/issues/1379), [section 7](#7-semantic-models)), ontologies ([ACC.6](https://github.com/marinoscar/knecta/issues/1380), [section 8](#8-ontologies)), the ways to ask ([ACC.7](https://github.com/marinoscar/knecta/issues/1381), sections [9](#9-data-agent) and [10](#10-mcp-home-and-work-in-progress)), the switches for public links and new connections ([ACC.8](https://github.com/marinoscar/knecta/issues/1382), [section 14](#14-switches)), and the Share dialog, owner and access in the web ([ACC.9](https://github.com/marinoscar/knecta/issues/1383), [section 15](#15-web-app-and-cli)). There is no row-level security. Everything below that is not marked built in [Status](#18-status) is the design to build, not what Knecta does today.
+**Status: in force on the Share API, on connections, the catalog, schema discovery and data imports, on every route under `/api/semantic-models` and `/api/ontologies`, in the Data Agent, through MCP, on home and in work in progress. The web shows owner and access, and has the Share dialog, Groups and Access review.** Guide for administrators: [ACCESS-CONTROL](../guides/ACCESS-CONTROL.md). Built: the tables and owner columns ([ACC.1](https://github.com/marinoscar/knecta/issues/1375)), the groups API ([ACC.2](https://github.com/marinoscar/knecta/issues/1376)), the access check, Share API and route declaration ([ACC.3](https://github.com/marinoscar/knecta/issues/1377)), connections, the catalog and data imports ([ACC.4](https://github.com/marinoscar/knecta/issues/1378), [section 6](#6-connections-catalog-discovery-and-data-imports)), semantic models ([ACC.5](https://github.com/marinoscar/knecta/issues/1379), [section 7](#7-semantic-models)), ontologies ([ACC.6](https://github.com/marinoscar/knecta/issues/1380), [section 8](#8-ontologies)), the ways to ask ([ACC.7](https://github.com/marinoscar/knecta/issues/1381), sections [9](#9-data-agent) and [10](#10-mcp-home-and-work-in-progress)), the switches for public links and new connections ([ACC.8](https://github.com/marinoscar/knecta/issues/1382), [section 14](#14-switches)), the Share dialog, owner and access in the web ([ACC.9](https://github.com/marinoscar/knecta/issues/1383), [section 15](#15-web-app-and-cli)), and the Groups and Access review pages with their API ([ACC.10](https://github.com/marinoscar/knecta/issues/1384), sections [13](#13-access-review-api) and [15](#built-acc10)). There is no row-level security. Everything below that is not marked built in [Status](#18-status) is the design to build, not what Knecta does today.
 
 ## Contents
 
@@ -505,7 +505,7 @@ Built (ACC.2). Module `apps/api/src/groups/`, and `apps/api/src/access/subjects/
 
 ## 13. Access review API
 
-Built (ACC.10); the page is not. Folder `apps/api/src/access/review/`. Permission `rbac:manage`. It answers "who can see what?". Reference: [`docs/API.md`](../API.md#access-review).
+Built (ACC.10), with its [page](#built-acc10). Folder `apps/api/src/access/review/`. Permission `rbac:manage`. It answers "who can see what?". Reference: [`docs/API.md`](../API.md#access-review).
 
 - `GET /api/access/review?q=&type=&ownerId=&subjectKind=&subjectId=&shared=&page=&pageSize=`: one row per item `{ type, id, name, owner, everyone, grants (first 5), grantCount, peopleCount }`, ontologies, then semantic models, then connections, by name. `peopleCount` counts the active people who reach the item, the owner included, administrators left out, each once; a caption says that administrators reach everything.
 - **A filter by a person** answers "what can this person see?", through groups and everyone too. It is the condition of `AccessService.sqlWhere`, not a second rule. A disabled person reaches nothing, an administrator everything.
@@ -518,7 +518,7 @@ A page of the review of 2,000 items and 1,000 people answers in under 1 s (`apps
 
 ## 14. Switches
 
-System settings block `access`, with defaults for a missing block. Both are built (ACC.8). They are changed with `PUT` or `PATCH /api/system-settings` until the Access review page has them (ACC.10). Each change is audited with from and to. Both are read from the database each time they decide, never from a cache, so a change counts on every server at once. No MCP tool reaches them. Keys and behaviour of `PUT`: [SETTINGS](SETTINGS.md#access-switches-access-1382).
+System settings block `access`, with defaults for a missing block. Both are built (ACC.8). They are changed on the Access review page ([section 15](#built-acc10)), which sends `PATCH /api/system-settings`. Each change is audited with from and to. Both are read from the database each time they decide, never from a cache, so a change counts on every server at once. No MCP tool reaches them. Keys and behaviour of `PUT`: [SETTINGS](SETTINGS.md#access-switches-access-1382).
 
 | Key | Default | Effect |
 |---|---|---|
@@ -549,11 +549,22 @@ The parts are in `apps/web/src/components/access/`; the screenshots are `docs/ux
 
 "Share" in a chat and "New connection" on the Connections page are hidden from a person who cannot use them.
 
+### Built (ACC.10)
+
+Two cards of Administration, "People & access". A person without the permission sees neither the card nor the page.
+
+- **Groups** (`/admin/settings/groups`, `users:read`; changes need `users:write`; `components/admin/groups/`): search, list with the first members, one dialog to create and edit with a picker of people. Deleting asks first and says how many items are shared with the group (`grantCount`), with a link to them in the review.
+- **Access review** (`/admin/settings/access-review`, `rbac:manage`; `components/admin/access-review/`): the two [switches](#14-switches), then the table of [section 13](#13-access-review-api). A switch is changed with `system_settings:write`. Turning public links on or off, and turning connections on, asks first and says what happens.
+- **Filters** (text, type, owner with "No owner", person or group, shared) and the page are in the address: `?q=`, `type`, `ownerId`, `subjectKind` with `subjectId`, `shared`, `page`, `pageSize`. A value that is not valid is ignored. `accessReviewLink` builds the links from other pages.
+- **Manage** opens the Share dialog, or Change owner: people only, active ones; what the new owner lacks is said by the API (422 `OWNER_NOT_ALLOWED`).
+- **Export** is Excel or CSV with the filters of the page, and says when the file is cut (`X-Access-Truncated`).
+- **Users:** the row menu has "What this person can access" (with `rbac:manage`). Disabling a person who owns items says how many and links to them.
+- **A later type of item is one entry** of `KINDS` in `components/access/ShareDialog.tsx`: its title, levels, whether it has an owner, and its note. The type filter, the table, Share and Change owner follow it. Without an owner, Change owner is not offered.
+
 ### Not built yet
 
 Until ACC.11, home treats `nothing_shared` as a setup state and shows its first-run page.
 
-- **Administration**, "People & access": Groups (`/admin/settings/groups`, `users:read`) and Access review (`/admin/settings/access-review`, `rbac:manage`). Manage opens Share, or Change owner.
 - **Without access:** home shows `nothing_shared`; Connections, Semantic models and Data import are hidden for a person who can neither create nor reach one; a detail page shows the same text for an item without access and for an unknown id; a chat whose ontology was taken away stays readable, a notice replaces the question box, and the chat list shows "No access".
 - **CLI:** 404 and 403 are plain sentences.
 
@@ -638,9 +649,9 @@ And one thing is added: Viewers can ask questions. Release notes say all of this
 | [ACC.5 #1379](https://github.com/marinoscar/knecta/issues/1379) | Semantic models | Built: every route under `/api/semantic-models`, and the connection rule |
 | [ACC.6 #1380](https://github.com/marinoscar/knecta/issues/1380) | Ontologies | Built: every route under `/api/ontologies` |
 | [ACC.7 #1381](https://github.com/marinoscar/knecta/issues/1381) | Data Agent, MCP, home; Viewers ask | Built |
-| [ACC.8 #1382](https://github.com/marinoscar/knecta/issues/1382) | Switches, public links | Built: the API. The screen of the switches is ACC.10 |
+| [ACC.8 #1382](https://github.com/marinoscar/knecta/issues/1382) | Switches, public links | Built: the API, and the screen of the switches with ACC.10 |
 | [ACC.9 #1383](https://github.com/marinoscar/knecta/issues/1383) | Share dialog, owner and access in the web | Built: [section 15](#15-web-app-and-cli), except what it lists as not built |
-| [ACC.10 #1384](https://github.com/marinoscar/knecta/issues/1384) | Groups page, Access review | The API of the review and its export. The pages are not built |
+| [ACC.10 #1384](https://github.com/marinoscar/knecta/issues/1384) | Groups page, Access review | Built: the API of the review and its export, both pages, the switches |
 | [ACC.11 #1385](https://github.com/marinoscar/knecta/issues/1385) | What a person without access sees | No |
 | [ACC.12 #1386](https://github.com/marinoscar/knecta/issues/1386) | End-to-end proof, documents, epic to `main` | No |
 

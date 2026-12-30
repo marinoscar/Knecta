@@ -1143,7 +1143,7 @@ Read `docs/SECURITY-ARCHITECTURE.md` ("Password sign-in") before changing anythi
 
 ## Access control rules
 
-Read `docs/specs/ACCESS-CONTROL.md` before changing `apps/api/src/access/` or `groups/`, or adding a route, list or tool that reaches a connection, semantic model or ontology. Epic #1372 rests on these rules. Do not break them. Built so far: the tables, owner columns, groups, `AccessService`, the Share API, the route declaration and enforcement on connections, the catalog and data imports (ACC.4), semantic models (ACC.5), ontologies (ACC.6), the Data Agent, MCP, home and jobs (ACC.7), the switches (ACC.8), and the Share dialog, owner and access in the web (ACC.9).
+Read `docs/specs/ACCESS-CONTROL.md` before changing `apps/api/src/access/` or `groups/`, or adding a route, list or tool that reaches a connection, semantic model or ontology. Epic #1372 rests on these rules. Do not break them. Built so far: the tables, owner columns, groups, `AccessService`, the Share API, the route declaration and enforcement on connections, the catalog and data imports (ACC.4), semantic models (ACC.5), ontologies (ACC.6), the Data Agent, MCP, home and jobs (ACC.7), the switches (ACC.8), the Share dialog, owner and access in the web (ACC.9), and the Groups and Access review pages with their API (ACC.10). Guide for administrators: `docs/guides/ACCESS-CONTROL.md`.
 
 - **Two locks, both needed.** The role permission says what a person may do, the grant (or ownership, or the role Admin) on which items. Neither replaces the other. The highest level wins; no deny rules.
 - **Only `AccessService` decides**, and only `access/` queries `access_grants`. No cache across requests.
@@ -1158,7 +1158,7 @@ Read `docs/specs/ACCESS-CONTROL.md` before changing `apps/api/src/access/` or `g
 - **The two switches (`access.*`) are read through `SystemSettingsService.getAccessSettings`**, from PostgreSQL each time, never from a cache, and inside an open transaction with its client: `mayCreateConnections` decides who creates connections and changes their settings (a data import's connection: administrators only, asked first), `DataAgentService` who makes and opens a public link. No MCP or OAuth code reaches them (`apps/api/test/architecture/access-switches.spec.ts`).
 - **Every change of access, group or switch is audited**, ids and levels only.
 - **The web reads rights with `useItemAccess.ts`** (`apps/web/src/components/access/`), which joins `access` with the role permissions; no screen works them out by itself. `ShareDialog.tsx` there shares items; the public link of a chat has its own dialog in `components/data-agent/`.
-- **The access review never decides who reaches what**: its filter by person is `AccessService.sqlWhere`. A new type of item is added in `ACCESS_ITEMS` (`ownerColumn: null` for one nobody owns). No MCP, OAuth, Data Agent or job code reaches it (`apps/api/test/architecture/access-switches.spec.ts`).
+- **The access review never decides who reaches what**: its filter by person is `AccessService.sqlWhere`. A new type of item is added in `ACCESS_ITEMS` (`ownerColumn: null` for one nobody owns) and, in the web, as one entry of `KINDS` in `components/access/ShareDialog.tsx`. No MCP, OAuth, Data Agent or job code reaches it (`apps/api/test/architecture/access-switches.spec.ts`).
 - Knecta has no row-level security: everyone who can use an ontology sees all the data it reaches. Never write or imply otherwise.
 
 ## Business ontology rules
@@ -1312,8 +1312,10 @@ The application uses an **email allowlist** to restrict access to pre-authorized
 
 ### Admin Management
 - Access allowlist management at `/admin/settings/allowlist` (the **Allowlist** card in **Administration**, `/admin/settings`)
-- Three admin cards cover access:
+- Five admin cards cover access:
   - **Users** (`/admin/settings/users`): Manage registered users; **Add user** either invites a single sign-on account (email and role on the allowlist, no password; listed as Invited until first sign-in) or adds an email and password user. Each choice is offered only when its method is on. The row menu sets a new password (shown once, in clear with a copy button), unlocks an account, requires a new password at next sign-in and signs a user out of all devices
+  - **Groups** (`/admin/settings/groups`): Teams that items are shared with
+  - **Access review** (`/admin/settings/access-review`): Who can reach each connection, semantic model and ontology, change of owner, export, and the switches for public chat links and for Contributors creating connections (`docs/guides/ACCESS-CONTROL.md`)
   - **Allowlist** (`/admin/settings/allowlist`): Pre-authorize email addresses for future logins
   - **Authentication** (`/admin/settings/authentication`): The sign-in methods (Google and Microsoft read-only, with their variables; **Email and password** has a switch that only the super administrator can use, locked on without single sign-on), the password rules (`auth.password`), the first administrator's state and how passwords are protected (`GET /api/admin/auth-status`, `PUT /api/admin/auth/password-sign-in`)
 - The old addresses `/admin` and `/admin/users` redirect to the new ones
