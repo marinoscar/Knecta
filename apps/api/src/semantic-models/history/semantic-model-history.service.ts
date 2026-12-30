@@ -14,7 +14,7 @@ import { MODEL_SOURCES_INCLUDE, sourcesToRead } from '../sources/source-rows';
 @Injectable()
 export class SemanticModelHistoryService extends HistoryReadService {
   constructor(prisma: PrismaService) {
-    super(prisma);
+    super(prisma, 'semantic-model');
   }
 
   protected async find(id: string): Promise<OpenedSubject> {
@@ -29,7 +29,7 @@ export class SemanticModelHistoryService extends HistoryReadService {
 
   /** The versions that changed the element with this row id, now or before it was removed. */
   async ofElement(id: string, userId: string, elementId: string, query: HistoryElementsQuery) {
-    this.limit('element', userId);
+    await this.limit('element', userId);
     const opened = await this.open(id);
     const lineageId = (await lineageOfItem(this.prisma, opened.subject, { elementId })) ?? (await answered(this.lineageOfRow(id, elementId)));
     if (!lineageId) throw elementNotFound();

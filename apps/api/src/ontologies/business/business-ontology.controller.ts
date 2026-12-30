@@ -764,7 +764,7 @@ export class BusinessOntologyController {
     @Body() body?: unknown,
   ) {
     const input = validate(body ?? {}, suggestBusinessDomainsSchema);
-    this.domainSuggestions.checkRateLimit(userId);
+    await this.domainSuggestions.checkRateLimit(userId);
     return this.domainSuggestions.suggest(id, input, userId);
   }
 
@@ -791,7 +791,7 @@ export class BusinessOntologyController {
     @Body() dto: SuggestMappingsDto,
     @CurrentUser('id') userId: string,
   ) {
-    this.mappingSuggestions.checkRateLimit(userId);
+    await this.mappingSuggestions.checkRateLimit(userId);
     return this.mappingSuggestions.suggest(id, dto, userId);
   }
 
@@ -848,7 +848,7 @@ export class BusinessOntologyController {
     @Query() query: BusinessSearchQueryDto,
     @CurrentUser('id') userId: string,
   ) {
-    this.searchService.checkRateLimit(userId);
+    await this.searchService.checkRateLimit(userId);
     return this.searchService.searchFor(userId, id, query);
   }
 
@@ -971,7 +971,7 @@ export class BusinessOntologyController {
   @ApiResponse({ status: 413, description: 'The file is larger than 10 MB' })
   @ApiResponse({ status: 429, description: 'RATE_LIMITED: over 10 checks per minute (details.retryAfterSeconds)' })
   async checkExcel(@Param('id', ParseUUIDPipe) id: string, @Req() req: FastifyRequest, @CurrentUser('id') userId: string) {
-    this.excelImporter.assertMayCheck(userId);
+    await this.excelImporter.assertMayCheck(userId);
     const { file, mode } = await readWorkbookUpload(req);
     return this.excelImporter.check(id, file, mode, userId, this.workbookWrite(id, userId));
   }

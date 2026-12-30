@@ -542,6 +542,7 @@ Work runs inside the API process; there is no job queue or worker container.
 | Ontology deletion (resumed after a restart) | After the request returns | `ontologies/deletion/` |
 | Semantic model deletion (resumed after a restart) | After the request returns | `semantic-models/deletion/` |
 | Bulk synonym suggestions (interrupted, not resumed, after a restart); their rows are deleted hourly, 24 hours after they ended | After the request returns | `semantic-models/suggestions/` |
+| Clean-up of the shared request limits (ended windows and proofs, old unknown-email locks) | Every 15 minutes, in every process | `common/shared-limits/` |
 | Excel export, check and import of workbooks (interrupted after a restart); their rows, files and reports are deleted hourly, 24 hours after they ended. Exports, checks and imports of a semantic model and of an ontology start one, as do the check and the creation of a new semantic model from a workbook (`docs/specs/EXCEL-WORKBOOKS.md` §7) | After the request returns | `excel-jobs/` |
 | Ontology Doctor check-ups (a background job with named steps; one without a sign of life for 2 minutes is ended by any process) | On request, on a schedule (every 15 minutes), after a rebuild or model change | `ontologies/doctor/`, `common/jobs/` |
 | Semantic model generation and regeneration runs | After the request returns; ended as `interrupted` after a restart | `semantic-models/runs/`, `common/jobs/` |
@@ -653,6 +654,10 @@ this.jobs.start(REFRESH, job, async (job, signal) => {
 ```
 
 A resumed job does the same from `recover`: it takes the row over with a new token (a conditional update on `abandoned()`), then `await jobs.start(...).done`.
+
+### 5.8 Shared Request Limits
+
+Request limits, the lock of unknown sign-in emails and the one-time use of client assertions are counted in PostgreSQL (`common/shared-limits/`), because any request can reach any API process. `SharedLimitStore` is the one interface; a route's limit is a `RateLimiter(name, limit, windowMs)` (`oauth/rate-limiter.ts`) whose `await limiter.hit(key)` is one statement. The name keeps limits apart and must be unique and stable. A request fails when the store cannot be reached. Tables, keys and clean-up: [SECURITY-ARCHITECTURE.md](SECURITY-ARCHITECTURE.md#request-limits-unknown-email-locks-and-one-time-proofs). Limits that protect the memory of one process stay in that process.
 
 ---
 

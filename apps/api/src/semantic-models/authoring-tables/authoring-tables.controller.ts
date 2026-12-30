@@ -50,7 +50,7 @@ export class AuthoringTablesController {
     @CurrentUser() user: RequestUser,
   ) {
     assertMayNameConnection(user, !!query.connectionId);
-    this.service.checkRateLimit('list', user.id);
+    await this.service.checkRateLimit('list', user.id);
     return this.service.listAvailable(id, query as any);
   }
 
@@ -81,7 +81,7 @@ export class AuthoringTablesController {
     @CurrentUser() user: RequestUser,
   ) {
     assertMayNameConnection(user, !!body.connectionId);
-    this.service.checkRateLimit('fromTable', user.id);
+    await this.service.checkRateLimit('fromTable', user.id);
     return this.service.datasetFromTable(id, body);
   }
 }

@@ -17,6 +17,7 @@ const SRC = join(__dirname, '..', '..', 'src');
 const NOT_A_JOB: Record<string, { atMost: number; why: string }> = {
   'benchmarks/runner/benchmarks.service.ts': { atMost: 1, why: 'the trial loop: its rows say where it was, and the next API start goes on with it' },
   'common/request-budget.ts': { atMost: 1, why: 'the race of a request against its budget: the request waits' },
+  'common/shared-limits/postgres-shared-limit-store.ts': { atMost: 1, why: 'trims the unknown sign-in rows, best effort, so that the answer of an unknown email takes no longer' },
   'common/shutdown.ts': { atMost: 1, why: 'the exit of the process' },
   'connections/catalog-cache/catalog-listing-cache.service.ts': { atMost: 1, why: 'a listing that requests wait for' },
   'connections/drivers/postgresql.driver.ts': { atMost: 1, why: 'closes a login that failed' },

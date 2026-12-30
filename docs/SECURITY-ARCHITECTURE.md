@@ -242,14 +242,14 @@ The hash lives in `user_credentials` (one row per user), never on `users`, so no
 
 `POST /api/auth/login` runs these checks in order:
 
-1. **Rate limit per client address**: 10 attempts per minute (in-process fixed window, `LoginRateLimitGuard`), then 429 `TOO_MANY_REQUESTS` with `Retry-After`. The address is the socket peer or, behind our nginx, the right-most public `X-Forwarded-For` entry.
+1. **Rate limit per client address**: 10 attempts per minute (fixed window counted over all API processes, `LoginRateLimitGuard`; [Request limits](#request-limits-unknown-email-locks-and-one-time-proofs)), then 429 `TOO_MANY_REQUESTS` with `Retry-After`. The address is the socket peer or, behind our nginx, the right-most public `X-Forwarded-For` entry.
 2. **Lock**: after `auth.password.lockoutThreshold` failures in a row (default 5) the email is locked for `lockoutMinutes` (default 15): 423 `ACCOUNT_LOCKED` with `details.retryAfterSeconds`, even with the right password. A locked email is refused before its password is checked, so further guesses never extend the lock. The lock is on password sign-in only: single sign-on still works, and an administrator can unlock.
 3. **Allowlist** (`INITIAL_ADMIN_EMAIL` passes, as for single sign-on).
 4. **User active.**
 5. **Credential exists.**
 6. **Password verifies.**
 
-**Unknown emails lock too.** Failures for an email without a credential (unknown, not allowlisted, no password) are counted in an in-process map keyed by the SHA-256 of the email (`login-attempts.ts`), with the same threshold and duration, so an unknown email locks exactly like a real one. A run of failures is forgotten after the lock ends or after 24 hours without a failure (`lockout.ts`). The map lives in the API process, so a restart clears it; a known account's counter is in the database.
+**Unknown emails lock too.** Failures for an email without a credential (unknown, not allowlisted, no password) are counted in `unknown_login_attempts`, keyed by a keyed hash of the email (`login-attempts.ts`), with the same threshold, duration and streak rules, so an unknown email locks exactly like a real one, on whichever API process the attempts arrive and after a restart. A run of failures is forgotten after the lock ends or after 24 hours without a failure (`lockout.ts`). Both a real and an unknown email are counted under a row lock, so attempts that arrive together lock both after the same number. Every sign-in reads the credential, the unknown-email row and the allowlist, whatever the email, and a failure writes once in both cases. At most 10,000 unknown emails are kept, the last that failed.
 
 **One answer.** Every failure of steps 3 to 6 is the same 401 `INVALID_CREDENTIALS` ("The email or password is not correct.") and costs one Argon2 verification. A success resets the counter.
 
@@ -330,7 +330,7 @@ The password is read from the environment only and never logged. The audit row `
 | An administrator knows a user's password | "Must change at next sign-in" is on by default; every set is audited; a user's own password is never visible to anyone | `mustChange = true` default in `POST /api/users` and `PUT /api/users/:id/password`; `auth.password_set_by_admin` and `user.created_by_admin` audit rows (`users-admin.integration.spec.ts`) |
 | A password handed over by hand leaks | It is temporary when "must change" is on, and the administrator can set another at any time (this signs the user out everywhere) | `pcr` claim and `JwtAuthGuard` (`jwt-auth.guard.spec.ts`); `PUT /api/users/:id/password` revokes refresh tokens |
 | A stolen database | Argon2id with a unique salt per password; no plaintext, no reversible form | `password-hasher.ts` (`password-hasher.spec.ts`); `user_credentials` apart from `users` |
-| Password guessing | Lockout per email, rate limit per address, slow hash, common-password list, audit of failures | `lockout.ts` and `login-attempts.ts` (`lockout.spec.ts`); `login-rate-limit.guard.ts`; `password-policy.ts` (`password-policy.spec.ts`); lockout and rate-limit cases in `password-login.integration.spec.ts` |
+| Password guessing | Lockout per email and rate limit per address, both over all API processes, slow hash, common-password list, audit of failures | `lockout.ts` and `login-attempts.ts` (`lockout.spec.ts`, `test/long-running/shared-limits.pg.integration.spec.ts`); `login-rate-limit.guard.ts`; `password-policy.ts` (`password-policy.spec.ts`); lockout and rate-limit cases in `password-login.integration.spec.ts` |
 | An attacker learns which emails have accounts | One 401 for every failure; a dummy Argon2 verification for emails without a password; unknown emails lock like real ones | `password-login.service.ts`, `password-hasher.ts`; "failures: one answer for all" and "an unknown email locks exactly like a known one" in `password-login.integration.spec.ts` |
 | Lockout used to deny service to a user | The lock is on password sign-in only and expires; single sign-on and an administrator's unlock still work | `lockout.ts`; `POST /api/users/:id/unlock` |
 | A deployment with no way in | Without a single sign-on provider password sign-in is forced on; the bootstrap turns the switch on with the first password and checks that `INITIAL_ADMIN_AUTH` can work | `password-sign-in.service.ts` (its spec); `initial-admin-bootstrap.service.ts` (its spec) |
@@ -607,6 +607,22 @@ The source of truth is `apps/api/prisma/seed.ts` (names in `apps/api/src/common/
 ### Shared resources
 
 Data imports are system-level by design, like connections and semantic models: the `data_imports` permissions decide what a user may do, and every holder of a permission sees and can act on every import and import run, whoever created it. `created_by_user_id` records the creator; it does not restrict access. Storage objects are different: they belong to their uploader ([File Storage Security](#7-file-storage-security)).
+
+### Request limits, unknown-email locks and one-time proofs
+
+Knecta runs as several identical API processes, so these are counted in PostgreSQL, not in the memory of a process (`apps/api/src/common/shared-limits/`, issue #1406). A limit of N allows N requests in all, whichever processes receive them.
+
+| What | Table | How it is decided |
+|---|---|---|
+| Request limits (sign-in, client registration, exports, AI routes and every other per-user or per-address limit) | `rate_limit_windows` | One upsert per request returns the count of the fixed window of that limiter and key. Limits, windows, status codes and `Retry-After` are those of each route |
+| Failed sign-ins of emails without a credential | `unknown_login_attempts` | Counted under a row lock with the rules of a real account ([Sign-in checks](#sign-in-checks)) |
+| The `jti` of a `private_key_jwt` client assertion | `client_assertion_proofs` | One upsert inserts the proof; a second use before it ends changes no row and is refused |
+
+- **No personal data in a row.** Every key (user id, network address, email, client and `jti`) is stored only as HMAC-SHA256 with a key derived (HKDF) from `JWT_SECRET`. Rows hold a limiter name, a hash, a count and times. Without the server secret a row cannot be matched to an email or an address. Changing `JWT_SECRET` starts every window and unknown-email lock again.
+- **Fail closed.** When the store cannot be reached the request is refused with 503 `LIMITS_UNAVAILABLE`; nothing is let through uncounted. The log line holds an error code only.
+- **Clean-up.** Every 15 minutes each process deletes ended windows, ended proofs and unknown-email rows whose lock and streak are over, and trims the unknown emails to 10,000. Running it twice at once is harmless.
+- **Per process still.** Limits that protect one server's memory (the workbook and import file readers) stay in that process.
+- **The store is one class.** Only `postgres-shared-limit-store.ts` reads or writes these tables, and a test fails when a caller does not await a limiter (`apps/api/test/architecture/shared-limits.spec.ts`).
 
 ### Guard Execution Flow
 
@@ -1735,7 +1751,7 @@ A reviewer can record the cause of a failed answer and what was right (DIAG2.3, 
 - **What a reviewer sees.** With `ontologies:write` only: one answer, when it has feedback or a review (else 403), with the same content, metadata, comments and review as an administrator. This is more than the review queue shows. Of its chat they see only the answers that have feedback or a review. The other questions of that chat are not returned. No list and no summary.
 - **The switch.** `dataAgent.diagnostics.enabled` off closes the administrator's path: the list, the summary and one answer answer 404. A reviewer keeps the access above, so the ontology's Review tab keeps working. A caller with both permissions is then treated as a reviewer, and gets 404 for an answer without feedback or a review.
 - **Never returned.** Benchmark trial chats and answers still being written.
-- **Limits.** 120 lists, 120 summaries and 20 opened answers per user per minute, and 10 downloads, one count shared with the diagnostics export (429, in memory, per API process).
+- **Limits.** 120 lists, 120 summaries and 20 opened answers per user per minute, and 10 downloads, one count shared with the diagnostics export (429, counted over all API processes).
 - **Audited with ids only.** `data_agent.answers_listed`: `ontologyId`, `filters` (codes, ids, times and a model name without spaces), `page`, `pageSize`, `count`, `total`. `data_agent.answer_viewed`: `ontologyId`, `chatId`, `messageId`. The summary is not audited. `data_agent.answers_exported`: `scope` (`ontology` or `all`), `ontologyId`, `filters`, `format`, `count`, `truncated`. No question, comment, SQL, answer or value is ever logged or audited. A failed audit write never fails the request.
 - **No MCP, no share view.** `apps/api/test/architecture/diagnostics-not-mcp.spec.ts` forbids `src/mcp` importing the Answers code.
 - **Writes nothing** but its audit rows. A verified query is still created only through the verified-query endpoints.
@@ -1748,7 +1764,7 @@ A reviewer can record the cause of a failed answer and what was right (DIAG2.3, 
 - **What it shows.** Counts, codes, names of model elements and times. Question text appears in two places, `patterns[].example` and `answer.question` of a suggestion: read from the chat at request time, only for an answer that still exists and is inside the Answers history window, or that a review keeps. No name of a person, except the display name (never an email) of who dismissed a suggestion; the download holds user ids.
 - **Suggestions never save anything.** A person saves a verified query through its own route. To find what is covered, the service reads the SQL of the active verified queries and hashes it; to find what can be saved, it reads the stored tool calls of answers. Neither leaves the service. The routes write dismissals only (ontology, pattern key, user, time).
 - **Download.** At most 50,000 records, `Cache-Control: no-store`, a file name of ids only. Text is never read as a formula.
-- **Limits.** 30 requests per route and 10 downloads per user per minute (429, in memory, per API process).
+- **Limits.** 30 requests per route and 10 downloads per user per minute (429, counted over all API processes).
 - **Audited with ids, filters and counts only.** `data_agent.question_groups_listed` and `data_agent.usage_exported`. The suggestions list and each change of a dismissal are audited too. The summary, the elements and the dismissed list are not. No question, label, pattern, SQL or value is logged or audited. A failed audit write never fails the request.
 - **Rebuild and retention.** `POST .../answers/usage/rebuild`, its two reads and its cancel need `data_agent:diagnostics`. A rebuild reads stored answers, calls no model and writes usage records only; its job row holds ids, codes, counts and times. It also records answers given while recording was off. A daily job deletes records older than `dataAgent.usage.retentionDays` (0 keeps everything).
 - **No MCP, no share view** (`apps/api/test/architecture/diagnostics-not-mcp.spec.ts`, `answer-usage.spec.ts`). The routes write dismissals, rebuild jobs, usage records and audit rows, nothing else.

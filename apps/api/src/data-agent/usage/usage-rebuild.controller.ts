@@ -5,7 +5,7 @@ import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../../common/pipes/parse-uuid.pipe';
-import { InMemoryRateLimiter } from '../../oauth/rate-limiter';
+import { RateLimiter } from '../../oauth/rate-limiter';
 import { ApiTag } from '../../openapi/api-tags';
 import { ApiData } from '../../openapi/response-schema';
 import { DiagnosticsEnabledGuard } from '../diagnostics/diagnostics-enabled.guard';
@@ -30,7 +30,7 @@ const OFF = 'dataAgent.usage.enabled or dataAgent.diagnostics.enabled is off';
 @ApiTag('ANSWERS')
 @Controller('ontologies/:id/answers/usage/rebuild')
 export class AnswerUsageJobsController {
-  readonly startLimiter = new InMemoryRateLimiter(USAGE_REBUILD_RATE_LIMIT, 60_000);
+  readonly startLimiter = new RateLimiter('usage.rebuild', USAGE_REBUILD_RATE_LIMIT, 60_000);
 
   constructor(private readonly rebuilds: UsageRebuildService) {}
 
@@ -54,7 +54,7 @@ export class AnswerUsageJobsController {
   @ApiResponse({ status: 409, description: 'USAGE_REBUILD_RUNNING: a rebuild of this ontology runs (details.jobId); or ONTOLOGY_DELETING' })
   @ApiResponse({ status: 429, description: 'Too many requests (TOO_MANY_REQUESTS); Retry-After says when to try again' })
   async start(@Param('id', ParseUUIDPipe) id: string, @CurrentUser('id') userId: string, @Res({ passthrough: true }) res: FastifyReply) {
-    countDiagnosticsDownload(this.startLimiter, userId, res, 'Too many usage rebuilds; try again later');
+    await countDiagnosticsDownload(this.startLimiter, userId, res, 'Too many usage rebuilds; try again later');
     return this.rebuilds.start(id, userId);
   }
 

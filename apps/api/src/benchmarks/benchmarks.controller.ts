@@ -18,7 +18,7 @@ import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import type { RequestUser } from '../auth/interfaces/authenticated-user.interface';
-import { InMemoryRateLimiter } from '../oauth/rate-limiter';
+import { RateLimiter } from '../oauth/rate-limiter';
 import { BenchmarksApiService } from './api/benchmarks-api.service';
 import { BenchmarkTrialTraceService } from './api/benchmark-trial-trace.service';
 import {
@@ -39,7 +39,7 @@ import { BenchmarkComparisonSchema, BenchmarkDetailSchema, BenchmarkEstimateSche
 import { LlmTraceSchema } from '../semantic-models/semantic-models.responses';
 
 
-/** Exports per user per window (in memory, per process). */
+/** Exports per user per window, counted over all API processes. */
 export const EXPORT_RATE_LIMIT = 20;
 export const EXPORT_RATE_WINDOW_MS = 60 * 1000;
 
@@ -55,7 +55,7 @@ const ID_PARAM = { name: 'id', type: String, format: 'uuid', description: 'Bench
 @Controller('benchmarks')
 export class BenchmarksController {
   /** 20 exports per user per minute. */
-  readonly exportLimiter = new InMemoryRateLimiter(EXPORT_RATE_LIMIT, EXPORT_RATE_WINDOW_MS);
+  readonly exportLimiter = new RateLimiter('benchmarks.export', EXPORT_RATE_LIMIT, EXPORT_RATE_WINDOW_MS);
 
   constructor(
     private readonly service: BenchmarksApiService,
@@ -245,7 +245,7 @@ export class BenchmarksController {
     @CurrentUser() user: RequestUser,
     @Res() res: FastifyReply,
   ) {
-    const limit = this.exportLimiter.hit(user.id);
+    const limit = await this.exportLimiter.hit(user.id);
     if (!limit.allowed) {
       res.header('Retry-After', String(limit.retryAfterSeconds));
       throw new HttpException(

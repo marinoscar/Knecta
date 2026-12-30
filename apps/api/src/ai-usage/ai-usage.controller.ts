@@ -6,7 +6,7 @@ import { Auth } from '../auth/decorators/auth.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { ParseUUIDPipe } from '../common/pipes/parse-uuid.pipe';
-import { InMemoryRateLimiter } from '../oauth/rate-limiter';
+import { RateLimiter } from '../oauth/rate-limiter';
 import { ApiTag } from '../openapi/api-tags';
 import { ApiData, ApiDownload } from '../openapi/response-schema';
 import { AiUsageExportService, EXPORT_MAX_CALLS } from './ai-usage-export.service';
@@ -21,7 +21,7 @@ export const EXPORTS_PER_MINUTE = 20;
 @ApiTag('AI_USAGE')
 @Controller('ai-usage')
 export class AiUsageController {
-  readonly exportLimiter = new InMemoryRateLimiter(EXPORTS_PER_MINUTE, 60_000);
+  readonly exportLimiter = new RateLimiter('ai-usage.export', EXPORTS_PER_MINUTE, 60_000);
 
   constructor(
     private readonly budgets: TokenBudgetService,
@@ -75,7 +75,7 @@ export class AiUsageController {
   @ApiResponse({ status: 404, description: 'Unknown `userId`' })
   @ApiResponse({ status: 429, description: 'Too many exports (TOO_MANY_REQUESTS); Retry-After says when to try again' })
   async export(@Query() query: AiUsageExportQueryDto, @CurrentUser('id') userId: string, @Res() res: FastifyReply) {
-    const limit = this.exportLimiter.hit(userId);
+    const limit = await this.exportLimiter.hit(userId);
     if (!limit.allowed) {
       res.header('Retry-After', String(limit.retryAfterSeconds));
       throw new HttpException({ code: 'TOO_MANY_REQUESTS', message: 'Too many exports; try again later' }, HttpStatus.TOO_MANY_REQUESTS);
