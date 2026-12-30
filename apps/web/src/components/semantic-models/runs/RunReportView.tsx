@@ -1,7 +1,8 @@
 /**
  * The report of one ended generation run (SMQ.14, mock 4): header with the
  * run time, duration, tables selected and outcome; four tiles (Datasets,
- * Relationships, Metrics, Ossie schema); "Review these first"; "Rejected by
+ * Relationships, Metrics, Ossie schema); "Review these first"; what the agent
+ * read, what it built and checked and what it could not use (#1350); "Rejected by
  * checks"; the steps of the run; and its cost with the traces. Everything is
  * read from the stored report (SMQ.2); a run recorded before reports existed
  * shows an empty state that says so. A regeneration run (SMQ.16) adds its
@@ -25,9 +26,10 @@ import { queryReasonSentence, reasonSentence } from '../review/reasonSentences';
 import { CodeText } from '../review/ReviewParts';
 import { useContextPartNames } from '../review/useContextPartNames';
 import { AcrossConnectionsReport } from './AcrossConnectionsReport';
-import { EvidenceReport } from './EvidenceReport';
+import { EvidenceReport, evidenceRows, useFileNames } from './EvidenceReport';
 import { RejectedByChecks } from './RejectedByChecks';
-import { keyedSourcesOfRun } from './runSources';
+import { EvidenceNotUsed, ReportRows, builtRows } from './RunReportBlocks';
+import { keyedSourcesOfRun, sourcesOfRun } from './runSources';
 import { RunTracesDialog } from './RunTracesDialog';
 import { RegenerationSummary } from '../regeneration/RegenerationSummary';
 import {
@@ -212,6 +214,8 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
   const unprovenItems = useUnprovenRelationships(modelId, isLatest && unproven > 0);
   const partNames = useContextPartNames(modelId, unprovenItems.flatMap((e) => e.provenance ?? []));
 
+  const fileNames = useFileNames(modelId, report?.evidence);
+
   if (run.status === 'cancelled') {
     return (
       <EmptyState
@@ -243,6 +247,9 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
   const sample = sampleSentence(report);
   const failed = report.datasets.failed;
   const metricsWait = metricsWaiting?.needsReview ?? 0;
+  const connections = new Set(sourcesOfRun(run).map((s) => s.connectionId)).size;
+  const evidence = report.evidence ? evidenceRows(report.evidence, fileNames, sources) : [];
+  const notUsed = evidence.filter((r) => r.notes.length > 0);
 
   const reviewRows: ReactNode[] = [];
   if (report.outcome === 'failed' && report.validation.fatal.length > 0) {
@@ -424,9 +431,21 @@ export function RunReportView({ run, modelId, isLatest, spec, metricsWaiting, on
               </Box>
             )}
           </Section>
-          {report.evidence && (
-            <Section id="run-evidence" title="What the agent read">
-              <EvidenceReport evidence={report.evidence} modelId={modelId} sources={sources} />
+          <Section id="run-evidence" title="What the agent read">
+            <ReportRows rows={[['Tables', `${n(report.datasets.selected)}${connections > 1 ? `, on ${n(connections)} connections` : ''}`]]} />
+            {report.evidence && (
+              <>
+                <Divider sx={{ my: 2 }} />
+                <EvidenceReport evidence={report.evidence} rows={evidence} />
+              </>
+            )}
+          </Section>
+          <Section id="run-built" title="What it built and checked">
+            <ReportRows rows={builtRows(report)} />
+          </Section>
+          {notUsed.length > 0 && (
+            <Section id="run-not-used" title="What it could not use">
+              <EvidenceNotUsed rows={notUsed} />
             </Section>
           )}
           {report.relationships.crossSource && (

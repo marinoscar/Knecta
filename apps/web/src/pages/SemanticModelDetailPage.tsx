@@ -88,6 +88,7 @@ import { failedTableRequest, severalSources, tableId } from '../components/seman
 import { editDatasetLink, useRegenerationLink } from '../components/semantic-models/regeneration/regenerationLinks';
 import { SchemaDriftDialog } from '../components/semantic-models/regeneration/SchemaDriftDialog';
 import { AiInstructionsCard } from '../components/semantic-models/overview/AiInstructionsCard';
+import { ReviewFirstCard } from '../components/semantic-models/overview/ReviewFirstCard';
 import { KeepUpToDateCard } from '../components/semantic-models/regeneration/KeepUpToDateCard';
 import type { EntryScope, OutstandingFailedTable } from '../services/semanticModelRegeneration';
 import { CardSkeleton, ConnectionNotice, ErrorBanner, PageContainer, PageHeader, StatusChip, DateTime, useDisplayTimeZone } from '../ui';
@@ -705,6 +706,7 @@ export default function SemanticModelDetailPage() {
                 onReload={refresh}
               />
             )}
+            {model.model && <ReviewFirstCard key={`review:${model.id}`} modelId={model.id} modelVersion={model.modelVersion} />}
             <OverviewTab model={model} />
             {model.model && (
               <KeepUpToDateCard

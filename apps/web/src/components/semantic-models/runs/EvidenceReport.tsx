@@ -1,17 +1,18 @@
-/** What a finished run learned from views and SQL files (#1347): how much of each was read, why the rest was not, and what was found. */
+/** What a finished run learned from views and SQL files (#1347): how much of each was read and what was found. Why the rest was not is in `EvidenceNotUsed`. */
 import { useEffect, useState } from 'react';
 import { Box, Typography } from '@mui/material';
 import { getEvidenceSummary, type EvidenceSourceReport, type RunEvidenceReport } from '../../../services/semanticModelEvidence';
 import type { SemanticModelSource } from '../../../types';
 import { keyLabel } from '../modelSources';
-import { CLAIM_LABELS, evidenceCount, evidenceNotes } from './evidenceText';
+import { CLAIM_LABELS, evidenceCount, evidenceNotes, hasFileInstead, type EvidenceNote } from './evidenceText';
 import { n, plural } from './runReport';
 
 /** Sources listed; the rest are counted. */
 const LISTED = 10;
 
 /** The names of the SQL files that are still in the context, by part. A report holds only their ids. */
-function useFileNames(modelId: string | null, wanted: boolean): Map<string, string> {
+export function useFileNames(modelId: string | null, evidence: RunEvidenceReport | null | undefined): Map<string, string> {
+  const wanted = evidence?.sources.some((s) => s.sourceKind === 'sql_file') ?? false;
   const [names, setNames] = useState<Map<string, string>>(new Map());
   useEffect(() => {
     if (!modelId || !wanted) return;
@@ -27,22 +28,35 @@ function useFileNames(modelId: string | null, wanted: boolean): Map<string, stri
   return names;
 }
 
-export function EvidenceReport({ evidence, modelId, sources }: { evidence: RunEvidenceReport; modelId: string | null; sources: readonly SemanticModelSource[] }) {
+export interface EvidenceRow {
+  id: string;
+  label: string;
+  count: string;
+  /** Why it was not read, or not all of it. */
+  notes: EvidenceNote[];
+}
+
+/** One row per source. `names`: of `useFileNames`. */
+export function evidenceRows(evidence: RunEvidenceReport, names: ReadonlyMap<string, string>, sources: readonly SemanticModelSource[]): EvidenceRow[] {
   const views = evidence.sources.filter((s) => s.sourceKind === 'view');
   const files = evidence.sources.filter((s) => s.sourceKind === 'sql_file');
-  const names = useFileNames(modelId, files.length > 0);
 
-  const row = (source: EvidenceSourceReport, label: string, connection = '') => ({ id: `${source.sourceKind}:${source.sourceKey ?? source.partId}`, label, count: evidenceCount(source), notes: evidenceNotes(source, connection) });
-  const rows = [
+  const row = (source: EvidenceSourceReport, label: string, connection = ''): EvidenceRow => ({ id: `${source.sourceKind}:${source.sourceKey ?? source.partId}`, label, count: evidenceCount(source), notes: evidenceNotes(source, connection, hasFileInstead(source, evidence.sources)) });
+  /** With several connections, those whose tables a file names. */
+  const forConnections = ({ sourceKeys }: EvidenceSourceReport) => (sources.length > 1 && sourceKeys?.length ? `, for ${sourceKeys.map((key) => keyLabel(key, sources)).join(' and ')}` : '');
+  return [
     ...views.map((s) => {
       const connection = s.sourceKey ? keyLabel(s.sourceKey, sources) : 'the connection';
       return row(s, views.length > 1 ? `Views of ${connection}` : 'Views', connection);
     }),
     ...files.map((s, i) => {
       const name = s.partId ? names.get(s.partId) : undefined;
-      return row(s, name ? `SQL file ${name}` : files.length > 1 ? `SQL file ${n(i + 1)}` : 'SQL file');
+      return row(s, `${name ? `SQL file ${name}` : files.length > 1 ? `SQL file ${n(i + 1)}` : 'SQL file'}${forConnections(s)}`);
     }),
   ];
+}
+
+export function EvidenceReport({ evidence, rows }: { evidence: RunEvidenceReport; rows: readonly EvidenceRow[] }) {
   // With many files, those that need a word come first
   const listed = rows.length > LISTED ? [...rows].sort((a, b) => Number(b.notes.length > 0) - Number(a.notes.length > 0)).slice(0, LISTED) : rows;
   const found = CLAIM_LABELS.filter(([kind]) => (evidence.claims[kind] ?? 0) > 0);
@@ -51,20 +65,13 @@ export function EvidenceReport({ evidence, modelId, sources }: { evidence: RunEv
     <>
       <Box component="ul" aria-label="Views and SQL files" sx={{ m: 0, p: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 1.5 }}>
         {listed.map((r) => (
-          <Box component="li" key={r.id}>
-            <Box sx={{ display: 'flex', justifyContent: 'space-between', gap: 2 }}>
-              <Typography variant="body2" color="text.secondary" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-                {r.label}
-              </Typography>
-              <Typography variant="body2" sx={{ flexShrink: 0, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
-                {r.count}
-              </Typography>
-            </Box>
-            {r.notes.map((note) => (
-              <Typography key={note.text} variant="body2" sx={{ mt: 0.5, color: note.warning ? 'warning.main' : 'text.secondary', overflowWrap: 'anywhere' }}>
-                {note.text}
-              </Typography>
-            ))}
+          <Box component="li" key={r.id} sx={{ display: 'flex', justifyContent: 'space-between', gap: 2 }}>
+            <Typography variant="body2" color="text.secondary" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+              {r.label}
+            </Typography>
+            <Typography variant="body2" sx={{ flexShrink: 0, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
+              {r.count}
+            </Typography>
           </Box>
         ))}
         {rows.length > listed.length && (

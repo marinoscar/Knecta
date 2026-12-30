@@ -10,11 +10,11 @@ export interface EvidenceNote {
 }
 
 /** Why the views of a connection were not read. `views`: "The views of Sales" or "The views of 2 databases of Sales". */
-function viewsNotRead(code: string | null, views: string, connection: string): EvidenceNote {
+function viewsNotRead(code: string | null, views: string, connection: string, fileInstead: boolean): EvidenceNote {
   const warn = (text: string): EvidenceNote => ({ text, warning: true });
   switch (code) {
     case 'not_supported':
-      return { text: `${connection} does not give the SQL of its views. Add a SQL file to the context to use it here.`, warning: false };
+      return { text: `${connection} does not give the SQL of its views.${fileInstead ? '' : ' Add a SQL file to the context to use it here.'}`, warning: false };
     case 'permission_denied':
       return warn(`${views} were not read: the login may not see them. Ask for permission to read view definitions, then generate again.`);
     case 'no_warehouse':
@@ -45,8 +45,12 @@ export function evidenceCount(source: EvidenceSourceReport): string {
   return source.parsed === source.read ? noun(source, source.read) : `${n(source.parsed)} of ${noun(source, source.read)} used`;
 }
 
+/** A SQL file that was read names tables of the connection whose views were not (#1350). */
+export const hasFileInstead = (source: EvidenceSourceReport, all: readonly EvidenceSourceReport[]): boolean =>
+  source.sourceKey !== null && (source.status === 'failed' || source.status === 'skipped') && all.some((s) => isFile(s) && s.parsed > 0 && s.sourceKeys?.includes(source.sourceKey!));
+
 /** What a person should know about one source. `connection`: the name of the connection of views. */
-export function evidenceNotes(source: EvidenceSourceReport, connection: string): EvidenceNote[] {
+export function evidenceNotes(source: EvidenceSourceReport, connection: string, fileInstead = false): EvidenceNote[] {
   const notes: EvidenceNote[] = [];
   const notRead = source.status === 'failed' || source.status === 'skipped';
   if (isFile(source)) {
@@ -54,7 +58,7 @@ export function evidenceNotes(source: EvidenceSourceReport, connection: string):
   } else {
     if (source.databasesFailed > 0 || (notRead && source.unreadable === 0)) {
       const some = !notRead && source.databasesFailed > 0;
-      notes.push(viewsNotRead(source.code, `The views of ${some ? `${plural(source.databasesFailed, 'database', 'databases')} of ` : ''}${connection}`, connection));
+      notes.push(viewsNotRead(source.code, `The views of ${some ? `${plural(source.databasesFailed, 'database', 'databases')} of ` : ''}${connection}`, connection, fileInstead));
     }
     if (source.unreadable > 0) {
       notes.push({ text: `The login may not see the SQL of ${plural(source.unreadable, 'view', 'views')} of ${connection}. Ask for permission to read view definitions, then generate again.`, warning: true });
@@ -63,6 +67,7 @@ export function evidenceNotes(source: EvidenceSourceReport, connection: string):
       notes.push({ text: `${plural(source.leftOut, 'view was', 'views were')} left out: a run reads at most 2,000. Add the SQL of the important ones as a file.`, warning: true });
     }
   }
+  if (fileInstead) notes.push({ text: 'Its SQL file was used instead.', warning: false });
   for (const key of Object.keys(FAILURES) as EvidenceFailure[]) {
     const count = source.failed[key] ?? 0;
     if (count === 0) continue;

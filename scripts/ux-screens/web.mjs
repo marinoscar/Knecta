@@ -2834,6 +2834,58 @@ const provenanceRespond = (method, path) => {
   const withSource = (row) => (PROVENANCE[row.id] ? { ...row, provenance: PROVENANCE[row.id], ...(row.id === 'sr-4' ? { evidence: { ...row.evidence, candidateSource: 'query_join' } } : {}) } : row);
   return body?.items ? { ...body, items: body.items.map(withSource) } : body && withSource(body);
 };
+// #1350: the review order of m-1, by a short form of the API's rules (review-score.ts)
+const REVIEW_SOURCES = {
+  ...PROVENANCE,
+  'sr-4': [{ kind: 'query_history', statements: 3120, fingerprints: 42 }, { kind: 'document', partId: 'cp-3', sectionId: 'cs-14', pageFrom: 14, pageTo: 14 }],
+  'sm-2': [{ kind: 'sql_file', partId: 'cp-6', statements: 14, fingerprints: 5 }],
+  'sm-4': [{ kind: 'view', viewName: 'ventas.v_devoluciones' }],
+  'ds-3': [{ kind: 'document', partId: 'cp-3', sectionId: 'cs-9', pageFrom: 9, pageTo: 9 }],
+  'sr-1': [{ kind: 'catalog' }], 'sr-2': [{ kind: 'catalog' }], 'sr-3': [{ kind: 'catalog' }],
+};
+const reviewed = (row) => {
+  const provenance = REVIEW_SOURCES[row.id] ?? null;
+  const namesOnly = (provenance ?? []).every((e) => e.kind === 'catalog' || e.kind === 'profile');
+  const uses = (provenance ?? []).reduce((sum, e) => sum + (e.statements ?? (e.kind === 'view' ? 1 : 0)), 0);
+  const checked = row.kind === 'relationship' || row.kind === 'metric';
+  const risks = [
+    ['check_failed', row.checkStatus === 'failed' && 300], ['check_inconclusive', row.checkStatus === 'inconclusive' && 200], ['not_checked', checked && row.checkStatus === 'not_checked' && 100],
+    ['model_suggested', row.origin === 'model_suggested' && 20], ['inferred', row.origin === 'inferred' && 15], ['names_only', namesOnly && 10],
+  ].filter(([, points]) => points);
+  const risk = risks.reduce((sum, [, points]) => sum + points, 0);
+  return { row: { ...row, provenance, review: { rank: risk >= 200 ? 'high' : risk >= 25 ? 'medium' : 'low', reasons: [...risks.map(([code]) => code), ...(uses >= 10 ? ['used_often'] : [])].slice(0, 4), uses: uses || null } }, risk, uses, namesOnly };
+};
+const sm1350Respond = (method, path) => {
+  const { pathname, searchParams: q } = new URL(path, 'http://x');
+  if (method !== 'GET' || !/\/semantic-models\/m-1\/elements$/.test(pathname)) return provenanceRespond(method, path);
+  const all = new URLSearchParams([...q].filter(([k]) => k !== 'sort' && k !== 'source'));
+  all.set('pageSize', '100');
+  const kinds = q.get('kind') ? [q.get('kind')] : ['relationship', 'metric', 'dataset', 'field'];
+  let rows = kinds.flatMap((kind) => { all.set('kind', kind); return smElements(all).items; }).map(reviewed);
+  if (q.get('status')) rows = rows.filter((r) => r.row.reviewStatus === q.get('status'));
+  if (q.get('source')) rows = rows.filter((r) => r.namesOnly);
+  const waits = (r) => Number(r.row.reviewStatus === 'needs_review');
+  rows.sort((a, b) => (q.get('sort') === 'review' ? waits(b) - waits(a) || b.risk - a.risk || b.uses - a.uses : 0) || a.row.key.localeCompare(b.row.key));
+  const pageSize = Number(q.get('pageSize') ?? 50);
+  return { items: rows.slice(0, pageSize).map((r) => r.row), total: rows.length, page: 1, pageSize, totalPages: Math.max(1, Math.ceil(rows.length / pageSize)), modelVersion: 7 };
+};
+/** #1350: the run of #646 with the three blocks: a connection whose views cannot be read, and its SQL file in their place. */
+const SM1350_REPORT = {
+  ...SM646_REPORT,
+  metrics: { ...SM646_REPORT.metrics, kept: 12, rejected: 1, checks: { passed: 10, inconclusive: 0, failed: 1, notChecked: 2 }, ran: 11 },
+  evidence: {
+    ...SM1347_EVIDENCE,
+    sources: [
+      SM1347_EVIDENCE.sources[0],
+      sm1347Source({ sourceKey: 'operaciones', status: 'skipped', code: 'not_supported' }),
+      { ...SM1347_EVIDENCE.sources[2], sourceKeys: ['operaciones'] },
+    ],
+  },
+};
+const sm1350RunRespond = (method, path) => {
+  const body = sm646Respond(method, path);
+  return Array.isArray(body) && /\/semantic-models\/m-1\/runs$/.test(new URL(path, 'http://x').pathname) ? body.map((run) => ({ ...run, report: SM1350_REPORT })) : body;
+};
 /** #1348: brings the block into the picture. */
 const toWhereFrom = async (p) => {
   await p.getByRole('list', { name: 'Where this comes from' }).last().evaluate((el) => el.scrollIntoView({ block: 'center' }));
@@ -4178,6 +4230,14 @@ const SHOTS = [
   { name: 'ontology-delete-stopped', path: '/ontologies/o-d1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, respond: deletionRespond({ status: 'deleting', deletion: DELETIONS.stopped }) },
   { name: 'ontologies-deleted', path: '/ontologies', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], ...DELETED },
   // Deleting a semantic model (#826): the progress and the end
+  // #1350: what to review first, the review tabs in review order, and the three blocks of the run report
+  { name: 'semantic-model-review-first', path: '/semantic-models/m-1', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: sm1350Respond },
+  { name: 'semantic-model-review-first-empty', path: '/semantic-models/m-1', viewports: ['phone'], modes: ['light'], tall: true, settle: 1200, respond: (method, path) => (/\/m-1\/elements\?.*sort=review/.test(path) ? { items: [], total: 0, page: 1, pageSize: 5, totalPages: 0, modelVersion: 7 } : sm1350Respond(method, path)) },
+  { name: 'semantic-model-review-order-relationships', path: '/semantic-models/m-1/relationships', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: sm1350Respond },
+  { name: 'semantic-model-review-order-metrics', path: '/semantic-models/m-1/metrics?source=names_only', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: sm1350Respond },
+  { name: 'semantic-model-review-order-datasets', path: '/semantic-models/m-1/datasets', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1200, respond: sm1350Respond },
+  { name: 'semantic-model-review-order-fields', path: '/semantic-models/m-1/datasets?dataset=orders', viewports: ['phone'], modes: ['light'], tall: true, settle: 1200, respond: sm1350Respond },
+  { name: 'semantic-model-run-report-blocks', path: '/semantic-models/m-1/run-report', viewports: ['desktop', 'phone'], modes: ['light', 'dark'], tall: true, settle: 1500, respond: sm1350RunRespond },
   // #1348: where an element comes from, in the panels, in the run report, and the passage a line opens
   { name: 'semantic-model-relationship-source', path: '/semantic-models/m-1/relationships', sizes: { desktop: { width: 1440, height: 1300 }, phone: { width: 390, height: 844 } }, viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: provenanceRespond, action: async (p) => { await p.getByText('orders.store_code → stores.code', { exact: true }).first().click(); await toWhereFrom(p); } },
   { name: 'semantic-model-metric-source', path: '/semantic-models/m-1/metrics', sizes: { desktop: { width: 1440, height: 1300 }, phone: { width: 390, height: 844 } }, viewports: ['desktop', 'phone'], modes: ['dark'], settle: 1200, respond: provenanceRespond, action: async (p) => { await p.getByText('total_revenue', { exact: true }).first().click(); await toWhereFrom(p); } },
