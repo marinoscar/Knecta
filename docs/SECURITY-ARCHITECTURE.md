@@ -607,7 +607,7 @@ The source of truth is `apps/api/prisma/seed.ts` (names in `apps/api/src/common/
 
 ### Shared resources
 
-Semantic models are system-level: the `semantic_models` permissions decide what a user may do, on every model. Connections and ontologies also need [access to the item](#access-per-item-epic-1372-partly-in-force), and a data import belongs to the person who created it: only they and administrators see it and its runs. Storage objects belong to their uploader ([File Storage Security](#7-file-storage-security)).
+Connections, semantic models and ontologies need the role permission and [access to the item](#access-per-item-epic-1372-partly-in-force). A data import belongs to the person who created it: only they and administrators see it and its runs. Storage objects belong to their uploader ([File Storage Security](#7-file-storage-security)).
 
 ### Access per item (epic #1372, partly in force)
 
@@ -618,7 +618,8 @@ The design of access to single connections, semantic models and ontologies is in
 - **Storage connections:** with a `pathPrefix` the connection reads that folder only. Without one it reads what its login may, other buckets included ([rules](specs/CLOUD-STORAGE-CONNECTIONS.md#what-a-storage-connection-can-read)).
 - **A failing data source:** its text reaches a person only through "Test connection", or as an SQL error about their own statement, with addresses replaced. Schema discovery answers a reason code, and the logs of these failures hold ids, reasons and codes ([rules](specs/ACCESS-CONTROL.md#what-a-failing-data-source-says)).
 - **How:** one service decides (`AccessService`), with no cache between requests. A route declares what it needs in `@Auth({ access })`, and `AccessGuard` checks it after the permissions and the feature switches.
-- **Not in force:** semantic models. **Permissions alone decide there**, as the section above says, except that naming a connection needs access to it. A person who lost access to an ontology can still make a public link to an old chat, until ACC.8. There is no row-level security. The areas still open are listed in `apps/api/test/architecture/access-control.spec.ts`.
+- **Semantic models** ([rules](specs/ACCESS-CONTROL.md#7-semantic-models)): reads need `use`, writes `edit`, deletion `owner`. "Can edit" never opens a connection: without `use` on a connection the model reads, a person changes texts and review decisions only (403 `CONNECTION_ACCESS_REQUIRED`), judged inside the write's transaction.
+- **Still open:** a person who lost access to an ontology can still make a public link to an old chat, until ACC.8. There is no row-level security.
 - **Work without a person** (scheduled and triggered check-ups, retention, projections) passes no access check.
 - **Changing access** needs level `owner`, the write permission and a web session (never a personal access token or MCP). Each change is audited with ids and levels only; the right to share is read again under a lock on the item.
 
