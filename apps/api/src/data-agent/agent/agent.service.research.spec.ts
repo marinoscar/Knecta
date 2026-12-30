@@ -19,7 +19,7 @@ import { BusinessOntologyReadService } from '../../ontologies/business/business-
 import { BusinessSlicesService } from '../../ontologies/business/business-slices.service';
 import { BusinessSearchService } from '../../ontologies/business/business-search.service';
 import { oneConceptBusiness } from './research/one-concept-business.fixture';
-import { ResearchRunRegistry } from './research/run-registry';
+import { LiveAnswersService } from '../live-answers.service';
 import { StubChatModel } from './utils/__tests__/stub-chat-model';
 import { createMockPrismaService } from '../../../test/mocks/prisma.mock';
 import { CONVERSATION_NOT_USED_CAVEAT } from './utils/result-caveats';
@@ -137,7 +137,12 @@ function runResult(over: Record<string, unknown> = {}) {
 
 describe('DataAgentAgentService — Deep research (DA4.15)', () => {
   let service: DataAgentAgentService;
-  let registry: ResearchRunRegistry;
+  /** What the owner can ask of the answer being written: the two signals of `LiveAnswersService.whileAnswering`. */
+  let stop: AbortController;
+  let answerNow: AbortController;
+  /** The answers whose work is under way. */
+  let writing: Set<string>;
+  let liveAnswers: { whileAnswering: jest.Mock };
   let dataAgentService: { updateAssistantMessage: jest.Mock; failAnswer: jest.Mock; getEffectivePreferences: jest.Mock; createPreference: jest.Mock; persistTraces: jest.Mock };
   let storedSettings: Record<string, unknown>;
   let researchDeps: any;
@@ -170,9 +175,21 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     const settings = {
       getSettings: jest.fn(async () => storedSettings),
     };
-    registry = new ResearchRunRegistry();
+    stop = new AbortController();
+    answerNow = new AbortController();
+    writing = new Set();
+    liveAnswers = {
+      whileAnswering: jest.fn(async (id: string, work: (signal: AbortSignal, answerNow: AbortSignal) => Promise<unknown>) => {
+        writing.add(id);
+        try {
+          return await work(stop.signal, answerNow.signal);
+        } finally {
+          writing.delete(id);
+        }
+      }),
+    };
     invoke = jest.fn(async () => {
-      // The graph's own events, in stage order, while the run is registered
+      // The graph's own events, in stage order, while the answer is being written
       researchDeps.graph.emit({ type: 'phase_start', phase: 'research_scope' });
       researchDeps.graph.emit({ type: 'research_brief', brief });
       researchDeps.graph.emit({ type: 'sub_question_start', subQuestionId: 'sq1', index: 0, total: 1 });
@@ -210,7 +227,7 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
         { provide: BusinessOntologyReadService, useValue: { getLayerVersion: jest.fn().mockResolvedValue(9) } },
         { provide: BusinessSlicesService, useValue: {} },
         { provide: BusinessSearchService, useValue: {} },
-        { provide: ResearchRunRegistry, useValue: registry },
+        { provide: LiveAnswersService, useValue: liveAnswers },
       ],
     }).compile();
     service = module.get(DataAgentAgentService);
@@ -255,8 +272,9 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     expect(metadata.turnSummary).toMatchObject({ datasets: ['orders'], grain: 'region' });
     // Concept tool calls are recorded by name and outcome only
     expect(metadata.toolCalls).toEqual([{ phase: 'research_scope', name: 'search_concepts', args: {}, result: 'ok: 1 concepts' }]);
-    // The run is unregistered once it ends
-    expect(registry.size).toBe(0);
+    // The work on the answer is over once the run ends
+    expect(liveAnswers.whileAnswering).toHaveBeenCalledWith(messageId, expect.any(Function));
+    expect(writing.size).toBe(0);
   });
 
   it('prices a run as stated for the models of its provider, read once (#1390)', async () => {
@@ -490,20 +508,22 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     expect(dataAgentService.updateAssistantMessage.mock.calls.at(-1)![2].research).not.toHaveProperty('scope');
   });
 
-  it('registers the run so "Answer now" aborts its signal', async () => {
+  it('gives the run a signal that "Answer now" aborts', async () => {
     invoke.mockImplementationOnce(async () => {
       expect(researchDeps.signal.aborted).toBe(false);
-      expect(registry.answerNow(messageId, chatId, userId)).toBe('stopping');
+      answerNow.abort();
       expect(researchDeps.signal.aborted).toBe(true);
+      expect(stop.signal.aborted).toBe(false);
       return runResult({ stoppedBy: { cap: 'user', limit: null, used: null, message: 'stopped' }, report: { ...runResult().report, report: { ...report, stoppedBy: 'user' } } });
     });
     await run('deep_research');
     const metadata = dataAgentService.updateAssistantMessage.mock.calls.at(-1)![2];
     expect(metadata.research.report.stoppedBy).toBe('user');
-    expect(registry.size).toBe(0);
+    expect(writing.size).toBe(0);
   });
 
-  it('"Answer now" during a model call aborts it, and the report is written (#847)', async () => {
+  /** The next run uses the real research graph, on a model whose calls end only when aborted. */
+  function realGraph() {
     const model = new StubChatModel({ replies: {}, hang: true });
     const actual = jest.requireActual<typeof import('./research/graph')>('./research/graph');
     (buildResearchGraph as jest.Mock).mockImplementationOnce((deps) =>
@@ -513,10 +533,15 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
         business: oneConceptBusiness(),
       }),
     );
+    return model;
+  }
+
+  it('"Answer now" during a model call aborts it, and the report is written (#847)', async () => {
+    const model = realGraph();
     const events: any[] = [];
     const running = run('deep_research', events);
     while (model.requests.generate + model.requests.stream === 0) await new Promise((r) => setTimeout(r, 5));
-    expect(registry.answerNow(messageId, chatId, userId)).toBe('stopping');
+    answerNow.abort();
     await running;
 
     expect(model.aborted).toBe(1);
@@ -526,6 +551,25 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     expect(metadata.research.report.stoppedBy).toBe('user');
     expect(events.map((e) => e.type)).toContain('report');
     expect(JSON.stringify([events, metadata])).not.toContain('llm_timeout');
+  });
+
+  it('"Answer now" asked before the run began still ends complete with a report (#1422)', async () => {
+    const model = realGraph();
+    answerNow.abort();
+    const events: any[] = [];
+
+    await run('deep_research', events);
+
+    // Nothing was asked of the model: every call of the investigation was refused before it was sent
+    expect(model.requests.generate + model.requests.stream).toBe(0);
+    const [, content, metadata, status] = dataAgentService.updateAssistantMessage.mock.calls.at(-1)!;
+    expect(status).toBe('complete');
+    expect(content).toContain('Stopped at your request.');
+    expect(metadata.research.report.stoppedBy).toBe('user');
+    expect(events.map((e) => e.type)).toContain('report');
+    expect(events.map((e) => e.type)).not.toContain('message_error');
+    expect(events.at(-1)).toMatchObject({ type: 'message_complete' });
+    expect(writing.size).toBe(0);
   });
 
   it('a stored research.enabled: false does not turn the mode off, and the stored caps still apply (#540)', async () => {
@@ -565,7 +609,7 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     expect(metadata.error).toBe('research_failed');
     expect(metadata.answerModel).toEqual({ id: null, name: 'test-model', provider: 'openai' });
     expect(events.at(-1)).toMatchObject({ type: 'message_error', code: 'research_failed' });
-    expect(registry.size).toBe(0);
+    expect(writing.size).toBe(0);
   });
 
   it('a scope model call past its time limit fails the message with llm_timeout (DA5.1)', async () => {
@@ -590,7 +634,7 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
     expect(events.filter((e) => e.type === 'activity').map((e) => e.kind)).toEqual(
       expect.arrayContaining(['llm_sent', 'llm_timeout']),
     );
-    expect(registry.size).toBe(0);
+    expect(writing.size).toBe(0);
   });
 
   it('source changes guard (OD.17): one guard for the run; stores the outcome, the caveat and the broken elements of a refusal', async () => {
@@ -641,6 +685,14 @@ describe('DataAgentAgentService — Deep research (DA4.15)', () => {
       expect(storedMetadata()).not.toHaveProperty('conversation');
       expect(storedMetadata().caveats).toEqual(['Corroboration inconclusive']);
     });
+  });
+
+  it('does not give Standard the "Answer now" signal: the answer completes as usual (#1422)', async () => {
+    answerNow.abort();
+    await run();
+    expect(buildResearchGraph).not.toHaveBeenCalled();
+    const [, content, , status] = dataAgentService.updateAssistantMessage.mock.calls.at(-1)!;
+    expect([content, status]).toEqual(['Standard answer', 'complete']);
   });
 
   it('leaves Standard unchanged: no research graph, no mode in the metadata', async () => {

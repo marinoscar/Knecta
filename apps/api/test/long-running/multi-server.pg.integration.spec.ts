@@ -1,8 +1,8 @@
 /**
  * Two servers as one (SRV.4, #1407, epic #1401): two real API processes, A and
  * B, on one PostgreSQL and one Neo4j, with the fake model. What one of them
- * did or counted holds on the other: a rebuilt graph, a stop request, a request
- * limit and a one-time proof.
+ * did or counted holds on the other: a rebuilt graph, a stop request, an
+ * "Answer now" request, a request limit and a one-time proof.
  *
  * Opt-in: runs only when MULTI_SERVER_IT_DATABASE names a migrated, throwaway
  * database (every table of it is emptied), with Neo4j:
@@ -138,6 +138,85 @@ describeIf('Two API processes behave as one server (#1407)', () => {
       expect((await stored(id)).status).toBe('cancelled');
     }
   );
+
+  /** The outcomes of the "Answer now" requests for a message, oldest first. */
+  const answerNowOutcomes = async (id: string) =>
+    (
+      await world.db.auditEvent.findMany({
+        where: { action: 'data_agent.answer_now', targetId: id },
+        orderBy: { createdAt: 'asc' },
+      })
+    ).map((row: any) => row.meta.outcome);
+
+  it('"Answer now" sent to the process that does not write the answer ends it with its report (#1422)', async () => {
+    const { id, url } = await ask(a, 'deep_research');
+    await a.hold('llm.agent');
+    const stream = a.request({ method: 'POST', url: `${url}/stream` });
+    try {
+      await a.reached('llm.agent');
+      // Later calls pass; the one under way stays held until the end of the test
+      await a.disarm('llm.agent');
+
+      // A does nothing while both requests arrive, so the answer cannot end between them
+      const frozen = a.busy(3_000);
+      for (let i = 0; i < 2; i++) {
+        const answerNow = await b.request({ method: 'POST', url: `${url}/answer-now` });
+        expect([answerNow.status, answerNow.data]).toEqual([
+          202,
+          { messageId: id, status: 'stopping' },
+        ]);
+      }
+      await frozen;
+
+      // The model call of A is still held: only the stored request can end the research
+      await b.until(
+        'the answer to end',
+        async () => (await stored(id)).status !== 'generating',
+        30_000
+      );
+      const after: any = await stored(id);
+      expect(after.status).toBe('complete');
+      expect(after.metadata.research.report.stoppedBy).toBe('user');
+      expect(after.content.length).toBeGreaterThan(0);
+      expect((await stream).status).toBe(200);
+
+      const late = await b.request({ method: 'POST', url: `${url}/answer-now` });
+      expect([late.status, late.body.code]).toEqual([409, 'RESEARCH_NOT_RUNNING']);
+      expect(await answerNowOutcomes(id)).toEqual(['stopping', 'already_stopping', 'not_running']);
+    } finally {
+      await a.release('llm.agent');
+    }
+    expect((await stored(id)).status).toBe('complete');
+  });
+
+  it('a stop after "Answer now", both sent to the other process, ends the answer cancelled (#1422)', async () => {
+    const { id, url } = await ask(a, 'deep_research');
+    await a.hold('llm.agent');
+    const stream = a.request({ method: 'POST', url: `${url}/stream` });
+    try {
+      await a.reached('llm.agent');
+
+      // A reads both requests together, at its next look
+      const frozen = a.busy(3_000);
+      const answerNow = await b.request({ method: 'POST', url: `${url}/answer-now` });
+      expect(answerNow.status).toBe(202);
+      const stop = await b.request({ method: 'POST', url: `${url}/stop` });
+      expect([stop.status, stop.data]).toEqual([202, { status: 'stopping' }]);
+      await frozen;
+
+      await b.until(
+        'the answer to end',
+        async () => (await stored(id)).status !== 'generating',
+        30_000
+      );
+      expect((await stored(id)).status).toBe('cancelled');
+      expect((await stream).status).toBe(200);
+      expect(await answerNowOutcomes(id)).toEqual(['stopping']);
+    } finally {
+      await a.release('llm.agent');
+    }
+    expect((await stored(id)).status).toBe('cancelled');
+  });
 
   it('one request limit is counted over both processes together', async () => {
     // The Answers download allows 10 per user per minute

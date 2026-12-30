@@ -15,7 +15,8 @@
  *     message holds a report with findings, evidence, executed queries with
  *     rows, budget usage and a caveats list
  *  4. GET /chats/:id returns the same thing; the audit event has the mode
- *  5. a second run is stopped with "Answer now" (202) and still yields a report
+ *  5. a second run is stopped with "Answer now" (202) and still yields a report,
+ *     also when only the database holds the request (another API process got it)
  *  6. MCP ask_question with mode deep_research returns the report
  *  7. the same with the old key stored again
  *  8. a Standard answer is stopped (#817): 202, the message is `cancelled` with
@@ -56,7 +57,6 @@ import { EmbeddingService } from '../src/embedding/embedding.service';
 import { LlmService } from '../src/llm/llm.service';
 import { SuiteRegistry } from '../src/benchmarks/suites/suite-registry';
 import { SuiteInstallService } from '../src/benchmarks/suites/suite-install.service';
-import { DataAgentAgentService } from '../src/data-agent/agent/agent.service';
 import { McpServerService } from '../src/mcp/mcp-server.service';
 import { DiscoveryService } from '../src/discovery/discovery.service';
 import { DEFAULT_RESEARCH_SETTINGS } from '../src/common/schemas/settings.schema';
@@ -505,15 +505,20 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
     const running = stream(chatId, messageId);
     await gate.entered; // sub-question 1 ended; the model waits in the reflection
 
-    const registry = app.get(DataAgentAgentService).researchRuns;
-    expect(registry.isRunning(messageId, chatId, userId)).toBe(true);
+    const during = await storedMessage(messageId);
+    expect(during.status).toBe('generating');
+    expect(during.metadata).toMatchObject({ claimed: true, mode: 'deep_research' });
+    expect(during.answerNowRequestedAt).toBeNull();
     const stopped = await api('POST', `/data-agent/chats/${chatId}/messages/${messageId}/answer-now`);
     expect(stopped.status).toBe(202);
     expect(stopped.data).toMatchObject({ messageId, status: 'stopping' });
+    const askedAt = (await storedMessage(messageId)).answerNowRequestedAt;
+    expect(askedAt).toBeInstanceOf(Date);
     // The stop ends the waiting reflection call itself (#847): the run goes on to its report without `gate.release()`
     await reportGate.entered;
     const again = await api('POST', `/data-agent/chats/${chatId}/messages/${messageId}/answer-now`);
     expect(again.status).toBe(202); // still writing the report: already stopping, still accepted
+    expect((await storedMessage(messageId)).answerNowRequestedAt).toEqual(askedAt);
     gate.release();
     reportGate.release();
 
@@ -532,7 +537,16 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
     expect(report.unanswered.length).toBeGreaterThan(0);
     expect(report.answer).not.toContain('{{');
     expect(complete.metadata.research.budget.subQuestions).toBe(1);
-    expect(registry.isRunning(messageId, chatId, userId)).toBe(false);
+    // No longer running: the stored answer has ended, and answer-now has nothing to stop
+    const after = await storedMessage(messageId);
+    expect(after.status).toBe('complete');
+    expect(after.metadata).not.toHaveProperty('claimed');
+    expect(after.stopRequestedAt).toBeNull();
+    const late = await api('POST', `/data-agent/chats/${chatId}/messages/${messageId}/answer-now`);
+    expect(late.status).toBe(409);
+    expect(late.body.code).toBe('RESEARCH_NOT_RUNNING');
+    const outcomes = await prisma.auditEvent.findMany({ where: { action: 'data_agent.answer_now', targetId: messageId }, orderBy: { createdAt: 'asc' } });
+    expect(outcomes.map((a) => (a.meta as any).outcome)).toEqual(['stopping', 'already_stopping', 'not_running']);
 
     const audit = await prisma.auditEvent.findFirst({ where: { action: 'data_agent.answer_now', targetId: messageId } });
     expect(audit).toBeTruthy();
@@ -540,6 +554,38 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
     const completed = await prisma.auditEvent.findFirst({ where: { action: 'data_agent.answer_completed', targetId: messageId } });
     expect((completed!.meta as any).mode).toBe('deep_research');
 
+    await setResearch({ maxParallel: 3 });
+  });
+
+  it('6b. an "Answer now" that only the database holds (another API process got it) ends in the report (#1422)', async () => {
+    await setResearch({ maxParallel: 1 });
+    const chatId = await createChat('research e2e: stored answer now');
+    const sent = await sendMessage(chatId, QUESTION_STOP, 'deep_research');
+    expect(sent.status).toBe(201);
+    const messageId: string = sent.data.assistantMessage.id;
+    const gate = fake.holdNextReflection();
+    const reportGate = fake.holdNextReport();
+    const running = stream(chatId, messageId);
+    await gate.entered;
+
+    // As another API process writes it: nothing in this one is told
+    await prisma.dataChatMessage.update({ where: { id: messageId }, data: { answerNowRequestedAt: new Date() } });
+    // Only the stored request can end the held reflection and lead to the report
+    await reportGate.entered;
+    expect((await prisma.dataChatMessage.findUniqueOrThrow({ where: { id: messageId } })).status).toBe('generating');
+    gate.release();
+    reportGate.release();
+
+    const events = await running;
+    expect(events.map((e) => e.type)).not.toContain('message_error');
+    expect(events.find((e) => e.type === 'research_stopped')).toMatchObject({ cap: 'user' });
+    const after = await prisma.dataChatMessage.findUniqueOrThrow({ where: { id: messageId } });
+    expect(after.status).toBe('complete');
+    expect(after.content.length).toBeGreaterThan(0);
+    const { report } = (after.metadata as any).research;
+    expect(report.stoppedBy).toBe('user');
+    expect(report.findings.map((f: any) => f.subQuestionId)).toContain('sq1');
+    expect(report.unanswered.length).toBeGreaterThan(0);
     await setResearch({ maxParallel: 3 });
   });
 
@@ -733,7 +779,11 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
     expect(after.status).toBe('cancelled');
     if (mode === 'deep_research') {
       expect(after.metadata).toMatchObject({ mode: 'deep_research' });
-      expect(app.get(DataAgentAgentService).researchRuns.isRunning(messageId, chatId, userId)).toBe(false);
+      // No longer running: nothing of the claim is left, and answer-now has nothing to stop
+      expect(after.metadata).not.toHaveProperty('claimed');
+      const late = await api('POST', `/data-agent/chats/${chatId}/messages/${messageId}/answer-now`);
+      expect(late.status).toBe(409);
+      expect(late.body.code).toBe('RESEARCH_NOT_RUNNING');
       await setResearch({ maxParallel: 3 });
     }
   });
