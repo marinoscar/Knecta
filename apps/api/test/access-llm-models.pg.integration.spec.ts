@@ -7,6 +7,7 @@
 import { randomUUID } from 'crypto';
 import { JwtService } from '@nestjs/jwt';
 import type { PersonActor } from '../src/access/access-actor';
+import type { AccessService } from '../src/access/access.service';
 import type { ModelAccessService as ModelAccess } from '../src/llm/model-access.service';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { createFreshDatabase, describeAccessPg, dropDatabase, migrateDatabase } from './helpers/access-pg.helper';
@@ -164,6 +165,29 @@ describeAccessPg('Who can use an LLM model, on PostgreSQL (#1392)', () => {
     expect(shared.grants.map((g: any) => [g.subject.kind, g.subject.id, g.level])).toEqual([['user', person.ana.id, 'use']]);
     expect(await usable('bob')).toEqual(['standard']);
     expect((await call('admin', 'get', at('large'), undefined, undefined, 1)).body.data).toMatchObject({ isDefault: false, grants: [], everyone: null });
+  });
+
+  it('every answer for administrators says whom the grants reach, with one query for a whole list', async () => {
+    const of = `/llm/providers/${provider.on}/models`;
+    await share('large', { kind: 'group', id: await group('ana') });
+    await share('small', everyone);
+    await share('small', toUser('bob'));
+    const expected = { standard: 'administrators', large: 'some', small: 'everyone', off: 'administrators' };
+    const sharedWith = (models: any[]) => Object.fromEntries(models.map((m) => [m.name, m.sharedWith]));
+    const { AccessService: Token } = require('../src/access/access.service');
+    const asked = jest.spyOn(apps[1].module.get(Token, { strict: false }) as AccessService, 'sharedOf');
+    expect(sharedWith((await call('admin', 'get', of, undefined, undefined, 1)).body.data.models)).toEqual(expected);
+    const all = (await call('admin', 'get', '/llm/providers?scope=all', undefined, undefined, 1)).body.data.providers;
+    expect(sharedWith(all.flatMap((p: any) => p.models))).toEqual({ ...expected, ofOff: 'administrators' });
+    expect(asked).toHaveBeenCalledTimes(2);
+
+    const send = (method: 'post' | 'patch' | 'put', path: string, body: object) => apis[0].send(method, `/api${path}`, { token: token.admin, body });
+    expect((await send('patch', `${of}/${model.large}`, { description: 'x' })).body.data).toMatchObject({ sharedWith: 'some', isDefault: false });
+    expect((await send('post', of, { model: 'new', name: 'New' })).body.data).toMatchObject({ sharedWith: 'administrators' });
+    // The default is open to everyone; this says the grants only
+    expect((await send('put', '/llm/default-model', { modelId: model.standard })).body.data).toMatchObject({ isDefault: true, sharedWith: 'administrators' });
+    await prisma.accessGrant.deleteMany({ where: { llmModelId: model.small, subject: 'everyone' } });
+    expect(sharedWith((await call('admin', 'get', of)).body.data.models)).toEqual({ ...expected, small: 'some', New: 'administrators' });
   });
 
   it('another default changes no grant: who had the old one by a grant keeps it, anyone else loses it', async () => {

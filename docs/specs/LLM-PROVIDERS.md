@@ -671,6 +671,7 @@ Full requests, responses and codes: [`docs/API.md`](../API.md#llm-models). A mod
   "description": "For hard questions",
   "enabled": true,
   "isDefault": true,
+  "sharedWith": "administrators",
   "steps": { "router": { "model": "model-small", "reasoningLevel": "low" } },
   "position": 0,
   "contextWindow": 200000,
@@ -685,6 +686,7 @@ Full requests, responses and codes: [`docs/API.md`](../API.md#llm-models). A mod
 }
 ```
 
+- `sharedWith` is `administrators`, `some` or `everyone`, from the grants alone (`AccessService.sharedOf`, one query for a whole list); `isDefault` stays apart ([Who can use a model](#who-can-use-a-model)).
 - `lastTestResult` is the connection alone; read `needsTest` to know whether the model may be switched on.
 - **Steps** name models of the same provider: any other name is 422 `STEP_MODEL_UNKNOWN`. A name from the upgrade that is stored on the model already may stay. A model that a step of another model uses cannot be deleted (409 `MODEL_USED_BY_STEPS`). `lookupModel` is refused with 400 except for Azure OpenAI. A test refuses the same names before it calls anything.
 - The name at the provider cannot be changed: another model is another row.
@@ -1143,8 +1145,8 @@ await updateSettings({
 `/admin/settings/llm-providers` shows one card per provider, disabled ones too (`GET /api/llm/providers?scope=all`), and in each card the models of the provider (#1391). **Add provider** is the primary action of the page.
 
 - **Provider:** name, type, address (own server), last test with its details, switch, test, edit, delete, **Add model**.
-- **Models:** a table from `md`, cards below it: name and description, who can use it (`Everyone` for the default model, else `Administrators`; the share action is #1392), switch, default (star), edit, delete.
-- **Default:** the star of another model asks first and names both models, then calls `PUT /api/llm/default-model`. The switch and the delete of the default model are off.
+- **Models:** a table from `md`, cards below it: name and description, "Who can use it" (**Everyone** for the default model and for one shared with everyone, **Some people** for `sharedWith` `some`, **Admins only** for `administrators`), switch, default (star), edit, delete.
+- **Default:** the star of another model asks first, names both models and says who can still use the previous default (from its `sharedWith`), then calls `PUT /api/llm/default-model`. The switch and the delete of the default model are off.
 - **"Test again"** stands in a row whose model has `needsTest`: a change of the model's steps or of its provider makes the last test old. A model that was never tested shows **Test**.
 - A refused change is explained in the card it belongs to (`llmErrors.ts`):
 

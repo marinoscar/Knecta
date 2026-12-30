@@ -2851,6 +2851,7 @@ The registered models of the providers and the one default (#1390). Rules: [`doc
     "description": "For hard questions",
     "enabled": false,
     "isDefault": false,
+    "sharedWith": "administrators",
     "steps": { "router": { "model": "model-small", "reasoningLevel": "low", "temperature": 0 } },
     "position": 1,
     "contextWindow": 200000,
@@ -2867,6 +2868,7 @@ The registered models of the providers and the one default (#1390). Rules: [`doc
 ```
 
 - `model` (at most 200 characters) is the exact name at the provider: the deployment for Azure OpenAI, the endpoint for Databricks. It cannot be changed. `name` has at most 100 characters, `description` 200. An unknown field in a body is 400.
+- `sharedWith` is whom the [grants](#sharing) of the model reach: `administrators` (no grant), `some` (people or groups) or `everyone`. It says nothing of the default model, which everyone may use: read `isDefault` for that. `GET .../access` has the names.
 - `steps` has settings per step of the Data Agent (`router`, `planner`, `sql`, `repair`, `verifier`, `explainer`, `chart`, `research_scope`, `research_reflect`, `research_investigate`): `model`, `reasoningLevel`, `temperature`, and for Azure OpenAI `lookupModel`. Sent, they replace all stored ones.
 - `needsTest` is false only while the last test passed all three checks on the model, steps and provider configuration as they are now. `lastTestResult` is the connection alone.
 - **The test** runs with the given model and steps, not with the model of the provider: the structured reply with the `router` step, the tool call with `research_scope`.

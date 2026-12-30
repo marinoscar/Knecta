@@ -56,6 +56,17 @@ const reachesPerson = (userId: string): Prisma.Sql => Prisma.sql`(
   OR ag.group_id IN (SELECT agm.group_id FROM user_group_members agm WHERE agm.user_id = ${userId}::uuid)
 )`;
 
+/** The grants `ag` of the row `item`, for a `FROM`. */
+const grantsOf = (type: AccessItemType): Prisma.Sql =>
+  Prisma.sql`access_grants ag WHERE ag.${Prisma.raw(ACCESS_ITEMS[type].grantColumn)} = item.id`;
+
+/** Whom these grants reach, whoever asks. */
+const sharedWith = (grantsOfItem: Prisma.Sql): Prisma.Sql => Prisma.sql`CASE
+          WHEN EXISTS (SELECT 1 FROM ${grantsOfItem} AND ag.subject = 'everyone') THEN 'everyone'
+          WHEN EXISTS (SELECT 1 FROM ${grantsOfItem}) THEN 'some'
+          ELSE 'private'
+        END`;
+
 @Injectable()
 export class AccessService {
   constructor(private readonly prisma: PrismaService) {}
@@ -142,6 +153,20 @@ export class AccessService {
     );
   }
 
+  /**
+   * With whom models of LLM providers are shared, by id, from the grants alone.
+   * For answers whose permission (`llm_providers:write`) already lets the caller
+   * read the grants; nothing about a person is decided here. One query.
+   */
+  async sharedOf(type: 'ai_model', ids: readonly string[]): Promise<Map<string, AccessRow['shared']>> {
+    if (ids.length === 0) return new Map();
+    const rows = await this.prisma.$queryRaw<Pick<AccessRow, 'id' | 'shared'>[]>`
+      SELECT item.id, ${sharedWith(grantsOf(type))} AS shared
+      FROM ${Prisma.raw(ACCESS_ITEMS[type].table)} item
+      WHERE item.id = ANY(${[...ids]}::uuid[])`;
+    return new Map(rows.map((row) => [row.id, row.shared]));
+  }
+
   /** An item as the API answers it, with its `access`. */
   async withAccess<T extends { id: string }>(actor: AccessActor, type: AccessItemType, item: T): Promise<T & { access: ItemAccess }> {
     return (await this.addAccess(actor, type, [item]))[0];
@@ -167,13 +192,13 @@ export class AccessService {
     });
   }
 
-  /** The one query behind every answer but the two filters. No row for an unknown id. `protected` for the tests with a mocked database. */
+  /** The one query behind every answer about a person but the two filters. No row for an unknown id. `protected` for the tests with a mocked database. */
   protected async read(actor: AccessActor, type: AccessItemType, ids: readonly string[], db: Db = this.prisma): Promise<AccessRow[]> {
     if (ids.length === 0) return [];
     const { unowned } = ACCESS_ITEMS[type];
     const table = Prisma.raw(ACCESS_ITEMS[type].table);
     const owner = unowned ? Prisma.sql`NULL::uuid` : Prisma.sql`item.owner_user_id`;
-    const grantsOfItem = Prisma.sql`access_grants ag WHERE ag.${Prisma.raw(ACCESS_ITEMS[type].grantColumn)} = item.id`;
+    const grantsOfItem = grantsOf(type);
     const person = limitedTo(actor);
     // `max` follows the order of the enum: use, edit
     const granted = person && Prisma.sql`(SELECT max(ag.level)::text FROM ${grantsOfItem} AND ${reachesPerson(person.id)})`;
@@ -188,11 +213,7 @@ export class AccessService {
         ${level} AS level,
         owner.id AS "ownerId",
         coalesce(nullif(owner.display_name, ''), nullif(owner.provider_display_name, '')) AS "ownerName",
-        CASE
-          WHEN EXISTS (SELECT 1 FROM ${grantsOfItem} AND ag.subject = 'everyone') THEN 'everyone'
-          WHEN EXISTS (SELECT 1 FROM ${grantsOfItem}) THEN 'some'
-          ELSE 'private'
-        END AS shared
+        ${sharedWith(grantsOfItem)} AS shared
       FROM ${table} item
       LEFT JOIN users owner ON owner.id = ${owner}
       WHERE item.id = ANY(${[...ids]}::uuid[])`;

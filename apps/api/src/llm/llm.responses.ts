@@ -68,6 +68,9 @@ export const LlmModelSchema = component(
     description: z.string().nullable(),
     enabled: z.boolean(),
     isDefault: z.boolean(),
+    sharedWith: z
+      .enum(['administrators', 'some', 'everyone'])
+      .describe('Whom the grants of the model reach: `administrators` without a grant, `some` people or groups, or `everyone`. The default model can be used by everyone whatever this says.'),
     steps: z
       .object(Object.fromEntries(DATA_AGENT_PHASES.map((phase) => [phase, ModelStepSchema.optional()])))
       .nullable()

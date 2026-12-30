@@ -1491,6 +1491,10 @@ describe('Real responses match the API reference', () => {
         await matches('get', '/api/llm/models', 200),
       ];
       expect(JSON.stringify(answers)).not.toMatch(/SECRET|HASH|testedFor/);
+      // Whom it is shared with (#1392): every answer for administrators, not the last one
+      const shown = answers.slice(0, -1).flatMap(({ data }) => data.models ?? data.providers?.flatMap((p: any) => p.models) ?? [data]);
+      expect(shown.map((m: any) => m.sharedWith)).toEqual(Array(7).fill('administrators'));
+      expect(answers.at(-1)!.data.models[0]).not.toHaveProperty('sharedWith');
       await matches('delete', `${models}/{modelId}`, 204, { params });
 
       const works = async (reply: object) => ({ invoke: async () => ({ content: 'hello' }), withStructuredOutput: () => ({ invoke: async () => ({ raw: {}, parsed: { ok: true } }) }), bindTools: () => ({ invoke: async () => reply }) });

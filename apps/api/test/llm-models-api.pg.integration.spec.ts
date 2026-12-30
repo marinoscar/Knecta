@@ -51,7 +51,7 @@ describeIfDb('Registered LLM models and the default (PostgreSQL, #1390)', () => 
     const providers = new LlmProviderService(prisma, config);
     const settings = { getSettings: async () => ({ agentConfigs: { dataAgent } }) } as any;
     const llm = new LlmService(config, providers);
-    return { prisma, providers, llm, access: new ModelAccessService(prisma, new AccessService(prisma)), models: new LlmModelsService(prisma, providers, llm, settings) };
+    return { prisma, providers, llm, access: new ModelAccessService(prisma, new AccessService(prisma)), models: new LlmModelsService(prisma, providers, llm, settings, new AccessService(prisma)) };
   }
 
   const provider = (name: string, body: object = {}, on = a) =>

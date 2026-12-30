@@ -145,6 +145,7 @@ An `actor` is a person (`{ id, roles }`; `RequestUser` fits) or `systemActor()`.
 | `where(actor, type)` | A Prisma `where` for lists: `{}` for an administrator, else one `AND`, so that it never replaces the `OR` of a search. Combine it with `AND` |
 | `sqlWhere(actor, type, alias)` | The same as `Prisma.sql`, for the few raw queries (`TRUE` for an administrator). `alias` is a constant of the code; `ag` and `agm` are refused |
 | `describe(actor, type, ids, db?)` | The `access` of each item of a page by id: `{ level, owner: { id, displayName } \| null, shared? }`, `shared` only for level `owner`. One query |
+| `sharedOf('ai_model', ids)` | Whom the grants of LLM models reach, by id: `private`, `some` or `everyone`. For the administrators' answers of the models, which need `llm_providers:write`; it takes no person and decides nothing. One query |
 | `withAccess(actor, type, item)` | The item with its `access` |
 | `withAccessPage(actor, type, page)` | The page of a list with the `access` of each item. Adds one query to the list |
 | `systemActor()` | A function in `access-actor.ts`, not a method: the actor of work without a person (scheduled and triggered check-ups, retention, projections). It passes every check. Only files listed in the architecture test may use it; the list is empty so far |
