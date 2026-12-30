@@ -1,6 +1,6 @@
 # Number formats of result columns
 
-Status: the format is worked out and sent (NF.1, #1485), can be stored on a field or metric of a semantic model (NF.4, #1488), is drawn by the web result table and live preview (NF.2, #1486), and the answer text and the Deep research report write numbers in it (NF.8, #1492; epic #1484). Charts and editors: see "Not built yet".
+Status: the format is worked out and sent (NF.1, #1485), can be stored on a field or metric of a semantic model (NF.4, #1488), is drawn by the web result table, live preview (NF.2, #1486) and charts (NF.3, #1487), and the answer text and the Deep research report write numbers in it (NF.8, #1492; epic #1484).
 
 An answer once showed the year 2023 as `2,023`. A number alone does not say what it is, so the API decides, for every numeric column of a result, what the number means. The web and later consumers only draw it.
 
@@ -129,9 +129,24 @@ No other key is allowed. A format on a dataset, relationship or concept means no
 - `year` and `code` columns are left-aligned. Where the shown text says something else than the value (rounded, `%`, currency, unit), the table gives the exact value on hover, focus and to assistive technology.
 - The research report shows no table of stored rows.
 
+### Charts
+
+The numbers of a `ChartSpec` stay raw; the spec says how they are written (see "Where it is"). `ChartRenderer.tsx` and `chartAxis.ts` in `components/data-agent/` draw it.
+
+- **Axis ticks** are short: `compactNumber(value, format)` writes 10,000 and above (in the number shown) as `12.48M` or `12.5K`, with at most 2 fraction digits, and a smaller value in its format without forced zeros. A currency symbol and `%` stay, a unit is left out, a `year` or `code` is never shortened.
+- Two ticks never read the same: `tickLabeller` uses up to 4 fraction digits to tell them apart, else the full value.
+- A vertical number axis is as wide as its longest tick label needs, from 45 to 120 px. A `count` axis has no half steps.
+- **Tooltips** give the full value, as the result table writes it; a missing value gives no text. A scatter point names both axes, each in its own format.
+- A series is written in its own `format`, else in `valueFormat`. There is one value axis, ticked in `valueFormat`.
+- The chart's **Table view** writes numbers as the result table does, with the exact value on hover, focus and to assistive technology. The category column is text.
+- Switching the chart type in the browser keeps `valueFormat`, `xFormat` and each series' `format`; a pie takes the format of the series it is made from.
+- A chart without formats (an older message) takes `fallbackFormat` over its values.
+- **Download PNG** draws the chart's own SVG, so it has the same ticks.
+
 ## Where it is
 
 - `stepResults[].columns[].format` in message metadata (Standard mode, the joined result of several connections included), absent when a column has none.
+- `stepResults[].chartSpec` (NF.3): `valueFormat` (the values of `series` and `slices`, and `y` of a scatter: the format of the first measure), `xFormat` (`x` of a scatter only) and `series[].format` (only when it writes a number differently from `valueFormat`; the series of a pivot share the one measure's format). `buildChartSpec` takes the formats of the step it draws, which may be an earlier one. Category labels are text and have no format. Absent when the column has none, and on older messages. The `charts` of MCP `ask_question` carry the same.
 - `step_result` events: `formats`, by column position, `null` for a column without one; the field is absent when no column has one.
 - Deep research: the steps of a sub-question have the same in the run's state and its `step_result` events. Research messages store no `stepResults`, and the combine of a dependent sub-question sends no `step_result`.
 - For a result joined from several results (`duckdb`), a column takes the format of the input column of the same name, unless two inputs differ.
@@ -160,6 +175,5 @@ The rows fallback of both (`column = value` lines) shows the raw values.
 
 ## Not built yet
 
-- NF.3 (#1487): charts.
 - NF.5 (#1489): editors.
 - NF.6 (#1490): proposed at generation.

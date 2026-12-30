@@ -344,6 +344,8 @@ export interface ResultColumn {
 export interface ChartSeries {
   label: string;
   data: number[];
+  /** How these numbers are written; set only when it differs from the chart's `valueFormat` (NF.3). */
+  format?: NumberFormat;
 }
 
 export interface ChartSlice {
@@ -373,6 +375,14 @@ export interface ChartSpec {
    * browser. Absent on older messages.
    */
   alternatives?: Array<'bar' | 'line' | 'pie' | 'scatter'>;
+  /**
+   * How the numbers of `series`, `slices` and a scatter's `y` are written (NF.3,
+   * #1487; docs/specs/NUMBER-FORMATS.md). The numbers themselves stay raw.
+   * Absent on older messages and when the column has no format.
+   */
+  valueFormat?: NumberFormat;
+  /** How a scatter's `x` is written. Scatter only: categories are text. */
+  xFormat?: NumberFormat;
 }
 
 // ─── Verifier Artifacts ───

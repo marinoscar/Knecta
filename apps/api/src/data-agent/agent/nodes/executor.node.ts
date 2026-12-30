@@ -836,6 +836,9 @@ export function createExecutorNode(
           const source = sourceStepId !== undefined ? structuredResults.get(sourceStepId) : undefined;
 
           if (source) {
+            // NF.3: the number formats of the step the chart draws, which may be an earlier one
+            const formats = (sourceStepId === step.id ? stepResult : stepResults.find((r) => r.stepId === sourceStepId))
+              ?.columns?.map((c) => c.format);
             const sourceSpec = [...combineSpecs, ...(state.querySpecs ?? [])].find((q) => q.stepId === sourceStepId);
             const chartNotes: string[] = [];
             let intent: ChartIntent | null = null;
@@ -847,7 +850,7 @@ export function createExecutorNode(
             }
 
             let replaced: string | null = null;
-            let built = intent ? buildChartSpec(intent, source.columns, source.rows) : null;
+            let built = intent ? buildChartSpec(intent, source.columns, source.rows, formats) : null;
             if (!built || !built.ok) {
               // Intent absent or unusable: choose the columns in code
               const reason = built && !built.ok ? built.error : requested ? problem : null;
@@ -858,7 +861,7 @@ export function createExecutorNode(
                 requested?.title || step.description,
                 sourceSpec?.groupByColumns,
               );
-              const fallbackBuilt = fallback ? buildChartSpec(fallback, source.columns, source.rows) : null;
+              const fallbackBuilt = fallback ? buildChartSpec(fallback, source.columns, source.rows, formats) : null;
               if (fallbackBuilt?.ok) {
                 if (reason) chartNotes.push(CHART_COLUMNS_CHOSEN_CAVEAT);
                 replaced = reason;

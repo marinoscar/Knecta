@@ -236,7 +236,13 @@ export function chartTypesOf(spec: ChartSpec): ChartType[] {
 /** The same data drawn as another type. Returns the spec unchanged when the type is not valid for it. */
 export function convertChartSpec(spec: ChartSpec, type: ChartType): ChartSpec {
   if (type === spec.type || !chartTypesOf(spec).includes(type)) return spec;
-  const base = { title: spec.title, alternatives: spec.alternatives };
+  // How the numbers are written goes with them into every type
+  const base = {
+    title: spec.title,
+    alternatives: spec.alternatives,
+    ...(spec.valueFormat ? { valueFormat: spec.valueFormat } : {}),
+    ...(spec.xFormat ? { xFormat: spec.xFormat } : {}),
+  };
   if (spec.type === 'pie') {
     // Slices → one series of bars
     const slices = spec.slices ?? [];
@@ -254,6 +260,8 @@ export function convertChartSpec(spec: ChartSpec, type: ChartType): ChartSpec {
     const series = spec.series?.[0];
     return {
       ...base,
+      // A pie has no series: the one series' own format becomes the chart's
+      ...(series?.format ? { valueFormat: series.format } : {}),
       type: 'pie',
       slices: (spec.categories ?? []).map((label, i) => ({ label, value: series?.data[i] ?? 0 })),
     };
@@ -270,21 +278,64 @@ export function convertChartSpec(spec: ChartSpec, type: ChartType): ChartSpec {
   };
 }
 
-/** The chart's data as a table (the chart's Table view): header and rows. */
-export function chartTable(spec: ChartSpec): { header: string[]; rows: Array<Array<string | number>> } {
+/** How the numbers of a chart are written (NF.3). */
+export interface ChartFormats {
+  /** The value axis, pie slices and a scatter's `y`. */
+  value: NumberFormat;
+  /** A scatter's `x`. */
+  x: NumberFormat;
+  /** One per series, in order. */
+  series: NumberFormat[];
+}
+
+/** The spec's formats; a chart stored without them takes the fallback over its values. */
+export function chartFormats(spec: ChartSpec): ChartFormats {
+  const values =
+    spec.type === 'pie'
+      ? (spec.slices ?? []).map((s) => s.value)
+      : spec.type === 'scatter'
+        ? (spec.points ?? []).map((p) => p.y)
+        : (spec.series ?? []).flatMap((s) => s.data);
+  const value = spec.valueFormat ?? fallbackFormat('', values);
+  return {
+    value,
+    x: spec.xFormat ?? fallbackFormat('', (spec.points ?? []).map((p) => p.x)),
+    series: (spec.series ?? []).map((s) => s.format ?? value),
+  };
+}
+
+export interface ChartTable {
+  header: string[];
+  rows: Array<Array<string | number | null>>;
+  /** Per column; undefined for a column of text (categories, point labels). */
+  formats: Array<NumberFormat | undefined>;
+}
+
+/** The chart's data as a table (the chart's Table view): header, rows and each column's format. */
+export function chartTable(spec: ChartSpec): ChartTable {
+  const formats = chartFormats(spec);
   switch (spec.type) {
     case 'pie':
-      return { header: ['Category', spec.yAxisLabel ?? 'Value'], rows: (spec.slices ?? []).map((s) => [s.label, s.value]) };
-    case 'scatter':
       return {
-        header: [...((spec.points ?? []).some((p) => p.label) ? ['Label'] : []), spec.xAxisLabel ?? 'x', spec.yAxisLabel ?? 'y'],
-        rows: (spec.points ?? []).map((p) => [...((spec.points ?? []).some((q) => q.label) ? [p.label ?? ''] : []), p.x, p.y]),
+        header: ['Category', spec.yAxisLabel ?? 'Value'],
+        rows: (spec.slices ?? []).map((s) => [s.label, s.value]),
+        formats: [undefined, formats.value],
       };
+    case 'scatter': {
+      const points = spec.points ?? [];
+      const labelled = points.some((p) => p.label);
+      return {
+        header: [...(labelled ? ['Label'] : []), spec.xAxisLabel ?? 'x', spec.yAxisLabel ?? 'y'],
+        rows: points.map((p) => [...(labelled ? [p.label ?? ''] : []), p.x, p.y]),
+        formats: [...(labelled ? [undefined] : []), formats.x, formats.value],
+      };
+    }
     default: {
       const series = spec.series ?? [];
       return {
         header: [spec.xAxisLabel ?? 'Category', ...series.map((s) => s.label)],
-        rows: (spec.categories ?? []).map((c, i) => [c, ...series.map((s) => s.data[i] ?? '')]),
+        rows: (spec.categories ?? []).map((c, i) => [c, ...series.map((s) => s.data[i] ?? null)]),
+        formats: [undefined, ...formats.series],
       };
     }
   }
