@@ -422,6 +422,62 @@ describe('CatalogService (#640)', () => {
       await service.listTables(search({ q: 'o', refresh: 'true' }));
       expect(discovery.calls).toHaveLength(first * 2);
     });
+
+    describe('after a refresh that another server answered (#1430)', () => {
+      const later = (ms: number) => new Date(Date.now() + ms).toISOString();
+      const reads = async (work: () => Promise<unknown>) => {
+        const before = discovery.calls.length;
+        await work();
+        return discovery.calls.length - before;
+      };
+
+      it('answers readAt with a refresh only', async () => {
+        const before = Date.now();
+        const page = await service.listTables(search({ q: 'o', refresh: 'true' }));
+        expect(Date.parse(page.readAt!)).toBeGreaterThanOrEqual(before);
+        expect(Date.parse(page.readAt!)).toBeLessThanOrEqual(Date.now());
+        expect(await service.listTables(search({ q: 'o' }))).not.toHaveProperty('readAt');
+
+        const [databases, schemas] = [await service.tree(C1, { refresh: true }), await service.tree(C1, { database: 'db', refresh: true })];
+        expect([databases, schemas].map((level) => typeof level.readAt)).toEqual(['string', 'string']);
+      });
+
+      it('reads again what this server read before notBefore: search, tree, counts and resolve', async () => {
+        const filter = search({ q: 'o' });
+        const warm = async () => {
+          await service.listTables(filter);
+          await service.resolveTables(filter);
+          await service.tree(C1, { database: 'db', refresh: false });
+        };
+        await warm();
+        expect(await reads(warm)).toBe(0);
+
+        for (const ask of [
+          (notBefore: string) => service.listTables({ ...filter, notBefore }),
+          (notBefore: string) => service.tree(C1, { database: 'db', refresh: false, notBefore }),
+          (notBefore: string) => service.resolveTables(filter, { notBefore }),
+        ]) {
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          const notBefore = new Date().toISOString();
+          expect(await reads(() => ask(notBefore))).toBeGreaterThan(0);
+          // Read since then: from memory
+          expect(await reads(() => ask(notBefore))).toBe(0);
+        }
+      });
+
+      it('takes a future instant as now: the listing it reads then is not older than the next question', async () => {
+        const notBefore = later(3_600_000);
+        const now = jest.spyOn(Date, 'now').mockReturnValue(Date.now());
+        await service.listTables(search({ q: 'o', notBefore }));
+        // With the clock held, what was read "now" is still good "now"
+        expect(await reads(() => service.listTables(search({ q: 'o', notBefore })))).toBe(0);
+        now.mockRestore();
+      });
+
+      it('refuses a notBefore that is no instant', () => {
+        for (const notBefore of ['ayer', '2026-12-30', '']) expect(() => search({ q: 'o', notBefore })).toThrow();
+      });
+    });
   });
 
   describe('type filter', () => {

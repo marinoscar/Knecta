@@ -11,7 +11,7 @@ const PARTS = [
 ];
 
 /** The rows of the parts, by their owner. */
-let rows: { runId?: string; semanticModelId?: string; id: string; kind: string; title: string; text: string; fileName: string | null }[] = [];
+let rows: { runId?: string; semanticModelId?: string; id: string; kind: string; isSql: boolean; title: string; text: string; fileName: string | null }[] = [];
 const findMany = jest.fn(async ({ where }: any) => rows.filter((r) => (where.runId ? r.runId === where.runId : r.semanticModelId === where.semanticModelId)));
 const findUnique = jest.fn(async () => null as RunContextRow | null);
 const service = new RunContextService({ semanticModelContextPart: { findMany }, semanticModelRun: { findUnique } } as never);
@@ -24,9 +24,9 @@ beforeEach(() => {
 describe('the context of a run that makes a model', () => {
   it('reads the rows of the run with their ids, without those that have no text', async () => {
     rows = [
-      { runId: 'run-1', id: 'part-1', kind: 'sql', title: 'm.sql', text: 'SELECT 2', fileName: 'm.sql' },
-      { runId: 'run-1', id: 'part-2', kind: 'file', title: 'scan.pdf', text: '', fileName: 'scan.pdf' },
-      { runId: 'run-2', id: 'part-3', kind: 'text', title: '', text: 'of another run', fileName: null },
+      { runId: 'run-1', id: 'part-1', kind: 'file', isSql: true, title: 'm.sql', text: 'SELECT 2', fileName: 'm.sql' },
+      { runId: 'run-1', id: 'part-2', kind: 'file', isSql: false, title: 'scan.pdf', text: '', fileName: 'scan.pdf' },
+      { runId: 'run-2', id: 'part-3', kind: 'text', isSql: false, title: '', text: 'of another run', fileName: null },
     ];
     await expect(service.partsOf(run({ instructions: 'joined' }))).resolves.toEqual([{ id: 'part-1', kind: 'sql', title: 'm.sql', text: 'SELECT 2', fileName: 'm.sql' }]);
     expect((await service.storedPartsOf(run()))?.map((p) => p.id)).toEqual(['part-1', 'part-2']);
@@ -65,14 +65,14 @@ describe('the context of a regeneration', () => {
 
   beforeEach(() => {
     rows = [
-      { semanticModelId: 'model-1', id: 'part-1', kind: 'sql', title: 'm.sql', text: 'SELECT 2', fileName: 'm.sql' },
-      { semanticModelId: 'model-1', id: 'part-2', kind: 'text', title: '', text: ' ', fileName: null },
+      { semanticModelId: 'model-1', id: 'part-1', kind: 'file', isSql: true, title: 'm.sql', text: 'SELECT 2', fileName: 'm.sql' },
+      { semanticModelId: 'model-1', id: 'part-2', kind: 'text', isSql: false, title: '', text: ' ', fileName: null },
     ];
   });
 
   it('is the saved parts of the model with their ids, never staged ones', async () => {
     await expect(service.partsOf(regeneration('### File: m.sql\nSELECT 2'))).resolves.toEqual([{ id: 'part-1', kind: 'sql', title: 'm.sql', text: 'SELECT 2', fileName: 'm.sql' }]);
-    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { semanticModelId: 'model-1', stagedAt: null }, orderBy: { position: 'asc' } }));
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { semanticModelId: 'model-1' }, orderBy: { position: 'asc' } }));
   });
 
   it('ends with the instructions of the run', async () => {
@@ -92,7 +92,7 @@ describe('the context of a regeneration', () => {
 describe('what the provenance of an element names of the context of a run (#1348)', () => {
   const ORDERS = { sourceKey: 'shop', database: 'shopdb', schema: 'sales', table: 'orders' };
   const NOTE = 'orders has one row per order';
-  const saved = { semanticModelId: 'model-1', id: 'part-1', kind: 'text', title: '', text: NOTE, fileName: null };
+  const saved = { semanticModelId: 'model-1', id: 'part-1', kind: 'text', isSql: false, title: '', text: NOTE, fileName: null };
   const regeneration = (instructions: string, more: Record<string, unknown>) =>
     run({ semanticModelId: 'model-1', plan: { kind: 'regeneration', scope: 'datasets', datasets: ['purchases'], tables: [], includeMetrics: false, ...more } as never, instructions });
 

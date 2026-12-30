@@ -17,6 +17,8 @@ const page = (semanticModelId: string, take: number) => ({ where: { semanticMode
 
 const ofRuns = (semanticModelId: string) => ({ semanticModelRun: { semanticModelId } });
 
+const partsOf = (semanticModelId: string) => ({ OR: [{ semanticModelId }, { stagedModelId: semanticModelId }] });
+
 /** What each step deletes. Traces and evidence go before their run, so that the cascade of a run is empty. */
 const ROWS: Partial<Record<ModelDeletionStepKey, readonly RowTable[]>> = {
   delete_review: [
@@ -52,11 +54,11 @@ const ROWS: Partial<Record<ModelDeletionStepKey, readonly RowTable[]>> = {
       remove: (p, id) => p.llmTrace.deleteMany({ where: { id } }),
     },
   ],
-  // The sources are a handful, and go with the row of the model
+  // The parts of the context and the uploads that wait to be saved. The sources are a handful, and go with the row of the model
   delete_model: [
     {
-      count: (p, semanticModelId) => p.semanticModelContextPart.count({ where: { semanticModelId } }),
-      ids: (p, semanticModelId) => p.semanticModelContextPart.findMany(page(semanticModelId, CONTEXT_BATCH_ROWS)),
+      count: (p, semanticModelId) => p.semanticModelContextPart.count({ where: partsOf(semanticModelId) }),
+      ids: (p, semanticModelId) => p.semanticModelContextPart.findMany({ where: partsOf(semanticModelId), select: { id: true }, take: CONTEXT_BATCH_ROWS }),
       remove: (p, id) => p.semanticModelContextPart.deleteMany({ where: { id } }),
     },
   ],

@@ -81,7 +81,7 @@ describe('What a changed context touches (Integration, SCE.7)', () => {
     ])).parts as { id: string }[];
   const stageFile = (userId: string, title: string, text: string, readStatus: string | null = 'read') =>
     store.semanticModelContextPart.create({
-      data: { id: randomUUID(), semanticModelId: MODEL_ID, position: 100 + store.contextParts.length, kind: 'file', title, text, addedById: userId, stagedAt: new Date(), readStatus, readCode: null, fileName: title },
+      data: { id: randomUUID(), stagedModelId: MODEL_ID, position: 100 + store.contextParts.length, kind: 'file', title, text, addedById: userId, stagedAt: new Date(), readStatus, readCode: null, fileName: title },
     });
 
   describe('rights', () => {

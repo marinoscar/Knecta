@@ -526,7 +526,6 @@ enum SemanticModelStatus {
 enum SemanticContextPartKind {
   text
   file
-  sql
 }
 
 // SCE.3 (#1337): what the server could read of a context file
@@ -767,7 +766,8 @@ model SemanticModel {
   elements      SemanticModelElement[]
   sources       SemanticModelSource[]
   llmTraces     LlmTrace[]       @relation("SemanticModelTraces")
-  contextParts  SemanticModelContextPart[]
+  contextParts  SemanticModelContextPart[] @relation("ContextPartSemanticModel")
+  stagedContextParts SemanticModelContextPart[] @relation("ContextPartStagedModel")
   evidenceClaims SemanticModelEvidenceClaim[]
   evidenceReads  SemanticModelEvidenceRead[]
   deletion      SemanticModelDeletion?
@@ -826,19 +826,24 @@ model SemanticModelDeletion {
 // named. A part with `stagedAt` set is read but not yet saved into the context
 // by a person, and is not part of it: every read of the context leaves it out.
 // SCE.6 (#1340): a part has exactly one owner, a model, a draft or a run that has
-// not saved its model yet: a CHECK the migration adds by hand. Positions are
-// unique per owner among saved parts only: the migrations add, by hand (Prisma
-// cannot declare a partial index), semantic_model_context_parts_position_key on
-// (semantic_model_id, position), ..._draft_position_key on (draft_id, position)
-// and ..._run_position_key on (run_id, position), each WHERE staged_at IS NULL.
+// not saved its model yet; an upload to a model that waits to be saved is owned
+// by stagedModelId instead (#1430), and never has a semanticModelId. The
+// migrations add by hand (Prisma cannot declare them) the CHECKs for both and the
+// unique indexes ..._draft_position_key on (draft_id, position) and
+// ..._run_position_key on (run_id, position), each WHERE staged_at IS NULL.
 model SemanticModelContextPart {
   id              String                  @id @default(uuid()) @db.Uuid
   semanticModelId String?                 @map("semantic_model_id") @db.Uuid
   draftId         String?                 @map("draft_id") @db.Uuid
   runId           String?                 @map("run_id") @db.Uuid
+  // The model of an upload that waits to be saved; it has no semanticModelId, so
+  // that the previous version does not see it. Saving moves it there.
+  stagedModelId   String?                 @map("staged_model_id") @db.Uuid
   position        Int
   kind            SemanticContextPartKind @default(text)
   title           String                  @default("") // file name, or empty
+  // A SQL file: stored as `file`, so that the previous version can read it
+  isSql           Boolean                 @default(false) @map("is_sql")
   text            String                  @db.Text
   addedById       String?                 @map("added_by_id") @db.Uuid
   addedAt         DateTime                @default(now()) @map("added_at") @db.Timestamptz
@@ -859,14 +864,16 @@ model SemanticModelContextPart {
   // it is split. Tells a part not yet split from one whose text gives no section.
   sectionsSplitterVersion Int? @map("sections_splitter_version")
 
-  semanticModel SemanticModel?      @relation(fields: [semanticModelId], references: [id], onDelete: Cascade)
+  semanticModel SemanticModel?      @relation("ContextPartSemanticModel", fields: [semanticModelId], references: [id], onDelete: Cascade)
+  stagedModel   SemanticModel?      @relation("ContextPartStagedModel", fields: [stagedModelId], references: [id], onDelete: Cascade)
   draft         SemanticModelDraft? @relation(fields: [draftId], references: [id], onDelete: Cascade)
   run           SemanticModelRun?   @relation(fields: [runId], references: [id], onDelete: Cascade)
   addedBy       User?         @relation("UserSemanticModelContextParts", fields: [addedById], references: [id], onDelete: SetNull)
   fileJobs      SemanticModelContextFileJob[]
   sections      SemanticModelContextSection[]
 
-  @@index([semanticModelId, stagedAt])
+  @@unique([semanticModelId, position])
+  @@index([stagedModelId, stagedAt])
   @@index([draftId, stagedAt])
   @@index([runId, stagedAt])
   @@index([addedById])

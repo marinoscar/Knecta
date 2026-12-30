@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { SQL_FILE_PARTS } from '../context/context-part-kind';
 import { holdModelUnlessDeleting } from '../deletion/model-deletion-guard';
 import { runBulkTransaction } from '../elements/element-batch';
 import {
@@ -13,7 +14,7 @@ import {
   type EvidenceSourceKind,
   type ExpressionFilter,
 } from './claims';
-import { runEvidenceDeletes } from './evidence-rows';
+import { ownerlessEvidenceDeletes, runEvidenceDeletes } from './evidence-rows';
 import { mergeHistoryClaims, type HistoryRead } from './history-claims';
 
 /** Whose evidence: a model's (with the run that read it), or a run's whose model does not exist yet. */
@@ -175,7 +176,7 @@ export class EvidenceStore {
 
     const staged = { runId, semanticModelId: null };
     const reads = await tx.semanticModelEvidenceRead.findMany({ where: staged, select: { sourceKind: true, sourceKey: true, sourceRef: true, status: true } });
-    const parts = await tx.semanticModelContextPart.findMany({ where: { semanticModelId, stagedAt: null, kind: 'sql' }, select: { id: true } });
+    const parts = await tx.semanticModelContextPart.findMany({ where: { semanticModelId, ...SQL_FILE_PARTS }, select: { id: true } });
     await tx.semanticModelEvidenceClaim.deleteMany({ where: { semanticModelId, sourceKind: 'sql_file', sourceRef: { notIn: parts.map((p) => p.id) } } });
 
     const one = (sourceKind: string, sourceKey: string | null, sourceRef: string) => JSON.stringify([sourceKind, sourceKind === 'view' ? sourceKey : null, sourceRef]);
@@ -228,6 +229,12 @@ export class EvidenceStore {
   /** Delete the evidence of runs that made no model; before the runs are deleted. */
   async removeRunRows(tx: Prisma.TransactionClient, runIds: string[]): Promise<void> {
     for (const statement of runEvidenceDeletes(tx, { id: { in: runIds } })) await statement;
+  }
+
+  /** Delete what no model and no run owns: a run deleted by the version before this one, or while its evidence was stored. */
+  async removeOwnerless(): Promise<number> {
+    const deleted = await Promise.all(ownerlessEvidenceDeletes(this.prisma));
+    return deleted.reduce((sum, { count }) => sum + count, 0);
   }
 
   /** The claims of a model or a run, those of most distinct statements first. */

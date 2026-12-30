@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { SQL_FILE_PARTS } from '../context/context-part-kind';
 import type { ClaimKind, EvidenceReadSummary, EvidenceSourceKind } from './claims';
 import { EvidenceStore, type StoredEvidenceRead } from './evidence-store';
 
@@ -37,7 +38,7 @@ export class EvidenceSummaryService {
   async summary(semanticModelId: string): Promise<EvidenceSummary> {
     const model = await this.prisma.semanticModel.findUnique({
       where: { id: semanticModelId },
-      select: { id: true, sources: { select: { key: true, connectionId: true } }, contextParts: { where: { stagedAt: null, kind: 'sql' }, select: { id: true, title: true } } },
+      select: { id: true, sources: { select: { key: true, connectionId: true } }, contextParts: { where: SQL_FILE_PARTS, select: { id: true, title: true } } },
     });
     if (!model) throw new NotFoundException(`Semantic model with ID ${semanticModelId} not found`);
     const [reads, counts] = await Promise.all([this.store.latestReads(semanticModelId), this.store.countClaims(semanticModelId)]);

@@ -14,6 +14,7 @@ import {
   CatalogTreeQueryDto,
   CatalogUsageQueryDto,
   ResolveTablesDto,
+  ResolveTablesQueryDto,
 } from './dto/catalog.dto';
 import { ApiTag } from '../openapi/api-tags';
 import { ApiData } from '../openapi/response-schema';
@@ -22,6 +23,13 @@ import { ColumnInfoSchema } from '../connections/connections.responses';
 import { RequestBudget } from '../common/decorators/request-budget.decorator';
 
 const COMMON = 'Requires `connections:read`; 120 catalog requests per user per minute; not audited.';
+const NOT_BEFORE = {
+  name: 'notBefore',
+  required: false,
+  type: String,
+  format: 'date-time',
+  description: 'The `readAt` of an earlier answer: what is in memory from before it is read again. An instant in the future counts as now',
+};
 const TOO_MANY = { status: 429, description: 'TOO_MANY_REQUESTS (details.retryAfterSeconds)' };
 const UNKNOWN = { status: 404, description: 'Connection not found, or DATABASE_NOT_FOUND' };
 const NOT_DISCOVERABLE = { status: 422, description: 'SOURCE_NOT_DISCOVERABLE (details.connectionId, details.reason: no_discovery or unity_catalog_required)' };
@@ -68,7 +76,8 @@ export class CatalogController {
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number, description: 'Default 50, at most 100' })
   @ApiQuery({ name: 'refresh', required: false, type: Boolean, description: 'Read again what is in memory (5 minutes)' })
-  @ApiData(CatalogTreeSchema, { description: '{ items: [{ name, default? }], total, page, pageSize, totalPages, listing: { status: complete|saved_only, reason? } }, or { database, items: [{ name, tableCount, reason? }], total, page, pageSize, totalPages }' })
+  @ApiQuery(NOT_BEFORE)
+  @ApiData(CatalogTreeSchema, { description: '{ items: [{ name, default? }], total, page, pageSize, totalPages, listing: { status: complete|saved_only, reason? }, readAt? }, or { database, items: [{ name, tableCount, reason? }], total, page, pageSize, totalPages, readAt? }' })
   @ApiResponse(UNKNOWN)
   @ApiResponse(NOT_DISCOVERABLE)
   @ApiResponse(TOO_MANY)
@@ -97,7 +106,8 @@ export class CatalogController {
   @ApiQuery({ name: 'page', required: false, type: Number })
   @ApiQuery({ name: 'pageSize', required: false, type: Number, description: 'Default 50, at most 100' })
   @ApiQuery({ name: 'refresh', required: false, type: Boolean, description: 'Read again what is in memory' })
-  @ApiData(CatalogTablesPageSchema, { description: '{ items: [{ connectionId, connectionName, dbType, database, schema, name, type: table|view|files, rowCountEstimate?, columnCount?, comment? }], total, totalIsExact, page, pageSize, totalPages, hasMore, partial: [{ connectionId, reason: timeout|permission_denied|discovery_failed|too_many_matches }], scope: [{ connectionId, searched: account|database|saved_database }] }' })
+  @ApiQuery(NOT_BEFORE)
+  @ApiData(CatalogTablesPageSchema, { description: '{ items: [{ connectionId, connectionName, dbType, database, schema, name, type: table|view|files, rowCountEstimate?, columnCount?, comment? }], total, totalIsExact, page, pageSize, totalPages, hasMore, partial: [{ connectionId, reason: timeout|permission_denied|discovery_failed|too_many_matches }], scope: [{ connectionId, searched: account|database|saved_database }], readAt? }' })
   @ApiResponse({ status: 400, description: 'Invalid query, or none of `q`, `database` and `schema`' })
   @ApiResponse(UNKNOWN)
   @ApiResponse(NOT_DISCOVERABLE)
@@ -116,15 +126,16 @@ export class CatalogController {
     description:
       'For "Select all": body { filter: { connectionIds, database?, schema?, q?, type? } }, the filter of `GET /catalog/tables`. A schema without `q` is the whole schema. At most 2,000 tables. Writes nothing. ' + COMMON,
   })
+  @ApiQuery(NOT_BEFORE)
   @ApiBody({ type: ResolveTablesDto })
   @ApiData(ResolvedTablesSchema, { description: '{ items: [{ connectionId, database, schema, table, type, rowCountEstimate?, columnCount? }], total, partial }' })
   @ApiResponse({ status: 400, description: 'Invalid filter' })
   @ApiResponse(UNKNOWN)
   @ApiResponse({ status: 422, description: 'SELECTION_TOO_LARGE (details.total, null when not known, and details.max) or SOURCE_NOT_DISCOVERABLE' })
   @ApiResponse(TOO_MANY)
-  async resolve(@Body() body: ResolveTablesDto, @CurrentUser('id') userId: string) {
+  async resolve(@Body() body: ResolveTablesDto, @Query() query: ResolveTablesQueryDto, @CurrentUser('id') userId: string) {
     this.service.checkRateLimit(userId);
-    return this.service.resolveTables(body.filter as any);
+    return this.service.resolveTables(body.filter as any, query as any);
   }
 
   @Get('tables/columns')

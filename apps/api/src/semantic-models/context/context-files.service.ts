@@ -28,12 +28,14 @@ import {
   JOB_SELECT,
   LAST_JOB,
   LOST,
+  NO_ROOM,
   toProgress,
   type ContextFileJobState,
   type ContextOwner,
 } from './context-file-job';
 import { countWords } from './context-parts';
-import { contextFileLimit, contextFileNotFound } from './context-part-rows';
+import { CONTEXT_KIND_SELECT, kindOf, toKindColumns } from './context-part-kind';
+import { contextFileLimit, contextFileNotFound, joiningFiles } from './context-part-rows';
 import { contextLimits } from './context-limits';
 import { GenerationContextService, type ReadContextFile } from './generation-context.service';
 import { DraftContextService, isDraftNotFound } from './draft-context.service';
@@ -74,7 +76,11 @@ export interface ContextFileStatusView extends ContextFileView {
   progress: JobProgressView | null;
 }
 
+/** Of a job. */
 const ownerColumns = ({ kind, id }: ContextOwner) => (kind === 'draft' ? { draftId: id } : { semanticModelId: id });
+
+/** An uploaded part that is not in the context of a model yet, or the part of a draft, which has its place at once. */
+const uploadColumns = ({ kind, id }: ContextOwner) => (kind === 'draft' ? { draftId: id } : { stagedModelId: id });
 
 /** What a file that cannot be read leaves in its part; `pages` of a PDF that were counted. */
 const unreadable = (file: ContextFileFacts, readCode: DocumentReadCode, pages: number | null = null): ReadContextFile => ({
@@ -182,8 +188,8 @@ export class ContextFilesService {
     return {
       fileId,
       jobId: job?.id ?? null,
-      staged: part.stagedAt !== null,
-      kind: part.kind === 'sql' ? 'sql' : 'file',
+      staged: part.stagedModelId !== null,
+      kind: kindOf(part) === 'sql' ? 'sql' : 'file',
       ...view,
       ...(lost ? LOST : {}),
       pages: view.pages ?? read?.total ?? null,
@@ -212,11 +218,11 @@ export class ContextFilesService {
   /** Takes a file out of the context, or an uploaded one back; one that is being read is read no further. */
   async remove(owner: ContextOwner, fileId: string, userId: string): Promise<void> {
     const part = await this.find(owner, fileId, userId);
-    if (owner.kind === 'draft' || part.stagedAt !== null) {
+    if (owner.kind === 'draft' || part.stagedModelId !== null) {
       const jobs = part.fileJobs.map(({ id }) => id);
       const { count } = await this.locked(owner, userId, async (tx) => {
         await tx.semanticModelContextFileJob.updateMany({ where: { id: { in: jobs }, status: 'running' }, data: { cancelRequestedAt: new Date() } });
-        return tx.semanticModelContextPart.deleteMany({ where: { id: fileId, ...ownerColumns(owner), ...(owner.kind === 'model' ? { stagedAt: { not: null } } : {}) } });
+        return tx.semanticModelContextPart.deleteMany({ where: { id: fileId, ...uploadColumns(owner) } });
       });
       jobs.forEach((id) => this.jobs.cancel(CONTEXT_FILE_JOB, id));
       if (count > 0) return this.logger.log(`Context file ${fileId} of ${owner.kind} ${owner.id} taken back by user ${userId}`);
@@ -257,10 +263,10 @@ export class ContextFilesService {
       await this.assertRoom(tx, owner, userId);
       const part = await tx.semanticModelContextPart.create({
         data: {
-          ...ownerColumns(owner),
+          ...uploadColumns(owner),
           // In a model its place is given when it joins the context
           ...(owner.kind === 'draft' ? { position: await this.drafts.nextPosition(tx, owner.id) } : { position: 0, stagedAt: new Date() }),
-          kind: type.kind,
+          ...toKindColumns(type.kind),
           title: name,
           text: '',
           ...toFileColumns(file),
@@ -309,12 +315,18 @@ export class ContextFilesService {
     const errorCode = readCode ? fileCodeOf(readCode) : undefined;
     await job.stepEnded('read_file', errorCode ? 'failed' : 'done', errorCode);
     if (!errorCode) await job.stepStarted('save_text');
+    let joined: boolean;
     try {
-      await this.writes.run(owner.id, () => this.store(owner, fileId, read, userId, work.staged, (tx) => job.proveIn(tx)));
+      joined = await this.writes.run(owner.id, () => this.store(owner, fileId, read, userId, work.staged, (tx) => job.proveIn(tx)));
     } catch (error) {
       // The file was removed, or goes with the model or the draft
       if (!(error instanceof JobCancelledError) && !isSemanticModelDeleting(error) && !isDraftNotFound(error)) throw error;
       return job.end('cancelled');
+    }
+    if (!errorCode && !joined) {
+      await job.stepEnded('save_text', 'failed', NO_ROOM);
+      await job.end('failed', { errorCode: NO_ROOM });
+      return this.logger.log(`Context file ${fileId} of model ${owner.id} read, and waits: the context has no room for it`);
     }
     if (!errorCode) {
       await job.stepEnded('save_text', 'done');
@@ -354,7 +366,7 @@ export class ContextFilesService {
     }
   }
 
-  /** What was read goes into the part, which joins the context unless a person is to save it. `prove` runs in the transaction. */
+  /** What was read goes into the part, which joins the context unless a person is to save it. False when it was to join and the context is full. `prove` runs in the transaction. */
   private async store(
     owner: ContextOwner,
     fileId: string,
@@ -362,20 +374,22 @@ export class ContextFilesService {
     userId: string,
     staged: boolean,
     prove: (tx: Prisma.TransactionClient) => Promise<void>,
-  ): Promise<void> {
+  ): Promise<boolean> {
     // A draft that was saved meanwhile has split the empty text
     const data = { text: read.text, ...toFileColumns(read.file), sectionsSplitterVersion: null };
     if (owner.kind === 'model' && !staged) {
-      if (!(await this.context.addReadFile(owner.id, fileId, read, userId, prove))) throw new JobCancelledError();
-      return;
+      const outcome = await this.context.addReadFile(owner.id, fileId, read, userId, prove);
+      if (outcome === 'removed') throw new JobCancelledError();
+      return outcome === 'added';
     }
     const { count } = await this.locked(owner, userId, async (tx) => {
       await prove(tx);
       // A file of a draft that a person gave another text meanwhile keeps that one
-      const waiting = owner.kind === 'draft' ? { fileName: { not: null }, readStatus: null } : { stagedAt: { not: null } };
-      return tx.semanticModelContextPart.updateMany({ where: { id: fileId, ...ownerColumns(owner), ...waiting }, data });
+      const waiting = owner.kind === 'draft' ? { fileName: { not: null }, readStatus: null } : {};
+      return tx.semanticModelContextPart.updateMany({ where: { id: fileId, ...uploadColumns(owner), ...waiting }, data });
     });
     if (count === 0) throw new JobCancelledError();
+    return true;
   }
 
   /** The file is stored and stays so whatever happens here. */
@@ -394,7 +408,7 @@ export class ContextFilesService {
   private async endAbandoned(id: string): Promise<boolean> {
     const row = await this.prisma.semanticModelContextFileJob.findFirst({
       where: { id, ...abandoned() },
-      select: { userId: true, staged: true, semanticModelId: true, draftId: true, steps: true, part: { select: { id: true, ...CONTEXT_FILE_SELECT } } },
+      select: { userId: true, staged: true, semanticModelId: true, draftId: true, steps: true, part: { select: { id: true, stagedModelId: true, ...CONTEXT_FILE_SELECT } } },
     });
     if (!row) return false;
     const steps = CONTEXT_FILE_STEPS.parse(row.steps);
@@ -410,6 +424,8 @@ export class ContextFilesService {
     try {
       if (!owner || !row.part || !file) await end(this.prisma, 'cancelled', resumeSteps(steps), null);
       else if (file.readStatus === 'unreadable') await end(this.prisma, 'failed', steps, file.readCode && fileCodeOf(file.readCode));
+      // Stored, and not in the context it was to join
+      else if (file.readStatus && row.part.stagedModelId && !row.staged) await end(this.prisma, 'failed', steps, NO_ROOM);
       else if (file.readStatus) await end(this.prisma, 'completed', steps.map((step) => ({ ...step, state: 'done' })), null);
       else {
         await this.store(owner, row.part.id, unreadable(file, 'READER_STOPPED'), row.userId, row.staged, (tx) =>
@@ -432,8 +448,12 @@ export class ContextFilesService {
   private async find(owner: ContextOwner, fileId: string, userId: string) {
     if (owner.kind === 'draft') await this.assertOwner(owner, userId);
     const part = await this.prisma.semanticModelContextPart.findFirst({
-      where: { id: fileId, ...ownerColumns(owner), fileName: { not: null }, OR: [{ stagedAt: null }, { addedById: userId }] },
-      select: { kind: true, stagedAt: true, ...CONTEXT_FILE_SELECT, fileJobs: LAST_JOB },
+      where: {
+        id: fileId,
+        fileName: { not: null },
+        ...(owner.kind === 'draft' ? { draftId: owner.id } : { OR: [{ semanticModelId: owner.id }, { stagedModelId: owner.id, addedById: userId }] }),
+      },
+      select: { ...CONTEXT_KIND_SELECT, stagedModelId: true, ...CONTEXT_FILE_SELECT, fileJobs: LAST_JOB },
     });
     if (!part) throw contextFileNotFound();
     return part;
@@ -455,13 +475,14 @@ export class ContextFilesService {
     assertModelNotDeleting(model);
   }
 
-  /** 409 `CONTEXT_FILE_LIMIT`: the files of the context, those still read that will join it, and those this person has uploaded for it. */
+  /** 409 `CONTEXT_FILE_LIMIT`: the files of the context, those still read that will join it, and those this person has uploaded for it. The uploads of others that wait to be saved take no place. */
   private async assertRoom(client: Pick<Prisma.TransactionClient, 'semanticModelContextPart'>, owner: ContextOwner, userId: string): Promise<void> {
     const count = await client.semanticModelContextPart.count({
       where: {
-        ...ownerColumns(owner),
         kind: { not: 'text' },
-        OR: [{ stagedAt: null }, { addedById: userId }, { fileJobs: { some: { staged: false, status: 'running' } } }],
+        ...(owner.kind === 'draft'
+          ? { draftId: owner.id }
+          : { OR: [{ semanticModelId: owner.id }, { stagedModelId: owner.id, addedById: userId }, joiningFiles(owner.id)] }),
       },
     });
     if (count >= MAX_CONTEXT_FILES) throw contextFileLimit();

@@ -9,7 +9,7 @@ import { changeHistoryTables } from '../../../../test/helpers/change-history-tab
  * model (SMC.7) with their sections (#1338) and its sources (#638) are tables too, joined by `select` or
  * `include`; a model created without sources gets one for its connection.
  * Supports the where
- * operators the service uses: equality, in, not, lt, gt, startsWith, contains
+ * operators the service uses: equality, in, notIn, not, lt, gt, startsWith, contains
  * (insensitive), AND, OR and a JSON path equals.
  */
 type Row = Record<string, any>;
@@ -19,6 +19,9 @@ function matchValue(value: any, cond: any): boolean {
   if (cond === null) return value === null || value === undefined;
   if (typeof cond !== 'object' || cond instanceof Date) return value === cond;
   if ('in' in cond) return cond.in.includes(value);
+  if ('notIn' in cond) return !cond.notIn.includes(value);
+  // A relation: the rows a test put in the column
+  if ('some' in cond) return ((value ?? []) as Row[]).some((r) => matches(r, cond.some));
   if ('not' in cond) return value !== cond.not;
   if ('lt' in cond) return value !== null && value !== undefined && value < cond.lt;
   if ('gt' in cond) return value !== null && value !== undefined && value > cond.gt;
@@ -150,7 +153,7 @@ function table(rows: Row[], defaults: () => Row, unique?: (a: Row, b: Row) => bo
 
 /** The columns of a file (#1337) of a context part that is none. */
 const NO_FILE = {
-  fileName: null, mime: null, bytes: null, sha256: null, readStatus: null, readCode: null, pages: null, pagesWithoutText: null, chars: null, pageStarts: null, stagedAt: null, sectionsSplitterVersion: null,
+  fileName: null, mime: null, bytes: null, sha256: null, readStatus: null, readCode: null, pages: null, pagesWithoutText: null, chars: null, pageStarts: null, isSql: false, stagedModelId: null, stagedAt: null, sectionsSplitterVersion: null,
 };
 
 export function createFakePrisma() {
@@ -215,7 +218,7 @@ export function createFakePrisma() {
     semanticModelContextPart: table(
       contextParts,
       () => ({ title: '', addedById: null, addedAt: new Date(), ...NO_FILE }),
-      (a, b) => a.id === b.id || (a.semanticModelId === b.semanticModelId && a.position === b.position),
+      (a, b) => a.id === b.id || (!!a.semanticModelId && a.semanticModelId === b.semanticModelId && a.position === b.position),
     ),
     semanticModelContextSection: table(contextSections, () => ({ scope: 'general', targets: [], matchedAtModelVersion: null })),
     semanticModelElement: table(

@@ -4,6 +4,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { isRegenerationPlan } from '../regeneration/regeneration-types';
 import { contentId } from './content-id';
 import { CONTEXT_FILE_SELECT, type ContextFileColumns } from './context-file-facts';
+import { CONTEXT_KIND_SELECT, toKindColumns, withKind } from './context-part-kind';
 import { joinContextParts, readableParts, storedRunParts, textAsParts, type ContextPartContent } from './context-parts';
 import { normalizeGenerationContext } from './generation-context';
 import { plannedContext } from '../sources/generation-plan';
@@ -27,14 +28,14 @@ export interface RunContextSource extends RunContextPart {
 }
 
 /** A part as it is stored for a run: `id` is null for one of an older run, which is no row of its own. */
-export type StoredRunPart = ContextPartContent & ContextFileColumns & { id: string | null };
+export type StoredRunPart = ContextPartContent & ContextFileColumns & { id: string | null; isSql?: never };
 
 export const RUN_CONTEXT_SELECT = { id: true, semanticModelId: true, plan: true, contextParts: true, instructions: true } as const satisfies Prisma.SemanticModelRunSelect;
 
 /** What the context of a run is read from. */
 export type RunContextRow = Prisma.SemanticModelRunGetPayload<{ select: typeof RUN_CONTEXT_SELECT }>;
 
-const PART = { id: true, kind: true, title: true, text: true, ...CONTEXT_FILE_SELECT } as const satisfies Prisma.SemanticModelContextPartSelect;
+const PART = { id: true, ...CONTEXT_KIND_SELECT, title: true, text: true, ...CONTEXT_FILE_SELECT } as const satisfies Prisma.SemanticModelContextPartSelect;
 
 /** The columns of a part that is no file Knecta read. */
 export const NO_FILE: ContextFileColumns = {
@@ -59,7 +60,7 @@ const partId = (runId: string, position: number): string => contentId(`semantic-
 export async function addRunParts(tx: Prisma.TransactionClient, runId: string, parts: readonly ContextPartContent[], userId: string): Promise<void> {
   if (parts.length === 0) return;
   await tx.semanticModelContextPart.createMany({
-    data: parts.map(({ kind, title, text }, position) => ({ runId, position, kind, title, text, addedById: userId })),
+    data: parts.map(({ kind, title, text }, position) => ({ runId, position, ...toKindColumns(kind), title, text, addedById: userId })),
   });
 }
 
@@ -99,8 +100,8 @@ export class RunContextService {
   }
 
   /** The parts that are rows of the run: until its model is saved. */
-  ownPartsOf(runId: string): Promise<(StoredRunPart & { id: string })[]> {
-    return this.prisma.semanticModelContextPart.findMany({ where: { runId }, select: PART, orderBy: { position: 'asc' } });
+  async ownPartsOf(runId: string): Promise<(StoredRunPart & { id: string })[]> {
+    return (await this.prisma.semanticModelContextPart.findMany({ where: { runId }, select: PART, orderBy: { position: 'asc' } })).map(withKind);
   }
 
   /** `partsOf` for a caller that has only the id; none for a run that is gone. */
@@ -151,7 +152,7 @@ export class RunContextService {
     return [...saved, ...textAsParts(rest.trim())];
   }
 
-  private savedPartsOf(semanticModelId: string): Promise<(StoredRunPart & { id: string })[]> {
-    return this.prisma.semanticModelContextPart.findMany({ where: { semanticModelId, stagedAt: null }, select: PART, orderBy: { position: 'asc' } });
+  private async savedPartsOf(semanticModelId: string): Promise<(StoredRunPart & { id: string })[]> {
+    return (await this.prisma.semanticModelContextPart.findMany({ where: { semanticModelId }, select: PART, orderBy: { position: 'asc' } })).map(withKind);
   }
 }

@@ -6,7 +6,7 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
-import { CatalogListingCache } from '../connections/catalog-cache/catalog-listing-cache.service';
+import { CatalogListingCache, type CatalogCacheReadOptions } from '../connections/catalog-cache/catalog-listing-cache.service';
 import { supportsDiscovery, tableSearchReach } from '../connections/drivers';
 import type { ColumnInfo, TableInfo, TableSearch } from '../connections/drivers/driver.interface';
 import { classifyWarehouseError, isWarehouseTimeout, NoWarehouseError, UnityCatalogRequiredError } from '../connections/drivers/warehouse-error';
@@ -107,12 +107,14 @@ export interface CatalogDatabases extends CatalogLevel<CatalogDatabaseEntry> {
   /** The older name of `items`. */
   databases: CatalogDatabaseEntry[];
   listing: CatalogListingStatus;
+  readAt?: string;
 }
 
 export interface CatalogSchemas extends CatalogLevel<CatalogSchemaEntry> {
   database: string;
   /** The older name of `items`. */
   schemas: CatalogSchemaEntry[];
+  readAt?: string;
 }
 
 export interface CatalogTableItem {
@@ -149,7 +151,12 @@ export interface CatalogTablesPage {
   hasMore: boolean;
   partial: CatalogPartial[];
   scope: { connectionId: string; searched: CatalogScope }[];
+  /** With `refresh`: when it was read again, for `notBefore` of what follows. */
+  readAt?: string;
 }
+
+/** How old a listing in memory may be for one request. */
+type ListingAge = Pick<CatalogCacheReadOptions, 'refresh' | 'notBefore'>;
 
 /** A table reference, with what a selection shows of it. */
 export interface CatalogTableRef {
@@ -268,10 +275,11 @@ export class CatalogService {
     const [connection] = await this.loadConnections([connectionId]);
     const started = Date.now();
     const asked = query.database;
-    if (asked === undefined) return this.browseDatabases(connection, query);
+    const { age, readAt } = ageOf(query);
+    if (asked === undefined) return { ...(await this.browseDatabases(connection, query, age)), ...readAt };
 
     const { database, schemas } = await withTimeLimit(this.timeLimits.single, async (signal) => {
-      const discovery = this.discoveryOf(connection, { signal, refresh: query.refresh });
+      const discovery = this.discoveryOf(connection, { signal, ...age });
       const name = await this.requireDatabase(connection, discovery, asked, signal);
       const target = { connectionId, databaseName: name };
       const read = await orTimedOut(signal, () => readSchemas(discovery, target, { signal }));
@@ -280,25 +288,26 @@ export class CatalogService {
 
     const { items: names, ...page } = levelOf(schemas, (name) => name, query);
     const counted = await withTimeLimit(this.timeLimits.perConnection, (signal) =>
-      this.countSchemas(connection, database, names, signal, query.refresh),
+      this.countSchemas(connection, database, names, signal, age),
     );
     this.logger.log(
       `Catalog tree of connection ${connectionId}: ${counted.length} schema(s), ` +
         `${counted.filter((s) => s.tableCount === null).length} not counted, in ${Date.now() - started} ms`,
     );
-    return { database, items: counted, ...page, schemas: counted };
+    return { database, items: counted, ...page, schemas: counted, ...readAt };
   }
 
   /** `GET /api/catalog/tables`. */
   async listTables(query: CatalogTablesQuery): Promise<CatalogTablesPage> {
-    const { page, pageSize, sort, refresh } = query;
+    const { page, pageSize, sort } = query;
+    const { age, readAt } = ageOf(query);
     const start = (page - 1) * pageSize;
     const byRows = sort === 'rows';
     const reads: SearchReads = byRows
       ? { limit: () => MAX_SORTED_BY_ROWS, once: true }
       : { limit: (statement) => Math.min(SEARCH_CHUNK * 2 ** statement, MAX_SEARCH_CHUNK) };
     // One table more than the page, which tells whether there is another page
-    const { tables, total, partial, scope } = await this.findTables(query, reads, byRows ? [0, Infinity] : [start, start + pageSize + 1], refresh);
+    const { tables, total, partial, scope } = await this.findTables(query, reads, byRows ? [0, Infinity] : [start, start + pageSize + 1], age);
     const items = byRows ? tables.sort(comparatorFor('rows')).slice(start, start + pageSize + 1) : tables;
     return {
       items: items.slice(0, pageSize),
@@ -310,13 +319,14 @@ export class CatalogService {
       hasMore: items.length > pageSize,
       partial,
       scope,
+      ...readAt,
     };
   }
 
   /** `POST /api/catalog/tables/resolve`: every table the filter matches; 422 above `CATALOG_MAX_SELECTION`. */
-  async resolveTables(filter: CatalogTableFilter): Promise<ResolvedTables> {
+  async resolveTables(filter: CatalogTableFilter, query: { notBefore?: string } = {}): Promise<ResolvedTables> {
     const enough = CATALOG_MAX_SELECTION + 1;
-    const { tables, total, partial } = await this.findTables(filter, { limit: () => enough }, [0, enough]);
+    const { tables, total, partial } = await this.findTables(filter, { limit: () => enough }, [0, enough], ageOf(query).age);
     if (tables.length > CATALOG_MAX_SELECTION) {
       // What was not read in full (a cut search, a failed connection) gives only a lower bound, which is no total
       const matches = partial.length === 0 ? total : null;
@@ -399,15 +409,15 @@ export class CatalogService {
     return connections;
   }
 
-  private discoveryOf(connection: CatalogConnection, options: { signal?: AbortSignal; refresh?: boolean } = {}): CachedDiscovery {
+  private discoveryOf(connection: CatalogConnection, options: ListingAge & { signal?: AbortSignal } = {}): CachedDiscovery {
     return new CachedDiscovery(this.discovery, this.cache, connection, options);
   }
 
   /** Every database the login can read, with the saved one marked; the saved one alone when they cannot be listed. */
-  private async browseDatabases(connection: CatalogConnection, query: LevelQuery & { refresh: boolean }): Promise<CatalogDatabases> {
+  private async browseDatabases(connection: CatalogConnection, query: LevelQuery, age: ListingAge): Promise<CatalogDatabases> {
     const started = Date.now();
     const read = await withTimeLimit(this.timeLimits.single, (signal) =>
-      this.listedDatabases(connection, this.discoveryOf(connection, { signal, refresh: query.refresh }), signal),
+      this.listedDatabases(connection, this.discoveryOf(connection, { signal, ...age }), signal),
     );
     const saved = savedDatabase(connection, read.status === 'checked' ? read.items : []);
     const names = read.status !== 'checked' && saved !== undefined && read.reasonCode !== 'unity_catalog_required' ? [saved] : databasesToBrowse(connection, itemsOf(connection, read));
@@ -428,9 +438,9 @@ export class CatalogService {
     database: string,
     schemas: string[],
     signal: AbortSignal,
-    refresh: boolean,
+    age: ListingAge,
   ): Promise<CatalogSchemaEntry[]> {
-    const discovery = this.discoveryOf(connection, { signal, refresh });
+    const discovery = this.discoveryOf(connection, { signal, ...age });
     try {
       const counts = (await discovery.countTables(connection.id, database)).data;
       if (counts?.schemas) {
@@ -510,9 +520,9 @@ export class CatalogService {
     filter: CatalogTableFilter,
     reads: SearchReads,
     window: [from: number, to: number],
-    refresh = false,
+    age: ListingAge,
   ): Promise<{ tables: CatalogTableItem[] } & Pick<CatalogTablesPage, 'total' | 'partial' | 'scope'>> {
-    const { streams, partial, scope } = await this.search(filter, reads, window[1], refresh);
+    const { streams, partial, scope } = await this.search(filter, reads, window[1], age);
     return { tables: mergeStreams(streams, comparatorFor('name'), ...window), total: totalOf(streams), partial, scope };
   }
 
@@ -526,7 +536,7 @@ export class CatalogService {
     filter: SearchFilter,
     reads: SearchReads,
     readTo: number,
-    refresh = false,
+    age: ListingAge = {},
   ): Promise<{ streams: TableStream[] } & Pick<CatalogTablesPage, 'partial' | 'scope'>> {
     const connections = await this.loadConnections(filter.connectionIds);
     const started = Date.now();
@@ -535,7 +545,7 @@ export class CatalogService {
         connections
           .filter((c) => !filter.type || (filter.type === 'files') === (kindOf(c.dbType) === 'files'))
           .map(async (connection) => {
-            const search = await this.openSearch(connection, filter, reads, signal, refresh);
+            const search = await this.openSearch(connection, filter, reads, signal, age);
             // Here, not while merging: a connection that hangs must not use up the time of the others
             await Promise.all(search.streams.map((s) => s.readTo(readTo)));
             return search;
@@ -563,9 +573,9 @@ export class CatalogService {
     filter: SearchFilter,
     reads: SearchReads,
     signal: AbortSignal,
-    refresh: boolean,
+    age: ListingAge,
   ): Promise<ConnectionSearch> {
-    const discovery = this.discoveryOf(connection, { signal, refresh });
+    const discovery = this.discoveryOf(connection, { signal, ...age });
     const reach = discovery.searches ? tableSearchReach(connection.dbType) : undefined;
     const search: ConnectionSearch = {
       connectionId: connection.id,
@@ -702,6 +712,18 @@ export class CatalogService {
 }
 
 type LevelQuery = Partial<Pick<CatalogTreeQuery, 'q' | 'page' | 'pageSize'>>;
+
+/**
+ * A refresh reads again what was read before now, and answers that instant:
+ * the pages and searches that follow send it back as `notBefore`, so that a
+ * server that did not see the refresh does not answer from an older listing
+ * (#1430). An instant in the future counts as now.
+ */
+function ageOf({ refresh, notBefore }: { refresh?: boolean; notBefore?: string }): { age: ListingAge; readAt?: { readAt: string } } {
+  const now = Date.now();
+  if (refresh) return { age: { refresh: true, notBefore: now }, readAt: { readAt: new Date(now).toISOString() } };
+  return { age: notBefore === undefined ? {} : { notBefore: Math.min(Date.parse(notBefore), now) } };
+}
 
 /** The page of a level's entries whose name holds the text asked for. */
 function levelOf<T>(entries: T[], nameOf: (entry: T) => string, { q, page = 1, pageSize = CATALOG_PAGE_SIZE }: LevelQuery): CatalogLevel<T> {

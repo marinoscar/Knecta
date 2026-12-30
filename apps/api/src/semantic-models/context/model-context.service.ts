@@ -97,7 +97,7 @@ export class ModelContextService {
       // Without a file it is what the person typed, and goes as it is
       return always(documents.length > 0 ? wholeContext(notes, documents) : context);
     }
-    const files = { semanticModelId, stagedAt: null, kind: { not: 'text' as const } };
+    const files = { semanticModelId, kind: { not: 'text' as const } };
     if (contextUsed !== 'model' || !(await this.prisma.semanticModelContextPart.count({ where: files }))) {
       assertGeneralFits(plan, context.length, []);
       return always(context);
@@ -105,7 +105,7 @@ export class ModelContextService {
 
     await this.sections.refresh(semanticModelId);
     const typed = await this.prisma.semanticModelContextPart.findMany({
-      where: { semanticModelId, stagedAt: null, kind: 'text' },
+      where: { semanticModelId, kind: 'text' },
       orderBy: { position: 'asc' },
       select: { id: true, kind: true, title: true, text: true },
     });
@@ -160,7 +160,7 @@ export class ModelContextService {
   }
 
   /** In document order, without their texts. */
-  private async sectionsOf(files: { semanticModelId: string; stagedAt: null; kind: { not: 'text' } }): Promise<ContextSection[]> {
+  private async sectionsOf(files: { semanticModelId: string; kind: { not: 'text' } }): Promise<ContextSection[]> {
     const parts = await this.prisma.semanticModelContextPart.findMany({
       where: files,
       orderBy: { position: 'asc' },

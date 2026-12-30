@@ -5,6 +5,7 @@ import { ago } from '../../common/jobs/job-timing';
 import { PrismaService } from '../../prisma/prisma.service';
 import { runBulkTransaction } from '../elements/element-batch';
 import { CONTEXT_FILE_JOB, LAST_JOB, LOST } from '../context/context-file-job';
+import { toKindColumns, withKind } from '../context/context-part-kind';
 import { contextFileReading, PART_SELECT } from '../context/context-part-rows';
 import { changedAfter, draftNotFound, isBeingRead, isLost, lockDraft } from '../context/draft-context.service';
 import { NO_FILE, RUN_CONTEXT_SELECT, RunContextService, toSource, type RunContextSource } from '../context/run-context.service';
@@ -143,8 +144,9 @@ export class ModelDraftsService {
       });
       if (copied && copied.parts.length > 0) {
         await tx.semanticModelContextPart.createMany({
-          data: copied.parts.map(({ id: _id, pageStarts, ...part }, position) => ({
+          data: copied.parts.map(({ id: _id, kind, pageStarts, ...part }, position) => ({
             ...part,
+            ...toKindColumns(kind),
             // `null` alone would not empty a JSON column
             ...(pageStarts === null ? {} : { pageStarts }),
             draftId: created.id,
@@ -221,7 +223,7 @@ export class ModelDraftsService {
       // Without how each table was added
       selection: normalizeSelection(selection),
       queryHistory: choiceOf(draft),
-      parts: draft.contextParts.map(toSource),
+      parts: draft.contextParts.map((part) => toSource(withKind(part))),
       handOver: async (tx, runId) => {
         const last = await lockDraft(tx, id, userId);
         if (last.getTime() !== draft.updatedAt.getTime()) throw new DraftChangedError();

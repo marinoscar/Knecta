@@ -89,7 +89,9 @@ describeIfDb('Context files of a semantic model (PostgreSQL, #1337)', () => {
       .set('If-Match', String((await context(modelId)).modelVersion))
       .send({ parts });
   const versionOf = async (modelId: string) => (await db.semanticModel.findUniqueOrThrow({ where: { id: modelId } })).modelVersion;
-  const partsOf = (semanticModelId: string) => db.semanticModelContextPart.findMany({ where: { semanticModelId }, orderBy: [{ position: 'asc' }, { addedAt: 'asc' }] });
+  /** The parts of the context and the uploads that wait to be saved. */
+  const ofModel = (id: string) => ({ OR: [{ semanticModelId: id }, { stagedModelId: id }] });
+  const partsOf = (id: string) => db.semanticModelContextPart.findMany({ where: ofModel(id), orderBy: [{ position: 'asc' }, { addedAt: 'asc' }] });
   const audits = (targetId: string, action: string) =>
     db.auditEvent.findMany({ where: { targetId, action: `semantic_model.${action}` }, orderBy: { createdAt: 'asc' } });
   const jobOf = (id: string) => db.semanticModelContextFileJob.findUniqueOrThrow({ where: { id } });
@@ -186,7 +188,7 @@ describeIfDb('Context files of a semantic model (PostgreSQL, #1337)', () => {
       expect(sql).toMatchObject({ kind: 'sql', readStatus: 'read' });
 
       const rows = await partsOf(id);
-      expect(rows.map((r) => [r.kind, r.position, r.stagedAt])).toEqual([['file', 0, null], ['sql', 1, null]]);
+      expect(rows.map((r) => [r.kind, r.isSql, r.position, r.stagedAt])).toEqual([['file', false, 0, null], ['file', true, 1, null]]);
       const second = rows[0].text.indexOf('Fin del manual');
       expect(rows[0].pageStarts).toEqual([0, second, second]);
       expect(rows[0].sha256).toMatch(/^[0-9a-f]{64}$/);
@@ -337,7 +339,7 @@ describeIfDb('Context files of a semantic model (PostgreSQL, #1337)', () => {
 
       expect(answers.map((a) => a.status).sort()).toEqual([202, 202, 409, 409, 409]);
       expect(answers.find((a) => a.status === 409)!.body).toMatchObject({ code: 'CONTEXT_FILE_LIMIT', details: { maxFiles: 50 } });
-      expect(await db.semanticModelContextPart.count({ where: { semanticModelId: id } })).toBe(50);
+      expect(await db.semanticModelContextPart.count({ where: ofModel(id) })).toBe(50);
       for (const answer of answers.filter((a) => a.status === 202)) await api(ana, 'delete', `${files(id)}/${answer.body.data.fileId}`).expect(204);
     });
 
@@ -410,7 +412,7 @@ describeIfDb('Context files of a semantic model (PostgreSQL, #1337)', () => {
     async function abandonedJob(staged: boolean) {
       const id = await makeModel();
       const part = await db.semanticModelContextPart.create({
-        data: { semanticModelId: id, position: 0, kind: 'file', title: 'x.md', fileName: 'x.md', text: '', addedById: ana.id, stagedAt: new Date() },
+        data: { stagedModelId: id, position: 0, kind: 'file', title: 'x.md', fileName: 'x.md', text: '', addedById: ana.id, stagedAt: new Date() },
       });
       const job = await db.semanticModelContextFileJob.create({
         data: {
@@ -476,8 +478,8 @@ describeIfDb('Context files of a semantic model (PostgreSQL, #1337)', () => {
       const scanned = await added(ana, id, 'escaneo.pdf', pdfOf([null]));
       const withFiles = await versionOf(id);
       const columns = async () =>
-        (await partsOf(id)).map(({ kind, title, text, fileName, mime, bytes, sha256, readStatus, readCode, pages, pagesWithoutText, chars, pageStarts }) => ({
-          kind, title, text, fileName, mime, bytes, sha256, readStatus, readCode, pages, pagesWithoutText, chars, pageStarts,
+        (await partsOf(id)).map(({ kind, isSql, title, text, fileName, mime, bytes, sha256, readStatus, readCode, pages, pagesWithoutText, chars, pageStarts }) => ({
+          kind, isSql, title, text, fileName, mime, bytes, sha256, readStatus, readCode, pages, pagesWithoutText, chars, pageStarts,
         }));
       const before = await columns();
       await api(ana, 'delete', `${files(id)}/${pdf.fileId}`).expect(204);

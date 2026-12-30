@@ -50,16 +50,14 @@ const LOCKING: Record<string, { outside?: string[] }> = {
     // The state of a live run: a model with one is not deleted
     outside: ['semanticModelRun.updateMany(', 'semanticModelRun.updateMany('],
   },
-  'semantic-models/semantic-models.service.ts': {
-    // The removal of an ended run
-    outside: ['semanticModelRun.delete('],
-  },
+  'semantic-models/semantic-models.service.ts': {},
   'semantic-models/utils/backfill-extensions.ts': {},
 };
 
 /** They write without the lock, for the reason given. */
 const EXCEPTIONS: Record<string, string> = {
   'connections/connection-removal.ts': 'deletes ended runs only',
+  'semantic-models/runs/remove-ended-run.ts': 'deletes one ended run, under the lock of the run',
   'semantic-models/agent/nodes/persist-model.ts': 'creates a new model, which nobody can be deleting',
   'semantic-models/agent/run-cancellation.ts': 'changes the state of a live run, and a model with one is not deleted',
   'semantic-models/interchange/model-from-file.service.ts': 'creates a new model, which nobody can be deleting',

@@ -4,6 +4,7 @@ import { transactionLimits } from '../../../common/request-budget';
 import { pacer } from '../../../common/utils/yield-to-event-loop';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { SemanticModelSourcesService } from '../../sources/semantic-model-sources.service';
+import { CONTEXT_KIND_SELECT, withKind } from '../context-part-kind';
 import type { ContextPartKind } from '../context-parts';
 import { sectionMatcher, type MatchableSection, type SectionMatch } from './match-sections';
 import { modelVocabulary } from './section-vocabulary';
@@ -97,8 +98,8 @@ export class ContextSectionsService {
     for (const { id } of parts) {
       // The lock first, and then the text: another writer may have changed it
       const { count } = await tx.semanticModelContextPart.updateMany({ where: { id, ...NOT_SPLIT }, data: { sectionsSplitterVersion: SECTIONS_SPLITTER_VERSION } });
-      const part = count > 0 && (await tx.semanticModelContextPart.findUnique({ where: { id }, select: { id: true, kind: true, title: true, text: true, pageStarts: true } }));
-      if (part) await this.rewrite(tx, part);
+      const part = count > 0 && (await tx.semanticModelContextPart.findUnique({ where: { id }, select: { id: true, ...CONTEXT_KIND_SELECT, title: true, text: true, pageStarts: true } }));
+      if (part) await this.rewrite(tx, withKind(part));
     }
   }
 
@@ -109,7 +110,7 @@ export class ContextSectionsService {
 
   /** The sections of the saved context of a model as they should be: every part split, and matched with its datasets of now. */
   async refresh(semanticModelId: string): Promise<void> {
-    const pending = await this.prisma.semanticModelContextPart.findMany({ where: { semanticModelId, stagedAt: null, ...NOT_SPLIT }, select: { id: true } });
+    const pending = await this.prisma.semanticModelContextPart.findMany({ where: { semanticModelId, ...NOT_SPLIT }, select: { id: true } });
     for (const { id } of pending) await this.splitPart(id);
     await this.matchModel(semanticModelId);
   }
@@ -117,10 +118,11 @@ export class ContextSectionsService {
   /** One section of the saved context of a model, by its id; null when there is none. */
   async sectionOf(semanticModelId: string, id: string) {
     await this.refresh(semanticModelId);
-    return this.prisma.semanticModelContextSection.findFirst({
-      where: { id, part: { semanticModelId, stagedAt: null } },
-      select: { id: true, heading: true, pageFrom: true, pageTo: true, text: true, part: { select: { id: true, title: true, fileName: true, kind: true } } },
+    const section = await this.prisma.semanticModelContextSection.findFirst({
+      where: { id, part: { semanticModelId } },
+      select: { id: true, heading: true, pageFrom: true, pageTo: true, text: true, part: { select: { id: true, title: true, fileName: true, ...CONTEXT_KIND_SELECT } } },
     });
+    return section && { ...section, part: withKind(section.part) };
   }
 
   /**
@@ -172,7 +174,7 @@ export class ContextSectionsService {
   private async matchModel(semanticModelId: string): Promise<void> {
     const now = await this.prisma.semanticModel.findUnique({ where: { id: semanticModelId }, select: { modelVersion: true } });
     // What a person typed is general, whatever it names
-    const files = await this.prisma.semanticModelContextPart.findMany({ where: { semanticModelId, stagedAt: null, kind: { not: 'text' } }, select: { id: true } });
+    const files = await this.prisma.semanticModelContextPart.findMany({ where: { semanticModelId, kind: { not: 'text' } }, select: { id: true } });
     if (!now || files.length === 0) return;
     const behind = (version: number) =>
       ({

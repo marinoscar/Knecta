@@ -23,6 +23,7 @@ import { createHash } from 'crypto';
 import { attachDomain, attachDomainList, detachDomain, detachDomainList } from '../semantic-models/domains/domain-document';
 import { definitionOf, ELEMENT_KINDS, metricKey, splitChildKey, type ElementKind } from '../semantic-models/elements/element-document';
 import { CONTEXT_FILE_SELECT, type ContextFileFacts } from '../semantic-models/context/context-file-facts';
+import { CONTEXT_KIND_SELECT } from '../semantic-models/context/context-part-kind';
 import {
   HistoryStateError,
   type ElementRowSide,
@@ -78,7 +79,7 @@ export interface ModelElementRow {
 }
 
 /** The columns of `semantic_model_context_parts` that a state reads, to be ordered by `position`. */
-export const MODEL_CONTEXT_SELECT = { id: true, kind: true, title: true, text: true, ...CONTEXT_FILE_SELECT } as const;
+export const MODEL_CONTEXT_SELECT = { id: true, ...CONTEXT_KIND_SELECT, title: true, text: true, ...CONTEXT_FILE_SELECT } as const;
 
 export interface ModelContextPart {
   id: string | null;

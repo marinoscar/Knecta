@@ -16,6 +16,9 @@ export const CONTEXT_FILE_KEPT_MS = 24 * 60 * 60 * 1000;
 type FileCode = Lowercase<DocumentReadCode>;
 export const fileCodeOf = (code: DocumentReadCode) => code.toLowerCase() as FileCode;
 
+/** The context was filled while the file was read: it is stored, and waits for its person to save it. */
+export const NO_ROOM = 'context_file_limit';
+
 export const CONTEXT_FILE_STEPS = new JobSteps(
   [
     // Waits while other files are read; `done` of `total` pages of a PDF
@@ -24,7 +27,7 @@ export const CONTEXT_FILE_STEPS = new JobSteps(
     // SCE.4 (#1338): skipped when it could not be done; the first read of the sections makes them then
     { key: 'split_sections', weight: 5 },
   ],
-  DOCUMENT_READ_CODES.map(fileCodeOf),
+  [...DOCUMENT_READ_CODES.map(fileCodeOf), NO_ROOM],
 );
 
 export interface ContextFileCounts {
