@@ -25,6 +25,7 @@ import type { AnswerUsage } from '../src/data-agent/usage/usage.types';
 import { answer, answerMetadata, baseSql, derive, MODEL } from '../src/data-agent/usage/__tests__/usage.fixture';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { SystemSettingsService } from '../src/settings/system-settings/system-settings.service';
+import { fixedModelChoice } from './helpers/model-choice';
 
 const database = process.env.ANSWER_USAGE_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -248,7 +249,7 @@ describeIfDb('Usage of answers through the services (PostgreSQL integration, #10
     settings = new SystemSettingsService(prisma);
     const recorder = new AnswerUsageRecorder(prisma, settings, new UsageModelFactsReader(prisma));
     record = jest.spyOn(recorder, 'record');
-    chats = new DataAgentService(prisma, { get: () => undefined } as never, new AccessService(prisma), settings, recorder);
+    chats = new DataAgentService(prisma, { get: () => undefined } as never, new AccessService(prisma), fixedModelChoice(), settings, recorder);
     answers = new LiveAnswersService(prisma, undefined, undefined, recorder);
 
     await db.user.create({ data: { id: userId, email: `qu3-${userId}@example.test` } });

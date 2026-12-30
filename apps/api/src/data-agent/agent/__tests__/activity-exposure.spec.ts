@@ -11,7 +11,7 @@ const ACTIVITY = [
 ];
 
 describe('activity exposure (DA5.1)', () => {
-  it('a shared message carries no metadata.activity or answerModel, and its traces no reasoning summary', () => {
+  it('a shared message carries no metadata.activity, of its model the name only (#1393), and its traces no reasoning summary', () => {
     const service = Object.create(DataAgentService.prototype) as any;
     const message = {
       role: 'assistant',
@@ -22,7 +22,7 @@ describe('activity exposure (DA5.1)', () => {
       llmTraces: [{ phase: 'router', callIndex: 0, reasoningSummary: 'PRIVATE_SUMMARY', model: 'm' }],
     };
     const shared = service.sanitizeMessageForShare(message);
-    expect(shared.metadata).toEqual({ plan: { steps: [] } });
+    expect(shared.metadata).toEqual({ plan: { steps: [] }, answerModel: { name: 'Fast' } });
     expect(shared.traces).toEqual([{ phase: 'router', callIndex: 0, model: 'm' }]);
     expect(Object.keys(shared.traces[0]).sort()).toEqual(Object.keys(SHARED_TRACE_SELECT).sort());
     expect(JSON.stringify(shared)).not.toMatch(/PRIVATE_THINKING|PRIVATE_SUMMARY|"activity"/);

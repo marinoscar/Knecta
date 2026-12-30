@@ -445,7 +445,7 @@ describe('Data Agent Answers (Integration)', () => {
       'userId=1',
       'verified=maybe',
       'savable=maybe',
-      `model=${encodeURIComponent('gpt 5')}`,
+      `model=${encodeURIComponent('  ')}`,
       `model=${'a'.repeat(201)}`,
       'from=2026-01-01',
       'from=2026-02-01T00:00:00Z&to=2026-01-01T00:00:00Z',

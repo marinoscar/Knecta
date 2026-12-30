@@ -14,7 +14,7 @@ async function end(gaps: { record: jest.Mock } | undefined, needed?: typeof NEED
     auditEvent: { create: jest.fn().mockResolvedValue({}) },
   };
   const usage = { record: jest.fn().mockResolvedValue(undefined) };
-  const service = new DataAgentService(prisma as never, {} as never, {} as never, undefined, usage as never, gaps as never);
+  const service = new DataAgentService(prisma as never, {} as never, {} as never, {} as never, undefined, usage as never, gaps as never);
   const returned = await service.updateAssistantMessage('m1', 'the answer', structuredClone(METADATA), 'complete', needed);
   return { returned, usage, writes: prisma.dataChatMessage.update.mock.calls };
 }

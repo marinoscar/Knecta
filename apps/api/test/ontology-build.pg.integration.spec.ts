@@ -28,6 +28,7 @@ import { CLAIM_STALE_MS } from '../src/ontologies/worker-claim';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import { fakeGraphFence } from './helpers/graph-fence';
 import { openAccess } from './helpers/open-access';
+import { fixedModelChoice } from './helpers/model-choice';
 
 const database = process.env.BUSINESS_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -190,7 +191,7 @@ describeIfDb('Ontology builds on PostgreSQL (integration)', () => {
 
   it('a chat can be started while a retry runs, and not while a rebuild does', async () => {
     const id = await ontology('ready', { status: 'partial', steps: GRAPH_FAILED });
-    const chats = new DataAgentService(one.prisma as any, {} as any, new AccessService(one.prisma as any));
+    const chats = new DataAgentService(one.prisma as any, {} as any, new AccessService(one.prisma as any), fixedModelChoice());
     const release = one.hold();
     await retry(one, id);
     await expect(chats.createChat({ name: 'Ventas', ontologyId: id } as any, { id: userId, roles: ['admin'] })).resolves.toMatchObject({ ontologyId: id });

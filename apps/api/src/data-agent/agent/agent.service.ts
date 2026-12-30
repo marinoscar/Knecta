@@ -2,7 +2,8 @@ import { Injectable, Logger, NotFoundException, Optional } from '@nestjs/common'
 import { ANSWER_INTERRUPTED, AnswerEndedError, CHAT_DELETED, ChatDeletedError } from '../chat-deleted';
 import { type AnswerEndStatus, AnswerStoppedError, refuseWhenStopped, throwIfStopped, untilStopped } from '../answer-end';
 import { LiveAnswersService } from '../live-answers.service';
-import { answerModelRecord, namedAnswerModel, resolveAnswerModel } from './answer-model';
+import type { ModelChoice } from '../../llm/model-choice.service';
+import { answerModelMetadata, namedAnswerModel, resolveAnswerModel } from './answer-model';
 import { ActivityProgress } from './utils/activity-progress';
 import { withAiUsageDefault } from '../../ai-usage/ai-usage-context';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -122,7 +123,7 @@ class AnswerRun {
   progress?: ActivityProgress;
   tracer?: DataAgentTracer;
   withActivity: <M extends object>(metadata: M) => M = (metadata) => metadata;
-  withDiagnostics: WithDiagnostics = (metadata) => ({ ...metadata, answerModel: answerModelRecord(this.model) });
+  withDiagnostics: WithDiagnostics = (metadata) => ({ ...metadata, ...answerModelMetadata(this.model) });
 
   constructor(
     readonly signal: AbortSignal,
@@ -223,11 +224,11 @@ export class DataAgentAgentService {
   readonly researchRuns: ResearchRunRegistry;
 
   /**
-   * The model a question runs on (#1388): one of `provider` when the chat names
-   * it, else the default model; `dataAgentConfigs` is `agentConfigs.dataAgent`.
+   * The model decided for a question (#1393), as `executeAgent` takes it;
+   * `dataAgentConfigs` is `agentConfigs.dataAgent`.
    */
-  resolveAnswerModel(provider: string | null | undefined, dataAgentConfigs: unknown): Promise<AnswerModel> {
-    return resolveAnswerModel(this.llmService, provider, dataAgentConfigs);
+  resolveAnswerModel(choice: ModelChoice, dataAgentConfigs: unknown): Promise<AnswerModel> {
+    return resolveAnswerModel(this.llmService, choice, dataAgentConfigs);
   }
 
   /** The provider and configuration a benchmark arm names; no registered model takes part. */
@@ -291,7 +292,7 @@ export class DataAgentAgentService {
     options: ExecuteAgentOptions,
   ): Promise<void> {
     const deepResearch = options.mode === 'deep_research';
-    const answerModel = answerModelRecord(run.model);
+    const modelMetadata = answerModelMetadata(run.model);
     // DA5.1: every activity event of the answer is also kept for metadata.activity
     const activityLog = new ActivityRecorder();
     const onEvent = activityLog.wrap(run.emit);
@@ -353,7 +354,7 @@ export class DataAgentAgentService {
         activityLog,
         emit: onEvent,
         diagnose: (metadata, status, answered) =>
-          this.attachDiagnostics({ ...metadata, answerModel, today }, status, {
+          this.attachDiagnostics({ ...metadata, ...modelMetadata, today }, status, {
             messageId, mode, model: run.model, agentSettings: settings, activity: activityLog.list(), sqlErrors: [], ...answered,
           }),
         deps: {
@@ -448,7 +449,7 @@ export class DataAgentAgentService {
     // DIAG2.2 (#544): safe descriptions of the SQL errors of the run, stored with its diagnostics only
     const sqlErrors = new SqlErrorLog();
     const withDiagnostics: WithDiagnostics = (metadata, status, traces) =>
-      this.attachDiagnostics({ ...metadata, answerModel, today: todayMetadata }, status, {
+      this.attachDiagnostics({ ...metadata, ...modelMetadata, today: todayMetadata }, status, {
         messageId,
         mode: deepResearch ? 'deep_research' : 'standard',
         phaseInfo: diagnosticsRun.phaseInfo,
@@ -810,7 +811,7 @@ export class DataAgentAgentService {
         ]),
       ];
       const metadata: DataAgentMessageMetadata = {
-        answerModel,
+        ...modelMetadata,
         today: todayMetadata,
         toolCalls: finalState.toolCalls || [],
         tokensUsed: finalState.tokensUsed || { prompt: 0, completion: 0, total: 0 },
@@ -1186,7 +1187,7 @@ export class DataAgentAgentService {
       const traces = persistTraces();
       const researchMeta = this.researchMetadata(result, limits);
       const common = {
-        answerModel: answerModelRecord(run.model),
+        ...answerModelMetadata(run.model),
         mode: 'deep_research' as const,
         today: ctx.todayMetadata,
         toolCalls: researchToolCalls(result.scope.toolCalls),

@@ -134,7 +134,7 @@ describe('Answers export (Integration)', () => {
     });
   };
   const line = (id: string) =>
-    `2026-12-01T10:00:00.000Z,${ownerId},'${QUESTION},false,standard,answer,down,wrong_number,true,,openai,gpt-5.5,10,5,15,1.5,3,llm_retry; slow_call,${chatId},${id}`;
+    `2026-12-01T10:00:00.000Z,${ownerId},'${QUESTION},false,standard,answer,down,wrong_number,true,,openai,,gpt-5.5,10,5,15,1.5,3,llm_retry; slow_call,${chatId},${id}`;
 
   it('sends the answers of one ontology as CSV', async () => {
     const res = await get(`${one}?format=csv`).expect(200);
@@ -144,7 +144,7 @@ describe('Answers export (Integration)', () => {
     expect([res.headers['x-answers-count'], res.headers['x-answers-total'], res.headers['x-answers-truncated']]).toEqual(['1', '1', 'false']);
     const [header, first, end] = text(res).split('\r\n');
     expect(header).toBe(
-      '\uFEFFasked_at,asked_by,question,follow_up,mode,outcome,rating,reason,review_requested,verified,provider,model,' +
+      '\uFEFFasked_at,asked_by,question,follow_up,mode,outcome,rating,reason,review_requested,verified,provider,model_name,model,' +
         'tokens_prompt,tokens_completion,tokens_total,duration_seconds,model_calls,signals,chat_id,message_id',
     );
     expect(first).toBe(line(answerId));
@@ -262,7 +262,7 @@ describe('Answers export (Integration)', () => {
   it('400 for a format or filter that is not valid', async () => {
     const bad = ['format=xls', 'from=2026-01-01', 'from=2026-02-01T00:00:00Z&to=2026-01-01T00:00:00Z'];
     for (const url of [one, all]) for (const query of bad) await get(`${url}?${query}`).expect(400);
-    for (const query of ['outcome=nope', 'verified=maybe', 'savable=maybe', 'model=a%20b']) await get(`${one}?${query}`).expect(400);
+    for (const query of ['outcome=nope', 'verified=maybe', 'savable=maybe', 'model=%20']) await get(`${one}?${query}`).expect(400);
     await get('/api/ontologies/not-a-uuid/answers/export').expect(400);
     expect(audits()).toHaveLength(0);
   });

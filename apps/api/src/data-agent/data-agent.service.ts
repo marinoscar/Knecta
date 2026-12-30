@@ -45,7 +45,8 @@ import {
 } from './ontology-availability';
 import { shareExecutedQueries } from './agent/executed-queries/recorder';
 import { withoutModelId } from './diagnostics/without-model-id';
-import { withoutJobColumns, type WithoutJobColumns } from '../common/jobs/job-columns';
+import { ModelChoiceService, type ModelChoice, type StoredModelChoice } from '../llm/model-choice.service';
+import { chatForOwner, messageForOwner, storedChoice, type MessageForOwner } from './model-columns';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
 import { resolveDataAgentSettings } from '../common/schemas/settings.schema';
 import { type AgentMode } from './agent/research/types';
@@ -60,6 +61,8 @@ interface ChatOwnerOption {
 export interface CreateMessageOptions extends OntologyAvailabilityOptions, ChatOwnerOption {
   /** Default `standard`. */
   mode?: AgentMode;
+  /** The model the person chose for this question (#1393); absent: `ModelChoiceService` decides. */
+  modelId?: string;
 }
 
 /**
@@ -78,6 +81,7 @@ export class DataAgentService {
     private readonly prisma: PrismaService,
     private readonly configService: ConfigService,
     private readonly access: AccessService,
+    private readonly models: ModelChoiceService,
     @Optional() private readonly systemSettingsService?: SystemSettingsService,
     @Optional() private readonly usageRecorder?: AnswerUsageRecorder,
     @Optional() private readonly dataGaps?: DataGapsService,
@@ -164,7 +168,7 @@ export class DataAgentService {
     data: CreateChatDto,
     person: PersonActor,
     options: CreateChatOptions = {},
-  ): Promise<DataChat> {
+  ) {
     const { ownerId = person.id, benchmarkId, ...availability } = options;
     const ontology = await this.assertOntologyAvailableForAgent(
       person,
@@ -182,14 +186,15 @@ export class DataAgentService {
         name: data.name,
         ontologyId: data.ontologyId,
         ownerId,
-        llmProvider: data.llmProvider || null,
+        // Only a benchmark names a provider here; a person's model is decided per question (#1393)
+        llmProvider: (benchmarkId && data.llmProvider) || null,
         ...(data.webSearchEnabled !== undefined && { webSearchEnabled: data.webSearchEnabled }),
         ...(benchmarkId ? { benchmarkId } : {}),
       },
     });
 
     this.logger.log(`Chat ${chat.id} created by user ${person.id}`);
-    return chat;
+    return chatForOwner(chat);
   }
 
   /**
@@ -250,7 +255,7 @@ export class DataAgentService {
 
     return {
       items: rows.map(({ messages, ...chat }) => ({
-        ...chat,
+        ...chatForOwner(chat),
         lastAnswer: deriveLastAnswer(messages?.[0] ?? null),
       })),
       total,
@@ -291,7 +296,7 @@ export class DataAgentService {
   async findChatById(
     id: string,
     userId: string,
-  ): Promise<DataChat & { messages: WithoutJobColumns<DataChatMessage>[]; ontology: Pick<Ontology, 'name' | 'status' | 'dataAgentEnabled'> }> {
+  ): Promise<DataChat & { messages: MessageForOwner[]; ontology: Pick<Ontology, 'name' | 'status' | 'dataAgentEnabled'> }> {
     const chat = await this.prisma.dataChat.findFirst({
       where: {
         id,
@@ -315,20 +320,24 @@ export class DataAgentService {
       throw new NotFoundException(`Chat with ID ${id} not found`);
     }
 
-    return { ...chat, messages: chat.messages.map(withoutJobColumns) };
+    return { ...chat, messages: chat.messages.map(messageForOwner) };
   }
 
   /**
    * A chat as its owner sees it, with whether they can still ask on its
    * ontology (ACC.7, #1381): `none` without access to it, `off` when it is
-   * switched off or being deleted.
+   * switched off or being deleted; and with `model`, what the next question runs
+   * on when it names none (#1393), null when no registered model would.
    */
   async getOwnChat(id: string, person: PersonActor) {
     const chat = await this.findChatById(id, person.id);
     const level = await this.access.levelOf(person, 'ontology', chat.ontologyId);
     const ontologyAccess: OntologyAccess = !level ? 'none' : isOntologyAvailableForAgent(chat.ontology) ? 'ok' : 'off';
+    const next = chat.benchmarkId ? null : await this.models.decide(person, { chat });
     return {
-      ...chat,
+      ...chatForOwner(chat),
+      model: next?.model ?? null,
+      ...(next?.notice ? { modelNotice: next.notice } : {}),
       ontologyAccess,
       messages: chat.messages.map((m) => ({ ...m, metadata: withoutModelId(m.metadata) })),
     };
@@ -341,7 +350,7 @@ export class DataAgentService {
     id: string,
     data: UpdateChatDto,
     userId: string,
-  ): Promise<DataChat> {
+  ) {
     // Verify ownership
     const existing = await this.prisma.dataChat.findFirst({
       where: {
@@ -363,10 +372,6 @@ export class DataAgentService {
       updateData.name = data.name;
     }
 
-    if (data.llmProvider !== undefined) {
-      updateData.llmProvider = data.llmProvider;
-    }
-
     if (data.webSearchEnabled !== undefined) {
       updateData.webSearchEnabled = data.webSearchEnabled;
     }
@@ -378,7 +383,7 @@ export class DataAgentService {
     });
 
     this.logger.log(`Chat ${id} updated by user ${userId}`);
-    return chat;
+    return chatForOwner(chat);
   }
 
   /**
@@ -406,15 +411,18 @@ export class DataAgentService {
   }
 
   /**
-   * Create a user message and an assistant placeholder
+   * Create a user message and an assistant placeholder. The model of the answer
+   * is decided here (#1393) and stored with both the answer and the chat; a
+   * benchmark names its own. Checked in this order: the chat (404), access to
+   * its ontology (403), its availability (409), the model (403).
    */
   async createMessagePair(
     chatId: string,
     content: string,
     person: PersonActor,
     options: CreateMessageOptions = {},
-  ): Promise<Record<'userMessage' | 'assistantMessage', WithoutJobColumns<DataChatMessage>>> {
-    const { mode, ownerId = person.id, ...availability } = options;
+  ): Promise<Record<'userMessage' | 'assistantMessage', MessageForOwner>> {
+    const { mode, modelId, ownerId = person.id, ...availability } = options;
 
     // Verify chat ownership
     const chat = await this.prisma.dataChat.findFirst({
@@ -432,36 +440,69 @@ export class DataAgentService {
     await this.assertOntologyAvailableForAgent(person, chat.ontologyId, { ...availability, ownChat: true });
     const deepResearch = mode === 'deep_research';
 
-    // Create both messages in a transaction. The chat can go in between: its ontology is being deleted (#747)
-    const gone = (): never => {
-      throw new NotFoundException(`Chat with ID ${chatId} not found`);
+    const store = async (choice: ModelChoice | null) => {
+      const [userMessage, assistantMessage] = await this.prisma.$transaction([
+        this.prisma.dataChatMessage.create({
+          data: {
+            chatId,
+            role: 'user',
+            content,
+            status: 'complete',
+          },
+        }),
+        this.prisma.dataChatMessage.create({
+          data: {
+            chatId,
+            role: 'assistant',
+            content: '',
+            status: 'generating',
+            // The stream route reads the mode here; a Standard message keeps `{}` as before
+            metadata: deepResearch ? { mode: 'deep_research' } : {},
+            ...(choice ? { modelChoice: messageColumn(choice) } : {}),
+          },
+        }),
+        this.prisma.dataChat.update({ where: { id: chatId }, data: { updatedAt: new Date(), ...(choice ? chatColumns(choice) : {}) } }),
+      ]);
+      return { userMessage: messageForOwner(userMessage), assistantMessage: messageForOwner(assistantMessage) };
     };
-    const [userMessage, assistantMessage] = await whenChatGone(() => this.prisma.$transaction([
-      this.prisma.dataChatMessage.create({
-        data: {
-          chatId,
-          role: 'user',
-          content,
-          status: 'complete',
-        },
-      }),
-      this.prisma.dataChatMessage.create({
-        data: {
-          chatId,
-          role: 'assistant',
-          content: '',
-          status: 'generating',
-          // The stream route reads the mode here; a Standard message keeps `{}` as before
-          metadata: deepResearch ? { mode: 'deep_research' } : {},
-        },
-      }),
-    ]), gone);
 
-    // Touch chat updatedAt
-    await whenChatGone(() => this.prisma.dataChat.update({ where: { id: chatId }, data: { updatedAt: new Date() } }), gone);
+    // The chat can go in between, its ontology is being deleted (#747), and so can the model: then it is decided once more
+    for (let again = false; ; again = true) {
+      const choice = chat.benchmarkId ? null : await this.models.decide(person, { modelId, chat });
+      const stored = await whenChatGone(() => store(choice), () => null);
+      if (stored) {
+        this.logger.log(`Message pair created in chat ${chatId}`);
+        return stored;
+      }
+      const modelGone = !again && !!choice?.model && !(await this.prisma.llmModel.count({ where: { id: choice.model.id } }));
+      if (!modelGone) throw new NotFoundException(`Chat with ID ${chatId} not found`);
+    }
+  }
 
-    this.logger.log(`Message pair created in chat ${chatId}`);
-    return { userMessage: withoutJobColumns(userMessage), assistantMessage: withoutJobColumns(assistantMessage) };
+  /**
+   * The model an answer starts on (#1393): the one stored with its message,
+   * when the person can still use it now; else the next in the order, stored in
+   * its place. Never refused: the question was accepted already.
+   */
+  async modelForAnswer(person: PersonActor, messageId: string): Promise<ModelChoice> {
+    const message = await this.prisma.dataChatMessage.findUnique({
+      where: { id: messageId },
+      select: { modelChoice: true, chat: { select: { id: true, llmModelId: true, lastModelName: true, llmProvider: true } } },
+    });
+    if (!message) throw new ChatDeletedError();
+    const { chat } = message;
+    const stored = storedChoice(message.modelChoice);
+    const choice = await this.models.confirm(person, chat, stored);
+    if (stored && stored.id === (choice.model?.id ?? null)) return choice;
+    await whenChatGone<unknown>(
+      () =>
+        this.prisma.$transaction([
+          this.prisma.dataChatMessage.updateMany({ where: { id: messageId }, data: { modelChoice: messageColumn(choice) } }),
+          this.prisma.dataChat.updateMany({ where: { id: chat.id }, data: { updatedAt: new Date(), ...chatColumns(choice) } }),
+        ]),
+      () => undefined,
+    );
+    return choice;
   }
 
   /**
@@ -1111,6 +1152,8 @@ export class DataAgentService {
     const executedQueries = shareExecutedQueries(raw.executedQueries);
     if (executedQueries) safeMetadata.executedQueries = executedQueries;
     if (raw.caveats !== undefined) safeMetadata.caveats = raw.caveats;
+    // The model by its display name (#1393): no id, no provider, no notice about what the owner may use
+    if (typeof raw.answerModel?.name === 'string') safeMetadata.answerModel = { name: raw.answerModel.name };
     if (raw.durationMs !== undefined) safeMetadata.durationMs = raw.durationMs;
     if (raw.revisionsUsed !== undefined) safeMetadata.revisionsUsed = raw.revisionsUsed;
     // Deep research (DA4.15; DATA_AGENT_RESEARCH.md section 9): the report and read-only evidence, no ids, timings, cost or limits
@@ -1128,6 +1171,12 @@ export class DataAgentService {
     };
   }
 }
+
+const messageColumn = ({ model, notice }: ModelChoice) =>
+  ({ id: model?.id ?? null, name: model?.name ?? null, ...(notice ? { notice } : {}) }) satisfies StoredModelChoice as unknown as Prisma.InputJsonObject;
+
+/** Empty without a registered model: the chat goes on as one from before. */
+const chatColumns = ({ model }: ModelChoice) => ({ llmModelId: model?.id ?? null, lastModelName: model?.name ?? null });
 
 /**
  * The fields of an LLM trace in the public share view: which step called which

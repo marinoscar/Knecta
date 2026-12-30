@@ -63,7 +63,7 @@ describeIfDb('Answers export on PostgreSQL (integration)', () => {
 
   /** The cells of the CSV rows. No cell of these answers holds a comma. */
   const rowsOf = (body: Buffer) => body.toString('utf8').trimEnd().split('\r\n').slice(1).map((l) => l.split(','));
-  const MESSAGE_ID = 19;
+  const MESSAGE_ID = 20;
 
   beforeAll(async () => {
     const user = encodeURIComponent(process.env.POSTGRES_USER || 'postgres');

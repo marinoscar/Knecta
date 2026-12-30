@@ -35,6 +35,7 @@ import {
 import { createOwnServerChatModel } from './own-server/chat-model';
 import { STRUCTURED_OUTPUT_WAYS, type OpenAICompatibleProviderConfig } from './own-server/config';
 import { listServerModels } from './own-server/request';
+import type { ModelNotice } from './model-choice.service';
 import { isProviderId, type ProviderRef } from './provider-ref';
 import type { RegisteredModelFacts } from './registered-model-facts';
 import {
@@ -104,6 +105,8 @@ export interface AnswerModel {
   ref: ProviderRef | undefined;
   /** Model name and settings per phase, for the same methods. */
   config: LlmModelConfig | undefined;
+  /** It took the place of a model the person can no longer use (#1393). */
+  notice?: ModelNotice;
 }
 
 /**

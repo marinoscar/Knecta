@@ -15,6 +15,7 @@ import {
 import { UserSettingsService } from './user-settings.service';
 import { Auth } from '../../auth/decorators/auth.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
+import type { RequestUser } from '../../auth/interfaces/authenticated-user.interface';
 import { PERMISSIONS } from '../../common/constants/roles.constants';
 import {
   UpdateUserSettingsDto,
@@ -33,20 +34,20 @@ export class UserSettingsController {
   @Auth({ permissions: [PERMISSIONS.USER_SETTINGS_READ] })
   @ApiOperation({ summary: 'Get your settings' })
   @ApiData(UserSettingsSchema, { description: 'User settings' })
-  async getSettings(@CurrentUser('id') userId: string) {
-    return this.userSettingsService.getSettings(userId);
+  async getSettings(@CurrentUser() user: RequestUser) {
+    return this.userSettingsService.getSettings(user);
   }
 
   @Put()
   @Auth({ permissions: [PERMISSIONS.USER_SETTINGS_WRITE] })
   @ApiOperation({ summary: 'Replace your settings' })
   @ApiData(UserSettingsSchema, { description: 'Updated settings' })
-  @ApiResponse({ status: 400, description: 'Validation error' })
+  @ApiResponse({ status: 400, description: 'Validation error, or `MODEL_NOT_AVAILABLE`: you cannot use the model in `defaultModelId`' })
   async replaceSettings(
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
     @Body() dto: UpdateUserSettingsDto,
   ) {
-    return this.userSettingsService.replaceSettings(userId, dto);
+    return this.userSettingsService.replaceSettings(user, dto);
   }
 
   @Patch()
@@ -58,16 +59,16 @@ export class UserSettingsController {
     required: false,
   })
   @ApiData(UserSettingsSchema, { description: 'Updated settings' })
-  @ApiResponse({ status: 400, description: 'Validation error' })
+  @ApiResponse({ status: 400, description: 'Validation error, or `MODEL_NOT_AVAILABLE`: you cannot use the model in `defaultModelId`' })
   @ApiResponse({ status: 409, description: 'Version conflict' })
   async patchSettings(
-    @CurrentUser('id') userId: string,
+    @CurrentUser() user: RequestUser,
     @Body() dto: PatchUserSettingsDto,
     @Headers('if-match') ifMatch?: string,
   ) {
     const expectedVersion = ifMatch ? parseInt(ifMatch, 10) : undefined;
     return this.userSettingsService.patchSettings(
-      userId,
+      user,
       dto,
       expectedVersion,
     );

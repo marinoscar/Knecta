@@ -6,23 +6,40 @@ import type { RegisteredModel } from '../../llm/llm-provider.service';
 import type { AnswerModel, LlmModelConfig, LlmService } from '../../llm/llm.service';
 import { dataAgentConfigOf } from '../../llm/model-upgrade.planner';
 import { registeredAnswerConfig } from '../../llm/phase-request';
-import { isProviderId, type ProviderRef } from '../../llm/provider-ref';
+import type { ModelChoice } from '../../llm/model-choice.service';
+import { isProviderId, ProviderNotAvailableException, type ProviderRef } from '../../llm/provider-ref';
 import type { ProviderType } from '../../llm/types/provider-config.types';
 import { resolveDataAgentProviderConfig } from './provider-config';
-import type { AnswerModelRecord } from './types';
+import type { AnswerModelRecord, DataAgentMessageMetadata } from './types';
 
 type Models = Pick<
   LlmService,
-  'resolveDefaultModel' | 'resolveProviderModel' | 'resolveProviderType' | 'resolveModelName' | 'getDefaultProvider' | 'getProviderName'
+  'resolveModel' | 'resolveDefaultModel' | 'resolveProviderModel' | 'resolveProviderType' | 'resolveModelName' | 'getDefaultProvider' | 'getProviderName'
 >;
 
 /**
- * The model of a question that names none: a model of the chat's provider when
- * it names one, else the default model. Without a registered model (the
+ * The model `ModelChoiceService` decided for a question (#1393), with its
+ * settings. Never another one in its place: refused when it went off since.
+ */
+export async function resolveAnswerModel(llm: Models, choice: ModelChoice, dataAgentConfigs: unknown): Promise<AnswerModel> {
+  const model = await modelOfChoice(llm, choice, dataAgentConfigs);
+  return choice.notice ? { ...model, notice: { ...choice.notice, to: model.name } } : model;
+}
+
+async function modelOfChoice(llm: Models, { model, ref }: ModelChoice, dataAgentConfigs: unknown): Promise<AnswerModel> {
+  if (!model) return resolveProviderAnswerModel(llm, ref, dataAgentConfigs);
+  const registered = await llm.resolveModel(model.id);
+  if (!registered) throw new ProviderNotAvailableException('This model is switched off or was deleted. Choose another one.');
+  return registeredAnswerModel(registered, dataAgentConfigs);
+}
+
+/**
+ * The model of a question without a registered one: of the provider named,
+ * else the default. Without a registered model (the
  * environment variables answer) the provider runs as it always did, with
  * `agentConfigs.dataAgent` as a whole.
  */
-export async function resolveAnswerModel(
+async function resolveProviderAnswerModel(
   llm: Models,
   provider: ProviderRef | null | undefined,
   dataAgentConfigs: unknown,
@@ -71,3 +88,9 @@ export async function namedAnswerModel(
 
 /** `metadata.answerModel` of a message. */
 export const answerModelRecord = ({ id, name, provider }: AnswerModel): AnswerModelRecord => ({ id, name, provider: provider.name });
+
+/** What a message says of its model: which one answered, and whether it took the place of another. */
+export const answerModelMetadata = (model: AnswerModel): Pick<DataAgentMessageMetadata, 'answerModel' | 'modelNotice'> => ({
+  answerModel: answerModelRecord(model),
+  ...(model.notice ? { modelNotice: model.notice } : {}),
+});

@@ -1,9 +1,13 @@
 import {
+  BadRequestException,
   Injectable,
   Logger,
   NotFoundException,
   ConflictException,
 } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import type { PersonActor } from '../../access/access-actor';
+import { ModelChoiceService } from '../../llm/model-choice.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import { UpdateUserSettingsDto } from '../dto/update-user-settings.dto';
 import { PatchUserSettingsDto } from '../dto/update-user-settings.dto';
@@ -18,13 +22,20 @@ import { isValidTimeZone } from '../../common/time/time-zone';
 export class UserSettingsService {
   private readonly logger = new Logger(UserSettingsService.name);
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly models: ModelChoiceService,
+  ) {}
 
   /**
    * Get user settings for current user
    * Creates default settings if none exist
    */
-  async getSettings(userId: string) {
+  async getSettings(person: PersonActor) {
+    return this.toResponse(await this.readRow(person.id), person);
+  }
+
+  private async readRow(userId: string) {
     let settings = await this.prisma.userSettings.findUnique({
       where: { userId },
     });
@@ -40,27 +51,37 @@ export class UserSettingsService {
       this.logger.log(`Created default settings for user: ${userId}`);
     }
 
-    return this.toResponse(settings);
+    return settings;
   }
 
   /**
    * Replace user settings (PUT)
    */
-  async replaceSettings(userId: string, dto: UpdateUserSettingsDto) {
+  async replaceSettings(person: PersonActor, dto: UpdateUserSettingsDto) {
+    const userId = person.id;
+    const { defaultModelId = null, defaultProvider: _ignored, ...rest } = dto;
     // Validate against schema
-    const validated = userSettingsSchema.parse(dto);
+    const validated = userSettingsSchema.parse(rest);
+    // A client that sends back what it read is not refused for a model the person lost since
+    const stored = defaultModelId && (await this.prisma.userSettings.findUnique({ where: { userId }, select: { defaultModelId: true } }));
+    const unchanged = !!stored && stored.defaultModelId === defaultModelId?.toLowerCase();
+    const defaultModel = unchanged ? {} : await this.defaultModelColumns(person, defaultModelId);
 
-    const settings = await this.prisma.userSettings.upsert({
-      where: { userId },
-      update: {
-        value: validated as any,
-        version: { increment: 1 },
-      },
-      create: {
-        userId,
-        value: validated as any,
-      },
-    });
+    const settings = await this.storing(() =>
+      this.prisma.userSettings.upsert({
+        where: { userId },
+        update: {
+          value: validated as any,
+          ...defaultModel,
+          version: { increment: 1 },
+        },
+        create: {
+          userId,
+          value: validated as any,
+          ...defaultModel,
+        },
+      }),
+    );
 
     // Sync display name to user table if provided
     if (validated.profile.displayName !== undefined) {
@@ -69,7 +90,7 @@ export class UserSettingsService {
 
     this.logger.log(`Settings replaced for user: ${userId}`);
 
-    return this.toResponse(settings);
+    return this.toResponse(settings, person);
   }
 
   /**
@@ -77,12 +98,14 @@ export class UserSettingsService {
    * Uses JSON Merge Patch semantics
    */
   async patchSettings(
-    userId: string,
+    person: PersonActor,
     dto: PatchUserSettingsDto,
     expectedVersion?: number,
   ) {
+    const userId = person.id;
     // Get current settings
-    const current = await this.getSettings(userId);
+    const row = await this.readRow(userId);
+    const current = { ...(row.value as unknown as UserSettingsValue), version: row.version };
 
     // Optimistic concurrency check
     if (expectedVersion !== undefined && current.version !== expectedVersion) {
@@ -90,6 +113,9 @@ export class UserSettingsService {
         `Settings version mismatch. Expected ${expectedVersion}, found ${current.version}`,
       );
     }
+
+    // Absent keeps the default model; a choice also ends an earlier `defaultProvider`
+    const defaultModel = dto.defaultModelId === undefined ? null : await this.defaultModelColumns(person, dto.defaultModelId);
 
     // Absent keeps the zone, null removes it. A stored value that is no longer
     // a zone is dropped: it must not block changes to other settings.
@@ -114,7 +140,7 @@ export class UserSettingsService {
             ? dto.profile.customImageUrl
             : current.profile.customImageUrl,
       },
-      defaultProvider: dto.defaultProvider ?? current.defaultProvider,
+      ...(!defaultModel && current.defaultProvider ? { defaultProvider: current.defaultProvider } : {}),
       // Nested objects merge key by key; an absent object keeps what is stored
       ...(current.notifications || dto.notifications
         ? { notifications: { ...current.notifications, ...dto.notifications } }
@@ -128,13 +154,16 @@ export class UserSettingsService {
     // Validate merged result
     const validated = userSettingsSchema.parse(merged);
 
-    const settings = await this.prisma.userSettings.update({
-      where: { userId },
-      data: {
-        value: validated as any,
-        version: { increment: 1 },
-      },
-    });
+    const settings = await this.storing(() =>
+      this.prisma.userSettings.update({
+        where: { userId },
+        data: {
+          value: validated as any,
+          ...defaultModel,
+          version: { increment: 1 },
+        },
+      }),
+    );
 
     // Sync display name to user table if changed
     if (dto.profile?.displayName !== undefined) {
@@ -143,20 +172,37 @@ export class UserSettingsService {
 
     this.logger.log(`Settings patched for user: ${userId}`);
 
-    return this.toResponse(settings);
+    return this.toResponse(settings, person);
+  }
+
+  /** The two columns of the default model. 400 for one the person cannot use, whether or not it exists. */
+  private async defaultModelColumns(person: PersonActor, id: string | null) {
+    if (id === null) return { defaultModelId: null, defaultModelName: null };
+    const model = await this.models.usableModel(person, id);
+    if (!model) throw defaultModelNotAvailable();
+    return { defaultModelId: model.id, defaultModelName: model.name };
+  }
+
+  /** A write that refers to a model deleted since it was checked. */
+  private async storing<T>(write: () => Promise<T>): Promise<T> {
+    try {
+      return await write();
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') throw defaultModelNotAvailable();
+      throw error;
+    }
   }
 
   /** The stored value as the API returns it: every user setting, then version fields. */
-  private toResponse(settings: {
-    value: unknown;
-    updatedAt: Date;
-    version: number;
-  }) {
+  private async toResponse(
+    settings: { value: unknown; defaultModelId: string | null; updatedAt: Date; version: number },
+    person: PersonActor,
+  ) {
     const value = settings.value as unknown as UserSettingsValue;
     return {
       theme: value.theme,
       profile: value.profile,
-      defaultProvider: value.defaultProvider,
+      defaultModelId: await this.models.defaultModelIdOf(person, settings),
       notifications: value.notifications,
       dataAgent: value.dataAgent,
       timeZone: value.timeZone,
@@ -182,11 +228,11 @@ export class UserSettingsService {
    * Update profile image preference
    */
   async updateProfileImage(
-    userId: string,
+    person: PersonActor,
     useProviderImage: boolean,
     customImageUrl?: string | null,
   ) {
-    return this.patchSettings(userId, {
+    return this.patchSettings(person, {
       profile: {
         useProviderImage,
         customImageUrl,
@@ -197,7 +243,10 @@ export class UserSettingsService {
   /**
    * Update theme preference
    */
-  async updateTheme(userId: string, theme: 'light' | 'dark' | 'system') {
-    return this.patchSettings(userId, { theme });
+  async updateTheme(person: PersonActor, theme: 'light' | 'dark' | 'system') {
+    return this.patchSettings(person, { theme });
   }
 }
+
+const defaultModelNotAvailable = () =>
+  new BadRequestException({ code: 'MODEL_NOT_AVAILABLE', message: 'This model is not available to you. Choose another one.' });

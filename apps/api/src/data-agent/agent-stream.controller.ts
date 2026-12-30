@@ -127,8 +127,9 @@ export class AgentStreamController {
 
       // Always fetch system settings — needed for the model's settings and the web search flag
       const systemSettings = await this.systemSettingsService.getSettings();
-      // A model of the chat's own provider, else the default model (#1388)
-      const model = await this.agentService.resolveAnswerModel(chat.llmProvider, systemSettings.agentConfigs?.dataAgent);
+      // The model stored with the message, checked again now (#1393); nothing of this request names one
+      const choice = await this.dataAgentService.modelForAnswer(user, messageId);
+      const model = await this.agentService.resolveAnswerModel(choice, systemSettings.agentConfigs?.dataAgent);
 
       // Resolve web search enablement: global flag must be ON, then chat can opt out
       const globalWebSearch = systemSettings.features?.['webSearchEnabled'] ?? false;
