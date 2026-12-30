@@ -429,6 +429,21 @@ describe('SemanticModelDetailPage', () => {
       );
     }
 
+    it('puts "Review first" on the Overview (#1350)', async () => {
+      serveModel({});
+      let asked: URLSearchParams | null = null;
+      server.use(
+        http.get('*/api/semantic-models/model-1/elements', ({ request }) => {
+          asked = new URL(request.url).searchParams;
+          return HttpResponse.json({ data: { items: [], total: 0, page: 1, pageSize: 5, totalPages: 0, modelVersion: 7 } });
+        }),
+      );
+      renderPage();
+      const card = await screen.findByRole('region', { name: 'Review first' });
+      expect(await within(card).findByText('Nothing is waiting for a review.')).toBeInTheDocument();
+      expect(Object.fromEntries(asked!)).toEqual({ status: 'needs_review', sort: 'review', pageSize: '5' });
+    });
+
     it('shows the Ossie spec version, the schema result, the edit version and the review progress', async () => {
       serveModel({});
       renderPage();

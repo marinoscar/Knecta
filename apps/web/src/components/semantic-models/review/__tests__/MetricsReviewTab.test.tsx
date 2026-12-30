@@ -604,3 +604,38 @@ describe('MetricsReviewTab with ?element=', () => {
     expect(within(panel).getByRole('heading', { name: 'sum_store_id' })).toBeInTheDocument();
   });
 });
+
+describe('MetricsReviewTab: order and source (#1350)', () => {
+  beforeEach(() => serveList());
+
+  it('asks for review order by default, offers Name and the names filter (#1350)', async () => {
+    const user = userEvent.setup();
+    renderTab();
+    await screen.findByText('What was revenue last quarter?');
+    const main = () => Object.fromEntries(listCalls.filter((c) => c.get('pageSize') === '50').at(-1)!);
+    expect(main()).toMatchObject({ sort: 'review', page: '1' });
+    expect(main().source).toBeUndefined();
+
+    await user.click(screen.getByRole('combobox', { name: 'Order' }));
+    await user.click(await screen.findByRole('option', { name: 'Name' }));
+    await waitFor(() => expect(main().sort).toBe('name'));
+    await user.click(screen.getByRole('checkbox', { name: 'No source beyond names' }));
+    await waitFor(() => expect(main()).toMatchObject({ source: 'names_only', sort: 'name', page: '1' }));
+  });
+
+  it('says that nothing matches, not that the model has none, when the names filter is empty (#1350)', async () => {
+    serveList([]);
+    const user = userEvent.setup();
+    renderTab();
+    expect(await screen.findByText('This model has no metrics')).toBeInTheDocument();
+    await user.click(screen.getByRole('checkbox', { name: 'No source beyond names' }));
+    expect(await screen.findByText('No metrics match')).toBeInTheDocument();
+    expect(screen.getByText('Try another filter or search.')).toBeInTheDocument();
+  });
+
+  it('says where a row comes from, also a row without `review` (#1350)', async () => {
+    serveList([{ ...revenue, provenance: [{ kind: 'query_history', statements: 14 }] }]);
+    renderTab();
+    expect(await screen.findByText('Seen in 14 queries')).toBeInTheDocument();
+  });
+});
