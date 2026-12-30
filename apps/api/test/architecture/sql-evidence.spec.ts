@@ -55,6 +55,27 @@ describe('evidence from SQL', () => {
     expect(importing(under('mcp/', 'oauth/', 'data-agent/'), 'semantic-models/context/run-context.service/')).toEqual([]);
   });
 
+  it('has the query history read by a generation run, the usage of the catalog and the switch of a connection alone (#1349)', () => {
+    const callers = files.filter((f) => /\b(readQueryHistory|countQueryHistory|queryHistoryAccess)\b/.test(f.text)).map((f) => f.path);
+
+    expect(callers.filter((path) => !path.startsWith('connections/drivers/')).sort()).toEqual([
+      'catalog/catalog-usage.service.ts',
+      'connections/query-history/query-history.service.ts',
+      'discovery/discovery.service.ts',
+      'semantic-models/agent/nodes/collect-evidence.ts',
+      `${EVIDENCE}collect-history.ts`,
+    ]);
+    for (const target of ['connections/query-history/', 'catalog/catalog-usage.service/', 'connections/drivers/snowflake-query-history/']) {
+      expect(importing(under('mcp/', 'oauth/', 'data-agent/'), target)).toEqual([]);
+    }
+  });
+
+  it('has the usage of the catalog write nothing, and the login hash made in the driver alone (#1349)', () => {
+    expect(files.find((f) => f.path === 'catalog/catalog-usage.service.ts')!.text).not.toMatch(/\bprisma\b/i);
+    expect(files.filter((f) => f.imports.some((i) => i.endsWith('drivers/login-hash'))).map((f) => f.path)).toEqual(['connections/drivers/snowflake.driver.ts']);
+    expect(under('connections/drivers/snowflake-query-history').filter((f) => /\bLogger\b|\bconsole\./.test(f.text))).toEqual([]);
+  });
+
   it('reaches no Data Agent code, and neither does the shared SQL parsing', () => {
     const neutral = under(EVIDENCE, 'common/sql/');
     expect(neutral.length).toBeGreaterThan(0);

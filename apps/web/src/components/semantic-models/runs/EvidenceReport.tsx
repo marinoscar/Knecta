@@ -1,4 +1,4 @@
-/** What a finished run read of views and SQL files (#1347), with how much of each and what was found, and what it could not use of its context (#1339). What it could not use of the SQL is in `EvidenceNotUsed`. */
+/** What a finished run read of query history (#1349), views and SQL files (#1347), with how much of each and what was found, and what it could not use of its context (#1339). What it could not use of the SQL is in `EvidenceNotUsed`. */
 import { useEffect, useState } from 'react';
 import { Box, Typography } from '@mui/material';
 import { getEvidenceSummary, type EvidenceSourceReport, type RunEvidenceReport } from '../../../services/semanticModelEvidence';
@@ -6,7 +6,7 @@ import type { RunContextReport } from '../../../services/semanticModelRuns';
 import { getGenerationContext } from '../../../services/semanticModelSuggestions';
 import type { SemanticModelSource } from '../../../types';
 import { keyLabel } from '../modelSources';
-import { CLAIM_LABELS, evidenceCount, evidenceNotes, hasFileInstead, namedParts, type EvidenceNote } from './evidenceText';
+import { CLAIM_LABELS, evidenceCount, evidenceDetail, evidenceNotes, hasFileInstead, namedParts, type EvidenceNote } from './evidenceText';
 import { n, plural } from './runReport';
 
 /** Sources listed; the rest are counted. */
@@ -65,6 +65,8 @@ export interface EvidenceRow {
   id: string;
   label: string;
   count: string;
+  /** What was read, under the label; not a reason for something unused. */
+  detail?: string;
   /** Why it was not read, or not all of it. */
   notes: EvidenceNote[];
 }
@@ -73,15 +75,15 @@ export interface EvidenceRow {
 export function evidenceRows(evidence: RunEvidenceReport, names: ReadonlyMap<string, string>, sources: readonly SemanticModelSource[]): EvidenceRow[] {
   const views = evidence.sources.filter((s) => s.sourceKind === 'view');
   const files = evidence.sources.filter((s) => s.sourceKind === 'sql_file');
+  const histories = evidence.sources.filter((s) => s.sourceKind === 'query_history');
 
-  const row = (source: EvidenceSourceReport, label: string, connection = ''): EvidenceRow => ({ id: `${source.sourceKind}:${source.sourceKey ?? source.partId}`, label, count: evidenceCount(source), notes: evidenceNotes(source, connection, hasFileInstead(source, evidence.sources)) });
+  const row = (source: EvidenceSourceReport, label: string, connection = ''): EvidenceRow => ({ id: `${source.sourceKind}:${source.sourceKey ?? source.partId}`, label, count: evidenceCount(source), detail: evidenceDetail(source) ?? undefined, notes: evidenceNotes(source, connection, hasFileInstead(source, evidence.sources)) });
   /** With several connections, those whose tables a file names. */
   const forConnections = ({ sourceKeys }: EvidenceSourceReport) => (sources.length > 1 && sourceKeys?.length ? `, for ${sourceKeys.map((key) => keyLabel(key, sources)).join(' and ')}` : '');
+  const connectionOf = (s: EvidenceSourceReport) => (s.sourceKey ? keyLabel(s.sourceKey, sources) : 'the connection');
   return [
-    ...views.map((s) => {
-      const connection = s.sourceKey ? keyLabel(s.sourceKey, sources) : 'the connection';
-      return row(s, views.length > 1 ? `Views of ${connection}` : 'Views', connection);
-    }),
+    ...histories.map((s) => row(s, histories.length > 1 ? `Query history of ${connectionOf(s)}` : 'Query history', connectionOf(s))),
+    ...views.map((s) => row(s, views.length > 1 ? `Views of ${connectionOf(s)}` : 'Views', connectionOf(s))),
     ...files.map((s, i) => {
       const name = s.partId ? names.get(s.partId) : undefined;
       return row(s, `${name ? `SQL file ${name}` : files.length > 1 ? `SQL file ${n(i + 1)}` : 'SQL file'}${forConnections(s)}`);
@@ -96,12 +98,19 @@ export function EvidenceReport({ evidence, rows }: { evidence: RunEvidenceReport
 
   return (
     <>
-      <Box component="ul" aria-label="Views and SQL files" sx={{ m: 0, p: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+      <Box component="ul" aria-label={evidence.sources.some((s) => s.sourceKind === 'query_history') ? 'Query history, views and SQL files' : 'Views and SQL files'} sx={{ m: 0, p: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 1.5 }}>
         {listed.map((r) => (
           <Box component="li" key={r.id} sx={{ display: 'flex', justifyContent: 'space-between', gap: 2 }}>
-            <Typography variant="body2" color="text.secondary" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-              {r.label}
-            </Typography>
+            <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+              <Typography variant="body2" color="text.secondary">
+                {r.label}
+              </Typography>
+              {r.detail && (
+                <Typography variant="caption" component="p" color="text.secondary">
+                  {r.detail}
+                </Typography>
+              )}
+            </Box>
             <Typography variant="body2" sx={{ flexShrink: 0, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>
               {r.count}
             </Typography>

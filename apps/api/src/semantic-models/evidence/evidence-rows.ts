@@ -15,6 +15,12 @@ export const runEvidenceDeletes = (client: EvidenceClient, run: Prisma.SemanticM
     client.semanticModelEvidenceRead.deleteMany({ where: { semanticModelId: null, run } }),
   ] as const;
 
+/** The two statements that delete the evidence whose run was deleted without it. */
+export const ownerlessEvidenceDeletes = (client: EvidenceClient) => {
+  const where = { semanticModelId: null, runId: null };
+  return [client.semanticModelEvidenceClaim.deleteMany({ where }), client.semanticModelEvidenceRead.deleteMany({ where })] as const;
+};
+
 /** Of a model, also what one of its runs left without naming it. */
 const ofModel = (semanticModelId: string) => ({ OR: [{ semanticModelId }, { semanticModelId: null, run: { semanticModelId } }] });
 

@@ -7,7 +7,8 @@ import { runBulkTransaction } from '../elements/element-batch';
 import { factsOf, MAX_CONTEXT_FILES } from './context-file-facts';
 import { LAST_JOB, LOST, toProgress } from './context-file-job';
 import { contextLimits } from './context-limits';
-import { contextFileLimit, contextUsers, PART_SELECT, replaceContextParts, resolveContextParts, type StoredPart } from './context-part-rows';
+import { contextFileLimit, contextUsers, fileCount, PART_SELECT, replaceContextParts, resolveContextParts, type StoredPart } from './context-part-rows';
+import { withKind } from './context-part-kind';
 import { joinContextParts, type ContextPartWrite } from './context-parts';
 import { ContextSectionsService } from './sections/context-sections.service';
 import { contextPartView, type ContextPartView, type GenerationContextView } from './generation-context.service';
@@ -73,7 +74,7 @@ export class DraftContextService {
       select: { updatedAt: true, contextParts: { select: { ...PART_SELECT, fileJobs: LAST_JOB }, orderBy: { position: 'asc' } } },
     });
     if (!draft) throw draftNotFound();
-    const parts = draft.contextParts;
+    const parts = draft.contextParts.map(withKind);
     const [user, limits, sections] = await Promise.all([
       contextUsers(this.prisma, [userId, ...parts.map((p) => p.addedById)]),
       contextLimits(this.settings),
@@ -105,11 +106,13 @@ export class DraftContextService {
    */
   async put(draftId: string, parts: readonly ContextPartWrite[], userId: string): Promise<DraftContextView> {
     await this.locked(draftId, userId, async (tx) => {
-      const current = await tx.semanticModelContextPart.findMany({
-        where: { draftId },
-        select: { ...PART_SELECT, fileJobs: LAST_JOB },
-        orderBy: { position: 'asc' },
-      });
+      const current = (
+        await tx.semanticModelContextPart.findMany({
+          where: { draftId },
+          select: { ...PART_SELECT, fileJobs: LAST_JOB },
+          orderBy: { position: 'asc' },
+        })
+      ).map(withKind);
       const named = new Set(parts.map((p) => p.id));
       const next = [
         ...resolveContextParts(current, parts),
@@ -117,8 +120,7 @@ export class DraftContextService {
           .filter((p) => isBeingRead(p) && !named.has(p.id))
           .map((stored) => ({ stored, kind: stored.kind, title: stored.title, text: stored.text, file: factsOf(stored) })),
       ];
-      const files = (list: readonly { kind: string }[]) => list.filter((p) => p.kind !== 'text').length;
-      if (files(next) > Math.max(MAX_CONTEXT_FILES, files(current))) throw contextFileLimit();
+      if (fileCount(next) > Math.max(MAX_CONTEXT_FILES, fileCount(current))) throw contextFileLimit();
       await replaceContextParts(tx, { draftId }, current, next, { userId, now: new Date() });
       await this.sections.splitPending(tx, { draftId });
     });

@@ -34,7 +34,7 @@ describe('What a semantic model learned from SQL (Integration, #1347)', () => {
     resetPrismaMock();
     setupBaseMocks();
     db = context.prismaMock;
-    db.semanticModel.findUnique.mockResolvedValue({ id: MODEL_ID, contextParts: [{ id: FILE, title: 'ventas.sql' }] });
+    db.semanticModel.findUnique.mockResolvedValue({ id: MODEL_ID, sources: [{ key: 'shop', connectionId: 'conn-1' }], contextParts: [{ id: FILE, title: 'ventas.sql' }] });
     db.semanticModelEvidenceRead.findMany.mockResolvedValue([read({}), read({ sourceKind: 'sql_file', sourceKey: null, sourceRef: FILE, connectionId: null }), read({ sourceKind: 'sql_file', sourceKey: null, sourceRef: GONE })]);
     db.semanticModelEvidenceClaim.groupBy
       .mockResolvedValueOnce([{ sourceKind: 'view', kind: 'join', sourceKey: 'shop', _count: { _all: 2 } }])

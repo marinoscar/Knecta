@@ -18,7 +18,7 @@ const CONTEXT = 'read_context';
 const STEP_WORDS: Record<string, { title: string; description: string; missing: string }> = {
   [CONTEXT]: { title: 'Read your context', description: 'Your notes and files, matched to the tables of the run', missing: 'your context was not read' },
   profile_tables: { title: 'Profile the tables', description: 'Row counts, keys and sample values of each table', missing: 'some tables were not read' },
-  [EVIDENCE]: { title: 'Learn from how the data is used', description: 'Joins, filters and calculations in your views and SQL files', missing: 'views and SQL files were not used' },
+  [EVIDENCE]: { title: 'Learn from how the data is used', description: 'Joins, filters and calculations in the SQL people already wrote', missing: 'existing SQL was not used' },
   describe_datasets: { title: 'Describe tables and fields', description: 'Names, descriptions and synonyms written with the AI model', missing: 'some tables have no description' },
   prove_relationships: { title: 'Find and prove relationships', description: 'Each join is proven on the warehouse before it enters the model', missing: 'relationships are missing' },
   [ACROSS]: { title: 'Relationships across connections', description: 'Keys of one connection are looked up in another', missing: 'relationships across connections are missing' },

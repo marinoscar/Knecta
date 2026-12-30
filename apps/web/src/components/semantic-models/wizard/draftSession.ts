@@ -38,6 +38,8 @@ export interface DraftFields {
   step: WizardStepKey;
   connectionIds: readonly string[];
   selection: readonly SelectedTable[];
+  /** Per chosen connection, whether the run reads its query history (#1349). */
+  queryHistory: Readonly<Record<string, boolean>>;
 }
 
 export type SaveState =
@@ -80,6 +82,8 @@ const same = (a: readonly unknown[], b: readonly unknown[]) => a === b || (a.len
 const sameTables = (a: readonly SelectedTable[], b: readonly SelectedTable[]) =>
   a === b || (a.length === b.length && a.every((t, i) => t === b[i] || (tableKey(t) === tableKey(b[i]) && t.via === b[i].via && t.q === b[i].q)));
 
+const sameChoices = (a: Readonly<Record<string, boolean>>, b: Readonly<Record<string, boolean>>) => a === b || (Object.keys(a).length === Object.keys(b).length && Object.keys(a).every((id) => a[id] === b[id]));
+
 /** The typed texts of a context: the main one, then each other with its key. A file is not saved with them. */
 const typedTexts = (context: ContextDraft): readonly string[] => [context.text(), ...context.added().flatMap((p) => (p.kind === 'text' ? [p.key, p.text] : []))];
 
@@ -91,7 +95,7 @@ function openSession(draft: ModelDraft, stored: DraftContext): DraftSession {
   // Everything in it is the person's own: a row does not say who added it
   const context = createContextDraft(stored.parts.map((part) => ({ ...part, addedBy: null })), { joinsAtOnce: true });
   const listeners = new Set<() => void>();
-  let fields: DraftFields = { name: draft.name, description: draft.description, step: draft.step, connectionIds: draft.connectionIds, selection: draft.selection };
+  let fields: DraftFields = { name: draft.name, description: draft.description, step: draft.step, connectionIds: draft.connectionIds, selection: draft.selection, queryHistory: draft.queryHistory ?? {} };
   const unsaved = new Set<keyof DraftFields>();
   let savedTexts = typedTexts(context);
   /** A file was taken off the list and could not be deleted: the next save of the context leaves it out. */
@@ -126,8 +130,9 @@ function openSession(draft: ModelDraft, stored: DraftContext): DraftSession {
       ...(has('name') && name ? { name } : {}),
       ...(has('description') ? { description: fields.description.trim() } : {}),
       ...(has('step') ? { step: fields.step } : {}),
-      // Together: the API refuses a table of a connection that is not in the list
-      ...(has('connectionIds', 'selection')
+      ...(has('queryHistory') ? { queryHistory: { ...fields.queryHistory } } : {}),
+      // Together: the API refuses a table, or a choice, of a connection that is not in the list
+      ...(has('connectionIds', 'selection', 'queryHistory')
         ? { connectionIds: [...fields.connectionIds], selection: fields.selection.map(({ columnCount: _, ...table }) => table) }
         : {}),
     };
@@ -232,6 +237,7 @@ function openSession(draft: ModelDraft, stored: DraftContext): DraftSession {
       for (const name of ['name', 'description', 'step'] as const) if (next[name] !== before[name]) unsaved.add(name);
       if (!same(next.connectionIds, before.connectionIds)) unsaved.add('connectionIds');
       if (!sameTables(next.selection, before.selection)) unsaved.add('selection');
+      if (!sameChoices(next.queryHistory, before.queryHistory)) unsaved.add('queryHistory');
       if (unsaved.size > 0) schedule();
     },
     flush: async () => {

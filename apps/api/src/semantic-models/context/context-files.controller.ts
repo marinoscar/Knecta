@@ -48,7 +48,7 @@ export class ContextFilesController {
   @ApiData(ContextFileStartedSchema, { status: 202, description: 'The file has arrived and waits to be read' })
   @ApiResponse({ status: 400, description: 'No multipart body, no file in the field `file`, or a file that did not arrive whole' })
   @ApiResponse({ status: 404, description: 'Model not found' })
-  @ApiResponse({ status: 409, description: 'CONTEXT_FILE_LIMIT: the model has 50 files, those you uploaded and did not save included (details.maxFiles); SEMANTIC_MODEL_DELETING' })
+  @ApiResponse({ status: 409, description: 'CONTEXT_FILE_LIMIT: the model has 50 files, with those still read that will join and those you uploaded and did not save (details.maxFiles); SEMANTIC_MODEL_DELETING' })
   @ApiResponse({ status: 413, description: 'PAYLOAD_TOO_LARGE: over the limit of its type (details.maxMb)' })
   @ApiResponse({ status: 422, description: 'UNSUPPORTED_TYPE: not one of the types above, or a .pdf file that is no PDF' })
   @ApiResponse({ status: 429, description: 'RATE_LIMITED: over 60 files per minute (details.retryAfterSeconds)' })

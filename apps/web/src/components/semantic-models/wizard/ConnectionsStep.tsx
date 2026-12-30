@@ -1,19 +1,26 @@
 /**
  * The step "Connections" (mock 03): one card per connection, with a tick. What
- * a chosen connection has to say stands under its name (`SourceProblem`); the
- * query history of a connection gets its place there too (SCE.15).
+ * a chosen connection has to say stands under its name (`SourceProblem`), and
+ * whether Knecta can learn from its query history (`QueryHistoryBlock`, #1349).
  */
-import { useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { Alert, Box, Button, Card, Checkbox, Skeleton, Typography } from '@mui/material';
 import { Add as AddIcon } from '@mui/icons-material';
 import { MAX_RUN_CONNECTIONS, catalogReasonText, type CatalogConnection } from '../../../services/catalog';
-import { EmptyState, ErrorBanner, useConfirm } from '../../../ui';
+import { usePolling } from '../../../hooks/usePolling';
+import { CATCHES_UP, ConnectionNotice, EmptyState, ErrorBanner, useConfirm } from '../../../ui';
+import { useAddedParts } from '../context/contextDraft';
+import { FOLLOW_MS, followReading, isBeingRead } from '../context/contextUploads';
 import { sourcesOfSelection } from '../runs/runSources';
 import { TableSearchField } from '../tables';
+import type { DraftSession } from './draftSession';
+import { QueryHistoryBlock } from './QueryHistoryBlock';
 import { SourceProblem, TestProblem } from './SourceProblem';
+import { SqlFilesButton } from './SqlFilesButton';
 import { Hint, SidePanel, StepButtons, StepPanel } from './WizardStep';
 import { FROM_WIZARD, NEW_CONNECTION, type FromWizardState } from './newConnectionLink';
+import { useConnectionHistories } from './useConnectionHistories';
 import type { TablePicker } from './useTablePicker';
 
 /** From this many on, the list has a search box. */
@@ -24,12 +31,15 @@ const n = (v: number) => v.toLocaleString('en-US');
 
 export interface ConnectionsStepProps {
   picker: TablePicker;
-  draftId: string;
+  session: DraftSession;
+  /** What the person chose, per connection; without a choice the connection's own setting counts. */
+  queryHistory: Readonly<Record<string, boolean>>;
+  onQueryHistory: (connectionId: string, on: boolean) => void;
   onBack: () => void;
   onNext: () => void;
 }
 
-export function ConnectionsStep({ picker, draftId, onBack, onNext }: ConnectionsStepProps) {
+export function ConnectionsStep({ picker, session, queryHistory, onQueryHistory, onBack, onNext }: ConnectionsStepProps) {
   const { tree, connectionIds, lost, selection } = picker;
   const confirm = useConfirm();
   const [typed, setTyped] = useState('');
@@ -39,6 +49,19 @@ export function ConnectionsStep({ picker, draftId, onBack, onNext }: Connections
   const deleted = lost.filter((id) => !picker.connectionOf(id));
   const full = connectionIds.length >= MAX_RUN_CONNECTIONS;
   const added = picker.saved;
+
+  // In a long list only what is chosen is asked about: each question reaches a data source
+  const asked = useMemo(
+    () => tree.connections.filter((c) => c.capabilities.discovery && (!filterable || connectionIds.includes(c.id))).map((c) => c.id),
+    [tree.connections, filterable, connectionIds],
+  );
+  const histories = useConnectionHistories(asked);
+  const isAvailable = asked.some((id) => {
+    const state = histories.stateOf(id);
+    return state?.status === 'ready' && state.history.available;
+  });
+  const reading = useAddedParts(session.context).some(isBeingRead);
+  const { failing } = usePolling(() => followReading(session.context, session.files), { active: reading, intervalMs: FOLLOW_MS });
 
   const toggle = async (id: string, name: string) => {
     if (!connectionIds.includes(id)) return picker.chooseConnection(id);
@@ -53,7 +76,7 @@ export function ConnectionsStep({ picker, draftId, onBack, onNext }: Connections
     if (ok) picker.dropConnection(id);
   };
 
-  const state: FromWizardState = { ...FROM_WIZARD, draftId, tables: selection.tables.size, sources: sourcesOfSelection(selection.tables.values()).length };
+  const state: FromWizardState = { ...FROM_WIZARD, draftId: session.id, tables: selection.tables.size, sources: sourcesOfSelection(selection.tables.values()).length };
   const link = { component: RouterLink, to: NEW_CONNECTION, state };
 
   return (
@@ -61,10 +84,18 @@ export function ConnectionsStep({ picker, draftId, onBack, onNext }: Connections
       <StepPanel
         label="Connections"
         help={
-          <SidePanel title="Which ones to pick">
-            <Hint>Pick the connections that hold the tables this model covers. You choose the tables in the next step.</Hint>
-            <Hint>Tables of different connections can be related. The agent checks their keys on a sample first.</Hint>
-          </SidePanel>
+          <>
+            <SidePanel title="Which ones to pick">
+              <Hint>Pick the connections that hold the tables this model covers. You choose the tables in the next step.</Hint>
+              <Hint>Tables of different connections can be related. The agent checks their keys on a sample first.</Hint>
+            </SidePanel>
+            {isAvailable && (
+              <SidePanel title="About query history">
+                <Hint>The data source keeps it for the whole connection, so it is switched on here.</Hint>
+                <Hint>Knecta uses only the queries that touch the tables you pick next, and replaces the values typed in them. It keeps no query text.</Hint>
+              </SidePanel>
+            )}
+          </>
         }
       >
         {added && (
@@ -97,10 +128,21 @@ export function ConnectionsStep({ picker, draftId, onBack, onNext }: Connections
               </ConnectionCard>
             ))}
             {shown.map((c) => (
-              <ChoosableConnection key={c.id} connection={c} picker={picker} full={full} onToggle={() => void toggle(c.id, c.name)} />
+              <ChoosableConnection key={c.id} connection={c} picker={picker} full={full} onToggle={() => void toggle(c.id, c.name)}>
+                <QueryHistoryBlock
+                  connection={c}
+                  histories={histories}
+                  checked={connectionIds.includes(c.id)}
+                  choice={queryHistory[c.id]}
+                  onChoice={(on) => onQueryHistory(c.id, on)}
+                  canWrite={picker.canAddConnection}
+                  sqlFiles={<SqlFilesButton session={session} connectionName={c.name} />}
+                />
+              </ChoosableConnection>
             ))}
           </Box>
         )}
+        {failing && <ConnectionNotice sx={{ mb: 0 }}>The files are still being read. {CATCHES_UP}</ConnectionNotice>}
         {filterable && word && shown.length === 0 && <Typography color="text.secondary">No connection has “{typed.trim()}” in its name.</Typography>}
         {full && <Alert severity="info">This is the most connections a model takes: {MAX_RUN_CONNECTIONS}.</Alert>}
         {picker.canAddConnection && (
@@ -114,7 +156,7 @@ export function ConnectionsStep({ picker, draftId, onBack, onNext }: Connections
   );
 }
 
-function ChoosableConnection({ connection: c, picker, full, onToggle }: { connection: CatalogConnection; picker: TablePicker; full: boolean; onToggle: () => void }) {
+function ChoosableConnection({ connection: c, picker, full, onToggle, children }: { connection: CatalogConnection; picker: TablePicker; full: boolean; onToggle: () => void; children: ReactNode }) {
   const listable = c.capabilities.discovery;
   const checked = picker.connectionIds.includes(c.id);
   const label = picker.typeLabelOf(c);
@@ -133,6 +175,7 @@ function ChoosableConnection({ connection: c, picker, full, onToggle }: { connec
         </SourceProblem>
       )}
       {listable && checked && <TestProblem connection={c} picker={picker} />}
+      {listable && children}
     </ConnectionCard>
   );
 }

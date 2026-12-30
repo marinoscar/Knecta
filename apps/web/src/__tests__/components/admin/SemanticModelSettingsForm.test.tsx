@@ -637,13 +637,13 @@ describe('SemanticModelSettingsForm, large contexts (#1339)', () => {
 });
 
 describe('the Context and evidence group (#1351)', () => {
-  it('holds the eight settings of context, evidence and the random sample', () => {
+  it('holds the eleven settings of context, evidence, query history and the random sample', () => {
     render(<SemanticModelSettingsForm domains={{ enabled: true, max: 12 }} onSave={vi.fn()} />, { wrapperOptions: { user: mockAdminUser } });
     const group = within(screen.getByRole('region', { name: 'Context and evidence' }));
     expect(group.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)).toEqual([
       'Context files', 'Large contexts', 'Learn from how the data is used', 'Sample of the data',
     ]);
-    expect(group.getAllByRole('spinbutton')).toHaveLength(5);
-    expect(group.getAllByRole('checkbox')).toHaveLength(3);
+    expect(group.getAllByRole('spinbutton')).toHaveLength(7);
+    expect(group.getAllByRole('checkbox')).toHaveLength(4);
   });
 });

@@ -69,7 +69,8 @@ function comparison(operator: string, right: any, column: VocabularyColumn, plac
     case 'IS':
     case 'IS NOT':
       if (right?.type === 'null') return `${operator} NULL`;
-      return right?.type === 'bool' || right?.type === 'boolean' ? `${operator} ${String(right.value).toUpperCase() === 'TRUE' ? 'TRUE' : 'FALSE'}` : null;
+      if (right?.type !== 'bool' && right?.type !== 'boolean') return null;
+      return vocabulary.keepsValues ? `${operator} ${String(right.value).toUpperCase() === 'TRUE' ? 'TRUE' : 'FALSE'}` : `${operator} ${REPLACED}`;
     case 'IN':
     case 'NOT IN':
       return values && values.every((v) => isValue(v, place)) ? inList(values, operator === 'NOT IN', column, vocabulary) : null;

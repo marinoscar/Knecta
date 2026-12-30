@@ -17,7 +17,7 @@ export class EvidenceController {
   @Get('summary')
   @Auth({ permissions: [PERMISSIONS.SEMANTIC_MODELS_READ] })
   @ApiOperation({
-    summary: 'Get what a semantic model learned from views and SQL files',
+    summary: 'Get what a semantic model learned from views, SQL files and query history',
     description:
       'The last read of each source, with its outcome, and how many claims about the tables of the model are stored from it. ' +
       'Counts and codes only: never a statement, an expression or the name of a view. ' +

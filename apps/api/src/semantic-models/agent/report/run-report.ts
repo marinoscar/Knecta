@@ -256,7 +256,7 @@ export interface SemanticModelRunReport {
   domains?: RunDomainsReport;
   /** SCE.5: how the calls read the context; absent without one */
   context?: RunContextReport;
-  /** SCE.13: views and SQL files read; absent when the step was skipped */
+  /** SCE.13: views, SQL files and query history (SCE.15) read; absent when the step was skipped */
   evidence?: RunEvidenceReport;
 }
 

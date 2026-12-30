@@ -290,7 +290,7 @@ export function createRegenerationPersistNode(prisma: PrismaService, onMerged?: 
           }
           // Anything else the document gained gets a row
           await syncElements(tx, modelId, model.model, document, { origin: 'generated', runId });
-          await evidence?.mergeRunIntoModel(tx, runId, modelId, new Set(profiledTables(state).map(evidenceTableId)), allViewsListed(state.evidence));
+          await evidence?.mergeRunIntoModel(tx, runId, modelId, new Set(profiledTables(state).map(evidenceTableId)), allViewsListed(state.evidence), state.historyReads);
 
           const ontologies = await tx.ontology.findMany({
             where: { semanticModelId: modelId },

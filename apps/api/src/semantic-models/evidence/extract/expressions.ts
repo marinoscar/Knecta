@@ -30,7 +30,7 @@ export function extractExpressions(statement: StatementReading, vocabulary: Evid
     return items.flatMap((item): StatementClaim[] => {
       const alias = aliasOf(item, statement);
       if (!alias || !aggregates(item.expr)) return [];
-      const rendered = renderExpression(item.expr, select, statement);
+      const rendered = renderExpression(item.expr, select, statement, vocabulary.keepsValues);
       if (!rendered || !holdsOnly(rendered.text, [])) return [];
       const tables = rendered.columns.length > 0 ? usedTables(rendered.columns) : readTables(select);
       if (tables.length === 0) return [];

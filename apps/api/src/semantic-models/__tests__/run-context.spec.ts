@@ -51,7 +51,7 @@ describe('the context of a new run (SMC.7)', () => {
     ];
     await t.service.createRun({ ...body, contextParts: parts }, 'u-1');
     const joined = `### File: a.md\n${long}\n\nRUNSECRET two`;
-    expect(t.parts()).toEqual([parts[0], parts[2]].map((p, position) => ({ ...p, position, runId: 'run-1', addedById: 'u-1' })));
+    expect(t.parts()).toEqual([parts[0], parts[2]].map((p, position) => ({ ...p, isSql: false, position, runId: 'run-1', addedById: 'u-1' })));
     expect(t.stored()).not.toHaveProperty('contextParts');
     expect(t.stored().instructions).toBe(joined);
     expect(t.audited().meta).toMatchObject({ contextParts: 2, contextLength: joined.length });
@@ -62,7 +62,7 @@ describe('the context of a new run (SMC.7)', () => {
     const t = setup();
     await t.service.createRun({ ...body, [key]: long }, 'u-1');
     expect(t.stored().instructions).toBe(long);
-    expect(t.parts()).toEqual([{ kind: 'text', title: '', text: long, position: 0, runId: 'run-1', addedById: 'u-1' }]);
+    expect(t.parts()).toEqual([{ kind: 'text', isSql: false, title: '', text: long, position: 0, runId: 'run-1', addedById: 'u-1' }]);
     expect(t.audited().meta).toMatchObject({ contextParts: 1, contextLength: long.length });
     clean(t.audited());
   });

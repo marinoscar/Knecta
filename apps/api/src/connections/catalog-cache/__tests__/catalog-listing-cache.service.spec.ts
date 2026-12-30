@@ -73,6 +73,31 @@ describe('CatalogListingCache (#640)', () => {
       expect(cache.stats().listings).toBe(1);
     });
 
+    it('does not serve a listing read before notBefore, and serves one read since (#1430)', async () => {
+      await cache.read(ref('c1', 'tables'), load(['old']));
+      jest.advanceTimersByTime(1000);
+      const notBefore = Date.now();
+      const loader = load(['new']);
+
+      await expect(cache.read(ref('c1', 'tables'), loader, { notBefore })).resolves.toEqual(['new']);
+      jest.advanceTimersByTime(1000);
+      await expect(cache.read(ref('c1', 'tables'), loader, { notBefore })).resolves.toEqual(['new']);
+      expect(loader).toHaveBeenCalledTimes(1);
+    });
+
+    it('counts from when a read began: one that began before notBefore is not shared, and is not what is kept', async () => {
+      const early = deferred();
+      const first = cache.read(ref('c1', 'tables'), () => early.promise);
+      jest.advanceTimersByTime(1000);
+
+      await expect(cache.read(ref('c1', 'tables'), load(['new']), { notBefore: Date.now() })).resolves.toEqual(['new']);
+      early.resolve(['old']);
+
+      await expect(first).resolves.toEqual(['old']);
+      expect(cache.peek(ref('c1', 'tables'))).toEqual(['new']);
+      expect(cache.stats()).toMatchObject({ listings: 1, running: 0 });
+    });
+
     it('keeps nothing of a read with store: false', async () => {
       const loader = load(['a']);
 

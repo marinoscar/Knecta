@@ -12,6 +12,7 @@ import { APP_BAR_HEIGHT, EmptyState, ErrorBanner, ListSkeleton, useBreakpoint } 
 import { BrowseLevels } from './BrowseLevels';
 import type { DraftSession } from './draftSession';
 import { useColumnCounts } from './runSize';
+import { QueriedResults } from './QueriedResults';
 import { ScopeBar } from './ScopeBar';
 import { SelectedPanel } from './SelectedPanel';
 import { SelectionNotice } from './SelectionNotice';
@@ -19,19 +20,24 @@ import { SelectionBar, SelectionTray, TRAY_COUNT, WayChips } from './SelectionTr
 import { DocumentResults, SearchResults } from './TableResults';
 import { MIN_SEARCH } from './useTableFinder';
 import type { TablePicker } from './useTablePicker';
+import { useTableUsage } from './useTableUsage';
 import { Hint, SidePanel, StepButtons, StepPanel } from './WizardStep';
 
 export interface ChooseTablesStepProps {
   picker: TablePicker;
   session: DraftSession;
+  /** Per connection, whether this draft reads its query history (#1349). */
+  queryHistory: Readonly<Record<string, boolean>>;
   onBack: () => void;
   onNext: () => void;
 }
 
-export function ChooseTablesStep({ picker, session, onBack, onNext }: ChooseTablesStepProps) {
+export function ChooseTablesStep({ picker, session, queryHistory, onBack, onNext }: ChooseTablesStepProps) {
   const { tree, sources, finder, setNotice } = picker;
   // A resumed draft holds no column counts, which the list of the selection shows
   useColumnCounts(picker.selection);
+  const usage = useTableUsage(sources, queryHistory);
+  const used = usage.within(finder.scope.connectionId);
   const { isPhone } = useBreakpoint();
   const [reviewing, setReviewing] = useState(false);
   const review = () => setReviewing(true);
@@ -104,12 +110,14 @@ export function ChooseTablesStep({ picker, session, onBack, onNext }: ChooseTabl
                 ),
               }}
             />
-            <ScopeBar picker={picker} />
+            <ScopeBar picker={picker} used={used} />
             <Box ref={results} role="region" aria-label="Results" tabIndex={-1} sx={{ minWidth: 0, scrollMarginTop: APP_BAR_HEIGHT + 16, '&:focus': { outline: 'none' } }}>
               {finder.documents ? (
-                <DocumentResults picker={picker} session={session} />
+                <DocumentResults picker={picker} session={session} usage={usage} />
+              ) : finder.queried && used.length > 0 ? (
+                <QueriedResults picker={picker} usage={usage} />
               ) : finder.filter ? (
-                <SearchResults picker={picker} filter={finder.filter} />
+                <SearchResults picker={picker} filter={finder.filter} usage={usage} />
               ) : (
                 <Typography role="status" variant="body2" color="text.secondary">
                   {finder.settling ? 'Searching...' : `Type at least ${MIN_SEARCH} characters to search, or browse below.`}

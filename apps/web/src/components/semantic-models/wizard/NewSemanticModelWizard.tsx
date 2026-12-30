@@ -260,6 +260,8 @@ function Wizard({ opened, onDraft, onRun, onStartNew }: WizardProps) {
   const [modelName, setModelName] = useState(initial?.name ?? '');
   const [refusedName, setRefusedName] = useState<string | null>(null);
   const [description, setDescription] = useState(initial?.description ?? '');
+  /** Also of connections that were taken out again: ticked once more, they have it back. */
+  const [queryHistory, setQueryHistory] = useState<Readonly<Record<string, boolean>>>(initial?.queryHistory ?? {});
   const [isStarting, setIsStarting] = useState(false);
   const [error, setError] = useState<unknown>(null);
 
@@ -276,8 +278,9 @@ function Wizard({ opened, onDraft, onRun, onStartNew }: WizardProps) {
   const { connectionIds } = picker;
   const { tables: selection } = picker.selection;
   useEffect(() => {
-    session?.update({ name: modelName, description, step, connectionIds, selection: [...selection.values()] });
-  }, [session, modelName, description, step, connectionIds, selection]);
+    const chosen = Object.fromEntries(Object.entries(queryHistory).filter(([id]) => connectionIds.includes(id)));
+    session?.update({ name: modelName, description, step, connectionIds, selection: [...selection.values()], queryHistory: chosen });
+  }, [session, modelName, description, step, connectionIds, selection, queryHistory]);
 
   // Another step starts at its top, and a screen reader hears which one it is
   const body = useRef<HTMLDivElement>(null);
@@ -368,8 +371,17 @@ function Wizard({ opened, onDraft, onRun, onStartNew }: WizardProps) {
           <NameStep modelName={modelName} onModelName={setModelName} refusedName={refusedName} description={description} onDescription={setDescription} onNext={leaveName} />
         )}
         {step === 'context' && session && <ContextStep picker={picker} session={session} onBack={() => goTo('name')} onNext={() => goTo('connections')} />}
-        {step === 'connections' && session && <ConnectionsStep picker={picker} draftId={session.id} onBack={() => goTo('context')} onNext={() => goTo('tables')} />}
-        {step === 'tables' && session && <ChooseTablesStep picker={picker} session={session} onBack={() => goTo('connections')} onNext={() => goTo('generate')} />}
+        {step === 'connections' && session && (
+          <ConnectionsStep
+            picker={picker}
+            session={session}
+            queryHistory={queryHistory}
+            onQueryHistory={(id, on) => setQueryHistory((before) => ({ ...before, [id]: on }))}
+            onBack={() => goTo('context')}
+            onNext={() => goTo('tables')}
+          />
+        )}
+        {step === 'tables' && session && <ChooseTablesStep picker={picker} session={session} queryHistory={queryHistory} onBack={() => goTo('connections')} onNext={() => goTo('generate')} />}
         {step === 'generate' && session && (
           <GenerateStep picker={picker} session={session} modelName={modelName} isStarting={isStarting} error={gone ? null : error} onStart={(refused) => void start(refused)} onBack={() => goTo('tables')} goTo={goTo} />
         )}

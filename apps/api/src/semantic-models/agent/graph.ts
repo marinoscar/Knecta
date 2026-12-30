@@ -62,7 +62,7 @@ export interface GenerationSettings {
   /** SMC.10: `semanticModel.crossSource` */
   crossSource: { enabled: boolean; sampleKeys: number; maxCandidates: number };
   /** SCE.13: `semanticModel.evidence`, with `dataAgent.valueIndex.maxValuesPerField` */
-  evidence: { enabled: boolean; views: { enabled: boolean }; minFingerprints: number; maxValuesPerField: number };
+  evidence: { enabled: boolean; views: { enabled: boolean }; queryHistory: { maxStatements: number }; minFingerprints: number; maxValuesPerField: number };
   /** SMC.7: the model of each phase and its context window; an absent or unknown one is not checked */
   windows: PhaseWindows;
   /** SCE.5: `semanticModel.context.wholeShare` and `callShare` */
@@ -263,7 +263,7 @@ export function buildAgentGraph(
         queryTimeoutSeconds: settings.queryTimeoutSeconds,
       },
     ) as NodeFn))
-    // SCE.13: views and SQL files; its claims are stored, and the steps below use them
+    // SCE.13: views, SQL files and query history; its claims are stored, and the steps below use them
     .addNode('collect_evidence', phase('collect_evidence', createCollectEvidenceNode(
       discovery, progress, runId,
       { ...settings.evidence, denyPatterns: settings.denyPatterns },

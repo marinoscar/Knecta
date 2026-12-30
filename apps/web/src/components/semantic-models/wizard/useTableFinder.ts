@@ -25,7 +25,7 @@ interface BrowsePlace {
 const ANYWHERE: TableScope = { connectionId: null, database: null, schema: null, type: null };
 
 export function useTableFinder(sources: readonly CatalogConnection[]) {
-  const [state, setState] = useState({ typed: '', scope: ANYWHERE, documents: false });
+  const [state, setState] = useState({ typed: '', scope: ANYWHERE, documents: false, queried: false });
   /** The page belongs to what is listed: another list starts at its first. */
   const [paged, setPaged] = useState({ list: '', page: 1 });
   const [place, setPlace] = useState<BrowsePlace>({ connectionId: null, database: null, schema: null });
@@ -55,12 +55,16 @@ export function useTableFinder(sources: readonly CatalogConnection[]) {
       }
     : null;
 
-  const list = state.documents ? 'documents' : JSON.stringify(filter);
+  const list = state.documents ? 'documents' : state.queried ? JSON.stringify(['queried', q, scope]) : JSON.stringify(filter);
 
   return {
     typed: state.typed,
     scope,
     documents: state.documents,
+    /** Only the tables people query (#1349); it stays on while the search and the place change. */
+    queried: state.queried,
+    /** The text searched for, empty below `MIN_SEARCH`. */
+    q,
     page: paged.list === list ? paged.page : 1,
     filter,
     /** The person still types: `filter` is of the text before. */
@@ -75,7 +79,8 @@ export function useTableFinder(sources: readonly CatalogConnection[]) {
       setState((s) => ({ ...s, scope: { ...scope, ...below, ...next }, documents: false }));
       if (next.connectionId) setPlace({ connectionId: next.connectionId, database: null, schema: null });
     },
-    setDocuments: (documents: boolean) => setState((s) => ({ ...s, documents })),
+    setDocuments: (documents: boolean) => setState((s) => ({ ...s, documents, queried: false })),
+    setQueried: (queried: boolean) => setState((s) => ({ ...s, queried, documents: false })),
     setPage: (page: number) => setPaged({ list, page }),
     setBrowse: (next: Partial<BrowsePlace>) => {
       const below = 'connectionId' in next ? { database: null, schema: null } : 'database' in next ? { schema: null } : {};
@@ -83,7 +88,7 @@ export function useTableFinder(sources: readonly CatalogConnection[]) {
     },
     /** Lists the tables of a schema in place of a search. */
     openSchema: (connectionId: string, database: string, schema: string) => {
-      setState({ typed: '', scope: { connectionId, database, schema, type: null }, documents: false });
+      setState({ typed: '', scope: { connectionId, database, schema, type: null }, documents: false, queried: false });
       setPaged({ list: '', page: 1 });
       setOpened((v) => v + 1);
     },

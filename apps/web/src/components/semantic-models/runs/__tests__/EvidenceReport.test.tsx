@@ -122,7 +122,7 @@ describe('the progress of a run', () => {
     expect(stepTitle(step.key, [])).toBe('Learn from how the data is used');
     expect(stepStateText(step, p)).toBe('31 of 48 queries');
     expect(stepStateText({ ...step, state: 'done', done: 48 }, p)).toBe('Done · 48 queries read');
-    expect(stepDetail(step, p)).toBe('Joins, filters and calculations in your views and SQL files');
+    expect(stepDetail(step, p)).toBe('Joins, filters and calculations in the SQL people already wrote');
   });
 });
 
