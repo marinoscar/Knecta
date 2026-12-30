@@ -29,6 +29,7 @@ function row(over: Partial<InsightsAnswerRow> = {}): InsightsAnswerRow {
     evidenceDatasets: ['orders'],
     provider: 'openai',
     model: 'model-a',
+    modelName: null,
     durationMs: 1000,
     tokensTotal: 100,
     verified: false,
@@ -331,10 +332,18 @@ describe('buildInsights', () => {
         options(),
       );
       expect(models).toEqual([
-        { provider: 'openai', model: 'model-a', answers: 3, rated: 2, helpful: 1, medianDurationMs: 2000, tokensPerAnswer: 150 },
-        { provider: 'azure', model: 'model-a', answers: 1, rated: 0, helpful: 0, medianDurationMs: null, tokensPerAnswer: null },
-        { provider: 'azure', model: 'model-b', answers: 1, rated: 0, helpful: 0, medianDurationMs: 1000, tokensPerAnswer: 100 },
+        { provider: 'openai', model: 'model-a', modelName: null, answers: 3, rated: 2, helpful: 1, medianDurationMs: 2000, tokensPerAnswer: 150 },
+        { provider: 'azure', model: 'model-a', modelName: null, answers: 1, rated: 0, helpful: 0, medianDurationMs: null, tokensPerAnswer: null },
+        { provider: 'azure', model: 'model-b', modelName: null, answers: 1, rated: 0, helpful: 0, medianDurationMs: 1000, tokensPerAnswer: 100 },
       ]);
+    });
+
+    it('names the registered model when the answers of the row recorded one name', () => {
+      const nameOf = (...names: unknown[]) => buildInsights(names.map((modelName) => row({ modelName })), options()).models.map((m) => m.modelName);
+      expect(nameOf('Fast', null, 'Fast')).toEqual(['Fast']);
+      expect(nameOf('Fast', 'Careful')).toEqual([null]);
+      expect(nameOf(undefined, { name: 'Fast' })).toEqual([null]);
+      expect(buildInsights([row({ model: null, modelName: 'Fast' })], options()).models[0].modelName).toBeNull();
     });
 
     it('puts the answers without a recorded model in one row with nulls', () => {

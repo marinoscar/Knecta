@@ -109,6 +109,7 @@ export const AnswersInsightsSchema = component(
     models: z.array(z.object({
       provider: z.string().nullable(),
       model: z.string().nullable(),
+      modelName: z.string().nullable().describe('The display name of the registered model; null when these answers recorded none, or more than one.'),
       answers: z.number(),
       rated: z.number(),
       helpful: z.number(),

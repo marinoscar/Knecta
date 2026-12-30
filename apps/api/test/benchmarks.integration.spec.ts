@@ -308,9 +308,9 @@ describe('Benchmarks API (Integration)', () => {
       progress: { total: 16, done: 16, byVerdict: { pass: expect.any(Number), fail: expect.any(Number), error: 1, skipped: 0 } },
     });
     expect(item.arms).toEqual([
-      { ref: 'a1', label: 'GPT', provider: 'openai', model: 'gpt-5.5', mode: 'ontology', semantics: 'gold' },
+      { ref: 'a1', label: 'GPT', provider: 'openai', model: 'gpt-5.5', modelId: null, modelName: null, mode: 'ontology', semantics: 'gold' },
       // No arm model: the provider model of the settings snapshot
-      { ref: 'a2', label: 'Claude', provider: 'anthropic', model: 'claude-sonnet-4-5', mode: 'ontology', semantics: 'gold' },
+      { ref: 'a2', label: 'Claude', provider: 'anthropic', model: 'claude-sonnet-4-5', modelId: null, modelName: null, mode: 'ontology', semantics: 'gold' },
     ]);
     expect(item.topArm.ref).toBe('a1');
     expect(item.topArm.accuracy).toBeCloseTo(7 / 8);

@@ -99,6 +99,9 @@ export interface GenerationEstimate {
 
 const isObject = (v: unknown): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
 
+/** The cost of a generation; null when no call of it had a price: unknown, never 0. */
+const priced = (cost: StoredGeneration['cost']) => (cost && (cost.known || cost.usd > 0) ? cost : null);
+
 /** Canonical JSON (sorted keys) for hashing. */
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
@@ -234,7 +237,7 @@ export class GeneratedSemanticsService {
           }
         : null,
       usage: stored?.usage ?? null,
-      cost: stored?.cost ?? null,
+      cost: priced(stored?.cost),
       score: (row.generatedScore as unknown as SemanticModelScore | null) ?? null,
     };
   }
@@ -249,7 +252,8 @@ export class GeneratedSemanticsService {
     const suite = this.registry.load(key);
     const row = await this.prisma.benchmarkSuiteInstall.findUnique({ where: { suiteKey: key } });
     const stored = (row && isObject(row.generatedSettings) ? row.generatedSettings : null) as StoredGeneration | null;
-    const lastCost = stored?.cost ? { usd: stored.cost.usd, known: stored.cost.known } : null;
+    const known = priced(stored?.cost);
+    const lastCost = known && { usd: known.usd, known: known.known };
     if (row && row.status === 'ready' && row.generatedStatus === 'ready') {
       const current = await this.currentSettings(suite, row).catch(() => null);
       if (current && row.generatedCacheKey === generationCacheKey(current)) {
@@ -271,7 +275,7 @@ export class GeneratedSemanticsService {
       { provider: last.llmProvider, model: last.llmModel, promptTokens: last.promptTokens ?? 0, completionTokens: last.completionTokens ?? 0 },
       await this.withStated(prices, last.llmProvider),
     );
-    return { cached: false, needsGeneration: true, usd: cost.usd, known: cost.known, basis: 'last_generation', lastCost };
+    return { cached: false, needsGeneration: true, usd: cost.known ? cost.usd : null, known: cost.known, basis: 'last_generation', lastCost };
   }
 
   /**

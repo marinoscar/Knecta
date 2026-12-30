@@ -334,7 +334,7 @@ describeIfDb('Answers on PostgreSQL (integration)', () => {
       }
       const read = (...datasets: string[]) => ({ evidence: { datasets } });
       await answer('early', chat3, '2026-01-04T23:59:59.999Z', recorded('gpt-5.5', read('orders')));
-      await answer('first', chat3, '2026-01-05T00:00:00.000Z', recorded('gpt-5.5', { ...read('orders', 'stores'), durationMs: 1000 }));
+      await answer('first', chat3, '2026-01-05T00:00:00.000Z', recorded('gpt-5.5', { ...read('orders', 'stores'), durationMs: 1000, answerModel: { id: randomUUID(), name: 'Careful', provider: 'Own server' } }));
       await answer('saved', chat3, '2026-01-06T10:00:00Z', recorded('gpt-5.5', { ...read('orders'), durationMs: 3000, tokensUsed: { total: 240 } }));
       await answer('used', chat4, '2026-01-20T10:00:00Z', recorded('model-b', { ...read('orders', 'gone'), durationMs: 5000, verifiedQueryUsed: { id: 'x' } }));
       await answer('concept', chat3, '2026-01-20T11:00:00Z', { cannotAnswer: { reason: 'no_data_yet', missingConcepts: ['Returns'] } });
@@ -400,9 +400,9 @@ describeIfDb('Answers on PostgreSQL (integration)', () => {
           { dataset: 'stores', answers: 1, rated: 1, helpful: 1, verifiedQueries: 1 },
         ],
         models: [
-          { provider: null, model: null, answers: 6, rated: 0, helpful: 0, medianDurationMs: null, tokensPerAnswer: null },
-          { provider: 'openai', model: 'gpt-5.5', answers: 2, rated: 2, helpful: 2, medianDurationMs: 2000, tokensPerAnswer: 180 },
-          { provider: 'openai', model: 'model-b', answers: 1, rated: 1, helpful: 0, medianDurationMs: 5000, tokensPerAnswer: 120 },
+          { provider: null, model: null, modelName: null, answers: 6, rated: 0, helpful: 0, medianDurationMs: null, tokensPerAnswer: null },
+          { provider: 'openai', model: 'gpt-5.5', modelName: 'Careful', answers: 2, rated: 2, helpful: 2, medianDurationMs: 2000, tokensPerAnswer: 180 },
+          { provider: 'openai', model: 'model-b', modelName: null, answers: 1, rated: 1, helpful: 0, medianDurationMs: 5000, tokensPerAnswer: 120 },
         ],
         cannotAnswer: [
           { topic: expect.stringMatching(/^returns$/i), kind: 'concept', questions: 2, people: 2 },

@@ -173,9 +173,11 @@ export function computeGroupMetrics(
 
   // Cost: every trial with a cost counts (errors and skipped included).
   const costed = trials.filter((t) => num(t.costUsd));
-  const totalUsd = costed.reduce((s, t) => s + (t.costUsd as number), 0);
+  const sum = costed.reduce((s, t) => s + (t.costUsd as number), 0);
   const atLeast =
     costed.some((t) => t.costKnown === false) || trials.some((t) => ran(t) && !num(t.costUsd));
+  // "At least 0" says nothing: unknown is null, else an arm without a price would rank as the cheapest
+  const totalUsd = atLeast && sum === 0 ? null : sum;
 
   // Guards: judged trials only.
   const guardMap = new Map<string, { recorded: number; fired: number; firedAndPassed: number }>();
@@ -228,8 +230,8 @@ export function computeGroupMetrics(
     reliabilityScore: mean(points),
     cost: {
       totalUsd,
-      medianPerTrialUsd: median(costed.map((t) => t.costUsd as number)),
-      perCorrectUsd: passes > 0 ? totalUsd / passes : null,
+      medianPerTrialUsd: totalUsd === null ? null : median(costed.map((t) => t.costUsd as number)),
+      perCorrectUsd: passes > 0 && totalUsd !== null ? totalUsd / passes : null,
       atLeast,
     },
     latency: {

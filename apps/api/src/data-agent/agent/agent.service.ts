@@ -231,6 +231,14 @@ export class DataAgentAgentService {
     return resolveAnswerModel(this.llmService, choice, dataAgentConfigs);
   }
 
+  /**
+   * Refuses a benchmark arm on a registered model whose provider is off, gone
+   * or at another address since the benchmark started (#1395).
+   */
+  async assertProviderUsable({ ref, config }: AnswerModel): Promise<void> {
+    await this.llmService.getChatModel(ref, config);
+  }
+
   /** The provider and configuration a benchmark arm names; no registered model takes part. */
   namedAnswerModel(provider: string, config: LlmModelConfig): Promise<AnswerModel> {
     return namedAnswerModel(this.llmService, provider, config);
@@ -1112,11 +1120,13 @@ export class DataAgentAgentService {
     // A stop ends the loop as "Answer now" does; its report is then never written, since every model call is refused
     const signal = AbortSignal.any([this.researchRuns.register({ messageId, chatId, userId }), run.signal]);
     try {
-      // Without the id of a registered model it is a benchmark arm, or the environment, which has no stated price
-      const facts = await this.llmService.modelFacts(run.model.ref);
-      const priceOverrides = run.model.id
-        ? withModelPrices(agentSettings.priceOverrides, facts)
-        : withBenchmarkPrices(agentSettings.priceOverrides, statedPrices(facts));
+      // A benchmark arm on a registered model brings the prices it started with. Without the id of one it is an arm that names provider and model, or the environment, which has no stated price
+      const facts = run.model.priceOverrides ? [] : await this.llmService.modelFacts(run.model.ref);
+      const priceOverrides =
+        run.model.priceOverrides ??
+        (run.model.id
+          ? withModelPrices(agentSettings.priceOverrides, facts)
+          : withBenchmarkPrices(agentSettings.priceOverrides, statedPrices(facts)));
       const research = buildResearchGraph({
         graph: {
           llm: ctx.phaseModels.default,
@@ -1391,7 +1401,8 @@ export class DataAgentAgentService {
           provider: run.model.provider.type,
           phaseInfo: run.phaseInfo,
           dataAgentSettings: run.agentSettings.dataAgent,
-          agentConfig: run.model.config ?? null,
+          // `pinned` belongs to the benchmark, which keeps it in its own snapshot
+          agentConfig: run.model.config ? { ...run.model.config, pinned: undefined } : null,
           versions: run.versions,
         }),
         signals: deriveSignals({

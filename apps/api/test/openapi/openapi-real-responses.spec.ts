@@ -1191,6 +1191,7 @@ describe('Real responses match the API reference', () => {
         evidenceDatasets: ['orders', 'dropped'],
         provider: 'openai',
         model: 'gpt-5.5',
+        modelName: 'Careful',
         durationMs: 1200,
         tokensTotal: 15,
         usedVerifiedQuery: false,
@@ -1204,7 +1205,7 @@ describe('Real responses match the API reference', () => {
       const path = '/api/ontologies/{id}/answers/insights';
       const { data } = await matches('get', path, 200, { params: { id: ID } });
       expect(data.datasets.map((d: any) => d.verifiedQueries)).toEqual([null, 1]);
-      expect(data.models.map((m: any) => m.model)).toEqual([null, 'gpt-5.5']);
+      expect(data.models.map((m: any) => [m.model, m.modelName])).toEqual([[null, null], ['gpt-5.5', 'Careful']]);
       expect(data.cannotAnswer.map((c: any) => c.kind).sort()).toEqual(['concept', 'reason']);
       expect(data.timeZone).toBe('UTC');
       const zoned = await matches('get', path, 200, { params: { id: ID }, query: '?timeZone=Asia%2FKolkata' });
@@ -1764,6 +1765,33 @@ describe('Real responses match the API reference', () => {
       const started = await matches('post', '/api/benchmarks/checks', 202, { body: { suite: KEY } });
       expect(started.data.progress).toMatchObject({ stepCount: 4, startedBy: by });
     });
+
+    it('a benchmark on a registered model without a price: list, one, trials and scorecard (#1395)', async () => {
+      const arm = { ref: 'arm-1', label: 'Large', provider: 'openai_compatible', model: 'model-a', modelId: OTHER, modelName: 'Large', mode: 'ontology', semantics: 'gold' };
+      const row = prismaRow('Benchmark', {
+        id: ID,
+        suiteKey: KEY,
+        status: 'completed',
+        config: { questionIds: ['st_customer_count'], orderSeed: 1, arms: [arm], trialsPerQuestion: 1, budgetUsd: 20, trialTimeoutSeconds: 60 },
+        settingsSnapshot: {},
+        spentUsd: 0,
+        totalTrials: 1,
+        scorecard: null,
+      });
+      const trial = prismaRow('BenchmarkTrial', { id: OTHER, benchmarkId: ID, questionId: 'st_customer_count', category: 'single_table', armRef: 'arm-1', armLabel: 'Large', status: 'completed', verdict: 'pass', costUsd: null, costKnown: false });
+      db.benchmark.findMany.mockResolvedValue([row]);
+      db.benchmark.count.mockResolvedValue(1);
+      db.benchmark.findUnique.mockResolvedValue(row);
+      db.benchmark.updateMany.mockResolvedValue({ count: 1 });
+      db.benchmarkTrial.findMany.mockResolvedValue([trial]);
+      db.benchmarkTrial.count.mockResolvedValue(1);
+      const params = { id: ID };
+      const named = { spentUsd: null, costKnown: false, arms: [{ modelId: OTHER, modelName: 'Large' }] };
+      expect((await matches('get', '/api/benchmarks', 200)).data.items).toMatchObject([named]);
+      expect((await matches('get', '/api/benchmarks/{id}', 200, { params })).data).toMatchObject(named);
+      expect((await matches('get', '/api/benchmarks/{id}/trials', 200, { params })).data.items).toMatchObject([{ costUsd: null, costKnown: false }]);
+      expect((await matches('get', '/api/benchmarks/{id}/scorecard', 200, { params })).data.arms).toMatchObject([{ cost: { totalUsd: null, perCorrectUsd: null } }]);
+    });
   });
 
   // Five fields everywhere, next to the older names that installed clients read
@@ -1995,16 +2023,19 @@ describe('Real responses match the API reference', () => {
     it('the usage export as JSON, each detail', async () => {
       const tokens = { inputTokens: 5, cachedInputTokens: 0, outputTokens: 1, reasoningTokens: 0, embeddingTokens: 0, totalTokens: 6 };
       const what = { feature: 'data_agent', provider: 'openai', model: 'gpt-5' };
-      const cursor = { cursorTime: '2026-12-25 10:00:00+00', cursorId: ID, user_id: ID };
+      const cursor = { kind: 'chat', cursorTime: '2026-12-25 10:00:00+00', cursorId: ID, user_id: ID };
       const rows = {
         daily: { date: '2026-12-25', userEmail: null, calls: 1, ...tokens },
         daily_feature_model: { date: '2026-12-25', userEmail: 'lucia@example.com', ...what, calls: 1, ...tokens },
         calls: { occurredAt: '2026-12-25T10:00:00.000Z', userEmail: null, ...what, kind: 'chat', ...tokens, countsTowardCap: true, estimated: false },
       };
+      db.llmProvider.findMany.mockResolvedValue([
+        { type: 'openai', name: 'Main account', encryptedConfig: '', models: [{ id: ID, model: 'gpt-5', name: 'Fast model', steps: null }] },
+      ]);
       for (const [detail, row] of Object.entries(rows)) {
         db.$queryRaw.mockImplementation(async (sql: any) => (sql.sql.includes('AS total') ? [{ total: 1 }] : [{ ...row, ...cursor }]));
         const body = await matches('get', '/api/ai-usage/export', 200, { query: `?format=json&detail=${detail}` });
-        expect(body.rows).toEqual([row]);
+        expect(body.rows).toEqual([detail === 'daily' ? row : { ...row, modelDisplayName: 'Fast model', providerName: 'Main account' }]);
       }
     });
   });

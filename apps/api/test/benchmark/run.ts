@@ -23,7 +23,7 @@ import { renderComparison, buildReport, buildQuestionResult, renderMarkdown } fr
 import { computeRunMetrics, countQueryCalls } from '../../src/benchmarks/grading/metrics';
 import { gradeRun } from '../../src/benchmarks/grading/grade';
 import { extractReferenceTables, retrievalRecall } from '../../src/benchmarks/grading/retrieval';
-import { costOfAnswer, type TraceUsage } from '../../src/llm/pricing';
+import { costOfAnswer, usdOrUnknown, type TraceUsage } from '../../src/llm/pricing';
 import { BenchmarkQuestion, BenchmarkReport, QuestionResult, ResultSet, RunResult, TimedEvent, TraceRow } from './lib/types';
 
 function readReport(file: string): BenchmarkReport {
@@ -244,7 +244,7 @@ async function main(): Promise<number> {
           correct: grade.correct,
           failureReason: grade.failureReason,
           metrics,
-          costUsd: cost.usd,
+          costUsd: usdOrUnknown(cost),
           costKnown: cost.known,
         };
         runsByQuestion.get(q.id)!.push(result);

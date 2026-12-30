@@ -369,6 +369,11 @@ export interface AnswerCost extends Cost {
   unpricedModels: string[];
 }
 
+/** The figure to store or show: null when calls were made and none of them had a price. With a price for a part, a lower bound (`known: false`). */
+export function usdOrUnknown({ usd, calls, unpricedCalls }: Pick<AnswerCost, 'usd' | 'calls' | 'unpricedCalls'>): number | null {
+  return calls > 0 && unpricedCalls === calls ? null : usd;
+}
+
 /** Sums the cost of the LLM calls (trace rows) of one answer. */
 export function costOfAnswer(
   traces: readonly TraceUsage[],

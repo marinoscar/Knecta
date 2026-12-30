@@ -23,6 +23,7 @@ import { chooseDefaultProvider } from './model-upgrade.planner';
 import { modelNotTested, providerHasDefault } from './model-errors';
 import { ModelTestProof } from './model-test-proof';
 import type { ModelSteps } from './phase-request';
+import { pinSettings, withPinnedSettings, type PinnedModel, type PinnedProviderSettings } from './pinned-model';
 import {
   auditModel,
   createProviderModel,
@@ -35,7 +36,7 @@ import {
   upgradeProvider,
 } from './provider-models';
 import { isProviderId, ProviderNotAvailableException, type ProviderRef } from './provider-ref';
-import { modelFactsOf, type RegisteredModelFacts } from './registered-model-facts';
+import { modelFactsOf, type ModelPrices, type RegisteredModelFacts } from './registered-model-facts';
 import { credentialRedactor, ProviderTestModels, ProviderTestResult, runProviderChecks } from './provider-test';
 
 /** Refuses a config that does not fit its provider type, naming the fields as in the request (`config.apiKey`). */
@@ -408,6 +409,36 @@ export class LlmProviderService {
   /** The decrypted config of the provider a reference names, as `resolveProvider`. */
   async getDecryptedConfig(ref: ProviderRef): Promise<any | null> {
     return (await this.resolveProvider(ref))?.config ?? null;
+  }
+
+  /** The same with the settings a benchmark started with (#1395): only the credentials are those of now. Refused when the address changed. */
+  async getPinnedConfig(ref: ProviderRef, pinned: PinnedProviderSettings): Promise<any | null> {
+    const provider = await this.resolveProvider(ref);
+    return provider && withPinnedSettings(provider.type, provider.config, pinned, (address) => this.testProof.hashOfAddress(address));
+  }
+
+  /**
+   * A model as it is now, for a benchmark to keep (#1395); also one that is
+   * off. Null when it is gone, `provider_off` when its provider is off or its
+   * configuration cannot be read. Not cached.
+   */
+  async readModelToPin(modelId: string): Promise<PinnedModel | 'provider_off' | null> {
+    const row = await this.prisma.llmModel.findUnique({ where: { id: modelId }, include: { provider: true } });
+    if (!row) return null;
+    const { id, type, name, enabled, encryptedConfig } = row.provider;
+    const config = enabled ? this.readConfig(encryptedConfig) : null;
+    if (!config) return 'provider_off';
+    return {
+      provider: { id, type, name },
+      model: row.model,
+      name: row.name,
+      steps: (row.steps ?? null) as PinnedModel['steps'],
+      outputMode: type === 'openai_compatible' ? String(config.structuredOutput ?? 'json_schema') : null,
+      contextWindow: row.contextWindow,
+      prices: (row.prices ?? null) as ModelPrices | null,
+      facts: await this.factsOf(id, type, config),
+      ...pinSettings(type, config, (address) => this.testProof.hashOfAddress(address)),
+    };
   }
 
   /** A model by its id; null when it or its provider is off or gone. Cached. */

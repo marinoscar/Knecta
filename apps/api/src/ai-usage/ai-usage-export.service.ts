@@ -2,7 +2,9 @@ import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { csvCell, type CsvCell } from '../common/utils/csv';
 import { errorKind } from '../common/utils/error-kind';
+import { ModelNamesService, type NamesOf } from '../llm/model-names.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { namesOfRow } from './ai-usage-stats.service';
 import type { AiUsageExportDetail, AiUsageExportFormat, AiUsageExportQuery, AiUsageFilters } from './dto/ai-usage-query.dto';
 
 /** Rows read from the database at a time. */
@@ -12,11 +14,14 @@ export const EXPORT_MAX_CALLS = 100_000;
 
 const TOKEN_COLUMNS = ['inputTokens', 'cachedInputTokens', 'outputTokens', 'reasoningTokens', 'embeddingTokens', 'totalTokens'];
 
+/** The registered model of the calls (#1395): last, so a reader that counts columns still finds the others. */
+const NAME_COLUMNS = ['modelDisplayName', 'providerName'];
+
 /** The columns of each file, in order, as JSON names them. CSV has the same in snake_case. */
 const COLUMNS: Record<AiUsageExportDetail, string[]> = {
   daily: ['date', 'userEmail', 'calls', ...TOKEN_COLUMNS],
-  daily_feature_model: ['date', 'userEmail', 'feature', 'provider', 'model', 'calls', ...TOKEN_COLUMNS],
-  calls: ['occurredAt', 'userEmail', 'feature', 'kind', 'provider', 'model', ...TOKEN_COLUMNS, 'countsTowardCap', 'estimated'],
+  daily_feature_model: ['date', 'userEmail', 'feature', 'provider', 'model', 'calls', ...TOKEN_COLUMNS, ...NAME_COLUMNS],
+  calls: ['occurredAt', 'userEmail', 'feature', 'kind', 'provider', 'model', ...TOKEN_COLUMNS, 'countsTowardCap', 'estimated', ...NAME_COLUMNS],
 };
 
 const CONTENT_TYPES: Record<AiUsageExportFormat, string> = { csv: 'text/csv; charset=utf-8', json: 'application/json; charset=utf-8' };
@@ -50,7 +55,10 @@ export class AiUsageExportService {
   /** Changed by tests only. */
   limits = { batchRows: EXPORT_BATCH_ROWS, maxCalls: EXPORT_MAX_CALLS };
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly modelNames: ModelNamesService,
+  ) {}
 
   /** Counts the rows and writes the audit row; the rows are read while `chunks` is. */
   async export(actorUserId: string, query: AiUsageExportQuery): Promise<AiUsageExportFile> {
@@ -66,7 +74,8 @@ export class AiUsageExportService {
     const truncated = count < total;
     const filters = { userId: userId ?? null, feature: feature ?? null, model: model ?? null };
     await this.audit(actorUserId, { detail, format, from, to, ...filters, rows: count });
-    const rows = detail === 'calls' ? this.read((after, limit) => callsSql(where, after, limit), count) : this.dailyRows(detail, where, periods);
+    const read = detail === 'calls' ? this.read((after, limit) => callsSql(where, after, limit), count) : this.dailyRows(detail, where, periods);
+    const rows = detail === 'daily' ? read : withNames(read, await this.modelNames.read());
     const head = { from, to, detail, generatedAt: generatedAt.toISOString(), filters, truncated };
     return {
       filename: `knecta-ai-usage-${detail}-${from}-to-${to}.${format}`,
@@ -156,6 +165,15 @@ export class AiUsageExportService {
   }
 }
 
+async function* withNames(batches: AsyncIterable<ExportRow[]>, namesOf: NamesOf): AsyncGenerator<ExportRow[], void, void> {
+  for await (const rows of batches) {
+    yield rows.map((row) => {
+      const { displayName, providerName } = namesOfRow(namesOf, { kind: String(row.kind), provider: String(row.provider), model: String(row.model) });
+      return { ...row, modelDisplayName: displayName, providerName };
+    });
+  }
+}
+
 const line = (cells: CsvCell[]) => `${cells.map(csvCell).join(',')}\r\n`;
 
 /** `usageWhere` as SQL, up to a moment. */
@@ -179,7 +197,7 @@ function dailySql(detail: DailyDetail, where: Prisma.Sql, period: Period, after:
   return Prisma.sql`
     SELECT to_char(g.usage_date, 'YYYY-MM-DD') AS "date", u.email AS "userEmail", g.*
     FROM (
-      SELECT ${groupOf(detail)}, count(*)::float8 AS "calls",
+      SELECT ${groupOf(detail)}, min(e.kind) AS "kind", count(*)::float8 AS "calls",
         sum(e.input_tokens)::float8 AS "inputTokens", sum(e.cached_input_tokens)::float8 AS "cachedInputTokens",
         sum(e.output_tokens)::float8 AS "outputTokens", sum(e.reasoning_tokens)::float8 AS "reasoningTokens",
         sum(e.embedding_tokens)::float8 AS "embeddingTokens", sum(e.total_tokens)::float8 AS "totalTokens"

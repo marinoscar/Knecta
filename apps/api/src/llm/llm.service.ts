@@ -36,7 +36,9 @@ import { createOwnServerChatModel } from './own-server/chat-model';
 import { STRUCTURED_OUTPUT_WAYS, type OpenAICompatibleProviderConfig } from './own-server/config';
 import { listServerModels } from './own-server/request';
 import type { ModelNotice } from './model-choice.service';
+import type { PinnedModel, PinnedProviderSettings } from './pinned-model';
 import { isProviderId, type ProviderRef } from './provider-ref';
+import type { PriceOverride } from './pricing';
 import type { RegisteredModelFacts } from './registered-model-facts';
 import {
   ModelStepConfig,
@@ -74,6 +76,8 @@ export interface LlmModelConfig {
    * not know then gets no effort (an explicit admin value is still sent).
    */
   effortIsDefault?: boolean;
+  /** The settings of the provider when the benchmark of this run started (#1395): used in place of those it has now. */
+  pinned?: PinnedProviderSettings;
   /**
    * Per-phase overrides (Data Agent DA2.9, semantic model SMQ.3). Read by the
    * phase methods only; each agent's settings schema limits the phase names.
@@ -90,9 +94,9 @@ export interface PhaseModelConfig extends ModelStepConfig {
 /**
  * What one Data Agent answer runs on (#1388), passed as one value from the
  * question to the model calls. `id` tells the two kinds apart: a registered
- * model has one; the environment's provider and a benchmark arm, which names
- * provider and model itself, have none. Made by `resolveAnswerModel` and
- * `namedAnswerModel` (`data-agent/agent/answer-model.ts`) only.
+ * model has one; the environment's provider and a benchmark arm that names
+ * provider and model itself have none. Made in
+ * `data-agent/agent/answer-model.ts` only.
  */
 export interface AnswerModel {
   /** `llm_models.id`, or null. */
@@ -105,6 +109,8 @@ export interface AnswerModel {
   ref: ProviderRef | undefined;
   /** Model name and settings per phase, for the same methods. */
   config: LlmModelConfig | undefined;
+  /** A benchmark arm on a registered model (#1395): the price overrides of the whole run, as when it started. */
+  priceOverrides?: readonly PriceOverride[];
   /** It took the place of a model the person can no longer use (#1393). */
   notice?: ModelNotice;
 }
@@ -224,7 +230,7 @@ export class LlmService {
     const maxRetries = client?.maxRetries ?? this.getMaxRetries();
 
     // Try DB provider first. An id that names no usable provider ends here with an error
-    const dbConfig = await this.llmProviderService.getDecryptedConfig(ref);
+    const dbConfig = await this.providerConfig(ref, config);
     if (dbConfig) {
       return this.createModelFromDbConfig(type, dbConfig, config, maxRetries, client);
     }
@@ -361,7 +367,12 @@ export class LlmService {
     return this.llmProviderService.getModelFacts((await this.resolveTarget(provider)).ref);
   }
 
-  /** The same for the provider of the registered model that gave an answer. */
+  /** A model as it is now, for a benchmark to run on (#1395): see `LlmProviderService.readModelToPin`. */
+  readModelToPin(modelId: string): Promise<PinnedModel | 'provider_off' | null> {
+    return this.llmProviderService.readModelToPin(modelId);
+  }
+
+  /** `modelFacts` for the provider of the registered model that gave an answer. */
   modelFactsOfAnswer(modelId: string): Promise<RegisteredModelFacts[]> {
     return this.llmProviderService.getModelFactsOfModel(modelId);
   }
@@ -395,7 +406,7 @@ export class LlmService {
     const { ref, type } = await this.resolveTarget(provider);
 
     // 3. Try DB config
-    const dbConfig = await this.llmProviderService.getDecryptedConfig(ref);
+    const dbConfig = await this.providerConfig(ref, runtimeConfig);
     if (dbConfig && type === 'azure_openai' && runtimeConfig?.deployment) return deploymentLookupName(dbConfig, runtimeConfig.deployment);
     if (dbConfig) return configuredModelName(type as ProviderType, dbConfig);
 
@@ -454,12 +465,12 @@ export class LlmService {
     temperatureBoost?: number,
   ): Promise<{ config: LlmModelConfig; info: PhaseModelInfo }> {
     const providerType = await this.resolveProviderType(provider);
-    const modelName = await this.resolveModelName(provider, { model: phaseModelOverride(config, phase), deployment: phaseDeployment(config, phase) });
+    const modelName = await this.resolveModelName(provider, { model: phaseModelOverride(config, phase), deployment: phaseDeployment(config, phase), pinned: config?.pinned });
     const resolved = resolvePhaseRequest(providerType, modelName, config, phase, rules, temperatureBoost);
     if (providerType !== 'openai_compatible' || !resolved.config.reasoningLevel) return resolved;
     // Whether an effort is sent is a setting of the provider
     const { ref } = await this.resolveTarget(provider);
-    const { sendsReasoningEffort } = ((await this.llmProviderService.getDecryptedConfig(ref)) ?? {}) as Partial<OpenAICompatibleProviderConfig>;
+    const { sendsReasoningEffort } = ((await this.providerConfig(ref, config)) ?? {}) as Partial<OpenAICompatibleProviderConfig>;
     const { reasoningLevel, ...withoutEffort } = resolved.config;
     return sendsReasoningEffort
       ? { ...resolved, info: { ...resolved.info, reasoningEffort: reasoningLevel } }
@@ -574,6 +585,11 @@ export class LlmService {
   // ---------------------------------------------------------------------------
   // Private helpers
   // ---------------------------------------------------------------------------
+
+  /** The provider's config, with the settings a benchmark pinned where the run has some. */
+  private providerConfig(ref: ProviderRef, config?: LlmModelConfig): Promise<any | null> {
+    return config?.pinned ? this.llmProviderService.getPinnedConfig(ref, config.pinned) : this.llmProviderService.getDecryptedConfig(ref);
+  }
 
   /**
    * Every chat model Knecta builds goes through here: each of its calls writes

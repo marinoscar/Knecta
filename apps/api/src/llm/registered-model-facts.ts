@@ -41,6 +41,18 @@ export interface StatedModel {
  * in a value, a call says too little to choose: that value is left out.
  */
 export function modelFactsOf(type: string, config: Record<string, unknown>, models: readonly StatedModel[]): RegisteredModelFacts[] {
+  const named = namesOfCalls(type, config, models);
+  return [...new Set(named.map(({ name }) => name))].flatMap((name) => {
+    const rows = named.filter((entry) => entry.name === name).map(({ row }) => row);
+    const agreed = <T>(values: T[]): T | null => (values.every((value) => canonical(value) === canonical(values[0])) ? values[0] : null);
+    const contextWindow = agreed(rows.map((row) => row.contextWindow ?? null));
+    const prices = agreed(rows.map((row) => (row.prices ?? null) as ModelPrices | null));
+    return contextWindow || prices ? [{ provider: type, model: name, contextWindow, prices }] : [];
+  });
+}
+
+/** Each model of a provider with the names its calls are recorded by. */
+export function namesOfCalls<R extends Pick<StatedModel, 'model' | 'steps'>>(type: string, config: Record<string, unknown>, models: readonly R[]): { name: string; row: R }[] {
   const named = models.map((row) => ({ name: type === 'azure_openai' ? deploymentLookupName(config, row.model) : row.model, row }));
   if (type === 'azure_openai') {
     for (const owner of models) {
@@ -50,13 +62,7 @@ export function modelFactsOf(type: string, config: Record<string, unknown>, mode
       }
     }
   }
-  return [...new Set(named.map(({ name }) => name))].flatMap((name) => {
-    const rows = named.filter((entry) => entry.name === name).map(({ row }) => row);
-    const agreed = <T>(values: T[]): T | null => (values.every((value) => canonical(value) === canonical(values[0])) ? values[0] : null);
-    const contextWindow = agreed(rows.map((row) => row.contextWindow ?? null));
-    const prices = agreed(rows.map((row) => (row.prices ?? null) as ModelPrices | null));
-    return contextWindow || prices ? [{ provider: type, model: name, contextWindow, prices }] : [];
-  });
+  return named;
 }
 
 /**

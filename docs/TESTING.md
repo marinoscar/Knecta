@@ -1422,6 +1422,25 @@ AUTH_E2E_IT=1 npx jest --config ./test/jest.config.js 'ai-usage-retention\.pg' -
 SEMANTIC_AUTHORING_IT=1 NEO4J_HOST=127.0.0.1 NEO4J_PASSWORD=<password> npx jest --config ./test/jest.config.js 'ai-usage\.pg' -w 1
 ```
 
+## Registered Models: Upgrade and Benchmarks (#1395)
+
+Three specs on real PostgreSQL. The model providers are stubs in the test process, so no request leaves the machine and no key is needed:
+
+| Spec in `apps/api/test/` | Proves |
+|---|---|
+| `llm-models-upgrade-requests.pg.integration.spec.ts` | A database of the version before registered models, with every provider type, Agent configuration for each step, chats and personal defaults, sends the same requests after the upgrade. What the old version sent is a table in the file, written from its code |
+| `benchmark-registered-models.pg.integration.spec.ts` | An arm on a registered model sends the same requests after the model is changed, switched off or deleted, on another API process too; a provider that is off, deleted or moved is refused |
+| `benchmark-registered-models-run.pg.integration.spec.ts` | A whole benchmark through the HTTP API, with schema-only arms: estimate, trials, budget, unknown cost, scorecard and the names in AI usage |
+
+```bash
+cd apps/api
+MIGRATION_IT=1 npx jest --config ./test/jest.config.js llm-models-upgrade-requests benchmark-registered-models -w 1
+```
+
+They create and drop their own databases (`knecta_1395_*`) on the server of the `AUTH_E2E_PG_*` variables (default `127.0.0.1:5432`, `postgres`/`postgres`). CI runs them in part 1 of the job **Semantic Model and Ontology Integration**.
+
+A trial through the ontology with a registered model needs Neo4j and is not among them; the unit tests of the trial executor cover how such a trial gets its model.
+
 ## Datasets From a Query, End to End (#677)
 
 `apps/api/test/dataset-query-e2e.pg.integration.spec.ts` follows a dataset from a query through the HTTP API: test, create and check, a relationship and a metric, the ontology build, a Data Agent answer, both Ontology Doctor check-ups, a dropped column and the source changes guard. It does this over one connection and over two. The warehouses, logins, checks, Neo4j graph and DuckDB are real. The Data Agent's chat model and the embeddings are stand-ins, so no key is used and no model's accuracy is measured. The semantic model starts as one table dataset that the spec writes.
