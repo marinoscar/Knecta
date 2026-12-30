@@ -343,7 +343,7 @@ One list decides (`apps/api/src/semantic-models/access/model-structure.ts`). A k
 
 Two changes are also allowed although a key of structure differs:
 
-- A rename whose references are rewritten as an element edit does it, when every element reads what it read before. A rename to a name already used elsewhere (a formula, the columns of a relationship, a key, a rejected element) is structure.
+- A rename whose references are rewritten as an element edit does it, when every element reads what it read before. A rename to a name already used elsewhere (a formula, the columns of a relationship, a key, a rejected element) is structure. A formula that Knecta cannot read counts when its text has the name.
 - Another spelling of the same column in a field expression.
 
 A change to anything else in the document counts for all sources.

@@ -195,6 +195,65 @@ describe('a new name', () => {
     expect(structureChanges({ document: model(), rejected: [relationship] }, { document: code, rejected: [] }, SOURCES)).not.toEqual([]);
   });
 
+  describe('of a field, to a name that a formula has', () => {
+    const metric = (expression: string, dataset?: string): ElementProposal => ({ kind: 'metric', key: dataset ? `${dataset}.m` : 'm', dataset, index: 0, fragment: { name: 'm', expression: expr(expression) } });
+    const computed = (expression: string, dataset = 'orders'): ElementProposal => ({ kind: 'field', key: `${dataset}.calc`, dataset, index: 0, fragment: { name: 'calc', expression: expr(expression) } });
+    const inside = (fragment: Obj): ElementProposal => ({ kind: 'dataset', key: 'old', index: 0, fragment: { name: 'old', source: 'db.public.old', fields: [], ...fragment } });
+    /** `orders.amount` becomes `total`, with the element in the model and with the model keeping it. */
+    const renamedBeside = (e: ElementProposal) => {
+      const before = edited((d) => {
+        const parent = e.dataset ? d.datasets.find((x: Obj) => x.name === e.dataset) : d;
+        const at = `${e.kind}s`;
+        parent[at] = [...(parent[at] ?? []), e.fragment];
+      });
+      const beside = (document: Obj, rejected: ElementProposal[]) =>
+        structureChanges({ document, rejected }, { document: renamed('field', 'orders.amount', 'total', document), rejected }, SOURCES);
+      return [beside(before, []), beside(model(), [e])];
+    };
+    const change = { kind: 'field', key: 'orders.total', change: 'renamed', datasets: null };
+
+    it.each<[string, ElementProposal]>([
+      ['a metric', metric('SUM(orders.total)')],
+      ['a quoted name in other letters', metric('SUM("Orders"."TOTAL")')],
+      ['a metric without the dataset', metric('SUM(total)')],
+      ['a metric of a dataset', metric('MAX(total)', 'orders')],
+      ['a qualifier that is no dataset', metric('SUM(sales_orders.total)')],
+      ['a condition', metric('COUNT(orders.id) FILTER (WHERE orders.total > 0)')],
+      ['a name of three parts', metric('SUM(public.orders.total)')],
+      ['a metric that cannot be read and has the name', metric('SUM(orders.id) + (SELECT MAX(total) FROM x)')],
+      ['the same in backticks', metric('SUM(`orders`.`Total`)')],
+      ['a computed field', computed('total * 2')],
+      ['a computed field that names the dataset', computed('COALESCE(orders."total", 0)')],
+      ['a computed field that cannot be read and has the name', computed('SUM(total) OVER ()')],
+      ['a rejected dataset with a metric', inside({ metrics: [{ name: 'm', expression: expr('SUM(orders.total)') }] })],
+    ])('is structure: %s', (_name, element) => {
+      for (const found of renamedBeside(element)) expect(found).toEqual([change]);
+    });
+
+    it.each<[string, ElementProposal]>([
+      ['the column of another dataset', metric('SUM(customers.total)')],
+      ['a longer name', metric('SUM(orders.total_net) + SUM(orders.subtotal)')],
+      ['a text', metric("COUNT(CASE WHEN orders.id = 'total' THEN 1 END)")],
+      ['a computed field of another dataset', computed('total * 2', 'customers')],
+      ['a metric that cannot be read, without the name', metric('SUM(orders.id) + (SELECT MAX(total_net) FROM x)')],
+      ['a computed field that cannot be read, without the name', computed('EXTRACT(YEAR FROM id)')],
+      ['a window function, without the name', computed('SUM(id) OVER ()')],
+      ['a computed field that reads something else', computed('total_net * 2')],
+    ])('is a name only: %s', (_name, element) => {
+      for (const found of renamedBeside(element)) expect(found).toEqual([]);
+    });
+
+    it('is structure also when the name is that of its own column', () => {
+      expect(changes(renamed('field', 'orders.amount', 'amt'))).toEqual([{ ...change, key: 'orders.amt' }]);
+    });
+
+    it('a name with a quote in it is not looked for in a formula that cannot be read', () => {
+      const before = edited((d) => d.metrics.push(metric('SUM(orders.id) + (SELECT 1)').fragment));
+      const after = edited((d) => Object.assign(d.datasets[0].fields[2], { name: 'a"b' }), before);
+      expect(changes(after, before)).toContainEqual({ ...change, key: 'orders.a"b' });
+    });
+  });
+
   it('two datasets that trade their names are not two names', () => {
     const after = edited((d) => ([d.datasets[0].name, d.datasets[1].name] = ['customers', 'orders']));
     expect(changes(after)).not.toEqual([]);

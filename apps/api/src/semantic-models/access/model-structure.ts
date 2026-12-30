@@ -30,6 +30,7 @@ import {
   type ElementProposal,
 } from '../elements/element-document';
 import { planElementReplace, renameInFragment, type ReferenceRename } from '../elements/element-replace';
+import { mentions } from '../elements/field-remap';
 import { plainColumn } from '../elements/source-columns';
 import { parseDatasetSource } from '../sources/dataset-source';
 import { formulaEngineOfDataset, withSourceKeys, type RunSource } from '../sources/run-sources';
@@ -205,6 +206,32 @@ const endsOn = (relationship: Obj, dataset: string): unknown[][] =>
   (['from', 'to'] as const).filter((end) => lc(relationship[end]) === lc(dataset)).map((end) => list(relationship[`${end}_columns`]));
 
 /**
+ * Whether a formula names the column `name`, of `dataset` or without saying of
+ * which. Only the name of one of `others` before it says that it is another
+ * column. A formula that cannot be read counts when its text has the name.
+ * `scalar`: the expression of a field; the reader takes it inside an aggregate.
+ */
+function namesColumn(formula: unknown, name: string, dataset: string, others: readonly string[], scalar = false): boolean {
+  if (typeof formula !== 'string') return true;
+  try {
+    return metricColumnSpans(scalar ? `MAX(${formula})` : formula).some(({ parts }) => {
+      if (lc(parts[parts.length - 1]) !== lc(name)) return false;
+      return parts.length !== 2 || lc(parts[0]) === lc(dataset) || !others.some((other) => lc(other) === lc(parts[0]));
+    });
+  } catch {
+    // `mentions` reads quotes as spaces, so it cannot find a name that has one
+    return /["`[\]]/.test(name) || mentions(formula, name.trim());
+  }
+}
+
+/** A rejected element, and the fields and metrics that a rejected dataset has in it. */
+const keptElements = (r: ElementProposal): Pick<Element, 'kind' | 'key' | 'dataset' | 'fragment'>[] => {
+  const inside = (kind: 'field' | 'metric', entries: unknown) => objects(entries).map((fragment) => ({ kind, key: `${r.key}.${fragment.name}`, dataset: r.key, fragment }));
+  const fragment = r.fragment as Obj;
+  return [{ ...r, fragment }, ...(r.kind === 'dataset' ? [...inside('field', fragment.fields), ...inside('metric', fragment.metrics)] : [])];
+};
+
+/**
  * Something of the model already uses the new name for something else: a
  * formula, a relationship or an element the model keeps. Under that name it
  * would read this element from now on, so the name is not only a name.
@@ -213,7 +240,7 @@ function alreadyUsed(before: Read, rejected: readonly ElementProposal[], from: E
   if (lc(from.name) === lc(name)) return false;
   const { kind } = from;
   const dataset = from.dataset ?? from.name;
-  const all = [...before.elements.values(), ...rejected.map((r) => ({ ...r, name: '', fragment: r.fragment as Obj }))];
+  const all = [...before.elements.values(), ...rejected.flatMap(keptElements)];
   if (kind === 'dataset') {
     return (
       all.some((e) => (e.kind === 'metric' && qualifies(e.fragment, name)) || (e.kind === 'relationship' && endsOn(e.fragment, name).length > 0)) ||
@@ -223,7 +250,15 @@ function alreadyUsed(before: Read, rejected: readonly ElementProposal[], from: E
   if (kind !== 'field') return false;
   const named = (columns: unknown[]) => columns.some((c) => lc(c) === lc(name));
   const { primary_key, unique_keys } = before.elements.get(elementId('dataset', dataset))?.fragment ?? {};
-  return named(list(primary_key)) || list(unique_keys).some((key) => named(list(key))) || all.some((e) => e.kind === 'relationship' && endsOn(e.fragment, dataset).some(named));
+  if (named(list(primary_key)) || list(unique_keys).some((key) => named(list(key)))) return true;
+  const others = ofKind(before, 'dataset').map((d) => d.name);
+  return all.some((e) => {
+    if (e.kind === 'relationship') return endsOn(e.fragment, dataset).some(named);
+    const formulas = objects(e.fragment.expression?.dialects).map((d) => d.expression);
+    if (e.kind === 'metric') return formulas.some((formula) => namesColumn(formula, name, dataset, others));
+    if (e.kind !== 'field' || lc(datasetOf(e)) !== lc(dataset)) return false;
+    return formulas.some((formula) => plainColumn(formula, String(e.fragment.name)) === null && namesColumn(formula, name, dataset, others, true));
+  });
 }
 
 const datasetOf = ({ kind, key, dataset }: { kind: ElementKind; key: string; dataset?: string }): string | undefined =>
