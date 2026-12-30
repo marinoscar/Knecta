@@ -166,7 +166,7 @@ export function AccessReviewList({ address }: { address: AccessReviewAddress }) 
           <EmptyState
             Icon={PolicyOutlinedIcon}
             title={filtered ? 'Nothing matches these filters' : 'Nothing to share yet'}
-            body={filtered ? undefined : 'Connections, semantic models and ontologies appear here once they are made.'}
+            body={filtered ? undefined : 'Connections, semantic models, ontologies and AI models appear here once they are made.'}
             action={filtered ? clearAction : undefined}
           />
         )

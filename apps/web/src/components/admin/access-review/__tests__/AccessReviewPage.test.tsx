@@ -127,7 +127,7 @@ describe('the filters', () => {
     await waitFor(() => expect(address().get('q')).toBe('sales'));
     expect(address().has('page')).toBe(false);
     await user.click(screen.getByRole('combobox', { name: 'Type' }));
-    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['All types', 'Connection', 'Semantic model', 'Ontology']);
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['All types', 'Connection', 'Semantic model', 'Ontology', 'AI model']);
     await user.click(screen.getByRole('option', { name: 'Semantic model' }));
     await waitFor(() => expect(lastAsked()).toEqual({ q: 'sales', type: 'semantic_model', page: 1, pageSize: 20 }));
     await user.click(screen.getByRole('combobox', { name: 'Shared' }));

@@ -63,7 +63,7 @@ export const KINDS: Record<SharedItemType, Kind> = {
     note: 'Can use: view it and ask questions. Can edit: also change it. People see its datasets and fields, and answers can include any data this ontology reaches. They don’t need access to the connection.',
   },
   ai_model: {
-    title: 'model',
+    title: 'AI model',
     heading: (name) => `Who can use ${name}?`,
     levels: ['use'],
     owned: false,
