@@ -209,7 +209,7 @@ You can describe a process before there is data for it, and connect the data whe
 - **Connect the data** from a semantic model that describes it. Check the suggested matches concept by concept, then connect the confirmed ones with one button. Nothing is written before that. Suggestions do not read your data, so confirm only what you know.
 - **The choice of semantic model is for good.** It cannot be changed or disconnected later.
 - **No concept is lost**, and every step is in the change history.
-- **Who can do what:** describing and connecting need `ontologies:write` (connecting also `semantic_models:read`), and asking needs `data_agent:write`. Viewers read only.
+- **Who can do what:** describing and connecting need `ontologies:write` (connecting also `semantic_models:read`), and asking needs `data_agent:write` and "Can use" on the ontology. Viewers can ask, but change no ontology.
 - **Partial answers** leave out a detail without data and say so first. They are off by default, and their effect on accuracy has not been measured.
 
 Details: [the guide](docs/guides/BUSINESS-FIRST-ONTOLOGY.md) and [the specification](docs/specs/BUSINESS-FIRST-ONTOLOGY.md).
@@ -377,7 +377,7 @@ Details: [docs/SECURITY-ARCHITECTURE.md](docs/SECURITY-ARCHITECTURE.md) and [doc
 
 ### Planned: access control for connections, semantic models and ontologies
 
-This is planned and not complete yet. Until it is complete, access is not fully enforced: treat every signed-in user as able to reach the data of all connections, semantic models and ontologies.
+This is planned and not complete yet. Enforced so far: access to each ontology, in its pages and API, in the Data Agent, through MCP and on home; Viewers can ask. Not enforced yet: connections, the catalog, data imports and semantic models, where the role alone decides, and public chat links. Until it is complete, treat every signed-in user with such a role as able to reach all connections and semantic models.
 
 - A new item is private to its owner until the owner shares it.
 - Share with a person, a group or everyone, as "Can use" or "Can edit". A connection has "Can use" only.
