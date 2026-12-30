@@ -275,7 +275,7 @@ Answer benchmarks and component checks (docs/specs/BENCHMARKS.md). Reading needs
 
 | `--arm` | Meaning |
 |---|---|
-| `model:<id>` | The registered model with this id (Administration > AI providers), with its settings for each step |
+| `model:<id>` | The registered model with this id (Administration > LLM providers), with its settings for each step |
 | `model:<display name>` | The same by its name; upper and lower case are the same |
 | `provider[:model]` | A provider type and a model name at it, for example `openai` or `anthropic:<model>`; a registered model's settings take no part |
 | `key=value,…` | `modelId`, or `provider` or `providerId` with `model`; also `mode=ontology\|schema_only`, `semantics=gold\|generated`, `label`, `ref` |

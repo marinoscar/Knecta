@@ -306,6 +306,13 @@ describe('the Insights tab', () => {
     expect(rows('By AI model').slice(1).map((r) => r[0])).toEqual(['gpt-5.5 (openai)', 'gpt-5.5 (azure)']);
   });
 
+  it('names a registered model by its display name, and tells two of one name apart (#1395)', async () => {
+    const model = { ...insights().models[0], modelName: 'Main model' };
+    await show(insights({ models: [model, { ...model, model: 'gpt-small' }, { ...model, modelName: 'House large', provider: 'openai_compatible', model: 'house-70b' }] }));
+    expect(rows('By AI model').slice(1).map((r) => r[0])).toEqual(['Main model (gpt-5.5)', 'Main model (gpt-small)', 'House large']);
+    expect(region('By AI model')).toHaveTextContent('60 for House large');
+  });
+
   it('lists what could not be answered, a reason in words', async () => {
     await show(insights());
     expect(rows('What Knecta could not answer')).toEqual([

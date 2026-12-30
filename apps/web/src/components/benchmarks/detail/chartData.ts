@@ -2,6 +2,7 @@
 // table read the same rows, so the table is the chart's text equivalent. The
 // figures are the scorecard's, only scaled to percent: nothing is computed.
 import type { BenchmarkScorecard } from '../../../types/benchmark-scorecard';
+import { UNKNOWN_COST, costPerCorrectText } from '../format';
 import type { ArmInfo } from './arms';
 
 export interface CategoryRow {
@@ -27,9 +28,10 @@ export function categoryRows(scorecard: BenchmarkScorecard, arms: readonly ArmIn
 
 export interface CostPoint {
   arm: ArmInfo;
-  /** Cost per correct answer, US dollars; null when the arm has no correct answer. */
+  /** Cost per correct answer, US dollars; null when the arm has no correct answer or its price is unknown. */
   costPerCorrect: number | null;
-  atLeast: boolean;
+  /** The same in words. */
+  costText: string;
   /** Percent; null when nothing judged. */
   accuracy: number | null;
   low: number | null;
@@ -44,7 +46,7 @@ export function costPoints(scorecard: BenchmarkScorecard, arms: readonly ArmInfo
       {
         arm,
         costPerCorrect: a.cost.perCorrectUsd,
-        atLeast: a.cost.atLeast,
+        costText: costPerCorrectText(a.cost, a.accuracy.passes),
         accuracy: a.accuracy.rate === null ? null : a.accuracy.rate * 100,
         low: a.accuracy.interval ? a.accuracy.interval.low * 100 : null,
         high: a.accuracy.interval ? a.accuracy.interval.high * 100 : null,
@@ -56,6 +58,13 @@ export function costPoints(scorecard: BenchmarkScorecard, arms: readonly ArmInfo
 /** A point is plotted when it has both a cost per correct answer and an accuracy. */
 export function isPlotted(p: CostPoint): p is CostPoint & { costPerCorrect: number; accuracy: number } {
   return p.costPerCorrect !== null && p.accuracy !== null;
+}
+
+/** Why no arm can be plotted: nothing correct yet, or correct answers at an unknown price. */
+export function nothingPlottedText(points: readonly CostPoint[]): string {
+  return points.some((p) => p.costText === UNKNOWN_COST)
+    ? 'No price is known for the arms with a correct answer, so there is no cost per correct answer to plot.'
+    : 'No arm has a correct answer yet, so there is no cost per correct answer to plot.';
 }
 
 /** 86.66 → "87"; null → "—". */

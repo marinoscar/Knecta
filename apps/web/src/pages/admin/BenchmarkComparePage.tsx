@@ -18,13 +18,14 @@ import { useParams } from 'react-router-dom';
 import { ArmComparison } from '../../components/benchmarks/compare/ArmComparison';
 import { CompareDifferences, UnmatchedArms } from '../../components/benchmarks/compare/CompareDifferences';
 import { CompareSideCards } from '../../components/benchmarks/compare/CompareSideCards';
+import { armTextOf } from '../../components/benchmarks/format';
 import { benchmarkPath } from '../../components/benchmarks/paths';
 import { useSaveFeedback } from '../../components/settings/useSaveFeedback';
 import { useBenchmarkSuiteTitles } from '../../hooks/useBenchmarkSuiteTitles';
 import { usePermissions } from '../../hooks/usePermissions';
 import { ApiError } from '../../services/api';
 import { getBenchmark, getBenchmarkComparison, getBenchmarkSuiteQuestions, setBenchmarkBaseline } from '../../services/benchmarks';
-import type { BenchmarkComparison } from '../../types/benchmarks';
+import type { BenchmarkArmSummary, BenchmarkCompareArm, BenchmarkComparison } from '../../types/benchmarks';
 import { CardSkeleton, EmptyState, ErrorBanner, ListSkeleton, PageContainer, PageHeader, StatusChip, useBreakpoint, type PageAction } from '../../ui';
 
 /** A refused comparison: the suite mismatch has its own state; anything else is a banner with Retry. */
@@ -35,6 +36,16 @@ interface LoadError {
 
 function message(err: unknown, fallback: string): string {
   return err instanceof Error && err.message ? err.message : fallback;
+}
+
+/** The comparison names an arm by its label only: the display name of its model comes from the arms of its benchmark. */
+function withModelNames(c: BenchmarkComparison, current?: readonly BenchmarkArmSummary[], baseline?: readonly BenchmarkArmSummary[]): BenchmarkComparison {
+  const named = (arms?: readonly BenchmarkArmSummary[]) => (arm: BenchmarkCompareArm) => ({ ...arm, label: armTextOf(arms, arm.ref, arm.label) });
+  return {
+    ...c,
+    arms: c.arms.map((a) => ({ ...a, current: named(current)(a.current), baseline: named(baseline)(a.baseline) })),
+    unmatchedArms: { current: c.unmatchedArms.current.map(named(current)), baseline: c.unmatchedArms.baseline.map(named(baseline)) },
+  };
 }
 
 export default function BenchmarkComparePage() {
@@ -63,7 +74,7 @@ export default function BenchmarkComparePage() {
 
   const load = useCallback(async () => {
     setError(null);
-    const [c, b] = await Promise.allSettled([getBenchmarkComparison(id, baseline), getBenchmark(id)]);
+    const [c, b, other] = await Promise.allSettled([getBenchmarkComparison(id, baseline), getBenchmark(id), getBenchmark(baseline)]);
     if (!mounted.current) return;
     if (b.status === 'fulfilled') {
       setBenchmarkName(b.value.name);
@@ -78,7 +89,7 @@ export default function BenchmarkComparePage() {
       });
       return;
     }
-    setComparison(c.value);
+    setComparison(withModelNames(c.value, b.status === 'fulfilled' ? b.value.arms : undefined, other.status === 'fulfilled' ? other.value.arms : undefined));
     setArmRef((current) => (c.value.arms.some((a) => a.current.ref === current) ? current : c.value.arms[0]?.current.ref ?? ''));
     // The question texts are a convenience: without them a question reads as its id.
     getBenchmarkSuiteQuestions(c.value.current.suiteKey)

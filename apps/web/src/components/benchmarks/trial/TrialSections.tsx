@@ -31,11 +31,11 @@ import { Link as RouterLink } from 'react-router-dom';
 
 import { ApiError } from '../../../services/api';
 import { getBenchmarkTrialTraces } from '../../../services/benchmarks';
-import type { BenchmarkTrialDetail, BenchmarkTrialTrace } from '../../../types/benchmarks';
+import type { BenchmarkArmSummary, BenchmarkTrialDetail, BenchmarkTrialTrace } from '../../../types/benchmarks';
 import { StatusChip, useBreakpoint } from '../../../ui';
 import { LlmTracesSection } from '../../data-agent/LlmTracesSection';
 import { trialChip } from '../detail/BenchmarkTrialsList';
-import { formatLatency, formatShare, formatUsdSmall, reasonText } from '../format';
+import { armTextOf, formatLatency, formatShare, reasonText, trialCostText } from '../format';
 import { visuallyHidden } from '../visuallyHidden';
 import { benchmarkTrialPath } from '../paths';
 import { SqlBlock } from './SqlBlock';
@@ -368,7 +368,7 @@ export function ModelCallsSection({ trial, canReadTraces }: { trial: BenchmarkTr
     ['Time to first text', formatLatency(m.timeToFirstTextMs)],
     ['Model calls', m.llmCalls === null ? null : String(m.llmCalls)],
     ['Tokens', tokens],
-    ['Cost', formatUsdSmall(m.costUsd, !m.costKnown)],
+    ['Cost', trialCostText(m)],
   ];
 
   let traceArea: ReactNode;
@@ -460,10 +460,10 @@ export function ModelCallsSection({ trial, canReadTraces }: { trial: BenchmarkTr
 }
 
 /** The same question on every arm and attempt; the open trial is marked, the others link. */
-export function SiblingsSection({ trial }: { trial: BenchmarkTrialDetail }) {
+export function SiblingsSection({ trial, arms: configured }: { trial: BenchmarkTrialDetail; arms?: readonly BenchmarkArmSummary[] }) {
   const byArm = new Map<string, { label: string; trials: BenchmarkTrialDetail['siblings'] }>();
   for (const s of trial.siblings) {
-    const entry = byArm.get(s.armRef) ?? { label: s.armLabel, trials: [] };
+    const entry = byArm.get(s.armRef) ?? { label: armTextOf(configured, s.armRef, s.armLabel), trials: [] };
     entry.trials.push(s);
     byArm.set(s.armRef, entry);
   }

@@ -8,9 +8,8 @@ import { Accordion, AccordionDetails, AccordionSummary, Box, Paper, Skeleton, St
 import { lazy, Suspense, useId, type ReactNode } from 'react';
 
 import type { BenchmarkScorecard } from '../../../types/benchmark-scorecard';
-import { formatUsdSmall } from '../format';
 import { swatchSx, type ArmInfo } from './arms';
-import { categoryRows, costPoints, isPlotted, pct0 } from './chartData';
+import { categoryRows, costPoints, isPlotted, nothingPlottedText, pct0 } from './chartData';
 
 const CategoryAccuracyChart = lazy(() => import('./CategoryAccuracyChart'));
 const AccuracyCostChart = lazy(() => import('./AccuracyCostChart'));
@@ -150,7 +149,7 @@ export function BenchmarkChartsSection({ scorecard, arms }: BenchmarkChartsSecti
           </ChartImage>
         ) : (
           <Typography variant="body2" color="text.secondary" sx={{ my: 2 }}>
-            No arm has a correct answer yet, so there is no cost per correct answer to plot.
+            {nothingPlottedText(points)}
           </Typography>
         )}
         {/* Scrolls sideways only when the card is narrower than the table; it can then take focus and be scrolled with the keyboard. */}
@@ -184,7 +183,7 @@ export function BenchmarkChartsSection({ scorecard, arms }: BenchmarkChartsSecti
                     {p.low === null || p.high === null ? '—' : `${p.low.toFixed(1)} to ${p.high.toFixed(1)}`}
                   </TableCell>
                   <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
-                    {formatUsdSmall(p.costPerCorrect, p.atLeast) ?? 'No correct answer'}
+                    {p.costText}
                   </TableCell>
                 </TableRow>
               ))}

@@ -20,8 +20,9 @@ function WhiskersAndLabels({ points }: { points: Plotted[] }) {
         return (
           <g key={p.arm.ref}>
             {p.low !== null && p.high !== null && <line x1={cx} x2={cx} y1={y(p.low)} y2={y(p.high)} stroke={p.arm.color} strokeWidth={3} strokeLinecap="round" />}
+            {/* The letter only: a label with its model does not fit; the legend and the table name it. */}
             <text x={cx + 10} y={(y(p.accuracy) ?? 0) + 4} fill={theme.palette.text.primary} fontSize={13}>
-              {p.arm.letter} · {p.arm.label}
+              {p.arm.letter}
             </text>
           </g>
         );

@@ -12,7 +12,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 
 import { trialChip } from '../../components/benchmarks/detail/BenchmarkTrialsList';
-import { armLetter, formatLatency, formatUsdSmall, reasonText } from '../../components/benchmarks/format';
+import { UNKNOWN_COST, armLetter, armTextOf, formatLatency, knownCostText, reasonText } from '../../components/benchmarks/format';
 import { benchmarkPath } from '../../components/benchmarks/paths';
 import { ChecksSection, GroundingSection, ModelCallsSection, SiblingsSection, SqlSection } from '../../components/benchmarks/trial/TrialSections';
 import { usePermissions } from '../../hooks/usePermissions';
@@ -25,18 +25,18 @@ function message(err: unknown, fallback: string): string {
 }
 
 /** "ambiguous_join · arm A, Ontology · gpt-5.5 · trial 2 of 3 · 7.4 s · 2 model calls · 9,912 tokens · $0.051". */
-export function trialFacts(t: BenchmarkTrialDetail, trialsPerQuestion: number | null, letter: string | null): string {
+export function trialFacts(t: BenchmarkTrialDetail, trialsPerQuestion: number | null, letter: string | null, armLabel = t.armLabel): string {
   const m = t.metrics;
   const ofArm = t.siblings.filter((s) => s.armRef === t.armRef).length;
   const k = trialsPerQuestion ?? (ofArm > 0 ? ofArm : null);
-  const parts = [t.category, letter ? `arm ${letter}, ${t.armLabel}` : t.armLabel, k ? `trial ${t.trialIndex + 1} of ${k}` : `trial ${t.trialIndex + 1}`];
+  const parts = [t.category, letter ? `arm ${letter}, ${armLabel}` : armLabel, k ? `trial ${t.trialIndex + 1} of ${k}` : `trial ${t.trialIndex + 1}`];
   const duration = formatLatency(m.durationMs ?? t.durationMs);
   if (duration) parts.push(duration);
   const calls = m.llmCalls ?? t.llmCalls;
   if (calls !== null && calls !== undefined) parts.push(`${calls} ${calls === 1 ? 'model call' : 'model calls'}`);
   if (m.promptTokens !== null || m.completionTokens !== null) parts.push(`${((m.promptTokens ?? 0) + (m.completionTokens ?? 0)).toLocaleString('en-US')} tokens`);
-  const cost = formatUsdSmall(m.costUsd ?? t.costUsd, !(m.costKnown ?? t.costKnown));
-  if (cost) parts.push(cost);
+  const cost = knownCostText(m.costUsd ?? t.costUsd, m.costKnown ?? t.costKnown);
+  if (cost) parts.push(cost === UNKNOWN_COST ? 'cost unknown' : cost);
   return parts.join(' · ');
 }
 
@@ -92,7 +92,7 @@ export default function BenchmarkTrialPage() {
               {!trial.question && <StatusChip status="draft" label="Question no longer in the suite" />}
             </Stack>
             <Typography variant="body2" color="text.secondary" sx={{ mt: 1, overflowWrap: 'anywhere' }}>
-              {trialFacts(trial, benchmark?.trialsPerQuestion ?? null, letter)}
+              {trialFacts(trial, benchmark?.trialsPerQuestion ?? null, letter, armTextOf(benchmark?.arms, trial.armRef, trial.armLabel))}
             </Typography>
             {trial.question && (
               <Typography variant="caption" color="text.secondary">
@@ -130,7 +130,7 @@ export default function BenchmarkTrialPage() {
           <SqlSection trial={trial} />
           <GroundingSection trial={trial} />
           <ModelCallsSection trial={trial} canReadTraces={canReadTraces} />
-          <SiblingsSection trial={trial} />
+          <SiblingsSection trial={trial} arms={benchmark?.arms} />
         </Stack>
       )}
     </PageContainer>

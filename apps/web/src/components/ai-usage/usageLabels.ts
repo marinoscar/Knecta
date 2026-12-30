@@ -45,12 +45,22 @@ export function featureRows(rows: readonly UsageFeatureRow[]): BreakdownRow[] {
   }));
 }
 
-/** The rows of "By model". */
+/**
+ * The rows of "By model": a registered model by its display name and the name
+ * of its provider, any other by the names recorded with the calls. Rows that
+ * would read the same also say the recorded model and provider, and which one
+ * is the embeddings.
+ */
 export function modelRows(rows: readonly UsageModelRow[]): BreakdownRow[] {
-  return rows.map((row) => ({
-    key: `${row.provider}/${row.model}/${row.kind}`,
-    label: row.model,
-    note: providerLabel(row.provider),
-    value: row.totalTokens,
-  }));
+  const shown = rows.map((row) => ({ row, label: row.displayName ?? row.model, note: row.providerName ?? providerLabel(row.provider) }));
+  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  return shown.map(({ row, label, note }) => {
+    const twins = shown.filter((other) => other.row !== row && same(other.label, label) && same(other.note, note)).map((other) => other.row);
+    const more = [
+      ...(twins.some((t) => t.model !== row.model) && label !== row.model ? [row.model] : []),
+      ...(twins.some((t) => t.provider !== row.provider) ? [providerLabel(row.provider)] : []),
+      ...(twins.some((t) => t.kind !== row.kind) && row.kind === 'embedding' ? ['embeddings'] : []),
+    ];
+    return { key: `${row.provider}/${row.model}/${row.kind}`, label, note: [note, ...more].join(' · '), value: row.totalTokens };
+  });
 }

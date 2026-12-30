@@ -13,6 +13,7 @@
 // Generated is disabled with the reason until the variant is ready and current.
 // BM.29 (#300): a public pack with hints offers "Give every arm the pack's hints"
 // (off by default), sent as `hints` in the estimate and the start.
+// MDL.9 (#1395): an arm runs on a registered model, or on a provider and a model name.
 import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import {
   Alert,
@@ -36,17 +37,17 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
 
 import { ArmsEditor } from '../../components/benchmarks/new/ArmsEditor';
-import { EstimatePanel } from '../../components/benchmarks/new/EstimatePanel';
+import { EstimatePanel, unpricedText } from '../../components/benchmarks/new/EstimatePanel';
 import {
   FALLBACK_DEFAULTS,
   LIMITS,
-  defaultProviderId,
+  firstArm,
   formFromBenchmark,
   formatSpendRange,
   generatedUnavailableReason,
   isOntologySuiteKey,
   isValid,
-  newArm,
+  nextArm,
   suiteHasHints,
   toCreateBody,
   toEstimateBody,
@@ -56,6 +57,7 @@ import {
   type BenchmarkFormDefaults,
   type BenchmarkFormState,
 } from '../../components/benchmarks/new/form';
+import { NO_MODELS, loadModels, modelRefusalText, withProviderIds, type ModelCatalogue } from '../../components/benchmarks/new/models';
 import { suiteStateChip } from '../../components/benchmarks/format';
 import { useBenchmarkEstimate } from '../../hooks/useBenchmarkEstimate';
 import { isSuiteInstalled } from '../../hooks/useBenchmarksOverview';
@@ -203,12 +205,14 @@ export default function NewBenchmarkPage() {
   const { isPhone } = useBreakpoint();
   const { hasPermission } = usePermissions();
   const canRun = hasPermission('benchmarks:run');
+  const canManageModels = hasPermission('llm_providers:write');
 
   const [suites, setSuites] = useState<BenchmarkSuite[] | null>(null);
   const [ontologySuites, setOntologySuites] = useState<BenchmarkOntologySuite[]>([]);
   // The chosen built-in suite's generated variant: undefined while loading, null when unreadable.
   const [generated, setGenerated] = useState<BenchmarkGeneratedSemantics | null | undefined>(undefined);
   const [providers, setProviders] = useState<LLMProviderInfo[] | null>(null);
+  const [catalogue, setCatalogue] = useState<ModelCatalogue>(NO_MODELS);
   const [defaults, setDefaults] = useState<BenchmarkFormDefaults | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [detail, setDetail] = useState<BenchmarkSuiteDetail | null>(null);
@@ -231,17 +235,24 @@ export default function NewBenchmarkPage() {
   const load = useCallback(async () => {
     setLoadError(null);
     try {
-      const [s, own, p, d, source] = await Promise.all([
+      const modelsLoading = loadModels(canManageModels);
+      const [s, own, p, models, d, source] = await Promise.all([
         getBenchmarkSuites(),
         loadOntologySuites(),
-        getLlmProviders(),
+        // Registered models are enough: without the right to read the providers, an arm still has its model.
+        getLlmProviders().catch(async (err: unknown) => {
+          if ((await modelsLoading).models.length === 0) throw err;
+          return { providers: [] };
+        }),
+        modelsLoading,
         loadDefaults(),
         loadSource(params.get('from'), setPrefillError),
       ]);
-      const enabled = (p.providers ?? []).filter((x) => x.enabled !== false);
+      const enabled = withProviderIds(p.providers ?? []);
       setSuites(s);
       setOntologySuites(own);
       setProviders(enabled);
+      setCatalogue(models);
       setDefaults(d);
       const wanted = source?.suiteKey ?? params.get('suite');
       const selectable = [...s.filter(isSuiteInstalled).map((x) => x.key), ...own.filter((x) => x.available).map((x) => x.key)];
@@ -250,14 +261,14 @@ export default function NewBenchmarkPage() {
         name: '',
         suite,
         categories: [],
-        arms: [newArm(defaultProviderId(enabled))],
+        arms: [firstArm(enabled, models.models)],
         trials: String(d.defaultTrials),
         budget: String(d.defaultBudgetUsd),
         timeout: String(d.trialTimeoutSeconds),
         hints: false,
       };
       if (source && !formRef.current) {
-        const result = formFromBenchmark(source, enabled, d, suite);
+        const result = formFromBenchmark(source, enabled, d, suite, models);
         const notes: string[] = [];
         if (suite !== source.suiteKey) {
           notes.push(
@@ -270,6 +281,10 @@ export default function NewBenchmarkPage() {
           const which = result.missingProviders.length === 1 ? 'that arm' : 'those arms';
           notes.push(`No configured provider matches ${result.missingProviders.join(', ')}: choose one for ${which}.`);
         }
+        for (const { label, reason } of result.modelProblems) notes.push(`${label}: ${reason}`);
+        if (result.modelsNotListed.length > 0) {
+          notes.push(`The model of ${result.modelsNotListed.join(', ')} is not in the list of models you can use. It may be off, or no longer registered.`);
+        }
         if (result.questionIdsDropped) notes.push('It ran a hand-picked set of questions; this form selects whole categories.');
         prefillCategories.current = result.categories && suite === source.suiteKey ? { suite, categories: result.categories } : null;
         setPrefill({ sourceName: source.name, notes });
@@ -279,7 +294,7 @@ export default function NewBenchmarkPage() {
     } catch (err) {
       setLoadError(message(err, 'Could not load the suites and providers'));
     }
-  }, [params]);
+  }, [params, canManageModels]);
 
   useEffect(() => {
     void load();
@@ -353,8 +368,8 @@ export default function NewBenchmarkPage() {
   const maxArms = defaults?.maxArms ?? FALLBACK_DEFAULTS.maxArms;
   const generatedReason = generatedUnavailableReason(suiteKey, generated);
   const errors = useMemo(
-    () => (form ? validateForm(form, providers ?? [], maxArms, generatedReason) : null),
-    [form, providers, maxArms, generatedReason],
+    () => (form ? validateForm(form, providers ?? [], maxArms, generatedReason, catalogue) : null),
+    [form, providers, maxArms, generatedReason, catalogue],
   );
   const ontologySuite = isOntologySuiteKey(suiteKey) ? ontologySuites.find((s) => s.key === suiteKey) ?? null : null;
   const categoryCounts = useMemo<Record<string, number>>(
@@ -371,7 +386,16 @@ export default function NewBenchmarkPage() {
     () => (form && errors && detailReady && isValid(errors, true) ? toEstimateBody(form, allCategories, hintsAvailable) : null),
     [form, errors, detailReady, allCategories, hintsAvailable],
   );
-  const { estimate, loading: estimating, error: estimateError } = useBenchmarkEstimate(estimateBody);
+  const { estimate, loading: estimating, error: estimateError, cause: estimateCause } = useBenchmarkEstimate(estimateBody);
+  // A model deleted while the form is open: read the models again, so its arm says so.
+  const modelGone = estimateCause instanceof ApiError && estimateCause.code === 'MODEL_NOT_FOUND';
+  const reloadModels = useCallback(async () => {
+    const next = await loadModels(canManageModels);
+    if (!next.failed) setCatalogue(next);
+  }, [canManageModels]);
+  useEffect(() => {
+    if (modelGone) void reloadModels();
+  }, [modelGone, reloadModels]);
 
   const show = (field: Field) => attempted || touched.has(field);
   const touch = (field: Field) => setTouched((t) => (t.has(field) ? t : new Set(t).add(field)));
@@ -387,6 +411,8 @@ export default function NewBenchmarkPage() {
   const explainStartError = async (err: unknown): Promise<StartError> => {
     const text = message(err, 'Could not start the benchmark');
     if (!(err instanceof ApiError)) return { message: text };
+    const aboutModel = modelRefusalText(err, form?.arms ?? [], catalogue.models);
+    if (aboutModel) return { message: aboutModel, link: { to: '/admin/settings/llm-providers', label: 'Open LLM providers' } };
     switch (err.code) {
       case 'BENCHMARK_RUNNING': {
         try {
@@ -421,14 +447,20 @@ export default function NewBenchmarkPage() {
     setStartError(null);
     if (!isValid(errors) || !detailReady || blocked) return;
     const budget = Number(form.budget);
+    const unpriced = estimate ? unpricedText(estimate) : null;
     const ok = await confirm({
       title: 'Start this benchmark?',
       body: estimate ? (
         <>
-          Runs {trialsText(estimate.trials)} on {suiteTitle} with {form.arms.length} {form.arms.length === 1 ? 'arm' : 'arms'}. Estimated spend{' '}
-          {estimate.costKnown ? '' : 'at least '}
-          {formatSpendRange(estimate.spendUsd.low, estimate.spendUsd.high)}; the run stops before it would pass the ${budget} budget. It runs in the
-          background and can be cancelled from its page.
+          Runs {trialsText(estimate.trials)} on {suiteTitle} with {form.arms.length} {form.arms.length === 1 ? 'arm' : 'arms'}.{' '}
+          {estimate.spendUsd && (
+            <>
+              Estimated spend {estimate.costKnown ? '' : 'at least '}
+              {formatSpendRange(estimate.spendUsd.low, estimate.spendUsd.high)}; the run stops before it would pass the ${budget} budget.{' '}
+            </>
+          )}
+          {unpriced && `${unpriced} `}
+          It runs in the background and can be cancelled from its page.
         </>
       ) : (
         <>
@@ -445,6 +477,7 @@ export default function NewBenchmarkPage() {
       navigate(benchmarkPath(created.id));
     } catch (err) {
       setStartError(await explainStartError(err));
+      if (err instanceof ApiError && err.code === 'MODEL_NOT_FOUND') void reloadModels();
       if (err instanceof ApiError && ['ONTOLOGY_OUT_OF_DATE', 'SUITE_NOT_READY', 'SUITE_VERSION_MISMATCH'].includes(err.code ?? '')) {
         void loadDetail(suiteKey, true);
       }
@@ -503,14 +536,16 @@ export default function NewBenchmarkPage() {
       ? null
       : 'Complete the form to see the estimate.';
 
+  // A provider or a registered model to answer with.
+  const canAnswer = providers.length > 0 || catalogue.models.length > 0;
+
   const setArm = (i: number, patch: Partial<ArmDraft>) => {
     touch('arms');
     update({ arms: form.arms.map((a, j) => (j === i ? { ...a, ...patch } : a)) });
   };
   const addArm = () => {
     if (form.arms.length >= maxArms) return;
-    const last = form.arms[form.arms.length - 1];
-    update({ arms: [...form.arms, newArm(last?.providerId || defaultProviderId(providers))] });
+    update({ arms: [...form.arms, nextArm(form.arms[form.arms.length - 1], providers, catalogue.models)] });
   };
   const removeArm = (i: number) => update({ arms: form.arms.filter((_, j) => j !== i) });
   const toggleCategory = (c: string, on: boolean) => {
@@ -783,7 +818,7 @@ export default function NewBenchmarkPage() {
           </Section>
 
           <Section title="Arms" aside={`Each arm answers every question. Up to ${maxArms}.`}>
-            {providers.length === 0 ? (
+            {!canAnswer ? (
               <Alert
                 severity="info"
                 action={
@@ -798,6 +833,7 @@ export default function NewBenchmarkPage() {
               <ArmsEditor
                 arms={form.arms}
                 providers={providers}
+                catalogue={catalogue}
                 maxArms={maxArms}
                 errors={errors.armErrors}
                 showErrors={show('arms')}
@@ -854,11 +890,11 @@ export default function NewBenchmarkPage() {
         <EstimatePanel
           estimate={estimate}
           loading={estimating}
-          error={estimateError}
+          error={estimateError && (modelRefusalText(estimateCause, form.arms, catalogue.models) ?? estimateError)}
           arms={form.arms.length}
           incomplete={incomplete}
           budgetUsd={Number.isFinite(Number(form.budget)) ? Number(form.budget) : null}
-          canStart={!noSuite && detailReady && !blocked && providers.length > 0}
+          canStart={!noSuite && detailReady && !blocked && canAnswer}
           starting={starting}
           onStart={() => void start()}
           cancelTo={BENCHMARKS_PATH}

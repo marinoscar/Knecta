@@ -1402,6 +1402,52 @@ jobs:
         # Builds the API and the web app, starts a throwaway stack, drives Chromium.
         run: xvfb-run -a node scripts/e2e/long-running.mjs --build --suite query-connection
 
+  # Model selection (MDL.9 #1395, epic #1373): a server of one's own added with two
+  # models, one shared with a group, chosen, asked and taken away, in a headful
+  # Chromium against the API, web app and PostgreSQL. Two stand-in model servers
+  # that keep the model name of every request, Neo4j stood in, no outside network,
+  # no provider key; every address the API connects to is checked.
+  model-selection-e2e:
+    name: Model Selection in the Browser
+    needs: changes
+    if: needs.changes.outputs.full == 'true' && (needs.changes.outputs.api == 'true' || needs.changes.outputs.web == 'true' || needs.changes.outputs.long-running == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Setup Node and dependencies
+        uses: ./.github/actions/setup-node-deps
+
+      - name: Generate Prisma Client
+        run: npx prisma generate
+        working-directory: apps/api
+
+      - name: Install the Playwright runner and Chromium
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+        working-directory: tests/e2e
+
+      - name: Browser end-to-end test (headful, virtual display)
+        # Builds the API and the web app, starts a throwaway stack, drives Chromium.
+        run: xvfb-run -a node scripts/e2e/long-running.mjs --build --suite model-selection
+
   web:
     name: Web Tests (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: changes
@@ -1504,7 +1550,7 @@ jobs:
     # Always reports, so it can be the single required check: a job skipped by
     # the path filter passes, a failed or cancelled one fails.
     if: always()
-    needs: [changes, checks, typecheck, api, benchmarks-e2e, long-running-pg, dataset-query-integration, ontology-doctor-e2e, model-integration, password-e2e, long-running-e2e, time-zones-e2e, business-first-e2e, excel-workbooks-e2e, ontology-start-e2e, query-connection-e2e, web, docker-api, docker-web]
+    needs: [changes, checks, typecheck, api, benchmarks-e2e, long-running-pg, dataset-query-integration, ontology-doctor-e2e, model-integration, password-e2e, long-running-e2e, time-zones-e2e, business-first-e2e, excel-workbooks-e2e, ontology-start-e2e, query-connection-e2e, model-selection-e2e, web, docker-api, docker-web]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

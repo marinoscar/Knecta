@@ -10,7 +10,7 @@ import { getBenchmarkTrials } from '../../../services/benchmarks';
 import type { BenchmarkTrialVerdict } from '../../../types/benchmark-scorecard';
 import type { BenchmarkTrialSummary, BenchmarkTrialsQuery } from '../../../types/benchmarks';
 import { ErrorBanner, ListSkeleton, ResponsiveList, StatusChip, type Column } from '../../../ui';
-import { formatLatency, formatUsdSmall, reasonText } from '../format';
+import { formatLatency, reasonText, trialCostText } from '../format';
 import { benchmarkTrialPath } from '../paths';
 import { swatchSx, type ArmInfo } from './arms';
 
@@ -152,7 +152,7 @@ export const BenchmarkTrialsList = forwardRef<HTMLElement, BenchmarkTrialsListPr
         <Box component="span" aria-hidden sx={swatchSx(a?.color ?? 'transparent', 10)} />
         <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>
           {a ? `${a.letter} · ` : ''}
-          {t.armLabel}
+          {a?.label ?? t.armLabel}
         </Typography>
       </Stack>
     );
@@ -190,7 +190,7 @@ export const BenchmarkTrialsList = forwardRef<HTMLElement, BenchmarkTrialsListPr
       hideBelow: 'lg',
     },
     { key: 'duration', header: 'Duration', align: 'right', render: (t) => <Typography variant="body2">{formatLatency(t.durationMs) ?? '—'}</Typography> },
-    { key: 'cost', header: 'Cost', align: 'right', render: (t) => <Typography variant="body2">{formatUsdSmall(t.costUsd, !t.costKnown) ?? '—'}</Typography>, hideBelow: 'lg' },
+    { key: 'cost', header: 'Cost', align: 'right', render: (t) => <Typography variant="body2">{trialCostText(t) ?? '—'}</Typography>, hideBelow: 'lg' },
   ];
 
   const renderCard = (t: BenchmarkTrialSummary) => (

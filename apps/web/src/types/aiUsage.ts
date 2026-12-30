@@ -48,7 +48,12 @@ export interface UsageFeatureRow {
 
 export interface UsageModelRow {
   provider: string;
+  /** The name at the provider, as recorded with each call. */
   model: string;
+  /** The display name of the one registered model these calls match (MDL.9, #1395); null when none or several match. */
+  displayName?: string | null;
+  /** The name of its provider; null with `displayName`. */
+  providerName?: string | null;
   kind: 'chat' | 'embedding';
   calls: number;
   totalTokens: number;

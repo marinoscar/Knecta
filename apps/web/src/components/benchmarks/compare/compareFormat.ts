@@ -2,7 +2,7 @@
 // metric names, values and changes, and the change chip. Pure functions; the
 // API computes every delta, direction and noise flag, the page only words them.
 import type { BenchmarkCompareMetric, BenchmarkMetricDelta } from '../../../types/benchmarks';
-import { formatLatency, formatLift, formatShare, formatSigned, formatUsdSmall } from '../format';
+import { UNKNOWN_COST, formatLatency, formatLift, formatShare, formatSigned, formatUsdSmall } from '../format';
 
 /** The order and names of the metrics in the headline table. */
 export const COMPARE_METRICS: ReadonlyArray<{ key: BenchmarkCompareMetric; label: string }> = [
@@ -20,9 +20,9 @@ export const HEADLINE_METRICS: ReadonlySet<BenchmarkCompareMetric> = new Set(['a
 
 const SHARES: ReadonlySet<BenchmarkCompareMetric> = new Set(['accuracy', 'allTrialsPass', 'contextPackRecall']);
 
-/** One side's value: "86.7%", "+0.71", "$0.048", "6.9 s", "2"; "—" when the side has none. */
+/** One side's value: "86.7%", "+0.71", "$0.048", "6.9 s", "2"; "—" when the side has none, "Unknown" for a cost without a known price. */
 export function formatMetricValue(metric: BenchmarkCompareMetric, value: number | null, atLeast = false): string {
-  if (value === null || !Number.isFinite(value)) return '—';
+  if (value === null || !Number.isFinite(value)) return metric === 'costPerCorrectUsd' && atLeast ? UNKNOWN_COST : '—';
   if (SHARES.has(metric)) return formatShare(value) ?? '—';
   switch (metric) {
     case 'reliabilityScore':

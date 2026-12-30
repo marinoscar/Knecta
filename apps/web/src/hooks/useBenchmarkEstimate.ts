@@ -13,6 +13,8 @@ export interface BenchmarkEstimateState {
   /** A request is waiting or under way for the current body. */
   loading: boolean;
   error: string | null;
+  /** What `error` was made from, for a caller that has a plainer sentence for its code. */
+  cause?: unknown;
 }
 
 /** `body` null: the form is not complete enough to estimate; the last estimate is cleared. */
@@ -35,7 +37,7 @@ export function useBenchmarkEstimate(body: EstimateBenchmarkBody | null): Benchm
         })
         .catch((err: unknown) => {
           if (seq.current === mine) {
-            setState({ estimate: null, loading: false, error: err instanceof Error && err.message ? err.message : 'Could not estimate this benchmark' });
+            setState({ estimate: null, loading: false, error: err instanceof Error && err.message ? err.message : 'Could not estimate this benchmark', cause: err });
           }
         });
     }, ESTIMATE_DEBOUNCE_MS);

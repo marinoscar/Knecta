@@ -120,6 +120,19 @@ describe('BenchmarkTrialPage', () => {
     vi.mocked(getBenchmarkTrialTraces).mockResolvedValue([trace()]);
   });
 
+  it('names the registered model of the arms, and an unknown cost (#1395)', async () => {
+    const b = benchmarkOf(THREE_ARMS);
+    vi.mocked(getBenchmark).mockResolvedValue({ ...b, arms: b.arms.map((a) => (a.ref === 'a1' ? { ...a, modelId: 'm1', modelName: 'House large' } : a)) });
+    const t = detail();
+    vi.mocked(getBenchmarkTrial).mockResolvedValue({ ...t, costUsd: null, costKnown: false, metrics: { ...t.metrics, costUsd: null, costKnown: false } });
+    visit();
+    expect(await screen.findByText(/arm A, Ontology · gpt-5\.5 · House large · trial 2 of 3 .*· cost unknown$/, undefined, WAIT)).toBeInTheDocument();
+    const siblings = within(screen.getByRole('region', { name: 'This question across the benchmark' }));
+    expect(siblings.getByText('Ontology · gpt-5.5 · House large')).toBeInTheDocument();
+    expect(siblings.getByText('Schema only · gpt-5.5')).toBeInTheDocument();
+    expect(screen.getByText('Unknown')).toBeInTheDocument();
+  });
+
   it('shows a failed trial: heading, verdict and reason, facts, checks, both SQLs with row counts', async () => {
     visit();
     expect(await screen.findByRole('heading', { level: 1, name: 'How many orders shipped in March 2024?' }, WAIT)).toBeInTheDocument();

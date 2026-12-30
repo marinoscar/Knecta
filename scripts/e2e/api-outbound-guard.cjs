@@ -11,6 +11,8 @@
 //   E2E_STAND_IN_URL     where requests for https://api.openai.com/v1 go
 //   E2E_ALLOWED_HOSTS    further hosts of the stack (PostgreSQL, Neo4j), comma separated
 //   E2E_REFUSED_FILE     one refused host name per line; the run fails on any
+//   E2E_CONTACTED_FILE   optional: one `host:port` per line of every connection
+//                        this process opens, for a suite that checks them
 //
 // Two levels: global `fetch` (the OpenAI client) and `net.Socket#connect`, which
 // everything else of Node goes through (http, https, tls, the drivers). Only a
@@ -50,6 +52,18 @@ globalThis.fetch = async function guardedFetch(input, init) {
   return realFetch(input, init);
 };
 
+const contactedFile = process.env.E2E_CONTACTED_FILE;
+const contacted = new Set();
+
+function note(host, args) {
+  const [first, second] = Array.isArray(args[0]) ? args[0] : args;
+  const port = typeof first === 'object' && first !== null ? first.port : first;
+  const address = `${host}:${port ?? second}`;
+  if (contacted.has(address)) return;
+  contacted.add(address);
+  fs.appendFileSync(contactedFile, `${address}\n`);
+}
+
 /** The host of any form of `socket.connect`; null for a local socket path. */
 function hostOf(args) {
   // `net.connect` hands over its arguments already normalised, as one array
@@ -67,5 +81,6 @@ net.Socket.prototype.connect = function guardedConnect(...args) {
     process.nextTick(() => this.destroy(error));
     return this;
   }
+  if (host !== null && contactedFile) note(host, args);
   return realConnect.apply(this, args);
 };

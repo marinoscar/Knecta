@@ -40,7 +40,7 @@ The LLM Providers feature replaces the env-var-only approach to LLM configuratio
 1. Admins configure one or more LLM providers without redeploying the application.
 2. Agents and features call `LlmService.getChatModel(provider?, config?)` to obtain a ready-to-use LangChain chat model.
 3. Admins tune per-agent behavior (temperature, model override, reasoning level) without touching provider credentials.
-4. Contributors and Viewers see which providers are available for chat model selection.
+4. Each person sees the registered models they may use and picks one for a question.
 
 ### Current Limitations
 
@@ -711,7 +711,7 @@ A person may use a model when it and its provider are on and one of these holds:
 - Choosing another default changes no grant. Who had the old default only as the default loses it; `GET /api/llm/models/:id/access` of the old one says who keeps it, for the warning before the change.
 - Models the environment variables set up, and the models a benchmark arm names, have no row and are not items.
 - The Data Agent and MCP ask it for every question ([which model a question runs on](#which-model-a-question-runs-on-1393)).
-- **Not built yet:** the Share dialog and Access review come with epic #1372.
+- **Not built yet:** the web app has no screen to share a model. The providers page shows who can use each one; the Share dialog and Access review come with epic #1372. Until then a model is shared through the API.
 
 ### Audit
 
@@ -1348,7 +1348,7 @@ Cache invalidation is synchronous and in-process. In a multi-instance deployment
 
 | File | Purpose |
 |---|---|
-| `apps/api/src/llm/llm.module.ts` | NestJS module wiring `LlmService`, `LlmProviderService`, `LlmProvidersController` |
+| `apps/api/src/llm/llm.module.ts`, `model-access.module.ts` | NestJS modules wiring the providers, the models, their controllers and the access and choice services |
 | `apps/api/src/llm/llm.service.ts` | DB-first model creation, env var fallback, provider list |
 | `apps/api/src/llm/llm-provider.service.ts` | CRUD, encryption/decryption, caching, config masking, `resolveProvider` |
 | `apps/api/src/llm/provider-ref.ts` | `ProviderRef`, `PROVIDER_NOT_AVAILABLE` |
@@ -1495,7 +1495,7 @@ cd apps/web && npm test
 
 ### Environment Variables
 
-The following env vars apply to the LLM Providers feature. All `OPENAI_*`, `ANTHROPIC_*`, and `AZURE_*` variables are **fallback only** — they are used only when no DB provider of the corresponding type is configured.
+The following env vars apply to the LLM Providers feature. All `OPENAI_*`, `ANTHROPIC_*`, and `AZURE_*` variables are **fallback only**: they are used only when no enabled DB provider of the corresponding type is configured. A Data Agent question reaches them only when no registered model answers.
 
 ```bash
 # Encryption (required for any provider to function)
@@ -1508,15 +1508,15 @@ LLM_DEFAULT_PROVIDER=openai
 # Max retries for transient LLM API failures
 LLM_MAX_RETRIES=3
 
-# OpenAI (env var fallback — used only if no openai DB record exists)
+# OpenAI (env var fallback — used only if no enabled openai provider exists)
 OPENAI_API_KEY=
 OPENAI_MODEL=gpt-4o
 
-# Anthropic (env var fallback — used only if no anthropic DB record exists)
+# Anthropic (env var fallback — used only if no enabled anthropic provider exists)
 ANTHROPIC_API_KEY=
 ANTHROPIC_MODEL=claude-sonnet-4-5-20250929
 
-# Azure OpenAI (env var fallback — used only if no azure_openai DB record exists)
+# Azure OpenAI (env var fallback — used only if no enabled azure_openai provider exists)
 AZURE_OPENAI_API_KEY=
 AZURE_OPENAI_ENDPOINT=
 AZURE_OPENAI_DEPLOYMENT=
