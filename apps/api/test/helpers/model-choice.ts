@@ -12,6 +12,7 @@ export function fixedModelChoice(choice: ModelChoice = ENVIRONMENT_CHOICE) {
   const fake = {
     decide: jest.fn().mockResolvedValue(choice),
     confirm: jest.fn().mockResolvedValue(choice),
+    noteDefault: jest.fn().mockResolvedValue(undefined),
     named: jest.fn().mockResolvedValue({ problem: 'unknown', names: [] }),
     usableModel: jest.fn().mockResolvedValue(null),
     defaultModelIdOf: jest.fn(async (_person: unknown, settings: { defaultModelId?: string | null }) => settings.defaultModelId ?? null),

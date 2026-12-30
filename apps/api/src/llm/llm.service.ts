@@ -1,4 +1,4 @@
-import { Injectable, BadRequestException, Optional } from '@nestjs/common';
+import { Injectable, BadRequestException, HttpException, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { ChatOpenAI } from '@langchain/openai';
@@ -232,6 +232,21 @@ export class LlmService {
     // Fall back to env vars — map 'azure_openai' back to 'azure' for the legacy env path
     const envProvider = type === 'azure_openai' ? 'azure' : type;
     return this.createModelFromEnv(envProvider, config, maxRetries, client);
+  }
+
+  /**
+   * Whether a run without a registered model finds something to answer with:
+   * its client is made as the run makes it, and no request is sent. The
+   * environment counts only with its key.
+   */
+  async canAnswer(provider?: ProviderRef): Promise<boolean> {
+    try {
+      await this.getChatModel(provider);
+      return true;
+    } catch (error) {
+      if (error instanceof HttpException) return false;
+      throw error;
+    }
   }
 
   /** `llm.maxRetries` (`LLM_MAX_RETRIES`, default 3): retries of a model request. */
