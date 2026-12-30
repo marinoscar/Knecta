@@ -9,6 +9,7 @@ import { MONO_FONT } from '../business/businessGraphStyle';
 import { DataPicker } from './DataPicker';
 import { StrengthChip } from './StrengthChip';
 import { TableChooser } from './TableChooser';
+import { NoTableChoices, TableNotHereNote } from './TableNotHere';
 import { attributeReason, datasetReason, problemText, readsOtherText, relationshipReason } from './connectText';
 import type { ConceptView } from './connectModel';
 import { connectionOf, sourceNames } from './tableList';
@@ -169,25 +170,25 @@ export function ConceptMatch({ view, connect, next }: ConceptMatchProps) {
         <Typography id={headingId} variant="h6" component="h2" tabIndex={-1} data-testid="match-heading" sx={{ overflowWrap: 'anywhere', '&:focus': { outline: 'none' } }}>
           {view.label}
         </Typography>
-        <Typography color="text.secondary">comes from</Typography>
-        <Box sx={{ minWidth: 0 }}>
-          {dataset === null ? (
-            <Typography color="text.secondary">no table yet</Typography>
-          ) : (
-            <Typography data-testid="concept-table" sx={{ fontFamily: MONO_FONT, overflowWrap: 'anywhere' }}>
-              {dataset}
-            </Typography>
-          )}
-          {connection && (
-            <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
-              {connection}
-            </Typography>
-          )}
-        </Box>
-        {!waiting && <StrengthChip strength={view.strength} own={view.ownDataset} />}
-        <Button data-focus="table" variant="outlined" disabled={busy || !data} aria-haspopup="dialog" onClick={() => setChoosing(true)} sx={{ minHeight: 44, width: { xs: '100%', sm: 'auto' } }}>
-          {dataset === null ? 'Choose a table' : 'Change table'}
-        </Button>
+        {dataset !== null && (
+          <>
+            <Typography color="text.secondary">comes from</Typography>
+            <Box sx={{ minWidth: 0 }}>
+              <Typography data-testid="concept-table" sx={{ fontFamily: MONO_FONT, overflowWrap: 'anywhere' }}>
+                {dataset}
+              </Typography>
+              {connection && (
+                <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+                  {connection}
+                </Typography>
+              )}
+            </Box>
+            {!waiting && <StrengthChip strength={view.strength} own={view.ownDataset} />}
+            <Button data-focus="table" variant="outlined" disabled={busy || !data} aria-haspopup="dialog" onClick={() => setChoosing(true)} sx={{ minHeight: 44, width: { xs: '100%', sm: 'auto' } }}>
+              Change table
+            </Button>
+          </>
+        )}
       </Box>
 
       {reason && (
@@ -211,10 +212,8 @@ export function ConceptMatch({ view, connect, next }: ConceptMatchProps) {
         </Alert>
       )}
 
-      {dataset === null && (
-        <Typography sx={{ mt: 2 }}>
-          {view.ownDataset || !item?.alternatives.length ? 'Choose a table if you know where this is kept. Without one, the concept stays as it is, with no data yet.' : 'No table fits well. Choose one if you know where this is kept.'}
-        </Typography>
+      {dataset === null && data && (
+        <NoTableChoices link={data.link} ontologyId={connect.ontologyId} concept={concept} setAside={view.ownDataset} disabled={busy} onChoose={() => setChoosing(true)} />
       )}
       {waiting && !tableError && (
         <Box role="status" aria-label="Reading the table" sx={{ mt: 2 }}>
@@ -248,34 +247,36 @@ export function ConceptMatch({ view, connect, next }: ConceptMatchProps) {
         </Box>
       )}
 
-      <Box sx={{ mt: 3, display: 'flex', flexDirection: { xs: 'column-reverse', sm: 'row' }, gap: 1, justifyContent: 'space-between', '& .MuiButton-root': { minHeight: 44 } }}>
-        {state === 'confirmed' ? (
-          <Button disabled={busy} onClick={answer(() => connect.takeBack(concept))}>
-            Take back
-          </Button>
-        ) : (
-          <Button disabled={busy || dataset === null} onClick={answer(() => connect.setDataset(concept, null))}>
-            Not this table
-          </Button>
-        )}
-        {state === 'confirmed' ? (
-          <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, alignItems: { sm: 'center' }, gap: 1.5 }}>
-            <Typography role={next ? 'status' : undefined} tabIndex={-1} data-focus={next ? undefined : 'confirmed'} sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, outline: 'none' }}>
-              <CheckIcon color="success" fontSize="small" aria-hidden />
-              {view.label} is confirmed
-            </Typography>
-            {next && (
-              <Button data-focus="confirmed" variant="outlined" endIcon={<NextIcon />} fullWidth={isPhone} onClick={next.open}>
-                Next: {next.label}
-              </Button>
-            )}
-          </Box>
-        ) : (
-          <Button data-focus="confirm" variant="outlined" startIcon={<CheckIcon />} disabled={busy || dataset === null || waiting} onClick={answer(() => connect.confirm(concept))}>
-            Confirm {view.label}
-          </Button>
-        )}
-      </Box>
+      {dataset !== null && (
+        <Box sx={{ mt: 3, display: 'flex', flexDirection: { xs: 'column-reverse', sm: 'row' }, gap: 1, justifyContent: 'space-between', '& .MuiButton-root': { minHeight: 44 } }}>
+          {state === 'confirmed' ? (
+            <Button disabled={busy} onClick={answer(() => connect.takeBack(concept))}>
+              Take back
+            </Button>
+          ) : (
+            <Button disabled={busy} onClick={answer(() => connect.setDataset(concept, null))}>
+              Not this table
+            </Button>
+          )}
+          {state === 'confirmed' ? (
+            <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, alignItems: { sm: 'center' }, gap: 1.5 }}>
+              <Typography role={next ? 'status' : undefined} tabIndex={-1} data-focus={next ? undefined : 'confirmed'} sx={{ display: 'inline-flex', alignItems: 'center', gap: 0.75, outline: 'none' }}>
+                <CheckIcon color="success" fontSize="small" aria-hidden />
+                {view.label} is confirmed
+              </Typography>
+              {next && (
+                <Button data-focus="confirmed" variant="outlined" endIcon={<NextIcon />} fullWidth={isPhone} onClick={next.open}>
+                  Next: {next.label}
+                </Button>
+              )}
+            </Box>
+          ) : (
+            <Button data-focus="confirm" variant="outlined" startIcon={<CheckIcon />} disabled={busy || waiting} onClick={answer(() => connect.confirm(concept))}>
+              Confirm {view.label}
+            </Button>
+          )}
+        </Box>
+      )}
       {choosing && data && (
         <TableChooser
           ontologyId={connect.ontologyId}
@@ -286,6 +287,7 @@ export function ConceptMatch({ view, connect, next }: ConceptMatchProps) {
           fieldNames={fieldNames}
           onChoose={choose}
           onClose={() => setChoosing(false)}
+          footerNote={<TableNotHereNote link={data.link} ontologyId={connect.ontologyId} concept={concept} />}
         />
       )}
     </Paper>

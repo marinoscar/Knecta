@@ -4,7 +4,7 @@
  * catalog, no AI call. Using one asks the API for its draft. Built of the
  * same parts as the wizard's table step (`../../tables`).
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Alert,
   Box,
@@ -38,6 +38,8 @@ import type { TableDraft } from './DatasetEditor';
 import type { ModelSource, TablePlace } from './modelSource';
 
 export interface TablePickerProps {
+  /** Why the table is added (OSL.3). */
+  notice?: ReactNode;
   modelId: string;
   source: ModelSource;
   /** "Use this table": the draft of the dataset the API makes from it. */
@@ -50,7 +52,7 @@ export interface TablePickerProps {
 
 const keyOf = (t: AvailableTable) => `${t.schema}.${t.table}`;
 
-export function TablePicker({ modelId, source, onUse, pick, onBack, onClose }: TablePickerProps) {
+export function TablePicker({ notice, modelId, source, onUse, pick, onBack, onClose }: TablePickerProps) {
   const { isPhone } = useBreakpoint();
   const [schema, setSchema] = useState<string | undefined>(undefined);
   const [typed, setTyped] = useState('');
@@ -160,6 +162,7 @@ export function TablePicker({ modelId, source, onUse, pick, onBack, onClose }: T
         </IconButton>
       </Box>
       <DialogContent dividers sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+        {notice}
         <Box sx={{ display: 'flex', flexDirection: { xs: 'column', sm: 'row' }, gap: 2, pt: 0.5 }}>
           <TextField
             select
