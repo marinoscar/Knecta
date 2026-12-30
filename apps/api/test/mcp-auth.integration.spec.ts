@@ -236,7 +236,7 @@ describe('MCP auth: real guard and controller', () => {
       const { token } = await mcpToken(user, ['ontologies:read', 'data_agent:read', 'data_agent:write']);
       const sessionId = await initialize(token);
 
-      const demoted = createMockUserWithRelations({ id: user.id, email: user.email, roleName: 'viewer' });
+      const demoted = createMockUserWithRelations({ id: user.id, email: user.email, roleName: 'reader' });
       context.prismaMock.user.findUnique.mockResolvedValue(demoted);
       const res = await mcpPost(server(), token, toolCallRpc('ask_question', { ontologyId: 'x', question: 'q' }), sessionId);
       expect(res.status).toBe(403);
