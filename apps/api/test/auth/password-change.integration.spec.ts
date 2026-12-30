@@ -77,8 +77,13 @@ describe('Change password and forced change (HTTP)', () => {
 
     p.userCredential.findUnique.mockImplementation(async ({ where, select }: any) =>
       pick(credentials.get(where.userId) ?? null, select));
-    p.userCredential.update.mockImplementation(async ({ where, data }: any) =>
-      Object.assign(credentials.get(where.userId), data));
+    p.userCredential.update.mockImplementation(async ({ where, data }: any) => {
+      const row = credentials.get(where.userId);
+      // `{ increment }` as Prisma applies it: the failed-attempt count locks the row that way (#1406).
+      const values = Object.entries(data).map(([key, value]: [string, any]) =>
+        [key, value?.increment === undefined ? value : row[key] + value.increment]);
+      return Object.assign(row, Object.fromEntries(values));
+    });
     p.userCredential.upsert.mockImplementation(async ({ where, create, update }: any) => {
       const row = credentials.get(where.userId);
       if (row) return Object.assign(row, update);
@@ -152,13 +157,13 @@ describe('Change password and forced change (HTTP)', () => {
     identities.push({ userId, provider: 'local', providerSubject: userId, providerEmail: null, createdAt: new Date() });
   }
 
-  beforeEach(() => {
+  beforeEach(async () => {
     passwordEnabled = true;
     resetPrismaMock();
     setupBaseMocks();
     installStores();
-    context.module.get(LoginRateLimiter).reset();
-    context.module.get(UnknownLoginAttempts).clear();
+    await context.module.get(LoginRateLimiter).reset();
+    await context.module.get(UnknownLoginAttempts).clear();
 
     activeId = setupMockUser({ email: ACTIVE, roleName: 'contributor' }).id;
     forcedId = setupMockUser({ email: FORCED, roleName: 'contributor' }).id;

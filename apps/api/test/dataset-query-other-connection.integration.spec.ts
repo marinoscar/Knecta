@@ -81,8 +81,8 @@ describe('A connection for a dataset query (HTTP, #1325)', () => {
     resetPrismaMock();
     setupBaseMocks();
     jest.restoreAllMocks();
-    context.app.get(DatasetQueryTestService).limiter.reset();
-    context.app.get(DatasetQueryDraftService).limiter.reset();
+    await context.app.get(DatasetQueryTestService).limiter.reset();
+    await context.app.get(DatasetQueryDraftService).limiter.reset();
 
     fake = createFakePrisma();
     await fake.semanticModel.create({

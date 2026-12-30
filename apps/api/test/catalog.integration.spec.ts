@@ -56,7 +56,7 @@ describe('Catalog (Integration)', () => {
     resetPrismaMock();
     setupBaseMocks();
     mockPrismaTransaction();
-    service.limiter.reset();
+    await service.limiter.reset();
     connections = [];
     const prisma = context.prismaMock;
     prisma.dataConnection.findMany.mockImplementation(async (args: any) =>
@@ -383,7 +383,7 @@ describe('Catalog (Integration)', () => {
       await post('/api/catalog/tables/resolve', { filter: { connectionIds: [a.id], q: SECRET }, extra: SECRET }).expect(400);
       await get(tablesUrl([mysql.id], `q=${SECRET}`)).expect(422);
       // Use up what is left of the minute
-      while (service.limiter.hit(userId()).allowed);
+      while ((await service.limiter.hit(userId())).allowed);
       await get(tablesUrl([a.id], `q=${SECRET}`)).expect(429);
       await get(`/api/catalog/connections?q=${SECRET}`).expect(429);
 

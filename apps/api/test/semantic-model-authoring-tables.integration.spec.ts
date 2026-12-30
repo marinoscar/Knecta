@@ -111,8 +111,8 @@ describe('Tables of a semantic model (Integration, SMA.3)', () => {
   beforeEach(async () => {
     resetPrismaMock();
     setupBaseMocks();
-    service.listLimiter.reset();
-    service.fromTableLimiter.reset();
+    await service.listLimiter.reset();
+    await service.fromTableLimiter.reset();
     document = storedModel();
     tables = {
       public: [

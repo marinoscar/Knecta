@@ -33,8 +33,8 @@ interface Read {
 
 @Injectable()
 export class OntologyExcelImportService {
-  private readonly checks = new ExcelRateLimit();
-  private readonly imports = new ExcelRateLimit();
+  private readonly checks = new ExcelRateLimit('excel.ontology.check');
+  private readonly imports = new ExcelRateLimit('excel.ontology.import');
 
   constructor(
     private readonly prisma: PrismaService,
@@ -44,8 +44,8 @@ export class OntologyExcelImportService {
   ) {}
 
   /** Counts a check against the limit of its person, before the upload is read. */
-  assertMayCheck(userId: string): void {
-    this.checks.assert(userId);
+  async assertMayCheck(userId: string): Promise<void> {
+    await this.checks.assert(userId);
   }
 
   /** Starts a check of an uploaded file: 404, 409 `ONTOLOGY_BUILDING`, `ONTOLOGY_DELETING`, `EXCEL_JOB_RUNNING`. */
@@ -69,7 +69,7 @@ export class OntologyExcelImportService {
    * `ONTOLOGY_DELETING`, `EXCEL_JOB_RUNNING`, 429.
    */
   async import(ontologyId: string, body: { checkJobId: string; acceptOutdated?: boolean }, userId: string, write: ImportOntologyWorkbook) {
-    this.imports.assert(userId);
+    await this.imports.assert(userId);
     await this.requireOntology(ontologyId);
     const check = await this.jobs.get({ ontologyId }, body.checkJobId, { id: userId });
     if (check.kind !== 'check') throw new NotFoundException({ code: 'EXCEL_JOB_NOT_FOUND', message: 'No Excel job found' });

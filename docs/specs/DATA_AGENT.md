@@ -1893,7 +1893,7 @@ The downloads (DIAG.6, #520) and the administrator page, now **Answers** (ANS.5,
 - **Access** is decided in `DiagnosticsExportService`, before `DiagnosticsService` is called: the switch first, then the chat must be the caller's and not a benchmark trial chat. Each failure is 404. Both routes need `data_agent:read`.
 - **Level** is `shareable` by default, or `full`.
 - **Switch.** `dataAgent.diagnostics.enabled` (default true). Off, both routes answer 404 and `GET /api/data-agent/features` reports `diagnostics: { enabled: false }`. Recording `metadata.diagnostics` does not depend on it.
-- **Limit and audit.** 20 downloads per user per minute across both routes (429). Each download writes `data_agent.diagnostics_exported` with ids, level, format, message count and scope only.
+- **Limit and audit.** 20 downloads per user per minute across both routes (429), counted over all API processes. Each download writes `data_agent.diagnostics_exported` with ids, level, format, message count and scope only.
 - No MCP tool and no share view returns a bundle.
 
 #### Administrator routes (DIAG.4, #518)
@@ -1923,7 +1923,7 @@ The downloads (DIAG.6, #520) and the administrator page, now **Answers** (ANS.5,
 - **Where the list values come from.** The list reads columns and a few metadata paths only, never the content, the whole metadata or a trace body. `tier` is `metadata.routing.tier` and `durationMs` is `metadata.durationMs`. `llmCalls` is `metadata.llmCallCount`, else the count of `llm_traces` rows, else null. `costUsd` is `metadata.research.budget.costUsd` when `costKnown` is true, else null: the list prices no trace. `rating` and `reviewRequested` come from the feedback rows of the listed messages (any `down` wins). `signals` is the distinct known codes of `metadata.diagnostics.signals`; an answer with no stored diagnostics has none.
 - **Export.** At most 500 ids are selected, then `streamOntologyBundles` builds them 20 at a time while the response is read, so memory does not grow with the export. Price overrides and, for `shareable`, the ontology's sensitive values are loaded once per export. Messages, traces, feedback and reviews are loaded per batch.
 - **Count header.** `X-Diagnostics-Count` is the number of answers selected when the request started. A message deleted while the file is sent is left out, so the file can hold fewer bundles. A failure part way ends the download short; the log holds ids and counts only.
-- **Limit and audit.** 10 exports and 20 single-answer downloads per user per minute, counted apart from the owner routes; the export count is shared with the [Answers downloads](ANSWERS.md#the-spreadsheet). An export writes `data_agent.diagnostics_exported` (`scope: ontology`); one answer writes `data_agent.diagnostics_viewed`. The list is not audited.
+- **Limit and audit.** 10 exports and 20 single-answer downloads per user per minute, counted over all API processes and apart from the owner routes; the export count is shared with the [Answers downloads](ANSWERS.md#the-spreadsheet). An export writes `data_agent.diagnostics_exported` (`scope: ontology`); one answer writes `data_agent.diagnostics_viewed`. The list is not audited.
 
 ### CLI
 
