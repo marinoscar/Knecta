@@ -7187,6 +7187,9 @@ The common codes; routes with their own codes list them in their sections.
 | `CONTEXT_EXCEEDS_MODEL_WINDOW` | 422 | What a call reads of a semantic model's generation context does not fit the model |
 | `CONTEXT_FILE_NOT_FOUND` | 404 | No such [context file](#context-files), or another person's unsaved one |
 | `CONTEXT_FILE_LIMIT` | 409 | A model takes at most 50 context files; a `PUT` counts again when it saves |
+| `CONTEXT_SECTION_NOT_FOUND` | 404 | The section of a context was split again or removed |
+| `QUERY_HISTORY_DISABLED` | 409 | An administrator has query history off for all connections |
+| `QUERY_HISTORY_NOT_SUPPORTED` | 422 | The connection type has no query history |
 | `CONTEXT_FILE_READING` | 409 | `PUT .../context` or `POST .../context/impact` of a model names a file that is still being read, or a run is started from a draft with such a file |
 | `DRAFT_NOT_FOUND` | 404 | No such [draft](#drafts-of-new-models), or another person's |
 | `DRAFT_LIMIT` | 409 | A person keeps at most 10 drafts |

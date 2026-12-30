@@ -76,6 +76,29 @@ Desktop, 1280 wide, captured at 2x. Phone and tablet are not drawn.
 - "Add the whole schema" is a snapshot, not a standing rule. Its tables are resolved when the schema is added and stored as a list, so a person reviews what they chose and the 2,000-table limit stays predictable. New tables of the schema appear later under "Schema changes" on the model page.
 - The "Where context would help most" questions are not part of epic #1334. The empty Context card ships plain ("No context yet", "Add context", "Add files"). Mock 08 still shows example questions; they are not built in the epic. They are follow-up issue [#1354](https://github.com/marinoscar/knecta/issues/1354), built after SCE.16 (#1350) from stored provenance and review rank, in code with no model call.
 
+## Built differently from the mocks
+
+The mocks show the flow and the content. The screens of epic #1334 differ as follows. What the screens look like is in `docs/ux/screenshots/`.
+
+| Mock | As built | Why |
+|------|----------|-----|
+| 01, all steps | A line under the buttons says the draft is saved and how long it is kept | Drafts are stored on the server |
+| 02 | Notes have Write, Preview and Insert outline. Files show their size limits, Remove, and a meter of how much the model can read | The editor is the same everywhere a context is edited. The meter warns before a run fails |
+| 03 | The query history line counts queries and people, not databases | A count of databases needs a second read of the history |
+| 03 | A connection Knecta cannot list is shown and cannot be picked. There is a "New connection" button | Every connection is shown, with the reason |
+| 04 | While "Queried in 90 days" is on, the Type control is hidden and databases are listed by name, not by use | The usage answer has no table type, and counts tables, not databases |
+| 04 | The chip of a search reads `Search "order" · 318`. It does not repeat "queried in 90 days" | The chip says how the tables were picked. The list it adds is a snapshot |
+| 05 | No "Query history" row. There are two more rows: estimated tokens of the context and estimated time | The switch is visible on the Connections step. The estimates say what the run will cost |
+| 06 | "Read your context" is the first step, before the tables are profiled. A run has up to nine step rows, not seven | The context decides what each call gets. Domains and, over several connections, cross-connection relationships are steps of their own |
+| 07, 08 | The Overview keeps its statistics card. It has no row of count tiles. The order is Context, Instructions for AI, Review first, statistics | The page keeps everything it had |
+| Review tabs (not drawn) | With the side panel open, the review tables leave out what the panel shows. Below 1200 px the panel is a drawer | A table and a panel do not fit side by side |
+| 08 | No example questions | Follow-up issue [#1354](https://github.com/marinoscar/knecta/issues/1354) |
+| 09 | The editor does not highlight an added line. The Context card marks new lines after a save, and an added file has the "New" chip | The notes are a plain text field |
+| 10 | A change is named by its kind and, for a file, its name. A note has no title such as "New rule: active customer" | No model reads the text to name it |
+| 12 | An update is two versions: the context change, then the run it started. The first version does not say what context it had | Each write of the model is one version |
+| 13 | The report keeps its header, tiles, "Review these first", "Rejected by checks" and side cards, plus the three new blocks | The page keeps everything it had |
+| 13 | Under query history, a line says who ran the queries and the period, unless the history was not read | A number of queries means little without the period |
+
 ## Screens
 
 | Image | Shows |

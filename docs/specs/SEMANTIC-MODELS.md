@@ -669,7 +669,7 @@ It needs `semanticModel.queryDatasets.enabled` and `ai.enabled`. `sourceKeys` ma
 **What the model sees.**
 
 - The request, the current query and the history, as the person typed them. The client sends the history with each request; it is not stored as a conversation.
-- The saved generation context, whole and first.
+- The saved generation context, first: whole when it is small, else the notes, the general sections and the sections about the tables shown ([Generation context](#generation-context-sms1)).
 - The engine, the database name and the rules of a dataset query.
 - The catalog as names only: tables and views, columns, data types, not null, primary, unique and foreign keys, and table and column comments (cut at 300 characters).
 
