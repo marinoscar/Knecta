@@ -188,6 +188,38 @@ describe('BenchmarksService.start', () => {
     expect((await started()).modelPrices).toEqual([{ provider: 'openai', model: 'gpt-5-mini', ...prices }]);
   });
 
+  it('keeps the registered models of the arms in the snapshot, and their id and name on the arm (#1395)', async () => {
+    const d = deps();
+    const modelId = '7d3c4e8a-0b0e-4a43-9d3c-2f8a5a7c1e01';
+    const pinned = { model: 'gpt-5-mini', name: 'Fast model', provider: { id: 'p1', type: 'openai', name: 'Main account' }, prices: null, facts: [] };
+    const readModelToPin = jest.fn().mockResolvedValue(pinned);
+    Object.assign(d.llm, { readModelToPin });
+    const prisma = new FakePrisma();
+    const service = makeService(prisma, new FakeExecutor(prisma), d);
+    const arms = [
+      { label: 'Fast', modelId },
+      { label: 'Fast (control)', modelId, mode: 'schema_only' as const },
+      { label: 'Named', provider: 'openai', model: 'gpt-5-mini' },
+    ];
+    const { id } = await service.start(input({ arms } as any), USER);
+    await service.waitForIdle(id);
+    const row = prisma.benchmark.rows[0];
+    expect(row.config.arms[0]).toMatchObject({ ref: 'arm-1', provider: 'openai', model: 'gpt-5-mini', modelId, modelName: 'Fast model' });
+    expect(row.config.arms[2]).not.toHaveProperty('modelId');
+    expect(row.settingsSnapshot.models).toEqual({ [modelId]: pinned });
+    expect(readModelToPin).toHaveBeenCalledTimes(1);
+    // The control arm is the twin of the arm on the same registered model, not of the one that names it by hand
+    const { ontologyLift } = (await service.getScorecard(id)) as any;
+    expect(ontologyLift.map((l: any) => [l.controlArmRef, l.ontologyArmRef])).toEqual([['arm-2', 'arm-1']]);
+
+    readModelToPin.mockResolvedValue(null);
+    await expect(service.start(input({ arms } as any), USER)).rejects.toMatchObject({ response: { code: 'MODEL_NOT_FOUND' } });
+    readModelToPin.mockResolvedValue('provider_off');
+    await expect(service.start(input({ arms } as any), USER)).rejects.toMatchObject({ response: { code: 'PROVIDER_NOT_CONFIGURED' } });
+    await expect(service.start(input({ arms: [{ label: 'Both', modelId, provider: 'openai' }] } as any), USER)).rejects.toMatchObject({ response: { code: 'INVALID_BENCHMARK' } });
+    expect(prisma.benchmark.rows).toHaveLength(1);
+  });
+
   it('returns 409 BENCHMARK_RUNNING while another benchmark is queued or running', async () => {
     const prisma = new FakePrisma();
     const gate = deferred();

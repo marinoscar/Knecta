@@ -48,6 +48,11 @@ export class ModelTestProof {
     return createHmac('sha256', this.hashKey).update(text).digest('hex');
   }
 
+  /** Keyed hash of an address, so that a change shows and the address itself does not (`pinned-model.ts`). */
+  hashOfAddress(address: string): string {
+    return createHmac('sha256', this.hashKey).update(`address ${address}`).digest('hex');
+  }
+
   /** `<expiry>.<signature>`: nothing of the subject is in it. */
   issueToken(subject: TestSubject, now = Date.now()): string {
     const expiresAt = now + TEST_TOKEN_TTL_MS;

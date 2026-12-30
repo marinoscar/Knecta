@@ -201,6 +201,7 @@ export function resolvePhaseRequest(
     ...(temperature !== undefined ? { temperature } : {}),
     ...(reasoningLevel ? { reasoningLevel } : {}),
     ...(effortIsDefault ? { effortIsDefault } : {}),
+    ...(config?.pinned ? { pinned: config.pinned } : {}),
   };
   return { config: resolved, info: describeRequest(providerType, modelName, resolved) };
 }

@@ -49,7 +49,7 @@ describe('BenchmarksApiService.estimate: Deep research basis (DRD.2)', () => {
     const settings = await known({ facts, prices: [{ provider: 'openai', model: 'own', inputPerMTok: 2000, outputPerMTok: 2000 }] });
     expect(stated[1]).toEqual(none[1]);
     expect(stated[0]).not.toEqual(none[0]);
-    expect(settings[0].low).toBeCloseTo(stated[0].low * 2, 6);
+    expect(settings[0]!.low).toBeCloseTo(stated[0]!.low * 2, 6);
   });
 
   it('no research history: priced from the research caps, and basis.research says so', async () => {

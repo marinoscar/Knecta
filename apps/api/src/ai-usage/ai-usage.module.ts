@@ -6,6 +6,7 @@ import { AiUsageExportService } from './ai-usage-export.service';
 import { AiUsageRecorder } from './ai-usage-recorder';
 import { AiUsageRetentionService } from './retention/ai-usage-retention.service';
 import { AiUsageRetentionTask } from './retention/ai-usage-retention.task';
+import { ModelNamesService } from '../llm/model-names.service';
 import { AiUsageStatsService } from './ai-usage-stats.service';
 import { TokenBudgetService } from './token-budget.service';
 
@@ -19,6 +20,7 @@ import { TokenBudgetService } from './token-budget.service';
     AiUsageRetentionService,
     AiUsageRetentionTask,
     AiUsageStatsService,
+    ModelNamesService,
     TokenBudgetService,
   ],
   exports: [AiUsageRecorder, TokenBudgetService],

@@ -5,7 +5,9 @@
 import type { RegisteredModel } from '../../llm/llm-provider.service';
 import type { AnswerModel, LlmModelConfig, LlmService } from '../../llm/llm.service';
 import { dataAgentConfigOf } from '../../llm/model-upgrade.planner';
-import { registeredAnswerConfig } from '../../llm/phase-request';
+import { registeredAnswerConfig, type ModelSteps } from '../../llm/phase-request';
+import type { PinnedModel } from '../../llm/pinned-model';
+import type { PriceOverride } from '../../llm/pricing';
 import type { ModelChoice } from '../../llm/model-choice.service';
 import { isProviderId, ProviderNotAvailableException, type ProviderRef } from '../../llm/provider-ref';
 import type { ProviderType } from '../../llm/types/provider-config.types';
@@ -84,6 +86,32 @@ export async function namedAnswerModel(
     ref: provider,
     config,
   };
+}
+
+/**
+ * A benchmark arm on a registered model (#1395): the model and the settings of
+ * its provider as the benchmark kept them. `phases` are the arm's own settings
+ * per step, over those of the model.
+ */
+export function pinnedAnswerModel(
+  id: string,
+  pinned: PinnedModel,
+  dataAgentConfigs: unknown,
+  phases: LlmModelConfig['phases'],
+  priceOverrides: readonly PriceOverride[],
+): AnswerModel {
+  const steps: ModelSteps = { ...pinned.steps };
+  for (const [phase, own] of Object.entries(phases ?? {})) {
+    const { lookupModel, ...step } = steps[phase as keyof ModelSteps] ?? {};
+    // A `lookupModel` belongs to the step's own deployment
+    steps[phase as keyof ModelSteps] = { ...step, ...(lookupModel && !own?.model ? { lookupModel } : {}), ...own };
+  }
+  const { provider, model, name, addressHash, settings } = pinned;
+  const answer = registeredAnswerModel(
+    { modelId: id, providerId: provider.id, providerType: provider.type, providerName: provider.name, model, name, steps },
+    dataAgentConfigs,
+  );
+  return { ...answer, config: { ...answer.config, pinned: { addressHash, settings } }, priceOverrides };
 }
 
 /** `metadata.answerModel` of a message. */

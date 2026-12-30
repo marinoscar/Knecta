@@ -282,7 +282,7 @@ function scorecardLines(card: Scorecard): string[] {
   lines.push(`- All runs pass: ${arm.allTrialsPass.questions}/${arm.allTrialsPass.of} questions`);
   lines.push(`- Reliability score: ${arm.reliabilityScore === null ? '-' : arm.reliabilityScore.toFixed(2)}`);
   const cost = arm.cost.perCorrectUsd === null ? '-' : `$${arm.cost.perCorrectUsd.toFixed(4)}`;
-  lines.push(`- Cost: $${arm.cost.totalUsd.toFixed(4)} total, ${cost} per correct answer${arm.cost.atLeast ? ' (at least: a model had no price)' : ''}`);
+  lines.push(`- Cost: ${arm.cost.totalUsd === null ? 'unknown' : `$${arm.cost.totalUsd.toFixed(4)}`} total, ${cost} per correct answer${arm.cost.atLeast ? ' (at least: a model had no price)' : ''}`);
   lines.push(`- Errors: ${card.health.errorTrials} of ${card.health.executedTrials} runs`);
   lines.push('');
   return lines;

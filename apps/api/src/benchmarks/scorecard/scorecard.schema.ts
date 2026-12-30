@@ -49,10 +49,10 @@ export const guardStatsSchema = z.object({
 });
 
 export const costSchema = z.object({
-  /** Sum over every trial with a cost (pass, fail, error, skipped). */
-  totalUsd: z.number().nonnegative(),
+  /** Sum over every trial with a cost (pass, fail, error, skipped); null when trials ran and the cost of none is known (#1395). */
+  totalUsd: z.number().nonnegative().nullable(),
   medianPerTrialUsd: z.number().nonnegative().nullable(),
-  /** totalUsd / passes; null with no pass. */
+  /** totalUsd / passes; null with no pass, or without a known cost. */
   perCorrectUsd: z.number().nonnegative().nullable(),
   /** A price was unknown (or a trial that ran has no cost): every figure is a lower bound. */
   atLeast: z.boolean(),

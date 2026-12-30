@@ -182,6 +182,23 @@ describe('cost with unknown prices', () => {
     expect(skipped.cost.atLeast).toBe(false);
   });
 
+  it('is unknown, never 0, when no trial that ran has a known cost, also as stored before #1395 (#1395)', () => {
+    const unknown = { totalUsd: null, medianPerTrialUsd: null, perCorrectUsd: null, atLeast: true };
+    expect(computeGroupMetrics([trial({ costUsd: null, costKnown: false })]).cost).toEqual(unknown);
+    expect(computeGroupMetrics([trial({ costUsd: 0, costKnown: false })]).cost).toEqual(unknown);
+    // A price of 0 is a price, and nothing that ran cost nothing
+    expect(computeGroupMetrics([trial({ costUsd: 0, costKnown: true })]).cost).toMatchObject({ totalUsd: 0, perCorrectUsd: 0, atLeast: false });
+    expect(computeGroupMetrics([]).cost).toMatchObject({ totalUsd: 0, atLeast: false });
+  });
+
+  it('never ranks an arm of unknown cost as the cheapest (#1395)', () => {
+    const { arms } = computeScorecard({
+      trials: [...armTrials('X', 8, 10, { costUsd: null, costKnown: false }), ...armTrials('Y', 8, 10, { costUsd: 0.02 })],
+      healthMaxErrorRate: 0.05,
+    });
+    expect(arms.map((a) => [a.ref, a.ranking.cheapestPerCorrect])).toEqual([['Y', true], ['X', false]]);
+  });
+
   it('has no cost per correct answer without a pass', () => {
     expect(computeGroupMetrics([trial({ verdict: 'fail' })]).cost.perCorrectUsd).toBeNull();
   });

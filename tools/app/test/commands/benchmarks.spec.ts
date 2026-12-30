@@ -42,6 +42,10 @@ jest.unstable_mockModule('../../src/lib/api-client.js', () => ({
   apiRequest: mockApiRequest,
 }));
 
+const MODEL_A = '11111111-1111-4111-8111-111111111111';
+const MODEL_B = '22222222-2222-4222-8222-222222222222';
+const MODEL_C = '33333333-3333-4333-8333-333333333333';
+
 const ok = (data: unknown, status = 200) => () => ({ status, body: { data } });
 
 function benchmark(over: Record<string, unknown> = {}) {
@@ -262,6 +266,16 @@ describe('benchmarks commands', () => {
       expect(() => cmd.parseArm('provider=openai,mode=judge')).toThrow('mode must be ontology or schema_only');
     });
 
+    it('parses a registered model by id or by name, alone or with settings (#1395)', () => {
+      expect(cmd.parseArm(`model:${MODEL_A}`)).toEqual({ modelId: MODEL_A, mode: 'ontology' });
+      expect(cmd.parseArm('model: Large, fast (t=0) ')).toEqual({ modelName: 'Large, fast (t=0)', mode: 'ontology' });
+      expect(cmd.parseArm('model:Large,mode=schema_only,label=Control')).toEqual({ modelName: 'Large', mode: 'schema_only', label: 'Control' });
+      expect(cmd.parseArm(`modelId=${MODEL_A},semantics=generated`)).toEqual({ modelId: MODEL_A, mode: 'ontology', semantics: 'generated' });
+      expect(() => cmd.parseArm('model:')).toThrow('names no model');
+      expect(() => cmd.parseArm(`modelId=${MODEL_A},provider=openai`)).toThrow('use either modelId, or a provider and a model');
+      expect(() => cmd.parseArm('model:Large,mode=judge')).toThrow('mode must be ontology or schema_only');
+    });
+
     it('builds the body, with a control twin per ontology arm', () => {
       const body = cmd.buildStartBody({
         suite: 'knecta-fixture',
@@ -351,6 +365,71 @@ describe('benchmarks commands', () => {
       expect(printed()).toContain('Deep research arms: the research caps');
     });
 
+    describe('with a registered model (#1395)', () => {
+      const providers = [
+        { id: 'p1', name: 'Own server', models: [{ id: MODEL_A, name: 'Large', enabled: true }, { id: MODEL_B, name: 'Trial', enabled: false }] },
+        { id: 'p2', name: 'Second server', models: [{ id: MODEL_C, name: 'large ', enabled: true }] },
+      ];
+      const run = (...arms: string[]) => cmd.runBenchmark({ suite: 'knecta-fixture', arms, control: true });
+      const sent = () => (api.calls.find((call) => call.method === 'POST')?.body as { arms: unknown } | undefined)?.arms;
+      beforeEach(() => {
+        api.on('GET', '/llm/providers', ok({ providers })).on('POST', '/benchmarks', ok(benchmark(), 201));
+      });
+
+      it('sends an id as it is and reads no list', async () => {
+        await run(`model:${MODEL_A}`);
+        expect(sent()).toEqual([{ modelId: MODEL_A, mode: 'ontology' }, { modelId: MODEL_A, mode: 'schema_only' }]);
+        expect(api.calls).toHaveLength(1);
+      });
+
+      it('finds a name whatever its case, also of a model that is off, beside an arm by provider', async () => {
+        await run('model:TRIAL,label=T', 'openai');
+        expect(api.calls[0].path).toBe('/llm/providers?scope=all');
+        expect(sent()).toEqual([
+          { modelId: MODEL_B, mode: 'ontology', label: 'T' },
+          { provider: 'openai', mode: 'ontology' },
+          { modelId: MODEL_B, mode: 'schema_only' },
+          { provider: 'openai', mode: 'schema_only' },
+        ]);
+      });
+
+      it('refuses a name of two models, or of none, with the list, and starts nothing', async () => {
+        await expect(run('model:Large')).rejects.toThrow(
+          `Several models are named "Large". Use the id of one:\n  Large (Own server): model:${MODEL_A}\n  large  (Second server): model:${MODEL_C}`
+        );
+        await expect(run('model:Missing')).rejects.toThrow(`Trial (Own server, off): model:${MODEL_B}`);
+        expect(sent()).toBeUndefined();
+      });
+
+      it('without the right to list every model, looks at those the person may use', async () => {
+        api
+          .on('GET', '/llm/providers', () => ({ status: 403, body: { code: 'FORBIDDEN', message: 'No' } }))
+          .on('GET', '/llm/models', ok({ models: [{ id: MODEL_A, name: 'Large', provider: { id: 'p1', name: 'Own server' } }] }));
+        await run('model:Large');
+        expect(sent()).toEqual([{ modelId: MODEL_A, mode: 'ontology' }, { modelId: MODEL_A, mode: 'schema_only' }]);
+        api.on('GET', '/llm/models', ok({ models: [] }));
+        await expect(run('model:Large')).rejects.toThrow('there is no model that you can see');
+      });
+
+      it('passes any other refusal on', async () => {
+        api.on('GET', '/llm/providers', () => ({ status: 401, body: { code: 'UNAUTHORIZED', message: 'Sign in again' } }));
+        await expect(run('model:Large')).rejects.toThrow('Sign in again [UNAUTHORIZED]');
+      });
+    });
+
+    it('--estimate says that a cost is unknown, never 0 (#1395)', async () => {
+      api.on('POST', '/benchmarks/estimate', ok({
+        trials: 1, questions: 1, trialsPerQuestion: 1,
+        spendUsd: null, costKnown: false,
+        durationSeconds: { low: 60, high: 60 }, budgetUsd: 20, mayExceedBudget: null,
+        basis: { description: 'Pack defaults' },
+      }));
+      await cmd.runBenchmark({ suite: 'knecta-fixture', arms: ['openai'], estimate: true });
+      expect(printed()).toMatch(/Spend.*unknown/);
+      expect(printed()).toContain('the budget does not count it');
+      expect(printed()).not.toContain('$0');
+    });
+
     it('starts without waiting', async () => {
       api.on('POST', '/benchmarks', ok(benchmark(), 201));
       const { benchmark: b, exitCode } = await cmd.runBenchmark({ suite: 'knecta-fixture', arms: ['openai'] });
@@ -411,6 +490,18 @@ describe('benchmarks commands', () => {
       expect(text).toContain('provisional');
       expect(text).toContain('$0.0625');
       expect(text).toContain('Not measured');
+    });
+
+    it('says that a cost is unknown, never 0 (#1395)', async () => {
+      const card = scorecard() as { arms: Array<Record<string, unknown>> };
+      card.arms = card.arms.map((arm) => ({ ...arm, cost: { totalUsd: null, perCorrectUsd: null, atLeast: true } }));
+      api
+        .on('GET', '/benchmarks/b1', ok(benchmark({ status: 'completed', spentUsd: null, costKnown: false })))
+        .on('GET', '/benchmarks/b1/scorecard', ok(card));
+      await cmd.showBenchmark('b1');
+      expect(printed()).toMatch(/Spend.*unknown of \$20\.00/);
+      expect(printed()).toMatch(/80\.0%.*unknown/);
+      expect(printed()).not.toContain('$0');
     });
 
     it('withholds the accuracy on an unhealthy run', async () => {

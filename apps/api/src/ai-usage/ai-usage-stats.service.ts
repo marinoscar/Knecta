@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { ModelNamesService, type ModelNames, type NamesOf } from '../llm/model-names.service';
 import { totalPagesOf } from '../common/utils/paging';
 import { PrismaService } from '../prisma/prisma.service';
 import { SystemSettingsService } from '../settings/system-settings/system-settings.service';
@@ -28,7 +29,15 @@ export interface UsageFigures {
   previousTotalTokens: number;
   byDay: ({ date: string } & UsageTotals)[];
   byFeature: { feature: string; calls: number; totalTokens: number; countsTowardCap: boolean }[];
-  byModel: { provider: string; model: string; kind: 'chat' | 'embedding'; calls: number; totalTokens: number }[];
+  byModel: {
+    provider: string;
+    model: string;
+    kind: 'chat' | 'embedding';
+    calls: number;
+    totalTokens: number;
+    displayName: string | null;
+    providerName: string | null;
+  }[];
 }
 
 export interface UsageSummary extends UsageFigures {
@@ -87,6 +96,7 @@ export class AiUsageStatsService {
     private readonly prisma: PrismaService,
     private readonly systemSettings: SystemSettingsService,
     private readonly budgets: TokenBudgetService,
+    private readonly modelNames: ModelNamesService,
   ) {}
 
   /** The figures of everyone, or of one person with `userId`. */
@@ -145,11 +155,12 @@ export class AiUsageStatsService {
   private async figures(filters: AiUsageFilters): Promise<UsageFigures> {
     const { from, to } = filters;
     const previous = { ...filters, from: addDays(from, -daysBetween(from, to)), to: addDays(from, -1) };
-    const [groups, before, oldest] = await Promise.all([
+    const [groups, before, oldest, namesOf] = await Promise.all([
       this.prisma.aiUsageEvent.groupBy({ by: ['usageDate', 'feature', 'provider', 'model', 'kind'], where: usageWhere(filters), ...TOTALS }),
       this.prisma.aiUsageEvent.aggregate({ where: usageWhere(previous), _sum: { totalTokens: true } }),
       // Not `_min`: this one reads a single entry of the index
       this.prisma.aiUsageEvent.findFirst({ orderBy: { usageDate: 'asc' }, select: { usageDate: true } }),
+      this.modelNames.read(),
     ]);
     const rows = groups.map((group) => ({ ...group, ...totalsOf(group) }));
     const byDate = new Map(rolledUp(rows, (row) => usageDayOf(row.usageDate)).map(({ first, totals }) => [usageDayOf(first.usageDate), totals]));
@@ -176,6 +187,7 @@ export class AiUsageStatsService {
         kind: first.kind as 'chat' | 'embedding',
         calls,
         totalTokens,
+        ...namesOfRow(namesOf, first),
       })),
     };
   }
@@ -218,6 +230,11 @@ export class AiUsageStatsService {
     });
     return new Map(groups.flatMap((group) => (group.userId === null ? [] : [[group.userId, group._sum.totalTokens ?? 0] as const])));
   }
+}
+
+/** The registered model of a group of calls. An embedding model is never one, whatever its name. */
+export function namesOfRow(namesOf: NamesOf, { kind, provider, model }: { kind: string; provider: string; model: string }): { [K in keyof ModelNames]: string | null } {
+  return (kind === 'chat' && namesOf(provider, model)) || { displayName: null, providerName: null };
 }
 
 function totalsOf(group: { _count: { _all: number }; _sum: { [K in keyof (typeof TOTALS)['_sum']]: number | null } }): UsageTotals {

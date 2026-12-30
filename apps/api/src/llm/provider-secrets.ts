@@ -25,7 +25,8 @@ const OPTIONAL_SECRETS: Partial<Record<ProviderType, readonly string[]>> = { ope
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
-const address = (type: ProviderType, config: Config): string => {
+/** Where the secrets of a config go, so that two addresses can be compared; empty where it is fixed. */
+export const providerAddress = (type: ProviderType, config: Config): string => {
   const value = ADDRESS_FIELD[type] ? config[ADDRESS_FIELD[type]!] : '';
   return typeof value === 'string' ? value.trim().replace(/\/+$/, '') : '';
 };
@@ -48,7 +49,7 @@ export function maskSecrets(type: ProviderType, config: Config): Config {
  */
 export function withStoredSecrets(type: ProviderType, sent: Config, stored: Config | null): Config {
   const result = { ...sent };
-  const moved = stored !== null && address(type, sent) !== address(type, stored);
+  const moved = stored !== null && providerAddress(type, sent) !== providerAddress(type, stored);
   const optional = OPTIONAL_SECRETS[type] ?? [];
 
   const keep = (label: string, value: unknown, masked: boolean): unknown => {

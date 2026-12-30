@@ -109,7 +109,46 @@ describe('estimateBenchmark', () => {
     expect(e.costKnown).toBe(false);
     expect(e.perArm.map((a) => a.priced)).toEqual([true, false]);
     expect(e.spendUsd).toEqual({ low: 0.03, high: 0.06 });
-    expect(e.mayExceedBudget).toBe(false);
+    expect(e.perArm[1].spendUsd).toBeNull();
+    // At least 0.06 of 20: whether the rest passes the budget cannot be told
+    expect(e.mayExceedBudget).toBeNull();
+  });
+
+  it('is unknown, not 0, when no arm has a price; the known part alone can pass the budget (#1395)', () => {
+    const run = (models: string[], budgetUsd: number) =>
+      estimateBenchmark({
+        questions: 1,
+        trialsPerQuestion: 1,
+        arms: models.map((model, i) => ({ ref: `a${i}`, label: model, provider: 'openai', model, mode: 'ontology' as const })),
+        basis: basis(),
+        overrides,
+        budgetUsd,
+      });
+    expect(run(['unknown'], 20)).toMatchObject({ spendUsd: null, costKnown: false, mayExceedBudget: null, perArm: [{ spendUsd: null, priced: false }] });
+    expect(run(['m-a', 'unknown'], 0.05)).toMatchObject({ costKnown: false, mayExceedBudget: true });
+  });
+
+  it('prices a registered model by its own prices, and says when a step has none (#1395)', () => {
+    const own = (inputPerMTok: number) => [{ provider: 'openai' as const, model: 'm-a', inputPerMTok, outputPerMTok: 0 }];
+    const run = (over: object[]) =>
+      estimateBenchmark({
+        questions: 1,
+        trialsPerQuestion: 1,
+        arms: over.map((o, i) => ({ ref: `a${i}`, label: `A${i}`, provider: 'openai', model: 'm-a', mode: 'ontology' as const, ...o })),
+        basis: basis(),
+        overrides,
+        budgetUsd: 20,
+      });
+    // The same name on two servers, each with its own price
+    const two = run([{ overrides: own(1) }, { overrides: own(100) }]);
+    expect(two.costKnown).toBe(true);
+    expect(two.perArm[1].spendUsd!.low).toBeCloseTo(two.perArm[0].spendUsd!.low * 100, 6);
+    expect(run([{ stepModels: ['m-a'] }]).costKnown).toBe(true);
+    expect(run([{ stepModels: ['unknown'] }])).toMatchObject({ costKnown: false, spendUsd: { low: 0.03 } });
+    // A deployment is priced by the name of its calls
+    expect(run([{ model: 'our-deployment', pricedAs: 'm-a' }])).toMatchObject({ costKnown: true, perArm: [{ model: 'our-deployment', spendUsd: { low: 0.03 } }] });
+    // A stated price of 0 is known
+    expect(run([{ overrides: own(0) }])).toMatchObject({ costKnown: true, spendUsd: { low: 0, high: 0 }, mayExceedBudget: false });
   });
 
   it('a schema-only arm uses the schema-only profile when the basis has one', () => {
