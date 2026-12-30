@@ -3172,6 +3172,42 @@ Every stored model is validated against the vendored official Ossie 0.1.1 JSON S
 | POST | `/semantic-models/import` | `semantic_models:write` and `connections:read` | A new model from an Ossie document, with `dryRun`; 200 dry run, 201 created; audited `semantic_model.created_from_file`; see below |
 | POST | `/semantic-models/:id/validate` | `semantic_models:write` | Validate against Ossie and Knecta's checks; no body checks and stores the stored model's result; see below |
 
+##### GET /semantic-models/:id/ontologies
+
+The ontologies that use a model (OSL.1), and which of their concepts read each table. `semantic_models:read` and level `use`; no access or an unknown id is 404. Read only: no warehouse statement, no model call, not audited, and never a description, expression or query text.
+
+```json
+{
+  "data": {
+    "items": [
+      {
+        "id": "uuid",
+        "name": "Sales",
+        "status": "ready",
+        "graph": "current",
+        "canEdit": true,
+        "dataAgentEnabled": true,
+        "concepts": { "total": 4, "withData": 3 }
+      }
+    ],
+    "hidden": 1,
+    "tables": [
+      { "dataset": "orders", "concepts": [{ "ontologyId": "uuid", "name": "order", "displayName": "Order" }] },
+      { "dataset": "regions", "concepts": [] }
+    ]
+  }
+}
+```
+
+| Field | Content |
+|---|---|
+| `items` | The ontologies on the model that you can reach, by name, of any status. `graph` as in [`data-link`](#get-ontologiesiddata-link). `canEdit`: level `edit` on the ontology and `ontologies:write` |
+| `items[].concepts` | `total`: entity concepts that are not calculated. `withData`: those of them whose mapping status is `mapped` or `partial` |
+| `hidden` | How many other ontologies use the model: a count, never a name |
+| `tables` | Every dataset of the stored model, with the concepts of the ontologies in `items` whose stored mapping reads it (`[]` when none does) |
+
+Without `ontologies:read`, `items` and `tables` are empty and `hidden` counts every ontology on the model.
+
 ##### Deleting a semantic model (#826)
 
 Every model in the list and detail carries `deletion`: `null` unless its status is `deleting`. The list filter accepts `status=deleting`. Poll `GET /semantic-models/:id` until it answers **404**: the model is gone. It cannot be cancelled. While it is being deleted, every other write, run or AI step on the model, and `POST /ontologies` on it, answers 409 `SEMANTIC_MODEL_DELETING`; reads still answer.
@@ -4301,6 +4337,39 @@ Datasets, metrics and fields whose name or label contains `q`, ignoring case. Da
 ```
 
 `dataset` is the dataset itself, or the dataset of a field; it is `null` for a metric, which has `datasets`. `truncated: true` means there are more matches than `limit`.
+
+#### GET /ontologies/:id/data-link
+
+Where the data of an ontology lives (OSL.1): its semantic model, the connections, the tables and whether the graph is the one of the stored model. `ontologies:read` and level `use`. Read only: no warehouse statement, no model call, not audited, and never a description, expression or query text.
+
+```json
+{
+  "data": {
+    "semanticModel": { "id": "uuid", "name": "Sales", "version": 7, "canEdit": true },
+    "graph": "out_of_date",
+    "sources": [
+      { "key": "sales_db", "connectionName": "Sales warehouse", "dbType": "postgresql", "databaseName": "sales" }
+    ],
+    "tables": [
+      { "name": "orders", "kind": "table", "sourceKey": "sales_db", "fieldCount": 8, "inGraph": true },
+      { "name": "monthly_orders", "kind": "query", "sourceKey": "sales_db", "fieldCount": 3, "inGraph": false }
+    ],
+    "notInGraph": 1,
+    "truncated": false
+  }
+}
+```
+
+| Field | Content |
+|---|---|
+| `semanticModel` | `null` for an ontology with business concepts only; `{ "hidden": true }` for a model you may not use. `canEdit`: level `edit` on the model and `semantic_models:write` |
+| `graph` | `current`, `out_of_date` or `unknown` (no model, or no hash recorded). Told by the hash of the model the graph was built from, never by a version: a changed description leaves it `current` |
+| `sources` | The connections of the model. `connectionName` can be `null` |
+| `tables` | The datasets of the stored model, in its order. `kind` is `table` or `query`; `sourceKey` is a key of `sources`, `null` when it cannot be told; `inGraph` says whether the graph has a dataset of that name |
+| `notInGraph` | How many datasets of the stored model the graph does not have |
+| `truncated` | `true` when there are more than 5,000 tables; the first 5,000 are listed |
+
+With a hidden model, `sources` is empty, `tables` holds the datasets of the graph only (by name, `sourceKey: null`, `inGraph: true`) and `notInGraph` is 0; `graph` is still told. Without a model: `graph: "unknown"`, empty lists. The route answers for an ontology of any status, with what the graph holds now. When the graph database does not answer it fails as the graph routes do, never with an empty list. No access or an unknown id is 404.
 
 #### POST /ontologies
 Create an ontology, from a semantic model or [without one](#an-ontology-without-a-semantic-model). With a semantic model, the API checks the request, creates the ontology and answers at once; the build continues in the background, because on a large semantic model it takes longer than a proxy waits for a request.
