@@ -1,19 +1,17 @@
+-- Nothing here is by hand. The previous version must work beside this one, so
+-- "SemanticContextPartKind" gets no new value: a SQL file is `file` with is_sql.
+
 -- CreateEnum
 CREATE TYPE "SemanticContextReadStatus" AS ENUM ('read', 'partial', 'unreadable');
 
 -- CreateEnum
 CREATE TYPE "SemanticModelContextFileJobStatus" AS ENUM ('running', 'completed', 'failed', 'cancelled');
 
--- AlterEnum
-ALTER TYPE "SemanticContextPartKind" ADD VALUE 'sql';
-
--- DropIndex
-DROP INDEX "semantic_model_context_parts_semantic_model_id_position_key";
-
 -- AlterTable
 ALTER TABLE "semantic_model_context_parts" ADD COLUMN     "bytes" INTEGER,
 ADD COLUMN     "chars" INTEGER,
 ADD COLUMN     "file_name" TEXT,
+ADD COLUMN     "is_sql" BOOLEAN NOT NULL DEFAULT false,
 ADD COLUMN     "mime" VARCHAR(100),
 ADD COLUMN     "page_starts" JSONB,
 ADD COLUMN     "pages" INTEGER,
@@ -59,9 +57,6 @@ CREATE INDEX "semantic_model_context_file_jobs_part_id_idx" ON "semantic_model_c
 -- CreateIndex
 CREATE INDEX "semantic_model_context_file_jobs_finished_at_idx" ON "semantic_model_context_file_jobs"("finished_at");
 
--- CreateIndex
-CREATE INDEX "semantic_model_context_parts_semantic_model_id_staged_at_idx" ON "semantic_model_context_parts"("semantic_model_id", "staged_at");
-
 -- AddForeignKey
 ALTER TABLE "semantic_model_context_file_jobs" ADD CONSTRAINT "semantic_model_context_file_jobs_semantic_model_id_fkey" FOREIGN KEY ("semantic_model_id") REFERENCES "semantic_models"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
@@ -70,11 +65,3 @@ ALTER TABLE "semantic_model_context_file_jobs" ADD CONSTRAINT "semantic_model_co
 
 -- AddForeignKey
 ALTER TABLE "semantic_model_context_file_jobs" ADD CONSTRAINT "semantic_model_context_file_jobs_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE ON UPDATE CASCADE;
-
-
--- Added by hand: Prisma cannot declare a partial index. Positions are unique
--- among the saved parts of a model; a staged part (read, not yet saved by a
--- person) is outside the list and holds no position of it.
-CREATE UNIQUE INDEX "semantic_model_context_parts_position_key"
-  ON "semantic_model_context_parts"("semantic_model_id", "position")
-  WHERE "staged_at" IS NULL;
