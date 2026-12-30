@@ -86,7 +86,7 @@ const openDialog = async (user: ReturnType<typeof userEvent.setup>) => {
 describe('Connect data', () => {
   it('opens from a link that asks for it, as the one a concept without data has (#1509)', async () => {
     app(undefined, '/ontologies/o-b?connect=data');
-    expect(await screen.findByRole('dialog', { name: 'Connect data' })).toBeInTheDocument();
+    expect(await screen.findByRole('dialog', { name: 'Choose a semantic model' })).toBeInTheDocument();
   });
 
   it('chooses no model beforehand, says what happens and marks only a model that is reviewed whole', async () => {
