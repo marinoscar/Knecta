@@ -1301,6 +1301,20 @@ const format = column.format ?? fallbackFormat(column.name, values);
 formatNumberCell(value, format);
 ```
 
+**Charts** use the formats the API puts on the chart (`valueFormat`, a series' `format`, `xFormat` of a scatter):
+
+- **Axis labels are short:** `compactNumber` writes 10,000 and more as `14M`, keeps a currency symbol and `%`, leaves a unit out and never shortens a year or code. `tickLabeller` adds decimals (at most 4) until no two ticks read the same, else writes them in full.
+- **The full value** is in the tooltip and in the Table view, written as in the result table, with the exact value as above. Scatter tooltips name both numbers.
+- **The value axis is as wide as its longest label** needs (45 to 120 px), so no label is cut.
+- **Changing the chart type keeps the formats.** A chart without them (stored before) takes `fallbackFormat` over its values.
+
+<table>
+<tr>
+<td align="center"><b>Line chart, desktop, dark</b><br><img src="ux/screenshots/web-agent-chart-line-desktop-dark.png" width="420" alt="A line chart of net sales by month with axis labels in millions and the full value in the tooltip, dark"></td>
+<td align="center"><img src="ux/screenshots/web-agent-chart-line-phone-dark.png" width="200" alt="The same line chart on a phone, dark, with no axis label cut"></td>
+</tr>
+</table>
+
 ---
 
 ## 9. Page patterns
@@ -2960,6 +2974,7 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `agent-long-names` | `/agent/ch-6` (longest names) | desktop, w360 | dark |
 | `agent-model-removed` | `/agent/ch-6` (the model was taken away) | desktop, phone | dark |
 | `agent-answer-numbers` | `/agent/ch-years` (a result by year, number formats) | desktop, phone | dark |
+| `agent-chart-line`, `-bar`, `-bar-horizontal`, `-bar-percent`, `-pie`, `-scatter`, `-table` | `/agent/ch-charts` (charts and their Table view, number formats) | desktop, phone | dark |
 | `agent-answer-card` | `/agent/ch-5` (the answer card) | desktop, phone | light, dark |
 | `agent-answer-card-table` | `/agent/ch-5` (the result table of the card) | desktop, phone | light, dark |
 | `ontology-verified-queries` | `/ontologies/o-1 (Verified queries tab)` | desktop, phone | light, dark |
