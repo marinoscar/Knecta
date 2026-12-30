@@ -201,7 +201,7 @@ export function accessShots({ ago, page, adminPermissions, smField, smExt, smRow
     const mine = own(p, q);
     if (mine !== undefined) return mine;
     if (p === '/auth/me') return user;
-    if (p === '/user-settings') return { theme: 'dark', profile: { displayName: user.displayName, useProviderImage: true, customImageUrl: null }, defaultProvider: 'p-1', updatedAt: ago(60), version: 3 };
+    if (p === '/user-settings') return { theme: 'dark', profile: { displayName: user.displayName, useProviderImage: true, customImageUrl: null }, defaultModelId: null, updatedAt: ago(60), version: 3 };
     if (/\/starter-questions$/.test(p)) return { ontologyId: 'ao-fin', questions: starters };
     if (p === '/connections') return page(connections.map((c) => (user === javier ? c : asUsed(c))));
     if (SHARING[p]) return SHARING[p];
