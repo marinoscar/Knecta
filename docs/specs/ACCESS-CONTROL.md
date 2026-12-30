@@ -320,7 +320,7 @@ A semantic model decides what the Data Agent can read. So "Can edit" on a model 
 | Ask for AI texts (suggestions, a dataset draft) | |
 
 - The refusal has `details: { sourceKeys }`: keys only. Administrators lack nothing.
-- **Which connections count.** A single write or read: those of the datasets concerned (a relationship: both ends; a metric: the datasets its formula reads). All sources of the model when that cannot be told. Regeneration and drift: all. A source a write adds counts too.
+- **Which connections count.** A single write or read: those of the datasets concerned (a relationship: both ends, and all sources for a draft that names only one; a metric: the datasets its formula reads, and for a draft also those joined to the dataset it names). All sources of the model when that cannot be told. Regeneration and drift: all. A source a write adds counts too.
 - A connection is asked anew on each request. It is judged inside the write's transaction, by comparing the model before and after, so a refused write stores nothing.
 - `POST :id/validate` is not refused. Its source check does not ask the connections the caller may not use: those datasets are `unchecked` with reason `connection_access_required`.
 - **Import.** `POST :id/import` answers the 403, a dry run too. A workbook check reports it as a problem of the check (`CONNECTION_ACCESS_REQUIRED`) and looks up no table. An import job whose grant went away ends `import_refused`.

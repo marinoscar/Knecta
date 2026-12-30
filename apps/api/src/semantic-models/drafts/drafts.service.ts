@@ -107,10 +107,19 @@ interface DraftJob {
   call: (schema: ZodTypeAny, prompt: string, context: PromptContext, callIndex?: number) => Promise<StructuredCallResult>;
 }
 
+/** The dataset a metric request names, and what the prompt holds of the model. */
+type MetricScope = ReturnType<typeof metricPromptScope> & { dataset: string | null };
+
 interface DraftResult {
   drafts: Draft[];
   dropped: Dropped[];
   traceId: string | null;
+}
+
+/** The one dataset a relationship request names, which leaves the other end open; null when both ends are fixed. */
+function anchorOf(req: DraftRequest): string | null {
+  if (req.from && req.to) return null;
+  return (req.datasetFragment?.name ?? req.dataset ?? req.from ?? req.to) || null;
 }
 
 /** A failed draft: what to answer, and the outcome the audit entry records. */
@@ -182,7 +191,8 @@ export class DraftsService {
     if (stored && !form) {
       throw new ConflictException({ code: 'ELEMENT_NOT_IN_MODEL', message: 'The element is not in the model document (rejected or removed)' });
     }
-    if (req.kind !== 'dataset') await this.assertMayDraft(model, req, stored, form, person);
+    const metricScope = req.kind === 'metric' ? this.metricScope(model, req) : null;
+    if (req.kind !== 'dataset') await this.assertMayDraft(model, req, stored, form, metricScope, person);
     const { context, contextUsed } = resolveRequestContext(model.generationContext, req.context);
 
     // Built on the first call, so a request that names a missing dataset answers 404 with or without a provider
@@ -222,7 +232,7 @@ export class DraftsService {
     let result: DraftResult;
     try {
       result =
-        req.kind === 'dataset' ? await this.draftDataset(job) : req.kind === 'relationship' ? await this.draftRelationship(job) : await this.draftMetric(job);
+        req.kind === 'dataset' ? await this.draftDataset(job) : metricScope ? await this.draftMetric(job, metricScope) : await this.draftRelationship(job);
     } catch (err) {
       if (!(err instanceof DraftCallError)) throw err;
       await this.audit(userId, modelId, { ...auditBase, outcome: err.outcome, calls, draftCount: 0, droppedCount: 0, traceId: err.traceId });
@@ -242,16 +252,24 @@ export class DraftsService {
 
   /**
    * A relationship and a metric are structure: they need the connections of the
-   * datasets they are about, of every one when the request does not say which.
-   * The texts of a dataset need none.
+   * datasets they are about, of every one when the request does not say which,
+   * or names one end of a relationship and leaves the other to the draft. A
+   * metric is about the named dataset and those joined to it, also one that did
+   * not fit in the prompt: the answer names it. The texts of a dataset need none.
    */
-  private async assertMayDraft(model: LoadedModel, req: DraftRequest, stored: StoredElement | null, form: Fragment | null, person: PersonActor): Promise<void> {
+  private async assertMayDraft(model: LoadedModel, req: DraftRequest, stored: StoredElement | null, form: Fragment | null, metric: MetricScope | null, person: PersonActor): Promise<void> {
     if (stored?.fragment) await this.connections.assertMayReadElement(person, model.sources, model.model, { kind: req.kind, key: stored.key, ...(stored.dataset ? { dataset: stored.dataset } : {}), fragment: stored.fragment });
+    if (metric) {
+      const about = metric.dataset ? [metric.dataset, ...metric.datasets.map((d) => d.name), ...metric.omitted] : [];
+      // No name means every source
+      return this.connections.assertMayReadDatasetsNamed(person, model.sources, model.model, about);
+    }
     const { sources, model: document } = withStatedSource(model, req.datasetFragment);
     const doc = withUnsavedDataset(document, req.datasetFragment);
-    const names = [req.from, req.to, req.dataset, req.datasetFragment?.name, ...(req.kind === 'relationship' ? [form?.from, form?.to] : [])];
+    const names = [req.from, req.to, req.dataset, req.datasetFragment?.name, form?.from, form?.to];
     const about = [...new Set(names.filter((name): name is string => typeof name === 'string' && name !== ''))].map((name) => this.datasetName(doc, name));
-    if (about.length > 0 || !stored) await this.connections.assertMayReadDatasetsNamed(person, sources, doc, about);
+    const openEnd = anchorOf(req) !== null;
+    if (about.length > 0 || !stored) await this.connections.assertMayReadDatasetsNamed(person, sources, doc, openEnd ? [] : about);
   }
 
   // ── Dataset ────────────────────────────────────────────────────────────────
@@ -387,7 +405,7 @@ export class DraftsService {
   private relationshipScope(doc: unknown, req: DraftRequest, form: Fragment | null): RelationshipScope {
     const find = (name: string) => this.datasetName(doc, name);
     if (req.from && req.to) return { pair: [find(req.from), find(req.to)] };
-    const anchor = req.datasetFragment?.name ?? req.dataset ?? req.from ?? req.to;
+    const anchor = anchorOf(req);
     if (anchor) return { anchor: find(anchor) };
     // A stored relationship: its own ends
     return { pair: [find(text(form?.from)), find(text(form?.to))] };
@@ -395,16 +413,19 @@ export class DraftsService {
 
   // ── Metric ─────────────────────────────────────────────────────────────────
 
-  private async draftMetric(job: DraftJob): Promise<DraftResult> {
-    const { model, req, stored, form } = job;
+  /** Chosen once, before the first call: the connections are judged on what the prompt then holds. */
+  private metricScope(model: LoadedModel, req: DraftRequest): MetricScope {
     const dataset = req.dataset ? this.datasetName(model.model, req.dataset) : null;
+    const connectionOf = (d: unknown) => promptConnectionOfDataset(d, model.sources);
+    return { dataset, ...metricPromptScope(model.model, { dataset, request: text(req.request), budget: DRAFT_DATASETS_TOKEN_BUDGET, connectionOf }) };
+  }
+
+  private async draftMetric(job: DraftJob, { dataset, datasets, relationships, omitted }: MetricScope): Promise<DraftResult> {
+    const { model, req, stored, form } = job;
     const { sources } = model;
-    const connectionOf = (d: unknown) => promptConnectionOfDataset(d, sources);
     // With several, the prompt names the engine of each dataset, not one for the model
     const engine = severalSources(sources) ? null : sources[0].dbType;
     const databaseType = form ? engineOfMetric(model.model, { name: text(form.name), fragment: form, dataset: stored?.dataset }, sources) : engine;
-    const request = text(req.request);
-    const { datasets, relationships, omitted } = metricPromptScope(model.model, { dataset, request, budget: DRAFT_DATASETS_TOKEN_BUDGET, connectionOf });
 
     const promptWith = (context: PromptContext) => buildMetricDraftPrompt({
       modelName: model.name,
@@ -413,7 +434,7 @@ export class DraftsService {
       relationships,
       mode: req.mode,
       context,
-      request,
+      request: text(req.request),
       dataset,
       form: metricFormState(form, databaseType),
     });
