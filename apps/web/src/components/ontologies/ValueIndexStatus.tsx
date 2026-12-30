@@ -61,17 +61,17 @@ export function connectionProblems(status: OntologyValueIndexStatus, connectionO
     ),
     ...(unresolved.length > 0
       ? [
-          `The semantic model does not say which connection the ${datasets.length === 1 ? 'dataset' : 'datasets'} ${joinNames(datasets)} ${datasets.length === 1 ? 'is' : 'are'} on, so the values of ${fieldCount(unresolved.length)} are not indexed.`,
+          `The semantic model does not say which connection the ${datasets.length === 1 ? 'table' : 'tables'} ${joinNames(datasets)} ${datasets.length === 1 ? 'is' : 'are'} on, so the values of ${fieldCount(unresolved.length)} are not indexed.`,
         ]
       : []),
     ...(tooLarge.length > 0
       ? [
-          `The ${large.length === 1 ? 'dataset' : 'datasets'} ${joinNames(large)} ${large.length === 1 ? 'has a query' : 'have queries'} over several connections, and a table ${large.length === 1 ? 'its query reads' : 'their queries read'} is over the row limit, so the values of ${fieldCount(tooLarge.length)} are not indexed.`,
+          `The ${large.length === 1 ? 'table' : 'tables'} ${joinNames(large)} ${large.length === 1 ? 'has a query' : 'have queries'} over several connections, and a table ${large.length === 1 ? 'its query reads' : 'their queries read'} is over the row limit, so the values of ${fieldCount(tooLarge.length)} are not indexed.`,
         ]
       : []),
     ...(notCarried.length > 0
       ? [
-          `The ${typed.length === 1 ? 'dataset' : 'datasets'} ${joinNames(typed)} ${typed.length === 1 ? 'has a query' : 'have queries'} over several connections, and a column of a table ${typed.length === 1 ? 'its query reads' : 'their queries read'} has a type or a value that Knecta cannot carry exactly into the join, so the values of ${fieldCount(notCarried.length)} are not indexed. Leave the column out of the query, or create a view in that database that casts it.`,
+          `The ${typed.length === 1 ? 'table' : 'tables'} ${joinNames(typed)} ${typed.length === 1 ? 'has a query' : 'have queries'} over several connections, and a column of a table ${typed.length === 1 ? 'its query reads' : 'their queries read'} has a type or a value that Knecta cannot carry exactly into the join, so the values of ${fieldCount(notCarried.length)} are not indexed. Leave the column out of the query, or create a view in that database that casts it.`,
         ]
       : []),
   ];

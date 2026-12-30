@@ -82,7 +82,7 @@ describe('words for failures', () => {
     expect(tablesErrorMessage(err(503, 'CATALOG_UNAVAILABLE', { reason: 'no_warehouse' }))).toMatch(/SQL warehouse of the connection is not running/);
     expect(tablesErrorMessage(err(422, 'SOURCE_NOT_DISCOVERABLE', { reason: 'unity_catalog_required' }))).toMatch(/only from Unity Catalog/);
     expect(tablesErrorMessage(err(404, 'TABLE_NOT_FOUND'))).toMatch(/no such table/);
-    expect(tablesErrorMessage(err(409, 'TABLE_IN_MODEL'))).toMatch(/already a dataset/);
+    expect(tablesErrorMessage(err(409, 'TABLE_IN_MODEL'))).toMatch(/already a table/);
     expect(tablesErrorMessage(null)).toBe('The tables could not be read');
   });
 

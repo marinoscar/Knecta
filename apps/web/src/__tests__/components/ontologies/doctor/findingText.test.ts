@@ -68,16 +68,16 @@ const EXPECTED: Record<DoctorFindingCode, { subject: DoctorSubject; title: strin
   verified_query_dry_run_failed: { subject: vq, title: 'A verified query does not run' },
   verified_query_dry_run_inconclusive: { subject: vq, title: 'A verified query could not be tested' },
   // Datasets from a query (#675)
-  query_table_removed: { subject: queryDataset, title: 'The query of dataset orders reads a table that is gone' },
-  query_dry_run_failed: { subject: queryDataset, title: 'The query of dataset orders no longer runs' },
-  query_dry_run_inconclusive: { subject: queryDataset, title: 'The query of dataset orders could not be checked' },
-  query_not_read_only: { subject: queryDataset, title: 'The query of dataset orders is not read-only' },
-  query_unreadable: { subject: queryDataset, title: 'The query of dataset orders could not be read' },
+  query_table_removed: { subject: queryDataset, title: 'The query of table orders reads a table that is gone' },
+  query_dry_run_failed: { subject: queryDataset, title: 'The query of table orders no longer runs' },
+  query_dry_run_inconclusive: { subject: queryDataset, title: 'The query of table orders could not be checked' },
+  query_not_read_only: { subject: queryDataset, title: 'The query of table orders is not read-only' },
+  query_unreadable: { subject: queryDataset, title: 'The query of table orders could not be read' },
   query_column_missing: { subject: column, title: 'The query no longer returns orders.amount' },
   query_column_type_changed: { subject: column, title: 'Query column orders.amount changed its type' },
-  query_new_column: { subject: queryDataset, title: 'The query of dataset orders returns 1 column the model does not use' },
-  query_key_not_unique: { subject: queryDataset, title: 'The primary key of dataset orders is not unique' },
-  query_key_inconclusive: { subject: queryDataset, title: 'The primary key of dataset orders could not be checked' },
+  query_new_column: { subject: queryDataset, title: 'The query of table orders returns 1 column the model does not use' },
+  query_key_not_unique: { subject: queryDataset, title: 'The primary key of table orders is not unique' },
+  query_key_inconclusive: { subject: queryDataset, title: 'The primary key of table orders could not be checked' },
   examination_incomplete: { subject: ontology, title: 'The examination did not cover everything' },
 };
 
@@ -146,7 +146,7 @@ describe('findingText', () => {
     expect(findingText(finding({ code: 'new_table', evidence: { count: 2, tables: ['public.a', 'public.b'] } })).title).toBe('2 new tables found: public.a and public.b');
     expect(findingText(finding({ code: 'metric_unresolved', subject: metric, evidence: { count: 1, missing: ['orders.net'] } })).sentence).toContain('names orders.net,');
     expect(findingText(finding({ code: 'concept_mapping_broken', subject: concept, evidence: { missingDatasets: ['clients'], missingFields: ['a', 'b'] } })).sentence).toBe(
-      'Its data mapping names the dataset clients and the fields a and b, which the semantic model no longer has.',
+      'Its data mapping names the table clients and the fields a and b, which the semantic model no longer has.',
     );
     expect(findingText(finding({ code: 'relationship_orphan_rows', subject: relationship, evidence: { percentage: 3.25, orphanRows: 1200 } })).sentence).toMatch(/^3\.3% of the rows \(1,200\) have no match/);
     expect(findingText(finding({ code: 'examination_incomplete', subject: ontology, evidence: { notChecked: 4, reason: 'time_limit' } })).sentence).toBe(
@@ -168,15 +168,15 @@ describe('findingText', () => {
 const ACTIONS: Record<TreatmentAction, RegExp> = {
   remap_field: /point the field amount at its new column\. It is a suggestion/,
   remove_field: /^Remove the field amount from the model/,
-  remove_dataset: /^Remove the dataset orders from the model/,
+  remove_dataset: /^Remove the table orders from the model/,
   edit_field: /^Correct the formula of the field amount\./,
   edit_metric: /^Correct the formula of the metric /,
   edit_model: /^Correct the relationship or key/,
-  regenerate_datasets: /^Regenerate the dataset orders so/,
+  regenerate_datasets: /^Regenerate the table orders so/,
   add_tables: /^Add them to the semantic model/,
   review_relationship: /^Review the relationship/,
   rebuild_ontology: /^Rebuild the ontology/,
-  open_concept_mapping: /^Map the concept to another dataset/,
+  open_concept_mapping: /^Map the concept to another table/,
   edit_verified_query: /^Change the SQL of the verified query/,
   revalidate_verified_query: /^Validate the verified query again/,
   refresh_value_index: /^Refresh the stored values/,
@@ -184,8 +184,8 @@ const ACTIONS: Record<TreatmentAction, RegExp> = {
   change_query_input: /^Run the check-up again\.$/,
   test_connection: /^Test the connection/,
   open_model_validation: /Validate against Ossie/,
-  edit_query: /^Edit the query of dataset /,
-  choose_key: /^Choose a primary key for dataset /,
+  edit_query: /^Edit the query of table /,
+  choose_key: /^Choose a primary key for table /,
   rerun_checkup: /^Run the check-up again/,
   none: /^No treatment is needed/,
 };
@@ -202,10 +202,10 @@ describe('treatmentText', () => {
     const at = { dataset: 'customers_360', table: 'crm.accounts', sourceKey: 'ops' };
     const text = (params: Record<string, string>) => treatmentText({ action: 'change_query_input', params }, f);
     expect(text({ reason: 'input_type_not_supported', ...at, column: 'billing_period' })).toBe(
-      'Leave the column billing_period of the table crm.accounts (connection ops) out of the query of dataset customers_360, or create a view in that database that casts it and read the view instead. Another examination gives the same result until then.',
+      'Leave the column billing_period of the table crm.accounts (connection ops) out of the query of table customers_360, or create a view in that database that casts it and read the view instead. Another examination gives the same result until then.',
     );
     expect(text({ reason: 'input_too_large', ...at })).toBe(
-      'Narrow the table crm.accounts (connection ops) with a view in that database and read the view in the query of dataset customers_360, or ask an administrator to raise the row limit of a query over several connections in Administration. Then run the full examination again.',
+      'Narrow the table crm.accounts (connection ops) with a view in that database and read the view in the query of table customers_360, or ask an administrator to raise the row limit of a query over several connections in Administration. Then run the full examination again.',
     );
     expect(text({ reason: 'permission_denied', ...at })).toBe('Give the login of the connection read access to the table crm.accounts (connection ops), then run the full examination again.');
     expect(text({ reason: 'permission_denied', ...at })).not.toContain('State the connection');
@@ -290,7 +290,7 @@ describe('other words', () => {
         expect(layerNoteText(note), note).not.toMatch(/_|undefined|null|NaN/);
       }
     }
-    expect(layerNoteText('dataset_without_table:1')).toBe('1 dataset was not compared: the source is not a single table.');
+    expect(layerNoteText('dataset_without_table:1')).toBe('1 table was not compared: the source is not a single table of the database.');
     expect(layerNoteText('queries_sql_unread:3')).toBe('3 verified queries were not checked: the SQL could not be read.');
     expect(layerNoteText('stored_checks_not_run:1')).toBe('1 relationship or metric has never been checked. A full examination tests it.');
     expect(layerNoteText('stored_checks_not_run:12')).toBe('12 relationships and metrics have never been checked. A full examination tests them.');
@@ -322,7 +322,7 @@ describe('reason codes of the full examination', () => {
     ['relationship_proof_inconclusive', 'query_failed', 'A query on the warehouse failed.'],
     ['relationship_proof_inconclusive', 'connection_failed', 'The connection was refused or its settings are wrong.'],
     ['metric_dry_run_failed', 'column_missing', 'A column it names does not exist.'],
-    ['metric_dry_run_failed', 'no_join_path', 'The datasets it uses are not joined by relationships of the model.'],
+    ['metric_dry_run_failed', 'no_join_path', 'The tables it uses are not joined by relationships of the model.'],
     ['metric_dry_run_failed', 'dry_run_failed', 'The dry run on the warehouse failed.'],
     ['relationship_check_inconclusive', 'target_not_unique', 'The target columns are not unique, so the join can repeat rows.'],
     ['metric_check_inconclusive', 'dry_run_disabled', 'The dry run is switched off in the settings.'],
@@ -379,8 +379,8 @@ describe('reason codes of the full examination', () => {
 
   it('says what a failed proof does to answers, by severity', () => {
     const sentence = (severity: 'breaking' | 'degraded') => findingText(finding({ code: 'relationship_proof_failed', severity, subject: relationship })).sentence;
-    expect(sentence('breaking')).toBe('The proof on the warehouse failed. Answers that join these datasets come back empty.');
-    expect(sentence('degraded')).toBe('The proof on the warehouse failed. Answers that join these datasets may be wrong.');
+    expect(sentence('breaking')).toBe('The proof on the warehouse failed. Answers that join these tables come back empty.');
+    expect(sentence('degraded')).toBe('The proof on the warehouse failed. Answers that join these tables may be wrong.');
   });
 });
 
@@ -398,7 +398,7 @@ describe('a model with several connections (#648)', () => {
       expect(findingText(finding({ ...f, evidence: at })).title).toBe(several);
     }
     expect(findingText(finding({ code: 'table_removed', subject: table, evidence: at })).title).toContain('public.orders (billing)');
-    expect(findingText(finding({ code: 'connection_unavailable', subject: ontology, evidence: at })).sentence).toContain('It holds 2 datasets of the model: invoices and payments.');
+    expect(findingText(finding({ code: 'connection_unavailable', subject: ontology, evidence: at })).sentence).toContain('It holds 2 tables of the model: invoices and payments.');
   });
 
   it('names the connection of each table of a query over several connections (#676)', () => {
@@ -415,7 +415,7 @@ describe('a model with several connections (#648)', () => {
     const large = { reason: 'input_too_large', sourceKeys: ['sales', 'ops'], tables: ['crm.accounts'], tableSources: ['ops'], sourceKey: 'ops' };
     const inconclusive = findingText(finding({ code: 'query_dry_run_inconclusive', subject: queryDataset, evidence: large })).sentence;
     expect(inconclusive).toBe(
-      'A table it reads has more rows than Knecta reads for a query over several connections. Nothing is run over a part of the rows, so it was not checked. The table is crm.accounts, on connection ops. The dataset and what depends on it are not reported as healthy.',
+      'A table it reads has more rows than Knecta reads for a query over several connections. Nothing is run over a part of the rows, so it was not checked. The table is crm.accounts, on connection ops. The table and what depends on it are not reported as healthy.',
     );
     expect(findingText(finding({ code: 'query_key_inconclusive', subject: queryDataset, evidence: large })).sentence).toContain('The table is crm.accounts, on connection ops. The key is not reported as unique.');
     for (const [code, subject] of [
@@ -436,7 +436,7 @@ describe('a model with several connections (#648)', () => {
     const subject: DoctorSubject = { kind: 'dataset', key: 'customers_360', dataset: 'customers_360' };
     const evidence = { reason: 'input_type_not_supported', sourceKeys: ['sales', 'ops'], tables: ['crm.accounts'], tableSources: ['ops'], columns: ['billing_period'], sourceKey: 'ops' };
     expect(findingText(finding({ code: 'query_dry_run_inconclusive', subject, evidence })).sentence).toBe(
-      'A column of a table it reads has a type or a value that Knecta cannot carry exactly into the join of a query over several connections. Nothing was joined, so it was not checked. Leave the column out of the query, or create a view in that database that casts it. The column is billing_period of table crm.accounts, on connection ops. The dataset and what depends on it are not reported as healthy.',
+      'A column of a table it reads has a type or a value that Knecta cannot carry exactly into the join of a query over several connections. Nothing was joined, so it was not checked. Leave the column out of the query, or create a view in that database that casts it. The column is billing_period of table crm.accounts, on connection ops. The table and what depends on it are not reported as healthy.',
     );
     const { columns: _, ...noColumn } = evidence;
     expect(findingText(finding({ code: 'query_key_inconclusive', subject, evidence: noColumn })).sentence).toContain(' The table is crm.accounts, on connection ops. The key is not reported as unique.');
@@ -446,8 +446,8 @@ describe('a model with several connections (#648)', () => {
     ] as const) {
       const f = finding({ code, subject: s, evidence });
       const sentence = findingText(f).sentence;
-      expect(sentence).toMatch(/^It has no dry run that could judge it, so it is not reported as healthy\. It reads a dataset whose query reads tables of several connections, and a column of one of those tables has a type or a value/);
-      expect(sentence).toContain('Leave the column out of the query of that dataset, or create a view in that database that casts it.');
+      expect(sentence).toMatch(/^It has no dry run that could judge it, so it is not reported as healthy\. It reads a table from a query that joins tables of several connections, and a column of one of those tables has a type or a value/);
+      expect(sentence).toContain('Leave the column out of the query of that table, or create a view in that database that casts it.');
       expect(sentence).toMatch(/ The column is billing_period of table crm\.accounts, on connection ops\.$/);
       expectClean(sentence);
       // Running it again changes nothing

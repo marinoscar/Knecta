@@ -8,7 +8,7 @@ export const FEATURE_LABELS: Record<string, string> = {
   deep_research: 'Deep research',
   semantic_model_generation: 'Semantic model generation',
   semantic_model_suggestions: 'Synonyms and descriptions',
-  semantic_model_drafts: 'Dataset and query drafts',
+  semantic_model_drafts: 'Table and query drafts',
   domain_suggestions: 'Domain suggestions',
   ontology_build: 'Ontology build',
   business_search: 'Business search',

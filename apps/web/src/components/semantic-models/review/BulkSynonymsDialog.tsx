@@ -82,6 +82,7 @@ import { CodeText } from './ReviewParts';
 import { SynonymBudgetStopCard, SynonymJobCard } from './SynonymJobCard';
 import { endedEarlyText, failedWithNothing, fieldTotal, isWorthShowing, plural, stoppedAtBudget } from './synonymJob';
 import type { SynonymJobs } from './useSynonymJob';
+import { kindWord } from '../../shell/flowText';
 
 const num = (n: number) => n.toLocaleString('en-US');
 
@@ -103,7 +104,7 @@ const SKIP_REASONS: Record<BulkSkipReason, string> = {
   not_found: 'It is no longer in the model.',
   not_a_field: 'It is not a field.',
   not_in_model: 'It was rejected or removed from the model.',
-  dataset_not_found: 'Its dataset is no longer in the model.',
+  dataset_not_found: 'Its table is no longer in the model.',
   llm_error: 'The AI model did not answer for this batch. Try again later.',
   llm_timeout: 'The AI model took too long for this batch. Try again later.',
   invalid_response: 'The AI model answered in a form Knecta could not read. Try again.',
@@ -389,15 +390,15 @@ export function BulkSynonymsDialog({
               size="small"
               sx={{ minWidth: 160, flex: { xs: '1 1 100%', sm: '0 0 auto' } }}
             >
-              <InputLabel id={`${titleId}-ds`}>Dataset</InputLabel>
+              <InputLabel id={`${titleId}-ds`}>Table</InputLabel>
               <Select
                 labelId={`${titleId}-ds`}
-                label="Dataset"
+                label="Table"
                 value={filter}
                 onChange={(e) => setFilter(e.target.value)}
                 sx={{ minHeight: 44 }}
               >
-                <MenuItem value={ALL}>All datasets</MenuItem>
+                <MenuItem value={ALL}>All tables</MenuItem>
                 {datasetNames.map((d) => (
                   <MenuItem key={d} value={d}>
                     {d}
@@ -547,7 +548,7 @@ export function BulkSynonymsDialog({
                   </Tooltip>
                   <Box component="span" id={descId} sx={SR_ONLY}>
                     {s.conflict
-                      ? `Already used by the ${s.conflict.kind} ${s.conflict.name}`
+                      ? `Already used by the ${kindWord(s.conflict.kind)} ${s.conflict.name}`
                       : s.reason}
                   </Box>
                 </Box>
@@ -614,7 +615,7 @@ export function BulkSynonymsDialog({
           key={dataset}
           variant="outlined"
           component="section"
-          aria-label={`Dataset ${dataset}`}
+          aria-label={`Table ${dataset}`}
           sx={{ mb: 2, overflow: 'hidden' }}
         >
           <Box

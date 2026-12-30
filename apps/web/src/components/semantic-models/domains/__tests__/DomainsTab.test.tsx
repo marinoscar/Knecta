@@ -127,14 +127,14 @@ describe('DomainsTab states', () => {
 
   it('shows the banner, the cards with status, origin and counts, and the Unassigned card', async () => {
     renderTab();
-    expect(await screen.findByText('AI suggested 1 domain for 2 datasets')).toBeInTheDocument();
+    expect(await screen.findByText('AI suggested 1 domain for 2 tables')).toBeInTheDocument();
     const sales = card('Sales');
     expect(sales.querySelector('[data-domain-status="suggested"]')).toHaveTextContent('Suggested');
     expect(within(sales).getByText('From the database schema.')).toBeInTheDocument();
-    expect(within(sales).getByRole('button', { name: 'Show the 2 datasets of Sales' })).toBeInTheDocument();
+    expect(within(sales).getByRole('button', { name: 'Show the 2 tables of Sales' })).toBeInTheDocument();
     expect(within(card('Purchasing')).getByText('Accepted')).toBeInTheDocument();
     expect(within(card('Purchasing')).getByText('Suggested by AI.')).toBeInTheDocument();
-    expect(within(card('')).getByRole('button', { name: 'Show the 1 dataset of Unassigned' })).toBeInTheDocument();
+    expect(within(card('')).getByRole('button', { name: 'Show the 1 table of Unassigned' })).toBeInTheDocument();
   });
 });
 
@@ -266,7 +266,7 @@ describe('DomainsTab writes', () => {
     await user.click(screen.getByRole('checkbox', { name: /misc/ }));
     expect(screen.getByText('2 selected')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Move selected to…' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Move 2 datasets to…' });
+    const dialog = await screen.findByRole('dialog', { name: 'Move 2 tables to…' });
     await user.click(within(dialog).getByRole('radio', { name: 'Purchasing' }));
     await user.click(within(dialog).getByRole('button', { name: 'Move' }));
     await waitFor(() => expect(puts).toHaveLength(1));
@@ -303,7 +303,7 @@ describe('DomainsTab filters and search', () => {
     const user = userEvent.setup();
     renderTab();
     await screen.findByRole('combobox', { name: 'Domain of misc' });
-    const group = screen.getByRole('group', { name: 'Filter datasets by domain' });
+    const group = screen.getByRole('group', { name: 'Filter tables by domain' });
     expect(within(group).getByRole('button', { name: 'All · 4' })).toHaveAttribute('aria-pressed', 'true');
     await user.click(within(group).getByRole('button', { name: 'Purchasing · 1' }));
     expect(screen.queryByRole('combobox', { name: 'Domain of orders' })).not.toBeInTheDocument();
@@ -312,12 +312,12 @@ describe('DomainsTab filters and search', () => {
     expect(screen.getByRole('combobox', { name: 'Domain of misc' })).toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Domain of vendors' })).not.toBeInTheDocument();
     await user.click(within(group).getByRole('button', { name: 'All · 4' }));
-    await user.type(screen.getByRole('searchbox', { name: 'Search datasets by name' }), 'CUST');
+    await user.type(screen.getByRole('searchbox', { name: 'Search tables by name' }), 'CUST');
     expect(screen.getByRole('combobox', { name: 'Domain of customers' })).toBeInTheDocument();
     expect(screen.queryByRole('combobox', { name: 'Domain of orders' })).not.toBeInTheDocument();
-    await user.clear(screen.getByRole('searchbox', { name: 'Search datasets by name' }));
-    await user.type(screen.getByRole('searchbox', { name: 'Search datasets by name' }), 'nothing-here');
-    expect(screen.getByText('No datasets match')).toBeInTheDocument();
+    await user.clear(screen.getByRole('searchbox', { name: 'Search tables by name' }));
+    await user.type(screen.getByRole('searchbox', { name: 'Search tables by name' }), 'nothing-here');
+    expect(screen.getByText('No tables match')).toBeInTheDocument();
   });
 
   it('opens on ?domain= and on ?unassigned=1', async () => {
@@ -334,7 +334,7 @@ describe('DomainsTab filters and search', () => {
     const user = userEvent.setup();
     renderTab();
     await screen.findByRole('heading', { name: 'Sales' });
-    await user.click(within(card('Purchasing')).getByRole('button', { name: 'Show the 1 dataset of Purchasing' }));
+    await user.click(within(card('Purchasing')).getByRole('button', { name: 'Show the 1 table of Purchasing' }));
     expect(screen.queryByRole('combobox', { name: 'Domain of orders' })).not.toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Domain of vendors' })).toBeInTheDocument();
   });
@@ -349,7 +349,7 @@ describe('DomainsTab filters and search', () => {
     renderTab();
     await screen.findByText('1–50 of 120');
     expect(screen.getAllByRole('combobox', { name: /^Domain of / })).toHaveLength(50);
-    await user.click(within(screen.getByRole('navigation', { name: 'Pages of datasets' })).getByRole('button', { name: 'Go to page 3' }));
+    await user.click(within(screen.getByRole('navigation', { name: 'Pages of tables' })).getByRole('button', { name: 'Go to page 3' }));
     expect(await screen.findByText('101–120 of 120')).toBeInTheDocument();
     expect(screen.getAllByRole('combobox', { name: /^Domain of / })).toHaveLength(20);
   });
@@ -408,7 +408,7 @@ describe('DomainsTab suggestions', () => {
     expect(within(dialog).getByRole('checkbox', { name: 'Move vendors to Finance' })).not.toBeChecked();
     expect(within(dialog).getByText('Kept')).toBeInTheDocument();
     expect(within(dialog).getByText('New domain')).toBeInTheDocument();
-    expect(within(dialog).getByText('1 dataset stays where it is.', { exact: false })).toBeInTheDocument();
+    expect(within(dialog).getByText('1 table stays where it is.', { exact: false })).toBeInTheDocument();
     expect(within(dialog).getByText('1 of 2 changes selected')).toBeInTheDocument();
 
     await user.click(within(dialog).getByRole('checkbox', { name: 'Select every change of Finance' }));
@@ -456,7 +456,7 @@ describe('DomainsTab suggestions', () => {
     renderTab();
     await user.click(await screen.findByRole('button', { name: 'Suggest again' }));
     await user.click(within(await confirmDialog()).getByRole('button', { name: 'Suggest' }));
-    expect(await screen.findByText(/could not suggest domains, and the datasets have no database schema/)).toBeInTheDocument();
+    expect(await screen.findByText(/could not suggest domains, and the tables have no database schema/)).toBeInTheDocument();
     expect(screen.queryByRole('dialog', { name: 'Review the suggested domains' })).not.toBeInTheDocument();
   });
 

@@ -64,8 +64,8 @@ const CATALOG_REASON: Record<string, string> = {
   unsupported_engine: 'Knecta cannot list the columns of this kind of data source, so the field cannot be remapped here. Edit its expression instead.',
   table_not_listed: 'The table of this field was not found in the data source, so nothing was changed. It may have been removed, renamed or hidden from the connection.',
   source_unknown:
-    'The model does not say which of its connections the dataset of this field is on, so its columns cannot be read and nothing was changed. Regenerate the dataset, or import the model again, to set its connection.',
-  no_table: 'The dataset of this field does not name a table, so the field cannot be remapped.',
+    'The model does not say which of its connections the table of this field is on, so its columns cannot be read and nothing was changed. Regenerate the table, or import the model again, to set its connection.',
+  no_table: 'The table of this field does not name a table of the database, so the field cannot be remapped.',
 };
 
 /** Words for every refusal of the remap route; the API's own message for a code this list does not know. */

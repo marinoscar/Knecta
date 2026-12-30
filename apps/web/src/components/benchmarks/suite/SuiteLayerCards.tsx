@@ -165,7 +165,7 @@ export function SuiteLayerCards(props: SuiteLayerCardsProps) {
         }
       >
         <Line>
-          {fmt(model?.tableCount ?? counts.datasets)} datasets · {fmt(model?.relationshipCount ?? counts.relationships)} relationships ·{' '}
+          {fmt(model?.tableCount ?? counts.datasets)} tables · {fmt(model?.relationshipCount ?? counts.relationships)} relationships ·{' '}
           {fmt(model?.metricCount ?? counts.metrics)} metrics
         </Line>
         {model && <Line>Last saved {toValidDate(model.updatedAt) ? <RelativeTime value={model.updatedAt} /> : 'at an unknown time'}.</Line>}

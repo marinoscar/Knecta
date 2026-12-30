@@ -127,11 +127,11 @@ describe('NewModelFromFileDialog (#958)', () => {
     await user.click(button('Dry run'));
     const preview = await screen.findByTestId('new-model-preview');
     expect(preview).toHaveTextContent('Dry run · nothing is saved yet');
-    expect(preview).toHaveTextContent('The model will have 3 datasets, 14 fields, 1 relationship and 2 metrics.');
-    const perConnection = within(preview).getByRole('region', { name: 'Datasets per connection' });
-    expect(within(perConnection).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Almacén Norte · analitica: 2 datasets', 'Operaciones · the databases of the document: 1 dataset']);
-    expect(preview).toHaveTextContent('dwh_ventas in the document becomes analitica in 2 datasets');
-    expect(preview).toHaveTextContent('All 3 dataset sources found on the connections.');
+    expect(preview).toHaveTextContent('The model will have 3 tables, 14 fields, 1 relationship and 2 metrics.');
+    const perConnection = within(preview).getByRole('region', { name: 'Tables per connection' });
+    expect(within(perConnection).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Almacén Norte · analitica: 2 tables', 'Operaciones · the databases of the document: 1 table']);
+    expect(preview).toHaveTextContent('dwh_ventas in the document becomes analitica in 2 tables');
+    expect(preview).toHaveTextContent('All 3 table sources found on the connections.');
 
     await user.click(button('Create model'));
     await waitFor(() => expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ id: 'm-9' })));
@@ -169,7 +169,7 @@ describe('NewModelFromFileDialog (#958)', () => {
 
     // The other sources without an answer get the same connection; those with one keep it
     expect(within(step).getByRole('combobox', { name: 'Connection for central' })).toHaveTextContent('Almacén Norte');
-    expect(within(step).getByRole('combobox', { name: 'Connection for datasets without a source' })).toHaveTextContent('Almacén Norte');
+    expect(within(step).getByRole('combobox', { name: 'Connection for tables without a source' })).toHaveTextContent('Almacén Norte');
     expect(within(step).getByRole('combobox', { name: 'Connection for operaciones' })).toHaveTextContent('Operaciones');
     // Not on the connection: its saved one, and the change is said
     expect(await within(step).findByRole('combobox', { name: 'Database for dwh_ventas' })).toHaveTextContent('analitica');

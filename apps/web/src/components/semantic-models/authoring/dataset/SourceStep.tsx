@@ -129,7 +129,7 @@ function SourceDialog({ sources, chosen, forQuery = false, onContinue, onBack, o
         </RadioGroup>
         {value === OTHER && (
           <Alert severity="info" sx={{ mt: 2 }}>
-            The connection joins the model when you save the dataset.
+            The connection joins the model when you save the table.
           </Alert>
         )}
         {forQuery && picked && severalSources(sources) && (

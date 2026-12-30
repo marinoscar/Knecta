@@ -8,9 +8,9 @@ export const REVIEW_MAX_SQL = 20_000;
 export const REVIEW_MAX_NOTE = 2_000;
 
 export const REVIEW_CAUSES: { value: AnswerReviewCause; label: string; hint: string }[] = [
-  { value: 'wrong_dataset', label: 'Wrong dataset', hint: 'It read a table that does not hold this information.' },
+  { value: 'wrong_dataset', label: 'Wrong table', hint: 'It read a table that does not hold this information.' },
   { value: 'missing_concept', label: 'Missing concept', hint: 'The business term in the question is not in the ontology.' },
-  { value: 'wrong_concept_mapping', label: 'Concept points to the wrong data', hint: 'The concept exists, but it is mapped to the wrong dataset or field.' },
+  { value: 'wrong_concept_mapping', label: 'Concept points to the wrong data', hint: 'The concept exists, but it is mapped to the wrong table or field.' },
   { value: 'missing_join', label: 'Missing join', hint: 'The tables are related, but the model does not declare how.' },
   { value: 'wrong_join', label: 'Wrong join', hint: 'It combined the tables in the wrong way.' },
   { value: 'wrong_metric', label: 'Wrong metric', hint: 'It calculated the number with the wrong formula.' },
@@ -88,7 +88,7 @@ function problemText(field: ReviewField, problems: AnswerReviewProblem[]): strin
   const first = problems[0];
   switch (first.code) {
     case 'UNKNOWN_DATASET':
-      return `Not a dataset of this ontology: ${listed(names)}. Remove it or choose another.`;
+      return `Not a table of this ontology: ${listed(names)}. Remove it or choose another.`;
     case 'UNKNOWN_CONCEPT':
       return `Not a concept of this ontology: ${listed(names)}. Remove it or choose another.`;
     case 'SQL_NOT_READ_ONLY':

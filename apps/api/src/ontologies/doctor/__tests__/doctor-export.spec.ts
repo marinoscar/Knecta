@@ -425,7 +425,7 @@ describe('doctor report of a dataset query over several connections (#676)', () 
     expect(problems(out)).toEqual([]);
     expect(both([f])).not.toContain('zz_marker');
     expect(markdown([f])).toContain(
-      '- Recommended treatment: Leave the column billing_period of the table crm.accounts (connection ops) out of the query of dataset customers_360, or create a view in that database that casts it and read the view instead.',
+      '- Recommended treatment: Leave the column billing_period of the table crm.accounts (connection ops) out of the query of table customers_360, or create a view in that database that casts it and read the view instead.',
     );
   });
 

@@ -99,7 +99,7 @@ export function JoinGraphDialog({ joinPlan, open, onClose }: JoinGraphDialogProp
             }}
           >
             <Typography variant="body2" color="text.secondary">
-              No datasets found
+              No tables found
             </Typography>
           </Box>
         ) : (

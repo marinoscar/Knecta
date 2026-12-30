@@ -86,7 +86,7 @@ const EDGE_KINDS: Record<string, EdgeKind> = {
 };
 
 const LEGEND_ORDER: LegendEntry[] = [
-  { key: 'dataset', label: 'Dataset' },
+  { key: 'dataset', label: 'Table' },
   { key: 'metric', label: 'Metric' },
   { key: 'metricGroup', label: 'Metric group' },
   { key: 'relates', label: 'Join' },
@@ -384,7 +384,7 @@ function plural(n: number, word: string): string {
 
 /** Toolbar count text: `7 datasets · 7 joins`, plus metrics and fields when shown. It counts what is drawn. */
 export function countText(counts: ReturnType<typeof countElements>, opts: Pick<GraphViewOptions, 'showMetrics'>): string {
-  const parts = [plural(counts.datasets, 'dataset'), plural(counts.joins, 'join')];
+  const parts = [plural(counts.datasets, 'table'), plural(counts.joins, 'join')];
   if (opts.showMetrics && counts.metrics > 0) parts.push(plural(counts.metrics, 'metric'));
   if (counts.fields > 0) parts.push(plural(counts.fields, 'field'));
   return parts.join(' \u00b7 ');

@@ -140,18 +140,18 @@ export function refusalText({ code, message, details = {} }: RestoreRefusal, { l
   const missing = nameList(names(details.missing));
   switch (code) {
     case 'RESTORE_PARENT_MISSING':
-      return `The dataset it belongs to${missing && `, ${missing},`} is not in the model now. Restore the dataset first.`;
+      return `The table it belongs to${missing && `, ${missing},`} is not in the model now. Restore the table first.`;
     case 'RESTORE_REFERENCE_MISSING':
       return `In version ${version} it uses ${missing ? `${missing}, which` : 'something that'} the ${subject} does not have now. Restore that first.`;
     case 'RESTORE_COLUMN_MISSING':
       return missing ? `The data source no longer has what it reads: ${missing}.` : 'The data source no longer has the table it reads.';
     case 'RESTORE_NAME_TAKEN': {
-      if (details.pointer === '/source') return `The dataset ${String(details.key)} already reads this table or query.`;
+      if (details.pointer === '/source') return `The table ${String(details.key)} already reads this table of the database or query.`;
       const name = details.key ?? details.name;
       return typeof name === 'string' ? `Another ${kindNoun((details.kind as HistoryKind | undefined) ?? kind ?? 'concept')} is named ${name} now. Rename that one first.` : sentence(message);
     }
     case 'RESTORE_SOURCE_MISSING':
-      return `The model no longer has the connection that ${typeof details.dataset === 'string' ? `the dataset ${details.dataset}` : 'the dataset'} reads.`;
+      return `The model no longer has the connection that ${typeof details.dataset === 'string' ? `the table ${details.dataset}` : 'the table'} reads.`;
     case 'RESTORE_INVALID':
       return `The ${subject} would not be valid after it. ${problemsText(details)}`.trim();
     case 'RESTORE_ELEMENT_ABSENT':
@@ -161,17 +161,17 @@ export function refusalText({ code, message, details = {} }: RestoreRefusal, { l
     case HISTORY_UNREADABLE:
       return `Version ${version} cannot be read back exactly, so nothing is restored from it. What is stored does not match what was recorded.`;
     case 'QUERY_DATASETS_DISABLED':
-      return 'Datasets from a query are switched off in the settings.';
+      return 'Tables from a query are switched off in the settings.';
     case 'QUERY_NOT_READ_ONLY':
-      return 'The query of the dataset does more than read, so it is not allowed.';
+      return 'The query of the table does more than read, so it is not allowed.';
     case 'QUERY_TABLE_NOT_FOUND':
-      return 'The query of the dataset reads a table that the data source does not have now.';
+      return 'The query of the table reads a table of the database that the data source does not have now.';
     case 'QUERY_TOO_LONG':
-      return 'The query of the dataset is longer than the settings allow.';
+      return 'The query of the table is longer than the settings allow.';
     case 'QUERY_FAILS':
-      return 'The query of the dataset does not run on the data source now.';
+      return 'The query of the table does not run on the data source now.';
     case 'PRIMARY_KEY_REQUIRED':
-      return 'The dataset comes from a query and had no primary key, which it needs now.';
+      return 'The table comes from a query and had no primary key, which it needs now.';
     case 'CONNECTION_ACCESS_REQUIRED':
       return 'It changes more than texts, and you have no access to a connection it reads.';
     case 'ONTOLOGY_BUILDING':
@@ -288,7 +288,7 @@ function warningTouch({ code, message, details = {} }: RestoreWarning, index: nu
     case 'CHECK_NOT_RUN':
       return { ...row('Nothing is checked on the data source', `The check results are those of version ${version}. They can be out of date.`), chip: 'Not checked', tone: 'info' };
     case 'DATASET_GONE':
-      return row(`The domain of ${String(details.dataset)}`, 'This dataset is not in the model now, so its domain does not come back.');
+      return row(`The domain of ${String(details.dataset)}`, 'This table is not in the model now, so its domain does not come back.');
     case 'plain_aggregate':
       return row('A plain aggregate', reasonSentence('plain_aggregate_warning') ?? sentence(message));
     case 'rows_without_match':

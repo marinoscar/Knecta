@@ -426,7 +426,7 @@ export function SemanticModelSettingsForm({ profiling, evidence, domains, crossS
           Domains
         </Typography>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-          A domain is a part of the business, such as Sales or Finance, that groups the datasets that belong together. People can always edit domains by hand.
+          A domain is a part of the business, such as Sales or Finance, that groups the tables that belong together. People can always edit domains by hand.
         </Typography>
 
         <FormControlLabel
@@ -435,7 +435,7 @@ export function SemanticModelSettingsForm({ profiling, evidence, domains, crossS
           sx={{ minHeight: 44 }}
         />
         <FormHelperText id="semantic-model-domains-help" sx={{ mt: 0, ml: 0 }}>
-          When a model is generated, Knecta suggests a business domain for each dataset. Costs one model call per run.
+          When a model is generated, Knecta suggests a business domain for each table. Costs one model call per run.
         </FormHelperText>
 
         <TextField
@@ -610,19 +610,19 @@ function QueryDatasetsSection({ value, onSave, disabled }: { value: SemanticMode
   return (
     <Box component="section" aria-labelledby="semantic-model-query-datasets-heading" sx={{ mt: 5 }}>
       <Typography variant="h6" component="h2" id="semantic-model-query-datasets-heading" gutterBottom>
-        Datasets from a query
+        Tables from a query
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-        A dataset can read one read-only SELECT in place of a table. Knecta refuses anything that is not one SELECT, and runs it in a read-only session.
+        A table of the semantic model can read one read-only SELECT in place of a table of the database. Knecta refuses anything that is not one SELECT, and runs it in a read-only session.
       </Typography>
 
       <FormControlLabel
         control={<Switch checked={enabled} onChange={(e) => setEnabled(e.target.checked)} disabled={disabled} inputProps={{ 'aria-describedby': 'semantic-model-query-datasets-help' }} />}
-        label="Allow datasets from a query"
+        label="Allow tables from a query"
         sx={{ minHeight: 44 }}
       />
       <FormHelperText id="semantic-model-query-datasets-help" sx={{ mt: 0, ml: 0 }}>
-        Off: nobody can add or test one. Datasets that already read a query stay in their models.
+        Off: nobody can add or test one. Tables that already read a query stay in their models.
       </FormHelperText>
 
       <FormControlLabel

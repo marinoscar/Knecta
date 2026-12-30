@@ -15,7 +15,7 @@ beforeAll(async () => {
   api = await import(/* @vite-ignore */ resolve(__dirname, '../../../../../api/src/common/schemas/settings.schema.ts'));
 }, 30_000);
 
-const toggle = () => screen.getByRole('switch', { name: 'Ask which dataset to use' });
+const toggle = () => screen.getByRole('switch', { name: 'Ask which table to use' });
 const save = () => screen.getByRole('button', { name: 'Save the measures setting' });
 
 function setup(settings?: CompetingMeasuresGuardSettings, disabled?: boolean) {
@@ -28,7 +28,7 @@ describe('CompetingMeasuresGuardForm', () => {
   it('has the default of the API: off', () => {
     expect(COMPETING_MEASURES_DEFAULTS).toEqual(api.guardsSettingsSchema.parse({}).competingMeasures);
     setup(undefined);
-    expect(screen.getByRole('heading', { name: 'Measures held by several datasets' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Measures held by several tables' })).toBeInTheDocument();
     expect(toggle()).not.toBeChecked();
     expect(save()).toBeDisabled();
   });

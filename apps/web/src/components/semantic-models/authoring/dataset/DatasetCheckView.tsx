@@ -70,7 +70,7 @@ const QUERY_TITLE: Record<string, string> = {
   QUERY_FAILS: 'The query does not run',
   QUERY_COLUMN_MISSING: 'The result does not have every column the fields read',
   QUERY_TYPE_MISMATCH: 'A data type does not fit the result',
-  PRIMARY_KEY_REQUIRED: 'The dataset has no primary key',
+  PRIMARY_KEY_REQUIRED: 'The table has no primary key',
 };
 
 /** The check of a query dataset: the query ran read-only, its columns against the fields, and the key. Names and counts only. */

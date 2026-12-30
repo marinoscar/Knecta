@@ -105,7 +105,7 @@ export function useRegenerationLink({ ready, canGenerate, canWrite, sources, doc
     } else if (changes) openChanges();
     else if (add && canWrite) openAddDataset();
     else if (add) onRefused(READ_ONLY_MODEL);
-    else onRefused('Regenerating datasets or adding tables needs someone who may generate semantic models.');
+    else onRefused('Regenerating or adding tables needs someone who may generate semantic models.');
     setParams(
       (cur) => {
         const next = new URLSearchParams(cur);

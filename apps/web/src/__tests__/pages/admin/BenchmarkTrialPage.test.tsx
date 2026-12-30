@@ -146,7 +146,7 @@ describe('BenchmarkTrialPage', () => {
     expect(within(rows).getByText('Failed')).toBeInTheDocument();
     expect(within(rows).getByText(/row count differs/)).toBeInTheDocument();
     expect(within(within(checks).getByText('Outcome is the one expected').closest('li') as HTMLElement).getByText('Passed')).toBeInTheDocument();
-    expect(within(checks).getByText('Context pack held every needed dataset')).toBeInTheDocument();
+    expect(within(checks).getByText('Context pack held every needed table')).toBeInTheDocument();
 
     const reference = screen.getByRole('region', { name: 'Reference SQL' });
     expect(reference).toHaveTextContent('ship_date_key');
@@ -268,13 +268,13 @@ describe('BenchmarkTrialPage', () => {
     it('lists the context-pack datasets in order and marks the needed ones with a chip', async () => {
       visit();
       const grounding = await groundingRegion();
-      const list = within(grounding).getByRole('list', { name: 'Context-pack datasets' });
+      const list = within(grounding).getByRole('list', { name: 'Context-pack tables' });
       const items = within(list).getAllByRole('listitem');
       expect(items.map((li) => li.textContent?.replace('Needed', '').trim())).toEqual(['orders', 'dim_date', 'customers']);
       expect(within(items[0]).getByText('Needed')).toBeInTheDocument();
       expect(within(items[1]).getByText('Needed')).toBeInTheDocument();
       expect(within(items[2]).queryByText('Needed')).not.toBeInTheDocument();
-      expect(within(grounding).getByText('3 datasets in pack order · 2 needed by the reference SQL')).toBeInTheDocument();
+      expect(within(grounding).getByText('3 tables in pack order · 2 needed by the reference SQL')).toBeInTheDocument();
     });
 
     it('says needed datasets are unknown when there is no reference SQL, and marks none', async () => {
@@ -283,9 +283,9 @@ describe('BenchmarkTrialPage', () => {
       );
       visit();
       const grounding = await groundingRegion();
-      expect(within(grounding).getByText(/needed datasets are unknown: the question has no reference SQL/)).toBeInTheDocument();
+      expect(within(grounding).getByText(/needed tables are unknown: the question has no reference SQL/)).toBeInTheDocument();
       expect(within(grounding).queryByText('Needed')).not.toBeInTheDocument();
-      expect(within(within(grounding).getByRole('list', { name: 'Context-pack datasets' })).getAllByRole('listitem')).toHaveLength(3);
+      expect(within(within(grounding).getByRole('list', { name: 'Context-pack tables' })).getAllByRole('listitem')).toHaveLength(3);
     });
 
     it('shows the join path as readable steps', async () => {
@@ -312,7 +312,7 @@ describe('BenchmarkTrialPage', () => {
       vi.mocked(getBenchmarkTrial).mockResolvedValue(detail({ grounding: { ...GROUNDING, joinPath: [] } }));
       visit();
       const grounding = await groundingRegion();
-      expect(within(grounding).getByText('Single dataset, no joins')).toBeInTheDocument();
+      expect(within(grounding).getByText('Single table, no joins')).toBeInTheDocument();
       expect(within(grounding).queryByRole('list', { name: 'Join path' })).not.toBeInTheDocument();
     });
 
@@ -321,7 +321,7 @@ describe('BenchmarkTrialPage', () => {
       visit();
       const grounding = await groundingRegion();
       expect(within(grounding).getByText('Not recorded')).toBeInTheDocument();
-      expect(within(grounding).getByRole('list', { name: 'Context-pack datasets' })).toBeInTheDocument();
+      expect(within(grounding).getByRole('list', { name: 'Context-pack tables' })).toBeInTheDocument();
     });
 
     it('null grounding reads "Not recorded" and lists nothing', async () => {
@@ -329,7 +329,7 @@ describe('BenchmarkTrialPage', () => {
       visit();
       const grounding = await groundingRegion();
       expect(within(grounding).getByText('Not recorded')).toBeInTheDocument();
-      expect(within(grounding).queryByRole('list', { name: 'Context-pack datasets' })).not.toBeInTheDocument();
+      expect(within(grounding).queryByRole('list', { name: 'Context-pack tables' })).not.toBeInTheDocument();
       expect(within(grounding).queryByRole('list', { name: 'Join path' })).not.toBeInTheDocument();
       expect(within(grounding).getByText('Ambiguous date · did not act')).toBeInTheDocument();
     });
@@ -341,7 +341,7 @@ describe('BenchmarkTrialPage', () => {
       expect(within(grounding).getByText(/Schema-only control arm: it has no ontology grounding/)).toBeInTheDocument();
       expect(within(grounding).queryByText('Not recorded')).not.toBeInTheDocument();
       expect(within(grounding).queryByText(/Context-pack recall/)).not.toBeInTheDocument();
-      expect(within(grounding).queryByRole('list', { name: 'Context-pack datasets' })).not.toBeInTheDocument();
+      expect(within(grounding).queryByRole('list', { name: 'Context-pack tables' })).not.toBeInTheDocument();
     });
   });
 });

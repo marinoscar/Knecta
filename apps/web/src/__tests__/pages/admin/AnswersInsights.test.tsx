@@ -135,7 +135,7 @@ describe('insightsView', () => {
 
   it('writes a topic in words, also one it does not know', () => {
     expect(topicText({ topic: 'Returns', kind: 'concept' })).toBe('Returns');
-    expect(topicText({ topic: 'no_join_path', kind: 'reason' })).toBe('The datasets are not joined by a relationship');
+    expect(topicText({ topic: 'no_join_path', kind: 'reason' })).toBe('The tables are not joined by a relationship');
     expect(topicText({ topic: 'several_connections', kind: 'reason' })).toBe('The data is in several connections');
     expect(topicText({ topic: 'brand_new_code', kind: 'reason' })).toBe('Brand new code');
     expect(topicText({ topic: 'someNewCap', kind: 'reason' })).toBe('Some new cap');
@@ -273,21 +273,21 @@ describe('the Insights tab', () => {
 
   it('shows quality by dataset: one Weakest, too few to judge, and no 0 for an unknown number', async () => {
     await show(insights());
-    expect(rows('Quality by dataset')).toEqual([
-      ['Dataset', 'Answers', 'Rated', 'Helpful rate', 'Verified queries'],
+    expect(rows('Quality by table')).toEqual([
+      ['Table', 'Answers', 'Rated', 'Helpful rate', 'Verified queries'],
       ['orders', '188', '52', '85%', '6'],
       ['inventoryWeakest', '53', '8', '50%', '0'],
       ['suppliers', '11', '3', '1 of 3too few to judge', 'Not recorded'],
     ]);
-    expect(screen.getByText(/counts under each dataset it read/)).toBeInTheDocument();
+    expect(screen.getByText(/counts under each table it read/)).toBeInTheDocument();
   });
 
   it('shows ten rows, the weakest among them, until all are asked for', async () => {
     const many = Array.from({ length: 12 }, (_, i) => dataset(`d${i}`, 10, i === 11 ? 1 : 9));
     const user = await show(insights({ datasets: many }));
-    expect(rows('Quality by dataset').slice(1).map((r) => r[0])).toEqual([...many.slice(0, 10).map((d) => d.dataset), 'd11Weakest']);
+    expect(rows('Quality by table').slice(1).map((r) => r[0])).toEqual([...many.slice(0, 10).map((d) => d.dataset), 'd11Weakest']);
     await user.click(screen.getByRole('button', { name: 'Show all 12' }));
-    expect(rows('Quality by dataset')).toHaveLength(13);
+    expect(rows('Quality by table')).toHaveLength(13);
   });
 
   it('shows the models, one without a name, and how many ratings each rate stands on', async () => {
@@ -317,7 +317,7 @@ describe('the Insights tab', () => {
     await show(insights());
     expect(rows('What Knecta could not answer')).toEqual([
       ['Missing topic', 'Questions', 'People'],
-      ['The datasets are not joined by a relationshipno topic recorded', '8', '5'],
+      ['The tables are not joined by a relationshipno topic recorded', '8', '5'],
       ['Returns', '7', '4'],
     ]);
   });
@@ -409,8 +409,8 @@ describe('the Insights tab', () => {
 
   it('turns the tables into cards on a phone', async () => {
     await show(insights(), undefined, 390);
-    expect(screen.queryByRole('table', { name: 'Quality by dataset' })).not.toBeInTheDocument();
-    const cards = within(screen.getByRole('list', { name: 'Quality by dataset' })).getAllByRole('listitem');
+    expect(screen.queryByRole('table', { name: 'Quality by table' })).not.toBeInTheDocument();
+    const cards = within(screen.getByRole('list', { name: 'Quality by table' })).getAllByRole('listitem');
     expect(cards[1]).toHaveTextContent('inventoryWeakestAnswers53Rated8Helpful rate50%Verified queries0');
   });
 

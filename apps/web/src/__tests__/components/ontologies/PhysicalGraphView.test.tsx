@@ -56,7 +56,7 @@ function serve(shape: Shape, api: Api = {}) {
     }),
     http.get('*/api/ontologies/:id/graph/datasets/:name', ({ params }) => {
       requests.push(`dataset:${params.name}`);
-      if (api.datasetFails) return HttpResponse.json({ message: 'Dataset not available' }, { status: 500 });
+      if (api.datasetFails) return HttpResponse.json({ message: 'Table not available' }, { status: 500 });
       return HttpResponse.json({ data: datasetOf(shape, String(params.name), api.truncated) });
     }),
     http.get('*/api/ontologies/:id/graph/search', ({ request }) => {
@@ -75,7 +75,7 @@ const drawn = () => lastCy().nodeIds();
 const drawnDatasets = () => drawn().filter((id) => id.startsWith('d:'));
 
 async function searchAndPick(text: string, option: RegExp) {
-  const input = await screen.findByRole('combobox', { name: 'Find a dataset, field or metric' });
+  const input = await screen.findByRole('combobox', { name: 'Find a table, field or metric' });
   fireEvent.focus(input);
   fireEvent.change(input, { target: { value: text } });
   fireEvent.click(await screen.findByRole('option', { name: option }, { timeout: 2000 }));
@@ -126,7 +126,7 @@ describe('what the graph panel asks for', () => {
   it('never asks for the graph above 150 datasets, and draws around the most connected one', async () => {
     serve(largeShape(5, 160));
     renderPanel();
-    expect(await notice()).toHaveTextContent('Showing 6 of 168 datasets, around orders.');
+    expect(await notice()).toHaveTextContent('Showing 6 of 168 tables, around orders.');
     expect(screen.getByText('Centred on orders')).toBeInTheDocument();
     expect(drawnDatasets().sort()).toEqual(['d:dim_000', 'd:dim_001', 'd:dim_002', 'd:dim_003', 'd:dim_004', 'd:orders']);
     await settle();
@@ -169,7 +169,7 @@ describe('a large ontology', () => {
   it('draws at most 150 datasets and says how many are left out', async () => {
     serve(largeShape(200, 0));
     renderPanel();
-    expect(await notice()).toHaveTextContent('Showing 150 of 203 datasets, around orders. 51 more within reach are not drawn: the limit is 150.');
+    expect(await notice()).toHaveTextContent('Showing 150 of 203 tables, around orders. 51 more within reach are not drawn: the limit is 150.');
     expect(drawnDatasets()).toHaveLength(150);
   });
 
@@ -187,7 +187,7 @@ describe('a large ontology', () => {
     act(() => lastCy().tapNode('d:dim_001'));
     const fields = await screen.findByRole('list', { name: 'Fields' });
     expect(fields).toHaveTextContent('dim_001_id');
-    expect(screen.getByRole('list', { name: 'Related datasets' })).toHaveTextContent('orders');
+    expect(screen.getByRole('list', { name: 'Related tables' })).toHaveTextContent('orders');
     expect(requests).toEqual(['overview', 'dataset:dim_001']);
   });
 
@@ -196,7 +196,7 @@ describe('a large ontology', () => {
     renderPanel();
     await notice();
     act(() => lastCy().tapNode('d:dim_000'));
-    const related = await screen.findByRole('list', { name: 'Related datasets' });
+    const related = await screen.findByRole('list', { name: 'Related tables' });
     fireEvent.click(within(related).getByRole('button', { name: /regions/ }));
     await waitFor(() => expect(screen.getByRole('note', { name: 'What is drawn', hidden: true })).toHaveTextContent('around regions.'));
     expect(requests).toContain('dataset:regions');
@@ -207,7 +207,7 @@ describe('a large ontology', () => {
     renderPanel();
     await notice();
     await searchAndPick('arch', /archive/);
-    await waitFor(() => expect(screen.getByRole('note', { name: 'What is drawn', hidden: true })).toHaveTextContent('Showing 1 of 168 datasets, around archive.'));
+    await waitFor(() => expect(screen.getByRole('note', { name: 'What is drawn', hidden: true })).toHaveTextContent('Showing 1 of 168 tables, around archive.'));
     expect(drawnDatasets()).toEqual(['d:archive']);
     expect(requests).toEqual(['overview', 'search:arch', 'dataset:archive']);
   });
@@ -321,7 +321,7 @@ describe('a large ontology', () => {
     renderPanel();
     await notice();
     act(() => lastCy().tapNode('d:orders'));
-    expect(await screen.findByText('Dataset not available')).toBeInTheDocument();
+    expect(await screen.findByText('Table not available')).toBeInTheDocument();
     await settle();
     expect(requests).toEqual(['overview', 'dataset:orders']);
     fireEvent.click(screen.getByRole('button', { name: /retry|try again/i }));
@@ -358,10 +358,10 @@ describe('a large ontology over several connections (#648)', () => {
     expect(screen.getByRole('tooltip')).not.toHaveTextContent('Links two connections');
     act(() => lastCy().tapNode('d:dim_001'));
     expect(await screen.findByText('Billing lake')).toBeInTheDocument();
-    expect(screen.getByRole('list', { name: 'Related datasets' })).toHaveTextContent('Links two connections');
+    expect(screen.getByRole('list', { name: 'Related tables' })).toHaveTextContent('Links two connections');
     await screen.findByRole('list', { name: 'Fields' });
     expect(screen.getByText('Billing lake')).toBeInTheDocument();
-    expect(screen.getByRole('list', { name: 'Related datasets' })).toHaveTextContent('Links two connections');
+    expect(screen.getByRole('list', { name: 'Related tables' })).toHaveTextContent('Links two connections');
     expect(requests).toEqual(['overview', 'model', 'dataset:dim_001']);
   });
 
@@ -386,7 +386,7 @@ describe('a large ontology on a phone', () => {
     serve(largeShape());
     renderPanel();
     expect(await notice()).toHaveTextContent('around orders.');
-    expect(screen.getByRole('combobox', { name: 'Find a dataset, field or metric' })).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Find a table, field or metric' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '2 hops' })).toBeInTheDocument();
 
     act(() => lastCy().tapNode('d:dim_002'));

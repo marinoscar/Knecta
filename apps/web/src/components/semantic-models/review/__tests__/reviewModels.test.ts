@@ -86,7 +86,7 @@ describe('metric evidence (the shape check_metrics writes)', () => {
       'Columns it names do not exist: orders.amt and orders.qty.',
     );
     expect(metricEvidenceText({ reasonCode: 'no_join_path', checkStatus: 'failed', evidence: { disconnected: ['stores'] } })).toBe(
-      'No relationship of the model joins stores to the other datasets it uses.',
+      'No relationship of the model joins stores to the other tables it uses.',
     );
     expect(metricReasonParams({ evidence: { duplicateOf: 'order_count' } }).other).toBe('order_count');
   });

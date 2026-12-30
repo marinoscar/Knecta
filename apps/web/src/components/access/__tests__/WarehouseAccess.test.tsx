@@ -72,14 +72,14 @@ describe('WarehouseAction', () => {
     render(
       <WarehouseAccessProvider value={warehouseAccessOf(access([finance]), [])}>
         <WarehouseAction>
-          <Button>Add dataset</Button>
+          <Button>Add table</Button>
         </WarehouseAction>
         <WarehouseAction blocked={false}>
           <Button>Edit</Button>
         </WarehouseAction>
       </WarehouseAccessProvider>,
     );
-    const add = screen.getByRole('button', { name: 'Add dataset' });
+    const add = screen.getByRole('button', { name: 'Add table' });
     expect(add).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Edit' })).toBeEnabled();
     await userEvent.hover(add.parentElement as HTMLElement);

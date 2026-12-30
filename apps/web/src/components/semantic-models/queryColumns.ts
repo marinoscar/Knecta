@@ -22,20 +22,20 @@ export function resultColumns(answer: DatasetColumns, primaryKey: readonly strin
 export function queryColumnsErrorMessage(err: unknown): string {
   if (!(err instanceof ApiError)) return err instanceof Error && err.message ? err.message : 'The columns of the query could not be read.';
   if (err.code === 'QUERY_DATASETS_DISABLED') {
-    return 'Datasets from a query are switched off, so the columns of this query cannot be read. An administrator can switch them on in Administration, Semantic models.';
+    return 'Tables from a query are switched off, so the columns of this query cannot be read. An administrator can switch them on in Administration, Semantic models.';
   }
   if (err.status === 429) {
     const s = retryAfterSeconds(err);
     return `Too many query runs. Try again in ${s ? `${s} ${s === 1 ? 'second' : 'seconds'}` : 'a minute'}.`;
   }
-  if (err.status === 403) return accessSentence(err.code) ?? 'You do not have permission to read the columns of this dataset.';
+  if (err.status === 403) return accessSentence(err.code) ?? 'You do not have permission to read the columns of this table.';
   if ((err.status === 503 && err.kind !== 'unavailable') || err.code === 'CATALOG_UNAVAILABLE') {
     const reason = (err.details as { reason?: unknown } | undefined)?.reason;
     const why = typeof reason === 'string' ? queryReasonSentence(reason) : null;
     return `The columns of the query could not be read. ${why ?? 'Check the connection, then try again.'}`;
   }
   if (err.code === 'ELEMENT_NOT_IN_MODEL' || err.code === 'ELEMENT_NOT_FOUND' || err.status === 404) {
-    return 'This dataset is rejected or no longer in the model. Reload to see the latest version, then try again.';
+    return 'This table is rejected or no longer in the model. Reload to see the latest version, then try again.';
   }
   return err.message || 'The columns of the query could not be read.';
 }

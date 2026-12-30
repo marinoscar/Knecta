@@ -202,7 +202,7 @@ function ModelCard({ model, on, reviewed, disabled }: { model: SemanticModel; on
           {model.name}
         </Typography>
         <Typography component="span" variant="body2" color="text.secondary">
-          {countOf(model.tableCount, 'dataset')} · {countOf(model.fieldCount, 'field')} · <RelativeTime value={model.createdAt} prefix="created" interactive={false} />
+          {countOf(model.tableCount, 'table')} · {countOf(model.fieldCount, 'field')} · <RelativeTime value={model.createdAt} prefix="created" interactive={false} />
         </Typography>
       </Box>
       {reviewed && <Chip size="small" variant="outlined" color="success" label="Reviewed" />}

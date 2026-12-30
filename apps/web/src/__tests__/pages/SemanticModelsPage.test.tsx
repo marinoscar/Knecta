@@ -94,7 +94,7 @@ describe('SemanticModelsPage', () => {
 
     it('renders the page description', async () => {
       render(<SemanticModelsPage />);
-      expect(screen.getByText('Generate and manage semantic models for natural language queries')).toBeInTheDocument();
+      expect(screen.getByText('What is in the data? The tables, fields, joins and metrics Knecta can query.')).toBeInTheDocument();
     });
 
     it('shows a loading skeleton initially', () => {

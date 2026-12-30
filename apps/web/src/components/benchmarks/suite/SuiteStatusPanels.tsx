@@ -40,7 +40,7 @@ export function SuiteInstallPanel({ suite, canInstall, starting, onInstall }: Su
           `A separate PostgreSQL database on the Knecta server with ${fmt(c.tables)} tables and ${fmt(c.rows)} rows of sample data.`,
           'A read-only login for that database and a connection that uses it.',
         ]),
-    `The gold semantic model: ${fmt(c.datasets)} datasets, ${fmt(c.relationships)} relationships, ${fmt(c.metrics)} metrics.`,
+    `The gold semantic model: ${fmt(c.datasets)} tables, ${fmt(c.relationships)} relationships, ${fmt(c.metrics)} metrics.`,
     'An ontology built from it, hidden from the Data Agent until you switch it on.',
     `The value index and ${fmt(c.verifiedQueries)} verified examples.`,
   ];

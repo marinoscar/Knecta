@@ -187,13 +187,13 @@ describe('One finding: per kind', () => {
       detail({ evidence: { datasets: ['orders'] }, concepts: ['Order'], affects: affects({ concepts: [ref('concept', 'Order')] }), folded, treatment: { action: 'open_concept_mapping', params: { concept: 'Order' }, alternatives: [] } }),
     );
     expect(await article()).toHaveAccessibleName('Table public.orders was removed');
-    expect(region('What changed in the source')).toHaveTextContent('table behind the dataset orders');
+    expect(region('What changed in the source')).toHaveTextContent('table of the database behind the table orders');
     const impact = region('What it affects, layer by layer');
     const concepts = container.querySelector<HTMLElement>('[data-impact="concepts"]')!;
     expect(concepts).toHaveTextContent('Mapping broken');
-    expect(concepts).toHaveTextContent('Its data mapping names the dataset orders');
+    expect(concepts).toHaveTextContent('Its data mapping names the table orders');
     expect(within(impact).getByRole('list', { name: 'Other findings explained by this one' })).toHaveTextContent('1 new column in elsewhere: z');
-    expect(steps(container).at(-1)).toHaveTextContent('It stays open while the dataset orders is in the model');
+    expect(steps(container).at(-1)).toHaveTextContent('It stays open while the table orders is in the model');
   });
 
   it('a table that could not be read is not reported as healthy', async () => {

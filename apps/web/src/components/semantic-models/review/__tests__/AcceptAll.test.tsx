@@ -154,10 +154,10 @@ describe('Accept all on the Datasets tab (#466)', () => {
     expect(screen.getByText('148 waiting for review')).toBeInTheDocument();
     await user.click(button);
 
-    const dialog = await screen.findByRole('dialog', { name: 'Accept everything in all datasets?' });
+    const dialog = await screen.findByRole('dialog', { name: 'Accept everything in all tables?' });
     expect(await within(dialog).findByRole('button', { name: 'Accept 143' })).toBeEnabled();
     const counts = within(dialog).getByRole('list', { name: 'What is accepted' });
-    expect(within(counts).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Datasets10', 'Fields133', 'Fields whose checks failed, left out5']);
+    expect(within(counts).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Tables10', 'Fields133', 'Fields whose checks failed, left out5']);
     expect(within(dialog).getByText('Rejected elements stay rejected (8).')).toBeInTheDocument();
     expect(within(dialog).getByText('Relationships and metrics are not touched: review them in their tabs.')).toBeInTheDocument();
     expect(within(dialog).getByText('You can undo it per element with Reopen.')).toBeInTheDocument();
@@ -181,7 +181,7 @@ describe('Accept all on the Datasets tab (#466)', () => {
     expect(dryRuns().at(-1)!.body).toMatchObject({ includeFailedChecks: true, dryRun: true });
     const counts = within(dialog).getByRole('list', { name: 'What is accepted' });
     await waitFor(() =>
-      expect(within(counts).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Datasets10', 'Fields138', 'Elements whose checks failed, included5']),
+      expect(within(counts).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['Tables10', 'Fields138', 'Elements whose checks failed, included5']),
     );
     // The label keeps the count from the dry run without them
     expect(within(dialog).getByRole('checkbox', { name: /\(5\)/ })).toBeChecked();
@@ -222,11 +222,11 @@ describe('Accept all on the Datasets tab (#466)', () => {
     const user = userEvent.setup();
     renderTab();
     const detail = await screen.findByRole('region', { name: 'orders' });
-    await user.click(await within(detail).findByRole('button', { name: 'Accept all in this dataset (3)' }));
+    await user.click(await within(detail).findByRole('button', { name: 'Accept all in this table (3)' }));
 
-    const dialog = await screen.findByRole('dialog', { name: 'Accept the orders dataset and its 3 fields?' });
+    const dialog = await screen.findByRole('dialog', { name: 'Accept the orders table and its 3 fields?' });
     expect(await within(dialog).findByRole('button', { name: 'Accept 2' })).toBeEnabled();
-    expect(within(dialog).getByText('1 dataset, 1 field')).toBeInTheDocument();
+    expect(within(dialog).getByText('1 table, 1 field')).toBeInTheDocument();
     expect(within(dialog).getByText(/Rejected fields stay rejected \(1\)\. Undo per field with Reopen\./)).toBeInTheDocument();
     expect(await within(dialog).findByText('cust_seg_cd')).toBeInTheDocument();
     expect(dryRuns()[0].body).toEqual({ action: 'accept', filter: { kind: ['dataset', 'field'], reviewStatus: ['needs_review'], dataset: 'orders' }, includeFailedChecks: false, dryRun: true });
@@ -246,7 +246,7 @@ describe('Accept all on the Datasets tab (#466)', () => {
     expect(await screen.findByRole('button', { name: 'Accept all (0)' })).toBeDisabled();
     expect(screen.getByText('Nothing waiting for review')).toBeInTheDocument();
     const detail = await screen.findByRole('region', { name: 'orders' });
-    expect(await within(detail).findByRole('button', { name: 'Accept all in this dataset (0)' })).toBeDisabled();
+    expect(await within(detail).findByRole('button', { name: 'Accept all in this table (0)' })).toBeDisabled();
   });
 
   it('cannot apply when the dry run finds nothing', async () => {

@@ -80,7 +80,7 @@ export function writeNote(modelId: string, note: SynonymJobNote): void {
 
 const STEP: Record<string, { title: string; detail: string }> = {
   read_fields: { title: 'Read the fields', detail: 'Names, descriptions and the generation context' },
-  ask_model: { title: 'Ask the AI model', detail: 'In groups of fields per dataset, two at a time' },
+  ask_model: { title: 'Ask the AI model', detail: 'In groups of fields per table, two at a time' },
   check_suggestions: { title: 'Check the suggestions', detail: 'Duplicates removed, clashes with other fields marked' },
 };
 const stepTitle = (key: string) => STEP[key]?.title ?? 'Work on the suggestions';

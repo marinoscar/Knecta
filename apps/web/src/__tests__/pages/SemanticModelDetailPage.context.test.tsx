@@ -215,7 +215,7 @@ describe('saving a changed context (#1341)', () => {
     open();
     await editAndSave(user);
     const dialog = await step();
-    expect(within(dialog).getByRole('heading', { name: 'Your change affects 1 dataset and 1 metric' })).toHaveFocus();
+    expect(within(dialog).getByRole('heading', { name: 'Your change affects 1 table and 1 metric' })).toHaveFocus();
     expect(within(dialog).getByRole('list', { name: 'What you changed' })).toHaveTextContent('Changed noteorders · revenue');
     expect(within(dialog).getAllByRole('radio')).toHaveLength(3);
     expect(radio(dialog, /Update only what it affects/)).toBeChecked();
@@ -282,7 +282,7 @@ describe('saving a changed context (#1341)', () => {
     open();
     await editAndSave(user);
     const dialog = await step();
-    expect(within(dialog).getByRole('heading', { name: 'Your change affects no dataset or metric of this model' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('heading', { name: 'Your change affects no table or metric of this model' })).toBeInTheDocument();
     expect(within(dialog).queryByRole('radio', { name: /Update only/ })).not.toBeInTheDocument();
     expect(radio(dialog, /Save only/)).toBeChecked();
   });

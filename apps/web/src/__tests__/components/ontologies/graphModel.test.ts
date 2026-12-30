@@ -245,14 +245,14 @@ describe('legendEntries', () => {
   it('lists Dataset only for datasets without edges', () => {
     const g: OntologyGraph = { nodes: [node('d1', 'Dataset', 'a')], edges: [] };
     expect(legendEntries(buildElements(g, { showFields: false, showMetrics: false }))).toEqual([
-      { key: 'dataset', label: 'Dataset' },
+      { key: 'dataset', label: 'Table' },
     ]);
   });
 
   it('lists Dataset and Join for a datasets-only graph with joins', () => {
     const els = buildElements(full, { showFields: false, showMetrics: false });
     expect(legendEntries(els)).toEqual([
-      { key: 'dataset', label: 'Dataset' },
+      { key: 'dataset', label: 'Table' },
       { key: 'relates', label: 'Join' },
     ]);
   });
@@ -260,7 +260,7 @@ describe('legendEntries', () => {
   it('lists every entry in fixed order for a full graph', () => {
     const els = buildElements(full, { showFields: true, showMetrics: true });
     expect(legendEntries(els)).toEqual([
-      { key: 'dataset', label: 'Dataset' },
+      { key: 'dataset', label: 'Table' },
       { key: 'metric', label: 'Metric' },
       { key: 'relates', label: 'Join' },
       { key: 'uses', label: 'Uses' },

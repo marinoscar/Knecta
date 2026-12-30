@@ -31,11 +31,13 @@ export interface PhysicalGraphViewProps {
   showMetrics: boolean;
   onShowMetricsChange: (value: boolean) => void;
   toolbarProps: Pick<GraphToolbarProps, 'view' | 'onViewChange' | 'views'>;
+  /** Nodes and relationships of the whole data graph (#1508). */
+  graphCounts?: { nodes: number; relationships: number };
 }
 
 type Inspected = { node: GraphNode; field?: string } | { group: MetricGroupSelection };
 
-export function PhysicalGraphView({ ontologyId, semanticModelId, physical, showFields, onShowFieldsChange, showMetrics, onShowMetricsChange, toolbarProps }: PhysicalGraphViewProps) {
+export function PhysicalGraphView({ ontologyId, semanticModelId, physical, showFields, onShowFieldsChange, showMetrics, onShowMetricsChange, toolbarProps, graphCounts }: PhysicalGraphViewProps) {
   const { overview, large, details, loadDataset, centreId, setCentreId, depth, setDepth, selectedId, setSelectedId } = physical;
   const [inspected, setInspected] = useState<Inspected | null>(null);
 
@@ -172,13 +174,18 @@ export function PhysicalGraphView({ ontologyId, semanticModelId, physical, showF
       <Box sx={{ flex: 'none', px: 1.5, pt: 0.5 }}>
         <FormControlLabel control={<Switch checked={showFields} onChange={(e) => onShowFieldsChange(e.target.checked)} />} label="Show Fields" />
         <FormControlLabel control={<Switch checked={showMetrics} onChange={(e) => onShowMetricsChange(e.target.checked)} />} label="Show Metrics" />
+        {graphCounts && (
+          <Typography component="span" variant="body2" color="text.secondary" data-testid="graph-counts" sx={{ display: 'inline-block', verticalAlign: 'middle' }}>
+            Nodes: {graphCounts.nodes} · Relationships: {graphCounts.relationships}
+          </Typography>
+        )}
       </Box>
       {part && (
         <Box role="note" aria-label="What is drawn" sx={{ flex: 'none', px: 1.5, py: 0.75, borderTop: 1, borderBottom: 1, borderColor: 'divider', bgcolor: 'background.paper' }}>
           <Typography variant="body2" color="text.secondary">
-            {drawnPartText(part, total, centreLabel)} Search for another dataset, field or metric to see what is around it.
+            {drawnPartText(part, total, centreLabel)} Search for another table, field or metric to see what is around it.
             {centreDetail?.truncated && ` ${centreLabel} is very large: only a part of its fields and join columns was loaded.`}
-            {showFields && ' Fields are listed for the datasets you have opened.'}
+            {showFields && ' Fields are listed for the tables you have opened.'}
           </Typography>
         </Box>
       )}

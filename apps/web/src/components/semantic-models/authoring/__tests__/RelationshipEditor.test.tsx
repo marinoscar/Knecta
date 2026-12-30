@@ -126,8 +126,8 @@ async function pick(user: UserEvent, box: RegExp, option: string) {
 
 /** returns to orders on order_id. */
 async function fill(user: UserEvent) {
-  await pick(user, /From dataset/, 'returns');
-  await pick(user, /To dataset/, 'orders');
+  await pick(user, /From table/, 'returns');
+  await pick(user, /To table/, 'orders');
   await pick(user, /Column of returns/, 'order_id');
   await pick(user, /Column of orders/, 'order_id');
 }
@@ -142,7 +142,7 @@ describe('RelationshipEditor, adding by hand', () => {
     open();
     expect(screen.getByRole('dialog', { name: 'New relationship' })).toBeInTheDocument();
     expect(within(dialog()).getByRole('group', { name: 'Column pair 1' })).toBeInTheDocument();
-    expect(within(dialog()).getByText('Choose the two datasets to save.')).toBeInTheDocument();
+    expect(within(dialog()).getByText('Choose the two tables to save.')).toBeInTheDocument();
     expect(btn('Save')).toBeDisabled();
     for (const box of within(dialog()).getAllByRole('combobox', { name: /^Column/ })) expect(box).toBeDisabled();
   });
@@ -151,22 +151,22 @@ describe('RelationshipEditor, adding by hand', () => {
     const { user } = open();
     await fill(user);
     expect(input(/Name/)).toHaveValue('returns_to_orders');
-    expect(within(dialog()).getByText('Proposed from the two datasets; you can change it')).toBeInTheDocument();
+    expect(within(dialog()).getByText('Proposed from the two tables; you can change it')).toBeInTheDocument();
     expect(btn('Save')).toBeEnabled();
-    await user.click(btn('Swap the two datasets'));
-    expect(combo(/From dataset/)).toHaveValue('orders');
-    expect(combo(/To dataset/)).toHaveValue('returns');
+    await user.click(btn('Swap the two tables'));
+    expect(combo(/From table/)).toHaveValue('orders');
+    expect(combo(/To table/)).toHaveValue('returns');
     expect(input(/Name/)).toHaveValue('orders_to_returns');
     await user.clear(input(/Name/));
     await user.type(input(/Name/), 'mine');
-    await user.click(btn('Swap the two datasets'));
+    await user.click(btn('Swap the two tables'));
     expect(input(/Name/)).toHaveValue('mine');
   });
 
   it('takes the next free name and refuses a taken one, ignoring case', async () => {
     const { user } = open();
-    await pick(user, /From dataset/, 'returns');
-    await pick(user, /To dataset/, 'stores');
+    await pick(user, /From table/, 'returns');
+    await pick(user, /To table/, 'stores');
     expect(input(/Name/)).toHaveValue('returns_to_stores_2');
     await pick(user, /Column of returns/, 'store');
     await pick(user, /Column of stores/, 'code');
@@ -370,7 +370,7 @@ describe('RelationshipEditor, check and save', () => {
     expect(spies.onReload).toHaveBeenCalled();
     view.rerender(<RelationshipEditor {...props} modelVersion={12} />);
     await waitFor(() => expect(within(dialog()).queryByRole('alert')).not.toBeInTheDocument());
-    expect(combo(/From dataset/)).toHaveValue('returns');
+    expect(combo(/From table/)).toHaveValue('returns');
     sent = [];
     await user.click(btn('Save'));
     await waitFor(() => expect(sent[0]?.ifMatch).toBe('"12"'));
@@ -378,7 +378,7 @@ describe('RelationshipEditor, check and save', () => {
 
   it('guards unsaved changes on close', async () => {
     const { user, spies } = open();
-    await pick(user, /From dataset/, 'returns');
+    await pick(user, /From table/, 'returns');
     await user.click(btn('Cancel'));
     await user.click(within(await screen.findByRole('dialog', { name: 'Discard your changes?' })).getByRole('button', { name: 'Discard' }));
     await waitFor(() => expect(spies.onClose).toHaveBeenCalled());
@@ -392,9 +392,9 @@ describe('RelationshipEditor, an existing relationship', () => {
     const { user } = open(existing());
     expect(screen.getByRole('dialog', { name: 'Edit returns_to_stores' })).toBeInTheDocument();
     expect(btn('Save')).toBeDisabled();
-    await pick(user, /To dataset/, 'orders');
+    await pick(user, /To table/, 'orders');
     expect(input(/Name/)).toHaveValue('returns_to_stores');
-    await pick(user, /From dataset/, 'stores');
+    await pick(user, /From table/, 'stores');
     await pick(user, /Column of stores/, 'code');
     await pick(user, /Column of orders/, 'order_id');
     await user.clear(input(/Name/));
@@ -449,8 +449,8 @@ describe('RelationshipEditor, an existing relationship', () => {
     expect(screen.getByRole('dialog', { name: 'returns_to_stores' })).toBeInTheDocument();
     for (const name of [/Check/, /Save/, /Suggest with AI/, /Add pair/]) expect(within(dialog()).queryByRole('button', { name })).not.toBeInTheDocument();
     expect(input(/Name/)).toBeDisabled();
-    expect(combo(/From dataset/)).toBeDisabled();
-    expect(btn('Swap the two datasets')).toBeDisabled();
+    expect(combo(/From table/)).toBeDisabled();
+    expect(btn('Swap the two tables')).toBeDisabled();
     await tab(user, 'YAML');
     expect(code()).toHaveAttribute('readonly');
   });
@@ -472,15 +472,15 @@ describe('RelationshipEditor, AI', () => {
   it('asks to choose a dataset first, sending nothing', async () => {
     const { user } = open();
     await ask(user);
-    expect(await panel()).toHaveTextContent('Choose at least one dataset first');
+    expect(await panel()).toHaveTextContent('Choose at least one table first');
     expect(sent).toEqual([]);
   });
 
   it('puts the one draft into an empty form, marks it until edited, and stores nothing', async () => {
     const { user } = open();
     answers.draft = answer([candidate('returns', 'orders', [['order_id', 'order_id']], 'Same key', 'ai_name')]);
-    await pick(user, /From dataset/, 'returns');
-    await pick(user, /To dataset/, 'orders');
+    await pick(user, /From table/, 'returns');
+    await pick(user, /To table/, 'orders');
     await ask(user);
     await waitFor(() => expect(input(/Name/)).toHaveValue('ai_name'));
     expect(within(dialog()).getByText('Drafted by AI.')).toBeInTheDocument();
@@ -505,8 +505,8 @@ describe('RelationshipEditor, AI', () => {
     const { user } = open();
     const drafted = candidate('returns', 'orders', [['order_id', 'order_id']]);
     answers.draft = answer([{ ...drafted, fragment: { ...drafted.fragment, ai_context: { instructions: 'from the AI' } } }]);
-    await pick(user, /From dataset/, 'returns');
-    await pick(user, /To dataset/, 'orders');
+    await pick(user, /From table/, 'returns');
+    await pick(user, /To table/, 'orders');
     await user.type(input(/Description/), 'my own words');
     await ask(user);
     await within(await panel()).findByRole('button', { name: 'Use returns to orders' });
@@ -516,8 +516,8 @@ describe('RelationshipEditor, AI', () => {
   it('does not replace a cardinality a person chose: the draft needs Use', async () => {
     const { user } = open();
     answers.draft = answer([candidate('returns', 'orders', [['order_id', 'order_id']])]);
-    await pick(user, /From dataset/, 'returns');
-    await pick(user, /To dataset/, 'orders');
+    await pick(user, /From table/, 'returns');
+    await pick(user, /To table/, 'orders');
     await user.click(combo(/Cardinality/));
     await user.click(await screen.findByRole('option', { name: 'One to one' }));
     await ask(user);
@@ -528,32 +528,32 @@ describe('RelationshipEditor, AI', () => {
   it('keeps the typed description when a used candidate brings none', async () => {
     const { user } = open();
     answers.draft = answer([candidate('returns', 'orders', [['order_id', 'order_id']])]);
-    await pick(user, /From dataset/, 'returns');
+    await pick(user, /From table/, 'returns');
     await user.type(input(/Description/), 'my own words');
     await ask(user);
     await user.click(await within(await panel()).findByRole('button', { name: 'Use returns to orders' }));
     expect(input(/Description/)).toHaveValue('my own words');
-    expect(combo(/To dataset/)).toHaveValue('orders');
+    expect(combo(/To table/)).toHaveValue('orders');
   });
 
   it('lists several candidates with reasons and what was left out; only Use fills the form', async () => {
     const { user } = open();
     answers.draft = answer(
       [candidate('returns', 'orders', [['order_id', 'order_id']], 'Same key'), candidate('returns', 'stores', [['store', 'code']], 'Store code', 'r2')],
-      [{ what: 'returns to shops', reason: 'Unknown dataset' }],
+      [{ what: 'returns to shops', reason: 'Unknown table' }],
     );
-    await pick(user, /From dataset/, 'returns');
+    await pick(user, /From table/, 'returns');
     await ask(user);
     const p = await panel();
     await within(p).findByText('2 candidates that touch returns');
     expect(within(within(p).getByRole('list', { name: 'Candidates' })).getAllByRole('listitem')).toHaveLength(2);
     expect(p).toHaveTextContent('Same key');
-    expect(p).toHaveTextContent('returns to shops: unknown dataset');
-    expect(combo(/To dataset/)).toHaveValue('');
+    expect(p).toHaveTextContent('returns to shops: unknown table');
+    expect(combo(/To table/)).toHaveValue('');
     expect(sent[0].body).toMatchObject({ dataset: 'returns' });
     expect(sent[0].body).not.toHaveProperty('fragment');
     await user.click(within(p).getByRole('button', { name: 'Use returns to stores' }));
-    expect(combo(/To dataset/)).toHaveValue('stores');
+    expect(combo(/To table/)).toHaveValue('stores');
     expect(within(p).getByText('In the form')).toBeInTheDocument();
     expect(sent.map((s) => s.path)).toEqual(['elements/draft']);
     await user.click(within(p).getByRole('button', { name: 'Close the suggestions' }));
@@ -563,7 +563,7 @@ describe('RelationshipEditor, AI', () => {
   it('shows the failure with Try again, and no candidates', async () => {
     const { user } = open();
     answers.draft = () => HttpResponse.json({ code: 'LLM_NOT_CONFIGURED', message: 'x' }, { status: 409 });
-    await pick(user, /From dataset/, 'returns');
+    await pick(user, /From table/, 'returns');
     await ask(user);
     const p = await panel();
     await within(p).findByText(/No AI provider is set up/);
@@ -580,29 +580,29 @@ describe('RelationshipEditor in the dataset editor (apply)', () => {
     const onApply = vi.fn();
     const { user, spies } = open({
       datasetFragment,
-      apply: { label: 'Add to dataset', onApply },
+      apply: { label: 'Add to table', onApply },
       initialFragment: newRelationshipFragment({ from: 'refunds' }),
       otherDrafts: [newRelationshipFragment({ name: 'refunds_to_orders' })],
     });
-    expect(combo(/From dataset/)).toBeDisabled();
-    expect(within(dialog()).getByText('The new dataset')).toBeInTheDocument();
-    await pick(user, /To dataset/, 'orders');
+    expect(combo(/From table/)).toBeDisabled();
+    expect(within(dialog()).getByText('The new table')).toBeInTheDocument();
+    await pick(user, /To table/, 'orders');
     await pick(user, /Column of refunds/, 'order_id');
     await pick(user, /Column of orders/, 'order_id');
     await user.clear(input(/Name/));
     await user.type(input(/Name/), 'refunds_to_orders');
-    expect(btn('Add to dataset')).toBeDisabled();
+    expect(btn('Add to table')).toBeDisabled();
     await user.type(input(/Name/), '_x');
     await check(user);
     expect(sent[0].body.datasetFragment).toEqual(datasetFragment);
-    await user.click(btn('Add to dataset'));
+    await user.click(btn('Add to table'));
     expect(onApply).toHaveBeenCalledWith(expect.objectContaining({ name: 'refunds_to_orders_x', from: 'refunds', to: 'orders' }), expect.objectContaining({ valid: true }));
     expect(sent.map((s) => s.path)).toEqual(['elements/check']);
     expect(spies.onSaved).not.toHaveBeenCalled();
     // Swap keeps the new dataset on the other side
-    await user.click(btn('Swap the two datasets'));
-    expect(combo(/To dataset/)).toHaveValue('refunds');
-    expect(combo(/To dataset/)).toBeDisabled();
+    await user.click(btn('Swap the two tables'));
+    expect(combo(/To table/)).toHaveValue('refunds');
+    expect(combo(/To table/)).toBeDisabled();
   });
 });
 
@@ -618,7 +618,7 @@ describe('RelationshipEditor on a phone', () => {
     expect(dialog().className).toContain('MuiDialog-paperFullScreen');
     const ai = await within(dialog()).findByRole('button', { name: 'Suggest with AI' });
     expect(ai).toHaveTextContent('AI');
-    expect(btn('Swap the two datasets')).toHaveStyle({ width: '44px', height: '44px' });
+    expect(btn('Swap the two tables')).toHaveStyle({ width: '44px', height: '44px' });
     await user.click(ai);
     const region = await within(dialog()).findByRole('region', { name: 'Suggested with AI' });
     expect(region.compareDocumentPosition(input(/Name/)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

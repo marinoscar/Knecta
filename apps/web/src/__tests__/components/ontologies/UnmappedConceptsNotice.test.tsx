@@ -39,7 +39,7 @@ function result(mapped: number, skipped: number): MapUnmappedResult {
 const actionButton = () => screen.getByRole('button', { name: MAP_UNMAPPED_ACTION });
 const queryAction = () => screen.queryByRole('button', { name: MAP_UNMAPPED_ACTION });
 
-const WHY = "the semantic model has no matching dataset, or the concept's relationships have changed.";
+const WHY = "the semantic model has no matching table, or the concept's relationships have changed.";
 
 describe('unmapped concept texts', () => {
   it('words the title in the singular and the plural', () => {

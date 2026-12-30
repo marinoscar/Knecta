@@ -43,7 +43,7 @@ async function toQueryStep(user: ReturnType<typeof setup>, asked = true) {
     await screen.findByRole('dialog', { name: 'Which connection does the query read?' });
     await user.click(button('Continue'));
   }
-  await screen.findByRole('heading', { name: 'New dataset from a query' });
+  await screen.findByRole('heading', { name: 'New table from a query' });
 }
 
 const connection = () => screen.getByRole('combobox', { name: 'Connection the query reads' });
@@ -77,7 +77,7 @@ describe('a query in a model with several connections', () => {
     expect(screen.queryByRole('radio', { name: /Another connection/ })).not.toBeInTheDocument();
     expect(api.to('GET catalog/connections')).toEqual([]);
     await user.click(button('Continue'));
-    await screen.findByRole('heading', { name: 'New dataset from a query' });
+    await screen.findByRole('heading', { name: 'New table from a query' });
     expect(connection()).toHaveTextContent('Warehouse');
     // #676: another connection of the model can be added (`acrossConnections.test.tsx`)
     expect(screen.getByRole('button', { name: 'Connection' })).toBeEnabled();
@@ -99,11 +99,11 @@ describe('a query in a model with several connections', () => {
 
     write(SQL);
     await user.click(button('Test query'));
-    await waitFor(() => expect(button('Continue to the dataset')).toBeEnabled());
+    await waitFor(() => expect(button('Continue to the table')).toBeEnabled());
     expect(api.to('POST dataset-queries/test')[0].body).toEqual({ sql: SQL, sourceKeys: ['ops'] });
 
-    await user.click(button('Continue to the dataset'));
-    await screen.findByRole('heading', { name: 'New dataset' });
+    await user.click(button('Continue to the table'));
+    await screen.findByRole('heading', { name: 'New table' });
     fireEvent.change(top().getByLabelText(/^Name/), { target: { value: 'customers_360' } });
     await pick(user, /Primary key/, 'id');
     await waitFor(() => expect(button('Save')).toBeEnabled());
@@ -123,9 +123,9 @@ describe('a query in a model with several connections', () => {
     await choose(user, /Operations/);
     write(SQL);
     await user.click(button('Test query'));
-    await waitFor(() => expect(button('Continue to the dataset')).toBeEnabled());
-    await user.click(button('Continue to the dataset'));
-    await screen.findByRole('heading', { name: 'New dataset' });
+    await waitFor(() => expect(button('Continue to the table')).toBeEnabled());
+    await user.click(button('Continue to the table'));
+    await screen.findByRole('heading', { name: 'New table' });
     fireEvent.change(top().getByLabelText(/^Name/), { target: { value: 'customers_360' } });
     await pick(user, /Primary key/, 'id');
     await user.click(button('Check'));
@@ -142,12 +142,12 @@ describe('a query in a model with several connections', () => {
     await toQueryStep(user);
     write(SQL);
     await user.click(button('Test query'));
-    await waitFor(() => expect(button('Continue to the dataset')).toBeEnabled());
+    await waitFor(() => expect(button('Continue to the table')).toBeEnabled());
     expect(api.to('POST dataset-queries/test')[0].body).toEqual({ sql: SQL, sourceKeys: ['sales'] });
 
     await choose(user, /Operations/);
     // The test was about the other connection: its rows go, and it has to pass again
-    expect(button('Continue to the dataset')).toBeDisabled();
+    expect(button('Continue to the table')).toBeDisabled();
     expect(screen.queryByText('ROW-VALUE-GOLD')).not.toBeInTheDocument();
     await user.click(button('Test query'));
     await waitFor(() => expect(api.to('POST dataset-queries/test')).toHaveLength(2));

@@ -231,7 +231,7 @@ describe('Bulk synonyms (SMS.4)', () => {
     const user = userEvent.setup();
     renderTab();
     const banner = await screen.findByRole('region', { name: 'Fields without synonyms' });
-    expect(within(banner).getByText('3 fields in 2 datasets have no synonyms')).toBeInTheDocument();
+    expect(within(banner).getByText('3 fields in 2 tables have no synonyms')).toBeInTheDocument();
     await user.click(within(banner).getByRole('button', { name: 'Suggest synonyms' }));
     expect(await screen.findByRole('dialog', { name: /Suggest synonyms for 3 fields/ })).toBeInTheDocument();
     await waitFor(() => expect(suggestCalls).toHaveLength(1));
@@ -250,7 +250,7 @@ describe('Bulk synonyms (SMS.4)', () => {
     const doc = makeDocument();
     for (const ds of doc.semantic_model[0].datasets) for (const f of ds.fields as Record<string, unknown>[]) f.ai_context = { synonyms: ['x'] };
     const second = render(<DatasetsReviewTab modelId={MODEL} document={doc} modelVersion={VERSION} canWrite onChanged={vi.fn()} onReload={vi.fn()} />);
-    await screen.findByRole('navigation', { name: 'Datasets' });
+    await screen.findByRole('navigation', { name: 'Tables' });
     expect(screen.queryByRole('region', { name: 'Fields without synonyms' })).not.toBeInTheDocument();
     second.unmount();
 
@@ -262,8 +262,8 @@ describe('Bulk synonyms (SMS.4)', () => {
 
   it('groups results by dataset, preselects grounded, disables conflicts and names the user', async () => {
     renderDialog();
-    const orders = await screen.findByRole('region', { name: 'Dataset orders' });
-    const customers = screen.getByRole('region', { name: 'Dataset customers' });
+    const orders = await screen.findByRole('region', { name: 'Table orders' });
+    const customers = screen.getByRole('region', { name: 'Table customers' });
     expect(within(orders).getByRole('group', { name: 'orders.ord_dt' })).toBeInTheDocument();
     expect(within(orders).getByRole('group', { name: 'orders.cust_seg_cd' })).toBeInTheDocument();
     expect(within(customers).getByRole('group', { name: 'customers.cust_nm' })).toBeInTheDocument();
@@ -285,7 +285,7 @@ describe('Bulk synonyms (SMS.4)', () => {
   it('selects all and none per field and globally', async () => {
     const user = userEvent.setup();
     renderDialog();
-    await screen.findByRole('region', { name: 'Dataset orders' });
+    await screen.findByRole('region', { name: 'Table orders' });
     await user.click(screen.getByRole('button', { name: 'Select all for orders.ord_dt' }));
     expect(box(/^booking date/)).toBeChecked();
     expect(screen.getByRole('button', { name: 'Save 5 synonyms' })).toBeEnabled();
@@ -305,7 +305,7 @@ describe('Bulk synonyms (SMS.4)', () => {
   it('asks again in creative mode and passes the context through', async () => {
     const user = userEvent.setup();
     renderDialog({ context: 'Retail in Costa Rica', contextControl: <button type="button">Context</button> });
-    await screen.findByRole('region', { name: 'Dataset orders' });
+    await screen.findByRole('region', { name: 'Table orders' });
     expect(screen.getByRole('button', { name: 'Context' })).toBeInTheDocument();
     expect(suggestCalls[0]).toEqual({ mode: 'grounded', context: 'Retail in Costa Rica' });
 
@@ -322,7 +322,7 @@ describe('Bulk synonyms (SMS.4)', () => {
     renderTab();
     await user.click(await screen.findByRole('button', { name: 'Suggest synonyms' }));
     const dialog = await screen.findByRole('dialog', { name: /Suggest synonyms for/ });
-    await within(dialog).findByRole('region', { name: 'Dataset orders' });
+    await within(dialog).findByRole('region', { name: 'Table orders' });
     expect(suggestCalls).toEqual([{ mode: 'grounded' }]);
 
     await user.click(within(dialog).getByRole('button', { name: 'Context' }));
@@ -343,7 +343,7 @@ describe('Bulk synonyms (SMS.4)', () => {
     renderTab();
     await user.click(await screen.findByRole('button', { name: 'Suggest synonyms' }));
     const dialog = await screen.findByRole('dialog', { name: /Suggest synonyms for/ });
-    await within(dialog).findByRole('region', { name: 'Dataset orders' });
+    await within(dialog).findByRole('region', { name: 'Table orders' });
 
     const override = async (open: string) => {
       await user.click(await within(dialog).findByRole('button', { name: open }));
@@ -407,7 +407,7 @@ describe('Bulk synonyms (SMS.4)', () => {
     expect(await screen.findByText('Too many suggestion requests. Try again in 42 seconds.')).toBeInTheDocument();
     suggestReply = () => HttpResponse.json({ data: answer() });
     await user.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByRole('region', { name: 'Dataset orders' })).toBeInTheDocument();
+    expect(await screen.findByRole('region', { name: 'Table orders' })).toBeInTheDocument();
     expect(suggestCalls).toHaveLength(2);
   });
 
@@ -443,7 +443,7 @@ describe('Bulk synonyms (SMS.4)', () => {
     restoreViewport?.();
     restoreViewport = mockViewportWidth(390);
     renderDialog();
-    await screen.findByRole('region', { name: 'Dataset orders' });
+    await screen.findByRole('region', { name: 'Table orders' });
     const paper = document.querySelector('.MuiDialog-paper');
     expect(paper).toHaveClass('MuiDialog-paperFullScreen');
     expect(screen.getByRole('button', { name: 'Close' })).toHaveStyle({ width: '44px', height: '44px' });
@@ -465,7 +465,7 @@ describe('Bulk synonyms (SMS.4)', () => {
 
       jobReply = async () => endedJob();
       await showTabAgain();
-      expect(await screen.findByRole('region', { name: 'Dataset orders' })).toBeInTheDocument();
+      expect(await screen.findByRole('region', { name: 'Table orders' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Save 4 synonyms' })).toBeEnabled();
     });
 
@@ -492,7 +492,7 @@ describe('Bulk synonyms (SMS.4)', () => {
       const banner = await screen.findByRole('region', { name: 'Synonym suggestions waiting' });
       expect(within(banner).getByText('Synonyms for 3 fields are waiting for your review')).toBeInTheDocument();
       await user.click(within(banner).getByRole('button', { name: 'Review suggestions' }));
-      expect(await screen.findByRole('region', { name: 'Dataset orders' })).toBeInTheDocument();
+      expect(await screen.findByRole('region', { name: 'Table orders' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Creative' })).toHaveAttribute('aria-pressed', 'true');
       expect(suggestCalls).toHaveLength(0);
 
@@ -547,7 +547,7 @@ describe('Bulk synonyms (SMS.4)', () => {
 
       renderTab();
       await user.click(await screen.findByRole('button', { name: 'Suggest synonyms' }));
-      expect(await screen.findByRole('region', { name: 'Dataset orders' })).toBeInTheDocument();
+      expect(await screen.findByRole('region', { name: 'Table orders' })).toBeInTheDocument();
       expect(suggestCalls).toHaveLength(0);
     });
 
@@ -568,7 +568,7 @@ describe('Bulk synonyms (SMS.4)', () => {
       await screen.findByText(/Knecta could not be reached/);
       latestJob = endedJob();
       await user.click(screen.getByRole('button', { name: 'Retry' }));
-      expect(await screen.findByRole('region', { name: 'Dataset orders' })).toBeInTheDocument();
+      expect(await screen.findByRole('region', { name: 'Table orders' })).toBeInTheDocument();
       expect(suggestCalls).toHaveLength(1);
     });
 
@@ -576,11 +576,11 @@ describe('Bulk synonyms (SMS.4)', () => {
       const user = userEvent.setup();
       latestJob = endedJob();
       renderDialog();
-      await screen.findByRole('region', { name: 'Dataset orders' });
+      await screen.findByRole('region', { name: 'Table orders' });
       suggestReply = () => HttpResponse.json({ code: 'TOO_MANY_REQUESTS', message: 'slow down', details: { retryAfterSeconds: 42 } }, { status: 429 });
       await user.click(screen.getByRole('button', { name: 'Creative' }));
       expect(await screen.findByText(/Try again in 42 seconds/)).toBeInTheDocument();
-      expect(screen.getByRole('region', { name: 'Dataset orders' })).toBeInTheDocument();
+      expect(screen.getByRole('region', { name: 'Table orders' })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Grounded' })).toHaveAttribute('aria-pressed', 'true');
     });
 

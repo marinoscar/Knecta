@@ -83,15 +83,15 @@ describe('Live activity settings', () => {
   it('saves only dataAgent.guards.datasetsOnly from its own section (#736)', async () => {
     const user = userEvent.setup();
     const updateSettings = setup(WRITE, { guards: { datasetsOnly: { enabled: true } }, research: { maxQueries: 20 } });
-    await user.click(screen.getByRole('switch', { name: 'Read datasets only' }));
-    await user.click(screen.getByRole('button', { name: 'Save the datasets setting' }));
+    await user.click(screen.getByRole('switch', { name: 'Read tables only' }));
+    await user.click(screen.getByRole('button', { name: 'Save the tables setting' }));
     await waitFor(() => expect(updateSettings).toHaveBeenCalledWith({ dataAgent: { guards: { datasetsOnly: { enabled: false } } } }));
   });
 
   it('saves only dataAgent.guards.competingMeasures from its own section (#853)', async () => {
     const user = userEvent.setup();
     const updateSettings = setup(WRITE, { guards: { datasetsOnly: { enabled: true } } });
-    await user.click(screen.getByRole('switch', { name: 'Ask which dataset to use' }));
+    await user.click(screen.getByRole('switch', { name: 'Ask which table to use' }));
     await user.click(screen.getByRole('button', { name: 'Save the measures setting' }));
     await waitFor(() => expect(updateSettings).toHaveBeenCalledWith({ dataAgent: { guards: { competingMeasures: { enabled: true } } } }));
   });

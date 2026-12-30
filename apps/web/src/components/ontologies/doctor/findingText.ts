@@ -22,6 +22,7 @@ import type {
 } from '../../../services/ontologyDoctor';
 import { DOCTOR_SEVERITIES } from '../../../services/ontologyDoctor';
 import { isBetweenSources, needsFullExamination, sameResultText } from './doctorFeatures';
+import { kindWord } from '../../shell/flowText';
 
 export interface FindingText {
   title: string;
@@ -95,7 +96,7 @@ export const LAYER_LABEL: Record<DoctorLayer, string> = {
 const KIND_LABEL: Record<DoctorSubject['kind'], string> = {
   table: 'Table',
   column: 'Column',
-  dataset: 'Dataset',
+  dataset: 'Table',
   field: 'Field',
   relationship: 'Relationship',
   metric: 'Metric',
@@ -131,17 +132,17 @@ const REASONS: Record<string, string> = {
   connection_lost: 'The connection to the warehouse was lost.',
   query_failed: 'A query on the warehouse failed.',
   unsupported_engine: 'This check does not run on this type of database.',
-  query_not_read_only: 'A dataset it reads has a query that no longer passes the read-only rules, so nothing was run.',
-  query_dataset_not_supported_yet: 'It reads a dataset whose query reads tables of several connections, and this check could not open them, so it was not checked.',
+  query_not_read_only: 'A table it reads has a query that no longer passes the read-only rules, so nothing was run.',
+  query_dataset_not_supported_yet: 'It reads a table from a query that joins tables of several connections, and this check could not open them, so it was not checked.',
   input_too_large:
-    'It reads a dataset whose query reads tables of several connections, and one of those tables has more rows than Knecta reads for such a query. Nothing is computed over a part of the rows, so it was not checked.',
+    'It reads a table from a query that joins tables of several connections, and one of those tables has more rows than Knecta reads for such a query. Nothing is computed over a part of the rows, so it was not checked.',
   input_type_not_supported:
-    'It reads a dataset whose query reads tables of several connections, and a column of one of those tables has a type or a value that Knecta cannot carry exactly into the join. Nothing was joined, so it was not checked. Leave the column out of the query of that dataset, or create a view in that database that casts it.',
-  query_dataset_fails: 'The query of a dataset it reads fails on the warehouse. Its own SQL is not at fault.',
-  table_not_a_dataset: 'Its SQL reads a table that is not a dataset of the model. A verified query reads datasets only, so it can no longer be validated as written.',
-  statement_not_read: 'Its SQL cannot be read for certain. A verified query is run only when every table it reads is recognised as a dataset, so it can no longer be validated as written.',
-  dataset_reference_not_supported: 'Its SQL names a dataset from a query in a form that cannot be read as the dataset, so it can no longer be validated as written.',
-  dataset_name_redefined: 'Its SQL declares a WITH query under the name of a dataset from a query, so it can no longer be validated as written.',
+    'It reads a table from a query that joins tables of several connections, and a column of one of those tables has a type or a value that Knecta cannot carry exactly into the join. Nothing was joined, so it was not checked. Leave the column out of the query of that table, or create a view in that database that casts it.',
+  query_dataset_fails: 'The query of a table it reads fails on the warehouse. Its own SQL is not at fault.',
+  table_not_a_dataset: 'Its SQL reads a table of the database that is not a table of the semantic model. A verified query reads tables of the semantic model only, so it can no longer be validated as written.',
+  statement_not_read: 'Its SQL cannot be read for certain. A verified query is run only when every table of the database it reads is recognised as a table of the semantic model, so it can no longer be validated as written.',
+  dataset_reference_not_supported: 'Its SQL names a table from a query in a form that cannot be read as the table, so it can no longer be validated as written.',
+  dataset_name_redefined: 'Its SQL declares a WITH query under the name of a table from a query, so it can no longer be validated as written.',
   no_rows: 'No row of the source table has a value in the joined columns.',
   join_empty: 'Joining the two tables returns no rows.',
   target_not_unique: 'The target columns are not unique, so the join can repeat rows.',
@@ -163,21 +164,21 @@ const REASONS: Record<string, string> = {
   transient: 'The warehouse was not available.',
   stats_failed: 'Counting its values failed.',
   values_failed: 'Reading its values failed.',
-  unknown_dataset: 'It names a dataset that is not in the model.',
+  unknown_dataset: 'It names a table that is not in the model.',
   unknown_field: 'It names a field that is not in the model.',
-  no_join_path: 'The datasets it uses are not joined by relationships of the model.',
+  no_join_path: 'The tables it uses are not joined by relationships of the model.',
   column_missing: 'A column it names does not exist.',
   parse_error: 'Its expression cannot be read.',
   source_unavailable: 'Its connection could not be opened.',
   source_unresolved: 'The model has several connections and does not say which one it is on.',
-  cross_source_metric: 'It uses datasets of several connections, and no single query can run it.',
+  cross_source_metric: 'It uses tables of several connections, and no single query can run it.',
   verified_query_cross_source: 'Its SQL reads tables of several connections, and a verified query runs on one.',
   verified_query_source_invalid: 'The connection chosen for it is no longer in the model, or does not hold its tables.',
   source_ambiguous: 'Its SQL does not tell which connection of the model it runs on.',
   sample_too_small: 'The source table has fewer than 20 different keys, too few to tell a match from chance.',
   unsupported_type: 'The type of a joined column cannot be compared between two connections.',
   duckdb_failed: 'Knecta could not compare the keys it read from the two connections.',
-  unknown_source: 'The model does not say which connection a joined dataset is on.',
+  unknown_source: 'The model does not say which connection a joined table is on.',
 };
 
 /** Reasons that mean something else for a relationship between two connections, where a sample of keys is compared. */
@@ -223,10 +224,10 @@ function missingSentence(e: DoctorEvidence): string {
   const datasets = evidenceNames(e, 'missingDatasets', 'datasets');
   const fields = evidenceNames(e, 'missingFields', 'fields');
   const parts = [
-    datasets.length > 0 ? `${datasets.length === 1 ? 'the dataset' : 'the datasets'} ${joinNames(datasets)}` : null,
+    datasets.length > 0 ? `${datasets.length === 1 ? 'the table' : 'the tables'} ${joinNames(datasets)}` : null,
     fields.length > 0 ? `${fields.length === 1 ? 'the field' : 'the fields'} ${joinNames(fields)}` : null,
   ].filter((p): p is string => p !== null);
-  const what = parts.length > 0 ? parts.join(' and ') : 'a dataset or field';
+  const what = parts.length > 0 ? parts.join(' and ') : 'a table or field';
   return `Its data mapping names ${what}, which the semantic model no longer has.`;
 }
 
@@ -246,7 +247,7 @@ function tableName({ subject, evidence }: FindingTextInput): string {
 const onSource = (e: DoctorEvidence) => {
   const datasets = evidenceNames(e, 'datasets');
   const count = evidenceNumber(e, 'count') ?? datasets.length;
-  return count > 0 ? ` It holds ${plural(count, 'dataset')} of the model${datasets.length > 0 ? `: ${joinNames(datasets, count)}` : ''}.` : '';
+  return count > 0 ? ` It holds ${plural(count, 'table')} of the model${datasets.length > 0 ? `: ${joinNames(datasets, count)}` : ''}.` : '';
 };
 
 /** A share of 1. */
@@ -269,7 +270,7 @@ const QUERY_REASONS: Record<string, string> = {
   writes_data: 'It holds a statement that writes or changes data.',
   locks_rows: 'It locks rows, which a read-only query may not do.',
   not_parsed: 'Knecta could not read it as a query.',
-  query_too_long: 'It is longer than the limit for a dataset query.',
+  query_too_long: 'It is longer than the limit for the query of a table.',
   unknown_table: 'It reads a table that is not on a connection of the model.',
   query_table_not_in_model: 'It reads a table that is not on a connection of the model.',
   query_not_read_only: 'It no longer passes the read-only rules.',
@@ -284,11 +285,11 @@ const QUERY_REASONS: Record<string, string> = {
   time_limit: 'The check-up had no time left to run it.',
   query_column_missing: 'It names a column that the warehouse no longer has.',
   query_table_missing: 'It names a table that the warehouse no longer has.',
-  not_supported: 'This type of database cannot run a dataset query in a check.',
-  unsupported_engine: 'This type of database cannot run a dataset query in a check.',
+  not_supported: 'This type of database cannot run the query of a table in a check.',
+  unsupported_engine: 'This type of database cannot run the query of a table in a check.',
   connection_unavailable: 'Its connection could not be reached.',
   source_unresolved: 'The model does not say which connection the query runs on.',
-  no_primary_key: 'The dataset names no primary key.',
+  no_primary_key: 'The table names no primary key.',
 };
 
 const TEXT: Record<DoctorFindingCode, (f: FindingTextInput) => FindingText> = {
@@ -396,7 +397,7 @@ const TEXT: Record<DoctorFindingCode, (f: FindingTextInput) => FindingText> = {
       ? { title: `The formula of metric ${subjectName(f.subject)} could not be read`, sentence: `What it uses is unknown, so it is not reported as healthy.${reason(f.evidence)}` }
       : {
           title: `Metric ${subjectName(f.subject)} uses something the model does not have`,
-          sentence: `Its formula names ${missingNames(f.evidence, 'a dataset or field')}, so the metric cannot be calculated.`,
+          sentence: `Its formula names ${missingNames(f.evidence, 'a table or field')}, so the metric cannot be calculated.`,
         },
   computed_field_unresolved: (f) =>
     f.severity === 'inconclusive'
@@ -407,7 +408,7 @@ const TEXT: Record<DoctorFindingCode, (f: FindingTextInput) => FindingText> = {
         },
   relationship_check_failed: (f) => ({
     title: `Relationship ${f.subject.key} failed its last proof`,
-    sentence: `Answers that join these datasets may be wrong or miss rows.${proofReason(f)}`,
+    sentence: `Answers that join these tables may be wrong or miss rows.${proofReason(f)}`,
   }),
   metric_check_failed: (f) => ({
     title: `Metric ${subjectName(f.subject)} failed its last check`,
@@ -463,7 +464,7 @@ const TEXT: Record<DoctorFindingCode, (f: FindingTextInput) => FindingText> = {
   relationship_proof_failed: (f) => ({
     title: `Relationship ${f.subject.key} no longer proves`,
     sentence: `${proofReason(f).trim() || 'The proof on the warehouse failed.'}${withoutZeros(f.evidence)} ${
-      f.severity === 'breaking' ? 'Answers that join these datasets come back empty.' : 'Answers that join these datasets may be wrong.'
+      f.severity === 'breaking' ? 'Answers that join these tables come back empty.' : 'Answers that join these tables may be wrong.'
     }`,
   }),
   relationship_orphan_rows: (f) => {
@@ -472,7 +473,7 @@ const TEXT: Record<DoctorFindingCode, (f: FindingTextInput) => FindingText> = {
     if (sampled && matched !== null) {
       return {
         title: `Relationship ${f.subject.key} leaves keys out`,
-        sentence: `${percentText(1 - matched / sampled)} of the sampled keys (${num(sampled - matched)} of ${num(sampled)}) have no match on the other side, so answers that join these datasets may miss what belongs to them.`,
+        sentence: `${percentText(1 - matched / sampled)} of the sampled keys (${num(sampled - matched)} of ${num(sampled)}) have no match on the other side, so answers that join these tables may miss what belongs to them.`,
       };
     }
     const percent = evidenceNumber(f.evidence, 'percentage', 'percent', 'orphanPercent');
@@ -483,7 +484,7 @@ const TEXT: Record<DoctorFindingCode, (f: FindingTextInput) => FindingText> = {
         : rows !== null
           ? `${plural(rows, 'row')} ${rows === 1 ? 'has' : 'have'}`
           : 'Some rows have';
-    return { title: `Relationship ${f.subject.key} leaves rows out`, sentence: `${share} no match on the other side, so answers that join these datasets may miss them.` };
+    return { title: `Relationship ${f.subject.key} leaves rows out`, sentence: `${share} no match on the other side, so answers that join these tables may miss them.` };
   },
   relationship_proof_inconclusive: (f) => ({
     title: `Relationship ${f.subject.key} could not be proved`,
@@ -521,8 +522,8 @@ const TEXT: Record<DoctorFindingCode, (f: FindingTextInput) => FindingText> = {
     const datasets = evidenceText(f.evidence, 'reason') === 'query_dataset_fails' ? evidenceNames(f.evidence, 'datasets') : [];
     if (datasets.length > 0) {
       return {
-        title: 'A verified query reads a dataset whose query fails',
-        sentence: `The query of dataset ${joinNames(datasets)} fails on the warehouse, so the verified query cannot run. Its own SQL is not at fault. It stays active: the Doctor disables nothing.`,
+        title: 'A verified query reads a table whose query fails',
+        sentence: `The query of table ${joinNames(datasets)} fails on the warehouse, so the verified query cannot run. Its own SQL is not at fault. It stays active: the Doctor disables nothing.`,
       };
     }
     return {
@@ -540,34 +541,34 @@ const TEXT: Record<DoctorFindingCode, (f: FindingTextInput) => FindingText> = {
     const count = evidenceNumber(f.evidence, 'count') ?? Math.max(tables.length, 1);
     const what = tables.length > 0 ? `${count === 1 ? 'the table' : 'the tables'} ${joinNames(withSources(tables, f.evidence), count)}` : 'a table';
     return {
-      title: `The query of dataset ${f.subject.key} reads ${count === 1 ? 'a table that is' : 'tables that are'} gone`,
+      title: `The query of table ${f.subject.key} reads ${count === 1 ? 'a table that is' : 'tables that are'} gone`,
       sentence:
         f.evidence.existenceConfirmed === false
-          ? `It reads ${what}, which ${count === 1 ? 'was' : 'were'} removed or which Knecta can no longer see: the warehouse does not say which. Nothing that uses this dataset can be answered.`
-          : `It reads ${what}, which the warehouse no longer has. Nothing that uses this dataset can be answered.`,
+          ? `It reads ${what}, which ${count === 1 ? 'was' : 'were'} removed or which Knecta can no longer see: the warehouse does not say which. Nothing that uses this table can be answered.`
+          : `It reads ${what}, which the warehouse no longer has. Nothing that uses this table can be answered.`,
     };
   },
   query_dry_run_failed: (f) =>
     f.evidence.reason === 'fails_on_rows'
       ? {
-          title: `The query of dataset ${f.subject.key} fails when rows are read`,
-          sentence: `${reason(f.evidence, QUERY_REASONS).trim()} Questions that use this dataset can fail.`,
+          title: `The query of table ${f.subject.key} fails when rows are read`,
+          sentence: `${reason(f.evidence, QUERY_REASONS).trim()} Questions that use this table can fail.`,
         }
       : {
-          title: `The query of dataset ${f.subject.key} no longer runs`,
-          sentence: `The warehouse refuses it.${reason(f.evidence, QUERY_REASONS)} Nothing that uses this dataset can be answered.`,
+          title: `The query of table ${f.subject.key} no longer runs`,
+          sentence: `The warehouse refuses it.${reason(f.evidence, QUERY_REASONS)} Nothing that uses this table can be answered.`,
         },
   query_dry_run_inconclusive: (f) => ({
-    title: `The query of dataset ${f.subject.key} could not be checked`,
-    sentence: `${reason(f.evidence, QUERY_REASONS).trim() || 'It was not run.'}${tableAt(f.evidence)} The dataset and what depends on it are not reported as healthy.`,
+    title: `The query of table ${f.subject.key} could not be checked`,
+    sentence: `${reason(f.evidence, QUERY_REASONS).trim() || 'It was not run.'}${tableAt(f.evidence)} The table and what depends on it are not reported as healthy.`,
   }),
   query_not_read_only: (f) => ({
-    title: `The query of dataset ${f.subject.key} is not read-only`,
-    sentence: `${reason(f.evidence, QUERY_REASONS).trim() || 'It no longer passes the read-only rules.'} Knecta does not run it, so nothing that uses this dataset can be answered.`,
+    title: `The query of table ${f.subject.key} is not read-only`,
+    sentence: `${reason(f.evidence, QUERY_REASONS).trim() || 'It no longer passes the read-only rules.'} Knecta does not run it, so nothing that uses this table can be answered.`,
   }),
   query_unreadable: (f) => ({
-    title: `The query of dataset ${f.subject.key} could not be read`,
-    sentence: 'Knecta could not tell what the query does, so it was not run. The dataset and what depends on it are not reported as healthy.',
+    title: `The query of table ${f.subject.key} could not be read`,
+    sentence: 'Knecta could not tell what the query does, so it was not run. The table and what depends on it are not reported as healthy.',
   }),
   query_column_missing: (f) => {
     const candidates = evidenceNames(f.evidence, 'renameCandidates');
@@ -577,7 +578,7 @@ const TEXT: Record<DoctorFindingCode, (f: FindingTextInput) => FindingText> = {
         : candidates.length > 1
           ? ` The query returns columns of a matching type that the model does not use: ${joinNames(candidates)}. One of them may be the new name.`
           : '';
-    return { title: `The query no longer returns ${f.subject.key}`, sentence: `The model uses this column and the result of the dataset's query does not have it.${rename}` };
+    return { title: `The query no longer returns ${f.subject.key}`, sentence: `The model uses this column and the result of the table's query does not have it.${rename}` };
   },
   query_column_type_changed: (f) => {
     const from = evidenceText(f.evidence, 'storedType');
@@ -594,7 +595,7 @@ const TEXT: Record<DoctorFindingCode, (f: FindingTextInput) => FindingText> = {
     const columns = evidenceNames(f.evidence, 'columns');
     const count = evidenceNumber(f.evidence, 'count') ?? Math.max(columns.length, 1);
     return {
-      title: `The query of dataset ${f.subject.key} returns ${plural(count, 'column')} the model does not use`,
+      title: `The query of table ${f.subject.key} returns ${plural(count, 'column')} the model does not use`,
       sentence: `${columns.length > 0 ? `${joinNames(columns, count)}. ` : ''}Nothing is broken; add a field if the business needs questions about ${count === 1 ? 'it' : 'them'}.`,
     };
   },
@@ -603,12 +604,12 @@ const TEXT: Record<DoctorFindingCode, (f: FindingTextInput) => FindingText> = {
     const key = columns.length > 0 ? `${columns.length === 1 ? 'The key' : 'The key columns'} ${joinNames(columns)}` : 'The primary key';
     const nulls = f.evidence.reason === 'key_has_nulls';
     return {
-      title: `The primary key of dataset ${f.subject.key} ${nulls ? 'has empty values' : 'is not unique'}`,
-      sentence: `${key} ${nulls ? `${columns.length > 1 ? 'hold' : 'holds'} rows with no value` : `${columns.length > 1 ? 'repeat' : 'repeats'} in the result of the query${f.evidence.hasNulls === true ? ', and some rows have no value' : ''}`}. Joins to this dataset can repeat or lose rows, so totals may be wrong.`,
+      title: `The primary key of table ${f.subject.key} ${nulls ? 'has empty values' : 'is not unique'}`,
+      sentence: `${key} ${nulls ? `${columns.length > 1 ? 'hold' : 'holds'} rows with no value` : `${columns.length > 1 ? 'repeat' : 'repeats'} in the result of the query${f.evidence.hasNulls === true ? ', and some rows have no value' : ''}`}. Joins to this table can repeat or lose rows, so totals may be wrong.`,
     };
   },
   query_key_inconclusive: (f) => ({
-    title: `The primary key of dataset ${f.subject.key} could not be checked`,
+    title: `The primary key of table ${f.subject.key} could not be checked`,
     sentence: `${reason(f.evidence, QUERY_REASONS).trim() || 'The check did not finish.'}${tableAt(f.evidence)} The key is not reported as unique.`,
   }),
   examination_incomplete: (f) => {
@@ -657,10 +658,10 @@ export const domainText = (domain: string) => (/\bdomain$/i.test(domain) ? domai
 
 type TreatmentText = (option: TreatmentOption, f: FindingTextInput) => string;
 
-/** "the dataset a", "the datasets a and b": a treatment names one in `one`, or all of them in `many`. */
+/** "the table a", "the tables a and b": a treatment names one in `one`, or all of them in `many`. */
 function named(o: TreatmentOption, one: string, many: string, fallback: string): string {
   const names = paramList(o, many).length > 0 ? paramList(o, many) : [paramText(o, one) ?? fallback];
-  return `the ${names.length === 1 ? one : many} ${joinNames(names)}`;
+  return `the ${kindWord(names.length === 1 ? one : many)} ${joinNames(names)}`;
 }
 
 const datasetOf = (o: TreatmentOption, f: FindingTextInput) => paramText(o, 'dataset') ?? f.subject.dataset ?? f.subject.key;
@@ -679,7 +680,7 @@ function inputTable(o: TreatmentOption, fallback: string): string {
 /** #676: what to do about the table that kept a check over a dataset query from running, by the reason. */
 function queryInputText(o: TreatmentOption, again: string): string | null {
   const dataset = paramText(o, 'dataset');
-  const query = dataset ? `the query of dataset ${dataset}` : 'the query of the dataset';
+  const query = dataset ? `the query of table ${dataset}` : 'the query of the table';
   switch (paramText(o, 'reason')) {
     case 'input_type_not_supported': {
       const column = paramText(o, 'column');
@@ -719,15 +720,15 @@ const TREATMENT: Record<TreatmentAction, TreatmentText> = {
     f.code === 'query_column_type_changed' || f.code === 'query_new_column'
       ? f.code === 'query_new_column'
         ? 'Add a field for it in the semantic model if the business needs questions about it.'
-        : 'Open the dataset in the semantic model and correct the type of the field, or change the query.'
+        : 'Open the table in the semantic model and correct the type of the field, or change the query.'
       : f.code === 'table_unreadable'
-      ? 'State in the semantic model which connection the dataset is on, then run the check-up again.'
+      ? 'State in the semantic model which connection the table is on, then run the check-up again.'
       : 'Correct the relationship or key in the semantic model.',
   regenerate_datasets: (o, f) => {
     const datasets = paramList(o, 'datasets');
     const names = datasets.length > 0 ? datasets : [datasetOf(o, f)];
     if (f.code === 'new_column') return `Regenerate ${joinNames(names)} if the business needs questions about the new ${(evidenceNumber(f.evidence, 'count') ?? 1) === 1 ? 'column' : 'columns'}.`;
-    return `Regenerate ${names.length === 1 ? 'the dataset' : 'the datasets'} ${joinNames(names)} so the fields and what uses them are rebuilt and checked.`;
+    return `Regenerate ${names.length === 1 ? 'the table' : 'the tables'} ${joinNames(names)} so the fields and what uses them are rebuilt and checked.`;
   },
   add_tables: (o) =>
     paramList(o, 'tables').length === 1 ? 'Add it to the semantic model if the business needs questions about it.' : 'Add them to the semantic model if the business needs questions about them.',
@@ -737,7 +738,7 @@ const TREATMENT: Record<TreatmentAction, TreatmentText> = {
       : 'Review the relationship. Keep it and accept the caveat, correct its columns, or ask the data owner about the rows.',
   rebuild_ontology: () => 'Rebuild the ontology. Chats, preferences and business concepts are kept.',
   open_concept_mapping: (o, f) =>
-    `Map ${paramList(o, 'concepts').length > 1 ? joinNames(paramList(o, 'concepts')) : (paramText(o, 'concept') ?? concept(f) ?? 'the concept')} to another dataset, or leave ${itOrThem(o, 'concepts')} until the data returns. The definition is kept.`,
+    `Map ${paramList(o, 'concepts').length > 1 ? joinNames(paramList(o, 'concepts')) : (paramText(o, 'concept') ?? concept(f) ?? 'the concept')} to another table, or leave ${itOrThem(o, 'concepts')} until the data returns. The definition is kept.`,
   edit_verified_query: () => 'Change the SQL of the verified query, or delete it.',
   revalidate_verified_query: () => 'Validate the verified query again. Change its SQL if it still fails.',
   refresh_value_index: () => 'Refresh the stored values.',
@@ -750,9 +751,9 @@ const TREATMENT: Record<TreatmentAction, TreatmentText> = {
   open_model_validation: () => 'Open the semantic model and choose “Validate against Ossie” to see each problem.',
   edit_query: (o, f) =>
     f.code === 'query_dry_run_inconclusive'
-      ? `State the connection of the dataset ${datasetOf(o, f)} in the semantic model, then run the check-up again.`
-      : `Edit the query of dataset ${datasetOf(o, f)}, test it, then run the check-up again.`,
-  choose_key: (o, f) => `Choose a primary key for dataset ${datasetOf(o, f)} that is unique and never empty, or change its query so that it returns one row per key.`,
+      ? `State the connection of the table ${datasetOf(o, f)} in the semantic model, then run the check-up again.`
+      : `Edit the query of table ${datasetOf(o, f)}, test it, then run the check-up again.`,
+  choose_key: (o, f) => `Choose a primary key for table ${datasetOf(o, f)} that is unique and never empty, or change its query so that it returns one row per key.`,
   rerun_checkup: (_, f) => sameResultText(f) ?? (needsFullExamination(f.code) ? 'Run the full examination again.' : 'Run the check-up again.'),
   none: () => 'No treatment is needed.',
 };
@@ -830,7 +831,7 @@ export const checkedText = (layer: DoctorLayer, checked: number) => `${plural(ch
 const NOTES: Record<string, (n: number | null) => string> = {
   schemas_not_listed: (n) =>
     n === null ? 'Some schemas could not be listed, so new tables in them are unknown.' : `${plural(n, 'schema')} could not be listed, so new tables in ${n === 1 ? 'it' : 'them'} are unknown.`,
-  dataset_without_table: (n) => `${some(n, 'dataset')} not compared: the source is not a single table.`,
+  dataset_without_table: (n) => `${some(n, 'table')} not compared: the source is not a single table of the database.`,
   types_not_compared: (n) => `${some(n, 'column type')} not compared.`,
   computed_fields_not_compared: (n) => `${some(n, 'calculated field')} not compared with the source.`,
   ontology_building: () => 'The ontology was being built, so it was not examined.',

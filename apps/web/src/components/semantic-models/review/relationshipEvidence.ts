@@ -118,7 +118,7 @@ export function proofSentence(el: Pick<ModelElement, 'checkStatus' | 'reasonCode
     case 'passed':
       return typeof ratio === 'number' ? `Join returned rows. ${percent(ratio)} match` : 'Join returned rows';
     case 'inconclusive':
-      if (el.reasonCode === QUERY_DATASET_NOT_SUPPORTED_YET) return 'Not checked yet: one of its datasets comes from a query';
+      if (el.reasonCode === QUERY_DATASET_NOT_SUPPORTED_YET) return 'Not checked yet: one of its tables comes from a query';
       return `Not proven: ${NOT_PROVEN[el.reasonCode ?? ''] ?? (el.reasonCode ? el.reasonCode.replace(/_/g, ' ') : 'the proof could not finish')}`;
     case 'failed':
       if (el.reasonCode === 'no_better_than_chance') return 'Match no better than chance';

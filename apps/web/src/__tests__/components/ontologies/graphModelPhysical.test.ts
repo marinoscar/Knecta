@@ -95,7 +95,7 @@ describe('fields inside dataset cards', () => {
     const els = buildElements(graph, { showFields: true, showMetrics: true });
     expect(countElements(els)).toEqual({ datasets: 2, metrics: 0, fields: 4, joins: 1 });
     expect(legendEntries(els).map((e) => e.key)).toEqual(['dataset', 'relates']);
-    expect(countText(countElements(els), { showMetrics: true })).toBe('2 datasets \u00b7 1 join \u00b7 4 fields');
+    expect(countText(countElements(els), { showMetrics: true })).toBe('2 tables \u00b7 1 join \u00b7 4 fields');
   });
 });
 

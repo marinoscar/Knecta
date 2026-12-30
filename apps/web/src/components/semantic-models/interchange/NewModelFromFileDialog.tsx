@@ -40,6 +40,7 @@ import { datasetsPerSource } from './importSources';
 import { answersForRequest, askedSources, isAnswered, MAX_MODEL_NAME, mergeAsked, modelNameFrom, resolveAnswers, severalDatabases, withDatabases, type SourceName } from './newModelSources';
 import { NewModelSourceStep } from './NewModelSourceStep';
 import { Ossie03Notice } from './Ossie03Notice';
+import { kindWord } from '../../shell/flowText';
 
 export interface NewModelFromFileDialogProps {
   onClose: () => void;
@@ -49,7 +50,7 @@ export interface NewModelFromFileDialogProps {
 const NAME_TAKEN = 'A semantic model already has this name. Choose another one.';
 
 function countsText(counts: Record<ElementKind, number>): string {
-  const parts = ELEMENT_KINDS.map((k) => plural(counts[k], k));
+  const parts = ELEMENT_KINDS.map((k) => plural(counts[k], kindWord(k)));
   return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
 }
 
@@ -266,7 +267,7 @@ export function NewModelFromFileDialog({ onClose, onCreated }: NewModelFromFileD
                   <Box component="ul" sx={{ m: 0, pl: 2.5 }}>
                     {preview.databasesChanged.map((d) => (
                       <Typography key={`${d.from} ${d.to}`} component="li" variant="body2" sx={{ overflowWrap: 'anywhere' }}>
-                        {`${d.from} in the document becomes ${d.to} in ${plural(d.datasets, 'dataset')}`}
+                        {`${d.from} in the document becomes ${d.to} in ${plural(d.datasets, 'table')}`}
                       </Typography>
                     ))}
                   </Box>

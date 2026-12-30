@@ -2465,6 +2465,10 @@ The chip is `size="small"`, `maxWidth: 100%`, `flexShrink: 0`, carries `data-sta
 | Search placeholders say what is searched | "Search settings" |
 | The CLI uses the same words (§12.9) | "Not authenticated" |
 
+**"Table", not "dataset" (#1508).** In text a person reads (labels, buttons, messages, accessible names, help) a dataset of a semantic model is a **table**, and one from a query is a **table from a query**. `dataset` stays in code, route names, addresses, JSON, exported files, workbook sheet and column names, logs, prompts and the CLI. Where a table of the database and a table of the model meet in one sentence, say "table of the database" and "table of the semantic model". A word built from an element's kind goes through `kindWord` (`components/shell/flowText.ts`).
+
+**The parts, told apart the same way.** The page headers, empty lists and home take each part's question and sentence from `FLOW` in `components/shell/flowText.ts`: connections ("Where is the data?"), semantic models ("What is in the data?"), ontologies ("What does the business mean?"). An empty list also names the next step.
+
 Navigation names: use the **full label** (Chats, Semantic models, Data import, Administration) everywhere except the collapsed rail and the phone bar, which use the compact label (Chats, Models, Import, Admin). The feature itself is still called the Data Agent outside the navigation.
 
 ---

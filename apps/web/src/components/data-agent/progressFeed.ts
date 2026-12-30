@@ -346,7 +346,7 @@ function namesText(value: unknown): string | null {
   }
   if (names.length === 0) {
     const c = value && typeof value === 'object' ? n((value as Record<string, unknown>).count) : null;
-    return c !== null ? count(c, 'dataset') : null;
+    return c !== null ? count(c, 'table') : null;
   }
   const shown = names.slice(0, 4);
   more += names.length - shown.length;
@@ -593,7 +593,7 @@ function buildActivity(events: DataAgentStreamEvent[], options: ActivityOptions)
             break;
           case 'datasets_found': {
             const c = n(d.count);
-            add(lane, `ds:${lane}:${at}`, at, 'Searching the ontology', c !== null ? `${count(c, 'dataset')} ${c === 1 ? 'matches' : 'match'}` : undefined, 'normal', e.kind);
+            add(lane, `ds:${lane}:${at}`, at, 'Searching the ontology', c !== null ? `${count(c, 'table')} ${c === 1 ? 'matches' : 'match'}` : undefined, 'normal', e.kind);
             break;
           }
           case 'joins_resolved': {
@@ -740,7 +740,7 @@ function buildActivity(events: DataAgentStreamEvent[], options: ActivityOptions)
             const ds = n(d.datasets) ?? 0;
             const cs = n(d.concepts) ?? 0;
             const unmapped = n(d.unmapped) ?? 0;
-            let detail = `${count(ds, 'dataset')} mapped from ${count(cs, 'concept')}`;
+            let detail = `${count(ds, 'table')} mapped from ${count(cs, 'concept')}`;
             if (unmapped > 0) detail += ` · ${count(unmapped, 'concept')} ${unmapped === 1 ? 'has' : 'have'} no data yet`;
             add(lane, `located:${lane}:${at}`, at, 'Locating the data', detail, 'normal', e.kind);
             break;

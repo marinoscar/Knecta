@@ -83,13 +83,13 @@ describe('OntologyGraph', () => {
 
   it('lists only the kinds on screen in the legend', () => {
     const { rerender } = render(<OntologyGraph graph={mockGraph} />);
-    expect(legendLabels()).toEqual(['Dataset', 'Metric', 'Join', 'Uses']);
+    expect(legendLabels()).toEqual(['Table', 'Metric', 'Join', 'Uses']);
 
     rerender(<OntologyGraph graph={mockGraph} showFields />);
-    expect(legendLabels()).toEqual(['Dataset', 'Metric', 'Join', 'Uses']);
+    expect(legendLabels()).toEqual(['Table', 'Metric', 'Join', 'Uses']);
 
     rerender(<OntologyGraph graph={mockGraph} showMetrics={false} />);
-    expect(legendLabels()).toEqual(['Dataset', 'Join']);
+    expect(legendLabels()).toEqual(['Table', 'Join']);
   });
 
   it('shows the empty state for a graph with no nodes', () => {
@@ -100,7 +100,7 @@ describe('OntologyGraph', () => {
 
   it('names the drawing for assistive technology', () => {
     render(<OntologyGraph graph={mockGraph} />);
-    expect(screen.getByRole('img', { name: /2 datasets, 1 metric, 1 join/ })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /2 tables, 1 metric, 1 join/ })).toBeInTheDocument();
   });
 
   it('destroys the instance on unmount', () => {
@@ -137,7 +137,7 @@ describe('OntologyGraph', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Re-arrange' }));
       expect(cy.calls.layout.length).toBeGreaterThan(layouts);
       expect(cy.calls.fit).toHaveLength(3);
-      expect(screen.getByText('2 datasets \u00b7 1 join \u00b7 7 metrics')).toBeInTheDocument();
+      expect(screen.getByText('2 tables \u00b7 1 join \u00b7 7 metrics')).toBeInTheDocument();
     });
 
     it('labels joins with their columns and toggles the labels', () => {
@@ -169,7 +169,7 @@ describe('OntologyGraph', () => {
     it('finds a dataset by display label or technical name, centres it and opens it', () => {
       const onNodeClick = vi.fn();
       render(<OntologyGraph graph={joined} onNodeClick={onNodeClick} />);
-      const input = screen.getByRole('combobox', { name: 'Find a dataset or metric' });
+      const input = screen.getByRole('combobox', { name: 'Find a table or metric' });
       fireEvent.change(input, { target: { value: 'CUSTOMER ORD' } });
       fireEvent.click(screen.getByRole('option', { name: /customer orders/i }));
       expect(onNodeClick).toHaveBeenCalledWith(joined.nodes[0]);
