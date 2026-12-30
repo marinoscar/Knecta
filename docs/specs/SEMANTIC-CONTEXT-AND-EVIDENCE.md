@@ -6,17 +6,18 @@ Make context and evidence the core of how Knecta builds a semantic model, and ma
 
 | Point | State |
 |---|---|
-| Built | SCE.2 ([section 9](#9-measurement-without-a-model-key)): the hard test schema, two component checks and the scale script. SCE.3 ([section 3](#3-context-files), upload, read and storage). SCE.4 ([sections 3.3 to 3.5](#33-storage)): context split into sections and matched to tables. SCE.5 ([sections 3.6 and 3.7](#36-what-a-model-call-gets)): a small context goes whole into every call, a large one is selected per call; the step `read_context`, `report.context` and two settings. SCE.6 ([section 4](#4-wizard-and-draft)): the five-step wizard, the draft on the server and its context files. SCE.7 ([section 7](#7-model-page)): the Context card, editing the context after the run, what a change affects and the update of only that. SCE.8 ([section 6](#6-table-selection-at-scale)): the warehouse runs the catalog search; its Snowflake statements are not verified on an account. SCE.9 ([sections 6.1, 6.2, 6.4 and 6.5](#6-table-selection-at-scale)): the search-first Tables step, adding many tables at once, the selection tray and the tables named in the documents. SCE.10 ([section 6.1](#61-driver-methods)): the Databricks driver for discovery, search and queries, switched off and not verified on a workspace. SCE.11 ([section 8](#8-pipeline-repairs)): the five pipeline repairs and `semanticModel.profiling.randomSample`. SCE.12 ([sections 5.2 to 5.4](#52-one-parse-separate-extractors)): SQL statements read into claims. SCE.13 ([sections 5.1, 5.4 and 5.5](#55-the-run)): a run reads view definitions and SQL files, stores their claims in the step `collect_evidence`, and the evidence summary route; the Snowflake view reading is not verified on an account. SCE.14 ([sections 5.6 and 5.7](#56-how-claims-are-used)): joins in SQL become relationship candidates, the claims inform the describe, relationship and metric prompts, each element records [where it comes from](#57-provenance), and `semanticModel.evidence.minFingerprints`; not measured with a real model (no paid benchmark). SCE.15 (Snowflake only): query history as a third source, switched per connection; **off by default and not verified on a Snowflake account**; the filter "Queried in 90 days" and use counts of the Tables step ([section 6.4](#64-usage-and-documents-filters)). SCE.16 ([section 7.5](#75-review-by-risk-and-use), [7.4](#74-history-run-report-yaml)): review order by risk and use with the "No source beyond names" filter, "Review first" on the Overview, where each element comes from in the review tabs, and the run report's three blocks. Each later issue adds itself to this row. Every table, route, method, setting and code marked **new** does not exist until the issue that builds it |
-| Built | SCE.20 ([sections 3.6 and 3.7](#36-what-a-model-call-gets), [#1418](https://github.com/marinoscar/knecta/issues/1418)): the context of a call also leaves room for the prompt and the answer |
-| Limits | Values marked **(proposed)** are not measured. The issue that builds them measures or confirms them |
-| Names | Proposed names are the design's. An implementing issue may adjust one, and must then update this spec in the same PR |
+| Built | All issues of the epic. What each one built is in the table below |
+| Not verified | **Snowflake query history** is off by default and was never run on a Snowflake account. The Snowflake view reading and catalog search statements were not run on one either. **Databricks discovery** is switched off and was never run on a workspace |
+| Not measured with a model | No paid answer benchmark was run, because no model key is available. The effect of context and evidence on a real model is not measured |
+| Not built | The "Where context would help most" questions ([#1354](https://github.com/marinoscar/knecta/issues/1354)), database counts on the Connections step, and what [section 15](#15-open-points) lists as out of scope |
+| Limits | The values are those of the code. Figures marked measured were measured; the other defaults are chosen, not measured |
 | Screens | The 14 mocks in [`docs/ux/mocks/semantic-model-context-and-evidence/`](../ux/mocks/semantic-model-context-and-evidence/README.md) are approved and frozen (2026-12-29). Sample data only |
-| Code paths | Read on `main` at `91a5485` |
+| Code paths | Read on `main` at `91a5485`, before the epic |
 | Why | [White paper, section 19](../research/semantic-intelligence-v2-white-paper.md) |
 
 In paths, `S` = `apps/api/src/semantic-models`, `A` = `apps/api/src`, `W` = `apps/web/src`.
 
-Where a mock and this text differ in layout or words, the mock wins. For data, codes and rules, this text wins. [Open points](#15-open-points) lists what a mock shows that this design does not yet settle.
+Where this text and a mock differ in layout or words, the mock was followed unless the [mocks' README](../ux/mocks/semantic-model-context-and-evidence/README.md#built-differently-from-the-mocks) says otherwise. For data, codes and rules, this text wins. [Open points](#15-open-points) lists what a mock shows that this design does not yet settle.
 
 ### Which issue builds which section
 
@@ -40,6 +41,9 @@ Where a mock and this text differ in layout or words, the mock wins. For data, c
 | [9. Measurement without a model key](#9-measurement-without-a-model-key) | SCE.2 |
 | [10. Settings](#10-settings) | Each issue adds its keys; SCE.17 finishes the screen |
 | [UX screenshots](#145-ux-screenshots), phone layouts, documents, the epic PR | SCE.17 |
+| [3.6 and 3.7](#36-what-a-model-call-gets): room for the prompt and the answer | SCE.20 ([#1418](https://github.com/marinoscar/knecta/issues/1418)) |
+| A run that fails because of the AI provider says so | SCE.19 ([#1370](https://github.com/marinoscar/knecta/issues/1370)) |
+| [17. Several servers](#17-several-servers) | SCE.21 ([#1430](https://github.com/marinoscar/knecta/issues/1430)) |
 
 ## Contents
 
@@ -131,7 +135,7 @@ As built in SCE.3 ([#1337](https://github.com/marinoscar/knecta/issues/1337)). D
 - `POST /api/semantic-models/:id/context/files?staged=true|false` answers 202 `{ fileId, jobId, progress }`; `GET` and `DELETE .../context/files/:fileId`. The draft twins (`/drafts/:id/context/files`, SCE.6) take no `staged` (400): a draft is itself unsaved, so a file joins its context at once.
 - For a model, `staged=true` keeps the file out of the context until a `PUT .../context` names it, so the editor's Cancel takes it back.
 
-**Body size.** The upload has its own limit, `CONTEXT_FILE_BODY_LIMIT` (52 MB), and its own location in `infra/nginx/nginx.conf`; `large-body-routes.spec.ts` covers it. Other large routes keep 20 MB.
+**Body size.** The upload has its own limit, `CONTEXT_FILE_BODY_LIMIT` (52 MB), and its own location in `infra/nginx/nginx.conf`; `large-body-routes.spec.ts` covers it. Other large routes keep 20 MB, so one save of a context is at most 20 MB.
 
 **Types:** `.pdf .md .txt .csv .yaml .yml .json .sql`. A PDF is told by its content; the text types by name and an encoding check.
 
@@ -456,7 +460,9 @@ When no connection of the run has a SQL dialect, a file is recorded `skipped` wi
 - **In a run** (`S/evidence/collect-history.ts`). The connections of the run that have it on and were not taken out. At most `maxStatements` per connection, newest first. The text is held in memory for the parse and dropped (rule 4).
 - **Watermark** per model and connection (`semantic_model_history_watermarks`): a regeneration reads only statements that ended after the last read. With it are stored the version of the connection's history settings the read used (`settings_at`), its window (`window_days`) and the tables it looked for (`tables`). It reads everything again when the settings are of another version, the parser version is newer, the window is longer than the one last read, or the last read is older than the window. A table the last read did not look for is read over the whole window. Claims read with other settings are not used by a run, also when its own read fails. The watermark moves only in the transaction that gives the claims to the model, and a read that built on another watermark than the stored one is dropped.
 - **A change during a run.** Both switches and the excluded logins are read from the database just before each connection and again after its read. When they changed (switched off, a login left out, other days), what was read is thrown away: no claim is stored, the watermark stays, and the source is `skipped` with `settings_changed`. A read that has begun is not interrupted. After a change later in the run, its claims are kept but the watermark is removed, so the next run reads everything again.
-- **Several servers.** Every decision comes from the database; nothing about query history is remembered between runs in memory. `settings_at` is a copy of the settings' own time, compared by equality alone, and new tables are found by name, so two servers whose clocks differ decide the same. One rule stays: the end of a read is taken from the clock of the server that reads. A clock that is ahead by more than the [delay allowed for](DATABASE-CONNECTIONS.md#sources-in-snowflake) (2 hours, or 60 seconds for the 7-day source) can miss statements; keep the servers on network time.
+- **Several servers.** Every decision comes from the database; nothing about query history is remembered between runs in memory. `settings_at` is a copy of the settings' own time, compared by equality alone, and new tables are found by name, so two servers whose clocks differ decide the same. One rule stays: the end of a read is taken from the clock of the server that reads. A source can be up to 2 hours behind, so a statement just run is learned by a later run. A clock that is ahead by more than the [delay allowed for](DATABASE-CONNECTIONS.md#sources-in-snowflake) (2 hours, or 60 seconds for the 7-day source) can miss statements; keep the servers on network time.
+
+**The excluded logins** of a connection are Snowflake user names (not the display or login name of a person), compared without letter case.
 
 **Other engines** are not supported. Possible sources, not researched:
 
@@ -477,7 +483,7 @@ The parser is `node-sql-parser`. The shared parsing is in `A/common/sql/` (`sql-
 
 A statement that does not parse is counted per source with a reason code and is never stored as text:
 
-| Code (new) | Meaning |
+| Code | Meaning |
 |---|---|
 | `parse_failed` | The parser cannot read it |
 | `not_a_query` | Not a query |
@@ -585,8 +591,8 @@ New table `semantic_model_evidence_reads`: one row per read of a source: model a
 
 | Key | Label | Where |
 |---|---|---|
-| `read_context` (built, SCE.5) | "Read your context" | First, before `profile_tables` |
-| `collect_evidence` (built, SCE.13) | "Learn from how the data is used" | After the profile, before describe |
+| `read_context` | "Read your context" | First, before `profile_tables` |
+| `collect_evidence` | "Learn from how the data is used" | After the profile, before describe |
 
 The weights are rebalanced, with the same total. It stays one background run.
 
@@ -755,6 +761,8 @@ The route pages by number over the driver's cursor: it reads 500 matches, then t
 | The selection (at most 2,000 tables) | The draft, then the run | As the draft and run are |
 | A copy or search index of a warehouse catalog | **Nowhere** | |
 
+A usage answer can be up to 15 minutes old.
+
 **Knecta stores no copy of a warehouse catalog.** The 5-minute in-memory listing cache stays. Nothing of a catalog is written to PostgreSQL.
 
 ### 6.4 Usage and documents filters
@@ -807,7 +815,7 @@ Built in SCE.7 (`W/components/semantic-models/context/ContextCard.tsx`). The Ove
 
 ![The same page when no context was given](../ux/mocks/semantic-model-context-and-evidence/08-model-without-context.png)
 
-"Review first" saying where an item came from is SCE.16. The "Where context would help most" questions of this mock are **not part of this epic**. They are follow-up [#1354](https://github.com/marinoscar/knecta/issues/1354), built after SCE.16 ([#1350](https://github.com/marinoscar/knecta/issues/1350)) from stored provenance and review rank, in code with no model call.
+"Review first" says where an item came from ([7.5](#75-review-by-risk-and-use)). The "Where context would help most" questions of this mock are **not part of this epic**. They are follow-up [#1354](https://github.com/marinoscar/knecta/issues/1354), built after SCE.16 ([#1350](https://github.com/marinoscar/knecta/issues/1350)) from stored provenance and review rank, in code with no model call.
 
 ### 7.2 Changing the context of a model
 
@@ -1022,6 +1030,28 @@ What generation and catalog search did on 2026-12-29, at commit `2f1d773`.
 
 The second complete search is still slow because the listing cache keeps 6,666 listings and the catalog has 10,000 schemas.
 
+### After
+
+The same checks and the scale script, run again on 2026-12-30 with the whole epic in place (SCE.17). Compare with [Before](#before). The hard schema is a test schema made for this epic, so its figures show that the changes work, not what a real warehouse will give.
+
+| Figure | Before | After |
+|---|---|---|
+| Relationship candidates, in gold (14 in gold) | 6, 3 | 15, 12 |
+| Relationships kept after the proof, in gold | 4, 3 | 13, 12 |
+| Recall and precision of the kept ones | 21%, 75% | 86%, 92% |
+| The same with one SQL file as evidence | no evidence from SQL | 15 kept, 14 in gold: 100%, 93% |
+| Relationships outside gold that passed the proof | 1 | 1 (the same one) |
+| Profile of `shipments`: distinct `status_code` values seen (whole table 5) | 1 | 5 |
+| Profile of `shipments`: `booking_channel` values seen (whole table 3) | 1 | 3 |
+| Catalog search over 200,000 tables, first request | 8.15 s, 1,244 of 20,000 matches | 0.09 to 0.12 s, 20,000 of 20,000 |
+| The same, one schema | 0.04 s | 0.06 to 0.08 s |
+| Listings or answers kept in memory after it | 6,666 | 4 |
+| Section matching: precision, recall | did not exist | 87.0%, 95.2% |
+| Text of a 500-page PDF (text only) | did not exist | 1.1 to 1.5 s, reader at most 128 MB |
+
+- **What got slower:** a search inside one schema. It now asks the database instead of reading a kept listing.
+- **Not measured:** the effect on the answers of a real model (no model key), Snowflake and Databricks on an account, and a PDF with many images.
+
 ### Catalog search after SCE.8
 
 The same catalog and machine, on 2026-12-29, with the search run by PostgreSQL:
@@ -1037,21 +1067,21 @@ The target of 3 s for the first page is met. Nothing is listed schema by schema,
 
 ## 10. Settings
 
-Block `semanticModel`, all editable at Administration > Semantic models. Each key is added to both `semanticModelSettingsSchema` and `semanticModelSettingsPatchSchema` (`A/common/schemas/settings.schema.ts`). All are **new**. Ranges and defaults are proposed for the keys not marked built.
+Block `semanticModel`, all editable at Administration > Semantic models, in the group **Context and evidence**. Each key is added to both `semanticModelSettingsSchema` and `semanticModelSettingsPatchSchema` (`A/common/schemas/settings.schema.ts`). All are built. An older server that saves settings while old and new servers run side by side sets these keys back to their defaults ([section 18](#18-updating-with-old-and-new-servers-side-by-side)): check the group after an update.
 
 | Key (under `semanticModel`) | Default | Range | Meaning |
 |---|---|---|---|
-| `context.wholeShare` | 0.25 | 0.05–0.9 | Share of the window up to which every call gets the whole context (built, SCE.5) |
-| `context.callShare` | 0.40 | 0.1–0.9 | Most share of the window a call's context takes in selected mode; not smaller than `wholeShare`, else 400 (built, SCE.5) |
-| `context.files.maxPdfMb` | 50 | 1–50 | Largest PDF (built, SCE.3) |
-| `context.files.maxPages` | 1000 | 10–5000 | Most pages of a PDF (built, SCE.3) |
-| `evidence.enabled` | true | on, off | Evidence from SQL as a whole; off: a run skips the step (built, SCE.13) |
-| `evidence.views.enabled` | true | on, off | Read view definitions; SQL files are still read (built, SCE.13) |
-| `evidence.queryHistory.enabled` | **false** | on, off | The query history feature (built, SCE.15); off until seen to work on a real account. Each connection still has its own switch |
-| `evidence.queryHistory.defaultDays` | 90 | 7–365 | Window a connection starts with (built, SCE.15) |
-| `evidence.queryHistory.maxStatements` | 50000 | 1000–500000 | Most statements read per connection in a run; the rest is not read later (built, SCE.15; not measured) |
-| `evidence.minFingerprints` | 3 | 1–100 | Distinct statements of a query history before its join is a candidate; a join in a view or a SQL file is always tried (built, SCE.14) |
-| `profiling.randomSample` | true | on, off | Random profile sample where the engine can |
+| `context.wholeShare` | 0.25 | 0.05–0.9 | Share of the window up to which every call gets the whole context |
+| `context.callShare` | 0.40 | 0.1–0.9 | Most share of the window a call's context takes in selected mode; not smaller than `wholeShare`, else 400 |
+| `context.files.maxPdfMb` | 50 | 1–50 | Largest PDF |
+| `context.files.maxPages` | 1000 | 10–5000 | Most pages of a PDF |
+| `evidence.enabled` | true | on, off | Evidence from SQL as a whole; off: a run skips the step |
+| `evidence.views.enabled` | true | on, off | Read view definitions; SQL files are still read |
+| `evidence.queryHistory.enabled` | **false** | on, off | The query history feature; off until seen to work on a real account. Each connection still has its own switch |
+| `evidence.queryHistory.defaultDays` | 90 | 7–365 | Window a connection starts with |
+| `evidence.queryHistory.maxStatements` | 50000 | 1000–500000 | Most statements read per connection in a run; the rest is not read later (not measured) |
+| `evidence.minFingerprints` | 3 | 1–100 | Distinct statements of a query history before its join is a candidate; a join in a view or a SQL file is always tried |
+| `profiling.randomSample` | true | on, off | Random profile sample where the engine can take one ([section 8](#8-pipeline-repairs)) |
 
 ## 11. Security, privacy and permissions
 
@@ -1089,7 +1119,7 @@ No new permission.
 
 ## 12. API summary
 
-Error codes marked (new) are proposed. Every route also answers 401 and 403 as usual.
+Every route below is built. Every route also answers 401 and 403 as usual.
 
 | Route | New or changed | Permission | Statuses and codes |
 |---|---|---|---|
@@ -1102,11 +1132,11 @@ Error codes marked (new) are proposed. Every route also answers 401 and 403 as u
 | `PUT /api/semantic-models/drafts/:id/context` | Built (SCE.6) | `semantic_models:generate` | 200; 400; 404 (`DRAFT_NOT_FOUND`, `CONTEXT_FILE_NOT_FOUND`); 409 `CONTEXT_FILE_LIMIT`; 413; 503 `BULK_TIMEOUT` |
 | `POST /api/semantic-models/drafts/:id/context/files` | Built (SCE.6) | `semantic_models:generate` | 202; 400 (also `staged`); 404; 409 `CONTEXT_FILE_LIMIT`; 413; 422 `UNSUPPORTED_TYPE`; 429 |
 | `POST /api/semantic-models/:id/context/files` | Built (SCE.3) | `semantic_models:write` | 202; 400; 404; 409 `SEMANTIC_MODEL_DELETING`, `CONTEXT_FILE_LIMIT`; 413; 422 `UNSUPPORTED_TYPE`; 429 |
-| `GET .../context/files/:fileId` (draft and model) | Built | As the upload, or `semantic_models:read` for a model | 200; 404 `CONTEXT_FILE_NOT_FOUND` (new) |
+| `GET .../context/files/:fileId` (draft and model) | Built | As the upload, or `semantic_models:read` for a model | 200; 404 `CONTEXT_FILE_NOT_FOUND` |
 | `DELETE .../context/files/:fileId` (draft and model) | Built | As the upload | 204; 404; 409 `SEMANTIC_MODEL_DELETING` |
 | `POST /api/semantic-models/:id/context/impact` | Built (SCE.7) | `semantic_models:write` | 200; 400; 404 (also `CONTEXT_FILE_NOT_FOUND`); 409 `CONTEXT_FILE_READING`, `CONTEXT_FILE_LIMIT`, `SEMANTIC_MODEL_DELETING`; 413; 429 `TOO_MANY_REQUESTS`; 504 `REQUEST_TIMED_OUT` |
 | `GET /api/semantic-models/:id/evidence/summary` | Built (SCE.13) | `semantic_models:read` | 200; 404 |
-| `GET /api/semantic-models/:id/context/sections/:sectionId` | New (SCE.14, built) | `semantic_models:read` | 200 `{ id, partId, title, fileName, kind, heading, pageFrom, pageTo, text }`; 404 `CONTEXT_SECTION_NOT_FOUND` when the text was split again or removed |
+| `GET /api/semantic-models/:id/context/sections/:sectionId` | Built (SCE.14) | `semantic_models:read` | 200 `{ id, partId, title, fileName, kind, heading, pageFrom, pageTo, text }`; 404 `CONTEXT_SECTION_NOT_FOUND` when the text was split again or removed |
 | `GET /api/semantic-models/:id/context` | Changed: parts carry file data and read status (SCE.3) and `sections: { total, general, targeted }` (SCE.4); `limits` (SCE.6) | `semantic_models:read` | 200; 404 |
 | `PUT /api/semantic-models/:id/context` | Changed (SCE.3): a part by `id` alone | `semantic_models:write` | 200; 404 (`CONTEXT_FILE_NOT_FOUND`); 409 `MODEL_VERSION_STALE`, `CONTEXT_FILE_READING`, `CONTEXT_FILE_LIMIT`, `SEMANTIC_MODEL_DELETING`; 428 |
 | `POST /api/semantic-models/runs` | Changed (SCE.6): `draftId` | `semantic_models:generate`, `connections:read` | 201; 400 `DRAFT_INCOMPLETE`; 404 (also `DRAFT_NOT_FOUND`); 409 as today, `CONTEXT_FILE_READING`, `DRAFT_CHANGED`; 422 `CONTEXT_EXCEEDS_MODEL_WINDOW`, `SELECTION_TOO_LARGE`, `SOURCE_NOT_DISCOVERABLE`; 429 `TOKEN_BUDGET_EXCEEDED` |
@@ -1143,6 +1173,8 @@ No table holds a warehouse catalog.
 
 ## 14. Tests
 
+How to run them: [`TESTING.md`](../TESTING.md). The lists below name what the tests cover.
+
 ### 14.1 Unit
 
 - Type detection and each `read_code`; the limits.
@@ -1178,7 +1210,11 @@ No table holds a warehouse catalog.
 
 ### 14.5 UX screenshots
 
-The new screens are added to `scripts/ux-screens/web.mjs` (headful, never headless), with phone layouts and 44 px touch targets (SCE.17). The mocks draw desktop only.
+The new screens are in `scripts/ux-screens/web.mjs` (headful, never headless), with phone layouts and 44 px touch targets. The mocks draw desktop only; where the screens differ is listed in the [mocks' README](../ux/mocks/semantic-model-context-and-evidence/README.md#built-differently-from-the-mocks).
+
+### 14.6 End to end
+
+`tests/e2e/specs/semantic-context.spec.ts` with `scripts/e2e/semantic-context-setup.mjs`: the whole journey on the hard test schema, with a stand-in model ([`TESTING.md`](../TESTING.md#in-the-browser-semantic-context-journey-1351)).
 
 ## 15. Open points
 
@@ -1187,26 +1223,23 @@ The new screens are added to `scripts/ux-screens/web.mjs` (headful, never headle
 1. "Add the whole schema" is a snapshot, not a standing rule. Its tables are resolved when the schema is added and stored as a list, so a person reviews what they chose and the 2,000-table limit stays predictable. New tables of the schema appear later under "Schema changes" on the model page.
 2. The "Where context would help most" questions are not part of epic [#1334](https://github.com/marinoscar/knecta/issues/1334). The empty Context card ships plain ("No context yet", "Add context", "Add files"). The questions are follow-up [#1354](https://github.com/marinoscar/knecta/issues/1354), built after SCE.16 ([#1350](https://github.com/marinoscar/knecta/issues/1350)) from stored provenance and review rank, in code with no model call.
 
-**To settle while building**
-
-| Point | Why it is open | Issue |
-|---|---|---|
-| Database counts on the Connections step (mock 03) | SCE.15 counts statements and people; databases are not counted | SCE.17 |
-| The default of `evidence.minFingerprints` (3) | It acts only on query history, which is off by default and was never read on a real account, so it is not measured | - |
-| Effect of the observed usage blocks on a real model | No model key; the paid benchmark was not run | - |
-| Two conditions of one `ON` are one composite join; a `CASE` metric does not match a PostgreSQL view ([known limits](#57-provenance)) | Claims keep a join as written, and PostgreSQL prints a view with casts | - |
-| Databricks discovery is written and switched off | No workspace was available: [the checklist](DATABASE-CONNECTIONS.md#databricks-discovery-switched-off) has to be followed first | SCE.10 |
-
-**Settled by SCE.15:** a draft's choice can only leave a connection out. Switching on from a card switches the connection on for every model and needs `connections:write`.
-
-**Open after SCE.15**
+**Not settled**
 
 | Point | State |
 |---|---|
-| The Snowflake statements on a real account | Not verified ([list](DATABASE-CONNECTIONS.md#not-verified)). The feature stays off by default until then |
-| Other engines | Not supported ([5.1](#51-sources)) |
-| "queried in 90 days" in a chip of the selection (mock 04) | The chip names the search text only (`Search "order" · 318`); a draft stores no other way a table was added |
-| "Most queried first" for the databases of the browse list (mock 04) | They are listed by name: the server pages them |
+| Database counts on the Connections step (mock 03) | Not built. The line counts queries and people: a count of databases needs a second read of the history |
+| The default of `evidence.minFingerprints` (3) | Not measured. It acts only on query history, which is off by default and was never read on a real account |
+| Effect of the observed usage blocks on a real model | Not measured: no model key, so the paid benchmark was not run |
+| Two conditions of one `ON` are one composite join; a `CASE` metric does not match a PostgreSQL view ([known limits](#57-provenance)) | Accepted limits. Claims keep a join as written, and PostgreSQL prints a view with casts |
+| Databricks discovery | Written and switched off. No workspace was available: [the checklist](DATABASE-CONNECTIONS.md#databricks-discovery-switched-off) has to be followed first |
+| The Snowflake statements on a real account | Not verified ([list](DATABASE-CONNECTIONS.md#not-verified)). Query history stays off by default until then |
+| Query history of other engines | Not supported ([5.1](#51-sources)) |
+
+**Settled by SCE.15**
+
+- A draft's choice can only leave a connection out. Switching on from a card switches the connection on for every model and needs `connections:write`.
+- A chip of the selection names the search text only (`Search "order" · 318`, not "queried in 90 days" as in mock 04): a draft stores no other way a table was added.
+- The databases of the browse list are listed by name, not "Most queried first": the server pages them.
 
 **Settled by SCE.9**
 
@@ -1214,7 +1247,6 @@ The new screens are added to `scripts/ux-screens/web.mjs` (headful, never headle
 - The top line counts databases only once every chosen connection has listed them.
 - A common word that happens to be a table name is not found in the documents without its schema.
 - "In your documents" and the database filter are always shown; an empty result explains itself. Table rows show no row counts.
-- The screenshots of the step are regenerated in SCE.17.
 
 **Settled by SCE.5:** the run view shows every stored step, `read_context` first (up to nine rows, not the seven of mock 06); the query history lines of the report are built (SCE.15).
 
@@ -1243,18 +1275,20 @@ The new screens are added to `scripts/ux-screens/web.mjs` (headful, never headle
 
 ## 16. What changes in other documents
 
-Each issue updates what it changes, in its own PR.
+Each issue updated these in its own PR, and SCE.17 checked them against the code.
 
-| Document | Change | Issue |
-|---|---|---|
-| `AGENTS.md`, "Generation context rules" | The "never cut" rule is replaced (done) | SCE.5 |
-| `AGENTS.md`, "API Endpoints", "Database Tables", settings list | New routes, tables and keys | Each |
-| [`docs/API.md`](../API.md) | New and changed routes | Each |
-| [`SEMANTIC-MODELS.md`](SEMANTIC-MODELS.md) | Generation context, run steps, evidence, provenance | SCE.3–SCE.7, SCE.11–SCE.16 |
-| [`DATABASE-CONNECTIONS.md`](DATABASE-CONNECTIONS.md), "Catalog" | Search, tree, usage, query history | SCE.8, SCE.10, SCE.15 |
-| [`DATA_AGENT.md`](DATA_AGENT.md) | An unproven join is not used | SCE.11 |
-| [`SETTINGS.md`](SETTINGS.md) | The keys of section 10 | Each |
-| [`docs/UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md) | Any new pattern of the wizard or the card | SCE.6, SCE.7, SCE.9 |
+| Document | What it holds of this design |
+|---|---|
+| `AGENTS.md` | Routes, tables, settings and the generation context rules (the "never cut" rule was replaced) |
+| [`docs/API.md`](../API.md) | New and changed routes and error codes |
+| [`SEMANTIC-MODELS.md`](SEMANTIC-MODELS.md) | Generation context, context files, drafts, run steps, evidence, provenance, the screens |
+| [`DATABASE-CONNECTIONS.md`](DATABASE-CONNECTIONS.md) | Catalog search, tree, usage, view definitions, query history, Databricks |
+| [`DATA_AGENT.md`](DATA_AGENT.md) | A join that is not proven is not used |
+| [`SETTINGS.md`](SETTINGS.md) | The keys of section 10 |
+| [`SECURITY-ARCHITECTURE.md`](../SECURITY-ARCHITECTURE.md) | Context files, evidence from SQL and query history |
+| [`ARCHITECTURE.md`](../ARCHITECTURE.md) | The new background jobs and tables |
+| [`UX-DESIGN-SYSTEM.md`](../UX-DESIGN-SYSTEM.md) | The patterns of the wizard, the card and the run report |
+| [`TESTING.md`](../TESTING.md) | The component checks, the scale script and the end-to-end journey |
 
 ## 17. Several servers
 
