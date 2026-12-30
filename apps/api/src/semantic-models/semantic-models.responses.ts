@@ -1080,6 +1080,28 @@ export const LossyMappingSchema = component(
   }).describe('Something of a 0.3 document that Knecta cannot carry, so that it is left out.'),
 );
 
+export const ImportImpactSchema = component(
+  'ImportImpact',
+  z.object({
+    concepts: z.array(z.object({
+      ontologyId: z.string(),
+      ontologyName: z.string(),
+      name: z.string(),
+      displayName: z.string(),
+      reason: z.enum(['table_removed', 'table_renamed', 'field_removed', 'field_renamed']),
+      table: z.string().describe('The dataset the mapping of the concept names, as the model has it now.'),
+      renamedTo: z.string().optional().describe('Of a rename: the new name of the dataset or field. Only a workbook knows renames.'),
+    })).describe('Concepts that lose their data, by ontology and name; at most 200.'),
+    verifiedQueries: z.number().describe('Active verified queries that use a dataset or field that goes.'),
+    ontologiesToRebuild: z.array(z.object({ id: z.string(), name: z.string() })),
+    hidden: z.object({
+      concepts: z.number(),
+      verifiedQueries: z.number(),
+      ontologies: z.number(),
+    }).describe('The same about ontologies you cannot see: numbers only.'),
+  }).describe('What an import takes from the ontologies of the model. Nothing is changed in an ontology. Empty when the import changes nothing or cannot be applied.'),
+);
+
 export const ModelImportResultSchema = component(
   'ModelImportResult',
   z.object({
@@ -1127,6 +1149,7 @@ export const ModelImportResultSchema = component(
     normalization: OssieNormalizationSchema,
     specVersion: z.string().describe('The Ossie version of the document as given: `0.1.1` or `0.3.0.dev0`.'),
     lossy: z.array(LossyMappingSchema).describe('What of a 0.3 document is left out, with pointers into it; empty for 0.1.1.'),
+    impact: ImportImpactSchema,
     modelVersion: z.number().describe('The model version before (dry run) or after (applied) the import.'),
     elements: z.object({
       created: z.number(),

@@ -3322,7 +3322,7 @@ A person has at most 2 Excel jobs running, over all subjects: a third is 409 `EX
 
 All but the check and the import need `semantic_models:read` (a personal access token is accepted). Only the person who started a job sees it; any other caller gets 404. A job and its file are deleted 24 hours after it ended. `progress` is the view every job has (`JobProgressView`), with `kind` `excel_export` and the steps `read_content`, `write_workbook`, `store_file`. An export changes nothing on the model; a model without review rows gets them first, as the elements route does. A completed export is audited `semantic_model.exported` with `{ semanticModelId, format: "xlsx", datasets, fields, relationships, metrics, domains }` (counts only).
 
-**Check and import.** A check changes nothing on the model (but for the first review rows) and stores a report as the job's `report`: `{ kind: "semantic_model", mode, valid, file, outdated, counts, changes, changesTotal, problems, problemsTotal, sources }`, described in [`EXCEL-WORKBOOKS.md`](specs/EXCEL-WORKBOOKS.md#the-report-of-a-check); a check with problems completes with `valid: false`. The steps are `read_file`, `check_rows`, `check_document`, `look_up_tables`, `compare`. An import applies the file of one completed check, on the model version that check read, as one change-history version (`imported`) and only what the file changed; its steps are `read_file`, `check_document`, `look_up_tables`, `save` and its report adds `modelVersion` and `needsReview`. A file of an older version needs `acceptOutdated: true`. Job codes: the `workbook_*` codes, `version_stale`, `subject_deleting`, `import_refused`, `write_too_slow`, `interrupted`, `internal`. Audited `semantic_model.imported` with `format: "xlsx"` and counts.
+**Check and import.** A check changes nothing on the model (but for the first review rows) and stores a report as the job's `report`: `{ kind: "semantic_model", mode, valid, file, outdated, counts, changes, changesTotal, problems, problemsTotal, sources, impact }`, described in [`EXCEL-WORKBOOKS.md`](specs/EXCEL-WORKBOOKS.md#the-report-of-a-check) (`impact`, the same field as [the import of a file](#post-semantic-modelsidimport), is what the workbook takes from the ontologies on the model; the report of the import repeats it); a check with problems completes with `valid: false`. The steps are `read_file`, `check_rows`, `check_document`, `look_up_tables`, `compare`. An import applies the file of one completed check, on the model version that check read, as one change-history version (`imported`) and only what the file changed; its steps are `read_file`, `check_document`, `look_up_tables`, `save` and its report adds `modelVersion` and `needsReview`. A file of an older version needs `acceptOutdated: true`. Job codes: the `workbook_*` codes, `version_stale`, `subject_deleting`, `import_refused`, `write_too_slow`, `interrupted`, `internal`. Audited `semantic_model.imported` with `format: "xlsx"` and counts.
 
 **A new model from a workbook** (#1263). A filled [blank template](#excel-workbook-of-a-semantic-model-1261) (or an exported workbook) creates a new model. The model's name is in the request, not in the file. All rows are new: Knecta IDs are ignored.
 
@@ -3430,9 +3430,17 @@ Response (200):
   "sourceMapping": [{ "dataset": "products", "sourceKey": "shop-warehouse" }],
   "normalization": { "versionAdded": false, "knectaValuesMoved": { "elements": 0, "values": 0 } },
   "specVersion": "0.1.1", "lossy": [], "modelVersion": 4,
+  "impact": {
+    "concepts": [{ "ontologyId": "...", "ontologyName": "Sales", "name": "Note", "displayName": "Note", "reason": "table_removed", "table": "notes" }],
+    "verifiedQueries": 1,
+    "ontologiesToRebuild": [{ "id": "...", "name": "Sales" }],
+    "hidden": { "concepts": 0, "verifiedQueries": 0, "ontologies": 0 }
+  },
   "elements": { "created": 3, "removed": 3, "renamed": 0, "reinstated": 0, "reset": 4 }
 }
 ```
+
+`impact` (#1512), the same on a dry run and once applied, is what the import takes from the ontologies on the model; no ontology is changed ([rules](specs/SEMANTIC-MODELS.md#impact-on-the-ontologies-osl9)). `concepts` (at most 200) lose their data: `reason` is `table_removed`, `table_renamed`, `field_removed` or `field_renamed`, `table` the dataset's current name, and `renamedTo` the new name of the dataset or field. The rename reasons come only from a [workbook](#excel-workbook-of-a-semantic-model-1261), whose check report has this field too; here a new name is a removal. `verifiedQueries` counts active verified queries that use what goes; `ontologiesToRebuild` are the ontologies whose graph would no longer match. `hidden` counts what is in ontologies you cannot reach. All is empty when the import changes nothing or cannot be applied.
 
 `modelVersion` is the current version on a dry run and the new one once applied; `elements` is present only when applied and the document changed; `sourceMapping` only on a dry run without problems, of a model with a source. A rename reads as a removed key and an added key in `diff` (the element row keeps its id when the source or expression is the same).
 

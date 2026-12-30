@@ -13,7 +13,7 @@ import { documentFromState } from '../../change-history/model-state';
 import { resolveSemanticModelSettings } from '../../common/schemas/settings.schema';
 import { RateLimiter } from '../../oauth/rate-limiter';
 import { countsOf, type RestoreCounts } from '../../ontologies/business/business-restore';
-import { readUsersOfChange, type ElementUsers } from '../../ontologies/field-dependents';
+import type { ElementUsers } from '../../ontologies/field-dependents';
 import { PrismaService } from '../../prisma/prisma.service';
 import { SystemSettingsService } from '../../settings/system-settings/system-settings.service';
 import { ModelConnections } from '../access/model-connections';
@@ -27,9 +27,9 @@ import { checkChangedQueries } from '../interchange/import-queries';
 import { announceModelChange } from '../semantic-model-events';
 import { assertNoLiveRun } from '../semantic-model-removal';
 import { MODEL_SOURCES_INCLUDE, sourcesToRead, type ModelSource } from '../sources/source-rows';
-import { ontologiesOutOfDate, type OutOfDateOntology } from '../utils/ontologies-out-of-date';
+import type { OutOfDateOntology } from '../utils/ontologies-out-of-date';
 import { goalOf, peopleOf, returningLineages, rowWritesOf, touchedOf, type RowWrites } from './model-restore-plan';
-import { NONE_HIDDEN, visibleUsers, type HiddenImpact } from './restore-impact';
+import { NONE_HIDDEN, readImpactOfChange, type HiddenImpact } from './restore-impact';
 import { missingSourcesOf, refusal, refusalException, refusalOf, refusalsOfQueries, type RestoreRefusal } from './restore-refusals';
 
 /** Restores per user per minute, dry runs included. */
@@ -224,11 +224,7 @@ export class ModelRestoreService {
     person: PersonActor,
   ): Promise<ModelRestoreImpact> {
     const { access } = this.connections;
-    const [users, outOfDate] = await Promise.all([
-      readUsersOfChange(this.prisma, { semanticModelId, model, sources }, { after, touched }),
-      ontologiesOutOfDate(this.prisma, semanticModelId, after, { person, access }),
-    ]);
-    const visible = await visibleUsers(access, person, users);
+    const { users, visible, outOfDate } = await readImpactOfChange(this.prisma, access, person, { semanticModelId, model, sources }, { after, touched });
     const warnings: ModelRestoreImpact['warnings'] = [
       { code: 'CHECK_NOT_RUN', message: 'Nothing is checked against the data source: the check results are those of the older version', details: { fromVersion: from } },
     ];
