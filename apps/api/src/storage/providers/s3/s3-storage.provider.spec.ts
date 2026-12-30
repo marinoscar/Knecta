@@ -63,3 +63,25 @@ describe('S3StorageProvider getSize and readHead (#783)', () => {
     });
   });
 });
+
+describe('S3StorageProvider getSignedUploadUrl (#1476)', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  // Signing is local: no request is made to build the URL.
+  it('signs no checksum into a part upload URL', async () => {
+    // Keeps the bucket check of the constructor off the network.
+    jest.spyOn(S3Client.prototype, 'send').mockResolvedValue({} as never);
+    const config: Record<string, string> = {
+      'storage.s3.bucket': 'test-bucket',
+      'storage.s3.accessKeyId': 'test-key',
+      'storage.s3.secretAccessKey': 'test-secret',
+    };
+    const provider = new S3StorageProvider({ get: (key: string) => config[key] } as unknown as ConfigService);
+
+    const url = new URL(await provider.getSignedUploadUrl('uploads/a.csv', 'upload-1', 1));
+
+    expect(url.searchParams.get('partNumber')).toBe('1');
+    expect(url.searchParams.get('uploadId')).toBe('upload-1');
+    expect([...url.searchParams.keys()].filter((name) => name.includes('checksum'))).toEqual([]);
+  });
+});
