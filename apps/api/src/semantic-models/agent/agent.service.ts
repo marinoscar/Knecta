@@ -15,11 +15,10 @@ import { loadRunScope, queryRunTables, runTableName, severalSources, withSourceK
 import type { TableReference } from '../sources/run-selection';
 import type { RegenerationContext } from '../regeneration/regeneration-types';
 import { resolveSemanticModelAgentConfig } from '../domains/domains-llm';
-import { modelWindowTokens } from '../../llm/model-windows';
 import { EvidenceStore } from '../evidence/evidence-store';
 import { RunContextService } from '../context/run-context.service';
 import { SchemaTablesService } from '../context/schema-tables.service';
-import type { PhaseWindows } from '../context/phase-windows';
+import { phaseWindow, type PhaseWindows } from '../context/phase-windows';
 
 @Injectable()
 export class AgentService {
@@ -98,7 +97,7 @@ export class AgentService {
     const systemSettings = await this.systemSettingsService.getSettings();
     const semanticModelSettings = resolveSemanticModelSettings(systemSettings?.semanticModel);
     const windows = Object.fromEntries(
-      Object.entries(info ?? {}).map(([phase, i]) => [phase, { phase, model: i.model, windowTokens: modelWindowTokens(provider, i.model) }]),
+      Object.entries(info ?? {}).map(([phase, i]) => [phase, phaseWindow(phase, provider, i.model, client.maxOutputTokens)]),
     ) as PhaseWindows;
     const { denyPatterns, maxValuesPerField } = resolveDataAgentSettings(systemSettings?.dataAgent).valueIndex;
     const generationSettings = {

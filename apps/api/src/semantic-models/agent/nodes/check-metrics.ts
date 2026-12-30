@@ -117,10 +117,10 @@ export function createCheckMetricsNode(
         errors,
         ctx,
         opts,
-        contextOf: (failed) => {
+        contextOf: (failed, promptCharacters) => {
           const names = new Set(failed.flatMap((o) => o.evidence.datasetsUsed));
           const tables = tablesOfDatasets(ctx.datasets.filter((d) => names.has(d.name)), state.sources);
-          return contextOfCall(state, { step: 'check_metrics', phase: 'metrics', tables });
+          return contextOfCall(state, { step: 'check_metrics', phase: 'metrics', tables, promptCharacters });
         },
         window: repair.window,
       });

@@ -239,7 +239,7 @@ export class SuggestionsService {
         : await this.datasetOrFieldSubject(modelId, model.model, { ...row, kind: row.kind }, { ...req, count });
     const purpose = `suggest_${req.target}`;
     const phase = await this.phaseModel(req.mode);
-    const own = await (await this.openContext(modelId, context, contextUsed, phase)).forDatasets(subject.datasets);
+    const own = await (await this.openContext(modelId, context, contextUsed, phase)).forDatasets(subject.datasets, { promptCharacters: subject.prompt(null).length });
     const call = await this.callModel(modelId, SuggestionOutputSchema, purpose, subject.prompt(own), own, phase);
     const auditBase = {
       semanticModelId: modelId,
@@ -664,10 +664,11 @@ export class SuggestionsService {
     const fields = wanted.map((n) => buildFieldFacts(datasetName, byName.get(n)!, evidenceOf('field', `${datasetName}.${n}`), factsOpts));
     const { context: saved, contextUsed } = resolveRequestContext(model.generationContext, req.context);
     const phase = ask?.phase ?? (await this.phaseModel(req.mode));
-    const context = await (ask?.context ?? (await this.openContext(modelId, saved, contextUsed, phase))).forDatasets([dataset]);
+    const opened = ask?.context ?? (await this.openContext(modelId, saved, contextUsed, phase));
     const count = this.countPerField(req);
-
-    const prompt = buildBulkSynonymPrompt({ mode: req.mode, count, dataset: datasetFacts, fields, context });
+    const facts = { mode: req.mode, count, dataset: datasetFacts, fields };
+    const context = await opened.forDatasets([dataset], { promptCharacters: buildBulkSynonymPrompt({ ...facts, context: null }).length });
+    const prompt = buildBulkSynonymPrompt({ ...facts, context });
     const call = await this.callModel(modelId, BulkSynonymOutputSchema, 'suggest_synonyms_bulk', prompt, context, phase, ask?.signal);
     const parsed = call.error ? null : BulkSynonymOutputSchema.safeParse(call.candidate);
     if (!parsed?.success) {
@@ -742,7 +743,7 @@ export class SuggestionsService {
 
   /** The saved context, or the one given in its place, for the calls on this model. */
   private async openContext(semanticModelId: string, context: string | null, contextUsed: ContextUsed, { provider, info }: PhaseModel): Promise<OpenedContext> {
-    const request = { semanticModelId, context, contextUsed, windowTokens: modelWindowTokens(provider, info?.model) };
+    const request = { semanticModelId, context, contextUsed, windowTokens: modelWindowTokens(provider, info?.model), model: info?.model };
     return this.modelContext ? this.modelContext.open(request) : typedContext(request);
   }
 

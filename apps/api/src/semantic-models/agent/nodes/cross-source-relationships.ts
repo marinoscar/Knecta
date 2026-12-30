@@ -13,9 +13,9 @@
 import { Logger } from '@nestjs/common';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { RunSource, connectionOfDataset, fallbackModelName, promptConnection, severalSources } from '../../sources/run-sources';
-import { contextText, type PromptContext } from '../../context/context-block';
+import { contextText } from '../../context/context-block';
 import { PhaseWindow, endsAllCalls } from '../../context/context-window';
-import { contextOfCall } from '../../context/run-call-context';
+import { promptOfCall } from '../../context/run-call-context';
 import { tablesOfDatasets } from '../../context/sections/section-vocabulary';
 import type { RunProgress } from '../run-progress';
 import type { AgentStateType } from '../state';
@@ -54,16 +54,19 @@ export function createCrossSourceRelationshipsNode(
 ) {
   type Tokens = AgentStateType['tokensUsed'];
 
-  const select = async (state: AgentStateType, datasets: SourceDataset[], found: CrossSourceCandidate[], context: PromptContext) => {
+  const select = async (state: AgentStateType, datasets: SourceDataset[], found: CrossSourceCandidate[]) => {
     const tokensUsed: Tokens = { ...state.tokensUsed };
     let answer: CrossSourceSelection | null = null;
-    const prompt = buildCrossSourceRelationshipsPrompt({
+    // One call shows the datasets of every connection
+    const shown = new Set(datasets.map((d) => d.name));
+    const tables = tablesOfDatasets(state.datasets.filter((d) => shown.has(d.name)), state.sources);
+    const { prompt, context } = promptOfCall(state, { step: 'cross_source_relationships', phase: 'relationships', tables }, (instructions) => buildCrossSourceRelationshipsPrompt({
       modelName: state.modelName || fallbackModelName(state.sources),
       datasets: datasets.map((d) => ({ ...d, connection: promptConnection(d.sourceKey, state.sources) })),
       candidates: found.slice(0, options.maxCandidates),
       max: options.maxCandidates,
-      instructions: context,
-    });
+      instructions,
+    }));
     try {
       const call = { phase: 'relationships', ...options.window, context };
       const { candidate, raw } = await invokeStructured(llm, CrossSourceSelectionSchema, 'cross_source_relationships', prompt, call);
@@ -77,7 +80,7 @@ export function createCrossSourceRelationshipsNode(
       logger.warn(`The call for relationships between connections failed in run ${runId} (${(err as Error)?.name ?? 'error'})`);
     }
     emitProgress({ type: 'token_update', tokensUsed });
-    return { answer, tokensUsed };
+    return { answer, context, tokensUsed };
   };
 
   return async (state: AgentStateType, config?: { signal?: AbortSignal }) => {
@@ -89,14 +92,7 @@ export function createCrossSourceRelationshipsNode(
     const signal = config?.signal;
 
     const found = codeCandidates(datasets);
-    // One call shows the datasets of every connection
-    const shown = new Set(datasets.map((d) => d.name));
-    const context = contextOfCall(state, {
-      step: 'cross_source_relationships',
-      phase: 'relationships',
-      tables: tablesOfDatasets(state.datasets.filter((d) => shown.has(d.name)), sources),
-    });
-    const { answer, tokensUsed } = await select(state, datasets, found, context);
+    const { answer, context, tokensUsed } = await select(state, datasets, found);
     signal?.throwIfAborted();
     const { candidates, excluded, dropped, overLimit } = selectCandidates(answer, found, {
       datasets,

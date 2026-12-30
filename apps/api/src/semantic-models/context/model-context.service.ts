@@ -10,6 +10,7 @@ import { contextContent } from './context-content';
 import {
   SectionIndex,
   assertGeneralFits,
+  callBudgetTokens,
   chooseSections,
   contextPlan,
   generalFits,
@@ -21,6 +22,7 @@ import {
 } from './context-selection';
 import { estimateContextTokens } from './context-window';
 import type { RequestContextSource } from './generation-context';
+import { outputAllowance } from './phase-windows';
 import { RunContextService } from './run-context.service';
 import { NAMES_WAIT_IN_REQUEST_MS, SchemaTablesService } from './schema-tables.service';
 import { ContextSectionsService, pacer } from './sections/context-sections.service';
@@ -34,14 +36,16 @@ export interface ContextRequest {
   contextUsed: RequestContextSource;
   /** Of the model that answers; null when not known. */
   windowTokens: number | null;
+  /** The name of that model, for the most it writes. */
+  model?: string | null;
 }
 
 /** The context of one request, or one job, on a stored model. Every call of it starts with the same text. */
 export interface OpenedContext {
-  /** For a call about these tables; none for a call about no table. */
-  forTables(tables: readonly CallTable[]): Promise<PromptContext>;
+  /** For a call about these tables; none for a call about no table. `promptCharacters`: size of the prompt without its context. */
+  forTables(tables: readonly CallTable[], promptCharacters?: number): Promise<PromptContext>;
   /** `sources`: of the model, for a caller that has them. */
-  forDatasets(datasets: readonly unknown[], sources?: readonly SourceRef[]): Promise<PromptContext>;
+  forDatasets(datasets: readonly unknown[], of?: { promptCharacters?: number; sources?: readonly SourceRef[] }): Promise<PromptContext>;
 }
 
 /** Sections whose text is read at once to match them again. */
@@ -83,10 +87,10 @@ export class ModelContextService {
   }
 
   /** 422 `CONTEXT_EXCEEDS_MODEL_WINDOW` when what goes to every call does not fit one. */
-  async open({ semanticModelId, context, contextUsed, windowTokens }: ContextRequest): Promise<OpenedContext> {
+  async open({ semanticModelId, context, contextUsed, windowTokens, model }: ContextRequest): Promise<OpenedContext> {
     if (!context) return always(null);
-    const shares = resolveSemanticModelSettings((await this.systemSettingsService.getSettings())?.semanticModel).context;
-    const plan = contextPlan(estimateContextTokens(context.length), windowTokens, shares);
+    const { context: shares, llm } = resolveSemanticModelSettings((await this.systemSettingsService.getSettings())?.semanticModel);
+    const plan = contextPlan(estimateContextTokens(context.length), windowTokens, shares, outputAllowance(model, llm.maxOutputTokens));
     if (plan.mode === 'whole') {
       const { notes, documents } = contextUsed === 'model' ? contextContent(await this.parts.sourcesOfModel(semanticModelId)) : { notes: '', documents: [] };
       // Without a file it is what the person typed, and goes as it is
@@ -113,14 +117,15 @@ export class ModelContextService {
     const prefix = selectedPrefix(notes, general, ({ id }) => texts.get(id) ?? '');
     const index = new SectionIndex(all.filter((section) => section.scope === 'targeted'));
 
-    const forTables = async (tables: readonly CallTable[]): Promise<PromptContext> => {
-      const { sent } = chooseSections(index.about(tables), plan.budgetTokens, prefix.length);
+    const forTables = async (tables: readonly CallTable[], promptCharacters = 0): Promise<PromptContext> => {
+      const { sent } = chooseSections(index.about(tables), callBudgetTokens(plan, promptCharacters), prefix.length);
       const chosen = await this.textsOf(sent);
       return { prefix, targeted: targetedBlock(sent, ({ id }) => chosen.get(id) ?? '') };
     };
     return {
       forTables,
-      forDatasets: async (datasets, sources) => forTables(tablesOfDatasets(datasets, sources ?? (await this.sources.sourcesOf(semanticModelId)))),
+      forDatasets: async (datasets, { sources, promptCharacters } = {}) =>
+        forTables(tablesOfDatasets(datasets, sources ?? (await this.sources.sourcesOf(semanticModelId))), promptCharacters),
     };
   }
 
