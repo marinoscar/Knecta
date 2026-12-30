@@ -1,6 +1,6 @@
 // Semantic model generation settings an administrator changes on a screen
 // (SMQ.21, #484): `semanticModel.profiling.randomSample` (#1345),
-// `semanticModel.evidence` (#1347),
+// `semanticModel.evidence` (#1347, #1348),
 // `semanticModel.domains`, `semanticModel.crossSource`
 // (SMC.10, #645), `semanticModel.traces` (#741), `semanticModel.llm` (the
 // time limit, #828, and the output token limit, #845) and
@@ -22,6 +22,9 @@ export const DOMAINS_MAX_RANGE = { min: 2, max: 30 } as const;
 export const CROSS_SOURCE_DEFAULTS: SemanticModelCrossSourceSettings = { enabled: true, sampleKeys: 5000, maxCandidates: 40 };
 export const SAMPLE_KEYS_RANGE = { min: 100, max: 100000 } as const;
 export const MAX_CANDIDATES_RANGE = { min: 0, max: 200 } as const;
+
+export const MIN_FINGERPRINTS_DEFAULT = 3;
+export const MIN_FINGERPRINTS_RANGE = { min: 1, max: 100 } as const;
 
 export const TRACES_DEFAULTS: SemanticModelTracesSettings = { retentionDays: 90 };
 export const SEMANTIC_LLM_DEFAULTS: SemanticModelLlmSettings = { callTimeoutSeconds: 120, maxOutputTokens: 16000 };
@@ -59,7 +62,7 @@ export interface SemanticModelSettingsChanges {
   traces?: SemanticModelTracesSettings;
   llm?: Partial<SemanticModelLlmSettings>;
   profiling?: { randomSample: boolean };
-  evidence?: { enabled?: boolean; views?: { enabled: boolean } };
+  evidence?: { enabled?: boolean; views?: { enabled: boolean }; minFingerprints?: number };
   context?: { files?: Partial<SemanticModelContextFilesSettings>; wholeShare?: number; callShare?: number };
 }
 
@@ -96,6 +99,8 @@ export function SemanticModelSettingsForm({ profiling, evidence, domains, crossS
   const [evidenceOn, setEvidenceOn] = useState(currentEvidence);
   const currentViews = evidence?.views?.enabled ?? true;
   const [viewsOn, setViewsOn] = useState(currentViews);
+  const currentFingerprints = evidence?.minFingerprints ?? MIN_FINGERPRINTS_DEFAULT;
+  const [minFingerprints, setMinFingerprints] = useState(String(currentFingerprints));
   const current = { ...DOMAINS_DEFAULTS, ...domains };
   const [enabled, setEnabled] = useState(current.enabled);
   const [max, setMax] = useState(String(current.max));
@@ -121,6 +126,7 @@ export function SemanticModelSettingsForm({ profiling, evidence, domains, crossS
     setRandomSample(currentRandom);
     setEvidenceOn(currentEvidence);
     setViewsOn(currentViews);
+    setMinFingerprints(String(currentFingerprints));
     setEnabled(current.enabled);
     setMax(String(current.max));
     setCrossEnabled(currentCross.enabled);
@@ -144,12 +150,13 @@ export function SemanticModelSettingsForm({ profiling, evidence, domains, crossS
   const maxTokensError = maxOutputTokensError(maxTokens);
   const pdfMbError = wholeNumberError(maxPdfMb, MAX_PDF_MB_RANGE);
   const pagesError = wholeNumberError(maxPages, MAX_PAGES_RANGE);
+  const fingerprintsError = wholeNumberError(minFingerprints, MIN_FINGERPRINTS_RANGE);
   const wholeChanged = Number(whole) !== currentWhole;
   const callChanged = Number(call) !== currentCall;
   // A stored share need not be a whole percentage: only a new one must be
   const wholeError = wholeChanged || whole.trim() === '' ? wholeNumberError(whole, WHOLE_SHARE_RANGE) : null;
   const callError = (callChanged || call.trim() === '' ? wholeNumberError(call, CALL_SHARE_RANGE) : null) ?? (wholeError === null && Number(call) < Number(whole) ? 'Not less than the share above' : null);
-  const invalid = [maxError, sampleError, candidatesError, traceDaysError, timeoutError, maxTokensError, pdfMbError, pagesError, wholeError, callError].some((e) => e !== null);
+  const invalid = [fingerprintsError, maxError, sampleError, candidatesError, traceDaysError, timeoutError, maxTokensError, pdfMbError, pagesError, wholeError, callError].some((e) => e !== null);
 
   const domainsChanged = enabled !== current.enabled || Number(max) !== current.max;
   const crossChanges: Partial<SemanticModelCrossSourceSettings> = {
@@ -169,6 +176,7 @@ export function SemanticModelSettingsForm({ profiling, evidence, domains, crossS
   const evidenceChanges: NonNullable<SemanticModelSettingsChanges['evidence']> = {
     ...(evidenceOn !== currentEvidence && { enabled: evidenceOn }),
     ...(viewsOn !== currentViews && { views: { enabled: viewsOn } }),
+    ...(Number(minFingerprints) !== currentFingerprints && { minFingerprints: Number(minFingerprints) }),
   };
   const evidenceChanged = Object.keys(evidenceChanges).length > 0;
   const filesChanges: Partial<SemanticModelContextFilesSettings> = {
@@ -181,6 +189,12 @@ export function SemanticModelSettingsForm({ profiling, evidence, domains, crossS
     ...(callChanged && { callShare: shareOf(call) }),
   };
   const contextChanged = Object.keys(contextChanges).length > 0;
+
+  const switchEvidence = (on: boolean) => {
+    setEvidenceOn(on);
+    // As in switchCross: the disabled field must not block the save
+    if (!on && fingerprintsError !== null) setMinFingerprints(String(currentFingerprints));
+  };
 
   const switchCross = (on: boolean) => {
     setCrossEnabled(on);
@@ -233,7 +247,7 @@ export function SemanticModelSettingsForm({ profiling, evidence, domains, crossS
           SQL that people wrote shows how tables are joined, filtered and calculated. Knecta keeps the tables, columns, formulas and common filter values it finds, never the whole query.
         </Typography>
         <FormControlLabel
-          control={<Switch checked={evidenceOn} onChange={(e) => setEvidenceOn(e.target.checked)} disabled={disabled} inputProps={{ 'aria-describedby': 'semantic-model-evidence-help' }} />}
+          control={<Switch checked={evidenceOn} onChange={(e) => switchEvidence(e.target.checked)} disabled={disabled} inputProps={{ 'aria-describedby': 'semantic-model-evidence-help' }} />}
           label="Learn from existing SQL"
           sx={{ minHeight: 44 }}
         />
@@ -248,6 +262,21 @@ export function SemanticModelSettingsForm({ profiling, evidence, domains, crossS
         <FormHelperText id="semantic-model-evidence-views-help" sx={{ mt: 0, ml: 0 }}>
           Reads the views in the schemas of the selected tables, at most 2,000 per run. Their SQL is not stored. Off: only SQL files are used.
         </FormHelperText>
+        {/* Above the field: inside its border a phone would cut it */}
+        <Typography component="label" htmlFor="evidence-min-fingerprints" variant="body2" sx={{ display: 'block', mt: 2, mb: 1 }}>
+          Statements that must show the same join before it is suggested
+        </Typography>
+        <TextField
+          id="evidence-min-fingerprints"
+          type="number"
+          value={minFingerprints}
+          onChange={(e) => setMinFingerprints(e.target.value)}
+          disabled={disabled || !evidenceOn}
+          error={fingerprintsError !== null}
+          helperText={fingerprintsError ?? 'Different statements of past queries (1 to 100). A join in a view or a SQL file is always tried, and every join is checked on the data.'}
+          inputProps={{ ...MIN_FINGERPRINTS_RANGE, step: 1 }}
+          sx={{ width: { xs: '100%', sm: 360 } }}
+        />
       </Box>
 
       <Box component="section" aria-labelledby="semantic-model-context-size-heading" sx={{ mb: 4 }}>

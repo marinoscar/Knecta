@@ -155,7 +155,10 @@ class SectionMatcher {
   /** The first two characters a name can have: most words of a text are then not looked up. */
   private readonly starts = new Uint8Array(65_536);
 
-  constructor(private readonly tables: SectionVocabulary) {
+  constructor(
+    private readonly tables: SectionVocabulary,
+    private readonly generalShare: number = GENERAL_SHARE,
+  ) {
     this.columns = tables.map(({ columns }) => {
       const byName = new Map<string, string>();
       for (const { name } of columns) byName.set(plain(name), name);
@@ -196,7 +199,7 @@ class SectionMatcher {
     const found = this.find(section);
     const inRun = [...found].filter(([table]) => !this.tables[table].notInRun);
     if (inRun.length === 0) return { scope: 'general', targets: [], ...([...found.values()].some((what) => what.certain) ? { notInRun: true as const } : {}) };
-    const tooMany = found.size > 1 && found.size > this.tables.length * GENERAL_SHARE;
+    const tooMany = found.size > 1 && found.size > this.tables.length * this.generalShare;
     if (tooMany) return { scope: 'general', targets: [] };
     return { scope: 'targeted', targets: inRun.sort(([a], [b]) => a - b).flatMap(([table, what]) => this.targetsOf(table, what)) };
   }
@@ -352,8 +355,8 @@ class SectionMatcher {
 }
 
 /** For sections that come in parts: the index of the vocabulary is built once. */
-export function sectionMatcher(vocabulary: SectionVocabulary): (section: MatchableSection) => SectionMatch {
-  const matcher = new SectionMatcher(vocabulary);
+export function sectionMatcher(vocabulary: SectionVocabulary, { generalShare = GENERAL_SHARE }: { generalShare?: number } = {}): (section: MatchableSection) => SectionMatch {
+  const matcher = new SectionMatcher(vocabulary, generalShare);
   return (section) => matcher.match(section);
 }
 

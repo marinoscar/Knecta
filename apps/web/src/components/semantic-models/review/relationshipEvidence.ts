@@ -25,6 +25,8 @@ export interface RelationshipEvidence {
   decoys?: { status?: 'passed' | 'failed' | 'skipped' | 'not_run'; reason?: string; count?: number; bestContainment?: number; margin?: number; denseLeftOut?: number; copiesLeftOut?: number };
   denseIntegers?: { status?: 'not_applicable' | 'dense' | 'not_dense' | 'not_run' };
   cardinality?: string;
+  /** What proposed an inferred join, as `CandidateSource` in apps/api/src/semantic-models/agent/types/relationship-candidate.ts. */
+  candidateSource?: string;
   fullyMatching?: boolean;
   joinEdited?: boolean;
   recheckedAt?: string;
@@ -54,6 +56,11 @@ export const ORIGIN_LABEL: Record<string, string> = {
 
 export function originLabel(origin: string): string {
   return ORIGIN_LABEL[origin] ?? `Found by ${origin.replace(/_/g, ' ')}`;
+}
+
+/** "How it was found" of one relationship: a join that SQL showed is not one guessed from names (#1348). */
+export function foundLabel(el: Pick<ModelElement, 'origin' | 'evidence'>): string {
+  return el.origin === 'inferred' && relationshipEvidence(el).candidateSource === 'query_join' ? 'Seen in existing SQL' : originLabel(el.origin);
 }
 
 /** "Many to one", "One to one", or "Not known". */

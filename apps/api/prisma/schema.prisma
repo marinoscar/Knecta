@@ -1093,6 +1093,10 @@ model SemanticModelElement {
   reasonCode      String?                     @map("reason_code") @db.VarChar(100)
   // Counts, ratios and check outcomes; never a warehouse value
   evidence        Json                        @default("{}")
+  /// Where the meaning of this element comes from, at most 10 entries, written
+  /// by code; ids, names of views, counts and dates only, never text. Display
+  /// data: never in the model document, its hash, an export or the graph.
+  provenance      Json?
   // false: a rejected proposal, absent from the Ossie document
   inModel         Boolean                     @default(true) @map("in_model")
   // Ossie fragment of a rejected element so that accepting restores it

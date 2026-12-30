@@ -1,8 +1,8 @@
-import { createHash } from 'crypto';
 import { Injectable } from '@nestjs/common';
 import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { isRegenerationPlan } from '../regeneration/regeneration-types';
+import { contentId } from './content-id';
 import { CONTEXT_FILE_SELECT, type ContextFileColumns } from './context-file-facts';
 import { joinContextParts, readableParts, storedRunParts, textAsParts, type ContextPartContent } from './context-parts';
 import { normalizeGenerationContext } from './generation-context';
@@ -10,8 +10,10 @@ import { plannedContext } from '../sources/generation-plan';
 
 /** A part of the context of a run. The text is content: never logged or audited. */
 export interface RunContextPart extends ContextPartContent {
-  /** The id the part has, or will have, in the context of the model. */
+  /** The id the part has, or will have, in the context of the model; made up for one that is `unsaved`. */
   id: string;
+  /** A text given to one regeneration, its instructions or a context in place of the saved one: no part of the model. */
+  unsaved?: true;
   /** Of a file Knecta read; null for a text and for a file whose text the browser sent. */
   fileName: string | null;
 }
@@ -51,11 +53,7 @@ export const toSource = ({ id, kind, title, text, fileName, pageStarts, readCode
 });
 
 /** The id of a part that is stored without one: the same at every read, so the evidence of a file can name it. */
-function partId(runId: string, position: number): string {
-  const hex = createHash('sha256').update(`semantic-model-run-part:${runId}:${position}`).digest('hex');
-  // The shape of a UUID, version 8 (made by its own rule)
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-}
+const partId = (runId: string, position: number): string => contentId(`semantic-model-run-part:${runId}:${position}`);
 
 /** The parts of a new run that no draft holds, in the transaction that creates it. */
 export async function addRunParts(tx: Prisma.TransactionClient, runId: string, parts: readonly ContextPartContent[], userId: string): Promise<void> {
@@ -80,14 +78,19 @@ export class RunContextService {
    * in its place (`plan.contextMode`); the instructions of the run come after it.
    */
   async sourcesOf(run: RunContextRow): Promise<RunContextSource[]> {
+    const isRegeneration = isRegenerationPlan(run.plan);
     const parts: (ContextPartContent & Partial<StoredRunPart>)[] =
-      (isRegenerationPlan(run.plan) ? await this.partsOfRegeneration(run) : await this.storedPartsOf(run)) ?? textAsParts(run.instructions);
-    return parts.map((part, position) => toSource({ ...part, id: part.id ?? partId(run.id, position) }));
+      (isRegeneration ? await this.partsOfRegeneration(run) : await this.storedPartsOf(run)) ?? textAsParts(run.instructions);
+    // The model of a new run is saved with these ids; a regeneration saves none of its own parts
+    return parts.map((part, position) => ({
+      ...toSource({ ...part, id: part.id ?? partId(run.id, position) }),
+      ...(isRegeneration && !part.id ? { unsaved: true as const } : {}),
+    }));
   }
 
   /** `sourcesOf` without the parts that have no text. */
   async partsOf(run: RunContextRow): Promise<RunContextPart[]> {
-    return readableParts(await this.sourcesOf(run)).map(({ id, kind, title, text, fileName }) => ({ id, kind, title, text, fileName }));
+    return readableParts(await this.sourcesOf(run)).map(({ id, kind, title, text, fileName, unsaved }) => ({ id, kind, title, text, fileName, ...(unsaved ? { unsaved } : {}) }));
   }
 
   /** The saved context of a model, part by part, also a file that could not be read. */

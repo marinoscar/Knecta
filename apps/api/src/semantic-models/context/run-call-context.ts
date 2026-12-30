@@ -5,7 +5,7 @@
  */
 import { RUN_STEPS, type RunStepKey } from '../runs/run-steps';
 import type { CallContext, PromptContext } from './context-block';
-import type { ContextContent, MatchedSections, PhasePlans } from './context-content';
+import type { ContextContent, MatchedSection, MatchedSections, PhasePlans } from './context-content';
 import { isSelected } from './context-content';
 import type { SchemaNamesCode } from './schema-tables.service';
 import { SectionIndex, callBudgetTokens, chooseSections, selectedPrefix, targetedBlock, wholeContext, type CallTable, type ChosenSections, type ContextMode, type ContextSection } from './context-selection';
@@ -86,7 +86,15 @@ export class RunCallContext {
     const plan = this.plans[phase];
     if (!plan || !isSelected(plan) || !this.sections) return null;
     const chosen = chooseSections(this.index.about(tables), callBudgetTokens(plan, promptCharacters?.() ?? 0), this.prefix.length);
-    return { ...chosen, context: { prefix: this.prefix, targeted: targetedBlock(chosen.sent, this.sections.textOf) } };
+    const sections = [...chosen.sent, ...this.sections.general].map(({ id }) => id);
+    return { ...chosen, context: { prefix: this.prefix, targeted: targetedBlock(chosen.sent, this.sections.textOf), sections } };
+  }
+
+  /** Every section a call can be given, with its text; none when every call reads the whole context. */
+  *sectionTexts(): Generator<{ section: MatchedSection; text: string }> {
+    if (!this.sections) return;
+    const { general, targeted, textOf } = this.sections;
+    for (const section of [...general, ...targeted]) yield { section, text: textOf(section) };
   }
 
   private called(step: RunStepKey, sent: readonly ContextSection[], heldBack: readonly ContextSection[]): void {

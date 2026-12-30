@@ -21,6 +21,10 @@ import { batchColumns, buildDescribeDatasetPrompt } from './prompts/describe-dat
 import { buildGenerateRelationshipsPrompt } from './prompts/generate-relationships-prompt';
 import { buildProposeMetricsPrompt } from './prompts/propose-metrics-prompt';
 import { buildSuggestDomainsPrompt } from '../domains/suggest-domains-prompt';
+import { tableId } from '../evidence/claims';
+import { usageByTable, type TableUsage } from '../evidence/observed-usage';
+import { evidenceTableId, profiledTables } from '../evidence/run-tables';
+import { describeUsageBlock, metricUsageBlock } from './prompts/observed-usage-block';
 import { databaseOfProfile, databasesLabel, fallbackModelName, promptConnection, tableOfProfile } from '../sources/run-sources';
 import { METRICS_PROMPT_TOKEN_BUDGET } from './nodes/propose-metrics';
 
@@ -57,8 +61,10 @@ export const runShape = (state: AgentStateType): RunShape => ({
 });
 
 /** Size of the largest describe prompt of a table, without the context: every call about the table gets the same context. */
-export function describeCharacters(profile: TableProfile, state: AgentStateType, columnsPerCall: number): number {
+export function describeCharacters(profile: TableProfile, state: AgentStateType, columnsPerCall: number, used: Map<string, TableUsage>): number {
   const modelName = state.modelName || fallbackModelName(state.sources);
+  const table = profile.queryDataset ? undefined : state.tables[tableOfProfile(profile, state.tables)];
+  const usage = table && used.get(tableId(table));
   return Math.max(
     ...batchColumns(profile.columns, columnsPerCall).map(
       (batch) =>
@@ -68,6 +74,7 @@ export function describeCharacters(profile: TableProfile, state: AgentStateType,
           connection: promptConnection(profile.sourceKey, state.sources),
           modelName,
           batch,
+          usage: describeUsageBlock(usage, batch.columns.map((c) => c.name)),
         }).length,
     ),
   );
@@ -90,6 +97,7 @@ export function checkRunPrompts(state: AgentStateType, s: ContextCheckSettings):
     datasets: shown.map((p) => ({ name: p.name, fields: p.columns.map((c) => ({ name: c.name, dataType: c.dataType, flags: [] })) })),
     relationships: [],
     maxMetrics: s.metricsMaxPerModel,
+    usage: metricUsageBlock(state.usage ?? [], new Set(profiledTables({ tableProfiles: [...shown], tables: state.tables }).map(evidenceTableId))),
   }).length;
   const metrics = metricsOf(profiles);
   const domains = buildSuggestDomainsPrompt({
@@ -98,6 +106,7 @@ export function checkRunPrompts(state: AgentStateType, s: ContextCheckSettings):
     relationships: [],
     max: 2,
   }).length;
+  const used = usageByTable(state.usage ?? []);
   const contextOf = (phase: SemanticModelPhaseKey, tables: readonly CallTable[], characters = 0): PromptContext =>
     state.context ? state.context.previewFor({ phase, tables, promptCharacters: () => characters }) : state.instructions;
   const check = (phase: SemanticModelPhaseKey, tables: readonly CallTable[], characters: number) =>
@@ -116,7 +125,7 @@ export function checkRunPrompts(state: AgentStateType, s: ContextCheckSettings):
     if (phase === 'describe') {
       for (const profile of profiles) {
         const at = tableOfProfile(profile, state.tables);
-        check(phase, state.tables.slice(at, at + 1), describeCharacters(profile, state, s.columnsPerCall));
+        check(phase, state.tables.slice(at, at + 1), describeCharacters(profile, state, s.columnsPerCall, used));
       }
     } else if (phase === 'relationships') check(phase, state.tables, relationships);
     else check(phase, [], inGroups[phase] ?? 0);

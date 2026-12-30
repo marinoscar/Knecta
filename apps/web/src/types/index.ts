@@ -338,8 +338,8 @@ export interface SemanticModelSystemSettings {
    * context; the second is the most of it one call reads. An older API does not know them.
    */
   context?: { files?: Partial<SemanticModelContextFilesSettings>; wholeShare?: number; callShare?: number };
-  /** #1347: learning from view definitions and SQL files; an older API does not know it. */
-  evidence?: { enabled?: boolean; views?: { enabled?: boolean } };
+  /** #1347, #1348: learning from view definitions and SQL files; an older API does not know it, or not every key. */
+  evidence?: { enabled?: boolean; views?: { enabled?: boolean }; minFingerprints?: number };
   [key: string]: unknown;
 }
 

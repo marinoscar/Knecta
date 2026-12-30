@@ -44,6 +44,7 @@ import { YamlCodeEditor, useConfirm } from '../../../ui';
 import { YamlDocumentEditor } from '../../ontologies/business/YamlDocumentEditor';
 import { PanelField, ReopenButton, ReviewStatusChip, decisionMessage } from './ReviewParts';
 import { reasonSentence } from './reasonSentences';
+import { WhereFrom } from './WhereFrom';
 import {
   applyFieldEdit,
   fieldEvidenceLines,
@@ -529,6 +530,8 @@ export function FieldPanel({ modelId, document, modelVersion, field, canWrite, o
         ) : (
           <YamlCodeEditor value={yamlText} readOnly minHeight="240px" maxHeight="56vh" aria-label={`YAML of ${field.key}`} />
         ))}
+
+      {(notInModel || tab === 'form') && <WhereFrom modelId={modelId} element={field} />}
 
       {canWrite && (
         <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1, '& .MuiButton-root': { minHeight: 44 } }}>

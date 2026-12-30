@@ -1324,6 +1324,8 @@ When a new thing can start in two ways, the dialog asks first, with two radio ca
 
 **Context button** (semantic models). Text that the AI reads for an action is opened by a small outlined pill labelled **Context** (32 px high, 44 px on a phone) placed next to that action: the page header, a suggestion panel, a confirm dialog. A copper dot, also said in the accessible name, means the text was changed for this request only. Its dialog reads first and edits on **Edit**, and asks whether an edit is for this request or saved for everyone. Reuse `ContextButton`; do not build another. See `docs/guides/SEMANTIC-MODEL-REVIEW.md`.
 
+**Where this comes from** (semantic model element panels, #1348; `components/semantic-models/review/WhereFrom.tsx`, words in `provenanceText.ts`). A labelled block in the dataset detail and in the field, relationship and metric panels: one line per source, each a small secondary-coloured icon and plain words (a note, a document and its pages, a view, a SQL file or past queries with "seen in N", the database's declaration, the data). Skeleton lines while the names load; no block when nothing is known. A line that can be opened is a text button, 44 px high below `md`; a source that was removed says so and opens nothing. It opens a read-only **section dialog** (`ContextSectionDialog`): the line as title, the section heading, the text as plain text with its line breaks (never Markdown or HTML), **Close**; full screen on a phone, the scroll area focusable; a gone section is an information message, a failed read an `ErrorBanner` with Retry. In a list, say it in one short secondary line, as the run report does.
+
 **Context card** (semantic model, Overview tab, first card, #1341; mocks `semantic-model-context-and-evidence/07-model-with-context.png` and `08-model-without-context.png`; `components/semantic-models/context/ContextCard.tsx`). A card headed **Context**, with a copper outline and a light petrol tint from the theme, and **Edit context** as its button.
 
 - **With context:** one sentence on what it is and whether a run read it; **Your notes** in a framed monospace box (12 lines, then **Show all notes**); **Your files** as the editor's file rows, read only (six, then **Show all**); who edited last, the date and a link to History.
@@ -2972,6 +2974,12 @@ Output: `docs/ux/screenshots/web-<name>-<desktop|phone|tablet|w360|w900|w1024>-<
 | `semantic-model-context-editor` | `/semantic-models/m-1` | desktop, phone | light, dark |
 | `semantic-model-context-editor-selected` | `/semantic-models/m-1` (a model that reads less: the context is read in parts) | desktop, phone | light, dark |
 | `semantic-model-context-edit` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | desktop, phone | light, dark |
+| `semantic-model-relationship-source` | `/semantic-models/m-1/relationships` | desktop, phone | dark |
+| `semantic-model-metric-source` | `/semantic-models/m-1/metrics` | desktop, phone | dark |
+| `semantic-model-field-source` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | desktop, phone | dark |
+| `semantic-model-dataset-source` | `/semantic-models/m-1/datasets?dataset=orders` | desktop, phone | dark |
+| `semantic-model-run-report-source` | `/semantic-models/m-1/run-report` | desktop, phone | dark |
+| `semantic-model-context-section` | `/semantic-models/m-1/datasets?dataset=orders&field=orders.order_date` | desktop, phone | dark |
 | `semantic-model-regenerate-context` | `/semantic-models/m-1/datasets?dataset=orders` | desktop, phone | light, dark |
 | `semantic-model-regenerate-context-override` | `/semantic-models/m-1/datasets?dataset=orders` | desktop, phone | light, dark |
 | `semantic-model-in-use` | `/semantic-models/m-1` | desktop, phone | light, dark |

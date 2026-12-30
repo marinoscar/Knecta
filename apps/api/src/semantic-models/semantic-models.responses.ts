@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PROVENANCE_KINDS } from './elements/provenance';
 import { OutOfDateOntologySchema } from '../change-history/history.responses';
 import { DOCUMENT_READ_CODES } from '../common/documents/document.types';
 import { JobProgressSchema } from '../common/jobs/job-progress.responses';
@@ -454,6 +455,27 @@ export const SemanticModelDetailSchema = component(
   }),
 );
 
+const ProvenanceSchema = jsonColumn(
+  z
+    .array(
+      z.object({
+        kind: z.enum(PROVENANCE_KINDS),
+        partId: z.string().optional().describe('The context part of a note, a document or a SQL file. It may be deleted by now. Absent for a text that was given to one run only.'),
+        sectionId: z.string().optional().describe('The section of the part; absent when the whole part was given.'),
+        pageFrom: z.number().optional().describe('First page, of a PDF.'),
+        pageTo: z.number().optional(),
+        viewName: z.string().optional().describe('`schema.view`, or `database.schema.view` when the source covers several databases.'),
+        statements: z.number().optional().describe('Statements of a SQL file or of the query history that show it.'),
+        fingerprints: z.number().optional().describe('Distinct statements among them, values aside.'),
+        lastSeen: dateTime().optional(),
+      }),
+    )
+    .nullable()
+    .describe(
+      'Where the element comes from: what the model call behind it was given, and what SQL that people wrote says of it. At most 10 entries of ids, names and counts. Null when nothing is known, as for an element that a person added.',
+    ),
+);
+
 export const ElementDetailSchema = component(
   'ElementDetail',
   z.object({
@@ -465,6 +487,7 @@ export const ElementDetailSchema = component(
     checkStatus: z.enum(['failed', 'passed', 'inconclusive', 'not_checked']),
     reasonCode: z.string().nullable(),
     evidence: openObject('Result of the check: codes, names and counts, never a warehouse value. The keys depend on the kind of element and the check.').nullable(),
+    provenance: ProvenanceSchema,
     inModel: z.boolean(),
     editedByUser: z.boolean(),
     decidedByUserId: z.string().nullable(),
@@ -487,6 +510,7 @@ export const StoredElementSchema = component(
     createdAt: dateTime(),
     updatedAt: dateTime(),
     evidence: openObject('Result of the check: codes, names and counts, never a warehouse value. The keys depend on the kind of element and the check.').nullable(),
+    provenance: ProvenanceSchema,
     key: z.string(),
     kind: z.enum(['dataset', 'field', 'relationship', 'metric']),
     semanticModelId: z.string(),
@@ -533,6 +557,7 @@ export const ModelElementSchema = component(
     checkStatus: z.enum(['failed', 'passed', 'inconclusive', 'not_checked']),
     reasonCode: z.string().nullable(),
     evidence: openObject('Result of the check: codes, names and counts, never a warehouse value. The keys depend on the kind of element and the check.').nullable(),
+    provenance: ProvenanceSchema,
     inModel: z.boolean(),
     editedByUser: z.boolean(),
     decidedByUserId: z.string().nullable(),
@@ -1397,6 +1422,21 @@ export const GenerationContextSchema = component(
     modelVersion: z.number(),
     limits: ContextLimitsSchema,
   }).describe('`GET`/`PUT /api/semantic-models/:id/context`.'),
+);
+
+export const ContextSectionSchema = component(
+  'ContextSection',
+  z.object({
+    id: z.string(),
+    partId: z.string(),
+    title: z.string(),
+    fileName: z.string().nullable().describe('Of a file Knecta read.'),
+    kind: z.enum(['text', 'file', 'sql']),
+    heading: z.string().nullable(),
+    pageFrom: z.number().nullable().describe('First page, of a PDF.'),
+    pageTo: z.number().nullable(),
+    text: z.string(),
+  }).describe('`GET /api/semantic-models/:id/context/sections/:sectionId`.'),
 );
 
 export const DraftContextSchema = component(

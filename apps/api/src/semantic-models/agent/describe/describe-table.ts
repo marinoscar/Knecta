@@ -35,6 +35,8 @@ export interface DescribeTableOptions {
   modelName: string;
   /** The generation context (and run instructions) for this table. */
   instructions?: PromptContext;
+  /** What SQL does with the table and these columns, as a block of the prompt (#1348). */
+  usageOf?: (columns: string[]) => string;
   columnsPerCall: number;
   /** The model of the phase and its context window. */
   window?: PhaseWindow;
@@ -133,6 +135,7 @@ export async function describeTable(
         modelName: opts.modelName,
         batch,
         context: opts.instructions,
+        usage: opts.usageOf?.(names),
         previousError,
       });
       let call: { candidate: unknown; raw: any };

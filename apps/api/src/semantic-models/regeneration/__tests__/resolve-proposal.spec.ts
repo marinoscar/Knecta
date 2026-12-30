@@ -90,6 +90,15 @@ describe('Regenerated proposals of protected elements (SMQ.16)', () => {
     expect(row('field', 'orders.amount').evidence.regeneration).toEqual({ status: 'proposal_dismissed', runId: 'run-9' });
   });
 
+  it('drops where the replaced version came from when applied, and keeps it when dismissed (#1348)', async () => {
+    for (const [action, expected] of [['apply', null], ['dismiss', [{ kind: 'profile' }]]] as const) {
+      const { service, id, row } = await setup();
+      row('field', 'orders.amount').provenance = [{ kind: 'profile' }];
+      await service.resolveProposal(id, row('field', 'orders.amount').id, action, 1, USER);
+      expect(row('field', 'orders.amount').provenance).toEqual(expected);
+    }
+  });
+
   it('needs If-Match, refuses a stale version and an element without a proposal', async () => {
     const { service, id, row } = await setup();
     expect((await status(service.resolveProposal(id, row('field', 'orders.amount').id, 'apply', undefined, USER))).status).toBe(428);

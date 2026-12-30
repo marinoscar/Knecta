@@ -19,6 +19,20 @@ export const RELATIONSHIP_BASELINE = {
   archiveCandidates: 2,
 };
 
+/**
+ * The same with a SQL file in the context that joins `shipments.bill_to` and
+ * `shipments.booked_by` to their keys, which no name tells (#1348).
+ */
+export const RELATIONSHIP_WITH_SQL_BASELINE = {
+  candidates: 17,
+  goldAmongCandidates: 14,
+  keptAfterProof: 15,
+  goldKept: 14,
+  passed: 15,
+  goldPassed: 14,
+  archiveCandidates: 2,
+};
+
 /** Which rows the profile of `shipments` (6,000 rows) read. */
 export const PROFILE_SAMPLE_BASELINE = {
   sampledRows: 1049,
