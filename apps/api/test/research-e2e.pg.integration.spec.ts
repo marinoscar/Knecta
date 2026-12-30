@@ -546,7 +546,7 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
   it('7. MCP ask_question with mode deep_research returns the report', async () => {
     const permissions = ['ontologies:read', 'data_agent:read', 'data_agent:write'];
     const server = app.get(McpServerService).createServer({
-      user: { id: userId, email: 'research-e2e', roles: [], permissions, isActive: true } as any,
+      user: { id: userId, email: 'research-e2e', userRoles: [{ role: { name: 'admin', rolePermissions: [] } }], permissions, isActive: true } as any,
       userId,
       clientId: 'research-e2e-client',
       oauthClientId: randomUUID(),
@@ -599,7 +599,7 @@ describeIf('Deep research end to end (PostgreSQL + Neo4j, fake chat model, HTTP 
     await storeOldSwitchOff();
     const permissions = ['ontologies:read', 'data_agent:read', 'data_agent:write'];
     const server = app.get(McpServerService).createServer({
-      user: { id: userId, email: 'research-e2e', roles: [], permissions, isActive: true } as any,
+      user: { id: userId, email: 'research-e2e', userRoles: [{ role: { name: 'admin', rolePermissions: [] } }], permissions, isActive: true } as any,
       userId,
       clientId: 'research-e2e-client',
       oauthClientId: randomUUID(),

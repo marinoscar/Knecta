@@ -518,6 +518,26 @@ describe('HomePage, permissions and setup', () => {
     expect(screen.getByRole('link', { name: 'Create the ontology' })).toHaveAttribute('href', '/ontologies');
   });
 
+  it('treats nothing_shared as not ready: no question to ask, no step the person can take (#1381)', () => {
+    mockSummary(
+      readySummary({
+        state: 'nothing_shared',
+        ontologies: [],
+        defaultOntologyId: null,
+        recentChats: [],
+        attention: [],
+        counts: { connections: 0, semanticModels: 0, ontologies: 0 },
+        setup: null,
+      }),
+    );
+    renderAs({ ...builder, permissions: ['data_agent:read', 'data_agent:write', 'ontologies:read', 'connections:read'] } as MockUser);
+
+    expect(screen.getByTestId('home-first-run')).toBeInTheDocument();
+    expect(screen.queryByText('What do you want to know?')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Connect a database' })).not.toBeInTheDocument();
+    expect(screen.getByText('Ask an administrator to finish the setup.')).toBeInTheDocument();
+  });
+
   it('requests no browser permission on load of the first-run page', () => {
     mockSummary(readySummary({ state: 'new', ontologies: [], defaultOntologyId: null, setup: { step: 'connect', connection: null, run: null } }));
     renderAs();

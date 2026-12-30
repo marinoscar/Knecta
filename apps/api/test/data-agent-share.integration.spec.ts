@@ -11,6 +11,7 @@ import { setupBaseMocks } from './fixtures/mock-setup.helper';
 import {
   createMockContributorUser,
   createMockViewerUser,
+  createMockReaderUser,
   authHeader,
 } from './helpers/auth-mock.helper';
 
@@ -455,13 +456,13 @@ describe('Chat Share Endpoints (Integration)', () => {
         .expect(404);
     });
 
-    it('should return 403 for a viewer (no DATA_AGENT_WRITE permission)', async () => {
-      const viewer = await createMockViewerUser(context);
+    it('should return 403 without the DATA_AGENT_WRITE permission', async () => {
+      const reader = await createMockReaderUser(context);
       const chatId = randomUUID();
 
       await request(context.app.getHttpServer())
         .delete(`/api/data-agent/chats/${chatId}/share`)
-        .set(authHeader(viewer.accessToken))
+        .set(authHeader(reader.accessToken))
         .expect(403);
     });
   });

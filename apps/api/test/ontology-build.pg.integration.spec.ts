@@ -10,6 +10,7 @@
  *   BUSINESS_IT_DATABASE=appdb POSTGRES_HOST=127.0.0.1 POSTGRES_PORT=5432 POSTGRES_PASSWORD=postgres \
  *     npx jest --config ./test/jest.config.js ontology-build.pg
  */
+import { AccessService } from '../src/access/access.service';
 import { randomUUID } from 'crypto';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { buildOsiModel } from '../src/benchmarks/packs/knecta-fixture/osi-model';
@@ -189,15 +190,15 @@ describeIfDb('Ontology builds on PostgreSQL (integration)', () => {
 
   it('a chat can be started while a retry runs, and not while a rebuild does', async () => {
     const id = await ontology('ready', { status: 'partial', steps: GRAPH_FAILED });
-    const chats = new DataAgentService(one.prisma as any, {} as any);
+    const chats = new DataAgentService(one.prisma as any, {} as any, new AccessService(one.prisma as any));
     const release = one.hold();
     await retry(one, id);
-    await expect(chats.createChat({ name: 'Ventas', ontologyId: id } as any, userId)).resolves.toMatchObject({ ontologyId: id });
+    await expect(chats.createChat({ name: 'Ventas', ontologyId: id } as any, { id: userId, roles: ['admin'] })).resolves.toMatchObject({ ontologyId: id });
     release();
     await one.idle();
     const releaseRebuild = one.hold();
     await rebuild(one, id);
-    await expect(chats.createChat({ name: 'Ventas', ontologyId: id } as any, userId)).rejects.toMatchObject({ status: 409 });
+    await expect(chats.createChat({ name: 'Ventas', ontologyId: id } as any, { id: userId, roles: ['admin'] })).rejects.toMatchObject({ status: 409 });
     releaseRebuild();
     await one.idle();
   });

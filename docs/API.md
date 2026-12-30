@@ -1075,7 +1075,7 @@ Search the active people and the groups an item can be shared with. Needs **one 
 
 ### Sharing
 
-Who owns a connection, a semantic model or an ontology, and whom it is shared with. Design: [Access control](specs/ACCESS-CONTROL.md). **Besides these routes, every route under `/ontologies` checks the access** ([Ontologies](#ontologies)). The other routes of connections and semantic models, and the Data Agent and MCP, still decide by the role permission alone.
+Who owns a connection, a semantic model or an ontology, and whom it is shared with. Design: [Access control](specs/ACCESS-CONTROL.md). **Besides these routes, every route under `/ontologies` checks the access** ([Ontologies](#ontologies)), and so do the [Data Agent](#data-agent), MCP, [home](#get-homesummary) and [work in progress](#get-jobsmine). The other routes of connections, the catalog, data imports and semantic models still decide by the role permission alone.
 
 The same four routes exist under three prefixes:
 
@@ -3906,7 +3906,7 @@ Switch the ontology on or off for the Data Agent. Off keeps it out of new chats,
 ```json
 { "statusCode": 409, "code": "ONTOLOGY_NOT_AVAILABLE", "message": "This ontology is not available in the Data Agent", "timestamp": "...", "path": "/api/data-agent/chats" }
 ```
-`GET /data-agent/chats/:id` keeps working and returns `ontology.dataAgentEnabled`. Behaviour table: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md), "Availability in the Data Agent".
+`GET /data-agent/chats/:id` keeps working and returns `ontology.dataAgentEnabled`. Without access to the ontology the refusal is not this one but the one of [access to the ontology](#access-to-the-ontology-acc7), which comes first. Behaviour table: [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md), "Availability in the Data Agent".
 
 #### GET /ontologies/:id/graph and GET /ontologies/:id/rdf
 The graph's nodes and edges, and the same as RDF Turtle (`ontologies:read`; shapes in [`docs/specs/ONTOLOGY.md`](specs/ONTOLOGY.md)). A dataset built from a query has `sourceKind: "query"`, `sourceTables` and an empty `source`; in RDF, `knecta:sourceKind` and `knecta:readsTable` in place of `knecta:source`. A query over several connections also has `sourceKeys` and no `sourceKey`. The query is never returned.
@@ -5121,11 +5121,24 @@ The finding counts again. **Permission:** `ontologies:write`
 
 Full behaviour: [`docs/specs/DATA_AGENT.md`](specs/DATA_AGENT.md). All routes are under `/api/data-agent`.
 
+#### Access to the ontology (ACC.7)
+
+Asking needs the permission and `use` on the ontology ([Access control](specs/ACCESS-CONTROL.md#9-data-agent)). The level is read on each request. A personal access token has the rights of its user. The order of refusals is: no access, then 409 `ONTOLOGY_NOT_AVAILABLE`, then 429 `TOKEN_BUDGET_EXCEEDED`.
+
+| Request without access to the ontology | Answer |
+|---|---|
+| `POST /chats`, `GET /ontologies/:id/starter-questions` | 404, as for an unknown id |
+| `POST /chats/:id/messages` | 403 `ONTOLOGY_ACCESS_REMOVED` |
+| `POST /chats/:chatId/messages/:messageId/stream` | 403 `ONTOLOGY_ACCESS_REMOVED`; the message ends `failed` with `ontology_access_removed` |
+| `POST /preferences` for that ontology, `PATCH /preferences/:id` of one of its preferences | 404 |
+
+The owner of a chat still reads, exports, renames, rates and deletes it. `GET /chats/:id` answers `ontologyAccess`: `ok`, `none` (no access) or `off` (switched off for the Data Agent, or being deleted). An answer already being written finishes. A public link to an old chat can still be made and opened (until ACC.8). The id of the semantic model is not in the metadata of `GET /chats/:id` or of the stream events. In a [diagnostics bundle](#diagnostics-downloads-diag3) of your own chat it is left out without access to that model.
+
 | Method | Path | Permission | Notes |
 |---|---|---|---|
 | POST | `/chats` | `data_agent:write` | Create a chat for a ready ontology |
 | GET | `/chats` | `data_agent:read` | Own chats, paginated |
-| GET | `/chats/:id` | `data_agent:read` | Chat with `ontology` (`name`, `status`, `dataAgentEnabled`) and `messages`; assistant messages carry `feedback` (not in benchmark chats) |
+| GET | `/chats/:id` | `data_agent:read` | Chat with `ontology` (`name`, `status`, `dataAgentEnabled`), `ontologyAccess` (`ok`, `none` or `off`) and `messages`; assistant messages carry `feedback` (not in benchmark chats) |
 | PATCH | `/chats/:id` | `data_agent:write` | Rename |
 | DELETE | `/chats/:id` | `data_agent:delete` | 204 |
 | POST | `/chats/:id/messages` | `data_agent:write` | Creates the user message and a pending assistant message. Body `{ content, mode? }`: `mode` is `standard` (default) or `deep_research` (DA4.15) |
@@ -5711,7 +5724,7 @@ Questions a new chat on the ontology can start with (DA4.22). Built in code, no 
 
 At most 6: first the question text of the ontology's active verified queries, most recently validated first; then, while fewer than 6, one "{Metric} by {dimension}" per metric of the semantic model with business labels (fields a value-index deny pattern matches are never a dimension). A field is named by its display name in the business model, else its label; a generic name ("status") or a field of another dataset than the metric's is preceded by its dataset ("order status", "supplier legal name"). Templates are cached per ontology, `source_model_hash` and version of the business model. [An ontology without a semantic model](#an-ontology-without-a-semantic-model) gets questions about its definitions instead ("What is a Supplier?", `source: "template"`), or `[]` when it defines nothing yet. With `dataAgent.suggestions.enabled` off, `questions` is `[]`.
 
-**Errors:** 404 unknown ontology; 409 `ONTOLOGY_NOT_AVAILABLE` when the ontology is switched off for the Data Agent.
+**Errors:** 404 unknown ontology, or no access to it; 409 `ONTOLOGY_NOT_AVAILABLE` when the ontology is switched off for the Data Agent.
 
 #### Answer feedback (DA4.18)
 
@@ -5796,11 +5809,12 @@ Run the agent for a pending assistant message and stream its progress as Server-
 | Status | When | The message |
 |--------|------|-------------|
 | 404 | The chat is unknown or belongs to another user | unchanged |
+| 403 `ONTOLOGY_ACCESS_REMOVED` | You no longer have access to the chat's ontology | ends `failed` with `metadata.error` `ontology_access_removed`, unless another request already claimed it |
 | 409 `ONTOLOGY_NOT_AVAILABLE` | The chat's ontology is switched off or being deleted | ends `failed` with `metadata.error` `setup_failed`, unless another request already claimed it |
 | 409 `ANSWER_IN_PROGRESS` | Another request claimed the message, it has ended, or it is not a message of this chat | unchanged. Read the chat (`GET /data-agent/chats/:id`) to follow it |
 | 429 `TOKEN_BUDGET_EXCEEDED` | You reached your daily token cap (`details`, `Retry-After`; [AI usage](#ai-usage)). Checked once: an answer that started always finishes | ends `failed` with `metadata.error` `budget_exceeded` |
 
-**An answer that cannot start (#817).** When the request ends after the claim without an answer, the message is stored `failed`, with a sentence as its content and a code in `metadata.error`: `no_user_message` (the chat holds no question) or `setup_failed` (anything else that stopped the run before it could store its own end, such as an ontology that is not ready), or `budget_exceeded` (the daily token cap). The open stream sends `message_error`.
+**An answer that cannot start (#817).** When the request ends after the claim without an answer, the message is stored `failed`, with a sentence as its content and a code in `metadata.error`: `no_user_message` (the chat holds no question) or `setup_failed` (anything else that stopped the run before it could store its own end, such as an ontology that is not ready), or `budget_exceeded` (the daily token cap), or `ontology_access_removed` (no access to the ontology any more). The open stream sends `message_error`.
 
 **Answer events (DA2.10):**
 
@@ -6512,7 +6526,7 @@ All are checked before anything is removed.
 ### Home
 
 #### GET /home/summary
-Everything the home page shows, in one request. **Any signed-in user** (JWT or personal access token); no query parameters. Each section is returned only when the caller holds its permission, otherwise it is `null`. A section that fails to compute is `null` too and is named in `sectionErrors`; the request still answers **200**. Sections are computed in parallel with grouped queries, so the number of database queries does not grow with the number of ontologies or chats. A read: no audit entry.
+Everything the home page shows, in one request. **Any signed-in user** (JWT or personal access token); no query parameters. Each section is returned only when the caller holds its permission, otherwise it is `null`. A section that fails to compute is `null` too and is named in `sectionErrors`; the request still answers **200**. Connections, semantic models and ontologies are only those you have access to ([Access control](specs/ACCESS-CONTROL.md#10-mcp-home-and-work-in-progress)); `recentChats` is your own chats, those on an ontology you lost included. Sections are computed in parallel with grouped queries, so the number of database queries does not grow with the number of ontologies or chats. A read: no audit entry.
 
 **Response:**
 ```json
@@ -6564,9 +6578,9 @@ Everything the home page shows, in one request. **Any signed-in user** (JWT or p
 
 | Field | Meaning |
 |-------|---------|
-| `state` | `new`: no connection. `setup`: connections exist but no ontology is ready and available in the Data Agent. `ready`: at least one such ontology. Not permission gated |
+| `state` | `ready`: at least one ontology you have access to is ready and available in the Data Agent. `nothing_shared`: you have access to no ontology and lack `ontologies:write`. `new`: you have access to no connection. `setup`: any other case. Not permission gated |
 | `defaultOntologyId` | Ontology of the caller's most recently updated chat if it is still in `ontologies`, else the first of `ontologies`, so one without a semantic model only when there is no other or the caller used it; `null` when `ontologies` is empty or `null`. Never an ontology switched off for the Data Agent |
-| `ontologies` | Ontologies with status `ready` and `dataAgentEnabled`, at most 20, most recently used by the caller first, then those with a semantic model, then by name |
+| `ontologies` | Ontologies you have access to, with status `ready` and `dataAgentEnabled`, at most 20, most recently used by the caller first, then those with a semantic model, then by name |
 | `ontologies[].conceptCount` | Business concepts; `null` when the ontology has no business model |
 | `ontologies[].datasetCount` | `tableCount` of its semantic model (`0` without one) |
 | `ontologies[].verifiedAnswerCount` | Verified queries with status `active` |
@@ -6576,7 +6590,7 @@ Everything the home page shows, in one request. **Any signed-in user** (JWT or p
 | `recentChats[].lastAnswer` | Outcome of the chat's last assistant message, or `null` for a chat with no answer yet (see below) |
 | `attention` | At most 5 items, most severe first, then newest (see below) |
 | `counts` | `connections`, `semanticModels`, `ontologies`; each `null` without its read permission |
-| `setup` | Only when `state` is not `ready`, otherwise `null` (see below) |
+| `setup` | Only when `state` is `new` or `setup`, otherwise `null` (see below) |
 | `sectionErrors` | Names of sections that failed to compute; each of those is `null` in the response |
 
 **Section permissions:**
@@ -6682,7 +6696,7 @@ The background jobs the caller started: those that run, and those that ended in 
 }
 ```
 
-(`steps` is shortened here.) `items` is newest first by start, at most 20; a job that runs is kept before one that ended. `progress` is the view every job has (`JobProgressView`). `id` is unique within its `type`: for a build, a deletion and a value index refresh it is the id of the ontology. `href` is the page of the web app that shows the job. A type that cannot be read is named in `unavailable` and its jobs are missing; the request still answers **200**.
+(`steps` is shortened here.) `items` is newest first by start, at most 20; a job that runs is kept before one that ended. `progress` is the view every job has (`JobProgressView`). `subject.name` is `null` when it is not known any more, or for an ontology or semantic model you no longer have access to. `id` is unique within its `type`: for a build, a deletion and a value index refresh it is the id of the ontology. `href` is the page of the web app that shows the job. A type that cannot be read is named in `unavailable` and its jobs are missing; the request still answers **200**.
 
 | `type` | Job | Listed with | `subject.kind` |
 |--------|-----|-------------|----------------|
@@ -7123,6 +7137,7 @@ The common codes; routes with their own codes list them in their sections.
 | `BAD_REQUEST` | 400 | Invalid request, schema validation included (`details.fields`, see [Error Response](#error-response)) |
 | `VALIDATION_ERROR` | 400 | Invalid body on some benchmark suite and public pack routes |
 | `ONTOLOGY_NOT_AVAILABLE` | 409 | The ontology is switched off for the Data Agent, or being deleted |
+| `ONTOLOGY_ACCESS_REMOVED` | 403 | You no longer have access to the ontology of your chat |
 | `PAYLOAD_TOO_LARGE` | 413 | Request body over the route's transport limit |
 | `FILE_TOO_LARGE` | 413 | A storage upload over the size limit |
 | `FILE_TYPE_NOT_ALLOWED` | 415 | A storage upload of an unknown or not allowed type |

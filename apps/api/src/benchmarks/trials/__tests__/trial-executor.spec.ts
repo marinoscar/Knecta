@@ -163,7 +163,9 @@ const trial = (over: Partial<{ id: string; questionId: string; armRef: string; t
   ...over,
 });
 
+const STARTER = { id: 'starter-1', roles: ['admin'] };
 const ctx = (question: BenchmarkQuestion = ANSWER_Q, timeoutMs = 5_000) => ({
+  startedBy: STARTER,
   benchmark: { id: BENCHMARK_ID, suiteKey: 'knecta-fixture', settingsSnapshot: null },
   arm: ARM,
   question,
@@ -227,10 +229,10 @@ describe('TrialExecutor', () => {
     expect(prisma.user.upsert).toHaveBeenCalledWith(expect.objectContaining({ where: { email: BENCHMARK_SYSTEM_USER_EMAIL } }));
     expect(dataAgentService.createChat).toHaveBeenCalledWith(
       expect.objectContaining({ ontologyId: SUITE.ontologyId, llmProvider: 'openai' }),
-      USER_ID,
-      { allowDisabled: true, benchmarkId: BENCHMARK_ID },
+      STARTER,
+      { allowDisabled: true, benchmarkId: BENCHMARK_ID, ownerId: USER_ID },
     );
-    expect(dataAgentService.createMessagePair).toHaveBeenCalledWith('chat-1', ANSWER_Q.question, USER_ID, { allowDisabled: true });
+    expect(dataAgentService.createMessagePair).toHaveBeenCalledWith('chat-1', ANSWER_Q.question, STARTER, { allowDisabled: true, ownerId: USER_ID });
 
     // Arm configuration: the settings' per-phase entries plus the arm's model
     const [, , , , , provider, providerConfig, webSearch] = agentService.executeAgent.mock.calls[0];
@@ -415,7 +417,7 @@ describe('TrialExecutor', () => {
       expect.objectContaining({ where: { id: 'parent-chat', ownerId: USER_ID, benchmarkId: BENCHMARK_ID } }),
     );
     expect(dataAgentService.createChat).not.toHaveBeenCalled();
-    expect(dataAgentService.createMessagePair).toHaveBeenCalledWith('parent-chat', followUp.question, USER_ID, { allowDisabled: true });
+    expect(dataAgentService.createMessagePair).toHaveBeenCalledWith('parent-chat', followUp.question, STARTER, { allowDisabled: true, ownerId: USER_ID });
   });
 
   it('keeps a chain of three in the chat of its first question (CTX.2, #1104)', async () => {
@@ -505,7 +507,8 @@ describe('TrialExecutor, deep_research arm (DA4.15)', () => {
 
     const result = await executor.run(trial(), { ...ctx(), arm: RESEARCH_ARM });
 
-    expect(dataAgentService.createMessagePair).toHaveBeenCalledWith('chat-1', ANSWER_Q.question, USER_ID, {
+    expect(dataAgentService.createMessagePair).toHaveBeenCalledWith('chat-1', ANSWER_Q.question, STARTER, {
+      ownerId: USER_ID,
       allowDisabled: true,
       mode: 'deep_research',
     });
@@ -521,7 +524,7 @@ describe('TrialExecutor, deep_research arm (DA4.15)', () => {
   it('keeps the standard call for a standard arm (no options but the UTC day)', async () => {
     const { executor, dataAgentService, agentService } = setup({ agent: (emit) => answerEvents(emit) });
     await executor.run(trial(), { ...ctx(), arm: { ...ARM, agentMode: 'standard' } });
-    expect(dataAgentService.createMessagePair).toHaveBeenCalledWith('chat-1', ANSWER_Q.question, USER_ID, { allowDisabled: true });
+    expect(dataAgentService.createMessagePair).toHaveBeenCalledWith('chat-1', ANSWER_Q.question, STARTER, { allowDisabled: true, ownerId: USER_ID });
     expect(agentService.executeAgent.mock.calls[0][8]).toEqual({ todayZone: 'UTC' });
   });
 });

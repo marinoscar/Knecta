@@ -1,6 +1,8 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { McpServer, ResourceTemplate } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { itemNotFound } from '../access/access-items';
+import { AccessService } from '../access/access.service';
+import { toRequestUser } from '../auth/interfaces/authenticated-user.interface';
 import { OntologiesService } from '../ontologies/ontologies.service';
 import { NeoOntologyService } from '../ontologies/neo-ontology.service';
 import { isOntologyAvailableForAgent } from '../data-agent/ontology-availability';
@@ -71,6 +73,7 @@ export class McpServerService {
     private readonly ontologiesService: OntologiesService,
     private readonly neoOntologyService: NeoOntologyService,
     private readonly toolsService: McpToolsService,
+    private readonly access: AccessService,
   ) {}
 
   /**
@@ -79,6 +82,8 @@ export class McpServerService {
    */
   createServer(auth: McpAuthContext): McpServer {
     const userPermissions = auth.permissions;
+    // The guard reads the user and their roles for each request, and a server serves one request
+    const person = toRequestUser(auth.user);
     const server = new McpServer(
       { name: 'Knecta Data Agent', version: '1.0.0' },
       {
@@ -101,8 +106,7 @@ export class McpServerService {
           sortOrder: 'asc',
           // Switched off for the Data Agent: never offered over MCP (BM.2)
           dataAgentEnabled: true,
-          // ACC.7 (#1381) passes what the user of the session may see
-        } as any, {});
+        } as any, this.access.where(person, 'ontology'));
 
         // Filter to ready status only
         const readyOntologies = result.items.filter(
@@ -143,7 +147,8 @@ export class McpServerService {
         }
         const ontologyId = match[1];
 
-        // Get ontology metadata
+        // Get ontology metadata: 404 as for an unknown id without access to it
+        await this.access.assert(person, 'ontology', ontologyId, 'use');
         const ontology = await this.ontologiesService.getById(ontologyId);
         // A switched-off ontology reads exactly like an unknown one (BM.2)
         if (!isOntologyAvailableForAgent(ontology)) {
@@ -201,9 +206,10 @@ export class McpServerService {
         }
         const [, ontologyId, datasetName] = match;
 
-        // An unknown or switched-off ontology has no datasets to show (BM.2)
-        const ontology = await this.ontologiesService
-          .getById(ontologyId)
+        // An ontology that is unknown, switched off (BM.2) or not shared with the person has no datasets to show
+        const ontology = await this.access
+          .assert(person, 'ontology', ontologyId, 'use')
+          .then(() => this.ontologiesService.getById(ontologyId))
           .catch((error: unknown) => {
             if (error instanceof NotFoundException) return null;
             throw error;

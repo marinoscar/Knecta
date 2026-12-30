@@ -17,7 +17,7 @@ const ROLES = [
   },
   {
     name: 'viewer',
-    description: 'Read-only access - can view content and manage own settings',
+    description: 'Can view content, ask questions and manage own settings',
   },
 ] as const;
 
@@ -165,6 +165,8 @@ const ROLE_PERMISSIONS: Record<string, string[]> = {
     'semantic_models:read',
     'ontologies:read',
     'data_agent:read',
+    'data_agent:write',
+    'data_agent:delete',
     'data_imports:read',
     'llm_providers:read',
   ],

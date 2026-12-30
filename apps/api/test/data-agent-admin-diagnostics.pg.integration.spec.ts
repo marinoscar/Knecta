@@ -15,6 +15,7 @@
  * The session time zone is set away from UTC so that a time filter bound
  * without its zone would be caught.
  */
+import { AccessService } from '../src/access/access.service';
 import { randomUUID } from 'crypto';
 import { readFileSync } from 'fs';
 import { join } from 'path';
@@ -146,7 +147,7 @@ describeIfDb('Administrator diagnostics on PostgreSQL (integration)', () => {
     const url = `postgresql://${user}:${password}@${host}:${process.env.POSTGRES_PORT || '5432'}/${database}?options=${encodeURIComponent('-c TimeZone=Asia/Tokyo')}`;
     prisma = new PrismaClient({ datasourceUrl: url });
     const diagnostics = new DiagnosticsService(prisma as unknown as PrismaService);
-    const owners = new DiagnosticsExportService(prisma as unknown as PrismaService, diagnostics);
+    const owners = new DiagnosticsExportService(prisma as unknown as PrismaService, diagnostics, new AccessService(prisma as unknown as PrismaService));
     service = new AdminDiagnosticsService(prisma as unknown as PrismaService, diagnostics, owners);
 
     for (const [userId, name] of [[admin, 'admin'], [owner1, 'owner1'], [owner2, 'owner2']]) {

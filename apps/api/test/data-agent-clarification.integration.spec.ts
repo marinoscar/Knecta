@@ -746,7 +746,7 @@ describe('Data Agent Clarification Routing & Preferences (Integration)', () => {
       context.prismaMock.dataAgentPreference.findFirst.mockResolvedValue(null);
 
       await expect(
-        dataAgentService.updatePreference(prefId, userId, { value: 'chart' }),
+        dataAgentService.updatePreference(prefId, { id: userId, roles: ['viewer'] }, { value: 'chart' }),
       ).rejects.toThrow('Preference not found');
     });
 
@@ -772,7 +772,7 @@ describe('Data Agent Clarification Routing & Preferences (Integration)', () => {
         updatedPref,
       );
 
-      const result = await dataAgentService.updatePreference(prefId, userId, {
+      const result = await dataAgentService.updatePreference(prefId, { id: userId, roles: ['viewer'] }, {
         value: 'chart',
       });
 

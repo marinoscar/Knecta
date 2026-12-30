@@ -1,3 +1,4 @@
+import { openAccess } from '../../test/helpers/open-access';
 import { hashSemanticModel } from '../semantic-models/utils/semantic-model-hash';
 import { HomeService,
   HOME_MAX_ATTENTION,
@@ -100,7 +101,7 @@ describe('HomeService sections without permission', () => {
     };
     const llm: any = { getEnabledProviders: jest.fn().mockResolvedValue([]) };
     const settings: any = { getSettings: jest.fn().mockResolvedValue({}) };
-    return { prisma, llm, service: new HomeService(prisma, llm, settings, { needingTreatment: jest.fn().mockResolvedValue([]) } as any) };
+    return { prisma, llm, service: new HomeService(prisma, llm, settings, { needingTreatment: jest.fn().mockResolvedValue([]) } as any, openAccess(prisma)) };
   };
 
   it('offers an ontology without data after those with data, and by default only when there is no other or it was used', async () => {

@@ -33,7 +33,7 @@ const realRecorder = (enabled: boolean) =>
 /** Ends one answer and returns what was stored and returned. */
 async function end(recorder?: Pick<AnswerUsageRecorder, 'record'>) {
   const prisma = fakePrisma();
-  const service = new DataAgentService(prisma as never, {} as never, undefined, recorder as never);
+  const service = new DataAgentService(prisma as never, {} as never, {} as never, undefined, recorder as never);
   const returned = await service.updateAssistantMessage('m1', 'the answer', structuredClone(METADATA), 'complete');
   return { writes: prisma.dataChatMessage.update.mock.calls, audits: prisma.auditEvent.create.mock.calls, returned };
 }

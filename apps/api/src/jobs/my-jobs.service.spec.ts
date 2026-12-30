@@ -1,3 +1,4 @@
+import { openAccess } from '../../test/helpers/open-access';
 import { Logger } from '@nestjs/common';
 import { PERMISSIONS } from '../common/constants/roles.constants';
 import { JobRunner } from '../common/jobs/job-runner';
@@ -45,7 +46,7 @@ describe('MyJobsService', () => {
     jobs.register({ name, noun: name, findAbandoned: async () => [], onAbandoned: 'interrupt', recover: async () => false, release: async () => 0, mine: reader });
     return reader?.listMine as jest.Mock;
   }
-  const list = (permissions: string[] = [READ_ONTOLOGIES]) => new MyJobsService(jobs).list({ id: 'lucia', permissions });
+  const list = (permissions: string[] = [READ_ONTOLOGIES]) => new MyJobsService(jobs, openAccess({})).list({ id: 'lucia', roles: ['viewer'], permissions });
   const ids = async () => (await list()).items.map(({ id }) => id);
 
   it('puts the jobs of every type together, newest first', async () => {

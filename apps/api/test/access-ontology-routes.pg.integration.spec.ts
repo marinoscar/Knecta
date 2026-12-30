@@ -40,6 +40,7 @@ const under = (level: Level, routes: string): Record<string, Level> =>
   );
 
 const LEVELS: Record<string, Level> = {
+  'GET /data-agent/ontologies/:id/starter-questions': 'use',
   'GET /ontologies/excel/template': 'none',
   'GET /ontologies/business/template': 'none',
 
@@ -170,9 +171,6 @@ const LEVELS: Record<string, Level> = {
 /** Routes with no ontology in the path, or many ontologies: `access-ontologies.pg.integration.spec.ts`. */
 const IN_SERVICE = ['GET /ontologies', 'POST /ontologies'];
 
-/** Routes of an ontology outside `/ontologies` whose area is not enforced yet (ACC.7, #1381). */
-const LATER = ['GET /data-agent/ontologies/:id/starter-questions'];
-
 /** Only so that the route gets as far as it can; the access check comes before any of it is read. */
 const QUERY: Record<string, Record<string, string>> = {
   'GET /ontologies/:id/graph/search': { q: 'pedido' },
@@ -269,7 +267,7 @@ describeAccessPg('Access on every ontology route (#1380)', () => {
   };
 
   it('has a level here for every mounted route, and no route that is not mounted', () => {
-    expect(mounted()).toEqual([...Object.keys(LEVELS), ...IN_SERVICE, ...LATER].sort());
+    expect(mounted()).toEqual([...Object.keys(LEVELS), ...IN_SERVICE].sort());
   });
 
   it.each(Object.entries(LEVELS))('%s needs %s', async (route, level) => {

@@ -1,4 +1,4 @@
-import { ConflictException } from '@nestjs/common';
+import { ConflictException, ForbiddenException } from '@nestjs/common';
 
 /**
  * "Available in the Data Agent" (BM.2, docs/specs/BENCHMARKS.md §6).
@@ -23,6 +23,18 @@ export class OntologyNotAvailableException extends ConflictException {
     super({
       code: ONTOLOGY_NOT_AVAILABLE,
       message: 'This ontology is not available in the Data Agent',
+    });
+  }
+}
+
+export const ONTOLOGY_ACCESS_REMOVED = 'ONTOLOGY_ACCESS_REMOVED';
+
+/** 403 on a chat of the person whose ontology they no longer have access to (ACC.7, #1381). The chat itself stays readable. */
+export class OntologyAccessRemovedException extends ForbiddenException {
+  constructor() {
+    super({
+      code: ONTOLOGY_ACCESS_REMOVED,
+      message: 'You no longer have access to the ontology of this chat',
     });
   }
 }
