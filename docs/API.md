@@ -1083,16 +1083,16 @@ Search the active people and the groups an item can be shared with. Needs **one 
 Who can see what, for administrators. Both routes need `rbac:manage`, so a Contributor or a Viewer gets 403. Design: [Access control](specs/ACCESS-CONTROL.md#13-access-review-api).
 
 #### GET /access/review
-One row per item: ontologies first, then semantic models, then connections, each by name without regard to letter case.
+One row per item: ontologies first, then semantic models, then connections, then LLM models, each by name without regard to letter case. LLM models that are off, or whose provider is off, are listed too: the review shows who was given access, not what is on.
 
 **Query Parameters:**
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `q` | string | - | Text in the name of the item, without regard to letter case (at most 200 characters; empty is the same as none; redacted in request logs) |
-| `type` | enum | - | `ontology`, `semantic_model` or `connection` |
-| `ownerId` | UUID or `none` | - | The items this person owns; `none`: the items without an owner |
+| `type` | enum | - | `ontology`, `semantic_model`, `connection` or `ai_model` |
+| `ownerId` | UUID or `none` | - | The items this person owns; `none`: the items without an owner. LLM models are in neither: nobody owns one |
 | `subjectKind`, `subjectId` | `user` or `group`, UUID | - | Always together. A person: the items they reach as owner, by name, through a group or through everyone, the same as their own lists. A disabled or unknown person reaches nothing, an administrator everything. A group: the items shared with it |
-| `shared` | enum | - | `private` (no grant), `some` (people or groups) or `everyone` |
+| `shared` | enum | - | `private` (no grant), `some` (people or groups) or `everyone`, which also finds the default LLM model |
 | `page` | number | 1 | Page number |
 | `pageSize` | number | 20 | Items per page (max 100) |
 
@@ -1124,7 +1124,9 @@ One row per item: ontologies first, then semantic models, then connections, each
 ```
 
 - `owner` is `null` for an item without an owner. A `displayName` or a subject `name` is the email for a person without a name; `detail` is as in [`GET /access/subjects`](#get-accesssubjects).
+- `owner` is always `null` for an LLM model: administrators manage it.
 - `everyone` is `use`, `edit` or `null`. It is not in `grants` or `grantCount`.
+- **The default LLM model is open to everyone**, also without a grant: `everyone` is `use` and `peopleCount` counts all active people. Its own grants are listed too.
 - `grants` holds the first 5 people and groups, oldest first; `grantCount` counts all. A disabled person with a grant is listed.
 - `peopleCount` counts the active people who reach the item, the owner included, each once. **Administrators are left out, also as owner: they reach everything.** An item of an administrator that is not shared has 0.
 
@@ -1140,7 +1142,7 @@ One row for **each way** each active person got to each item, administrators lef
 | `item_type`, `item_id`, `item` | The item |
 | `owner` | Its owner, empty without one |
 | `person`, `email` | Who reaches it |
-| `access_through` | `owner`, `person` (shared with them by name), `group`, `everyone`, or `administrator` (below) |
+| `access_through` | `owner`, `person` (shared with them by name), `group`, `everyone` (also for the default LLM model), or `administrator` (below) |
 | `group` | The name of the group, for `group` |
 | `level` | `use`, `edit` or `owner` |
 

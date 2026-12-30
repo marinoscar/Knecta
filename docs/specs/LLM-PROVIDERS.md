@@ -712,7 +712,7 @@ A person may use a model when it and its provider are on and one of these holds:
 - Models the environment variables set up, and the models a benchmark arm names, have no row and are not items.
 - The Data Agent and MCP ask it for every question ([which model a question runs on](#which-model-a-question-runs-on-1393)).
 - **On the screen:** an administrator shares a model in the Share dialog of the providers page ([LlmProvidersPage](#llmproviderspage-and-llmprovidersettings)).
-- **Not built yet:** Access review does not list models ([#1384](https://github.com/marinoscar/knecta/issues/1384)).
+- **The [access review](ACCESS-CONTROL.md#13-access-review-api) lists every model**, also one that is off, and shows the default one as open to everyone.
 
 ### Audit
 
