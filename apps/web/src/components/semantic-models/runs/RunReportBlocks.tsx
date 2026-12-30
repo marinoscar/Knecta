@@ -1,4 +1,4 @@
-/** The rows of the three blocks of a run report (#1350): what the agent read, what it built and checked, and what of the views and SQL files it could not use. */
+/** The rows of the three blocks of a run report (#1350): what the agent read, what it built and checked, and what of the query history, views and SQL files it could not use. */
 import { Box, Typography } from '@mui/material';
 import type { SemanticModelRunReport } from '../../../services/semanticModelRuns';
 import type { EvidenceRow } from './EvidenceReport';
@@ -48,7 +48,7 @@ export function builtRows(report: SemanticModelRunReport): [string, string][] {
 
 export function EvidenceNotUsed({ rows }: { rows: readonly EvidenceRow[] }) {
   return (
-    <Box component="ul" aria-label="Views and SQL files that were not used" sx={{ m: 0, p: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 1.5 }}>
+    <Box component="ul" aria-label={rows.some((r) => r.id.startsWith('query_history:')) ? 'Query history, views and SQL files that were not used' : 'Views and SQL files that were not used'} sx={{ m: 0, p: 0, listStyle: 'none', display: 'flex', flexDirection: 'column', gap: 1.5 }}>
       {rows.slice(0, LISTED).map((row) => (
         <Box component="li" key={row.id} sx={{ overflowWrap: 'anywhere' }}>
           <Typography variant="body2" sx={{ fontWeight: 500 }}>

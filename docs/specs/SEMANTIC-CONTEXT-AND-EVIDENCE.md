@@ -860,9 +860,9 @@ The context is saved before the run starts. When the run cannot start (another r
 **As built (SCE.16).** Where this differs from mock 13:
 
 - Nothing of the earlier report is removed: the header line with its outcome chip, the four tiles, "Review these first", "Rejected by checks" and the side cards (connections, steps, domains, cost) stay. The three blocks stand with them.
-- "What the agent read" has the tables (with the number of connections), then the notes, the files and, for a large context, its parts, with one sentence on how each step read them (SCE.5), then the views and SQL files with their counts and what was found in them. Query history has no row until SCE.15.
+- "What the agent read" has the tables (with the number of connections), then the notes, the files and, for a large context, its parts, with one sentence on how each step read them (SCE.5), then the query history of each connection (SCE.15; under it, who ran the queries and the period, unless it was not read), the views and the SQL files with their counts and what was found in them.
 - "What it built and checked": datasets described and failed; relationships proven, not proven, not checked and rejected; metrics run on the warehouse, failed, not certain and not checked. A report without `metrics.checks` and `metrics.ran` says kept and rejected.
-- "What it could not use" appears only when there is a note, first for the context (files that were not read, parts that did not fit or are about other tables, SCE.5), then for views and SQL files, at most 10 of them. A connection whose views were not read, while a SQL file that was read names its tables, says "Its SQL file was used instead."
+- "What it could not use" appears only when there is a note, first for the context (files that were not read, parts that did not fit or are about other tables, SCE.5), then for query history, views and SQL files, at most 10 of them. A connection whose views or query history were not read, while a SQL file that was read names its tables, says "Its SQL file was used instead."
 
 **YAML** is unchanged. Context and evidence are never in the document or in an export.
 
