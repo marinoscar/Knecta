@@ -162,7 +162,7 @@ The agent never answers from one connection only when the question needs two.
 If your deployment comes from a version where a model had one connection:
 
 1. **Back up PostgreSQL** before upgrading. The migrations change the database and copy each model's connection into its sources.
-2. **Host Nginx:** if your own Nginx is in front of Knecta, make sure it has `client_max_body_size 20m;` or more. The default is 1 MB, so a large context or import is refused.
+2. **Host Nginx:** if your own Nginx is in front of Knecta, make sure it has `client_max_body_size 52m;` or more, since context files (a PDF of up to 50 MB) go through it. The default is 1 MB, so a large context, file or import is refused.
 3. **Rebuild existing ontologies** so their graphs record the source of each dataset.
 4. **S3 and Azure models:** an earlier version could profile the wrong table when a `default/` folder held a table of the same name, and could fail on others. Regenerate models built on these connections and review the proposals.
 5. **Verified queries on data lakes:** a table name without its folder is now an error when several folders hold that name. Rebuild or press **Validate**, and add the folder to queries that fail.

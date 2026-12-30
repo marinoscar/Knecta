@@ -87,6 +87,7 @@ The mocks show the flow and the content. The screens of epic #1334 differ as fol
 | 03 | The query history line counts queries and people, not databases | A count of databases needs a second read of the history |
 | 03 | A connection Knecta cannot list is shown and cannot be picked. There is a "New connection" button | Every connection is shown, with the reason |
 | 04 | While "Queried in 90 days" is on, the Type control is hidden and databases are listed by name, not by use | The usage answer has no table type, and counts tables, not databases |
+| 04 | A schema shows its table count; a database shows none | No reason is recorded |
 | 04 | The chip of a search reads `Search "order" · 318`. It does not repeat "queried in 90 days" | The chip says how the tables were picked. The list it adds is a snapshot |
 | 05 | No "Query history" row. There are two more rows: estimated tokens of the context and estimated time | The switch is visible on the Connections step. The estimates say what the run will cost |
 | 06 | "Read your context" is the first step, before the tables are profiled. A run has up to nine step rows, not seven | The context decides what each call gets. Domains and, over several connections, cross-connection relationships are steps of their own |

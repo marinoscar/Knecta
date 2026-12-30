@@ -9,7 +9,7 @@ Make context and evidence the core of how Knecta builds a semantic model, and ma
 | Built | All issues of the epic. What each one built is in the table below |
 | Not verified | **Snowflake query history** is off by default and was never run on a Snowflake account. The Snowflake view reading and catalog search statements were not run on one either. **Databricks discovery** is switched off and was never run on a workspace |
 | Not measured with a model | No paid answer benchmark was run, because no model key is available. The effect of context and evidence on a real model is not measured |
-| Not built | The "Where context would help most" questions ([#1354](https://github.com/marinoscar/knecta/issues/1354)), database counts on the Connections step, and what [section 15](#15-open-points) lists as out of scope |
+| Not built | The "Where context would help most" questions ([#1354](https://github.com/marinoscar/knecta/issues/1354)), database counts on the Connections step, reading Databricks views, and what [section 15](#15-open-points) lists as out of scope |
 | Limits | The values are those of the code. Figures marked measured were measured; the other defaults are chosen, not measured |
 | Screens | The 14 mocks in [`docs/ux/mocks/semantic-model-context-and-evidence/`](../ux/mocks/semantic-model-context-and-evidence/README.md) are approved and frozen (2026-12-29). Sample data only |
 | Code paths | Read on `main` at `91a5485`, before the epic |
@@ -436,7 +436,7 @@ Evidence is what people already do with the data, written in SQL. It adds and ra
 |---|---|---|---|
 | PostgreSQL | Views and materialized views | Yes | No |
 | Snowflake | `INFORMATION_SCHEMA.VIEWS` per database | Yes | Yes, behind two switches, off by default (SCE.15; not verified on an account) |
-| Databricks | Not read yet: `not_supported` (planned after SCE.10, `information_schema.views` per catalog) | Yes | Not read (SCE.15: `not_supported`) |
+| Databricks | Not read: `not_supported`. Not built. Databricks discovery is switched off, so nothing changes today | Yes | Not read (SCE.15: `not_supported`) |
 | S3, Azure Blob (files) | No | Yes | No: files keep none |
 | SQL Server, MySQL (no discovery) | No | No run today | No |
 
@@ -763,7 +763,7 @@ The route pages by number over the driver's cursor: it reads 500 matches, then t
 
 A usage answer can be up to 15 minutes old.
 
-**Knecta stores no copy of a warehouse catalog.** The 5-minute in-memory listing cache stays. Nothing of a catalog is written to PostgreSQL.
+**Knecta stores no copy of a warehouse catalog.** The 5-minute in-memory listing cache stays. Nothing of a catalog is written to PostgreSQL. `GET /api/catalog/usage` stores no usage data there; only its request limit is counted in PostgreSQL (#1406).
 
 ### 6.4 Usage and documents filters
 
@@ -898,6 +898,8 @@ A passed check adds nothing. All points besides the check are fewer than one ste
 - **Reasons:** at most 4, in the order of the table, then `used_often` or `unused`.
 - **Names only** (also the filter `source=names_only`): no provenance, or only of the kinds `catalog` and `profile`. It says only of what a run inferred: never an element a person wrote (origin `user`), nor a relationship the database declares.
 - **Order** (`sort=review`): elements that need review first, then points, then uses (unknown counts as 0), then key, then kind. It is total, so pages do not overlap while the model does not change. `sort=name` (by kind, then key) stays the default of the API; the web sends `review`.
+
+**As built, where it differs from the plan:** the plan took use from the evidence counts, with the statements and "last seen". As built, `uses` counts statements and views only. "Last seen" is not used, neither in the points nor in the order.
 
 **Screens.**
 
