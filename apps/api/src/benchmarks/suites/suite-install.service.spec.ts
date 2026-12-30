@@ -143,7 +143,7 @@ describe('SuiteInstallService', () => {
       };
       return { service, row, prisma, unchanged };
     }
-    const refusal = { response: expect.objectContaining({ code: 'SEMANTIC_MODEL_IN_USE', details: { ontologies: [other] } }) };
+    const refusal = { response: expect.objectContaining({ code: 'SEMANTIC_MODEL_IN_USE', details: { ontologies: [other], hidden: 0 } }) };
 
     it.each(['s', 'g'])('uninstall is refused before anything is removed (model %s)', async (modelInUse) => {
       const w = world(modelInUse);

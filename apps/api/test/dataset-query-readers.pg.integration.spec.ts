@@ -228,7 +228,7 @@ describeIfDb('The readers of a model and a dataset from a query (PostgreSQL inte
   describe('drift', () => {
     it('nothing changed: every query dataset is checked and nothing is reported', async () => {
       const t = await setup();
-      const out: any = await t.regeneration.drift(t.id);
+      const out: any = await t.regeneration.drift(t.id, asAdmin());
       expect(out.inconclusiveTables).toEqual([]);
       expect(out).toMatchObject({ removedTables: [], removedColumns: [], changedTypes: [], newColumns: [] });
       // A query adds no table: `customers` and `regions` are read only by queries, so they are still not in the model
@@ -244,7 +244,7 @@ describeIfDb('The readers of a model and a dataset from a query (PostgreSQL inte
         ALTER TABLE ${SCHEMA}.customers ADD COLUMN tier text;
         DROP TABLE ${SCHEMA}.regions;
       `);
-      const out: any = await t.regeneration.drift(t.id);
+      const out: any = await t.regeneration.drift(t.id, asAdmin());
 
       expect(out.removedTables).toEqual([expect.objectContaining({ dataset: 'region_view', table: `${SCHEMA}.regions`, sourceKind: 'query' })]);
       expect(out.removedColumns).toEqual([expect.objectContaining({ dataset: 'customer_star', column: 'city', sourceKind: 'query', table: '' })]);
@@ -263,7 +263,7 @@ describeIfDb('The readers of a model and a dataset from a query (PostgreSQL inte
       const t = await setup();
       // The catalog of PostgreSQL lists the table (the login keeps another right on it), the query may not read it
       await admin(`REVOKE SELECT ON ${SCHEMA}.regions FROM ${ROLE}; GRANT INSERT ON ${SCHEMA}.regions TO ${ROLE}`);
-      const out: any = await t.regeneration.drift(t.id);
+      const out: any = await t.regeneration.drift(t.id, asAdmin());
       expect(out.inconclusiveTables).toEqual([expect.objectContaining({ dataset: 'region_view', reasonCode: 'permission_denied', sourceKind: 'query' })]);
       expect(out.removedTables).toEqual([]);
       expect(out.status).not.toBe('checked');
@@ -363,11 +363,11 @@ describeIfDb('The readers of a model and a dataset from a query (PostgreSQL inte
       const before = JSON.stringify(t.stored());
       const document = withQuery(t, WRITE_SQL);
 
-      const dry: any = await t.interchange.importDocument(t.id, { document, mode: 'replace', dryRun: true }, 1, 'user-1');
+      const dry: any = await t.interchange.importDocument(t.id, { document, mode: 'replace', dryRun: true }, 1, asAdmin('user-1'));
       expect(dry.valid).toBe(false);
       expect(dry.problems).toEqual([expect.objectContaining({ code: 'QUERY_NOT_READ_ONLY', element: { kind: 'dataset', key: 'imported_view' } })]);
 
-      const applied = await refusal(t.interchange.importDocument(t.id, { document, mode: 'replace' }, 1, 'user-1'));
+      const applied = await refusal(t.interchange.importDocument(t.id, { document, mode: 'replace' }, 1, asAdmin('user-1')));
       expect(applied).toMatchObject({ status: 422, code: 'IMPORT_INVALID' });
       expect(applied.details.problems[0]).toMatchObject({ code: 'QUERY_NOT_READ_ONLY' });
 
@@ -384,7 +384,7 @@ describeIfDb('The readers of a model and a dataset from a query (PostgreSQL inte
         t.id,
         { document: withQuery(t, `SELECT g.order_id, g.total FROM ${SCHEMA}.ghost g`), mode: 'replace', dryRun: true },
         1,
-        'user-1',
+        asAdmin('user-1'),
       );
       expect(missing.valid).toBe(false);
       expect(missing.problems).toEqual([expect.objectContaining({ code: 'QUERY_TABLE_NOT_FOUND', element: { kind: 'dataset', key: 'imported_view' } })]);
@@ -393,7 +393,7 @@ describeIfDb('The readers of a model and a dataset from a query (PostgreSQL inte
         t.id,
         { document: withQuery(t, `SELECT o.order_id, o.total FROM ${SCHEMA}.orders o`, { primary_key: [] }), mode: 'replace', dryRun: true },
         1,
-        'user-1',
+        asAdmin('user-1'),
       );
       expect(keyless.problems).toEqual([expect.objectContaining({ code: 'PRIMARY_KEY_REQUIRED' })]);
     });
@@ -402,7 +402,7 @@ describeIfDb('The readers of a model and a dataset from a query (PostgreSQL inte
       const t = await setup();
       const opened = jest.spyOn(t.discovery, 'openReadOnlySession');
       const sql = `SELECT o.order_id, o.total FROM ${SCHEMA}.orders o WHERE o.total <> 673`;
-      const out: any = await t.interchange.importDocument(t.id, { document: withQuery(t, sql), mode: 'replace' }, 1, 'user-1');
+      const out: any = await t.interchange.importDocument(t.id, { document: withQuery(t, sql), mode: 'replace' }, 1, asAdmin('user-1'));
       expect(out).toMatchObject({ valid: true, modelVersion: 2 });
       const dataset = t.stored().model.semantic_model[0].datasets.find((d: any) => d.name === 'imported_view');
       expect(dataset.source).toBe(sql);
@@ -417,7 +417,7 @@ describeIfDb('The readers of a model and a dataset from a query (PostgreSQL inte
     it('0.1.1 writes the query as the source string and round-trips to the same model hash', async () => {
       const t = await setup();
       // The fixture goes through an import first, as a stored model has: the structural check fills what it fills
-      await t.interchange.importDocument(t.id, { document: JSON.parse(JSON.stringify(t.stored().model)), mode: 'replace' }, 1, 'user-1');
+      await t.interchange.importDocument(t.id, { document: JSON.parse(JSON.stringify(t.stored().model)), mode: 'replace' }, 1, asAdmin('user-1'));
       const original = t.stored().model;
       const exported: any = checkOssieDocument(original).document;
       const star = exported.semantic_model[0].datasets.find((d: any) => d.name === 'customer_star');
@@ -436,7 +436,7 @@ describeIfDb('The readers of a model and a dataset from a query (PostgreSQL inte
         },
       });
       const text = JSON.stringify(exported);
-      const out: any = await t.interchange.importDocument(other.id, { document: text, format: 'json', mode: 'replace' }, 1, 'user-1');
+      const out: any = await t.interchange.importDocument(other.id, { document: text, format: 'json', mode: 'replace' }, 1, asAdmin('user-1'));
       expect(out.valid).toBe(true);
       const copy = t.prisma.models.find((m: any) => m.id === other.id).model;
       expect(hashSemanticModel(copy)).toBe(hashSemanticModel(original));

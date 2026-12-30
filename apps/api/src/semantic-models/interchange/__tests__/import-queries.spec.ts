@@ -11,6 +11,7 @@ import { isQueryDataset, statedSourceKeys } from '../../sources/dataset-source';
 import { checkImportQueries } from '../import-queries';
 import { mapImportSources } from '../import-document';
 import { SemanticModelInterchangeService } from '../semantic-model-interchange.service';
+import { asAdmin } from '../../../../test/helpers/people';
 
 const MODEL = 'model-1';
 const QUERY_MARKER = 'query_marker_673i';
@@ -67,7 +68,7 @@ function setup(options: { tables?: string[]; settings?: unknown; stored?: unknow
     });
   }
   const run = (document: unknown, dryRun: boolean, mode: 'replace' | 'merge' = 'replace') =>
-    service.importDocument(MODEL, { document: document as any, mode, dryRun }, 1, 'user-1');
+    service.importDocument(MODEL, { document: document as any, mode, dryRun }, 1, asAdmin('user-1'));
   return { service, prisma, discovery, forbidden, logged, run };
 }
 

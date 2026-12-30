@@ -14,6 +14,7 @@ import { validateAndFixModel } from '../../agent/validation/structural-validator
 import { createFakePrisma } from '../../elements/__tests__/fake-prisma';
 import { databaseOfSource, setDatasetQuery, setSourceKey } from '../../sources/dataset-source';
 import { SemanticModelInterchangeService } from '../semantic-model-interchange.service';
+import { asAdmin } from '../../../../test/helpers/people';
 
 interface Source {
   key: string;
@@ -40,7 +41,7 @@ const sourceRefs = (sources: Source[]) => rowsOf(sources).map(({ connection: _c,
 async function dryRun(stored: any, document: unknown, sources: Source[], mode: 'replace' | 'merge' = 'replace') {
   const prisma = { semanticModel: { findUnique: jest.fn().mockResolvedValue({ id: 'm', modelVersion: 1, model: stored, sources: rowsOf(sources) }) } };
   const service = new SemanticModelInterchangeService(prisma as never);
-  return service.importDocument('m', { document: document as any, mode, dryRun: true }, undefined, 'u');
+  return service.importDocument('m', { document: document as any, mode, dryRun: true }, undefined, asAdmin('u'));
 }
 
 const exportOf = (stored: any, sources: Source[]) => exportToOssie03(stored, sourceRefs(sources)).document as any;
@@ -301,7 +302,7 @@ describe('`ai_context` of an imported document (#773)', () => {
     prisma.semanticModel.findUnique = async ({ where }: any) => ({ ...(await findUnique({ where })), sources: rowsOf(SHOP_SOURCES) });
     prisma.auditEvent = prisma.auditEvent ?? { create: jest.fn(async () => ({})) };
     const service = new SemanticModelInterchangeService(prisma as never);
-    const result = await service.importDocument('m', { document: document as any, mode }, 1, 'u');
+    const result = await service.importDocument('m', { document: document as any, mode }, 1, asAdmin('u'));
     expect(result).toMatchObject({ valid: true, problems: [] });
     const [def] = prisma.models[0].model.semantic_model;
     const dataset = (name: string) => def.datasets.find((d: any) => d.name === name);

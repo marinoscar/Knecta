@@ -550,10 +550,17 @@ describeIfDb('Drafts of the wizard (PostgreSQL, #1340)', () => {
       expect(page.items.map((t: any) => t.connectionId)).toEqual([warehouse]);
     });
 
-    it('leaves out a connection of the draft that no longer exists', async () => {
-      const id = await withNotes(['pedidos'], [randomUUID()]);
+    it('leaves out a connection of the draft that is gone, or that the person may no longer use', async () => {
+      const id = await withNotes(['pedidos'], [randomUUID(), warehouse]);
+      const all = named(await tablesOf(id));
+      expect(all.length).toBeGreaterThan(0);
 
-      expect(await tablesOf(id)).toMatchObject({ items: [], total: 0, partial: [] });
+      await db.dataConnection.update({ where: { id: warehouse }, data: { ownerUserId: luis.id } });
+      try {
+        expect(named(await tablesOf(id))).toEqual([]);
+      } finally {
+        await db.dataConnection.update({ where: { id: warehouse }, data: { ownerUserId: ana.id } });
+      }
     });
 
     it('403 without connections:read, and 404 DRAFT_NOT_FOUND for another person', async () => {

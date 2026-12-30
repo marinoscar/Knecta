@@ -180,7 +180,7 @@ describeIf('Sample data (PostgreSQL integration, #1007)', () => {
     const create = connections.create.bind(connections);
     const update = connections.update.bind(connections);
     jest.spyOn(connections, 'create').mockImplementation((dto: any, by: string) => (passwords.push(dto.password), create(dto, by)));
-    jest.spyOn(connections, 'update').mockImplementation((id: string, dto: any, by: string) => (dto.password && passwords.push(dto.password), update(id, dto, by)));
+    jest.spyOn(connections, 'update').mockImplementation((id: string, dto: any, by: any) => (dto.password && passwords.push(dto.password), update(id, dto, by)));
 
     globalThis.fetch = (async (url: unknown) => {
       const file = basename(String(url));

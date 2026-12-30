@@ -249,7 +249,7 @@ describe('DatasetQueryDraftService (QDS.5)', () => {
         open,
       } as any);
       await service.draft(MODEL_ID, { request: REQUEST }, asAdmin(USER_ID));
-      expect(open).toHaveBeenCalledWith({ semanticModelId: MODEL_ID, context: CONTEXT, contextUsed: 'model', windowTokens: null, model: 'gpt-test' });
+      expect(open).toHaveBeenCalledWith({ semanticModelId: MODEL_ID, context: CONTEXT, contextUsed: 'model', windowTokens: null, model: 'gpt-test', person: asAdmin(USER_ID) });
       expect(forTables).toHaveBeenCalledTimes(1);
       const asked = (forTables.mock.calls[0] as any[])[0];
       expect(asked.map((t: any) => `${t.sourceKey} ${t.schema}.${t.table}`).sort()).toEqual(tables.map((t) => `${SOURCE.key} public.${t}`).sort());

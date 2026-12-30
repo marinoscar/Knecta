@@ -19,6 +19,7 @@ import { SemanticModelDeletionService } from '../src/semantic-models/deletion/se
 import { SemanticModelsService } from '../src/semantic-models/semantic-models.service';
 import { fakeGraphFence } from './helpers/graph-fence';
 import { openAccess } from './helpers/open-access';
+import { asAdmin } from './helpers/people';
 
 const database = process.env.ONTOLOGY_DELETION_IT_DATABASE;
 const describeIfDb = database ? describe : describe.skip;
@@ -99,13 +100,13 @@ describeIfDb('Deleting a semantic model that ontologies use (PostgreSQL integrat
     const id = await newModel();
     const ontology = await newOntology(id, { status });
 
-    const { status: code, body } = await refusal(models.delete(id, userId));
+    const { status: code, body } = await refusal(models.delete(id, asAdmin(userId)));
 
     expect(code).toBe(409);
     expect(body).toEqual({
       code: 'SEMANTIC_MODEL_IN_USE',
       message: 'The semantic model is used by 1 ontology. Delete it first.',
-      details: { ontologies: [{ id: ontology.id, name: 'Operaciones' }] },
+      details: { ontologies: [{ id: ontology.id, name: 'Operaciones' }], hidden: 0 },
     });
     expect(await exists(id)).toBe(true);
     expect(await one.ontology.findUnique({ where: { id: ontology.id } })).toEqual(ontology);
@@ -120,11 +121,11 @@ describeIfDb('Deleting a semantic model that ontologies use (PostgreSQL integrat
       data: { semanticModelId: id, connectionId, databaseName: 'db', selectedSchemas: [], selectedTables: [], status: 'completed' } as any,
     });
 
-    expect(await models.delete(id, userId)).toMatchObject({ id, status: 'deleting', deletion: { status: 'running', stepCount: 4 } });
+    expect(await models.delete(id, asAdmin(userId))).toMatchObject({ id, status: 'deleting', deletion: { status: 'running', stepCount: 4 } });
     await gone(id);
 
     expect(await one.semanticModelRun.count({ where: { id: run.id } })).toBe(0);
-    expect((await refusal(models.delete(id, userId))).status).toBe(404);
+    expect((await refusal(models.delete(id, asAdmin(userId)))).status).toBe(404);
   });
 
   it('waits for an ontology that is being created, then sees it', async () => {
@@ -134,7 +135,7 @@ describeIfDb('Deleting a semantic model that ontologies use (PostgreSQL integrat
 
     const created = await two.$transaction(async (tx) => {
       const ontology = await tx.ontology.create({ data: { name: 'Finanzas', semanticModelId: id } });
-      deleted = refusal(models.delete(id, userId)).finally(() => (settled = true));
+      deleted = refusal(models.delete(id, asAdmin(userId))).finally(() => (settled = true));
       await pause(400);
       expect(settled).toBe(false);
       return ontology;
@@ -195,7 +196,7 @@ describeIfDb('Deleting a semantic model that ontologies use (PostgreSQL integrat
       // From the delete 12 ms ahead to the create 12 ms ahead
       const lead = round - Math.floor(ROUNDS / 2);
       const [deleted, created] = await Promise.allSettled([
-        start(() => models.delete(id, userId), Math.max(0, lead)),
+        start(() => models.delete(id, asAdmin(userId)), Math.max(0, lead)),
         start(() => create(id), Math.max(0, -lead)),
       ]);
       await idle();

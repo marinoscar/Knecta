@@ -16,7 +16,8 @@ const setup = (modelSources: object[] = []) => ({
   },
   semanticModelSource: { findMany: jest.fn(async (_args: any) => modelSources) },
 });
-const viewsOf = (db: ReturnType<typeof setup>, runs: ReturnType<typeof run>[]) => describeRunSources(db as any, runs);
+const everything = async (connections: { connectionId: string }[]) => connections;
+const viewsOf = (db: ReturnType<typeof setup>, runs: ReturnType<typeof run>[], usable = everything) => describeRunSources(db as any, runs, usable);
 
 describe('describeRunSources', () => {
   it('asks once for the connections and once for the models, for names only', async () => {
@@ -47,5 +48,16 @@ describe('describeRunSources', () => {
       [['other', 'Ventas', 'x']],
       [[null, 'Ventas', 'x']],
     ]);
+  });
+
+  it('names a connection the model does not have only to a person who may use it, and asks once', async () => {
+    const runs = [run([[A, 'x']], 'm1'), run([[A, 'y']], 'm1'), run([[A, 'x']], 'm2'), run([[A, 'x']])];
+    const names = async (usable: jest.Mock) =>
+      (await viewsOf(setup([{ semanticModelId: 'm2', key: 'ventas', connectionId: A, databaseName: 'x' }]), runs, usable)).map(([s]) => [s.connectionName, s.dbType]);
+    const none = jest.fn(async () => []);
+    // The runs of m1, whose model has no such source; the other two are its model's and its starter's
+    expect(await names(none)).toEqual([[null, null], [null, null], ['Ventas', 'postgresql'], ['Ventas', 'postgresql']]);
+    expect(none.mock.calls).toEqual([[[{ connectionId: A }]]]);
+    expect(await names(jest.fn(everything))).toEqual(Array(4).fill(['Ventas', 'postgresql']));
   });
 });

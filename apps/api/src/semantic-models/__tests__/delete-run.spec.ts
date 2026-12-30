@@ -2,6 +2,7 @@
 import { Logger } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { SemanticModelsService } from '../semantic-models.service';
+import { asAdmin } from '../../../test/helpers/people';
 
 const RUN = '123e4567-e89b-12d3-a456-4266141740bb';
 const USER = '11111111-1111-4111-8111-111111111111';
@@ -26,7 +27,7 @@ describe('deleteRun', () => {
   it('locks the run, then deletes the evidence of no model and the run, in one transaction', async () => {
     const { service, prisma } = setup('failed');
 
-    await service.deleteRun(RUN, USER);
+    await service.deleteRun(RUN, asAdmin(USER));
 
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
     expect(prisma.$transaction).toHaveBeenCalledWith(['lock', 'claims', 'reads', 'run']);
@@ -41,7 +42,7 @@ describe('deleteRun', () => {
   ])('deletes nothing of a run that is %s', async (status, expected) => {
     const { service, prisma } = setup(status);
 
-    await expect(service.deleteRun(RUN, USER)).rejects.toMatchObject({ status: expected });
+    await expect(service.deleteRun(RUN, asAdmin(USER))).rejects.toMatchObject({ status: expected });
 
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
@@ -50,7 +51,7 @@ describe('deleteRun', () => {
     const { service, prisma } = setup('failed');
     prisma.$transaction.mockRejectedValue(new Prisma.PrismaClientKnownRequestError('gone', { code: 'P2025', clientVersion: 'x' }));
 
-    await expect(service.deleteRun(RUN, USER)).rejects.toMatchObject({ status: 404 });
+    await expect(service.deleteRun(RUN, asAdmin(USER))).rejects.toMatchObject({ status: 404 });
 
     expect(prisma.auditEvent.create).not.toHaveBeenCalled();
   });

@@ -89,7 +89,7 @@ describeIf('Element authoring on PostgreSQL (#620)', () => {
   const row = (kind: string, key: string) => prisma.semanticModelElement.findFirst({ where: { semanticModelId: modelId, kind: kind as any, key } });
   const create = async (body: unknown) => authoring.create(modelId, createElementSchema.parse(body), await version(), asAdmin(userId));
   const put = async (kind: string, key: string, fragment: unknown, dryRun = false) =>
-    authoring.replace(modelId, (await row(kind, key))!.id, replaceElementSchema.parse({ fragment, dryRun }), await version(), userId);
+    authoring.replace(modelId, (await row(kind, key))!.id, replaceElementSchema.parse({ fragment, dryRun }), await version(), asAdmin(userId));
   const check = (body: unknown) => checks.check(modelId, checkElementSchema.parse(body), undefined, asAdmin(userId));
   const refusal = (p: Promise<unknown>) =>
     p.then(
@@ -261,7 +261,7 @@ describeIf('Element authoring on PostgreSQL (#620)', () => {
     const sources = await prisma.semanticModelSource.findMany({ where: { semanticModelId: modelId }, orderBy: { position: 'asc' } });
     expect(sources.map((s) => [s.connectionId, s.databaseName])).toEqual([[expect.any(String), WH], [other.id, OTHER]]);
     expect((await def()).datasets.map((d: any) => knectaValue(d, 'source_key'))).toEqual(['shop', 'shop', sources[1].key]);
-    await new RelationshipRecheckService(service(), discovery, settings).recheck(modelId, created.relationships![0].id, await version(), userId);
+    await new RelationshipRecheckService(service(), discovery, settings).recheck(modelId, created.relationships![0].id, await version(), asAdmin(userId));
     expect(await row('relationship', 'r')).toMatchObject({ checkStatus: 'passed', evidence: { kind: 'cross_source', matchedKeys: 40 } });
 
     // Now an existing source: a dataset of the first one, with a relationship to the second, in one write
@@ -330,9 +330,9 @@ describeIf('Element authoring on PostgreSQL (#620)', () => {
     const metric = await create({ kind: 'metric', fragment: { name: 'sum', expression: expr('SUM(orders.amount)') } });
     const bad = (await row('relationship', 'bad'))!;
 
-    await new RelationshipRecheckService(service(), discovery, settings).recheck(modelId, bad.id, await version(), userId);
+    await new RelationshipRecheckService(service(), discovery, settings).recheck(modelId, bad.id, await version(), asAdmin(userId));
     expect((await row('relationship', 'bad'))!.checkStatus).toBe('failed');
-    const recheck = await new MetricRecheckService(service(), discovery, settings).recheck(modelId, metric.element.id, await version(), userId);
+    const recheck = await new MetricRecheckService(service(), discovery, settings).recheck(modelId, metric.element.id, await version(), asAdmin(userId));
     expect(recheck.element).toMatchObject({ checkStatus: 'passed', evidence: { warnings: ['plain_aggregate'] } });
 
     expect(await refusal(elements.review(modelId, bad.id, 'accepted', await version(), userId))).toMatchObject({
@@ -340,7 +340,7 @@ describeIf('Element authoring on PostgreSQL (#620)', () => {
       code: 'RELATIONSHIP_NOT_PROVEN',
       details: { keys: ['bad'] },
     });
-    const bulk: any = await elements.bulk(modelId, { action: 'accept', filter: {}, includeFailedChecks: true }, await version(), userId);
+    const bulk: any = await elements.bulk(modelId, { action: 'accept', filter: {}, includeFailedChecks: true }, await version(), asAdmin(userId));
     expect(bulk.excluded.failedChecks).toBe(1);
   });
 });

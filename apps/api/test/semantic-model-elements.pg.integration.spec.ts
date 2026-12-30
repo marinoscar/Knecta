@@ -19,6 +19,7 @@ import { validateAndFixModel } from '../src/semantic-models/agent/validation/str
 import { checkOssieDocument } from '../src/semantic-models/agent/osi/ossie-document';
 import { shopModel, expr, field } from '../src/semantic-models/elements/__tests__/fixtures';
 import type { PrismaService } from '../src/prisma/prisma.service';
+import { asAdmin } from './helpers/people';
 import { isNamesOnly, reviewOf, riskOf, usesOf } from '../src/semantic-models/elements/review-score';
 
 const database = process.env.ELEMENTS_IT_DATABASE;
@@ -115,14 +116,14 @@ describeIfDb('Semantic model elements on PostgreSQL (integration)', () => {
     const next = JSON.parse(JSON.stringify((await doc()).model));
     next.semantic_model[0].metrics[0].name = 'revenue';
     next.semantic_model[0].metrics.push({ name: 'avg_amount', expression: expr('AVG(orders.amount)') });
-    await models.update(modelId, { model: next }, userId, 6);
+    await models.update(modelId, { model: next }, asAdmin(userId), 6);
     expect(await row('metric', 'revenue')).toMatchObject({ id: revenue.id, reviewStatus: 'accepted', editedByUser: true });
     expect(await row('metric', 'avg_amount')).toMatchObject({ origin: 'user' });
 
     const cc = (await row('metric', 'customer_count'))!;
     await service.review(modelId, cc.id, 'rejected', 7, userId);
     const before = JSON.stringify((await doc()).model);
-    const result = await service.bulk(modelId, { action: 'delete_rejected' }, 8, userId);
+    const result = await service.bulk(modelId, { action: 'delete_rejected' }, 8, asAdmin(userId));
     expect(result).toMatchObject({ deleted: 1, modelVersion: 9 });
     expect(await row('metric', 'customer_count')).toBeNull();
     expect(JSON.stringify((await doc()).model)).toBe(before);
@@ -139,7 +140,7 @@ describeIfDb('Semantic model elements on PostgreSQL (integration)', () => {
       modelId,
       { action: 'add_synonyms', items: [{ elementId: amount.id, synonyms: ['revenue', 'AMOUNT', 'sales value'] }, { elementId: region.id, synonyms: ['territory'] }] } as any,
       10,
-      userId,
+      asAdmin(userId),
     );
     expect(res).toMatchObject({ changed: 2, modelVersion: 11, synonyms: { requested: 4, added: 3, duplicates: 1 } });
     const stored = (await doc()) as any;
@@ -154,9 +155,9 @@ describeIfDb('Semantic model elements on PostgreSQL (integration)', () => {
     const metric = (await row('metric', 'revenue'))!;
     const before = JSON.stringify((await doc()).model);
     await expect(
-      service.bulk(modelId, { action: 'add_synonyms', items: [{ elementId: region.id, synonyms: ['zone'] }, { elementId: metric.id, synonyms: ['x'] }] } as any, 11, userId),
+      service.bulk(modelId, { action: 'add_synonyms', items: [{ elementId: region.id, synonyms: ['zone'] }, { elementId: metric.id, synonyms: ['x'] }] } as any, 11, asAdmin(userId)),
     ).rejects.toMatchObject({ status: 400 });
-    await expect(service.bulk(modelId, { action: 'add_synonyms', items: [{ elementId: region.id, synonyms: ['zone'] }] } as any, 10, userId)).rejects.toMatchObject({ status: 409 });
+    await expect(service.bulk(modelId, { action: 'add_synonyms', items: [{ elementId: region.id, synonyms: ['zone'] }] } as any, 10, asAdmin(userId))).rejects.toMatchObject({ status: 409 });
     expect(JSON.stringify((await doc()).model)).toBe(before);
     expect((await doc()).modelVersion).toBe(11);
   });
@@ -183,7 +184,7 @@ describeIfDb('Semantic model elements on PostgreSQL (integration)', () => {
     expect(total).toBeGreaterThan(2000);
 
     const filter = { kind: ['dataset', 'field'], reviewStatus: ['needs_review'] };
-    const result: any = await service.bulk(bigId, { action: 'accept', filter, includeFailedChecks: false } as any, 1, userId);
+    const result: any = await service.bulk(bigId, { action: 'accept', filter, includeFailedChecks: false } as any, 1, asAdmin(userId));
     expect(result).toMatchObject({ changed: total, modelVersion: 2 });
     expect(
       await prisma.semanticModelElement.count({
@@ -202,7 +203,7 @@ describeIfDb('Semantic model elements on PostgreSQL (integration)', () => {
         inModel: false,
       })),
     });
-    const deleted = await service.bulk(bigId, { action: 'delete_rejected' }, 2, userId);
+    const deleted = await service.bulk(bigId, { action: 'delete_rejected' }, 2, asAdmin(userId));
     expect(deleted).toMatchObject({ deleted: 5001, modelVersion: 3 });
   }, 120_000);
 

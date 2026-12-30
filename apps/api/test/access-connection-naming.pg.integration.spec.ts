@@ -189,6 +189,7 @@ describeAccessPg('Naming a connection for a semantic model, under access control
     const owner = await app.person('Renata Olmedo');
     const { model, own } = await modelOf(owner);
     const editor = await app.person('Emiliano Zárate');
+    await app.prisma.accessGrant.create({ data: { semanticModelId: model, subject: 'user', level: 'edit', userId: editor.id } });
     const res = await post(editor, `${elements(model)}/from-table`, { table: 'public.pedidos', connectionId: own, database: app.warehouse });
     expect([res.status, res.body.message]).toEqual([404, connectionNotFound(own)]);
   });

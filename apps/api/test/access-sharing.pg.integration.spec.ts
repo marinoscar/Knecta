@@ -375,8 +375,11 @@ describeAccessPg('Share API on PostgreSQL (#1377)', () => {
         const detail = await call(who, 'get', base(item));
         const list = await call(who, 'get', `/${kind.path}?pageSize=100`);
         expect([detail.status, list.status]).toEqual([200, 200]);
-        expect(list.body.data.items.find((i: any) => i.id === item).access).toEqual(detail.body.data.access);
-        return detail.body.data.access;
+        // The detail of a semantic model also says what its connections add (ACC.5)
+        const { canReadWarehouse, missingSources, ...access } = detail.body.data.access;
+        expect(list.body.data.items.find((i: any) => i.id === item).access).toEqual(access);
+        if (kind.path === 'semantic-models') expect([canReadWarehouse, missingSources]).toEqual([true, access.level === 'use' ? undefined : []]);
+        return access;
       };
       expect(await read('owner')).toEqual({ level: 'owner', owner, shared: 'private' });
       await share('owner', item, toUser('bob'), kind.high);
